@@ -31,3 +31,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-023](TKT-023-reliability-resilience-durability.md) | Reliability, resilience, durability doc            | docs     | architecture, backend, devops   | done        |
 | [TKT-024](TKT-024-architecture-doc.md)                  | Architecture overview doc                          | docs     | architecture, docs              | done        |
 | [TKT-025](TKT-025-caching-design.md)                    | Caching design doc                                 | feature  | architecture, backend           | done        |
+| [TKT-026](TKT-026-bun-migration-runner.md)              | Bun migration runner for cmd/migrate               | feature  | backend, database, dev-tooling  | open        |
