@@ -1,0 +1,4 @@
+[project]
+name = "csprng-ops"
+version = "0.1.0"
+targetFramework = "net8.0"
