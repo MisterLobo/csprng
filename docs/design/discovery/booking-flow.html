@@ -15,8 +15,7 @@
         --color-success: #10b981;
         --color-warning: #f59e0b;
         --color-error: #ef4444;
-        --color-e2ee: #7c3aed;
-        --color-pii-filtered: #059669;
+        --color-private: #059669;
         --space-4: 1rem;
         --space-6: 1.5rem;
         --space-8: 2rem;
@@ -97,33 +96,33 @@
         color: var(--color-text);
       }
 
-      /* E2EE Banner */
-      .e2ee-banner {
+      /* Secure Banner */
+      .secure-banner {
         display: flex;
         align-items: center;
         gap: var(--space-3);
         padding: var(--space-4);
-        background: rgba(124, 58, 237, 0.08);
-        border: 1px solid rgba(124, 58, 237, 0.2);
+        background: rgba(5, 150, 105, 0.08);
+        border: 1px solid rgba(5, 150, 105, 0.2);
         border-radius: var(--radius-lg);
         margin-bottom: var(--space-6);
       }
 
-      .e2ee-banner-icon {
+      .secure-banner-icon {
         font-size: 2rem;
       }
 
-      .e2ee-banner-content {
+      .secure-banner-content {
         flex: 1;
       }
 
-      .e2ee-banner-title {
+      .secure-banner-title {
         font-weight: 600;
-        color: var(--color-e2ee);
+        color: var(--color-private);
         margin-bottom: var(--space-1);
       }
 
-      .e2ee-banner-text {
+      .secure-banner-text {
         font-size: var(--text-sm);
         color: var(--color-text-muted);
       }
@@ -210,14 +209,6 @@
         display: flex;
         align-items: center;
         gap: var(--space-2);
-      }
-
-      .encrypted-indicator {
-        font-size: var(--text-xs);
-        padding: 1px var(--space-2);
-        background: rgba(124, 58, 237, 0.1);
-        border-radius: var(--radius-full);
-        color: var(--color-e2ee);
       }
 
       .summary-total {
@@ -312,11 +303,6 @@
         color: white;
       }
 
-      .time-slot-encrypted {
-        font-size: var(--text-xs);
-        color: var(--color-e2ee);
-      }
-
       /* Deposit Info */
       .deposit-info {
         display: flex;
@@ -342,16 +328,6 @@
         font-size: var(--text-xl);
         font-weight: 700;
         color: var(--color-primary);
-      }
-
-      .deposit-encrypted {
-        font-size: var(--text-xs);
-        color: var(--color-e2ee);
-        display: flex;
-        align-items: center;
-        gap: var(--space-1);
-        margin-top: var(--space-1);
-        justify-content: flex-end;
       }
 
       /* Cancellation Policy */
@@ -383,8 +359,8 @@
         align-items: flex-start;
         gap: var(--space-3);
         padding: var(--space-4);
-        background: rgba(124, 58, 237, 0.05);
-        border: 1px solid rgba(124, 58, 237, 0.15);
+        background: rgba(5, 150, 105, 0.05);
+        border: 1px solid rgba(5, 150, 105, 0.15);
         border-radius: var(--radius-md);
         margin-bottom: var(--space-6);
         font-size: var(--text-sm);
@@ -400,7 +376,7 @@
       }
 
       .privacy-text strong {
-        color: var(--color-e2ee);
+        color: var(--color-private);
       }
 
       /* Buttons */
@@ -444,8 +420,8 @@
         justify-content: flex-end;
       }
 
-      /* Pipeline Status */
-      .pipeline-status {
+      /* Status Steps */
+      .status-steps {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
@@ -459,22 +435,22 @@
         color: var(--color-text-muted);
       }
 
-      .pipeline-step {
+      .status-step {
         display: flex;
         align-items: center;
         gap: var(--space-1);
       }
 
-      .pipeline-step.completed {
+      .status-step.completed {
         color: var(--color-success);
       }
 
-      .pipeline-step.current {
+      .status-step.current {
         color: var(--color-primary);
         font-weight: 500;
       }
 
-      .pipeline-arrow {
+      .status-arrow {
         color: var(--color-text-muted);
       }
 
@@ -501,7 +477,7 @@
           width: 100%;
         }
 
-        .pipeline-status {
+        .status-steps {
           font-size: var(--text-xs);
         }
       }
@@ -520,15 +496,12 @@
         <a href="provider-profile.html" class="back-link">← Back to profile</a>
       </nav>
 
-      <div class="e2ee-banner">
-        <span class="e2ee-banner-icon">🔐</span>
-        <div class="e2ee-banner-content">
-          <div class="e2ee-banner-title">
-            Your booking details are encrypted
-          </div>
-          <div class="e2ee-banner-text">
-            Provider, service, date, and time are encrypted under your session
-            key before submission.
+      <div class="secure-banner">
+        <span class="secure-banner-icon">🔐</span>
+        <div class="secure-banner-content">
+          <div class="secure-banner-title">Your booking is secure</div>
+          <div class="secure-banner-text">
+            Your booking details are protected and private.
           </div>
         </div>
       </div>
@@ -546,34 +519,16 @@
         </div>
         <div class="summary-details">
           <div class="summary-row">
-            <span class="summary-label">
-              Provider
-              <span class="encrypted-indicator">🔒 encrypted</span>
-            </span>
-            <span class="summary-value">
-              #a7x2k
-              <span class="encrypted-indicator">🔒</span>
-            </span>
+            <span class="summary-label">Provider</span>
+            <span class="summary-value">#a7x2k</span>
           </div>
           <div class="summary-row">
-            <span class="summary-label">
-              Service
-              <span class="encrypted-indicator">🔒 encrypted</span>
-            </span>
-            <span class="summary-value">
-              Math Tutoring
-              <span class="encrypted-indicator">🔒</span>
-            </span>
+            <span class="summary-label">Service</span>
+            <span class="summary-value">Math Tutoring</span>
           </div>
           <div class="summary-row">
-            <span class="summary-label">
-              Date/Time
-              <span class="encrypted-indicator">🔒 encrypted</span>
-            </span>
-            <span class="summary-value">
-              Friday 6PM EST
-              <span class="encrypted-indicator">🔒</span>
-            </span>
+            <span class="summary-label">Date/Time</span>
+            <span class="summary-value">Friday 6PM EST</span>
           </div>
           <div class="summary-row">
             <span class="summary-label">Duration</span>
@@ -597,18 +552,9 @@
         <div class="form-group">
           <label class="form-label">Available times for Oct 11</label>
           <div class="time-slots">
-            <button class="time-slot">
-              5:00 PM
-              <span class="time-slot-encrypted">🔒</span>
-            </button>
-            <button class="time-slot selected">
-              6:00 PM
-              <span class="time-slot-encrypted">🔒</span>
-            </button>
-            <button class="time-slot">
-              7:00 PM
-              <span class="time-slot-encrypted">🔒</span>
-            </button>
+            <button class="time-slot">5:00 PM</button>
+            <button class="time-slot selected">6:00 PM</button>
+            <button class="time-slot">7:00 PM</button>
           </div>
         </div>
 
@@ -627,10 +573,7 @@
           <strong>Refundable deposit</strong><br />
           To confirm your slot
         </div>
-        <div class="deposit-amount">
-          $20.00
-          <div class="deposit-encrypted">🔒 Payment encrypted</div>
-        </div>
+        <div class="deposit-amount">$20.00</div>
       </div>
 
       <div class="policy-box">
@@ -645,9 +588,9 @@
       <div class="privacy-note">
         <span class="privacy-icon">🔒</span>
         <p class="privacy-text">
-          Your booking is protected by <strong>end-to-end encryption</strong>.
-          The provider will only see your anonymous ID and the service booked.
-          Contact details are never shared without your explicit consent.
+          Your booking is <strong>private and secure</strong>. The provider will
+          only see your anonymous ID and the service booked. Contact details are
+          never shared without your explicit consent.
         </p>
       </div>
 
@@ -656,12 +599,12 @@
         <button class="btn btn-primary">Confirm booking</button>
       </div>
 
-      <div class="pipeline-status">
-        <span class="pipeline-step completed">✓ Booking submitted</span>
-        <span class="pipeline-arrow">→</span>
-        <span class="pipeline-step current">⏳ Payment processing</span>
-        <span class="pipeline-arrow">→</span>
-        <span class="pipeline-step">⏸ Session scheduled</span>
+      <div class="status-steps">
+        <span class="status-step completed">✓ Booking submitted</span>
+        <span class="status-arrow">→</span>
+        <span class="status-step current">⏳ Payment processing</span>
+        <span class="status-arrow">→</span>
+        <span class="status-step">⏸ Session scheduled</span>
       </div>
     </div>
   </body>

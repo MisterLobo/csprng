@@ -15,8 +15,7 @@
         --color-success: #10b981;
         --color-warning: #f59e0b;
         --color-error: #ef4444;
-        --color-e2ee: #7c3aed;
-        --color-pii-filtered: #059669;
+        --color-private: #059669;
         --space-4: 1rem;
         --space-6: 1.5rem;
         --space-8: 2rem;
@@ -128,8 +127,8 @@
         pointer-events: none;
       }
 
-      /* PII Filter Feedback */
-      .pii-filter-feedback {
+      /* Privacy Feedback */
+      .privacy-feedback {
         display: flex;
         flex-wrap: wrap;
         gap: var(--space-2);
@@ -140,15 +139,15 @@
         margin-bottom: var(--space-4);
       }
 
-      .pii-filter-label {
+      .privacy-feedback-label {
         font-size: var(--text-sm);
-        color: var(--color-pii-filtered);
+        color: var(--color-private);
         font-weight: 500;
         width: 100%;
         margin-bottom: var(--space-1);
       }
 
-      .pii-excluded-item {
+      .privacy-kept-item {
         display: inline-flex;
         align-items: center;
         gap: var(--space-1);
@@ -157,18 +156,11 @@
         border: 1px solid rgba(5, 150, 105, 0.3);
         border-radius: var(--radius-full);
         font-size: var(--text-sm);
-        color: var(--color-pii-filtered);
+        color: var(--color-private);
       }
 
-      /* Badges Row */
-      .badges-row {
-        display: flex;
-        flex-wrap: wrap;
-        gap: var(--space-3);
-        margin-bottom: var(--space-6);
-      }
-
-      .badge {
+      /* Trust Badge */
+      .trust-badge {
         display: inline-flex;
         align-items: center;
         gap: var(--space-2);
@@ -176,24 +168,9 @@
         border-radius: var(--radius-full);
         font-size: var(--text-sm);
         font-weight: 500;
-      }
-
-      .badge-safety {
         background: rgba(16, 185, 129, 0.1);
         border: 1px solid rgba(16, 185, 129, 0.3);
         color: var(--color-success);
-      }
-
-      .badge-e2ee {
-        background: rgba(124, 58, 237, 0.1);
-        border: 1px solid rgba(124, 58, 237, 0.3);
-        color: var(--color-e2ee);
-      }
-
-      .badge-no-pii {
-        background: rgba(37, 99, 235, 0.1);
-        border: 1px solid rgba(37, 99, 235, 0.3);
-        color: var(--color-primary);
       }
 
       /* Search Button */
@@ -213,38 +190,39 @@
         background: #1d4ed8;
       }
 
-      /* Pipeline Section */
-      .pipeline-section {
+      /* Trust Section */
+      .trust-section {
         padding: var(--space-8) var(--space-6);
         background: var(--color-bg-alt);
         margin-top: var(--space-8);
       }
 
-      .pipeline-title {
+      .trust-title {
         font-size: var(--text-xl);
         font-weight: 600;
         text-align: center;
         margin-bottom: var(--space-6);
       }
 
-      .pipeline-flow {
+      .trust-features {
         display: flex;
         justify-content: center;
         align-items: center;
         flex-wrap: wrap;
-        gap: var(--space-2);
+        gap: var(--space-4);
         max-width: 600px;
         margin: 0 auto;
       }
 
-      .pipeline-step {
+      .trust-feature {
         display: flex;
         flex-direction: column;
         align-items: center;
         gap: var(--space-1);
+        text-align: center;
       }
 
-      .pipeline-step-icon {
+      .trust-feature-icon {
         width: 48px;
         height: 48px;
         border-radius: 50%;
@@ -252,47 +230,29 @@
         align-items: center;
         justify-content: center;
         font-size: var(--text-xl);
-      }
-
-      .pipeline-step:nth-child(1) .pipeline-step-icon {
-        background: #dbeafe;
-      }
-      .pipeline-step:nth-child(3) .pipeline-step-icon {
         background: #d1fae5;
       }
-      .pipeline-step:nth-child(5) .pipeline-step-icon {
-        background: #ede9fe;
-      }
-      .pipeline-step:nth-child(7) .pipeline-step-icon {
-        background: #7c3aed;
-        color: white;
-      }
 
-      .pipeline-step-label {
+      .trust-feature-label {
         font-size: var(--text-sm);
         color: var(--color-text-muted);
         text-align: center;
       }
 
-      .pipeline-arrow {
-        color: var(--color-text-muted);
-        font-size: var(--text-xl);
-      }
-
-      /* No PII Indicator */
-      .no-pii-indicator {
+      /* Privacy Note */
+      .privacy-note {
         text-align: center;
         padding: var(--space-4);
         margin-top: var(--space-6);
       }
 
-      .no-pii-indicator p {
+      .privacy-note p {
         font-size: var(--text-sm);
         color: var(--color-text-muted);
       }
 
-      .no-pii-indicator strong {
-        color: var(--color-pii-filtered);
+      .privacy-note strong {
+        color: var(--color-private);
       }
 
       /* Example Searches */
@@ -360,17 +320,13 @@
           left: var(--space-4);
         }
 
-        .pipeline-flow {
-          gap: var(--space-1);
+        .trust-features {
+          gap: var(--space-3);
         }
 
-        .pipeline-step-icon {
+        .trust-feature-icon {
           width: 40px;
           height: 40px;
-          font-size: var(--text-lg);
-        }
-
-        .pipeline-arrow {
           font-size: var(--text-lg);
         }
       }
@@ -389,7 +345,7 @@
         <h1 class="composer-title">Find the right provider</h1>
         <p class="composer-subtitle">
           Describe what you need in plain language. Your search is private and
-          encrypted.
+          secure.
         </p>
 
         <form>
@@ -401,60 +357,41 @@
             ></textarea>
           </div>
 
-          <div class="pii-filter-feedback">
-            <span class="pii-filter-label">we excluded:</span>
-            <span class="pii-excluded-item">✕ John (name detected)</span>
-            <span class="pii-excluded-item"
-              >✕ john@email.com (email detected)</span
-            >
+          <div class="privacy-feedback">
+            <span class="privacy-feedback-label">We kept private:</span>
+            <span class="privacy-kept-item">✓ John (name)</span>
+            <span class="privacy-kept-item">✓ john@email.com (contact)</span>
           </div>
 
-          <div class="badges-row">
-            <span class="badge badge-safety"
-              >✓ Content checked for policy compliance</span
-            >
-            <span class="badge badge-e2ee"
-              >🔒 Your search is encrypted end-to-end</span
-            >
-          </div>
+          <div class="trust-badge">✓ Content checked for policy compliance</div>
 
           <button type="submit" class="btn-search">Search providers</button>
         </form>
 
-        <div class="no-pii-indicator">
+        <div class="privacy-note">
           <p>
-            <strong>No PII leaves your device.</strong> Names, emails, and
-            contacts are filtered before search.
+            <strong>Your personal details stay private.</strong> Names and
+            contact info are never shared in searches.
           </p>
         </div>
       </section>
 
-      <section class="pipeline-section">
-        <h2 class="pipeline-title">How your search works</h2>
-        <div class="pipeline-flow">
-          <div class="pipeline-step">
-            <div class="pipeline-step-icon">✍️</div>
-            <span class="pipeline-step-label">You type</span>
+      <section class="trust-section">
+        <h2 class="trust-title">Your search is protected</h2>
+        <div class="trust-features">
+          <div class="trust-feature">
+            <div class="trust-feature-icon">✍️</div>
+            <span class="trust-feature-label">Your words</span>
           </div>
-          <span class="pipeline-arrow">→</span>
-          <div class="pipeline-step">
-            <div class="pipeline-step-icon">🛡️</div>
-            <span class="pipeline-step-label">PII filtered</span>
+          <span class="trust-arrow">→</span>
+          <div class="trust-feature">
+            <div class="trust-feature-icon">🛡️</div>
+            <span class="trust-feature-label">Protected</span>
           </div>
-          <span class="pipeline-arrow">→</span>
-          <div class="pipeline-step">
-            <div class="pipeline-step-icon">🔢</div>
-            <span class="pipeline-step-label">Embedded</span>
-          </div>
-          <span class="pipeline-arrow">→</span>
-          <div class="pipeline-step">
-            <div class="pipeline-step-icon">🔐</div>
-            <span class="pipeline-step-label">Encrypted</span>
-          </div>
-          <span class="pipeline-arrow">→</span>
-          <div class="pipeline-step">
-            <div class="pipeline-step-icon">☁️</div>
-            <span class="pipeline-step-label">Sent to server</span>
+          <span class="trust-arrow">→</span>
+          <div class="trust-feature">
+            <div class="trust-feature-icon">☁️</div>
+            <span class="trust-feature-label">Private search</span>
           </div>
         </div>
       </section>

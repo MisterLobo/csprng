@@ -15,8 +15,7 @@
         --color-success: #10b981;
         --color-warning: #f59e0b;
         --color-error: #ef4444;
-        --color-e2ee: #7c3aed;
-        --color-pii-filtered: #059669;
+        --color-private: #059669;
         --space-4: 1rem;
         --space-6: 1.5rem;
         --space-8: 2rem;
@@ -103,12 +102,12 @@
         align-items: center;
         gap: var(--space-3);
         padding: var(--space-3) var(--space-4);
-        background: rgba(124, 58, 237, 0.08);
-        border: 1px solid rgba(124, 58, 237, 0.2);
+        background: rgba(5, 150, 105, 0.08);
+        border: 1px solid rgba(5, 150, 105, 0.2);
         border-radius: var(--radius-md);
         margin-bottom: var(--space-6);
         font-size: var(--text-sm);
-        color: var(--color-e2ee);
+        color: var(--color-private);
       }
 
       .privacy-banner-icon {
@@ -201,16 +200,16 @@
         font-size: var(--text-sm);
       }
 
-      .e2ee-badge {
+      .private-badge {
         display: inline-flex;
         align-items: center;
         gap: var(--space-1);
         padding: var(--space-1) var(--space-3);
-        background: rgba(124, 58, 237, 0.1);
-        border: 1px solid rgba(124, 58, 237, 0.3);
+        background: rgba(5, 150, 105, 0.1);
+        border: 1px solid rgba(5, 150, 105, 0.3);
         border-radius: var(--radius-full);
         font-size: var(--text-sm);
-        color: var(--color-e2ee);
+        color: var(--color-private);
       }
 
       /* Prior Sessions Badge */
@@ -332,17 +331,17 @@
         font-size: var(--text-sm);
       }
 
-      .calendar-encrypted-note {
+      .calendar-private-note {
         display: flex;
         align-items: center;
         gap: var(--space-2);
         padding: var(--space-2) var(--space-3);
-        background: rgba(124, 58, 237, 0.05);
-        border: 1px solid rgba(124, 58, 237, 0.15);
+        background: rgba(5, 150, 105, 0.05);
+        border: 1px solid rgba(5, 150, 105, 0.15);
         border-radius: var(--radius-md);
         margin-bottom: var(--space-3);
         font-size: var(--text-sm);
-        color: var(--color-e2ee);
+        color: var(--color-private);
       }
 
       .calendar-grid {
@@ -394,9 +393,9 @@
         cursor: not-allowed;
       }
 
-      .calendar-day.encrypted {
-        background: rgba(124, 58, 237, 0.05);
-        color: var(--color-e2ee);
+      .calendar-day.private {
+        background: rgba(5, 150, 105, 0.05);
+        color: var(--color-private);
       }
 
       .calendar-legend {
@@ -428,8 +427,8 @@
         background: var(--color-border);
       }
 
-      .legend-dot.encrypted {
-        background: var(--color-e2ee);
+      .legend-dot.private {
+        background: var(--color-private);
       }
 
       /* Reviews */
@@ -530,9 +529,9 @@
         color: var(--color-text-muted);
       }
 
-      .cta-e2ee {
+      .cta-private {
         font-size: var(--text-sm);
-        color: var(--color-e2ee);
+        color: var(--color-private);
         display: flex;
         align-items: center;
         gap: var(--space-1);
@@ -610,8 +609,7 @@
       <div class="privacy-banner">
         <span class="privacy-banner-icon">🔒</span>
         <span
-          >This profile is encrypted with your session key. Only you can view
-          it.</span
+          >Your information is protected. Only you can view this profile.</span
         >
       </div>
 
@@ -630,7 +628,7 @@
               <span class="rating-text">4.9</span>
               <span class="rating-count">(47 reviews)</span>
             </div>
-            <div class="e2ee-badge">🔒 E2EE Verified</div>
+            <div class="private-badge">🔒 Private</div>
             <div class="prior-sessions">🔗 3 prior sessions</div>
           </div>
         </div>
@@ -693,8 +691,8 @@
 
       <section class="section">
         <h2 class="section-title">Availability</h2>
-        <div class="calendar-encrypted-note">
-          🔐 Calendar slots are encrypted — only visible to you
+        <div class="calendar-private-note">
+          🔒 Your calendar is private — only visible to you
         </div>
         <div class="calendar-header">
           <span class="calendar-title">October 2026</span>
@@ -714,40 +712,40 @@
 
           <div class="calendar-day empty"></div>
           <div class="calendar-day empty"></div>
-          <div class="calendar-day encrypted">1</div>
-          <div class="calendar-day encrypted">2</div>
-          <div class="calendar-day encrypted">3</div>
+          <div class="calendar-day private">1</div>
+          <div class="calendar-day private">2</div>
+          <div class="calendar-day private">3</div>
           <div class="calendar-day unavailable">4</div>
           <div class="calendar-day unavailable">5</div>
 
           <div class="calendar-day unavailable">6</div>
-          <div class="calendar-day encrypted">7</div>
-          <div class="calendar-day encrypted">8</div>
-          <div class="calendar-day encrypted">9</div>
-          <div class="calendar-day encrypted">10</div>
+          <div class="calendar-day private">7</div>
+          <div class="calendar-day private">8</div>
+          <div class="calendar-day private">9</div>
+          <div class="calendar-day private">10</div>
           <div class="calendar-day available">11</div>
           <div class="calendar-day unavailable">12</div>
 
           <div class="calendar-day unavailable">13</div>
-          <div class="calendar-day encrypted">14</div>
-          <div class="calendar-day encrypted">15</div>
-          <div class="calendar-day encrypted">16</div>
+          <div class="calendar-day private">14</div>
+          <div class="calendar-day private">15</div>
+          <div class="calendar-day private">16</div>
           <div class="calendar-day available">17</div>
           <div class="calendar-day unavailable">18</div>
           <div class="calendar-day unavailable">19</div>
 
           <div class="calendar-day unavailable">20</div>
-          <div class="calendar-day encrypted">21</div>
-          <div class="calendar-day encrypted">22</div>
-          <div class="calendar-day encrypted">23</div>
-          <div class="calendar-day encrypted">24</div>
+          <div class="calendar-day private">21</div>
+          <div class="calendar-day private">22</div>
+          <div class="calendar-day private">23</div>
+          <div class="calendar-day private">24</div>
           <div class="calendar-day available">25</div>
           <div class="calendar-day unavailable">26</div>
 
           <div class="calendar-day unavailable">27</div>
-          <div class="calendar-day encrypted">28</div>
-          <div class="calendar-day encrypted">29</div>
-          <div class="calendar-day encrypted">30</div>
+          <div class="calendar-day private">28</div>
+          <div class="calendar-day private">29</div>
+          <div class="calendar-day private">30</div>
           <div class="calendar-day empty"></div>
           <div class="calendar-day empty"></div>
           <div class="calendar-day empty"></div>
@@ -762,8 +760,8 @@
             Unavailable
           </div>
           <div class="legend-item">
-            <span class="legend-dot encrypted"></span>
-            Encrypted slot
+            <span class="legend-dot private"></span>
+            Private slot
           </div>
         </div>
       </section>
@@ -803,7 +801,7 @@
             </div>
             <div class="review-rating">★★★★★</div>
             <p class="review-text">
-              Great experience. The encrypted booking made me feel secure. The
+              Great experience. The private booking made me feel secure. The
               session was productive and I learned so much about the Latin
               mathematical terminology.
             </p>
@@ -836,7 +834,7 @@
     <div class="cta-bar">
       <div class="cta-info">
         <div class="cta-price">$65<span>/session</span></div>
-        <div class="cta-e2ee">🔒 Encrypted booking</div>
+        <div class="cta-private">🔒 Secure booking</div>
       </div>
       <a href="booking-flow.html" class="btn btn-primary">Book now</a>
     </div>
