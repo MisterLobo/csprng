@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** testing, core, ci
-- **Status:** in-progress
+- **Status:** done
 - **Responsible agent:** Supervisor
 - **Created:** 2026-09-06
 - **Linked sessions:** `docs/sessions/2026-09-06.md`
