@@ -6,7 +6,7 @@
 
 ## Context
 
-The platform is multi-tenant with independent service providers and their consumers. Tenant isolation must be enforced at every read path — not optional, not best-effort. One missing `tenant_id` predicate is a data-breach class incident. This ADR records the enforcement model: where RBAC applies, where RLS applies, and the hard boundary between them.
+The platform is multi-tenant with independent service providers and their consumers. Tenant isolation must be enforced at every read path — not optional, not best-effort. One missing `tenant_id` predicate is a data-breach class incident. This ADR records the enforcement model: where RBAC applies, where schema isolation applies, and the hard boundary between them.
 
 ## Two-Layer Enforcement
 
@@ -21,40 +21,52 @@ Roles:
 - `provider` — Service provider; manages own bookings, sessions, earnings
 - `consumer` — Service consumer; accesses own bookings, preferences, history
 
-### RLS — Row-Level Security (Postgres)
+### Schema-Per-Tenant Isolation (Postgres)
 
-Enforced at the **database layer** as the last line of defense. Even if a service is misconfigured or a bug bypasses the API-layer checks, RLS blocks cross-tenant data access at the storage level.
+Enforced at the **database layer** as the last line of defense. Each tenant has its own Postgres schema (e.g., `tenant_{tid}`, `ind_{provider_id}`). The schema IS the isolation boundary — no `tenant_id` column, no RLS policies needed.
 
-**RLS is not optional and cannot be bypassed by any service account.**
+**Schema isolation cannot be bypassed by application code.**
 
-## RLS Implementation Pattern
-
-Every tenant-scoped table includes a `kid` column. RLS policies are defined as:
+## Schema-Per-Tenant Implementation Pattern
 
 ```sql
-ALTER TABLE booking ENABLE ROW LEVEL SECURITY;
-CREATE POLICY booking_tenant_isolation ON booking
-  USING (kid = current_setting('app.current_tenant')::uuid);
+-- Per-tenant schema setup (run once per new tenant)
+CREATE SCHEMA tenant_t9f3k;
+
+-- Tenant-scoped tables live inside the tenant schema
+-- No tenant_id column — schema is the isolation boundary
+CREATE TABLE tenant_t9f3k.bookings (
+    id          UUID PRIMARY KEY,
+    org_id      TEXT NOT NULL,
+    consumer_id TEXT NOT NULL,
+    provider_id TEXT NOT NULL,
+    session_id  UUID NOT NULL,
+    status      TEXT NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Shared/platform tables live in public schema
+CREATE TABLE public.platform_config (...);
 ```
 
-The `app.current_tenant` session variable is set by the application (not the client) after token validation, using `SET LOCAL` within each transaction:
+Application sets `search_path` at connection or transaction start:
 
-```sql
-SET LOCAL app.current_tenant = 'kid-uuid-here';
--- all subsequent queries on RLS-protected tables are automatically filtered
+```go
+// Set per-connection or per-transaction
+conn.SetVar("search_path", "tenant_t9f3k")
 ```
 
-The `SET LOCAL` pattern ensures the setting lives only for the duration of the transaction — no accidental tenant context leakage between requests.
+PgBouncer transaction-mode pooling requires `SET search_path` before the first query of each transaction, not at connection acquisition.
 
 ## Independent Provider Isolation
 
-Independent providers (B2) operate under their own `kid`. Their data is stored in the same tables as platform tenants, isolated by `kid`. No cross-`kid` joins, no cross-`kid` visibility.
+Independent providers get their own schema (`ind_{provider_id}`). Their data is isolated structurally — no `kid` column, no cross-schema visibility. This keeps independent providers separate from org-based tenants.
 
-`org_id` column uses a type-tagged namespace: `provider:{id}` for independent providers, plain `kid` for platform tenants.
+`org_id` uses a type-tagged namespace: `provider:{id}` for independent providers stored within their schema.
 
 ## Graph DB Isolation (Apache AGE)
 
-The relation graph uses per-tenant **named graphs** (`kid_{tenant_id}`) rather than label-based filtering. openCypher queries are scoped to the named graph for the authenticated `kid`. RLS policies apply to AGE vertex/edge tables via standard Postgres RLS on the backing tables.
+The relation graph uses per-tenant **named graphs** (`kid_{tenant_id}`) — orthogonal to the relational schema pattern. AGE named graphs are an additional abstraction for the graph data model. The AGE backing tables live in the tenant's schema; graph queries are scoped to the tenant's named graph.
 
 ## Session Key Isolation
 
@@ -64,31 +76,30 @@ Session keys (L1 client-held, server never sees plaintext) are identified by `ki
 - Key metadata (creation timestamp, key flags)
 - Never the key material itself
 
-Access to session key metadata is via the standard `kid` filter — same RLS enforcement as data tables.
+Access to session key metadata is via the standard schema isolation — same pattern as data tables.
 
 ## Enforcement Flow
 
 1. Client presents OIDC token (short-lived, verified by Keycloak)
 2. Gateway extracts `kid` from token, validates role claims
-3. Gateway sets `app.current_tenant` session variable via `SET LOCAL` before each transaction
-4. All Postgres queries on RLS-protected tables are automatically filtered by `kid`
-5. If `app.current_tenant` is missing or tampered, queries return zero rows (not errors — no data leak)
-6. Audit log records every `kid`-scoped operation
+3. Gateway passes `kid` in request context to G (Go) data services
+4. G sets `search_path = 'tenant_{kid}'` at transaction start
+5. All queries execute inside the tenant schema — no cross-tenant data possible
+6. Audit log records every operation with `kid` context
+
+## Alternatives Rejected
+
+| Alternative                                       | Reason Rejected                                                                                       |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| RLS with `tenant_id` column + `current_setting()` | Single bug = missing `WHERE tenant_id = ?` = data breach; relying on policy correctness at query time |
+| Schema-per-tenant with RLS on shared tables       | Schema isolation is already sufficient; adding RLS adds complexity without benefit                    |
+| Connection per tenant (connection pool per `kid`) | PgBouncer handles multiplexing; per-tenant connections would exhaust pool                             |
+| Label-based filtering in Neo4j                    | Separate graph DB adds ops burden; Apache AGE shares Percona schema isolation                         |
 
 ## Deferred
 
 - Platform admin cross-tenant access pattern (emergency break-glass with dual-control)
-- PgBouncer vs native pooler for connection management with `SET LOCAL`
-
-## Alternatives Rejected
-
-| Alternative                                       | Reason Rejected                                                                       |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| Application-layer filtering only (no RLS)         | Single bug = cross-tenant data access; RLS is defense-in-depth                        |
-| Schema-per-tenant                                 | Operational complexity at scale; same Postgres instance with RLS is sufficient        |
-| Label-based filtering in Neo4j                    | Separate graph DB adds ops burden; Apache AGE shares Percona RLS                      |
-| `current_setting()` without `SET LOCAL`           | Global session setting persists across requests; `SET LOCAL` required per-transaction |
-| Connection per tenant (connection pool per `kid`) | PgBouncer handles multiplexing; per-tenant connections would exhaust pool             |
+- PgBouncer transaction-mode pooling with `SET search_path` (must happen before first query in tx)
 
 ## References
 

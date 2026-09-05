@@ -149,19 +149,37 @@ Ansible playbooks for bare-metal deployment.
 
 ## 5. Data Isolation
 
-Single-tenant deployment still uses **logical isolation** via `tenant_id`:
+Single-tenant deployment uses **schema-per-tenant isolation** — the same pattern as multi-tenant:
 
-| Layer    | Isolation Mechanism                  |
-| -------- | ------------------------------------ |
-| API      | `tenant_id` in every request header  |
-| Database | `tenant_id` in every query predicate |
-| Cache    | tenant-scoped key namespaces         |
-| Queue    | tenant-scoped topic partitions       |
-| Logs     | `tenant_id` in OTel baggage          |
+| Layer    | Isolation Mechanism                          |
+| -------- | -------------------------------------------- |
+| API      | tenant schema set from verified session      |
+| Database | `search_path = tenant_{tid}` per transaction |
+| Cache    | tenant-scoped key namespaces                 |
+| Queue    | tenant-scoped topic partitions               |
+| Logs     | `kid` in OTel baggage                        |
 
 ### Key Difference from Multi-Tenant
 
-In multi-tenant, one Postgres cluster serves many tenants. In single-tenant, one Postgres cluster serves one tenant — but the **code path is identical**. The `tenant_id` field is still present and enforced.
+In multi-tenant, one Postgres cluster serves many tenants — each tenant has its own schema (`tenant_{tid}`). In single-tenant, one Postgres cluster serves one tenant — the schema is still `tenant_{tid}` but only one exists. The **code path is identical**. Shared tables (platform config, audit, Keycloak data) live in the `public` schema.
+
+### Schema Layout
+
+```
+Postgres (one instance, all tenants share)
+├── public                  # shared platform tables
+│   ├── platform_config
+│   ├── audit_log
+│   └── keycloak_data
+├── tenant_t9f3k           # one per tenant
+│   ├── bookings
+│   ├── sessions
+│   ├── providers
+│   ├── consumers
+│   └── ...
+└── ind_alice123           # one per independent provider
+    └── ...
+```
 
 ---
 

@@ -161,13 +161,13 @@ Ownership of data stores is tenant-scoped:
 
 **Stage 2 — Schedule/Availability (G — Go, tenant-scoped).** Filters candidates by whether they have an available slot matching the requested time window. Carries the same tenant predicate through to availability slots.
 
-**Stage 3 — Graph / Relation (R — Rust).** Enriches the candidates that survived Stages 1 and 2 with structured relationship data from the graph DB. The graph query is over the available-slot providers — not a new search over all providers. For each surviving candidate, the graph is queried for the consumer's relationship data with that specific provider: prior bookings, session history, explicit opt-in preferences. The graph DB is tenant-partitioned; all reads are filtered by tenant_id. The search query (raw or filtered) is never stored in or used as input to the graph DB.
+**Stage 3 — Graph / Relation (R — Rust).** Enriches the candidates that survived Stages 1 and 2 with structured relationship data from the graph DB. The graph query is over the available-slot providers — not a new search over all providers. For each surviving candidate, the graph is queried for the consumer's relationship data with that specific provider: prior bookings, session history, explicit opt-in preferences. The graph DB is scoped to the tenant via AGE named graph; all reads are scoped to the authenticated tenant's named graph. The search query (raw or filtered) is never stored in or used as input to the graph DB.
 
 **Stage 4 — Ranking by EST (P — Python).** First-pass ranking by explicit signals the consumer has opted into: prior relationship with a provider, saved/favorited providers, explicit preference settings, org membership. EST scores are computed from the consumer's own structured data, not from behavioral inference.
 
 **Stage 5 — Ranking by Core (G — Go, tenant-scoped, pure logic).** Final ranking by core rubric criteria: relevance (semantic + lexical match), availability fit (time-window coverage, slot proximity), trust signals (rating, completion rate, credentials), compliance (licensed in jurisdiction, KYC status), safety (no negative edges), diversity (deliberate result diversification), and tenant policy (org-level allow/deny lists, white-label weighting). This is pure logic — no AI, no ML, no inference model. Rubric weights are versioned, tenant-overridable, and logged. Owned by G.
 
-**Stage 6 — Audit log (G — Go, tenant-scoped).** Records tenant_id, envelope hash, candidate IDs at each stage boundary, rubric version, EST score components, and final ranked IDs.
+**Stage 6 — Audit log (G — Go, tenant-scoped).** Records tenant schema, envelope hash, candidate IDs at each stage boundary, rubric version, EST score components, and final ranked IDs.
 
 **Stage 7 — Encrypted result (G — Go → N — NestJS → client).** G produces the final ranked list, which passes through N (API Gateway) as the routing boundary en route to the client. The result is encrypted under the consumer's session key before passing through N. Metadata (candidate count, rank positions) is tenant-scoped before encryption. Owned by G.
 
@@ -175,10 +175,10 @@ Ownership of data stores is tenant-scoped:
 
 Tenant scoping is not one rule; it is a rule that must hold at every stage:
 
-- API entry: `tenant_id` from verified session, never request-controlled.
-- Vector index: per-tenant or tenant-partitioned with pre-filter, never shared with post-filter.
-- Schedule filter: `slot.tenant_visibility ⊇ tenant_id`, indexed on `(tenant_id, provider_id, time_range)`.
-- Relation enrichment: every edge stamped at write time, every read filters on it.
+- API entry: tenant schema from verified session, never request-controlled.
+- Vector index: per-tenant schema or tenant-partitioned with pre-filter, never shared with post-filter.
+- Schedule filter: slot data in tenant schema; availability indexed on `(provider_id, time_range)`.
+- Relation enrichment: every edge in tenant's AGE named graph; every read scoped to tenant's named graph.
 - Rubric: overrides keyed on `tenant_id`, never default-applied across tenants.
 - Audit log: every record carries `tenant_id`, reads are tenant-scoped.
 - Cache: keyed on `(tenant_id, envelope_hash, rubric_version)`, never on `query_hash` alone.
@@ -276,6 +276,6 @@ Rubric weights live in a versioned config / feature store. The version used at r
 - **Resolved:** Relation-graph storage — Apache AGE (Postgres extension, Apache-2.0). Per-tenant named graphs (`kid_{id}`); openCypher queries; shares Percona instance with TDE/RLS/pgvector. Neo4j rejected (separate service, GPLv3, extra ops). Deferred: edge schema, feature-store key shape, opt-in preferences model.
 - **Deferred to discovery ADR:** Rubric construction — versioned config shape, feature-store integration, per-tenant override mechanism, cold-start fallback path, explainability payload format.
 - **Deferred to discovery ADR:** Ranking-side privacy mechanisms — score-band shuffling, calibrated noise, aggregation thresholds, set-membership inference mitigations. Quantified trade-offs against ranking utility.
-- **Deferred to discovery ADR:** Audit log shape — what fields ship, retention per vertical and per regulation, opt-in analytics mode for product teams that needs consumer-side consent.
+- **Resolved:** Audit log shape — see `audit-trails.md`. Records include: envelope hash, stage name, candidates in/out counts, rubric version. Never includes: raw NL query, PII, key bytes, wrapped DEKs. Retention per tenant config and regulation (PCI-DSS 1yr, GDPR 3yr, platform default 7yr).
 - **Deferred to discovery ADR:** On-device compute distribution and graceful degradation — low-end mobile budget, browser support matrix, fallback paths for unsupported environments.
 - **Deferred to discovery ADR:** Voice input plug-in shape — on-device STT distribution, STT-to-tokenizer hand-off, safety filter applicability to transcribed text, transparent feedback surface.

@@ -9,10 +9,10 @@
 
 The platform enforces two complementary access control models:
 
-| Model    | Scope                                     | Enforced by                 | Purpose                           |
-| -------- | ----------------------------------------- | --------------------------- | --------------------------------- |
-| **RBAC** | Role + permissions within a tenant        | Keycloak + application code | Who can do what                   |
-| **RLS**  | Row-level tenant partitioning in Postgres | Postgres policies           | Tenant A never sees Tenant B data |
+| Model    | Scope                                             | Enforced by                    | Purpose                           |
+| -------- | ------------------------------------------------- | ------------------------------ | --------------------------------- |
+| **RBAC** | Role + permissions within a tenant                | Keycloak + application code    | Who can do what                   |
+| **RLS**  | Schema-per-tenant tenant partitioning in Postgres | Postgres schemas + search_path | Tenant A never sees Tenant B data |
 
 Both models work together: RBAC governs _actions_; RLS governs _data visibility_.
 
@@ -65,18 +65,18 @@ When Keycloak lands:
 | ------------------ | --------------------------------------- |
 | API route access   | N (NestJS gateway) validates JWT claims |
 | Service-to-service | mTLS + NATS subject authorization       |
-| Data access        | RLS in Postgres (automatic)             |
+| Data access        | Postgres schema isolation (automatic)   |
 | Admin operations   | Keycloak RBAC + application code check  |
 
 ---
 
-## 3. RLS — Row-Level Security
+## 3. RLS — Schema-Per-Tenant Isolation
 
 ### 3.1 Design Principle
 
 **No Postgres query can accidentally return data from another tenant.**
 
-Every table that stores tenant-scoped data implements RLS policies that enforce `tenant_id` partitioning.
+Every tenant has its own Postgres schema (e.g., `tenant_t9f3k`). The schema IS the tenant boundary — not a `tenant_id` column. There is no `tenant_id` column on tenant-scoped tables; isolation is structural, not policy-based.
 
 ### 3.2 Key Forms
 
@@ -92,61 +92,69 @@ consumer_id = individual consumer
 session_id  = booking/session identifier
 ```
 
-### 3.3 RLS Policy Pattern
+### 3.3 Schema-Per-Tenant Pattern
 
-Every tenant-scoped table follows this pattern:
+Each tenant gets its own Postgres schema. Application sets `search_path` to the tenant's schema:
 
 ```sql
--- Create table with tenant column
-CREATE TABLE bookings (
+-- Per-tenant schema setup (run once per new tenant)
+CREATE SCHEMA tenant_t9f3k;
+
+-- Tables live inside the tenant schema — no tenant_id column
+CREATE TABLE tenant_t9f3k.bookings (
     id          UUID PRIMARY KEY,
-    tenant_id   TEXT NOT NULL,
     org_id      TEXT NOT NULL,
     consumer_id TEXT NOT NULL,
     provider_id TEXT NOT NULL,
     session_id  UUID NOT NULL,
     status      TEXT NOT NULL,
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
     -- ... other columns
 );
 
--- Enable RLS
-ALTER TABLE bookings ENABLE ROW LEVEL SECURITY;
-
--- Policy: rows visible only to their tenant
-CREATE POLICY tenant_isolation ON bookings
-    USING (tenant_id = current_setting('app.current_tenant')::text);
-
--- Application sets current tenant per-session
-SET app.current_tenant = 't_9f3k';
+-- No RLS needed — schema is the isolation boundary
 ```
 
-### 3.4 Multi-Tenant vs Single-Tenant Deployment
-
-| Mode                          | RLS Behavior                                                      |
-| ----------------------------- | ----------------------------------------------------------------- |
-| **Multi-tenant SaaS**         | One Postgres cluster, RLS enforces tenant isolation per row       |
-| **Single-tenant self-hosted** | One Postgres per deployment, RLS still active but only one tenant |
-
-Single-tenant RLS is still enforced — it's identical code, just one tenant.
-
-### 3.5 Connection Pool Setting
-
-G (Go) sets `app.current_tenant` via connection pooler (PgBouncer or native):
+Application sets `search_path` at connection time:
 
 ```go
 // Per-request tenant context set on acquired connection
-conn.SetVar("current_tenant", tenantID)
+conn.SetVar("search_path", "tenant_t9f3k")
+// All queries now execute inside tenant_t9f3k schema
 ```
 
-### 3.6 Graph DB (R — Rust)
+All tenant-scoped tables are in the tenant schema. Shared/platform tables live in `public`.
 
-R holds the **relation graph** for search enrichment via **Apache AGE** (Postgres extension, Apache-2.0). Graph DB isolation:
+### 3.4 Schema Naming
 
-- Per-tenant **named graphs** (`kid_{tenant_id}`), not shared schemas
-- Query predicates always include `tenant_id`
-- RLS policies apply to graph vertex/edge tables via standard Postgres RLS
-- Apache AGE shares the Percona instance — same TDE, same backup, same connection pool
+| Tenant type          | Schema name pattern |
+| -------------------- | ------------------- |
+| Platform tenant      | `tenant_{tid}`      |
+| Independent provider | `ind_{provider_id}` |
+
+### 3.5 Multi-Tenant vs Single-Tenant Deployment
+
+| Mode                          | Isolation Behavior                                     |
+| ----------------------------- | ------------------------------------------------------ |
+| **Multi-tenant SaaS**         | One Postgres cluster, each tenant in its own schema    |
+| **Single-tenant self-hosted** | One Postgres per deployment, one schema per deployment |
+
+Single-tenant deployment is identical code path — just one schema instead of many.
+
+### 3.6 Connection Pool Setting
+
+G (Go) sets `search_path` via connection pooler (PgBouncer or native):
+
+```go
+// Per-request tenant context set on acquired connection
+conn.SetVar("search_path", "tenant_t9f3k")
+```
+
+`search_path` is set per-connection, not per-transaction. PgBouncer transaction-mode pooling requires setting `search_path` at the start of each transaction (before the first query), not at connection acquisition.
+
+### 3.7 Graph DB (R — Rust)
+
+Apache AGE uses per-tenant **named graphs** (`kid_{tenant_id}`). This is orthogonal to the schema-per-tenant pattern — the AGE named graph is an additional abstraction layer for the graph data model, separate from the relational schema isolation.
 
 ---
 
@@ -161,46 +169,38 @@ Client -> N (NestJS gateway)
   -> pass in request context
   -> G (Go) data services
     -> acquire connection from pool
-    -> SET app.current_tenant = tenant_id
-    -> execute query (RLS filters automatically)
+    -> SET search_path = 'tenant_{tenant_id}'
+    -> execute query (schema-scoped automatically)
     -> return response
 ```
 
 ### 4.2 Cross-Tenant Protection
 
-| Attack Vector                    | Protection                                    |
-| -------------------------------- | --------------------------------------------- |
-| SQL injection bypassing app code | RLS enforces tenant_id regardless of query    |
-| Missing WHERE clause             | RLS silently filters — no data leak           |
-| Service compromise               | Attacker sees only current_tenant's data      |
-| Internal malicious actor         | RLS + audit logging + dual-control ceremonies |
+| Attack Vector                    | Protection                                              |
+| -------------------------------- | ------------------------------------------------------- |
+| SQL injection bypassing app code | Schema isolation — wrong schema = table doesn't exist   |
+| Missing WHERE clause             | Schema scope — queries hit only current tenant's schema |
+| Service compromise               | Attacker sees only current schema's data                |
+| Internal malicious actor         | Schema isolation + audit logging + dual-control         |
 
 ---
 
 ## 5. Tenant Scoping Rules
 
-| Resource          | Required Scoping                             |
-| ----------------- | -------------------------------------------- |
-| Bookings          | `tenant_id` + `consumer_id` or `provider_id` |
-| Sessions          | `tenant_id` + `session_id`                   |
-| Providers         | `tenant_id` + `org_id` or `provider_id`      |
-| Consumers         | `tenant_id` + `consumer_id`                  |
-| Org settings      | `tenant_id` + `org_id`                       |
-| Platform settings | B1 admin role required                       |
+| Resource          | Required Scoping                              |
+| ----------------- | --------------------------------------------- |
+| Bookings          | `schema.bookings` (implicit from search_path) |
+| Sessions          | `schema.sessions`                             |
+| Providers         | `schema.providers` + `org_id`                 |
+| Consumers         | `schema.consumers`                            |
+| Org settings      | `schema.org_settings`                         |
+| Platform settings | B1 admin role required (public schema)        |
 
 ---
 
 ## 6. Independent Providers
 
-Independent providers have `org_id = provider:{provider_id}`:
-
-```sql
--- Independent provider scoping
-WHERE org_id = 'provider:alice_123'
-  AND tenant_id = 't_9f3k'
-```
-
-This keeps independent providers isolated in queries while allowing org-employed providers to belong to their organization.
+Independent providers have `org_id = provider:{provider_id}` and their own schema `ind_{provider_id}`. This keeps independent providers isolated from org-based tenants while sharing no data.
 
 ---
 
@@ -208,22 +208,9 @@ This keeps independent providers isolated in queries while allowing org-employed
 
 > The following items are deferred:
 
-| #   | Item                                          | Owner | Blocking | Notes                                                                                                                                                                          |
-| --- | --------------------------------------------- | ----- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 1   | Keycloak role mapping for B2 orgs             | G     | No       | Phase 2 integration                                                                                                                                                            |
-| 2   | PgBouncer vs native pooler for tenant context | G     | No       | Connection pool decision                                                                                                                                                       |
-| 3   | Graph DB RLS implementation                   | R     | No       | Apache AGE (Postgres extension) — resolved: single DB, per-tenant named graphs, openCypher, shares Percona infra/TDE/RLS. Neo4j rejected (separate service, GPLv3, extra ops). |
-| 4   | Cross-tenant audit log design                 | G     | No       | Who accessed what, when                                                                                                                                                        |
-
----
-
-## 8. Summary
-
-1. **RBAC** — Keycloak (phase 2) + application code; roles scoped per tenant; independent providers have pseudo-org IDs.
-2. **RLS** — Postgres policies enforce `tenant_id` on every row; automatic, cannot be bypassed by application code.
-3. **Enforcement** — G sets `current_tenant` per connection; RLS silently filters; no cross-tenant data leak possible.
-4. **Independent providers** — `org_id = provider:{id}` pattern isolates them while keeping query patterns uniform.
-
----
-
-_Last updated: 2026-09-05_
+| #   | Item                                       | Owner | Blocking | Notes                                                                                          |
+| --- | ------------------------------------------ | ----- | -------- | ---------------------------------------------------------------------------------------------- |
+| 1   | Keycloak role mapping for B2 orgs          | G     | No       | Phase 2 integration                                                                            |
+| 2   | PgBouncer vs native pooler for search_path | G     | No       | Transaction-mode pooling requires SET before tx                                                |
+| 3   | Graph DB RLS implementation                | R     | No       | Apache AGE — resolved: per-tenant named graphs                                                 |
+| 4   | Cross-tenant audit log design              | G     | No       | Resolved: see audit-trails.md — break-glass dual-control, self-audit of access, signed records |
