@@ -59,7 +59,7 @@ Repo reality: `@csprng/web` (Next.js) + `@csprng/web-e2e` (Playwright) exist; CS
 
 ### G — Data and domain (Go 1.23+)
 
-- Pick: Go toolchain with `net/http` + **Bun ORM** (code-first model, SQL migrations), OpenBao and NATS clients, OTel SDK; static binaries in self-hosted images. Why: owns data, authority, business logic, payments per letter; Bun ORM fits Postgres TDE volumes with explicit envelope discipline; static binaries simplify images.
+- Pick: Go toolchain with **Fiber** (web framework) + **Bun ORM** (code-first model, SQL migrations), OpenBao and NATS clients, OTel SDK; static binaries in self-hosted images. Why: owns data, authority, business logic, payments per letter; Fiber gives Express-like ergonomics over stdlib `net/http` with high performance; Bun ORM fits Postgres TDE volumes with explicit envelope discipline; static binaries simplify images.
 - Resilience: `sony/gobreaker` (circuit breaker, MIT), `cenk/backoff` (retry with exponential backoff, MIT), `golang.org/x/time/rate` (token-bucket rate limiting, BSD-3-Clause stdlib). Why: explicit failure modes; composable with stdlib `net/http`; no magic middleware.
 - Logging: **Option A (current):** `log/slog` (stdlib) — no extra deps, OTel-compatible. **Option B (alternative):** `zap` (MIT) — ultra-fast, zero allocations, battle-tested. Pick based on performance needs.
 - Versions: `go.mod`/`go.sum` pinned with Renovate; hard pins only where verified. Rejected: managed-database-only drivers (no self-hosted story).
