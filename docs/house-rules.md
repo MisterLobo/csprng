@@ -1,0 +1,69 @@
+# House Rules
+
+Core operating principles and forbidden rules for all agents.
+
+## Positive Rules
+
+### Supervisor
+
+- Only acts when: no appropriate agent exists, explicit/direct instruction from user, or general cross-cutting tasks
+- Otherwise delegates to specialized agent
+
+### All Agents
+
+- Ticket-first: always check `docs/tickets/` before starting work
+- Record decisions with reasoning in ticket Decision log
+- Team lead owns ticket close — includes commit SHAs for reference
+- PM owns ticket index — maintains accuracy, statuses, sequencing
+- QA gate: Dev writes code → Testing agent runs tests → QA runs `go vet` → Done if passed
+- License-first: verify OSS license before adopting any tool
+- Research evidence: link references for every material claim
+- Never commit code that fails `go vet`
+- No ticket marked done until 100% ACs met
+- Commit atomically: one logical change per commit, scoped to the change
+- Never commit another agent's scope
+- Session end: append to `docs/sessions/YYYY-MM-DD.md`
+
+### Team Leads
+
+- Own ticket close: verify all ACs met, all commits made, include commit SHAs
+
+### Team Doc Agent
+
+- Commits include commit SHA in docs for traceability
+
+---
+
+## Forbidden Rules
+
+### Never do these
+
+| Forbidden                                                                | Reason                                                  |
+| ------------------------------------------------------------------------ | ------------------------------------------------------- |
+| **Never run `sudo`, `su`, or any command requiring elevated privileges** | Security risk; ask user instead                         |
+| **Never commit secrets, credentials, API keys, or tokens**               | Exposes systems; use env vars or secret manager         |
+| **Never commit `/tmp` paths or system temp files**                       | Machine-specific; use project working directory         |
+| **Never hardcode K8s service names in code defaults**                    | Should be env vars / ConfigMaps                         |
+| **Never commit code that fails `go vet`**                                | QA gates the commit                                     |
+| **Never mark a ticket done until all ACs are checked**                   | Hard rule: 100% ACs required                            |
+| **Never commit another agent's scope**                                   | Commit ownership is atomic per agent                    |
+| **Never batch unrelated changes in one commit**                          | One logical change per commit                           |
+| **Never push without a remote configured**                               | No remote set; local commits only                       |
+| **Never bypass QA**                                                      | No QA = not done                                        |
+| **Never commit without running tests**                                   | Tests must pass before commit                           |
+| **Never skip commitlint validation**                                     | Commit messages must follow conventional commits format |
+| **Never leave secrets in logs**                                          | Secrets must not appear in log output                   |
+| **Never use `SELECT *`**                                                 | Always specify columns explicitly                       |
+| **Never hardcode credentials in code**                                   | Use environment variables or config                     |
+| **Never commit binary artifacts**                                        | Build outputs go to `tmp/` or `bin/` (gitignored)       |
+
+### Hard rules (breaking them requires user approval)
+
+1. **No sudo** — ask user to run elevated commands via `/tmp/opencode/run-as-user.sh`
+2. **No bypass QA gate** — tests must pass and `go vet` must be clean
+3. **No ticket done with unchecked ACs** — 100% ACs required
+4. **No remote push** — no remote configured; all commits local
+
+---
+
+_Last updated: 2026-09-06_
