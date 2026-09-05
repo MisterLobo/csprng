@@ -53,4 +53,4 @@ Every code-change ticket follows this sequence before marking done:
 - **Role separation:** Dev writes code, testing agent runs tests. Different agents own different steps.
 - **License-first:** before adopting any new tool, infra, or runtime, research its licensing first — it must be OSS-friendly or carry a recorded waiver. Source of truth: `docs/architecture/license-policy.md`.
 - **Research evidence:** research findings must be written down with link references (source URLs) for every material claim — no bare assertions. Uncertain items ship tagged `verify`, never asserted.
-- **Team doc agent commits include commit references:** when a team-doc agent commits documentation, the commit message and/or the doc itself must include the commit SHA that introduced the information. This creates a traceable link between docs and code changes.
+- **Team lead owns ticket close:** the team lead must own closing tickets — verifying all ACs are met, all commits are made, and including commit SHAs for reference in the ticket. This creates a traceable link between the ticket and the code changes that resolved it.
