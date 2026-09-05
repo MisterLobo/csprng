@@ -1,0 +1,688 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Provider Profile — csprng</title>
+    <style>
+      :root {
+        --color-primary: #2563eb;
+        --color-primary-dark: #1d4ed8;
+        --color-bg: #ffffff;
+        --color-bg-alt: #f8fafc;
+        --color-border: #e2e8f0;
+        --color-text: #1e293b;
+        --color-text-muted: #64748b;
+        --color-success: #10b981;
+        --color-warning: #f59e0b;
+        --color-error: #ef4444;
+        --color-e2ee: #7c3aed;
+        --color-anon: #64748b;
+        --space-1: 0.25rem;
+        --space-2: 0.5rem;
+        --space-3: 0.75rem;
+        --space-4: 1rem;
+        --space-6: 1.5rem;
+        --space-8: 2rem;
+        --space-12: 3rem;
+        --font-sans: system-ui, -apple-system, sans-serif;
+        --text-sm: 0.875rem;
+        --text-base: 1rem;
+        --text-lg: 1.125rem;
+        --text-xl: 1.25rem;
+        --text-2xl: 1.5rem;
+        --radius-sm: 0.25rem;
+        --radius-md: 0.5rem;
+        --radius-lg: 0.75rem;
+        --radius-full: 9999px;
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      body {
+        font-family: var(--font-sans);
+        color: var(--color-text);
+        background: var(--color-bg);
+        line-height: 1.5;
+      }
+
+      a {
+        color: var(--color-primary);
+        text-decoration: none;
+      }
+
+      a:hover {
+        text-decoration: underline;
+      }
+
+      /* Container */
+      .container {
+        max-width: 900px;
+        margin: 0 auto;
+        padding: var(--space-6);
+      }
+
+      /* Back Nav */
+      .back-nav {
+        margin-bottom: var(--space-6);
+      }
+
+      .back-link {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-1);
+        color: var(--color-text-muted);
+        font-size: var(--text-sm);
+      }
+
+      .back-link:hover {
+        color: var(--color-text);
+        text-decoration: none;
+      }
+
+      /* Profile Header */
+      .profile-header {
+        display: flex;
+        gap: var(--space-6);
+        padding: var(--space-6);
+        background: var(--color-bg-alt);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-lg);
+        margin-bottom: var(--space-8);
+      }
+
+      .profile-avatar {
+        width: 96px;
+        height: 96px;
+        background: var(--color-bg);
+        border: 1px solid var(--color-border);
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 3rem;
+        flex-shrink: 0;
+      }
+
+      .profile-info {
+        flex: 1;
+      }
+
+      .profile-name {
+        font-size: var(--text-2xl);
+        font-weight: 700;
+        margin-bottom: var(--space-2);
+        display: flex;
+        align-items: center;
+        gap: var(--space-3);
+      }
+
+      .anon-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-1);
+        font-size: var(--text-sm);
+        padding: var(--space-1) var(--space-3);
+        background: rgba(100, 116, 139, 0.1);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-full);
+        color: var(--color-anon);
+        font-weight: 500;
+      }
+
+      .profile-service {
+        font-size: var(--text-lg);
+        color: var(--color-text-muted);
+        margin-bottom: var(--space-2);
+      }
+
+      .profile-location {
+        font-size: var(--text-base);
+        color: var(--color-text-muted);
+        margin-bottom: var(--space-3);
+      }
+
+      .profile-meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-4);
+        align-items: center;
+      }
+
+      .profile-rating {
+        display: flex;
+        align-items: center;
+        gap: var(--space-1);
+      }
+
+      .stars {
+        color: var(--color-warning);
+      }
+
+      .rating-text {
+        font-weight: 500;
+      }
+
+      .rating-count {
+        color: var(--color-text-muted);
+        font-size: var(--text-sm);
+      }
+
+      .e2ee-verified {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-1);
+        padding: var(--space-1) var(--space-3);
+        background: rgba(124, 58, 237, 0.08);
+        border: 1px solid rgba(124, 58, 237, 0.2);
+        border-radius: var(--radius-full);
+        font-size: var(--text-sm);
+        color: var(--color-e2ee);
+      }
+
+      /* Section */
+      .section {
+        margin-bottom: var(--space-8);
+      }
+
+      .section-title {
+        font-size: var(--text-xl);
+        font-weight: 600;
+        margin-bottom: var(--space-4);
+        padding-bottom: var(--space-2);
+        border-bottom: 1px solid var(--color-border);
+      }
+
+      .about-text {
+        color: var(--color-text);
+        line-height: 1.7;
+      }
+
+      /* Services */
+      .services-list {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-3);
+      }
+
+      .service-item {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: var(--space-3) var(--space-4);
+        background: var(--color-bg-alt);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+      }
+
+      .service-name {
+        font-weight: 500;
+      }
+
+      .service-duration {
+        font-size: var(--text-sm);
+        color: var(--color-text-muted);
+      }
+
+      .service-price {
+        font-weight: 600;
+        color: var(--color-primary);
+      }
+
+      /* Calendar */
+      .calendar-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: var(--space-4);
+      }
+
+      .calendar-title {
+        font-weight: 600;
+      }
+
+      .calendar-nav {
+        display: flex;
+        gap: var(--space-2);
+      }
+
+      .calendar-nav-btn {
+        padding: var(--space-1) var(--space-3);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        background: var(--color-bg);
+        cursor: pointer;
+        font-size: var(--text-sm);
+      }
+
+      .calendar-nav-btn:hover {
+        background: var(--color-bg-alt);
+      }
+
+      .calendar-grid {
+        display: grid;
+        grid-template-columns: repeat(7, 1fr);
+        gap: 1px;
+        background: var(--color-border);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        overflow: hidden;
+      }
+
+      .calendar-day-header {
+        padding: var(--space-2);
+        background: var(--color-bg-alt);
+        text-align: center;
+        font-size: var(--text-sm);
+        font-weight: 500;
+        color: var(--color-text-muted);
+      }
+
+      .calendar-day {
+        padding: var(--space-2);
+        background: var(--color-bg);
+        text-align: center;
+        font-size: var(--text-sm);
+        min-height: 44px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .calendar-day.empty {
+        background: var(--color-bg-alt);
+        color: var(--color-text-muted);
+      }
+
+      .calendar-day.available {
+        background: rgba(16, 185, 129, 0.08);
+        color: var(--color-success);
+        font-weight: 500;
+        cursor: pointer;
+      }
+
+      .calendar-day.unavailable {
+        color: var(--color-text-muted);
+        text-decoration: line-through;
+        cursor: not-allowed;
+      }
+
+      .calendar-day.selected {
+        background: var(--color-primary);
+        color: white;
+      }
+
+      .calendar-legend {
+        display: flex;
+        gap: var(--space-4);
+        margin-top: var(--space-3);
+        font-size: var(--text-sm);
+        color: var(--color-text-muted);
+      }
+
+      .legend-item {
+        display: flex;
+        align-items: center;
+        gap: var(--space-1);
+      }
+
+      .legend-dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+      }
+
+      .legend-dot.available {
+        background: var(--color-success);
+      }
+
+      .legend-dot.unavailable {
+        background: var(--color-border);
+      }
+
+      /* Reviews */
+      .reviews-list {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-4);
+      }
+
+      .review-card {
+        padding: var(--space-4);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+      }
+
+      .review-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        margin-bottom: var(--space-2);
+      }
+
+      .reviewer {
+        display: flex;
+        align-items: center;
+        gap: var(--space-2);
+      }
+
+      .reviewer-avatar {
+        width: 32px;
+        height: 32px;
+        background: var(--color-bg-alt);
+        border: 1px solid var(--color-border);
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: var(--text-sm);
+      }
+
+      .reviewer-name {
+        font-weight: 500;
+        font-size: var(--text-sm);
+      }
+
+      .review-date {
+        font-size: var(--text-sm);
+        color: var(--color-text-muted);
+      }
+
+      .review-rating {
+        color: var(--color-warning);
+        font-size: var(--text-sm);
+      }
+
+      .review-text {
+        color: var(--color-text);
+        font-size: var(--text-sm);
+        line-height: 1.6;
+      }
+
+      /* CTA */
+      .cta-bar {
+        position: fixed;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        padding: var(--space-4) var(--space-6);
+        background: var(--color-bg);
+        border-top: 1px solid var(--color-border);
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        z-index: 100;
+      }
+
+      .cta-price {
+        font-size: var(--text-xl);
+        font-weight: 700;
+      }
+
+      .cta-price span {
+        font-size: var(--text-base);
+        font-weight: 400;
+        color: var(--color-text-muted);
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: var(--space-3) var(--space-6);
+        border-radius: var(--radius-md);
+        font-size: var(--text-base);
+        font-weight: 500;
+        cursor: pointer;
+        border: none;
+      }
+
+      .btn-primary {
+        background: var(--color-primary);
+        color: white;
+      }
+
+      .btn-primary:hover {
+        background: var(--color-primary-dark);
+        text-decoration: none;
+      }
+
+      .cta-padding {
+        height: 100px;
+      }
+
+      @media (max-width: 640px) {
+        .profile-header {
+          flex-direction: column;
+          align-items: center;
+          text-align: center;
+        }
+
+        .profile-meta {
+          justify-content: center;
+        }
+
+        .calendar-day {
+          font-size: var(--text-xs);
+          padding: var(--space-1);
+          min-height: 36px;
+        }
+
+        .cta-bar {
+          flex-direction: column;
+          gap: var(--space-3);
+          text-align: center;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <nav class="back-nav">
+        <a href="#" class="back-link">← Back to results</a>
+      </nav>
+
+      <header class="profile-header">
+        <div class="profile-avatar">👩</div>
+        <div class="profile-info">
+          <h1 class="profile-name">
+            @anon_7a3f
+            <span class="anon-badge">👤 Anonymous</span>
+          </h1>
+          <p class="profile-service">Haircut & Styling</p>
+          <p class="profile-location">Brooklyn, NY</p>
+          <div class="profile-meta">
+            <div class="profile-rating">
+              <span class="stars">★★★★★</span>
+              <span class="rating-text">4.9</span>
+              <span class="rating-count">(48 reviews)</span>
+            </div>
+            <div class="e2ee-verified">🔒 E2EE Verified</div>
+          </div>
+        </div>
+      </header>
+
+      <section class="section">
+        <h2 class="section-title">About</h2>
+        <p class="about-text">
+          I provide professional haircut and styling services with 8 years of
+          experience. My goal is to help you look and feel your best while
+          keeping your privacy protected. All appointments are confidential, and
+          your personal information is never shared. I specialize in modern cuts
+          for all hair types and textures.
+        </p>
+      </section>
+
+      <section class="section">
+        <h2 class="section-title">Services & Pricing</h2>
+        <div class="services-list">
+          <div class="service-item">
+            <div>
+              <div class="service-name">Women's Haircut</div>
+              <div class="service-duration">60 min</div>
+            </div>
+            <div class="service-price">$55</div>
+          </div>
+          <div class="service-item">
+            <div>
+              <div class="service-name">Men's Haircut</div>
+              <div class="service-duration">45 min</div>
+            </div>
+            <div class="service-price">$35</div>
+          </div>
+          <div class="service-item">
+            <div>
+              <div class="service-name">Blowout & Style</div>
+              <div class="service-duration">45 min</div>
+            </div>
+            <div class="service-price">$40</div>
+          </div>
+          <div class="service-item">
+            <div>
+              <div class="service-name">Consultation</div>
+              <div class="service-duration">15 min</div>
+            </div>
+            <div class="service-price">Free</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
+        <h2 class="section-title">Availability</h2>
+        <div class="calendar-header">
+          <span class="calendar-title">September 2026</span>
+          <div class="calendar-nav">
+            <button class="calendar-nav-btn">← Prev</button>
+            <button class="calendar-nav-btn">Next →</button>
+          </div>
+        </div>
+        <div class="calendar-grid">
+          <div class="calendar-day-header">Sun</div>
+          <div class="calendar-day-header">Mon</div>
+          <div class="calendar-day-header">Tue</div>
+          <div class="calendar-day-header">Wed</div>
+          <div class="calendar-day-header">Thu</div>
+          <div class="calendar-day-header">Fri</div>
+          <div class="calendar-day-header">Sat</div>
+
+          <div class="calendar-day empty"></div>
+          <div class="calendar-day available">1</div>
+          <div class="calendar-day available">2</div>
+          <div class="calendar-day available">3</div>
+          <div class="calendar-day available">4</div>
+          <div class="calendar-day unavailable">5</div>
+          <div class="calendar-day unavailable">6</div>
+
+          <div class="calendar-day unavailable">7</div>
+          <div class="calendar-day available">8</div>
+          <div class="calendar-day available">9</div>
+          <div class="calendar-day available">10</div>
+          <div class="calendar-day available">11</div>
+          <div class="calendar-day unavailable">12</div>
+          <div class="calendar-day unavailable">13</div>
+
+          <div class="calendar-day unavailable">14</div>
+          <div class="calendar-day available">15</div>
+          <div class="calendar-day available">16</div>
+          <div class="calendar-day available">17</div>
+          <div class="calendar-day available">18</div>
+          <div class="calendar-day unavailable">19</div>
+          <div class="calendar-day unavailable">20</div>
+
+          <div class="calendar-day unavailable">21</div>
+          <div class="calendar-day available">22</div>
+          <div class="calendar-day available">23</div>
+          <div class="calendar-day available">24</div>
+          <div class="calendar-day available">25</div>
+          <div class="calendar-day unavailable">26</div>
+          <div class="calendar-day unavailable">27</div>
+
+          <div class="calendar-day unavailable">28</div>
+          <div class="calendar-day available">29</div>
+          <div class="calendar-day available">30</div>
+          <div class="calendar-day empty"></div>
+          <div class="calendar-day empty"></div>
+          <div class="calendar-day empty"></div>
+          <div class="calendar-day empty"></div>
+        </div>
+        <div class="calendar-legend">
+          <div class="legend-item">
+            <span class="legend-dot available"></span>
+            Available
+          </div>
+          <div class="legend-item">
+            <span class="legend-dot unavailable"></span>
+            Unavailable
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
+        <h2 class="section-title">Reviews</h2>
+        <div class="reviews-list">
+          <article class="review-card">
+            <div class="review-header">
+              <div class="reviewer">
+                <div class="reviewer-avatar">M</div>
+                <span class="reviewer-name">@anon_3f2a</span>
+              </div>
+              <span class="review-date">Aug 15, 2026</span>
+            </div>
+            <div class="review-rating">★★★★★</div>
+            <p class="review-text">
+              Excellent service and very professional. The whole booking process
+              was smooth and my privacy was respected throughout. Highly
+              recommend!
+            </p>
+          </article>
+
+          <article class="review-card">
+            <div class="review-header">
+              <div class="reviewer">
+                <div class="reviewer-avatar">S</div>
+                <span class="reviewer-name">@anon_9c1d</span>
+              </div>
+              <span class="review-date">Aug 8, 2026</span>
+            </div>
+            <div class="review-rating">★★★★★</div>
+            <p class="review-text">
+              Great haircut and wonderful atmosphere. I appreciated how the
+              provider explained what they were doing without asking intrusive
+              questions.
+            </p>
+          </article>
+
+          <article class="review-card">
+            <div class="review-header">
+              <div class="reviewer">
+                <div class="reviewer-avatar">J</div>
+                <span class="reviewer-name">@anon_5b8e</span>
+              </div>
+              <span class="review-date">Jul 22, 2026</span>
+            </div>
+            <div class="review-rating">★★★★☆</div>
+            <p class="review-text">
+              Very skilled stylist. Only minor wait time but overall a great
+              experience. The E2EE verification badge gave me confidence in the
+              platform.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <div class="cta-padding"></div>
+    </div>
+
+    <div class="cta-bar">
+      <div class="cta-price">$55 <span>/ session</span></div>
+      <a href="booking-flow.html" class="btn btn-primary">Book now</a>
+    </div>
+  </body>
+</html>

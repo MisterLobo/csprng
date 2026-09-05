@@ -1,0 +1,580 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Search Results — csprng</title>
+    <style>
+      :root {
+        --color-primary: #2563eb;
+        --color-primary-dark: #1d4ed8;
+        --color-bg: #ffffff;
+        --color-bg-alt: #f8fafc;
+        --color-border: #e2e8f0;
+        --color-text: #1e293b;
+        --color-text-muted: #64748b;
+        --color-success: #10b981;
+        --color-warning: #f59e0b;
+        --color-error: #ef4444;
+        --color-e2ee: #7c3aed;
+        --color-anon: #64748b;
+        --space-1: 0.25rem;
+        --space-2: 0.5rem;
+        --space-3: 0.75rem;
+        --space-4: 1rem;
+        --space-6: 1.5rem;
+        --space-8: 2rem;
+        --space-12: 3rem;
+        --font-sans: system-ui, -apple-system, sans-serif;
+        --text-sm: 0.875rem;
+        --text-base: 1rem;
+        --text-lg: 1.125rem;
+        --text-xl: 1.25rem;
+        --text-2xl: 1.5rem;
+        --radius-sm: 0.25rem;
+        --radius-md: 0.5rem;
+        --radius-lg: 0.75rem;
+        --radius-full: 9999px;
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      body {
+        font-family: var(--font-sans);
+        color: var(--color-text);
+        background: var(--color-bg);
+        line-height: 1.5;
+      }
+
+      a {
+        color: var(--color-primary);
+        text-decoration: none;
+      }
+
+      a:hover {
+        text-decoration: underline;
+      }
+
+      /* Layout */
+      .layout {
+        display: flex;
+        min-height: 100vh;
+      }
+
+      /* Sidebar */
+      .sidebar {
+        width: 260px;
+        padding: var(--space-6);
+        border-right: 1px solid var(--color-border);
+        background: var(--color-bg);
+        flex-shrink: 0;
+      }
+
+      .sidebar-section {
+        margin-bottom: var(--space-6);
+      }
+
+      .sidebar-title {
+        font-size: var(--text-sm);
+        font-weight: 600;
+        color: var(--color-text-muted);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        margin-bottom: var(--space-3);
+      }
+
+      .filter-group {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-2);
+      }
+
+      .filter-label {
+        display: flex;
+        align-items: center;
+        gap: var(--space-2);
+        font-size: var(--text-sm);
+        cursor: pointer;
+      }
+
+      .filter-label input[type='checkbox'] {
+        width: 16px;
+        height: 16px;
+        accent-color: var(--color-primary);
+      }
+
+      .filter-range {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-2);
+      }
+
+      .filter-range input[type='range'] {
+        width: 100%;
+      }
+
+      /* Main Content */
+      .main {
+        flex: 1;
+        padding: var(--space-6);
+      }
+
+      /* Top Bar */
+      .topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: var(--space-6);
+        flex-wrap: wrap;
+        gap: var(--space-3);
+      }
+
+      .back-link {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-1);
+        color: var(--color-text-muted);
+        font-size: var(--text-sm);
+      }
+
+      .back-link:hover {
+        color: var(--color-text);
+        text-decoration: none;
+      }
+
+      .results-count {
+        font-size: var(--text-lg);
+        font-weight: 600;
+      }
+
+      .sort-select {
+        padding: var(--space-2) var(--space-3);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        font-size: var(--text-sm);
+        font-family: inherit;
+        background: var(--color-bg);
+      }
+
+      /* Search Summary */
+      .search-summary {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-2);
+        margin-bottom: var(--space-6);
+        align-items: center;
+      }
+
+      .search-tag {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-1);
+        padding: var(--space-1) var(--space-3);
+        background: var(--color-bg-alt);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-full);
+        font-size: var(--text-sm);
+      }
+
+      .search-tag-remove {
+        color: var(--color-text-muted);
+        cursor: pointer;
+      }
+
+      .e2ee-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-1);
+        padding: var(--space-1) var(--space-3);
+        background: rgba(124, 58, 237, 0.08);
+        border: 1px solid rgba(124, 58, 237, 0.2);
+        border-radius: var(--radius-full);
+        font-size: var(--text-sm);
+        color: var(--color-e2ee);
+      }
+
+      /* Provider Cards */
+      .providers-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+        gap: var(--space-4);
+        margin-bottom: var(--space-8);
+      }
+
+      .provider-card {
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-lg);
+        padding: var(--space-4);
+        background: var(--color-bg);
+        transition: box-shadow 0.15s;
+      }
+
+      .provider-card:hover {
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+      }
+
+      .provider-header {
+        display: flex;
+        gap: var(--space-4);
+        margin-bottom: var(--space-3);
+      }
+
+      .provider-avatar {
+        width: 56px;
+        height: 56px;
+        background: var(--color-bg-alt);
+        border: 1px solid var(--color-border);
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: var(--text-xl);
+        flex-shrink: 0;
+      }
+
+      .provider-info {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .provider-name {
+        font-weight: 600;
+        margin-bottom: var(--space-1);
+        display: flex;
+        align-items: center;
+        gap: var(--space-2);
+      }
+
+      .anon-badge {
+        font-size: var(--text-xs);
+        padding: 2px var(--space-2);
+        background: var(--color-bg-alt);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-full);
+        color: var(--color-anon);
+        font-weight: 400;
+      }
+
+      .provider-service {
+        font-size: var(--text-sm);
+        color: var(--color-text-muted);
+      }
+
+      .provider-location {
+        font-size: var(--text-sm);
+        color: var(--color-text-muted);
+      }
+
+      .provider-rating {
+        display: flex;
+        align-items: center;
+        gap: var(--space-1);
+        margin-bottom: var(--space-3);
+      }
+
+      .stars {
+        color: var(--color-warning);
+      }
+
+      .rating-count {
+        font-size: var(--text-sm);
+        color: var(--color-text-muted);
+      }
+
+      .provider-tags {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-2);
+        margin-bottom: var(--space-3);
+      }
+
+      .tag {
+        font-size: var(--text-xs);
+        padding: 2px var(--space-2);
+        background: var(--color-bg-alt);
+        border-radius: var(--radius-sm);
+        color: var(--color-text-muted);
+      }
+
+      .tag-e2ee {
+        background: rgba(124, 58, 237, 0.1);
+        color: var(--color-e2ee);
+      }
+
+      .provider-price {
+        font-weight: 600;
+        color: var(--color-text);
+      }
+
+      .provider-price span {
+        font-weight: 400;
+        color: var(--color-text-muted);
+        font-size: var(--text-sm);
+      }
+
+      /* Pagination */
+      .pagination {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: var(--space-2);
+      }
+
+      .page-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 36px;
+        height: 36px;
+        padding: 0 var(--space-3);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        font-size: var(--text-sm);
+        cursor: pointer;
+        background: var(--color-bg);
+        color: var(--color-text);
+      }
+
+      .page-btn:hover {
+        background: var(--color-bg-alt);
+        text-decoration: none;
+      }
+
+      .page-btn.active {
+        background: var(--color-primary);
+        border-color: var(--color-primary);
+        color: white;
+      }
+
+      .page-btn:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+
+      @media (max-width: 768px) {
+        .layout {
+          flex-direction: column;
+        }
+
+        .sidebar {
+          width: 100%;
+          border-right: none;
+          border-bottom: 1px solid var(--color-border);
+        }
+
+        .providers-grid {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="layout">
+      <aside class="sidebar">
+        <div class="sidebar-section">
+          <h3 class="sidebar-title">Filters</h3>
+          <div class="filter-group">
+            <label class="filter-label">
+              <input type="checkbox" checked />
+              Available today
+            </label>
+            <label class="filter-label">
+              <input type="checkbox" />
+              Available this week
+            </label>
+            <label class="filter-label">
+              <input type="checkbox" />
+              In-person only
+            </label>
+            <label class="filter-label">
+              <input type="checkbox" />
+              Virtual options
+            </label>
+          </div>
+        </div>
+
+        <div class="sidebar-section">
+          <h3 class="sidebar-title">Price Range</h3>
+          <div class="filter-range">
+            <input type="range" min="0" max="500" value="500" />
+            <div
+              style="
+                display: flex;
+                justify-content: space-between;
+                font-size: var(--text-sm);
+                color: var(--color-text-muted);
+              "
+            >
+              <span>$0</span>
+              <span>$500+</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="sidebar-section">
+          <h3 class="sidebar-title">Rating</h3>
+          <div class="filter-group">
+            <label class="filter-label">
+              <input type="checkbox" />
+              4+ stars
+            </label>
+            <label class="filter-label">
+              <input type="checkbox" />
+              3+ stars
+            </label>
+          </div>
+        </div>
+
+        <div class="sidebar-section">
+          <h3 class="sidebar-title">Privacy</h3>
+          <div class="filter-group">
+            <label class="filter-label">
+              <input type="checkbox" checked />
+              E2EE verified
+            </label>
+          </div>
+        </div>
+      </aside>
+
+      <main class="main">
+        <div class="topbar">
+          <a href="#" class="back-link">← Back to search</a>
+          <span class="results-count">127 providers found</span>
+          <select class="sort-select">
+            <option>Sort by: Relevance</option>
+            <option>Sort by: Price (low to high)</option>
+            <option>Sort by: Price (high to low)</option>
+            <option>Sort by: Rating</option>
+          </select>
+        </div>
+
+        <div class="search-summary">
+          <span class="search-tag"
+            >Haircut <span class="search-tag-remove">×</span></span
+          >
+          <span class="search-tag"
+            >Tomorrow <span class="search-tag-remove">×</span></span
+          >
+          <span class="search-tag"
+            >New York <span class="search-tag-remove">×</span></span
+          >
+          <span class="e2ee-badge">🔒 E2EE active</span>
+        </div>
+
+        <div class="providers-grid">
+          <article class="provider-card">
+            <div class="provider-header">
+              <div class="provider-avatar">👩</div>
+              <div class="provider-info">
+                <h3 class="provider-name">
+                  @anon_7a3f
+                  <span class="anon-badge">Anonymous</span>
+                </h3>
+                <p class="provider-service">Haircut & Styling</p>
+                <p class="provider-location">Brooklyn, NY</p>
+              </div>
+            </div>
+            <div class="provider-rating">
+              <span class="stars">★★★★★</span>
+              <span class="rating-count">(48 reviews)</span>
+            </div>
+            <div class="provider-tags">
+              <span class="tag">Women's cuts</span>
+              <span class="tag">Men's cuts</span>
+              <span class="tag-e2ee">🔒 E2EE</span>
+            </div>
+            <div class="provider-price">$45 <span>/ hour</span></div>
+          </article>
+
+          <article class="provider-card">
+            <div class="provider-header">
+              <div class="provider-avatar">👨</div>
+              <div class="provider-info">
+                <h3 class="provider-name">
+                  @anon_2c9d
+                  <span class="anon-badge">Anonymous</span>
+                </h3>
+                <p class="provider-service">Barbering</p>
+                <p class="provider-location">Manhattan, NY</p>
+              </div>
+            </div>
+            <div class="provider-rating">
+              <span class="stars">★★★★☆</span>
+              <span class="rating-count">(32 reviews)</span>
+            </div>
+            <div class="provider-tags">
+              <span class="tag">Classic cuts</span>
+              <span class="tag">Fades</span>
+              <span class="tag-e2ee">🔒 E2EE</span>
+            </div>
+            <div class="provider-price">$35 <span>/ hour</span></div>
+          </article>
+
+          <article class="provider-card">
+            <div class="provider-header">
+              <div class="provider-avatar">💁‍♀️</div>
+              <div class="provider-info">
+                <h3 class="provider-name">
+                  @anon_5e1b
+                  <span class="anon-badge">Anonymous</span>
+                </h3>
+                <p class="provider-service">Color & Treatments</p>
+                <p class="provider-location">Jersey City, NJ</p>
+              </div>
+            </div>
+            <div class="provider-rating">
+              <span class="stars">★★★★★</span>
+              <span class="rating-count">(67 reviews)</span>
+            </div>
+            <div class="provider-tags">
+              <span class="tag">Balayage</span>
+              <span class="tag">Highlights</span>
+              <span class="tag-e2ee">🔒 E2EE</span>
+            </div>
+            <div class="provider-price">$85 <span>/ hour</span></div>
+          </article>
+
+          <article class="provider-card">
+            <div class="provider-header">
+              <div class="provider-avatar">🧑</div>
+              <div class="provider-info">
+                <h3 class="provider-name">
+                  @anon_8f2a
+                  <span class="anon-badge">Anonymous</span>
+                </h3>
+                <p class="provider-service">Hair & Makeup</p>
+                <p class="provider-location">Hoboken, NJ</p>
+              </div>
+            </div>
+            <div class="provider-rating">
+              <span class="stars">★★★★☆</span>
+              <span class="rating-count">(21 reviews)</span>
+            </div>
+            <div class="provider-tags">
+              <span class="tag">Events</span>
+              <span class="tag">Bridal</span>
+              <span class="tag-e2ee">🔒 E2EE</span>
+            </div>
+            <div class="provider-price">$95 <span>/ hour</span></div>
+          </article>
+        </div>
+
+        <nav class="pagination">
+          <button class="page-btn" disabled>←</button>
+          <button class="page-btn active">1</button>
+          <button class="page-btn">2</button>
+          <button class="page-btn">3</button>
+          <button class="page-btn">4</button>
+          <button class="page-btn">5</button>
+          <button class="page-btn">→</button>
+        </nav>
+      </main>
+    </div>
+  </body>
+</html>
