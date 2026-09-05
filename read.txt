@@ -1,0 +1,17 @@
+CSPRNG
+
+CS = C Sharp: Platform Ops
+P = Python: Own AI authority, inference, intelligence, assistance
+R = Rust: RT Control Plane
+N = NestJS: API Gateway
+G = Go: Owns data, authority, business logic, payments
+
+B1 = Platform owner/vendor
+B2 = Service Providers eg Tutors, Recruiters, Professional Coaches, Regulated Conselling
+C = Service Consumers eg Learners, Contractors, Clients
+
+A white-labeled and multi-tenant privacy-focused B2B2C for live 1-1 sessions spanning multiple industries. It offers security and privacy from encrypting the data at-rest, TLS/mTLS for transport to forward-secret and E2EE during live sessions. Secures the user data by applying real-world concepts live client-side E2EE, Key hierarchy and life-cycle. Enforces least-privilage and zero-knowledge principles to ensure that data is only accessed by authorized parties. Consumers can book appointments with Service providers. Providers can belong to an Organization or onboard as individual/independent.
+
+E2EE applies to live sessions and confidential docs. Stored PII is blinded at rest under tenant/org keys; the platform operates on opaque fields and blind indexes only. Server storage/holding of encrypted docs is opt-in only, with owner-set scope and retention. Disclosure of session content only by the explicit consent of the authorized client; no platform, provider, or operations party holds a standing decryption right.
+
+The whole stack must use open-source tools as much as possible, be self-hosted and local prod mirrors minimal real-world production and behavior
