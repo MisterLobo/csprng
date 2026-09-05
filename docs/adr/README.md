@@ -12,3 +12,5 @@ Tags use the shared area vocabulary (`backend`, `frontend`, `database`, `devops`
 | ADR-002 | Durable workflow orchestration with Temporal (saga patterns, history privacy)            | backend, security           | accepted |
 | ADR-003 | Data layer — Percona Server for PostgreSQL + pg_tde + pgvector + Apache AGE              | database, security, backend | accepted |
 | ADR-004 | RBAC and Row-Level Security enforcement model (Keycloak + RLS, `current_tenant` pattern) | security, backend, database | accepted |
+| ADR-005 | HTTP and gRPC dual-server runtime (Fiber v3 on :8080, gRPC on :50051)                    | backend, security           | accepted |
+| ADR-006 | Grafana Labs OSS observability stack (Loki, Tempo, Mimir, Grafana)                       | backend, security, devops   | accepted |
