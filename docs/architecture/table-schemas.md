@@ -1,0 +1,358 @@
+# Table Schemas — Shared vs Tenant-Scoped
+
+> **Ownership**: G (Go) — owns all table definitions and schema lifecycle.
+> **Crossrefs**: `rbac-rls.md` (schema isolation enforcement), `tenancy-data.md` (entity key forms and state machines), `audit-trails.md` (audit log table).
+
+---
+
+## Schema Layout
+
+```
+Postgres (one Percona instance, all tenants share the same cluster)
+│
+├── public                              # Shared platform tables
+│   ├── tenants                         # Platform-known tenants
+│   ├── platform_config                 # Global feature flags, version info
+│   ├── keycloak_mappings              # Keycloak realm/role mappings (phase 2)
+│   ├── regions                        # Deployment regions
+│   └── schema_migrations              # Flyway/Liquibase history
+│
+├── tenant_{tid}                       # One schema per tenant
+│   ├── bookings                       # Booking records
+│   ├── sessions                       # Live session records
+│   ├── providers                      # Provider profiles
+│   ├── consumers                      # Consumer profiles
+│   ├── slots                          # Provider availability slots
+│   ├── holds                          # Slot holds (pending bookings)
+│   ├── payments                       # Payment records
+│   ├── payouts                        # Payout records
+│   ├── envelopes                      # L2 envelope metadata (blind indexes, kid)
+│   ├── provider_embeddings            # pgvector embedding table
+│   ├── audit_log                      # Tenant audit trail (signed, append-only)
+│   ├── otel_traces                    # Tenant OTel spans (kid-scoped, short TTL)
+│   └── ...                            # Other tenant-scoped domain tables
+│
+├── ind_{provider_id}                  # One schema per independent provider
+│   ├── bookings
+│   ├── sessions
+│   ├── payments
+│   ├── envelopes
+│   └── ...
+│
+└── ag_catalog                         # Apache AGE graph system catalog
+    ├── ag_graph                       # Graph metadata
+    └── ag_label                       # Label definitions
+```
+
+**Rule**: Every table that contains tenant-owned data lives in the tenant schema. The only tables in `public` are those that represent platform-global resources or cross-tenant coordination.
+
+---
+
+## Shared Tables (`public` schema)
+
+These tables are not tenant-scoped. They are accessible to platform operators and, where noted, to tenants via scoped views.
+
+### `public.tenants`
+
+Platform-known tenants. Created by B1 platform admin or via self-service onboarding.
+
+| Column       | Type          | Notes                                 |
+| ------------ | ------------- | ------------------------------------- |
+| `id`         | `TEXT` PK     | Tenant ID, e.g. `t_9f3k`              |
+| `name`       | `TEXT`        | Display name                          |
+| `status`     | `TEXT`        | `active` \| `suspended` \| `deleted`  |
+| `plan`       | `TEXT`        | `starter` \| `growth` \| `enterprise` |
+| `created_at` | `TIMESTAMPTZ` |                                       |
+| `deleted_at` | `TIMESTAMPTZ` | NULL if not deleted                   |
+
+### `public.platform_config`
+
+Global feature flags and platform version info. Read-only to tenants.
+
+| Column       | Type          | Notes                      |
+| ------------ | ------------- | -------------------------- |
+| `key`        | `TEXT PK`     | e.g. `min_password_length` |
+| `value`      | `JSONB`       |                            |
+| `updated_at` | `TIMESTAMPTZ` |                            |
+
+### `public.schema_migrations`
+
+Flyway/Liquibase migration history. No tenant data.
+
+| Column       | Type             | Notes             |
+| ------------ | ---------------- | ----------------- |
+| `version`    | `VARCHAR(50)` PK | migration version |
+| `applied_at` | `TIMESTAMPTZ`    |                   |
+
+### `public.regions`
+
+Deployment regions for multi-region routing.
+
+| Column    | Type      | Notes            |
+| --------- | --------- | ---------------- |
+| `id`      | `TEXT PK` | e.g. `us-east-1` |
+| `enabled` | `BOOLEAN` |                  |
+
+---
+
+## Tenant-Scoped Tables (`tenant_{tid}` schema)
+
+All tables below live in the tenant's schema. No `tenant_id` column — isolation is via schema.
+
+### Bookings
+
+```sql
+CREATE TABLE tenant_{tid}.bookings (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    org_id          TEXT NOT NULL,
+    consumer_id     TEXT NOT NULL,
+    provider_id     TEXT NOT NULL,
+    session_id     UUID NOT NULL,
+    status         TEXT NOT NULL,           -- slot|hold|confirm|cancel|no-show
+    idempotency_key TEXT UNIQUE,            -- prevents duplicate holds/confirms
+    slot_start      TIMESTAMPTZ NOT NULL,
+    slot_end        TIMESTAMPTZ NOT NULL,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    confirmed_at    TIMESTAMPTZ,
+    cancelled_at    TIMESTAMPTZ,
+    cancel_reason   TEXT,
+    created_by      TEXT NOT NULL            -- actor who created (user ID or system)
+);
+
+CREATE INDEX ON tenant_{tid}.bookings (provider_id, slot_start);
+CREATE INDEX ON tenant_{tid}.bookings (consumer_id);
+CREATE INDEX ON tenant_{tid}.bookings (org_id, status);
+```
+
+### Sessions
+
+Live session records. One per confirmed booking.
+
+```sql
+CREATE TABLE tenant_{tid}.sessions (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    booking_id          UUID NOT NULL REFERENCES tenant_{tid}.bookings(id),
+    provider_id         TEXT NOT NULL,
+    consumer_id        TEXT NOT NULL,
+    status             TEXT NOT NULL,       -- lobby|live|ended
+    lobby_entered_at   TIMESTAMPTZ,
+    live_started_at    TIMESTAMPTZ,
+    ended_at           TIMESTAMPTZ,
+    end_reason         TEXT,               -- completed|cancelled|no-show|timeout
+    consent_receipt    TEXT,               -- hash of per-artifact consent receipts
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX ON tenant_{tid}.sessions (booking_id);
+CREATE INDEX ON tenant_{tid}.sessions (provider_id);
+CREATE INDEX ON tenant_{tid}.sessions (consumer_id);
+```
+
+### Providers
+
+```sql
+CREATE TABLE tenant_{tid}.providers (
+    id              TEXT PRIMARY KEY,        -- e.g. p_9f3k
+    org_id          TEXT,                  -- NULL for independent providers
+    display_name    TEXT NOT NULL,
+    status          TEXT NOT NULL,         -- active|inactive|suspended
+    kyc_status      TEXT NOT NULL DEFAULT 'pending',
+    credentials     JSONB NOT NULL DEFAULT '[]',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX ON tenant_{tid}.providers (org_id);
+```
+
+### Consumers
+
+```sql
+CREATE TABLE tenant_{tid}.consumers (
+    id              TEXT PRIMARY KEY,
+    display_name    TEXT NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'active',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+```
+
+### Slots
+
+Provider availability windows. Not yet held.
+
+```sql
+CREATE TABLE tenant_{tid}.slots (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    provider_id     TEXT NOT NULL,
+    org_id          TEXT NOT NULL,
+    start_time      TIMESTAMPTZ NOT NULL,
+    end_time        TIMESTAMPTZ NOT NULL,
+    timezone        TEXT NOT NULL,          -- IANA timezone
+    status          TEXT NOT NULL DEFAULT 'available',  -- available|held|booked
+    -- unique constraint per provider per time
+    CONSTRAINT no_double_booking UNIQUE (provider_id, start_time)
+);
+
+CREATE INDEX ON tenant_{tid}.slots (provider_id, start_time, status);
+```
+
+### Holds
+
+Temporary slot reservations from the booking flow. Expires if not confirmed.
+
+```sql
+CREATE TABLE tenant_{tid}.holds (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    slot_id             UUID NOT NULL REFERENCES tenant_{tid}.slots(id),
+    booking_id          UUID,                               -- filled on confirm
+    idempotency_key     TEXT UNIQUE,
+    provider_id         TEXT NOT NULL,
+    consumer_id         TEXT NOT NULL,
+    org_id              TEXT NOT NULL,
+    expires_at          TIMESTAMPTZ NOT NULL,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX ON tenant_{tid}.holds (provider_id);
+CREATE INDEX ON tenant_{tid}.holds (expires_at);  -- for cleanup job
+```
+
+### Payments
+
+```sql
+CREATE TABLE tenant_{tid}.payments (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    booking_id      UUID NOT NULL REFERENCES tenant_{tid}.bookings(id),
+    org_id          TEXT NOT NULL,
+    consumer_id     TEXT NOT NULL,
+    amount          NUMERIC(12,2) NOT NULL,
+    currency        TEXT NOT NULL,
+    status          TEXT NOT NULL,       -- pending|charged|refunded|failed
+    provider_amount NUMERIC(12,2) NOT NULL,
+    platform_fee    NUMERIC(12,2) NOT NULL,
+    idempotency_key TEXT UNIQUE,
+    charged_at      TIMESTAMPTZ,
+    refunded_at     TIMESTAMPTZ,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX ON tenant_{tid}.payments (booking_id);
+CREATE INDEX ON tenant_{tid}.payments (consumer_id);
+```
+
+### Payouts
+
+```sql
+CREATE TABLE tenant_{tid}.payouts (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    provider_id     TEXT NOT NULL,
+    org_id          TEXT NOT NULL,
+    payment_id      UUID NOT NULL REFERENCES tenant_{tid}.payments(id),
+    amount          NUMERIC(12,2) NOT NULL,
+    currency        TEXT NOT NULL,
+    status          TEXT NOT NULL,       -- pending|initiated|paid|failed
+    initiated_at    TIMESTAMPTZ,
+    paid_at         TIMESTAMPTZ,
+    failure_reason  TEXT,
+    idempotency_key TEXT UNIQUE,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX ON tenant_{tid}.payouts (provider_id, status);
+```
+
+### Envelopes
+
+L2 envelope metadata. Stored in the tenant schema; envelope ciphertext is in object storage (SeaweedFS).
+
+```sql
+CREATE TABLE tenant_{tid}.envelopes (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    kid             TEXT NOT NULL,          -- Key ID, e.g. tenant/t_9f3k/org/o_7q2m/booking/v3
+    purpose         TEXT NOT NULL,         -- booking|chat|doc|profile|...
+    blind_index     JSONB NOT NULL,        -- e.g. {"booking.slot.day": "sha256:..."}
+    object_ref      TEXT NOT NULL,         -- SeaweedFS object key
+    creator_id      TEXT NOT NULL,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    rotated_at      TIMESTAMPTZ            -- set on re-wrap
+);
+
+CREATE INDEX ON tenant_{tid}.envelopes (kid);
+CREATE INDEX ON tenant_{tid}.envelopes (purpose);
+CREATE INDEX ON tenant_{tid}.envelopes (creator_id);
+```
+
+### Provider Embeddings (pgvector)
+
+```sql
+CREATE TABLE tenant_{tid}.provider_embeddings (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    provider_id     TEXT NOT NULL REFERENCES tenant_{tid}.providers(id),
+    purpose         TEXT NOT NULL,         -- e.g. service_description|availability_description
+    embedding       vector(1536) NOT NULL, -- dimension varies by model
+    model_version   TEXT NOT NULL,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT fk_provider FOREIGN KEY (provider_id) REFERENCES tenant_{tid}.providers(id)
+);
+
+CREATE INDEX ON tenant_{tid}.provider_embeddings
+    USING ivfflat (embedding vector_cosine_ops)
+    WITH (lists = 100);
+CREATE INDEX ON tenant_{tid}.provider_embeddings (provider_id, purpose);
+```
+
+### Audit Log
+
+See [`audit-trails.md`](./audit-trails.md) for the full schema and signing details.
+
+```sql
+CREATE TABLE tenant_{tid}.audit_log (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    occurred_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    version         TEXT NOT NULL DEFAULT '1',
+    action          TEXT NOT NULL,
+    actor_type      TEXT NOT NULL,         -- user|system|service
+    actor_id        TEXT,
+    actor_ip        INET,
+    session_id      UUID,
+    resource_type   TEXT NOT NULL,
+    resource_id     TEXT NOT NULL,
+    outcome         TEXT NOT NULL,         -- success|failure|denied
+    failure_reason  TEXT,
+    envelope_hash   TEXT,                  -- SHA-256 of L2 envelope
+    rubric_version  TEXT,
+    stage           TEXT,                 -- for discovery pipeline records
+    metadata        JSONB NOT NULL DEFAULT '{}',
+    signature       TEXT NOT NULL         -- Ed25519 over canonical JSON
+);
+
+CREATE INDEX ON tenant_{tid}.audit_log (occurred_at DESC);
+CREATE INDEX ON tenant_{tid}.audit_log (actor_id, occurred_at DESC);
+CREATE INDEX ON tenant_{tid}.audit_log (resource_type, resource_id);
+CREATE INDEX ON tenant_{tid}.audit_log (action, occurred_at DESC);
+```
+
+---
+
+## Independent Provider Schema (`ind_{provider_id}`)
+
+Independent providers have their own schema, same tables as tenant schema but scoped to a single provider. Schema name pattern: `ind_{provider_id}`.
+
+Tables: `bookings`, `sessions`, `payments`, `payouts`, `envelopes`, `audit_log`.
+
+No `providers` or `consumers` table — the provider IS the schema owner.
+
+---
+
+## Cross-References
+
+| Doc                          | Topic                                               |
+| ---------------------------- | --------------------------------------------------- |
+| `tenancy-data.md`            | Entity key forms, booking/session state machines    |
+| `rbac-rls.md`                | Schema isolation enforcement, search_path pattern   |
+| `audit-trails.md`            | Audit log schema, signing, retention                |
+| `consumer-discovery.md`      | Provider embeddings, slot index, discovery pipeline |
+| `crypto-layers.md`           | Envelope schema, blind index construction           |
+| `key-hierarchy-lifecycle.md` | KEK/DEK lifecycle, rotation, offboard               |

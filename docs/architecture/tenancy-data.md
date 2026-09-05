@@ -5,6 +5,8 @@ lifecycles, data classification, blind-index usage, provisional retention, and
 how disclosure consent applies. Runtime scope starts at `@csprng/web` and
 `@csprng/web-e2e`. Mechanisms live in `crypto-layers.md`; this doc links there.
 
+> **Table schema reference**: `table-schemas.md` — complete table definitions for all shared and tenant-scoped tables.
+
 ## Audience
 
 - **architect**: owns tenancy boundaries and per-vertical policy exceptions.
