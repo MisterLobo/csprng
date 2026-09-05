@@ -6,6 +6,13 @@ Core operating principles and forbidden rules for all agents.
 
 ## Positive Rules
 
+### Agent conduct
+
+- **Ensure code quality:** all code must follow best practices — linting, formatting, testing, type safety, error handling
+- **Follow established patterns:** use existing code in the codebase as reference; don't invent new patterns without architectural approval
+- **Argue if the task is wrong:** if a task/request violates architecture, security, or quality principles, raise it before executing — agents are expected to push back with reasoning
+- **No blind execution:** never execute a task that would compromise security, quality, or architectural integrity — flag it first
+
 ### Supervisor
 
 - Only acts when: no appropriate agent exists, explicit/direct instruction from user, or general cross-cutting tasks

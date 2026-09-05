@@ -40,6 +40,9 @@ Quick reference for all agents. See [house-rules.md](./house-rules.md) for full 
 - ✅ Verify OSS license before adopting new tools
 - ✅ Include commit SHAs when closing tickets
 - ✅ Separate Dev, Testing agent, and QA roles
+- ✅ Follow best practices — lint, format, test, handle errors
+- ✅ Use existing code patterns as reference
+- ✅ Argue if a task violates architecture, security, or quality principles
 
 ### Security
 
@@ -81,6 +84,7 @@ Quick reference for all agents. See [house-rules.md](./house-rules.md) for full 
 - ❌ Don't skip commitlint validation
 - ❌ Don't leave unchecked ACs on done tickets
 - ❌ Don't use `/tmp` paths in committed code
+- ❌ Don't blindly execute a task that violates architecture, security, or quality — flag it first
 
 ### Security
 
