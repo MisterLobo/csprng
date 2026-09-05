@@ -6,8 +6,9 @@ Status lifecycle: `draft` (being written) → `pending` (submitted, awaiting rev
 
 Tags use the shared area vocabulary (`backend`, `frontend`, `database`, `devops`, `security`, `crypto`, `research`, `process`, `docs`, `dx`, `vision`; max 3 per ADR, most-specific first) in a `- **Tags:**` header line; the index table mirrors them in a Tags column once ADRs exist.
 
-| ADR        | Title | Tags | Status |
-| ---------- | ----- | ---- | ------ |
-| _none yet_ | —     | —    | —      |
-
-Upcoming: `ADR-001-e2ee-key-hierarchy.md` (E2EE scope, key hierarchy/lifecycle, blind indexes, opt-in storage) — planned once TKT-004 closes.
+| ADR     | Title                                                                                    | Tags                        | Status   |
+| ------- | ---------------------------------------------------------------------------------------- | --------------------------- | -------- |
+| ADR-001 | E2EE scope and key hierarchy (L1–L4, KEK/DEK, OpenBao Transit)                           | security, crypto, backend   | accepted |
+| ADR-002 | Durable workflow orchestration with Temporal (saga patterns, history privacy)            | backend, security           | accepted |
+| ADR-003 | Data layer — Percona Server for PostgreSQL + pg_tde + pgvector + Apache AGE              | database, security, backend | accepted |
+| ADR-004 | RBAC and Row-Level Security enforcement model (Keycloak + RLS, `current_tenant` pattern) | security, backend, database | accepted |

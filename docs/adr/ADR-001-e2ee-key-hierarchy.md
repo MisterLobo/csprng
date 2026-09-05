@@ -1,0 +1,85 @@
+# ADR-001: End-to-End Encryption Scope and Key Hierarchy
+
+- **Status:** accepted
+- **Tags:** security, crypto, backend
+- **Date:** 2026-09-06
+
+## Context
+
+The platform handles sensitive data across multiple layers: live media, stored PII, booking records, session content, and infrastructure secrets. A four-layer crypto architecture was designed to separate concerns and limit blast radius. This ADR records the E2EE scope, key hierarchy, and lifecycle decisions.
+
+## Scope of E2EE
+
+E2EE applies only at the **device edge** — client-side encryption where the server never has access to plaintext. This covers:
+
+- **L1:** Live media (SRTP/DTLS in peer-to-peer paths, media encrypted before leaving device)
+- **L1:** Confidential document bodies (file content encrypted before upload, server stores ciphertext only)
+
+E2EE does **not** cover:
+
+- Session metadata (booking IDs, timestamps, provider IDs — needed for routing, billing, audit)
+- Taxonomy/tokens used for search matching (necessary for the search pipeline to function)
+- Platform secrets, service tokens, infrastructure credentials (handled by L3)
+
+The server holds envelope keys (L2) and platform keys (L3), never client-held key material.
+
+## Key Hierarchy
+
+```
+L1 — Client-held key material
+  └─ Encrypts: live media, confidential doc bodies
+  └─ Key management: client-side (WebCrypto, Secure Enclave, Knox)
+  └─ Hard rule: server never requests unwrap of L1 key material
+
+L2 — Tenant / org keys (KEK + DEK)
+  ├─ KEK (Key Encryption Key): wraps per-envelope DEKs
+  │   └─ Stored in OpenBao Transit (non-exportable)
+  │   └─ Per-kid exact-prefix authorization
+  │   └─ Rotation: ~90 days or on personnel/host compromise
+  └─ DEK (Data Encryption Key): encrypts actual envelope data
+      └─ Generated per envelope, wrapped by KEK
+      └─ On rotation: DEK is rotated, ciphertext is re-encrypted under new DEK
+      └─ Never stored unencrypted
+
+L3 — Platform keys
+  ├─ Symmetric keys: service tokens, inter-service auth
+  ├─ Signing keys: workflow attestations, artifact signatures
+  └─ Sealed with SOPS/age; ~90 day rotation
+
+L4 — TDE (database files, filesystem volumes at rest)
+  └─ Percona Server for PostgreSQL with pg_tde (production-ready)
+  └─ LUKS/ZFS volume encryption (stolen-disk + compliance at rest)
+  └─ Compliance-only: NOT a privacy control
+```
+
+## Non-Unwrap Rule
+
+**No layer may request unwrap of a key it created.** Each layer's KEK is scoped to its own DEKs. This limits blast radius: compromise of L2 KEK does not expose L1 key material.
+
+## OpenBao Transit Configuration
+
+- KEKs stored as Transit keys (non-exportable, `convergent_encryption` disabled for DEKs)
+- DEKs are generated outside Transit, imported wrapped
+- Dual-control ceremony required for KEK rotation (two operators, two secrets)
+- Audit log: every `decrypt` and `encrypt` operation logged with caller identity and `kid`
+
+## Alternatives Rejected
+
+| Alternative                       | Reason Rejected                                                  |
+| --------------------------------- | ---------------------------------------------------------------- |
+| Vault (HashiCorp BSL 1.1)         | 4-year conversion to MPL does not clear current BSL versions     |
+| AWS KMS as KEK store              | Vendor lock-in; violates self-hosted constraint                  |
+| Client-held keys for stored data  | Lost key = lost data; no recovery path; bad UX for consumer apps |
+| Layered KMS (L2 + L3 same system) | Separate blast radii; different authorization models per layer   |
+| Convergent encryption for DEKs    | Metadata leakage via deterministic ciphertext                    |
+
+## Deferred
+
+- Blind-index construction for searchable fields (ADR-001 follow-on)
+- Hardware HSM vs SoftHSM for KEK master seed (production vs dev)
+
+## References
+
+- `docs/architecture/crypto-layers.md`
+- `docs/architecture/key-hierarchy-lifecycle.md`
+- TKT-004 (crypto layers doc)
