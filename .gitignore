@@ -51,3 +51,12 @@ Thumbs.db
 out
 
 test-output
+
+# .NET
+bin/
+obj/
+*.user
+*.suo
+
+# Rust
+target/
