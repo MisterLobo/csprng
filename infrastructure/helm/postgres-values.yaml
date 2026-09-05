@@ -1,62 +1,37 @@
 # Helm values for Percona Server for PostgreSQL with pg_tde
-# Chart: percona/percona-server-postgresql
-# Docs: https://www.percona.com/doc/postgresql/
+# Chart: percona/percona-helm-charts/pg-db (Percona Operator for PostgreSQL)
+# Repo: https://github.com/percona/percona-helm-charts
+# Docs: https://docs.percona.com/percona-operator-for-postgresql/
 
-global:
-  postgresql:
-    auth:
-      username: csprng
-      database: csprng
-    secretName: postgresql-secret
+# pg-db is deployed via Percona Operator (PGO).
+# This file provides values to override the defaults.
 
-architecture: standalone
+crVersion: 3.0.0
 
-# Percona Server for PostgreSQL image
-image:
-  repository: percona/percona-server-postgresql
-  tag: '8.0'
-  pullPolicy: IfNotPresent
+repository: docker.io/percona/percona-distribution-postgresql
+image: docker.io/percona/percona-distribution-postgresql:18.4-1
+imagePullPolicy: Always
 
-auth:
-  enablePostgresUser: false
-  username: csprng
-  database: csprng
+postgresVersion: 18
 
-primary:
-  persistence:
-    enabled: true
-    size: 10Gi
-    storageClass: standard
-  resources:
-    requests:
-      cpu: 100m
-      memory: 256Mi
-    limits:
-      cpu: 500m
-      memory: 1Gi
-  service:
-    ports:
-      postgresql: 5432
-  configuration: |
-    max_connections = 100
-    shared_buffers = 256MB
-    effective_cache_size = 1GB
-    maintenance_work_mem = 64MB
-    checkpoint_completion_target = 0.9
-    wal_buffers = 16MB
-    default_statistics_target = 100
-    random_page_cost = 1.1
-    effective_io_concurrency = 200
-    work_mem = 4MB
-    min_wal_size = 1GB
-    max_wal_size = 4GB
-  extendedConf: |
-    # pg_tde enabled by default in Percona
-    # Row Level Security - enabled for tenant isolation
-    row_security = on
-    # Logging for audit
-    log_statement = 'mod'
-    log_duration = off
-    log_lock_waits = on
-    log_connections = off
-    log_disconnections = off
+# pg_tde is enabled by default in Percona Distribution for PostgreSQL
+
+pause: false
+unmanaged: false
+
+instances:
+  - name: instance1
+    replicas: 1
+    dataVolumeClaimSpec:
+      accessModes:
+        - ReadWriteOnce
+      resources:
+        requests:
+          storage: 5Gi
+
+proxy:
+  pgBouncer:
+    enabled: false # Disabled for dev; enable for production connection pooling
+
+backups:
+  enabled: false # Disable for dev; enable with pgBackRest in production
