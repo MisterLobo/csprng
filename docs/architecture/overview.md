@@ -69,14 +69,92 @@ Privacy-first: endpoints hold L1 keys; stored PII is blinded under tenant/org la
 
 Self-hosted OSS with local prod mirrors: topology, per-runtime OSS mapping, contracts, observability, and supply-chain posture live in [operations.md](./operations.md). No hosted dependencies are assumed here.
 
-## 6. Doc map
+## 6. System diagram
 
-| Doc                                    | Owns                                                     | Read when                           |
-| -------------------------------------- | -------------------------------------------------------- | ----------------------------------- |
-| [overview.md](./overview.md)           | context, runtimes, journeys, constraints, map            | you need the big picture first      |
-| [tenancy-data.md](./tenancy-data.md)   | tenancy key, org vs independent, classification, indexes | you model or store tenant data      |
-| [security.md](./security.md)           | boundaries, guarantees, threats, disclosure, carve-outs  | you assess risk or consent flows    |
-| [operations.md](./operations.md)       | topology, OSS, mirrors, contracts, supply chain          | you build, run, or mirror the stack |
-| [crypto-layers.md](./crypto-layers.md) | L1–L4 mechanisms, §§1-3                                  | you implement envelopes or keys     |
-| [diagram](./overview-diagram.mmd)      | system diagram: actors, runtimes, planes, crypto homes   | you need the visual topology first  |
-| [stacks](./tech-stacks.md)             | recommended stacks: runtimes + shared infra              | you pick a runtime or infra stack   |
+```mermaid
+%%{init: {'theme': 'base', 'themeVariables': { 'primaryColor': '#e6f3ff', 'primaryBorderColor': '#004466', 'primaryTextColor': '#333333', 'lineColor': '#666666', 'secondaryColor': '#f0f8ff', 'tertiaryColor': '#ffffff'}}}%%
+flowchart TB
+    subgraph SG_CLIENTS["Clients"]
+        B1(["B1 = Platform owner/vendor"])
+        B2(["B2 = Service Providers eg Tutors, Recruiters, Professional Coaches, Regulated Counselling"])
+        C(["C = Service Consumers eg Learners, Contractors, Clients"])
+        DISC["Disclosure of session content only by the explicit consent of the authorized client; no platform, provider, or operations party holds a standing decryption right."]
+        C ---|E2EE media + doc bodies, L1| B2
+    end
+    subgraph SG_GW["Gateway tier"]
+        GW_OPEN{"Gateway placement OPEN: edge vs NestJS (Deferred to ADR-001)"}
+        EDGE_CAND["Possible edge gateway (candidate, not decided)"]
+        GW_OPEN -.->|undecided option| EDGE_CAND
+    end
+    subgraph SG_RUN["Runtimes"]
+        CS["CS = C Sharp: Platform Ops"]
+        P["P = Python: Own AI authority, inference, intelligence, assistance"]
+        R["R = Rust: RT Control Plane"]
+        N["N = NestJS: API Gateway"]
+        G["G = Go: Owns data, authority, business logic, payments"]
+    end
+    subgraph SG_RTC["RTC media plane"]
+        LK["MediaSoup + coturn"]
+        L1N["L1 client-side E2EE: live media, confidential doc bodies; endpoints hold"]
+        L1N -.-> LK
+    end
+    subgraph SG_DATA["Data plane"]
+        PG[("Postgres (TDE volumes)")]
+        VOL[("LUKS/ZFS volumes (L4)")]
+        L2N["L2 tenant/org keys: stored PII, booking, envelopes; via OpenBao Transit"]
+        L4N["L4 TDE: db files, volumes at rest; compliance only, NOT privacy"]
+        TENN["tenancy (b1_tenant, org_id, provider_id, consumer_id, session_id); independent org_id = provider:{provider_id}"]
+        PG ---|at-rest cover only, L4| VOL
+        L2N -.-> PG
+        L4N -.-> VOL
+        TENN -.-> PG
+    end
+    subgraph SG_CTL["Control plane"]
+        NATS["NATS with mTLS"]
+    end
+    subgraph SG_IDC["Identity + Crypto"]
+        KC["Keycloak (identity)"]
+        VAULT["OpenBao Transit: wrap/unwrap by kid; dual-control ceremonies"]
+        SOPS["SOPS/age secrets (L3)"]
+        L3N["L3 platform keys: secrets, tokens, infra creds; via SOPS/age"]
+        KIDN["kid = tenant/{tid}/org/{oid}/{purpose}/v{n}; IDs opaque random, never slugs"]
+        L3N -.-> SOPS
+        KIDN -.-> VAULT
+    end
+    subgraph SG_OBS["Observability"]
+        OTEL["OTel collector (kid + scope labels only)"]
+    end
+    C -->|booking API over TLS| GW_OPEN
+    B2 -->|booking API over TLS| GW_OPEN
+    GW_OPEN -->|routed API over TLS| N
+    N -->|envelopes + blind indexes, L2| G
+    G -->|envelopes by kid, L2| PG
+    C -->|signaling over TLS| R
+    B2 -->|signaling over TLS| R
+    R -->|E2EE media relay, L1, never stored| LK
+    G ---|service traffic only, no session keys, mTLS| NATS
+    N ---|service traffic only, no session keys, mTLS| NATS
+    R ---|service traffic only, no session keys, mTLS| NATS
+    G -->|wrap/unwrap by kid, envelopes L2| VAULT
+    N -->|identity| KC
+    G -->|identity| KC
+    KC -->|kid + scope labels only| OTEL
+    P -.->|consented artifacts only, envelopes L2| G
+    P -->|kid-only spans| OTEL
+    CS -->|kid-only spans| OTEL
+    CS -->|roles| KC
+    SOPS -.->|platform secrets, L3| N
+    SOPS -.->|platform secrets, L3| G
+```
+
+## 7. Doc map
+
+| Doc                                         | Owns                                                     | Read when                           |
+| ------------------------------------------- | -------------------------------------------------------- | ----------------------------------- |
+| [overview.md](./overview.md)                | context, runtimes, journeys, constraints, map            | you need the big picture first      |
+| [tenancy-data.md](./tenancy-data.md)        | tenancy key, org vs independent, classification, indexes | you model or store tenant data      |
+| [security.md](./security.md)                | boundaries, guarantees, threats, disclosure, carve-outs  | you assess risk or consent flows    |
+| [operations.md](./operations.md)            | topology, OSS, mirrors, contracts, supply chain          | you build, run, or mirror the stack |
+| [crypto-layers.md](./crypto-layers.md)      | L1–L4 mechanisms, §§1-3                                  | you implement envelopes or keys     |
+| [diagram (inline above)](#6-system-diagram) | system diagram: actors, runtimes, planes, crypto homes   | you need the visual topology first  |
+| [stacks](./tech-stacks.md)                  | recommended stacks: runtimes + shared infra              | you pick a runtime or infra stack   |
