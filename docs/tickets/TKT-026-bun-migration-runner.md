@@ -61,12 +61,13 @@ Bun is the ORM for querying — not migrations. Bun has no `migrate:diff`. Migra
 
 ## Decision log
 
-| Date       | Decision                      | Reasoning                                                              |
-| ---------- | ----------------------------- | ---------------------------------------------------------------------- |
-| 2026-09-06 | Core CLI owns migration diff  | Bun has no diff; custom-built differ compares structs to DB schema     |
-| 2026-09-06 | Structs are source of truth   | Models define schema; diff generates migration SQL from struct changes |
-| 2026-09-06 | Versioned SQL migration files | Committed to repo, reviewed, applied via CLI in prod/CI                |
-| 2026-09-06 | Auto-migrate dev-only         | `core serve` calls AutoMigrate(); prod uses explicit `core migrate up` |
+| Date       | Decision                        | Reasoning                                                                    |
+| ---------- | ------------------------------- | ---------------------------------------------------------------------------- |
+| 2026-09-06 | Core CLI owns migration diff    | Bun has no diff; custom-built differ compares structs to DB schema           |
+| 2026-09-06 | Structs are source of truth     | Models define schema; diff generates migration SQL from struct changes       |
+| 2026-09-06 | Versioned SQL migration files   | Committed to repo, reviewed, applied via CLI in prod/CI                      |
+| 2026-09-06 | Temp files in working directory | Diff output stays in project dir, not /tmp; easy to review before committing |
+| 2026-09-06 | Auto-migrate dev-only           | `core serve` calls AutoMigrate(); prod uses explicit `core migrate up`       |
 
 ## Acceptance criteria
 
