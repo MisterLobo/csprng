@@ -138,6 +138,7 @@ Per-runtime SDK mapping (all first-class and self-hosted; versions coordinated p
 - **GitOps:** ArgoCD. Why: declarative GitOps for Kubernetes; syncs cluster state from Git; self-hosted.
 - **Config management:** Kustomize (primary) for Kubernetes-native overlays; no templating, pure patch composition. Helm (secondary) for complex third-party charts only. Why: Kustomize is kubectl-built-in, GitOps-friendly, simpler for platform-generated configs.
 - **VM/image building:** Packer. Why: builds golden images for VMs and cloud instances; reproducible, versioned. MPL-2.0 weak copyleft — used unmodified only.
+- **Object storage:** SeaweedFS (recommended). Why: S3-compatible, Apache-2.0, self-hosted, scalable. Alternative: Garage (AGPL-3.0, waiver-needed).
 - **Infrastructure as Code:** OpenTofu (Terraform fork). Why: Linux-2-Clause license; AGPL-compatible; drop-in Terraform replacement. **Rejected:** Terraform (BSL 1.1 — same issue as Vault).
 - **Web server/reverse proxy:** Caddy (recommended) or nginx. Why: Caddy handles TLS automatically; nginx for high-traffic static file serving.
 
