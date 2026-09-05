@@ -16,3 +16,4 @@ Tags use the shared area vocabulary (`backend`, `frontend`, `database`, `devops`
 | ADR-006 | Grafana Labs OSS observability stack (Loki, Tempo, Mimir, Grafana)                       | backend, security, devops   | accepted |
 | ADR-007 | Booking and scheduling engine (block-based availability, state machine, Temporal sagas)  | backend, database, workflow | accepted |
 | ADR-008 | Payment provider — Kill Bill (Apache-2.0) + Lightning hybrid (MIT)                       | backend, security, database | accepted |
+| ADR-009 | Transactional outbox pattern for atomic DB+NATS event publishing                         | backend, database, workflow | accepted |
