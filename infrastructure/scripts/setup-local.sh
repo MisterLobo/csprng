@@ -30,6 +30,7 @@ kubectl cluster-info
 # Step 3: Install ingress-nginx
 echo "[3/6] Installing ingress-nginx..."
 helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
+helm repo add percona https://repo.percona.com/percona-helm-repo
 helm repo add valkey https://valkey.io/charts 2>/dev/null || true
 helm repo update
 helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx \
@@ -40,7 +41,7 @@ helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx \
 
 # Step 4: Deploy shared infrastructure
 echo "[4/6] Deploying shared infrastructure..."
-helm upgrade --install postgresql bitnami/postgresql \
+helm upgrade --install postgresql percona/percona-server-postgresql \
   --namespace csprng \
   --create-namespace \
   --values infrastructure/helm/postgres-values.yaml \

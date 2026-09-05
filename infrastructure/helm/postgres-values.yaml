@@ -1,6 +1,6 @@
-# Helm values for PostgreSQL 16
-# Chart: bitnami/postgresql
-# Docs: https://github.com/bitnami/charts/tree/main/bitnami/postgresql
+# Helm values for Percona Server for PostgreSQL with pg_tde
+# Chart: percona/percona-server-postgresql
+# Docs: https://www.percona.com/doc/postgresql/
 
 global:
   postgresql:
@@ -10,6 +10,12 @@ global:
     secretName: postgresql-secret
 
 architecture: standalone
+
+# Percona Server for PostgreSQL image
+image:
+  repository: percona/percona-server-postgresql
+  tag: '8.0'
+  pullPolicy: IfNotPresent
 
 auth:
   enablePostgresUser: false
@@ -45,6 +51,7 @@ primary:
     min_wal_size = 1GB
     max_wal_size = 4GB
   extendedConf: |
+    # pg_tde enabled by default in Percona
     # Row Level Security - enabled for tenant isolation
     row_security = on
     # Logging for audit

@@ -59,7 +59,7 @@ Repo reality: `@csprng/web` (Next.js) + `@csprng/web-e2e` (Playwright) exist; CS
 
 ### G — Data and domain (Go 1.23+)
 
-- Pick: Go toolchain with **Fiber** (web framework) + **Bun ORM** (code-first model, SQL migrations), OpenBao and NATS clients, OTel SDK; static binaries in self-hosted images. Why: owns data, authority, business logic, payments per letter; Fiber gives Express-like ergonomics over stdlib `net/http` with high performance; Bun ORM fits Postgres TDE volumes with explicit envelope discipline; static binaries simplify images.
+- Pick: Go toolchain with **Fiber** (web framework) + **Bun ORM** (code-first model, SQL migrations), OpenBao and NATS clients, OTel SDK; static binaries in self-hosted images. Why: owns data, authority, business logic, payments per letter; Fiber gives Express-like ergonomics over stdlib `net/http` with high performance; Bun ORM fits Percona + pg_tde volumes with explicit envelope discipline; static binaries simplify images.
 - Resilience: `sony/gobreaker` (circuit breaker, MIT), `cenk/backoff` (retry with exponential backoff, MIT), `golang.org/x/time/rate` (token-bucket rate limiting, BSD-3-Clause stdlib). Why: explicit failure modes; composable with stdlib `net/http`; no magic middleware.
 - Logging: **Option A (current):** `log/slog` (stdlib) — no extra deps, OTel-compatible. **Option B (alternative):** `zap` (MIT) — ultra-fast, zero allocations, battle-tested. Pick based on performance needs.
 - Versions: `go.mod`/`go.sum` pinned with Renovate; hard pins only where verified. Rejected: managed-database-only drivers (no self-hosted story).
@@ -86,9 +86,9 @@ Repo reality: `@csprng/web` (Next.js) + `@csprng/web-e2e` (Playwright) exist; CS
 - Pick: self-hosted MediaSoup SFU plus coturn for TURN, media never stored server-side. Why: already-chosen pair keeps realtime media on-prem under L1; coturn covers NAT traversal the mirror can reproduce.
 - Versions: container digest-pinned with Renovate. Rejected: hosted video APIs (media path leaves the boundary); no hosted TURN is used.
 
-### Data (Postgres 16 + TDE volumes)
+### Data (Percona Server for PostgreSQL + pg_tde)
 
-- Pick: Postgres 16 on LUKS/ZFS TDE volumes (already chosen). Why: G services own domain data; TDE covers stolen-disk compliance while envelopes stay in [crypto-layers](./crypto-layers.md) L2.
+- Pick: Percona Server for PostgreSQL with pg_tde on LUKS/ZFS volumes. Why: pg_tde is production-ready (vanilla Postgres TDE is experimental); G services own domain data; TDE covers stolen-disk compliance while envelopes stay in [crypto-layers](./crypto-layers.md) L2.
 - Versions: container digest-pinned with Renovate; extensions pinned in lockfile. **Deferred to ADR-001:** blind-index construction for searchable fields. Rejected: managed databases (no self-hosted story, violates constraint).
 
 ### Messaging (NATS + mTLS)
@@ -153,7 +153,7 @@ Rule: shared describes topology (one substrate, many runtimes); gated describes 
 | Caddy edge                 | all inbound clients and white-label domains           | per-tenant domain + mTLS edge policy; terminates TLS only, never inspects payload                                                           |
 | Keycloak                   | all runtimes (OIDC/RBAC)                              | realm per tenant; roles; short-lived tokens                                                                                                 |
 | MediaSoup + coturn         | R signaling plus client media                         | per-session tokens; E2EE media stays opaque to the SFU, never stored                                                                        |
-| Postgres 16 + TDE          | G domain data, Temporal persistence, Keycloak backend | row-level scoping per tenant/org; per-purpose schemas; TDE is stolen-disk cover only                                                        |
+| Percona + pg_tde           | G domain data, Temporal persistence, Keycloak backend | row-level scoping per tenant/org; per-purpose schemas; TDE is stolen-disk cover only                                                        |
 | NATS + mTLS (+ JetStream)  | G/N/R service traffic, scheduled delivery             | mTLS service identities; subject-level authorization; no session keys ever on the bus                                                       |
 | OpenBao Transit + SOPS/age | G envelopes, platform secrets                         | per-`kid` exact-prefix authorization; non-exportable KEKs; dual-control ceremonies                                                          |
 | OTel + Prom/Grafana/Loki   | all runtimes emit telemetry                           | `kid` plus scope labels only — no key bytes, wrapped DEKs, blind-index values, or plaintext PII; UI access behind Keycloak RBAC             |

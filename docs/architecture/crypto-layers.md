@@ -51,7 +51,7 @@ admin unwrap.
   material is destroyed. Cadence: tenant KEK yearly plus on org offboard; DEKs rotate per purpose policy.
 - **L3 platform keys.** Symmetric and signing keys for service tokens, infra credentials, and inter-service auth, sealed
   with SOPS/age. Cadence: roughly every 90 days, plus on personnel or host compromise.
-- **L4 TDE.** Postgres TDE plus LUKS/ZFS volume encryption for stolen-disk and compliance-at-rest coverage. Cadence: per
+- **L4 TDE.** Percona Server for PostgreSQL with pg_tde (production-ready TDE) plus LUKS/ZFS volume encryption for stolen-disk and compliance-at-rest coverage. Cadence: per
   compliance schedule, independent of all layers above.
 - **Independent providers** ride the org key path under a disjoint type-tagged namespace, `org_id =
 provider:{provider_id}`, so a solo provider gets the same envelope scoping as an org without a second key hierarchy
