@@ -1,0 +1,76 @@
+%% overview-diagram.mmd -- system overview diagram (Mermaid, text-native, self-hosted-renderable).
+%% Authority: read.txt (actors B1/B2/C; runtimes CS/P/R/N/G); overview.md section 2; operations.md section 2; crypto-layers.md sections 1, 4, 5.
+%% Link-not-restate: layer mechanisms, tenancy rules, and OSS rationale live in the owning docs; this file shows topology only.
+%% Deferred to ADR-001: gateway placement (edge vs NestJS); journey, envelope-scope, and storage constructions.
+flowchart TB
+    subgraph SG_CLIENTS["Clients"]
+        B1(["B1 = Platform owner/vendor"])
+        B2(["B2 = Service Providers eg Tutors, Recruiters, Professional Coaches, Regulated Counselling"])
+        C(["C = Service Consumers eg Learners, Contractors, Clients"])
+        DISC["Disclosure of session content only by the explicit consent of the authorized client; no platform, provider, or operations party holds a standing decryption right."]
+        C ---|E2EE media + doc bodies, L1| B2
+    end
+    subgraph SG_GW["Gateway tier"]
+        GW_OPEN{"Gateway placement OPEN: edge vs NestJS (Deferred to ADR-001)"}
+        EDGE_CAND["Possible edge gateway (candidate, not decided)"]
+        GW_OPEN -.->|undecided option| EDGE_CAND
+    end
+    subgraph SG_RUN["Runtimes"]
+        CS["CS = C Sharp: Platform Ops"]
+        P["P = Python: Own AI authority, inference, intelligence, assistance"]
+        R["R = Rust: RT Control Plane"]
+        N["N = NestJS: API Gateway"]
+        G["G = Go: Owns data, authority, business logic, payments"]
+    end
+    subgraph SG_RTC["RTC media plane"]
+        LK["LiveKit + coturn"]
+        L1N["L1 client-side E2EE: live media, confidential doc bodies; endpoints hold"]
+        L1N -.-> LK
+    end
+    subgraph SG_DATA["Data plane"]
+        PG[("Postgres (TDE volumes)")]
+        VOL[("LUKS/ZFS volumes (L4)")]
+        L2N["L2 tenant/org keys: stored PII, booking, envelopes; via Vault Transit"]
+        L4N["L4 TDE: db files, volumes at rest; compliance only, NOT privacy"]
+        TENN["tenancy (b1_tenant, org_id, provider_id, consumer_id, session_id); independent org_id = provider:{provider_id}"]
+        PG ---|at-rest cover only, L4| VOL
+        L2N -.-> PG
+        L4N -.-> VOL
+        TENN -.-> PG
+    end
+    subgraph SG_CTL["Control plane"]
+        NATS["NATS with mTLS"]
+    end
+    subgraph SG_IDC["Identity + Crypto"]
+        KC["Keycloak (identity)"]
+        VAULT["Vault Transit: wrap/unwrap by kid; dual-control ceremonies"]
+        SOPS["SOPS/age secrets (L3)"]
+        L3N["L3 platform keys: secrets, tokens, infra creds; via SOPS/age"]
+        KIDN["kid = tenant/{tid}/org/{oid}/{purpose}/v{n}; IDs opaque random, never slugs"]
+        L3N -.-> SOPS
+        KIDN -.-> VAULT
+    end
+    subgraph SG_OBS["Observability"]
+        OTEL["OTel collector (kid + scope labels only)"]
+    end
+    C -->|booking API over TLS| GW_OPEN
+    B2 -->|booking API over TLS| GW_OPEN
+    GW_OPEN -->|routed API over TLS| N
+    N -->|envelopes + blind indexes, L2| G
+    G -->|envelopes by kid, L2| PG
+    C -->|signaling over TLS| R
+    B2 -->|signaling over TLS| R
+    R -->|E2EE media relay, L1, never stored| LK
+    G ---|service traffic only, no session keys, mTLS| NATS
+    N ---|service traffic only, no session keys, mTLS| NATS
+    R ---|service traffic only, no session keys, mTLS| NATS
+    G -->|wrap/unwrap by kid, envelopes L2| VAULT
+    N -->|identity| KC
+    G -->|identity| KC
+    KC -->|kid + scope labels only| OTEL
+    P -.->|consented artifacts only, envelopes L2| G
+    P -->|kid-only spans| OTEL
+    CS -->|kid-only spans| OTEL
+    CS -->|roles| KC
+    SOPS -.->|platform secrets, L3| N
+    SOPS -.->|platform secrets, L3| G
