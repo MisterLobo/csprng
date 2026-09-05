@@ -15,3 +15,5 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-007](TKT-007-architecture-diagram-tech-stacks.md) | Architecture diagram + recommended tech stacks  | docs    | architecture, docs           | done   |
 | [TKT-008](TKT-008-adopt-temporal.md)                   | Adopt Temporal for durable workflows            | docs    | architecture, docs           | done   |
 | [TKT-009](TKT-009-auth-design.md)                      | Auth design OPAQUE-first, passkeys-next         | docs    | architecture, security, docs | done   |
+| [TKT-010](TKT-010-license-policy.md)                   | License-first policy with registry              | docs    | process, docs                | done   |
+| [TKT-011](TKT-011-consumer-discovery-pipeline.md)      | Consumer-discovery pipeline design              | docs    | architecture, security, docs | done   |
