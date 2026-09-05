@@ -70,18 +70,41 @@ The purpose-specific KEKs (identity, session, storage, audit) wrap DEKs under L2
 ## 4. Auth upgrade path
 
 ```
-Today:  OPAQUE (password)  ──▶ KEK ──▶ rootKEK
-                   └─ derived at login ─┘
+Onboarding: Create account (password → OPAQUE → KEK → rootKEK)
+            Optional: Enroll passkey (any FIDO2 authenticator)
+                       Client notes PRF capability at enrollment
 
-Tomorrow: Passkey (WebAuthn) ──▶ rootKEK (direct unwrap)
-                         └─ no derivation needed, passkeys yield rootKEK directly
-
-Future:  Biometric, hardware key, etc. ──▶ rootKEK (direct unwrap)
+Login flow:
+├── Check PRF capability of enrolled passkey
+│
+├── If PRF supported (mobile: Apple, Android, PRF-capable devices):
+│   └── PRF(passkey, "csprng-rootKEK") → KEK → rootKEK
+│   └── Full passwordless unlock
+│
+└── If no PRF (desktop browsers: Windows Hello, Safari, etc.):
+    └── Fallback to OPAQUE
+        └── OPAQUE → KEK → rootKEK
 ```
 
-**Migration rule**: A user migrates from password to passkey without re-encryption of any stored data. The passkey directly unwraps the existing `rootKEK`; no key material changes.
+**PRF (Pseudorandom Function) extension:**
 
-The OPAQUE path derives a KEK from the password; that KEK unwraps `rootKEK`. The Passkey path unwraps `rootKEK` directly. Both terminate at the same `rootKEK`, so the purpose-specific KEK tree and all wrapped DEKs remain valid.
+- WebAuthn extension that derives keys from the passkey authenticator
+- Same passkey on different devices → same PRF output
+- Enables passkey to directly unlock `rootKEK` without OPAQUE detour
+- Supported on: Apple Secure Enclave, Android KEK, YubiKey 5+ with firmware 5.7+
+- Desktop browsers: Windows Hello and Safari have limited PRF support; OPAQUE fallback used
+
+**Enrollment rule:** Any FIDO2 authenticator can enroll. PRF capability is checked at enrollment and noted, but non-PRF passkeys are not rejected.
+
+**Fallback behavior:**
+
+- Mobile with PRF-capable passkey → passwordless (PRF path)
+- Desktop or non-PRF passkey → OPAQUE fallback (same key hierarchy, different unlock path)
+- Both paths terminate at the same `rootKEK`; no re-encryption needed
+
+**Migration rule**: A user migrates from password to passkey without re-encryption of any stored data. The passkey PRF or OPAQUE path both unwrap the existing `rootKEK`; no key material changes.
+
+The OPAQUE path derives a KEK from the password; that KEK unwraps `rootKEK`. The Passkey PRF path derives KEK directly via PRF. Both terminate at the same `rootKEK`, so the purpose-specific KEK tree and all wrapped DEKs remain valid.
 
 ---
 
