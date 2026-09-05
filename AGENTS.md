@@ -32,6 +32,17 @@ The Supervisor only tackles a task when:
 
 Otherwise, the Supervisor **delegates** to the appropriate specialized agent.
 
+## Specialist agents (always available)
+
+| Agent                 | Domain        | Use for                                                             |
+| --------------------- | ------------- | ------------------------------------------------------------------- |
+| `architect`           | Architecture  | Module boundaries, ADRs, cross-team contracts, structural decisions |
+| `security`            | Security      | Threat-models, auth reviews, vulnerability fixes, hardening         |
+| `performance`         | Performance   | Budgets, profiling, Core Web Vitals, optimization                   |
+| `ci-monitor-subagent` | CI            | Fetch CI status, self-healing fixes, monitor-ci commands            |
+| `research-analyst`    | Research      | Tech evaluations, CVE triage, benchmark spikes                      |
+| `research-doc`        | Research docs | Tech-radar entries, CVE advisories, practice guides                 |
+
 ## Ticket-first workflow (all agents must follow)
 
 - **Ticket first:** before starting work, check `docs/tickets/` for an existing ticket. If the task is a new feature, long-running, needs more research, has broad scope, or is a patch / bug fix / documentation change, a ticket MUST exist first — create one from `docs/tickets/TEMPLATE.md` (filename: `TKT-NNN-<short-slug>.md`, NNN = zero-padded ticket number, e.g. `TKT-004-crypto-layers-doc.md`) if none does.
