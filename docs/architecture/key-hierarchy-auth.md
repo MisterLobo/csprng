@@ -85,6 +85,82 @@ The OPAQUE path derives a KEK from the password; that KEK unwraps `rootKEK`. The
 
 ---
 
+## 4.1 Recovery key
+
+A recovery key is a high-entropy random value (256 bits / 24 words) that serves as a fallback when normal auth methods are unavailable. It bypasses auth mechanisms entirely and directly unwraps `rootKEK`.
+
+```
+┌──────────────────────────────────────┐
+│  Recovery key (secure random, 256b)  │
+│  Generated once at onboarding         │
+│  Stored wrapped, never in plaintext   │
+└──────────────────┬───────────────────┘
+                   │
+                   ▼
+┌──────────────────────────────────────┐
+│  Wrapped by KEK (from OPAQUE)        │
+│  Stored encrypted in cloud + physical │
+└──────────────────┬───────────────────┘
+                   │
+                   ▼
+           rootKEK (unwrapped)
+```
+
+### Recovery key properties
+
+| Property                    | Description                                                            |
+| --------------------------- | ---------------------------------------------------------------------- |
+| **Direct rootKEK accessor** | Unwraps `rootKEK` without going through OPAQUE or passkey auth         |
+| **Auth-method agnostic**    | Works even if OPAQUE server is down or passkey device is lost          |
+| **Physical backup**         | Can be printed/stamped (paper, metal) for offline recovery             |
+| **High entropy**            | Must be cryptographically random, user-generated or platform-generated |
+
+### Generation and storage
+
+```
+Onboarding
+├── Recovery key generated (24 words / 256 bits)
+└── Recovery key wrapped with KEK derived from OPAQUE
+    │
+    ├── Encrypted copy stored in user's cloud backup
+    └── Physical copy given to user (paper, metal)
+
+Device lost
+└── New device: enter recovery key
+    └── Recovery key unwraps rootKEK
+        └── Account restored
+```
+
+### Security considerations
+
+| Concern                 | Mitigation                                                             |
+| ----------------------- | ---------------------------------------------------------------------- |
+| Brute force             | Rate-limit recovery attempts; enforce strong entropy                   |
+| Physical theft          | Recommend user safeguards physical backup (safe, vault)                |
+| Single point of failure | One-time-use option: regenerate recovery key after successful recovery |
+| No audit of holder      | Recovery events are audited (who recovered, when, from where)          |
+
+### Recovery flow
+
+```
+New device / lost auth
+├── User enters recovery key (24 words)
+├── Recovery key unwraps rootKEK
+├── rootKEK unwraps purpose-specific KEKs
+│   ├── identity KEK → identity privkey
+│   ├── session KEK → session DEKs
+│   ├── storage KEK → storage DEKs
+│   └── audit KEK → audit signing key
+└── Account restored
+
+Audit log entry
+└── Event: account_recovery | actor:user:{id} | timestamp | success/failure
+```
+
+The recovery key grants full account access. Unlike normal auth (which authenticates the user), the recovery key is a direct key accessor — whoever holds it has the keys. This is why physical security of the recovery key is the user's responsibility.
+
+---
+
 ## 5. Privacy actions using this hierarchy
 
 ### 5.1 Masked name reveal
@@ -148,14 +224,15 @@ The following are out of scope for this document:
 
 ## 7. Summary
 
-| Concern              | Decision                                                                           |
-| -------------------- | ---------------------------------------------------------------------------------- |
-| Auth-to-KEK boundary | Auth method (OPAQUE or Passkey) produces or unwraps `rootKEK`.                     |
-| rootKEK scope        | Account-scoped, account-lifetime, created once at onboarding.                      |
-| Purpose KEKs         | identity, session, storage, audit — each isolated, each wraps L2 DEKs.             |
-| Auth upgrade         | Password → Passkey: no re-encryption; passkey directly unwraps existing `rootKEK`. |
-| Forward secrecy      | Live media uses ephemeral session keys; identity key is long-lived.                |
-| Audit logging        | Events logged; plaintext names never logged.                                       |
+| Concern              | Decision                                                                                  |
+| -------------------- | ----------------------------------------------------------------------------------------- |
+| Auth-to-KEK boundary | Auth method (OPAQUE or Passkey) produces or unwraps `rootKEK`.                            |
+| rootKEK scope        | Account-scoped, account-lifetime, created once at onboarding.                             |
+| Purpose KEKs         | identity, session, storage, audit — each isolated, each wraps L2 DEKs.                    |
+| Auth upgrade         | Password → Passkey: no re-encryption; passkey directly unwraps existing `rootKEK`.        |
+| Forward secrecy      | Live media uses ephemeral session keys; identity key is long-lived.                       |
+| Audit logging        | Events logged; plaintext names never logged.                                              |
+| Recovery key         | 256-bit secure random wrapped with OPAQUE KEK; bypasses auth, directly unwraps `rootKEK`. |
 
 ---
 
