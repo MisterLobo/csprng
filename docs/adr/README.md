@@ -14,3 +14,5 @@ Tags use the shared area vocabulary (`backend`, `frontend`, `database`, `devops`
 | ADR-004 | RBAC and Row-Level Security enforcement model (Keycloak + RLS, `current_tenant` pattern) | security, backend, database | accepted |
 | ADR-005 | HTTP and gRPC dual-server runtime (Fiber v3 on :8080, gRPC on :50051)                    | backend, security           | accepted |
 | ADR-006 | Grafana Labs OSS observability stack (Loki, Tempo, Mimir, Grafana)                       | backend, security, devops   | accepted |
+| ADR-007 | Booking and scheduling engine (block-based availability, state machine, Temporal sagas)  | backend, database, workflow | accepted |
+| ADR-008 | Payment provider — Kill Bill (Apache-2.0) + Lightning hybrid (MIT)                       | backend, security, database | accepted |
