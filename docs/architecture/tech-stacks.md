@@ -1,0 +1,107 @@
+# Recommended tech stacks
+
+Purpose: recommend one OSS self-hosted stack per runtime plus shared infra, each with reasoning, so ADR-001 can decide contested points on evidence. Crypto mechanisms live in [crypto-layers](./crypto-layers.md); topology and mirror live in [operations](./operations.md).
+
+Constraint (source `read.txt:17`): OSS as much as possible, self-hosted, local prod mirrors real behavior. Every pick ships as a self-hosted container or binary; no hosted or managed-cloud service is recommended anywhere below.
+
+## Audience
+
+- **architect**: approves recommendations before ADR-001 rules on contested points.
+- **backend-lead**: owns per-runtime adoption, contracts, and version policy.
+- **frontend-dev** (`@csprng/web`): builds on the already-chosen Next.js + Playwright base.
+- **research-qa**: checks OSS and self-hosted claims against cited sources.
+
+## Runtimes
+
+Runtimes (source `read.txt:3-7`):
+
+```text
+CS = C Sharp: Platform Ops
+P = Python: Own AI authority, inference, intelligence, assistance
+R = Rust: RT Control Plane
+N = NestJS: API Gateway
+G = Go: Owns data, authority, business logic, payments
+```
+
+Actors: B1 platform owner/vendor, B2 service providers, C service consumers in white-labeled multi-tenant 1-1 sessions. Layers ([crypto-layers](./crypto-layers.md) §1): L1 client-side E2EE, L2 tenant/org keys, L3 platform keys, L4 TDE.
+
+Disclosure boundary: session content discloses only by per-artifact explicit consent of the authorized client; no standing decryption right, no break-glass. The P AI path pulls consented artifacts only.
+
+Repo reality: `@csprng/web` (Next.js) + `@csprng/web-e2e` (Playwright) exist; CS/P/R/N/G services are target shape, so stacks below are recommendations, some already chosen.
+
+### CS — Platform Ops (.NET 8 LTS)
+
+- Pick: C# 12 on .NET 8 LTS for ops CLIs and runbooks shipped as versioned CLI containers; key libs Serilog plus OTel exporter. Why: LTS support window fits ops tooling; one self-hosted SDK covers CLI, scripting, and telemetry.
+- Versions: lockfile-pinned (`dotnet-tools.json` + NuGet lock) with Renovate; hard pins only where verified. Rejected: PowerShell-only tooling (weak cross-platform story); hosted runbook clouds (no self-hosted story, violates constraint).
+
+### P — AI authority (Python 3.12, FastAPI)
+
+- Pick: Python 3.12 with FastAPI + Pydantic v2, serving self-hosted inference (vLLM) behind a worker pool; key libs OTel SDK, httpx. Why: ecosystem owns model serving; FastAPI gives typed contracts; vLLM keeps weights and prompts on-prem under the disclosure boundary.
+- Versions: `uv` lockfile-pinned with Renovate; hard pins only where verified. Rejected: hosted inference APIs (data leaves the boundary, violates consented-artifacts-only); Celery-plus-Redis default (NATS already covers transport).
+
+### R — RT control plane (Rust stable, Tokio + Axum)
+
+- Pick: Rust stable with Tokio + Axum, rustls, `nats`/`async-nats` clients, self-hosted binary. Why: control-plane latency and safety guarantees; rustls keeps TLS self-hosted without OpenSSL drift; matches LiveKit/NATS client support.
+- Versions: `Cargo.lock` pinned with Renovate; toolchain file pins stable, hard pins only where verified. Rejected: nightly-only features (breaks reproducible mirrors); hosted signaling SDKs (no self-hosted story).
+
+### N — API gateway (Node 22 LTS, NestJS 11)
+
+- Pick: Node 22 LTS with NestJS 11, `zod` validation, OTel SDK, self-hosted container. Why: `read.txt` names NestJS as the gateway; decorators fit contract-first OpenAPI output; runs in the compose/k3s mirror.
+- Versions: `package-lock.json` pinned with Renovate; hard pins only where verified. **Deferred to ADR-001:** gateway placement (edge vs NestJS) and token shape. Rejected: hosted API gateways (violates constraint); plain Express sprawl (no contract-first structure).
+
+### G — Data and domain (Go 1.23+)
+
+- Pick: Go toolchain with `net/http` + `pgx`, Vault and NATS clients, OTel SDK; static binaries in self-hosted images. Why: owns data, authority, business logic, payments per letter; `pgx` fits Postgres TDE volumes; static binaries simplify images.
+- Versions: `go.mod`/`go.sum` pinned with Renovate; hard pins only where verified. Rejected: ORMs hiding envelope columns (envelope discipline needs explicit fields); managed-database-only drivers (no self-hosted story).
+
+### Web client (already chosen, not a runtime letter)
+
+- Pick: `@csprng/web` on Next.js `~16.1.6` + React 19, tested by `@csprng/web-e2e` on Playwright `^1.37.0`. Why: already scaffolded and verified in repo; keeps L1 endpoint duties and consent UX in one self-hosted app.
+- Versions: lockfile-pinned with Renovate; Next.js hard pin kept because verified in repo. Rejected: hosted frontend platforms (violates self-hosted constraint, drifts from mirror).
+
+## Shared infra
+
+### Gateway
+
+- Pick: Caddy (self-hosted container, automatic LAN TLS) in front of the N gateway. Why: one binary covers TLS plus reverse proxy in the compose/k3s mirror; no hosted load balancer needed.
+- Versions: container digest-pinned with Renovate. **Deferred to ADR-001:** gateway placement (edge vs NestJS alone). Rejected: hosted edge/CDN gateways (violates constraint).
+
+### Identity (Keycloak)
+
+- Pick: Keycloak (already chosen), self-hosted container with Postgres backend. Why: OSS SSO/OIDC with roles for CS runbooks and G policies; runs in the local mirror.
+- Versions: container digest-pinned with Renovate. Rejected: hosted auth suites (user store leaves the boundary); no hosted user directories are assumed.
+
+### RTC and media (LiveKit + coturn)
+
+- Pick: self-hosted LiveKit SFU plus coturn for TURN, media never stored server-side. Why: already-chosen pair keeps realtime media on-prem under L1; coturn covers NAT traversal the mirror can reproduce.
+- Versions: container digest-pinned with Renovate. Rejected: hosted video APIs (media path leaves the boundary); no hosted TURN is used.
+
+### Data (Postgres 16 + TDE volumes)
+
+- Pick: Postgres 16 on LUKS/ZFS TDE volumes (already chosen). Why: G services own domain data; TDE covers stolen-disk compliance while envelopes stay in [crypto-layers](./crypto-layers.md) L2.
+- Versions: container digest-pinned with Renovate; extensions pinned in lockfile. **Deferred to ADR-001:** blind-index construction for searchable fields. Rejected: managed databases (no self-hosted story, violates constraint).
+
+### Messaging (NATS + mTLS)
+
+- Pick: self-hosted NATS with mTLS and JetStream for service traffic only, no session keys. Why: already-chosen transport; one binary covers signaling-adjacent events and domain events in the mirror.
+- Versions: container digest-pinned with Renovate. Rejected: hosted queues/streams (traffic leaves the boundary); no hosted broker is used.
+
+### Crypto and KMS (Vault Transit, SOPS/age, opaque kid)
+
+- Pick: Vault Transit for L2 wrap/unwrap by opaque `kid`, SOPS/age for L3 secrets, libsodium-style boxes at endpoints. Why: already-chosen mapping keeps keys non-exportable and logs to `kid` plus scope labels only; constructions stay linked, not restated.
+- Versions: container digest-pinned with Renovate. **Deferred to ADR-001:** AEAD and group-ratchet constructions. Rejected: cloud KMS/HSM offerings (keys leave the boundary, violates constraint); no managed key service is used.
+
+### Observability (OTel)
+
+- Pick: OTel collector plus Prometheus/Grafana/Loki, all self-hosted; spans carry `kid` plus scope labels only. Why: already-chosen telemetry keeps traces on-prem; collector shape matches the mirror profile.
+- Versions: container digest-pinned with Renovate. Rejected: hosted APM vendors (trace data leaves the boundary); no hosted tracing is used.
+
+### Contracts and CI (Buf/protobuf + OpenAPI, local runners)
+
+- Pick: Buf/protobuf for service schemas plus OpenAPI for the gateway surface, breaking-change gate in CI; self-hosted runners only. Why: already-chosen single-source contracts; local runners prove the self-hosted shape, not a vendor-hosted one.
+- Versions: `buf.lock` plus lockfiles pinned with Renovate. Rejected: hosted builders, remote cache, off-prem artifact stores (violate local-only posture); no hosted CI is used.
+
+### Supply-chain scanning (CycloneDX + Sigstore + Renovate)
+
+- Pick: CycloneDX SBOMs signed with Sigstore, Renovate renewals, per-ecosystem scans (`osv-scanner`, `npm audit`, `cargo audit`, Go/Python feeds). Why: already-chosen posture from [operations](./operations.md) §5; mirrors restore without upstream.
+- Versions: scanner versions lockfile-pinned with Renovate. **Deferred to ADR-001:** SBOM attach point and signature-verification gate for consented artifact pulls. Rejected: proprietary scanners requiring cloud upload (artifacts leave the boundary).

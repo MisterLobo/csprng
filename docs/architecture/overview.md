@@ -78,3 +78,5 @@ Self-hosted OSS with local prod mirrors: topology, per-runtime OSS mapping, cont
 | [security.md](./security.md)           | boundaries, guarantees, threats, disclosure, carve-outs  | you assess risk or consent flows    |
 | [operations.md](./operations.md)       | topology, OSS, mirrors, contracts, supply chain          | you build, run, or mirror the stack |
 | [crypto-layers.md](./crypto-layers.md) | L1–L4 mechanisms, §§1-3                                  | you implement envelopes or keys     |
+| [diagram](./overview-diagram.mmd)      | system diagram: actors, runtimes, planes, crypto homes   | you need the visual topology first  |
+| [stacks](./tech-stacks.md)             | recommended stacks: runtimes + shared infra              | you pick a runtime or infra stack   |
