@@ -133,10 +133,12 @@ Per-runtime SDK mapping (all first-class and self-hosted; versions coordinated p
 ### Deployment & Infra
 
 - **Container orchestration:** Kubernetes (k8s) or K3s for lightweight single-node edge; both Apache-2.0, self-hosted only. Why: industry standard for container orchestration; k3s for resource-constrained or single-node deployments.
+- **Local cluster:** k3d for development (k3s in Docker). Why: fast startup, multi-node simulation, built-in registry. Lens or Kubernetes Dashboard for GUI.
 - **Package management:** Helm (secondary use only for complex third-party charts). Why: templated deployments with values override; used when Kustomize isn't sufficient.
-- **Container runtime:** Docker. Why: builds and runs containers in the mirror profile and CI.
+- **Container runtime:** Docker with Buildx for multi-platform builds. Why: builds and runs containers in the mirror profile and CI; Buildx produces linux/amd64 + arm64 images.
 - **GitOps:** ArgoCD. Why: declarative GitOps for Kubernetes; syncs cluster state from Git; self-hosted.
 - **Config management:** Kustomize (primary) for Kubernetes-native overlays; no templating, pure patch composition. Helm (secondary) for complex third-party charts only. Why: Kustomize is kubectl-built-in, GitOps-friendly, simpler for platform-generated configs.
+- **Local development:** Tilt for live reload across multiple services. Why: unified logs, port forwards, live update without rebuilding images; GitOps-style.
 - **VM/image building:** Packer. Why: builds golden images for VMs and cloud instances; reproducible, versioned. MPL-2.0 weak copyleft — used unmodified only.
 - **Object storage:** SeaweedFS (recommended). Why: S3-compatible, Apache-2.0, self-hosted, scalable. Alternative: Garage (AGPL-3.0, waiver-needed).
 - **Infrastructure as Code:** OpenTofu (Terraform fork). Why: Linux-2-Clause license; AGPL-compatible; drop-in Terraform replacement. **Rejected:** Terraform (BSL 1.1 — same issue as Vault).

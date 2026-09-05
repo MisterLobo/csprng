@@ -1,0 +1,60 @@
+# Helm values for Valkey (Redis fork)
+# Chart: valkey/valkey
+# Docs: https://valkey.io/
+
+replicaCount: 1
+
+image:
+  repository: valkey/valkey
+  tag: '8.0'
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  ports:
+    - name: valkey
+      port: 6379
+      targetPort: 6379
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: 200m
+    memory: 512Mi
+
+# Persistence for dev (use PVC in production)
+persistence:
+  enabled: false
+
+# Configuration
+valkey:
+  config:
+    # Memory policy
+    maxmemory: '256mb'
+    maxmemory-policy: 'allkeys-lru'
+
+    # Keyspace events for pub/sub
+    notify-keyspace-events: 'Ex'
+
+    # Logging
+    loglevel: 'notice'
+
+    # Security (disable dangerous commands in production)
+    'protected-mode': 'yes'
+    'rename-command': { 'FLUSHDB': '', 'FLUSHALL': '', 'SHUTDOWN': '' }
+
+# Pod security context
+podSecurityContext:
+  runAsUser: 10001
+  fsGroup: 10001
+
+# Service account
+serviceAccount:
+  create: true
+  name: valkey
+
+# Ingress (disabled for local dev)
+ingress:
+  enabled: false

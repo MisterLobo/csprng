@@ -13,6 +13,7 @@ resources:
   - signal.yaml
   - ai.yaml
   - ops.yaml
+  - valkey.yaml
 
 commonLabels:
   app.kubernetes.io/part-of: csprng

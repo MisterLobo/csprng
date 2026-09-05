@@ -117,20 +117,27 @@ Re-check on each adoption; research team runs a quarterly radar sweep; license-c
 
 ## Deployment & Infra
 
-| Component        | License        | Version / date  | Status            | Purpose                      | Repo                                         | Notes                                           |
-| ---------------- | -------------- | --------------- | ----------------- | ---------------------------- | -------------------------------------------- | ----------------------------------------------- |
-| Kubernetes (k8s) | Apache-2.0     | v1.31 (2026-08) | cleared           | Container orchestration      | https://github.com/kubernetes/kubernetes     | —                                               |
-| Helm             | Apache-2.0     | v3.17 (2026-09) | cleared           | Package manager for k8s      | https://github.com/helm/helm                 | —                                               |
-| Docker           | Apache-2.0     | v27 (2026-09)   | cleared           | Container runtime            | https://github.com/moby/moby                 | —                                               |
-| ArgoCD           | Apache-2.0     | v2.15 (2026-09) | cleared           | GitOps for Kubernetes        | https://github.com/argoproj/argo-cd          | —                                               |
-| Kustomize        | Apache-2.0     | v5.5 (2026-09)  | cleared           | Kubernetes config management | https://github.com/kubernetes-sigs/kustomize | —                                               |
-| Packer           | MPL-2.0        | v1.11 (2026-09) | cleared-with-note | VM/image building            | https://github.com/hashicorp/packer          | Weak copyleft; used unmodified.                 |
-| Terraform        | BSL 1.1        | v1.10 (2026-09) | rejected          | Infrastructure as Code       | https://github.com/hashicorp/terraform       | BSL; requires waiver or alternative (OpenTofu). |
-| OpenTofu         | Linux-2-Clause | v1.9 (2026-09)  | cleared           | Infrastructure as Code       | https://github.com/opentofu/opentofu         | Terraform fork; AGPL-compatible.                |
-| Ansible          | GPL-3.0        | v2.18 (2026-09) | waiver-needed     | Configuration management     | https://github.com/ansible/ansible           | WAIVER REQUIRED.                                |
-| K3s              | Apache-2.0     | v1.31 (2026-09) | cleared           | Lightweight Kubernetes       | https://github.com/k3s-io/k3s                | —                                               |
-| Caddy            | Apache-2.0     | v2.11 (2026-09) | cleared           | Web server / reverse proxy   | https://github.com/caddyserver/caddy         | —                                               |
-| nginx            | 2-Clause BSD   | v1.27 (2026-09) | cleared           | Web server / reverse proxy   | https://github.com/nginx/nginx               | —                                               |
+| Component            | License        | Version / date  | Status            | Purpose                      | Repo                                         | Notes                                           |
+| -------------------- | -------------- | --------------- | ----------------- | ---------------------------- | -------------------------------------------- | ----------------------------------------------- |
+| Kubernetes (k8s)     | Apache-2.0     | v1.31 (2026-08) | cleared           | Container orchestration      | https://github.com/kubernetes/kubernetes     | —                                               |
+| Helm                 | Apache-2.0     | v3.17 (2026-09) | cleared           | Package manager for k8s      | https://github.com/helm/helm                 | —                                               |
+| Docker               | Apache-2.0     | v27 (2026-09)   | cleared           | Container runtime            | https://github.com/moby/moby                 | —                                               |
+| ArgoCD               | Apache-2.0     | v2.15 (2026-09) | cleared           | GitOps for Kubernetes        | https://github.com/argoproj/argo-cd          | —                                               |
+| Kustomize            | Apache-2.0     | v5.5 (2026-09)  | cleared           | Kubernetes config management | https://github.com/kubernetes-sigs/kustomize | —                                               |
+| Packer               | MPL-2.0        | v1.11 (2026-09) | cleared-with-note | VM/image building            | https://github.com/hashicorp/packer          | Weak copyleft; used unmodified.                 |
+| Terraform            | BSL 1.1        | v1.10 (2026-09) | rejected          | Infrastructure as Code       | https://github.com/hashicorp/terraform       | BSL; requires waiver or alternative (OpenTofu). |
+| OpenTofu             | Linux-2-Clause | v1.9 (2026-09)  | cleared           | Infrastructure as Code       | https://github.com/opentofu/opentofu         | Terraform fork; AGPL-compatible.                |
+| Ansible              | GPL-3.0        | v2.18 (2026-09) | waiver-needed     | Configuration management     | https://github.com/ansible/ansible           | WAIVER REQUIRED.                                |
+| K3s                  | Apache-2.0     | v1.31 (2026-09) | cleared           | Lightweight Kubernetes       | https://github.com/k3s-io/k3s                | —                                               |
+| Caddy                | Apache-2.0     | v2.11 (2026-09) | cleared           | Web server / reverse proxy   | https://github.com/caddyserver/caddy         | —                                               |
+| nginx                | 2-Clause BSD   | v1.27 (2026-09) | cleared           | Web server / reverse proxy   | https://github.com/nginx/nginx               | —                                               |
+| Kubernetes Dashboard | Apache-2.0     | v0.32 (2026-09) | cleared           | Kubernetes cluster GUI       | https://github.com/kubernetes/dashboard      | Official k8s dashboard; self-hosted.            |
+| k9s                  | MIT            | v0.32 (2026-09) | cleared           | Terminal-based K8s UI        | https://github.com/derailed/k9s              | Terminal UI; fast for日常 ops.                  |
+| Lens                 | MIT            | v2026.09        | cleared           | Kubernetes IDE               | https://github.com/lensapp/lens              | Popular desktop GUI; requires local install.    |
+| k3d                  | MIT            | v6.3 (2026-09)  | cleared           | Local k8s cluster (Docker)   | https://github.com/k3d-io/k3d                | Lightweight k3s on Docker; fast local dev.      |
+| Tilt                 | Apache-2.0     | v0.34 (2026-09) | cleared           | Local dev with live reload   | https://github.com/tilt-dev/tilt             | GitOps-style local dev; multi-service reload.   |
+| Docker Buildx        | Apache-2.0     | v0.18 (2026-09) | cleared           | Multi-platform image builds  | https://github.com/docker/buildx             | Docker plugin; builds for linux/amd64 + arm64.  |
+| Helm                 | Apache-2.0     | v3.17 (2026-09) | cleared           | Package manager for k8s      | https://github.com/helm/helm                 | Secondary use only for complex third-party.     |
 
 ## Changelog
 

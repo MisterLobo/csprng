@@ -1,0 +1,86 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: valkey
+  namespace: csprng
+  labels:
+    app: valkey
+    runtime: infra
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: valkey
+  template:
+    metadata:
+      labels:
+        app: valkey
+        runtime: infra
+    spec:
+      containers:
+        - name: valkey
+          image: valkey/valkey:8.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 6379
+              name: valkey
+          command:
+            - valkey-server
+            - /etc/valkey/valkey.conf
+          volumeMounts:
+            - name: valkey-config
+              mountPath: /etc/valkey/valkey.conf
+              subPath: valkey.conf
+          livenessProbe:
+            exec:
+              command:
+                - valkey-cli
+                - ping
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          readinessProbe:
+            exec:
+              command:
+                - valkey-cli
+                - ping
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 200m
+              memory: 512Mi
+      volumes:
+        - name: valkey-config
+          configMap:
+            name: valkey-config
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: valkey-config
+  namespace: csprng
+data:
+  valkey.conf: |
+    maxmemory 256mb
+    maxmemory-policy allkeys-lru
+    bind 0.0.0.0
+    protected-mode yes
+    port 6379
+    loglevel notice
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: valkey
+  namespace: csprng
+spec:
+  type: ClusterIP
+  ports:
+    - port: 6379
+      targetPort: 6379
+      name: valkey
+  selector:
+    app: valkey
