@@ -4,28 +4,57 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Search Results — Discovery</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
     <style>
       :root {
-        --color-primary: #2563eb;
-        --color-bg: #ffffff;
-        --color-bg-alt: #f8fafc;
-        --color-border: #e2e8f0;
-        --color-text: #1e293b;
-        --color-text-muted: #64748b;
+        --color-primary: #6366f1;
+        --color-primary-hover: #4f46e5;
+        --color-primary-light: #eef2ff;
+        --color-bg: #fafafa;
+        --color-surface: #ffffff;
+        --color-surface-elevated: #ffffff;
+        --color-border: #e5e7eb;
+        --color-border-subtle: #f3f4f6;
+        --color-text: #111827;
+        --color-text-secondary: #4b5563;
+        --color-text-muted: #9ca3af;
         --color-success: #10b981;
+        --color-success-light: #d1fae5;
         --color-warning: #f59e0b;
-        --color-error: #ef4444;
+        --color-warning-light: #fef3c7;
+        --color-private: #059669;
+        --color-private-light: #ecfdf5;
+        --space-3: 0.75rem;
         --space-4: 1rem;
+        --space-5: 1.25rem;
         --space-6: 1.5rem;
         --space-8: 2rem;
-        --font-sans: system-ui, -apple-system, sans-serif;
+        --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+        --text-xs: 0.75rem;
         --text-sm: 0.875rem;
         --text-base: 1rem;
         --text-lg: 1.125rem;
         --text-xl: 1.25rem;
         --text-2xl: 1.5rem;
-        --radius-md: 0.5rem;
-        --radius-lg: 0.75rem;
+        --radius-lg: 1rem;
+        --radius-xl: 1.25rem;
+        --radius-2xl: 1.5rem;
+        --radius-full: 9999px;
+        --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+        --shadow-md:
+          0 4px 6px -1px rgb(0 0 0 / 0.07), 0 2px 4px -2px rgb(0 0 0 / 0.05);
+        --shadow-lg:
+          0 10px 15px -3px rgb(0 0 0 / 0.08), 0 4px 6px -4px rgb(0 0 0 / 0.05);
+        --shadow-xl:
+          0 20px 25px -5px rgb(0 0 0 / 0.08), 0 8px 10px -6px rgb(0 0 0 / 0.04);
+        --transition-fast: 150ms ease;
+        --transition-normal: 200ms ease;
+        --transition-slow: 300ms ease;
       }
 
       *,
@@ -36,11 +65,17 @@
         padding: 0;
       }
 
+      html {
+        scroll-behavior: smooth;
+      }
+
       body {
         font-family: var(--font-sans);
         color: var(--color-text);
         background: var(--color-bg);
-        line-height: 1.5;
+        line-height: 1.6;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
       }
 
       /* Header */
@@ -49,8 +84,13 @@
         align-items: center;
         justify-content: space-between;
         padding: var(--space-4) var(--space-6);
-        border-bottom: 1px solid var(--color-border);
-        background: var(--color-bg);
+        background: var(--color-surface);
+        border-bottom: 1px solid var(--color-border-subtle);
+        position: sticky;
+        top: 0;
+        z-index: 50;
+        backdrop-filter: blur(8px);
+        background: rgba(255, 255, 255, 0.95);
       }
 
       .logo {
@@ -58,16 +98,29 @@
         font-weight: 700;
         color: var(--color-text);
         text-decoration: none;
+        letter-spacing: -0.025em;
       }
 
       .logo span {
-        color: var(--color-primary);
+        background: linear-gradient(135deg, var(--color-primary), #8b5cf6);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        background-clip: text;
       }
 
       .nav-link {
-        color: var(--color-text-muted);
+        color: var(--color-text-secondary);
         font-size: var(--text-sm);
+        font-weight: 500;
         text-decoration: none;
+        padding: var(--space-2) var(--space-3);
+        border-radius: var(--radius-lg);
+        transition: all var(--transition-fast);
+      }
+
+      .nav-link:hover {
+        color: var(--color-text);
+        background: var(--color-border-subtle);
       }
 
       /* Main Layout */
@@ -80,9 +133,13 @@
       .sidebar {
         width: 280px;
         padding: var(--space-6);
-        border-right: 1px solid var(--color-border);
-        background: var(--color-bg-alt);
+        background: var(--color-surface);
+        border-right: 1px solid var(--color-border-subtle);
         flex-shrink: 0;
+        position: sticky;
+        top: 65px;
+        height: calc(100vh - 65px);
+        overflow-y: auto;
       }
 
       .sidebar-section {
@@ -90,7 +147,7 @@
       }
 
       .sidebar-title {
-        font-size: var(--text-sm);
+        font-size: var(--text-xs);
         font-weight: 600;
         color: var(--color-text-muted);
         text-transform: uppercase;
@@ -107,15 +164,23 @@
       .filter-label {
         display: flex;
         align-items: center;
-        gap: var(--space-2);
+        gap: var(--space-3);
         font-size: var(--text-sm);
         cursor: pointer;
+        padding: var(--space-2) var(--space-3);
+        border-radius: var(--radius-lg);
+        transition: all var(--transition-fast);
+      }
+
+      .filter-label:hover {
+        background: var(--color-border-subtle);
       }
 
       .filter-label input[type='checkbox'] {
-        width: 16px;
-        height: 16px;
+        width: 18px;
+        height: 18px;
         accent-color: var(--color-primary);
+        border-radius: 4px;
       }
 
       /* Main Content */
@@ -129,30 +194,34 @@
       .back-link {
         display: inline-flex;
         align-items: center;
-        gap: var(--space-1);
-        color: var(--color-text-muted);
+        gap: var(--space-2);
+        color: var(--color-text-secondary);
         font-size: var(--text-sm);
+        font-weight: 500;
         text-decoration: none;
-        margin-bottom: var(--space-4);
+        margin-bottom: var(--space-5);
+        padding: var(--space-2) var(--space-3);
+        border-radius: var(--radius-lg);
+        transition: all var(--transition-fast);
       }
 
       .back-link:hover {
         color: var(--color-text);
+        background: var(--color-border-subtle);
       }
 
       /* Results Summary */
       .results-summary {
-        display: flex;
-        flex-wrap: wrap;
+        display: inline-flex;
         align-items: center;
         gap: var(--space-2);
-        padding: var(--space-3) var(--space-4);
-        background: var(--color-bg-alt);
-        border: 1px solid var(--color-border);
-        border-radius: var(--radius-md);
-        margin-bottom: var(--space-6);
+        padding: var(--space-2) var(--space-4);
+        background: var(--color-primary-light);
+        border-radius: var(--radius-full);
+        margin-bottom: var(--space-5);
         font-size: var(--text-sm);
-        color: var(--color-text-muted);
+        font-weight: 500;
+        color: var(--color-primary);
       }
 
       /* Search Summary */
@@ -161,15 +230,18 @@
       }
 
       .search-summary-label {
-        font-size: var(--text-sm);
+        font-size: var(--text-xs);
         color: var(--color-text-muted);
-        margin-bottom: var(--space-2);
+        margin-bottom: var(--space-1);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
       }
 
       .search-summary-query {
-        font-size: var(--text-lg);
+        font-size: var(--text-xl);
         font-weight: 600;
         margin-bottom: var(--space-3);
+        color: var(--color-text);
       }
 
       /* Results Header */
@@ -177,57 +249,64 @@
         display: flex;
         justify-content: space-between;
         align-items: center;
-        margin-bottom: var(--space-6);
+        margin-bottom: var(--space-5);
         flex-wrap: wrap;
         gap: var(--space-3);
       }
 
       .results-count {
-        font-size: var(--text-lg);
+        font-size: var(--text-base);
         font-weight: 600;
+        color: var(--color-text-secondary);
       }
 
       /* Provider Cards */
       .providers-grid {
         display: grid;
         grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-        gap: var(--space-4);
+        gap: var(--space-5);
         margin-bottom: var(--space-8);
       }
 
       .provider-card {
-        border: 1px solid var(--color-border);
-        border-radius: var(--radius-lg);
-        padding: var(--space-4);
-        background: var(--color-bg);
-        transition: box-shadow 0.15s;
+        background: var(--color-surface);
+        border-radius: var(--radius-xl);
+        padding: var(--space-5);
+        transition: all var(--transition-normal);
         text-decoration: none;
         color: inherit;
         display: block;
+        border: 1px solid var(--color-border);
+        box-shadow: var(--shadow-sm);
       }
 
       .provider-card:hover {
-        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
-        text-decoration: none;
+        transform: translateY(-4px);
+        box-shadow: var(--shadow-xl);
+        border-color: var(--color-primary-light);
       }
 
       .provider-header {
         display: flex;
         gap: var(--space-4);
-        margin-bottom: var(--space-3);
+        margin-bottom: var(--space-4);
       }
 
       .provider-avatar {
         width: 56px;
         height: 56px;
-        background: var(--color-bg-alt);
-        border: 1px solid var(--color-border);
-        border-radius: 50%;
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-light),
+          #c7d2fe
+        );
+        border-radius: var(--radius-xl);
         display: flex;
         align-items: center;
         justify-content: center;
-        font-size: var(--text-xl);
+        font-size: var(--text-2xl);
         flex-shrink: 0;
+        box-shadow: var(--shadow-sm);
       }
 
       .provider-info {
@@ -242,27 +321,30 @@
         align-items: center;
         gap: var(--space-2);
         flex-wrap: wrap;
+        color: var(--color-text);
       }
 
       .provider-id {
         font-size: var(--text-xs);
         padding: 2px var(--space-2);
-        background: var(--color-bg-alt);
-        border: 1px solid var(--color-border);
+        background: var(--color-border-subtle);
         border-radius: var(--radius-full);
         color: var(--color-text-muted);
-        font-weight: 400;
+        font-weight: 500;
       }
 
       .provider-service {
         font-size: var(--text-sm);
-        color: var(--color-text-muted);
+        color: var(--color-text-secondary);
         margin-bottom: var(--space-1);
       }
 
       .provider-location {
         font-size: var(--text-sm);
         color: var(--color-text-muted);
+        display: flex;
+        align-items: center;
+        gap: var(--space-1);
       }
 
       /* Provider Metrics */
@@ -270,30 +352,36 @@
         display: flex;
         flex-wrap: wrap;
         gap: var(--space-3);
-        margin-bottom: var(--space-3);
+        margin-bottom: var(--space-4);
       }
 
       .metric {
-        display: flex;
+        display: inline-flex;
         align-items: center;
         gap: var(--space-1);
-        font-size: var(--text-sm);
+        font-size: var(--text-xs);
+        font-weight: 500;
+        padding: var(--space-1) var(--space-2);
+        border-radius: var(--radius-full);
       }
 
       .metric-icon {
-        font-size: var(--text-base);
+        font-size: var(--text-sm);
       }
 
       .metric-trust {
-        color: var(--color-success);
+        background: var(--color-warning-light);
+        color: #b45309;
       }
 
       .metric-availability {
-        color: var(--color-primary);
+        background: var(--color-success-light);
+        color: #047857;
       }
 
       .metric-prior {
-        color: var(--color-warning);
+        background: var(--color-primary-light);
+        color: var(--color-primary);
       }
 
       /* Provider Tags */
@@ -301,28 +389,30 @@
         display: flex;
         flex-wrap: wrap;
         gap: var(--space-2);
-        margin-bottom: var(--space-3);
+        margin-bottom: var(--space-4);
       }
 
       .tag {
         font-size: var(--text-xs);
-        padding: 2px var(--space-2);
-        background: var(--color-bg-alt);
-        border-radius: var(--radius-md);
-        color: var(--color-text-muted);
+        padding: var(--space-1) var(--space-3);
+        background: var(--color-border-subtle);
+        border-radius: var(--radius-full);
+        color: var(--color-text-secondary);
+        font-weight: 500;
       }
 
       /* Provider Price */
       .provider-price {
-        font-weight: 600;
+        font-weight: 700;
         color: var(--color-text);
         display: flex;
         align-items: baseline;
         gap: var(--space-1);
+        font-size: var(--text-lg);
       }
 
       .provider-price span {
-        font-weight: 400;
+        font-weight: 500;
         color: var(--color-text-muted);
         font-size: var(--text-sm);
       }
@@ -339,20 +429,24 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        min-width: 36px;
-        height: 36px;
+        min-width: 40px;
+        height: 40px;
         padding: 0 var(--space-3);
         border: 1px solid var(--color-border);
-        border-radius: var(--radius-md);
+        border-radius: var(--radius-lg);
         font-size: var(--text-sm);
+        font-weight: 500;
         cursor: pointer;
-        background: var(--color-bg);
-        color: var(--color-text);
+        background: var(--color-surface);
+        color: var(--color-text-secondary);
         text-decoration: none;
+        transition: all var(--transition-fast);
       }
 
       .page-btn:hover {
-        background: var(--color-bg-alt);
+        background: var(--color-border-subtle);
+        border-color: var(--color-border);
+        color: var(--color-text);
         text-decoration: none;
       }
 
@@ -360,6 +454,7 @@
         background: var(--color-primary);
         border-color: var(--color-primary);
         color: white;
+        box-shadow: 0 2px 8px rgba(99, 102, 241, 0.3);
       }
 
       @media (max-width: 768px) {
@@ -369,8 +464,10 @@
 
         .sidebar {
           width: 100%;
+          position: static;
+          height: auto;
           border-right: none;
-          border-bottom: 1px solid var(--color-border);
+          border-bottom: 1px solid var(--color-border-subtle);
         }
 
         .providers-grid {
@@ -445,10 +542,37 @@
       </aside>
 
       <main class="main">
-        <a href="index.html" class="back-link">← Back to search</a>
+        <a href="index.html" class="back-link">
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M19 12H5M12 19l-7-7 7-7" />
+          </svg>
+          Back to search
+        </a>
 
         <div class="results-summary">
-          <span>127 matches → 43 available → 12 shown</span>
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <circle cx="11" cy="11" r="8" />
+            <path d="M21 21l-4.35-4.35" />
+          </svg>
+          127 matches → 43 available → 12 shown
         </div>
 
         <div class="search-summary">
@@ -472,7 +596,22 @@
                   <span class="provider-id">Anonymous</span>
                 </h3>
                 <p class="provider-service">Math Tutoring · Latin</p>
-                <p class="provider-location">Remote · EST timezone</p>
+                <p class="provider-location">
+                  <svg
+                    width="12"
+                    height="12"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+                    <circle cx="12" cy="10" r="3" />
+                  </svg>
+                  Remote · EST timezone
+                </p>
               </div>
             </div>
             <div class="provider-metrics">
@@ -498,7 +637,22 @@
                   <span class="provider-id">Anonymous</span>
                 </h3>
                 <p class="provider-service">Math Tutoring · Classics</p>
-                <p class="provider-location">Remote · Any timezone</p>
+                <p class="provider-location">
+                  <svg
+                    width="12"
+                    height="12"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+                    <circle cx="12" cy="10" r="3" />
+                  </svg>
+                  Remote · Any timezone
+                </p>
               </div>
             </div>
             <div class="provider-metrics">
@@ -523,7 +677,22 @@
                   <span class="provider-id">Anonymous</span>
                 </h3>
                 <p class="provider-service">Academic Tutoring · Latin</p>
-                <p class="provider-location">Remote · EST preferred</p>
+                <p class="provider-location">
+                  <svg
+                    width="12"
+                    height="12"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+                    <circle cx="12" cy="10" r="3" />
+                  </svg>
+                  Remote · EST preferred
+                </p>
               </div>
             </div>
             <div class="provider-metrics">
@@ -548,7 +717,22 @@
                   <span class="provider-id">Anonymous</span>
                 </h3>
                 <p class="provider-service">Math Support · Test Prep</p>
-                <p class="provider-location">Remote · Flexible</p>
+                <p class="provider-location">
+                  <svg
+                    width="12"
+                    height="12"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+                    <circle cx="12" cy="10" r="3" />
+                  </svg>
+                  Remote · Flexible
+                </p>
               </div>
             </div>
             <div class="provider-metrics">
@@ -573,7 +757,22 @@
                   <span class="provider-id">Anonymous</span>
                 </h3>
                 <p class="provider-service">Classical Languages</p>
-                <p class="provider-location">Remote · MST</p>
+                <p class="provider-location">
+                  <svg
+                    width="12"
+                    height="12"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+                    <circle cx="12" cy="10" r="3" />
+                  </svg>
+                  Remote · MST
+                </p>
               </div>
             </div>
             <div class="provider-metrics">
@@ -598,7 +797,22 @@
                   <span class="provider-id">Anonymous</span>
                 </h3>
                 <p class="provider-service">Math & Science · Latin</p>
-                <p class="provider-location">Remote · EST</p>
+                <p class="provider-location">
+                  <svg
+                    width="12"
+                    height="12"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+                    <circle cx="12" cy="10" r="3" />
+                  </svg>
+                  Remote · EST
+                </p>
               </div>
             </div>
             <div class="provider-metrics">
@@ -618,7 +832,20 @@
         <nav class="pagination">
           <span class="page-btn active">1</span>
           <a href="#" class="page-btn">2</a>
-          <a href="#" class="page-btn">→</a>
+          <a href="#" class="page-btn">
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M9 18l6-6-6-6" />
+            </svg>
+          </a>
         </nav>
       </main>
     </div>

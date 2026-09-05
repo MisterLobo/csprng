@@ -4,29 +4,60 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Provider Profile — Discovery</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
     <style>
       :root {
-        --color-primary: #2563eb;
-        --color-bg: #ffffff;
-        --color-bg-alt: #f8fafc;
-        --color-border: #e2e8f0;
-        --color-text: #1e293b;
-        --color-text-muted: #64748b;
+        --color-primary: #6366f1;
+        --color-primary-hover: #4f46e5;
+        --color-primary-light: #eef2ff;
+        --color-bg: #fafafa;
+        --color-surface: #ffffff;
+        --color-surface-elevated: #ffffff;
+        --color-border: #e5e7eb;
+        --color-border-subtle: #f3f4f6;
+        --color-text: #111827;
+        --color-text-secondary: #4b5563;
+        --color-text-muted: #9ca3af;
         --color-success: #10b981;
+        --color-success-light: #d1fae5;
         --color-warning: #f59e0b;
-        --color-error: #ef4444;
+        --color-warning-light: #fef3c7;
         --color-private: #059669;
+        --color-private-light: #ecfdf5;
+        --space-3: 0.75rem;
         --space-4: 1rem;
+        --space-5: 1.25rem;
         --space-6: 1.5rem;
         --space-8: 2rem;
-        --font-sans: system-ui, -apple-system, sans-serif;
+        --space-10: 2.5rem;
+        --space-12: 3rem;
+        --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+        --text-xs: 0.75rem;
         --text-sm: 0.875rem;
         --text-base: 1rem;
         --text-lg: 1.125rem;
         --text-xl: 1.25rem;
         --text-2xl: 1.5rem;
-        --radius-md: 0.5rem;
-        --radius-lg: 0.75rem;
+        --text-3xl: 1.875rem;
+        --radius-lg: 1rem;
+        --radius-xl: 1.25rem;
+        --radius-2xl: 1.5rem;
+        --radius-full: 9999px;
+        --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+        --shadow-md:
+          0 4px 6px -1px rgb(0 0 0 / 0.07), 0 2px 4px -2px rgb(0 0 0 / 0.05);
+        --shadow-lg:
+          0 10px 15px -3px rgb(0 0 0 / 0.08), 0 4px 6px -4px rgb(0 0 0 / 0.05);
+        --shadow-xl:
+          0 20px 25px -5px rgb(0 0 0 / 0.08), 0 8px 10px -6px rgb(0 0 0 / 0.04);
+        --transition-fast: 150ms ease;
+        --transition-normal: 200ms ease;
+        --transition-slow: 300ms ease;
       }
 
       *,
@@ -37,11 +68,17 @@
         padding: 0;
       }
 
+      html {
+        scroll-behavior: smooth;
+      }
+
       body {
         font-family: var(--font-sans);
         color: var(--color-text);
         background: var(--color-bg);
-        line-height: 1.5;
+        line-height: 1.6;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
       }
 
       /* Header */
@@ -50,8 +87,13 @@
         align-items: center;
         justify-content: space-between;
         padding: var(--space-4) var(--space-6);
-        border-bottom: 1px solid var(--color-border);
-        background: var(--color-bg);
+        background: var(--color-surface);
+        border-bottom: 1px solid var(--color-border-subtle);
+        position: sticky;
+        top: 0;
+        z-index: 50;
+        backdrop-filter: blur(8px);
+        background: rgba(255, 255, 255, 0.95);
       }
 
       .logo {
@@ -59,23 +101,36 @@
         font-weight: 700;
         color: var(--color-text);
         text-decoration: none;
+        letter-spacing: -0.025em;
       }
 
       .logo span {
-        color: var(--color-primary);
+        background: linear-gradient(135deg, var(--color-primary), #8b5cf6);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        background-clip: text;
       }
 
       .nav-link {
-        color: var(--color-text-muted);
+        color: var(--color-text-secondary);
         font-size: var(--text-sm);
+        font-weight: 500;
         text-decoration: none;
+        padding: var(--space-2) var(--space-3);
+        border-radius: var(--radius-lg);
+        transition: all var(--transition-fast);
+      }
+
+      .nav-link:hover {
+        color: var(--color-text);
+        background: var(--color-border-subtle);
       }
 
       /* Container */
       .container {
         max-width: 800px;
         margin: 0 auto;
-        padding: var(--space-6);
+        padding: var(--space-8) var(--space-4);
       }
 
       /* Back Nav */
@@ -86,32 +141,49 @@
       .back-link {
         display: inline-flex;
         align-items: center;
-        gap: var(--space-1);
-        color: var(--color-text-muted);
+        gap: var(--space-2);
+        color: var(--color-text-secondary);
         font-size: var(--text-sm);
+        font-weight: 500;
         text-decoration: none;
+        padding: var(--space-2) var(--space-3);
+        border-radius: var(--radius-lg);
+        transition: all var(--transition-fast);
       }
 
       .back-link:hover {
         color: var(--color-text);
+        background: var(--color-border-subtle);
       }
 
       /* Privacy Banner */
       .privacy-banner {
         display: flex;
         align-items: center;
-        gap: var(--space-3);
-        padding: var(--space-3) var(--space-4);
-        background: rgba(5, 150, 105, 0.08);
+        gap: var(--space-4);
+        padding: var(--space-4) var(--space-5);
+        background: linear-gradient(
+          135deg,
+          var(--color-private-light),
+          #d1fae5
+        );
         border: 1px solid rgba(5, 150, 105, 0.2);
-        border-radius: var(--radius-md);
+        border-radius: var(--radius-xl);
         margin-bottom: var(--space-6);
         font-size: var(--text-sm);
         color: var(--color-private);
+        box-shadow: var(--shadow-sm);
       }
 
       .privacy-banner-icon {
-        font-size: var(--text-lg);
+        width: 40px;
+        height: 40px;
+        background: rgba(255, 255, 255, 0.6);
+        border-radius: var(--radius-lg);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
       }
 
       /* Profile Header */
@@ -119,23 +191,28 @@
         display: flex;
         gap: var(--space-6);
         padding: var(--space-6);
-        background: var(--color-bg-alt);
-        border: 1px solid var(--color-border);
-        border-radius: var(--radius-lg);
+        background: var(--color-surface);
+        border-radius: var(--radius-2xl);
         margin-bottom: var(--space-8);
+        border: 1px solid var(--color-border);
+        box-shadow: var(--shadow-md);
       }
 
       .profile-avatar {
         width: 96px;
         height: 96px;
-        background: var(--color-bg);
-        border: 2px solid var(--color-border);
-        border-radius: 50%;
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-light),
+          #c7d2fe
+        );
+        border-radius: var(--radius-2xl);
         display: flex;
         align-items: center;
         justify-content: center;
         font-size: 3rem;
         flex-shrink: 0;
+        box-shadow: var(--shadow-md);
       }
 
       .profile-info {
@@ -150,12 +227,13 @@
         align-items: center;
         gap: var(--space-3);
         flex-wrap: wrap;
+        letter-spacing: -0.025em;
       }
 
       .profile-id {
         font-size: var(--text-sm);
         padding: var(--space-1) var(--space-3);
-        background: rgba(100, 116, 139, 0.1);
+        background: var(--color-border-subtle);
         border: 1px solid var(--color-border);
         border-radius: var(--radius-full);
         color: var(--color-text-muted);
@@ -164,35 +242,40 @@
 
       .profile-service {
         font-size: var(--text-lg);
-        color: var(--color-text-muted);
+        color: var(--color-text-secondary);
         margin-bottom: var(--space-2);
       }
 
       .profile-location {
         font-size: var(--text-base);
         color: var(--color-text-muted);
-        margin-bottom: var(--space-3);
+        margin-bottom: var(--space-4);
+        display: flex;
+        align-items: center;
+        gap: var(--space-1);
       }
 
       .profile-meta {
         display: flex;
         flex-wrap: wrap;
-        gap: var(--space-4);
+        gap: var(--space-3);
         align-items: center;
       }
 
       .profile-rating {
         display: flex;
         align-items: center;
-        gap: var(--space-1);
+        gap: var(--space-2);
       }
 
       .stars {
         color: var(--color-warning);
+        letter-spacing: 2px;
       }
 
       .rating-text {
-        font-weight: 600;
+        font-weight: 700;
+        color: var(--color-text);
       }
 
       .rating-count {
@@ -203,26 +286,27 @@
       .private-badge {
         display: inline-flex;
         align-items: center;
-        gap: var(--space-1);
-        padding: var(--space-1) var(--space-3);
-        background: rgba(5, 150, 105, 0.1);
-        border: 1px solid rgba(5, 150, 105, 0.3);
+        gap: var(--space-2);
+        padding: var(--space-2) var(--space-3);
+        background: var(--color-private-light);
+        border: 1px solid rgba(5, 150, 105, 0.2);
         border-radius: var(--radius-full);
         font-size: var(--text-sm);
+        font-weight: 600;
         color: var(--color-private);
       }
 
-      /* Prior Sessions Badge */
       .prior-sessions {
         display: inline-flex;
         align-items: center;
-        gap: var(--space-1);
-        padding: var(--space-1) var(--space-3);
-        background: rgba(245, 158, 11, 0.1);
-        border: 1px solid rgba(245, 158, 11, 0.3);
+        gap: var(--space-2);
+        padding: var(--space-2) var(--space-3);
+        background: var(--color-primary-light);
+        border: 1px solid rgba(99, 102, 241, 0.2);
         border-radius: var(--radius-full);
         font-size: var(--text-sm);
-        color: var(--color-warning);
+        font-weight: 500;
+        color: var(--color-primary);
       }
 
       /* Section */
@@ -231,14 +315,15 @@
       }
 
       .section-title {
-        font-size: var(--text-xl);
+        font-size: var(--text-lg);
         font-weight: 600;
         margin-bottom: var(--space-4);
-        padding-bottom: var(--space-2);
-        border-bottom: 1px solid var(--color-border);
+        padding-bottom: var(--space-3);
+        border-bottom: 2px solid var(--color-border-subtle);
         display: flex;
         align-items: center;
-        gap: var(--space-2);
+        gap: var(--space-3);
+        color: var(--color-text);
       }
 
       .about-text {
@@ -248,26 +333,36 @@
 
       /* Progressive Disclosure */
       .progressive-disclosure {
-        background: var(--color-bg-alt);
+        background: var(--color-surface);
         border: 1px solid var(--color-border);
-        border-radius: var(--radius-md);
+        border-radius: var(--radius-xl);
         overflow: hidden;
         margin-bottom: var(--space-4);
+        box-shadow: var(--shadow-sm);
+        transition: all var(--transition-normal);
+      }
+
+      .progressive-disclosure:hover {
+        box-shadow: var(--shadow-md);
       }
 
       .disclosure-header {
-        padding: var(--space-3) var(--space-4);
-        background: rgba(37, 99, 235, 0.05);
+        padding: var(--space-4) var(--space-5);
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-light),
+          #e0e7ff
+        );
         border-bottom: 1px solid var(--color-border);
         font-size: var(--text-sm);
         color: var(--color-primary);
-        font-weight: 500;
+        font-weight: 600;
       }
 
       .disclosure-content {
-        padding: var(--space-4);
+        padding: var(--space-5);
         font-size: var(--text-sm);
-        color: var(--color-text-muted);
+        color: var(--color-text-secondary);
       }
 
       .disclosure-content strong {
@@ -285,14 +380,23 @@
         display: flex;
         justify-content: space-between;
         align-items: center;
-        padding: var(--space-3) var(--space-4);
-        background: var(--color-bg-alt);
+        padding: var(--space-4) var(--space-5);
+        background: var(--color-surface);
         border: 1px solid var(--color-border);
-        border-radius: var(--radius-md);
+        border-radius: var(--radius-xl);
+        transition: all var(--transition-normal);
+      }
+
+      .service-item:hover {
+        border-color: var(--color-primary-light);
+        box-shadow: var(--shadow-md);
+        transform: translateY(-2px);
       }
 
       .service-name {
-        font-weight: 500;
+        font-weight: 600;
+        color: var(--color-text);
+        margin-bottom: var(--space-1);
       }
 
       .service-duration {
@@ -301,8 +405,9 @@
       }
 
       .service-price {
-        font-weight: 600;
+        font-weight: 700;
         color: var(--color-primary);
+        font-size: var(--text-lg);
       }
 
       /* Calendar */
@@ -315,6 +420,8 @@
 
       .calendar-title {
         font-weight: 600;
+        font-size: var(--text-lg);
+        color: var(--color-text);
       }
 
       .calendar-nav {
@@ -323,23 +430,31 @@
       }
 
       .calendar-nav-btn {
-        padding: var(--space-1) var(--space-3);
+        padding: var(--space-2) var(--space-3);
         border: 1px solid var(--color-border);
-        border-radius: var(--radius-md);
-        background: var(--color-bg);
+        border-radius: var(--radius-lg);
+        background: var(--color-surface);
         cursor: pointer;
         font-size: var(--text-sm);
+        font-weight: 500;
+        color: var(--color-text-secondary);
+        transition: all var(--transition-fast);
+      }
+
+      .calendar-nav-btn:hover {
+        background: var(--color-border-subtle);
+        color: var(--color-text);
       }
 
       .calendar-private-note {
         display: flex;
         align-items: center;
-        gap: var(--space-2);
-        padding: var(--space-2) var(--space-3);
-        background: rgba(5, 150, 105, 0.05);
+        gap: var(--space-3);
+        padding: var(--space-3) var(--space-4);
+        background: var(--color-private-light);
         border: 1px solid rgba(5, 150, 105, 0.15);
-        border-radius: var(--radius-md);
-        margin-bottom: var(--space-3);
+        border-radius: var(--radius-lg);
+        margin-bottom: var(--space-4);
         font-size: var(--text-sm);
         color: var(--color-private);
       }
@@ -347,76 +462,91 @@
       .calendar-grid {
         display: grid;
         grid-template-columns: repeat(7, 1fr);
-        gap: 1px;
-        background: var(--color-border);
-        border: 1px solid var(--color-border);
-        border-radius: var(--radius-md);
+        gap: 4px;
+        background: var(--color-border-subtle);
+        border-radius: var(--radius-xl);
+        padding: 4px;
         overflow: hidden;
       }
 
       .calendar-day-header {
-        padding: var(--space-2);
-        background: var(--color-bg-alt);
+        padding: var(--space-3);
+        background: var(--color-surface);
         text-align: center;
-        font-size: var(--text-sm);
-        font-weight: 500;
+        font-size: var(--text-xs);
+        font-weight: 600;
         color: var(--color-text-muted);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
       }
 
       .calendar-day {
-        padding: var(--space-2);
-        background: var(--color-bg);
+        padding: var(--space-3);
+        background: var(--color-surface);
         text-align: center;
         font-size: var(--text-sm);
-        min-height: 44px;
+        min-height: 48px;
         display: flex;
         flex-direction: column;
         align-items: center;
         justify-content: center;
+        border-radius: var(--radius-lg);
+        font-weight: 500;
+        transition: all var(--transition-fast);
       }
 
       .calendar-day.empty {
-        background: var(--color-bg-alt);
+        background: transparent;
         color: var(--color-text-muted);
       }
 
       .calendar-day.available {
-        background: rgba(16, 185, 129, 0.08);
-        color: var(--color-success);
-        font-weight: 500;
+        background: var(--color-success-light);
+        color: #047857;
         cursor: pointer;
+      }
+
+      .calendar-day.available:hover {
+        transform: scale(1.05);
+        box-shadow: var(--shadow-md);
       }
 
       .calendar-day.unavailable {
         color: var(--color-text-muted);
         text-decoration: line-through;
         cursor: not-allowed;
+        opacity: 0.6;
       }
 
       .calendar-day.private {
-        background: rgba(5, 150, 105, 0.05);
+        background: linear-gradient(
+          135deg,
+          var(--color-private-light),
+          #d1fae5
+        );
         color: var(--color-private);
       }
 
       .calendar-legend {
         display: flex;
-        gap: var(--space-4);
-        margin-top: var(--space-3);
+        gap: var(--space-5);
+        margin-top: var(--space-4);
         font-size: var(--text-sm);
-        color: var(--color-text-muted);
+        color: var(--color-text-secondary);
         flex-wrap: wrap;
       }
 
       .legend-item {
         display: flex;
         align-items: center;
-        gap: var(--space-1);
+        gap: var(--space-2);
+        font-weight: 500;
       }
 
       .legend-dot {
-        width: 10px;
-        height: 10px;
-        border-radius: 50%;
+        width: 12px;
+        height: 12px;
+        border-radius: var(--radius-full);
       }
 
       .legend-dot.available {
@@ -439,47 +569,60 @@
       }
 
       .review-card {
-        padding: var(--space-4);
+        padding: var(--space-5);
+        background: var(--color-surface);
         border: 1px solid var(--color-border);
-        border-radius: var(--radius-md);
+        border-radius: var(--radius-xl);
+        transition: all var(--transition-normal);
+      }
+
+      .review-card:hover {
+        box-shadow: var(--shadow-md);
+        transform: translateY(-2px);
       }
 
       .review-header {
         display: flex;
         justify-content: space-between;
         align-items: flex-start;
-        margin-bottom: var(--space-2);
+        margin-bottom: var(--space-3);
         flex-wrap: wrap;
-        gap: var(--space-2);
+        gap: var(--space-3);
       }
 
       .reviewer {
         display: flex;
         align-items: center;
-        gap: var(--space-2);
+        gap: var(--space-3);
       }
 
       .reviewer-avatar {
-        width: 32px;
-        height: 32px;
-        background: var(--color-bg-alt);
-        border: 1px solid var(--color-border);
-        border-radius: 50%;
+        width: 40px;
+        height: 40px;
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-light),
+          #c7d2fe
+        );
+        border-radius: var(--radius-lg);
         display: flex;
         align-items: center;
         justify-content: center;
-        font-size: var(--text-sm);
+        font-size: var(--text-base);
+        font-weight: 600;
+        color: var(--color-primary);
       }
 
       .reviewer-name {
-        font-weight: 500;
+        font-weight: 600;
         font-size: var(--text-sm);
-        color: var(--color-text-muted);
+        color: var(--color-text);
       }
 
       .review-verified {
         font-size: var(--text-xs);
         color: var(--color-success);
+        font-weight: 500;
       }
 
       .review-date {
@@ -489,13 +632,15 @@
 
       .review-rating {
         color: var(--color-warning);
-        font-size: var(--text-sm);
+        font-size: var(--text-base);
+        letter-spacing: 2px;
+        margin-bottom: var(--space-2);
       }
 
       .review-text {
-        color: var(--color-text);
+        color: var(--color-text-secondary);
         font-size: var(--text-sm);
-        line-height: 1.6;
+        line-height: 1.7;
       }
 
       /* CTA */
@@ -505,12 +650,14 @@
         left: 0;
         right: 0;
         padding: var(--space-4) var(--space-6);
-        background: var(--color-bg);
+        background: rgba(255, 255, 255, 0.95);
+        backdrop-filter: blur(12px);
         border-top: 1px solid var(--color-border);
         display: flex;
         justify-content: space-between;
         align-items: center;
         z-index: 100;
+        box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.08);
       }
 
       .cta-info {
@@ -519,13 +666,14 @@
       }
 
       .cta-price {
-        font-size: var(--text-xl);
+        font-size: var(--text-2xl);
         font-weight: 700;
+        color: var(--color-text);
       }
 
       .cta-price span {
         font-size: var(--text-base);
-        font-weight: 400;
+        font-weight: 500;
         color: var(--color-text-muted);
       }
 
@@ -535,6 +683,7 @@
         display: flex;
         align-items: center;
         gap: var(--space-1);
+        font-weight: 500;
       }
 
       .btn {
@@ -542,21 +691,24 @@
         align-items: center;
         justify-content: center;
         padding: var(--space-3) var(--space-6);
-        border-radius: var(--radius-md);
+        border-radius: var(--radius-xl);
         font-size: var(--text-base);
-        font-weight: 500;
+        font-weight: 600;
         cursor: pointer;
         border: none;
         text-decoration: none;
+        transition: all var(--transition-normal);
       }
 
       .btn-primary {
-        background: var(--color-primary);
+        background: linear-gradient(135deg, var(--color-primary), #7c3aed);
         color: white;
+        box-shadow: 0 4px 14px 0 rgba(99, 102, 241, 0.35);
       }
 
       .btn-primary:hover {
-        background: #1d4ed8;
+        transform: translateY(-2px);
+        box-shadow: 0 6px 20px 0 rgba(99, 102, 241, 0.45);
         text-decoration: none;
       }
 
@@ -565,10 +717,15 @@
       }
 
       @media (max-width: 640px) {
+        .container {
+          padding: var(--space-4);
+        }
+
         .profile-header {
           flex-direction: column;
           align-items: center;
           text-align: center;
+          padding: var(--space-5);
         }
 
         .profile-meta {
@@ -577,18 +734,28 @@
 
         .calendar-day {
           font-size: var(--text-xs);
-          padding: var(--space-1);
-          min-height: 36px;
+          padding: var(--space-2);
+          min-height: 40px;
+        }
+
+        .calendar-day-header {
+          padding: var(--space-2);
+          font-size: 0.65rem;
         }
 
         .cta-bar {
           flex-direction: column;
           gap: var(--space-3);
           text-align: center;
+          padding: var(--space-4);
         }
 
         .cta-info {
           align-items: center;
+        }
+
+        .btn {
+          width: 100%;
         }
       }
     </style>
@@ -603,11 +770,39 @@
 
     <div class="container">
       <nav class="back-nav">
-        <a href="search-results.html" class="back-link">← Back to results</a>
+        <a href="search-results.html" class="back-link">
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M19 12H5M12 19l-7-7 7-7" />
+          </svg>
+          Back to results
+        </a>
       </nav>
 
       <div class="privacy-banner">
-        <span class="privacy-banner-icon">🔒</span>
+        <div class="privacy-banner-icon">
+          <svg
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+            <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+          </svg>
+        </div>
         <span
           >Your information is protected. Only you can view this profile.</span
         >
@@ -621,21 +816,85 @@
             <span class="profile-id">Anonymous</span>
           </h1>
           <p class="profile-service">Math Tutoring · Latin · Exam Prep</p>
-          <p class="profile-location">Remote sessions · EST timezone</p>
+          <p class="profile-location">
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+              <circle cx="12" cy="10" r="3" />
+            </svg>
+            Remote sessions · EST timezone
+          </p>
           <div class="profile-meta">
             <div class="profile-rating">
               <span class="stars">★★★★★</span>
               <span class="rating-text">4.9</span>
               <span class="rating-count">(47 reviews)</span>
             </div>
-            <div class="private-badge">🔒 Private</div>
-            <div class="prior-sessions">🔗 3 prior sessions</div>
+            <div class="private-badge">
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+              </svg>
+              Private
+            </div>
+            <div class="prior-sessions">
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path
+                  d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"
+                />
+                <path
+                  d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"
+                />
+              </svg>
+              3 prior sessions
+            </div>
           </div>
         </div>
       </header>
 
       <section class="section">
-        <h2 class="section-title">About</h2>
+        <h2 class="section-title">
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+            <circle cx="12" cy="7" r="4" />
+          </svg>
+          About
+        </h2>
         <div class="progressive-disclosure">
           <div class="disclosure-header">
             Before booking — limited info visible
@@ -663,7 +922,22 @@
       </section>
 
       <section class="section">
-        <h2 class="section-title">Services & Pricing</h2>
+        <h2 class="section-title">
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <line x1="12" y1="1" x2="12" y2="23" />
+            <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
+          </svg>
+          Services & Pricing
+        </h2>
         <div class="services-list">
           <div class="service-item">
             <div>
@@ -690,9 +964,39 @@
       </section>
 
       <section class="section">
-        <h2 class="section-title">Availability</h2>
+        <h2 class="section-title">
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+            <line x1="16" y1="2" x2="16" y2="6" />
+            <line x1="8" y1="2" x2="8" y2="6" />
+            <line x1="3" y1="10" x2="21" y2="10" />
+          </svg>
+          Availability
+        </h2>
         <div class="calendar-private-note">
-          🔒 Your calendar is private — only visible to you
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+            <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+          </svg>
+          Your calendar is private — only visible to you
         </div>
         <div class="calendar-header">
           <span class="calendar-title">October 2026</span>
@@ -767,7 +1071,23 @@
       </section>
 
       <section class="section">
-        <h2 class="section-title">Reviews</h2>
+        <h2 class="section-title">
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <polygon
+              points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"
+            />
+          </svg>
+          Reviews
+        </h2>
         <div class="reviews-list">
           <article class="review-card">
             <div class="review-header">
@@ -834,7 +1154,21 @@
     <div class="cta-bar">
       <div class="cta-info">
         <div class="cta-price">$65<span>/session</span></div>
-        <div class="cta-private">🔒 Secure booking</div>
+        <div class="cta-private">
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+          </svg>
+          Secure booking
+        </div>
       </div>
       <a href="booking-flow.html" class="btn btn-primary">Book now</a>
     </div>

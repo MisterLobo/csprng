@@ -4,30 +4,60 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Find a Provider — Discovery</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
     <style>
       :root {
-        --color-primary: #2563eb;
-        --color-bg: #ffffff;
-        --color-bg-alt: #f8fafc;
-        --color-border: #e2e8f0;
-        --color-text: #1e293b;
-        --color-text-muted: #64748b;
+        --color-primary: #6366f1;
+        --color-primary-hover: #4f46e5;
+        --color-primary-light: #eef2ff;
+        --color-bg: #fafafa;
+        --color-surface: #ffffff;
+        --color-surface-elevated: #ffffff;
+        --color-border: #e5e7eb;
+        --color-border-subtle: #f3f4f6;
+        --color-text: #111827;
+        --color-text-secondary: #4b5563;
+        --color-text-muted: #9ca3af;
         --color-success: #10b981;
+        --color-success-light: #d1fae5;
         --color-warning: #f59e0b;
-        --color-error: #ef4444;
+        --color-warning-light: #fef3c7;
         --color-private: #059669;
+        --color-private-light: #ecfdf5;
+        --space-3: 0.75rem;
         --space-4: 1rem;
+        --space-5: 1.25rem;
         --space-6: 1.5rem;
         --space-8: 2rem;
-        --font-sans: system-ui, -apple-system, sans-serif;
+        --space-10: 2.5rem;
+        --space-12: 3rem;
+        --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+        --text-xs: 0.75rem;
         --text-sm: 0.875rem;
         --text-base: 1rem;
         --text-lg: 1.125rem;
         --text-xl: 1.25rem;
         --text-2xl: 1.5rem;
-        --radius-md: 0.5rem;
-        --radius-lg: 0.75rem;
-        --radius-sm: 0.25rem;
+        --text-3xl: 1.875rem;
+        --radius-lg: 1rem;
+        --radius-xl: 1.25rem;
+        --radius-2xl: 1.5rem;
+        --radius-full: 9999px;
+        --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+        --shadow-md:
+          0 4px 6px -1px rgb(0 0 0 / 0.07), 0 2px 4px -2px rgb(0 0 0 / 0.05);
+        --shadow-lg:
+          0 10px 15px -3px rgb(0 0 0 / 0.08), 0 4px 6px -4px rgb(0 0 0 / 0.05);
+        --shadow-xl:
+          0 20px 25px -5px rgb(0 0 0 / 0.08), 0 8px 10px -6px rgb(0 0 0 / 0.04);
+        --transition-fast: 150ms ease;
+        --transition-normal: 200ms ease;
+        --transition-slow: 300ms ease;
       }
 
       *,
@@ -38,11 +68,17 @@
         padding: 0;
       }
 
+      html {
+        scroll-behavior: smooth;
+      }
+
       body {
         font-family: var(--font-sans);
         color: var(--color-text);
         background: var(--color-bg);
-        line-height: 1.5;
+        line-height: 1.6;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
       }
 
       /* Header */
@@ -51,81 +87,119 @@
         align-items: center;
         justify-content: space-between;
         padding: var(--space-4) var(--space-6);
-        border-bottom: 1px solid var(--color-border);
+        background: var(--color-surface);
+        border-bottom: 1px solid var(--color-border-subtle);
+        position: sticky;
+        top: 0;
+        z-index: 50;
+        backdrop-filter: blur(8px);
+        background: rgba(255, 255, 255, 0.9);
       }
 
       .logo {
         font-size: var(--text-xl);
         font-weight: 700;
         color: var(--color-text);
+        text-decoration: none;
+        letter-spacing: -0.025em;
       }
 
       .logo span {
-        color: var(--color-primary);
+        background: linear-gradient(135deg, var(--color-primary), #8b5cf6);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        background-clip: text;
       }
 
       .nav-link {
-        color: var(--color-text-muted);
+        color: var(--color-text-secondary);
         font-size: var(--text-sm);
+        font-weight: 500;
         text-decoration: none;
+        padding: var(--space-2) var(--space-3);
+        border-radius: var(--radius-md);
+        transition: all var(--transition-fast);
       }
 
       .nav-link:hover {
         color: var(--color-text);
+        background: var(--color-border-subtle);
       }
 
       /* Hero / Search Composer */
       .composer {
-        max-width: 720px;
+        max-width: 680px;
         margin: 0 auto;
-        padding: var(--space-4) var(--space-4);
+        padding: var(--space-10) var(--space-4);
       }
 
       .composer-title {
-        font-size: var(--text-xl);
+        font-size: var(--text-3xl);
         font-weight: 700;
         text-align: center;
-        margin-bottom: var(--space-2);
+        margin-bottom: var(--space-3);
+        letter-spacing: -0.025em;
+        color: var(--color-text);
       }
 
       .composer-subtitle {
-        color: var(--color-text-muted);
+        color: var(--color-text-secondary);
         text-align: center;
-        margin-bottom: var(--space-4);
-        font-size: var(--text-sm);
+        margin-bottom: var(--space-8);
+        font-size: var(--text-base);
+      }
+
+      /* Search Card */
+      .search-card {
+        background: var(--color-surface);
+        border-radius: var(--radius-2xl);
+        padding: var(--space-6);
+        box-shadow: var(--shadow-xl);
+        border: 1px solid var(--color-border-subtle);
       }
 
       /* NL Search Input */
       .nl-input-wrapper {
         position: relative;
-        margin-bottom: var(--space-2);
+        margin-bottom: var(--space-4);
       }
 
       .nl-input {
         width: 100%;
-        padding: var(--space-3);
-        padding-top: var(--space-6);
+        padding: var(--space-5);
+        padding-top: var(--space-8);
         border: 2px solid var(--color-border);
-        border-radius: var(--radius-md);
+        border-radius: var(--radius-xl);
         font-size: var(--text-base);
         font-family: inherit;
-        line-height: 1.4;
+        line-height: 1.5;
         resize: vertical;
-        min-height: 80px;
+        min-height: 120px;
+        transition: all var(--transition-normal);
+        background: var(--color-bg);
       }
 
       .nl-input:focus {
         outline: none;
         border-color: var(--color-primary);
+        box-shadow: 0 0 0 4px var(--color-primary-light);
       }
 
       .nl-input-label {
         position: absolute;
-        top: var(--space-2);
-        left: var(--space-3);
+        top: var(--space-4);
+        left: var(--space-5);
         font-size: var(--text-sm);
         color: var(--color-text-muted);
         pointer-events: none;
+        transition: all var(--transition-fast);
+      }
+
+      .nl-input:focus + .nl-input-label,
+      .nl-input:not(:placeholder-shown) + .nl-input-label {
+        top: var(--space-2);
+        font-size: var(--text-xs);
+        color: var(--color-primary);
       }
 
       /* Privacy Feedback */
@@ -133,79 +207,123 @@
         display: flex;
         flex-wrap: wrap;
         align-items: center;
-        gap: var(--space-1);
-        padding: var(--space-2);
-        background: rgba(5, 150, 105, 0.08);
-        border: 1px solid rgba(5, 150, 105, 0.2);
-        border-radius: var(--radius-md);
-        margin-bottom: var(--space-2);
-        font-size: 0.75rem;
+        gap: var(--space-2);
+        padding: var(--space-3) var(--space-4);
+        background: var(--color-private-light);
+        border: 1px solid rgba(5, 150, 105, 0.15);
+        border-radius: var(--radius-lg);
+        margin-bottom: var(--space-4);
+        font-size: var(--text-xs);
       }
 
       .privacy-feedback-label {
-        font-size: 0.75rem;
+        font-size: var(--text-xs);
         color: var(--color-private);
-        font-weight: 500;
+        font-weight: 600;
         width: 100%;
-        margin-bottom: 0;
+        margin-bottom: var(--space-1);
       }
 
       .privacy-kept-item {
         display: inline-flex;
         align-items: center;
-        gap: 2px;
-        padding: 2px 6px;
-        background: rgba(5, 150, 105, 0.12);
-        border: 1px solid rgba(5, 150, 105, 0.3);
+        gap: 4px;
+        padding: var(--space-1) var(--space-2);
+        background: rgba(255, 255, 255, 0.7);
+        border: 1px solid rgba(5, 150, 105, 0.2);
         border-radius: var(--radius-full);
         font-size: 0.7rem;
         color: var(--color-private);
+        font-weight: 500;
       }
 
       /* Trust Badge */
       .trust-badge {
         display: inline-flex;
         align-items: center;
-        gap: 4px;
-        padding: 4px 8px;
+        gap: var(--space-2);
+        padding: var(--space-2) var(--space-3);
         border-radius: var(--radius-full);
-        font-size: 0.7rem;
-        font-weight: 500;
-        background: rgba(16, 185, 129, 0.1);
-        border: 1px solid rgba(16, 185, 129, 0.3);
-        color: var(--color-success);
-        margin-bottom: var(--space-2);
+        font-size: var(--text-xs);
+        font-weight: 600;
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-light),
+          #e0e7ff
+        );
+        border: 1px solid rgba(99, 102, 241, 0.2);
+        color: var(--color-primary);
+        margin-bottom: var(--space-4);
+        transition: all var(--transition-fast);
+      }
+
+      .trust-badge:hover {
+        transform: translateY(-1px);
+        box-shadow: var(--shadow-md);
       }
 
       /* Search Button */
       .btn-search {
         width: 100%;
-        padding: var(--space-3);
-        background: var(--color-primary);
+        padding: var(--space-4);
+        background: linear-gradient(135deg, var(--color-primary), #7c3aed);
         color: white;
         border: none;
-        border-radius: var(--radius-md);
+        border-radius: var(--radius-xl);
         font-size: var(--text-base);
         font-weight: 600;
         cursor: pointer;
+        transition: all var(--transition-normal);
+        box-shadow: 0 4px 14px 0 rgba(99, 102, 241, 0.35);
       }
 
       .btn-search:hover {
-        background: #1d4ed8;
+        transform: translateY(-2px);
+        box-shadow: 0 6px 20px 0 rgba(99, 102, 241, 0.45);
+      }
+
+      .btn-search:active {
+        transform: translateY(0);
+      }
+
+      /* Privacy Note */
+      .privacy-note {
+        text-align: center;
+        padding: var(--space-4);
+        margin-top: var(--space-4);
+      }
+
+      .privacy-note p {
+        font-size: var(--text-xs);
+        color: var(--color-text-muted);
+      }
+
+      .privacy-note strong {
+        color: var(--color-private);
+        font-weight: 600;
       }
 
       /* Trust Section */
       .trust-section {
-        padding: var(--space-4);
-        background: var(--color-bg-alt);
-        margin-top: var(--space-4);
+        padding: var(--space-8);
+        background: linear-gradient(
+          180deg,
+          var(--color-bg) 0%,
+          var(--color-border-subtle) 100%
+        );
+        margin-top: var(--space-6);
+        border-top: 1px solid var(--color-border-subtle);
+        border-bottom: 1px solid var(--color-border-subtle);
       }
 
       .trust-title {
-        font-size: var(--text-base);
+        font-size: var(--text-sm);
         font-weight: 600;
         text-align: center;
-        margin-bottom: var(--space-3);
+        margin-bottom: var(--space-6);
+        color: var(--color-text-secondary);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
       }
 
       .trust-features {
@@ -213,8 +331,8 @@
         justify-content: center;
         align-items: center;
         flex-wrap: wrap;
-        gap: var(--space-2);
-        max-width: 600px;
+        gap: var(--space-4);
+        max-width: 560px;
         margin: 0 auto;
       }
 
@@ -222,123 +340,153 @@
         display: flex;
         flex-direction: column;
         align-items: center;
-        gap: 2px;
+        gap: var(--space-2);
         text-align: center;
       }
 
       .trust-feature-icon {
-        width: 32px;
-        height: 32px;
-        border-radius: 50%;
+        width: 48px;
+        height: 48px;
+        border-radius: var(--radius-xl);
         display: flex;
         align-items: center;
         justify-content: center;
-        font-size: var(--text-base);
-        background: #d1fae5;
+        font-size: var(--text-xl);
+        background: var(--color-surface);
+        box-shadow: var(--shadow-md);
+        border: 1px solid var(--color-border-subtle);
+        transition: all var(--transition-normal);
+      }
+
+      .trust-feature:hover .trust-feature-icon {
+        transform: translateY(-3px);
+        box-shadow: var(--shadow-lg);
       }
 
       .trust-feature-label {
-        font-size: 0.7rem;
+        font-size: var(--text-xs);
         color: var(--color-text-muted);
-        text-align: center;
+        font-weight: 500;
       }
 
       .trust-arrow {
         color: var(--color-text-muted);
-        font-size: 0.875rem;
-      }
-
-      /* Privacy Note */
-      .privacy-note {
-        text-align: center;
-        padding: var(--space-2);
-        margin-top: var(--space-2);
-      }
-
-      .privacy-note p {
-        font-size: 0.75rem;
-        color: var(--color-text-muted);
-      }
-
-      .privacy-note strong {
-        color: var(--color-private);
+        font-size: var(--text-lg);
+        opacity: 0.5;
       }
 
       /* Example Searches */
       .examples-section {
-        padding: var(--space-4);
-        max-width: 720px;
+        padding: var(--space-8) var(--space-4);
+        max-width: 680px;
         margin: 0 auto;
       }
 
       .examples-title {
         font-size: var(--text-sm);
         font-weight: 600;
-        margin-bottom: var(--space-2);
-        color: var(--color-text-muted);
+        margin-bottom: var(--space-4);
+        color: var(--color-text-secondary);
       }
 
       .example-query {
-        display: block;
-        padding: var(--space-2);
-        background: var(--color-bg-alt);
+        display: flex;
+        align-items: center;
+        gap: var(--space-3);
+        padding: var(--space-4);
+        background: var(--color-surface);
         border: 1px solid var(--color-border);
-        border-radius: var(--radius-sm, 0.25rem);
-        margin-bottom: var(--space-1);
-        font-size: 0.75rem;
-        color: var(--color-text-muted);
+        border-radius: var(--radius-xl);
+        margin-bottom: var(--space-3);
+        font-size: var(--text-sm);
+        color: var(--color-text-secondary);
         cursor: pointer;
         text-decoration: none;
+        transition: all var(--transition-normal);
+        box-shadow: var(--shadow-sm);
       }
 
       .example-query:hover {
         border-color: var(--color-primary);
-        background: #f0f9ff;
+        background: var(--color-surface);
+        transform: translateY(-2px);
+        box-shadow: var(--shadow-lg);
         color: var(--color-text);
       }
 
       .example-query em {
-        color: var(--color-text-muted);
+        color: var(--color-primary);
         font-style: normal;
+        font-weight: 500;
+      }
+
+      .example-icon {
+        width: 36px;
+        height: 36px;
+        border-radius: var(--radius-lg);
+        background: var(--color-primary-light);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: var(--text-base);
+        flex-shrink: 0;
       }
 
       /* Footer */
       .footer {
-        padding: var(--space-4);
-        border-top: 1px solid var(--color-border);
+        padding: var(--space-6);
         text-align: center;
-        font-size: 0.75rem;
+        font-size: var(--text-xs);
         color: var(--color-text-muted);
+        background: var(--color-surface);
+        border-top: 1px solid var(--color-border-subtle);
+      }
+
+      .footer-icon {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-1);
+        color: var(--color-private);
       }
 
       @media (max-width: 640px) {
         .composer {
-          padding: var(--space-3) var(--space-3);
+          padding: var(--space-6) var(--space-4);
         }
 
         .composer-title {
-          font-size: var(--text-lg);
+          font-size: var(--text-2xl);
+        }
+
+        .search-card {
+          padding: var(--space-4);
+          border-radius: var(--radius-xl);
         }
 
         .nl-input {
-          padding: var(--space-2);
-          padding-top: var(--space-5);
-          min-height: 70px;
+          padding: var(--space-4);
+          padding-top: var(--space-6);
+          min-height: 100px;
         }
 
         .nl-input-label {
+          top: var(--space-3);
+          left: var(--space-4);
+        }
+
+        .nl-input:focus + .nl-input-label,
+        .nl-input:not(:placeholder-shown) + .nl-input-label {
           top: var(--space-2);
-          left: var(--space-3);
         }
 
         .trust-features {
-          gap: var(--space-2);
+          gap: var(--space-3);
         }
 
         .trust-feature-icon {
-          width: 28px;
-          height: 28px;
-          font-size: var(--text-sm);
+          width: 40px;
+          height: 40px;
+          font-size: var(--text-base);
         }
 
         .trust-arrow {
@@ -363,31 +511,44 @@
           secure.
         </p>
 
-        <form>
-          <div class="nl-input-wrapper">
-            <span class="nl-input-label">Describe your needs...</span>
-            <textarea
-              class="nl-input"
-              placeholder="Need a Math Tutor for Friday exams that can speak Latin and available from 6PM EST"
-            ></textarea>
+        <div class="search-card">
+          <form>
+            <div class="nl-input-wrapper">
+              <textarea class="nl-input" placeholder=" "></textarea>
+              <span class="nl-input-label">Describe your needs...</span>
+            </div>
+
+            <div class="privacy-feedback">
+              <span class="privacy-feedback-label">We kept private:</span>
+              <span class="privacy-kept-item">✓ John (name)</span>
+              <span class="privacy-kept-item">✓ john@email.com (contact)</span>
+            </div>
+
+            <div class="trust-badge">
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              </svg>
+              Content checked for policy compliance
+            </div>
+
+            <button type="submit" class="btn-search">Search providers</button>
+          </form>
+
+          <div class="privacy-note">
+            <p>
+              <strong>Your personal details stay private.</strong> Names and
+              contact info are never shared in searches.
+            </p>
           </div>
-
-          <div class="privacy-feedback">
-            <span class="privacy-feedback-label">We kept private:</span>
-            <span class="privacy-kept-item">✓ John (name)</span>
-            <span class="privacy-kept-item">✓ john@email.com (contact)</span>
-          </div>
-
-          <div class="trust-badge">✓ Content checked for policy compliance</div>
-
-          <button type="submit" class="btn-search">Search providers</button>
-        </form>
-
-        <div class="privacy-note">
-          <p>
-            <strong>Your personal details stay private.</strong> Names and
-            contact info are never shared in searches.
-          </p>
         </div>
       </section>
 
@@ -414,20 +575,44 @@
       <section class="examples-section">
         <h3 class="examples-title">Example searches</h3>
         <a href="search-results.html" class="example-query">
-          <em>Search:</em> "Math tutor for Friday exams, Latin, 6PM EST"
+          <span class="example-icon">📚</span>
+          <span
+            ><em>Search:</em> "Math tutor for Friday exams, Latin, 6PM
+            EST"</span
+          >
         </a>
         <a href="search-results.html" class="example-query">
-          <em>Search:</em> "English tutor for my 6yo kid available Saturday"
+          <span class="example-icon">👶</span>
+          <span
+            ><em>Search:</em> "English tutor for my 6yo kid available
+            Saturday"</span
+          >
         </a>
         <a href="search-results.html" class="example-query">
-          <em>Search:</em> "Certified personal trainer, mornings, experience
-          with knee injury"
+          <span class="example-icon">💪</span>
+          <span
+            ><em>Search:</em> "Certified personal trainer, mornings, experience
+            with knee injury"</span
+          >
         </a>
       </section>
     </main>
 
     <footer class="footer">
-      <p>
+      <p class="footer-icon">
+        <svg
+          width="12"
+          height="12"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+          <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+        </svg>
         Your privacy is protected. No personal information leaves this device.
       </p>
     </footer>

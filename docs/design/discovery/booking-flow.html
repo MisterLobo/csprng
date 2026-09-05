@@ -4,29 +4,58 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Book Session — Discovery</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
     <style>
       :root {
-        --color-primary: #2563eb;
-        --color-bg: #ffffff;
-        --color-bg-alt: #f8fafc;
-        --color-border: #e2e8f0;
-        --color-text: #1e293b;
-        --color-text-muted: #64748b;
+        --color-primary: #6366f1;
+        --color-primary-hover: #4f46e5;
+        --color-primary-light: #eef2ff;
+        --color-bg: #fafafa;
+        --color-surface: #ffffff;
+        --color-surface-elevated: #ffffff;
+        --color-border: #e5e7eb;
+        --color-border-subtle: #f3f4f6;
+        --color-text: #111827;
+        --color-text-secondary: #4b5563;
+        --color-text-muted: #9ca3af;
         --color-success: #10b981;
+        --color-success-light: #d1fae5;
         --color-warning: #f59e0b;
-        --color-error: #ef4444;
+        --color-warning-light: #fef3c7;
         --color-private: #059669;
+        --color-private-light: #ecfdf5;
+        --space-3: 0.75rem;
         --space-4: 1rem;
+        --space-5: 1.25rem;
         --space-6: 1.5rem;
         --space-8: 2rem;
-        --font-sans: system-ui, -apple-system, sans-serif;
+        --space-10: 2.5rem;
+        --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+        --text-xs: 0.75rem;
         --text-sm: 0.875rem;
         --text-base: 1rem;
         --text-lg: 1.125rem;
         --text-xl: 1.25rem;
         --text-2xl: 1.5rem;
-        --radius-md: 0.5rem;
-        --radius-lg: 0.75rem;
+        --radius-lg: 1rem;
+        --radius-xl: 1.25rem;
+        --radius-2xl: 1.5rem;
+        --radius-full: 9999px;
+        --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+        --shadow-md:
+          0 4px 6px -1px rgb(0 0 0 / 0.07), 0 2px 4px -2px rgb(0 0 0 / 0.05);
+        --shadow-lg:
+          0 10px 15px -3px rgb(0 0 0 / 0.08), 0 4px 6px -4px rgb(0 0 0 / 0.05);
+        --shadow-xl:
+          0 20px 25px -5px rgb(0 0 0 / 0.08), 0 8px 10px -6px rgb(0 0 0 / 0.04);
+        --transition-fast: 150ms ease;
+        --transition-normal: 200ms ease;
+        --transition-slow: 300ms ease;
       }
 
       *,
@@ -37,11 +66,17 @@
         padding: 0;
       }
 
+      html {
+        scroll-behavior: smooth;
+      }
+
       body {
         font-family: var(--font-sans);
         color: var(--color-text);
         background: var(--color-bg);
-        line-height: 1.5;
+        line-height: 1.6;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
       }
 
       /* Header */
@@ -50,8 +85,13 @@
         align-items: center;
         justify-content: space-between;
         padding: var(--space-4) var(--space-6);
-        border-bottom: 1px solid var(--color-border);
-        background: var(--color-bg);
+        background: var(--color-surface);
+        border-bottom: 1px solid var(--color-border-subtle);
+        position: sticky;
+        top: 0;
+        z-index: 50;
+        backdrop-filter: blur(8px);
+        background: rgba(255, 255, 255, 0.95);
       }
 
       .logo {
@@ -59,23 +99,36 @@
         font-weight: 700;
         color: var(--color-text);
         text-decoration: none;
+        letter-spacing: -0.025em;
       }
 
       .logo span {
-        color: var(--color-primary);
+        background: linear-gradient(135deg, var(--color-primary), #8b5cf6);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        background-clip: text;
       }
 
       .nav-link {
-        color: var(--color-text-muted);
+        color: var(--color-text-secondary);
         font-size: var(--text-sm);
+        font-weight: 500;
         text-decoration: none;
+        padding: var(--space-2) var(--space-3);
+        border-radius: var(--radius-lg);
+        transition: all var(--transition-fast);
+      }
+
+      .nav-link:hover {
+        color: var(--color-text);
+        background: var(--color-border-subtle);
       }
 
       /* Container */
       .container {
-        max-width: 640px;
+        max-width: 600px;
         margin: 0 auto;
-        padding: var(--space-6);
+        padding: var(--space-8) var(--space-4);
       }
 
       /* Back Nav */
@@ -86,30 +139,47 @@
       .back-link {
         display: inline-flex;
         align-items: center;
-        gap: var(--space-1);
-        color: var(--color-text-muted);
+        gap: var(--space-2);
+        color: var(--color-text-secondary);
         font-size: var(--text-sm);
+        font-weight: 500;
         text-decoration: none;
+        padding: var(--space-2) var(--space-3);
+        border-radius: var(--radius-lg);
+        transition: all var(--transition-fast);
       }
 
       .back-link:hover {
         color: var(--color-text);
+        background: var(--color-border-subtle);
       }
 
       /* Secure Banner */
       .secure-banner {
         display: flex;
         align-items: center;
-        gap: var(--space-3);
-        padding: var(--space-4);
-        background: rgba(5, 150, 105, 0.08);
+        gap: var(--space-4);
+        padding: var(--space-5);
+        background: linear-gradient(
+          135deg,
+          var(--color-private-light),
+          #d1fae5
+        );
         border: 1px solid rgba(5, 150, 105, 0.2);
-        border-radius: var(--radius-lg);
+        border-radius: var(--radius-2xl);
         margin-bottom: var(--space-6);
+        box-shadow: var(--shadow-sm);
       }
 
       .secure-banner-icon {
-        font-size: 2rem;
+        width: 48px;
+        height: 48px;
+        background: rgba(255, 255, 255, 0.6);
+        border-radius: var(--radius-xl);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
       }
 
       .secure-banner-content {
@@ -117,44 +187,50 @@
       }
 
       .secure-banner-title {
-        font-weight: 600;
+        font-weight: 700;
         color: var(--color-private);
         margin-bottom: var(--space-1);
+        font-size: var(--text-base);
       }
 
       .secure-banner-text {
         font-size: var(--text-sm);
-        color: var(--color-text-muted);
+        color: var(--color-text-secondary);
       }
 
       /* Booking Summary */
       .summary-card {
-        background: var(--color-bg-alt);
+        background: var(--color-surface);
         border: 1px solid var(--color-border);
-        border-radius: var(--radius-lg);
-        padding: var(--space-4);
+        border-radius: var(--radius-2xl);
+        padding: var(--space-5);
         margin-bottom: var(--space-6);
+        box-shadow: var(--shadow-md);
       }
 
       .summary-header {
         display: flex;
         gap: var(--space-4);
         padding-bottom: var(--space-4);
-        border-bottom: 1px solid var(--color-border);
+        border-bottom: 1px solid var(--color-border-subtle);
         margin-bottom: var(--space-4);
       }
 
       .summary-avatar {
         width: 56px;
         height: 56px;
-        background: var(--color-bg);
-        border: 1px solid var(--color-border);
-        border-radius: 50%;
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-light),
+          #c7d2fe
+        );
+        border-radius: var(--radius-xl);
         display: flex;
         align-items: center;
         justify-content: center;
-        font-size: var(--text-xl);
+        font-size: var(--text-2xl);
         flex-shrink: 0;
+        box-shadow: var(--shadow-sm);
       }
 
       .summary-info {
@@ -167,21 +243,21 @@
         display: flex;
         align-items: center;
         gap: var(--space-2);
+        flex-wrap: wrap;
       }
 
       .summary-id {
         font-size: var(--text-xs);
         padding: 2px var(--space-2);
-        background: var(--color-bg);
-        border: 1px solid var(--color-border);
+        background: var(--color-border-subtle);
         border-radius: var(--radius-full);
         color: var(--color-text-muted);
-        font-weight: 400;
+        font-weight: 500;
       }
 
       .summary-service {
         font-size: var(--text-sm);
-        color: var(--color-text-muted);
+        color: var(--color-text-secondary);
       }
 
       .summary-details {
@@ -209,98 +285,115 @@
         display: flex;
         align-items: center;
         gap: var(--space-2);
+        color: var(--color-text);
       }
 
       .summary-total {
-        padding-top: var(--space-3);
+        padding-top: var(--space-4);
         margin-top: var(--space-3);
-        border-top: 1px solid var(--color-border);
+        border-top: 2px solid var(--color-border-subtle);
       }
 
       .summary-total .summary-label {
         font-weight: 600;
         color: var(--color-text);
+        font-size: var(--text-base);
       }
 
       .summary-total .summary-value {
-        font-size: var(--text-lg);
+        font-size: var(--text-2xl);
         font-weight: 700;
         color: var(--color-primary);
       }
 
       /* Form Card */
       .form-card {
-        background: var(--color-bg);
+        background: var(--color-surface);
         border: 1px solid var(--color-border);
-        border-radius: var(--radius-lg);
+        border-radius: var(--radius-2xl);
         padding: var(--space-6);
         margin-bottom: var(--space-6);
+        box-shadow: var(--shadow-sm);
       }
 
       .form-card-title {
         font-size: var(--text-lg);
         font-weight: 600;
-        margin-bottom: var(--space-4);
+        margin-bottom: var(--space-5);
+        color: var(--color-text);
       }
 
       /* Form Elements */
       .form-group {
-        margin-bottom: var(--space-4);
+        margin-bottom: var(--space-5);
       }
 
       .form-label {
         display: block;
         font-size: var(--text-sm);
-        font-weight: 500;
-        margin-bottom: var(--space-1);
+        font-weight: 600;
+        margin-bottom: var(--space-2);
+        color: var(--color-text);
       }
 
       .form-input,
       .form-select {
         width: 100%;
-        padding: var(--space-3);
-        border: 1px solid var(--color-border);
-        border-radius: var(--radius-md);
+        padding: var(--space-3) var(--space-4);
+        border: 2px solid var(--color-border);
+        border-radius: var(--radius-xl);
         font-size: var(--text-base);
         font-family: inherit;
         background: var(--color-bg);
+        transition: all var(--transition-fast);
+      }
+
+      .form-input:hover,
+      .form-select:hover {
+        border-color: var(--color-text-muted);
       }
 
       .form-input:focus,
       .form-select:focus {
-        outline: 2px solid var(--color-primary);
-        outline-offset: 1px;
+        outline: none;
+        border-color: var(--color-primary);
+        box-shadow: 0 0 0 4px var(--color-primary-light);
       }
 
       /* Time Slots */
       .time-slots {
         display: flex;
         flex-wrap: wrap;
-        gap: var(--space-2);
+        gap: var(--space-3);
       }
 
       .time-slot {
-        padding: var(--space-2) var(--space-4);
-        border: 1px solid var(--color-border);
-        border-radius: var(--radius-md);
+        padding: var(--space-3) var(--space-4);
+        border: 2px solid var(--color-border);
+        border-radius: var(--radius-xl);
         font-size: var(--text-sm);
+        font-weight: 500;
         cursor: pointer;
-        background: var(--color-bg);
-        color: var(--color-text);
+        background: var(--color-surface);
+        color: var(--color-text-secondary);
         text-decoration: none;
         display: inline-flex;
         align-items: center;
         gap: var(--space-2);
+        transition: all var(--transition-fast);
       }
 
       .time-slot:hover {
         border-color: var(--color-primary);
+        color: var(--color-primary);
+        background: var(--color-primary-light);
       }
 
       .time-slot.selected {
         background: var(--color-primary);
         border-color: var(--color-primary);
         color: white;
+        box-shadow: 0 4px 12px rgba(99, 102, 241, 0.3);
       }
 
       /* Deposit Info */
@@ -308,34 +401,40 @@
         display: flex;
         justify-content: space-between;
         align-items: center;
-        padding: var(--space-4);
-        background: rgba(37, 99, 235, 0.05);
-        border: 1px solid rgba(37, 99, 235, 0.2);
-        border-radius: var(--radius-md);
+        padding: var(--space-5);
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-light),
+          #e0e7ff
+        );
+        border: 1px solid rgba(99, 102, 241, 0.2);
+        border-radius: var(--radius-xl);
         margin-bottom: var(--space-6);
       }
 
       .deposit-label {
         font-size: var(--text-sm);
-        color: var(--color-text-muted);
+        color: var(--color-text-secondary);
+        line-height: 1.5;
       }
 
       .deposit-label strong {
         color: var(--color-text);
+        font-weight: 600;
       }
 
       .deposit-amount {
-        font-size: var(--text-xl);
+        font-size: var(--text-2xl);
         font-weight: 700;
         color: var(--color-primary);
       }
 
       /* Cancellation Policy */
       .policy-box {
-        background: var(--color-bg-alt);
+        background: var(--color-surface);
         border: 1px solid var(--color-border);
-        border-radius: var(--radius-md);
-        padding: var(--space-4);
+        border-radius: var(--radius-xl);
+        padding: var(--space-5);
         margin-bottom: var(--space-6);
       }
 
@@ -346,37 +445,48 @@
         display: flex;
         align-items: center;
         gap: var(--space-2);
+        color: var(--color-text);
       }
 
       .policy-text {
         font-size: var(--text-sm);
-        color: var(--color-text-muted);
+        color: var(--color-text-secondary);
+        line-height: 1.6;
       }
 
       /* Privacy Note */
       .privacy-note {
         display: flex;
         align-items: flex-start;
-        gap: var(--space-3);
-        padding: var(--space-4);
-        background: rgba(5, 150, 105, 0.05);
+        gap: var(--space-4);
+        padding: var(--space-5);
+        background: var(--color-private-light);
         border: 1px solid rgba(5, 150, 105, 0.15);
-        border-radius: var(--radius-md);
+        border-radius: var(--radius-xl);
         margin-bottom: var(--space-6);
         font-size: var(--text-sm);
       }
 
       .privacy-icon {
-        font-size: var(--text-lg);
+        width: 36px;
+        height: 36px;
+        background: rgba(255, 255, 255, 0.6);
+        border-radius: var(--radius-lg);
+        display: flex;
+        align-items: center;
+        justify-content: center;
         flex-shrink: 0;
+        color: var(--color-private);
       }
 
       .privacy-text {
-        color: var(--color-text-muted);
+        color: var(--color-text-secondary);
+        line-height: 1.6;
       }
 
       .privacy-text strong {
         color: var(--color-private);
+        font-weight: 600;
       }
 
       /* Buttons */
@@ -385,32 +495,37 @@
         align-items: center;
         justify-content: center;
         padding: var(--space-3) var(--space-6);
-        border-radius: var(--radius-md);
+        border-radius: var(--radius-xl);
         font-size: var(--text-base);
-        font-weight: 500;
+        font-weight: 600;
         cursor: pointer;
         border: none;
         text-decoration: none;
+        transition: all var(--transition-normal);
       }
 
       .btn-primary {
-        background: var(--color-primary);
+        background: linear-gradient(135deg, var(--color-primary), #7c3aed);
         color: white;
+        box-shadow: 0 4px 14px 0 rgba(99, 102, 241, 0.35);
       }
 
       .btn-primary:hover {
-        background: #1d4ed8;
+        transform: translateY(-2px);
+        box-shadow: 0 6px 20px 0 rgba(99, 102, 241, 0.45);
         text-decoration: none;
       }
 
       .btn-outline {
         background: transparent;
-        border: 1px solid var(--color-border);
-        color: var(--color-text);
+        border: 2px solid var(--color-border);
+        color: var(--color-text-secondary);
       }
 
       .btn-outline:hover {
-        background: var(--color-bg-alt);
+        background: var(--color-border-subtle);
+        border-color: var(--color-border);
+        color: var(--color-text);
         text-decoration: none;
       }
 
@@ -426,28 +541,34 @@
         flex-wrap: wrap;
         align-items: center;
         justify-content: center;
-        gap: var(--space-2);
-        padding: var(--space-3);
-        background: var(--color-bg-alt);
-        border-radius: var(--radius-md);
-        margin-top: var(--space-6);
+        gap: var(--space-3);
+        padding: var(--space-5);
+        background: var(--color-surface);
+        border-radius: var(--radius-2xl);
+        margin-top: var(--space-8);
         font-size: var(--text-sm);
         color: var(--color-text-muted);
+        border: 1px solid var(--color-border-subtle);
       }
 
       .status-step {
         display: flex;
         align-items: center;
-        gap: var(--space-1);
+        gap: var(--space-2);
+        padding: var(--space-2) var(--space-3);
+        border-radius: var(--radius-lg);
+        transition: all var(--transition-fast);
       }
 
       .status-step.completed {
         color: var(--color-success);
+        background: var(--color-success-light);
       }
 
       .status-step.current {
         color: var(--color-primary);
-        font-weight: 500;
+        background: var(--color-primary-light);
+        font-weight: 600;
       }
 
       .status-arrow {
@@ -465,10 +586,6 @@
           text-align: center;
         }
 
-        .form-row {
-          grid-template-columns: 1fr;
-        }
-
         .form-actions {
           flex-direction: column-reverse;
         }
@@ -479,6 +596,11 @@
 
         .status-steps {
           font-size: var(--text-xs);
+          padding: var(--space-4);
+        }
+
+        .status-step {
+          padding: var(--space-1) var(--space-2);
         }
       }
     </style>
@@ -493,11 +615,38 @@
 
     <div class="container">
       <nav class="back-nav">
-        <a href="provider-profile.html" class="back-link">← Back to profile</a>
+        <a href="provider-profile.html" class="back-link">
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M19 12H5M12 19l-7-7 7-7" />
+          </svg>
+          Back to profile
+        </a>
       </nav>
 
       <div class="secure-banner">
-        <span class="secure-banner-icon">🔐</span>
+        <div class="secure-banner-icon">
+          <svg
+            width="24"
+            height="24"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+          </svg>
+        </div>
         <div class="secure-banner-content">
           <div class="secure-banner-title">Your booking is secure</div>
           <div class="secure-banner-text">
@@ -519,19 +668,103 @@
         </div>
         <div class="summary-details">
           <div class="summary-row">
-            <span class="summary-label">Provider</span>
+            <span class="summary-label">
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                <circle cx="12" cy="7" r="4" />
+              </svg>
+              Provider
+            </span>
             <span class="summary-value">#a7x2k</span>
           </div>
           <div class="summary-row">
-            <span class="summary-label">Service</span>
+            <span class="summary-label">
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path
+                  d="M14.5 10c-.83 0-1.5-.67-1.5-1.5v-5c0-.83.67-1.5 1.5-1.5s1.5.67 1.5 1.5v5c0 .83-.67 1.5-1.5 1.5z"
+                />
+                <path
+                  d="M20.5 10H19V8.5c0-.83.67-1.5 1.5-1.5s1.5.67 1.5 1.5-.67 1.5-1.5 1.5z"
+                />
+                <path
+                  d="M9.5 14c.83 0 1.5.67 1.5 1.5v5c0 .83-.67 1.5-1.5 1.5S8 21.33 8 20.5v-5c0-.83.67-1.5 1.5-1.5z"
+                />
+                <path
+                  d="M3.5 14H5v1.5c0 .83-.67 1.5-1.5 1.5S2 16.33 2 15.5 2.67 14 3.5 14z"
+                />
+                <path
+                  d="M14 14.5c0-.83.67-1.5 1.5-1.5h5c.83 0 1.5.67 1.5 1.5s-.67 1.5-1.5 1.5h-5c-.83 0-1.5-.67-1.5-1.5z"
+                />
+                <path
+                  d="M15.5 19H14v1.5c0 .83.67 1.5 1.5 1.5s1.5-.67 1.5-1.5-.67-1.5-1.5-1.5z"
+                />
+                <path
+                  d="M10 9.5C10 8.67 9.33 8 8.5 8h-5C2.67 8 2 8.67 2 9.5S2.67 11 3.5 11h5c.83 0 1.5-.67 1.5-1.5z"
+                />
+                <path
+                  d="M8.5 5H10V3.5C10 2.67 9.33 2 8.5 2S7 2.67 7 3.5 7.67 5 8.5 5z"
+                />
+              </svg>
+              Service
+            </span>
             <span class="summary-value">Math Tutoring</span>
           </div>
           <div class="summary-row">
-            <span class="summary-label">Date/Time</span>
+            <span class="summary-label">
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+                <line x1="16" y1="2" x2="16" y2="6" />
+                <line x1="8" y1="2" x2="8" y2="6" />
+                <line x1="3" y1="10" x2="21" y2="10" />
+              </svg>
+              Date/Time
+            </span>
             <span class="summary-value">Friday 6PM EST</span>
           </div>
           <div class="summary-row">
-            <span class="summary-label">Duration</span>
+            <span class="summary-label">
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <circle cx="12" cy="12" r="10" />
+                <polyline points="12 6 12 12 16 14" />
+              </svg>
+              Duration
+            </span>
             <span class="summary-value">60 minutes</span>
           </div>
           <div class="summary-row summary-total">
@@ -577,7 +810,27 @@
       </div>
 
       <div class="policy-box">
-        <div class="policy-title">📋 Cancellation policy</div>
+        <div class="policy-title">
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path
+              d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"
+            />
+            <polyline points="14 2 14 8 20 8" />
+            <line x1="16" y1="13" x2="8" y2="13" />
+            <line x1="16" y1="17" x2="8" y2="17" />
+            <polyline points="10 9 9 9 8 9" />
+          </svg>
+          Cancellation policy
+        </div>
         <p class="policy-text">
           Free cancellation up to 24 hours before your session. Cancellations
           within 24 hours are non-refundable. The deposit will be applied toward
@@ -586,7 +839,21 @@
       </div>
 
       <div class="privacy-note">
-        <span class="privacy-icon">🔒</span>
+        <div class="privacy-icon">
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+            <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+          </svg>
+        </div>
         <p class="privacy-text">
           Your booking is <strong>private and secure</strong>. The provider will
           only see your anonymous ID and the service booked. Contact details are
@@ -600,11 +867,57 @@
       </div>
 
       <div class="status-steps">
-        <span class="status-step completed">✓ Booking submitted</span>
+        <span class="status-step completed">
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <polyline points="20 6 9 17 4 12" />
+          </svg>
+          Booking submitted
+        </span>
         <span class="status-arrow">→</span>
-        <span class="status-step current">⏳ Payment processing</span>
+        <span class="status-step current">
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <circle cx="12" cy="12" r="10" />
+            <polyline points="12 6 12 12 16 14" />
+          </svg>
+          Payment processing
+        </span>
         <span class="status-arrow">→</span>
-        <span class="status-step">⏸ Session scheduled</span>
+        <span class="status-step">
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+            <line x1="16" y1="2" x2="16" y2="6" />
+            <line x1="8" y1="2" x2="8" y2="6" />
+            <line x1="3" y1="10" x2="21" y2="10" />
+          </svg>
+          Session scheduled
+        </span>
       </div>
     </div>
   </body>
