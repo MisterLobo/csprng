@@ -26,7 +26,7 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-018](TKT-018-split-core-cmd.md)                    | Split core into cmd/core, cmd/migrate, cmd/admin   | refactor | runtime, core, project-layout   | done        |
 | [TKT-019](TKT-019-air-live-reload.md)                   | Air live-reload for core dev                       | feature  | dev-tooling, core, dx           | done        |
 | [TKT-020](TKT-020-delve-debugger.md)                    | Delve debugger support for core                    | feature  | dev-tooling, core, dx, debugger | done        |
-| [TKT-021](TKT-021-test-suite.md)                        | Test suite for core (unit tests)                   | feature  | testing, core, ci               | done        |
+| [TKT-021](TKT-021-test-suite.md)                        | Test suite for core (unit tests)                   | feature  | testing, core, ci               | in-progress |
 | [TKT-022](TKT-022-booking-scheduling-engine.md)         | Booking and scheduling engine ADR                  | feature  | backend, database, workflow     | done        |
 | [TKT-023](TKT-023-reliability-resilience-durability.md) | Reliability, resilience, durability doc            | docs     | architecture, backend, devops   | done        |
 | [TKT-024](TKT-024-architecture-doc.md)                  | Architecture overview doc                          | docs     | architecture, docs              | done        |
