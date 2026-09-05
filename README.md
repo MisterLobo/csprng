@@ -85,6 +85,36 @@ Nx Console is an editor extension that enriches your developer experience. It le
 
 [Install Nx Console &raquo;](https://nx.dev/getting-started/editor-setup?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
 
+## Commit conventions
+
+This repo enforces [Conventional Commits](https://www.conventionalcommits.org/)
+via [commitlint](https://commitlint.js.org/) (`commitlint.config.mjs`) and formats
+staged files via [lint-staged](https://github.com/lint-staged/lint-staged)
+(`.lintstagedrc.mjs`: `eslint --fix` + `prettier --write`).
+
+```sh
+feat(web): add login form
+fix: handle empty API response
+docs: update onboarding steps
+```
+
+Format: `<type>(<scope>): <subject>` — types: `build, chore, ci, docs, feat, fix,
+perf, refactor, revert, style, test`. Subject max 100 chars. Merge/Revert
+commits are ignored by default.
+
+Hooks (installed automatically by `npm install` via the `prepare` script):
+
+- `commit-msg` — rejects non-conventional messages.
+- `pre-commit` — runs prettier + eslint on staged files only.
+
+Bypass with `git commit --no-verify` only in emergencies (discouraged).
+
+Keep commits atomic and scoped: one logical change per commit, narrowest
+applicable scope (`feat(web): …`, not `feat: various fixes`).
+
+Useful scripts: `npm run commitlint -- <file>`, `npm run lint-staged`,
+`npm run format:check`, `npm run format:write`.
+
 ## Useful links
 
 Learn more:
