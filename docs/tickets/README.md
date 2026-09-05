@@ -32,4 +32,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-024](TKT-024-architecture-doc.md)                  | Architecture overview doc                          | docs     | architecture, docs              | done        |
 | [TKT-025](TKT-025-caching-design.md)                    | Caching design doc                                 | feature  | architecture, backend           | done        |
 | [TKT-026](TKT-026-bun-migration-runner.md)              | Migration system — core CLI diffs and versioning   | feature  | backend, database, dev-tooling  | open        |
-| [TKT-027](TKT-027-cli-tests.md)                         | CLI command tests for cmd/migrate and cmd/admin    | feature  | testing, core, ci, dx           | open        |
+| [TKT-027](TKT-027-cli-tests.md)                         | CLI command tests for cmd/migrate and cmd/admin    | feature  | testing, core, ci, dx           | done        |

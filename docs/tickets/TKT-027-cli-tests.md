@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** testing, core, ci, dx
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** Supervisor
 - **Created:** 2026-09-06
 
@@ -44,10 +44,10 @@ TKT-021 covers `internal/config` and `internal/server` unit tests. CLI commands 
 
 ## Acceptance criteria
 
-- [ ] `migrate --help` shows up, down, status, diff commands
-- [ ] `migrate status` exits with code 0 (even if no DB)
-- [ ] `admin --help` exits with code 0
-- [ ] `go test ./cmd/...` passes
+- [x] `migrate --help` shows up, down, status, diff commands
+- [x] `migrate status` exits with code 0 (even if no DB)
+- [x] `admin --help` exits with code 0
+- [x] `go test ./cmd/...` passes
 
 ## Verification
 
