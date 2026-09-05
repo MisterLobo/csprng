@@ -30,9 +30,10 @@ Bun is the ORM for querying — not migrations. Bun has no `migrate:diff`. Migra
 ## Scope
 
 - Implement `core migrate diff` — schema diff generator
-  - Reads current DB schema
-  - Compares against Go struct definitions
-  - Generates SQL migration file (up + down)
+  - Uses Bun to introspect DB schema
+  - Compares against Go struct definitions in `internal/models/`
+  - Generates SQL migration files in `migrations/` directory (working directory)
+  - Temp diff output stays inside project working directory
 - Implement `core migrate up` — apply pending migrations
 - Implement `core migrate down` — rollback last migration
 - Implement `core migrate status` — show applied vs pending
