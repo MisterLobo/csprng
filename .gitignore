@@ -52,6 +52,11 @@ out
 
 test-output
 
+# Environment files — never commit secrets
+.env
+.env.local
+.env.*.local
+
 # .NET
 bin/
 obj/
