@@ -2,6 +2,8 @@
 
 Quick reference for all agents. See [house-rules.md](./house-rules.md) for full rules.
 
+> **Source of truth.** This document is a living canonical reference. All agents must follow these rules. When rules change, update this doc first.
+
 ## DOs
 
 ### Code

@@ -2,6 +2,8 @@
 
 Core operating principles and forbidden rules for all agents.
 
+> **Source of truth.** This document is a living canonical reference. All agents must follow these rules. When rules change, update this doc first — do not let practice diverge from this document.
+
 ## Positive Rules
 
 ### Supervisor
