@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CSPRNG - Find Private Service Providers</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <!-- Header -->
+    <header class="header">
+      <div class="header__inner">
+        <a href="index.html" class="header__logo">
+          <span class="header__logo-icon">🔒</span>
+          CSPRNG
+        </a>
+        <nav class="header__nav">
+          <a href="#" class="header__nav-link">Sign in</a>
+          <a href="#" class="header__nav-link header__nav-link--primary"
+            >Get started</a
+          >
+        </nav>
+      </div>
+    </header>
+
+    <!-- Hero Section -->
+    <section class="hero">
+      <div class="container">
+        <h1 class="hero__title">Find the right provider,<br />privately.</h1>
+        <p class="hero__subtitle">
+          Connect with tutors, coaches, and professionals — all with end-to-end
+          encryption protecting your identity and data.
+        </p>
+
+        <div class="hero__search">
+          <form class="hero__search-form" action="search-results.html">
+            <div class="form-group">
+              <label class="form-label" for="service"
+                >What service do you need?</label
+              >
+              <select
+                class="form-input form-select"
+                id="service"
+                name="service"
+              >
+                <option value="">Select a service...</option>
+                <option value="tutoring">Tutoring</option>
+                <option value="coaching">Life Coaching</option>
+                <option value="counseling">Counseling</option>
+                <option value="consulting">Business Consulting</option>
+                <option value="mentoring">Mentoring</option>
+                <option value="therapy">Therapy</option>
+              </select>
+            </div>
+
+            <div class="hero__search-row">
+              <div class="form-group">
+                <label class="form-label" for="date">When?</label>
+                <input type="date" class="form-input" id="date" name="date" />
+              </div>
+
+              <div class="form-group">
+                <label class="form-label">Location</label>
+                <div class="flex gap-2">
+                  <button
+                    type="button"
+                    class="toggle toggle--active"
+                    id="remote-toggle"
+                  >
+                    <svg
+                      class="toggle__icon"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                    >
+                      <rect
+                        x="2"
+                        y="3"
+                        width="20"
+                        height="14"
+                        rx="2"
+                        ry="2"
+                      ></rect>
+                      <line x1="8" y1="21" x2="16" y2="21"></line>
+                      <line x1="12" y1="17" x2="12" y2="21"></line>
+                    </svg>
+                    Remote
+                  </button>
+                  <button type="button" class="toggle" id="inperson-toggle">
+                    <svg
+                      class="toggle__icon"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                    >
+                      <path
+                        d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"
+                      ></path>
+                      <circle cx="12" cy="10" r="3"></circle>
+                    </svg>
+                    In Person
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="hero__search-actions">
+              <div class="privacy-badge">
+                <svg
+                  class="privacy-badge__icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                >
+                  <rect
+                    x="3"
+                    y="11"
+                    width="18"
+                    height="11"
+                    rx="2"
+                    ry="2"
+                  ></rect>
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                </svg>
+                Your search is encrypted end-to-end
+              </div>
+              <button type="submit" class="btn btn--primary btn--large">
+                Search Providers
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <!-- Categories Section -->
+    <section class="categories">
+      <div class="container">
+        <div class="categories__header">
+          <h2 class="categories__title">Browse by category</h2>
+          <p class="categories__subtitle">
+            Find experts in the field you need help with
+          </p>
+        </div>
+
+        <div class="categories__grid">
+          <a href="search-results.html?category=tutoring" class="category-card">
+            <span class="category-card__icon">📚</span>
+            <span class="category-card__name">Tutoring</span>
+          </a>
+
+          <a href="search-results.html?category=coaching" class="category-card">
+            <span class="category-card__icon">🎯</span>
+            <span class="category-card__name">Coaching</span>
+          </a>
+
+          <a
+            href="search-results.html?category=counseling"
+            class="category-card"
+          >
+            <span class="category-card__icon">💬</span>
+            <span class="category-card__name">Counseling</span>
+          </a>
+
+          <a
+            href="search-results.html?category=consulting"
+            class="category-card"
+          >
+            <span class="category-card__icon">💼</span>
+            <span class="category-card__name">Consulting</span>
+          </a>
+
+          <a
+            href="search-results.html?category=mentoring"
+            class="category-card"
+          >
+            <span class="category-card__icon">🌱</span>
+            <span class="category-card__name">Mentoring</span>
+          </a>
+
+          <a href="search-results.html?category=therapy" class="category-card">
+            <span class="category-card__icon">🧠</span>
+            <span class="category-card__name">Therapy</span>
+          </a>
+
+          <a href="search-results.html?category=fitness" class="category-card">
+            <span class="category-card__icon">💪</span>
+            <span class="category-card__name">Fitness</span>
+          </a>
+
+          <a href="search-results.html?category=creative" class="category-card">
+            <span class="category-card__icon">🎨</span>
+            <span class="category-card__name">Creative Arts</span>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- How It Works Section -->
+    <section class="how-it-works">
+      <div class="container">
+        <div class="how-it-works__header">
+          <h2 class="how-it-works__title">How it works</h2>
+          <p class="how-it-works__subtitle">
+            Find, match, and connect with providers securely
+          </p>
+        </div>
+
+        <div class="how-it-works__steps">
+          <div class="step">
+            <span class="step__number">1</span>
+            <h3 class="step__title">Search</h3>
+            <p class="step__desc">
+              Browse providers by category, availability, and price. Your search
+              is encrypted.
+            </p>
+          </div>
+
+          <div class="step">
+            <span class="step__number">2</span>
+            <h3 class="step__title">Match</h3>
+            <p class="step__desc">
+              View anonymous profiles and find the right fit. No personal data
+              exposed.
+            </p>
+          </div>
+
+          <div class="step">
+            <span class="step__number">3</span>
+            <h3 class="step__title">Book</h3>
+            <p class="step__desc">
+              Select a time slot and confirm your booking. All details
+              encrypted.
+            </p>
+          </div>
+
+          <div class="step">
+            <span class="step__number">4</span>
+            <h3 class="step__title">Meet</h3>
+            <p class="step__desc">
+              Connect via secure channels. Your identity stays protected
+              throughout.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Footer -->
+    <footer class="footer">
+      <div class="footer__inner">
+        <div class="footer__links">
+          <a href="#" class="footer__link">Privacy Policy</a>
+          <a href="#" class="footer__link">Terms of Service</a>
+          <a href="#" class="footer__link">Help Center</a>
+        </div>
+        <p class="footer__copy">© 2026 CSPRNG. All rights reserved.</p>
+      </div>
+    </footer>
+  </body>
+</html>

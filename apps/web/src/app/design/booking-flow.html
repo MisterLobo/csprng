@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Book Session - CSPRNG</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <!-- Header -->
+    <header class="header">
+      <div class="header__inner">
+        <a href="index.html" class="header__logo">
+          <span class="header__logo-icon">🔒</span>
+          CSPRNG
+        </a>
+        <nav class="header__nav">
+          <a href="#" class="header__nav-link">Sign in</a>
+          <a href="#" class="header__nav-link header__nav-link--primary"
+            >Get started</a
+          >
+        </nav>
+      </div>
+    </header>
+
+    <!-- Back Navigation -->
+    <nav class="back-nav">
+      <a href="provider-profile.html" class="back-nav__link">
+        <svg
+          class="back-nav__icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+        >
+          <path d="M19 12H5M12 19l-7-7 7-7" />
+        </svg>
+        Back to profile
+      </a>
+    </nav>
+
+    <!-- Booking Container -->
+    <main class="booking-container">
+      <!-- Progress Indicator -->
+      <nav class="progress-steps" aria-label="Booking progress">
+        <div class="progress-step progress-step--completed">
+          <span class="progress-step__number">✓</span>
+          <span class="progress-step__label">Select</span>
+        </div>
+        <div class="progress-step progress-step--active">
+          <span class="progress-step__number">2</span>
+          <span class="progress-step__label">Confirm</span>
+        </div>
+        <div class="progress-step">
+          <span class="progress-step__number">3</span>
+          <span class="progress-step__label">Payment</span>
+        </div>
+        <div class="progress-step">
+          <span class="progress-step__number">4</span>
+          <span class="progress-step__label">Done</span>
+        </div>
+      </nav>
+
+      <!-- Selected Slot Card -->
+      <div class="booking-card">
+        <div class="booking-card__header">
+          <h2 class="booking-card__title">Selected Time Slot</h2>
+        </div>
+        <div class="booking-card__body">
+          <div class="booking-slot">
+            <div class="booking-slot__icon">
+              <svg
+                width="24"
+                height="24"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+              >
+                <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                <line x1="16" y1="2" x2="16" y2="6"></line>
+                <line x1="8" y1="2" x2="8" y2="6"></line>
+                <line x1="3" y1="10" x2="21" y2="10"></line>
+              </svg>
+            </div>
+            <div class="booking-slot__info">
+              <p class="booking-slot__date">Wednesday, September 9, 2026</p>
+              <p class="booking-slot__time">11:00 AM - 12:00 PM (1 hour)</p>
+            </div>
+          </div>
+          <p style="font-size: 0.875rem; color: var(--color-text-muted)">
+            <a href="provider-profile.html" style="color: var(--color-primary)"
+              >Change time slot</a
+            >
+          </p>
+        </div>
+      </div>
+
+      <!-- Booking Summary Card -->
+      <div class="booking-card">
+        <div class="booking-card__header">
+          <h2 class="booking-card__title">Booking Summary</h2>
+        </div>
+        <div class="booking-card__body">
+          <div class="booking-summary">
+            <div class="booking-summary__row">
+              <span class="booking-summary__label">Provider</span>
+              <span class="booking-summary__value">Tutor #a7x2k</span>
+            </div>
+            <div class="booking-summary__row">
+              <span class="booking-summary__label">Service</span>
+              <span class="booking-summary__value">Math Tutoring (1 hour)</span>
+            </div>
+            <div class="booking-summary__row">
+              <span class="booking-summary__label">Date & Time</span>
+              <span class="booking-summary__value"
+                >Sep 9, 2026 at 11:00 AM</span
+              >
+            </div>
+            <div class="booking-summary__row">
+              <span class="booking-summary__label">Session Type</span>
+              <span class="booking-summary__value">Remote (Encrypted)</span>
+            </div>
+            <div class="booking-summary__row">
+              <span class="booking-summary__label">Subtotal</span>
+              <span class="booking-summary__value">$45.00</span>
+            </div>
+            <div class="booking-summary__row">
+              <span class="booking-summary__label">Service Fee</span>
+              <span class="booking-summary__value">$2.25</span>
+            </div>
+            <div class="booking-summary__row booking-summary__row--total">
+              <span class="booking-summary__label">Total</span>
+              <span class="booking-summary__value">$47.25</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Cancellation Policy -->
+      <div class="notice">
+        <svg
+          class="notice__icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+        >
+          <circle cx="12" cy="12" r="10"></circle>
+          <polyline points="12 6 12 12 16 14"></polyline>
+        </svg>
+        <div class="notice__text">
+          <strong>Cancellation Policy</strong><br />
+          Free cancellation up to 24 hours before your session. Cancellations
+          within 24 hours are non-refundable. All bookings are protected by our
+          E2EE guarantee.
+        </div>
+      </div>
+
+      <!-- Privacy Notice -->
+      <div class="notice">
+        <svg
+          class="notice__icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+        >
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+          <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+        </svg>
+        <div class="notice__text">
+          <strong>Your booking is protected.</strong><br />
+          All booking details are encrypted end-to-end. The provider will only
+          see your anonymous ID and the session details after you confirm
+          payment.
+        </div>
+      </div>
+
+      <!-- Booking Actions -->
+      <div class="booking-actions">
+        <button
+          class="btn btn--primary btn--large btn--full"
+          onclick="window.location.href='booking-flow.html'"
+        >
+          Confirm Booking — $47.25
+        </button>
+
+        <div style="display: flex; justify-content: center; padding: 0.5rem 0">
+          <span class="privacy-badge">
+            <svg
+              class="privacy-badge__icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+            >
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+            </svg>
+            Secured by E2EE
+          </span>
+        </div>
+      </div>
+
+      <!-- Trust Indicators -->
+      <div
+        style="
+          display: grid;
+          grid-template-columns: repeat(3, 1fr);
+          gap: 1rem;
+          margin-top: 2rem;
+          text-align: center;
+        "
+      >
+        <div
+          style="
+            padding: 1rem;
+            background: var(--color-bg-alt);
+            border-radius: var(--radius-md);
+          "
+        >
+          <p style="font-size: 1.25rem; margin-bottom: 0.25rem">🔒</p>
+          <p style="font-size: 0.75rem; color: var(--color-text-muted)">
+            Encrypted Details
+          </p>
+        </div>
+        <div
+          style="
+            padding: 1rem;
+            background: var(--color-bg-alt);
+            border-radius: var(--radius-md);
+          "
+        >
+          <p style="font-size: 1.25rem; margin-bottom: 0.25rem">🛡️</p>
+          <p style="font-size: 0.75rem; color: var(--color-text-muted)">
+            Verified Providers
+          </p>
+        </div>
+        <div
+          style="
+            padding: 1rem;
+            background: var(--color-bg-alt);
+            border-radius: var(--radius-md);
+          "
+        >
+          <p style="font-size: 1.25rem; margin-bottom: 0.25rem">💳</p>
+          <p style="font-size: 0.75rem; color: var(--color-text-muted)">
+            Secure Payment
+          </p>
+        </div>
+      </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="footer">
+      <div class="footer__inner">
+        <div class="footer__links">
+          <a href="#" class="footer__link">Privacy Policy</a>
+          <a href="#" class="footer__link">Terms of Service</a>
+          <a href="#" class="footer__link">Help Center</a>
+        </div>
+        <p class="footer__copy">© 2026 CSPRNG. All rights reserved.</p>
+      </div>
+    </footer>
+  </body>
+</html>
