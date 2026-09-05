@@ -11,22 +11,33 @@
   },
   "private": true,
   "dependencies": {
+    "@nestjs/common": "^11.0.0",
+    "@nestjs/core": "^11.0.0",
+    "@nestjs/platform-express": "^11.0.0",
     "next": "~16.1.6",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "reflect-metadata": "^0.2.0",
+    "rxjs": "^7.8.0"
   },
   "devDependencies": {
     "@commitlint/cli": "21.2.2",
     "@commitlint/config-conventional": "21.2.2",
     "@eslint/js": "^9.8.0",
+    "@nestjs/schematics": "^11.0.0",
+    "@nestjs/testing": "^11.0.0",
     "@next/eslint-plugin-next": "^16.1.6",
     "@nx/devkit": "23.2.0",
     "@nx/eslint": "23.2.0",
     "@nx/eslint-plugin": "23.2.0",
     "@nx/jest": "23.2.0",
     "@nx/js": "23.2.0",
+    "@nx/nest": "^23.2.0",
     "@nx/next": "23.2.0",
+    "@nx/node": "23.2.0",
     "@nx/playwright": "23.2.0",
+    "@nx/web": "23.2.0",
+    "@nx/webpack": "23.2.0",
     "@nx/workspace": "23.2.0",
     "@playwright/test": "^1.37.0",
     "@swc-node/register": "~1.11.1",
@@ -52,13 +63,17 @@
     "jest-environment-jsdom": "~30.3.0",
     "jest-util": "~30.3.0",
     "lint-staged": "17.4.1",
+    "nest": "^0.1.6",
     "nx": "23.2.0",
     "prettier": "~3.6.2",
     "ts-jest": "^29.4.7",
     "ts-node": "10.9.1",
     "tslib": "^2.3.0",
     "typescript": "~6.0.3",
-    "typescript-eslint": "^8.58.0"
+    "typescript-eslint": "^8.58.0",
+    "webpack": "^5.101.3",
+    "webpack-cli": "^7.0.0",
+    "webpack-dev-server": "^5.2.1"
   },
   "workspaces": [
     "apps/*"
