@@ -21,3 +21,12 @@
 - The `nx-generate` skill handles generator discovery internally - don't call nx_docs just to look up generator syntax
 
 <!-- nx configuration end-->
+
+## Ticket-first workflow (all agents must follow)
+
+- **Ticket first:** before starting work, check `docs/tickets/` for an existing ticket. If the task is a new feature, long-running, needs more research, has broad scope, or is a patch / bug fix / documentation change, a ticket MUST exist first — create one from `docs/tickets/TEMPLATE.md` (filename: `TKT-NNN-<short-slug>.md`, NNN = zero-padded ticket number, e.g. `TKT-004-crypto-layers-doc.md`) if none does.
+- **Ticket quality:** tickets must be detailed. The responsible agent must record every material decision in the ticket's Decision log WITH the reasoning behind it — a decision without reasoning is incomplete.
+- **Exceptions (no ticket needed):** only when the user instructs the Supervisor directly to just do it, or the task is so trivial (single small edit, no research, no scope questions) that a ticket adds nothing.
+- **Session end:** when a work session ends, write to `docs/sessions/` using the recording date as the filename (`YYYY-MM-DD.md`). All sessions within the same day go into that SAME file — if it already exists, APPEND a new timestamped section (`## YYYY-MM-DDTHH:MM:SS±HH:MM — <session topic>`, RFC 3339 in the user's local system time, e.g. `## 2026-09-05T18:37:00+08:00 — <topic>`) instead of creating another file. Sections stay in chronological order (ascending timestamps); never insert a section out of order. Estimated/reconstructed stamps carry an `(est.)` suffix and are disclosed, never silently corrected. Include: tickets touched, decisions made (with reasoning), verification evidence, and open follow-ups.
+- **ADRs:** architecture decision records live under `docs/adr/` as `ADR-NNN-<short-topic>.md` (NNN = zero-padded, sequential, e.g. `ADR-001-e2ee-key-hierarchy.md`). ADRs are subject to review and acceptance before the relevant tickets may start; the ticket must link its ADR and record the acceptance.
+- **Commit ownership:** the agent that made a code change owns committing it — atomically (one logical change per commit) and scoped (narrowest conventional scope + ticket scope, message `<type>(<scope>): <subject>` with body `Refs: TKT-NNN`). Repo-wide/general commits with no slice owner (baseline adoptions, cross-cutting sweeps) are owned by the Supervisor. Commit only after the ticket's gates pass (QA/testing green); never commit another agent's scope, never batch unrelated units, never push.
