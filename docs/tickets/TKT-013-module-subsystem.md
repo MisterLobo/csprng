@@ -36,8 +36,8 @@ Currently each runtime re-implements or hard-codes these. A shared module subsys
 ### In scope:
 
 - [ ] Design universal capability interface (contract per capability)
-- [ ]确定每个 capability 的 implementation 语言（有些可能是多语言）
-- [ ]确定 distribution 机制（哪些作为 lib 引用，哪些作为独立 service）
+- [ ] Determine implementation language per capability (some may be multi-language)
+- [ ] Determine distribution mechanism (which as lib import, which as sidecar service)
 - [ ] Write `docs/architecture/module-subsystem.md`
 - [ ] Decision log with reasoning
 
