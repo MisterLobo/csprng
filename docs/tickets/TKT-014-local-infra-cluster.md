@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** devops, infrastructure
-- **Status:** draft
+- **Status:** done
 - **Responsible agent:** supervisor
 - **Created:** 2026-09-06
 - **Linked sessions:** `docs/sessions/2026-09-06.md`
