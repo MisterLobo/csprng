@@ -66,10 +66,10 @@ Repo reality: `@csprng/web` (Next.js) + `@csprng/web-e2e` (Playwright) exist; CS
 - Pick: Caddy (self-hosted container, automatic LAN TLS) in front of the N gateway. Why: one binary covers TLS plus reverse proxy in the compose/k3s mirror; no hosted load balancer needed.
 - Versions: container digest-pinned with Renovate. **Deferred to ADR-001:** gateway placement (edge vs NestJS alone). Rejected: hosted edge/CDN gateways (violates constraint).
 
-### Identity (Keycloak)
+### Identity (OPAQUE-first, Keycloak second)
 
-- Pick: Keycloak (already chosen), self-hosted container with Postgres backend. Why: OSS SSO/OIDC with roles for CS runbooks and G policies; runs in the local mirror.
-- Versions: container digest-pinned with Renovate. Rejected: hosted auth suites (user store leaves the boundary); no hosted user directories are assumed.
+- Pick (phase 1): OPAQUE password-blind auth with core-minted JWTs (Go authority mints; short access TTL, rotating refresh with reuse detection, DPoP/mTLS-bound, opaque tenant/org claims, stable opaque `sub` from day one). Keycloak lands in phase 2 for B2 org SSO/brokering and admin console, once its self-hosted operation is established — migration triggers and strangler path live in the auth design (`docs/architecture/auth.md`, TKT-009). Why: OPAQUE keeps passwords off the server entirely (stronger than server-side hashing under zero-knowledge); core minting avoids operating an IdP before scale and complexity demand it; rpId plus issuer allowlist plus `kid` rotation are fixed now so phase 2 needs no re-keying.
+- Versions: OPAQUE envelope construction deferred (no primitive pinning); JWT profile (claims, TTLs, rotation) defined in auth design; Keycloak container digest-pinned with Renovate when adopted. Rejected: server-side-only password hashing as the end state (password transits server memory); Keycloak-first day one (IdP operating cost before B2-SSO demand); hosted auth suites (user store leaves the boundary).
 
 ### RTC and media (LiveKit + coturn)
 
@@ -85,6 +85,20 @@ Repo reality: `@csprng/web` (Next.js) + `@csprng/web-e2e` (Playwright) exist; CS
 
 - Pick: self-hosted NATS with mTLS and JetStream for service traffic only, no session keys. Why: already-chosen transport; one binary covers signaling-adjacent events and domain events in the mirror.
 - Versions: container digest-pinned with Renovate. Rejected: hosted queues/streams (traffic leaves the boundary); no hosted broker is used.
+
+### Durable workflows (Temporal — chosen)
+
+- Pick: self-hosted Temporal (server plus workers in compose/k3s) for sagas with compensation (booking → payment → session → payout); NATS JetStream stays the lightweight path (reminders, slot-hold expiry, retry backoff) with no new infra. Why: most proven durable-execution system at saga scale; first-class SDKs for Go, Python, and TS plus .NET for CS ops tooling; versioning plus Web UI cut saga-debug cost. History-privacy constraint: workflow histories persist payloads, retries, and sleeps, so histories carry opaque envelopes only (never plaintext PII/session content), scoped by `kid`, with retention purge enforced — Temporal's full-payload defaults must be overridden, and the purge is proven by spike, not assumed.
+- Versions: server/worker container digest-pinned with Renovate; SDK versions coordinated per-ecosystem lockfiles (Go/Python/TS/.NET); mirror profile adds Postgres (plus optional Elasticsearch for visibility). **Deferred to a dedicated durable-execution ADR (suggested ADR-002):** namespaces, history encryption/retention-purge proof, worker topology, versioning policy. Rejected: Temporal Cloud (hosted control plane violates self-hosted constraint); Restate-first (lighter but younger, thinner SDK/task-queue ecosystem); Hatchet-as-primary (simpler, less proven for payment-grade sagas); Windmill-as-saga-core (ops-script shaped; stays recommended for cron/AI pipelines); queues-only (no compensation/durability).
+
+Per-runtime SDK mapping (all first-class and self-hosted; versions coordinated per-ecosystem lockfiles, majors aligned by the ADR-002 matrix when it lands):
+
+- Go (`G` owns sagas): `go.temporal.io/sdk` — workflow/activity workers plus `testsuite` (testify) time-skipping unit tests plus `temporal` CLI for ops. Why: compensation executes where the data and authority live.
+- Python (`P` AI steps): `temporalio` SDK (asyncio) — workers plus sandbox plus pytest time-skipping plugin for deterministic AI-step tests. Constrained to consented artifacts by the disclosure boundary.
+- TypeScript (`N` gateway orchestration): `@temporalio/workflow` + `@temporalio/client` + `@temporalio/worker` + `@temporalio/testing` (time-skipping test server). Why: gateway-spawned sagas stay typed end to end.
+- .NET (`CS` ops tooling): Temporal `.NET` SDK with `Microsoft.Extensions.Hosting` worker hosting plus xUnit workflow tests. Why: the only SDK covering the ops runtime; keeps runbook automation inside durable execution.
+- Rust (`R` RT plane): no official SDK — R stays on NATS JetStream signaling; Temporal participates via G/N-facing edges only, never on the media path.
+- Shared: self-hosted Web UI plus `temporal` CLI for visibility and ops; ephemeral-server integration tests (Testcontainers-style) in the mirror profile.
 
 ### Crypto and KMS (Vault Transit, SOPS/age, opaque kid)
 
@@ -105,3 +119,20 @@ Repo reality: `@csprng/web` (Next.js) + `@csprng/web-e2e` (Playwright) exist; CS
 
 - Pick: CycloneDX SBOMs signed with Sigstore, Renovate renewals, per-ecosystem scans (`osv-scanner`, `npm audit`, `cargo audit`, Go/Python feeds). Why: already-chosen posture from [operations](./operations.md) §5; mirrors restore without upstream.
 - Versions: scanner versions lockfile-pinned with Renovate. **Deferred to ADR-001:** SBOM attach point and signature-verification gate for consented artifact pulls. Rejected: proprietary scanners requiring cloud upload (artifacts leave the boundary).
+
+### Shared vs gated
+
+Rule: shared describes topology (one substrate, many runtimes); gated describes access (per-tenant, per-scope, per-consent enforcement). Every shared substrate below is also gated — shared never implies cross-tenant visibility.
+
+| Infra                      | Shared across                                         | Gated by                                                                                                                                    |
+| -------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Caddy edge                 | all inbound clients and white-label domains           | per-tenant domain + mTLS edge policy; terminates TLS only, never inspects payload                                                           |
+| Keycloak                   | all runtimes (OIDC/RBAC)                              | realm per tenant; roles; short-lived tokens                                                                                                 |
+| LiveKit + coturn           | R signaling plus client media                         | per-session tokens; E2EE media stays opaque to the SFU, never stored                                                                        |
+| Postgres 16 + TDE          | G domain data, Temporal persistence, Keycloak backend | row-level scoping per tenant/org; per-purpose schemas; TDE is stolen-disk cover only                                                        |
+| NATS + mTLS (+ JetStream)  | G/N/R service traffic, scheduled delivery             | mTLS service identities; subject-level authorization; no session keys ever on the bus                                                       |
+| Vault Transit + SOPS/age   | G envelopes, platform secrets                         | per-`kid` exact-prefix authorization; non-exportable KEKs; dual-control ceremonies                                                          |
+| OTel + Prom/Grafana/Loki   | all runtimes emit telemetry                           | `kid` plus scope labels only — no key bytes, wrapped DEKs, blind-index values, or plaintext PII; UI access behind Keycloak RBAC             |
+| Temporal cluster + workers | G/N/P/.NET saga workers                               | tenant namespaces (ADR-002 to confirm); worker identity exact-`kid`-prefix; history purge enforced; Web UI/CLI via Keycloak RBAC plus audit |
+| Buf/OpenAPI + CI runners   | all runtimes (contracts)                              | breaking-change gate on schema diff; self-hosted runners only                                                                               |
+| SBOM + scanners            | all ecosystems                                        | signature-verification gate for consented artifact pulls (deferred detail)                                                                  |
