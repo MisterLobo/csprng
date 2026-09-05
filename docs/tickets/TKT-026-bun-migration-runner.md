@@ -83,13 +83,13 @@ Bun is the ORM for querying — not migrations. Bun has no `migrate:diff`. Migra
 
 ```bash
 cd apps/core
-go build -o /tmp/core ./cmd/migrate
+go build -o ./bin/core ./cmd/migrate
 # Generate diff
-/tmp/core migrate diff
+./bin/core migrate diff
 # Apply migrations
-/tmp/core migrate up
+./bin/core migrate up
 # Check status
-/tmp/core migrate status
+./bin/core migrate status
 # Rollback
-/tmp/core migrate down
+./bin/core migrate down
 ```
