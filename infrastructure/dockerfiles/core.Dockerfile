@@ -13,10 +13,17 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o /core ./cmd/core
 
+# Development stage (used by Tilt for live update)
+FROM alpine:3.20 AS development
+WORKDIR /app
+RUN apk add --no-cache ca-certificates git
+COPY --from=builder /app/core /app/core
+# Live update syncs source here; for Go, a restart is needed after sync
+COPY . .
+
 # Production stage
 FROM scratch AS production
 WORKDIR /app
-
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=builder /app/core /app/core
 

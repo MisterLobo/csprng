@@ -1,0 +1,67 @@
+# Helm values for Mimir (metrics + Alertmanager)
+# Chart: grafana/mimir-distributed
+# Docs: https://grafana.github.io/helm-charts/
+
+replicaCount: 1
+
+image:
+  repository: grafana/mimir
+  tag: 2.13.0
+  pullPolicy: IfNotPresent
+
+mimir:
+  structuredConfig:
+    # Single binary mode for dev
+    target: json
+    common:
+      storage:
+        backend: local
+        local:
+          path: /var/mimir/data
+      filesystem:
+        root_directory: /var/mimir/data
+    server:
+      http_listen_port: 8080
+      grpc_listen_port: 9095
+    ingester:
+      ring:
+        instance_addr: 127.0.0.1
+        replication_factor: 1
+    limits:
+      max_global_series_per_user: 0
+      max_bytes_per_metric: 50000
+
+persistence:
+  enabled: true
+  size: 2Gi
+  storageClass: standard
+
+serviceAccount:
+  create: true
+  name: mimir
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 512Mi
+  limits:
+    cpu: 1000m
+    memory: 1Gi
+
+podSecurityContext:
+  runAsUser: 10001
+  fsGroup: 10001
+
+ingress:
+  enabled: false
+
+# Disable Alertmanager separate deployment for dev simplicity
+alertmanager:
+  enabled: false
+
+# Disable components not needed in single-binary dev mode
+nginx:
+  enabled: false
+
+gemnasium:
+  enabled: false

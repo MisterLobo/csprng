@@ -1,0 +1,97 @@
+# Helm values for Grafana (dashboards + visualization)
+# Chart: grafana/grafana
+# Docs: https://grafana.github.io/helm-charts/
+
+replicaCount: 1
+
+image:
+  repository: grafana/grafana
+  tag: 11.2.0
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 80
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+podSecurityContext:
+  runAsUser: 10001
+  fsGroup: 10001
+
+# Pre-configure datasources pointing to local infra services
+datasources:
+  datasources.yaml:
+    apiVersion: 1
+    datasources:
+      - name: Loki
+        type: loki
+        access: proxy
+        url: http://loki:3100
+        uid: loki
+        isDefault: false
+        editable: false
+      - name: Tempo
+        type: tempo
+        access: proxy
+        url: http://tempo:3100
+        uid: tempo
+        isDefault: false
+        editable: false
+      - name: Mimir
+        type: prometheus
+        access: proxy
+        url: http://mimir:8080/prometheus
+        uid: mimir
+        isDefault: true
+        editable: false
+        jsonData:
+          httpMethod: POST
+
+# Pre-configure dashboards
+dashboardProviders:
+  dashboardproviders.yaml:
+    apiVersion: 1
+    providers:
+      - name: 'csprng'
+        folder: 'CSPRNG'
+        type: file
+        options:
+          path: /var/lib/grafana/dashboards/csprng
+
+dashboards:
+  csprng:
+    logs:
+      gnetId: 15195
+      revision: 1
+      datasource: Loki
+    traces:
+      gnetId: 15545
+      revision: 1
+      datasource: Tempo
+    metrics:
+      gnetId: 15101
+      revision: 1
+      datasource: Mimir
+
+# Minimal admin password for dev
+adminPassword: 'csprng-dev'
+
+serviceAccount:
+  create: true
+  name: grafana
+
+ingress:
+  enabled: false
+
+# Persistence for dashboards and data
+persistence:
+  enabled: true
+  size: 256Mi
+  storageClass: standard

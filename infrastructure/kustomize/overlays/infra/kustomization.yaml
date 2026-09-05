@@ -1,0 +1,19 @@
+# Infra-only overlay - deploys shared infrastructure without runtime apps
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: csprng
+
+bases:
+  - ../../base
+
+namePrefix: dev-
+
+commonLabels:
+  environment: dev
+
+# Exclude runtime apps, include only infra
+resources:
+  - namespace.yaml
+  - valkey.yaml
+  # NATS, OpenBao, PostgreSQL are deployed via helm by Tilt

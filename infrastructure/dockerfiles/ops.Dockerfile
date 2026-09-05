@@ -10,6 +10,12 @@ RUN dotnet restore
 COPY . .
 RUN dotnet publish -c Release -o /app/publish --no-restore
 
+# Development stage (used by Tilt)
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS development
+WORKDIR /app
+COPY --from=builder /app/publish .
+# For hot reload: dotnet watch run, or let Tilt rebuild image on source change
+
 # Production stage
 FROM mcr.microsoft.com/dotnet/runtime:10.0 AS production
 WORKDIR /app

@@ -1,0 +1,57 @@
+# Helm values for Tempo (distributed tracing)
+# Chart: grafana/tempo-distributed
+# Docs: https://grafana.github.io/helm-charts/
+
+replicaCount: 1
+
+image:
+  repository: grafana/tempo
+  tag: 2.5.0
+  pullPolicy: IfNotPresent
+
+tempo:
+  # Single binary mode for dev
+  structureConfig: {}
+  config:
+    dist:
+      mode: single_binary
+    server:
+      http_listen_port: 3100
+      grpc_listen_port: 9095
+    ingester:
+      max_block_duration: 5m
+    storage:
+      trace:
+        backend: local
+        local:
+          path: /var/tempo/traces
+    limits:
+      max_bytes_per_trace: 5000000
+
+persistence:
+  enabled: true
+  size: 1Gi
+  storageClass: standard
+
+serviceAccount:
+  create: true
+  name: tempo
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+podSecurityContext:
+  runAsUser: 10001
+  fsGroup: 10001
+
+ingress:
+  enabled: false
+
+# Tempo uses OTLP gRPC on 4317
+metricsGenerator:
+  enabled: false

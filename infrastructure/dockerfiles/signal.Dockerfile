@@ -16,12 +16,18 @@ RUN cargo build --release && rm -rf src
 COPY src ./src
 RUN cargo build --release
 
+# Development stage (used by Tilt for live update)
+FROM alpine:3.20 AS development
+WORKDIR /app
+RUN apk add --no-cache ca-certificates tzdata
+COPY --from=builder /app/target/release/signal /app/signal
+COPY src ./src
+# Tilt recreates container on image rebuild (cargo build needed for source changes)
+
 # Production stage
 FROM alpine:3.20 AS production
 WORKDIR /app
-
 RUN apk add --no-cache ca-certificates tzdata
-
 COPY --from=builder /app/target/release/signal /app/signal
 
 EXPOSE 8080

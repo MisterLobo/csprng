@@ -1,0 +1,70 @@
+# Helm values for Loki (log aggregation)
+# Chart: grafana/loki-distributed
+# Docs: https://grafana.github.io/helm-charts/
+
+replicaCount: 1
+
+image:
+  repository: grafana/loki
+  tag: 3.0.0
+  pullPolicy: IfNotPresent
+
+loki:
+  config:
+    schema_config:
+      configs:
+        - from: 2024-01-01
+          store: boltdb-shipper
+          object_store: filesystem
+          schema: v13
+          index:
+            prefix: loki_index_
+            period: 24h
+    limits_config:
+      reject_old_samples: true
+      reject_old_samples_max_age: 168h
+    memberlist:
+      join_members: []
+  storage:
+    type: 'filesystem'
+
+ingester:
+  replicas: 1
+  persistence:
+    enabled: true
+    size: 1Gi
+    storageClass: standard
+
+querier:
+  replicas: 1
+  maxUnavailable: 1
+
+queryFrontend:
+  replicas: 1
+
+serviceAccount:
+  create: true
+  name: loki
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+podSecurityContext:
+  runAsUser: 10001
+  fsGroup: 10001
+
+ingress:
+  enabled: false
+
+# Single binary mode for dev (no microservices overhead)
+singleBinary:
+  replicas: 1
+  persistence:
+    enabled: true
+    size: 1Gi
+    storageClass: standard
