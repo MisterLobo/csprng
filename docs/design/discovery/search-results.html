@@ -3,11 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Search Results — csprng</title>
+    <title>Search Results — Discovery</title>
     <style>
       :root {
         --color-primary: #2563eb;
-        --color-primary-dark: #1d4ed8;
         --color-bg: #ffffff;
         --color-bg-alt: #f8fafc;
         --color-border: #e2e8f0;
@@ -17,24 +16,18 @@
         --color-warning: #f59e0b;
         --color-error: #ef4444;
         --color-e2ee: #7c3aed;
-        --color-anon: #64748b;
-        --space-1: 0.25rem;
-        --space-2: 0.5rem;
-        --space-3: 0.75rem;
+        --color-pii-filtered: #059669;
         --space-4: 1rem;
         --space-6: 1.5rem;
         --space-8: 2rem;
-        --space-12: 3rem;
         --font-sans: system-ui, -apple-system, sans-serif;
         --text-sm: 0.875rem;
         --text-base: 1rem;
         --text-lg: 1.125rem;
         --text-xl: 1.25rem;
         --text-2xl: 1.5rem;
-        --radius-sm: 0.25rem;
         --radius-md: 0.5rem;
         --radius-lg: 0.75rem;
-        --radius-full: 9999px;
       }
 
       *,
@@ -52,27 +45,45 @@
         line-height: 1.5;
       }
 
-      a {
-        color: var(--color-primary);
+      /* Header */
+      .header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: var(--space-4) var(--space-6);
+        border-bottom: 1px solid var(--color-border);
+        background: var(--color-bg);
+      }
+
+      .logo {
+        font-size: var(--text-xl);
+        font-weight: 700;
+        color: var(--color-text);
         text-decoration: none;
       }
 
-      a:hover {
-        text-decoration: underline;
+      .logo span {
+        color: var(--color-primary);
       }
 
-      /* Layout */
+      .nav-link {
+        color: var(--color-text-muted);
+        font-size: var(--text-sm);
+        text-decoration: none;
+      }
+
+      /* Main Layout */
       .layout {
         display: flex;
-        min-height: 100vh;
+        min-height: calc(100vh - 65px);
       }
 
       /* Sidebar */
       .sidebar {
-        width: 260px;
+        width: 280px;
         padding: var(--space-6);
         border-right: 1px solid var(--color-border);
-        background: var(--color-bg);
+        background: var(--color-bg-alt);
         flex-shrink: 0;
       }
 
@@ -109,43 +120,109 @@
         accent-color: var(--color-primary);
       }
 
-      .filter-range {
-        display: flex;
-        flex-direction: column;
-        gap: var(--space-2);
-      }
-
-      .filter-range input[type='range'] {
-        width: 100%;
-      }
-
       /* Main Content */
       .main {
         flex: 1;
         padding: var(--space-6);
+        min-width: 0;
       }
 
-      /* Top Bar */
-      .topbar {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        margin-bottom: var(--space-6);
-        flex-wrap: wrap;
-        gap: var(--space-3);
-      }
-
+      /* Back Link */
       .back-link {
         display: inline-flex;
         align-items: center;
         gap: var(--space-1);
         color: var(--color-text-muted);
         font-size: var(--text-sm);
+        text-decoration: none;
+        margin-bottom: var(--space-4);
       }
 
       .back-link:hover {
         color: var(--color-text);
-        text-decoration: none;
+      }
+
+      /* Pipeline Stage Indicator */
+      .pipeline-indicator {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-2);
+        padding: var(--space-3) var(--space-4);
+        background: var(--color-bg-alt);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        margin-bottom: var(--space-6);
+        font-size: var(--text-sm);
+        color: var(--color-text-muted);
+      }
+
+      .pipeline-stage {
+        display: flex;
+        align-items: center;
+        gap: var(--space-1);
+      }
+
+      .pipeline-stage strong {
+        color: var(--color-text);
+      }
+
+      .pipeline-arrow-small {
+        color: var(--color-text-muted);
+      }
+
+      /* Search Summary */
+      .search-summary {
+        margin-bottom: var(--space-6);
+      }
+
+      .search-summary-label {
+        font-size: var(--text-sm);
+        color: var(--color-text-muted);
+        margin-bottom: var(--space-2);
+      }
+
+      .search-summary-query {
+        font-size: var(--text-lg);
+        font-weight: 600;
+        margin-bottom: var(--space-3);
+      }
+
+      .badges-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-2);
+      }
+
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-1);
+        padding: var(--space-1) var(--space-3);
+        border-radius: var(--radius-full);
+        font-size: var(--text-sm);
+      }
+
+      .badge-pii {
+        background: rgba(5, 150, 105, 0.1);
+        border: 1px solid rgba(5, 150, 105, 0.3);
+        color: var(--color-pii-filtered);
+      }
+
+      .badge-e2ee {
+        background: rgba(124, 58, 237, 0.1);
+        border: 1px solid rgba(124, 58, 237, 0.3);
+        color: var(--color-e2ee);
+      }
+
+      /* Results Header */
+      .results-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: var(--space-6);
+        flex-wrap: wrap;
+        gap: var(--space-3);
       }
 
       .results-count {
@@ -153,56 +230,10 @@
         font-weight: 600;
       }
 
-      .sort-select {
-        padding: var(--space-2) var(--space-3);
-        border: 1px solid var(--color-border);
-        border-radius: var(--radius-md);
-        font-size: var(--text-sm);
-        font-family: inherit;
-        background: var(--color-bg);
-      }
-
-      /* Search Summary */
-      .search-summary {
-        display: flex;
-        flex-wrap: wrap;
-        gap: var(--space-2);
-        margin-bottom: var(--space-6);
-        align-items: center;
-      }
-
-      .search-tag {
-        display: inline-flex;
-        align-items: center;
-        gap: var(--space-1);
-        padding: var(--space-1) var(--space-3);
-        background: var(--color-bg-alt);
-        border: 1px solid var(--color-border);
-        border-radius: var(--radius-full);
-        font-size: var(--text-sm);
-      }
-
-      .search-tag-remove {
-        color: var(--color-text-muted);
-        cursor: pointer;
-      }
-
-      .e2ee-badge {
-        display: inline-flex;
-        align-items: center;
-        gap: var(--space-1);
-        padding: var(--space-1) var(--space-3);
-        background: rgba(124, 58, 237, 0.08);
-        border: 1px solid rgba(124, 58, 237, 0.2);
-        border-radius: var(--radius-full);
-        font-size: var(--text-sm);
-        color: var(--color-e2ee);
-      }
-
       /* Provider Cards */
       .providers-grid {
         display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+        grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
         gap: var(--space-4);
         margin-bottom: var(--space-8);
       }
@@ -213,10 +244,14 @@
         padding: var(--space-4);
         background: var(--color-bg);
         transition: box-shadow 0.15s;
+        text-decoration: none;
+        color: inherit;
+        display: block;
       }
 
       .provider-card:hover {
         box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+        text-decoration: none;
       }
 
       .provider-header {
@@ -249,21 +284,23 @@
         display: flex;
         align-items: center;
         gap: var(--space-2);
+        flex-wrap: wrap;
       }
 
-      .anon-badge {
+      .provider-id {
         font-size: var(--text-xs);
         padding: 2px var(--space-2);
         background: var(--color-bg-alt);
         border: 1px solid var(--color-border);
         border-radius: var(--radius-full);
-        color: var(--color-anon);
+        color: var(--color-text-muted);
         font-weight: 400;
       }
 
       .provider-service {
         font-size: var(--text-sm);
         color: var(--color-text-muted);
+        margin-bottom: var(--space-1);
       }
 
       .provider-location {
@@ -271,22 +308,38 @@
         color: var(--color-text-muted);
       }
 
-      .provider-rating {
+      /* Provider Metrics */
+      .provider-metrics {
         display: flex;
-        align-items: center;
-        gap: var(--space-1);
+        flex-wrap: wrap;
+        gap: var(--space-3);
         margin-bottom: var(--space-3);
       }
 
-      .stars {
+      .metric {
+        display: flex;
+        align-items: center;
+        gap: var(--space-1);
+        font-size: var(--text-sm);
+      }
+
+      .metric-icon {
+        font-size: var(--text-base);
+      }
+
+      .metric-trust {
+        color: var(--color-success);
+      }
+
+      .metric-availability {
+        color: var(--color-primary);
+      }
+
+      .metric-prior {
         color: var(--color-warning);
       }
 
-      .rating-count {
-        font-size: var(--text-sm);
-        color: var(--color-text-muted);
-      }
-
+      /* Provider Tags */
       .provider-tags {
         display: flex;
         flex-wrap: wrap;
@@ -298,7 +351,7 @@
         font-size: var(--text-xs);
         padding: 2px var(--space-2);
         background: var(--color-bg-alt);
-        border-radius: var(--radius-sm);
+        border-radius: var(--radius-md);
         color: var(--color-text-muted);
       }
 
@@ -307,9 +360,13 @@
         color: var(--color-e2ee);
       }
 
+      /* Provider Price */
       .provider-price {
         font-weight: 600;
         color: var(--color-text);
+        display: flex;
+        align-items: baseline;
+        gap: var(--space-1);
       }
 
       .provider-price span {
@@ -339,6 +396,7 @@
         cursor: pointer;
         background: var(--color-bg);
         color: var(--color-text);
+        text-decoration: none;
       }
 
       .page-btn:hover {
@@ -350,11 +408,6 @@
         background: var(--color-primary);
         border-color: var(--color-primary);
         color: white;
-      }
-
-      .page-btn:disabled {
-        opacity: 0.5;
-        cursor: not-allowed;
       }
 
       @media (max-width: 768px) {
@@ -375,6 +428,13 @@
     </style>
   </head>
   <body>
+    <header class="header">
+      <a href="index.html" class="logo">csprng<span>.</span></a>
+      <nav>
+        <a href="index.html" class="nav-link">New search</a>
+      </nav>
+    </header>
+
     <div class="layout">
       <aside class="sidebar">
         <div class="sidebar-section">
@@ -382,7 +442,7 @@
           <div class="filter-group">
             <label class="filter-label">
               <input type="checkbox" checked />
-              Available today
+              Available now
             </label>
             <label class="filter-label">
               <input type="checkbox" />
@@ -390,189 +450,243 @@
             </label>
             <label class="filter-label">
               <input type="checkbox" />
-              In-person only
-            </label>
-            <label class="filter-label">
-              <input type="checkbox" />
-              Virtual options
+              Prior bookings
             </label>
           </div>
         </div>
 
         <div class="sidebar-section">
-          <h3 class="sidebar-title">Price Range</h3>
-          <div class="filter-range">
-            <input type="range" min="0" max="500" value="500" />
-            <div
-              style="
-                display: flex;
-                justify-content: space-between;
-                font-size: var(--text-sm);
-                color: var(--color-text-muted);
-              "
-            >
-              <span>$0</span>
-              <span>$500+</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="sidebar-section">
-          <h3 class="sidebar-title">Rating</h3>
-          <div class="filter-group">
-            <label class="filter-label">
-              <input type="checkbox" />
-              4+ stars
-            </label>
-            <label class="filter-label">
-              <input type="checkbox" />
-              3+ stars
-            </label>
-          </div>
-        </div>
-
-        <div class="sidebar-section">
-          <h3 class="sidebar-title">Privacy</h3>
+          <h3 class="sidebar-title">Trust Score</h3>
           <div class="filter-group">
             <label class="filter-label">
               <input type="checkbox" checked />
-              E2EE verified
+              4.5+ stars
+            </label>
+            <label class="filter-label">
+              <input type="checkbox" />
+              4.0+ stars
+            </label>
+          </div>
+        </div>
+
+        <div class="sidebar-section">
+          <h3 class="sidebar-title">Pipeline Stage</h3>
+          <div class="filter-group">
+            <label class="filter-label">
+              <input type="checkbox" checked />
+              Semantic match
+            </label>
+            <label class="filter-label">
+              <input type="checkbox" checked />
+              Availability fit
+            </label>
+            <label class="filter-label">
+              <input type="checkbox" checked />
+              Prior relationship
+            </label>
+            <label class="filter-label">
+              <input type="checkbox" checked />
+              Rubric ranked
             </label>
           </div>
         </div>
       </aside>
 
       <main class="main">
-        <div class="topbar">
-          <a href="#" class="back-link">← Back to search</a>
-          <span class="results-count">127 providers found</span>
-          <select class="sort-select">
-            <option>Sort by: Relevance</option>
-            <option>Sort by: Price (low to high)</option>
-            <option>Sort by: Price (high to low)</option>
-            <option>Sort by: Rating</option>
-          </select>
+        <a href="index.html" class="back-link">← Back to search</a>
+
+        <div class="pipeline-indicator">
+          <span class="pipeline-stage"
+            ><strong>127</strong> semantic matches</span
+          >
+          <span class="pipeline-arrow-small">→</span>
+          <span class="pipeline-stage"
+            ><strong>43</strong> availability fit</span
+          >
+          <span class="pipeline-arrow-small">→</span>
+          <span class="pipeline-stage"
+            ><strong>12</strong> ranked by relevance</span
+          >
         </div>
 
         <div class="search-summary">
-          <span class="search-tag"
-            >Haircut <span class="search-tag-remove">×</span></span
-          >
-          <span class="search-tag"
-            >Tomorrow <span class="search-tag-remove">×</span></span
-          >
-          <span class="search-tag"
-            >New York <span class="search-tag-remove">×</span></span
-          >
-          <span class="e2ee-badge">🔒 E2EE active</span>
+          <p class="search-summary-label">Showing results for:</p>
+          <p class="search-summary-query">
+            Math tutor available Friday 6PM EST
+          </p>
+          <div class="badges-row">
+            <span class="badge badge-pii">✓ PII-filtered query</span>
+            <span class="badge badge-e2ee">🔒 Encrypted results</span>
+          </div>
+        </div>
+
+        <div class="results-header">
+          <span class="results-count">12 providers found</span>
         </div>
 
         <div class="providers-grid">
-          <article class="provider-card">
+          <a href="provider-profile.html" class="provider-card">
             <div class="provider-header">
               <div class="provider-avatar">👩</div>
               <div class="provider-info">
                 <h3 class="provider-name">
-                  @anon_7a3f
-                  <span class="anon-badge">Anonymous</span>
+                  Provider #a7x2k
+                  <span class="provider-id">Anonymous</span>
                 </h3>
-                <p class="provider-service">Haircut & Styling</p>
-                <p class="provider-location">Brooklyn, NY</p>
+                <p class="provider-service">Math Tutoring · Latin</p>
+                <p class="provider-location">Remote · EST timezone</p>
               </div>
             </div>
-            <div class="provider-rating">
-              <span class="stars">★★★★★</span>
-              <span class="rating-count">(48 reviews)</span>
+            <div class="provider-metrics">
+              <span class="metric metric-trust">⭐ 4.9 Trust</span>
+              <span class="metric metric-availability"
+                >📅 Fri 6PM available</span
+              >
+              <span class="metric metric-prior">🔗 3 prior sessions</span>
             </div>
             <div class="provider-tags">
-              <span class="tag">Women's cuts</span>
-              <span class="tag">Men's cuts</span>
+              <span class="tag">Exam prep</span>
+              <span class="tag">Test strategy</span>
               <span class="tag-e2ee">🔒 E2EE</span>
             </div>
-            <div class="provider-price">$45 <span>/ hour</span></div>
-          </article>
+            <div class="provider-price">$65<span>/hour</span></div>
+          </a>
 
-          <article class="provider-card">
+          <a href="provider-profile.html" class="provider-card">
             <div class="provider-header">
               <div class="provider-avatar">👨</div>
               <div class="provider-info">
                 <h3 class="provider-name">
-                  @anon_2c9d
-                  <span class="anon-badge">Anonymous</span>
+                  Provider #m3p8q
+                  <span class="provider-id">Anonymous</span>
                 </h3>
-                <p class="provider-service">Barbering</p>
-                <p class="provider-location">Manhattan, NY</p>
+                <p class="provider-service">Math Tutoring · Classics</p>
+                <p class="provider-location">Remote · Any timezone</p>
               </div>
             </div>
-            <div class="provider-rating">
-              <span class="stars">★★★★☆</span>
-              <span class="rating-count">(32 reviews)</span>
+            <div class="provider-metrics">
+              <span class="metric metric-trust">⭐ 4.7 Trust</span>
+              <span class="metric metric-availability"
+                >📅 Fri 5PM available</span
+              >
             </div>
             <div class="provider-tags">
-              <span class="tag">Classic cuts</span>
-              <span class="tag">Fades</span>
+              <span class="tag">Algebra</span>
+              <span class="tag">Calculus</span>
               <span class="tag-e2ee">🔒 E2EE</span>
             </div>
-            <div class="provider-price">$35 <span>/ hour</span></div>
-          </article>
+            <div class="provider-price">$55<span>/hour</span></div>
+          </a>
 
-          <article class="provider-card">
+          <a href="provider-profile.html" class="provider-card">
             <div class="provider-header">
-              <div class="provider-avatar">💁‍♀️</div>
+              <div class="provider-avatar">👩‍🏫</div>
               <div class="provider-info">
                 <h3 class="provider-name">
-                  @anon_5e1b
-                  <span class="anon-badge">Anonymous</span>
+                  Provider #k9w1r
+                  <span class="provider-id">Anonymous</span>
                 </h3>
-                <p class="provider-service">Color & Treatments</p>
-                <p class="provider-location">Jersey City, NJ</p>
+                <p class="provider-service">Academic Tutoring · Latin</p>
+                <p class="provider-location">Remote · EST preferred</p>
               </div>
             </div>
-            <div class="provider-rating">
-              <span class="stars">★★★★★</span>
-              <span class="rating-count">(67 reviews)</span>
+            <div class="provider-metrics">
+              <span class="metric metric-trust">⭐ 4.8 Trust</span>
+              <span class="metric metric-availability"
+                >📅 Fri 7PM available</span
+              >
             </div>
             <div class="provider-tags">
-              <span class="tag">Balayage</span>
-              <span class="tag">Highlights</span>
+              <span class="tag">Latin</span>
+              <span class="tag">Greek</span>
               <span class="tag-e2ee">🔒 E2EE</span>
             </div>
-            <div class="provider-price">$85 <span>/ hour</span></div>
-          </article>
+            <div class="provider-price">$70<span>/hour</span></div>
+          </a>
 
-          <article class="provider-card">
+          <a href="provider-profile.html" class="provider-card">
             <div class="provider-header">
               <div class="provider-avatar">🧑</div>
               <div class="provider-info">
                 <h3 class="provider-name">
-                  @anon_8f2a
-                  <span class="anon-badge">Anonymous</span>
+                  Provider #f2n5t
+                  <span class="provider-id">Anonymous</span>
                 </h3>
-                <p class="provider-service">Hair & Makeup</p>
-                <p class="provider-location">Hoboken, NJ</p>
+                <p class="provider-service">Math Support · Test Prep</p>
+                <p class="provider-location">Remote · Flexible</p>
               </div>
             </div>
-            <div class="provider-rating">
-              <span class="stars">★★★★☆</span>
-              <span class="rating-count">(21 reviews)</span>
+            <div class="provider-metrics">
+              <span class="metric metric-trust">⭐ 4.6 Trust</span>
+              <span class="metric metric-availability"
+                >📅 Sat 6PM available</span
+              >
             </div>
             <div class="provider-tags">
-              <span class="tag">Events</span>
-              <span class="tag">Bridal</span>
+              <span class="tag">SAT prep</span>
+              <span class="tag">Statistics</span>
               <span class="tag-e2ee">🔒 E2EE</span>
             </div>
-            <div class="provider-price">$95 <span>/ hour</span></div>
-          </article>
+            <div class="provider-price">$50<span>/hour</span></div>
+          </a>
+
+          <a href="provider-profile.html" class="provider-card">
+            <div class="provider-header">
+              <div class="provider-avatar">👩‍🎓</div>
+              <div class="provider-info">
+                <h3 class="provider-name">
+                  Provider #p7v3h
+                  <span class="provider-id">Anonymous</span>
+                </h3>
+                <p class="provider-service">Classical Languages</p>
+                <p class="provider-location">Remote · MST</p>
+              </div>
+            </div>
+            <div class="provider-metrics">
+              <span class="metric metric-trust">⭐ 5.0 Trust</span>
+              <span class="metric metric-availability"
+                >📅 Fri evening available</span
+              >
+            </div>
+            <div class="provider-tags">
+              <span class="tag">Latin</span>
+              <span class="tag">Classical studies</span>
+              <span class="tag-e2ee">🔒 E2EE</span>
+            </div>
+            <div class="provider-price">$80<span>/hour</span></div>
+          </a>
+
+          <a href="provider-profile.html" class="provider-card">
+            <div class="provider-header">
+              <div class="provider-avatar">🧙</div>
+              <div class="provider-info">
+                <h3 class="provider-name">
+                  Provider #d4x8m
+                  <span class="provider-id">Anonymous</span>
+                </h3>
+                <p class="provider-service">Math & Science · Latin</p>
+                <p class="provider-location">Remote · EST</p>
+              </div>
+            </div>
+            <div class="provider-metrics">
+              <span class="metric metric-trust">⭐ 4.5 Trust</span>
+              <span class="metric metric-availability"
+                >📅 Fri 4PM available</span
+              >
+            </div>
+            <div class="provider-tags">
+              <span class="tag">Physics</span>
+              <span class="tag">Engineering</span>
+              <span class="tag-e2ee">🔒 E2EE</span>
+            </div>
+            <div class="provider-price">$60<span>/hour</span></div>
+          </a>
         </div>
 
         <nav class="pagination">
-          <button class="page-btn" disabled>←</button>
-          <button class="page-btn active">1</button>
-          <button class="page-btn">2</button>
-          <button class="page-btn">3</button>
-          <button class="page-btn">4</button>
-          <button class="page-btn">5</button>
-          <button class="page-btn">→</button>
+          <span class="page-btn active">1</span>
+          <a href="#" class="page-btn">2</a>
+          <a href="#" class="page-btn">→</a>
         </nav>
       </main>
     </div>

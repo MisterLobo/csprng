@@ -3,11 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Discovery — csprng</title>
+    <title>Find a Provider — Discovery</title>
     <style>
       :root {
         --color-primary: #2563eb;
-        --color-primary-dark: #1d4ed8;
         --color-bg: #ffffff;
         --color-bg-alt: #f8fafc;
         --color-border: #e2e8f0;
@@ -17,24 +16,18 @@
         --color-warning: #f59e0b;
         --color-error: #ef4444;
         --color-e2ee: #7c3aed;
-        --color-anon: #64748b;
-        --space-1: 0.25rem;
-        --space-2: 0.5rem;
-        --space-3: 0.75rem;
+        --color-pii-filtered: #059669;
         --space-4: 1rem;
         --space-6: 1.5rem;
         --space-8: 2rem;
-        --space-12: 3rem;
         --font-sans: system-ui, -apple-system, sans-serif;
         --text-sm: 0.875rem;
         --text-base: 1rem;
         --text-lg: 1.125rem;
         --text-xl: 1.25rem;
         --text-2xl: 1.5rem;
-        --radius-sm: 0.25rem;
         --radius-md: 0.5rem;
         --radius-lg: 0.75rem;
-        --radius-full: 9999px;
       }
 
       *,
@@ -50,15 +43,6 @@
         color: var(--color-text);
         background: var(--color-bg);
         line-height: 1.5;
-      }
-
-      a {
-        color: var(--color-primary);
-        text-decoration: none;
-      }
-
-      a:hover {
-        text-decoration: underline;
       }
 
       /* Header */
@@ -80,242 +64,272 @@
         color: var(--color-primary);
       }
 
-      .nav {
-        display: flex;
-        gap: var(--space-4);
-        align-items: center;
-      }
-
       .nav-link {
         color: var(--color-text-muted);
         font-size: var(--text-sm);
+        text-decoration: none;
       }
 
       .nav-link:hover {
         color: var(--color-text);
-        text-decoration: none;
       }
 
-      .btn {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        padding: var(--space-2) var(--space-4);
-        border-radius: var(--radius-md);
-        font-size: var(--text-sm);
-        font-weight: 500;
-        cursor: pointer;
-        border: none;
+      /* Hero / Search Composer */
+      .composer {
+        max-width: 720px;
+        margin: 0 auto;
+        padding: var(--space-8) var(--space-6);
       }
 
-      .btn-primary {
-        background: var(--color-primary);
-        color: white;
-      }
-
-      .btn-primary:hover {
-        background: var(--color-primary-dark);
-        text-decoration: none;
-      }
-
-      .btn-outline {
-        border: 1px solid var(--color-border);
-        color: var(--color-text);
-        background: transparent;
-      }
-
-      .btn-outline:hover {
-        background: var(--color-bg-alt);
-        text-decoration: none;
-      }
-
-      /* Hero */
-      .hero {
-        padding: var(--space-12) var(--space-6);
-        text-align: center;
-        background: var(--color-bg-alt);
-      }
-
-      .hero-title {
+      .composer-title {
         font-size: var(--text-2xl);
         font-weight: 700;
+        text-align: center;
         margin-bottom: var(--space-4);
       }
 
-      .hero-subtitle {
+      .composer-subtitle {
         color: var(--color-text-muted);
-        margin-bottom: var(--space-8);
-        max-width: 480px;
-        margin-left: auto;
-        margin-right: auto;
+        text-align: center;
+        margin-bottom: var(--space-6);
+        font-size: var(--text-lg);
       }
 
-      /* Search Form */
-      .search-form {
+      /* NL Search Input */
+      .nl-input-wrapper {
+        position: relative;
+        margin-bottom: var(--space-4);
+      }
+
+      .nl-input {
+        width: 100%;
+        padding: var(--space-6);
+        padding-top: var(--space-6);
+        border: 2px solid var(--color-border);
+        border-radius: var(--radius-lg);
+        font-size: var(--text-lg);
+        font-family: inherit;
+        line-height: 1.5;
+        resize: vertical;
+        min-height: 120px;
+      }
+
+      .nl-input:focus {
+        outline: none;
+        border-color: var(--color-primary);
+      }
+
+      .nl-input-label {
+        position: absolute;
+        top: var(--space-4);
+        left: var(--space-6);
+        font-size: var(--text-sm);
+        color: var(--color-text-muted);
+        pointer-events: none;
+      }
+
+      /* PII Filter Feedback */
+      .pii-filter-feedback {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-2);
+        padding: var(--space-4);
+        background: rgba(5, 150, 105, 0.08);
+        border: 1px solid rgba(5, 150, 105, 0.2);
+        border-radius: var(--radius-md);
+        margin-bottom: var(--space-4);
+      }
+
+      .pii-filter-label {
+        font-size: var(--text-sm);
+        color: var(--color-pii-filtered);
+        font-weight: 500;
+        width: 100%;
+        margin-bottom: var(--space-1);
+      }
+
+      .pii-excluded-item {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-1);
+        padding: var(--space-1) var(--space-3);
+        background: rgba(5, 150, 105, 0.12);
+        border: 1px solid rgba(5, 150, 105, 0.3);
+        border-radius: var(--radius-full);
+        font-size: var(--text-sm);
+        color: var(--color-pii-filtered);
+      }
+
+      /* Badges Row */
+      .badges-row {
         display: flex;
         flex-wrap: wrap;
         gap: var(--space-3);
-        max-width: 720px;
-        margin: 0 auto var(--space-6);
-        padding: var(--space-6);
-        background: var(--color-bg);
-        border-radius: var(--radius-lg);
-        border: 1px solid var(--color-border);
+        margin-bottom: var(--space-6);
       }
 
-      .form-group {
-        flex: 1 1 200px;
-        display: flex;
-        flex-direction: column;
-        gap: var(--space-1);
-      }
-
-      .form-label {
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-2);
+        padding: var(--space-2) var(--space-4);
+        border-radius: var(--radius-full);
         font-size: var(--text-sm);
         font-weight: 500;
-        color: var(--color-text-muted);
       }
 
-      .form-input {
-        padding: var(--space-2) var(--space-3);
-        border: 1px solid var(--color-border);
-        border-radius: var(--radius-md);
-        font-size: var(--text-base);
-        font-family: inherit;
+      .badge-safety {
+        background: rgba(16, 185, 129, 0.1);
+        border: 1px solid rgba(16, 185, 129, 0.3);
+        color: var(--color-success);
       }
 
-      .form-input:focus {
-        outline: 2px solid var(--color-primary);
-        outline-offset: 1px;
+      .badge-e2ee {
+        background: rgba(124, 58, 237, 0.1);
+        border: 1px solid rgba(124, 58, 237, 0.3);
+        color: var(--color-e2ee);
       }
 
+      .badge-no-pii {
+        background: rgba(37, 99, 235, 0.1);
+        border: 1px solid rgba(37, 99, 235, 0.3);
+        color: var(--color-primary);
+      }
+
+      /* Search Button */
       .btn-search {
-        flex: 0 1 auto;
-        align-self: flex-end;
-        padding: var(--space-2) var(--space-6);
+        width: 100%;
+        padding: var(--space-4);
         background: var(--color-primary);
         color: white;
         border: none;
         border-radius: var(--radius-md);
-        font-size: var(--text-base);
-        font-weight: 500;
+        font-size: var(--text-lg);
+        font-weight: 600;
         cursor: pointer;
       }
 
       .btn-search:hover {
-        background: var(--color-primary-dark);
+        background: #1d4ed8;
       }
 
-      /* Privacy Badge */
-      .privacy-badge {
-        display: inline-flex;
+      /* Pipeline Section */
+      .pipeline-section {
+        padding: var(--space-8) var(--space-6);
+        background: var(--color-bg-alt);
+        margin-top: var(--space-8);
+      }
+
+      .pipeline-title {
+        font-size: var(--text-xl);
+        font-weight: 600;
+        text-align: center;
+        margin-bottom: var(--space-6);
+      }
+
+      .pipeline-flow {
+        display: flex;
+        justify-content: center;
         align-items: center;
+        flex-wrap: wrap;
         gap: var(--space-2);
-        padding: var(--space-2) var(--space-4);
-        background: rgba(124, 58, 237, 0.08);
-        border: 1px solid rgba(124, 58, 237, 0.2);
-        border-radius: var(--radius-full);
-        font-size: var(--text-sm);
-        color: var(--color-e2ee);
-      }
-
-      .privacy-badge::before {
-        content: '';
-        width: 8px;
-        height: 8px;
-        background: var(--color-e2ee);
-        border-radius: 50%;
-      }
-
-      /* Categories */
-      .section {
-        padding: var(--space-12) var(--space-6);
-        max-width: 1200px;
+        max-width: 600px;
         margin: 0 auto;
       }
 
-      .section-title {
-        font-size: var(--text-xl);
-        font-weight: 600;
-        margin-bottom: var(--space-6);
-        text-align: center;
-      }
-
-      .categories-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-        gap: var(--space-4);
-      }
-
-      .category-card {
+      .pipeline-step {
         display: flex;
         flex-direction: column;
         align-items: center;
-        gap: var(--space-2);
-        padding: var(--space-6) var(--space-4);
-        background: var(--color-bg);
-        border: 1px solid var(--color-border);
-        border-radius: var(--radius-lg);
-        cursor: pointer;
-        transition:
-          border-color 0.15s,
-          box-shadow 0.15s;
+        gap: var(--space-1);
       }
 
-      .category-card:hover {
-        border-color: var(--color-primary);
-        box-shadow: 0 2px 8px rgba(37, 99, 235, 0.1);
-        text-decoration: none;
+      .pipeline-step-icon {
+        width: 48px;
+        height: 48px;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: var(--text-xl);
       }
 
-      .category-icon {
-        font-size: 2rem;
+      .pipeline-step:nth-child(1) .pipeline-step-icon {
+        background: #dbeafe;
+      }
+      .pipeline-step:nth-child(3) .pipeline-step-icon {
+        background: #d1fae5;
+      }
+      .pipeline-step:nth-child(5) .pipeline-step-icon {
+        background: #ede9fe;
+      }
+      .pipeline-step:nth-child(7) .pipeline-step-icon {
+        background: #7c3aed;
+        color: white;
       }
 
-      .category-name {
+      .pipeline-step-label {
         font-size: var(--text-sm);
-        font-weight: 500;
+        color: var(--color-text-muted);
         text-align: center;
       }
 
-      /* How It Works */
-      .how-it-works {
-        background: var(--color-bg-alt);
+      .pipeline-arrow {
+        color: var(--color-text-muted);
+        font-size: var(--text-xl);
       }
 
-      .steps {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-        gap: var(--space-8);
-        max-width: 900px;
+      /* No PII Indicator */
+      .no-pii-indicator {
+        text-align: center;
+        padding: var(--space-4);
+        margin-top: var(--space-6);
+      }
+
+      .no-pii-indicator p {
+        font-size: var(--text-sm);
+        color: var(--color-text-muted);
+      }
+
+      .no-pii-indicator strong {
+        color: var(--color-pii-filtered);
+      }
+
+      /* Example Searches */
+      .examples-section {
+        padding: var(--space-8) var(--space-6);
+        max-width: 720px;
         margin: 0 auto;
       }
 
-      .step {
-        text-align: center;
-      }
-
-      .step-number {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        width: 40px;
-        height: 40px;
-        background: var(--color-primary);
-        color: white;
-        border-radius: 50%;
+      .examples-title {
+        font-size: var(--text-lg);
         font-weight: 600;
-        margin-bottom: var(--space-3);
-      }
-
-      .step-title {
-        font-weight: 600;
-        margin-bottom: var(--space-2);
-      }
-
-      .step-desc {
-        font-size: var(--text-sm);
+        margin-bottom: var(--space-4);
         color: var(--color-text-muted);
+      }
+
+      .example-query {
+        display: block;
+        padding: var(--space-3) var(--space-4);
+        background: var(--color-bg-alt);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        margin-bottom: var(--space-2);
+        font-size: var(--text-sm);
+        color: var(--color-text);
+        cursor: pointer;
+        text-decoration: none;
+      }
+
+      .example-query:hover {
+        border-color: var(--color-primary);
+        background: #f0f9ff;
+      }
+
+      .example-query em {
+        color: var(--color-text-muted);
+        font-style: normal;
       }
 
       /* Footer */
@@ -328,22 +342,36 @@
       }
 
       @media (max-width: 640px) {
-        .header {
-          flex-wrap: wrap;
-          gap: var(--space-3);
+        .composer {
+          padding: var(--space-6) var(--space-4);
         }
 
-        .nav {
-          width: 100%;
-          justify-content: center;
-        }
-
-        .search-form {
-          padding: var(--space-4);
-        }
-
-        .hero-title {
+        .composer-title {
           font-size: var(--text-xl);
+        }
+
+        .nl-input {
+          padding: var(--space-4);
+          min-height: 100px;
+        }
+
+        .nl-input-label {
+          top: var(--space-3);
+          left: var(--space-4);
+        }
+
+        .pipeline-flow {
+          gap: var(--space-1);
+        }
+
+        .pipeline-step-icon {
+          width: 40px;
+          height: 40px;
+          font-size: var(--text-lg);
+        }
+
+        .pipeline-arrow {
+          font-size: var(--text-lg);
         }
       }
     </style>
@@ -351,118 +379,105 @@
   <body>
     <header class="header">
       <a href="#" class="logo">csprng<span>.</span></a>
-      <nav class="nav">
+      <nav>
         <a href="#" class="nav-link">Sign in</a>
-        <a href="#" class="btn btn-primary">Get started</a>
       </nav>
     </header>
 
-    <section class="hero">
-      <h1 class="hero-title">Find the right provider, privately</h1>
-      <p class="hero-subtitle">
-        Search and book appointments with service providers while keeping your
-        personal information encrypted and anonymous.
-      </p>
+    <main>
+      <section class="composer">
+        <h1 class="composer-title">Find the right provider</h1>
+        <p class="composer-subtitle">
+          Describe what you need in plain language. Your search is private and
+          encrypted.
+        </p>
 
-      <form class="search-form">
-        <div class="form-group">
-          <label class="form-label" for="service">Service</label>
-          <input
-            type="text"
-            id="service"
-            class="form-input"
-            placeholder="Haircut, massage, tutoring..."
-          />
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="date">Date</label>
-          <input type="date" id="date" class="form-input" />
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="location">Location</label>
-          <input
-            type="text"
-            id="location"
-            class="form-input"
-            placeholder="City or zip code"
-          />
-        </div>
-        <button type="submit" class="btn-search">Search</button>
-      </form>
+        <form>
+          <div class="nl-input-wrapper">
+            <span class="nl-input-label">Describe your needs...</span>
+            <textarea
+              class="nl-input"
+              placeholder="Need a Math Tutor for Friday exams that can speak Latin and available from 6PM EST"
+            ></textarea>
+          </div>
 
-      <div class="privacy-badge">Your search is encrypted end-to-end</div>
-    </section>
+          <div class="pii-filter-feedback">
+            <span class="pii-filter-label">we excluded:</span>
+            <span class="pii-excluded-item">✕ John (name detected)</span>
+            <span class="pii-excluded-item"
+              >✕ john@email.com (email detected)</span
+            >
+          </div>
 
-    <section class="section">
-      <h2 class="section-title">Browse by category</h2>
-      <div class="categories-grid">
-        <a href="#" class="category-card">
-          <span class="category-icon">✂️</span>
-          <span class="category-name">Hair & Beauty</span>
-        </a>
-        <a href="#" class="category-card">
-          <span class="category-icon">💆</span>
-          <span class="category-name">Massage</span>
-        </a>
-        <a href="#" class="category-card">
-          <span class="category-icon">📚</span>
-          <span class="category-name">Tutoring</span>
-        </a>
-        <a href="#" class="category-card">
-          <span class="category-icon">🔧</span>
-          <span class="category-name">Home Repair</span>
-        </a>
-        <a href="#" class="category-card">
-          <span class="category-icon">🏋️</span>
-          <span class="category-name">Fitness</span>
-        </a>
-        <a href="#" class="category-card">
-          <span class="category-icon">🐾</span>
-          <span class="category-name">Pet Care</span>
-        </a>
-        <a href="#" class="category-card">
-          <span class="category-icon">🎨</span>
-          <span class="category-name">Lessons</span>
-        </a>
-        <a href="#" class="category-card">
-          <span class="category-icon">✨</span>
-          <span class="category-name">More</span>
-        </a>
-      </div>
-    </section>
+          <div class="badges-row">
+            <span class="badge badge-safety"
+              >✓ Content checked for policy compliance</span
+            >
+            <span class="badge badge-e2ee"
+              >🔒 Your search is encrypted end-to-end</span
+            >
+          </div>
 
-    <section class="section how-it-works">
-      <h2 class="section-title">How it works</h2>
-      <div class="steps">
-        <div class="step">
-          <div class="step-number">1</div>
-          <h3 class="step-title">Search</h3>
-          <p class="step-desc">
-            Find providers by service, location, and availability. Your queries
-            stay private.
+          <button type="submit" class="btn-search">Search providers</button>
+        </form>
+
+        <div class="no-pii-indicator">
+          <p>
+            <strong>No PII leaves your device.</strong> Names, emails, and
+            contacts are filtered before search.
           </p>
         </div>
-        <div class="step">
-          <div class="step-number">2</div>
-          <h3 class="step-title">Connect</h3>
-          <p class="step-desc">
-            Book directly through the platform. Your contact info is only shared
-            when you choose.
-          </p>
+      </section>
+
+      <section class="pipeline-section">
+        <h2 class="pipeline-title">How your search works</h2>
+        <div class="pipeline-flow">
+          <div class="pipeline-step">
+            <div class="pipeline-step-icon">✍️</div>
+            <span class="pipeline-step-label">You type</span>
+          </div>
+          <span class="pipeline-arrow">→</span>
+          <div class="pipeline-step">
+            <div class="pipeline-step-icon">🛡️</div>
+            <span class="pipeline-step-label">PII filtered</span>
+          </div>
+          <span class="pipeline-arrow">→</span>
+          <div class="pipeline-step">
+            <div class="pipeline-step-icon">🔢</div>
+            <span class="pipeline-step-label">Embedded</span>
+          </div>
+          <span class="pipeline-arrow">→</span>
+          <div class="pipeline-step">
+            <div class="pipeline-step-icon">🔐</div>
+            <span class="pipeline-step-label">Encrypted</span>
+          </div>
+          <span class="pipeline-arrow">→</span>
+          <div class="pipeline-step">
+            <div class="pipeline-step-icon">☁️</div>
+            <span class="pipeline-step-label">Sent to server</span>
+          </div>
         </div>
-        <div class="step">
-          <div class="step-number">3</div>
-          <h3 class="step-title">Meet</h3>
-          <p class="step-desc">
-            Show up to your appointment. The provider only knows what you've
-            agreed to share.
-          </p>
-        </div>
-      </div>
-    </section>
+      </section>
+
+      <section class="examples-section">
+        <h3 class="examples-title">Example searches</h3>
+        <a href="search-results.html" class="example-query">
+          <em>Search:</em> "Math tutor for Friday exams, Latin, 6PM EST"
+        </a>
+        <a href="search-results.html" class="example-query">
+          <em>Search:</em> "English tutor for my 6yo kid available Saturday"
+        </a>
+        <a href="search-results.html" class="example-query">
+          <em>Search:</em> "Certified personal trainer, mornings, experience
+          with knee injury"
+        </a>
+      </section>
+    </main>
 
     <footer class="footer">
-      <p>&copy; 2026 csprng. All rights reserved.</p>
+      <p>
+        Your privacy is protected. No personal information leaves this device.
+      </p>
     </footer>
   </body>
 </html>
