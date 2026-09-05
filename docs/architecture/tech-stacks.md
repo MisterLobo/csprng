@@ -86,9 +86,11 @@ Repo reality: `@csprng/web` (Next.js) + `@csprng/web-e2e` (Playwright) exist; CS
 - Pick: self-hosted MediaSoup SFU plus coturn for TURN, media never stored server-side. Why: already-chosen pair keeps realtime media on-prem under L1; coturn covers NAT traversal the mirror can reproduce.
 - Versions: container digest-pinned with Renovate. Rejected: hosted video APIs (media path leaves the boundary); no hosted TURN is used.
 
-### Data (Percona Server for PostgreSQL + pg_tde)
+### Data (Percona Server for PostgreSQL + pg_tde + extensions)
 
 - Pick: Percona Server for PostgreSQL with pg_tde on LUKS/ZFS volumes. Why: pg_tde is production-ready (vanilla Postgres TDE is experimental); G services own domain data; TDE covers stolen-disk compliance while envelopes stay in [crypto-layers](./crypto-layers.md) L2.
+- Extensions: **pgvector** for vector similarity search; **Apache AGE** for the relation graph. Both run inside Percona — one DB instance to operate, backup, and scale.
+- **Apache AGE** chosen over Neo4j: zero new infra (runs as Postgres extension), Apache-2.0 license, per-tenant named graphs, openCypher queries, shares the same Percona instance and TDE/RLS policy.
 - Versions: container digest-pinned with Renovate; extensions pinned in lockfile. **Deferred to ADR-001:** blind-index construction for searchable fields. Rejected: managed databases (no self-hosted story, violates constraint).
 
 ### Messaging (NATS + mTLS)
@@ -148,15 +150,15 @@ Per-runtime SDK mapping (all first-class and self-hosted; versions coordinated p
 
 Rule: shared describes topology (one substrate, many runtimes); gated describes access (per-tenant, per-scope, per-consent enforcement). Every shared substrate below is also gated — shared never implies cross-tenant visibility.
 
-| Infra                      | Shared across                                         | Gated by                                                                                                                                    |
-| -------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Caddy edge                 | all inbound clients and white-label domains           | per-tenant domain + mTLS edge policy; terminates TLS only, never inspects payload                                                           |
-| Keycloak                   | all runtimes (OIDC/RBAC)                              | realm per tenant; roles; short-lived tokens                                                                                                 |
-| MediaSoup + coturn         | R signaling plus client media                         | per-session tokens; E2EE media stays opaque to the SFU, never stored                                                                        |
-| Percona + pg_tde           | G domain data, Temporal persistence, Keycloak backend | row-level scoping per tenant/org; per-purpose schemas; TDE is stolen-disk cover only                                                        |
-| NATS + mTLS (+ JetStream)  | G/N/R service traffic, scheduled delivery             | mTLS service identities; subject-level authorization; no session keys ever on the bus                                                       |
-| OpenBao Transit + SOPS/age | G envelopes, platform secrets                         | per-`kid` exact-prefix authorization; non-exportable KEKs; dual-control ceremonies                                                          |
-| OTel + Prom/Grafana/Loki   | all runtimes emit telemetry                           | `kid` plus scope labels only — no key bytes, wrapped DEKs, blind-index values, or plaintext PII; UI access behind Keycloak RBAC             |
-| Temporal cluster + workers | G/N/P/.NET saga workers                               | tenant namespaces (ADR-002 to confirm); worker identity exact-`kid`-prefix; history purge enforced; Web UI/CLI via Keycloak RBAC plus audit |
-| Buf/OpenAPI + CI runners   | all runtimes (contracts)                              | breaking-change gate on schema diff; self-hosted runners only                                                                               |
-| SBOM + scanners            | all ecosystems                                        | signature-verification gate for consented artifact pulls (deferred detail)                                                                  |
+| Infra                             | Shared across                                                                        | Gated by                                                                                                                                    |
+| --------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Caddy edge                        | all inbound clients and white-label domains                                          | per-tenant domain + mTLS edge policy; terminates TLS only, never inspects payload                                                           |
+| Keycloak                          | all runtimes (OIDC/RBAC)                                                             | realm per tenant; roles; short-lived tokens                                                                                                 |
+| MediaSoup + coturn                | R signaling plus client media                                                        | per-session tokens; E2EE media stays opaque to the SFU, never stored                                                                        |
+| Percona + pg_tde + AGE + pgvector | G domain data, Temporal persistence, Keycloak backend, vector search, relation graph | row-level scoping per tenant/org; per-purpose schemas; TDE is stolen-disk cover only; AGE uses per-tenant named graphs                      |
+| NATS + mTLS (+ JetStream)         | G/N/R service traffic, scheduled delivery                                            | mTLS service identities; subject-level authorization; no session keys ever on the bus                                                       |
+| OpenBao Transit + SOPS/age        | G envelopes, platform secrets                                                        | per-`kid` exact-prefix authorization; non-exportable KEKs; dual-control ceremonies                                                          |
+| OTel + Prom/Grafana/Loki          | all runtimes emit telemetry                                                          | `kid` plus scope labels only — no key bytes, wrapped DEKs, blind-index values, or plaintext PII; UI access behind Keycloak RBAC             |
+| Temporal cluster + workers        | G/N/P/.NET saga workers                                                              | tenant namespaces (ADR-002 to confirm); worker identity exact-`kid`-prefix; history purge enforced; Web UI/CLI via Keycloak RBAC plus audit |
+| Buf/OpenAPI + CI runners          | all runtimes (contracts)                                                             | breaking-change gate on schema diff; self-hosted runners only                                                                               |
+| SBOM + scanners                   | all ecosystems                                                                       | signature-verification gate for consented artifact pulls (deferred detail)                                                                  |

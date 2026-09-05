@@ -141,10 +141,12 @@ conn.SetVar("current_tenant", tenantID)
 
 ### 3.6 Graph DB (R — Rust)
 
-R holds the **relation graph** for search enrichment. Graph DB uses:
+R holds the **relation graph** for search enrichment via **Apache AGE** (Postgres extension, Apache-2.0). Graph DB isolation:
 
-- Tenant-scoped **namespaces** or **labels**
+- Per-tenant **named graphs** (`kid_{tenant_id}`), not shared schemas
 - Query predicates always include `tenant_id`
+- RLS policies apply to graph vertex/edge tables via standard Postgres RLS
+- Apache AGE shares the Percona instance — same TDE, same backup, same connection pool
 
 ---
 
@@ -206,12 +208,12 @@ This keeps independent providers isolated in queries while allowing org-employed
 
 > The following items are deferred:
 
-| #   | Item                                          | Owner | Blocking | Notes                                |
-| --- | --------------------------------------------- | ----- | -------- | ------------------------------------ |
-| 1   | Keycloak role mapping for B2 orgs             | G     | No       | Phase 2 integration                  |
-| 2   | PgBouncer vs native pooler for tenant context | G     | No       | Connection pool decision             |
-| 3   | Graph DB RLS implementation                   | R     | No       | Neo4j or equivalent tenant isolation |
-| 4   | Cross-tenant audit log design                 | G     | No       | Who accessed what, when              |
+| #   | Item                                          | Owner | Blocking | Notes                                                                                                                                                                          |
+| --- | --------------------------------------------- | ----- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | Keycloak role mapping for B2 orgs             | G     | No       | Phase 2 integration                                                                                                                                                            |
+| 2   | PgBouncer vs native pooler for tenant context | G     | No       | Connection pool decision                                                                                                                                                       |
+| 3   | Graph DB RLS implementation                   | R     | No       | Apache AGE (Postgres extension) — resolved: single DB, per-tenant named graphs, openCypher, shares Percona infra/TDE/RLS. Neo4j rejected (separate service, GPLv3, extra ops). |
+| 4   | Cross-tenant audit log design                 | G     | No       | Who accessed what, when                                                                                                                                                        |
 
 ---
 
