@@ -33,9 +33,9 @@ The platform has 6 ADRs covering individual decisions (E2EE, Temporal, Percona, 
 
 ## Acceptance criteria
 
-- [ ] Doc exists
-- [ ] Covers modular monolith with domain runtimes
-- [ ] Covers communication patterns (gRPC, HTTP, NATS, Temporal)
-- [ ] Covers data ownership (Percona as single source of truth)
-- [ ] Links to relevant ADRs
-- [ ] Committed
+- [x] Doc exists
+- [x] Covers modular monolith with domain runtimes
+- [x] Covers communication patterns (gRPC, HTTP, NATS, Temporal)
+- [x] Covers data ownership (Percona as single source of truth)
+- [x] Links to relevant ADRs
+- [x] Committed

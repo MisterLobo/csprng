@@ -63,8 +63,8 @@ This involves state machines, Temporal sagas, and financial invariants.
 
 ## Acceptance criteria
 
-- [ ] ADR-007 exists and is accepted
-- [ ] Booking state machine fully specified
-- [ ] Temporal workflow design captured
-- [ ] Data model (tables) referenced or created
-- [ ] Cancellation/refund policy specified
+- [x] ADR-007 exists and is accepted
+- [x] Booking state machine fully specified
+- [x] Temporal workflow design captured
+- [x] Data model (tables) referenced or created
+- [x] Cancellation/refund policy specified

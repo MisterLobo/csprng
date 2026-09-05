@@ -37,12 +37,12 @@ The platform has multiple runtimes (core, signal, ops, gateway, consumer-api) ru
 
 ## Acceptance criteria
 
-- [ ] Doc exists with Reliability section (SLAs, error budgets)
-- [ ] Doc exists with Resilience section (circuit breakers, retries, timeouts)
-- [ ] Doc exists with Durability section (WAL, replication, backups, RTO/RPO)
-- [ ] Doc exists with Idempotency section (idempotency keys, duplicate detection)
-- [ ] No contradiction with existing ADRs
-- [ ] Committed
+- [x] Doc exists with Reliability section (SLAs, error budgets)
+- [x] Doc exists with Resilience section (circuit breakers, retries, timeouts)
+- [x] Doc exists with Durability section (WAL, replication, backups, RTO/RPO)
+- [x] Doc exists with Idempotency section (idempotency keys, duplicate detection)
+- [x] No contradiction with existing ADRs
+- [x] Committed
 
 ## Verification
 

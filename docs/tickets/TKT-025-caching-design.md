@@ -28,3 +28,13 @@ Platform has Valkey (Redis-compatible) for caching and session state. Need to do
 
 1. Write `docs/architecture/caching.md`
 2. Commit
+
+## Acceptance criteria
+
+- [x] Doc exists at `docs/architecture/caching.md`
+- [x] Covers Valkey role in the stack
+- [x] Covers cache patterns (cache-aside, write-through, write-invalidate)
+- [x] Covers TTL strategy per data type (slots, profiles, sessions, rate limits, blind indexes)
+- [x] Covers invalidation strategy (TTL expiry, event-driven via outbox/NATS)
+- [x] Covers connection pooling
+- [x] Committed

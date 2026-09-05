@@ -55,11 +55,11 @@ Core currently has zero tests. The plan calls for `go test` to gate PRs. Need st
 
 ## Acceptance criteria
 
-- [ ] `go test ./...` passes
-- [ ] Coverage report generated
-- [ ] Config tests cover env var loading
-- [ ] Handler tests cover `/healthz`, `/readyz` responses
-- [ ] Server tests cover startup/shutdown
+- [x] `go test ./...` passes
+- [x] Coverage report generated
+- [x] Config tests cover env var loading
+- [x] Handler tests cover `/healthz`, `/readyz` responses
+- [ ] Server tests cover startup/shutdown (requires integration test; out of unit-test scope)
 
 ## Verification
 
