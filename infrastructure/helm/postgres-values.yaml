@@ -1,0 +1,55 @@
+# Helm values for PostgreSQL 16
+# Chart: bitnami/postgresql
+# Docs: https://github.com/bitnami/charts/tree/main/bitnami/postgresql
+
+global:
+  postgresql:
+    auth:
+      username: csprng
+      database: csprng
+    secretName: postgresql-secret
+
+architecture: standalone
+
+auth:
+  enablePostgresUser: false
+  username: csprng
+  database: csprng
+
+primary:
+  persistence:
+    enabled: true
+    size: 10Gi
+    storageClass: standard
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 1Gi
+  service:
+    ports:
+      postgresql: 5432
+  configuration: |
+    max_connections = 100
+    shared_buffers = 256MB
+    effective_cache_size = 1GB
+    maintenance_work_mem = 64MB
+    checkpoint_completion_target = 0.9
+    wal_buffers = 16MB
+    default_statistics_target = 100
+    random_page_cost = 1.1
+    effective_io_concurrency = 200
+    work_mem = 4MB
+    min_wal_size = 1GB
+    max_wal_size = 4GB
+  extendedConf: |
+    # Row Level Security - enabled for tenant isolation
+    row_security = on
+    # Logging for audit
+    log_statement = 'mod'
+    log_duration = off
+    log_lock_waits = on
+    log_connections = off
+    log_disconnections = off

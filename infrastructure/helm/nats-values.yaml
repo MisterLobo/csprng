@@ -1,0 +1,62 @@
+# Helm values for NATS with JetStream
+# Chart: nats/nats
+# Docs: https://nats-io.github.io/helm-charts/
+
+replicaCount: 1
+
+image:
+  repository: nats
+  tag: 2.10-alpine
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+# JetStream configuration
+nats:
+  config:
+    max_connections: 1000
+    max_payload: 8MB
+
+    # JetStream enabled
+    jetstream:
+      enabled: true
+      memStorage:
+        enabled: true
+        size: 1Gi
+      fileStorage:
+        enabled: true
+        size: 5Gi
+        storageClass: standard
+        directory: /data
+
+    # Cluster mode (for production)
+    cluster:
+      enabled: false
+
+    # Logging
+    logging:
+      debug: false
+      trace: false
+
+# Ingress configuration for external access
+ingress:
+  enabled: false
+
+# Service account
+serviceAccount:
+  create: true
+  name: nats
+
+# Pod security context
+podSecurityContext:
+  runAsUser: 10001
+  fsGroup: 10001

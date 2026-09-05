@@ -1,0 +1,40 @@
+# Kustomize base for all platform runtimes
+# Usage: kustomize build infrastructure/kustomize/base
+
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: csprng
+
+resources:
+  - namespace.yaml
+  - gateway.yaml
+  - core.yaml
+  - signal.yaml
+  - ai.yaml
+  - ops.yaml
+
+commonLabels:
+  app.kubernetes.io/part-of: csprng
+  app.kubernetes.io/managed-by: kustomize
+
+configMapGenerator:
+  - name: gateway-config
+    literals:
+      - NODE_ENV=production
+      - PORT=3000
+  - name: core-config
+    literals:
+      - PORT=8080
+  - name: signal-config
+    literals:
+      - PORT=8080
+  - name: ai-config
+    literals:
+      - PORT=8080
+  - name: ops-config
+    literals:
+      - PORT=8080
+  - name: otel-collector-config
+    files:
+      - otel-collector-config.yaml

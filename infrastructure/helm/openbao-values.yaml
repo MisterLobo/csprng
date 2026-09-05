@@ -1,0 +1,61 @@
+# Helm values for OpenBao (Vault OSS fork)
+# Chart: openbao/openbao
+# Docs: https://openbao.org/
+
+global:
+  enabled: true
+
+server:
+  image:
+    repository: openbao/openbao
+    tag: latest
+    pullPolicy: IfNotPresent
+
+  # Dev mode for local development
+  # For production: use ha mode with raft storage
+  dev:
+    enabled: true
+
+  serviceAccount:
+    create: true
+    name: openbao
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 1Gi
+
+  # Persistent storage for production
+  dataStorage:
+    enabled: false # Dev mode only
+
+  # Audit storage
+  auditStorage:
+    enabled: false # Dev mode only
+
+  service:
+    type: ClusterIP
+    ports:
+      http: 8200
+      rpc: 8201
+      cluster: 8202
+
+  # TLS disabled for local dev
+  standalone:
+    enabled: true
+
+  # Ingress for external access
+  ingress:
+    enabled: false
+
+# OpenBao Agent injector for sidecar pattern
+injector:
+  enabled: false # Enable for production sidecar injection
+
+# UI
+ui:
+  enabled: true
+  serviceType: ClusterIP

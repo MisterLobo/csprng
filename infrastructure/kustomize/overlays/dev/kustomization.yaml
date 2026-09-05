@@ -1,0 +1,25 @@
+# Dev overlay - local development
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: csprng
+
+bases:
+  - ../../base
+
+namePrefix: dev-
+
+commonLabels:
+  environment: dev
+
+images:
+  - name: csprng/gateway
+    newTag: dev
+  - name: csprng/core
+    newTag: dev
+  - name: csprng/signal
+    newTag: dev
+  - name: csprng/ai
+    newTag: dev
+  - name: csprng/ops
+    newTag: dev
