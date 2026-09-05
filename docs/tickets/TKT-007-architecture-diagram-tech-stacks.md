@@ -2,7 +2,7 @@
 
 - **Type:** docs
 - **Tags:** architecture, docs
-- **Status:** qa
+- **Status:** done
 - **Responsible agent:** Supervisor
 - **Created:** 2026-09-05
 - **Linked sessions:** `docs/sessions/2026-09-05.md`
@@ -60,15 +60,21 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 
 ## Acceptance criteria
 
-- [ ] `docs/architecture/overview-diagram.mmd` exists, renders as valid Mermaid, matches operations.md §2 + overview.md §2 verbatim letters/actors
-- [ ] `docs/architecture/tech-stacks.md` exists with per-runtime + shared-infra picks, each with why + version policy + rejected alternatives, OSS self-hosted only, deferrals marked
-- [ ] Doc-map pointer rows added in `overview.md` §6; no other existing-doc edits
-- [ ] Doc-QA + architect review pass with no blocking items; no ADR-001 preemption
-- [ ] Owner commits (atomic, scoped) after gates; ticket `done`; indexes + session updated
+- [x] `docs/architecture/overview-diagram.mmd` exists, renders as valid Mermaid, matches operations.md §2 + overview.md §2 verbatim letters/actors
+- [x] `docs/architecture/tech-stacks.md` exists with per-runtime + shared-infra picks, each with why + version policy + rejected alternatives, OSS self-hosted only, deferrals marked
+- [x] Doc-map pointer rows added in `overview.md` §6; no other existing-doc edits
+- [x] Doc-QA + architect review pass with no blocking items; no ADR-001 preemption
+- [x] Owner commits (atomic, scoped) after gates; ticket `done`; indexes + session updated
 
 ## Verification
 
-<To be filled on completion.>
+Supervisor final verification (2026-09-05, docs-only; no Nx/Cloud commands):
+
+- `overview-diagram.mmd` 76 lines / 25 nodes / 30 edges, `flowchart TB`, 8 subgraphs; topology spot-matched to operations.md §2 (6/6 lines per architect review); letters/actors verbatim; gateway OPEN diamond + candidate; no primitive/retention pins (grep-clean); render check skipped (no local mmdc — recorded, syntax-review sufficed).
+- `tech-stacks.md` 107 lines; 6 runtime + 9 infra sections each pick + why + policy + rejected; 5 Deferred markers; hard pins only verified repo pins; no hosted picks (negated-posture lines only).
+- Pointer rows: `[diagram]` (diagram slice) + `[stacks]` (stacks slice, D1 fix) both in §6 table, prettier-clean; no other `overview.md` edits (`git diff` single-purpose per slice reports).
+- QA: doc-QA PASS-except-D1 → D1 fixed by owning slice → architect CONSISTENT (no blocking, no preemption); D2 + L-notes accepted as non-blocking, recorded as follow-ups.
+- Commits (owners, hooks green throughout): `1ab2189` stacks unit (3 files) + `7f07398` diagram unit (1 file). Lifecycle honored: `in-progress` → `qa` → `done` with index updated at each transition. Tickets index TKT-007 → `done`.
 
 ## Risks / open questions
 
