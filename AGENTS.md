@@ -35,19 +35,21 @@
 
 Every code-change ticket follows this sequence before marking done:
 
-1. **Dev:** Run test suite with coverage
+1. **Dev** writes code changes
+2. **Testing agent** runs test suite with coverage
    ```bash
    go test ./... -coverprofile=coverage.out
    go tool cover -func=coverage.out   # review coverage
    ```
-2. **QA:** Run static analysis
+3. **QA** runs static analysis
    ```bash
    go vet ./...
    ```
-3. **Done:** Only mark ticket done if tests pass AND `go vet` reports no issues.
+4. **Done** only if tests pass AND `go vet` reports no issues.
 
 - **No QA = not done.** A ticket with unchecked ACs or failing QA stays `in-progress`.
 - **QA gates the commit.** Never commit code that fails `go vet`.
 - **Coverage gate:** Minimum 60% for `internal/` packages. cmd packages exempt (require integration tests).
+- **Role separation:** Dev writes code, testing agent runs tests. Different agents own different steps.
 - **License-first:** before adopting any new tool, infra, or runtime, research its licensing first — it must be OSS-friendly or carry a recorded waiver. Source of truth: `docs/architecture/license-policy.md`.
 - **Research evidence:** research findings must be written down with link references (source URLs) for every material claim — no bare assertions. Uncertain items ship tagged `verify`, never asserted.
