@@ -22,6 +22,16 @@
 
 <!-- nx configuration end-->
 
+## Supervisor
+
+The Supervisor only tackles a task when:
+
+1. **No appropriate agent exists** for that domain
+2. **Explicit/direct instruction** from the user
+3. **General tasks** that span multiple domains or are cross-cutting
+
+Otherwise, the Supervisor **delegates** to the appropriate specialized agent.
+
 ## Ticket-first workflow (all agents must follow)
 
 - **Ticket first:** before starting work, check `docs/tickets/` for an existing ticket. If the task is a new feature, long-running, needs more research, has broad scope, or is a patch / bug fix / documentation change, a ticket MUST exist first — create one from `docs/tickets/TEMPLATE.md` (filename: `TKT-NNN-<short-slug>.md`, NNN = zero-padded ticket number, e.g. `TKT-004-crypto-layers-doc.md`) if none does.
