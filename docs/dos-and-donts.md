@@ -1,0 +1,95 @@
+# DOs and DON'Ts
+
+Quick reference for all agents. See [house-rules.md](./house-rules.md) for full rules.
+
+## DOs
+
+### Code
+
+- ✅ Use conventional commit format: `type(scope): subject`
+- ✅ Use `go vet ./...` before committing
+- ✅ Use `go test ./...` with coverage before committing
+- ✅ Use `air -c .air.toml` for live reload during Go dev
+- ✅ Use `tmp/` directory for build artifacts (Air's `tmp_dir`)
+- ✅ Use environment variables for all secrets and credentials
+- ✅ Use `pgx` for Postgres connections in Go
+- ✅ Use Bun ORM for Go structs and querying
+- ✅ Use OpenBao for secrets management
+- ✅ Use Percona for the data layer
+- ✅ Use NATS for messaging
+- ✅ Use Temporal for durable workflows
+- ✅ Use SeaweedFS for object storage
+- ✅ Use Valkey for caching
+- ✅ Use gRPC for internal service communication
+- ✅ Use Fiber for HTTP in Go
+- ✅ Use Bun's `AutoMigrate()` in dev mode only
+- ✅ Use versioned SQL migration files for production
+- ✅ Use `SELECT` with explicit column lists
+
+### Process
+
+- ✅ Create a ticket before starting work
+- ✅ Record decisions with reasoning in the ticket Decision log
+- ✅ Delegate to the appropriate specialized agent
+- ✅ Run tests and `go vet` before committing
+- ✅ Keep commits scoped (one logical change per commit)
+- ✅ Update ticket index when status changes
+- ✅ Append session notes to `docs/sessions/YYYY-MM-DD.md`
+- ✅ Verify OSS license before adopting new tools
+- ✅ Include commit SHAs when closing tickets
+- ✅ Separate Dev, Testing agent, and QA roles
+
+### Security
+
+- ✅ Use OPAQUE for password-blind authentication
+- ✅ Use passkeys for phishing-resistant auth
+- ✅ Store wrapped DEKs in SeaweedFS
+- ✅ Store KEKs in OpenBao Transit (non-exportable)
+- ✅ Use mTLS for internal service communication
+- ✅ Use TLS for all external communication
+- ✅ Follow the key hierarchy: L1 (session) → L2 (tenant) → L3 (platform) → L4 (TDE)
+
+---
+
+## DON'Ts
+
+### Code
+
+- ❌ Use `sudo` — ask user instead
+- ❌ Hardcode K8s service names in code defaults
+- ❌ Commit secrets, API keys, or credentials
+- ❌ Commit to `/tmp` or system temp directories
+- ❌ Use `SELECT *`
+- ❌ Commit binary artifacts (build outputs go to `tmp/` or `bin/`)
+- ❌ Use `go vet` failing code
+- ❌ Use unauthenticated endpoints
+- ❌ Store plaintext secrets in logs
+- ❌ Bypass the QA gate
+- ❌ Mark a ticket done with unchecked ACs
+- ❌ Commit code without running tests
+
+### Process
+
+- ❌ Don't skip the ticket-first rule (unless user says "just do it")
+- ❌ Don't commit another agent's scope
+- ❌ Don't batch unrelated changes in one commit
+- ❌ Don't push without a remote configured
+- ❌ Don't bypass QA
+- ❌ Don't close a ticket without commit SHAs
+- ❌ Don't skip commitlint validation
+- ❌ Don't leave unchecked ACs on done tickets
+- ❌ Don't use `/tmp` paths in committed code
+
+### Security
+
+- ❌ Don't log secrets or credentials
+- ❌ Don't store private keys in code
+- ❌ Don't store DEKs in plaintext
+- ❌ Don't use MD5 for security purposes
+- ❌ Don't use SSH keys without passphrases
+- ❌ Don't skip TLS in production
+- ❌ Don't share credentials across environments
+
+---
+
+_Last updated: 2026-09-06_
