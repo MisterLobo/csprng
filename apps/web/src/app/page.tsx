@@ -15,7 +15,7 @@ export default function Index() {
           <div id="welcome">
             <h1>
               <span> Hello there, </span>
-              Welcome @csprng/csprng 👋
+              Welcome @csprng/web 👋
             </h1>
           </div>
 
@@ -399,7 +399,7 @@ export default function Index() {
                 </svg>
                 View project details
               </summary>
-              <pre>nx show project @csprng/csprng --web</pre>
+              <pre>nx show project @csprng/web --web</pre>
             </details>
             <details>
               <summary>

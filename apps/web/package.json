@@ -1,9 +1,9 @@
 {
-  "name": "@csprng/csprng",
+  "name": "@csprng/web",
   "version": "0.0.1",
   "private": true,
   "nx": {
-    "sourceRoot": "apps/csprng/src"
+    "sourceRoot": "apps/web/src"
   },
   "dependencies": {
     "next": "~16.1.6",
