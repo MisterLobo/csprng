@@ -146,6 +146,7 @@ Re-check on each adoption; research team runs a quarterly radar sweep; license-c
 ## Changelog
 
 - 2026-09-05: created with seeded registry (research slice, TKT-010); Renovate confirmed AGPL-3.0-only and routed to the waiver flow.
+- 2026-09-06: **payment provider exception** — external payment providers (Stripe, Paddle) are exempt from the self-hosted requirement. Rationale: PCI DSS compliance complexity, Kill Bill operational overhead (JVM + plugin ecosystem), and acceptable vendor dependency for payment processing. Lightning Network (lnd, MIT) retained as self-hosted privacy option.
 
 ## Disclaimer
 
