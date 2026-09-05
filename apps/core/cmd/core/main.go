@@ -1,9 +1,6 @@
-// Package core is the Go domain services runtime.
-// Handles business logic, data access, Temporal workers, and service orchestration.
+// Package main is the entry point for the csprng/core HTTP+gRPC server.
 package main
 
-import "fmt"
-
 func main() {
-	fmt.Println("csprng/core - placeholder")
+	runServer()
 }
