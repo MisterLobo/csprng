@@ -67,20 +67,19 @@ The core privacy pattern is **consent-gated identity revelation**:
 ```
 DISCOVERY
     │
-    │  Provider shown as: "Certified Math Tutor #a7x9k2"
-    │  No name, photo, or contact
+    │  Provider shown as: "Sarah Chen, Certified Math Tutor"
+    │  Photo, specialization, reviews visible
     │
     ▼
 BOOKING CONFIRMED
     │
-    │  Provider shown as: "Sarah Chen"
-    │  Photo: revealed
-    │  Contact: partially revealed
+    │  Consumer details protected (blinded)
+    │  Provider sees: "Client #x7k2"
     │
     ▼
 24 HOURS BEFORE SESSION
     │
-    │  Full contact details revealed
+    │  Contact details exchanged (both sides)
     │  Meeting link shared
     │
     ▼
@@ -92,19 +91,19 @@ SESSION COMPLETED
     ▼
 RELATIONSHIP ESTABLISHED
     │
-    │  Future bookings show identity by default
-    │  (unless user opts for anonymous mode)
+    │  Future bookings: identity by default
+    │  (unless opted for anonymous mode)
 ```
 
 ### Rationale for Each Stage
 
-| Stage      | Data Revealed                  | Rationale                          |
-| ---------- | ------------------------------ | ---------------------------------- |
-| Discovery  | Blind ID, specialization, rate | Sufficient for comparison shopping |
-| Booking    | Real name, photo               | Required for session preparation   |
-| 24h before | Contact, meeting link          | Required for logistics             |
-| Completed  | Review system                  | Consent for feedback               |
-| Ongoing    | Default identity               | Relationship established           |
+| Stage      | Consumer Data                     | Provider Data                   |
+| ---------- | --------------------------------- | ------------------------------- |
+| Discovery  | Query blinded, no PII in search   | Real name, photo, service shown |
+| Booking    | Details blinded under tenant keys | Real name shown                 |
+| 24h before | Contact revealed (both ways)      | Contact revealed (both ways)    |
+| Completed  | Review anonymized                 | Review anonymized               |
+| Ongoing    | Identity by default               | Identity by default             |
 
 ### Privacy Indicators in UI
 
@@ -676,11 +675,11 @@ Privacy features must not create **accessibility barriers**:
 
 ### Screen Reader Announcements
 
-| Element       | Standard Announcement   | Privacy-Enhanced Announcement                                                  |
-| ------------- | ----------------------- | ------------------------------------------------------------------------------ |
-| Provider card | "Sarah Chen, 4.9 stars" | "Anonymous provider #a7x9k2, 4.9 stars, verified booking required to see name" |
-| Message       | "You have 2 messages"   | "You have 2 encrypted messages"                                                |
-| Booking state | "Booking confirmed"     | "Booking confirmed. Provider details now visible."                             |
+| Element       | Standard Announcement                         | Privacy-Enhanced Announcement                      |
+| ------------- | --------------------------------------------- | -------------------------------------------------- |
+| Provider card | "Sarah Chen, Certified Math Tutor, 4.9 stars" | "Sarah Chen, Certified Math Tutor, 4.9 stars"      |
+| Message       | "You have 2 messages"                         | "You have 2 encrypted messages"                    |
+| Booking state | "Booking confirmed"                           | "Booking confirmed. Provider details now visible." |
 
 ### Keyboard Navigation
 
