@@ -2,7 +2,8 @@
 
 - **Type:** feature
 - **Tags:** frontend, ux, docs
-- **Status:** open
+- **Status:** done
+- **Commit:** 02e6afed
 - **Responsible agent:** ui-ux-design
 - **Created:** 2026-09-07
 - **Linked sessions:** `docs/sessions/2026-09-07.md`
