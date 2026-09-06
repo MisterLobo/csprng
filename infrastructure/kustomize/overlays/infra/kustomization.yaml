@@ -6,8 +6,12 @@ kind: Kustomization
 
 namespace: csprng
 
-commonLabels:
-  environment: dev
+# TKT-040: same labels-swap as ../../infra/kustomization.yaml — both inject,
+# so both must change or the overlay re-adds `environment: dev` to selectors.
+labels:
+  - pairs:
+      environment: dev
+    includeSelectors: false
 
 resources:
   - ../../infra

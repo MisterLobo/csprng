@@ -28,8 +28,15 @@ resources:
   - observability/mimir.yaml
   - observability/grafana.yaml
 
-commonLabels:
-  environment: dev
+# TKT-040: `labels` with includeSelectors:false (NOT commonLabels) — the
+# environment marker stays on pods/services for consistency but is kept OUT
+# of Deployment/StatefulSet selectors, so `kubectl apply -k` ADOPTS the
+# Helm-created live objects (whose immutable selectors lack the marker)
+# instead of being rejected with `spec.selector field is immutable`.
+labels:
+  - pairs:
+      environment: dev
+    includeSelectors: false
 
 secretGenerator:
   - name: grafana-admin

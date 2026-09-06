@@ -336,6 +336,7 @@ spec:
       app.kubernetes.io/name: pg-operator
       app.kubernetes.io/instance: pg-operator
       app.kubernetes.io/part-of: pg-operator
+      environment: dev
   strategy:
     type: Recreate
   template:
@@ -346,6 +347,7 @@ spec:
         app.kubernetes.io/instance: pg-operator
         app.kubernetes.io/part-of: pg-operator
         pgv2.percona.com/control-plane: postgres-operator
+        environment: dev
     spec:
       serviceAccountName: pg-operator
       terminationGracePeriodSeconds: 600
