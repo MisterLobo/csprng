@@ -1,0 +1,120 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: nats
+  labels:
+    app: nats
+    runtime: infra
+---
+# NATS server config — single-node dev, no clustering.
+# JetStream is dev-ephemeral: memory store 1Gi + file store on an
+# emptyDir volume (see Deployment below). Data does not survive pod
+# restarts — this sidesteps the storageClass question for local dev;
+# production must use a PVC-backed store_dir instead.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nats-config
+data:
+  nats.conf: |
+    # Client port 4222, monitoring port 8222.
+    port: 4222
+    http_port: 8222
+    max_connections: 1000
+    max_payload: 8MB
+    # Route port 6222 is reserved for clustering (disabled here);
+    # the Service still exposes it so enabling clustering later
+    # needs no Service change.
+    # cluster {
+    #   name: csprng-dev
+    #   port: 6222
+    # }
+    jetstream {
+      store_dir: "/data/jetstream"
+      max_mem_store: 1Gi
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nats
+  labels:
+    app: nats
+    runtime: infra
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: nats
+  template:
+    metadata:
+      labels:
+        app: nats
+        runtime: infra
+    spec:
+      serviceAccountName: nats
+      containers:
+        - name: nats
+          image: nats:2.10-alpine
+          imagePullPolicy: IfNotPresent
+          args:
+            - -c
+            - /etc/nats/nats.conf
+            - -js
+          ports:
+            - containerPort: 4222
+              name: client
+            - containerPort: 6222
+              name: route
+            - containerPort: 8222
+              name: monitor
+          volumeMounts:
+            - name: nats-config
+              mountPath: /etc/nats/nats.conf
+              subPath: nats.conf
+            - name: jetstream-data
+              mountPath: /data
+          livenessProbe:
+            httpGet:
+              path: /varz
+              port: 8222
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /varz
+              port: 8222
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: nats-config
+          configMap:
+            name: nats-config
+        - name: jetstream-data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nats
+spec:
+  type: ClusterIP
+  ports:
+    - port: 4222
+      targetPort: 4222
+      name: client
+    - port: 6222
+      targetPort: 6222
+      name: route
+    - port: 8222
+      targetPort: 8222
+      name: monitor
+  selector:
+    app: nats

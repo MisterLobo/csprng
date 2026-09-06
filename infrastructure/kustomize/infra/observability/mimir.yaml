@@ -1,0 +1,129 @@
+# Mimir (metrics) — single-binary dev instance.
+# Hand-written (no single-binary Mimir chart exists upstream; only
+# grafana/mimir-distributed, which renders ~15 workloads + minio and no bare
+# `mimir` Service — see TKT-038 decision log). Content derived from
+# infrastructure/helm/mimir-values.yaml: image grafana/mimir:2.13.0, server
+# ports 8080/9095, filesystem storage at /var/mimir/data, ingester ring
+# (127.0.0.1, replication_factor 1), limits, alertmanager off (via
+# -target=all,-alertmanager), resources, podSecurityContext, ServiceAccount.
+# Storage is emptyDir (dev state is ephemeral).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mimir
+  labels:
+    app: mimir
+    runtime: infra
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mimir-config
+  labels:
+    app: mimir
+    runtime: infra
+data:
+  mimir.yaml: |
+    target: all
+    multitenancy_enabled: false
+    server:
+      http_listen_port: 8080
+      grpc_listen_port: 9095
+    common:
+      storage:
+        backend: filesystem
+        filesystem:
+          dir: /var/mimir/data
+    blocks_storage:
+      backend: filesystem
+      filesystem:
+        dir: /var/mimir/data
+      tsdb:
+        dir: /var/mimir/data/tsdb
+    compactor:
+      data_dir: /var/mimir/data/compactor
+    ingester:
+      ring:
+        instance_addr: 127.0.0.1
+        replication_factor: 1
+    limits:
+      max_global_series_per_user: 0
+      max_bytes_per_metric: 50000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mimir
+  labels:
+    app: mimir
+    runtime: infra
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mimir
+  template:
+    metadata:
+      labels:
+        app: mimir
+        runtime: infra
+    spec:
+      serviceAccountName: mimir
+      securityContext:
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: mimir
+          image: grafana/mimir:2.13.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - -config.file=/etc/mimir/mimir.yaml
+            - -target=all,-alertmanager
+          ports:
+            - containerPort: 8080
+              name: http
+            - containerPort: 9095
+              name: grpc
+            - containerPort: 7946
+              name: gossip
+          volumeMounts:
+            - name: mimir-config
+              mountPath: /etc/mimir/mimir.yaml
+              subPath: mimir.yaml
+            - name: storage
+              mountPath: /var/mimir/data
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 8080
+            initialDelaySeconds: 45
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              cpu: 1000m
+              memory: 1Gi
+      volumes:
+        - name: mimir-config
+          configMap:
+            name: mimir-config
+        - name: storage
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mimir
+  labels:
+    app: mimir
+    runtime: infra
+spec:
+  type: ClusterIP
+  ports:
+    - port: 8080
+      targetPort: 8080
+      name: http
+  selector:
+    app: mimir

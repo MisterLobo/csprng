@@ -29,39 +29,41 @@ Disclosure boundary: session content discloses only by per-artifact explicit con
 
 Repo reality: `@csprng/web` (Next.js) + `@csprng/web-e2e` (Playwright) exist; CS/P/R/N/G services are target shape, so stacks below are recommendations, some already chosen.
 
-### CS — Platform Ops (.NET 8 LTS)
+> Status note (2026-09-06, TKT-038): the worktree holds uncommitted Helm-free changes (infra/ static manifests, `Tiltfile` fullstack|infra-only, `setup-local.sh` flags). Dev-loop descriptions below match that worktree + ticket design as the final-decision state.
 
-- Pick: C# 12 on .NET 8 LTS for ops CLIs and runbooks shipped as versioned CLI containers; key libs Serilog plus OTel exporter. Why: LTS support window fits ops tooling; one self-hosted SDK covers CLI, scripting, and telemetry.
-- Versions: lockfile-pinned (`dotnet-tools.json` + NuGet lock) with Renovate; hard pins only where verified. Rejected: PowerShell-only tooling (weak cross-platform story); hosted runbook clouds (no self-hosted story, violates constraint).
+### CS — Platform Ops (.NET 10)
+
+- Pick: C# on .NET 10 for ops CLIs and runbooks shipped as versioned CLI containers; key libs Serilog plus OTel exporter. Why: supported SDK window fits ops tooling; one self-hosted SDK covers CLI, scripting, and telemetry. Verified: `apps/ops/CsPrng.Ops.csproj` targets `net10.0`; `infrastructure/dockerfiles/ops.Dockerfile` builds on .NET 10 SDK/runtime.
+- Versions: pinned when adopted (no `dotnet-tools.json` or NuGet lock in repo yet) with Renovate; hard pins only where verified. Rejected: PowerShell-only tooling (weak cross-platform story); hosted runbook clouds (no self-hosted story, violates constraint).
 
 ### P — AI authority (Python 3.12, FastAPI)
 
-- Pick: Python 3.12 with FastAPI + Pydantic v2, serving self-hosted inference (vLLM) behind a worker pool; key libs OTel SDK, httpx. Why: ecosystem owns model serving; FastAPI gives typed contracts; vLLM keeps weights and prompts on-prem under the disclosure boundary.
-- Versions: `uv` lockfile-pinned with Renovate; hard pins only where verified. Rejected: hosted inference APIs (data leaves the boundary, violates consented-artifacts-only); Celery-plus-Redis default (NATS already covers transport).
+- Pick: Python 3.12 with FastAPI + Pydantic v2, serving self-hosted inference (vLLM, recommended — not yet wired) behind a worker pool; key libs OTel SDK, httpx. Why: ecosystem owns model serving; FastAPI gives typed contracts; vLLM keeps weights and prompts on-prem under the disclosure boundary. Verified: `infrastructure/dockerfiles/ai.Dockerfile` pins `python:3.12-slim`.
+- Versions: `uv`-pinned when the ai lockfile lands (no `uv.lock` in repo yet and `apps/ai/pyproject.toml` carries no `[project]` deps; `ai.Dockerfile` already expects `uv.lock`) with Renovate; hard pins only where verified. Rejected: hosted inference APIs (data leaves the boundary, violates consented-artifacts-only); Celery-plus-Redis default (NATS already covers transport).
 
 ### R — RT control plane (Rust stable)
 
 **Option A (current):** Tokio + Axum
 
-- Rust stable with Tokio (async runtime) + Axum (web framework), rustls, `nats`/`async-nats` clients, self-hosted binary. Why: control-plane latency and safety guarantees; rustls keeps TLS self-hosted without OpenSSL drift; matches self-hosted SFU (MediaSoup) + NATS clients; explicit control for WebSocket/real-time connections.
-- Resilience: `governor` (token-bucket rate limiting, Apache-2.0) + `backoff` (exponential backoff, MIT/Apache-2.0). Circuit breaker: custom wrapper on connection state or use `tower` middleware — no de facto standard crate; implement via state machine on `Arc<Mutex<>>`.
+- Rust stable with Tokio (async runtime) + Axum (web framework), rustls, `nats`/`async-nats` clients, self-hosted binary. Why: control-plane latency and safety guarantees; rustls keeps TLS self-hosted without OpenSSL drift; matches self-hosted SFU (ADR-001 decides MediaSoup vs LiveKit) + NATS clients; explicit control for WebSocket/real-time connections.
+- Resilience: `governor` (token-bucket rate limiting, Apache-2.0) + `backoff` (exponential backoff, MIT/Apache-2.0). Circuit breaker: custom wrapper on connection state or `tower` middleware — no de facto standard crate; implement via state machine on `Arc<Mutex<>>`. Recommended, not yet wired: no `tower`/`backoff` use in `apps/signal` yet, and neither carries a license-policy row — confirm before adopting.
 
 **Option B (alternative):** Loco (built on Axum)
 
 - Rails-like framework with auth, routing, middleware, config built-in. Why: convention-over-configuration reduces boilerplate; batteries-included for common patterns; MIT-licensed. **Built on Axum** — if you choose Loco, Axum is still your HTTP layer underneath. Best fit for teams with Rails background who want faster DX at the cost of some abstraction.
 
-- Versions: `Cargo.lock` pinned with Renovate; toolchain file pins stable, hard pins only where verified. Rejected: nightly-only features (breaks reproducible mirrors); hosted signaling SDKs (no self-hosted story).
+- Versions: `Cargo.lock` pinned with Renovate (verified: workspace `Cargo.lock` at repo root); toolchain file pins stable (verified: `rust-toolchain.toml` channel `stable`), hard pins only where verified. Rejected: nightly-only features (breaks reproducible mirrors); hosted signaling SDKs (no self-hosted story).
 
 ### N — API gateway (Node 22 LTS, NestJS 11)
 
-- Pick: Node 22 LTS with NestJS 11, `zod` validation, OTel SDK, self-hosted container. Why: `read.txt` names NestJS as the gateway; decorators fit contract-first OpenAPI output; runs in the compose/k3s mirror.
+- Pick: Node 22 LTS with NestJS 11, `zod` validation (recommended; not yet wired — no `zod` use in `apps/` yet), OTel SDK, self-hosted container. Why: `read.txt` names NestJS as the gateway; decorators fit contract-first OpenAPI output; runs in the k3d/Kustomize mirror. Verified: `infrastructure/dockerfiles/gateway.Dockerfile` pins `node:22-alpine`; `apps/gateway/package.json` pins NestJS 11.
 - Versions: `package-lock.json` pinned with Renovate; hard pins only where verified. **Deferred to ADR-001:** gateway placement (edge vs NestJS) and token shape. Rejected: hosted API gateways (violates constraint); plain Express sprawl (no contract-first structure).
 
-### G — Data and domain (Go 1.23+)
+### G — Data and domain (Go 1.25)
 
-- Pick: Go toolchain with **Fiber** (web framework) + **Bun ORM** (code-first model, SQL migrations), OpenBao and NATS clients, OTel SDK; static binaries in self-hosted images. Why: owns data, authority, business logic, payments per letter; Fiber gives Express-like ergonomics over stdlib `net/http` with high performance; Bun ORM fits Percona + pg_tde volumes with explicit envelope discipline; static binaries simplify images.
-- Resilience: `sony/gobreaker` (circuit breaker, MIT), `cenk/backoff` (retry with exponential backoff, MIT), `golang.org/x/time/rate` (token-bucket rate limiting, BSD-3-Clause stdlib). Why: explicit failure modes; composable with stdlib `net/http`; no magic middleware.
-- Logging: **Option A (current):** `log/slog` (stdlib) — no extra deps, OTel-compatible. **Option B (alternative):** `zap` (MIT) — ultra-fast, zero allocations, battle-tested. Pick based on performance needs.
+- Pick: Go toolchain with **Fiber** (web framework, verified in `apps/core/go.mod` v3.5.0) + **Bun ORM** (decided per TKT-026 for querying with core-CLI-owned migrations; not yet in `go.mod` — `pgx` is wired directly today), OpenBao and NATS clients (to add; env + health-check shape today: `NATS_URL`, `OPENBAO_ADDR`), OTel SDK; static binaries in self-hosted images. Why: owns data, authority, business logic, payments per letter; Fiber gives Express-like ergonomics over stdlib `net/http` with high performance; Bun ORM fits Percona + pg_tde volumes with explicit envelope discipline; static binaries simplify images.
+- Resilience: `sony/gobreaker` (circuit breaker, MIT), `cenk/backoff` (retry with exponential backoff, MIT), `golang.org/x/time/rate` (token-bucket rate limiting, BSD-3-Clause stdlib). Why: explicit failure modes; composable with stdlib `net/http`; no magic middleware. Recommended, not yet wired: none are direct deps in `apps/core/go.mod` yet.
+- Logging: **Option A (current):** `zap` (MIT) — verified in `apps/core/go.mod` v1.28.0 and used throughout `apps/core/internal/server/server.go`. **Option B (alternative):** `log/slog` (stdlib) — no extra deps, OTel-compatible. Pick `slog` only if the extra dependency must go.
 - Versions: `go.mod`/`go.sum` pinned with Renovate; hard pins only where verified. Rejected: managed-database-only drivers (no self-hosted story).
 
 ### Web client (already chosen, not a runtime letter)
@@ -73,7 +75,7 @@ Repo reality: `@csprng/web` (Next.js) + `@csprng/web-e2e` (Playwright) exist; CS
 
 ### Gateway
 
-- Pick: Caddy (self-hosted container, automatic LAN TLS) in front of the N gateway. Why: one binary covers TLS plus reverse proxy in the compose/k3s mirror; no hosted load balancer needed.
+- Pick: Caddy (self-hosted container, recommended; automatic LAN TLS unproven here — no Caddy or ingress manifests in the dev overlay yet) in front of the N gateway. Why: one binary covers TLS plus reverse proxy in the k3d/Kustomize mirror; no hosted load balancer needed.
 - Versions: container digest-pinned with Renovate. **Deferred to ADR-001:** gateway placement (edge vs NestJS alone). Rejected: hosted edge/CDN gateways (violates constraint).
 
 ### Identity (OPAQUE-first, Keycloak second)
@@ -83,7 +85,7 @@ Repo reality: `@csprng/web` (Next.js) + `@csprng/web-e2e` (Playwright) exist; CS
 
 ### RTC and media (MediaSoup + coturn)
 
-- Pick: self-hosted MediaSoup SFU plus coturn for TURN, media never stored server-side. Why: already-chosen pair keeps realtime media on-prem under L1; coturn covers NAT traversal the mirror can reproduce.
+- Pick: self-hosted MediaSoup SFU plus coturn for TURN, media never stored server-side. Why: recommended pair keeps realtime media on-prem under L1; coturn covers NAT traversal the mirror can reproduce. Recommendation, not yet chosen: no SFU runs in the dev overlay yet, and [operations](./operations.md) §1–2 plus [crypto-layers](./crypto-layers.md) §5 name LiveKit with coturn instead — ADR-001 decides the SFU.
 - Versions: container digest-pinned with Renovate. Rejected: hosted video APIs (media path leaves the boundary); no hosted TURN is used.
 
 ### Data (Percona Server for PostgreSQL + pg_tde + extensions)
@@ -100,16 +102,16 @@ Repo reality: `@csprng/web` (Next.js) + `@csprng/web-e2e` (Playwright) exist; CS
 
 ### Durable workflows (Temporal — chosen)
 
-- Pick: self-hosted Temporal (server plus workers in compose/k3s) for sagas with compensation (booking → payment → session → payout); NATS JetStream stays the lightweight path (reminders, slot-hold expiry, retry backoff) with no new infra. Why: most proven durable-execution system at saga scale; first-class SDKs for Go, Python, and TS plus .NET for CS ops tooling; versioning plus Web UI cut saga-debug cost. History-privacy constraint: workflow histories persist payloads, retries, and sleeps, so histories carry opaque envelopes only (never plaintext PII/session content), scoped by `kid`, with retention purge enforced — Temporal's full-payload defaults must be overridden, and the purge is proven by spike, not assumed.
-- Versions: server/worker container digest-pinned with Renovate; SDK versions coordinated per-ecosystem lockfiles (Go/Python/TS/.NET); mirror profile adds Postgres (plus optional Elasticsearch for visibility). **Deferred to a dedicated durable-execution ADR (suggested ADR-002):** namespaces, history encryption/retention-purge proof, worker topology, versioning policy. Rejected: Temporal Cloud (hosted control plane violates self-hosted constraint); Restate-first (lighter but younger, thinner SDK/task-queue ecosystem); Hatchet-as-primary (simpler, less proven for payment-grade sagas); Windmill-as-saga-core (ops-script shaped; stays recommended for cron/AI pipelines); queues-only (no compensation/durability).
+- Pick: self-hosted Temporal (server plus workers in the k3d/Kustomize mirror) for sagas with compensation (booking → payment → session → payout); NATS JetStream stays the lightweight path (reminders, slot-hold expiry, retry backoff) with no new infra. Why: most proven durable-execution system at saga scale; first-class SDKs for Go, Python, and TS plus .NET for CS ops tooling; versioning plus Web UI cut saga-debug cost. History-privacy constraint: workflow histories persist payloads, retries, and sleeps, so histories carry opaque envelopes only (never plaintext PII/session content), scoped by `kid`, with retention purge enforced — Temporal's full-payload defaults must be overridden, and the purge is proven by spike, not assumed.
+- Versions: server/worker container digest-pinned with Renovate; SDK versions coordinated per-ecosystem lockfiles (Go/Python/TS/.NET); mirror profile adds Postgres (plus optional Elasticsearch for visibility). **Construction detail in ADR-002** (accepted 2026-09-06): namespaces, worker topology, versioning policy decided there; history-encryption/retention-purge proof plus the remaining ADR-002 §Deferred items still to come. Rejected: Temporal Cloud (hosted control plane violates self-hosted constraint); Restate-first (lighter but younger, thinner SDK/task-queue ecosystem); Hatchet-as-primary (simpler, less proven for payment-grade sagas); Windmill-as-saga-core (ops-script shaped; stays recommended for cron/AI pipelines); queues-only (no compensation/durability).
 
-Per-runtime SDK mapping (all first-class and self-hosted; versions coordinated per-ecosystem lockfiles, majors aligned by the ADR-002 matrix when it lands):
+Per-runtime SDK mapping (all first-class and self-hosted; versions coordinated per-ecosystem lockfiles, majors aligned by the ADR-002 matrix):
 
 - Go (`G` owns sagas): `go.temporal.io/sdk` — workflow/activity workers plus `testsuite` (testify) time-skipping unit tests plus `temporal` CLI for ops. Why: compensation executes where the data and authority live.
 - Python (`P` AI steps): `temporalio` SDK (asyncio) — workers plus sandbox plus pytest time-skipping plugin for deterministic AI-step tests. Constrained to consented artifacts by the disclosure boundary.
 - TypeScript (`N` gateway orchestration): `@temporalio/workflow` + `@temporalio/client` + `@temporalio/worker` + `@temporalio/testing` (time-skipping test server). Why: gateway-spawned sagas stay typed end to end.
 - .NET (`CS` ops tooling): Temporal `.NET` SDK with `Microsoft.Extensions.Hosting` worker hosting plus xUnit workflow tests. Why: the only SDK covering the ops runtime; keeps runbook automation inside durable execution.
-- Rust (`R` RT plane): Temporal SDK available — `temporal-rs` (official, Apache-2.0). R can participate in sagas directly; stays on NATS JetStream for signaling; Temporal via G/N-facing edges only, never on the media path.
+- Rust (`R` RT plane): no Temporal worker on the R path — per TKT-008 R stays on NATS JetStream for signaling (no official Rust SDK at decision time; ADR-002 covers Go/Python/TS/.NET only). `temporal-rs` exists upstream but is unadopted here; R joins sagas via G/N-facing edges only, never on the media path.
 - Shared: self-hosted Web UI plus `temporal` CLI for visibility and ops; ephemeral-server integration tests (Testcontainers-style) in the mirror profile.
 
 ### Crypto and KMS (OpenBao Transit, SOPS/age, opaque kid)
@@ -119,13 +121,13 @@ Per-runtime SDK mapping (all first-class and self-hosted; versions coordinated p
 
 ### Observability (OTel)
 
-- Pick: OTel collector plus Prometheus/Grafana/Loki, all self-hosted; spans carry `kid` plus scope labels only. Why: already-chosen telemetry keeps traces on-prem; collector shape matches the mirror profile.
+- Pick: OTel collector plus Loki/Tempo/Mimir/Grafana, all self-hosted; spans carry `kid` plus scope labels only. Why: already-chosen telemetry keeps traces on-prem; collector shape matches the mirror profile. Per ADR-006: Mimir serves the Prometheus-compatible metrics endpoint — no standalone Prometheus runs in the dev overlay.
 - Versions: container digest-pinned with Renovate. Rejected: hosted APM vendors (trace data leaves the boundary); no hosted tracing is used.
 
 ### Contracts and CI (Buf/protobuf + OpenAPI, local runners)
 
-- Pick: Buf/protobuf for service schemas plus OpenAPI for the gateway surface, breaking-change gate in CI; self-hosted runners only. Why: already-chosen single-source contracts; local runners prove the self-hosted shape, not a vendor-hosted one.
-- Versions: `buf.lock` plus lockfiles pinned with Renovate. Rejected: hosted builders, remote cache, off-prem artifact stores (violate local-only posture); no hosted CI is used.
+- Pick: Buf/protobuf for service schemas plus OpenAPI for the gateway surface, breaking-change gate in CI; self-hosted runners only. Why: chosen single-source contract posture; local runners prove the self-hosted shape, not a vendor-hosted one. Recommendation, not yet wired: no `.proto` files or `buf.lock` in repo yet.
+- Versions: `buf.lock` when adopted plus per-ecosystem lockfiles pinned with Renovate. Rejected: hosted builders, remote cache, off-prem artifact stores (violate local-only posture); no hosted CI is used.
 
 ### Supply-chain scanning (CycloneDX + Sigstore + Renovate)
 
@@ -134,31 +136,31 @@ Per-runtime SDK mapping (all first-class and self-hosted; versions coordinated p
 
 ### Deployment & Infra
 
-- **Container orchestration:** Kubernetes (k8s) or K3s for lightweight single-node edge; both Apache-2.0, self-hosted only. Why: industry standard for container orchestration; k3s for resource-constrained or single-node deployments.
+- **Container orchestration:** Kubernetes (k8s) or K3s for lightweight single-node edge; both Apache-2.0, self-hosted only. Why: industry standard for container orchestration; dev runs k3s via k3d, wider prod substrate undecided.
 - **Local cluster:** k3d for development (k3s in Docker). Why: fast startup, multi-node simulation, built-in registry. Lens or Kubernetes Dashboard for GUI.
-- **Package management:** Helm (secondary use only for complex third-party charts). Why: templated deployments with values override; used when Kustomize isn't sufficient.
+- **Package management:** Helm (vendoring only: `helm template` to refresh committed static manifests; never invoked in the dev loop). Why: renders complex third-party charts to reviewable YAML; dev applies Kustomize only. Refresh procedure with chart pins, images, and regen commands lives in `infrastructure/kustomize/infra/README.md`.
 - **Container runtime:** Docker with Buildx for multi-platform builds. Why: builds and runs containers in the mirror profile and CI; Buildx produces linux/amd64 + arm64 images.
-- **GitOps:** ArgoCD. Why: declarative GitOps for Kubernetes; syncs cluster state from Git; self-hosted.
-- **Config management:** Kustomize (primary) for Kubernetes-native overlays; no templating, pure patch composition. Helm (secondary) for complex third-party charts only. Why: Kustomize is kubectl-built-in, GitOps-friendly, simpler for platform-generated configs.
-- **Local development:** Tilt for live reload across multiple services. Why: unified logs, port forwards, live update without rebuilding images; GitOps-style.
-- **VM/image building:** Packer. Why: builds golden images for VMs and cloud instances; reproducible, versioned. MPL-2.0 weak copyleft — used unmodified only.
-- **Object storage:** SeaweedFS (recommended). Why: S3-compatible, Apache-2.0, self-hosted, scalable. Alternative: Garage (AGPL-3.0, waiver-needed).
-- **Infrastructure as Code:** OpenTofu (Terraform fork). Why: Linux-2-Clause license; AGPL-compatible; drop-in Terraform replacement. **Rejected:** Terraform (BSL 1.1 — same issue as Vault).
-- **Web server/reverse proxy:** Caddy (recommended) or nginx. Why: Caddy handles TLS automatically; nginx for high-traffic static file serving.
+- **GitOps:** ArgoCD (recommended; not in the dev loop — dev deploys via Kustomize through `setup-local.sh` and Tilt). Why: declarative GitOps for Kubernetes; syncs cluster state from Git; self-hosted.
+- **Config management:** Kustomize (sole deployer for dev, incl. infra) for Kubernetes-native overlays; no templating, pure patch composition. Helm (secondary) for production charts only. Why: Kustomize is kubectl-built-in, GitOps-friendly, simpler for platform-generated configs.
+- **Local development:** Tilt in `fullstack` (default: watch-builds runtime images into k8s) or `infra-only` (infra in k8s, apps natively on the host via `apps/*/scripts/dev.sh`, Tilt-supervised) modes. Why: unified logs, port forwards, live update without rebuilding images; GitOps-style. `setup-local.sh` provisions the cluster plus infra overlay and hands off to Tilt — `--infra-only` selects the Tilt mode (provisioning identical either way); dev always runs through Tilt.
+- **VM/image building:** Packer (recommended; no image builds in repo yet). Why: builds golden images for VMs and cloud instances; reproducible, versioned. MPL-2.0 weak copyleft — used unmodified only.
+- **Object storage:** SeaweedFS (recommended, decided by ADR-010). Why: S3-compatible, Apache-2.0, self-hosted, scalable. Alternative: Garage (AGPL-3.0, waiver-needed).
+- **Infrastructure as Code:** OpenTofu (recommended for prod-grade IaC; dev provisions via `setup-local.sh` plus Kustomize). Why: Linux-2-Clause license; AGPL-compatible; drop-in Terraform replacement. **Rejected:** Terraform (BSL 1.1 — same issue as Vault).
+- **Web server/reverse proxy:** Caddy (recommended) or nginx (recommended; neither in the dev overlay yet — edge choice deferred with gateway placement to ADR-001). Why: Caddy handles TLS automatically; nginx for high-traffic static file serving.
 
 ### Shared vs gated
 
 Rule: shared describes topology (one substrate, many runtimes); gated describes access (per-tenant, per-scope, per-consent enforcement). Every shared substrate below is also gated — shared never implies cross-tenant visibility.
 
-| Infra                             | Shared across                                                                        | Gated by                                                                                                                                    |
-| --------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Caddy edge                        | all inbound clients and white-label domains                                          | per-tenant domain + mTLS edge policy; terminates TLS only, never inspects payload                                                           |
-| Keycloak                          | all runtimes (OIDC/RBAC)                                                             | realm per tenant; roles; short-lived tokens                                                                                                 |
-| MediaSoup + coturn                | R signaling plus client media                                                        | per-session tokens; E2EE media stays opaque to the SFU, never stored                                                                        |
-| Percona + pg_tde + AGE + pgvector | G domain data, Temporal persistence, Keycloak backend, vector search, relation graph | schema-per-tenant (each tenant has own Postgres schema); TDE is stolen-disk cover only; AGE uses per-tenant named graphs                    |
-| NATS + mTLS (+ JetStream)         | G/N/R service traffic, scheduled delivery                                            | mTLS service identities; subject-level authorization; no session keys ever on the bus                                                       |
-| OpenBao Transit + SOPS/age        | G envelopes, platform secrets                                                        | per-`kid` exact-prefix authorization; non-exportable KEKs; dual-control ceremonies                                                          |
-| OTel + Prom/Grafana/Loki          | all runtimes emit telemetry                                                          | `kid` plus scope labels only — no key bytes, wrapped DEKs, blind-index values, or plaintext PII; UI access behind Keycloak RBAC             |
-| Temporal cluster + workers        | G/N/P/.NET saga workers                                                              | tenant namespaces (ADR-002 to confirm); worker identity exact-`kid`-prefix; history purge enforced; Web UI/CLI via Keycloak RBAC plus audit |
-| Buf/OpenAPI + CI runners          | all runtimes (contracts)                                                             | breaking-change gate on schema diff; self-hosted runners only                                                                               |
-| SBOM + scanners                   | all ecosystems                                                                       | signature-verification gate for consented artifact pulls (deferred detail)                                                                  |
+| Infra                                                                    | Shared across                                                                        | Gated by                                                                                                                                                                       |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Caddy edge (recommended)                                                 | all inbound clients and white-label domains                                          | per-tenant domain + mTLS edge policy; terminates TLS only, never inspects payload                                                                                              |
+| Keycloak                                                                 | all runtimes (OIDC/RBAC)                                                             | realm per B1 platform with tenant roles via groups/attributes (per `rbac-rls.md` §2.3); short-lived tokens                                                                     |
+| RTC SFU + coturn (SFU recommended; ADR-001 decides MediaSoup vs LiveKit) | R signaling plus client media                                                        | per-session tokens; E2EE media stays opaque to the SFU, never stored                                                                                                           |
+| Percona + pg_tde + AGE + pgvector                                        | G domain data, Temporal persistence, Keycloak backend, vector search, relation graph | schema-per-tenant (each tenant has own Postgres schema); TDE is stolen-disk cover only; AGE uses per-tenant named graphs                                                       |
+| NATS + mTLS (+ JetStream)                                                | G/N/R service traffic, scheduled delivery                                            | mTLS service identities; subject-level authorization; no session keys ever on the bus                                                                                          |
+| OpenBao Transit + SOPS/age                                               | G envelopes, platform secrets                                                        | per-`kid` exact-prefix authorization; non-exportable KEKs; dual-control ceremonies                                                                                             |
+| OTel + Loki/Tempo/Mimir/Grafana                                          | all runtimes emit telemetry                                                          | `kid` plus scope labels only — no key bytes, wrapped DEKs, blind-index values, or plaintext PII; UI access behind Keycloak RBAC                                                |
+| Temporal cluster + workers                                               | G/N/P/.NET saga workers                                                              | purpose namespaces per ADR-002 (`csprng-saga`/`-onboarding`/`-ops`/`-ai`); worker identity exact-`kid`-prefix; history purge enforced; Web UI/CLI via Keycloak RBAC plus audit |
+| Buf/OpenAPI + CI runners                                                 | all runtimes (contracts)                                                             | breaking-change gate on schema diff; self-hosted runners only                                                                                                                  |
+| SBOM + scanners                                                          | all ecosystems                                                                       | signature-verification gate for consented artifact pulls (deferred detail)                                                                                                     |

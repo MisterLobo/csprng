@@ -1,0 +1,287 @@
+apiVersion: v1
+kind: ServiceAccount
+automountServiceAccountToken: false
+metadata:
+  labels:
+    helm.sh/chart: grafana-8.5.1
+    app.kubernetes.io/name: grafana
+    app.kubernetes.io/instance: grafana
+    app.kubernetes.io/version: '11.2.0'
+    app.kubernetes.io/managed-by: Helm
+  name: grafana
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana
+
+  labels:
+    helm.sh/chart: grafana-8.5.1
+    app.kubernetes.io/name: grafana
+    app.kubernetes.io/instance: grafana
+    app.kubernetes.io/version: '11.2.0'
+    app.kubernetes.io/managed-by: Helm
+data:
+  grafana.ini: |
+    [analytics]
+    check_for_updates = true
+    [grafana_net]
+    url = https://grafana.net
+    [log]
+    mode = console
+    [paths]
+    data = /var/lib/grafana/
+    logs = /var/log/grafana
+    plugins = /var/lib/grafana/plugins
+    provisioning = /etc/grafana/provisioning
+    [server]
+    domain = ''
+  datasources.yaml: |
+    apiVersion: 1
+    datasources:
+    - access: proxy
+      editable: false
+      isDefault: false
+      name: Loki
+      type: loki
+      uid: loki
+      url: http://loki:3100
+    - access: proxy
+      editable: false
+      isDefault: false
+      name: Tempo
+      type: tempo
+      uid: tempo
+      url: http://tempo:3100
+    - access: proxy
+      editable: false
+      isDefault: true
+      jsonData:
+        httpMethod: POST
+      name: Mimir
+      type: prometheus
+      uid: mimir
+      url: http://mimir:8080/prometheus
+  dashboardproviders.yaml: |
+    apiVersion: 1
+    providers:
+    - folder: CSPRNG
+      name: csprng
+      options:
+        path: /var/lib/grafana/dashboards/csprng
+      type: file
+  download_dashboards.sh: |
+    #!/usr/bin/env sh
+    set -euf
+    mkdir -p /var/lib/grafana/dashboards/csprng
+
+    curl -skf \
+    --connect-timeout 60 \
+    --max-time 60 \
+    -H "Accept: application/json" \
+    -H "Content-Type: application/json;charset=UTF-8" \
+      "https://grafana.com/api/dashboards/15195/revisions/1/download" \
+      | sed '/-- .* --/! s/"datasource":.*,/"datasource": "Loki",/g' \
+    > "/var/lib/grafana/dashboards/csprng/logs.json"
+      
+    curl -skf \
+    --connect-timeout 60 \
+    --max-time 60 \
+    -H "Accept: application/json" \
+    -H "Content-Type: application/json;charset=UTF-8" \
+      "https://grafana.com/api/dashboards/15101/revisions/1/download" \
+      | sed '/-- .* --/! s/"datasource":.*,/"datasource": "Mimir",/g' \
+    > "/var/lib/grafana/dashboards/csprng/metrics.json"
+      
+    curl -skf \
+    --connect-timeout 60 \
+    --max-time 60 \
+    -H "Accept: application/json" \
+    -H "Content-Type: application/json;charset=UTF-8" \
+      "https://grafana.com/api/dashboards/15545/revisions/1/download" \
+      | sed '/-- .* --/! s/"datasource":.*,/"datasource": "Tempo",/g' \
+    > "/var/lib/grafana/dashboards/csprng/traces.json"
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboards-csprng
+
+  labels:
+    helm.sh/chart: grafana-8.5.1
+    app.kubernetes.io/name: grafana
+    app.kubernetes.io/instance: grafana
+    app.kubernetes.io/version: '11.2.0'
+    app.kubernetes.io/managed-by: Helm
+    dashboard-provider: csprng
+data: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+
+  labels:
+    helm.sh/chart: grafana-8.5.1
+    app.kubernetes.io/name: grafana
+    app.kubernetes.io/instance: grafana
+    app.kubernetes.io/version: '11.2.0'
+    app.kubernetes.io/managed-by: Helm
+spec:
+  type: ClusterIP
+  ports:
+    - name: service
+      port: 80
+      protocol: TCP
+      targetPort: 3000
+  selector:
+    app.kubernetes.io/name: grafana
+    app.kubernetes.io/instance: grafana
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+
+  labels:
+    helm.sh/chart: grafana-8.5.1
+    app.kubernetes.io/name: grafana
+    app.kubernetes.io/instance: grafana
+    app.kubernetes.io/version: '11.2.0'
+    app.kubernetes.io/managed-by: Helm
+spec:
+  replicas: 1
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+      app.kubernetes.io/instance: grafana
+  strategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: grafana
+        app.kubernetes.io/instance: grafana
+      annotations:
+        checksum/config: bfc5238acd64a22554fa31edcc59405ca9655f21712a4a3d9f83dab17f299591
+        checksum/dashboards-json-config: c2f580d7f0caa1b355bed36fe8d742f03788c44c6a30ba254050cc30ba998214
+        checksum/sc-dashboard-provider-config: e70bf6a851099d385178a76de9757bb0bef8299da6d8443602590e44f05fdf24
+        kubectl.kubernetes.io/default-container: grafana
+    spec:
+      serviceAccountName: grafana
+      automountServiceAccountToken: true
+      securityContext:
+        fsGroup: 472
+        runAsGroup: 472
+        runAsNonRoot: true
+        runAsUser: 472
+      initContainers:
+        - name: download-dashboards
+          image: 'docker.io/curlimages/curl:7.85.0'
+          imagePullPolicy: IfNotPresent
+          command: ['/bin/sh']
+          args:
+            [
+              '-c',
+              'mkdir -p /var/lib/grafana/dashboards/default && /bin/sh -x /etc/grafana/download_dashboards.sh',
+            ]
+          env:
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: config
+              mountPath: '/etc/grafana/download_dashboards.sh'
+              subPath: download_dashboards.sh
+            - name: storage
+              mountPath: '/var/lib/grafana'
+      enableServiceLinks: true
+      containers:
+        - name: grafana
+          image: 'docker.io/grafana/grafana:11.2.0'
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: config
+              mountPath: '/etc/grafana/grafana.ini'
+              subPath: grafana.ini
+            - name: storage
+              mountPath: '/var/lib/grafana'
+            - name: config
+              mountPath: '/etc/grafana/provisioning/datasources/datasources.yaml'
+              subPath: 'datasources.yaml'
+            - name: config
+              mountPath: '/etc/grafana/provisioning/dashboards/dashboardproviders.yaml'
+              subPath: 'dashboardproviders.yaml'
+          ports:
+            - name: grafana
+              containerPort: 3000
+              protocol: TCP
+            - name: gossip-tcp
+              containerPort: 9094
+              protocol: TCP
+            - name: gossip-udp
+              containerPort: 9094
+              protocol: UDP
+          env:
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: GF_SECURITY_ADMIN_USER
+              valueFrom:
+                secretKeyRef:
+                  name: grafana-admin
+                  key: admin-user
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: grafana-admin
+                  key: admin-password
+            - name: GF_PATHS_DATA
+              value: /var/lib/grafana/
+            - name: GF_PATHS_LOGS
+              value: /var/log/grafana
+            - name: GF_PATHS_PLUGINS
+              value: /var/lib/grafana/plugins
+            - name: GF_PATHS_PROVISIONING
+              value: /etc/grafana/provisioning
+          livenessProbe:
+            failureThreshold: 10
+            httpGet:
+              path: /api/health
+              port: 3000
+            initialDelaySeconds: 60
+            timeoutSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 3000
+          resources:
+            limits:
+              cpu: 500m
+              memory: 512Mi
+            requests:
+              cpu: 50m
+              memory: 128Mi
+      volumes:
+        - name: config
+          configMap:
+            name: grafana
+        - name: dashboards-csprng
+          configMap:
+            name: grafana-dashboards-csprng
+        - name: storage
+          emptyDir: {}
