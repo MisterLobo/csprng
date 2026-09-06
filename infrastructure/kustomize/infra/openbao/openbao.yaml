@@ -6,9 +6,10 @@ metadata:
     app: openbao
     runtime: infra
 ---
-# OpenBao dev server: single-node, in-memory, auto-unsealed with auto-TLS.
-# Dev only — restarts lose all stored secrets. The root token and TLS cert
-# are printed to the container log on startup.
+# OpenBao dev server: single-node, in-memory, auto-unsealed with TLS.
+# Dev only — restarts lose all stored secrets. The root token and CA cert
+# are printed to the container log on startup. The CA is also saved to a
+# secret (openbao-ca) so apps can fetch it reliably.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -38,7 +39,7 @@ spec:
             - name: VAULT_API_ADDR
               value: 'https://127.0.0.1:8200'
             - name: VAULT_LICENSE
-              value: '' # not required for dev
+              value: ''
           args:
             - server
             - -dev

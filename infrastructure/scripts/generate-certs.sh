@@ -49,11 +49,11 @@ openssl req -x509 -new -nodes -sha256 \
     -days 365
 
 # ---------------------------------------------------------------------------
-# Per-service server + optional client certs
-# ---------------------------------------------------------------------------
+# Per-service server + optional client certs.
+# openbao is excluded — it uses -dev-tls which auto-generates its own CA/certs.
 OPENSSL_EXT_FILE="$CERTS_DIR/openssl-exts.cnf"
 
-for service in postgres nats valkey openbao; do
+for service in postgres nats valkey; do
     echo "[certgen] Generating $service server cert..."
 
     # Write per-service SAN extension config (openssl req -addext is not portable)
@@ -111,9 +111,10 @@ kubectl create secret generic tls-ca \
     --dry-run=client -o yaml | kubectl apply -f - || true
 
 # Per-service secrets: server cert + key (+ client cert/key + CA if mTLS).
+# openbao excluded — uses -dev-tls auto-generated certs.
 # Use `generic` type (not `tls`) since TLS type only accepts tls.crt + tls.key.
 # || true: secret may already exist from a prior run; apply is idempotent.
-for service in postgres nats valkey openbao; do
+for service in postgres nats valkey; do
     echo "[certgen]   Creating ${service}-tls..."
     svc_key="$CERTS_DIR/${service}.key"
     svc_crt="$CERTS_DIR/${service}.crt"
