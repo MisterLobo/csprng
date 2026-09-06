@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tenant Onboarding - Step 1: Organization (Mobile)</title>
+    <style>
+      /* CSS Variables */
+      :root {
+        --color-primary-600: #667eea;
+        --color-primary-700: #764ba2;
+        --color-gray-50: #f9fafb;
+        --color-gray-100: #f3f4f6;
+        --color-gray-200: #e5e7eb;
+        --color-gray-300: #d1d5db;
+        --color-gray-400: #9ca3af;
+        --color-gray-500: #6b7280;
+        --color-gray-600: #4b5563;
+        --color-gray-700: #374151;
+        --color-gray-800: #1f2937;
+        --color-gray-900: #111827;
+        --color-success: #10b981;
+        --color-warning: #f59e0b;
+        --color-error: #ef4444;
+      }
+
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background: var(--color-gray-50);
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+      }
+      .container {
+        background: #fff;
+        min-height: 100vh;
+      }
+      .header {
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600) 0%,
+          var(--color-primary-700) 100%
+        );
+        color: white;
+        padding: 20px 16px;
+      }
+      .header h1 {
+        font-size: 20px;
+        margin-bottom: 4px;
+      }
+      .header p {
+        font-size: 14px;
+        opacity: 0.9;
+      }
+      .steps {
+        display: flex;
+        padding: 16px;
+        background: var(--color-gray-50);
+        border-bottom: 1px solid var(--color-gray-200);
+      }
+      .step {
+        flex: 1;
+        text-align: center;
+        position: relative;
+      }
+      .step::after {
+        content: '';
+        position: absolute;
+        top: 10px;
+        right: -50%;
+        width: 100%;
+        height: 2px;
+        background: var(--color-gray-300);
+      }
+      .step:last-child::after {
+        display: none;
+      }
+      .step.done::after {
+        background: var(--color-primary-600);
+      }
+      .step.active .step-num {
+        background: var(--color-primary-600);
+        color: white;
+      }
+      .step.done .step-num {
+        background: var(--color-primary-600);
+        color: white;
+      }
+      .step-num {
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        background: var(--color-gray-300);
+        color: var(--color-gray-600);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 12px;
+        font-weight: 600;
+        margin-bottom: 4px;
+      }
+      .step-label {
+        font-size: 11px;
+        color: var(--color-gray-500);
+      }
+      .step.active .step-label {
+        color: var(--color-primary-600);
+        font-weight: 500;
+      }
+      .form-body {
+        padding: 20px 16px;
+      }
+      .form-group {
+        margin-bottom: 20px;
+      }
+      label {
+        display: block;
+        font-size: 14px;
+        font-weight: 500;
+        color: var(--color-gray-800);
+        margin-bottom: 8px;
+      }
+      input,
+      select {
+        width: 100%;
+        min-height: 44px;
+        padding: 12px 16px;
+        border: 1px solid var(--color-gray-300);
+        border-radius: 8px;
+        font-size: 16px;
+        transition: border-color 0.2s;
+      }
+      input:focus,
+      select:focus {
+        outline: none;
+        border-color: var(--color-primary-600);
+      }
+      .help-text {
+        font-size: 12px;
+        color: var(--color-gray-500);
+        margin-top: 6px;
+      }
+      .industry-chips {
+        display: flex;
+        gap: 8px;
+        overflow-x: auto;
+        padding: 4px 0;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+      }
+      .industry-chips::-webkit-scrollbar {
+        display: none;
+      }
+      .industry-chip {
+        flex-shrink: 0;
+        min-height: 44px;
+        padding: 12px 16px;
+        border: 1px solid var(--color-gray-300);
+        border-radius: 22px;
+        text-align: center;
+        cursor: pointer;
+        font-size: 14px;
+        transition: all 0.2s;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .industry-chip:hover {
+        border-color: var(--color-primary-600);
+      }
+      .industry-chip.selected {
+        border-color: var(--color-primary-600);
+        background: var(--color-primary-600);
+        color: white;
+      }
+      .btn {
+        min-height: 44px;
+        padding: 14px 24px;
+        border-radius: 8px;
+        font-size: 16px;
+        font-weight: 600;
+        cursor: pointer;
+        border: none;
+        width: 100%;
+      }
+      .btn-primary {
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600) 0%,
+          var(--color-primary-700) 100%
+        );
+        color: white;
+      }
+      .btn-primary:hover {
+        opacity: 0.95;
+      }
+      .form-row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+      @media (max-width: 400px) {
+        .form-row {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <div class="header">
+        <h1>Set Up Your Organization</h1>
+        <p>Create your platform tenant</p>
+      </div>
+
+      <div class="steps">
+        <div class="step active">
+          <div class="step-num">1</div>
+          <div class="step-label">Organization</div>
+        </div>
+        <div class="step">
+          <div class="step-num">2</div>
+          <div class="step-label">Team</div>
+        </div>
+        <div class="step">
+          <div class="step-num">3</div>
+          <div class="step-label">Billing</div>
+        </div>
+        <div class="step">
+          <div class="step-num">4</div>
+          <div class="step-label">Complete</div>
+        </div>
+      </div>
+
+      <div class="form-body">
+        <div class="form-group">
+          <label>Organization Name</label>
+          <input type="text" placeholder="Acme Tutoring Co." />
+          <div class="help-text">This appears on your booking page</div>
+        </div>
+
+        <div class="form-group">
+          <label>Industry</label>
+          <div class="industry-chips">
+            <div class="industry-chip selected">Tutoring</div>
+            <div class="industry-chip">Consulting</div>
+            <div class="industry-chip">Legal</div>
+            <div class="industry-chip">Coaching</div>
+            <div class="industry-chip">Healthcare</div>
+            <div class="industry-chip">Other</div>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label>Timezone</label>
+            <select>
+              <option>America/New_York</option>
+              <option>America/Chicago</option>
+              <option>America/Denver</option>
+              <option>America/Los_Angeles</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Currency</label>
+            <select>
+              <option>USD ($)</option>
+              <option>EUR (€)</option>
+              <option>GBP (£)</option>
+              <option>CAD ($)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Website</label>
+          <input type="url" placeholder="https://acmetutoring.com" />
+        </div>
+
+        <button class="btn btn-primary">Continue →</button>
+      </div>
+    </div>
+  </body>
+</html>

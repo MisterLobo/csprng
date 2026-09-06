@@ -5,6 +5,25 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Tenant Onboarding - Step 3: Billing</title>
     <style>
+      /* CSS Variables */
+      :root {
+        --color-primary-600: #667eea;
+        --color-primary-700: #764ba2;
+        --color-gray-50: #f9fafb;
+        --color-gray-100: #f3f4f6;
+        --color-gray-200: #e5e7eb;
+        --color-gray-300: #d1d5db;
+        --color-gray-400: #9ca3af;
+        --color-gray-500: #6b7280;
+        --color-gray-600: #4b5563;
+        --color-gray-700: #374151;
+        --color-gray-800: #1f2937;
+        --color-gray-900: #111827;
+        --color-success: #10b981;
+        --color-warning: #f59e0b;
+        --color-error: #ef4444;
+      }
+
       * {
         box-sizing: border-box;
         margin: 0;
@@ -13,7 +32,7 @@
       body {
         font-family:
           -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-        background: #f5f5f5;
+        background: var(--color-gray-100);
         min-height: 100vh;
         display: flex;
         flex-direction: column;
@@ -27,7 +46,11 @@
         overflow: hidden;
       }
       .header {
-        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600) 0%,
+          var(--color-primary-700) 100%
+        );
         color: white;
         padding: 24px 32px;
       }
@@ -42,8 +65,8 @@
       .steps {
         display: flex;
         padding: 20px 32px;
-        background: #fafafa;
-        border-bottom: 1px solid #eee;
+        background: var(--color-gray-50);
+        border-bottom: 1px solid var(--color-gray-200);
       }
       .step {
         flex: 1;
@@ -57,25 +80,25 @@
         right: -50%;
         width: 100%;
         height: 2px;
-        background: #ddd;
+        background: var(--color-gray-300);
       }
       .step.done::after {
-        background: #667eea;
+        background: var(--color-primary-600);
       }
       .step.active .step-num {
-        background: #667eea;
+        background: var(--color-primary-600);
         color: white;
       }
       .step.done .step-num {
-        background: #667eea;
+        background: var(--color-primary-600);
         color: white;
       }
       .step-num {
         width: 24px;
         height: 24px;
         border-radius: 50%;
-        background: #ddd;
-        color: #666;
+        background: var(--color-gray-300);
+        color: var(--color-gray-500);
         display: inline-flex;
         align-items: center;
         justify-content: center;
@@ -85,10 +108,10 @@
       }
       .step-label {
         font-size: 11px;
-        color: #888;
+        color: var(--color-gray-400);
       }
       .step.active .step-label {
-        color: #667eea;
+        color: var(--color-primary-600);
         font-weight: 500;
       }
       .form-body {
@@ -102,7 +125,7 @@
         margin-bottom: 24px;
       }
       .plan-card {
-        border: 2px solid #eee;
+        border: 2px solid var(--color-gray-200);
         border-radius: 12px;
         padding: 16px;
         text-align: center;
@@ -110,10 +133,10 @@
         transition: all 0.2s;
       }
       .plan-card:hover {
-        border-color: #667eea;
+        border-color: var(--color-primary-600);
       }
       .plan-card.selected {
-        border-color: #667eea;
+        border-color: var(--color-primary-600);
         background: #f8f8ff;
       }
       .plan-card .plan-name {
@@ -124,16 +147,16 @@
       .plan-card .plan-price {
         font-size: 24px;
         font-weight: 700;
-        color: #333;
+        color: var(--color-gray-800);
       }
       .plan-card .plan-period {
         font-size: 12px;
-        color: #888;
+        color: var(--color-gray-400);
       }
       .plan-card .plan-features {
         margin-top: 12px;
         font-size: 11px;
-        color: #666;
+        color: var(--color-gray-600);
         text-align: left;
       }
       .plan-card .plan-features li {
@@ -142,12 +165,12 @@
       }
       .plan-card .plan-features li::before {
         content: '✓';
-        color: #667eea;
+        color: var(--color-primary-600);
         margin-right: 6px;
       }
 
       .card-input {
-        border: 1px solid #ddd;
+        border: 1px solid var(--color-gray-300);
         border-radius: 8px;
         padding: 16px;
         margin-bottom: 16px;
@@ -177,23 +200,23 @@
         display: block;
         font-size: 14px;
         font-weight: 500;
-        color: #333;
+        color: var(--color-gray-800);
         margin-bottom: 8px;
       }
       input {
         width: 100%;
         padding: 12px 16px;
-        border: 1px solid #ddd;
+        border: 1px solid var(--color-gray-300);
         border-radius: 8px;
         font-size: 14px;
       }
       input:focus {
         outline: none;
-        border-color: #667eea;
+        border-color: var(--color-primary-600);
       }
       .help-text {
         font-size: 12px;
-        color: #888;
+        color: var(--color-gray-400);
         margin-top: 6px;
       }
       .secure-badge {
@@ -201,7 +224,7 @@
         align-items: center;
         gap: 6px;
         font-size: 12px;
-        color: #888;
+        color: var(--color-gray-400);
         margin-top: 8px;
       }
       .btn {
@@ -214,15 +237,19 @@
         width: 100%;
       }
       .btn-primary {
-        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600) 0%,
+          var(--color-primary-700) 100%
+        );
         color: white;
       }
       .btn-primary:hover {
         opacity: 0.95;
       }
       .btn-secondary {
-        background: #f0f0f0;
-        color: #333;
+        background: var(--color-gray-100);
+        color: var(--color-gray-700);
       }
       .btn-group {
         display: flex;
@@ -242,8 +269,8 @@
       }
       .promo-input button {
         padding: 12px 16px;
-        background: #f0f0f0;
-        border: 1px solid #ddd;
+        background: var(--color-gray-100);
+        border: 1px solid var(--color-gray-300);
         border-radius: 8px;
         cursor: pointer;
       }

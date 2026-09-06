@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** frontend, ux, onboarding
-- **Status:** done
+- **Status:** in-progress
 - **Responsible agent:** frontend-lead
 - **Created:** 2026-09-07
 - **Linked sessions:** `docs/sessions/2026-09-07.md`

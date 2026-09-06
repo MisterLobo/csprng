@@ -5,6 +5,25 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Tenant Onboarding - Complete</title>
     <style>
+      /* CSS Variables */
+      :root {
+        --color-primary-600: #667eea;
+        --color-primary-700: #764ba2;
+        --color-gray-50: #f9fafb;
+        --color-gray-100: #f3f4f6;
+        --color-gray-200: #e5e7eb;
+        --color-gray-300: #d1d5db;
+        --color-gray-400: #9ca3af;
+        --color-gray-500: #6b7280;
+        --color-gray-600: #4b5563;
+        --color-gray-700: #374151;
+        --color-gray-800: #1f2937;
+        --color-gray-900: #111827;
+        --color-success: #10b981;
+        --color-warning: #f59e0b;
+        --color-error: #ef4444;
+      }
+
       * {
         box-sizing: border-box;
         margin: 0;
@@ -13,7 +32,7 @@
       body {
         font-family:
           -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-        background: #f5f5f5;
+        background: var(--color-gray-100);
         min-height: 100vh;
         display: flex;
         flex-direction: column;
@@ -30,7 +49,11 @@
         overflow: hidden;
       }
       .success-header {
-        background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+        background: linear-gradient(
+          135deg,
+          var(--color-success) 0%,
+          #059669 100%
+        );
         color: white;
         padding: 40px;
         text-align: center;
@@ -59,7 +82,7 @@
       }
       .next-steps h2 {
         font-size: 16px;
-        color: #333;
+        color: var(--color-gray-800);
         margin-bottom: 20px;
       }
       .step-item {
@@ -73,14 +96,14 @@
       .step-num {
         width: 32px;
         height: 32px;
-        background: #f0f0f8;
+        background: var(--color-gray-100);
         border-radius: 50%;
         display: flex;
         align-items: center;
         justify-content: center;
         font-size: 14px;
         font-weight: 600;
-        color: #667eea;
+        color: var(--color-primary-600);
         flex-shrink: 0;
       }
       .step-content h3 {
@@ -89,7 +112,7 @@
       }
       .step-content p {
         font-size: 13px;
-        color: #888;
+        color: var(--color-gray-400);
       }
       .cta-buttons {
         padding: 0 32px 32px;
@@ -108,21 +131,25 @@
         text-decoration: none;
       }
       .btn-primary {
-        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600) 0%,
+          var(--color-primary-700) 100%
+        );
         color: white;
       }
       .btn-secondary {
-        background: #f0f0f0;
-        color: #333;
+        background: var(--color-gray-100);
+        color: var(--color-gray-700);
       }
       .share-section {
         padding: 20px 32px;
         background: #f9f9fb;
-        border-top: 1px solid #eee;
+        border-top: 1px solid var(--color-gray-200);
       }
       .share-section p {
         font-size: 13px;
-        color: #666;
+        color: var(--color-gray-600);
         margin-bottom: 12px;
       }
       .share-links {
@@ -132,11 +159,11 @@
       .share-link {
         padding: 8px 16px;
         background: white;
-        border: 1px solid #ddd;
+        border: 1px solid var(--color-gray-300);
         border-radius: 6px;
         font-size: 12px;
         text-decoration: none;
-        color: #333;
+        color: var(--color-gray-700);
       }
     </style>
   </head>
