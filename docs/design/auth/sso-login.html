@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sign In — Acme Corporation</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background: #f5f5f5;
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 40px 20px;
+      }
+      .container {
+        max-width: 440px;
+        width: 100%;
+        background: #fff;
+        border-radius: 16px;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
+        overflow: hidden;
+      }
+      .tenant-header {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        color: white;
+        padding: 32px;
+        text-align: center;
+      }
+      .tenant-logo {
+        width: 72px;
+        height: 72px;
+        background: rgba(255, 255, 255, 0.2);
+        border-radius: 16px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin: 0 auto 16px;
+        font-size: 32px;
+        font-weight: 700;
+      }
+      .tenant-header h1 {
+        font-size: 22px;
+        margin-bottom: 4px;
+      }
+      .tenant-header p {
+        font-size: 14px;
+        opacity: 0.9;
+      }
+      .sso-body {
+        padding: 32px;
+      }
+      .sso-description {
+        font-size: 14px;
+        color: #666;
+        text-align: center;
+        margin-bottom: 24px;
+        line-height: 1.5;
+      }
+      .sso-tenant-info {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        padding: 16px;
+        background: #f9f9fb;
+        border-radius: 12px;
+        margin-bottom: 24px;
+      }
+      .sso-tenant-logo {
+        width: 48px;
+        height: 48px;
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        border-radius: 10px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: white;
+        font-size: 20px;
+        font-weight: 700;
+        flex-shrink: 0;
+      }
+      .sso-tenant-details h3 {
+        font-size: 15px;
+        color: #333;
+        margin-bottom: 2px;
+      }
+      .sso-tenant-details p {
+        font-size: 13px;
+        color: #888;
+      }
+      .btn {
+        padding: 14px 24px;
+        border-radius: 8px;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+        border: none;
+        width: 100%;
+        text-align: center;
+        text-decoration: none;
+        display: block;
+      }
+      .btn-sso {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        color: white;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+      }
+      .btn-sso:hover {
+        opacity: 0.95;
+      }
+      .btn-sso svg {
+        width: 20px;
+        height: 20px;
+      }
+      .divider {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        margin: 24px 0;
+      }
+      .divider::before,
+      .divider::after {
+        content: '';
+        flex: 1;
+        height: 1px;
+        background: #eee;
+      }
+      .divider span {
+        font-size: 12px;
+        color: #888;
+        text-transform: uppercase;
+      }
+      .standard-login {
+        text-align: center;
+      }
+      .standard-login p {
+        font-size: 14px;
+        color: #666;
+        margin-bottom: 12px;
+      }
+      .standard-login a {
+        color: #667eea;
+        text-decoration: none;
+        font-weight: 500;
+      }
+      .standard-login a:hover {
+        text-decoration: underline;
+      }
+      .privacy-banner {
+        background: #f0fdf4;
+        border: 1px solid #bbf7d0;
+        border-radius: 8px;
+        padding: 12px 16px;
+        margin-top: 24px;
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+      }
+      .privacy-banner-icon {
+        font-size: 18px;
+        flex-shrink: 0;
+        margin-top: 1px;
+      }
+      .privacy-banner-text {
+        font-size: 12px;
+        color: #166534;
+        line-height: 1.4;
+      }
+      .redirect-notice {
+        background: #fff9e6;
+        border: 1px solid #fce589;
+        border-radius: 8px;
+        padding: 12px 16px;
+        margin-bottom: 24px;
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+      }
+      .redirect-notice-icon {
+        font-size: 18px;
+        flex-shrink: 0;
+        margin-top: 1px;
+      }
+      .redirect-notice-text {
+        font-size: 12px;
+        color: #92600a;
+        line-height: 1.4;
+      }
+      @media (max-width: 480px) {
+        .container {
+          margin: 0;
+          border-radius: 0;
+          min-height: 100vh;
+        }
+        body {
+          padding: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container" role="main">
+      <div class="tenant-header">
+        <div class="tenant-logo" aria-hidden="true">AC</div>
+        <h1>Acme Corporation</h1>
+        <p>Sign in to your organization</p>
+      </div>
+
+      <div class="sso-body">
+        <p class="sso-description">
+          Your organization uses Single Sign-On (SSO) for secure authentication.
+          Click below to continue with your corporate identity provider.
+        </p>
+
+        <div class="redirect-notice" role="note" aria-label="Redirect notice">
+          <span class="redirect-notice-icon" aria-hidden="true">↪️</span>
+          <span class="redirect-notice-text">
+            You'll be redirected to your organization's identity provider
+            (Keycloak) to complete sign-in. Your credentials are never shared
+            with CSPRNG.
+          </span>
+        </div>
+
+        <div
+          class="sso-tenant-info"
+          role="region"
+          aria-label="Organization context"
+        >
+          <div class="sso-tenant-logo" aria-hidden="true">AC</div>
+          <div class="sso-tenant-details">
+            <h3>Acme Corporation</h3>
+            <p>SAML 2.0 / OIDC</p>
+          </div>
+        </div>
+
+        <button
+          class="btn btn-sso"
+          aria-label="Continue with Acme Corporation SSO"
+        >
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path
+              d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"
+            />
+          </svg>
+          Continue with Acme SSO
+        </button>
+
+        <div class="divider" role="separator" aria-hidden="true">
+          <span>or</span>
+        </div>
+
+        <div class="standard-login">
+          <p>Need to sign in with a different account?</p>
+          <a href="login.html">Sign in with email and password</a>
+        </div>
+
+        <div
+          class="privacy-banner"
+          role="note"
+          aria-label="Privacy information"
+        >
+          <span class="privacy-banner-icon" aria-hidden="true">🔐</span>
+          <span class="privacy-banner-text">
+            <strong>Enterprise security.</strong> Your sign-in is protected by
+            your organization's security policies. CSPRNG only receives your
+            verified identity, never your password.
+          </span>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>
