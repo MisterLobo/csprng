@@ -62,6 +62,14 @@ k8s_resource(
 
 k8s_resource(workload='pg-operator')
 
+# PerconaPGCluster — the actual postgres database instance managed by pg-operator.
+# Watched as 'objects' (not 'workload') so Tilt shows it in the UI without
+# requiring a matching spec.selector Workload.
+k8s_resource(
+    workload='pg-operator',
+    objects=['postgresql-pg-db'],
+)
+
 k8s_resource(
     workload='tempo',
     port_forwards='4317',
