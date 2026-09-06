@@ -121,5 +121,5 @@ kubectl get svc -n csprng -l app.kubernetes.io/name=temporal
 
 ## Follow-ups
 
-- Wire core/ai/ops workers to connect to Temporal frontend:7233 via mTLS
-- Add remaining namespaces: `csprng-saga`, `csprng-onboarding`, `csprng-ops`, `csprng-ai`
+- [ ] Wire core/ai/ops workers to connect to Temporal frontend:7233 via mTLS
+- [x] Add remaining namespaces: `csprng-saga`, `csprng-onboarding`, `csprng-ops`, `csprng-ai`
