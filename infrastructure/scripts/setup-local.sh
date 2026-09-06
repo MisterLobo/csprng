@@ -35,6 +35,8 @@ kubectl cluster-info
 echo "[3/8] Installing ingress-nginx..."
 helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
 helm repo add valkey https://valkey.io/charts 2>/dev/null || true
+helm repo add nats https://nats-io.github.io/k8s/helm/charts 2>/dev/null || true
+helm repo add openbao https://openbao.github.io/openbao-helm 2>/dev/null || true
 helm repo update
 helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx \
   --namespace ingress-nginx \
