@@ -38,12 +38,17 @@ spec:
               value: 'https://127.0.0.1:8200'
             - name: VAULT_API_ADDR
               value: 'https://127.0.0.1:8200'
+            - name: VAULT_CACERT
+              value: /tls/ca.crt
+            - name: VAULT_TLSCERT
+              value: /tls/openbao.crt
+            - name: VAULT_TLSKEY
+              value: /tls/openbao.key
             - name: VAULT_LICENSE
               value: ''
           args:
             - server
             - -dev
-            - -dev-tls
             - -dev-listen-address=0.0.0.0:8200
           ports:
             - containerPort: 8200
@@ -72,6 +77,14 @@ spec:
             limits:
               cpu: 500m
               memory: 1Gi
+          volumeMounts:
+            - name: openbao-tls
+              mountPath: /tls
+              readOnly: true
+      volumes:
+        - name: openbao-tls
+          secret:
+            secretName: openbao-tls
 ---
 apiVersion: v1
 kind: Service
