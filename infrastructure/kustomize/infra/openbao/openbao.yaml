@@ -6,9 +6,9 @@ metadata:
     app: openbao
     runtime: infra
 ---
-# OpenBao dev server: single-node, in-memory, auto-unsealed with TLS.
-# Dev only — restarts lose all stored secrets. The root token is
-# printed to the container log on startup.
+# OpenBao dev server: single-node, in-memory, auto-unsealed with auto-TLS.
+# Dev only — restarts lose all stored secrets. The root token and TLS cert
+# are printed to the container log on startup.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -39,23 +39,16 @@ spec:
               value: 'https://127.0.0.1:8200'
             - name: VAULT_LICENSE
               value: '' # not required for dev
-            - name: VAULT_TLS_CERT_FILE
-              value: /tls/openbao.crt
-            - name: VAULT_TLS_KEY_FILE
-              value: /tls/openbao.key
           args:
             - server
             - -dev
+            - -dev-tls
             - -dev-listen-address=0.0.0.0:8200
           ports:
             - containerPort: 8200
               name: https
             - containerPort: 8201
               name: http-rep
-          volumeMounts:
-            - name: openbao-tls
-              mountPath: /tls
-              readOnly: true
           livenessProbe:
             httpGet:
               path: /v1/sys/health?standbyok=true
@@ -78,10 +71,6 @@ spec:
             limits:
               cpu: 500m
               memory: 1Gi
-      volumes:
-        - name: openbao-tls
-          secret:
-            secretName: openbao-tls
 ---
 apiVersion: v1
 kind: Service
