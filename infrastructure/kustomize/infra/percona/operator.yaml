@@ -336,7 +336,6 @@ spec:
       app.kubernetes.io/name: pg-operator
       app.kubernetes.io/instance: pg-operator
       app.kubernetes.io/part-of: pg-operator
-      environment: dev
   strategy:
     type: Recreate
   template:
