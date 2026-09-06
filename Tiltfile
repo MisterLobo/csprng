@@ -22,18 +22,6 @@ if mode not in ('fullstack', 'infra-only'):
     fail('Invalid --mode=' + mode + ': must be fullstack or infra-only')
 
 # =============================================================================
-# Cluster verification
-# =============================================================================
-
-local_resource(
-    'k3d-verify',
-    cmd='k3d cluster list ' + k3d_cluster + ' 2>/dev/null | grep -q ' + k3d_cluster +
-        ' && echo "cluster OK" || { echo "Cluster not ready. Run: sudo ./infrastructure/scripts/setup-local.sh"; exit 1; }',
-    auto_init=True,
-    trigger_mode=TRIGGER_MODE_MANUAL,
-)
-
-# =============================================================================
 # Infra: Kustomize overlay (all components, no Helm in dev — TKT-038)
 # Loaded in BOTH modes: fullstack runs apps in-cluster against it, infra-only
 # runs apps natively on the host reaching it via the port-forwards below.
@@ -70,6 +58,19 @@ k8s_resource(
     workload='pgadmin',
     port_forwards='5050:80',
     resource_deps=['postgres'],
+)
+
+# Temporal (TKT-043)
+k8s_resource(
+    workload='temporal',
+    port_forwards='7233',
+    resource_deps=['postgres'],
+)
+
+k8s_resource(
+    workload='temporal-web',
+    port_forwards=['8088', '8443'],
+    resource_deps=['temporal'],
 )
 
 # =============================================================================

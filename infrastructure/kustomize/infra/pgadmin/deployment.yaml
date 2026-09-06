@@ -1,6 +1,10 @@
 # pgAdmin 4 — web-based PostgreSQL management UI for dev.
 # Connects to postgres over TLS using the postgres-tls mounted certs.
 # Access via Tilt port-forward or service clusterIP:80.
+#
+# Auto-login: PGADMIN_REPLACE_SERVERS_ON_STARTUP=true ensures servers.json is
+# reloaded every startup (no duplicates). PGPASS_FILE provides the postgres
+# password so pgadmin can connect without prompting.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -29,8 +33,24 @@ stringData:
   PGADMIN_DEFAULT_EMAIL: pgadmin@csprng.dev
   PGADMIN_DEFAULT_PASSWORD: csprng-dev-pgadmin
 ---
-# Pre-configured server list — pgAdmin reads this on startup.
-# Host uses the kubernetes service DNS so pgAdmin can reach postgres from its pod.
+# .pgpass file — provides the postgres password for server connections.
+# Format: hostname:port:database:username:password
+apiVersion: v1
+kind: Secret
+metadata:
+  name: pgadmin-pgpass
+  namespace: csprng
+  labels:
+    app: pgadmin
+    environment: dev
+type: Opaque
+stringData:
+  .pgpass: |
+    postgres.csprng.svc.cluster.local:5432:*:csprng:csprng-dev
+---
+# Pre-configured server list — pgAdmin loads this on every startup.
+# PGADMIN_REPLACE_SERVERS_ON_STARTUP=true ensures --replace is used so
+# no duplicate entries accumulate.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -67,6 +87,10 @@ metadata:
     app: pgadmin
     environment: dev
 spec:
+  # Recreate strategy required: pgadmin migrations are forward-only and
+  # destructive; old pod must stop before new one touches pgadmin4.db.
+  strategy:
+    type: Recreate
   replicas: 1
   selector:
     matchLabels:
@@ -77,11 +101,25 @@ spec:
         app: pgadmin
         environment: dev
     spec:
+      # Init container must use the same image tag as the main container
+      # (per pgadmin K8s docs: mixing tags can break schema compatibility).
+      initContainers:
+        # pgadmin4 image runs as pgadmin (5050). Fix permissions on the
+        # PVC mount so the pgadmin user can write the SQLite database.
+        - name: fix-perms
+          image: dpage/pgadmin4:9.17
+          command: ['chmod', '-R', '777', '/var/lib/pgadmin']
+          volumeMounts:
+            - name: pgadmin-data
+              mountPath: /var/lib/pgadmin
+          securityContext:
+            runAsUser: 0
+            privileged: true
       securityContext:
         fsGroup: 5050
       containers:
         - name: pgadmin
-          image: dpage/pgadmin4:8.12
+          image: dpage/pgadmin4:9.17
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 80
@@ -96,11 +134,18 @@ spec:
           env:
             - name: PGADMIN_LISTEN_PORT
               value: '80'
+            # servers.json is reloaded on every startup with --replace
             - name: PGADMIN_SERVER_JSON_FILE
               value: /var/lib/pgadmin/servers.json
+            # Replace servers on every startup (no duplicate entries)
+            - name: PGADMIN_REPLACE_SERVERS_ON_STARTUP
+              value: 'True'
             # Mount CA so pgadmin can verify postgres TLS cert
             - name: PGADMIN_POSTGRES_CA
               value: /tls/ca.crt
+            # Supply postgres password via .pgpass so pgadmin auto-connects
+            - name: PGPASS_FILE
+              value: /pgpass/.pgpass
           volumeMounts:
             - name: pgadmin-data
               mountPath: /var/lib/pgadmin
@@ -110,6 +155,9 @@ spec:
             - name: pgadmin-servers-json
               mountPath: /var/lib/pgadmin/servers.json
               subPath: servers.json
+            - name: pgadmin-pgpass
+              mountPath: /pgpass
+              readOnly: true
           resources:
             requests:
               cpu: 50m
@@ -151,6 +199,10 @@ spec:
         - name: pgadmin-servers-json
           configMap:
             name: pgadmin-servers-json
+        - name: pgadmin-pgpass
+          secret:
+            secretName: pgadmin-pgpass
+            defaultMode: 0600
 ---
 apiVersion: v1
 kind: Service

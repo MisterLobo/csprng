@@ -14,12 +14,31 @@ MTLS="${MTLS:-false}"
 # ---------------------------------------------------------------------------
 # Parse flags
 # ---------------------------------------------------------------------------
-for arg in "$@"; do
-  case $arg in
-    --mtls) MTLS=true ;;
-    *) echo "Unknown flag: $arg" >&2; exit 2 ;;
+SERVICES=""
+remaining=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --mtls) MTLS=true; shift ;;
+    --services|--services=*)
+      if [[ "$1" == *=* ]]; then
+        SERVICES="${1#*=}"
+      else
+        SERVICES="$2"
+        shift
+      fi
+      shift ;;
+    *) remaining+=("$1"); shift ;;
   esac
 done
+set -- "${remaining[@]}"
+
+# Default services if none specified
+if [ -z "$SERVICES" ]; then
+  SERVICES="postgres nats valkey"
+else
+  # Convert comma-separated to space-separated
+  SERVICES="${SERVICES//,/ }"
+fi
 
 echo "[certgen] MTLS mode: $MTLS"
 echo "[certgen] CERTS_DIR=$CERTS_DIR"
@@ -53,7 +72,7 @@ openssl req -x509 -new -nodes -sha256 \
 # openbao is excluded — it uses -dev-tls which auto-generates its own CA/certs.
 OPENSSL_EXT_FILE="$CERTS_DIR/openssl-exts.cnf"
 
-for service in postgres nats valkey; do
+for service in $SERVICES; do
     echo "[certgen] Generating $service server cert..."
 
     # Write per-service SAN extension config (openssl req -addext is not portable)
@@ -114,7 +133,7 @@ kubectl create secret generic tls-ca \
 # openbao excluded — uses -dev-tls auto-generated certs.
 # Use `generic` type (not `tls`) since TLS type only accepts tls.crt + tls.key.
 # || true: secret may already exist from a prior run; apply is idempotent.
-for service in postgres nats valkey; do
+for service in $SERVICES; do
     echo "[certgen]   Creating ${service}-tls..."
     svc_key="$CERTS_DIR/${service}.key"
     svc_crt="$CERTS_DIR/${service}.crt"
@@ -153,7 +172,7 @@ cp "$CERTS_DIR/ca.crt" "$CERTS_OUT_DIR/dev-ca.crt"
 
 # Export per-service certs + keys for apps that need direct TLS access.
 # Apps can also use the k8s secrets directly via env or volume mounts.
-for service in postgres nats valkey; do
+for service in $SERVICES; do
     cp "$CERTS_DIR/${service}.crt" "$CERTS_OUT_DIR/${service}.crt"
     cp "$CERTS_DIR/${service}.key" "$CERTS_OUT_DIR/${service}.key"
 done

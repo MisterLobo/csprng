@@ -18,6 +18,7 @@ resources:
   - nats/nats.yaml
   - openbao/openbao.yaml
   - pgadmin/deployment.yaml
+  - temporal/
 
 # TKT-040: `labels` with includeSelectors:false (NOT commonLabels) — the
 # environment marker stays on pods/services for consistency but is kept OUT
