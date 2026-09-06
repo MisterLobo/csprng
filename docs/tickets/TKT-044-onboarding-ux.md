@@ -2,7 +2,8 @@
 
 - **Type:** feature
 - **Tags:** frontend, ux, onboarding
-- **Status:** in-progress
+- **Status:** done
+- **Closed:** 2026-09-07 (commit `c9784b4`)
 - **Responsible agent:** frontend-lead
 - **Created:** 2026-09-07
 - **Linked sessions:** `docs/sessions/2026-09-07.md`
@@ -88,32 +89,35 @@ Based on ADR-011 (tenant provisioning), ADR-007 (booking engine with block-based
 
 ### Tenant Onboarding
 
-- [ ] `tenant-step1-org.html` — Org name, industry selector (tutoring/consulting/legal/coaching/healthcare/other), timezone, currency, website
-- [ ] `tenant-step2-team.html` — Invite by email, role selector (Provider/Admin), invited list with pending status
-- [ ] `tenant-step3-billing.html` — Kill Bill plan selector (Free/Pro/Enterprise), billing info capture
-- [ ] `tenant-complete.html` — Success state with next steps, tenant dashboard link
-- [ ] Mobile view for at least one tenant step (step 1 or billing)
+- [x] `tenant-step1-org.html` — Org name, industry selector (tutoring/consulting/legal/coaching/healthcare/other), timezone, currency, website ✅
+- [x] `tenant-step2-team.html` — Invite by email, role selector (Provider/Admin), invited list with pending status ✅
+- [x] `tenant-step3-billing.html` — Kill Bill plan selector (Free/Pro/Enterprise), billing info capture ✅
+- [x] `tenant-complete.html` — Success state with next steps, tenant dashboard link ✅
+- [x] `tenant-step1-mobile.html` — Mobile view for tenant step 1 ✅ (c9784b4)
+- [x] All 13 onboarding HTML files use consistent `--color-*` CSS custom properties ✅ (c9784b4)
+- [x] `provider-invite.html` — Premium upsell ("Pro Features" callout) ✅ (c9784b4)
+- [x] `client-signup.html` — Email verification notice banner ✅ (c9784b4)
 
 ### Provider Onboarding
 
-- [ ] `provider-invite.html` — Invite link landing: org name, role acceptance, initial profile capture
-- [ ] `provider-profile.html` — Display name, bio, avatar, service types, timezone
-- [ ] `provider-availability.html` — Block-based availability grid (Mon–Sun, time ranges), buffer minutes, timezone display — aligns with ADR-007 §1.1
-- [ ] `provider-availability-mobile.html` — Mobile view for block editing
+- [x] `provider-invite.html` — Invite link landing: org name, role acceptance, initial profile capture ✅ (c9784b4)
+- [x] `provider-profile.html` — Display name, bio, avatar, service types, timezone ✅
+- [x] `provider-availability.html` — Block-based availability grid (Mon–Sun, time ranges), buffer minutes, timezone display — aligns with ADR-007 §1.1 ✅
+- [x] `provider-availability-mobile.html` — Mobile view for block editing ✅
 
 ### Client Onboarding
 
-- [ ] `client-signup.html` — Email/password or SSO signup, email verification notice
-- [ ] `client-discovery.html` — Provider search/browse, provider cards with availability indicators
-- [ ] `client-booking.html` — Slot picker (day view, time slots), booking confirmation, payment deposit step
-- [ ] `client-booking-mobile.html` — Mobile booking flow
+- [x] `client-signup.html` — Email/password or SSO signup, email verification notice ✅ (c9784b4)
+- [x] `client-discovery.html` — Provider search/browse, provider cards with availability indicators ✅
+- [x] `client-booking.html` — Slot picker (day view, time slots), booking confirmation, payment deposit step ✅
+- [x] `client-booking-mobile.html` — Mobile booking flow ✅ (c9784b4)
 
 ### Cross-cutting
 
-- [ ] `docs/design/onboarding/README.md` — Flow diagram connecting all three journeys (tenant → provider → client), step numbering, navigation paths
-- [ ] All mockups use consistent CSS variables from existing design mockups (`--color-primary-600`, `--color-gray-*`, etc.)
-- [ ] All mockups include `<meta name="viewport">` for responsive behavior
-- [ ] Premium tier introduction appears on tenant step 3 (billing) and provider invite — soft upsell only, no hard block
+- [x] `docs/design/onboarding/README.md` — Flow diagram connecting all three journeys (tenant → provider → client), step numbering, navigation paths ✅
+- [x] All mockups use consistent CSS variables from existing design mockups (`--color-primary-600`, `--color-gray-*`, etc.) ✅ (c9784b4)
+- [x] All mockups include `<meta name="viewport">` for responsive behavior ✅
+- [x] Premium tier introduction appears on tenant step 3 (billing) and provider invite — soft upsell only, no hard block ✅
 
 ## Verification
 
