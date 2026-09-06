@@ -68,6 +68,7 @@ Research-only ticket, no code gates (`go vet`/tests N/A — no code changed):
 - Subagent evidence: architect slice (read architecture §§1-5, overview, module-subsystem, ADR-002/003/004/005/009), research-analyst slice (Cockburn 2005 origin + 2023–2026 guides, Go 1.25.0 from `apps/core/go.mod`, layered/hex/clean/onion table, `verify` tags on unmeasured claims), backend-lead slice (14 Go files via glob, `internal/config`, `internal/server`, `cmd/*`, TKT-018, no shell/commits).
 - No conflicts: hexagonal is intra-runtime (domain↔adapters inside G), modular monolith is inter-runtime (G/N/R/P/CS) — complementary axes.
 - Index + session updated (see below).
+- Owner commit: `8c1aead` — `docs(architecture): evaluate hexagonal adoption scoped-yes for Go core` (`Refs: TKT-028`).
 
 ## Risks / open questions
 
