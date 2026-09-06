@@ -15,7 +15,7 @@ env_files = []
 # Array of commands to run before each build
 pre_cmd = []
 # Just plain old shell command. You could use `make` as well.
-cmd = "go build -v -o ./tmp/core ./cmd/core"
+cmd = "go build -race -v -o ./tmp/core ./cmd/core"
 # Array of commands to run after ^C
 post_cmd = []
 # Binary file yields from 'cmd', will be deprecated soon, recommend using entrypoint.
@@ -77,7 +77,7 @@ rerun_delay = 500
 
 # Platform-specific build overrides
 [build.windows]
-cmd = "set DEBUG=1 && go build -v -o ./tmp/core.exe ./cmd/core"
+cmd = "set DEBUG=1 && go build -race -v -o ./tmp/core.exe ./cmd/core"
 bin = ".\\tmp\\core.exe"
 entrypoint = [".\\tmp\\core.exe"]
 

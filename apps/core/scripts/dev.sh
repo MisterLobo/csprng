@@ -6,7 +6,8 @@
 # Health endpoint: http://localhost:8080/healthz (no other service has one yet).
 # Default (nodebug live-reload): air -c .air.toml
 # Debug (Delve :8999, DEBUG=1): air -c .air.debug.toml
-# Fallback alternative: go run ./cmd/core
+# Fallback alternative: go run -race ./cmd/core
+# Note: -race needs cgo/gcc on the host (best-effort hint; no install attempted here).
 #
 # Usage:
 #   apps/core/scripts/dev.sh [--debug] [--help]
