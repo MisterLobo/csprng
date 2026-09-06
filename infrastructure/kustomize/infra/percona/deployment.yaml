@@ -41,6 +41,27 @@ spec:
       # exist when the pod starts. The TLS handshake failure (alert 40) from
       # busybox wget is a TLS-version/cipher incompatibility with the k3s API
       # server that cannot be worked around in the init container.
+      initContainers:
+        # Copy TLS certs to a writable location and fix key permissions.
+        # Secret volumes are mounted read-only by the kubelet, so we copy
+        # the files to an emptyDir and set correct perms there.
+        - name: fix-tls-perms
+          image: docker.io/percona/percona-distribution-postgresql:18.4-1
+          command:
+            - sh
+            - -c
+            - |
+              mkdir -p /tls-copy
+              cp /tls-secrets/postgres.crt /tls-secrets/ca.crt /tls-copy/
+              cp /tls-secrets/postgres.key /tls-copy/postgres.key
+              chmod 0600 /tls-copy/postgres.key
+              chmod 0644 /tls-copy/postgres.crt /tls-copy/ca.crt
+          volumeMounts:
+            - name: postgres-tls
+              mountPath: /tls-secrets
+              readOnly: true
+            - name: postgres-tls-copy
+              mountPath: /tls-copy
       containers:
         - name: postgres
           image: docker.io/percona/percona-distribution-postgresql:18.4-1
@@ -65,17 +86,16 @@ spec:
             - '-c'
             - 'ssl=on'
             - '-c'
-            - 'ssl_cert_file=/tls/postgres.crt'
+            - 'ssl_cert_file=/tls-copy/postgres.crt'
             - '-c'
-            - 'ssl_key_file=/tls/postgres.key'
+            - 'ssl_key_file=/tls-copy/postgres.key'
             - '-c'
-            - 'ssl_ca_file=/tls/ca.crt'
+            - 'ssl_ca_file=/tls-copy/ca.crt'
           volumeMounts:
             - name: postgres-data
               mountPath: /var/lib/postgresql/data
-            - name: postgres-tls
-              mountPath: /tls
-              readOnly: true
+            - name: postgres-tls-copy
+              mountPath: /tls-copy
       volumes:
         - name: postgres-data
           persistentVolumeClaim:
@@ -83,3 +103,5 @@ spec:
         - name: postgres-tls
           secret:
             secretName: postgres-tls
+        - name: postgres-tls-copy
+          emptyDir: {}

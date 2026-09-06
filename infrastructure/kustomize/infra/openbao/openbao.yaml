@@ -39,12 +39,14 @@ spec:
               value: 'https://127.0.0.1:8200'
             - name: VAULT_LICENSE
               value: '' # not required for dev
+            - name: VAULT_TLS_CERT_FILE
+              value: /tls/openbao.crt
+            - name: VAULT_TLS_KEY_FILE
+              value: /tls/openbao.key
           args:
             - server
             - -dev
             - -dev-listen-address=0.0.0.0:8200
-            - -tls-cert-file=/tls/openbao.crt
-            - -tls-key-file=/tls/openbao.key
           ports:
             - containerPort: 8200
               name: https
