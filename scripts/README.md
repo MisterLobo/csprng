@@ -10,3 +10,4 @@ Dev helper scripts (no secrets, no sudo).
   `apps/gateway/scripts/dev.sh`, `apps/web/scripts/dev.sh`,
   `apps/core/scripts/dev.sh`, `apps/signal/scripts/dev.sh`,
   `apps/ai/scripts/dev.sh`, `apps/ops/scripts/dev.sh`.
+- `Tiltfile --mode=infra` supervises these per-app scripts via `serve_cmd` (one Tilt `local_resource` per runtime); the old `native-dev-info` manual steps are retired.

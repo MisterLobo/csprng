@@ -306,42 +306,79 @@ else:
         readiness_probe=probe(http_get='/api/health', port=80, period_seconds=10),
     )
 
+    # --- Native apps on host (Tilt-supervised) ---
+    # Each serve_cmd delegates to its per-app script (single source of truth
+    # for the command, ports, and env defaults — see apps/*/scripts/dev.sh).
+    # Tilt runs serve_cmd from the Tiltfile dir, and every per-app script
+    # resolves its own APP_DIR/REPO_ROOT, so these relative paths are CWD-safe.
+    # No `deps=` file watches: air (core) / Next (web/gateway) / cargo / dotnet
+    # own in-tool reload, and a Tilt file-watch restart would fight them with
+    # double restarts — so reload stays inside the tools.
+    # resource_deps waits for data-plane infra (DB, NATS, Bao, Valkey) because
+    # app retry-against-absent-infra at boot is NOT established; observability
+    # (loki/tempo/mimir/grafana) is deliberately NOT a dep — telemetry is
+    # best-effort and must not gate app startup. (Mirrors the existing
+    # grafana <- mimir <- ... <- postgresql ordering pattern.)
+    # Readiness probe ONLY on core: /healthz:8080 is the only real native
+    # endpoint; signal/ai/ops bind nothing yet (placeholder PORTs) and
+    # gateway/web native health paths are unverified, so probes there would
+    # flap red forever. Placeholder links below are documentary until
+    # listeners land.
+    # ai has no entrypoint yet: its script exits 0-skip by default (NOT
+    # --strict), so the ai resource completes without failing `tilt up`.
+
+    print('infra mode: apps on host via per-app scripts (Tilt-supervised) — ' +
+          'gateway :3001, web :3000, core :8080/50051 (/healthz), ' +
+          'signal :8081*, ai :8082*, ops :8083* (*placeholder) | ' +
+          'Grafana http://localhost:3030')
+
+    _infra_deps = ['nats', 'openbao', 'valkey', 'postgresql']
+
     local_resource(
-        'native-dev-info',
-        cmd='''cat << \'EOF\'
-=== Native dev mode (infra only) ===
-Apps run on host, infra runs in k8s.
+        'gateway',
+        serve_cmd='./apps/gateway/scripts/dev.sh',
+        labels=['apps'],
+        links=[link('http://localhost:3001', 'gateway :3001')],
+        resource_deps=_infra_deps,
+    )
 
-Observability (pre-configured with datasources):
-  Grafana:   http://localhost:3030  (admin / csprng-dev)
-  Loki:      http://loki:3100        (logs)
-  Tempo:     http://tempo:3100      (traces)
-  Mimir:     http://mimir:8080/prometheus  (metrics)
+    local_resource(
+        'web',
+        serve_cmd='./apps/web/scripts/dev.sh',
+        labels=['apps'],
+        links=[link('http://localhost:3000', 'web :3000')],
+        resource_deps=_infra_deps,
+    )
 
-Port forwards (kubectl port-forward -n csprng svc/<name> <local>:<remote>):
-  NATS:      nats:4222
-  OpenBao:   openbao:8200
-  Valkey:    valkey:6379
-  Postgres:  postgresql:5432
-  Grafana:   grafana:80
+    local_resource(
+        'core',
+        serve_cmd='./apps/core/scripts/dev.sh',
+        labels=['apps'],
+        links=[link('http://localhost:8080', 'core :8080')],
+        readiness_probe=probe(http_get='/healthz', port=8080, period_seconds=10),
+        resource_deps=_infra_deps,
+    )
 
-Env vars for native apps:
-  DATABASE_URL=postgres://csprng:csprng@localhost:5432/csprng
-  NATS_URL=nats://localhost:4222
-  OPENBAO_ADDR=http://localhost:8200
-  VALKEY_ADDR=localhost:6379
+    local_resource(
+        'signal',
+        serve_cmd='./apps/signal/scripts/dev.sh',
+        labels=['apps'],
+        links=[link('http://localhost:8081', 'signal :8081*')],
+        resource_deps=_infra_deps,
+    )
 
-  # Telemetry (send to infra)
-  OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317
-  OTEL_SERVICE_NAME=csprng-<app>
+    local_resource(
+        'ai',
+        serve_cmd='./apps/ai/scripts/dev.sh',
+        labels=['apps'],
+        links=[link('http://localhost:8082', 'ai :8082*')],
+        resource_deps=_infra_deps,
+    )
 
-Run apps natively:
-  gateway:  cd apps/gateway && npm run start:dev
-  core:    cd apps/core && go run ./cmd/core
-  signal:  cd apps/signal && cargo run
-  ai:      cd apps/ai && python -m src
-  ops:     cd apps/ops && dotnet run
-EOF''',
-        auto_init=False,
-        trigger_mode=TRIGGER_MODE_MANUAL,
+    local_resource(
+        'ops',
+        serve_cmd='./apps/ops/scripts/dev.sh',
+        labels=['apps'],
+        links=[link('http://localhost:8083', 'ops :8083*')],
+        resource_deps=_infra_deps,
     )
