@@ -1,0 +1,63 @@
+# Single-pod Percona Server for PostgreSQL — dev infra.
+# Extensions (pg_tde, pgvector, Apache AGE) are enabled via init SQL.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-data
+  namespace: csprng
+  labels:
+    environment: dev
+    app: postgres
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: csprng
+  labels:
+    environment: dev
+    app: postgres
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        environment: dev
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: docker.io/percona/percona-distribution-postgresql:18.4-1
+          ports:
+            - containerPort: 5432
+              name: postgres
+          env:
+            - name: POSTGRES_PASSWORD
+              value: 'csprng-dev'
+            - name: POSTGRES_USER
+              value: 'csprng'
+            - name: POSTGRES_DB
+              value: 'csprng'
+          # Extensions are enabled at runtime via SQL.
+          # pg_tde, pgvector, and Apache AGE are included in the image.
+          args:
+            - '-c'
+            - 'shared_preload_libraries=pg_tde'
+            - '-c'
+            - 'pg_tde.on=1'
+          volumeMounts:
+            - name: postgres-data
+              mountPath: /var/lib/postgresql/data
+      volumes:
+        - name: postgres-data
+          persistentVolumeClaim:
+            claimName: postgres-data

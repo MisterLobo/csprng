@@ -3,8 +3,7 @@
 # (or this directory directly). No `helm` invocation in the dev loop.
 #
 # NOTE: entries are explicit file paths (not `valkey/`-style directories)
-# because the component directories carry no sub-kustomizations; the order
-# below is the mandated one.
+# because the component directories carry no sub-kustomizations.
 
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -13,6 +12,8 @@ namespace: csprng
 
 resources:
   - namespace.yaml
+  - percona/deployment.yaml
+  - percona/service.yaml
   - valkey/valkey.yaml
   - nats/nats.yaml
   - openbao/openbao.yaml

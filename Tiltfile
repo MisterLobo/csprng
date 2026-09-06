@@ -48,16 +48,24 @@ k8s_yaml(kustomize('infrastructure/kustomize/overlays/infra'))
 k8s_resource(
     workload='nats',
     port_forwards='4222',
+    resource_deps=['postgres'],
 )
 
 k8s_resource(
     workload='openbao',
     port_forwards='8200',
+    resource_deps=['postgres'],
 )
 
 k8s_resource(
     workload='valkey',
     port_forwards='6379',
+    resource_deps=['postgres'],
+)
+
+k8s_resource(
+    workload='postgres',
+    port_forwards='5432',
 )
 
 k8s_resource(
