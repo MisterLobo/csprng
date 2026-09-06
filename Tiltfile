@@ -15,11 +15,11 @@ registry = 'localhost:5000'
 #   infra-only = Tilt-managed infra in k8s + Tilt-supervised native apps
 # =============================================================================
 
-cfg = parse_config([
-    config.define_string('mode', default='fullstack', values=['fullstack', 'infra-only']),
-])
-
+config.define_string('mode', default='fullstack')
+cfg = parse()
 mode = cfg.get('mode', 'fullstack')
+if mode not in ('fullstack', 'infra-only'):
+    fail('Invalid --mode=' + mode + ': must be fullstack or infra-only')
 
 # =============================================================================
 # Cluster verification
