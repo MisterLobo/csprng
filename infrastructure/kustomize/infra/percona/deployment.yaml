@@ -26,6 +26,7 @@ metadata:
     app: postgres
 spec:
   replicas: 1
+  serviceAccountName: default
   selector:
     matchLabels:
       app: postgres
@@ -35,6 +36,37 @@ spec:
         environment: dev
         app: postgres
     spec:
+      # Init container waits for the TLS secret before postgres starts.
+      # Without this, the pod crashes and enters CrashLoopBackoff if
+      # tilt up is run without running generate-certs.sh first.
+      initContainers:
+        - name: wait-for-tls
+          image: docker.io/library/busybox:1.36
+          command:
+            - sh
+            - -c
+            - |
+              TOKEN="$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)"
+              CACERT="/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+              NAMESPACE="$(cat /var/run/secrets/kubernetes.io/serviceaccount/namespace)"
+              echo "Waiting for postgres-tls secret in namespace $NAMESPACE..."
+              until wget -qO- --no-check-certificate \
+                --header="Authorization: Bearer $TOKEN" \
+                "https://kubernetes.default.svc/api/v1/namespaces/$NAMESPACE/secrets/postgres-tls" \
+                2>/dev/null | grep -q '"type"'; do
+                echo "postgres-tls not found, retrying in 3s..."
+                sleep 3
+              done
+              echo "postgres-tls secret found."
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+          securityContext:
+            runAsUser: 65534
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
       containers:
         - name: postgres
           image: docker.io/percona/percona-distribution-postgresql:18.4-1
