@@ -1,6 +1,10 @@
 #!/bin/bash
 # setup-local.sh - Set up local k3d cluster for csprng development
-# Usage: sudo ./infrastructure/scripts/setup-local.sh
+# Usage: sudo ./infrastructure/scripts/setup-local.sh [--tilt-mode=full|infra|none] [-h|--help]
+#   --tilt-mode=full|infra|none  Tilt mode to launch after setup (default: infra);
+#                                'none' skips the Tilt handoff (exit after verify).
+#                                Both '--tilt-mode=<value>' and '--tilt-mode <value>' accepted.
+#   -h, --help                   Show help and exit.
 #
 # NOTE: Percona Server for PostgreSQL with pg_tde requires the Percona Operator.
 # This script clones percona-helm-charts and deploys via the operator.
@@ -10,6 +14,78 @@ set -euo pipefail
 CLUSTER_NAME="${CLUSTER_NAME:-csprng}"
 REGISTRY_NAME="${REGISTRY_NAME:-localhost:5000}"
 HELM_CHART_ROOT="${HELM_CHART_ROOT:-$PWD/infrastructure/helm}"
+
+# Tilt handoff mode: full|infra|none (default: infra).
+# 'none' preserves the old exit-after-verify behavior (no Tilt launch).
+# Parsed before step 1 so --help/invalid usage exits before any cluster command.
+TILT_MODE="infra"
+
+print_usage() {
+  cat <<'USAGE'
+Usage: sudo ./infrastructure/scripts/setup-local.sh [--tilt-mode=full|infra|none] [-h|--help]
+
+Set up local k3d cluster for csprng development, then hand off to Tilt.
+
+Options:
+  --tilt-mode=full|infra|none
+      Which Tilt mode to launch after setup (default: infra).
+      'none' skips the Tilt handoff and exits after verification.
+      Both '--tilt-mode=<value>' and '--tilt-mode <value>' forms are accepted.
+  -h, --help
+      Show this help and exit.
+
+Examples:
+  sudo ./infrastructure/scripts/setup-local.sh
+  sudo ./infrastructure/scripts/setup-local.sh --tilt-mode=full
+  sudo ./infrastructure/scripts/setup-local.sh --tilt-mode none
+USAGE
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --tilt-mode=*)
+      TILT_MODE="${1#--tilt-mode=}"
+      shift
+      ;;
+    --tilt-mode)
+      if [ $# -lt 2 ]; then
+        echo "Error: --tilt-mode requires a value (full|infra|none)." >&2
+        print_usage >&2
+        exit 2
+      fi
+      TILT_MODE="$2"
+      shift 2
+      ;;
+    -h|--help)
+      print_usage
+      exit 0
+      ;;
+    --)
+      shift
+      break
+      ;;
+    -*)
+      echo "Error: unknown option: $1" >&2
+      print_usage >&2
+      exit 2
+      ;;
+    *)
+      echo "Error: unexpected argument: $1" >&2
+      print_usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+case "$TILT_MODE" in
+  full|infra|none)
+    ;;
+  *)
+    echo "Error: invalid --tilt-mode value: '$TILT_MODE' (expected full|infra|none)." >&2
+    print_usage >&2
+    exit 2
+    ;;
+esac
 
 echo "=== csprng local cluster setup ==="
 echo "Cluster: $CLUSTER_NAME"
@@ -105,3 +181,54 @@ echo ""
 echo "=== Percona notes ==="
 echo "  - pg_tde is enabled by default in Percona Server for PostgreSQL"
 echo "  - Percona Operator docs: https://docs.percona.com/percona-operator-for-postgresql/"
+
+# Step 9: Hand off to Tilt (unless --tilt-mode=none).
+# Tilt blocks by design, so it replaces this script via exec. Tilt must never
+# run as root: under sudo it is re-executed as the invoking user ($SUDO_USER).
+if [ "$TILT_MODE" = "none" ]; then
+  exit 0
+fi
+
+if ! command -v tilt >/dev/null 2>&1; then
+  echo "Error: 'tilt' binary not found in PATH; cannot hand off to Tilt." >&2
+  echo "Install Tilt (https://docs.tilt.dev/install.html), then run: tilt up -- --mode=$TILT_MODE" >&2
+  exit 1
+fi
+
+# Tiltfile lives at the repo root; this script may be invoked from any CWD.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+
+if [ "${EUID:-$(id -u)}" -eq 0 ]; then
+  INVOKING_USER="${SUDO_USER:-}"
+  if [ -z "$INVOKING_USER" ] || [ "$INVOKING_USER" = "root" ]; then
+    echo "Error: refusing to run Tilt as root (no invoking non-root user found)." >&2
+    echo "Re-run this script via 'sudo' as a normal user, or launch Tilt manually:" >&2
+    echo "  tilt up -- --mode=$TILT_MODE" >&2
+    exit 1
+  fi
+  # Under sudo, HOME is typically /root, which would mis-resolve the invoking
+  # user's kubeconfig (~/.kube). Restore the invoking user's HOME instead.
+  TILT_HOME="${HOME:-/root}"
+  if [ "$TILT_HOME" = "/root" ]; then
+    RESOLVED_HOME="$(getent passwd "$INVOKING_USER" 2>/dev/null | cut -d: -f6 || true)"
+    if [ -n "$RESOLVED_HOME" ]; then
+      TILT_HOME="$RESOLVED_HOME"
+    fi
+  fi
+  echo ""
+  echo "[9/9] Handing off to Tilt (mode: $TILT_MODE, user: $INVOKING_USER)..."
+  echo "Running from $REPO_ROOT: tilt up -- --mode=$TILT_MODE"
+  cd "$REPO_ROOT" || exit 1
+  if command -v runuser >/dev/null 2>&1; then
+    exec runuser -u "$INVOKING_USER" -- env "HOME=$TILT_HOME" tilt up -- --mode="$TILT_MODE"
+  else
+    exec sudo -u "$INVOKING_USER" env "HOME=$TILT_HOME" tilt up -- --mode="$TILT_MODE"
+  fi
+else
+  echo ""
+  echo "[9/9] Handing off to Tilt (mode: $TILT_MODE, user: $(id -un))..."
+  echo "Running from $REPO_ROOT: tilt up -- --mode=$TILT_MODE"
+  cd "$REPO_ROOT" || exit 1
+  exec tilt up -- --mode="$TILT_MODE"
+fi
