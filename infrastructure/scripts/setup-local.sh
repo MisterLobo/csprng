@@ -31,6 +31,8 @@
 
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+
 CLUSTER_NAME="${CLUSTER_NAME:-csprng}"
 REGISTRY_NAME="${REGISTRY_NAME:-localhost:5000}"
 
@@ -171,8 +173,7 @@ kubectl apply -f infrastructure/kustomize/infra/namespace.yaml
 # Step 4: TLS cert generation. All infra services use TLS (server certs);
 # with --mtls each service also gets a client cert for mutual auth.
 echo "[4/7] Generating TLS certificates..."
-MTLS="$MTLS" SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)" \
-  bash "${SCRIPT_DIR}/generate-certs.sh" ${MTLS:+"--mtls"}
+MTLS="$MTLS" bash "${SCRIPT_DIR}/generate-certs.sh" ${MTLS:+"--mtls"}
 
 # Step 5: Core infra overlay (valkey, nats, openbao).
 # --force: needed when migrating from Helm or when live objects were created
@@ -200,7 +201,6 @@ if ! command -v tilt >/dev/null 2>&1; then
 fi
 
 # Tiltfile lives at the repo root; this script may be invoked from any CWD.
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 if [ "${EUID:-$(id -u)}" -eq 0 ]; then
