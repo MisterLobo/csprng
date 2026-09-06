@@ -94,11 +94,11 @@ The responsible agent must record every material decision here WITH its reasonin
 
 ## Acceptance criteria
 
-- [x] All Temporal pods Running (temporal-0 + temporal-web-\*)
-- [x] Temporal Web UI accessible at `http://localhost:8088`
+- [x] All Temporal pods Running (temporal-0 + temporal-web with nginx sidecar)
+- [x] Temporal Web UI accessible at `https://localhost:8443` (self-signed cert)
 - [x] `default` namespace created in Temporal
 - [x] TLS certs mounted to temporal StatefulSet (TEMPORAL_TLS_CERT_FILE, TEMPORAL_TLS_KEY_FILE, TEMPORAL_TLS_CA_FILE env vars)
-- [x] Tiltfile updated with temporal port-forwards (7233, 8088) and resources
+- [x] Tiltfile updated with temporal port-forwards (7233, 8088, 8443) and resources
 - [x] `kubectl kustomize infrastructure/kustomize/overlays/infra` succeeds
 
 ## Verification

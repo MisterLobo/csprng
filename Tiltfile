@@ -69,7 +69,7 @@ k8s_resource(
 
 k8s_resource(
     workload='temporal-web',
-    port_forwards='8088',
+    port_forwards=['8088', '8443'],
     resource_deps=['temporal'],
 )
 
