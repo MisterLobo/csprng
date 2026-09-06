@@ -17,6 +17,7 @@ resources:
   - valkey/valkey.yaml
   - nats/nats.yaml
   - openbao/openbao.yaml
+  - openbao/ingress.yaml
   - pgadmin/deployment.yaml
   - temporal/
 
