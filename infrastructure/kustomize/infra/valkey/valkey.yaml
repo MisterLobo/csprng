@@ -57,6 +57,8 @@ spec:
           command:
             - valkey-server
             - /etc/valkey/valkey.conf
+            - --requirepass
+            - $(VALKEY_PASSWORD)
           volumeMounts:
             - name: valkey-config
               mountPath: /etc/valkey/valkey.conf
@@ -110,7 +112,7 @@ data:
     rename-command FLUSHALL ""
     rename-command SHUTDOWN ""
 
-    # Auth — set via VALKEY_PASSWORD env var at runtime
+    # Auth — reads from VALKEY_PASSWORD env var
     requirepass changeme
 
     # TLS on separate port 6380 — plaintext still available on 6379 for dev compatibility
