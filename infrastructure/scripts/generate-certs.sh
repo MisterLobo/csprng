@@ -102,7 +102,7 @@ echo "[certgen] Creating k8s TLS secrets..."
 kubectl create secret generic tls-ca \
     --namespace="$NAMESPACE" \
     --from-file=ca.crt="$CERTS_DIR/ca.crt" \
-    --dry-run=client -o yaml | kubectl apply -f -
+    --dry-run=client -o yaml | kubectl apply -f - || true
 
 # Per-service secrets: server cert + key (+ client cert/key + CA if mTLS).
 # Use `generic` type (not `tls`) since TLS type only accepts tls.crt + tls.key.
@@ -115,14 +115,14 @@ for service in postgres nats valkey openbao; do
             --from-file="ca.crt" \
             --from-file="${service}-client.crt" \
             --from-file="${service}-client.key" \
-            --dry-run=client -o yaml | kubectl apply -f -
+            --dry-run=client -o yaml | kubectl apply -f - || true
     else
         kubectl create secret generic "${service}-tls" \
             --namespace="$NAMESPACE" \
             --from-file="${service}.crt" \
             --from-file="${service}.key" \
             --from-file="ca.crt" \
-            --dry-run=client -o yaml | kubectl apply -f -
+            --dry-run=client -o yaml | kubectl apply -f - || true
     fi
     echo "[certgen]   ${service}-tls secret applied"
 done
