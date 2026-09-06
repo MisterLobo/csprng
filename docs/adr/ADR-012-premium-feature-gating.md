@@ -266,47 +266,95 @@ User clicks "Upgrade" → /billing/upgrade?feature=recordings
 
 ### 5. Recording Playback Protection
 
-Session recordings are stored in object storage (S3-compatible — see ADR-010). Playback must be protected:
+Recordings are E2EE-protected: clients encrypt before upload, server never sees plaintext (see ADR-001). Playback requires:
 
-#### 5.1 Signed URLs with Expiry
+1. **Entitlement check** — user must have Premium
+2. **Access to encrypted blob** — signed S3 URL (same as before)
+3. **Decryption key** — held by client, never sent to server
 
-**Flow:**
+The server verifies entitlement before returning anything.
+
+#### 5.1 Playback Flow with E2EE
 
 ```
 1. User requests: GET /api/v1/recordings/{id}/playback
 2. Backend checks entitlement (org has Premium)
-3. If entitled: generate pre-signed S3 URL (expires in 1 hour)
-4. Return signed URL to player
-5. Player streams directly from S3 (no proxy needed)
+3. If entitled:
+   a. Fetch recording metadata (StorageKey, encrypted key bundle)
+   b. Generate pre-signed S3 URL (expires in 1 hour)
+   c. Return { signedURL, encryptedKeyBundle } to client
+4. Client:
+   a. Downloads encrypted blob from signed URL
+   b. Decrypts using keys from key bundle (client-side)
+   c. Decodes and plays video
 ```
+
+**Key point:** Server never handles plaintext recording data. The `encryptedKeyBundle` contains the E2EE key material encrypted under the user's key (per ADR-001), which only the client can decrypt.
+
+#### 5.2 API Response
+
+```json
+// GET /api/v1/recordings/{id}/playback
+// 200 OK (entitled)
+{
+  "recording_id": "rec_abc123",
+  "expires_at": "2026-09-07T15:00:00Z",
+  "playback_url": "https://s3...signed...",
+  "encrypted_key_bundle": "<base64-encoded key material>",
+  "mime_type": "video/webm",
+  "duration_seconds": 3600
+}
+
+// 402 Upgrade Required (not entitled)
+{
+  "error": "premium_feature_required",
+  "feature": "recordings",
+  "upgrade_url": "/billing/upgrade?feature=recordings"
+}
+```
+
+#### 5.3 Signed URL with Expiry
 
 **Signed URL generation:**
 
 ```go
-func (s *RecordingService) GetPlaybackURL(ctx context.Context, orgID, recordingID string) (string, error) {
+func (s *RecordingService) GetPlaybackURL(ctx context.Context, orgID, recordingID string) (*PlaybackResponse, error) {
     // 1. Check entitlement
     entitled, err := s.entitlement.CheckFeature(ctx, orgID, FlagRecordings)
     if err != nil || !entitled {
-        return "", ErrPremiumFeatureRequired
+        return nil, ErrPremiumFeatureRequired
     }
 
     // 2. Get recording metadata
     rec, err := s.repo.GetRecording(ctx, recordingID)
     if err != nil {
-        return "", err
+        return nil, err
     }
 
-    // 3. Generate signed URL (1 hour expiry)
+    // 3. Verify org owns this recording
+    if rec.OrgID != orgID {
+        return nil, ErrNotFound  // Don't leak existence
+    }
+
+    // 4. Generate signed URL (1 hour expiry)
     signedURL, err := s.storage.PresignGet(rec.StorageKey, 1*time.Hour)
     if err != nil {
-        return "", err
+        return nil, err
     }
 
-    return signedURL, nil
+    // 5. Return playback info (client decrypts key bundle)
+    return &PlaybackResponse{
+        RecordingID:       rec.ID,
+        ExpiresAt:        time.Now().Add(1 * time.Hour),
+        PlaybackURL:      signedURL,
+        EncryptedKeyBundle: rec.EncryptedKeyBundle,  // E2EE key material
+        MimeType:         rec.MimeType,
+        DurationSeconds:   rec.DurationSeconds,
+    }, nil
 }
 ```
 
-#### 5.2 Access Logging
+#### 5.4 Access Logging
 
 All playback requests are logged for audit:
 
@@ -320,12 +368,23 @@ recording_access_log
 └── ip_address     INET
 ```
 
-#### 5.3 Watermarking (Future Enhancement)
+#### 5.5 Security Properties
+
+| Property            | How Enforced                                   |
+| ------------------- | ---------------------------------------------- |
+| **Confidentiality** | E2EE — server cannot read recording            |
+| **Entitlement**     | Signed URL only issued after entitlement check |
+| **Expiry**          | Signed URLs expire (1hr) to limit shared links |
+| **Audit**           | All playback requests logged                   |
+| **Key isolation**   | Server never sees decryption keys              |
+
+#### 5.6 Watermarking (Future Enhancement)
 
 For sensitive content (legal, medical), add visible watermark:
 
-- User email/ID burned into video during transcoding
-- Deterrent against screen recording/sharing
+- Watermark applied **client-side** before encryption (not server-side)
+- User email/ID or session ID burned into video frames
+- Server never processes plaintext video
 
 ---
 
@@ -407,6 +466,7 @@ ALTER TABLE tenant_{tid}.recordings
 
 ## References
 
+- [ADR-001: E2EE Key Hierarchy](ADR-001-e2ee-key-hierarchy.md) — E2EE encryption of recordings, key bundle structure
 - [ADR-007: Booking and Scheduling Engine](ADR-007-booking-scheduling-engine.md) — Kill Bill integration used here
 - [ADR-010: Object Storage](ADR-010-object-storage.md) — Recording storage
 - [ADR-004: RBAC and RLS](ADR-004-rbac-rls.md) — Org-level access control foundation
