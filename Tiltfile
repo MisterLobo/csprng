@@ -8,7 +8,6 @@
 
 k3d_cluster = 'csprng'
 registry = 'localhost:5000'
-percona_charts = '/tmp/percona-helm-charts'
 
 # =============================================================================
 # Config flag: --mode=fullstack (default) or --mode=infra-only
@@ -35,146 +34,59 @@ local_resource(
 )
 
 # =============================================================================
-# Helm repos
+# Infra: Kustomize overlay (all components, no Helm in dev — TKT-038)
+# Loaded in BOTH modes: fullstack runs apps in-cluster against it, infra-only
+# runs apps natively on the host reaching it via the port-forwards below.
 # =============================================================================
 
-helm_repo(
-    repo='nats',
-    url='https://nats-io.github.io/k8s/helm/charts',
+k8s_yaml(kustomize('infrastructure/kustomize/overlays/infra'))
+
+# Ordering loki -> tempo -> mimir -> grafana (previously helm_resource
+# resource_deps, now resource_deps on k8s resources). Data-plane workloads
+# (nats/openbao/valkey/pg-operator) have no inter-deps and start in parallel.
+# Port-forwards expose the host endpoints native apps dial by default.
+k8s_resource(
+    workload='nats',
+    port_forwards='4222',
 )
 
-helm_repo(
-    repo='openbao',
-    url='https://openbao.github.io/openbao-helm',
+k8s_resource(
+    workload='openbao',
+    port_forwards='8200',
 )
 
-# Valkey repo: official chart repo. TKT-034 proved `https://valkey.io/charts`
-# 404s (helm v4.2.0 + controls) — do not revert without re-proof.
-helm_repo(
-    repo='valkey',
-    url='https://valkey.io/valkey-helm/',
+k8s_resource(
+    workload='valkey',
+    port_forwards='6379',
 )
 
-helm_repo(
-    repo='grafana',
-    url='https://grafana.github.io/helm-charts',
-)
-
-# =============================================================================
-# Infra: NATS
-# =============================================================================
-
-helm_resource(
-    'nats',
-    chart='nats/nats',
-    namespace='csprng',
-    create_namespace=True,
-    values='infrastructure/helm/nats-values.yaml',
-    flags=['--wait', '--timeout=5m'],
-)
-
-# =============================================================================
-# Infra: OpenBao
-# =============================================================================
-
-helm_resource(
-    'openbao',
-    chart='openbao/openbao',
-    namespace='csprng',
-    create_namespace=True,
-    values='infrastructure/helm/openbao-values.yaml',
-    flags=['--wait', '--timeout=5m'],
-)
-
-# =============================================================================
-# Infra: Valkey
-# =============================================================================
-
-helm_resource(
-    'valkey',
-    chart='valkey/valkey',
-    namespace='csprng',
-    create_namespace=True,
-    values='infrastructure/helm/valkey-values.yaml',
-    flags=['--wait', '--timeout=5m'],
-)
-
-# =============================================================================
-# Infra: Percona PostgreSQL (requires operator first)
-# =============================================================================
-
-local_resource(
-    'percona-clone',
-    cmd='[ -d ' + percona_charts + ' ] || git clone --depth 1 https://github.com/percona/percona-helm-charts.git ' + percona_charts,
-    auto_init=False,
-    trigger_mode=TRIGGER_MODE_MANUAL,
-)
-
-helm_resource(
-    'pg-operator',
-    chart=percona_charts + '/charts/pg-operator',
-    namespace='csprng',
-    create_namespace=True,
-    flags=['--wait', '--timeout=5m'],
-    resource_deps=['percona-clone'],
-)
-
-helm_resource(
-    'postgresql',
-    chart=percona_charts + '/charts/pg-db',
-    namespace='csprng',
-    create_namespace=True,
-    values='infrastructure/helm/postgres-values.yaml',
-    flags=['--wait', '--timeout=10m'],
-    resource_deps=['pg-operator'],
-)
-
-# =============================================================================
-# Observability stack (Loki + Tempo + Mimir + Grafana)
-# =============================================================================
-
-# Loki (log aggregation) — single binary for dev
-helm_resource(
-    'loki',
-    chart='grafana/loki-distributed',
-    namespace='csprng',
-    create_namespace=False,
-    values='infrastructure/helm/loki-values.yaml',
-    flags=['--wait', '--timeout=5m'],
-    resource_deps=['postgresql'],
-)
-
-# Tempo (distributed tracing) — single binary for dev
-helm_resource(
-    'tempo',
-    chart='grafana/tempo-distributed',
-    namespace='csprng',
-    create_namespace=False,
-    values='infrastructure/helm/tempo-values.yaml',
-    flags=['--wait', '--timeout=5m'],
+k8s_resource(
+    workload='tempo',
+    port_forwards='4317',
     resource_deps=['loki'],
 )
 
-# Mimir (metrics) — single binary for dev
-helm_resource(
-    'mimir',
-    chart='grafana/mimir-distributed',
-    namespace='csprng',
-    create_namespace=False,
-    values='infrastructure/helm/mimir-values.yaml',
-    flags=['--wait', '--timeout=5m'],
+k8s_resource(
+    workload='mimir',
     resource_deps=['tempo'],
 )
 
-# Grafana (dashboards) — provisioned with Loki/Tempo/Mimir datasources
-helm_resource(
-    'grafana',
-    chart='grafana/grafana',
-    namespace='csprng',
-    create_namespace=False,
-    values='infrastructure/helm/grafana-values.yaml',
-    flags=['--wait', '--timeout=5m'],
+k8s_resource(
+    workload='grafana',
+    port_forwards='3030',
+    readiness_probe=probe(http_get='/api/health', port=80, period_seconds=10),
     resource_deps=['mimir'],
+)
+
+# Postgres has no static workload (the primary StatefulSet is created async by
+# pg-operator from the PerconaPGCluster CR), so its host forward is a
+# serve_cmd port-forward to the `postgresql` alias Service (ExternalName to
+# the operator's `postgresql-pg-db-primary`). Started == primary reachable,
+# which is why native apps gate on it below.
+local_resource(
+    'postgres-forward',
+    serve_cmd='kubectl port-forward -n csprng svc/postgresql 5432:5432',
+    resource_deps=['pg-operator'],
 )
 
 # =============================================================================
@@ -260,35 +172,35 @@ if mode == 'fullstack':
 
     # Runtime port-forwards
     k8s_resource(
-        workload='dev-gateway',
+        workload='gateway',
         workload_name='gateway',
         port_forwards='3000',
         readiness_probe=probe(http_get='/health', port=3000, period_seconds=10),
     )
 
     k8s_resource(
-        workload='dev-core',
+        workload='core',
         workload_name='core',
         port_forwards='8080',
         readiness_probe=probe(http_get='/health', port=8080, period_seconds=10),
     )
 
     k8s_resource(
-        workload='dev-signal',
+        workload='signal',
         workload_name='signal',
         port_forwards='8081',
         readiness_probe=probe(http_get='/health', port=8080, period_seconds=10),
     )
 
     k8s_resource(
-        workload='dev-ai',
+        workload='ai',
         workload_name='ai',
         port_forwards='8082',
         readiness_probe=probe(http_get='/health', port=8080, period_seconds=10),
     )
 
     k8s_resource(
-        workload='dev-ops',
+        workload='ops',
         workload_name='ops',
         port_forwards='8083',
         readiness_probe=probe(http_get='/health', port=8080, period_seconds=10),
@@ -300,17 +212,6 @@ if mode == 'fullstack':
 # =============================================================================
 
 if mode == 'infra-only':
-    # Valkey (from kustomize infra overlay)
-    k8s_yaml(kustomize('infrastructure/kustomize/overlays/infra'))
-
-    # Grafana UI port-forward for observability
-    k8s_resource(
-        workload='dev-grafana',
-        workload_name='grafana',
-        port_forwards='3030',
-        readiness_probe=probe(http_get='/api/health', port=80, period_seconds=10),
-    )
-
     # --- Native apps on host (Tilt-supervised) ---
     # Each serve_cmd delegates to its per-app script (single source of truth
     # for the command, ports, and env defaults — see apps/*/scripts/dev.sh).
@@ -337,7 +238,7 @@ if mode == 'infra-only':
           'signal :8081*, ai :8082*, ops :8083* (*placeholder) | ' +
           'Grafana http://localhost:3030')
 
-    _infra_deps = ['nats', 'openbao', 'valkey', 'postgresql']
+    _infra_deps = ['nats', 'openbao', 'valkey', 'postgres-forward']
 
     local_resource(
         'gateway',

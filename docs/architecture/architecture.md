@@ -215,7 +215,7 @@ Per [tech-stacks.md](./tech-stacks.md) §Deployment and [operations.md](./operat
 - **Temporal** — self-hosted server + workers
 - **OpenBao** — Transit for L2 KEKs, SOPS/age for L3 secrets
 - **ArgoCD** — GitOps deployment
-- **Kustomize** — primary config management; Helm for complex third-party charts only
+- **Kustomize** — sole config management for dev (incl. infra); Helm only to vendor upstream renders, never in the dev loop
 - **Caddy** — TLS termination and reverse proxy
 
 No managed cloud services. Self-hosted only.

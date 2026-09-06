@@ -1,6 +1,6 @@
 # ADR-006: Grafana Labs OSS observability stack
 
-- **Status:** accepted
+- **Status:** accepted — amended 2026-09-06 (TKT-038: Helm-free dev; chart sources vendored to Kustomize, no helm in the dev loop)
 - **Tags:** backend, security, devops
 - **Date:** 2026-09-06
 
@@ -10,14 +10,16 @@ Local development runs all infrastructure in a k3d cluster managed by Tilt. A fu
 
 The chosen stack is the Grafana Labs OSS bundle:
 
-| Component | Role                            | Helm chart                  |
-| --------- | ------------------------------- | --------------------------- |
-| Loki      | Log aggregation                 | `grafana/loki-distributed`  |
-| Tempo     | Distributed tracing (OTLP)      | `grafana/tempo-distributed` |
-| Mimir     | Metrics (Prometheus-compatible) | `grafana/mimir-distributed` |
-| Grafana   | Visualization                   | `grafana/grafana`           |
+| Component | Role                            | Vendored source (TKT-038; applied via Kustomize, no helm in dev)                      |
+| --------- | ------------------------------- | ------------------------------------------------------------------------------------- |
+| Loki      | Log aggregation                 | `grafana/loki` 6.7.0 → `infrastructure/kustomize/infra/observability/loki.yaml`       |
+| Tempo     | Distributed tracing (OTLP)      | `grafana/tempo` 1.12.0 → `infrastructure/kustomize/infra/observability/tempo.yaml`    |
+| Mimir     | Metrics (Prometheus-compatible) | hand-written → `infrastructure/kustomize/infra/observability/mimir.yaml`              |
+| Grafana   | Visualization                   | `grafana/grafana` 8.5.1 → `infrastructure/kustomize/infra/observability/grafana.yaml` |
 
-PostgreSQL uses Percona (`percona/percona-helm-charts/pg-db`). The chart is cloned from `https://github.com/percona/percona-helm-charts` because the upstream repo URL returns 404.
+Full provenance (chart versions, releases, images + digests, regen commands): `infrastructure/kustomize/infra/README.md`.
+
+PostgreSQL uses Percona (`percona-helm-charts` pg-db + pg-operator), vendored to `infrastructure/kustomize/infra/percona/` (CRDs verbatim, operator + cluster via `helm template`); the chart repo is cloned because no public Helm repo URL serves it.
 
 ### License status
 
@@ -30,14 +32,16 @@ PostgreSQL uses Percona (`percona/percona-helm-charts/pg-db`). The chart is clon
 
 ## Decision
 
-### Loki — `loki-distributed` (single binary, dev mode)
+### Loki — vendored `grafana/loki` 6.7.0 (single binary, dev mode)
 
 Image: `grafana/loki:3.0.0`
 
-Configured in single-binary mode to minimize resource overhead. Schema uses `boltdb-shipper` with `filesystem` object store. Ingester persistence: 1 GiB. Chunk caching is enabled via the default `LTS` chunk cache backend in the `loki-distributed` chart.
+Configured in single-binary mode to minimize resource overhead. Schema uses `boltdb-shipper` with `filesystem` object store. Ingester persistence: 1 GiB. Chunk caching is enabled via the default `LTS` chunk cache backend in the `loki` chart.
 
 ```yaml
-# infrastructure/helm/loki-values.yaml
+# infrastructure/kustomize/infra/observability/loki.yaml
+# (vendored from grafana/loki 6.7.0, release `loki`; consumed values formerly
+# at infrastructure/helm/loki-values.yaml — see infra/README.md provenance)
 loki:
   config:
     schema_config:
@@ -55,14 +59,16 @@ singleBinary:
 
 Datasource URL in Grafana: `http://loki:3100`
 
-### Tempo — `tempo-distributed` (single binary, dev mode)
+### Tempo — vendored `grafana/tempo` 1.12.0 (single binary, dev mode)
 
 Image: `grafana/tempo:2.5.0`
 
 Configured in `single_binary` mode. OTLP gRPC receiver is on port 4317 (standard OTEL receiver port), which matches the core service's `OTEL_EXPORTER_OTLP_ENDPOINT` env var default (`localhost:4317`).
 
 ```yaml
-# infrastructure/helm/tempo-values.yaml
+# infrastructure/kustomize/infra/observability/tempo.yaml
+# (vendored from grafana/tempo 1.12.0, release `tempo`; consumed values
+# formerly at infrastructure/helm/tempo-values.yaml — see infra/README.md)
 tempo:
   config:
     dist:
@@ -82,14 +88,16 @@ metricsGenerator:
 
 Datasource URL in Grafana: `http://tempo:3100`
 
-### Mimir — `mimir-distributed` (single binary, dev mode)
+### Mimir — hand-written single binary (no single-binary upstream chart)
 
 Image: `grafana/mimir:2.13.0`
 
 Configured in single-binary mode with local filesystem storage. Prometheus-compatible `/prometheus` endpoint is exposed on port 8080. Alertmanager and nginx sub-deployments are disabled for dev simplicity.
 
 ```yaml
-# infrastructure/helm/mimir-values.yaml
+# infrastructure/kustomize/infra/observability/mimir.yaml
+# (hand-written; settings derived from the consumed
+# infrastructure/helm/mimir-values.yaml — see the file header + infra/README.md)
 mimir:
   structuredConfig:
     target: json
@@ -111,14 +119,18 @@ gemnasium:
 
 Datasource URL in Grafana: `http://mimir:8080/prometheus` (POST method)
 
-### Grafana — `grafana` (provisioned)
+### Grafana — vendored `grafana/grafana` 8.5.1 (provisioned)
 
 Image: `grafana/grafana:11.2.0`
 
-Pre-provisioned via Helm values with three datasources (Loki, Tempo, Mimir) and three community dashboards (gnetId 15195 logs, 15545 traces, 15101 metrics). Admin password set to `csprng-dev` for local dev only.
+Pre-provisioned with three datasources (Loki, Tempo, Mimir) and three community dashboards (gnetId 15195 logs, 15545 traces, 15101 metrics). Admin password comes from the `grafana-admin` secretGenerator (`observability/grafana-admin.env`, hash disabled) for local dev only.
+
+Note (gnetId follow-up): dashboards are fetched at pod start by the `curlimages/curl` initContainer using the pinned gnetIds + revisions below; re-verify the pins when refreshing the vendored render (see infra/README.md).
 
 ```yaml
-# infrastructure/helm/grafana-values.yaml
+# infrastructure/kustomize/infra/observability/grafana.yaml
+# (vendored from grafana/grafana 8.5.1, release `grafana`; consumed values
+# formerly at infrastructure/helm/grafana-values.yaml — see infra/README.md)
 datasources:
   datasources.yaml:
     datasources:
@@ -143,9 +155,9 @@ dashboards:
 adminPassword: 'csprng-dev'
 ```
 
-### Deployment — Tilt + k3d
+### Deployment — Kustomize + Tilt + k3d (no Helm in dev since TKT-038)
 
-All four components are deployed as `helm_resource` entries in the Tiltfile, in dependency order: loki → tempo → mimir → grafana. The Grafana Tilt workload is named `dev-grafana` and exposed via Tilt's port-forward UI.
+All four components ship as static manifests under `infrastructure/kustomize/infra/observability/` and load in both Tilt modes via a single `k8s_yaml(kustomize('infrastructure/kustomize/overlays/infra'))`. Ordering loki → tempo → mimir → grafana is `resource_deps` on the k8s resources; Grafana is exposed via a Tilt port-forward (`localhost:3030`). `setup-local.sh` applies the same overlay with `kubectl apply -k` (Percona CRDs + operator staged first behind wait gates).
 
 ## Consequences
 
@@ -178,11 +190,12 @@ All four components are deployed as `helm_resource` entries in the Tiltfile, in 
 
 ## References
 
-- `infrastructure/helm/loki-values.yaml`
-- `infrastructure/helm/tempo-values.yaml`
-- `infrastructure/helm/mimir-values.yaml`
-- `infrastructure/helm/grafana-values.yaml`
-- `Tiltfile` lines 132–174 — `helm_resource` definitions for loki, tempo, mimir, grafana
+- `infrastructure/kustomize/infra/observability/loki.yaml`
+- `infrastructure/kustomize/infra/observability/tempo.yaml`
+- `infrastructure/kustomize/infra/observability/mimir.yaml`
+- `infrastructure/kustomize/infra/observability/grafana.yaml`
+- `infrastructure/kustomize/infra/README.md` — provenance (chart versions, releases, images + digests, regen commands)
+- `Tiltfile` — `k8s_yaml(kustomize('infrastructure/kustomize/overlays/infra'))` + loki → tempo → mimir → grafana `resource_deps`
 - `apps/core/internal/config/config.go` — `OTEL_EXPORTER_OTLP_ENDPOINT` default `localhost:4317`
 - `docs/tickets/TKT-015-waiver-agpl-observability.md` — AGPL waiver for Grafana/Loki/Tempo/Mimir
 - `docs/architecture/license-policy.md` — license registry and waiver policy

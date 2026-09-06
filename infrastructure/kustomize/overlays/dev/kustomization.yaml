@@ -1,13 +1,14 @@
 # Dev overlay - local development
+# (Helm-free since TKT-038: runtime apps from ../../base plus shared infra
+# from ../../infra; no namePrefix — workloads keep bare names.)
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
 namespace: csprng
 
-bases:
+resources:
   - ../../base
-
-namePrefix: dev-
+  - ../../infra
 
 commonLabels:
   environment: dev

@@ -125,6 +125,8 @@ Single-tenant self-hosted deployment allows Customers to operate their own infra
 
 ### 4.1 Kubernetes (Recommended)
 
+> Scope: customer-managed install path — local dev uses the Kustomize overlays (`infrastructure/kustomize/overlays/dev`) via Tilt/`setup-local.sh`, never Helm; see `docs/developer-setup.md`.
+
 Helm charts for all components:
 
 ```bash

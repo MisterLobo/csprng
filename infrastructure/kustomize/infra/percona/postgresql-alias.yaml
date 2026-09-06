@@ -1,0 +1,17 @@
+# Alias so in-cluster clients can keep dialing the historic `postgresql:5432`
+# host (the helm-era release name; still the compiled in-cluster default in
+# apps/core/cmd/admin/admin.go). The Percona operator names the real primary
+# Service `postgresql-pg-db-primary`; an ExternalName alias restores the
+# contract with zero app changes and no endpoint bookkeeping (no selectors
+# tracking operator-managed pod labels). See TKT-038 decision log.
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgresql
+spec:
+  type: ExternalName
+  externalName: postgresql-pg-db-primary.csprng.svc.cluster.local
+  ports:
+    - port: 5432
+      targetPort: 5432
+      name: postgres

@@ -7,13 +7,11 @@ kind: Kustomization
 namespace: csprng
 
 resources:
-  - namespace.yaml
   - gateway.yaml
   - core.yaml
   - signal.yaml
   - ai.yaml
   - ops.yaml
-  - valkey.yaml
 
 commonLabels:
   app.kubernetes.io/part-of: csprng

@@ -6,7 +6,7 @@ Guide for setting up a local development environment using k3d + Tilt.
 
 - Docker (with Buildx)
 - kubectl
-- helm
+- helm (optional — only to refresh vendored upstream renders per `infrastructure/kustomize/infra/README.md`; never invoked in the dev loop)
 - k3d
 - Tilt
 - Go 1.23+
@@ -32,11 +32,10 @@ sudo ./infrastructure/scripts/setup-local.sh
 
 This creates a k3d cluster with:
 
-- PostgreSQL 16 (bitnami chart)
-- NATS with JetStream (nats chart)
+- Percona Server for PostgreSQL 18 (operator + cluster, applied via Kustomize)
+- NATS with JetStream (static manifest)
 - Valkey 8 (in-memory cache, Redis-compatible)
 - OpenBao (key management, dev mode)
-- ingress-nginx
 - Kubernetes Dashboard (optional)
 
 ### 2. Build Container Images
@@ -152,11 +151,9 @@ infrastructure/
       ops.yaml
       valkey.yaml
     overlays/dev/    # Dev overlay
-  helm/               # Helm values for infra
-    postgres-values.yaml
-    nats-values.yaml
-    openbao-values.yaml
-    valkey-values.yaml
+    overlays/infra/  # Infra overlay (no Helm in dev)
+    infra/           # Vendored + hand-written infra manifests (no Helm in dev)
+      valkey/ nats/ openbao/ percona/ observability/
   scripts/
     setup-local.sh  # Cluster setup script
   docker-bake.hcl     # Multi-platform build config
@@ -180,6 +177,6 @@ Tiltfile            # Tilt dev config
 # Delete cluster
 k3d cluster delete csprng
 
-# Remove helm releases
-helm uninstall postgresql nats openbao valkey -n csprng
+# Remove infra (keeps the cluster)
+kubectl delete -k infrastructure/kustomize/overlays/infra
 ```
