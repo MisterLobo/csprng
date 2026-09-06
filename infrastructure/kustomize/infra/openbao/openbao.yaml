@@ -1,32 +1,4 @@
 apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: openbao-config
-  labels:
-    app: openbao
-data:
-  openbao.hcl: |
-    # OpenBao dev server configuration with custom TLS
-    api_addr = "https://127.0.0.1:8200"
-    cluster_addr = "https://127.0.0.1:8201"
-
-    listener "tcp" {
-      address = "0.0.0.0:8200"
-      cluster_address = "0.0.0.0:8201"
-      tls_cert_file = "/tls/openbao.crt"
-      tls_key_file = "/tls/openbao.key"
-      tls_client_ca_file = "/tls/ca.crt"
-    }
-
-    storage "inmem" {}
-
-    # Disable UI in dev for simpler container
-    # ui = true
-
-    # Dev license (required for some features)
-    # license_path = "/vault/config/vault.hclic"
----
-apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: openbao
@@ -36,8 +8,8 @@ metadata:
 ---
 # OpenBao dev server: single-node, in-memory, auto-unsealed with TLS.
 # Dev only — restarts lose all stored secrets. The root token and CA cert
-# are printed to the container log on startup. The CA is also saved to a
-# secret (openbao-ca) so apps can fetch it reliably.
+# are printed to the container log on startup. Apps use the dev CA from
+# infrastructure/certs/dev-ca.crt to trust this server.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -68,22 +40,18 @@ spec:
               value: 'https://127.0.0.1:8200'
             - name: VAULT_CACERT
               value: /tls/ca.crt
-            - name: VAULT_TLSCERT
-              value: /tls/openbao.crt
-            - name: VAULT_TLSKEY
-              value: /tls/openbao.key
             - name: VAULT_LICENSE
               value: ''
           args:
             - server
             - -dev
+            - -dev-tls
             - -dev-listen-address=0.0.0.0:8200
-            - -config=/config/openbao.hcl
           ports:
             - containerPort: 8200
               name: https
             - containerPort: 8201
-              name: http-rep
+              name: https-rep
           livenessProbe:
             httpGet:
               path: /v1/sys/health?standbyok=true
@@ -110,16 +78,10 @@ spec:
             - name: openbao-tls
               mountPath: /tls
               readOnly: true
-            - name: openbao-config
-              mountPath: /config
-              readOnly: true
       volumes:
         - name: openbao-tls
           secret:
             secretName: openbao-tls
-        - name: openbao-config
-          configMap:
-            name: openbao-config
 ---
 apiVersion: v1
 kind: Service
