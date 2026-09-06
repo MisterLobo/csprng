@@ -40,3 +40,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-032](TKT-032-tilt-in-setup-local.md)               | Wrap Tilt invocation in setup-local                | feature  | devops, dx                      | done        |
 | [TKT-033](TKT-033-infra-only-setup.md)                  | setup-local infra-only mode for native dev         | feature  | devops, dx                      | done        |
 | [TKT-034](TKT-034-valkey-helm-repo.md)                  | Fix silent valkey helm repo failure in setup-local | bugfix   | devops, dx                      | done        |
+| [TKT-035](TKT-035-tilt-always-modes.md)                 | Local dev always via Tilt, with or without infra   | feature  | devops, dx                      | done        |
