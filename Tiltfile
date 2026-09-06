@@ -60,14 +60,6 @@ k8s_resource(
     port_forwards='6379',
 )
 
-# pg-operator + PerconaPGCluster — the operator Deployment plus the CR it manages.
-# The PerconaPGCluster StatefulSet is created async by the operator, so we
-# watch it as an object (not a workload) so Tilt shows it in the UI.
-k8s_resource(
-    workload='pg-operator',
-    objects=['postgresql-pg-db'],
-)
-
 k8s_resource(
     workload='tempo',
     port_forwards='4317',
@@ -83,17 +75,6 @@ k8s_resource(
     workload='grafana',
     port_forwards='3030',
     resource_deps=['mimir'],
-)
-
-# Postgres has no static workload (the primary StatefulSet is created async by
-# pg-operator from the PerconaPGCluster CR), so its host forward is a
-# serve_cmd port-forward to the `postgresql` alias Service (ExternalName to
-# the operator's `postgresql-pg-db-primary`). Started == primary reachable,
-# which is why native apps gate on it below.
-local_resource(
-    'postgres-forward',
-    serve_cmd='kubectl port-forward -n csprng svc/postgresql 5432:5432',
-    resource_deps=['pg-operator'],
 )
 
 # =============================================================================

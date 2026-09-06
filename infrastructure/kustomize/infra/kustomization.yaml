@@ -4,10 +4,7 @@
 #
 # NOTE: entries are explicit file paths (not `valkey/`-style directories)
 # because the component directories carry no sub-kustomizations; the order
-# below is the mandated one, with percona kept as crds -> operator -> cluster
-# (the cluster CR is only accepted once the CRDs are Established, so
-# setup-local.sh applies crds.yaml + operator.yaml first, gated by
-# kubectl wait, before applying the whole overlay).
+# below is the mandated one.
 
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -19,10 +16,6 @@ resources:
   - valkey/valkey.yaml
   - nats/nats.yaml
   - openbao/openbao.yaml
-  - percona/crds.yaml
-  - percona/operator.yaml
-  - percona/cluster.yaml
-  - percona/postgresql-alias.yaml
   - observability/loki.yaml
   - observability/tempo.yaml
   - observability/mimir.yaml
