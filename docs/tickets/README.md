@@ -4,44 +4,46 @@ Tracking for `docs/tickets/`. Filename format: `TKT-NNN-<short-slug>.md` (NNN = 
 
 Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `architecture`, `backend`, `frontend`, `database`, `devops`, `security`, `crypto`, `research`, `process`, `docs`, `dx`, `vision`. Tickets carry them in a `- **Tags:**` header line; this table mirrors them.
 
-| Ticket                                                  | Title                                                  | Type     | Tags                            | Status      |
-| ------------------------------------------------------- | ------------------------------------------------------ | -------- | ------------------------------- | ----------- |
-| [TKT-001](TKT-001-commit-lint-setup.md)                 | Setup git commit lints and message formatting          | feature  | dx, process                     | done        |
-| [TKT-002](TKT-002-research-team.md)                     | Add research team + backend/frontend dev agents        | feature  | process, research               | done        |
-| [TKT-003](TKT-003-read-txt-vision-principles.md)        | Update read.txt with agreed privacy principles         | docs     | docs, vision, security          | done        |
-| [TKT-004](TKT-004-crypto-layers-doc.md)                 | Official crypto-layers doc for agents                  | docs     | crypto, security, docs          | done        |
-| [TKT-005](TKT-005-platform-architecture-design.md)      | Platform architecture and design docs                  | docs     | architecture, docs              | done        |
-| [TKT-006](TKT-006-testing-agents.md)                    | Testing agents for backend/frontend teams              | feature  | process                         | done        |
-| [TKT-007](TKT-007-architecture-diagram-tech-stacks.md)  | Architecture diagram + recommended tech stacks         | docs     | architecture, docs              | done        |
-| [TKT-008](TKT-008-adopt-temporal.md)                    | Adopt Temporal for durable workflows                   | docs     | architecture, docs              | done        |
-| [TKT-009](TKT-009-auth-design.md)                       | Auth design OPAQUE-first, passkeys-next                | docs     | architecture, security, docs    | done        |
-| [TKT-010](TKT-010-license-policy.md)                    | License-first policy with registry                     | docs     | process, docs                   | done        |
-| [TKT-011](TKT-011-consumer-discovery-pipeline.md)       | Consumer-discovery pipeline design                     | docs     | architecture, security, docs    | done        |
-| [TKT-012](TKT-012-scaffold-runtimes.md)                 | Scaffold runtimes (Go, Python, Rust, NestJS, .NET)     | feature  | devops, backend, dx             | draft       |
-| [TKT-013](TKT-013-module-subsystem.md)                  | Module subsystem structure                             | feature  | architecture, backend, devops   | draft       |
-| [TKT-014](TKT-014-local-infra-cluster.md)               | Local infra cluster (k3d, Docker Compose)              | feature  | devops, infrastructure          | done        |
-| [TKT-015](TKT-015-waiver-agpl-observability.md)         | AGPL waiver for Grafana/Loki observability stack       | research | license, observability, waiver  | draft       |
-| [TKT-016](TKT-016-core-dual-mode-cli.md)                | Core dual-mode HTTP+gRPC CLI                           | feature  | runtime, core, dev-tooling      | superseded  |
-| [TKT-017](TKT-017-core-grpc-server.md)                  | Core gRPC server with health checks                    | feature  | runtime, core, grpc             | in-progress |
-| [TKT-018](TKT-018-split-core-cmd.md)                    | Split core into cmd/core, cmd/migrate, cmd/admin       | refactor | runtime, core, project-layout   | done        |
-| [TKT-019](TKT-019-air-live-reload.md)                   | Air live-reload for core dev                           | feature  | dev-tooling, core, dx           | done        |
-| [TKT-020](TKT-020-delve-debugger.md)                    | Delve debugger support for core                        | feature  | dev-tooling, core, dx, debugger | done        |
-| [TKT-021](TKT-021-test-suite.md)                        | Test suite for core (unit tests)                       | feature  | testing, core, ci               | in-progress |
-| [TKT-022](TKT-022-booking-scheduling-engine.md)         | Booking and scheduling engine ADR                      | feature  | backend, database, workflow     | done        |
-| [TKT-023](TKT-023-reliability-resilience-durability.md) | Reliability, resilience, durability doc                | docs     | architecture, backend, devops   | done        |
-| [TKT-024](TKT-024-architecture-doc.md)                  | Architecture overview doc                              | docs     | architecture, docs              | done        |
-| [TKT-025](TKT-025-caching-design.md)                    | Caching design doc                                     | feature  | architecture, backend           | done        |
-| [TKT-026](TKT-026-bun-migration-runner.md)              | Migration system — core CLI diffs and versioning       | feature  | backend, database, dev-tooling  | open        |
-| [TKT-027](TKT-027-cli-tests.md)                         | CLI command tests for cmd/migrate and cmd/admin        | feature  | testing, core, ci, dx           | done        |
-| [TKT-028](TKT-028-hexagonal-architecture.md)            | Should we adopt hexagonal architecture?                | research | architecture, research, docs    | done        |
-| [TKT-029](TKT-029-key-hierarchy-auth-review.md)         | Key hierarchy for auth review                          | research | security, architecture, crypto  | done        |
-| [TKT-030](TKT-030-setup-local-helm-repos.md)            | Fix setup-local missing nats/openbao helm repos        | bugfix   | devops, dx                      | done        |
-| [TKT-031](TKT-031-tilt-managed-dev.md)                  | Dev servers run via Tilt infra mode                    | feature  | devops, dx                      | done        |
-| [TKT-032](TKT-032-tilt-in-setup-local.md)               | Wrap Tilt invocation in setup-local                    | feature  | devops, dx                      | done        |
-| [TKT-033](TKT-033-infra-only-setup.md)                  | setup-local infra-only mode for native dev             | feature  | devops, dx                      | done        |
-| [TKT-034](TKT-034-valkey-helm-repo.md)                  | Fix silent valkey helm repo failure in setup-local     | bugfix   | devops, dx                      | done        |
-| [TKT-035](TKT-035-tilt-always-modes.md)                 | Local dev always via Tilt, with or without infra       | feature  | devops, dx                      | done        |
-| [TKT-036](TKT-036-valkey-stale-repo.md)                 | Valkey repo still missing on real run (stale state)    | bugfix   | devops, dx                      | done        |
-| [TKT-038](TKT-038-helmfree-dev-infra.md)                | Helm-free dev infra via Kustomize                      | feature  | devops, dx                      | done        |
-| [TKT-040](TKT-040-adopt-helm-workloads.md)              | Adopt (not replace) Helm-created workloads             | bugfix   | devops, dx                      | done        |
-| [TKT-039](TKT-039-skip-existing-cluster.md)             | setup-local skips existing cluster instead of deleting | bugfix   | devops, dx                      | done        |
+| Ticket                                                  | Title                                                        | Type     | Tags                            | Status      |
+| ------------------------------------------------------- | ------------------------------------------------------------ | -------- | ------------------------------- | ----------- |
+| [TKT-001](TKT-001-commit-lint-setup.md)                 | Setup git commit lints and message formatting                | feature  | dx, process                     | done        |
+| [TKT-002](TKT-002-research-team.md)                     | Add research team + backend/frontend dev agents              | feature  | process, research               | done        |
+| [TKT-003](TKT-003-read-txt-vision-principles.md)        | Update read.txt with agreed privacy principles               | docs     | docs, vision, security          | done        |
+| [TKT-004](TKT-004-crypto-layers-doc.md)                 | Official crypto-layers doc for agents                        | docs     | crypto, security, docs          | done        |
+| [TKT-005](TKT-005-platform-architecture-design.md)      | Platform architecture and design docs                        | docs     | architecture, docs              | done        |
+| [TKT-006](TKT-006-testing-agents.md)                    | Testing agents for backend/frontend teams                    | feature  | process                         | done        |
+| [TKT-007](TKT-007-architecture-diagram-tech-stacks.md)  | Architecture diagram + recommended tech stacks               | docs     | architecture, docs              | done        |
+| [TKT-008](TKT-008-adopt-temporal.md)                    | Adopt Temporal for durable workflows                         | docs     | architecture, docs              | done        |
+| [TKT-009](TKT-009-auth-design.md)                       | Auth design OPAQUE-first, passkeys-next                      | docs     | architecture, security, docs    | done        |
+| [TKT-010](TKT-010-license-policy.md)                    | License-first policy with registry                           | docs     | process, docs                   | done        |
+| [TKT-011](TKT-011-consumer-discovery-pipeline.md)       | Consumer-discovery pipeline design                           | docs     | architecture, security, docs    | done        |
+| [TKT-012](TKT-012-scaffold-runtimes.md)                 | Scaffold runtimes (Go, Python, Rust, NestJS, .NET)           | feature  | devops, backend, dx             | draft       |
+| [TKT-013](TKT-013-module-subsystem.md)                  | Module subsystem structure                                   | feature  | architecture, backend, devops   | draft       |
+| [TKT-014](TKT-014-local-infra-cluster.md)               | Local infra cluster (k3d, Docker Compose)                    | feature  | devops, infrastructure          | done        |
+| [TKT-015](TKT-015-waiver-agpl-observability.md)         | AGPL waiver for Grafana/Loki observability stack             | research | license, observability, waiver  | draft       |
+| [TKT-016](TKT-016-core-dual-mode-cli.md)                | Core dual-mode HTTP+gRPC CLI                                 | feature  | runtime, core, dev-tooling      | superseded  |
+| [TKT-017](TKT-017-core-grpc-server.md)                  | Core gRPC server with health checks                          | feature  | runtime, core, grpc             | in-progress |
+| [TKT-018](TKT-018-split-core-cmd.md)                    | Split core into cmd/core, cmd/migrate, cmd/admin             | refactor | runtime, core, project-layout   | done        |
+| [TKT-019](TKT-019-air-live-reload.md)                   | Air live-reload for core dev                                 | feature  | dev-tooling, core, dx           | done        |
+| [TKT-020](TKT-020-delve-debugger.md)                    | Delve debugger support for core                              | feature  | dev-tooling, core, dx, debugger | done        |
+| [TKT-021](TKT-021-test-suite.md)                        | Test suite for core (unit tests)                             | feature  | testing, core, ci               | in-progress |
+| [TKT-022](TKT-022-booking-scheduling-engine.md)         | Booking and scheduling engine ADR                            | feature  | backend, database, workflow     | done        |
+| [TKT-023](TKT-023-reliability-resilience-durability.md) | Reliability, resilience, durability doc                      | docs     | architecture, backend, devops   | done        |
+| [TKT-024](TKT-024-architecture-doc.md)                  | Architecture overview doc                                    | docs     | architecture, docs              | done        |
+| [TKT-025](TKT-025-caching-design.md)                    | Caching design doc                                           | feature  | architecture, backend           | done        |
+| [TKT-026](TKT-026-bun-migration-runner.md)              | Migration system — core CLI diffs and versioning             | feature  | backend, database, dev-tooling  | open        |
+| [TKT-027](TKT-027-cli-tests.md)                         | CLI command tests for cmd/migrate and cmd/admin              | feature  | testing, core, ci, dx           | done        |
+| [TKT-028](TKT-028-hexagonal-architecture.md)            | Should we adopt hexagonal architecture?                      | research | architecture, research, docs    | done        |
+| [TKT-029](TKT-029-key-hierarchy-auth-review.md)         | Key hierarchy for auth review                                | research | security, architecture, crypto  | done        |
+| [TKT-030](TKT-030-setup-local-helm-repos.md)            | Fix setup-local missing nats/openbao helm repos              | bugfix   | devops, dx                      | done        |
+| [TKT-031](TKT-031-tilt-managed-dev.md)                  | Dev servers run via Tilt infra mode                          | feature  | devops, dx                      | done        |
+| [TKT-032](TKT-032-tilt-in-setup-local.md)               | Wrap Tilt invocation in setup-local                          | feature  | devops, dx                      | done        |
+| [TKT-033](TKT-033-infra-only-setup.md)                  | setup-local infra-only mode for native dev                   | feature  | devops, dx                      | done        |
+| [TKT-034](TKT-034-valkey-helm-repo.md)                  | Fix silent valkey helm repo failure in setup-local           | bugfix   | devops, dx                      | done        |
+| [TKT-035](TKT-035-tilt-always-modes.md)                 | Local dev always via Tilt, with or without infra             | feature  | devops, dx                      | done        |
+| [TKT-036](TKT-036-valkey-stale-repo.md)                 | Valkey repo still missing on real run (stale state)          | bugfix   | devops, dx                      | done        |
+| [TKT-038](TKT-038-helmfree-dev-infra.md)                | Helm-free dev infra via Kustomize                            | feature  | devops, dx                      | done        |
+| [TKT-039](TKT-039-skip-existing-cluster.md)             | setup-local skips existing cluster instead of deleting       | bugfix   | devops, dx                      | done        |
+| [TKT-040](TKT-040-adopt-helm-workloads.md)              | Adopt (not replace) Helm-created workloads                   | bugfix   | devops, dx                      | done        |
+| [TKT-041](TKT-041-tls-infra.md)                         | Add TLS to all infra services (postgres,nats,valkey,openbao) | feature  | devops                          | in-progress |
+| [TKT-042](TKT-042-pgadmin-dev.md)                       | Add pgAdmin 4 to dev infrastructure                          | feature  | devops                          | in-progress |
