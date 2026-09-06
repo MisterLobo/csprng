@@ -110,12 +110,19 @@ if [ "$INFRA_ONLY" = "true" ]; then
   echo "[3/8] Skipping ingress-nginx (--infra-only: dev apps run natively)..."
 else
   echo "[3/8] Installing ingress-nginx..."
-  # Idempotent repo registration: skip only when the name is already listed;
-  # any real `helm repo add` failure stays loud and aborts (set -e).
+  # Idempotent repo registration, reconciled by URL: a stale client entry
+  # (right name, wrong URL) is removed and re-added; any real failure stays
+  # loud and aborts (set -e). Probes never mask errors — only the mutating
+  # add/remove commands decide success.
   ensure_helm_repo() {
-    local repo_name="$1" repo_url="$2"
-    if helm repo list | awk 'NR>1 {print $1}' | grep -qFx "$repo_name"; then
-      echo "helm repo '$repo_name' already registered; skipping add."
+    local repo_name="$1" repo_url="$2" listed_url
+    listed_url="$(helm repo list -o yaml | awk -v want="$repo_name" '/^- name: / {found=($3==want); next} found && /^  url: / {print $2; exit}' || true)"
+    if [ "$listed_url" = "$repo_url" ]; then
+      echo "helm repo '$repo_name' already registered ($repo_url); skipping add."
+    elif [ -n "$listed_url" ]; then
+      echo "helm repo '$repo_name' points at '$listed_url' (expected '$repo_url'); removing and re-adding..."
+      helm repo remove "$repo_name"
+      helm repo add "$repo_name" "$repo_url"
     else
       helm repo add "$repo_name" "$repo_url"
     fi
@@ -125,8 +132,9 @@ else
   ensure_helm_repo nats https://nats-io.github.io/k8s/helm/charts
   ensure_helm_repo openbao https://openbao.github.io/openbao-helm
   helm repo update
-  # Fail fast if any required repo is still missing (bad URL, network blip,
-  # helm quirk) instead of surfacing steps later at install time.
+  # Resolve proof: each required repo must serve cached charts before the
+  # install steps — list-membership alone cannot catch a stale/broken entry,
+  # and installs resolve from this same cache.
   for repo_spec in \
     "ingress-nginx|https://kubernetes.github.io/ingress-nginx" \
     "valkey|https://valkey.io/valkey-helm/" \
@@ -134,8 +142,8 @@ else
     "openbao|https://openbao.github.io/openbao-helm"; do
     repo_name="${repo_spec%%|*}"
     repo_url="${repo_spec#*|}"
-    if ! helm repo list | awk 'NR>1 {print $1}' | grep -qFx "$repo_name"; then
-      echo "Error: missing helm repo '$repo_name' ($repo_url) after 'helm repo update'." >&2
+    if ! helm search repo "$repo_name/" | awk 'END {exit (NR>1 ? 0 : 1)}'; then
+      echo "Error: helm repo '$repo_name' ($repo_url) serves no charts after 'helm repo update'." >&2
       exit 1
     fi
   done
