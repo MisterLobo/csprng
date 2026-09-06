@@ -1,7 +1,7 @@
 # Tiltfile for local development with k3d + Tilt
 # Usage:
-#   tilt up -- --mode=full   # infra + runtime images deployed to k8s (default)
-#   tilt up -- --mode=infra  # infra only; runtimes run natively on host
+#   tilt up -- --mode=fullstack   # watch-build images into k8s (default)
+#   tilt up -- --mode=infra-only  # Tilt-managed infra in k8s, apps natively on host
 #
 # Docs: https://docs.tilt.dev/
 # Requires: k3d cluster (run: sudo ./infrastructure/scripts/setup-local.sh)
@@ -11,14 +11,16 @@ registry = 'localhost:5000'
 percona_charts = '/tmp/percona-helm-charts'
 
 # =============================================================================
-# Config flag: --mode=full (default) or --mode=infra
+# Config flag: --mode=fullstack (default) or --mode=infra-only
+#   fullstack  = watch-build runtime images into k8s (default)
+#   infra-only = Tilt-managed infra in k8s + Tilt-supervised native apps
 # =============================================================================
 
 cfg = parse_config([
-    config.define_string('mode', default='full', values=['full', 'infra']),
+    config.define_string('mode', default='fullstack', values=['fullstack', 'infra-only']),
 ])
 
-mode = cfg.get('mode', 'full')
+mode = cfg.get('mode', 'fullstack')
 
 # =============================================================================
 # Cluster verification
@@ -46,9 +48,11 @@ helm_repo(
     url='https://openbao.github.io/openbao-helm',
 )
 
+# Valkey repo: official chart repo. TKT-034 proved `https://valkey.io/charts`
+# 404s (helm v4.2.0 + controls) — do not revert without re-proof.
 helm_repo(
     repo='valkey',
-    url='https://valkey.io/charts',
+    url='https://valkey.io/valkey-helm/',
 )
 
 helm_repo(
@@ -174,10 +178,10 @@ helm_resource(
 )
 
 # =============================================================================
-# Mode: full — build runtime images and deploy to k8s
+# Mode: fullstack — watch-build runtime images into k8s
 # =============================================================================
 
-if mode == 'full':
+if mode == 'fullstack':
     # gateway (NestJS) — live sync
     docker_build(
         registry + '/csprng/gateway',
@@ -291,10 +295,11 @@ if mode == 'full':
     )
 
 # =============================================================================
-# Mode: infra — native app development
+# Mode: infra-only — Tilt-managed infra in k8s + native apps on host
+# (apps run natively via per-app scripts, Tilt-supervised; Tilt builds nothing)
 # =============================================================================
 
-else:
+if mode == 'infra-only':
     # Valkey (from kustomize infra overlay)
     k8s_yaml(kustomize('infrastructure/kustomize/overlays/infra'))
 
@@ -327,7 +332,7 @@ else:
     # ai has no entrypoint yet: its script exits 0-skip by default (NOT
     # --strict), so the ai resource completes without failing `tilt up`.
 
-    print('infra mode: apps on host via per-app scripts (Tilt-supervised) — ' +
+    print('infra-only mode: apps on host via per-app scripts (Tilt-supervised) — ' +
           'gateway :3001, web :3000, core :8080/50051 (/healthz), ' +
           'signal :8081*, ai :8082*, ops :8083* (*placeholder) | ' +
           'Grafana http://localhost:3030')

@@ -1,17 +1,16 @@
 #!/bin/bash
 # setup-local.sh - Set up local k3d cluster for csprng development
-# Usage: sudo ./infrastructure/scripts/setup-local.sh [--infra-only] [--tilt-mode=full|infra|none] [-h|--help]
-#   --infra-only                 Provision cluster + data-plane infra only: skip ingress-nginx
-#                                (step 3) and the Tilt handoff (step 9). For native dev where
-#                                apps run on the host and reach infra via localhost port-forwards.
-#   --tilt-mode=full|infra|none  Tilt mode to launch after setup (default: infra);
-#                                'none' skips the Tilt handoff (exit after verify).
-#                                Both '--tilt-mode=<value>' and '--tilt-mode <value>' accepted.
-#   -h, --help                   Show help and exit.
+# Usage: sudo ./infrastructure/scripts/setup-local.sh [--infra-only] [-h|--help]
+#   --infra-only  Native-dev mode: skip ingress-nginx (step 3), then hand off
+#                 to Tilt in `infra-only` mode (infra in k8s, apps natively on
+#                 the host reaching infra via localhost port-forwards).
+#                 Omitting --infra-only means `fullstack`: Tilt watch-builds
+#                 runtime images into k8s (default).
+#   -h, --help    Show help and exit.
 #
-# Combination rule: --infra-only with an explicit --tilt-mode=full|infra is a
-# contradiction (usage error, exit 2). --tilt-mode=none with --infra-only is
-# redundant but harmless and allowed.
+# --infra-only IS the mode switch: present → Tilt `infra-only`, omitted →
+# Tilt `fullstack` (default). Dev always runs through Tilt — there is no
+# skip-Tilt path.
 #
 # NOTE: Percona Server for PostgreSQL with pg_tde requires the Percona Operator.
 # This script clones percona-helm-charts and deploys via the operator.
@@ -22,41 +21,33 @@ CLUSTER_NAME="${CLUSTER_NAME:-csprng}"
 REGISTRY_NAME="${REGISTRY_NAME:-localhost:5000}"
 HELM_CHART_ROOT="${HELM_CHART_ROOT:-$PWD/infrastructure/helm}"
 
-# Tilt handoff mode: full|infra|none (default: infra).
-# 'none' preserves the old exit-after-verify behavior (no Tilt launch).
+# --infra-only selects the Tilt handoff mode AND skips ingress (step 3):
+# present → Tilt `infra-only` (native apps on host); omitted → Tilt
+# `fullstack` (default, watch-build images into k8s). Dev always uses Tilt.
 # Parsed before step 1 so --help/invalid usage exits before any cluster command.
-TILT_MODE="infra"
-# --infra-only skips ingress (step 3) + Tilt handoff (step 9) for native dev.
 INFRA_ONLY="false"
-# Tracks whether --tilt-mode was passed explicitly (for the --infra-only guard).
-TILT_MODE_EXPLICIT="false"
 
 print_usage() {
   cat <<'USAGE'
-Usage: sudo ./infrastructure/scripts/setup-local.sh [--infra-only] [--tilt-mode=full|infra|none] [-h|--help]
+Usage: sudo ./infrastructure/scripts/setup-local.sh [--infra-only] [-h|--help]
 
 Set up local k3d cluster for csprng development, then hand off to Tilt.
+Dev always runs through Tilt: this script provisions the cluster + data-plane
+infra and execs into `tilt up`.
 
 Options:
   --infra-only
-      Provision cluster + data-plane infra only: skip ingress-nginx (step 3)
-      and the Tilt handoff (step 9). For native dev where apps run on the
-      host and reach infra via localhost port-forwards/env defaults.
-      Combining --infra-only with an explicit --tilt-mode=full|infra is a
-      contradiction (usage error, exit 2); --tilt-mode=none with --infra-only
-      is redundant but allowed.
-  --tilt-mode=full|infra|none
-      Which Tilt mode to launch after setup (default: infra).
-      'none' skips the Tilt handoff and exits after verification.
-      Both '--tilt-mode=<value>' and '--tilt-mode <value>' forms are accepted.
+      Native-dev mode: skip ingress-nginx (step 3), then hand off to Tilt in
+      `infra-only` mode (infra in k8s, apps natively on the host reaching
+      infra via localhost port-forwards/env defaults).
+      Omitting --infra-only means `fullstack`: Tilt watch-builds runtime
+      images into k8s (default).
   -h, --help
       Show this help and exit.
 
 Examples:
-  sudo ./infrastructure/scripts/setup-local.sh
-  sudo ./infrastructure/scripts/setup-local.sh --infra-only
-  sudo ./infrastructure/scripts/setup-local.sh --tilt-mode=full
-  sudo ./infrastructure/scripts/setup-local.sh --tilt-mode none
+  sudo ./infrastructure/scripts/setup-local.sh              # fullstack (default)
+  sudo ./infrastructure/scripts/setup-local.sh --infra-only # native dev via Tilt
 USAGE
 }
 
@@ -65,21 +56,6 @@ while [ $# -gt 0 ]; do
     --infra-only)
       INFRA_ONLY="true"
       shift
-      ;;
-    --tilt-mode=*)
-      TILT_MODE="${1#--tilt-mode=}"
-      TILT_MODE_EXPLICIT="true"
-      shift
-      ;;
-    --tilt-mode)
-      if [ $# -lt 2 ]; then
-        echo "Error: --tilt-mode requires a value (full|infra|none)." >&2
-        print_usage >&2
-        exit 2
-      fi
-      TILT_MODE="$2"
-      TILT_MODE_EXPLICIT="true"
-      shift 2
       ;;
     -h|--help)
       print_usage
@@ -102,20 +78,11 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-case "$TILT_MODE" in
-  full|infra|none)
-    ;;
-  *)
-    echo "Error: invalid --tilt-mode value: '$TILT_MODE' (expected full|infra|none)." >&2
-    print_usage >&2
-    exit 2
-    ;;
-esac
-
-if [ "$INFRA_ONLY" = "true" ] && [ "$TILT_MODE_EXPLICIT" = "true" ] && [ "$TILT_MODE" != "none" ]; then
-  echo "Error: --infra-only cannot be combined with an explicit --tilt-mode=$TILT_MODE (infra-only skips the Tilt handoff)." >&2
-  print_usage >&2
-  exit 2
+# --infra-only IS the mode switch: it derives the Tilt handoff mode.
+if [ "$INFRA_ONLY" = "true" ]; then
+  TILT_MODE="infra-only"
+else
+  TILT_MODE="fullstack"
 fi
 
 echo "=== csprng local cluster setup ==="
@@ -241,19 +208,10 @@ echo "=== Percona notes ==="
 echo "  - pg_tde is enabled by default in Percona Server for PostgreSQL"
 echo "  - Percona Operator docs: https://docs.percona.com/percona-operator-for-postgresql/"
 
-# Step 9: Hand off to Tilt (unless --infra-only or --tilt-mode=none).
+# Step 9: Hand off to Tilt (ALWAYS — dev runs through Tilt in every mode).
+# --infra-only selected `infra-only` above; otherwise the mode is `fullstack`.
 # Tilt blocks by design, so it replaces this script via exec. Tilt must never
 # run as root: under sudo it is re-executed as the invoking user ($SUDO_USER).
-# --infra-only forces the same exit-after-verify outcome as 'none' (infra only,
-# no app supervision) with its own notice.
-if [ "$INFRA_ONLY" = "true" ]; then
-  echo "[9/9] Skipping Tilt handoff (--infra-only)..."
-  exit 0
-fi
-if [ "$TILT_MODE" = "none" ]; then
-  exit 0
-fi
-
 if ! command -v tilt >/dev/null 2>&1; then
   echo "Error: 'tilt' binary not found in PATH; cannot hand off to Tilt." >&2
   echo "Install Tilt (https://docs.tilt.dev/install.html), then run: tilt up -- --mode=$TILT_MODE" >&2

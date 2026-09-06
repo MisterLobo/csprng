@@ -2,7 +2,7 @@
 #
 # dev-native.sh — thin orchestrator for native app dev servers.
 #
-# Complements `Tiltfile --mode=infra` (infra runs in k8s, apps run on host).
+# Complements `Tiltfile --mode=infra-only` (infra runs in k8s, apps run on host).
 # Each service delegates to its per-app script (single source of truth for the
 # service command, env defaults, and prereq checks — each is runnable standalone):
 #   gateway → apps/gateway/scripts/dev.sh
@@ -43,7 +43,7 @@ usage() {
   cat <<'EOF'
 Usage: scripts/dev-native.sh [OPTIONS] [SERVICE...]
 
-Run app dev servers natively on host (infra stays in k8s via Tilt infra mode).
+Run app dev servers natively on host (infra stays in k8s via Tilt infra-only mode).
 Each service delegates to its per-app script (see list below).
 
 Services (default: all):
