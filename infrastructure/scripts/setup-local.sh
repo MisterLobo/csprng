@@ -115,7 +115,7 @@ echo
 
 # Step 1: Ensure k3d cluster with local registry — reuse a healthy existing
 # cluster (skip), delete + create only with --recreate.
-echo "[1/6] Ensuring k3d cluster..."
+echo "[1/5] Ensuring k3d cluster..."
 create_cluster() {
   k3d cluster create "$CLUSTER_NAME" \
     --registry-create "$REGISTRY_NAME" \
@@ -140,7 +140,7 @@ else
 fi
 
 # Step 2: Wait for cluster
-echo "[2/6] Waiting for cluster to be ready..."
+echo "[2/5] Waiting for cluster to be ready..."
 sleep 5
 kubectl cluster-info
 
@@ -151,54 +151,23 @@ kubectl cluster-info
 # (Helm does not set kubectl.kubernetes.io/last-applied-configuration,
 # so kubectl cannot do its three-way merge; --force replaces objects and
 # establishes the annotation so subsequent applies work normally).
-echo "[3/6] Installing Percona CRDs and operator (wait-gated)..."
+echo "[3/5] Installing Percona CRDs and operator (wait-gated)..."
 kubectl apply -f infrastructure/kustomize/infra/namespace.yaml
 kubectl apply -f infrastructure/kustomize/infra/percona/crds.yaml
 kubectl wait --for condition=Established crd/perconapgclusters.pgv2.percona.com --timeout=180s
 kubectl apply -f infrastructure/kustomize/infra/percona/operator.yaml --namespace csprng --force
-kubectl rollout status deployment/pg-operator --namespace csprng --timeout=300s
 
 # Step 4: Full infra overlay (valkey, nats, openbao, percona cluster + alias,
 # observability). Re-applies the step-3 objects idempotently.
 # --force: same reason as step 3 — needed when migrating from Helm or when
 # live objects were created by a prior kustomize run with different transforms.
-echo "[4/6] Applying infra overlay..."
+echo "[4/5] Applying infra overlay..."
 kubectl apply -k infrastructure/kustomize/overlays/infra --force
-echo "Waiting for infra workloads to be ready..."
-for workload in \
-  deployment/valkey \
-  deployment/nats \
-  deployment/openbao \
-  deployment/mimir \
-  deployment/grafana \
-  statefulset/loki \
-  statefulset/tempo; do
-  kubectl rollout status "$workload" --namespace csprng --timeout=300s
-done
 
-# Step 5: Verify
-echo "[5/6] Verifying deployment..."
-kubectl get perconapgcluster -n csprng
-kubectl get pods -n csprng
-kubectl get svc -n csprng
-
-echo
-echo "=== Cluster ready ==="
-echo "Next steps:"
-echo "  1. Build images: docker buildx bake -f infrastructure/docker-bake.hcl --load"
-echo "  2. Deploy runtimes: kubectl apply -k infrastructure/kustomize/overlays/dev"
-echo "  3. Or use Tilt: tilt up"
-echo ""
-echo "=== Cluster tools ==="
-echo "  - Kubernetes Dashboard: kubectl port-forward -n kubernetes-dashboard svc/kubernetes-dashboard 8443:443"
-echo "  - Valkey CLI: kubectl exec -n csprng deploy/valkey -- valkey-cli"
-echo "  - PostgreSQL: kubectl port-forward -n csprng svc/postgresql 5432:5432  # then: psql -h localhost -U csprng csprng"
-echo ""
-echo "=== Percona notes ==="
-echo "  - pg_tde is enabled by default in Percona Server for PostgreSQL"
-echo "  - Percona Operator docs: https://docs.percona.com/percona-operator-for-postgresql/"
-
-# Step 6: Hand off to Tilt (ALWAYS — dev runs through Tilt in every mode).
+# Step 5: Hand off to Tilt. Tilt UI shows live status for all infra workloads —
+# no need to wait sequentially here. Tilt blocks by design so it replaces this
+# script via exec. Tilt must never run as root: under sudo it is re-executed
+# as the invoking user ($SUDO_USER).
 # --infra-only selected `infra-only` above; otherwise the mode is `fullstack`.
 # Tilt blocks by design, so it replaces this script via exec. Tilt must never
 # run as root: under sudo it is re-executed as the invoking user ($SUDO_USER).
@@ -230,7 +199,7 @@ if [ "${EUID:-$(id -u)}" -eq 0 ]; then
     fi
   fi
   echo ""
-  echo "[6/6] Handing off to Tilt (mode: $TILT_MODE, user: $INVOKING_USER)..."
+  echo "[5/5] Handing off to Tilt (mode: $TILT_MODE, user: $INVOKING_USER)..."
   echo "Running from $REPO_ROOT: tilt up -- --mode=$TILT_MODE"
   cd "$REPO_ROOT" || exit 1
   if command -v runuser >/dev/null 2>&1; then
@@ -240,7 +209,7 @@ if [ "${EUID:-$(id -u)}" -eq 0 ]; then
   fi
 else
   echo ""
-  echo "[6/6] Handing off to Tilt (mode: $TILT_MODE, user: $(id -un))..."
+  echo "[5/5] Handing off to Tilt (mode: $TILT_MODE, user: $(id -un))..."
   echo "Running from $REPO_ROOT: tilt up -- --mode=$TILT_MODE"
   cd "$REPO_ROOT" || exit 1
   exec tilt up -- --mode="$TILT_MODE"
