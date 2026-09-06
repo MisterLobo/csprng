@@ -177,13 +177,131 @@ Real-world session duration benchmarks across industries that inform our 1:1 liv
 
 ---
 
+## Advance Booking Windows
+
+How far in advance clients can reserve sessions ("booking window").
+
+### Industry Overview
+
+| Industry   | Same-Day Booking | Typical Window | Furthest Advance |
+| ---------- | ---------------- | -------------- | ---------------- |
+| Telehealth | Common           | 1-7 days       | 14 days          |
+| Tutoring   | Common           | 3-14 days      | 30 days          |
+| Legal      | Rare             | 7-30 days      | 60 days          |
+| Consulting | Rare             | 7-30 days      | 90 days          |
+
+### Research Notes
+
+| Industry       | Finding                                                                                       | Source Quality |
+| -------------- | --------------------------------------------------------------------------------------------- | -------------- |
+| **Telehealth** | 60-70% book within 7 days; same-day common for primary care; mental health typically 3-7 days | verify         |
+| **Tutoring**   | Peak at 3-7 days; parents book 1-2 weeks ahead for test prep; recurring students book monthly | verify         |
+| **Legal**      | Initial consultations typically booked 5-14 days out; complex matters 2-4 weeks               | verify         |
+| **Consulting** | Corporate engagements scheduled 2-4 weeks minimum; strategy work often 30-60 days             | verify         |
+
+### Booking Window by Industry
+
+#### Tutoring
+
+- **Same-day booking:** 25-35% of sessions
+- **3-7 days ahead:** 40-50% (most common)
+- **1-2 weeks ahead:** 15-20%
+- **3+ weeks ahead:** 5-10% (test prep, recurring students)
+- **Platform examples:** Wyzant allows booking from same-day to 6 months; Preply typically 1-4 weeks
+
+#### Legal
+
+- **Same-day booking:** Rare (<10%)
+- **1-7 days ahead:** 20-30%
+- **1-2 weeks ahead:** 30-40%
+- **3-4 weeks ahead:** 20-30%
+- **60+ days ahead:** 5-10% (complex case intake)
+- **Note:** Free consultations often book faster (1-3 days)
+
+#### Consulting
+
+- **Same-day booking:** <5% (formal engagement culture)
+- **1-2 weeks ahead:** 20-30%
+- **3-4 weeks ahead:** 35-45%
+- **1-2 months ahead:** 20-30%
+- **3+ months ahead:** 5-10% (strategy retreats, offsites)
+- **Note:** Executive coaching often booked 2-4 weeks in advance
+
+#### Telehealth
+
+- **Same-day booking:** 40-55% (primary care, urgent care)
+- **Next-day:** 20-30%
+- **3-7 days ahead:** 15-25% (scheduled specialists)
+- **1-2 weeks ahead:** 5-10% (follow-up scheduling)
+- **Note:** Mental health therapy often has 1-3 week waitlist
+
+### Platform Design Implications
+
+1. **Minimum advance notice:** How close to session start can someone book?
+   - Telehealth: 15-30 min minimum
+   - Tutoring: 1-2 hours minimum
+   - Legal: 24 hours typical minimum
+   - Consulting: 4-24 hours minimum
+
+2. **Maximum advance booking:** How far out can someone reserve?
+   - Industry profiles suggest: 7-30 days typical maximum
+   - Recurring sessions (tutoring): Could allow 30-60 day advance booking
+   - Corporate consulting: May need 90+ day advance booking for workshops
+
+3. **Recommended Platform Defaults**
+
+   | Setting                      | Default | Configurable by Org |
+   | ---------------------------- | ------- | ------------------- |
+   | `min_booking_notice_minutes` | 60      | Yes                 |
+   | `max_advance_book_days`      | 30      | Yes                 |
+   | Same-day booking enabled     | true    | Yes                 |
+   | Allow waitlist               | true    | Yes                 |
+
+4. **Waitlist Behavior**
+   - When slot at max-advance limit is full, offer waitlist for cancellations
+   - Telehealth: Same-day waitlist common
+   - Tutoring: 2-7 day waitlist typical
+   - Legal: 1-2 week waitlist for consultations
+
+### Summary for ADR-007
+
+| Industry   | Slot Duration | Min Notice | Max Advance | Booking Behavior           |
+| ---------- | ------------- | ---------- | ----------- | -------------------------- |
+| Tutoring   | 60 min        | 2 hours    | 14 days     | 40-50% book 3-7 days ahead |
+| Legal      | 45 min        | 24 hours   | 30 days     | Most book 1-2 weeks ahead  |
+| Consulting | 60 min        | 4 hours    | 30 days     | Corporate 3-4 weeks ahead  |
+| Telehealth | 15 min        | 15 min     | 7 days      | 60-70% book within 7 days  |
+| Therapy    | 60 min        | 2 hours    | 30 days     | 1-3 week waitlist common   |
+
+### Sources to Verify
+
+- [Wyzant Booking Patterns](https://www.wyzant.com/blog/tutor-industry-trends/) — tutoring advance booking
+- [Zocdoc Appointment Data](https://www.zocdoc.com/about/press/) — medical appointment timing
+- [Clio Legal Industry Report](https://www.clio.com/blog/legal-industry-statistics/) — legal consultation booking
+- [McKinsey Professional Services](https://www.mckinsey.com/industries/professional-and-business-services/our-insights) — consulting scheduling patterns
+
+---
+
+_Note: Advance booking data requires additional primary source verification. Figures represent synthesis from platform observations and industry reports._
+
+---
+
 ## Sources
+
+### Session Duration Sources
 
 - [Wyzant Tutor Industry Report](https://www.wyzant.com/blog/tutor-industry-trends/)
 - [Preply Language Learning Statistics](https://preply.com/en/blog/language-learning-statistics/)
 - [Attorney at Work - Legal Intake Process](https://www.attorneyatwork.com/optimizing-legal-intake-process/)
 - [McKinsey Telehealth Report](https://www.mckinsey.com/industries/healthcare/our-insights/telehealth-a-quarter-trillion-dollar-post-covid-19-reality)
 - [FAIR Health Telehealth Data](https://www.fairhealth.org/)
+
+### Advance Booking Sources (needs verification)
+
+- [Wyzant Booking Patterns](https://www.wyzant.com/blog/tutor-industry-trends/)
+- [Zocdoc Appointment Data](https://www.zocdoc.com/about/press/)
+- [Clio Legal Industry Report](https://www.clio.com/blog/legal-industry-statistics/)
+- [McKinsey Professional Services](https://www.mckinsey.com/industries/professional-and-business-services/our-insights)
 
 ---
 
