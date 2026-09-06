@@ -1,0 +1,436 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Acme Platform — Book Sessions with Top Providers</title>
+    <style>
+      /* CSS Variables */
+      :root {
+        --color-primary-600: #667eea;
+        --color-primary-700: #764ba2;
+        --color-gray-50: #f9fafb;
+        --color-gray-100: #f3f4f6;
+        --color-gray-200: #e5e7eb;
+        --color-gray-300: #d1d5db;
+        --color-gray-400: #9ca3af;
+        --color-gray-500: #6b7280;
+        --color-gray-600: #4b5563;
+        --color-gray-700: #374151;
+        --color-gray-800: #1f2937;
+        --color-gray-900: #111827;
+        --color-success: #10b981;
+        --color-warning: #f59e0b;
+      }
+
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background: var(--color-gray-100);
+        min-height: 100vh;
+      }
+
+      /* Navigation */
+      .nav {
+        background: white;
+        padding: 16px 24px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        border-bottom: 1px solid var(--color-gray-200);
+      }
+
+      .nav-logo {
+        font-size: 20px;
+        font-weight: 700;
+        color: var(--color-primary-700);
+      }
+
+      .nav-links {
+        display: flex;
+        gap: 24px;
+      }
+
+      .nav-links a {
+        text-decoration: none;
+        color: var(--color-gray-600);
+        font-size: 14px;
+        font-weight: 500;
+      }
+
+      .nav-links a:hover {
+        color: var(--color-primary-600);
+      }
+
+      /* Hero Section */
+      .hero {
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600) 0%,
+          var(--color-primary-700) 100%
+        );
+        color: white;
+        padding: 80px 24px;
+        text-align: center;
+      }
+
+      .hero h1 {
+        font-size: 48px;
+        font-weight: 700;
+        margin-bottom: 16px;
+        line-height: 1.2;
+      }
+
+      .hero p {
+        font-size: 18px;
+        opacity: 0.9;
+        max-width: 600px;
+        margin: 0 auto 40px;
+        line-height: 1.6;
+      }
+
+      /* CTA Section */
+      .cta-section {
+        padding: 60px 24px;
+        max-width: 1100px;
+        margin: 0 auto;
+      }
+
+      .cta-section h2 {
+        font-size: 24px;
+        color: var(--color-gray-800);
+        text-align: center;
+        margin-bottom: 40px;
+      }
+
+      .cta-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+        gap: 24px;
+      }
+
+      .cta-card {
+        background: white;
+        border-radius: 16px;
+        padding: 32px;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+        text-align: center;
+        transition:
+          transform 0.2s,
+          box-shadow 0.2s;
+      }
+
+      .cta-card:hover {
+        transform: translateY(-4px);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+      }
+
+      .cta-icon {
+        width: 64px;
+        height: 64px;
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600) 0%,
+          var(--color-primary-700) 100%
+        );
+        border-radius: 16px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin: 0 auto 20px;
+        font-size: 28px;
+      }
+
+      .cta-card h3 {
+        font-size: 18px;
+        color: var(--color-gray-800);
+        margin-bottom: 8px;
+      }
+
+      .cta-card p {
+        font-size: 14px;
+        color: var(--color-gray-500);
+        margin-bottom: 20px;
+        line-height: 1.5;
+      }
+
+      .btn {
+        display: inline-block;
+        padding: 12px 24px;
+        border-radius: 8px;
+        font-size: 14px;
+        font-weight: 600;
+        text-decoration: none;
+        cursor: pointer;
+        border: none;
+        transition: opacity 0.2s;
+      }
+
+      .btn:hover {
+        opacity: 0.95;
+      }
+
+      .btn-primary {
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600) 0%,
+          var(--color-primary-700) 100%
+        );
+        color: white;
+      }
+
+      .btn-outline {
+        background: transparent;
+        color: var(--color-primary-600);
+        border: 2px solid var(--color-primary-600);
+      }
+
+      .btn-outline:hover {
+        background: var(--color-primary-600);
+        color: white;
+      }
+
+      /* Tenant Section - Equal Weight CTAs */
+      .tenant-section {
+        padding: 60px 24px;
+        background: white;
+      }
+
+      .tenant-section .container {
+        max-width: 900px;
+        margin: 0 auto;
+      }
+
+      .tenant-section h2 {
+        font-size: 24px;
+        color: var(--color-gray-800);
+        text-align: center;
+        margin-bottom: 12px;
+      }
+
+      .tenant-section .subtitle {
+        font-size: 16px;
+        color: var(--color-gray-500);
+        text-align: center;
+        margin-bottom: 40px;
+      }
+
+      .tenant-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+        gap: 32px;
+      }
+
+      .tenant-card {
+        border: 2px solid var(--color-gray-200);
+        border-radius: 16px;
+        padding: 32px;
+        text-align: center;
+        transition:
+          border-color 0.2s,
+          box-shadow 0.2s;
+      }
+
+      .tenant-card:hover {
+        border-color: var(--color-primary-600);
+        box-shadow: 0 4px 16px rgba(102, 126, 234, 0.15);
+      }
+
+      .tenant-card.smb {
+        border-color: var(--color-success);
+      }
+
+      .tenant-card.smb:hover {
+        border-color: var(--color-success);
+        box-shadow: 0 4px 16px rgba(16, 185, 129, 0.15);
+      }
+
+      .tenant-icon {
+        width: 56px;
+        height: 56px;
+        border-radius: 12px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin: 0 auto 16px;
+        font-size: 24px;
+      }
+
+      .tenant-card.enterprise .tenant-icon {
+        background: #fef3c7;
+      }
+
+      .tenant-card.smb .tenant-icon {
+        background: #d1fae5;
+      }
+
+      .tenant-card h3 {
+        font-size: 18px;
+        color: var(--color-gray-800);
+        margin-bottom: 8px;
+      }
+
+      .tenant-card p {
+        font-size: 14px;
+        color: var(--color-gray-500);
+        margin-bottom: 20px;
+        line-height: 1.5;
+      }
+
+      /* Footer */
+      .footer {
+        background: var(--color-gray-900);
+        color: white;
+        padding: 40px 24px;
+        text-align: center;
+      }
+
+      .footer p {
+        font-size: 14px;
+        color: var(--color-gray-400);
+      }
+
+      /* Responsive */
+      @media (max-width: 768px) {
+        .hero h1 {
+          font-size: 32px;
+        }
+
+        .hero p {
+          font-size: 16px;
+        }
+
+        .nav-links {
+          display: none;
+        }
+
+        .cta-grid,
+        .tenant-grid {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      @media (max-width: 480px) {
+        .hero {
+          padding: 60px 16px;
+        }
+
+        .cta-section,
+        .tenant-section {
+          padding: 40px 16px;
+        }
+
+        .cta-card,
+        .tenant-card {
+          padding: 24px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Navigation -->
+    <nav class="nav" role="navigation" aria-label="Main navigation">
+      <div class="nav-logo">Acme</div>
+      <div class="nav-links">
+        <a href="#">How it Works</a>
+        <a href="#">For Providers</a>
+        <a href="#">For Organizations</a>
+        <a href="#">Sign In</a>
+      </div>
+    </nav>
+
+    <!-- Hero Section -->
+    <header class="hero" role="banner">
+      <h1>Book Sessions with Top Providers</h1>
+      <p>
+        Connect with verified tutors, coaches, and experts. Schedule sessions,
+        collaborate securely, and achieve your goals.
+      </p>
+    </header>
+
+    <!-- CTA Section -->
+    <section class="cta-section" aria-label="Get started options">
+      <h2>Choose Your Path</h2>
+
+      <div class="cta-grid">
+        <!-- Client CTA -->
+        <div class="cta-card">
+          <div class="cta-icon">👤</div>
+          <h3>Find a Provider</h3>
+          <p>
+            Browse verified providers, read reviews, and book sessions that fit
+            your schedule.
+          </p>
+          <a href="onboarding/client-signup.html" class="btn btn-primary">
+            Sign Up
+          </a>
+        </div>
+
+        <!-- Provider CTA -->
+        <div class="cta-card">
+          <div class="cta-icon">💼</div>
+          <h3>Become a Provider</h3>
+          <p>
+            Share your expertise, set your own schedule, and grow your client
+            base.
+          </p>
+          <a href="onboarding/provider-invite.html" class="btn btn-primary">
+            Become a Partner
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tenant Section -->
+    <section class="tenant-section" aria-label="Organization onboarding">
+      <div class="container">
+        <h2>For Organizations</h2>
+        <p class="subtitle">Two ways to bring Acme to your team or school</p>
+
+        <div class="tenant-grid">
+          <!-- Enterprise Tenant -->
+          <div class="tenant-card enterprise">
+            <div class="tenant-icon">🏢</div>
+            <h3>Enterprise</h3>
+            <p>
+              Need a tailored solution for your organization? Our sales team
+              will provision your environment, then you'll configure your org
+              via the same guided wizard.
+            </p>
+            <a href="#demo" class="btn btn-outline">Book a Demo</a>
+          </div>
+
+          <!-- SMB Tenant -->
+          <div class="tenant-card smb">
+            <div class="tenant-icon">🚀</div>
+            <h3>SMB / Self-Service</h3>
+            <p>
+              Ready to get started? Provisioning takes a moment, then you'll
+              configure your org with our guided 4-step wizard.
+            </p>
+            <a
+              href="onboarding/tenant-step1-org.html"
+              class="btn btn-primary"
+              style="
+                background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+              "
+            >
+              Start Free Trial
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Footer -->
+    <footer class="footer" role="contentinfo">
+      <p>© 2026 Acme Platform. All rights reserved.</p>
+    </footer>
+  </body>
+</html>
