@@ -7,6 +7,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CERTS_DIR="${CERTS_DIR:-/tmp/csprng-certs}"
+CERTS_OUT_DIR="${CERTS_OUT_DIR:-$(pwd)/infrastructure/certs}"
 NAMESPACE="${NAMESPACE:-csprng}"
 MTLS="${MTLS:-false}"
 
@@ -140,3 +141,24 @@ for service in postgres nats valkey openbao; do
 done
 
 echo "[certgen] Done — TLS secrets created in namespace $NAMESPACE (MTLS=$MTLS)"
+
+# ---------------------------------------------------------------------------
+# Export to filesystem for app use
+# ---------------------------------------------------------------------------
+mkdir -p "$CERTS_OUT_DIR"
+
+# Export dev CA — apps mount this to verify infra service certs.
+cp "$CERTS_DIR/ca.crt" "$CERTS_OUT_DIR/dev-ca.crt"
+
+# Export per-service certs + keys for apps that need direct TLS access.
+# Apps can also use the k8s secrets directly via env or volume mounts.
+for service in postgres nats valkey; do
+    cp "$CERTS_DIR/${service}.crt" "$CERTS_OUT_DIR/${service}.crt"
+    cp "$CERTS_DIR/${service}.key" "$CERTS_OUT_DIR/${service}.key"
+done
+
+# openbao uses -dev-tls (auto-generated certs), not our CA — skip its certs.
+
+echo "[certgen] Exported dev CA to $CERTS_OUT_DIR/dev-ca.crt"
+echo "[certgen] Exported service certs to $CERTS_OUT_DIR/"
+echo "[certgen] NOTE: $CERTS_OUT_DIR/ is gitignored — do NOT commit these files."
