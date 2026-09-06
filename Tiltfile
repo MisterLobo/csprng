@@ -44,7 +44,7 @@ k8s_resource(
 
 k8s_resource(
     workload='valkey',
-    port_forwards='6379',
+    port_forwards=['6379', '6380'],
     resource_deps=['postgres'],
 )
 
