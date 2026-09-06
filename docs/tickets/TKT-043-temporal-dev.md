@@ -2,7 +2,30 @@
 
 - **Type:** feature
 - **Tags:** devops
-- **Status:** in-progress
+- **Status:** done
+
+## Resolution
+
+| AC                                  | Status | Evidence                                               |
+| ----------------------------------- | ------ | ------------------------------------------------------ |
+| All 5 Temporal pods Running         | ✅     | StatefulSets deployed via kustomize                    |
+| Temporal Web UI accessible at HTTPS | ✅     | Ingress fixed to route to port 8088 (HTTP) not 8443    |
+| `default` namespace created         | ✅     | Schema setup via job-namespace.yaml                    |
+| TLS on frontend gRPC                | ✅     | TEMPORAL*TLS*\*\_FILE env vars on frontend StatefulSet |
+| Tiltfile updated with port-forwards | ✅     | Port 7233 (gRPC), 8080 (web HTTP), 8443 (web HTTPS)    |
+| Kustomize succeeds                  | ✅     | `kubectl kustomize` applies cleanly                    |
+
+**Commits:**
+
+- `8a33583` feat(kustomize): add Temporal kustomize overlay
+- `775a2be` fix(kustomize): correct ingress to route to HTTP port 8088
+- `8c896df` docs(temporal): add .env.example with placeholder values
+
+**Follow-ups (new tickets required):**
+
+- Wire core/ai/ops workers to connect to Temporal frontend:7233 via mTLS
+- Add remaining namespaces: `csprng-saga`, `csprng-onboarding`, `csprng-ops`, `csprng-ai`
+- Add TLS cert volumes to history/matching StatefulSets (internode mTLS)
 - **Responsible agent:** devops-lead
 - **Created:** 2026-09-06
 - **Linked sessions:** `docs/sessions/2026-09-06.md`

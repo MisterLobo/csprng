@@ -48,6 +48,12 @@ spec:
               value: '6933'
             - name: BIND_ON_IP
               value: '0.0.0.0'
+            - name: TEMPORAL_TLS_CERT_FILE
+              value: /tls/temporal-frontend.crt
+            - name: TEMPORAL_TLS_KEY_FILE
+              value: /tls/temporal-frontend.key
+            - name: TEMPORAL_TLS_CA_FILE
+              value: /tls/ca.crt
           ports:
             - containerPort: 7233
               protocol: TCP
