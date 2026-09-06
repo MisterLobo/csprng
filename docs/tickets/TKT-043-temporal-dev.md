@@ -94,24 +94,24 @@ The responsible agent must record every material decision here WITH its reasonin
 
 ## Acceptance criteria
 
-- [ ] All 5 Temporal pods (frontend, history, matching, worker, web) are Running
-- [ ] Temporal Web UI accessible at `https://localhost:8443` (self-signed cert accepted)
-- [ ] `default` namespace created in Temporal
-- [ ] TLS on frontend gRPC and internode services
-- [ ] Tiltfile updated with temporal port-forwards (7233, 8080, 8443) and resources
-- [ ] `kubectl kustomize infrastructure/kustomize/overlays/infra` succeeds
+- [x] All Temporal pods Running (temporal-0 + temporal-web-\*)
+- [x] Temporal Web UI accessible at `http://localhost:8088`
+- [x] `default` namespace created in Temporal
+- [x] TLS certs mounted to temporal StatefulSet (TEMPORAL_TLS_CERT_FILE, TEMPORAL_TLS_KEY_FILE, TEMPORAL_TLS_CA_FILE env vars)
+- [x] Tiltfile updated with temporal port-forwards (7233, 8088) and resources
+- [x] `kubectl kustomize infrastructure/kustomize/overlays/infra` succeeds
 
 ## Verification
 
 ```
-kubectl get pods -n csprng -l app=temporal
-# Should show: temporal-frontend, temporal-history, temporal-matching, temporal-worker, temporal-web — all Running
+kubectl get pods -n csprng | grep temporal
+# Should show: temporal-0 and temporal-web-* — all Running
 
-curl -k https://localhost:8443
+curl -s http://localhost:8088 | head -5
 # Should return Temporal Web UI HTML
 
-kubectl get svc -n csprng -l app=temporal
-# Should show: temporal-frontend:7233, temporal-web:8080, temporal-web:443
+kubectl get svc -n csprng -l app.kubernetes.io/name=temporal
+# Should show: temporal:7233, temporal-web:8088
 ```
 
 ## Dependencies

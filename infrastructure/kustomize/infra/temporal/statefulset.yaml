@@ -47,6 +47,12 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: status.podIP
+            - name: TEMPORAL_TLS_CERT_FILE
+              value: /tls/tls.crt
+            - name: TEMPORAL_TLS_KEY_FILE
+              value: /tls/tls.key
+            - name: TEMPORAL_TLS_CA_FILE
+              value: /tls/ca.crt
           ports:
             - containerPort: 7233
               name: grpc
@@ -75,3 +81,11 @@ spec:
               memory: 256Mi
             limits:
               memory: 512Mi
+          volumeMounts:
+            - name: temporal-tls
+              mountPath: /tls
+              readOnly: true
+      volumes:
+        - name: temporal-tls
+          secret:
+            secretName: temporal-tls
