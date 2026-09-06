@@ -10,6 +10,9 @@ resources:
   - service-web.yaml
   - deployment-web.yaml
   - ingress-web.yaml
+  # Schema setup job — apply separately after temporal core is running:
+  # kubectl apply -k infrastructure/kustomize/infra/temporal/ -f -
+  # kubectl apply -f infrastructure/kustomize/infra/temporal/job-schema-setup.yaml
 
 labels:
   - pairs:
