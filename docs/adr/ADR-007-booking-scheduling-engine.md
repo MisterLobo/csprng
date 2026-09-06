@@ -671,6 +671,7 @@ CREATE TABLE tenant_{tid}.org_booking_policies (
 ## References
 
 - [tenancy-data.md](../../architecture/tenancy-data.md) — tenancy key, booking state machine overview
+- [session-durations.md](../../research/session-durations.md) — industry benchmarks for tutoring, legal, consulting, telehealth
 - [temporal-workflows.md](../../architecture/temporal-workflows.md) — saga pattern rationale, journey inventory
 - [ADR-002](./ADR-002-temporal-workflows.md) — Temporal namespace topology, history privacy
 - [ADR-003](./ADR-003-data-layer.md) — Percona schema layout, tenant isolation
@@ -678,6 +679,77 @@ CREATE TABLE tenant_{tid}.org_booking_policies (
 - [table-schemas.md](../../architecture/table-schemas.md) — booking, slot, hold, payment table definitions
 - [crypto-layers.md](../../architecture/crypto-layers.md) — L2 envelope discipline for booking fields
 - [security.md](../../architecture/security.md) — trust boundaries, disclosure rule
+
+---
+
+## 8. Industry-Specific Configuration
+
+Based on session duration research across tutoring, legal, consulting, and telehealth verticals, the following industry-specific defaults are recommended. These are org-level defaults, overridable per provider.
+
+### 8.1 Industry Profiles
+
+| Industry   | Slot Duration | Min Notice | Max Advance | Buffer | No-Show Rate |
+| ---------- | ------------- | ---------- | ----------- | ------ | ------------ |
+| Tutoring   | 60 min        | 2 hours    | 14 days     | 5 min  | 15-25%       |
+| Legal      | 45 min        | 24 hours   | 30 days     | 10 min | 20-30%       |
+| Consulting | 60 min        | 4 hours    | 30 days     | 5 min  | 5-15%        |
+| Telehealth | 15 min        | 15 min     | 7 days      | 0 min  | 20-35%       |
+| Therapy    | 60 min        | 2 hours    | 30 days     | 10 min | 25-35%       |
+
+**Sources:** Wyzant, Preply, Attorney at Work, McKinsey Telehealth Report, FAIR Health
+
+### 8.2 Rationale
+
+| Setting                 | Purpose                           | Research Basis                                                 |
+| ----------------------- | --------------------------------- | -------------------------------------------------------------- |
+| `slot_duration_minutes` | Default slot size per industry    | Telehealth 10-15 min (quick consults); therapy/legal 45-60 min |
+| `min_notice_minutes`    | Advance booking requirement       | Telehealth can book same-day; legal typically requires 24h+    |
+| `max_advance_days`      | How far ahead slots are generated | Telehealth 7 days; others 14-30 days                           |
+| `buffer_minutes`        | Gap between sessions              | Legal/therapy need 10 min prep; telehealth back-to-back        |
+| `reminder_tiers`        | Notification schedule             | High no-show industries benefit from same-day morning reminder |
+
+### 8.3 Per-Service Slot Durations
+
+Providers offering multiple service types need different durations:
+
+```sql
+-- Provider settings extended
+provider_settings.service_slot_durations JSONB DEFAULT '{"default": 60}'
+-- Example: {"default": 60, "telehealth": 15, "therapy": 60}
+```
+
+### 8.4 Tiered Reminder Strategy
+
+Based on no-show rates, industries with >20% no-show should receive additional reminders:
+
+```go
+// reminder_tiers JSONB structure
+// {"24h": true, "1h": true, "15min": true, "morning_of": true}
+
+var DefaultReminderTiers = map[string]bool{
+    "telehealth": {"24h": true, "1h": true, "15min": true, "morning_of": true},
+    "therapy":    {"24h": true, "1h": true, "morning_of": true},
+    "tutoring":   {"24h": true, "1h": true},
+    "legal":      {"24h": true, "morning_of": true},
+    "consulting": {"24h": true, "1h": true},
+}
+```
+
+### 8.5 Org-Level Policy Defaults
+
+```sql
+-- Extend org_booking_policies
+org_booking_policies JSONB DEFAULT '{
+    "consumer_cancel_refund_48h": true,
+    "consumer_cancel_refund_24h": true,
+    "consumer_cancel_no_refund_under_24h": true,
+    "no_show_grace_minutes": 15,
+    "min_booking_notice_minutes": 60,
+    "max_advance_book_days": 30,
+    "industry": "consulting",
+    "reminder_tiers": {"24h": true, "1h": true}
+}'
+```
 
 ---
 
