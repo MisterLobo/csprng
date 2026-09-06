@@ -34,7 +34,7 @@ set -- "${remaining[@]}"
 
 # Default services if none specified
 if [ -z "$SERVICES" ]; then
-  SERVICES="postgres nats valkey"
+  SERVICES="postgres nats valkey openbao"
 else
   # Convert comma-separated to space-separated
   SERVICES="${SERVICES//,/ }"
