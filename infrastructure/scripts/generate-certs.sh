@@ -33,47 +33,63 @@ trap cleanup EXIT
 # CA
 # ---------------------------------------------------------------------------
 echo "[certgen] Generating dev CA..."
-openssl genrsa -out "$CERTS_DIR/ca.key" 2048 2>/dev/null
+openssl genrsa -out "$CERTS_DIR/ca.key" 2048
 openssl req -x509 -new -nodes -sha256 \
     -key "$CERTS_DIR/ca.key" \
     -out "$CERTS_DIR/ca.crt" \
     -subj "/CN=csprng-dev-CA" \
-    -days 365 2>/dev/null
+    -days 365
 
 # ---------------------------------------------------------------------------
 # Per-service server + optional client certs
 # ---------------------------------------------------------------------------
+OPENSSL_EXT_FILE="$CERTS_DIR/openssl-exts.cnf"
+
 for service in postgres nats valkey openbao; do
     echo "[certgen] Generating $service server cert..."
-    openssl genrsa -out "$CERTS_DIR/$service.key" 2048 2>/dev/null
+
+    # Write per-service SAN extension config (openssl req -addext is not portable)
+    cat > "$OPENSSL_EXT_FILE" <<EOF
+[v3_san]
+subjectAltName = DNS:${service}.${NAMESPACE}.svc,DNS:${service}
+EOF
+
+    # Generate key + CSR + signed cert with SAN
+    openssl genrsa -out "$CERTS_DIR/${service}.key" 2048
     openssl req -new -nodes -sha256 \
-        -key "$CERTS_DIR/$service.key" \
-        -out "$CERTS_DIR/$service.csr" \
-        -subj "/CN=$service.$NAMESPACE.svc" \
-        -addext "subjectAltName=DNS:$service.$NAMESPACE.svc,DNS:$service" 2>/dev/null
+        -key "$CERTS_DIR/${service}.key" \
+        -out "$CERTS_DIR/${service}.csr" \
+        -subj "/CN=${service}.${NAMESPACE}.svc"
     openssl x509 -req -sha256 \
-        -in "$CERTS_DIR/$service.csr" \
+        -in "$CERTS_DIR/${service}.csr" \
         -CA "$CERTS_DIR/ca.crt" \
         -CAkey "$CERTS_DIR/ca.key" \
         -CAcreateserial \
-        -out "$CERTS_DIR/$service.crt" \
-        -days 365 2>/dev/null
+        -out "$CERTS_DIR/${service}.crt" \
+        -days 365 \
+        -extfile "$OPENSSL_EXT_FILE" \
+        -extensions v3_san
 
     if $MTLS; then
         echo "[certgen] Generating $service client cert for mTLS..."
-        openssl genrsa -out "$CERTS_DIR/${service}-client.key" 2048 2>/dev/null
+        cat > "$OPENSSL_EXT_FILE" <<EOF
+[v3_san]
+subjectAltName = DNS:${service}.${NAMESPACE}.svc,DNS:${service}
+EOF
+        openssl genrsa -out "$CERTS_DIR/${service}-client.key" 2048
         openssl req -new -nodes -sha256 \
             -key "$CERTS_DIR/${service}-client.key" \
             -out "$CERTS_DIR/${service}-client.csr" \
-            -subj "/CN=$service-client" \
-            -addext "subjectAltName=DNS:$service.$NAMESPACE.svc,DNS:$service" 2>/dev/null
+            -subj "/CN=${service}-client"
         openssl x509 -req -sha256 \
             -in "$CERTS_DIR/${service}-client.csr" \
             -CA "$CERTS_DIR/ca.crt" \
             -CAkey "$CERTS_DIR/ca.key" \
             -CAcreateserial \
             -out "$CERTS_DIR/${service}-client.crt" \
-            -days 365 2>/dev/null
+            -days 365 \
+            -extfile "$OPENSSL_EXT_FILE" \
+            -extensions v3_san
     fi
 done
 
@@ -90,7 +106,6 @@ kubectl create secret generic tls-ca \
 
 # Per-service secrets: server cert + key (+ client cert/key + CA if mTLS).
 # Use `generic` type (not `tls`) since TLS type only accepts tls.crt + tls.key.
-# Filenames in the secret match the basename of each file.
 for service in postgres nats valkey openbao; do
     if $MTLS; then
         kubectl create secret generic "${service}-tls" \
