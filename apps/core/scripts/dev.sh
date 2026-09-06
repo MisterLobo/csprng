@@ -2,14 +2,16 @@
 #
 # apps/core/scripts/dev.sh — run csprng-core natively on the host.
 #
-# Go service (HTTP PORT 8080, gRPC GRPC_PORT 50051): go run ./cmd/core
+# Go service (HTTP PORT 8080, gRPC GRPC_PORT 50051): air live-reload from apps/core
 # Health endpoint: http://localhost:8080/healthz (no other service has one yet).
-# Live-reload alternative: cd apps/core && air -c .air.toml
+# Default (nodebug live-reload): air -c .air.toml
+# Debug (Delve :8999, DEBUG=1): air -c .air.debug.toml
+# Fallback alternative: go run ./cmd/core
 #
 # Usage:
-#   apps/core/scripts/dev.sh [--help]
+#   apps/core/scripts/dev.sh [--debug] [--help]
 #
-# Runnable from any CWD (resolves its own APP_DIR and cds there before go run).
+# Runnable from any CWD (resolves its own APP_DIR and cds there before air).
 # Env defaults are localhost port-forwards; override by exporting before running.
 # No sudo, no secrets, no hardcoded K8s names.
 
@@ -21,9 +23,11 @@ cd "$APP_DIR"
 
 usage() {
   cat <<'EOF'
-Usage: apps/core/scripts/dev.sh [--help]
+Usage: apps/core/scripts/dev.sh [--debug] [--help]
 
-Run csprng-core natively (go run ./cmd/core, CWD apps/core).
+Run csprng-core via air live-reload (CWD apps/core).
+  Default (no flags): air -c .air.toml (nodebug live-reload)
+  Debug:              air -c .air.debug.toml (Delve :8999, DEBUG=1)
 
 Env (localhost defaults, override by exporting before running):
   DATABASE_URL=postgres://csprng:csprng@localhost:5432/csprng
@@ -37,17 +41,23 @@ Env (localhost defaults, override by exporting before running):
 
 Notes:
   - Health endpoint: http://localhost:8080/healthz
-  - Live-reload alternative: cd apps/core && air -c .air.toml
+  - HTTP PORT 8080, gRPC GRPC_PORT 50051
+  - Debug mode serves Delve on :8999 with DEBUG=1 (see .air.debug.toml full_bin)
 
 Options:
+  --debug     Run with Delve via air -c .air.debug.toml (:8999, DEBUG=1).
   -h, --help  Show this help and exit.
 EOF
 }
 
+DEBUG_MODE=0
 case "${1:-}" in
   -h|--help)
     usage
     exit 0
+    ;;
+  --debug)
+    DEBUG_MODE=1
     ;;
   "")
     ;;
@@ -86,5 +96,13 @@ if [ -n "${gov:-}" ]; then
     printf 'dev.sh [core]: warning: go %s < required 1.25 (best-effort check)\n' "$gov" >&2
   fi
 fi
+if ! command -v air >/dev/null 2>&1; then
+  printf 'dev.sh [core]: missing required tool %q (%s)\n' "air" "install air (see https://github.com/air-verse/air)" >&2
+  printf 'dev.sh [core]: missing prerequisites (no sudo-install attempted) — install the tool above and retry.\n' >&2
+  exit 1
+fi
 
-exec go run ./cmd/core
+if [ "$DEBUG_MODE" -eq 1 ]; then
+  exec air -c .air.debug.toml
+fi
+exec air -c .air.toml
