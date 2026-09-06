@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Live Sessions — Acme Corp</title>
+    <style>
+      /* CSS Variables */
+      :root {
+        --color-gray-25: #fcfcfd;
+        --color-gray-50: #f9fafb;
+        --color-gray-100: #f2f4f7;
+        --color-gray-200: #eaecf0;
+        --color-gray-300: #d0d5dd;
+        --color-gray-500: #667085;
+        --color-gray-700: #344054;
+        --color-gray-900: #101828;
+        --color-primary-50: #eff4ff;
+        --color-primary-600: #3b82f6;
+        --color-primary-700: #1d4ed8;
+        --color-success-50: #ecfdf5;
+        --color-success-500: #10b981;
+        --color-success-600: #059669;
+        --color-success-700: #047857;
+        --color-warning-50: #fffbeb;
+        --color-warning-600: #d97706;
+        --color-warning-700: #b45309;
+        --color-danger-50: #fef2f2;
+        --color-danger-600: #dc2626;
+        --color-danger-700: #b91c1c;
+      }
+
+      /* Reset & Base */
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      body {
+        font-family:
+          ui-sans-serif,
+          system-ui,
+          -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          Roboto,
+          'Helvetica Neue',
+          Arial,
+          sans-serif;
+        font-size: 14px;
+        line-height: 1.5;
+        color: var(--color-gray-900);
+        background: var(--color-gray-50);
+        -webkit-font-smoothing: antialiased;
+      }
+
+      @keyframes pulse {
+        0%,
+        100% {
+          opacity: 1;
+        }
+        50% {
+          opacity: 0.5;
+        }
+      }
+
+      /* Page Layout */
+      .page {
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: 24px;
+      }
+      .page-header {
+        margin-bottom: 24px;
+      }
+      .breadcrumb {
+        color: var(--color-primary-600);
+        font-size: 14px;
+        margin-bottom: 8px;
+      }
+      .page-title-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 12px;
+      }
+      .page-title {
+        font-size: 24px;
+        font-weight: 600;
+        color: var(--color-gray-900);
+        margin: 0;
+      }
+      .live-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--color-success-600);
+      }
+      .live-dot {
+        width: 8px;
+        height: 8px;
+        background: var(--color-success-500);
+        border-radius: 50%;
+        animation: pulse 2s infinite;
+      }
+      .last-updated {
+        font-size: 12px;
+        color: var(--color-gray-500);
+      }
+      .tenant-label {
+        color: var(--color-gray-600);
+        margin: 8px 0 0;
+        font-size: 14px;
+      }
+
+      /* Filter Bar */
+      .filter-bar {
+        display: flex;
+        gap: 12px;
+        flex-wrap: wrap;
+        margin-bottom: 20px;
+        padding: 16px;
+        background: var(--color-gray-50);
+        border-radius: 8px;
+      }
+      .filter-input {
+        flex: 1;
+        min-width: 200px;
+        padding: 8px 12px;
+        border: 1px solid var(--color-gray-300);
+        border-radius: 6px;
+        font-size: 14px;
+      }
+      .filter-select {
+        padding: 8px 12px;
+        border: 1px solid var(--color-gray-300);
+        border-radius: 6px;
+        font-size: 14px;
+        background: white;
+        min-width: 140px;
+      }
+      .btn {
+        padding: 8px 16px;
+        border-radius: 6px;
+        font-size: 14px;
+        font-weight: 500;
+        cursor: pointer;
+        border: none;
+      }
+      .btn-ghost {
+        background: transparent;
+        color: var(--color-gray-700);
+      }
+      .btn-ghost:hover {
+        background: var(--color-gray-100);
+      }
+
+      /* Sessions Table */
+      .sessions-card {
+        background: white;
+        border: 1px solid var(--color-gray-200);
+        border-radius: 8px;
+        overflow: hidden;
+      }
+      .sessions-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 12px 16px;
+        border-bottom: 1px solid var(--color-gray-100);
+      }
+      .sessions-count {
+        font-size: 14px;
+        font-weight: 500;
+        color: var(--color-gray-700);
+      }
+      .sessions-table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      .sessions-table th {
+        text-align: left;
+        padding: 12px 16px;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--color-gray-500);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        border-bottom: 1px solid var(--color-gray-200);
+        background: var(--color-gray-50);
+      }
+      .sessions-table td {
+        padding: 16px;
+        border-bottom: 1px solid var(--color-gray-100);
+        font-size: 14px;
+        vertical-align: middle;
+      }
+      .sessions-table tr:hover td {
+        background: var(--color-gray-50);
+      }
+      .sessions-table tr:last-child td {
+        border-bottom: none;
+      }
+
+      /* User Cell */
+      .user-cell {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .user-email {
+        font-weight: 500;
+        color: var(--color-gray-900);
+      }
+      .user-id {
+        font-size: 12px;
+        color: var(--color-gray-500);
+        font-family: monospace;
+      }
+
+      /* Status Badges */
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 4px 10px;
+        border-radius: 9999px;
+        font-size: 12px;
+        font-weight: 500;
+      }
+      .badge-active {
+        background: var(--color-success-50);
+        color: var(--color-success-700);
+      }
+      .badge-warning {
+        background: var(--color-warning-50);
+        color: var(--color-warning-700);
+      }
+
+      /* Timestamp */
+      .timestamp {
+        color: var(--color-gray-600);
+      }
+      .timestamp-old {
+        color: var(--color-warning-600);
+      }
+
+      /* Actions */
+      .actions {
+        display: flex;
+        gap: 4px;
+      }
+      .action-btn {
+        width: 32px;
+        height: 32px;
+        border-radius: 6px;
+        border: none;
+        background: transparent;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--color-gray-500);
+        font-size: 14px;
+      }
+      .action-btn:hover {
+        background: var(--color-gray-100);
+        color: var(--color-gray-700);
+      }
+      .action-btn.danger:hover {
+        background: var(--color-danger-50);
+        color: var(--color-danger-600);
+      }
+
+      /* Pagination */
+      .pagination {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 16px;
+        border-top: 1px solid var(--color-gray-100);
+      }
+      .pagination-info {
+        font-size: 14px;
+        color: var(--color-gray-600);
+      }
+      .pagination-controls {
+        display: flex;
+        gap: 4px;
+      }
+      .page-btn {
+        width: 32px;
+        height: 32px;
+        border-radius: 6px;
+        border: 1px solid var(--color-gray-200);
+        background: white;
+        cursor: pointer;
+        font-size: 14px;
+      }
+      .page-btn:hover {
+        background: var(--color-gray-50);
+      }
+      .page-btn.active {
+        background: var(--color-primary-600);
+        color: white;
+        border-color: var(--color-primary-600);
+      }
+      .page-btn:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+
+      /* Workflow Badge */
+      .workflow-badge {
+        display: inline-block;
+        padding: 2px 8px;
+        background: var(--color-primary-50);
+        color: var(--color-primary-700);
+        border-radius: 4px;
+        font-size: 12px;
+        font-family: monospace;
+      }
+
+      /* Responsive */
+      @media (max-width: 768px) {
+        .sessions-table thead {
+          display: none;
+        }
+        .sessions-table tr {
+          display: block;
+          padding: 16px;
+          border-bottom: 1px solid var(--color-gray-100);
+        }
+        .sessions-table td {
+          display: flex;
+          justify-content: space-between;
+          padding: 8px 0;
+          border: none;
+        }
+        .sessions-table td::before {
+          content: attr(data-label);
+          font-weight: 500;
+          color: var(--color-gray-500);
+          font-size: 12px;
+        }
+        .page-title-row {
+          flex-direction: column;
+          align-items: flex-start;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header class="page-header">
+        <div class="breadcrumb">← Dashboard</div>
+        <div class="page-title-row">
+          <h1 class="page-title">Live Sessions</h1>
+          <div style="display: flex; align-items: center; gap: 16px">
+            <div class="live-badge">
+              <span class="live-dot"></span>
+              Live
+            </div>
+            <span class="last-updated">Last updated: 3s ago</span>
+          </div>
+        </div>
+        <p class="tenant-label">Acme Corporation</p>
+      </header>
+
+      <div class="filter-bar">
+        <input
+          type="text"
+          class="filter-input"
+          placeholder="Search by user email..."
+        />
+        <select class="filter-select">
+          <option value="">All Workflows</option>
+          <option value="booking">booking_confirmation</option>
+          <option value="onboarding">user_onboarding</option>
+          <option value="payment">payment_processing</option>
+        </select>
+        <select class="filter-select">
+          <option value="">Last 24 hours</option>
+          <option value="7d">Last 7 days</option>
+          <option value="30d">Last 30 days</option>
+        </select>
+        <button class="btn btn-ghost">Clear</button>
+      </div>
+
+      <div class="sessions-card">
+        <div class="sessions-header">
+          <span class="sessions-count">Active Sessions (12)</span>
+        </div>
+        <table class="sessions-table">
+          <thead>
+            <tr>
+              <th>User</th>
+              <th>Started</th>
+              <th>Last Active</th>
+              <th>Workflow</th>
+              <th>IP Address</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td data-label="User">
+                <div class="user-cell">
+                  <span class="user-email">alice@acme.com</span>
+                  <span class="user-id">usr_a7x9k2</span>
+                </div>
+              </td>
+              <td data-label="Started">
+                <span class="timestamp">09:41 AM</span>
+              </td>
+              <td data-label="Last Active">
+                <span class="timestamp">2s ago</span>
+              </td>
+              <td data-label="Workflow">
+                <span class="workflow-badge">booking</span>
+              </td>
+              <td data-label="IP">192.168.1.42</td>
+              <td>
+                <div class="actions">
+                  <button class="action-btn" title="Inspect">👁</button>
+                  <button class="action-btn danger" title="Revoke">✕</button>
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <td data-label="User">
+                <div class="user-cell">
+                  <span class="user-email">bob@acme.com</span>
+                  <span class="user-id">usr_b3m2n8</span>
+                </div>
+              </td>
+              <td data-label="Started">
+                <span class="timestamp">09:32 AM</span>
+              </td>
+              <td data-label="Last Active">
+                <span class="timestamp">14s ago</span>
+              </td>
+              <td data-label="Workflow">
+                <span class="workflow-badge">onboarding</span>
+              </td>
+              <td data-label="IP">10.0.2.15</td>
+              <td>
+                <div class="actions">
+                  <button class="action-btn" title="Inspect">👁</button>
+                  <button class="action-btn danger" title="Revoke">✕</button>
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <td data-label="User">
+                <div class="user-cell">
+                  <span class="user-email">carol@acme.com</span>
+                  <span class="user-id">usr_c5p1q3</span>
+                </div>
+              </td>
+              <td data-label="Started">
+                <span class="timestamp">08:15 AM</span>
+              </td>
+              <td data-label="Last Active">
+                <span class="timestamp timestamp-old">7m ago</span>
+              </td>
+              <td data-label="Workflow">
+                <span class="workflow-badge">payment</span>
+              </td>
+              <td data-label="IP">172.16.0.88</td>
+              <td>
+                <div class="actions">
+                  <button class="action-btn" title="Inspect">👁</button>
+                  <button class="action-btn danger" title="Revoke">✕</button>
+                </div>
+              </td>
+            </tr>
+            <tr>
+              <td data-label="User">
+                <div class="user-cell">
+                  <span class="user-email">dave@acme.com</span>
+                  <span class="user-id">usr_d8r4t6</span>
+                </div>
+              </td>
+              <td data-label="Started">
+                <span class="timestamp">Yesterday</span>
+              </td>
+              <td data-label="Last Active">
+                <span class="timestamp timestamp-old">2h ago</span>
+              </td>
+              <td data-label="Workflow">
+                <span class="badge badge-warning">Idle</span>
+              </td>
+              <td data-label="IP">192.168.1.100</td>
+              <td>
+                <div class="actions">
+                  <button class="action-btn" title="Inspect">👁</button>
+                  <button class="action-btn danger" title="Revoke">✕</button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="pagination">
+          <span class="pagination-info">Showing 1-4 of 47 sessions</span>
+          <div class="pagination-controls">
+            <button class="page-btn" disabled>←</button>
+            <button class="page-btn active">1</button>
+            <button class="page-btn">2</button>
+            <button class="page-btn">3</button>
+            <button class="page-btn">4</button>
+            <button class="page-btn">→</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>
