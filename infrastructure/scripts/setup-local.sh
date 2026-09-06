@@ -143,11 +143,35 @@ if [ "$INFRA_ONLY" = "true" ]; then
   echo "[3/8] Skipping ingress-nginx (--infra-only: dev apps run natively)..."
 else
   echo "[3/8] Installing ingress-nginx..."
-  helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
-  helm repo add valkey https://valkey.io/charts 2>/dev/null || true
-  helm repo add nats https://nats-io.github.io/k8s/helm/charts 2>/dev/null || true
-  helm repo add openbao https://openbao.github.io/openbao-helm 2>/dev/null || true
+  # Idempotent repo registration: skip only when the name is already listed;
+  # any real `helm repo add` failure stays loud and aborts (set -e).
+  ensure_helm_repo() {
+    local repo_name="$1" repo_url="$2"
+    if helm repo list | awk 'NR>1 {print $1}' | grep -qFx "$repo_name"; then
+      echo "helm repo '$repo_name' already registered; skipping add."
+    else
+      helm repo add "$repo_name" "$repo_url"
+    fi
+  }
+  ensure_helm_repo ingress-nginx https://kubernetes.github.io/ingress-nginx
+  ensure_helm_repo valkey https://valkey.io/valkey-helm/
+  ensure_helm_repo nats https://nats-io.github.io/k8s/helm/charts
+  ensure_helm_repo openbao https://openbao.github.io/openbao-helm
   helm repo update
+  # Fail fast if any required repo is still missing (bad URL, network blip,
+  # helm quirk) instead of surfacing steps later at install time.
+  for repo_spec in \
+    "ingress-nginx|https://kubernetes.github.io/ingress-nginx" \
+    "valkey|https://valkey.io/valkey-helm/" \
+    "nats|https://nats-io.github.io/k8s/helm/charts" \
+    "openbao|https://openbao.github.io/openbao-helm"; do
+    repo_name="${repo_spec%%|*}"
+    repo_url="${repo_spec#*|}"
+    if ! helm repo list | awk 'NR>1 {print $1}' | grep -qFx "$repo_name"; then
+      echo "Error: missing helm repo '$repo_name' ($repo_url) after 'helm repo update'." >&2
+      exit 1
+    fi
+  done
   helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx \
     --namespace ingress-nginx \
     --create-namespace \
