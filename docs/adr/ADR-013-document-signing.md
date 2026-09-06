@@ -181,39 +181,171 @@ func (s *SigningService) SendForSignature(ctx context.Context, req *SignRequest)
 }
 ```
 
-### 5. Webhook for Completion
+### 5. Webhook → Temporal Signal Bridge
+
+DocuSeal/OpenSign webhooks signal the Temporal workflow:
 
 ```go
-// DocuSeal/OpenSign webhook handler
+// Webhook handler receives DocuSeal event → signals Temporal workflow
 func (h *WebhookHandler) HandleDocuSeal(w http.ResponseWriter, r *http.Request) {
     var event docuseal.WebhookEvent
     json.NewDecoder(r.Body).Decode(&event)
 
-    switch event.Type {
-    case "document.completed":
-        // Document fully signed — trigger next workflow
-        h.workflow.Signal(ctx, "document:signed:"+event.DocumentID, nil)
+    // Workflow ID encodes the signing request for correlation
+    wfID := fmt.Sprintf("signing:%s:%s", event.OrgID, event.SigningRequestID)
 
-        // Update audit log
-        h.audit.Log(ctx, &AuditEvent{
-            Action:     "document.completed",
-            DocumentID: event.DocumentID,
-            SignedAt:   event.CompletedAt,
+    switch event.Type {
+    case "document.signed":
+        h.temporal.SignalWorkflow(ctx, wfID, "signed", &SignedSignal{
+            SignerEmail: event.SignerEmail,
+            SignedAt:    event.SignedAt,
+            SignatureID: event.SignatureID,
+        })
+
+    case "document.viewed":
+        h.temporal.SignalWorkflow(ctx, wfID, "viewed", &ViewedSignal{
+            SignerEmail: event.SignerEmail,
+            ViewedAt:   event.ViewedAt,
         })
 
     case "document.rejected":
-        // Signer rejected — notify sender
-        h.notify.Reject(ctx, event.DocumentID, event.RejectedBy)
+        h.temporal.SignalWorkflow(ctx, wfID, "rejected", &RejectedSignal{
+            SignerEmail: event.SignerEmail,
+            Reason:     event.Reason,
+            RejectedAt: event.RejectedAt,
+        })
+
+    case "document.completed":
+        h.temporal.SignalWorkflow(ctx, wfID, "completed", &CompletedSignal{
+            CompletedAt: event.CompletedAt,
+        })
 
     case "document.expired":
-        // Expire the signing request
-        h.audit.Log(ctx, &AuditEvent{
-            Action:     "document.expired",
-            DocumentID: event.DocumentID,
-        })
+        h.temporal.SignalWorkflow(ctx, wfID, "expired", nil)
     }
 }
 ```
+
+### 6. Temporal Signing Workflow
+
+The signing journey is a Temporal workflow that waits for external webhook signals.
+
+#### Workflow Definition
+
+**Workflow ID:** `{tenant_id}:signing:{signing_request_id}`
+
+**Namespace:** `csprng-saga` (per ADR-002)
+
+```go
+func DocumentSigningWorkflow(ctx workflow.Context, req *SignRequest) (*SignResult, error) {
+    // 1. Idempotency check
+    existing := getSigningWorkflowResult(ctx, req.SigningRequestID)
+    if existing != nil {
+        return existing, nil
+    }
+
+    // 2. Create DocuSeal signing request
+    docResult, err := createDocuSealRequest(ctx, req)
+    if err != nil {
+        return nil, err
+    }
+
+    // 3. Set up timeout timer
+    timerOpts := workflow.WithTimerOptions(ctx, workflow.TimerOptions{
+        TimerID: fmt.Sprintf("signing:%s:expiry", req.SigningRequestID),
+    })
+    workflow.NewTimer(ctx, timerOpts, req.ExpiresAt.Sub(time.Now()))
+
+    // 4. Wait for signals via selector
+    var result SigningResult
+    selector := workflow.NewSelector(ctx)
+
+    selector.AddReceive(ctx.Done(), func(c workflow.ReceiveChannel, ok bool) {
+        // Context cancelled or workflow cancelled
+    })
+
+    selector.AddSignalReceive("signed", func(sig *SignedSignal) {
+        result.Status = SIGNED
+        result.SignatureID = sig.SignatureID
+        result.SignedBy = sig.SignerEmail
+        result.SignedAt = sig.SignedAt
+    })
+
+    selector.AddSignalReceive("rejected", func(sig *RejectedSignal) {
+        result.Status = REJECTED
+        result.RejectedBy = sig.SignerEmail
+        result.Reason = sig.Reason
+    })
+
+    selector.AddSignalReceive("viewed", func(sig *ViewedSignal) {
+        // Log viewed event for audit
+        logSigningEvent(ctx, "viewed", sig.SignerEmail)
+    })
+
+    selector.AddSignalReceive("completed", func(sig *CompletedSignal) {
+        result.Status = COMPLETED
+        result.CompletedAt = sig.CompletedAt
+    })
+
+    // 5. Block until terminal signal or timeout
+    for result.Status == "" {
+        selector.Select(ctx)
+    }
+
+    // 6. Handle terminal state
+    switch result.Status {
+    case SIGNED, COMPLETED:
+        // Emit completion event, notify downstream
+        emitSigningCompletedEvent(ctx, req.OrgID, &result)
+        // Start any dependent workflows (e.g., store signed doc)
+        startPostSigningWorkflows(ctx, req.OrgID, &result)
+
+    case REJECTED:
+        // Emit rejection event, notify sender
+        emitSigningRejectedEvent(ctx, req.OrgID, &result)
+
+    case "expired":
+        result.Status = EXPIRED
+        emitSigningExpiredEvent(ctx, req.OrgID, req.SigningRequestID)
+    }
+
+    return &result, nil
+}
+```
+
+#### Signing State Machine
+
+```
+                    ┌──────────────────────────────────────┐
+                    │                                      │
+                    ▼                                      │
+    ┌──────────┐   timer   ┌──────────┐  webhook   ┌──────┴──────┐
+    │ CREATED  │─────────►│ PENDING  │──────────►│  SIGNED/    │
+    └──────────┘          └──────────┘            │  COMPLETED   │
+                         │    │                    └─────────────┘
+                         │    │ signed by all
+                         │    │
+                         │    │ rejected by any
+                         │    ▼
+                         │  ┌──────────┐
+                         │  │ REJECTED │
+                         │  └──────────┘
+                         │
+                         │ timeout (no action)
+                         ▼
+                       ┌──────────┐
+                       │ EXPIRED  │
+                       └──────────┘
+```
+
+#### Child Workflows
+
+| Child Workflow                  | Trigger                    | Purpose                                                |
+| ------------------------------- | -------------------------- | ------------------------------------------------------ |
+| `StoreSignedDocumentWorkflow`   | All signers signed         | Download from DocuSeal, store in object storage (E2EE) |
+| `NotifySigningCompleteWorkflow` | All signers signed         | Email sender + recipients with download link           |
+| `NotifySigningRejectedWorkflow` | Any signer rejected        | Email sender with rejection reason                     |
+| `EscalateUnresponsiveWorkflow`  | 24h after sent, not viewed | Send reminder to signers                               |
 
 ---
 
@@ -364,6 +496,8 @@ CREATE INDEX ON tenant_{tid}.signature_audit (signing_request_id, occurred_at);
 - [OpenSign GitHub](https://github.com/OpenSignLabs/OpenSign)
 - [EU DSS](https://github.com/esig/dss)
 - [ADR-001: E2EE Key Hierarchy](ADR-001-e2ee-key-hierarchy.md) — key management principles
+- [ADR-002: Temporal Workflows](ADR-002-temporal-workflows.md) — saga pattern, namespace topology
+- [ADR-007: Booking Engine](ADR-007-booking-scheduling-engine.md) — Temporal workflow design patterns
 - [ADR-012: Premium Feature Gating](ADR-012-premium-feature-gating.md) — entitlement integration
 
 ---
