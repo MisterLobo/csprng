@@ -46,4 +46,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-039](TKT-039-skip-existing-cluster.md)             | setup-local skips existing cluster instead of deleting       | bugfix   | devops, dx                      | done        |
 | [TKT-040](TKT-040-adopt-helm-workloads.md)              | Adopt (not replace) Helm-created workloads                   | bugfix   | devops, dx                      | done        |
 | [TKT-041](TKT-041-tls-infra.md)                         | Add TLS to all infra services (postgres,nats,valkey,openbao) | feature  | devops                          | in-progress |
-| [TKT-042](TKT-042-pgadmin-dev.md)                       | Add pgAdmin 4 to dev infrastructure                          | feature  | devops                          | in-progress |
+| [TKT-042](TKT-042-pgadmin-dev.md)                       | Add pgAdmin 4 to dev infrastructure                          | feature  | devops                          | done        |
