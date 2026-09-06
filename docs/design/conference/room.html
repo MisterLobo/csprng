@@ -1,0 +1,832 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Live Conference — Q4 Planning Session</title>
+    <style>
+      :root {
+        --color-gray-900: #101828;
+        --color-gray-800: #1e293b;
+        --color-gray-700: #344054;
+        --color-gray-600: #475569;
+        --color-gray-500: #64748b;
+        --color-gray-400: #94a3b8;
+        --color-gray-300: #cbd5e1;
+        --color-gray-200: #e2e8f0;
+        --color-gray-100: #f1f5f9;
+        --color-gray-50: #f8fafc;
+        --color-gray-25: #fcfcfd;
+        --color-primary-600: #3b82f6;
+        --color-primary-700: #1d4ed8;
+        --color-success-500: #10b981;
+        --color-success-600: #059669;
+        --color-danger-500: #ef4444;
+        --color-danger-600: #dc2626;
+        --color-warning-500: #f59e0b;
+        --color-yellow-100: #fef9c3;
+        --color-red-100: #fee2e2;
+        --color-green-100: #dcfce7;
+        --color-blue-100: #dbeafe;
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      body {
+        font-family:
+          ui-sans-serif,
+          system-ui,
+          -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          Roboto,
+          'Helvetica Neue',
+          Arial,
+          sans-serif;
+        font-size: 14px;
+        line-height: 1.5;
+        color: var(--color-gray-900);
+        background: var(--color-gray-800);
+        -webkit-font-smoothing: antialiased;
+        height: 100vh;
+        overflow: hidden;
+      }
+
+      /* Layout */
+      .room {
+        display: flex;
+        flex-direction: column;
+        height: 100vh;
+      }
+
+      /* Top Bar */
+      .topbar {
+        height: 56px;
+        background: var(--color-gray-900);
+        border-bottom: 1px solid var(--color-gray-700);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 16px;
+        flex-shrink: 0;
+      }
+      .topbar-left {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+      }
+      .back-btn {
+        color: var(--color-gray-400);
+        font-size: 20px;
+        cursor: pointer;
+        background: none;
+        border: none;
+        padding: 8px;
+        border-radius: 6px;
+      }
+      .back-btn:hover {
+        background: var(--color-gray-700);
+        color: white;
+      }
+      .conference-info {
+        display: flex;
+        flex-direction: column;
+      }
+      .conference-title {
+        color: white;
+        font-size: 15px;
+        font-weight: 600;
+      }
+      .conference-meta {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12px;
+        color: var(--color-gray-400);
+      }
+      .live-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 2px 8px;
+        background: var(--color-danger-500);
+        color: white;
+        border-radius: 9999px;
+        font-size: 10px;
+        font-weight: 600;
+        text-transform: uppercase;
+      }
+      .live-dot {
+        width: 6px;
+        height: 6px;
+        background: white;
+        border-radius: 50%;
+        animation: pulse 1.5s infinite;
+      }
+      @keyframes pulse {
+        0%,
+        100% {
+          opacity: 1;
+        }
+        50% {
+          opacity: 0.4;
+        }
+      }
+
+      .topbar-center {
+        display: flex;
+        gap: 8px;
+      }
+      .duration {
+        color: white;
+        font-size: 14px;
+        font-weight: 500;
+        font-family: monospace;
+        background: var(--color-gray-700);
+        padding: 6px 12px;
+        border-radius: 6px;
+      }
+
+      .topbar-right {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .participant-count {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--color-gray-300);
+        font-size: 13px;
+      }
+      .share-btn {
+        padding: 8px 16px;
+        background: var(--color-primary-600);
+        color: white;
+        border: none;
+        border-radius: 6px;
+        font-size: 13px;
+        font-weight: 500;
+        cursor: pointer;
+        font-family: inherit;
+      }
+      .share-btn:hover {
+        background: var(--color-primary-700);
+      }
+
+      /* Main Content */
+      .content {
+        flex: 1;
+        display: flex;
+        overflow: hidden;
+      }
+
+      /* Video Grid */
+      .video-area {
+        flex: 1;
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+      }
+      .video-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+        gap: 12px;
+        flex: 1;
+        align-content: center;
+      }
+
+      .video-tile {
+        aspect-ratio: 16/9;
+        background: var(--color-gray-700);
+        border-radius: 12px;
+        position: relative;
+        overflow: hidden;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .video-tile.speaking {
+        box-shadow: 0 0 0 3px var(--color-success-500);
+      }
+      .video-tile.main {
+        grid-column: span 2;
+        grid-row: span 2;
+      }
+
+      .tile-video {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        background: var(--color-gray-600);
+      }
+      .tile-avatar {
+        width: 80px;
+        height: 80px;
+        border-radius: 50%;
+        background: var(--color-primary-600);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 28px;
+        font-weight: 600;
+        color: white;
+      }
+      .tile-avatar.lg {
+        width: 120px;
+        height: 120px;
+        font-size: 40px;
+      }
+
+      .tile-info {
+        position: absolute;
+        bottom: 12px;
+        left: 12px;
+        right: 12px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+      .tile-name {
+        background: rgba(0, 0, 0, 0.6);
+        color: white;
+        padding: 4px 10px;
+        border-radius: 4px;
+        font-size: 12px;
+        font-weight: 500;
+      }
+      .tile-badge {
+        background: var(--color-success-500);
+        color: white;
+        padding: 4px 8px;
+        border-radius: 4px;
+        font-size: 10px;
+        font-weight: 600;
+        text-transform: uppercase;
+      }
+      .tile-badge.host {
+        background: var(--color-primary-600);
+      }
+
+      .tile-mute-icon {
+        position: absolute;
+        top: 12px;
+        right: 12px;
+        width: 28px;
+        height: 28px;
+        background: rgba(0, 0, 0, 0.6);
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: white;
+        font-size: 14px;
+      }
+
+      /* Sidebar */
+      .sidebar {
+        width: 360px;
+        background: var(--color-gray-900);
+        border-left: 1px solid var(--color-gray-700);
+        display: flex;
+        flex-direction: column;
+        flex-shrink: 0;
+      }
+      .sidebar-tabs {
+        display: flex;
+        border-bottom: 1px solid var(--color-gray-700);
+      }
+      .sidebar-tab {
+        flex: 1;
+        padding: 14px;
+        color: var(--color-gray-400);
+        font-size: 13px;
+        font-weight: 500;
+        text-align: center;
+        cursor: pointer;
+        background: none;
+        border: none;
+        border-bottom: 2px solid transparent;
+        font-family: inherit;
+      }
+      .sidebar-tab:hover {
+        color: var(--color-gray-200);
+      }
+      .sidebar-tab.active {
+        color: white;
+        border-bottom-color: var(--color-primary-600);
+      }
+
+      /* Chat */
+      .chat-area {
+        flex: 1;
+        overflow-y: auto;
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .message {
+        display: flex;
+        gap: 10px;
+      }
+      .message-avatar {
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        background: var(--color-blue-100);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--color-primary-600);
+        flex-shrink: 0;
+      }
+      .message-content {
+        flex: 1;
+      }
+      .message-header {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 4px;
+      }
+      .message-author {
+        font-weight: 600;
+        color: white;
+        font-size: 13px;
+      }
+      .message-time {
+        font-size: 11px;
+        color: var(--color-gray-500);
+      }
+      .message-text {
+        color: var(--color-gray-300);
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      .message.system {
+        color: var(--color-gray-500);
+        font-style: italic;
+        font-size: 12px;
+      }
+      .message.system .message-avatar {
+        background: var(--color-gray-700);
+        color: var(--color-gray-400);
+      }
+
+      /* Chat Input */
+      .chat-input-area {
+        padding: 16px;
+        border-top: 1px solid var(--color-gray-700);
+      }
+      .chat-input-wrapper {
+        display: flex;
+        gap: 8px;
+      }
+      .chat-input {
+        flex: 1;
+        padding: 10px 14px;
+        background: var(--color-gray-800);
+        border: 1px solid var(--color-gray-600);
+        border-radius: 8px;
+        color: white;
+        font-size: 13px;
+        font-family: inherit;
+      }
+      .chat-input::placeholder {
+        color: var(--color-gray-500);
+      }
+      .chat-input:focus {
+        outline: none;
+        border-color: var(--color-primary-600);
+      }
+      .chat-send {
+        width: 40px;
+        height: 40px;
+        background: var(--color-primary-600);
+        border: none;
+        border-radius: 8px;
+        color: white;
+        cursor: pointer;
+        font-size: 16px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .chat-send:hover {
+        background: var(--color-primary-700);
+      }
+
+      /* Participants Tab */
+      .participants-list {
+        flex: 1;
+        overflow-y: auto;
+        padding: 8px 0;
+      }
+      .participant {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 12px 16px;
+      }
+      .participant:hover {
+        background: var(--color-gray-800);
+      }
+      .participant-avatar {
+        width: 36px;
+        height: 36px;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 13px;
+        font-weight: 600;
+        color: white;
+        flex-shrink: 0;
+      }
+      .participant-info {
+        flex: 1;
+      }
+      .participant-name {
+        color: white;
+        font-size: 13px;
+        font-weight: 500;
+      }
+      .participant-role {
+        color: var(--color-gray-500);
+        font-size: 12px;
+      }
+      .participant-status {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .status-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+      }
+      .status-dot.speaking {
+        background: var(--color-success-500);
+      }
+      .status-dot.muted {
+        background: var(--color-gray-500);
+      }
+
+      /* Controls Bar */
+      .controls {
+        height: 80px;
+        background: var(--color-gray-900);
+        border-top: 1px solid var(--color-gray-700);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        padding: 0 16px;
+        flex-shrink: 0;
+      }
+      .control-btn {
+        width: 52px;
+        height: 52px;
+        border-radius: 50%;
+        border: none;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 20px;
+        cursor: pointer;
+        transition: background 0.2s;
+      }
+      .control-btn.primary {
+        background: var(--color-danger-500);
+        color: white;
+      }
+      .control-btn.primary:hover {
+        background: var(--color-danger-600);
+      }
+      .control-btn.secondary {
+        background: var(--color-gray-700);
+        color: white;
+      }
+      .control-btn.secondary:hover {
+        background: var(--color-gray-600);
+      }
+      .control-btn.active {
+        background: var(--color-primary-600);
+        color: white;
+      }
+      .control-btn.active:hover {
+        background: var(--color-primary-700);
+      }
+      .control-btn.danger {
+        background: var(--color-gray-700);
+        color: white;
+      }
+      .control-btn.danger:hover {
+        background: var(--color-danger-600);
+      }
+
+      .control-divider {
+        width: 1px;
+        height: 32px;
+        background: var(--color-gray-600);
+        margin: 0 8px;
+      }
+
+      /* Toast */
+      .toast {
+        position: fixed;
+        top: 72px;
+        right: 24px;
+        background: var(--color-gray-700);
+        color: white;
+        padding: 12px 20px;
+        border-radius: 8px;
+        font-size: 13px;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        z-index: 100;
+      }
+      .toast-icon {
+        font-size: 16px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="room">
+      <!-- Top Bar -->
+      <div class="topbar">
+        <div class="topbar-left">
+          <button class="back-btn">←</button>
+          <div class="conference-info">
+            <span class="conference-title">Q4 Planning Session</span>
+            <div class="conference-meta">
+              <span class="live-badge"
+                ><span class="live-dot"></span> Live</span
+              >
+              <span>24 participants</span>
+            </div>
+          </div>
+        </div>
+        <div class="topbar-center">
+          <span class="duration">42:15</span>
+        </div>
+        <div class="topbar-right">
+          <div class="participant-count">👥 24</div>
+          <button class="share-btn">Share ↗</button>
+        </div>
+      </div>
+
+      <!-- Main Content -->
+      <div class="content">
+        <!-- Video Area -->
+        <div class="video-area">
+          <div class="video-grid">
+            <!-- Main Speaker (large) -->
+            <div class="video-tile main speaking">
+              <div class="tile-avatar lg">SC</div>
+              <div class="tile-info">
+                <span class="tile-name">Sarah Chen</span>
+                <span class="tile-badge host">Host</span>
+              </div>
+              <div class="tile-mute-icon">🎤</div>
+            </div>
+
+            <!-- Participant 2 -->
+            <div class="video-tile">
+              <div
+                class="tile-avatar"
+                style="background: #dcfce7; color: #059669"
+              >
+                JD
+              </div>
+              <div class="tile-info">
+                <span class="tile-name">John Davis</span>
+              </div>
+              <div class="tile-mute-icon">🔇</div>
+            </div>
+
+            <!-- Participant 3 -->
+            <div class="video-tile">
+              <div
+                class="tile-avatar"
+                style="background: #fee2e2; color: #dc2626"
+              >
+                MK
+              </div>
+              <div class="tile-info">
+                <span class="tile-name">Maria Kim</span>
+              </div>
+              <div class="tile-mute-icon">🎤</div>
+            </div>
+
+            <!-- Participant 4 -->
+            <div class="video-tile">
+              <div
+                class="tile-avatar"
+                style="background: #fef3c7; color: #d97706"
+              >
+                AL
+              </div>
+              <div class="tile-info">
+                <span class="tile-name">Alex Lee</span>
+              </div>
+              <div class="tile-mute-icon">🎤</div>
+            </div>
+
+            <!-- Participant 5 -->
+            <div class="video-tile">
+              <div
+                class="tile-avatar"
+                style="background: #dbeafe; color: #2563eb"
+              >
+                PT
+              </div>
+              <div class="tile-info">
+                <span class="tile-name">Priya Patel</span>
+              </div>
+              <div class="tile-mute-icon">🔇</div>
+            </div>
+
+            <!-- Participant 6 -->
+            <div class="video-tile">
+              <div
+                class="tile-avatar"
+                style="background: #f5f3ff; color: #9333ea"
+              >
+                TW
+              </div>
+              <div class="tile-info">
+                <span class="tile-name">Tom Wilson</span>
+              </div>
+              <div class="tile-mute-icon">🎤</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sidebar -->
+        <div class="sidebar">
+          <div class="sidebar-tabs">
+            <button class="sidebar-tab active">💬 Chat</button>
+            <button class="sidebar-tab">👥 People (24)</button>
+          </div>
+
+          <!-- Chat Area -->
+          <div class="chat-area">
+            <div class="message system">
+              <div class="message-avatar">i</div>
+              <div class="message-content">
+                <div class="message-text">
+                  Sarah Chen started the conference
+                </div>
+              </div>
+            </div>
+
+            <div class="message">
+              <div
+                class="message-avatar"
+                style="background: #fee2e2; color: #dc2626"
+              >
+                MK
+              </div>
+              <div class="message-content">
+                <div class="message-header">
+                  <span class="message-author">Maria Kim</span>
+                  <span class="message-time">10:42 AM</span>
+                </div>
+                <div class="message-text">
+                  Great turnout today everyone! Let's dive into the agenda.
+                </div>
+              </div>
+            </div>
+
+            <div class="message">
+              <div
+                class="message-avatar"
+                style="background: #dbeafe; color: #2563eb"
+              >
+                PT
+              </div>
+              <div class="message-content">
+                <div class="message-header">
+                  <span class="message-author">Priya Patel</span>
+                  <span class="message-time">10:43 AM</span>
+                </div>
+                <div class="message-text">
+                  Should we start with the Q4 roadmap or budget discussion?
+                </div>
+              </div>
+            </div>
+
+            <div class="message">
+              <div
+                class="message-avatar"
+                style="background: #dcfce7; color: #059669"
+              >
+                JD
+              </div>
+              <div class="message-content">
+                <div class="message-header">
+                  <span class="message-author">John Davis</span>
+                  <span class="message-time">10:43 AM</span>
+                </div>
+                <div class="message-text">
+                  Roadmap first - need to align on priorities before we discuss
+                  budget
+                </div>
+              </div>
+            </div>
+
+            <div class="message system">
+              <div class="message-avatar">i</div>
+              <div class="message-content">
+                <div class="message-text">Alex Lee joined the conference</div>
+              </div>
+            </div>
+
+            <div class="message">
+              <div
+                class="message-avatar"
+                style="background: #fef3c7; color: #d97706"
+              >
+                AL
+              </div>
+              <div class="message-content">
+                <div class="message-header">
+                  <span class="message-author">Alex Lee</span>
+                  <span class="message-time">10:44 AM</span>
+                </div>
+                <div class="message-text">
+                  Agreed with John. Roadmap alignment is critical this quarter.
+                </div>
+              </div>
+            </div>
+
+            <div class="message">
+              <div
+                class="message-avatar"
+                style="background: #f5f3ff; color: #9333ea"
+              >
+                TW
+              </div>
+              <div class="message-content">
+                <div class="message-header">
+                  <span class="message-author">Tom Wilson</span>
+                  <span class="message-time">10:45 AM</span>
+                </div>
+                <div class="message-text">
+                  I've shared the Q4 roadmap doc in the shared drive. Let's
+                  reference that.
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Chat Input -->
+          <div class="chat-input-area">
+            <div class="chat-input-wrapper">
+              <input
+                type="text"
+                class="chat-input"
+                placeholder="Send a message to the chat..."
+              />
+              <button class="chat-send">➤</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Controls Bar -->
+      <div class="controls">
+        <button class="control-btn secondary" title="Mute">🎤</button>
+        <button class="control-btn secondary" title="Video">📹</button>
+        <button class="control-btn secondary" title="Share Screen">🖥</button>
+
+        <div class="control-divider"></div>
+
+        <button class="control-btn secondary" title="Reactions">👍</button>
+        <button class="control-btn secondary" title="More">⋯</button>
+
+        <div class="control-divider"></div>
+
+        <button class="control-btn danger primary" title="Leave">✕</button>
+      </div>
+
+      <!-- Toast -->
+      <div class="toast">
+        <span class="toast-icon">ℹ️</span>
+        <span>You are in the conference</span>
+      </div>
+    </div>
+  </body>
+</html>

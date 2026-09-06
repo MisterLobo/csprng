@@ -1,0 +1,583 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Conference — Speaker View</title>
+    <style>
+      :root {
+        --color-gray-900: #101828;
+        --color-gray-800: #1e293b;
+        --color-gray-700: #344054;
+        --color-gray-600: #475569;
+        --color-gray-500: #64748b;
+        --color-gray-400: #94a3b8;
+        --color-gray-300: #cbd5e1;
+        --color-primary-600: #3b82f6;
+        --color-success-500: #10b981;
+        --color-danger-500: #ef4444;
+        --color-danger-600: #dc2626;
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      body {
+        font-family:
+          ui-sans-serif,
+          system-ui,
+          -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          Roboto,
+          'Helvetica Neue',
+          Arial,
+          sans-serif;
+        font-size: 14px;
+        line-height: 1.5;
+        color: white;
+        background: #000;
+        -webkit-font-smoothing: antialiased;
+        height: 100vh;
+        overflow: hidden;
+      }
+
+      @keyframes pulse {
+        0%,
+        100% {
+          opacity: 1;
+        }
+        50% {
+          opacity: 0.4;
+        }
+      }
+      @keyframes livePulse {
+        0%,
+        100% {
+          box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7);
+        }
+        50% {
+          box-shadow: 0 0 0 10px rgba(239, 68, 68, 0);
+        }
+      }
+
+      .room {
+        display: flex;
+        flex-direction: column;
+        height: 100vh;
+      }
+
+      /* Top Bar */
+      .topbar {
+        height: 52px;
+        background: linear-gradient(to bottom, rgba(0, 0, 0, 0.8), transparent);
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        z-index: 10;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 20px;
+      }
+      .topbar-left {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .conf-title {
+        font-size: 14px;
+        font-weight: 600;
+      }
+      .live-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 3px 10px;
+        background: var(--color-danger-500);
+        color: white;
+        border-radius: 9999px;
+        font-size: 11px;
+        font-weight: 600;
+        text-transform: uppercase;
+      }
+      .live-dot {
+        width: 6px;
+        height: 6px;
+        background: white;
+        border-radius: 50%;
+        animation: pulse 1.5s infinite;
+      }
+      .duration {
+        font-size: 14px;
+        font-family: monospace;
+        background: rgba(255, 255, 255, 0.1);
+        padding: 4px 12px;
+        border-radius: 4px;
+      }
+      .topbar-right {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .participant-pill {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        background: rgba(255, 255, 255, 0.1);
+        padding: 6px 12px;
+        border-radius: 9999px;
+        font-size: 13px;
+      }
+
+      /* Main Video Area */
+      .video-area {
+        flex: 1;
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .main-stage {
+        width: 100%;
+        height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        position: relative;
+      }
+      .main-speaker {
+        width: 180px;
+        height: 180px;
+        border-radius: 50%;
+        background: var(--color-primary-600);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 64px;
+        font-weight: 600;
+        color: white;
+        box-shadow: 0 0 0 4px var(--color-success-500);
+      }
+      .main-speaker-label {
+        position: absolute;
+        bottom: 100px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: rgba(0, 0, 0, 0.7);
+        padding: 8px 16px;
+        border-radius: 6px;
+        text-align: center;
+      }
+      .main-speaker-name {
+        font-size: 18px;
+        font-weight: 600;
+      }
+      .main-speaker-topic {
+        font-size: 13px;
+        color: var(--color-gray-400);
+        margin-top: 4px;
+      }
+      .main-speaker-badge {
+        display: inline-block;
+        margin-top: 8px;
+        padding: 4px 10px;
+        background: var(--color-primary-600);
+        border-radius: 4px;
+        font-size: 11px;
+        font-weight: 600;
+        text-transform: uppercase;
+      }
+
+      /* Slide/Content Area */
+      .slide-area {
+        position: absolute;
+        top: 60px;
+        right: 20px;
+        bottom: 80px;
+        width: 320px;
+        background: var(--color-gray-800);
+        border-radius: 12px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+      }
+      .slide-placeholder {
+        text-align: center;
+        color: var(--color-gray-400);
+      }
+      .slide-icon {
+        font-size: 48px;
+        margin-bottom: 12px;
+        opacity: 0.5;
+      }
+      .slide-label {
+        font-size: 13px;
+      }
+
+      /* Presenter + Slide Toggle */
+      .view-toggle {
+        position: absolute;
+        bottom: 100px;
+        left: 50%;
+        transform: translateX(-50%);
+        display: flex;
+        background: rgba(255, 255, 255, 0.1);
+        border-radius: 8px;
+        padding: 4px;
+      }
+      .view-btn {
+        padding: 8px 16px;
+        border-radius: 6px;
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        background: none;
+        border: none;
+        color: var(--color-gray-400);
+        font-family: inherit;
+      }
+      .view-btn.active {
+        background: rgba(255, 255, 255, 0.2);
+        color: white;
+      }
+
+      /* Thumbnail Strip (bottom) */
+      .thumbnail-strip {
+        height: 100px;
+        background: var(--color-gray-900);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        padding: 0 20px;
+        overflow-x: auto;
+      }
+      .thumbnail {
+        width: 120px;
+        height: 68px;
+        border-radius: 8px;
+        background: var(--color-gray-700);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        cursor: pointer;
+        position: relative;
+        transition: transform 0.2s;
+        flex-shrink: 0;
+      }
+      .thumbnail:hover {
+        transform: scale(1.05);
+      }
+      .thumbnail.speaking {
+        box-shadow: 0 0 0 2px var(--color-success-500);
+      }
+      .thumbnail.speaking::after {
+        content: '';
+        position: absolute;
+        top: 4px;
+        right: 4px;
+        width: 8px;
+        height: 8px;
+        background: var(--color-success-500);
+        border-radius: 50%;
+      }
+      .thumb-avatar {
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 12px;
+        font-weight: 600;
+        color: white;
+      }
+      .thumb-name {
+        font-size: 10px;
+        color: var(--color-gray-400);
+      }
+      .thumb-muted {
+        position: absolute;
+        bottom: 4px;
+        right: 4px;
+        font-size: 10px;
+      }
+
+      /* Controls Bar */
+      .controls {
+        height: 72px;
+        background: var(--color-gray-900);
+        border-top: 1px solid var(--color-gray-700);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+      }
+      .control-btn {
+        width: 48px;
+        height: 48px;
+        border-radius: 50%;
+        border: none;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 18px;
+        cursor: pointer;
+      }
+      .control-btn.primary {
+        background: var(--color-danger-500);
+        color: white;
+      }
+      .control-btn.primary:hover {
+        background: var(--color-danger-600);
+      }
+      .control-btn.secondary {
+        background: var(--color-gray-700);
+        color: white;
+      }
+      .control-btn.secondary:hover {
+        background: var(--color-gray-600);
+      }
+      .control-btn.active {
+        background: var(--color-primary-600);
+        color: white;
+      }
+      .control-divider {
+        width: 1px;
+        height: 28px;
+        background: var(--color-gray-600);
+        margin: 0 8px;
+      }
+
+      /* Reactions overlay */
+      .reactions {
+        position: absolute;
+        top: 60px;
+        left: 20px;
+        display: flex;
+        gap: 8px;
+      }
+      .reaction {
+        font-size: 28px;
+        animation: floatUp 2s ease-out forwards;
+      }
+      @keyframes floatUp {
+        0% {
+          opacity: 1;
+          transform: translateY(0);
+        }
+        100% {
+          opacity: 0;
+          transform: translateY(-40px);
+        }
+      }
+
+      /* Agenda Panel (Right side) */
+      .agenda-panel {
+        position: absolute;
+        top: 60px;
+        left: 20px;
+        width: 280px;
+        background: rgba(0, 0, 0, 0.8);
+        backdrop-filter: blur(8px);
+        border-radius: 12px;
+        padding: 16px;
+      }
+      .agenda-title {
+        font-size: 13px;
+        font-weight: 600;
+        text-transform: uppercase;
+        color: var(--color-gray-400);
+        margin-bottom: 12px;
+      }
+      .agenda-item {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        padding: 10px 0;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+      }
+      .agenda-item:last-child {
+        border-bottom: none;
+      }
+      .agenda-num {
+        width: 20px;
+        height: 20px;
+        background: var(--color-gray-700);
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 11px;
+        font-weight: 600;
+        flex-shrink: 0;
+      }
+      .agenda-num.done {
+        background: var(--color-success-500);
+      }
+      .agenda-num.active {
+        background: var(--color-primary-600);
+      }
+      .agenda-text {
+        flex: 1;
+      }
+      .agenda-item-title {
+        font-size: 13px;
+        font-weight: 500;
+      }
+      .agenda-item-duration {
+        font-size: 11px;
+        color: var(--color-gray-500);
+        margin-top: 2px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="room">
+      <!-- Top Bar -->
+      <div class="topbar">
+        <div class="topbar-left">
+          <span class="conf-title">Q4 Planning Session</span>
+          <span class="live-badge"><span class="live-dot"></span> Live</span>
+          <span class="duration">42:15</span>
+        </div>
+        <div class="topbar-right">
+          <div class="participant-pill">👥 24</div>
+        </div>
+      </div>
+
+      <!-- Main Stage -->
+      <div class="video-area">
+        <!-- Presenting Indicator -->
+        <div class="main-stage">
+          <div class="main-speaker">SC</div>
+          <div class="main-speaker-label">
+            <div class="main-speaker-name">Sarah Chen</div>
+            <div class="main-speaker-topic">Q4 Strategy & Roadmap</div>
+            <span class="main-speaker-badge">Presenting</span>
+          </div>
+        </div>
+
+        <!-- Slide Preview -->
+        <div class="slide-area">
+          <div class="slide-placeholder">
+            <div class="slide-icon">📊</div>
+            <div class="slide-label">Q4 Roadmap slides shared</div>
+          </div>
+        </div>
+
+        <!-- View Toggle -->
+        <div class="view-toggle">
+          <button class="view-btn active">Presentation</button>
+          <button class="view-btn">Gallery</button>
+        </div>
+
+        <!-- Agenda (left) -->
+        <div class="agenda-panel">
+          <div class="agenda-title">Agenda</div>
+          <div class="agenda-item">
+            <span class="agenda-num done">✓</span>
+            <div class="agenda-text">
+              <div class="agenda-item-title">Welcome & introductions</div>
+              <div class="agenda-item-duration">5 min</div>
+            </div>
+          </div>
+          <div class="agenda-item">
+            <span class="agenda-num active">2</span>
+            <div class="agenda-text">
+              <div class="agenda-item-title">Q4 roadmap review</div>
+              <div class="agenda-item-duration">20 min • In progress</div>
+            </div>
+          </div>
+          <div class="agenda-item">
+            <span class="agenda-num">3</span>
+            <div class="agenda-text">
+              <div class="agenda-item-title">Budget allocation</div>
+              <div class="agenda-item-duration">15 min</div>
+            </div>
+          </div>
+          <div class="agenda-item">
+            <span class="agenda-num">4</span>
+            <div class="agenda-text">
+              <div class="agenda-item-title">Q&A and wrap-up</div>
+              <div class="agenda-item-duration">10 min</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Reactions -->
+        <div class="reactions">
+          <span class="reaction">👍</span>
+          <span class="reaction">🔥</span>
+        </div>
+      </div>
+
+      <!-- Thumbnail Strip -->
+      <div class="thumbnail-strip">
+        <div class="thumbnail speaking">
+          <div class="thumb-avatar" style="background: #dcfce7; color: #059669">
+            JD
+          </div>
+          <span class="thumb-name">John D</span>
+          <span class="thumb-muted">🎤</span>
+        </div>
+        <div class="thumbnail">
+          <div class="thumb-avatar" style="background: #fee2e2; color: #dc2626">
+            MK
+          </div>
+          <span class="thumb-name">Maria K</span>
+        </div>
+        <div class="thumbnail">
+          <div class="thumb-avatar" style="background: #fef3c7; color: #d97706">
+            AL
+          </div>
+          <span class="thumb-name">Alex L</span>
+          <span class="thumb-muted">🔇</span>
+        </div>
+        <div class="thumbnail">
+          <div class="thumb-avatar" style="background: #dbeafe; color: #2563eb">
+            PT
+          </div>
+          <span class="thumb-name">Priya P</span>
+          <span class="thumb-muted">🎤</span>
+        </div>
+        <div class="thumbnail">
+          <div class="thumb-avatar" style="background: #f5f3ff; color: #9333ea">
+            TW
+          </div>
+          <span class="thumb-name">Tom W</span>
+        </div>
+        <div class="thumbnail">
+          <div class="thumb-avatar" style="background: #fce7f3; color: #db2777">
+            +20
+          </div>
+          <span class="thumb-name">more</span>
+        </div>
+      </div>
+
+      <!-- Controls -->
+      <div class="controls">
+        <button class="control-btn secondary">🎤</button>
+        <button class="control-btn secondary">📹</button>
+        <button class="control-btn active">🖥</button>
+        <div class="control-divider"></div>
+        <button class="control-btn secondary">👍</button>
+        <button class="control-btn secondary">✋</button>
+        <button class="control-btn secondary">⋯</button>
+        <div class="control-divider"></div>
+        <button class="control-btn primary">✕</button>
+      </div>
+    </div>
+  </body>
+</html>
