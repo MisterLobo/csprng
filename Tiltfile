@@ -15,8 +15,8 @@ registry = 'localhost:5000'
 #   infra-only = Tilt-managed infra in k8s + Tilt-supervised native apps
 # =============================================================================
 
-config.define_string('mode', default='fullstack')
-cfg = parse()
+config.define_string('mode', usage='fullstack or infra-only')
+cfg = config.parse()
 mode = cfg.get('mode', 'fullstack')
 if mode not in ('fullstack', 'infra-only'):
     fail('Invalid --mode=' + mode + ': must be fullstack or infra-only')
@@ -74,7 +74,6 @@ k8s_resource(
 k8s_resource(
     workload='grafana',
     port_forwards='3030',
-    readiness_probe=probe(http_get='/api/health', port=80, period_seconds=10),
     resource_deps=['mimir'],
 )
 
@@ -175,35 +174,30 @@ if mode == 'fullstack':
         workload='gateway',
         workload_name='gateway',
         port_forwards='3000',
-        readiness_probe=probe(http_get='/health', port=3000, period_seconds=10),
     )
 
     k8s_resource(
         workload='core',
         workload_name='core',
         port_forwards='8080',
-        readiness_probe=probe(http_get='/health', port=8080, period_seconds=10),
     )
 
     k8s_resource(
         workload='signal',
         workload_name='signal',
         port_forwards='8081',
-        readiness_probe=probe(http_get='/health', port=8080, period_seconds=10),
     )
 
     k8s_resource(
         workload='ai',
         workload_name='ai',
         port_forwards='8082',
-        readiness_probe=probe(http_get='/health', port=8080, period_seconds=10),
     )
 
     k8s_resource(
         workload='ops',
         workload_name='ops',
         port_forwards='8083',
-        readiness_probe=probe(http_get='/health', port=8080, period_seconds=10),
     )
 
 # =============================================================================
@@ -261,7 +255,7 @@ if mode == 'infra-only':
         serve_cmd='./apps/core/scripts/dev.sh',
         labels=['apps'],
         links=[link('http://localhost:8080', 'core :8080')],
-        readiness_probe=probe(http_get='/healthz', port=8080, period_seconds=10),
+        readiness_probe=probe(http_get=http_get_action(8080, path='/healthz')),
         resource_deps=_infra_deps,
     )
 
