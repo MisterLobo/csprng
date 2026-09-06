@@ -38,3 +38,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-030](TKT-030-setup-local-helm-repos.md)            | Fix setup-local missing nats/openbao helm repos    | bugfix   | devops, dx                      | done        |
 | [TKT-031](TKT-031-tilt-managed-dev.md)                  | Dev servers run via Tilt infra mode                | feature  | devops, dx                      | done        |
 | [TKT-032](TKT-032-tilt-in-setup-local.md)               | Wrap Tilt invocation in setup-local                | feature  | devops, dx                      | done        |
+| [TKT-033](TKT-033-infra-only-setup.md)                  | setup-local infra-only mode for native dev         | feature  | devops, dx                      | done        |
