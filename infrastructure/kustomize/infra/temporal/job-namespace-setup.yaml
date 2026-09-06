@@ -1,0 +1,37 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: temporal-namespace-setup
+  namespace: csprng
+  labels:
+    app.kubernetes.io/name: temporal
+    app.kubernetes.io/component: namespace-setup
+spec:
+  ttlSecondsAfterFinished: 300
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: temporal
+      containers:
+        - name: namespace-setup
+          image: temporalio/admin-tools:1.23.1
+          command:
+            - /bin/sh
+            - -c
+            - |
+              echo "Waiting for Temporal frontend..."
+              until nc -z temporal.csprng.svc.cluster.local 7233; do
+                sleep 2
+              done
+              echo "Temporal frontend is available"
+
+              # Create additional namespaces (idempotent)
+              for ns in csprng-saga csprng-onboarding csprng-ops csprng-ai; do
+                echo "Creating namespace: $ns"
+                tctl --address temporal.csprng.svc.cluster.local:7233 namespace describe "$ns" > /dev/null 2>&1 && echo "$ns already exists" || \
+                  tctl --address temporal.csprng.svc.cluster.local:7233 --namespace "$ns" namespace register "$ns" --description "$ns namespace" --retention 72
+              done
+
+              echo "Namespace setup complete"
+              tctl namespace list
