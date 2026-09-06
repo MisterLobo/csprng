@@ -41,14 +41,12 @@ local_resource(
 
 k8s_yaml(kustomize('infrastructure/kustomize/overlays/infra'))
 
-# Ordering loki -> tempo -> mimir -> grafana (previously helm_resource
-# resource_deps, now resource_deps on k8s resources). Data-plane workloads
-# (nats/openbao/valkey/pg-operator) have no inter-deps and start in parallel.
-# Port-forwards expose the host endpoints native apps dial by default.
+# Ordering: postgres -> nats/openbao/valkey (all gate on postgres), then
+# loki -> tempo -> mimir -> grafana. Port-forwards expose the host endpoints
+# native apps dial by default.
 k8s_resource(
-    workload='nats',
-    port_forwards='4222',
-    resource_deps=['postgres'],
+    workload='postgres',
+    port_forwards='5432',
 )
 
 k8s_resource(
@@ -64,8 +62,9 @@ k8s_resource(
 )
 
 k8s_resource(
-    workload='postgres',
-    port_forwards='5432',
+    workload='nats',
+    port_forwards='4222',
+    resource_deps=['postgres'],
 )
 
 k8s_resource(
