@@ -1,10 +1,17 @@
 #!/bin/bash
 # setup-local.sh - Set up local k3d cluster for csprng development
-# Usage: sudo ./infrastructure/scripts/setup-local.sh [--tilt-mode=full|infra|none] [-h|--help]
+# Usage: sudo ./infrastructure/scripts/setup-local.sh [--infra-only] [--tilt-mode=full|infra|none] [-h|--help]
+#   --infra-only                 Provision cluster + data-plane infra only: skip ingress-nginx
+#                                (step 3) and the Tilt handoff (step 9). For native dev where
+#                                apps run on the host and reach infra via localhost port-forwards.
 #   --tilt-mode=full|infra|none  Tilt mode to launch after setup (default: infra);
 #                                'none' skips the Tilt handoff (exit after verify).
 #                                Both '--tilt-mode=<value>' and '--tilt-mode <value>' accepted.
 #   -h, --help                   Show help and exit.
+#
+# Combination rule: --infra-only with an explicit --tilt-mode=full|infra is a
+# contradiction (usage error, exit 2). --tilt-mode=none with --infra-only is
+# redundant but harmless and allowed.
 #
 # NOTE: Percona Server for PostgreSQL with pg_tde requires the Percona Operator.
 # This script clones percona-helm-charts and deploys via the operator.
@@ -19,14 +26,25 @@ HELM_CHART_ROOT="${HELM_CHART_ROOT:-$PWD/infrastructure/helm}"
 # 'none' preserves the old exit-after-verify behavior (no Tilt launch).
 # Parsed before step 1 so --help/invalid usage exits before any cluster command.
 TILT_MODE="infra"
+# --infra-only skips ingress (step 3) + Tilt handoff (step 9) for native dev.
+INFRA_ONLY="false"
+# Tracks whether --tilt-mode was passed explicitly (for the --infra-only guard).
+TILT_MODE_EXPLICIT="false"
 
 print_usage() {
   cat <<'USAGE'
-Usage: sudo ./infrastructure/scripts/setup-local.sh [--tilt-mode=full|infra|none] [-h|--help]
+Usage: sudo ./infrastructure/scripts/setup-local.sh [--infra-only] [--tilt-mode=full|infra|none] [-h|--help]
 
 Set up local k3d cluster for csprng development, then hand off to Tilt.
 
 Options:
+  --infra-only
+      Provision cluster + data-plane infra only: skip ingress-nginx (step 3)
+      and the Tilt handoff (step 9). For native dev where apps run on the
+      host and reach infra via localhost port-forwards/env defaults.
+      Combining --infra-only with an explicit --tilt-mode=full|infra is a
+      contradiction (usage error, exit 2); --tilt-mode=none with --infra-only
+      is redundant but allowed.
   --tilt-mode=full|infra|none
       Which Tilt mode to launch after setup (default: infra).
       'none' skips the Tilt handoff and exits after verification.
@@ -36,6 +54,7 @@ Options:
 
 Examples:
   sudo ./infrastructure/scripts/setup-local.sh
+  sudo ./infrastructure/scripts/setup-local.sh --infra-only
   sudo ./infrastructure/scripts/setup-local.sh --tilt-mode=full
   sudo ./infrastructure/scripts/setup-local.sh --tilt-mode none
 USAGE
@@ -43,8 +62,13 @@ USAGE
 
 while [ $# -gt 0 ]; do
   case "$1" in
+    --infra-only)
+      INFRA_ONLY="true"
+      shift
+      ;;
     --tilt-mode=*)
       TILT_MODE="${1#--tilt-mode=}"
+      TILT_MODE_EXPLICIT="true"
       shift
       ;;
     --tilt-mode)
@@ -54,6 +78,7 @@ while [ $# -gt 0 ]; do
         exit 2
       fi
       TILT_MODE="$2"
+      TILT_MODE_EXPLICIT="true"
       shift 2
       ;;
     -h|--help)
@@ -87,6 +112,12 @@ case "$TILT_MODE" in
     ;;
 esac
 
+if [ "$INFRA_ONLY" = "true" ] && [ "$TILT_MODE_EXPLICIT" = "true" ] && [ "$TILT_MODE" != "none" ]; then
+  echo "Error: --infra-only cannot be combined with an explicit --tilt-mode=$TILT_MODE (infra-only skips the Tilt handoff)." >&2
+  print_usage >&2
+  exit 2
+fi
+
 echo "=== csprng local cluster setup ==="
 echo "Cluster: $CLUSTER_NAME"
 echo "Registry: $REGISTRY_NAME"
@@ -107,18 +138,22 @@ echo "[2/8] Waiting for cluster to be ready..."
 sleep 5
 kubectl cluster-info
 
-# Step 3: Install ingress-nginx
-echo "[3/8] Installing ingress-nginx..."
-helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
-helm repo add valkey https://valkey.io/charts 2>/dev/null || true
-helm repo add nats https://nats-io.github.io/k8s/helm/charts 2>/dev/null || true
-helm repo add openbao https://openbao.github.io/openbao-helm 2>/dev/null || true
-helm repo update
-helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx \
-  --namespace ingress-nginx \
-  --create-namespace \
-  --set controller.ingressClassResource.default=true \
-  --wait
+# Step 3: Install ingress-nginx (skipped with --infra-only; slot kept stable).
+if [ "$INFRA_ONLY" = "true" ]; then
+  echo "[3/8] Skipping ingress-nginx (--infra-only: dev apps run natively)..."
+else
+  echo "[3/8] Installing ingress-nginx..."
+  helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
+  helm repo add valkey https://valkey.io/charts 2>/dev/null || true
+  helm repo add nats https://nats-io.github.io/k8s/helm/charts 2>/dev/null || true
+  helm repo add openbao https://openbao.github.io/openbao-helm 2>/dev/null || true
+  helm repo update
+  helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx \
+    --namespace ingress-nginx \
+    --create-namespace \
+    --set controller.ingressClassResource.default=true \
+    --wait
+fi
 
 # Step 4: Clone Percona helm charts (required; no public helm repo exists)
 echo "[4/8] Cloning Percona helm charts..."
@@ -182,9 +217,15 @@ echo "=== Percona notes ==="
 echo "  - pg_tde is enabled by default in Percona Server for PostgreSQL"
 echo "  - Percona Operator docs: https://docs.percona.com/percona-operator-for-postgresql/"
 
-# Step 9: Hand off to Tilt (unless --tilt-mode=none).
+# Step 9: Hand off to Tilt (unless --infra-only or --tilt-mode=none).
 # Tilt blocks by design, so it replaces this script via exec. Tilt must never
 # run as root: under sudo it is re-executed as the invoking user ($SUDO_USER).
+# --infra-only forces the same exit-after-verify outcome as 'none' (infra only,
+# no app supervision) with its own notice.
+if [ "$INFRA_ONLY" = "true" ]; then
+  echo "[9/9] Skipping Tilt handoff (--infra-only)..."
+  exit 0
+fi
 if [ "$TILT_MODE" = "none" ]; then
   exit 0
 fi
