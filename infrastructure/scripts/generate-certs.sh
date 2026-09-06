@@ -21,13 +21,20 @@ for arg in "$@"; do
 done
 
 echo "[certgen] MTLS mode: $MTLS"
+echo "[certgen] CERTS_DIR=$CERTS_DIR"
 
 mkdir -p "$CERTS_DIR"
 
-cleanup() {
-    rm -rf "$CERTS_DIR"
+# Cleanup on normal exit only — preserves certs for debugging on failure
+failed=0
+cleanup_on_exit() {
+    if [ $failed -eq 0 ]; then
+        rm -rf "$CERTS_DIR"
+    else
+        echo "[certgen] Leaving certs in $CERTS_DIR for debugging (failed=$failed)"
+    fi
 }
-trap cleanup EXIT
+trap 'failed=$?; cleanup_on_exit' EXIT
 
 # ---------------------------------------------------------------------------
 # CA
@@ -72,10 +79,6 @@ EOF
 
     if $MTLS; then
         echo "[certgen] Generating $service client cert for mTLS..."
-        cat > "$OPENSSL_EXT_FILE" <<EOF
-[v3_san]
-subjectAltName = DNS:${service}.${NAMESPACE}.svc,DNS:${service}
-EOF
         openssl genrsa -out "$CERTS_DIR/${service}-client.key" 2048
         openssl req -new -nodes -sha256 \
             -key "$CERTS_DIR/${service}-client.key" \
@@ -98,7 +101,9 @@ done
 # ---------------------------------------------------------------------------
 echo "[certgen] Creating k8s TLS secrets..."
 
-# CA cert — used by all services and clients to verify peer certs
+# CA cert — used by all services and clients to verify peer certs.
+# || true: the secret may already exist from a prior run.
+echo "[certgen]   Creating tls-ca..."
 kubectl create secret generic tls-ca \
     --namespace="$NAMESPACE" \
     --from-file=ca.crt="$CERTS_DIR/ca.crt" \
@@ -106,22 +111,29 @@ kubectl create secret generic tls-ca \
 
 # Per-service secrets: server cert + key (+ client cert/key + CA if mTLS).
 # Use `generic` type (not `tls`) since TLS type only accepts tls.crt + tls.key.
+# || true: secret may already exist from a prior run; apply is idempotent.
 for service in postgres nats valkey openbao; do
+    echo "[certgen]   Creating ${service}-tls..."
+    svc_key="$CERTS_DIR/${service}.key"
+    svc_crt="$CERTS_DIR/${service}.crt"
+    svc_client_key="$CERTS_DIR/${service}-client.key"
+    svc_client_crt="$CERTS_DIR/${service}-client.crt"
+    ca_crt="$CERTS_DIR/ca.crt"
     if $MTLS; then
         kubectl create secret generic "${service}-tls" \
             --namespace="$NAMESPACE" \
-            --from-file="${service}.crt" \
-            --from-file="${service}.key" \
-            --from-file="ca.crt" \
-            --from-file="${service}-client.crt" \
-            --from-file="${service}-client.key" \
+            --from-file="${service}.crt=$svc_crt" \
+            --from-file="${service}.key=$svc_key" \
+            --from-file="ca.crt=$ca_crt" \
+            --from-file="${service}-client.crt=$svc_client_crt" \
+            --from-file="${service}-client.key=$svc_client_key" \
             --dry-run=client -o yaml | kubectl apply -f - || true
     else
         kubectl create secret generic "${service}-tls" \
             --namespace="$NAMESPACE" \
-            --from-file="${service}.crt" \
-            --from-file="${service}.key" \
-            --from-file="ca.crt" \
+            --from-file="${service}.crt=$svc_crt" \
+            --from-file="${service}.key=$svc_key" \
+            --from-file="ca.crt=$ca_crt" \
             --dry-run=client -o yaml | kubectl apply -f - || true
     fi
     echo "[certgen]   ${service}-tls secret applied"
