@@ -88,23 +88,25 @@ kubectl create secret generic tls-ca \
     --from-file=ca.crt="$CERTS_DIR/ca.crt" \
     --dry-run=client -o yaml | kubectl apply -f -
 
-# Per-service secrets: server cert + key (+ client cert/key if mTLS)
+# Per-service secrets: server cert + key (+ client cert/key + CA if mTLS).
+# Use `generic` type (not `tls`) since TLS type only accepts tls.crt + tls.key.
+# Filenames in the secret match the basename of each file.
 for service in postgres nats valkey openbao; do
     if $MTLS; then
-        kubectl create secret tls "${service}-tls" \
+        kubectl create secret generic "${service}-tls" \
             --namespace="$NAMESPACE" \
-            --from-file=tls.crt="$CERTS_DIR/${service}.crt" \
-            --from-file=tls.key="$CERTS_DIR/${service}.key" \
-            --from-file=ca.crt="$CERTS_DIR/ca.crt" \
-            --from-file=client.crt="$CERTS_DIR/${service}-client.crt" \
-            --from-file=client.key="$CERTS_DIR/${service}-client.key" \
+            --from-file="${service}.crt" \
+            --from-file="${service}.key" \
+            --from-file="ca.crt" \
+            --from-file="${service}-client.crt" \
+            --from-file="${service}-client.key" \
             --dry-run=client -o yaml | kubectl apply -f -
     else
-        kubectl create secret tls "${service}-tls" \
+        kubectl create secret generic "${service}-tls" \
             --namespace="$NAMESPACE" \
-            --from-file=tls.crt="$CERTS_DIR/${service}.crt" \
-            --from-file=tls.key="$CERTS_DIR/${service}.key" \
-            --from-file=ca.crt="$CERTS_DIR/ca.crt" \
+            --from-file="${service}.crt" \
+            --from-file="${service}.key" \
+            --from-file="ca.crt" \
             --dry-run=client -o yaml | kubectl apply -f -
     fi
     echo "[certgen]   ${service}-tls secret applied"
