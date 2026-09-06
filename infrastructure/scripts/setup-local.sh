@@ -164,11 +164,9 @@ echo "[2/7] Waiting for cluster to be ready..."
 sleep 5
 kubectl cluster-info
 
-# Step 3: Namespace + postgres PVC/deployment first. Single-pod Percona Postgres
-# (pg_tde, no operator). These are the foundation other infra depends on.
-echo "[3/7] Installing namespace and postgres..."
+# Step 3: Namespace. Postgres is applied by the overlay in step 5 (after certs).
+echo "[3/7] Installing namespace..."
 kubectl apply -f infrastructure/kustomize/infra/namespace.yaml
-kubectl apply -f infrastructure/kustomize/infra/percona/deployment.yaml
 
 # Step 4: TLS cert generation. All infra services use TLS (server certs);
 # with --mtls each service also gets a client cert for mutual auth.
