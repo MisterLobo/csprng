@@ -109,8 +109,8 @@ data:
 
     # TLS on separate port 6380 — plaintext still available on 6379 for dev compatibility
     tls-port 6380
-    tls-cert-file /tls/valkey.crt
-    tls-key-file  /tls/valkey.key
+    tls-cert-file /tls/tls.crt
+    tls-key-file  /tls/tls.key
     tls-ca-cert-file /tls/ca.crt
 ---
 apiVersion: v1
