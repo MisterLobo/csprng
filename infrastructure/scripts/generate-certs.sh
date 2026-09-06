@@ -78,7 +78,7 @@ for service in $SERVICES; do
     # Write per-service SAN extension config (openssl req -addext is not portable)
     cat > "$OPENSSL_EXT_FILE" <<EOF
 [v3_san]
-subjectAltName = DNS:${service}.${NAMESPACE}.svc,DNS:${service}
+subjectAltName = DNS:${service}.${NAMESPACE}.svc,DNS:${service},DNS:localhost,IP:127.0.0.1
 EOF
 
     # Generate key + CSR + signed cert with SAN
