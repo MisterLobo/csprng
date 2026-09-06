@@ -2,7 +2,7 @@
 
 - **Type:** docs
 - **Tags:** architecture, backend, docs
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** architect
 - **Created:** 2026-09-07
 - **Linked sessions:** (none yet)
