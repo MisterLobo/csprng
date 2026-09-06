@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Book Session — Mobile</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background: #f5f5f5;
+        min-height: 100vh;
+      }
+      .header {
+        background: white;
+        padding: 16px;
+        border-bottom: 1px solid #eee;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        position: sticky;
+        top: 0;
+        z-index: 10;
+      }
+      .back-btn {
+        width: 36px;
+        height: 36px;
+        border-radius: 8px;
+        border: 1px solid #ddd;
+        background: white;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .header-info h1 {
+        font-size: 16px;
+        color: #333;
+      }
+      .header-info p {
+        font-size: 12px;
+        color: #888;
+      }
+      .progress-steps {
+        display: flex;
+        padding: 12px 16px;
+        background: #fafafa;
+        gap: 8px;
+        font-size: 12px;
+      }
+      .step {
+        padding: 6px 12px;
+        background: #eee;
+        border-radius: 12px;
+        color: #888;
+      }
+      .step.active {
+        background: #667eea;
+        color: white;
+      }
+      .step.completed {
+        background: #10b981;
+        color: white;
+      }
+      .content {
+        padding: 16px;
+      }
+      .provider-card {
+        background: white;
+        border-radius: 12px;
+        padding: 16px;
+        margin-bottom: 16px;
+        display: flex;
+        gap: 14px;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+      }
+      .provider-avatar {
+        width: 56px;
+        height: 56px;
+        border-radius: 50%;
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: white;
+        font-size: 18px;
+        font-weight: 600;
+        flex-shrink: 0;
+      }
+      .provider-info h3 {
+        font-size: 15px;
+        color: #333;
+        margin-bottom: 2px;
+      }
+      .provider-info p {
+        font-size: 12px;
+        color: #888;
+        margin-bottom: 4px;
+      }
+      .rating {
+        font-size: 12px;
+        color: #f59e0b;
+      }
+      .section-card {
+        background: white;
+        border-radius: 12px;
+        padding: 16px;
+        margin-bottom: 16px;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+      }
+      .section-title {
+        font-size: 14px;
+        font-weight: 600;
+        color: #333;
+        margin-bottom: 14px;
+      }
+      .service-option {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 12px;
+        border: 1px solid #ddd;
+        border-radius: 8px;
+        margin-bottom: 10px;
+        cursor: pointer;
+      }
+      .service-option:last-child {
+        margin-bottom: 0;
+      }
+      .service-option.selected {
+        border-color: #667eea;
+        background: #f8f8ff;
+      }
+      .service-name {
+        font-size: 14px;
+        color: #333;
+      }
+      .service-meta {
+        font-size: 12px;
+        color: #888;
+      }
+      .service-price {
+        font-size: 15px;
+        font-weight: 600;
+        color: #333;
+      }
+      .calendar-mini {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 14px;
+      }
+      .calendar-mini h3 {
+        font-size: 14px;
+        color: #333;
+      }
+      .nav-arrows {
+        display: flex;
+        gap: 6px;
+      }
+      .nav-arrows button {
+        width: 28px;
+        height: 28px;
+        border-radius: 6px;
+        border: 1px solid #ddd;
+        background: white;
+        cursor: pointer;
+        font-size: 12px;
+      }
+      .calendar-row {
+        display: grid;
+        grid-template-columns: repeat(7, 1fr);
+        gap: 2px;
+        text-align: center;
+        margin-bottom: 8px;
+      }
+      .cal-header {
+        font-size: 10px;
+        color: #888;
+        padding: 4px;
+      }
+      .cal-day {
+        font-size: 12px;
+        padding: 8px 2px;
+        border-radius: 6px;
+        color: #333;
+      }
+      .cal-day.unavailable {
+        color: #ccc;
+      }
+      .cal-day.today {
+        border: 1px solid #667eea;
+      }
+      .cal-day.selected {
+        background: #667eea;
+        color: white;
+      }
+      .time-scroll {
+        display: flex;
+        gap: 8px;
+        overflow-x: auto;
+        padding-bottom: 8px;
+        -webkit-overflow-scrolling: touch;
+      }
+      .time-scroll::-webkit-scrollbar {
+        display: none;
+      }
+      .time-btn {
+        flex-shrink: 0;
+        padding: 10px 16px;
+        border: 1px solid #ddd;
+        border-radius: 8px;
+        font-size: 13px;
+        background: white;
+        cursor: pointer;
+      }
+      .time-btn.selected {
+        background: #667eea;
+        color: white;
+        border-color: #667eea;
+      }
+      .summary-card {
+        background: white;
+        border-radius: 12px;
+        overflow: hidden;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+        margin-bottom: 16px;
+      }
+      .summary-header {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        color: white;
+        padding: 16px;
+        text-align: center;
+      }
+      .summary-header h2 {
+        font-size: 16px;
+        margin-bottom: 2px;
+      }
+      .summary-header p {
+        font-size: 12px;
+        opacity: 0.9;
+      }
+      .summary-body {
+        padding: 16px;
+      }
+      .summary-row {
+        display: flex;
+        justify-content: space-between;
+        padding: 8px 0;
+        border-bottom: 1px solid #eee;
+        font-size: 13px;
+      }
+      .summary-row:last-of-type {
+        border-bottom: none;
+      }
+      .summary-row span:first-child {
+        color: #666;
+      }
+      .summary-row span:last-child {
+        color: #333;
+        font-weight: 500;
+      }
+      .summary-total {
+        display: flex;
+        justify-content: space-between;
+        padding: 12px 0;
+        border-top: 2px solid #eee;
+        font-size: 15px;
+        font-weight: 600;
+        margin-top: 8px;
+      }
+      .summary-total span:last-child {
+        color: #667eea;
+      }
+      .deposit-note {
+        font-size: 11px;
+        color: #888;
+        text-align: center;
+        margin-top: 6px;
+      }
+      .btn {
+        padding: 14px 24px;
+        border-radius: 8px;
+        font-size: 15px;
+        font-weight: 600;
+        cursor: pointer;
+        border: none;
+        width: 100%;
+      }
+      .btn-primary {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        color: white;
+      }
+      .secure-note {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        font-size: 11px;
+        color: #888;
+        margin-top: 10px;
+      }
+      .upsell-banner {
+        background: linear-gradient(135deg, #fef3c7 0%, #fde68a 100%);
+        border-radius: 8px;
+        padding: 14px;
+        margin-top: 12px;
+        text-align: center;
+      }
+      .upsell-banner h4 {
+        font-size: 13px;
+        color: #92400e;
+        margin-bottom: 2px;
+      }
+      .upsell-banner p {
+        font-size: 11px;
+        color: #a16207;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="header">
+      <button class="back-btn">←</button>
+      <div class="header-info">
+        <h1>Book a Session</h1>
+        <p>Maya Rodriguez • SAT Math Prep</p>
+      </div>
+    </header>
+
+    <div class="progress-steps">
+      <span class="step active">1. Select</span>
+      <span class="step">2. Pay</span>
+    </div>
+
+    <div class="content">
+      <div class="provider-card">
+        <div class="provider-avatar">MR</div>
+        <div class="provider-info">
+          <h3>Maya Rodriguez</h3>
+          <p>SAT Math Specialist • 8 years exp</p>
+          <div class="rating">★★★★★ 4.9 (127 reviews)</div>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-title">Select Service</div>
+        <div class="service-option selected">
+          <div>
+            <div class="service-name">SAT Math Prep</div>
+            <div class="service-meta">60 min • $75/session</div>
+          </div>
+          <div class="service-price">$75</div>
+        </div>
+        <div class="service-option">
+          <div>
+            <div class="service-name">SAT Math Intensive</div>
+            <div class="service-meta">90 min • $110</div>
+          </div>
+          <div class="service-price">$110</div>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-title">Select Date</div>
+        <div class="calendar-mini">
+          <h3>September 2026</h3>
+          <div class="nav-arrows">
+            <button>←</button>
+            <button>→</button>
+          </div>
+        </div>
+        <div class="calendar-row">
+          <div class="cal-header">Su</div>
+          <div class="cal-header">Mo</div>
+          <div class="cal-header">Tu</div>
+          <div class="cal-header">We</div>
+          <div class="cal-header">Th</div>
+          <div class="cal-header">Fr</div>
+          <div class="cal-header">Sa</div>
+        </div>
+        <div class="calendar-row">
+          <div class="cal-day unavailable"></div>
+          <div class="cal-day unavailable"></div>
+          <div class="cal-day unavailable">1</div>
+          <div class="cal-day unavailable">2</div>
+          <div class="cal-day unavailable">3</div>
+          <div class="cal-day unavailable">4</div>
+          <div class="cal-day unavailable">5</div>
+        </div>
+        <div class="calendar-row">
+          <div class="cal-day unavailable">6</div>
+          <div class="cal-day unavailable">7</div>
+          <div class="cal-day unavailable">8</div>
+          <div class="cal-day unavailable">9</div>
+          <div class="cal-day today selected">10</div>
+          <div class="cal-day">11</div>
+          <div class="cal-day">12</div>
+        </div>
+        <div class="calendar-row">
+          <div class="cal-day">13</div>
+          <div class="cal-day">14</div>
+          <div class="cal-day">15</div>
+          <div class="cal-day">16</div>
+          <div class="cal-day">17</div>
+          <div class="cal-day">18</div>
+          <div class="cal-day">19</div>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-title">Select Time</div>
+        <div class="time-scroll">
+          <button class="time-btn">9:00 AM</button>
+          <button class="time-btn">10:00 AM</button>
+          <button class="time-btn selected">11:00 AM</button>
+          <button class="time-btn">12:00 PM</button>
+          <button class="time-btn">1:00 PM</button>
+          <button class="time-btn">3:00 PM</button>
+          <button class="time-btn">4:00 PM</button>
+        </div>
+      </div>
+
+      <div class="summary-card">
+        <div class="summary-header">
+          <h2>$25.00</h2>
+          <p>Refundable deposit • Balance due day of session</p>
+        </div>
+        <div class="summary-body">
+          <div class="summary-row">
+            <span>Service</span>
+            <span>SAT Math Prep</span>
+          </div>
+          <div class="summary-row">
+            <span>Date &amp; Time</span>
+            <span>Sep 10, 11:00 AM</span>
+          </div>
+          <div class="summary-row">
+            <span>Duration</span>
+            <span>60 minutes</span>
+          </div>
+          <div class="summary-row">
+            <span>Session Total</span>
+            <span>$75.00</span>
+          </div>
+          <div class="summary-total">
+            <span>Due Today</span>
+            <span>$25.00</span>
+          </div>
+          <p class="deposit-note">Remaining $50 due to Maya on session day</p>
+        </div>
+      </div>
+
+      <button class="btn btn-primary">Continue to Payment →</button>
+      <p class="secure-note">🔒 Secured by Kill Bill • 256-bit SSL</p>
+
+      <div class="upsell-banner">
+        <h4>⭐ Want session recordings?</h4>
+        <p>Upgrade to Pro for AI transcripts &amp; notes</p>
+      </div>
+    </div>
+  </body>
+</html>

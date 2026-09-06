@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Set Your Availability — Mobile</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background: #f5f5f5;
+        min-height: 100vh;
+      }
+      .header {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        color: white;
+        padding: 20px 16px;
+        position: sticky;
+        top: 0;
+        z-index: 10;
+      }
+      .header h1 {
+        font-size: 18px;
+        margin-bottom: 4px;
+      }
+      .header p {
+        font-size: 13px;
+        opacity: 0.9;
+      }
+      .progress-bar {
+        padding: 12px 16px;
+        background: #fafafa;
+        border-bottom: 1px solid #eee;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 11px;
+      }
+      .progress-step {
+        color: #888;
+      }
+      .progress-step.active {
+        color: #667eea;
+        font-weight: 500;
+      }
+      .progress-step.completed {
+        color: #10b981;
+      }
+      .content {
+        padding: 20px 16px;
+      }
+      .settings-card {
+        background: white;
+        border-radius: 12px;
+        padding: 16px;
+        margin-bottom: 16px;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+      }
+      .settings-row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+      .form-group {
+        margin-bottom: 16px;
+      }
+      .form-group:last-child {
+        margin-bottom: 0;
+      }
+      label {
+        display: block;
+        font-size: 13px;
+        font-weight: 500;
+        color: #333;
+        margin-bottom: 6px;
+      }
+      select {
+        width: 100%;
+        padding: 10px 12px;
+        border: 1px solid #ddd;
+        border-radius: 6px;
+        font-size: 14px;
+        background: white;
+      }
+      select:focus {
+        outline: none;
+        border-color: #667eea;
+      }
+      .day-card {
+        background: white;
+        border-radius: 12px;
+        padding: 16px;
+        margin-bottom: 12px;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+      }
+      .day-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 12px;
+      }
+      .day-name {
+        font-size: 15px;
+        font-weight: 600;
+        color: #333;
+      }
+      .toggle {
+        width: 44px;
+        height: 24px;
+        background: #667eea;
+        border-radius: 12px;
+        position: relative;
+        cursor: pointer;
+      }
+      .toggle::after {
+        content: '';
+        position: absolute;
+        top: 2px;
+        left: 22px;
+        width: 20px;
+        height: 20px;
+        background: white;
+        border-radius: 50%;
+      }
+      .toggle.off {
+        background: #ddd;
+      }
+      .toggle.off::after {
+        left: 2px;
+      }
+      .day-times {
+        display: grid;
+        grid-template-columns: 1fr auto 1fr;
+        gap: 8px;
+        align-items: center;
+      }
+      .time-input {
+        padding: 10px 12px;
+        border: 1px solid #ddd;
+        border-radius: 6px;
+        font-size: 14px;
+        width: 100%;
+      }
+      .time-separator {
+        color: #888;
+        font-size: 12px;
+        text-align: center;
+      }
+      .buffer-card {
+        background: white;
+        border-radius: 12px;
+        padding: 16px;
+        margin-bottom: 16px;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+      }
+      .buffer-row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .buffer-row label {
+        font-size: 14px;
+        color: #333;
+        margin: 0;
+      }
+      .buffer-row input {
+        width: 60px;
+        padding: 8px 10px;
+        border: 1px solid #ddd;
+        border-radius: 6px;
+        font-size: 14px;
+        text-align: center;
+      }
+      .buffer-note {
+        font-size: 12px;
+        color: #888;
+        margin-left: auto;
+      }
+      .info-banner {
+        background: #f0f0ff;
+        border-radius: 8px;
+        padding: 12px;
+        margin-bottom: 16px;
+        font-size: 13px;
+        color: #667eea;
+      }
+      .btn {
+        padding: 14px 24px;
+        border-radius: 8px;
+        font-size: 15px;
+        font-weight: 600;
+        cursor: pointer;
+        border: none;
+        width: 100%;
+      }
+      .btn-primary {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        color: white;
+      }
+      .btn-secondary {
+        background: #f0f0f0;
+        color: #333;
+        margin-bottom: 12px;
+      }
+      .btn-group {
+        display: flex;
+        flex-direction: column;
+        gap: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="header">
+      <h1>Set Your Availability</h1>
+      <p>Define when clients can book sessions</p>
+    </div>
+
+    <div class="progress-bar">
+      <span class="progress-step completed">✓ Invite</span>
+      <span class="progress-step completed">✓ Profile</span>
+      <span class="progress-step active">Availability</span>
+    </div>
+
+    <div class="content">
+      <div class="info-banner">
+        💡 Weekly blocks are generated into slots at booking time
+      </div>
+
+      <div class="settings-card">
+        <div class="settings-row">
+          <div class="form-group">
+            <label>Slot Duration</label>
+            <select>
+              <option>30 min</option>
+              <option selected>60 min</option>
+              <option>90 min</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Timezone</label>
+            <select>
+              <option selected>PST (UTC-8)</option>
+              <option>EST (UTC-5)</option>
+              <option>CST (UTC-6)</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="day-card">
+        <div class="day-header">
+          <span class="day-name">Monday</span>
+          <div class="toggle"></div>
+        </div>
+        <div class="day-times">
+          <input type="time" class="time-input" value="09:00" />
+          <span class="time-separator">to</span>
+          <input type="time" class="time-input" value="17:00" />
+        </div>
+      </div>
+
+      <div class="day-card">
+        <div class="day-header">
+          <span class="day-name">Tuesday</span>
+          <div class="toggle"></div>
+        </div>
+        <div class="day-times">
+          <input type="time" class="time-input" value="09:00" />
+          <span class="time-separator">to</span>
+          <input type="time" class="time-input" value="17:00" />
+        </div>
+      </div>
+
+      <div class="day-card">
+        <div class="day-header">
+          <span class="day-name">Wednesday</span>
+          <div class="toggle"></div>
+        </div>
+        <div class="day-times">
+          <input type="time" class="time-input" value="09:00" />
+          <span class="time-separator">to</span>
+          <input type="time" class="time-input" value="17:00" />
+        </div>
+      </div>
+
+      <div class="day-card">
+        <div class="day-header">
+          <span class="day-name">Thursday</span>
+          <div class="toggle"></div>
+        </div>
+        <div class="day-times">
+          <input type="time" class="time-input" value="09:00" />
+          <span class="time-separator">to</span>
+          <input type="time" class="time-input" value="17:00" />
+        </div>
+      </div>
+
+      <div class="day-card">
+        <div class="day-header">
+          <span class="day-name">Friday</span>
+          <div class="toggle"></div>
+        </div>
+        <div class="day-times">
+          <input type="time" class="time-input" value="10:00" />
+          <span class="time-separator">to</span>
+          <input type="time" class="time-input" value="15:00" />
+        </div>
+      </div>
+
+      <div class="day-card">
+        <div class="day-header">
+          <span class="day-name">Saturday</span>
+          <div class="toggle off"></div>
+        </div>
+      </div>
+
+      <div class="day-card">
+        <div class="day-header">
+          <span class="day-name">Sunday</span>
+          <div class="toggle off"></div>
+        </div>
+      </div>
+
+      <div class="buffer-card">
+        <div class="buffer-row">
+          <label>Buffer:</label>
+          <input type="number" value="10" min="0" max="60" />
+          <span class="buffer-note">minutes between sessions</span>
+        </div>
+      </div>
+
+      <div class="btn-group">
+        <button class="btn btn-secondary">← Back to Profile</button>
+        <button class="btn btn-primary">Save &amp; Complete →</button>
+      </div>
+    </div>
+  </body>
+</html>

@@ -48,3 +48,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-041](TKT-041-tls-infra.md)                         | Add TLS to all infra services (postgres,nats,valkey,openbao) | feature  | devops                          | in-progress |
 | [TKT-042](TKT-042-pgadmin-dev.md)                       | Add pgAdmin 4 to dev infrastructure                          | feature  | devops                          | done        |
 | [TKT-043](TKT-043-temporal-dev.md)                      | Deploy Temporal + Web UI (HTTPS) to dev infra                | feature  | devops                          | in-progress |
+| [TKT-044](TKT-044-onboarding-ux.md)                     | Onboarding UX mockups — Tenant/Provider/Client journeys      | feature  | frontend, ux, onboarding        | open        |

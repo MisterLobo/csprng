@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tenant Onboarding - Step 1: Organization</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background: #f5f5f5;
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+      }
+      .container {
+        max-width: 600px;
+        margin: 40px auto;
+        background: #fff;
+        border-radius: 12px;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+        overflow: hidden;
+      }
+      .header {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        color: white;
+        padding: 24px 32px;
+      }
+      .header h1 {
+        font-size: 20px;
+        margin-bottom: 4px;
+      }
+      .header p {
+        font-size: 14px;
+        opacity: 0.9;
+      }
+      .steps {
+        display: flex;
+        padding: 20px 32px;
+        background: #fafafa;
+        border-bottom: 1px solid #eee;
+      }
+      .step {
+        flex: 1;
+        text-align: center;
+        position: relative;
+      }
+      .step::after {
+        content: '';
+        position: absolute;
+        top: 12px;
+        right: -50%;
+        width: 100%;
+        height: 2px;
+        background: #ddd;
+      }
+      .step:last-child::after {
+        display: none;
+      }
+      .step.done::after {
+        background: #667eea;
+      }
+      .step.active .step-num {
+        background: #667eea;
+        color: white;
+      }
+      .step.done .step-num {
+        background: #667eea;
+        color: white;
+      }
+      .step-num {
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        background: #ddd;
+        color: #666;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 12px;
+        font-weight: 600;
+        margin-bottom: 4px;
+      }
+      .step-label {
+        font-size: 11px;
+        color: #888;
+      }
+      .step.active .step-label {
+        color: #667eea;
+        font-weight: 500;
+      }
+      .form-body {
+        padding: 32px;
+      }
+      .form-group {
+        margin-bottom: 20px;
+      }
+      label {
+        display: block;
+        font-size: 14px;
+        font-weight: 500;
+        color: #333;
+        margin-bottom: 8px;
+      }
+      input,
+      select {
+        width: 100%;
+        padding: 12px 16px;
+        border: 1px solid #ddd;
+        border-radius: 8px;
+        font-size: 14px;
+        transition: border-color 0.2s;
+      }
+      input:focus,
+      select:focus {
+        outline: none;
+        border-color: #667eea;
+      }
+      .row {
+        display: flex;
+        gap: 16px;
+      }
+      .row .form-group {
+        flex: 1;
+      }
+      .btn {
+        padding: 14px 24px;
+        border-radius: 8px;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+        border: none;
+        width: 100%;
+      }
+      .btn-primary {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        color: white;
+      }
+      .btn-primary:hover {
+        opacity: 0.95;
+      }
+      .help-text {
+        font-size: 12px;
+        color: #888;
+        margin-top: 6px;
+      }
+      .industry-select {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 8px;
+      }
+      .industry-option {
+        padding: 12px;
+        border: 1px solid #ddd;
+        border-radius: 8px;
+        text-align: center;
+        cursor: pointer;
+        font-size: 13px;
+        transition: all 0.2s;
+      }
+      .industry-option:hover {
+        border-color: #667eea;
+      }
+      .industry-option.selected {
+        border-color: #667eea;
+        background: #f0f0ff;
+        color: #667eea;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <div class="header">
+        <h1>Set Up Your Organization</h1>
+        <p>Create your platform tenant in minutes</p>
+      </div>
+
+      <div class="steps">
+        <div class="step active">
+          <div class="step-num">1</div>
+          <div class="step-label">Organization</div>
+        </div>
+        <div class="step">
+          <div class="step-num">2</div>
+          <div class="step-label">Team</div>
+        </div>
+        <div class="step">
+          <div class="step-num">3</div>
+          <div class="step-label">Billing</div>
+        </div>
+        <div class="step">
+          <div class="step-num">4</div>
+          <div class="step-label">Complete</div>
+        </div>
+      </div>
+
+      <div class="form-body">
+        <div class="form-group">
+          <label>Organization Name</label>
+          <input type="text" placeholder="Acme Tutoring Co." />
+          <div class="help-text">
+            This will appear on your booking page and invoices
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Industry</label>
+          <div class="industry-select">
+            <div class="industry-option selected">Tutoring</div>
+            <div class="industry-option">Consulting</div>
+            <div class="industry-option">Legal</div>
+            <div class="industry-option">Coaching</div>
+            <div class="industry-option">Healthcare</div>
+            <div class="industry-option">Other</div>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="form-group">
+            <label>Primary Timezone</label>
+            <select>
+              <option>America/New_York (EST)</option>
+              <option>America/Chicago (CST)</option>
+              <option>America/Denver (MST)</option>
+              <option>America/Los_Angeles (PST)</option>
+              <option>Europe/London (GMT)</option>
+              <option>Europe/Paris (CET)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Currency</label>
+            <select>
+              <option>USD ($)</option>
+              <option>EUR (€)</option>
+              <option>GBP (£)</option>
+              <option>CAD ($)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Website</label>
+          <input type="url" placeholder="https://acmetutoring.com" />
+        </div>
+
+        <button class="btn btn-primary">Continue to Team Setup →</button>
+      </div>
+    </div>
+  </body>
+</html>

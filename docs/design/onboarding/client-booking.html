@@ -1,0 +1,531 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Book with Maya Rodriguez</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background: #f5f5f5;
+        min-height: 100vh;
+      }
+      .header {
+        background: white;
+        padding: 16px 24px;
+        border-bottom: 1px solid #eee;
+        display: flex;
+        align-items: center;
+        gap: 16px;
+      }
+      .back-btn {
+        width: 36px;
+        height: 36px;
+        border-radius: 8px;
+        border: 1px solid #ddd;
+        background: white;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .header-info h1 {
+        font-size: 17px;
+        color: #333;
+      }
+      .header-info p {
+        font-size: 13px;
+        color: #888;
+      }
+      .main-layout {
+        display: grid;
+        grid-template-columns: 1fr 380px;
+        gap: 32px;
+        max-width: 1100px;
+        margin: 32px auto;
+        padding: 0 24px;
+      }
+      .booking-panel {
+        background: white;
+        border-radius: 12px;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+        overflow: hidden;
+      }
+      .panel-section {
+        padding: 24px;
+        border-bottom: 1px solid #eee;
+      }
+      .panel-section:last-child {
+        border-bottom: none;
+      }
+      .section-title {
+        font-size: 14px;
+        font-weight: 600;
+        color: #333;
+        margin-bottom: 16px;
+      }
+      .provider-summary {
+        display: flex;
+        gap: 16px;
+        align-items: center;
+      }
+      .provider-avatar {
+        width: 64px;
+        height: 64px;
+        border-radius: 50%;
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: white;
+        font-size: 22px;
+        font-weight: 600;
+      }
+      .provider-details h3 {
+        font-size: 16px;
+        color: #333;
+        margin-bottom: 4px;
+      }
+      .provider-details p {
+        font-size: 13px;
+        color: #888;
+      }
+      .rating {
+        color: #f59e0b;
+      }
+      .calendar-nav {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 16px;
+      }
+      .calendar-nav h3 {
+        font-size: 15px;
+        color: #333;
+      }
+      .nav-arrows {
+        display: flex;
+        gap: 8px;
+      }
+      .nav-arrows button {
+        width: 32px;
+        height: 32px;
+        border-radius: 6px;
+        border: 1px solid #ddd;
+        background: white;
+        cursor: pointer;
+      }
+      .calendar-grid {
+        display: grid;
+        grid-template-columns: repeat(7, 1fr);
+        gap: 4px;
+        text-align: center;
+      }
+      .cal-header {
+        font-size: 11px;
+        color: #888;
+        font-weight: 500;
+        padding: 8px 0;
+      }
+      .cal-day {
+        padding: 10px 4px;
+        font-size: 13px;
+        color: #333;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      .cal-day:hover {
+        background: #f0f0f8;
+      }
+      .cal-day.selected {
+        background: #667eea;
+        color: white;
+      }
+      .cal-day.unavailable {
+        color: #ccc;
+        cursor: not-allowed;
+      }
+      .cal-day.today {
+        border: 1px solid #667eea;
+      }
+      .time-slots {
+        margin-top: 20px;
+      }
+      .time-slots h4 {
+        font-size: 13px;
+        color: #666;
+        margin-bottom: 12px;
+      }
+      .slots-grid {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 8px;
+      }
+      .slot-btn {
+        padding: 10px;
+        border: 1px solid #ddd;
+        border-radius: 6px;
+        font-size: 13px;
+        cursor: pointer;
+        background: white;
+        transition: all 0.2s;
+      }
+      .slot-btn:hover {
+        border-color: #667eea;
+      }
+      .slot-btn.selected {
+        background: #667eea;
+        color: white;
+        border-color: #667eea;
+      }
+      .slot-btn.unavailable {
+        color: #ccc;
+        cursor: not-allowed;
+      }
+      .service-selector {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .service-option {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 14px;
+        border: 1px solid #ddd;
+        border-radius: 8px;
+        cursor: pointer;
+        transition: all 0.2s;
+      }
+      .service-option:hover {
+        border-color: #667eea;
+      }
+      .service-option.selected {
+        border-color: #667eea;
+        background: #f8f8ff;
+      }
+      .service-info {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .service-radio {
+        width: 18px;
+        height: 18px;
+        border: 2px solid #ddd;
+        border-radius: 50%;
+      }
+      .service-option.selected .service-radio {
+        border-color: #667eea;
+        background: #667eea;
+      }
+      .service-name {
+        font-size: 14px;
+        color: #333;
+      }
+      .service-duration {
+        font-size: 12px;
+        color: #888;
+      }
+      .service-price {
+        font-size: 15px;
+        font-weight: 600;
+        color: #333;
+      }
+      .sidebar {
+        position: sticky;
+        top: 24px;
+        height: fit-content;
+      }
+      .booking-summary {
+        background: white;
+        border-radius: 12px;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+        overflow: hidden;
+      }
+      .summary-header {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        color: white;
+        padding: 20px;
+        text-align: center;
+      }
+      .summary-header h2 {
+        font-size: 18px;
+        margin-bottom: 4px;
+      }
+      .summary-header p {
+        font-size: 13px;
+        opacity: 0.9;
+      }
+      .summary-body {
+        padding: 20px;
+      }
+      .summary-row {
+        display: flex;
+        justify-content: space-between;
+        padding: 10px 0;
+        border-bottom: 1px solid #eee;
+        font-size: 14px;
+      }
+      .summary-row:last-of-type {
+        border-bottom: none;
+      }
+      .summary-row span:first-child {
+        color: #666;
+      }
+      .summary-row span:last-child {
+        color: #333;
+        font-weight: 500;
+      }
+      .summary-total {
+        display: flex;
+        justify-content: space-between;
+        padding: 16px 0;
+        border-top: 2px solid #eee;
+        font-size: 16px;
+        font-weight: 600;
+      }
+      .summary-total span:last-child {
+        color: #667eea;
+      }
+      .deposit-note {
+        font-size: 12px;
+        color: #888;
+        text-align: center;
+        margin-top: 8px;
+      }
+      .btn {
+        padding: 14px 24px;
+        border-radius: 8px;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+        border: none;
+        width: 100%;
+        margin-top: 16px;
+      }
+      .btn-primary {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        color: white;
+      }
+      .btn-primary:hover {
+        opacity: 0.95;
+      }
+      .btn-secondary {
+        background: #f0f0f0;
+        color: #333;
+      }
+      .secure-badge {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        font-size: 12px;
+        color: #888;
+        margin-top: 12px;
+      }
+      .premium-upsell {
+        background: linear-gradient(135deg, #fef3c7 0%, #fde68a 100%);
+        border-radius: 8px;
+        padding: 16px;
+        margin-top: 16px;
+        text-align: center;
+      }
+      .premium-upsell h4 {
+        font-size: 13px;
+        color: #92400e;
+        margin-bottom: 4px;
+      }
+      .premium-upsell p {
+        font-size: 12px;
+        color: #a16207;
+      }
+      @media (max-width: 900px) {
+        .main-layout {
+          grid-template-columns: 1fr;
+        }
+        .sidebar {
+          position: static;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="header">
+      <button class="back-btn">←</button>
+      <div class="header-info">
+        <h1>Book a Session</h1>
+        <p>Step 1 of 2: Select time slot</p>
+      </div>
+    </header>
+
+    <div class="main-layout">
+      <div class="booking-panel">
+        <div class="panel-section">
+          <div class="section-title">Provider</div>
+          <div class="provider-summary">
+            <div class="provider-avatar">MR</div>
+            <div class="provider-details">
+              <h3>Maya Rodriguez</h3>
+              <p>SAT Math Specialist</p>
+              <div class="rating">★★★★★ 4.9 (127 reviews)</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-title">Select Service</div>
+          <div class="service-selector">
+            <div class="service-option selected">
+              <div class="service-info">
+                <div class="service-radio"></div>
+                <div>
+                  <div class="service-name">SAT Math Prep</div>
+                  <div class="service-duration">60 minutes</div>
+                </div>
+              </div>
+              <div class="service-price">$75</div>
+            </div>
+            <div class="service-option">
+              <div class="service-info">
+                <div class="service-radio"></div>
+                <div>
+                  <div class="service-name">SAT Math Intensive</div>
+                  <div class="service-duration">90 minutes</div>
+                </div>
+              </div>
+              <div class="service-price">$110</div>
+            </div>
+            <div class="service-option">
+              <div class="service-info">
+                <div class="service-radio"></div>
+                <div>
+                  <div class="service-name">GRE Quantitative</div>
+                  <div class="service-duration">60 minutes</div>
+                </div>
+              </div>
+              <div class="service-price">$80</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-title">Select Date &amp; Time</div>
+          <div class="calendar-nav">
+            <h3>September 2026</h3>
+            <div class="nav-arrows">
+              <button>←</button>
+              <button>→</button>
+            </div>
+          </div>
+          <div class="calendar-grid">
+            <div class="cal-header">Sun</div>
+            <div class="cal-header">Mon</div>
+            <div class="cal-header">Tue</div>
+            <div class="cal-header">Wed</div>
+            <div class="cal-header">Thu</div>
+            <div class="cal-header">Fri</div>
+            <div class="cal-header">Sat</div>
+            <div class="cal-day unavailable"></div>
+            <div class="cal-day unavailable"></div>
+            <div class="cal-day unavailable">1</div>
+            <div class="cal-day unavailable">2</div>
+            <div class="cal-day unavailable">3</div>
+            <div class="cal-day unavailable">4</div>
+            <div class="cal-day unavailable">5</div>
+            <div class="cal-day unavailable">6</div>
+            <div class="cal-day unavailable">7</div>
+            <div class="cal-day unavailable">8</div>
+            <div class="cal-day unavailable">9</div>
+            <div class="cal-day unavailable">10</div>
+            <div class="cal-day today selected">11</div>
+            <div class="cal-day">12</div>
+            <div class="cal-day">13</div>
+            <div class="cal-day">14</div>
+            <div class="cal-day">15</div>
+            <div class="cal-day">16</div>
+            <div class="cal-day">17</div>
+            <div class="cal-day">18</div>
+            <div class="cal-day">19</div>
+            <div class="cal-day">20</div>
+          </div>
+
+          <div class="time-slots">
+            <h4>Available times for September 11</h4>
+            <div class="slots-grid">
+              <button class="slot-btn">9:00 AM</button>
+              <button class="slot-btn">10:00 AM</button>
+              <button class="slot-btn selected">11:00 AM</button>
+              <button class="slot-btn">12:00 PM</button>
+              <button class="slot-btn">1:00 PM</button>
+              <button class="slot-btn unavailable">2:00 PM</button>
+              <button class="slot-btn">3:00 PM</button>
+              <button class="slot-btn">4:00 PM</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <aside class="sidebar">
+        <div class="booking-summary">
+          <div class="summary-header">
+            <h2>Booking Summary</h2>
+            <p>Secure checkout via Kill Bill</p>
+          </div>
+          <div class="summary-body">
+            <div class="summary-row">
+              <span>Service</span>
+              <span>SAT Math Prep</span>
+            </div>
+            <div class="summary-row">
+              <span>Date</span>
+              <span>Sep 11, 2026</span>
+            </div>
+            <div class="summary-row">
+              <span>Time</span>
+              <span>11:00 AM PST</span>
+            </div>
+            <div class="summary-row">
+              <span>Duration</span>
+              <span>60 min</span>
+            </div>
+            <div class="summary-row">
+              <span>Deposit (refundable)</span>
+              <span>$25.00</span>
+            </div>
+            <div class="summary-total">
+              <span>Total Due Today</span>
+              <span>$25.00</span>
+            </div>
+            <p class="deposit-note">
+              Remaining balance ($50) due day of session
+            </p>
+
+            <button
+              class="btn btn-primary"
+              onclick="window.location.href='client-booking-mobile.html'"
+            >
+              Continue to Payment →
+            </button>
+            <button class="btn btn-secondary">← Back to Search</button>
+
+            <div class="secure-badge">
+              🔒 Secured by Kill Bill • 256-bit SSL
+            </div>
+
+            <div class="premium-upsell">
+              <h4>⭐ Unlock Premium Features</h4>
+              <p>Get session recordings, transcripts &amp; AI notes with Pro</p>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </body>
+</html>

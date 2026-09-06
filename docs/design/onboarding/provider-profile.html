@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Provider Profile Setup</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background: #f5f5f5;
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+      }
+      .container {
+        max-width: 600px;
+        margin: 40px auto;
+        background: #fff;
+        border-radius: 12px;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+        overflow: hidden;
+      }
+      .header {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        color: white;
+        padding: 24px 32px;
+      }
+      .header h1 {
+        font-size: 20px;
+        margin-bottom: 4px;
+      }
+      .header p {
+        font-size: 14px;
+        opacity: 0.9;
+      }
+      .progress-bar {
+        padding: 16px 32px;
+        background: #fafafa;
+        border-bottom: 1px solid #eee;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .progress-step {
+        font-size: 13px;
+        color: #888;
+      }
+      .progress-step.active {
+        color: #667eea;
+        font-weight: 500;
+      }
+      .progress-step.completed {
+        color: #10b981;
+      }
+      .progress-line {
+        flex: 1;
+        height: 2px;
+        background: #ddd;
+      }
+      .progress-line.active {
+        background: #667eea;
+      }
+      .form-body {
+        padding: 32px;
+      }
+      .avatar-section {
+        display: flex;
+        align-items: center;
+        gap: 24px;
+        margin-bottom: 28px;
+        padding-bottom: 28px;
+        border-bottom: 1px solid #eee;
+      }
+      .avatar-preview {
+        width: 80px;
+        height: 80px;
+        border-radius: 50%;
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: white;
+        font-size: 28px;
+        font-weight: 600;
+      }
+      .avatar-actions {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .btn-upload {
+        padding: 10px 16px;
+        background: #f0f0f0;
+        border: 1px solid #ddd;
+        border-radius: 6px;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      .avatar-hint {
+        font-size: 12px;
+        color: #888;
+      }
+      .form-group {
+        margin-bottom: 20px;
+      }
+      label {
+        display: block;
+        font-size: 14px;
+        font-weight: 500;
+        color: #333;
+        margin-bottom: 8px;
+      }
+      input,
+      select,
+      textarea {
+        width: 100%;
+        padding: 12px 16px;
+        border: 1px solid #ddd;
+        border-radius: 8px;
+        font-size: 14px;
+        transition: border-color 0.2s;
+      }
+      input:focus,
+      select:focus,
+      textarea:focus {
+        outline: none;
+        border-color: #667eea;
+      }
+      textarea {
+        min-height: 100px;
+        resize: vertical;
+      }
+      .row {
+        display: flex;
+        gap: 16px;
+      }
+      .row .form-group {
+        flex: 1;
+      }
+      .service-tags {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .service-tag {
+        padding: 8px 14px;
+        border: 1px solid #ddd;
+        border-radius: 20px;
+        font-size: 13px;
+        cursor: pointer;
+        transition: all 0.2s;
+      }
+      .service-tag:hover {
+        border-color: #667eea;
+      }
+      .service-tag.selected {
+        border-color: #667eea;
+        background: #f0f0ff;
+        color: #667eea;
+      }
+      .help-text {
+        font-size: 12px;
+        color: #888;
+        margin-top: 6px;
+      }
+      .btn {
+        padding: 14px 24px;
+        border-radius: 8px;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+        border: none;
+        width: 100%;
+      }
+      .btn-primary {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        color: white;
+      }
+      .btn-primary:hover {
+        opacity: 0.95;
+      }
+      .btn-secondary {
+        background: #f0f0f0;
+        color: #333;
+      }
+      .btn-group {
+        display: flex;
+        gap: 12px;
+        margin-top: 24px;
+      }
+      .btn-group .btn {
+        flex: 1;
+        margin-top: 0;
+      }
+      @media (max-width: 600px) {
+        .container {
+          margin: 0;
+          border-radius: 0;
+        }
+        .avatar-section {
+          flex-direction: column;
+          text-align: center;
+        }
+        .row {
+          flex-direction: column;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <div class="header">
+        <h1>Set Up Your Profile</h1>
+        <p>Create your provider identity for Acme Tutoring Co.</p>
+      </div>
+
+      <div class="progress-bar">
+        <span class="progress-step completed">1. Invite</span>
+        <div class="progress-line active"></div>
+        <span class="progress-step active">2. Profile</span>
+        <div class="progress-line"></div>
+        <span class="progress-step">3. Availability</span>
+      </div>
+
+      <div class="form-body">
+        <div class="avatar-section">
+          <div class="avatar-preview">MR</div>
+          <div class="avatar-actions">
+            <button class="btn-upload">📷 Upload Photo</button>
+            <span class="avatar-hint">JPG or PNG, max 5MB</span>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="form-group">
+            <label>First Name</label>
+            <input type="text" value="Maya" />
+          </div>
+          <div class="form-group">
+            <label>Last Name</label>
+            <input type="text" value="Rodriguez" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Professional Title</label>
+          <input type="text" placeholder="e.g., SAT Math Tutor, Career Coach" />
+        </div>
+
+        <div class="form-group">
+          <label>Bio</label>
+          <textarea
+            placeholder="Tell clients about your background, expertise, and teaching style..."
+          >
+Stanford graduate with 8+ years of SAT prep experience. I specialize in breaking down complex math concepts into digestible lessons. My approach combines practice tests with strategy development to maximize scores.</textarea
+          >
+          <div class="help-text">This appears on your public booking page</div>
+        </div>
+
+        <div class="row">
+          <div class="form-group">
+            <label>Timezone</label>
+            <select>
+              <option selected>America/Los_Angeles (PST)</option>
+              <option>America/New_York (EST)</option>
+              <option>America/Chicago (CST)</option>
+              <option>America/Denver (MST)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Language</label>
+            <select>
+              <option selected>English</option>
+              <option>Spanish</option>
+              <option>French</option>
+              <option>Mandarin</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Service Types</label>
+          <div class="service-tags">
+            <span class="service-tag selected">SAT Prep</span>
+            <span class="service-tag selected">Math</span>
+            <span class="service-tag">ACT Prep</span>
+            <span class="service-tag">College Consulting</span>
+            <span class="service-tag">GRE Prep</span>
+            <span class="service-tag">Study Skills</span>
+          </div>
+          <div class="help-text">Select all services you offer</div>
+        </div>
+
+        <div class="btn-group">
+          <button class="btn btn-secondary">← Back</button>
+          <button
+            class="btn btn-primary"
+            onclick="window.location.href='provider-availability.html'"
+          >
+            Continue to Availability →
+          </button>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>
