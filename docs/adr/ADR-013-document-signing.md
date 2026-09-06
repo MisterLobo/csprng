@@ -23,13 +23,17 @@ These require:
 
 ### Candidates Under Evaluation
 
-| Tool          | License  | Stars | Self-Hosted  | ESIGN | eIDAS    | Audit Trail | PDF LTV     | API     |
-| ------------- | -------- | ----- | ------------ | ----- | -------- | ----------- | ----------- | ------- |
-| **DocuSeal**  | AGPL-3.0 | 14.9k | ✅ Docker    | ✅    | ✅ (SES) | ✅          | via @libpdf | REST    |
-| **OpenSign**  | AGPL-3.0 | 7.0k  | ✅ Docker    | ✅    | ❌       | ✅          | ❌          | REST    |
-| **EU DSS**    | LGPL-2.1 | 1.0k  | ✅ Java lib  | ✅    | ✅       | ✅          | ✅          | Library |
-| **LibreSign** | AGPL-3.0 | 804   | ✅ Nextcloud | ✅    | ✅       | ✅          | ✅          | REST    |
-| **PDFSigner** | Dual     | 77    | ✅ Go/API    | ✅    | ✅       | ✅          | ✅          | REST    |
+| Tool          | License            | Verified | Stars | Self-Hosted  | ESIGN | eIDAS    | Audit Trail | PDF LTV     | API     |
+| ------------- | ------------------ | -------- | ----- | ------------ | ----- | -------- | ----------- | ----------- | ------- |
+| **DocuSeal**  | AGPL-3.0           | ✅       | 14.9k | ✅ Docker    | ✅    | ✅ (SES) | ✅          | via @libpdf | REST    |
+| **OpenSign**  | AGPL-3.0           | ✅       | 7.0k  | ✅ Docker    | ✅    | ❌       | ✅          | ❌          | REST    |
+| **EU DSS**    | LGPL-2.1           | ✅       | 1.0k  | ✅ Java lib  | ✅    | ✅       | ✅          | ✅          | Library |
+| **LibreSign** | AGPL-3.0           | ✅       | 804   | ✅ Nextcloud | ✅    | ✅       | ✅          | ✅          | REST    |
+| **PDFSigner** | GPLv3 + Commercial | ⚠️       | 77    | ✅ Go/API    | ✅    | ✅       | ✅          | ✅          | REST    |
+
+**License Notes:**
+
+- **PDFSigner:** Dual license (GPLv3 + Commercial). GPLv3 has copyleft implications — modifications must be open-sourced. Commercial license required for proprietary use. **Legal review needed before adoption.**
 
 ---
 
@@ -270,6 +274,23 @@ If EU-qualified signatures required:
 - Use **EU DSS library** alongside DocuSeal
 - Sign with HSM-backed keys (OpenBao PKI)
 - Validate against EU Trusted List
+
+### License Compliance
+
+| Tool          | License            | Copyleft                            | Commercial Use                                        | Status          |
+| ------------- | ------------------ | ----------------------------------- | ----------------------------------------------------- | --------------- |
+| **DocuSeal**  | AGPL-3.0           | Network use triggers source sharing | Requires commercial license for proprietary SaaS      | ✅ Clear        |
+| **OpenSign**  | AGPL-3.0           | Network use triggers source sharing | Requires commercial license for proprietary SaaS      | ✅ Clear        |
+| **EU DSS**    | LGPL-2.1           | Link-only (weaker)                  | Can use in proprietary software if linked dynamically | ✅ Clear        |
+| **LibreSign** | AGPL-3.0           | Network use triggers source sharing | Requires commercial license for proprietary SaaS      | ✅ Clear        |
+| **PDFSigner** | GPLv3 + Commercial | Full copyleft                       | Commercial license needed for proprietary use         | ⚠️ Legal review |
+
+**AGPL-3.0 Note:** If we deploy DocuSeal/OpenSign as a network service, AGPL requires us to provide source code to users (or offer source code to network users). This is satisfied if we:
+
+1. Ship the AGPL-licensed signing service
+2. Provide a way for users to get the source (e.g., a link to our GitHub repo)
+
+**Recommended:** Use DocuSeal or OpenSign with source available. If building proprietary features on top, obtain commercial license or use EU DSS (LGPL, weaker copyleft).
 
 ---
 
