@@ -10,7 +10,6 @@ resources:
   - job-schema-setup.yaml
   - service-web.yaml
   - deployment-web.yaml
-  - ingress-web.yaml
 
 labels:
   - pairs:
