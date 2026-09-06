@@ -42,3 +42,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-034](TKT-034-valkey-helm-repo.md)                  | Fix silent valkey helm repo failure in setup-local  | bugfix   | devops, dx                      | done        |
 | [TKT-035](TKT-035-tilt-always-modes.md)                 | Local dev always via Tilt, with or without infra    | feature  | devops, dx                      | done        |
 | [TKT-036](TKT-036-valkey-stale-repo.md)                 | Valkey repo still missing on real run (stale state) | bugfix   | devops, dx                      | done        |
+| [TKT-038](TKT-038-helmfree-dev-infra.md)                | Helm-free dev infra via Kustomize                   | feature  | devops, dx                      | done        |
