@@ -72,6 +72,7 @@ Core operating principles and forbidden rules for all agents.
 2. **No bypass QA gate** — tests must pass and `go vet` must be clean
 3. **No ticket done with unchecked ACs** — 100% ACs required
 4. **No remote push** — no remote configured; all commits local
+5. **No running/stopping services or processes** — agents must not invoke any CLI tool, application, or background process without an explicit, direct instruction from the user. This includes but is not limited to: `docker`, `kubectl`, `helm`, `tilt`, `k3d`, `kind`, `minikube`, `kind`, `kind`, build tools, test runners, linters, dev servers, port-forwards, or any other long-running or one-shot process. The user must explicitly ask for an action before an agent may perform it.
 
 ---
 
