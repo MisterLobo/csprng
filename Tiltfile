@@ -60,6 +60,8 @@ k8s_resource(
     port_forwards='6379',
 )
 
+k8s_resource(workload='pg-operator')
+
 k8s_resource(
     workload='tempo',
     port_forwards='4317',
