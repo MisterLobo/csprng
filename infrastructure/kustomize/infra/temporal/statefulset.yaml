@@ -17,29 +17,6 @@ spec:
         app.kubernetes.io/name: temporal
     spec:
       serviceAccountName: temporal
-      initContainers:
-        - name: schema-setup
-          image: temporalio/admin-tools:1.23.1
-          command:
-            - /bin/sh
-            - -c
-            - |
-              echo "Waiting for PostgreSQL to be ready..."
-              until nc -z postgres.csprng.svc.cluster.local 5432; do
-                sleep 2
-              done
-              echo "PostgreSQL is ready, waiting for databases..."
-              sleep 5
-
-              echo "Setting up temporal database schema..."
-              temporal-sql-tool --plugin postgres12 --ep postgres.csprng.svc.cluster.local -u csprng --pw csprng-dev -p 5432 --db temporal setup-schema -v 0.0
-              temporal-sql-tool --plugin postgres12 --ep postgres.csprng.svc.cluster.local -u csprng --pw csprng-dev -p 5432 --db temporal update-schema -d /etc/temporal/schema/postgresql/v12/temporal/versioned
-
-              echo "Setting up temporal_visibility database schema..."
-              temporal-sql-tool --plugin postgres12 --ep postgres.csprng.svc.cluster.local -u csprng --pw csprng-dev -p 5432 --db temporal_visibility setup-schema -v 0.0
-              temporal-sql-tool --plugin postgres12 --ep postgres.csprng.svc.cluster.local -u csprng --pw csprng-dev -p 5432 --db temporal_visibility update-schema -d /etc/temporal/schema/postgresql/v12/visibility/versioned
-
-              echo "Schema setup complete"
       containers:
         - name: server
           image: temporalio/server:1.23.1

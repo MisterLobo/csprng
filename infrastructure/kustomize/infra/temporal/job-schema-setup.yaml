@@ -3,8 +3,12 @@ kind: Job
 metadata:
   name: temporal-schema-setup
   namespace: csprng
+  labels:
+    app.kubernetes.io/name: temporal
+    app.kubernetes.io/component: schema-setup
 spec:
   ttlSecondsAfterFinished: 300
+  backoffLimit: 3
   template:
     spec:
       restartPolicy: OnFailure
@@ -17,15 +21,24 @@ spec:
             - -c
             - |
               echo "Waiting for PostgreSQL..."
-              nc -z -w 10 postgres.csprng.svc.cluster.local 5432
+              until nc -z postgres.csprng.svc.cluster.local 5432; do
+                sleep 2
+              done
               echo "PostgreSQL is available"
 
+              echo "Creating databases..."
+              # Create temporal and temporal_visibility databases (run once, idempotent)
+              PGPASSWORD=csprng-dev psql -h postgres.csprng.svc.cluster.local -U csprng -p 5432 -d postgres -c "SELECT 1 FROM pg_database WHERE datname='temporal'" | grep -q 1 || \
+                PGPASSWORD=csprng-dev psql -h postgres.csprng.svc.cluster.local -U csprng -p 5432 -d postgres -c "CREATE DATABASE temporal"
+              PGPASSWORD=csprng-dev psql -h postgres.csprng.svc.cluster.local -U csprng -p 5432 -d postgres -c "SELECT 1 FROM pg_database WHERE datname='temporal_visibility'" | grep -q 1 || \
+                PGPASSWORD=csprng-dev psql -h postgres.csprng.svc.cluster.local -U csprng -p 5432 -d postgres -c "CREATE DATABASE temporal_visibility"
+
               echo "Setting up temporal database schema..."
-              temporal-sql-tool --plugin postgres12 --ep postgres.csprng.svc.cluster.local -u temporal --pw temporal-dev -p 5432 --db temporal setup-schema -v 0.0
-              temporal-sql-tool --plugin postgres12 --ep postgres.csprng.svc.cluster.local -u temporal --pw temporal-dev -p 5432 --db temporal update-schema -d /etc/temporal/schema/postgresql/v12/temporal/versioned
+              temporal-sql-tool --plugin postgres12 --ep postgres.csprng.svc.cluster.local -u csprng --pw csprng-dev -p 5432 --db temporal setup-schema -v 0.0
+              temporal-sql-tool --plugin postgres12 --ep postgres.csprng.svc.cluster.local -u csprng --pw csprng-dev -p 5432 --db temporal update-schema -d /etc/temporal/schema/postgresql/v12/temporal/versioned
 
               echo "Setting up temporal_visibility database schema..."
-              temporal-sql-tool --plugin postgres12 --ep postgres.csprng.svc.cluster.local -u temporal --pw temporal-dev -p 5432 --db temporal_visibility setup-schema -v 0.0
-              temporal-sql-tool --plugin postgres12 --ep postgres.csprng.svc.cluster.local -u temporal --pw temporal-dev -p 5432 --db temporal_visibility update-schema -d /etc/temporal/schema/postgresql/v12/visibility/versioned
+              temporal-sql-tool --plugin postgres12 --ep postgres.csprng.svc.cluster.local -u csprng --pw csprng-dev -p 5432 --db temporal_visibility setup-schema -v 0.0
+              temporal-sql-tool --plugin postgres12 --ep postgres.csprng.svc.cluster.local -u csprng --pw csprng-dev -p 5432 --db temporal_visibility update-schema -d /etc/temporal/schema/postgresql/v12/visibility/versioned
 
               echo "Schema setup complete"
