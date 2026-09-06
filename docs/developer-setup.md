@@ -171,6 +171,35 @@ Tiltfile            # Tilt dev config
 | ops     | 8083 | http://localhost:8083                     |
 | Valkey  | 6379 | localhost:6379 (via kubectl port-forward) |
 
+## Troubleshooting
+
+### Helm-to-Kustomize migration (first apply onto a cluster with Helm-installed infra)
+
+If you previously installed infra via Helm on this cluster and now see
+`spec.selector ... field is immutable` or `Forbidden: updates to statefulset
+spec for fields other than 'replicas'...` errors, this is expected — Helm does
+not set the `kubectl.kubernetes.io/last-applied-configuration` annotation that
+`kubectl apply` needs for its three-way merge. The fix is `--force`:
+
+```bash
+sudo ./infrastructure/scripts/setup-local.sh --recreate   # first run only
+```
+
+`--force` replaces the Helm-created objects with kustomize-managed ones and
+establishes the annotation for all subsequent non-forced applies. After the
+first run, the cluster is fully Kustomize-native and subsequent runs need no
+special flags.
+
+Optional cleanup of stale Helm state after migration (harmless to run):
+
+```bash
+# Remove Helm release metadata (optional — these are just release records)
+kubectl delete secret -l "owner=helm" -n csprng 2>/dev/null || true
+
+# Remove any leftover "dev-"-prefixed objects from the old overlay
+kubectl delete -k github.com/k8s-at-home/manifests/flux/infra/overlays/dev 2>/dev/null || true
+```
+
 ## Cleanup
 
 ```bash
