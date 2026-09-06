@@ -1,0 +1,31 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: temporal-schema-setup
+  namespace: csprng
+spec:
+  ttlSecondsAfterFinished: 300
+  template:
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: temporal
+      containers:
+        - name: schema-setup
+          image: temporalio/admin-tools:1.23.1
+          command:
+            - /bin/sh
+            - -c
+            - |
+              echo "Waiting for PostgreSQL..."
+              nc -z -w 10 postgres.csprng.svc.cluster.local 5432
+              echo "PostgreSQL is available"
+
+              echo "Setting up temporal database schema..."
+              temporal-sql-tool --plugin postgres12 --ep postgres.csprng.svc.cluster.local -u temporal --pw temporal-dev -p 5432 --db temporal setup-schema -v 0.0
+              temporal-sql-tool --plugin postgres12 --ep postgres.csprng.svc.cluster.local -u temporal --pw temporal-dev -p 5432 --db temporal update-schema -d /etc/temporal/schema/postgresql/v12/temporal/versioned
+
+              echo "Setting up temporal_visibility database schema..."
+              temporal-sql-tool --plugin postgres12 --ep postgres.csprng.svc.cluster.local -u temporal --pw temporal-dev -p 5432 --db temporal_visibility setup-schema -v 0.0
+              temporal-sql-tool --plugin postgres12 --ep postgres.csprng.svc.cluster.local -u temporal --pw temporal-dev -p 5432 --db temporal_visibility update-schema -d /etc/temporal/schema/postgresql/v12/visibility/versioned
+
+              echo "Schema setup complete"

@@ -1,0 +1,61 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: temporal-history
+  namespace: csprng
+  labels:
+    app.kubernetes.io/name: temporal
+    app.kubernetes.io/component: history
+spec:
+  serviceName: temporal-history
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: temporal
+      app.kubernetes.io/component: history
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: temporal
+        app.kubernetes.io/component: history
+    spec:
+      serviceAccountName: temporal
+      containers:
+        - name: history
+          image: temporalio/server:1.23.1
+          env:
+            - name: DB
+              value: postgres12
+            - name: POSTGRES_SEEDS
+              value: postgres.csprng.svc.cluster.local
+            - name: POSTGRES_USER
+              value: temporal
+            - name: POSTGRES_PWD
+              value: temporal-dev
+            - name: DBNAME
+              value: temporal
+            - name: VISIBILITY_DBNAME
+              value: temporal_visibility
+            - name: ENABLE_ES
+              value: 'false'
+            - name: NUM_HISTORY_SHARDS
+              value: '1'
+            - name: TEMPORAL_SERVICES
+              value: history
+            - name: HISTORY_GRPC_PORT
+              value: '7234'
+            - name: HISTORY_MEMBERSHIP_PORT
+              value: '6934'
+            - name: BIND_ON_IP
+              value: '0.0.0.0'
+          ports:
+            - containerPort: 7234
+              protocol: TCP
+            - containerPort: 6934
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 256Mi

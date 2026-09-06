@@ -1,0 +1,65 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: temporal-web
+  namespace: csprng
+  labels:
+    app: temporal-web
+    app.kubernetes.io/name: temporal
+    app.kubernetes.io/component: web
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: temporal-web
+  template:
+    metadata:
+      labels:
+        app: temporal-web
+        app.kubernetes.io/name: temporal
+        app.kubernetes.io/component: web
+    spec:
+      containers:
+        - name: web
+          image: temporalio/ui:2.53.3
+          ports:
+            - containerPort: 8080
+              name: http
+            - containerPort: 8443
+              name: https
+          env:
+            - name: TEMPORAL_ADDRESS
+              value: temporal.csprng.svc.cluster.local:7233
+            - name: TEMPORAL_CERT_FILE
+              value: /tls/temporal-frontend.crt
+            - name: TEMPORAL_KEY_FILE
+              value: /tls/temporal-frontend.key
+            - name: TEMPORAL_TLS_PORT
+              value: '8443'
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      volumes:
+        - name: tls
+          secret:
+            secretName: temporal-frontend-tls

@@ -1,0 +1,100 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: temporal
+  namespace: csprng
+  labels:
+    app.kubernetes.io/name: temporal
+spec:
+  serviceName: temporal
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: temporal
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: temporal
+    spec:
+      serviceAccountName: temporal
+      initContainers:
+        - name: schema-setup
+          image: temporalio/admin-tools:1.23.1
+          command:
+            - /bin/sh
+            - -c
+            - |
+              echo "Waiting for PostgreSQL to be ready..."
+              until nc -z postgres.csprng.svc.cluster.local 5432; do
+                sleep 2
+              done
+              echo "PostgreSQL is ready, waiting for databases..."
+              sleep 5
+
+              echo "Setting up temporal database schema..."
+              temporal-sql-tool --plugin postgres12 --ep postgres.csprng.svc.cluster.local -u csprng --pw csprng-dev -p 5432 --db temporal setup-schema -v 0.0
+              temporal-sql-tool --plugin postgres12 --ep postgres.csprng.svc.cluster.local -u csprng --pw csprng-dev -p 5432 --db temporal update-schema -d /etc/temporal/schema/postgresql/v12/temporal/versioned
+
+              echo "Setting up temporal_visibility database schema..."
+              temporal-sql-tool --plugin postgres12 --ep postgres.csprng.svc.cluster.local -u csprng --pw csprng-dev -p 5432 --db temporal_visibility setup-schema -v 0.0
+              temporal-sql-tool --plugin postgres12 --ep postgres.csprng.svc.cluster.local -u csprng --pw csprng-dev -p 5432 --db temporal_visibility update-schema -d /etc/temporal/schema/postgresql/v12/visibility/versioned
+
+              echo "Schema setup complete"
+      containers:
+        - name: server
+          image: temporalio/server:1.23.1
+          env:
+            - name: DB
+              value: postgres12
+            - name: POSTGRES_SEEDS
+              value: postgres.csprng.svc.cluster.local
+            - name: POSTGRES_USER
+              value: csprng
+            - name: POSTGRES_PWD
+              value: csprng-dev
+            - name: DBNAME
+              value: temporal
+            - name: VISIBILITY_DBNAME
+              value: temporal_visibility
+            - name: ENABLE_ES
+              value: 'false'
+            - name: NUM_HISTORY_SHARDS
+              value: '1'
+            - name: TEMPORAL_SERVICES
+              value: frontend,history,matching,worker
+            - name: BIND_ON_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: TEMPORAL_BROADCAST_ADDRESS
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+          ports:
+            - containerPort: 7233
+              name: grpc
+              protocol: TCP
+            - containerPort: 7234
+              name: history
+              protocol: TCP
+            - containerPort: 7235
+              name: matching
+              protocol: TCP
+            - containerPort: 6933
+              name: mem-front
+              protocol: TCP
+            - containerPort: 6934
+              name: mem-hist
+              protocol: TCP
+            - containerPort: 6935
+              name: mem-match
+              protocol: TCP
+            - containerPort: 6939
+              name: mem-work
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 512Mi

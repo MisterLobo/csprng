@@ -1,0 +1,33 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: temporal
+  namespace: csprng
+  labels:
+    app.kubernetes.io/name: temporal
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: temporal
+  ports:
+    - name: grpc
+      port: 7233
+      targetPort: 7233
+    - name: history
+      port: 7234
+      targetPort: 7234
+    - name: matching
+      port: 7235
+      targetPort: 7235
+    - name: mem-front
+      port: 6933
+      targetPort: 6933
+    - name: mem-hist
+      port: 6934
+      targetPort: 6934
+    - name: mem-match
+      port: 6935
+      targetPort: 6935
+    - name: mem-work
+      port: 6939
+      targetPort: 6939

@@ -1,0 +1,42 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: temporal-create-default-namespace
+  namespace: csprng
+  labels:
+    app: temporal
+    app.kubernetes.io/name: temporal
+    app.kubernetes.io/component: admin-tools
+spec:
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata:
+      labels:
+        app: temporal
+        app.kubernetes.io/name: temporal
+        app.kubernetes.io/component: admin-tools
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: admin-tools
+          image: temporalio/admin-tools:1.31.2
+          command:
+            - /bin/sh
+            - -c
+            - |
+              temporal operator namespace create default --url temporal-frontend.csprng.svc.cluster.local:7233 --tls-cert /tls/temporal-frontend.crt --tls-key /tls/temporal-frontend.key --tls-ca /tls/ca.crt
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          volumeMounts:
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+      volumes:
+        - name: tls
+          secret:
+            secretName: temporal-frontend-tls

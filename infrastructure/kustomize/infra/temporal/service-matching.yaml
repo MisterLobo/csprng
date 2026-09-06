@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: temporal-matching
+  namespace: csprng
+  labels:
+    app: temporal-matching
+    app.kubernetes.io/name: temporal
+    app.kubernetes.io/component: matching
+spec:
+  type: ClusterIP
+  ports:
+    - name: grpc
+      port: 7235
+      targetPort: 7235
+      protocol: TCP
+  selector:
+    app: temporal-matching
