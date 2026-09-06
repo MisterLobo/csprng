@@ -17,10 +17,6 @@ resources:
   - valkey/valkey.yaml
   - nats/nats.yaml
   - openbao/openbao.yaml
-  - observability/loki.yaml
-  - observability/tempo.yaml
-  - observability/mimir.yaml
-  - observability/grafana.yaml
 
 # TKT-040: `labels` with includeSelectors:false (NOT commonLabels) — the
 # environment marker stays on pods/services for consistency but is kept OUT
@@ -31,10 +27,3 @@ labels:
   - pairs:
       environment: dev
     includeSelectors: false
-
-secretGenerator:
-  - name: grafana-admin
-    envs:
-      - observability/grafana-admin.env
-    options:
-      disableNameSuffixHash: true

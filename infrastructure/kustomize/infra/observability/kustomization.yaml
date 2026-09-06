@@ -1,0 +1,23 @@
+# Observability stack — loki, tempo, mimir, grafana.
+# Applied by setup-local.sh when --observability is set.
+# Also applied by Tiltfile in fullstack mode.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: csprng
+
+resources:
+  - loki.yaml
+  - tempo.yaml
+  - mimir.yaml
+  - grafana.yaml
+secretGenerator:
+  - name: grafana-admin
+    envs:
+      - grafana-admin.env
+    options:
+      disableNameSuffixHash: true
+labels:
+  - pairs:
+      environment: dev
+    includeSelectors: false

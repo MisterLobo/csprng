@@ -15,3 +15,6 @@ labels:
 
 resources:
   - ../../infra
+  # Observability is NOT included here — it is applied separately:
+  #   - setup-local.sh: when --observability flag is set
+  #   - Tiltfile: in fullstack mode only

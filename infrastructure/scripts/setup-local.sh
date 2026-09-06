@@ -1,15 +1,16 @@
 #!/bin/bash
 # setup-local.sh - Set up local k3d cluster for csprng development
-# Usage: sudo ./infrastructure/scripts/setup-local.sh [--infra-only] [--recreate] [-h|--help]
-#   --infra-only  Native-dev mode: hand off to Tilt in `infra-only` mode
-#                 (infra in k8s, apps natively on the host reaching infra via
-#                 localhost port-forwards).
-#                 Omitting --infra-only means `fullstack`: Tilt watch-builds
-#                 runtime images into k8s (default).
-#   --recreate    Delete the existing cluster first, then create it fresh.
-#                 Omitting --recreate reuses a healthy existing cluster
-#                 (step 1 prints a skip notice; provisioning is idempotent).
-#   -h, --help    Show help and exit.
+# Usage: sudo ./infrastructure/scripts/setup-local.sh [--infra-only] [--recreate]
+#          [--observability] [--mtls] [-h|--help]
+#   --infra-only   Native-dev mode: hand off to Tilt in `infra-only` mode
+#                  (infra in k8s, apps natively on the host reaching infra via
+#                  localhost port-forwards). Omitting means `fullstack` default.
+#   --recreate     Delete the existing cluster first, then create it fresh.
+#                  Omitting --recreate reuses a healthy existing cluster.
+#   --observability Include loki/tempo/mimir/grafana (excluded by default).
+#   --mtls         Enable mutual TLS: services verify each other's certificates.
+#                  Implies TLS (always enabled). Takes longer to start.
+#   -h, --help     Show help and exit.
 #
 # --infra-only IS the mode switch: present → Tilt `infra-only`, omitted →
 # Tilt `fullstack` (default). It ONLY selects the Tilt handoff mode —
@@ -39,10 +40,15 @@ INFRA_ONLY="false"
 # --recreate restores the old delete-first behavior explicitly; default reuses
 # a healthy existing cluster.
 RECREATE="false"
+# --observability includes loki/tempo/mimir/grafana (excluded by default).
+OBSERVABILITY="false"
+# --mtls enables mutual TLS (each service verifies its peers' certificates).
+MTLS="false"
 
 print_usage() {
   cat <<'USAGE'
-Usage: sudo ./infrastructure/scripts/setup-local.sh [--infra-only] [--recreate] [-h|--help]
+Usage: sudo ./infrastructure/scripts/setup-local.sh [--infra-only] [--recreate]
+         [--observability] [--mtls] [-h|--help]
 
 Set up local k3d cluster for csprng development, then hand off to Tilt.
 Dev always runs through Tilt: this script provisions the cluster + data-plane
@@ -54,19 +60,23 @@ Options:
       apps natively on the host reaching infra via localhost port-forwards).
       Omitting --infra-only means `fullstack`: Tilt watch-builds runtime
       images into k8s (default).
-      This flag ONLY selects the Tilt handoff mode; provisioning is
-      identical either way.
   --recreate
       Delete the existing cluster (if any) and create it fresh.
-      By default an existing healthy cluster is reused: step 1 prints a
-      skip notice and provisioning proceeds idempotently onto it.
+      By default an existing healthy cluster is reused.
+  --observability
+      Include loki/tempo/mimir/grafana (observability stack).
+      Excluded by default — add this flag to enable.
+  --mtls
+      Enable mutual TLS between services. Implies TLS.
+      Each service presents a client cert to its peers.
   -h, --help
       Show this help and exit.
 
 Examples:
-  sudo ./infrastructure/scripts/setup-local.sh              # fullstack (default)
-  sudo ./infrastructure/scripts/setup-local.sh --infra-only # native dev via Tilt
-  sudo ./infrastructure/scripts/setup-local.sh --recreate   # wipe and recreate cluster
+  sudo ./infrastructure/scripts/setup-local.sh                           # fullstack (default)
+  sudo ./infrastructure/scripts/setup-local.sh --infra-only              # native dev via Tilt
+  sudo ./infrastructure/scripts/setup-local.sh --infra-only --observability  # with observability
+  sudo ./infrastructure/scripts/setup-local.sh --mtls                     # mutual TLS
 USAGE
 }
 
@@ -78,6 +88,14 @@ while [ $# -gt 0 ]; do
       ;;
     --recreate)
       RECREATE="true"
+      shift
+      ;;
+    --observability)
+      OBSERVABILITY="true"
+      shift
+      ;;
+    --mtls)
+      MTLS="true"
       shift
       ;;
     -h|--help)
@@ -111,11 +129,13 @@ fi
 echo "=== csprng local cluster setup ==="
 echo "Cluster: $CLUSTER_NAME"
 echo "Registry: $REGISTRY_NAME"
+echo "Observability: $OBSERVABILITY"
+echo "mTLS: $MTLS"
 echo
 
 # Step 1: Ensure k3d cluster with local registry — reuse a healthy existing
 # cluster (skip), delete + create only with --recreate.
-echo "[1/5] Ensuring k3d cluster..."
+echo "[1/7] Ensuring k3d cluster..."
 create_cluster() {
   k3d cluster create "$CLUSTER_NAME" \
     --registry-create "$REGISTRY_NAME" \
@@ -140,23 +160,35 @@ else
 fi
 
 # Step 2: Wait for cluster
-echo "[2/5] Waiting for cluster to be ready..."
+echo "[2/7] Waiting for cluster to be ready..."
 sleep 5
 kubectl cluster-info
 
 # Step 3: Namespace + postgres PVC/deployment first. Single-pod Percona Postgres
 # (pg_tde, no operator). These are the foundation other infra depends on.
-echo "[3/5] Installing namespace and postgres..."
+echo "[3/7] Installing namespace and postgres..."
 kubectl apply -f infrastructure/kustomize/infra/namespace.yaml
 kubectl apply -f infrastructure/kustomize/infra/percona/deployment.yaml
 
-# Step 4: Full infra overlay (valkey, nats, openbao, observability stack).
+# Step 4: TLS cert generation. All infra services use TLS (server certs);
+# with --mtls each service also gets a client cert for mutual auth.
+echo "[4/7] Generating TLS certificates..."
+MTLS="$MTLS" SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)" \
+  bash "${SCRIPT_DIR}/generate-certs.sh" ${MTLS:+"--mtls"}
+
+# Step 5: Core infra overlay (valkey, nats, openbao).
 # --force: needed when migrating from Helm or when live objects were created
 # by a prior kustomize run with different transforms.
-echo "[4/5] Applying infra overlay..."
+echo "[5/7] Applying infra overlay..."
 kubectl apply -k infrastructure/kustomize/overlays/infra --force
 
-# Step 5: Hand off to Tilt. Tilt UI shows live status for all infra workloads —
+# Step 6: Observability stack (loki, tempo, mimir, grafana) — only if requested.
+if [ "$OBSERVABILITY" = "true" ]; then
+  echo "[6/7] Applying observability stack..."
+  kubectl apply -k infrastructure/kustomize/infra/observability --force
+fi
+
+# Step 7: Hand off to Tilt. Tilt UI shows live status for all infra workloads —
 # no need to wait sequentially here. Tilt blocks by design so it replaces this
 # script via exec. Tilt must never run as root: under sudo it is re-executed
 # as the invoking user ($SUDO_USER).
@@ -191,7 +223,7 @@ if [ "${EUID:-$(id -u)}" -eq 0 ]; then
     fi
   fi
   echo ""
-  echo "[5/5] Handing off to Tilt (mode: $TILT_MODE, user: $INVOKING_USER)..."
+  echo "[7/7] Handing off to Tilt (mode: $TILT_MODE, user: $INVOKING_USER)..."
   echo "Running from $REPO_ROOT: tilt up -- --mode=$TILT_MODE"
   cd "$REPO_ROOT" || exit 1
   if command -v runuser >/dev/null 2>&1; then
@@ -201,7 +233,7 @@ if [ "${EUID:-$(id -u)}" -eq 0 ]; then
   fi
 else
   echo ""
-  echo "[5/5] Handing off to Tilt (mode: $TILT_MODE, user: $(id -un))..."
+  echo "[7/7] Handing off to Tilt (mode: $TILT_MODE, user: $(id -un))..."
   echo "Running from $REPO_ROOT: tilt up -- --mode=$TILT_MODE"
   cd "$REPO_ROOT" || exit 1
   exec tilt up -- --mode="$TILT_MODE"

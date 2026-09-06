@@ -41,9 +41,8 @@ local_resource(
 
 k8s_yaml(kustomize('infrastructure/kustomize/overlays/infra'))
 
-# Ordering: postgres -> nats/openbao/valkey (all gate on postgres), then
-# loki -> tempo -> mimir -> grafana. Port-forwards expose the host endpoints
-# native apps dial by default.
+# Ordering: postgres -> nats/openbao/valkey (all gate on postgres).
+# Port-forwards expose the host endpoints native apps dial by default.
 k8s_resource(
     workload='postgres',
     port_forwards='5432',
@@ -67,28 +66,30 @@ k8s_resource(
     resource_deps=['postgres'],
 )
 
-k8s_resource(
-    workload='tempo',
-    port_forwards='4317',
-    resource_deps=['loki'],
-)
-
-k8s_resource(
-    workload='mimir',
-    resource_deps=['tempo'],
-)
-
-k8s_resource(
-    workload='grafana',
-    port_forwards='3030',
-    resource_deps=['mimir'],
-)
-
 # =============================================================================
-# Mode: fullstack — watch-build runtime images into k8s
+# Mode: fullstack — watch-build runtime images into k8s + observability
 # =============================================================================
 
 if mode == 'fullstack':
+    # Observability stack — loki -> tempo -> mimir -> grafana
+    k8s_yaml(kustomize('infrastructure/kustomize/infra/observability'))
+
+    k8s_resource(
+        workload='tempo',
+        port_forwards='4317',
+        resource_deps=['loki'],
+    )
+
+    k8s_resource(
+        workload='mimir',
+        resource_deps=['tempo'],
+    )
+
+    k8s_resource(
+        workload='grafana',
+        port_forwards='3030',
+        resource_deps=['mimir'],
+    )
     # gateway (NestJS) — live sync
     docker_build(
         registry + '/csprng/gateway',
@@ -153,46 +154,34 @@ if mode == 'fullstack':
         only=['apps/ops'],
     )
 
-    # Apply runtime kustomize with image rewrite
-    k8s_yaml(kustomize(
-        'infrastructure/kustomize/overlays/dev',
-        image_mapping={
-            'csprng/gateway': registry + '/csprng/gateway:dev',
-            'csprng/core': registry + '/csprng/core:dev',
-            'csprng/signal': registry + '/csprng/signal:dev',
-            'csprng/ai': registry + '/csprng/ai:dev',
-            'csprng/ops': registry + '/csprng/ops:dev',
-        },
-    ))
+    # Apply runtime app manifests from base/ (gateway, core, signal, ai, ops).
+    # infra (postgres, nats, valkey, openbao) is already loaded via overlays/infra.
+    # Images are set by docker_build, not kustomize image transforms.
+    k8s_yaml(kustomize('infrastructure/kustomize/base'), allow_duplicates=True)
 
     # Runtime port-forwards
     k8s_resource(
         workload='gateway',
-        workload_name='gateway',
         port_forwards='3000',
     )
 
     k8s_resource(
         workload='core',
-        workload_name='core',
         port_forwards='8080',
     )
 
     k8s_resource(
         workload='signal',
-        workload_name='signal',
         port_forwards='8081',
     )
 
     k8s_resource(
         workload='ai',
-        workload_name='ai',
         port_forwards='8082',
     )
 
     k8s_resource(
         workload='ops',
-        workload_name='ops',
         port_forwards='8083',
     )
 

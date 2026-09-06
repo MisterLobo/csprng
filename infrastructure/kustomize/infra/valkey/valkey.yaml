@@ -35,6 +35,8 @@ spec:
           ports:
             - containerPort: 6379
               name: valkey
+            - containerPort: 6380
+              name: valkey-tls
           command:
             - valkey-server
             - /etc/valkey/valkey.conf
@@ -42,6 +44,9 @@ spec:
             - name: valkey-config
               mountPath: /etc/valkey/valkey.conf
               subPath: valkey.conf
+            - name: valkey-tls
+              mountPath: /tls
+              readOnly: true
           livenessProbe:
             exec:
               command:
@@ -67,6 +72,9 @@ spec:
         - name: valkey-config
           configMap:
             name: valkey-config
+        - name: valkey-tls
+          secret:
+            secretName: valkey-tls
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -84,6 +92,12 @@ data:
     rename-command FLUSHDB ""
     rename-command FLUSHALL ""
     rename-command SHUTDOWN ""
+
+    # TLS on separate port 6380 — plaintext still available on 6379 for dev compatibility
+    tls-port 6380
+    tls-cert-file /tls/valkey.crt
+    tls-key-file  /tls/valkey.key
+    tls-ca-cert-file /tls/ca.crt
 ---
 apiVersion: v1
 kind: Service
@@ -95,5 +109,8 @@ spec:
     - port: 6379
       targetPort: 6379
       name: valkey
+    - port: 6380
+      targetPort: 6380
+      name: valkey-tls
   selector:
     app: valkey

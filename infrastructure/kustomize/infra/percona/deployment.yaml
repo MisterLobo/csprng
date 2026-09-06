@@ -1,5 +1,6 @@
 # Single-pod Percona Server for PostgreSQL — dev infra.
 # Extensions (pg_tde, pgvector, Apache AGE) are enabled via init SQL.
+# TLS enabled: server cert + key mounted from postgres-tls Secret.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -54,10 +55,25 @@ spec:
             - 'shared_preload_libraries=pg_tde'
             - '-c'
             - 'pg_tde.on=1'
+            # TLS — server-side require for dev
+            - '-c'
+            - 'ssl=on'
+            - '-c'
+            - 'ssl_cert_file=/tls/postgres.crt'
+            - '-c'
+            - 'ssl_key_file=/tls/postgres.key'
+            - '-c'
+            - 'ssl_ca_file=/tls/ca.crt'
           volumeMounts:
             - name: postgres-data
               mountPath: /var/lib/postgresql/data
+            - name: postgres-tls
+              mountPath: /tls
+              readOnly: true
       volumes:
         - name: postgres-data
           persistentVolumeClaim:
             claimName: postgres-data
+        - name: postgres-tls
+          secret:
+            secretName: postgres-tls

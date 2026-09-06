@@ -22,6 +22,16 @@ data:
     http_port: 8222
     max_connections: 1000
     max_payload: 8MB
+
+    # TLS — dev, certs mounted from nats-tls Secret
+    tls {
+      cert_file: "/tls/nats.crt"
+      key_file:  "/tls/nats.key"
+      ca_file:   "/tls/ca.crt"
+      verify:    false   # set true to require client certs
+      timeout:   5s
+    }
+
     # Route port 6222 is reserved for clustering (disabled here);
     # the Service still exposes it so enabling clustering later
     # needs no Service change.
@@ -74,6 +84,9 @@ spec:
               subPath: nats.conf
             - name: jetstream-data
               mountPath: /data
+            - name: nats-tls
+              mountPath: /tls
+              readOnly: true
           livenessProbe:
             httpGet:
               path: /varz
@@ -99,6 +112,9 @@ spec:
             name: nats-config
         - name: jetstream-data
           emptyDir: {}
+        - name: nats-tls
+          secret:
+            secretName: nats-tls
 ---
 apiVersion: v1
 kind: Service

@@ -6,7 +6,7 @@ metadata:
     app: openbao
     runtime: infra
 ---
-# OpenBao dev server: single-node, in-memory, auto-unsealed.
+# OpenBao dev server: single-node, in-memory, auto-unsealed with TLS.
 # Dev only — restarts lose all stored secrets. The root token is
 # printed to the container log on startup.
 apiVersion: apps/v1
@@ -32,28 +32,41 @@ spec:
         - name: openbao
           image: openbao/openbao:2.6.2
           imagePullPolicy: IfNotPresent
+          env:
+            - name: VAULT_ADDR
+              value: 'https://127.0.0.1:8200'
+            - name: VAULT_API_ADDR
+              value: 'https://127.0.0.1:8200'
+            - name: VAULT_LICENSE
+              value: '' # not required for dev
           args:
             - server
             - -dev
             - -dev-listen-address=0.0.0.0:8200
+            - -tls-cert-file=/tls/openbao.crt
+            - -tls-key-file=/tls/openbao.key
           ports:
             - containerPort: 8200
-              name: http
+              name: https
             - containerPort: 8201
-              name: rpc
-            - containerPort: 8202
-              name: cluster
+              name: http-rep
+          volumeMounts:
+            - name: openbao-tls
+              mountPath: /tls
+              readOnly: true
           livenessProbe:
             httpGet:
-              path: /v1/sys/health
+              path: /v1/sys/health?standbyok=true
               port: 8200
+              scheme: HTTPS
             initialDelaySeconds: 15
             periodSeconds: 20
             failureThreshold: 3
           readinessProbe:
             httpGet:
-              path: /v1/sys/health
+              path: /v1/sys/health?standbyok=true&sealedcode=204&uninitcode=204
               port: 8200
+              scheme: HTTPS
             initialDelaySeconds: 5
             periodSeconds: 10
           resources:
@@ -63,6 +76,10 @@ spec:
             limits:
               cpu: 500m
               memory: 1Gi
+      volumes:
+        - name: openbao-tls
+          secret:
+            secretName: openbao-tls
 ---
 apiVersion: v1
 kind: Service
@@ -73,12 +90,9 @@ spec:
   ports:
     - port: 8200
       targetPort: 8200
-      name: http
+      name: https
     - port: 8201
       targetPort: 8201
-      name: rpc
-    - port: 8202
-      targetPort: 8202
-      name: cluster
+      name: http-rep
   selector:
     app: openbao
