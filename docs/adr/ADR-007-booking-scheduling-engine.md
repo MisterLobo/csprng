@@ -166,7 +166,7 @@ availability_override
 
 | From        | To           | Trigger                                              | Actions                                                                |
 | ----------- | ------------ | ---------------------------------------------------- | ---------------------------------------------------------------------- |
-| `PENDING`   | `EXPIRED`    | 15-minute Temporal timer fires                       | Release slot hold; emit `BookingExpired` event                         |
+| `PENDING`   | `EXPIRED`    | 2-hour Temporal timer fires                          | Release slot hold; emit `BookingExpired` event                         |
 | `PENDING`   | `HELD`       | Kill Bill payment webhook: `charge.succeeded`        | Record payment; start 48h confirmation timer                           |
 | `PENDING`   | `CANCELLED`  | Consumer explicitly cancels before payment           | None (slot was soft-locked only)                                       |
 | `EXPIRED`   | — (terminal) | —                                                    | —                                                                      |
@@ -185,7 +185,7 @@ availability_override
 
 | Timeout                          | Default                     | Configurable by                                      |
 | -------------------------------- | --------------------------- | ---------------------------------------------------- |
-| PENDING → EXPIRED                | 15 minutes                  | Org admin (`org.booking_pending_timeout_minutes`)    |
+| PENDING → EXPIRED                | 2 hours                     | Org admin (`org.booking_pending_timeout_minutes`)    |
 | HELD → EXPIRED (confirmation)    | 48 hours                    | Org admin (`org.booking_confirmation_timeout_hours`) |
 | Session start → NO_SHOW recorded | 15 minutes after `slot_end` | Platform-wide (`platform.no_show_grace_minutes`)     |
 
@@ -235,11 +235,11 @@ func BookingCreationWorkflow(ctx workflow.Context, req BookingCreateRequest) (*B
         return nil, ErrSlotUnavailable
     }
 
-    // Step 5: Start booking-expiry timer (15 min, configurable)
+    // Step 5: Start booking-expiry timer (2 hrs, configurable)
     timerOpts := workflow.WithTimerOptions(ctx, TimerOptions{
         TimerID: booking.ID + ":expiry",
     })
-    workflow.NewTimer(ctx, timerOpts, 15*time.Minute)
+    workflow.NewTimer(ctx, timerOpts, 2*time.Hour)
 
     // Step 6: Wait for payment signal OR expiry signal
     var signal BookingSignal
@@ -247,7 +247,7 @@ func BookingCreationWorkflow(ctx workflow.Context, req BookingCreateRequest) (*B
     selector.AddReceive(bookingPaymentCh, func(ch workflow.ReceiveChannel, ok bool) {
         ch.Receive(ctx, &signal)
     })
-    selector.AddTimer(15*time.Minute, func() {}) // Fires on timeout
+    selector.AddTimer(2*time.Hour, func() {}) // Fires on timeout
     selector.Select(ctx) // Blocks until either signal arrives
 
     if signal.Type == "payment_received" {
