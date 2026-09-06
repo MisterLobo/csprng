@@ -1,4 +1,32 @@
 apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openbao-config
+  labels:
+    app: openbao
+data:
+  openbao.hcl: |
+    # OpenBao dev server configuration with custom TLS
+    api_addr = "https://127.0.0.1:8200"
+    cluster_addr = "https://127.0.0.1:8201"
+
+    listener "tcp" {
+      address = "0.0.0.0:8200"
+      cluster_address = "0.0.0.0:8201"
+      tls_cert_file = "/tls/openbao.crt"
+      tls_key_file = "/tls/openbao.key"
+      tls_client_ca_file = "/tls/ca.crt"
+    }
+
+    storage "inmem" {}
+
+    # Disable UI in dev for simpler container
+    # ui = true
+
+    # Dev license (required for some features)
+    # license_path = "/vault/config/vault.hclic"
+---
+apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: openbao
@@ -50,6 +78,7 @@ spec:
             - server
             - -dev
             - -dev-listen-address=0.0.0.0:8200
+            - -config=/config/openbao.hcl
           ports:
             - containerPort: 8200
               name: https
@@ -81,10 +110,16 @@ spec:
             - name: openbao-tls
               mountPath: /tls
               readOnly: true
+            - name: openbao-config
+              mountPath: /config
+              readOnly: true
       volumes:
         - name: openbao-tls
           secret:
             secretName: openbao-tls
+        - name: openbao-config
+          configMap:
+            name: openbao-config
 ---
 apiVersion: v1
 kind: Service
@@ -98,6 +133,6 @@ spec:
       name: https
     - port: 8201
       targetPort: 8201
-      name: http-rep
+      name: https-rep
   selector:
     app: openbao
