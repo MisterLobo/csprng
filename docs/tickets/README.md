@@ -36,3 +36,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-028](TKT-028-hexagonal-architecture.md)            | Should we adopt hexagonal architecture?            | research | architecture, research, docs    | done        |
 | [TKT-029](TKT-029-key-hierarchy-auth-review.md)         | Key hierarchy for auth review                      | research | security, architecture, crypto  | done        |
 | [TKT-030](TKT-030-setup-local-helm-repos.md)            | Fix setup-local missing nats/openbao helm repos    | bugfix   | devops, dx                      | done        |
+| [TKT-031](TKT-031-tilt-managed-dev.md)                  | Dev servers run via Tilt infra mode                | feature  | devops, dx                      | done        |
