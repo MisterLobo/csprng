@@ -26,7 +26,6 @@ metadata:
     app: postgres
 spec:
   replicas: 1
-  serviceAccountName: default
   selector:
     matchLabels:
       app: postgres
@@ -36,6 +35,7 @@ spec:
         environment: dev
         app: postgres
     spec:
+      serviceAccountName: default
       # Init container waits for the TLS secret before postgres starts.
       # Without this, the pod crashes and enters CrashLoopBackoff if
       # tilt up is run without running generate-certs.sh first.
