@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+#
+# apps/core/scripts/dev.sh — run csprng-core natively on the host.
+#
+# Go service (HTTP PORT 8080, gRPC GRPC_PORT 50051): go run ./cmd/core
+# Health endpoint: http://localhost:8080/healthz (no other service has one yet).
+# Live-reload alternative: cd apps/core && air -c .air.toml
+#
+# Usage:
+#   apps/core/scripts/dev.sh [--help]
+#
+# Runnable from any CWD (resolves its own APP_DIR and cds there before go run).
+# Env defaults are localhost port-forwards; override by exporting before running.
+# No sudo, no secrets, no hardcoded K8s names.
+
+set -euo pipefail
+
+APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REPO_ROOT="$(cd "$APP_DIR/../.." && pwd)"
+cd "$APP_DIR"
+
+usage() {
+  cat <<'EOF'
+Usage: apps/core/scripts/dev.sh [--help]
+
+Run csprng-core natively (go run ./cmd/core, CWD apps/core).
+
+Env (localhost defaults, override by exporting before running):
+  DATABASE_URL=postgres://csprng:csprng@localhost:5432/csprng
+  NATS_URL=nats://localhost:4222
+  OPENBAO_ADDR=http://localhost:8200
+  VALKEY_ADDR=localhost:6379
+  OTEL_EXPORTER_OTLP_ENDPOINT=localhost:4317 (scheme-less, see note below)
+  OTEL_SERVICE_NAME=csprng-core
+  PORT=8080
+  GRPC_PORT=50051
+
+Notes:
+  - Health endpoint: http://localhost:8080/healthz
+  - Live-reload alternative: cd apps/core && air -c .air.toml
+
+Options:
+  -h, --help  Show this help and exit.
+EOF
+}
+
+case "${1:-}" in
+  -h|--help)
+    usage
+    exit 0
+    ;;
+  "")
+    ;;
+  *)
+    printf 'dev.sh [core]: unknown argument %q (see --help)\n' "$1" >&2
+    exit 2
+    ;;
+esac
+
+# --- Shared env defaults (localhost port-forwards; override via environment) ---
+: "${DATABASE_URL:=postgres://csprng:csprng@localhost:5432/csprng}"
+: "${NATS_URL:=nats://localhost:4222}"
+: "${OPENBAO_ADDR:=http://localhost:8200}"
+: "${VALKEY_ADDR:=localhost:6379}"
+# NOTE: OTEL endpoint must stay scheme-less (host:port) — server.go uses
+# otlptracegrpc WithEndpoint, which does not accept a URL scheme.
+: "${OTEL_EXPORTER_OTLP_ENDPOINT:=localhost:4317}"
+: "${OTEL_SERVICE_NAME:=csprng-core}"
+: "${PORT:=8080}"
+: "${GRPC_PORT:=50051}"
+export DATABASE_URL NATS_URL OPENBAO_ADDR VALKEY_ADDR
+export OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
+export PORT GRPC_PORT
+
+# --- Prerequisite check (best-effort version, hard fail on missing binary) ---
+if ! command -v go >/dev/null 2>&1; then
+  printf 'dev.sh [core]: missing required tool %q (%s)\n' "go" "install go >= 1.25 (see apps/core/go.mod)" >&2
+  printf 'dev.sh [core]: missing prerequisites (no sudo-install attempted) — install the tool above and retry.\n' >&2
+  exit 1
+fi
+gov="$(go version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -n1 || true)"
+if [ -n "${gov:-}" ]; then
+  major="${gov%%.*}"
+  minor="$(printf '%s' "$gov" | cut -d. -f2)"
+  if [ "$major" -lt 1 ] || { [ "$major" -eq 1 ] && [ "${minor:-0}" -lt 25 ]; }; then
+    printf 'dev.sh [core]: warning: go %s < required 1.25 (best-effort check)\n' "$gov" >&2
+  fi
+fi
+
+exec go run ./cmd/core

@@ -1,9 +1,25 @@
 #!/usr/bin/env bash
 #
-# dev-native.sh — run app dev servers natively on the host.
+# dev-native.sh — thin orchestrator for native app dev servers.
 #
 # Complements `Tiltfile --mode=infra` (infra runs in k8s, apps run on host).
-# Env defaults mirror the Tiltfile native-dev-info block (localhost port-forwards).
+# Each service delegates to its per-app script (single source of truth for the
+# service command, env defaults, and prereq checks — each is runnable standalone):
+#   gateway → apps/gateway/scripts/dev.sh
+#   web     → apps/web/scripts/dev.sh
+#   core    → apps/core/scripts/dev.sh
+#   signal  → apps/signal/scripts/dev.sh
+#   ai      → apps/ai/scripts/dev.sh
+#   ops     → apps/ops/scripts/dev.sh
+#
+# This script only parses args, exports shared env defaults, and supervises the
+# per-app scripts (background each with prefixed logs, trap cleanup, wait).
+#
+# Env contract: root exports shared localhost defaults (override by exporting
+# before running); per-app scripts repeat the same defaults as `:=` fallbacks.
+# Exception: core is pinned to a scheme-less OTEL_EXPORTER_OTLP_ENDPOINT
+# (localhost:4317) — server.go uses otlptracegrpc WithEndpoint, which does not
+# accept a URL scheme.
 #
 # Usage:
 #   ./scripts/dev-native.sh [OPTIONS] [gateway web core signal ai ops]
@@ -14,13 +30,6 @@
 #   ./scripts/dev-native.sh --no-web core    # all except web (plus explicit core)
 #   ./scripts/dev-native.sh --list           # list services and exit
 #
-# Native commands (verified):
-#   gateway: npx nx run gateway:serve        (Nest, PORT||3000, prefix /api)
-#   web:     npx nx run @csprng/web:dev      (next dev, port 3000)
-#   core:    go run ./cmd/core               (CWD apps/core; live-reload alt: air -c .air.toml)
-#   signal:  cargo run --bin csprng-signal   (CWD apps/signal)
-#   ai:      python3 -m src                  (CWD apps/ai; BROKEN today — no entrypoint)
-#   ops:     dotnet run --project CsPrng.Ops.csproj (CWD apps/ops)
 
 set -euo pipefail
 
@@ -35,19 +44,21 @@ usage() {
 Usage: scripts/dev-native.sh [OPTIONS] [SERVICE...]
 
 Run app dev servers natively on host (infra stays in k8s via Tilt infra mode).
+Each service delegates to its per-app script (see list below).
 
 Services (default: all):
-  gateway   Nest API            (PORT 3001)  npx nx run gateway:serve
-  web       Next.js frontend    (PORT 3000)  npx nx run @csprng/web:dev
-  core      Go service          (PORT 8080, GRPC_PORT 50051)  go run ./cmd/core
-  signal    Rust service        (PORT 8081, placeholder)      cargo run --bin csprng-signal
-  ai        Python service      (PORT 8082, placeholder)      python3 -m src
-  ops       .NET service        (PORT 8083, placeholder)      dotnet run --project CsPrng.Ops.csproj
+  gateway   Nest API            (PORT 3001)  apps/gateway/scripts/dev.sh
+  web       Next.js frontend    (PORT 3000)  apps/web/scripts/dev.sh
+  core      Go service          (PORT 8080, GRPC_PORT 50051)  apps/core/scripts/dev.sh
+  signal    Rust service        (PORT 8081, placeholder)      apps/signal/scripts/dev.sh
+  ai        Python service      (PORT 8082, placeholder)      apps/ai/scripts/dev.sh
+  ops       .NET service        (PORT 8083, placeholder)      apps/ops/scripts/dev.sh
 
 Options:
   -h, --help      Show this help and exit.
   --list          List services with ports and exit.
-  --strict        Exit non-zero when ai has no entrypoint (default: skip with message).
+  --strict        Forward --strict to the ai per-app script (exit non-zero when
+                  ai has no entrypoint; default: skip with message).
   --no-<service>  Exclude a service (e.g. --no-web). May be repeated.
 
 Env (localhost defaults, override by exporting before running):
@@ -61,23 +72,28 @@ Env (localhost defaults, override by exporting before running):
 Notes:
   - Gateway is offset to PORT=3001 so web keeps 3000 (Playwright baseURL expects 3000).
   - Core health endpoint is /healthz; other services have no health endpoint yet.
+  - Core OTEL endpoint stays scheme-less (host:port) — server.go uses
+    otlptracegrpc WithEndpoint, which does not accept a URL scheme.
   - Core live-reload alternative: cd apps/core && air -c .air.toml
   - ai is skipped unless apps/ai/src/__main__.py exists (see --strict).
+  - Per-app scripts are runnable standalone, e.g. apps/core/scripts/dev.sh.
 EOF
 }
 
 list_services() {
   cat <<'EOF'
-gateway  PORT=3001  npx nx run gateway:serve
-web      PORT=3000  npx nx run @csprng/web:dev
-core     PORT=8080 GRPC_PORT=50051  go run ./cmd/core (CWD apps/core)
-signal   PORT=8081  cargo run --bin csprng-signal (CWD apps/signal)
-ai       PORT=8082  python3 -m src (CWD apps/ai)
-ops      PORT=8083  dotnet run --project CsPrng.Ops.csproj (CWD apps/ops)
+gateway  PORT=3001  apps/gateway/scripts/dev.sh
+web      PORT=3000  apps/web/scripts/dev.sh
+core     PORT=8080 GRPC_PORT=50051  apps/core/scripts/dev.sh
+signal   PORT=8081  apps/signal/scripts/dev.sh (placeholder)
+ai       PORT=8082  apps/ai/scripts/dev.sh (placeholder)
+ops      PORT=8083  apps/ops/scripts/dev.sh (placeholder)
 EOF
 }
 
 # --- Shared env defaults (localhost port-forwards; override via environment) ---
+# Exported here so every per-app script inherits them; each per-app script also
+# declares the same values as `:=` fallbacks for standalone runs.
 : "${DATABASE_URL:=postgres://csprng:csprng@localhost:5432/csprng}"
 : "${NATS_URL:=nats://localhost:4222}"
 : "${OPENBAO_ADDR:=http://localhost:8200}"
@@ -85,120 +101,16 @@ EOF
 : "${OTEL_EXPORTER_OTLP_ENDPOINT:=http://localhost:4317}"
 export DATABASE_URL NATS_URL OPENBAO_ADDR VALKEY_ADDR OTEL_EXPORTER_OTLP_ENDPOINT
 
-# --- Prerequisite checks (best-effort versions, hard fail on missing binary) ---
-need_cmd() {
-  local svc="$1" bin="$2" hint="$3"
-  if ! command -v "$bin" >/dev/null 2>&1; then
-    printf 'dev-native: [%s] missing required tool %q (%s)\n' "$svc" "$bin" "$hint" >&2
-    return 1
-  fi
-  return 0
-}
-
-check_prereqs() {
-  local svc missing=0
-  for svc in "$@"; do
-    case "$svc" in
-      gateway|web)
-        need_cmd "$svc" "node" "install nodejs" || missing=1
-        need_cmd "$svc" "npx" "install nodejs" || missing=1
-        ;;
-      core)
-        if need_cmd "$svc" "go" "install go >= 1.25 (see apps/core/go.mod)"; then
-          local gov
-          gov="$(go version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -n1 || true)"
-          if [ -n "${gov:-}" ]; then
-            local major minor
-            major="${gov%%.*}"
-            minor="$(printf '%s' "$gov" | cut -d. -f2)"
-            if [ "$major" -lt 1 ] || { [ "$major" -eq 1 ] && [ "${minor:-0}" -lt 25 ]; }; then
-              printf 'dev-native: [core] warning: go %s < required 1.25 (best-effort check)\n' "$gov" >&2
-            fi
-          fi
-        else
-          missing=1
-        fi
-        ;;
-      signal)
-        if need_cmd "$svc" "cargo" "install stable Rust (edition2024-capable)"; then
-          cargo --version >/dev/null 2>&1 || printf 'dev-native: [signal] warning: `cargo --version` failed (best-effort check)\n' >&2
-        else
-          missing=1
-        fi
-        ;;
-      ai)
-        need_cmd "$svc" "python3" "install python3" || missing=1
-        ;;
-      ops)
-        if need_cmd "$svc" "dotnet" "install .NET SDK (net10.0)"; then
-          dotnet --list-sdks >/dev/null 2>&1 || printf 'dev-native: [ops] warning: `dotnet --list-sdks` failed (best-effort check)\n' >&2
-        else
-          missing=1
-        fi
-        ;;
-    esac
-  done
-  if [ "$missing" -ne 0 ]; then
-    printf 'dev-native: missing prerequisites (no sudo-install attempted) — install the tools above and retry.\n' >&2
-    return 1
-  fi
-}
-
-# --- Service runners (each blocks; caller backgrounds them) ---
-run_gateway() {
-  PORT=3001 \
-  OTEL_SERVICE_NAME=csprng-gateway \
-    npx nx run gateway:serve
-}
-
-run_web() {
-  PORT=3000 \
-  OTEL_SERVICE_NAME=csprng-web \
-    npx nx run @csprng/web:dev
-}
-
-run_core() {
-  # NOTE: OTEL endpoint must stay scheme-less (host:port) — server.go uses
-  # otlptracegrpc WithEndpoint, which does not accept a URL scheme.
-  # Live-reload alternative: cd apps/core && air -c .air.toml
-  cd apps/core
-  PORT=8080 \
-  GRPC_PORT=50051 \
-  OTEL_EXPORTER_OTLP_ENDPOINT=localhost:4317 \
-  OTEL_SERVICE_NAME=csprng-core \
-    go run ./cmd/core
-}
-
-run_signal() {
-  # NOTE: PORT is a placeholder today — the app ignores it.
-  cd apps/signal
-  PORT=8081 \
-  OTEL_SERVICE_NAME=csprng-signal \
-    cargo run --bin csprng-signal
-}
-
-run_ai() {
-  if [ ! -f apps/ai/src/__main__.py ]; then
-    printf 'dev-native: ai has no entrypoint yet (src/__main__.py missing) — skipping\n'
-    if [ "$STRICT" -eq 1 ]; then
-      return 1
-    fi
-    return 0
-  fi
-  # NOTE: PORT is a placeholder until a real server lands.
-  cd apps/ai
-  PORT=8082 \
-  OTEL_SERVICE_NAME=csprng-ai \
-    python3 -m src
-}
-
-run_ops() {
-  # NOTE: PORT is a placeholder until a real server lands.
-  cd apps/ops
-  PORT=8083 \
-  ASPNETCORE_URLS=http://localhost:8083 \
-  OTEL_SERVICE_NAME=csprng-ops \
-    dotnet run --project CsPrng.Ops.csproj
+# --- Service → per-app script mapping (commands live in the per-app scripts) ---
+service_script() {
+  case "$1" in
+    gateway) printf 'apps/gateway/scripts/dev.sh' ;;
+    web)     printf 'apps/web/scripts/dev.sh' ;;
+    core)    printf 'apps/core/scripts/dev.sh' ;;
+    signal)  printf 'apps/signal/scripts/dev.sh' ;;
+    ai)      printf 'apps/ai/scripts/dev.sh' ;;
+    ops)     printf 'apps/ops/scripts/dev.sh' ;;
+  esac
 }
 
 # --- Arg parsing ---
@@ -273,9 +185,7 @@ if [ "${#SELECTED[@]}" -eq 0 ]; then
   exit 2
 fi
 
-check_prereqs "${SELECTED[@]}"
-
-# --- Supervision: background each service with prefixed logs; kill all on exit ---
+# --- Supervision: background each per-app script with prefixed logs; kill all on exit ---
 PIDS=()
 
 cleanup() {
@@ -288,16 +198,33 @@ trap cleanup EXIT INT TERM
 
 start_service() {
   local svc="$1"
+  local script
+  script="$(service_script "$svc")"
+  local svc_args=()
+  # --strict is only meaningful to ai; other per-app scripts accept no flags,
+  # so forward it exclusively to the ai per-app script.
+  if [ "$svc" = "ai" ] && [ "$STRICT" -eq 1 ]; then
+    svc_args=(--strict)
+  fi
   printf 'dev-native: starting %s\n' "$svc"
-  # ai-skip must not kill the whole script: run_ai returns 0 on skip (unless --strict).
+  # ai-skip must not kill the whole script: the ai per-app script exits 0 on
+  # skip (unless --strict), so run it in the foreground and don't supervise it.
   if [ "$svc" = "ai" ] && [ ! -f apps/ai/src/__main__.py ]; then
-    run_ai || exit "$?"
+    "$script" "${svc_args[@]}" || exit "$?"
     return 0
   fi
   # Stream output with a per-service prefix.
-  "run_${svc}" 2>&1 | while IFS= read -r line; do
-    printf '[%s] %s\n' "$svc" "$line"
-  done &
+  if [ "$svc" = "core" ]; then
+    # Core OTEL endpoint must stay scheme-less (see header).
+    OTEL_EXPORTER_OTLP_ENDPOINT=localhost:4317 \
+      "$script" "${svc_args[@]}" 2>&1 | while IFS= read -r line; do
+      printf '[%s] %s\n' "$svc" "$line"
+    done &
+  else
+    "$script" "${svc_args[@]}" 2>&1 | while IFS= read -r line; do
+      printf '[%s] %s\n' "$svc" "$line"
+    done &
+  fi
   PIDS+=("$!")
 }
 
