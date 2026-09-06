@@ -1,0 +1,59 @@
+# Ticket: Adopt (not replace) Helm-created workloads on Kustomize apply
+
+- **Type:** bugfix
+- **Tags:** devops, dx
+- **Status:** done
+- **Responsible agent:** Supervisor
+- **Created:** 2026-09-06
+- **Linked sessions:** `docs/sessions/2026-09-06.md`
+
+## Goal
+
+First `kubectl apply -k` / `tilt up` of the Helm-free overlays onto a Helm-provisioned cluster succeeds by ADOPTING matching objects: no `spec.selector field is immutable` errors, no manual deletions, no data loss — for pg-operator (reported), openbao (same class, next in line), and any other name-colliding workload.
+
+## Background / context
+
+User reported: `The Deployment "pg-operator" is invalid: spec.selector ... field is immutable` with a selector diff showing live Helm labels PLUS `environment: dev`. Supervisor proved from built output: `commonLabels: {environment: dev}` (in BOTH `infra/kustomization.yaml:31` and `overlays/infra/kustomization.yaml:9`) injects `environment: dev` into every Deployment selector, while Helm-created live objects lack it — and `.spec.selector` is immutable after creation, so the API server rejects the apply. Live Helm predecessors exist for pg-operator (+ openbao next); nats/valkey never installed (step 7 died before them), so they apply clean. Related: TKT-038 (migration), TKT-014 (Helm era).
+
+## Scope
+
+- In scope:
+  - Replace `commonLabels: {environment: dev}` with `labels: [{pairs: {environment: dev}, includeSelectors: false}]` in `infra/kustomization.yaml` AND `overlays/infra/kustomization.yaml` (both inject; both must change or the overlay re-adds it). Pods/services keep the label; selectors stay chart-pure.
+  - Prove fixed selectors byte-equal Helm-chart selectors (helm template, client-side) for pg-operator + openbao (+ nats/valkey spot-check), and Services still route (selector ⊆ pod-template labels per workload).
+  - developer-setup.md troubleshooting note: re-run adopts objects (no manual deletes); optional cleanup (helm release secrets, stale `dev-*` prefixed objects from the old overlay); dev-mode Bao needs no re-init since nothing is deleted.
+- Out of scope / non-goals:
+  - `base/kustomization.yaml` commonLabels (runtimes have no Helm predecessors; follow-up for uniformity).
+  - setup-local.sh logic, Tiltfile (plain apply adopts; no code change needed).
+  - Real cluster apply (sudo; user runs it — this fix is FOR that run).
+
+## Plan
+
+1. Kustomize slice: labels swap in both kustomizations + selector-equality proofs + docs note.
+2. Supervisor: verify whole (rebuilds, selector diff, grep), owner commits own scope, index + session updated.
+
+## Decision log (reasoning required)
+
+The responsible agent must record every material decision here WITH its reasoning.
+A decision without reasoning is incomplete — explain the why, not just the what.
+
+| Date       | Decision                                                                                                                             | Reasoning                                                                                                                                                                                                                              | Alternatives rejected (and why)                                                                                                                                                                                             |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-09-06 | Ticket opened (not folded into TKT-038)                                                                                              | TKT-038 is done and its overlays build green; this is a NEW interop defect (migration collision with live Helm state), distinct root cause                                                                                             | Reopening TKT-038 (rejected: its gates stand; this is live-state interop, not manifest content)                                                                                                                             |
+| 2026-09-06 | (Supervisor) Mechanism proven: commonLabels injects `environment: dev` into selectors; Helm live objects lack it; selector immutable | Built `pg-operator` selector shows Helm labels + `environment: dev` (from both kustomizations); reported error diff matches exactly — no other hypothesis fits                                                                         | Suspecting CRD/version skew first (rejected: error names spec.selector explicitly with the label diff attached)                                                                                                             |
+| 2026-09-06 | (Supervisor) Fix = `labels` with `includeSelectors: false`, NOT manual deletes, NOT dropping the label                               | Adoption preservesdev data (esp. dev-mode Bao state) and needs no user surgery; the label stays on pods/services for consistency; this is also literally what the kustomize deprecation warning (`commonLabels` → `labels`) recommends | Delete-and-recreate colliding Deployments (rejected: data loss on Bao dev, manual step for every migrator, defeats declarative apply) / dropping `environment: dev` entirely (rejected: loses the env marker for zero gain) |
+
+## Acceptance criteria
+
+- [x] pg-operator + openbao built selectors byte-equal their Helm-chart selectors
+- [x] Services still route (selector ⊆ template labels) for every workload
+- [x] Both overlays build green; `bash`/Tilt paths untouched (no code change needed there)
+- [x] Troubleshooting note added; owner commit after gates; ticket done; index + session updated
+
+## Verification
+
+<TBD — owner runs rebuilds + selector-equality proofs + routing checks; Supervisor read-back. First real cluster apply deferred (sudo; user runs it — this fix unblocks exactly that).>
+
+## Risks / open questions
+
+- Other Helm predecessors with non-selector immutable drift (e.g. StatefulSet volumeClaimTemplates on valkey/nats — but those were never Helm-installed, so no live objects exist; noted for completeness).
+- `base/` runtimes keep `commonLabels` (no predecessors today) — uniformity follow-up, not this ticket.

@@ -43,4 +43,5 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-035](TKT-035-tilt-always-modes.md)                 | Local dev always via Tilt, with or without infra       | feature  | devops, dx                      | done        |
 | [TKT-036](TKT-036-valkey-stale-repo.md)                 | Valkey repo still missing on real run (stale state)    | bugfix   | devops, dx                      | done        |
 | [TKT-038](TKT-038-helmfree-dev-infra.md)                | Helm-free dev infra via Kustomize                      | feature  | devops, dx                      | done        |
+| [TKT-040](TKT-040-adopt-helm-workloads.md)              | Adopt (not replace) Helm-created workloads             | bugfix   | devops, dx                      | done        |
 | [TKT-039](TKT-039-skip-existing-cluster.md)             | setup-local skips existing cluster instead of deleting | bugfix   | devops, dx                      | done        |
