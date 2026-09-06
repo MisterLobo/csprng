@@ -206,79 +206,9 @@ if mode == 'fullstack':
 # =============================================================================
 
 if mode == 'infra-only':
-    # --- Native apps on host (Tilt-supervised) ---
-    # Each serve_cmd delegates to its per-app script (single source of truth
-    # for the command, ports, and env defaults — see apps/*/scripts/dev.sh).
-    # Tilt runs serve_cmd from the Tiltfile dir, and every per-app script
-    # resolves its own APP_DIR/REPO_ROOT, so these relative paths are CWD-safe.
-    # No `deps=` file watches: air (core) / Next (web/gateway) / cargo / dotnet
-    # own in-tool reload, and a Tilt file-watch restart would fight them with
-    # double restarts — so reload stays inside the tools.
-    # resource_deps waits for data-plane infra (DB, NATS, Bao, Valkey) because
-    # app retry-against-absent-infra at boot is NOT established; observability
-    # (loki/tempo/mimir/grafana) is deliberately NOT a dep — telemetry is
-    # best-effort and must not gate app startup. (Mirrors the existing
-    # grafana <- mimir <- ... <- postgresql ordering pattern.)
-    # Readiness probe ONLY on core: /healthz:8080 is the only real native
-    # endpoint; signal/ai/ops bind nothing yet (placeholder PORTs) and
-    # gateway/web native health paths are unverified, so probes there would
-    # flap red forever. Placeholder links below are documentary until
-    # listeners land.
-    # ai has no entrypoint yet: its script exits 0-skip by default (NOT
-    # --strict), so the ai resource completes without failing `tilt up`.
-
-    print('infra-only mode: apps on host via per-app scripts (Tilt-supervised) — ' +
-          'gateway :3001, web :3000, core :8080/50051 (/healthz), ' +
-          'signal :8081*, ai :8082*, ops :8083* (*placeholder) | ' +
-          'Grafana http://localhost:3030')
-
-    _infra_deps = ['nats', 'openbao', 'valkey', 'postgres-forward']
-
-    local_resource(
-        'gateway',
-        serve_cmd='./apps/gateway/scripts/dev.sh',
-        labels=['apps'],
-        links=[link('http://localhost:3001', 'gateway :3001')],
-        resource_deps=_infra_deps,
-    )
-
-    local_resource(
-        'web',
-        serve_cmd='./apps/web/scripts/dev.sh',
-        labels=['apps'],
-        links=[link('http://localhost:3000', 'web :3000')],
-        resource_deps=_infra_deps,
-    )
-
-    local_resource(
-        'core',
-        serve_cmd='./apps/core/scripts/dev.sh',
-        labels=['apps'],
-        links=[link('http://localhost:8080', 'core :8080')],
-        readiness_probe=probe(http_get=http_get_action(8080, path='/healthz')),
-        resource_deps=_infra_deps,
-    )
-
-    local_resource(
-        'signal',
-        serve_cmd='./apps/signal/scripts/dev.sh',
-        labels=['apps'],
-        links=[link('http://localhost:8081', 'signal :8081*')],
-        resource_deps=_infra_deps,
-    )
-
-    local_resource(
-        'ai',
-        serve_cmd='./apps/ai/scripts/dev.sh',
-        labels=['apps'],
-        links=[link('http://localhost:8082', 'ai :8082*')],
-        resource_deps=_infra_deps,
-    )
-
-    local_resource(
-        'ops',
-        serve_cmd='./apps/ops/scripts/dev.sh',
-        labels=['apps'],
-        links=[link('http://localhost:8083', 'ops :8083*')],
-        resource_deps=_infra_deps,
-    )
+    # infra-only: Tilt manages infra in k8s only.
+    # Apps run natively on the host via their own per-app scripts
+    # (see apps/*/scripts/dev.sh), completely outside Tilt.
+    # Tilt watches the infra YAML and shows live status in the UI.
+    print('infra-only mode: Tilt managing infra in k8s only — ' +
+          'apps run on host via apps/*/scripts/dev.sh')
