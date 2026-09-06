@@ -13,8 +13,6 @@
         --color-gray-500: #64748b;
         --color-gray-400: #94a3b8;
         --color-gray-300: #cbd5e1;
-        --color-gray-200: #e2e8f0;
-        --color-gray-100: #f1f5f9;
         --color-primary-600: #3b82f6;
         --color-primary-700: #1d4ed8;
         --color-success-500: #10b981;
@@ -78,6 +76,15 @@
         to {
           opacity: 1;
           transform: scale(1);
+        }
+      }
+      @keyframes recordPulse {
+        0%,
+        100% {
+          opacity: 1;
+        }
+        50% {
+          opacity: 0.5;
         }
       }
 
@@ -157,6 +164,7 @@
       .topbar-center {
         display: flex;
         gap: 8px;
+        align-items: center;
       }
       .duration {
         font-size: 14px;
@@ -164,6 +172,23 @@
         background: rgba(255, 255, 255, 0.15);
         padding: 6px 12px;
         border-radius: 6px;
+      }
+      .recording-indicator {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px;
+        background: rgba(239, 68, 68, 0.2);
+        border-radius: 6px;
+        font-size: 12px;
+        color: var(--color-danger-500);
+      }
+      .recording-dot {
+        width: 8px;
+        height: 8px;
+        background: var(--color-danger-500);
+        border-radius: 50%;
+        animation: recordPulse 1s infinite;
       }
 
       .topbar-right {
@@ -472,6 +497,15 @@
         background: var(--color-primary-600);
         color: white;
       }
+      .control-btn.recording {
+        background: var(--color-danger-500);
+        color: white;
+        animation: recordPulse 1s infinite;
+      }
+      .control-btn.transcribing {
+        background: var(--color-success-600);
+        color: white;
+      }
 
       .control-group {
         display: flex;
@@ -523,6 +557,9 @@
       .toast.info {
         border-left: 4px solid var(--color-primary-600);
       }
+      .toast.warning {
+        border-left: 4px solid var(--color-danger-500);
+      }
 
       @media (max-width: 768px) {
         .video-area {
@@ -573,6 +610,10 @@
         </div>
         <div class="topbar-center">
           <span class="duration">12:34</span>
+          <div class="recording-indicator">
+            <span class="recording-dot"></span>
+            <span>00:45:22</span>
+          </div>
         </div>
         <div class="topbar-right">
           <div class="quality-indicator">
@@ -666,12 +707,29 @@
             <span class="control-label">Share</span>
           </div>
           <div class="control-item">
-            <button class="control-btn secondary" title="Workflow">📋</button>
+            <button class="control-btn active" title="Workflow">📋</button>
             <span class="control-label">Workflow</span>
           </div>
           <div class="control-item">
             <button class="control-btn secondary" title="Chat">💬</button>
             <span class="control-label">Chat</span>
+          </div>
+        </div>
+
+        <div class="control-divider"></div>
+
+        <div class="control-group">
+          <div class="control-item">
+            <button class="control-btn recording" title="Stop Recording">
+              ⏺
+            </button>
+            <span class="control-label">Stop Rec</span>
+          </div>
+          <div class="control-item">
+            <button class="control-btn transcribing" title="Transcript">
+              📝
+            </button>
+            <span class="control-label">Transcript</span>
           </div>
         </div>
 
@@ -684,9 +742,9 @@
       </div>
 
       <!-- Toast -->
-      <div class="toast success">
-        <span class="toast-icon">✓</span>
-        <span>Connected — Alice Chen joined</span>
+      <div class="toast warning">
+        <span class="toast-icon">⏺</span>
+        <span>Recording started — 45:22 elapsed</span>
       </div>
     </div>
   </body>

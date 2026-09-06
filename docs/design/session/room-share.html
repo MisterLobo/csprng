@@ -5,563 +5,565 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Live Session — Screen Share</title>
     <style>
-      :root {
-        --color-gray-900: #101828;
-        --color-gray-800: #1e293b;
-        --color-gray-700: #344054;
-        --color-gray-600: #475569;
-        --color-gray-500: #64748b;
-        --color-gray-400: #94a3b8;
-        --color-gray-300: #cbd5e1;
-        --color-primary-600: #3b82f6;
-        --color-primary-700: #1d4ed8;
-        --color-success-500: #10b981;
-        --color-success-600: #059669;
-        --color-danger-500: #ef4444;
-        --color-danger-600: #dc2626;
-        --color-warning-500: #f59e0b;
-      }
-
-      *,
-      *::before,
-      *::after {
-        box-sizing: border-box;
-        margin: 0;
-        padding: 0;
-      }
-
-      body {
-        font-family:
-          ui-sans-serif,
-          system-ui,
-          -apple-system,
-          BlinkMacSystemFont,
-          'Segoe UI',
-          Roboto,
-          'Helvetica Neue',
-          Arial,
-          sans-serif;
-        font-size: 14px;
-        line-height: 1.5;
-        color: white;
-        background: #000;
-        -webkit-font-smoothing: antialiased;
-        height: 100vh;
-        overflow: hidden;
-      }
-
-      @keyframes pulse {
-        0%,
-        100% {
-          opacity: 1;
+        :root {
+          --color-gray-900: #101828;
+          --color-gray-800: #1e293b;
+          --color-gray-700: #344054;
+          --color-gray-600: #475569;
+          --color-gray-500: #64748b;
+          --color-gray-400: #94a3b8;
+          --color-gray-300: #cbd5e1;
+          --color-primary-600: #3b82f6;
+          --color-primary-700: #1d4ed8;
+          --color-success-500: #10b981;
+          --color-success-600: #059669;
+          --color-danger-500: #ef4444;
+          --color-danger-600: #dc2626;
+          --color-warning-500: #f59e0b;
         }
-        50% {
-          opacity: 0.4;
+
+        *,
+        *::before,
+        *::after {
+          box-sizing: border-box;
+          margin: 0;
+          padding: 0;
         }
-      }
-      @keyframes ringPulse {
-        0%,
-        100% {
-          box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7);
+
+        body {
+          font-family:
+            ui-sans-serif,
+            system-ui,
+            -apple-system,
+            BlinkMacSystemFont,
+            'Segoe UI',
+            Roboto,
+            'Helvetica Neue',
+            Arial,
+            sans-serif;
+          font-size: 14px;
+          line-height: 1.5;
+          color: white;
+          background: #000;
+          -webkit-font-smoothing: antialiased;
+          height: 100vh;
+          overflow: hidden;
         }
-        50% {
-          box-shadow: 0 0 0 10px rgba(16, 185, 129, 0);
+
+        @keyframes pulse {
+          0%,
+          100% {
+            opacity: 1;
+          }
+          50% {
+            opacity: 0.4;
+          }
         }
-      }
+        @keyframes ringPulse {
+          0%,
+          100% {
+            box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7);
+          }
+          50% {
+            box-shadow: 0 0 0 10px rgba(16, 185, 129, 0);
+          }
+        }
 
-      .room {
-        display: flex;
-        flex-direction: column;
-        height: 100vh;
-      }
+        .room {
+          display: flex;
+          flex-direction: column;
+          height: 100vh;
+        }
 
-      /* Top Bar */
-      .topbar {
-        height: 56px;
-        background: linear-gradient(to bottom, rgba(0, 0, 0, 0.9), transparent);
-        position: absolute;
-        top: 0;
-        left: 0;
-        right: 0;
-        z-index: 20;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 0 20px;
-      }
-      .topbar-left {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-      }
-      .back-btn {
-        color: var(--color-gray-400);
-        font-size: 20px;
-        background: none;
-        border: none;
-        padding: 8px;
-        border-radius: 6px;
-        cursor: pointer;
-      }
-      .back-btn:hover {
-        background: rgba(255, 255, 255, 0.1);
-        color: white;
-      }
-      .call-info {
-        display: flex;
-        flex-direction: column;
-      }
-      .call-title {
-        font-size: 15px;
-        font-weight: 600;
-      }
-      .call-meta {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        font-size: 12px;
-        color: var(--color-gray-400);
-      }
-      .live-badge {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        padding: 2px 8px;
-        background: var(--color-success-500);
-        color: white;
-        border-radius: 9999px;
-        font-size: 10px;
-        font-weight: 600;
-        text-transform: uppercase;
-      }
-      .live-dot {
-        width: 6px;
-        height: 6px;
-        background: white;
-        border-radius: 50%;
-        animation: pulse 1.5s infinite;
-      }
-
-      .topbar-center {
-        display: flex;
-        gap: 8px;
-      }
-      .duration {
-        font-size: 14px;
-        font-family: monospace;
-        background: rgba(255, 255, 255, 0.15);
-        padding: 6px 12px;
-        border-radius: 6px;
-      }
-
-      .topbar-right {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-      }
-      .sharing-indicator {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        background: rgba(239, 68, 68, 0.2);
-        color: var(--color-danger-500);
-        padding: 6px 12px;
-        border-radius: 6px;
-        font-size: 12px;
-        font-weight: 500;
-      }
-      .btn {
-        padding: 8px 16px;
-        border-radius: 6px;
-        font-size: 13px;
-        font-weight: 500;
-        cursor: pointer;
-        border: none;
-        font-family: inherit;
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-      }
-      .btn-icon {
-        width: 36px;
-        height: 36px;
-        padding: 0;
-        border-radius: 50%;
-        justify-content: center;
-      }
-      .btn-ghost {
-        background: rgba(255, 255, 255, 0.1);
-        color: white;
-      }
-      .btn-ghost:hover {
-        background: rgba(255, 255, 255, 0.2);
-      }
-      .btn-danger {
-        background: var(--color-danger-500);
-        color: white;
-      }
-      .btn-danger:hover {
-        background: var(--color-danger-600);
-      }
-
-      /* Screen Share Layout */
-      .video-area {
-        flex: 1;
-        display: flex;
-        flex-direction: column;
-        padding: 72px 20px 100px;
-        gap: 16px;
-      }
-
-      /* Screen Content (Large) */
-      .screen-share {
-        flex: 1;
-        border-radius: 12px;
-        background: var(--color-gray-800);
-        position: relative;
-        overflow: hidden;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        min-height: 0;
-      }
-
-      .screen-placeholder {
-        position: absolute;
-        inset: 0;
-        background: linear-gradient(
-          135deg,
-          #1a1a2e 0%,
-          #16213e 50%,
-          #0f3460 100%
-        );
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 24px;
-      }
-      .screen-mock {
-        width: 90%;
-        max-width: 800px;
-        aspect-ratio: 16/9;
-        background: #252540;
-        border-radius: 8px;
-        border: 2px solid #3a3a5c;
-        display: flex;
-        flex-direction: column;
-        overflow: hidden;
-      }
-      .screen-mock-header {
-        height: 32px;
-        background: #1a1a2e;
-        display: flex;
-        align-items: center;
-        padding: 0 12px;
-        gap: 6px;
-      }
-      .screen-dot {
-        width: 10px;
-        height: 10px;
-        border-radius: 50%;
-      }
-      .screen-dot.red {
-        background: #ff5f56;
-      }
-      .screen-dot.yellow {
-        background: #ffbd2e;
-      }
-      .screen-dot.green {
-        background: #27c93f;
-      }
-      .screen-mock-content {
-        flex: 1;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-      }
-      .screen-mock-text {
-        color: var(--color-gray-400);
-        font-size: 14px;
-      }
-
-      .screen-label {
-        color: var(--color-gray-400);
-        font-size: 14px;
-        display: flex;
-        align-items: center;
-        gap: 8px;
-      }
-      .screen-icon {
-        font-size: 24px;
-      }
-
-      /* Annotation Toolbar */
-      .annotation-bar {
-        position: absolute;
-        bottom: 20px;
-        left: 50%;
-        transform: translateX(-50%);
-        background: rgba(0, 0, 0, 0.8);
-        backdrop-filter: blur(8px);
-        border-radius: 12px;
-        padding: 8px 16px;
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
-      }
-      .anno-btn {
-        width: 40px;
-        height: 40px;
-        border-radius: 8px;
-        border: none;
-        background: transparent;
-        color: var(--color-gray-400);
-        cursor: pointer;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 18px;
-      }
-      .anno-btn:hover {
-        background: rgba(255, 255, 255, 0.1);
-        color: white;
-      }
-      .anno-btn.active {
-        background: var(--color-primary-600);
-        color: white;
-      }
-      .anno-divider {
-        width: 1px;
-        height: 24px;
-        background: var(--color-gray-600);
-      }
-
-      /* Video Thumbnails (Bottom) */
-      .thumbnails {
-        display: flex;
-        gap: 12px;
-        justify-content: center;
-        padding: 0 40px;
-      }
-
-      .video-thumb {
-        width: 160px;
-        height: 100px;
-        border-radius: 10px;
-        background: var(--color-gray-800);
-        position: relative;
-        overflow: hidden;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        flex-shrink: 0;
-      }
-      .video-thumb.speaking {
-        box-shadow: 0 0 0 3px var(--color-success-500);
-      }
-      .video-thumb.main {
-        width: 200px;
-        height: 120px;
-      }
-
-      .thumb-avatar {
-        font-size: 28px;
-        font-weight: 600;
-        color: white;
-      }
-      .thumb-name {
-        position: absolute;
-        bottom: 6px;
-        left: 8px;
-        background: rgba(0, 0, 0, 0.6);
-        padding: 2px 8px;
-        border-radius: 4px;
-        font-size: 11px;
-        font-weight: 500;
-      }
-      .thumb-badge {
-        position: absolute;
-        top: 6px;
-        right: 6px;
-        background: var(--color-primary-600);
-        color: white;
-        padding: 2px 6px;
-        border-radius: 4px;
-        font-size: 9px;
-        font-weight: 600;
-        text-transform: uppercase;
-      }
-      .thumb-sharing {
-        position: absolute;
-        top: 6px;
-        right: 6px;
-        background: var(--color-danger-500);
-        color: white;
-        padding: 2px 6px;
-        border-radius: 4px;
-        font-size: 9px;
-        font-weight: 600;
-        display: flex;
-        align-items: center;
-        gap: 4px;
-      }
-      .thumb-mute {
-        position: absolute;
-        bottom: 6px;
-        right: 6px;
-        width: 20px;
-        height: 20px;
-        background: var(--color-danger-500);
-        border-radius: 50%;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 10px;
-      }
-
-      /* Controls Bar */
-      .controls {
-        height: 88px;
-        background: var(--color-gray-900);
-        border-top: 1px solid var(--color-gray-700);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 16px;
-        padding: 0 20px;
-        flex-shrink: 0;
-      }
-      .control-btn {
-        width: 56px;
-        height: 56px;
-        border-radius: 50%;
-        border: none;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 22px;
-        cursor: pointer;
-        transition:
-          background 0.2s,
-          transform 0.1s;
-      }
-      .control-btn:hover {
-        transform: scale(1.05);
-      }
-      .control-btn.primary {
-        background: var(--color-danger-500);
-        color: white;
-      }
-      .control-btn.primary:hover {
-        background: var(--color-danger-600);
-      }
-      .control-btn.secondary {
-        background: var(--color-gray-700);
-        color: white;
-      }
-      .control-btn.secondary:hover {
-        background: var(--color-gray-600);
-      }
-      .control-btn.active {
-        background: var(--color-primary-600);
-        color: white;
-      }
-      .control-btn.danger {
-        background: var(--color-gray-700);
-        color: white;
-      }
-      .control-btn.danger:hover {
-        background: var(--color-danger-600);
-      }
-
-      .control-group {
-        display: flex;
-        gap: 12px;
-        align-items: center;
-      }
-      .control-divider {
-        width: 1px;
-        height: 32px;
-        background: var(--color-gray-600);
-      }
-
-      .control-label {
-        font-size: 10px;
-        color: var(--color-gray-500);
-        text-align: center;
-        margin-top: 4px;
-      }
-      .control-item {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-      }
-
-      /* View Controls (Picture-in-Picture) */
-      .pip-controls {
-        position: absolute;
-        top: 72px;
-        right: 20px;
-        display: flex;
-        gap: 8px;
-      }
-      .pip-btn {
-        width: 40px;
-        height: 40px;
-        background: rgba(0, 0, 0, 0.6);
-        backdrop-filter: blur(4px);
-        border: none;
-        border-radius: 8px;
-        color: white;
-        cursor: pointer;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 16px;
-      }
-      .pip-btn:hover {
-        background: rgba(0, 0, 0, 0.8);
-      }
-
-      /* Stop Sharing Banner */
-      .stop-banner {
-        position: absolute;
-        top: 72px;
-        left: 50%;
-        transform: translateX(-50%);
-        background: var(--color-danger-500);
-        color: white;
-        padding: 10px 20px;
-        border-radius: 8px;
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        font-size: 14px;
-        font-weight: 500;
-        box-shadow: 0 4px 16px rgba(239, 68, 68, 0.4);
-        z-index: 15;
-      }
-
-      @media (max-width: 768px) {
-        .thumbnails {
-          overflow-x: auto;
-          justify-content: flex-start;
+        /* Top Bar */
+        .topbar {
+          height: 56px;
+          background: linear-gradient(to bottom, rgba(0, 0, 0, 0.9), transparent);
+          position: absolute;
+          top: 0;
+          left: 0;
+          right: 0;
+          z-index: 20;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
           padding: 0 20px;
         }
+        .topbar-left {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+        }
+        .back-btn {
+          color: var(--color-gray-400);
+          font-size: 20px;
+          background: none;
+          border: none;
+          padding: 8px;
+          border-radius: 6px;
+          cursor: pointer;
+        }
+        .back-btn:hover {
+          background: rgba(255, 255, 255, 0.1);
+          color: white;
+        }
+        .call-info {
+          display: flex;
+          flex-direction: column;
+        }
+        .call-title {
+          font-size: 15px;
+          font-weight: 600;
+        }
+        .call-meta {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          font-size: 12px;
+          color: var(--color-gray-400);
+        }
+        .live-badge {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          padding: 2px 8px;
+          background: var(--color-success-500);
+          color: white;
+          border-radius: 9999px;
+          font-size: 10px;
+          font-weight: 600;
+          text-transform: uppercase;
+        }
+        .live-dot {
+          width: 6px;
+          height: 6px;
+          background: white;
+          border-radius: 50%;
+          animation: pulse 1.5s infinite;
+        }
+
+        .topbar-center {
+          display: flex;
+          gap: 8px;
+        }
+        .duration {
+          font-size: 14px;
+          font-family: monospace;
+          background: rgba(255, 255, 255, 0.15);
+          padding: 6px 12px;
+          border-radius: 6px;
+        }
+
+        .topbar-right {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+        }
+        .sharing-indicator {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          background: rgba(239, 68, 68, 0.2);
+          color: var(--color-danger-500);
+          padding: 6px 12px;
+          border-radius: 6px;
+          font-size: 12px;
+          font-weight: 500;
+        }
+        .btn {
+          padding: 8px 16px;
+          border-radius: 6px;
+          font-size: 13px;
+          font-weight: 500;
+          cursor: pointer;
+          border: none;
+          font-family: inherit;
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+        }
+        .btn-icon {
+          width: 36px;
+          height: 36px;
+          padding: 0;
+          border-radius: 50%;
+          justify-content: center;
+        }
+        .btn-ghost {
+          background: rgba(255, 255, 255, 0.1);
+          color: white;
+        }
+        .btn-ghost:hover {
+          background: rgba(255, 255, 255, 0.2);
+        }
+        .btn-danger {
+          background: var(--color-danger-500);
+          color: white;
+        }
+        .btn-danger:hover {
+          background: var(--color-danger-600);
+        }
+
+        /* Screen Share Layout */
+        .video-area {
+          flex: 1;
+          display: flex;
+          flex-direction: column;
+          padding: 72px 20px 100px;
+          gap: 16px;
+        }
+
+        /* Screen Content (Large) */
+        .screen-share {
+          flex: 1;
+          border-radius: 12px;
+          background: var(--color-gray-800);
+          position: relative;
+          overflow: hidden;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          min-height: 0;
+        }
+
+        .screen-placeholder {
+          position: absolute;
+          inset: 0;
+          background: linear-gradient(
+            135deg,
+            #1a1a2e 0%,
+            #16213e 50%,
+            #0f3460 100%
+          );
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          gap: 24px;
+        }
+        .screen-mock {
+          width: 90%;
+          max-width: 800px;
+          aspect-ratio: 16/9;
+          background: #252540;
+          border-radius: 8px;
+          border: 2px solid #3a3a5c;
+          display: flex;
+          flex-direction: column;
+          overflow: hidden;
+        }
+        .screen-mock-header {
+          height: 32px;
+          background: #1a1a2e;
+          display: flex;
+          align-items: center;
+          padding: 0 12px;
+          gap: 6px;
+        }
+        .screen-dot {
+          width: 10px;
+          height: 10px;
+          border-radius: 50%;
+        }
+        .screen-dot.red {
+          background: #ff5f56;
+        }
+        .screen-dot.yellow {
+          background: #ffbd2e;
+        }
+        .screen-dot.green {
+          background: #27c93f;
+        }
+        .screen-mock-content {
+          flex: 1;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+        }
+        .screen-mock-text {
+          color: var(--color-gray-400);
+          font-size: 14px;
+        }
+
+        .screen-label {
+          color: var(--color-gray-400);
+          font-size: 14px;
+          display: flex;
+          align-items: center;
+          gap: 8px;
+        }
+        .screen-icon {
+          font-size: 24px;
+        }
+
+        /* Annotation Toolbar */
+        .annotation-bar {
+          position: absolute;
+          bottom: 20px;
+          left: 50%;
+          transform: translateX(-50%);
+          background: rgba(0, 0, 0, 0.8);
+          backdrop-filter: blur(8px);
+          border-radius: 12px;
+          padding: 8px 16px;
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+        }
+        .anno-btn {
+          width: 40px;
+          height: 40px;
+          border-radius: 8px;
+          border: none;
+          background: transparent;
+          color: var(--color-gray-400);
+          cursor: pointer;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          font-size: 18px;
+        }
+        .anno-btn:hover {
+          background: rgba(255, 255, 255, 0.1);
+          color: white;
+        }
+        .anno-btn.active {
+          background: var(--color-primary-600);
+          color: white;
+        }
+        .anno-divider {
+          width: 1px;
+          height: 24px;
+          background: var(--color-gray-600);
+        }
+
+        /* Video Thumbnails (Bottom) */
+        .thumbnails {
+          display: flex;
+          gap: 12px;
+          justify-content: center;
+          padding: 0 40px;
+        }
+
         .video-thumb {
-          width: 120px;
-          height: 80px;
+          width: 160px;
+          height: 100px;
+          border-radius: 10px;
+          background: var(--color-gray-800);
+          position: relative;
+          overflow: hidden;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          flex-shrink: 0;
+        }
+        .video-thumb.speaking {
+          box-shadow: 0 0 0 3px var(--color-success-500);
         }
         .video-thumb.main {
-          width: 140px;
-          height: 90px;
+          width: 200px;
+          height: 120px;
         }
-        .annotation-bar {
-          display: none;
+
+        .thumb-avatar {
+          font-size: 28px;
+          font-weight: 600;
+          color: white;
         }
-      }
+        .thumb-name {
+          position: absolute;
+          bottom: 6px;
+          left: 8px;
+          background: rgba(0, 0, 0, 0.6);
+          padding: 2px 8px;
+          border-radius: 4px;
+          font-size: 11px;
+          font-weight: 500;
+        }
+        .thumb-badge {
+          position: absolute;
+          top: 6px;
+          right: 6px;
+          background: var(--color-primary-600);
+          color: white;
+          padding: 2px 6px;
+          border-radius: 4px;
+          font-size: 9px;
+          font-weight: 600;
+          text-transform: uppercase;
+        }
+        .thumb-sharing {
+          position: absolute;
+          top: 6px;
+          right: 6px;
+          background: var(--color-danger-500);
+          color: white;
+          padding: 2px 6px;
+          border-radius: 4px;
+          font-size: 9px;
+          font-weight: 600;
+          display: flex;
+          align-items: center;
+          gap: 4px;
+        }
+        .thumb-mute {
+          position: absolute;
+          bottom: 6px;
+          right: 6px;
+          width: 20px;
+          height: 20px;
+          background: var(--color-danger-500);
+          border-radius: 50%;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          font-size: 10px;
+        }
+
+        /* Controls Bar */
+        .controls {
+          height: 88px;
+          background: var(--color-gray-900);
+          border-top: 1px solid var(--color-gray-700);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 16px;
+          padding: 0 20px;
+          flex-shrink: 0;
+        }
+        .control-btn {
+          width: 56px;
+          height: 56px;
+          border-radius: 50%;
+          border: none;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          font-size: 22px;
+          cursor: pointer;
+          transition:
+            background 0.2s,
+            transform 0.1s;
+        }
+        .control-btn:hover {
+          transform: scale(1.05);
+        }
+        .control-btn.primary {
+          background: var(--color-danger-500);
+          color: white;
+        }
+        .control-btn.primary:hover {
+          background: var(--color-danger-600);
+        }
+        .control-btn.secondary {
+          background: var(--color-gray-700);
+          color: white;
+        }
+        .control-btn.secondary:hover {
+          background: var(--color-gray-600);
+        }
+        .control-btn.active {
+          background: var(--color-primary-600);
+          color: white;
+        }
+        .control-btn.danger {
+          background: var(--color-gray-700);
+          color: white;
+        }
+        .control-btn.danger:hover {
+          background: var(--color-danger-600);
+        }
+
+        .control-group {
+          display: flex;
+          gap: 12px;
+          align-items: center;
+        }
+        .control-divider {
+          width: 1px;
+          height: 32px;
+          background: var(--color-gray-600);
+        }
+
+        .control-label {
+          font-size: 10px;
+          color: var(--color-gray-500);
+          text-align: center;
+          margin-top: 4px;
+        }
+        .control-item {
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+        }
+
+        /* View Controls (Picture-in-Picture) */
+        .pip-controls {
+          position: absolute;
+          top: 72px;
+          right: 20px;
+          display: flex;
+          gap: 8px;
+        }
+        .pip-btn {
+          width: 40px;
+          height: 40px;
+          background: rgba(0, 0, 0, 0.6);
+          backdrop-filter: blur(4px);
+          border: none;
+          border-radius: 8px;
+          color: white;
+          cursor: pointer;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          font-size: 16px;
+        }
+        .pip-btn:hover {
+          background: rgba(0, 0, 0, 0.8);
+        }
+
+        /* Stop Sharing Banner */
+        .stop-banner {
+          position: absolute;
+          top: 72px;
+          left: 50%;
+          transform: translateX(-50%);
+          background: var(--color-danger-500);
+          color: white;
+          padding: 10px 20px;
+          border-radius: 8px;
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          font-size: 14px;
+          font-weight: 500;
+          box-shadow: 0 4px 16px rgba(239, 68, 68, 0.4);
+          z-index: 15;
+        }
+
+        .control-btn.recording { background: var(--color-danger-500); color: white; animation: recordPulse 1s infinite; }
+      .control-btn.transcribing { background: var(--color-success-600); color: white; }
+      @keyframes recordPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+          .thumbnails {
+            overflow-x: auto;
+            justify-content: flex-start;
+            padding: 0 20px;
+          }
+          .video-thumb {
+            width: 120px;
+            height: 80px;
+          }
+          .video-thumb.main {
+            width: 140px;
+            height: 90px;
+          }
+          .annotation-bar {
+            display: none;
+          }
+        }
     </style>
   </head>
   <body>
@@ -699,6 +701,19 @@
           <div class="control-item">
             <button class="control-btn secondary" title="Chat">💬</button>
             <span class="control-label">Chat</span>
+          </div>
+        </div>
+
+        <div class="control-divider"></div>
+
+        <div class="control-group">
+          <div class="control-item">
+            <button class="control-btn secondary" title="Record">⏺</button>
+            <span class="control-label">Record</span>
+          </div>
+          <div class="control-item">
+            <button class="control-btn secondary" title="Transcript">📝</button>
+            <span class="control-label">Transcript</span>
           </div>
         </div>
 
