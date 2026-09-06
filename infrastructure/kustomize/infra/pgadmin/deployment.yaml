@@ -1,0 +1,170 @@
+# pgAdmin 4 — web-based PostgreSQL management UI for dev.
+# Connects to postgres over TLS using the postgres-tls mounted certs.
+# Access via Tilt port-forward or service clusterIP:80.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pgadmin-data
+  namespace: csprng
+  labels:
+    app: pgadmin
+    environment: dev
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 128Mi
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: pgadmin-secret
+  namespace: csprng
+  labels:
+    app: pgadmin
+    environment: dev
+type: Opaque
+stringData:
+  PGADMIN_DEFAULT_EMAIL: pgadmin@csprng.dev
+  PGADMIN_DEFAULT_PASSWORD: csprng-dev-pgadmin
+---
+# Pre-configured server list — pgAdmin reads this on startup.
+# Host uses the kubernetes service DNS so pgAdmin can reach postgres from its pod.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pgadmin-servers-json
+  namespace: csprng
+  labels:
+    app: pgadmin
+    environment: dev
+data:
+  servers.json: |
+    {
+      "Servers": {
+        "1": {
+          "Name": "csprng Postgres",
+          "Group": "Servers",
+          "Host": "postgres.csprng.svc.cluster.local",
+          "Port": 5432,
+          "MaintenanceDB": "postgres",
+          "Username": "csprng",
+          "SSLMode": "require",
+          "SSLCert": "/tls/postgres.crt",
+          "SSLKey": "/tls/postgres.key",
+          "SSLRootCert": "/tls/ca.crt"
+        }
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pgadmin
+  namespace: csprng
+  labels:
+    app: pgadmin
+    environment: dev
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: pgadmin
+  template:
+    metadata:
+      labels:
+        app: pgadmin
+        environment: dev
+    spec:
+      securityContext:
+        fsGroup: 5050
+      containers:
+        - name: pgadmin
+          image: dpage/pgadmin4:8.12
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 80
+              name: http
+              protocol: TCP
+          securityContext:
+            runAsUser: 5050
+            allowPrivilegeEscalation: false
+          envFrom:
+            - secretRef:
+                name: pgadmin-secret
+          env:
+            - name: PGADMIN_LISTEN_PORT
+              value: '80'
+            - name: PGADMIN_SERVER_JSON_FILE
+              value: /var/lib/pgadmin/servers.json
+            # Mount CA so pgadmin can verify postgres TLS cert
+            - name: PGADMIN_POSTGRES_CA
+              value: /tls/ca.crt
+          volumeMounts:
+            - name: pgadmin-data
+              mountPath: /var/lib/pgadmin
+            - name: postgres-tls
+              mountPath: /tls
+              readOnly: true
+            - name: pgadmin-servers-json
+              mountPath: /var/lib/pgadmin/servers.json
+              subPath: servers.json
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 200m
+              memory: 512Mi
+          startupProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            timeoutSeconds: 10
+            failureThreshold: 20
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+      volumes:
+        - name: pgadmin-data
+          persistentVolumeClaim:
+            claimName: pgadmin-data
+        - name: postgres-tls
+          secret:
+            secretName: postgres-tls
+        - name: pgadmin-servers-json
+          configMap:
+            name: pgadmin-servers-json
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pgadmin
+  namespace: csprng
+  labels:
+    app: pgadmin
+    environment: dev
+spec:
+  type: ClusterIP
+  ports:
+    - port: 80
+      targetPort: 80
+      name: http
+  selector:
+    app: pgadmin

@@ -66,6 +66,12 @@ k8s_resource(
     resource_deps=['postgres'],
 )
 
+k8s_resource(
+    workload='pgadmin',
+    port_forwards='5050:80',
+    resource_deps=['postgres'],
+)
+
 # =============================================================================
 # Mode: fullstack — watch-build runtime images into k8s + observability
 # =============================================================================
