@@ -31,7 +31,7 @@ Core operating principles and forbidden rules for all agents.
 - No ticket marked done until 100% ACs met
 - Commit atomically: one logical change per commit, scoped to the change
 - Never commit another agent's scope
-- Session end: append to `docs/sessions/YYYY-MM-DD.md`
+- Session end: append to `docs/sessions/YYYY-MM-DD.md` — entries must be in chronological order (timestamps ascending, no gaps or duplicates in the same file)
 
 ### Team Leads
 
