@@ -34,3 +34,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-026](TKT-026-bun-migration-runner.md)              | Migration system — core CLI diffs and versioning   | feature  | backend, database, dev-tooling  | open        |
 | [TKT-027](TKT-027-cli-tests.md)                         | CLI command tests for cmd/migrate and cmd/admin    | feature  | testing, core, ci, dx           | done        |
 | [TKT-028](TKT-028-hexagonal-architecture.md)            | Should we adopt hexagonal architecture?            | research | architecture, research, docs    | done        |
+| [TKT-029](TKT-029-key-hierarchy-auth-review.md)         | Key hierarchy for auth review                      | research | security, architecture, crypto  | done        |
