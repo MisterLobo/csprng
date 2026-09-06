@@ -144,23 +144,15 @@ echo "[2/5] Waiting for cluster to be ready..."
 sleep 5
 kubectl cluster-info
 
-# Step 3: Percona CRDs + operator first, wait-gated. The PerconaPGCluster CR
-# (applied in step 4 via the overlay) is rejected while its CRD is unknown,
-# so the CRD must be Established and the operator Available up front.
-# --force is required on first apply when Helm-managed predecessors exist
-# (Helm does not set kubectl.kubernetes.io/last-applied-configuration,
-# so kubectl cannot do its three-way merge; --force replaces objects and
-# establishes the annotation so subsequent applies work normally).
-echo "[3/5] Installing Percona CRDs and operator (wait-gated)..."
+# Step 3: Namespace + postgres PVC/deployment first. Single-pod Percona Postgres
+# (pg_tde, no operator). These are the foundation other infra depends on.
+echo "[3/5] Installing namespace and postgres..."
 kubectl apply -f infrastructure/kustomize/infra/namespace.yaml
-kubectl apply -f infrastructure/kustomize/infra/percona/crds.yaml
-kubectl wait --for condition=Established crd/perconapgclusters.pgv2.percona.com --timeout=180s
-kubectl apply -f infrastructure/kustomize/infra/percona/operator.yaml --namespace csprng --force
+kubectl apply -f infrastructure/kustomize/infra/percona/deployment.yaml
 
-# Step 4: Full infra overlay (valkey, nats, openbao, percona cluster + alias,
-# observability). Re-applies the step-3 objects idempotently.
-# --force: same reason as step 3 — needed when migrating from Helm or when
-# live objects were created by a prior kustomize run with different transforms.
+# Step 4: Full infra overlay (valkey, nats, openbao, observability stack).
+# --force: needed when migrating from Helm or when live objects were created
+# by a prior kustomize run with different transforms.
 echo "[4/5] Applying infra overlay..."
 kubectl apply -k infrastructure/kustomize/overlays/infra --force
 
