@@ -12,6 +12,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
+
+	"github.com/csprng/core/internal/resilience"
 )
 
 // BunMembershipRepository is the SQL-backed implementation of the
@@ -191,10 +193,21 @@ func (r *BunMembershipRepository) GetMemberships(ctx context.Context, userID uui
 		return nil, fmt.Errorf("authz: BunMembershipRepository has no *bun.DB")
 	}
 	var out []TenantMembership
-	if err := r.DB.NewRaw(selectMembershipsSQL, userID).Scan(ctx, &out); err != nil {
-		return nil, fmt.Errorf("authz: get memberships for user %s: %w", userID, err)
+	result, err := resilience.Do(ctx, nil, &resilience.RetryConfig{
+		MaxAttempts: 4,
+		InitialInterval: 100 * time.Millisecond,
+		MaxInterval: 2 * time.Second,
+		Multiplier: 2.0,
+	}, func() ([]TenantMembership, error) {
+		if err := r.DB.NewRaw(selectMembershipsSQL, userID).Scan(ctx, &out); err != nil {
+			return nil, fmt.Errorf("authz: get memberships for user %s: %w", userID, err)
+		}
+		return out, nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	return out, nil
+	return result, nil
 }
 
 // GetMembership returns the single (user, tenant, role) tuple.
@@ -214,14 +227,25 @@ func (r *BunMembershipRepository) GetMembership(ctx context.Context, userID, ten
 		return TenantMembership{}, fmt.Errorf("%w: %q", ErrInvalidRole, string(role))
 	}
 	var m TenantMembership
-	err := r.DB.NewRaw(selectMembershipSQL, userID, tenantID, string(role)).Scan(ctx, &m)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return TenantMembership{}, ErrMembershipNotFound
+	result, err := resilience.Do(ctx, nil, &resilience.RetryConfig{
+		MaxAttempts: 4,
+		InitialInterval: 100 * time.Millisecond,
+		MaxInterval: 2 * time.Second,
+		Multiplier: 2.0,
+	}, func() (TenantMembership, error) {
+		err := r.DB.NewRaw(selectMembershipSQL, userID, tenantID, string(role)).Scan(ctx, &m)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return TenantMembership{}, ErrMembershipNotFound
+			}
+			return TenantMembership{}, fmt.Errorf("authz: get membership %s/%s/%s: %w", userID, tenantID, role, err)
 		}
-		return TenantMembership{}, fmt.Errorf("authz: get membership %s/%s/%s: %w", userID, tenantID, role, err)
+		return m, nil
+	})
+	if err != nil {
+		return TenantMembership{}, err
 	}
-	return m, nil
+	return result, nil
 }
 
 // IsB1Admin reports whether the user has an active b1_admins
@@ -237,15 +261,26 @@ func (r *BunMembershipRepository) IsB1Admin(ctx context.Context, userID uuid.UUI
 	if r == nil || r.DB == nil {
 		return false, fmt.Errorf("authz: BunMembershipRepository has no *bun.DB")
 	}
-	var got uuid.UUID
-	err := r.DB.NewRaw(selectIsB1AdminSQL, userID).Scan(ctx, &got)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil
+	result, err := resilience.Do(ctx, nil, &resilience.RetryConfig{
+		MaxAttempts: 4,
+		InitialInterval: 100 * time.Millisecond,
+		MaxInterval: 2 * time.Second,
+		Multiplier: 2.0,
+	}, func() (bool, error) {
+		var got uuid.UUID
+		err := r.DB.NewRaw(selectIsB1AdminSQL, userID).Scan(ctx, &got)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return false, nil
+			}
+			return false, fmt.Errorf("authz: is b1 admin %s: %w", userID, err)
 		}
-		return false, fmt.Errorf("authz: is b1 admin %s: %w", userID, err)
+		return true, nil
+	})
+	if err != nil {
+		return false, err
 	}
-	return true, nil
+	return result, nil
 }
 
 // ---------------------------------------------------------------------
