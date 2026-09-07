@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/config"
 	"github.com/csprng/core/internal/models"
 	"github.com/gofiber/fiber/v3"
@@ -144,6 +145,76 @@ func Run(ctx context.Context) {
 	app.Get("/readyz", handleReadiness(cfg))
 	app.Get("/metrics", handleMetrics)
 
+	// TKT-052 step 4: wire the JWT-claims middleware on the
+	// B1 platform admin probe endpoint. The middleware
+	// extracts the Bearer JWT, validates it against the
+	// configured HS256 secret, and attaches a TenantContext
+	// to the request's context.Context. The MembershipRepository
+	// powers the two-source B1 admin rule (JWT claim OR repo
+	// row). The repo handle is built from the same *sql.DB
+	// pool the dev AutoMigrate used — sharing the pool keeps
+	// connection management simple; if the pool is nil (DB
+	// unavailable at startup), the middleware falls back to
+	// JWT-claim-only authorizer.
+	//
+	// The DB-open attempt is best-effort: a missing DATABASE_URL
+	// or an unreachable Postgres logs a warning and continues
+	// with a nil repo. The server is still healthy from the
+	// /healthz and /readyz perspectives; only the B1
+	// admin-via-repo fallback path is unavailable. The
+	// /readyz/admin endpoint's authz.RequireRole still works
+	// against JWT-claim-only B1 grants, so a token that
+	// already lists RoleB1PlatformAdmin can still pass.
+	var repo authz.MembershipRepository
+	if sqldb, dbErr := openServerDB(ctx, cfg.DatabaseURL); dbErr != nil {
+		log.Warn("server: failed to open DB for JWT middleware; B1 fallback disabled",
+			zap.Error(dbErr))
+	} else {
+		defer func() {
+			// Closing the *sql.DB after the server stops
+			// is the caller's responsibility; the defer
+			// here cleans up on Run() exit. Tests that
+			// exercise Run() with t.Setenv on PORT can
+			// observe the close by waiting for cancel().
+			_ = sqldb.Close()
+		}()
+		db := bun.NewDB(sqldb, pgdialect.New())
+		repo = authz.NewBunMembershipRepository(db)
+
+		// Bootstrap B1 platform admins from
+		// CSPRNG_B1_ADMIN_USER_IDS. The list is
+		// comma-separated UUIDs; an empty value skips
+		// the bootstrap silently per the slice brief.
+		if raw := os.Getenv("CSPRNG_B1_ADMIN_USER_IDS"); raw != "" {
+			userIDs, parseErr := authz.ParseB1AdminEnv(raw)
+			if parseErr != nil {
+				log.Warn("server: CSPRNG_B1_ADMIN_USER_IDS parse failed",
+					zap.Error(parseErr))
+			} else if bootErr := authz.BootstrapB1Admins(ctx, db, userIDs); bootErr != nil {
+				log.Warn("server: B1 admin bootstrap failed",
+					zap.Error(bootErr))
+			} else if len(userIDs) > 0 {
+				log.Info("server: B1 admin bootstrap complete",
+					zap.Int("count", len(userIDs)))
+			}
+		}
+	}
+
+	// /readyz/admin requires B1 platform admin via the JWT
+	// middleware. The endpoint is intentionally under a
+	// separate path so the JWT middleware can be attached
+	// only to the routes that need it (keeping /healthz,
+	// /readyz, /metrics unauthenticated for probe tooling).
+	adminChain := JWT(JWTConfig{
+		Validate: authz.ValidateConfig{
+			ExpectedAudience: config.GetEnv("CSPRNG_JWT_AUDIENCE", "csprng-core"),
+			ExpectedIssuer:   config.GetEnv("CSPRNG_JWT_ISSUER", "csprng-core"),
+			Secret:           []byte(config.GetEnv("CSPRNG_JWT_SECRET", "csprng-dev-secret-do-not-use-in-prod")),
+		},
+		MembershipRepository: repo,
+	})
+	app.Get("/readyz/admin", adminChain, handleAdminProbe)
+
 	fiberHandler := adaptor.FiberApp(app)
 	otelHandler := otelhttp.NewMiddleware("csprng-core")(fiberHandler)
 
@@ -199,6 +270,34 @@ func Run(ctx context.Context) {
 		log.Error("HTTP server forced shutdown", zap.Error(err))
 	}
 	log.Info("servers stopped")
+}
+
+// openServerDB opens a *sql.DB against the configured
+// DATABASE_URL via pgdriver. The returned handle is
+// caller-owned — Run() defers Close on the path that opens
+// it. Errors are wrapped with context so the caller can log
+// without unwrapping.
+//
+// We use sql.Open + PingContext rather than pgdriver.WithDSN
+// directly because sql.Open defers the parse to the first
+// connection (matching the migrate CLI's pattern in
+// cmd/migrate/migrate.go). The DB handle is the substrate
+// for the MembershipRepository and the B1 admin bootstrap;
+// AutoMigrate / per-handle work uses the same pool via
+// bun.NewDB on top of this *sql.DB.
+func openServerDB(ctx context.Context, databaseURL string) (*sql.DB, error) {
+	if databaseURL == "" {
+		return nil, fmt.Errorf("DATABASE_URL is not set")
+	}
+	sqldb, err := sql.Open("pg", databaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("open: %w", err)
+	}
+	if err := sqldb.PingContext(ctx); err != nil {
+		_ = sqldb.Close()
+		return nil, fmt.Errorf("ping: %w", err)
+	}
+	return sqldb, nil
 }
 
 // runDevAutoMigrate applies the public-schema models to the connected
