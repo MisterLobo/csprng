@@ -3,6 +3,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"net"
 	"net/http"
@@ -12,8 +13,14 @@ import (
 	"time"
 
 	"github.com/csprng/core/internal/config"
+	"github.com/csprng/core/internal/models"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
+	"github.com/uptrace/bun"
+	"github.com/uptrace/bun/dialect/pgdialect"
+	// Side-effect import: registers the "pg" database/sql driver.
+	_ "github.com/uptrace/bun/driver/pgdriver"
+	"github.com/uptrace/bun/migrate"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel"
@@ -109,11 +116,28 @@ func Run(ctx context.Context) {
 		defer func() { _ = tp.Shutdown(ctx) }()
 	}
 
+	// Dev-only AutoMigrate. Wired behind CSPRNG_AUTO_MIGRATE because
+	// the migration runner mutates schema directly without producing
+	// versioned SQL files; per docs/architecture/table-schemas.md and
+	// the migrate CLI's role, production deploys apply migrations via
+	// `core migrate up` and must never reach this path. The gate is
+	// intentionally off-by-default; developers must opt in by setting
+	// the env var, and CI / staging / production environments must
+	// leave it unset.
+	if os.Getenv("CSPRNG_AUTO_MIGRATE") == "1" {
+		if err := runDevAutoMigrate(ctx, cfg.DatabaseURL); err != nil {
+			log.Warn("dev AutoMigrate failed; continuing without schema sync",
+				zap.Error(err))
+		} else {
+			log.Info("dev AutoMigrate complete (public schema)")
+		}
+	}
+
 	app := fiber.New(fiber.Config{
 		AppName:      "csprng/core",
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 10 * time.Second,
-		IdleTimeout: 120 * time.Second,
+		IdleTimeout:  120 * time.Second,
 	})
 
 	app.Get("/healthz", handleLiveness)
@@ -175,4 +199,47 @@ func Run(ctx context.Context) {
 		log.Error("HTTP server forced shutdown", zap.Error(err))
 	}
 	log.Info("servers stopped")
+}
+
+// runDevAutoMigrate applies the public-schema models to the connected
+// database via Bun's AutoMigrator. It is invoked only when the env gate
+// CSPRNG_AUTO_MIGRATE=1 is set; see Run() for the gate's rationale.
+//
+// The function opens a fresh *bun.DB on each call rather than reusing
+// the readiness probe connection, so a transient DB outage during the
+// dev hot-reload does not cascade into the long-running server. Errors
+// are returned wrapped so the caller can log with full context.
+//
+// Tenant-scoped models are intentionally excluded: the per-tenant shape
+// lives in tenant_template (via migrations) and is materialised per
+// tenant by models.EnsureTenantSchema, not by an O(tenants) AutoMigrate
+// cycle on every server start.
+func runDevAutoMigrate(ctx context.Context, databaseURL string) error {
+	if databaseURL == "" {
+		return fmt.Errorf("DATABASE_URL is not set")
+	}
+	sqldb, err := sql.Open("pg", databaseURL)
+	if err != nil {
+		return fmt.Errorf("open: %w", err)
+	}
+	defer sqldb.Close()
+
+	if err := sqldb.PingContext(ctx); err != nil {
+		return fmt.Errorf("ping: %w", err)
+	}
+
+	db := bun.NewDB(sqldb, pgdialect.New())
+	defer db.Close()
+
+	am, err := migrate.NewAutoMigrator(db,
+		migrate.WithSchemaName("public"),
+		migrate.WithModel(models.PublicModels()...),
+	)
+	if err != nil {
+		return fmt.Errorf("init auto-migrator: %w", err)
+	}
+	if _, err := am.Migrate(ctx); err != nil {
+		return fmt.Errorf("apply auto-migrate: %w", err)
+	}
+	return nil
 }

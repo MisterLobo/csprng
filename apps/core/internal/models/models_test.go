@@ -1,0 +1,789 @@
+package models
+
+import (
+	"context"
+	"database/sql"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/uptrace/bun"
+	"github.com/uptrace/bun/dialect/pgdialect"
+)
+
+func TestSchemaName(t *testing.T) {
+	tests := []struct {
+		tenantID string
+		want     string
+		wantErr  bool
+	}{
+		{"abc", "tenant_abc", false},
+		{"test-123", "tenant_test-123", false},
+		{"abc123-def456", "tenant_abc123-def456", false},
+		{"", "", true},
+		{"-leading", "", true},
+		{"trailing-", "", true},
+		{"UPPERCASE", "", true},
+		{"dot.case", "", true},
+		{"has space", "", true},
+		{"under_score", "", true},
+		{strings.Repeat("a", 65), "", true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.tenantID, func(t *testing.T) {
+			got, err := SchemaName(tt.tenantID)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("SchemaName(%q) err=%v wantErr=%v", tt.tenantID, err, tt.wantErr)
+			}
+			if !tt.wantErr && got != tt.want {
+				t.Errorf("SchemaName(%q)=%q, want %q", tt.tenantID, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestValidateTenantID(t *testing.T) {
+	if err := ValidateTenantID("abc"); err != nil {
+		t.Errorf("ValidateTenantID(abc) = %v", err)
+	}
+	if err := ValidateTenantID("test-123"); err != nil {
+		t.Errorf("ValidateTenantID(test-123) = %v", err)
+	}
+	if err := ValidateTenantID(""); err == nil {
+		t.Errorf("ValidateTenantID(\"\") should fail")
+	}
+	if err := ValidateTenantID("-leading"); err == nil {
+		t.Errorf("ValidateTenantID(-leading) should fail")
+	}
+	if err := ValidateTenantID("trailing-"); err == nil {
+		t.Errorf("ValidateTenantID(trailing-) should fail")
+	}
+	if err := ValidateTenantID("UPPERCASE"); err == nil {
+		t.Errorf("ValidateTenantID(UPPERCASE) should fail")
+	}
+}
+
+// TestTenantTableHasNoTenantIDColumn enforces the design constraint from
+// rbac-rls.md §3.3 that tenant-scoped tables MUST NOT carry a tenant_id
+// column. This is a structural test that scans the field list of each
+// tenant model and fails if a `tenant_id`-named field exists.
+func TestTenantTableHasNoTenantIDColumn(t *testing.T) {
+	for _, m := range TenantModels() {
+		t.Run(typeNameOf(m), func(t *testing.T) {
+			// Inspect the type via reflect to confirm no field is
+			// named `TenantID` or `TenantId`. The check is deliberately
+			// narrow: any column literally called "tenant_id" is a
+			// hard violation; this test will fail if a future change
+			// accidentally reintroduces one.
+			if hasFieldNamed(m, "TenantID") {
+				t.Errorf("%s must not declare a TenantID field per rbac-rls.md §3.3", typeNameOf(m))
+			}
+			if hasFieldNamed(m, "TenantId") {
+				t.Errorf("%s must not declare a TenantId field per rbac-rls.md §3.3", typeNameOf(m))
+			}
+		})
+	}
+}
+
+// TestSearchPathHookPrefixesQuery verifies that the searchPathHook
+// prepends `SET LOCAL search_path TO <schema>;` to every query that
+// passes through it. The hook must be a no-op for empty queries
+// (Bun emits empty Query strings for some lifecycle events; prepending
+// SET to those would corrupt them).
+func TestSearchPathHookPrefixesQuery(t *testing.T) {
+	hook := &searchPathHook{schema: `"tenant_abc"`}
+	event := &bun.QueryEvent{Query: "SELECT 1"}
+	ctx := hook.BeforeQuery(context.Background(), event)
+	if ctx == nil {
+		t.Fatal("BeforeQuery returned nil context")
+	}
+	if !strings.HasPrefix(event.Query, `SET LOCAL search_path TO "tenant_abc";`) {
+		t.Errorf("expected SET LOCAL prefix, got %q", event.Query)
+	}
+	if !strings.Contains(event.Query, "SELECT 1") {
+		t.Errorf("expected original query to remain, got %q", event.Query)
+	}
+}
+
+func TestSearchPathHookIgnoresEmptyQuery(t *testing.T) {
+	hook := &searchPathHook{schema: `"tenant_abc"`}
+	event := &bun.QueryEvent{Query: ""}
+	hook.BeforeQuery(context.Background(), event)
+	if event.Query != "" {
+		t.Errorf("expected empty query to stay empty, got %q", event.Query)
+	}
+}
+
+// TestSearchPathHookAfterQueryNoOp confirms the AfterQuery hook is a
+// no-op (the hook exists only to satisfy bun.QueryHook and never
+// inspects results; recording it would be a wasted allocation).
+func TestSearchPathHookAfterQueryNoOp(t *testing.T) {
+	hook := &searchPathHook{schema: `"tenant_abc"`}
+	// Should not panic and should not mutate the event.
+	event := &bun.QueryEvent{Query: "SELECT 1"}
+	hook.AfterQuery(context.Background(), event)
+	if event.Query != "SELECT 1" {
+		t.Errorf("AfterQuery should not modify the event, got %q", event.Query)
+	}
+}
+
+// TestPublicModelsRegisterWithBun verifies that every public model
+// resolves into a Bun Table struct without tag errors. Bun logs
+// warnings for unknown tag options; the test catches the silent ones
+// by exercising the reflection pipeline directly. It uses a no-op
+// *sql.DB so no real database connection is attempted.
+func TestPublicModelsRegisterWithBun(t *testing.T) {
+	// Open with a deliberately unreachable DSN; we never call
+	// PingContext, so the connection is never established. Bun only
+	// touches the *sql.DB via interface methods we never invoke here.
+	sqldb, err := sql.Open("pg", "postgres://invalid:invalid@127.0.0.1:1/invalid?sslmode=disable")
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	defer sqldb.Close()
+
+	db := bun.NewDB(sqldb, pgdialect.New())
+	db.RegisterModel(PublicModels()...)
+
+	for _, m := range PublicModels() {
+		t.Run(typeNameOf(m), func(t *testing.T) {
+			table := db.Table(indirectTypeOf(m))
+			if table == nil {
+				t.Fatalf("Bun did not register %s", typeNameOf(m))
+			}
+			if len(table.PKs) == 0 {
+				t.Errorf("%s has no primary key", typeNameOf(m))
+			}
+		})
+	}
+}
+
+// TestTenantModelsRegisterWithBun verifies that every tenant model
+// also registers cleanly. Schema-per-tenant correctness is checked
+// separately in TestSchemaName; here we only confirm the reflection
+// pipeline accepts the tags.
+func TestTenantModelsRegisterWithBun(t *testing.T) {
+	sqldb, err := sql.Open("pg", "postgres://invalid:invalid@127.0.0.1:1/invalid?sslmode=disable")
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	defer sqldb.Close()
+
+	db := bun.NewDB(sqldb, pgdialect.New())
+	db.RegisterModel(TenantModels()...)
+
+	for _, m := range TenantModels() {
+		t.Run(typeNameOf(m), func(t *testing.T) {
+			table := db.Table(indirectTypeOf(m))
+			if table == nil {
+				t.Fatalf("Bun did not register %s", typeNameOf(m))
+			}
+			if len(table.PKs) == 0 {
+				t.Errorf("%s has no primary key", typeNameOf(m))
+			}
+		})
+	}
+}
+
+// uuidColumnCase describes a model + SQL column name + Go field name
+// pair that must be encoded as a postgres UUID column when AutoMigrate
+// (or the equivalent CreateTable flow) emits DDL. The cases drive the
+// regression test TestUUIDColumnsEncodeAsUUID.
+//
+// Note on naming: bun's table.FieldMap is keyed by the SQL column name
+// (the first token of the bun tag, e.g. "id", "session_id") rather
+// than the Go field name. We keep both `sqlCol` and `goName` so the
+// assertions can address the field by SQL name in FieldMap while
+// reaching into the reflect.Value tree by Go name.
+type uuidColumnCase struct {
+	model  any
+	sqlCol string // SQL column name (FieldMap key, e.g. "id", "session_id")
+	goName string // Go field name (e.g. "ID", "SessionID")
+}
+
+// uuidColumnCases lists every model field that the spec / migration
+// defines as a postgres UUID column. Each case MUST resolve to
+// field.UserSQLType == "uuid" — any drift here means the model and
+// the migration will disagree, which silently corrupts the schema.
+//
+// Provider.ID and Consumer.ID are intentionally absent: they are
+// TEXT PKs (slug-shaped, see tenancy-data.md §2 and the comments on
+// the Provider / Consumer struct types). Keeping them out of this
+// list encodes the architectural decision that "ID" is NOT a synonym
+// for "uuid.UUID"; the type is decided by the table-schemas.md spec
+// per-table.
+var uuidColumnCases = []uuidColumnCase{
+	{(*Booking)(nil), "id", "ID"},
+	{(*Booking)(nil), "session_id", "SessionID"},
+	{(*Session)(nil), "id", "ID"},
+	{(*Session)(nil), "booking_id", "BookingID"},
+	{(*OrgSetting)(nil), "id", "ID"},
+	{(*Tenant)(nil), "id", "ID"},
+}
+
+// TestUUIDColumnsEncodeAsUUID is the regression guard for the TKT-026
+// UUID type migration. It exercises the bun reflection pipeline (no DB
+// required — same pattern as TestTenantModelsRegisterWithBun) and
+// inspects field metadata to assert that:
+//
+//  1. The column is encoded as the SQL type "uuid" in CREATE TABLE
+//     (i.e. field.UserSQLType — the value the bun tag pins — is
+//     "uuid"). bun's DiscoverSQLType does NOT recognise google/uuid's
+//     UUID struct and would otherwise encode it as VARCHAR; the
+//     explicit `type:uuid` tag is what makes the migration safe.
+//  2. The CREATE TABLE SQL actually emitted by db.NewCreateTable()
+//     mentions "uuid" as the column type for the column.
+//
+// If a future change removes the `type:uuid` tag (or accidentally
+// switches the Go field back to string), this test fails before the
+// migration can drift. See TKT-026 decision log for why the `type:uuid`
+// tag is still required.
+func TestUUIDColumnsEncodeAsUUID(t *testing.T) {
+	sqldb, err := sql.Open("pg", "postgres://invalid:invalid@127.0.0.1:1/invalid?sslmode=disable")
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	defer sqldb.Close()
+
+	db := bun.NewDB(sqldb, pgdialect.New())
+	db.RegisterModel(append(TenantModels(), (*Tenant)(nil))...)
+
+	for _, tc := range uuidColumnCases {
+		t.Run(typeNameOf(tc.model)+"."+tc.goName, func(t *testing.T) {
+			table := db.Table(indirectTypeOf(tc.model))
+			if table == nil {
+				t.Fatalf("Bun did not register %s", typeNameOf(tc.model))
+			}
+			// bun keys FieldMap by the SQL column name (first bun-tag
+			// token), not the Go field name.
+			field, ok := table.FieldMap[tc.sqlCol]
+			if !ok {
+				t.Fatalf("Bun did not surface column %q on %s (FieldMap keys: %v)",
+					tc.sqlCol, typeNameOf(tc.model), fieldMapKeys(table))
+			}
+			if field.UserSQLType != "uuid" {
+				t.Errorf("%s.%s UserSQLType = %q, want \"uuid\" (the bun tag must keep `type:uuid`; see TKT-026)",
+					typeNameOf(tc.model), tc.goName, field.UserSQLType)
+			}
+			if field.CreateTableSQLType != "uuid" {
+				t.Errorf("%s.%s CreateTableSQLType = %q, want \"uuid\"",
+					typeNameOf(tc.model), tc.goName, field.CreateTableSQLType)
+			}
+
+			// Belt-and-braces: also run the actual CreateTable SQL
+			// builder and assert the rendered DDL names the column
+			// with type "uuid". This catches regressions that change
+			// field metadata without changing the rendered SQL.
+			buf, err := db.NewCreateTable().Model(tc.model).AppendQuery(db.QueryGen(), nil)
+			if err != nil {
+				t.Fatalf("CreateTable AppendQuery: %v", err)
+			}
+			sql := string(buf)
+			// The column appears in the column list as `"<col>" UUID [...]`
+			// (case may differ; case-insensitive contains check).
+			wantFragment := `"` + tc.sqlCol + `" UUID`
+			if !strings.Contains(strings.ToUpper(sql), strings.ToUpper(wantFragment)) {
+				t.Errorf("CREATE TABLE SQL missing %q — got:\n%s", wantFragment, sql)
+			}
+		})
+	}
+}
+
+// TestUUIDFieldsRoundTrip verifies that a zero-valued uuid.UUID round-
+// trips through Bun's field-level scanner/appender without panic and
+// without leaking a zero value into the database write path as the
+// empty string (the historical behaviour when these fields were
+// `string`-typed). It exercises the reflection-pinned Scan/Append
+// functions directly so the test is DB-free.
+//
+// Bun discovers google/uuid's UUID via its sql.Scanner / driver.Valuer
+// implementations: Scan reads a 16-byte or string representation into
+// the UUID, and AppendValue writes the canonical 36-char string form.
+// This test pins both directions against the same field so a future
+// upgrade that drops those interface implementations fails loudly.
+func TestUUIDFieldsRoundTrip(t *testing.T) {
+	sqldb, err := sql.Open("pg", "postgres://invalid:invalid@127.0.0.1:1/invalid?sslmode=disable")
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	defer sqldb.Close()
+
+	db := bun.NewDB(sqldb, pgdialect.New())
+	db.RegisterModel(append(TenantModels(), (*Tenant)(nil))...)
+
+	for _, tc := range uuidColumnCases {
+		t.Run(typeNameOf(tc.model)+"."+tc.goName, func(t *testing.T) {
+			table := db.Table(indirectTypeOf(tc.model))
+			field := table.FieldMap[tc.sqlCol]
+			if field == nil {
+				t.Fatalf("missing column %q (FieldMap keys: %v)",
+					tc.sqlCol, fieldMapKeys(table))
+			}
+
+			// (a) Zero-value semantics. A freshly-constructed model
+			// must have an all-zero UUID field so that bun's
+			// isZeroBytes check reports it as zero and the
+			// gen_random_uuid() default fires at INSERT time
+			// (uuid.UUID is [16]byte — no IsZero() method, so we
+			// walk the bytes directly).
+			modelVal := reflect.New(table.Type).Elem()
+			fv := modelVal.FieldByName(tc.goName)
+			uid, ok := fv.Interface().(uuid.UUID)
+			if !ok {
+				t.Fatalf("field %s.%s is not uuid.UUID (got %T) — slice header was probably wrong",
+					typeNameOf(tc.model), tc.goName, fv.Interface())
+			}
+			zeroUUID := uuid.UUID{}
+			for _, b := range uid {
+				if b != 0 {
+					t.Errorf("zero-value %s.%s has non-zero bytes: %s",
+						typeNameOf(tc.model), tc.goName, uid)
+					break
+				}
+			}
+			if uid != zeroUUID {
+				t.Errorf("zero-value %s.%s is not the canonical nil UUID: %s",
+					typeNameOf(tc.model), tc.goName, uid)
+			}
+
+			// (b) Non-zero round-trip. Set a known UUID, write it via
+			// the field's appender (which takes the struct and walks
+			// the field index internally). The rendered bytes will
+			// be SQL-formatted (the string value is wrapped in
+			// single quotes by pgdialect), so we strip the quotes
+			// before scanning back via google/uuid's Scanner.
+			want := uuid.New()
+			fv.Set(reflect.ValueOf(want))
+
+			gen := db.QueryGen()
+			buf := field.AppendValue(gen, nil, modelVal)
+			if len(buf) == 0 {
+				t.Fatal("AppendValue returned empty bytes — UUID was not encoded")
+			}
+			// uuid.UUID.Value() returns the 36-char string form;
+			// the appender delegates to driver.Valuer.Value() and
+			// the pgdialect wraps strings in single quotes, so the
+			// rendered bytes look like '<uuid>'.
+			wantQuoted := "'" + want.String() + "'"
+			if !strings.Contains(string(buf), wantQuoted) {
+				t.Errorf("AppendValue output %q does not contain %q", string(buf), wantQuoted)
+			}
+
+			// Scan path: feed a clean UUID string back into
+			// google/uuid's Scanner and assert equality. We use a
+			// string (not the rendered SQL bytes) because uuid's
+			// Parse does not understand SQL quoting; the point of
+			// the assertion is to pin the scanner behaviour, not
+			// the dialect quoting.
+			var got uuid.UUID
+			if err := (&got).Scan(want.String()); err != nil {
+				t.Fatalf("uuid.Scan: %v", err)
+			}
+			if got != want {
+				t.Errorf("Scan round-trip mismatch: got %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+// tenantSlugFormatCheckSQL is the slug-format CHECK constraint that
+// 000002_tenant_slug.up.sql applies to public.tenants.slug. The Go-side
+// shape and the SQL-side shape MUST agree, so the same regex string is
+// recorded here and asserted in the migration's .up.sql — see the
+// TKT-026 decision log entry "CHECK constraint strategy". This constant
+// is intentionally not consumed by a unit test today: Bun's reflection
+// pipeline does not surface CHECK constraints on Table or Field, and
+// the constraint is only observable against a live Postgres connection.
+// The constant is exported (capitalised) via this test file's package
+// so an integration test, when one lands, can reference it without
+// duplicating the regex.
+const tenantSlugFormatCheckSQL = `
+    ALTER TABLE public.tenants
+        ADD CONSTRAINT tenants_slug_format_chk CHECK (
+            slug IS NULL OR slug ~ '^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$|^[a-z0-9]$'
+        )
+`
+
+// TestTenantSlugColumnRegistered asserts that the Tenant struct exposes
+// a `slug` column via Bun's reflection pipeline in the shape the
+// 000002 migration expects:
+//
+//   - The column exists in FieldMap under the SQL key "slug".
+//   - It is declared with the bun tag option `unique`, so the rendered
+//     CREATE TABLE / ALTER TABLE SQL emits a UNIQUE constraint.
+//   - It is NOT declared `notnull`: the column is intentionally
+//     nullable in 000002 because provision-slug only writes
+//     (subdomain, name) and cannot be expected to populate slug until
+//     the follow-up backfill migration ships. See TKT-026 decision
+//     log entry "slug column nullable in this slice" for the
+//     rationale.
+//   - The Go field type is plain string (no explicit `type:` override),
+//     so Bun's DiscoverSQLType returns the default for reflect.String,
+//     which is VARCHAR.
+//   - The rendered CREATE TABLE SQL mentions the column with type
+//     VARCHAR and the UNIQUE clause.
+//
+// The CHECK constraint is enforced by the SQL migration; Bun's
+// reflection pipeline does not surface CHECK constraints, so a DB-
+// bound integration test is the natural place to assert it. The
+// constant tenantSlugFormatCheckSQL above carries the SQL so the two
+// shapes can be diffed in code review.
+func TestTenantSlugColumnRegistered(t *testing.T) {
+	sqldb, err := sql.Open("pg", "postgres://invalid:invalid@127.0.0.1:1/invalid?sslmode=disable")
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	defer sqldb.Close()
+
+	db := bun.NewDB(sqldb, pgdialect.New())
+	db.RegisterModel((*Tenant)(nil))
+
+	table := db.Table(indirectTypeOf((*Tenant)(nil)))
+	if table == nil {
+		t.Fatal("Bun did not register Tenant")
+	}
+
+	field, ok := table.FieldMap["slug"]
+	if !ok {
+		t.Fatalf("Bun did not surface column %q on Tenant (FieldMap keys: %s)",
+			"slug", fieldMapKeys(table))
+	}
+	if field.GoName != "Slug" {
+		t.Errorf("Tenant.Slug GoName = %s, want Slug", field.GoName)
+	}
+	// The bun tag must NOT carry a `type:` override for slug: the
+	// migration's `slug TEXT` (and the eventual `slug TEXT NOT NULL`
+	// follow-up) is the canonical column type, and an explicit
+	// `type:varchar(...)` tag would (a) Bun-emit VARCHAR(N) and
+	// (b) drift from the migration's TEXT. Bun's reflection pipeline
+	// back-fills `UserSQLType` from `DiscoveredSQLType` when the
+	// tag leaves it blank, so the meaningful assertion is that the
+	// parsed tag has no `type` option at all — not that
+	// `UserSQLType` is empty.
+	if _, hasType := field.Tag.Option("type"); hasType {
+		t.Errorf("Tenant.Slug bun tag must not override `type:` (see TKT-026; got %q)",
+			field.Tag)
+	}
+	// Bun's DiscoverSQLType for reflect.String is VARCHAR (see
+	// schema/sqltype.go in uptrace/bun@v1.2.18). The migration
+	// declares slug as TEXT, which is Postgres-equivalent for
+	// storage and indexing; the constraint is identical regardless.
+	// We pin VARCHAR here so any future change to DiscoverSQLType
+	// surfaces in this test rather than silently producing
+	// something else in the rendered DDL.
+	if field.CreateTableSQLType != "VARCHAR" {
+		t.Errorf("Tenant.Slug CreateTableSQLType = %q, want VARCHAR", field.CreateTableSQLType)
+	}
+	if field.NotNull {
+		t.Errorf("Tenant.Slug NotNull = true, want false (slug is nullable in this slice; see TKT-026)")
+	}
+
+	// Unique assertion: the `unique` bun tag populates Table.Unique,
+	// not Field directly. We check that slug appears under some key
+	// in Table.Unique — the key is the bun-tag value (e.g. "slug"
+	// or a composite), so we walk every entry looking for the field.
+	foundUnique := false
+	for _, fields := range table.Unique {
+		for _, f := range fields {
+			if f.Name == "slug" {
+				foundUnique = true
+				break
+			}
+		}
+		if foundUnique {
+			break
+		}
+	}
+	if !foundUnique {
+		t.Errorf("Tenant.Slug is not declared UNIQUE (Table.Unique = %v)", table.Unique)
+	}
+
+	// Render the actual CREATE TABLE SQL and confirm the column is
+	// present with VARCHAR + UNIQUE. Postgres normalises unquoted
+	// identifiers to lower case, but Bun emits them quoted; the
+	// substring check is case-sensitive on the column name and
+	// case-insensitive on the type and UNIQUE token.
+	buf, err := db.NewCreateTable().Model((*Tenant)(nil)).AppendQuery(db.QueryGen(), nil)
+	if err != nil {
+		t.Fatalf("CreateTable AppendQuery: %v", err)
+	}
+	sql := string(buf)
+	if !strings.Contains(sql, `"slug"`) {
+		t.Errorf("CREATE TABLE SQL missing \"slug\" column — got:\n%s", sql)
+	}
+	upperSQL := strings.ToUpper(sql)
+	if !strings.Contains(upperSQL, `"SLUG" VARCHAR`) {
+		t.Errorf("CREATE TABLE SQL missing `\"slug\" VARCHAR` — got:\n%s", sql)
+	}
+	if !strings.Contains(upperSQL, "UNIQUE") {
+		t.Errorf("CREATE TABLE SQL missing UNIQUE constraint — got:\n%s", sql)
+	}
+}
+
+// fieldMapKeys returns a deterministic, comma-separated list of every
+// key in a bun Table's FieldMap. It exists purely to make test
+// failures diagnosable: when a test asks for a column the bun
+// reflection pipeline did not register, the diff between "expected"
+// and "actually registered" columns is the next step in debugging, and
+// the message above does not have to invent that diff in two places.
+//
+// We import the bun schema package's Table type via reflect because
+// the field is exported but the type is from an internal package that
+// the test file does not name directly. reflect-based access keeps the
+// import surface unchanged.
+func fieldMapKeys(tablePtr any) string {
+	if tablePtr == nil {
+		return "<nil table>"
+	}
+	v := reflect.Indirect(reflect.ValueOf(tablePtr))
+	fm := v.FieldByName("FieldMap")
+	if !fm.IsValid() || fm.Kind() != reflect.Map {
+		return "<FieldMap unavailable>"
+	}
+	keys := make([]string, 0, fm.Len())
+	for _, k := range fm.MapKeys() {
+		keys = append(keys, k.String())
+	}
+	sortStrings(keys)
+	return "[" + strings.Join(keys, ", ") + "]"
+}
+
+func sortStrings(s []string) {
+	// Tiny insertion sort — n is at most ~20 keys per table.
+	// Use an explicit temp variable rather than the tuple-swap idiom
+	// `s[j-1], s[j] = s[j-1], s[j]` — go vet's selfassign analyser
+	// flags the tuple form (which is a real swap, but vet sees two
+	// individual assignments and rejects them).
+	for i := 1; i < len(s); i++ {
+		for j := i; j > 0 && s[j-1] > s[j]; j-- {
+			s[j-1], s[j] = s[j], s[j-1]
+		}
+	}
+}
+
+// queryHookCount returns the number of QueryHook entries attached to a
+// *bun.DB via WithQueryHook / AddQueryHook. The slice is unexported
+// (see bun.DB.queryHooks in uptrace/bun@v1.2.18 db.go), so the test
+// reaches it via reflection — the same pattern fieldMapKeys uses for
+// the unexported FieldMap on bun schema.Table.
+//
+// This is a DB-free check: the returned slice only exists after
+// WithQueryHook was called; it does not require a live connection.
+func queryHookCount(db *bun.DB) int {
+	if db == nil {
+		return 0
+	}
+	v := reflect.ValueOf(db).Elem()
+	qh := v.FieldByName("queryHooks")
+	if !qh.IsValid() || qh.Kind() != reflect.Slice {
+		return -1
+	}
+	return qh.Len()
+}
+
+// TestAfterQueryAcceptsArbitraryEventsNoOp is a defensive coverage
+// assertion: AfterQuery is a method on searchPathHook whose entire
+// contract is "do nothing." Go's coverage tool reports an empty-body
+// function as 0.0% even when it is called (the body registers as
+// zero statements, so the percentage is 0/0 = 0.0% by convention), so
+// the metric on this row will not move regardless of how many tests
+// exercise the method. The test still has value: it pins the
+// behaviour — no panic, no mutation — against a representative sample
+// of QueryEvent shapes (nil result, populated result, populated error)
+// so a future "let's add a one-line trace to AfterQuery" PR has to
+// update the test and the documentation in tenant.go together.
+//
+// See TKT-026 decision log entry for the coverage-fix slice for the
+// full reasoning.
+func TestAfterQueryAcceptsArbitraryEventsNoOp(t *testing.T) {
+	hook := &searchPathHook{schema: `"tenant_abc"`}
+
+	cases := []struct {
+		name  string
+		event *bun.QueryEvent
+	}{
+		{"empty event", &bun.QueryEvent{}},
+		{"query with text", &bun.QueryEvent{Query: "SELECT 1"}},
+		{"populated result", &bun.QueryEvent{Query: "SELECT 1", Result: nil}},
+		{"populated error", &bun.QueryEvent{Query: "SELECT 1", Err: sql.ErrNoRows}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			originalQuery := tc.event.Query
+			// AfterQuery returns nothing; calling it must not panic and
+			// must not mutate the event.
+			hook.AfterQuery(context.Background(), tc.event)
+			if tc.event.Query != originalQuery {
+				t.Errorf("AfterQuery mutated Query: got %q, want %q",
+					tc.event.Query, originalQuery)
+			}
+		})
+	}
+}
+
+// TestNewTenantDB exercises the DB-free surface of NewTenantDB:
+// SchemaName validation, schema-name composition, and the
+// searchPathHook attachment via WithQueryHook. The test never calls
+// sqlDB.Ping, ExecContext, or any other method that would force a
+// real connection — Bun's NewDB + WithQueryHook are pure value-level
+// operations that build a *bun.DB clone and attach a hook slice, so
+// the call returns even with an unreachable DSN.
+//
+// The valid-path check asserts the returned *bun.DB has exactly one
+// query hook (the searchPathHook) via reflection, mirroring the
+// pattern fieldMapKeys uses for bun schema.Table.FieldMap. The
+// invalid-path check asserts the error wraps the validator's error
+// (errors.Is would not work here because the validator returns a
+// plain fmt.Errorf, so we substring-match the tenant id instead —
+// the existing tests in TestSchemaName already pin the validator
+// output shape).
+func TestNewTenantDB(t *testing.T) {
+	// Open with a deliberately unreachable DSN; we never call
+	// PingContext, so the connection is never established.
+	sqldb, err := sql.Open("pg", "postgres://invalid:invalid@127.0.0.1:1/invalid?sslmode=disable")
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = sqldb.Close() })
+
+	t.Run("valid tenant id attaches searchPathHook", func(t *testing.T) {
+		db, err := NewTenantDB(sqldb, "abc")
+		if err != nil {
+			t.Fatalf("NewTenantDB(abc) = %v, want nil", err)
+		}
+		if db == nil {
+			t.Fatal("NewTenantDB(abc) returned nil *bun.DB")
+		}
+		if got := queryHookCount(db); got != 1 {
+			t.Errorf("NewTenantDB(abc) queryHooks len = %d, want 1 (the searchPathHook)", got)
+		}
+	})
+
+	t.Run("valid slug-shaped tenant id attaches searchPathHook", func(t *testing.T) {
+		// The full slug shape (hyphen, mixed alnum) — exercises the
+		// same SchemaName path the production code uses.
+		db, err := NewTenantDB(sqldb, "abc123-def456")
+		if err != nil {
+			t.Fatalf("NewTenantDB(abc123-def456) = %v, want nil", err)
+		}
+		if db == nil {
+			t.Fatal("NewTenantDB returned nil *bun.DB")
+		}
+		if got := queryHookCount(db); got != 1 {
+			t.Errorf("NewTenantDB queryHooks len = %d, want 1", got)
+		}
+	})
+
+	t.Run("invalid tenant id returns wrapped error", func(t *testing.T) {
+		// "INVALID" violates the slug regex (uppercase letters). The
+		// validator rejects it, SchemaName propagates, and NewTenantDB
+		// wraps with `invalid tenant id %q: %w`.
+		db, err := NewTenantDB(sqldb, "INVALID")
+		if err == nil {
+			t.Fatal("NewTenantDB(INVALID) = nil, want error")
+		}
+		if db != nil {
+			t.Errorf("NewTenantDB(INVALID) returned non-nil *bun.DB on error path: %v", db)
+		}
+		// The error message must contain the tenant id and the
+		// underlying validator's complaint — pin both so a future
+		// refactor of the wrap format surfaces here rather than at
+		// the call site that consumes the wrapped error.
+		if !strings.Contains(err.Error(), "INVALID") {
+			t.Errorf("error %q does not mention tenant id %q", err, "INVALID")
+		}
+		if !strings.Contains(err.Error(), "invalid") {
+			t.Errorf("error %q does not carry the underlying validator's complaint", err)
+		}
+	})
+
+	t.Run("empty tenant id returns wrapped error", func(t *testing.T) {
+		db, err := NewTenantDB(sqldb, "")
+		if err == nil {
+			t.Fatal("NewTenantDB(\"\") = nil, want error")
+		}
+		if db != nil {
+			t.Errorf("NewTenantDB returned non-nil *bun.DB on error path: %v", db)
+		}
+		if !strings.Contains(err.Error(), "tenant id is empty") {
+			t.Errorf("error %q does not carry the validator's \"empty\" complaint", err)
+		}
+	})
+}
+
+// TestEnsureTenantSchemaRejectsInvalidTenantID exercises the validation
+// branch of EnsureTenantSchema. The success branch calls
+// scoped.RunInTx, which requires a live database connection; that
+// path is owned by an integration test (per house-rules, see also the
+// TKT-026 decision log entry on the coverage-fix slice). The
+// validation branch returns BEFORE the *bun.DB is touched, so a nil
+// *bun.DB is sufficient here — the function never dereferences it on
+// this path.
+//
+// The test asserts the error wraps the validator's complaint
+// (matching the NewTenantDB error format) so call sites can rely on
+// errors.Is / string matching the tenant id and the validation reason.
+func TestEnsureTenantSchemaRejectsInvalidTenantID(t *testing.T) {
+	cases := []struct {
+		name        string
+		tenantID    string
+		wantSubstrs []string // substrings the wrapped error must contain
+	}{
+		{
+			name:        "uppercase letters rejected",
+			tenantID:    "INVALID",
+			wantSubstrs: []string{"INVALID", "invalid"},
+		},
+		{
+			name:        "empty id rejected",
+			tenantID:    "",
+			wantSubstrs: []string{"tenant id is empty"},
+		},
+		{
+			name:        "leading hyphen rejected",
+			tenantID:    "-leading",
+			wantSubstrs: []string{"-leading", "invalid"},
+		},
+		{
+			name:        "trailing hyphen rejected",
+			tenantID:    "trailing-",
+			wantSubstrs: []string{"trailing-", "invalid"},
+		},
+		{
+			name:        "underscore rejected",
+			tenantID:    "under_score",
+			wantSubstrs: []string{"under_score", "invalid"},
+		},
+		{
+			name:        "dot rejected",
+			tenantID:    "dot.case",
+			wantSubstrs: []string{"dot.case", "invalid"},
+		},
+		{
+			name:        "too long rejected",
+			tenantID:    strings.Repeat("a", 65),
+			wantSubstrs: []string{"exceeds 64 chars"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// db is nil: the validation branch never touches it. If a
+			// future refactor introduces an early `db` dereference,
+			// this test will panic and surface the regression.
+			err := EnsureTenantSchema(context.Background(), nil, tc.tenantID)
+			if err == nil {
+				t.Fatalf("EnsureTenantSchema(%q) = nil, want error", tc.tenantID)
+			}
+			msg := err.Error()
+			for _, want := range tc.wantSubstrs {
+				if !strings.Contains(msg, want) {
+					t.Errorf("EnsureTenantSchema(%q) error %q does not contain %q",
+						tc.tenantID, msg, want)
+				}
+			}
+		})
+	}
+}

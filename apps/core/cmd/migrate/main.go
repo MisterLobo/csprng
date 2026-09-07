@@ -25,11 +25,19 @@ func newRootCmd() *cobra.Command {
 Usage:
   migrate up     Apply all pending migrations
   migrate down   Roll back the last migration
-  migrate fresh  Drop all tables and re-apply all migrations
-  migrate status Show migration status`,
+  migrate fresh  Drop all schemas and re-apply all migrations
+  migrate status Show migration status
+
+All subcommands read DATABASE_URL from the environment (or .env via the
+core config loader) and apply migrations from the migrations directory.
+The directory defaults to ./migrations relative to the working
+directory; override with --migrations-dir or CSPRNG_MIGRATIONS_DIR.`,
 		SilenceErrors: true,
 		SilenceUsage:  true,
 	}
+
+	cmd.PersistentFlags().String("migrations-dir", "",
+		"Directory containing *.up.sql / *.down.sql migration files (default: ./migrations)")
 
 	cmd.AddCommand(&cobra.Command{
 		Use:   "up",
@@ -43,7 +51,7 @@ Usage:
 	})
 	cmd.AddCommand(&cobra.Command{
 		Use:   "fresh",
-		Short: "Drop all tables and re-apply all migrations",
+		Short: "Drop all schemas and re-apply all migrations",
 		Run:   runMigrateFresh,
 	})
 	cmd.AddCommand(&cobra.Command{
