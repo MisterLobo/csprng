@@ -1,0 +1,733 @@
+package authz
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// Membership / role repository — the data-access seam between the
+// authz contract and the storage layer.
+//
+// Scope of this file (TKT-052 step 3):
+//   - Go structs for User, TenantMembership, RoleAssignment, Invitation
+//     that the application boundary (handlers, middleware, the
+//     claims → roles lookup) consumes.
+//   - MembershipRepository interface that abstracts the storage layer
+//     so the authz package does not depend on Bun or pgx.
+//   - InMemoryMembershipRepository — a Go-map-backed implementation
+//     for tests and (transiently) for code paths that need a
+//     membership lookup without a live DB.
+//   - RecordingMembershipRepository — a small test stub that records
+//     every call for the live-DB slice; the SQL-backed
+//     implementation is a follow-up slice (TKT-052 step 4 + 5 wiring
+//     per the ticket's Risks and Decision log).
+//
+// Why this lives in internal/authz, not internal/models: the
+// repository is the contract the authz package's downstream callers
+// consume (TenantContextFrom / RequireRole / Permission resolve
+// through the repo when the JWT claim doesn't already carry the
+// role). Keeping it here means the authz package is self-contained:
+// tests can build a populated InMemoryMembershipRepository without
+// touching the models package, and the live-DB impl in the
+// follow-up slice can sit alongside without changing the interface
+// callers depend on.
+//
+// Why the membership tables are GLOBAL (in public), not
+// per-tenant: per rbac-rls.md §2.2, a user can hold different
+// roles in different tenants (Alice is Org Admin in Tenant A but
+// Independent Provider in Tenant B). A membership row is a fact
+// about the user, not about a single tenant, and the row cannot
+// meaningfully live inside two tenant schemas. Therefore the
+// tables are in `public` and the row carries the tenant id as a
+// UUID column. This is NOT a violation of rbac-rls.md §3.1's "no
+// tenant_id column" rule: that rule applies to TENANT-SCOPED
+// tables (bookings, sessions, providers, consumers, org_settings),
+// which are owned by one tenant (its schema is the boundary).
+// Membership / role tables are GLOBAL: they cross tenant boundaries
+// by design. The TKT-052 Decision log records this distinction
+// so a future reviewer is not confused.
+
+// User is the platform-wide identity row from public.users. The
+// type mirrors the authz-facing surface: we do not expose the
+// Bun-specific fields here; the repository implementation owns
+// the Bun ↔ User translation.
+//
+// Phase 1 has the core minter own the user id (the JWT `sub`);
+// the row exists so membership FKs and audit logging have a
+// stable home. Phase 2 (Keycloak) will populate this row on first
+// login.
+type User struct {
+	ID          uuid.UUID
+	Email       string
+	DisplayName string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+// TenantMembership is the per-(user, tenant) role assignment row
+// from public.memberships. The struct is keyed by (UserID, TenantID)
+// in the canonical read path; the Role field carries one of the
+// seven authz.Role values (a user can hold multiple memberships in
+// the same tenant, but the application typically groups them per
+// tenant into a single roles list before consulting the matrix —
+// see EffectiveRolesForTenant).
+type TenantMembership struct {
+	UserID    uuid.UUID
+	TenantID  uuid.UUID
+	Role      Role
+	GrantedAt time.Time
+	GrantedBy *uuid.UUID
+	RevokedAt *time.Time
+	RevokedBy *uuid.UUID
+}
+
+// IsActive reports whether the membership row is currently
+// active (revoked_at is nil). The repository's read paths filter
+// on this so a revoked membership is invisible to RequireRole.
+func (m TenantMembership) IsActive() bool {
+	return m.RevokedAt == nil
+}
+
+// RoleAssignment is the lightweight (TenantID, Role) pair used by
+// callers that don't need the granted/revoked audit fields. It is
+// the return type of EffectiveRolesForTenant and the building
+// block of the B1-gated Roles-on-claim expansion.
+type RoleAssignment struct {
+	TenantID uuid.UUID
+	Role     Role
+}
+
+// B1Admin is the public.b1_admins row. One row per B1 platform
+// admin; revoked_at NULL = active. The authz.RequireRole for
+// RoleB1PlatformAdmin consults this row when the JWT claim's
+// roles[] is empty.
+type B1Admin struct {
+	UserID    uuid.UUID
+	GrantedAt time.Time
+	GrantedBy *uuid.UUID
+	RevokedAt *time.Time
+	RevokedBy *uuid.UUID
+}
+
+// IsActive reports whether the B1 admin row is currently active.
+func (a B1Admin) IsActive() bool {
+	return a.RevokedAt == nil
+}
+
+// Invitation is the public.invitations row. The accept flow
+// (TKT-049) consumes the token, creates a TenantMembership, and
+// marks accepted_at.
+type Invitation struct {
+	ID         uuid.UUID
+	TenantID   uuid.UUID
+	Email      string
+	Role       Role
+	Token      string
+	ExpiresAt  time.Time
+	AcceptedAt *time.Time
+	AcceptedBy *uuid.UUID
+	CreatedBy  *uuid.UUID
+	CreatedAt  time.Time
+}
+
+// IsAccepted reports whether the invitation has been consumed.
+func (i Invitation) IsAccepted() bool {
+	return i.AcceptedAt != nil
+}
+
+// IsExpired reports whether the invitation has expired. now is
+// injected so tests can pin the clock.
+func (i Invitation) IsExpired(now time.Time) bool {
+	return !now.Before(i.ExpiresAt)
+}
+
+// Repository errors. Callers use errors.Is to distinguish reasons;
+// the typed surface is stable so the authz.RequireRole / claims
+// layer can map each reason onto a 4xx code without leaking
+// database errors.
+var (
+	// ErrMembershipNotFound is returned when GetMembership is asked
+	// for a (user, tenant, role) tuple that does not exist or is
+	// already revoked. We collapse "not found" and "revoked" into a
+	// single typed error because the consumer-facing answer is the
+	// same: "this user does not currently hold this role in this
+	// tenant" — and revealing which one applied would let an
+	// attacker probe the membership table.
+	ErrMembershipNotFound = errors.New("authz: membership not found")
+
+	// ErrInvitationNotFound is returned when AcceptInvitation is
+	// called with a token that does not exist.
+	ErrInvitationNotFound = errors.New("authz: invitation not found")
+
+	// ErrInvitationAlreadyAccepted is returned when AcceptInvitation
+	// is called with a token that has already been consumed. Same
+	// rationale as ErrMembershipNotFound: collapse the "double
+	// accept" path into a single typed error so the audit log does
+	// not reveal which rows exist.
+	ErrInvitationAlreadyAccepted = errors.New("authz: invitation already accepted")
+
+	// ErrInvitationExpired is returned when AcceptInvitation is
+	// called on a token whose expires_at is in the past.
+	ErrInvitationExpired = errors.New("authz: invitation expired")
+
+	// ErrInvalidRole is returned by repository methods when the
+	// caller supplies a role outside authz.Role's seven-value set.
+	// The repository's interface is role-typed so the only way to
+	// reach this branch is to bypass authz.ParseRole; the typed
+	// error is the safety net.
+	ErrInvalidRole = errors.New("authz: role not in matrix")
+)
+
+// MembershipRepository is the storage-agnostic seam the authz
+// package and its consumers depend on. The interface is
+// deliberately small (seven methods) so the live-DB implementation
+// in the follow-up slice can be swapped in without changing
+// call sites, and so the InMemoryMembershipRepository used by
+// tests stays trivial to populate.
+//
+// Method ordering follows the lifecycle of a membership: read
+// (GetMemberships, GetMembership) before write (AssignRole,
+// RevokeRole, IsB1Admin), then invitation create + accept.
+//
+// All methods take a context.Context for cancellation and tracing.
+// All methods are safe for concurrent use; the InMemory impl uses
+// a mutex; the live-DB impl will rely on the connection pool's
+// own concurrency.
+type MembershipRepository interface {
+	// GetMemberships returns every ACTIVE membership for the user
+	// across all tenants (revoked rows are filtered out). The
+	// result is a snapshot — subsequent mutations are not visible
+	// to the caller without a re-read.
+	GetMemberships(ctx context.Context, userID uuid.UUID) ([]TenantMembership, error)
+
+	// GetMembership returns a single (user, tenant, role)
+	// membership. Returns ErrMembershipNotFound if the tuple does
+	// not exist OR is revoked.
+	GetMembership(ctx context.Context, userID, tenantID uuid.UUID, role Role) (TenantMembership, error)
+
+	// AssignRole is idempotent: a second call with the same
+	// (user, tenant, role) is a no-op (and clears any prior
+	// revoked_at — see the TKT-052 Decision log entry
+	// "OnConflict semantics for role re-grant"). Returns
+	// ErrInvalidRole if role is not in the matrix.
+	AssignRole(ctx context.Context, userID, tenantID uuid.UUID, role Role) error
+
+	// RevokeRole marks the (user, tenant, role) membership as
+	// revoked. Idempotent: a second call on an already-revoked
+	// row is a no-op. Returns ErrMembershipNotFound if the row
+	// does not exist at all.
+	RevokeRole(ctx context.Context, userID, tenantID uuid.UUID, role Role) error
+
+	// IsB1Admin reports whether the user has an active
+	// public.b1_admins row. The check is the canonical
+	// "is this user a B1 platform admin" gate; the
+	// claims-fallback in authz.RequireRole consults this when
+	// the JWT roles[] is empty.
+	IsB1Admin(ctx context.Context, userID uuid.UUID) (bool, error)
+
+	// CreateInvitation persists a new pending invitation and
+	// returns the (possibly auto-populated) row. The implementation
+	// MUST generate a fresh UUID for the row and a
+	// cryptographically-random token when the caller leaves them
+	// blank; callers supply email, role, tenant, and expires_at.
+	// Returning the populated Invitation lets the caller read
+	// the auto-generated fields without a separate lookup.
+	CreateInvitation(ctx context.Context, inv Invitation) (Invitation, error)
+
+	// AcceptInvitation consumes the token: verifies it exists,
+	// is unaccepted, and is not expired; creates a
+	// TenantMembership; marks accepted_at. Returns the new
+	// TenantMembership on success. Idempotency: a second call
+	// with the same token returns ErrInvitationAlreadyAccepted.
+	AcceptInvitation(ctx context.Context, token string, acceptingUserID uuid.UUID) (TenantMembership, error)
+}
+
+// EffectiveRolesForTenant is a convenience that filters a user's
+// memberships to one tenant and returns the active roles. It is
+// the canonical "what roles does this user hold in this tenant"
+// answer and the building block for the claims → roles expansion
+// in the B1 fallback path.
+//
+// The function is defined here (rather than in context.go) because
+// it operates on the repository's data, not on the request
+// context's TenantContext — keeping the file split helps tests
+// cover the repository logic without spinning up a request
+// context.
+func EffectiveRolesForTenant(memberships []TenantMembership, tenantID uuid.UUID) []Role {
+	if len(memberships) == 0 {
+		return nil
+	}
+	out := make([]Role, 0, len(memberships))
+	for _, m := range memberships {
+		if m.TenantID != tenantID {
+			continue
+		}
+		if !m.IsActive() {
+			continue
+		}
+		out = append(out, m.Role)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	// Stable order so two calls with the same data return the same
+	// slice. Tests rely on this for determinism.
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
+// ---------------------------------------------------------------------
+// InMemoryMembershipRepository — Go-map-backed implementation for
+// tests and (transiently) for code paths that need a membership
+// lookup without a live DB. The follow-up slice (TKT-052 step 4
+// + 5 wiring per the ticket) replaces this with a SQL-backed
+// implementation; the interface is the contract that the SQL
+// implementation must satisfy.
+// ---------------------------------------------------------------------
+
+// InMemoryMembershipRepository is a goroutine-safe, in-memory
+// MembershipRepository. It is the canonical test fixture: every
+// test in this package that needs membership state builds one
+// with a known seed and asserts on the public methods.
+//
+// Concurrency: a single sync.Mutex guards every map. The
+// repository is not on a hot production path; the simpler
+// lock-is-fine choice keeps the test fixture tiny.
+type InMemoryMembershipRepository struct {
+	mu sync.Mutex
+
+	// users keys by UserID. Used only for the IsB1Admin / accept
+	// flows that surface User rows; the read methods do not
+	// consult this map directly.
+	users map[uuid.UUID]User
+
+	// memberships keys by (UserID, TenantID, Role). The slice is
+	// what GetMemberships returns; the lookup map is for O(1) read
+	// of a specific (user, tenant, role) tuple.
+	memberships    map[membershipKey]TenantMembership
+	membershipsAll []TenantMembership // preserves insertion order for tests
+
+	// b1admins keys by UserID. One row per B1 platform admin.
+	b1admins map[uuid.UUID]B1Admin
+
+	// invitations keys by Token. token → invitation; the
+	// UNIQUE-on-token constraint in the migration maps to
+	// "exactly one invitation per token" in the in-memory form.
+	invitations map[string]Invitation
+}
+
+// membershipKey is the composite (user, tenant, role) used to
+// index memberships in the in-memory repo. Stringified via
+// fmt.Sprintf so the map is a normal Go map (uuid.UUID alone
+// wouldn't be comparable as a struct field for the role string).
+type membershipKey struct {
+	UserID   uuid.UUID
+	TenantID uuid.UUID
+	Role     Role
+}
+
+// String returns the canonical "user/tenant/role" composite key
+// used in error messages and log lines. Stable across runs.
+func (k membershipKey) String() string {
+	return fmt.Sprintf("%s/%s/%s", k.UserID, k.TenantID, k.Role)
+}
+
+// NewInMemoryMembershipRepository returns an empty in-memory
+// repository. Tests typically seed it via AssignRole, IsB1Admin
+// (set via SeedB1Admin), or CreateInvitation.
+func NewInMemoryMembershipRepository() *InMemoryMembershipRepository {
+	return &InMemoryMembershipRepository{
+		users:       make(map[uuid.UUID]User),
+		memberships: make(map[membershipKey]TenantMembership),
+		b1admins:    make(map[uuid.UUID]B1Admin),
+		invitations: make(map[string]Invitation),
+	}
+}
+
+// SeedUser inserts a user row without going through any of the
+// membership methods. The repository is read-only on the user
+// table at this slice's boundary — Phase 1 has the core minter own
+// user creation — so the test fixture needs an explicit seed to
+// keep the membership FK satisfied at the in-memory level. (The
+// production SQL implementation will use ON CONFLICT DO NOTHING on
+// the user_id FK at accept time, so the seed step is a test-only
+// convenience.)
+func (r *InMemoryMembershipRepository) SeedUser(u User) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.users[u.ID] = u
+}
+
+// SeedB1Admin inserts or replaces a B1 admin row. The test
+// fixture's primary use is the IsB1Admin happy / deny path.
+func (r *InMemoryMembershipRepository) SeedB1Admin(a B1Admin) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.b1admins[a.UserID] = a
+}
+
+// GetMemberships returns every active membership for userID. The
+// result is sorted by (TenantID, Role) for determinism.
+func (r *InMemoryMembershipRepository) GetMemberships(_ context.Context, userID uuid.UUID) ([]TenantMembership, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	out := make([]TenantMembership, 0)
+	for k, m := range r.memberships {
+		if k.UserID != userID {
+			continue
+		}
+		if !m.IsActive() {
+			continue
+		}
+		out = append(out, m)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].TenantID != out[j].TenantID {
+			return out[i].TenantID.String() < out[j].TenantID.String()
+		}
+		return out[i].Role < out[j].Role
+	})
+	return out, nil
+}
+
+// GetMembership returns a single (user, tenant, role) membership.
+// Returns ErrMembershipNotFound if the tuple does not exist or is
+// revoked.
+func (r *InMemoryMembershipRepository) GetMembership(_ context.Context, userID, tenantID uuid.UUID, role Role) (TenantMembership, error) {
+	if !role.IsValid() {
+		return TenantMembership{}, fmt.Errorf("%w: %q", ErrInvalidRole, string(role))
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	m, ok := r.memberships[membershipKey{UserID: userID, TenantID: tenantID, Role: role}]
+	if !ok {
+		return TenantMembership{}, ErrMembershipNotFound
+	}
+	if !m.IsActive() {
+		// Collapsed into the not-found case so the consumer-facing
+		// error is stable and the audit log does not reveal which
+		// rows exist.
+		return TenantMembership{}, ErrMembershipNotFound
+	}
+	return m, nil
+}
+
+// AssignRole upserts the (user, tenant, role) tuple. If a prior
+// row exists with revoked_at set, the new row clears it (the v1
+// "re-grant clears prior revocation" rule recorded in the
+// TKT-052 Decision log).
+func (r *InMemoryMembershipRepository) AssignRole(_ context.Context, userID, tenantID uuid.UUID, role Role) error {
+	if !role.IsValid() {
+		return fmt.Errorf("%w: %q", ErrInvalidRole, string(role))
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	now := time.Now().UTC()
+	k := membershipKey{UserID: userID, TenantID: tenantID, Role: role}
+	existing, ok := r.memberships[k]
+	if !ok {
+		// Fresh insert.
+		r.memberships[k] = TenantMembership{
+			UserID:    userID,
+			TenantID:  tenantID,
+			Role:      role,
+			GrantedAt: now,
+		}
+		r.membershipsAll = append(r.membershipsAll, r.memberships[k])
+		return nil
+	}
+	// Existing row: re-issuing a grant clears any prior
+	// revocation. The granted_at is left intact; the audit trail
+	// remains in the row (revoked_at is overwritten, but granted_at
+	// preserves the original grant moment).
+	existing.RevokedAt = nil
+	existing.RevokedBy = nil
+	r.memberships[k] = existing
+	// Mirror into the slice so GetMemberships still returns the
+	// updated row.
+	for i, m := range r.membershipsAll {
+		if m.UserID == userID && m.TenantID == tenantID && m.Role == role {
+			r.membershipsAll[i] = existing
+			break
+		}
+	}
+	return nil
+}
+
+// RevokeRole sets revoked_at on the (user, tenant, role) tuple.
+// Idempotent: a second call is a no-op. Returns
+// ErrMembershipNotFound if the row does not exist.
+func (r *InMemoryMembershipRepository) RevokeRole(_ context.Context, userID, tenantID uuid.UUID, role Role) error {
+	if !role.IsValid() {
+		return fmt.Errorf("%w: %q", ErrInvalidRole, string(role))
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	k := membershipKey{UserID: userID, TenantID: tenantID, Role: role}
+	existing, ok := r.memberships[k]
+	if !ok {
+		return ErrMembershipNotFound
+	}
+	if !existing.IsActive() {
+		// Already revoked — idempotent no-op.
+		return nil
+	}
+	now := time.Now().UTC()
+	existing.RevokedAt = &now
+	r.memberships[k] = existing
+	for i, m := range r.membershipsAll {
+		if m.UserID == userID && m.TenantID == tenantID && m.Role == role {
+			r.membershipsAll[i] = existing
+			break
+		}
+	}
+	return nil
+}
+
+// IsB1Admin reports whether the user has an active b1_admins row.
+func (r *InMemoryMembershipRepository) IsB1Admin(_ context.Context, userID uuid.UUID) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	a, ok := r.b1admins[userID]
+	if !ok {
+		return false, nil
+	}
+	return a.IsActive(), nil
+}
+
+// CreateInvitation persists a new pending invitation. The
+// implementation generates the UUID and the cryptographic token
+// if the caller left them blank; otherwise it uses what the
+// caller supplied. The caller is responsible for email, role,
+// tenant, and expires_at.
+//
+// Returns the (possibly auto-populated) Invitation on success so
+// callers can read the generated ID / token / created_at without
+// having to know which fields were auto-populated.
+func (r *InMemoryMembershipRepository) CreateInvitation(_ context.Context, inv Invitation) (Invitation, error) {
+	if !inv.Role.IsValid() {
+		return inv, fmt.Errorf("%w: %q", ErrInvalidRole, string(inv.Role))
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	// Reject duplicate token: the SQL migration enforces UNIQUE on
+	// the token column.
+	if inv.Token != "" {
+		if _, exists := r.invitations[inv.Token]; exists {
+			return inv, fmt.Errorf("authz: invitation token already exists")
+		}
+	}
+	if inv.ID == uuid.Nil {
+		inv.ID = uuid.New()
+	}
+	if inv.Token == "" {
+		tok, err := newInvitationToken()
+		if err != nil {
+			return inv, fmt.Errorf("authz: generate token: %w", err)
+		}
+		inv.Token = tok
+	}
+	if inv.CreatedAt.IsZero() {
+		inv.CreatedAt = time.Now().UTC()
+	}
+	r.invitations[inv.Token] = inv
+	return inv, nil
+}
+
+// AcceptInvitation consumes a token: verifies it exists, is
+// unaccepted, and is not expired; creates a TenantMembership; and
+// marks accepted_at. Idempotency: a second call with the same
+// token returns ErrInvitationAlreadyAccepted (the membership row
+// is NOT created twice).
+func (r *InMemoryMembershipRepository) AcceptInvitation(_ context.Context, token string, acceptingUserID uuid.UUID) (TenantMembership, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	inv, ok := r.invitations[token]
+	if !ok {
+		return TenantMembership{}, ErrInvitationNotFound
+	}
+	if inv.IsAccepted() {
+		return TenantMembership{}, ErrInvitationAlreadyAccepted
+	}
+	if inv.IsExpired(time.Now().UTC()) {
+		return TenantMembership{}, ErrInvitationExpired
+	}
+	if !inv.Role.IsValid() {
+		// Defensive: the migration's CHECK constraint should have
+		// rejected this at insert time, but the in-memory fixture
+		// has no SQL to enforce it. We mirror the constraint here
+		// so a corrupted in-memory row still produces a typed
+		// error.
+		return TenantMembership{}, fmt.Errorf("%w: %q", ErrInvalidRole, string(inv.Role))
+	}
+
+	// Create the membership (idempotent on the (user, tenant, role)
+	// composite — if a row already exists, leave it; the audit
+	// trail records the invitation as the source).
+	k := membershipKey{UserID: acceptingUserID, TenantID: inv.TenantID, Role: inv.Role}
+	now := time.Now().UTC()
+	m := TenantMembership{
+		UserID:    acceptingUserID,
+		TenantID:  inv.TenantID,
+		Role:      inv.Role,
+		GrantedAt: now,
+	}
+	if existing, ok := r.memberships[k]; ok {
+		// Re-grant clears any prior revocation; the granted_at is
+		// left as the original so the audit trail is preserved.
+		existing.RevokedAt = nil
+		existing.RevokedBy = nil
+		r.memberships[k] = existing
+		for i, mm := range r.membershipsAll {
+			if mm.UserID == acceptingUserID && mm.TenantID == inv.TenantID && mm.Role == inv.Role {
+				r.membershipsAll[i] = existing
+				break
+			}
+		}
+		m = existing
+	} else {
+		r.memberships[k] = m
+		r.membershipsAll = append(r.membershipsAll, m)
+	}
+
+	// Mark the invitation accepted.
+	inv.AcceptedAt = &now
+	inv.AcceptedBy = &acceptingUserID
+	r.invitations[token] = inv
+
+	return m, nil
+}
+
+// ---------------------------------------------------------------------
+// RecordingMembershipRepository — test stub that wraps another
+// repository and records every call. Used by the live-DB slice
+// (Step 4 + 5) to assert the SQL-backed implementation gets the
+// right calls in the right order. For this slice it is a small
+// pass-through that records call names + key arguments; the
+// follow-up wiring adds the live-DB backend.
+// ---------------------------------------------------------------------
+
+// MembershipCall records a single repository invocation. The
+// struct is the assertion surface for the live-DB slice's
+// integration tests; the follow-up slice will populate
+// RecordingMembershipRepository with the SQL-backed backend
+// and assert on the recorded slice.
+type MembershipCall struct {
+	Method string
+	UserID uuid.UUID
+	// Other fields are method-specific; the type uses interface{}
+	// payloads to avoid an explosion of typed structs for an
+	// initial pass-through.
+	TenantID uuid.UUID
+	Role     Role
+	Token    string
+}
+
+// RecordingMembershipRepository wraps an inner MembershipRepository
+// and records every call. The inner is required (not nullable) so
+// every recorded call is also exercised against a real impl — the
+// in-memory one in this slice, the SQL-backed one in the
+// follow-up.
+type RecordingMembershipRepository struct {
+	mu    sync.Mutex
+	inner MembershipRepository
+	calls []MembershipCall
+}
+
+// NewRecordingMembershipRepository wraps inner. inner must be
+// non-nil; the wrapper panics on a nil inner so a misconfigured
+// test fails fast at construction.
+func NewRecordingMembershipRepository(inner MembershipRepository) *RecordingMembershipRepository {
+	if inner == nil {
+		panic("authz: NewRecordingMembershipRepository requires a non-nil inner")
+	}
+	return &RecordingMembershipRepository{inner: inner}
+}
+
+// Calls returns a snapshot of every recorded call. Tests assert
+// on the order and arguments.
+func (r *RecordingMembershipRepository) Calls() []MembershipCall {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]MembershipCall, len(r.calls))
+	copy(out, r.calls)
+	return out
+}
+
+func (r *RecordingMembershipRepository) record(c MembershipCall) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls = append(r.calls, c)
+}
+
+// GetMemberships delegates and records.
+func (r *RecordingMembershipRepository) GetMemberships(ctx context.Context, userID uuid.UUID) ([]TenantMembership, error) {
+	r.record(MembershipCall{Method: "GetMemberships", UserID: userID})
+	return r.inner.GetMemberships(ctx, userID)
+}
+
+// GetMembership delegates and records.
+func (r *RecordingMembershipRepository) GetMembership(ctx context.Context, userID, tenantID uuid.UUID, role Role) (TenantMembership, error) {
+	r.record(MembershipCall{Method: "GetMembership", UserID: userID, TenantID: tenantID, Role: role})
+	return r.inner.GetMembership(ctx, userID, tenantID, role)
+}
+
+// AssignRole delegates and records.
+func (r *RecordingMembershipRepository) AssignRole(ctx context.Context, userID, tenantID uuid.UUID, role Role) error {
+	r.record(MembershipCall{Method: "AssignRole", UserID: userID, TenantID: tenantID, Role: role})
+	return r.inner.AssignRole(ctx, userID, tenantID, role)
+}
+
+// RevokeRole delegates and records.
+func (r *RecordingMembershipRepository) RevokeRole(ctx context.Context, userID, tenantID uuid.UUID, role Role) error {
+	r.record(MembershipCall{Method: "RevokeRole", UserID: userID, TenantID: tenantID, Role: role})
+	return r.inner.RevokeRole(ctx, userID, tenantID, role)
+}
+
+// IsB1Admin delegates and records.
+func (r *RecordingMembershipRepository) IsB1Admin(ctx context.Context, userID uuid.UUID) (bool, error) {
+	r.record(MembershipCall{Method: "IsB1Admin", UserID: userID})
+	return r.inner.IsB1Admin(ctx, userID)
+}
+
+// CreateInvitation delegates and records.
+func (r *RecordingMembershipRepository) CreateInvitation(ctx context.Context, inv Invitation) (Invitation, error) {
+	r.record(MembershipCall{Method: "CreateInvitation", TenantID: inv.TenantID, Role: inv.Role})
+	return r.inner.CreateInvitation(ctx, inv)
+}
+
+// AcceptInvitation delegates and records.
+func (r *RecordingMembershipRepository) AcceptInvitation(ctx context.Context, token string, acceptingUserID uuid.UUID) (TenantMembership, error) {
+	r.record(MembershipCall{Method: "AcceptInvitation", UserID: acceptingUserID, Token: token})
+	return r.inner.AcceptInvitation(ctx, token, acceptingUserID)
+}
+
+// ---------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------
+
+// newInvitationToken returns a 32-byte cryptographically-random
+// token, base64-URL-encoded for safe inclusion in URLs (the
+// TKT-049 invite flow embeds the token in the email/SMS link).
+func newInvitationToken() (string, error) {
+	var buf [32]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(buf[:]), nil
+}

@@ -70,8 +70,19 @@ type Tenant struct {
 
 // PublicModels returns the Bun model instances that live in the public
 // schema. AutoMigrate against the default schema covers these.
+//
+// The membership / role models (User, Membership, B1Admin,
+// Invitation) live in public because per rbac-rls.md §2.2 a user
+// holds different roles in different tenants — a membership row is
+// GLOBAL, not per-tenant. See membership.go and the TKT-052
+// Decision log entry "Memberships are GLOBAL (in public), not
+// per-tenant" for the full reasoning.
 func PublicModels() []any {
 	return []any{
 		(*Tenant)(nil),
+		(*User)(nil),
+		(*Membership)(nil),
+		(*B1Admin)(nil),
+		(*Invitation)(nil),
 	}
 }
