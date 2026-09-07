@@ -26,11 +26,11 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-018](TKT-018-split-core-cmd.md)                    | Split core into cmd/core, cmd/migrate, cmd/admin             | refactor | runtime, core, project-layout   | done        |
 | [TKT-019](TKT-019-air-live-reload.md)                   | Air live-reload for core dev                                 | feature  | dev-tooling, core, dx           | done        |
 | [TKT-020](TKT-020-delve-debugger.md)                    | Delve debugger support for core                              | feature  | dev-tooling, core, dx, debugger | done        |
-| [TKT-021](TKT-021-test-suite.md)                        | Test suite for core (unit tests)                             | feature  | testing, core, ci               | in-progress |
+| [TKT-021](TKT-021-test-suite.md)                        | Test suite for core (unit tests)                             | feature  | testing, core, ci               | done        |
 | [TKT-022](TKT-022-booking-scheduling-engine.md)         | Booking and scheduling engine ADR                            | feature  | backend, database, workflow     | done        |
 | [TKT-023](TKT-023-reliability-resilience-durability.md) | Reliability, resilience, durability doc                      | docs     | architecture, backend, devops   | done        |
 | [TKT-024](TKT-024-architecture-doc.md)                  | Architecture overview doc                                    | docs     | architecture, docs              | done        |
-| [TKT-025](TKT-025-caching-design.md)                    | Caching design doc                                           | feature  | architecture, backend           | done        |
+| [TKT-025](TKT-025-caching-design.md)                    | Caching design doc                                           | docs     | architecture, backend           | done        |
 | [TKT-026](TKT-026-bun-migration-runner.md)              | Migration system — core CLI diffs and versioning             | feature  | backend, database, dev-tooling  | open        |
 | [TKT-027](TKT-027-cli-tests.md)                         | CLI command tests for cmd/migrate and cmd/admin              | feature  | testing, core, ci, dx           | done        |
 | [TKT-028](TKT-028-hexagonal-architecture.md)            | Should we adopt hexagonal architecture?                      | research | architecture, research, docs    | done        |
@@ -47,5 +47,9 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-040](TKT-040-adopt-helm-workloads.md)              | Adopt (not replace) Helm-created workloads                   | bugfix   | devops, dx                      | done        |
 | [TKT-041](TKT-041-tls-infra.md)                         | Add TLS to all infra services (postgres,nats,valkey,openbao) | feature  | devops                          | in-progress |
 | [TKT-042](TKT-042-pgadmin-dev.md)                       | Add pgAdmin 4 to dev infrastructure                          | feature  | devops                          | done        |
-| [TKT-043](TKT-043-temporal-dev.md)                      | Deploy Temporal + Web UI (HTTPS) to dev infra                | feature  | devops                          | in-progress |
-| [TKT-044](TKT-044-onboarding-ux.md)                     | Onboarding UX mockups — Tenant/Provider/Client journeys      | feature  | frontend, ux, onboarding        | open        |
+| [TKT-043](TKT-043-temporal-dev.md)                      | Deploy Temporal + Web UI (HTTPS) to dev infra                | feature  | devops                          | done        |
+| [TKT-044](TKT-044-onboarding-ux.md)                     | Onboarding UX mockups — Tenant/Provider/Client journeys      | feature  | frontend, ux, onboarding        | done        |
+| [TKT-045](TKT-045-auth-login-pages.md)                  | Auth/login pages — design and mockups                        | feature  | frontend, ux, security          | done        |
+| [TKT-046](TKT-046-cta-button-labels.md)                 | Dual-tenant CTA model — landing page + onboarding CTAs       | feature  | frontend, ux, docs              | done        |
+| [TKT-047](TKT-047-subdomain-provisioning-design.md)     | ADR-011 subdomain provisioning design update                 | docs     | architecture, backend, docs     | done        |
+| [TKT-048](TKT-048-subdomain-provisioning-cli.md)        | CLI subdomain provisioning                                   | feature  | backend, devops                 | done        |

@@ -2,10 +2,11 @@
 
 - **Type:** feature
 - **Tags:** testing, core, ci
-- **Status:** in-progress
+- **Status:** done
 - **Responsible agent:** Supervisor
 - **Created:** 2026-09-06
-- **Linked sessions:** `docs/sessions/2026-09-06.md`
+- **Linked sessions:** `docs/sessions/2026-09-06.md`, `docs/sessions/2026-09-07.md`
+- **Closed:** 2026-09-07 (commit 00bc7d5 dev + close-out; testing PASS internal/config 100% internal/server 82.6%; qa vet clean)
 
 ## Goal
 
