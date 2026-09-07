@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** backend, security, database
-- **Status:** open
+- **Status:** in-progress
 - **Blocked by:** TKT-026 (partial — implementation steps 3–5 gated on Bun models/migrations landing; design steps 1–2 unblocked, see Decision log)
 - **Responsible agent:** backend-lead
 - **Created:** 2026-09-07
@@ -96,6 +96,11 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 
 ## Verification
 
+| 2026-09-08 | **Resilience layer**: `sony/gobreaker/v2` (MIT, cleared in `docs/architecture/license-policy.md` row 99) and `cenk/backoff/v5` (MIT, cleared in row 100) are wired as direct dependencies. The resilience package at `apps/core/internal/resilience/` provides `BreakerDo` / `DoRetry` / `Do` composition of circuit breaker (outer) + exponential backoff retry (inner) per `tech-stacks.md` §G. Used to wrap data-path clients (BunMembershipRepository, provision-slug Valkey/NATS/OpenBao clients), NOT readiness probes. Probes remain pure visibility checks; adding breakers would couple health-check contract to breaker state and confuse load balancers.
+| 2026-09-08 | **bun_repo.go wraps**: `GetMemberships`, `GetMembership`, `IsB1Admin` wrapped with `resilience.Do(ctx, nil, &retryConfig, fn)`; nil breaker = no-circuit path; retry config `MaxAttempts=4, InitialInterval=100ms, MaxInterval=2s, Multiplier=2.0`. SQL text unchanged; 16 bun_repo tests pass without modification.
+| 2026-09-08 | **Probes NOT wrapped**: `checkPostgres`/`checkNATS`/`checkOpenBao`/`checkValkey` in `apps/core/internal/server/handlers.go` remain raw liveness/readiness checks. Probes = visibility layer; breakers belong on data-path.
+| 2026-09-08 | **Follow-up**: TKT-049 step-5 live-DB cross-tenant test and TKT-049 handler wiring (TKT-049) to consume the enforcement layer. Also TKT-048 provision-slug clients (Valkey/NATS/OpenBao) wrappers.
+
 ```bash
 go test ./... -coverprofile=coverage.out
 go tool cover -func=coverage.out
@@ -111,3 +116,9 @@ go vet ./...
 - **Risk (upsert-vs-update tenants drift from TKT-048):** `apps/core/cmd/provision-slug/main.go:updateTenantsSubdomain` upserts by subdomain while TKT-048's Scope/ACs describe `UPDATE WHERE id = ?` (also flagged in TKT-049 Risks). Seed/default-role hooks must reconcile which identity (tenant id vs subdomain key) is canonical before wiring, or role seeds attach to the wrong tenant row.
 - **Risk (TKT-026 timing):** models in progress; if TKT-026's struct conventions shift, membership/role models rework — mitigated by landing steps 1–2 (contracts) first, models-dependent code after.
 - **Open question (§7 row 2):** PgBouncer vs native pooler long-term choice is undecided at platform level; this ticket builds the per-transaction setter that is safe under either, but does not make the pooler selection.
+
+## 2026-09-08T01:03:31+08:00 — Status change: open → in-progress
+
+User rule (2026-09-08T01:03): when the implementation is landed but ACs are not all checked, the ticket must be `in-progress`, not `open`. `open` means "work has not started"; `in-progress` means "work is shipped but not all acceptance criteria are met yet". The previous `open` state on TKT-052 was the wrong vocabulary; the implementation (4 commits: 09e3853, def7f66, 92efa46, 3ea4f91) is on disk and merged.
+
+This is a vocabulary change only; the AC state is unchanged (4 of 7 checked, 3 deferred to Step 5 user-run, TKT-049, and TKT-048 respectively).
