@@ -20,10 +20,12 @@ package server
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"fmt"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -42,6 +44,8 @@ func DefaultCheckers(cfg *config.Config) []HealthChecker {
 		NATSChecker(cfg.NATSURL),
 		OpenBaoChecker(cfg.OpenBaoAddr),
 		ValkeyChecker(cfg.ValkeyAddr),
+		TemporalChecker(cfg.TemporalAddr),
+		SeaweedFSChecker(cfg.SeaweedFSAddr),
 	}
 }
 
@@ -129,17 +133,29 @@ func OpenBaoChecker(addr string) HealthChecker {
 }
 
 // Name implements HealthChecker.
+func tlsEndpoint(addr, path string) string {
+	if !strings.Contains(addr, "://") {
+		addr = "https://" + addr
+	} else if strings.HasPrefix(addr, "http://") {
+		addr = "https://" + strings.TrimPrefix(addr, "http://")
+	}
+	return strings.TrimRight(addr, "/") + path
+}
+
 func (c openBaoChecker) Name() string { return "openbao" }
 
 // Check implements HealthChecker.
 func (c openBaoChecker) Check(ctx context.Context) error {
-	endpoint := strings.TrimRight(c.addr, "/") + "/sys/health"
+	endpoint := tlsEndpoint(c.addr, "/v1/sys/health?standbyok=true")
 	req, err := http.NewRequestWithContext(ctx, "GET", endpoint, nil)
 	if err != nil {
 		return err
 	}
 	client := &http.Client{
 		Timeout: 3 * time.Second,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+		},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -190,6 +206,24 @@ func (c valkeyChecker) Check(ctx context.Context) error {
 	if err := conn.SetDeadline(deadline); err != nil {
 		return err
 	}
+
+	// Auth if VALKEY_URL includes a password (dev Valkey requires AUTH).
+	valkeyURL := os.Getenv("VALKEY_URL")
+	if valkeyURL != "" {
+		if u, err := url.Parse(valkeyURL); err == nil && u.User != nil {
+			password, _ := u.User.Password()
+			if password != "" {
+				if _, err := conn.Write([]byte(fmt.Sprintf("*2\r\n$4\r\nAUTH\r\n$%d\r\n%s\r\n", len(password), password))); err != nil {
+				return err
+			}
+				authLine, authErr := bufio.NewReader(conn).ReadString('\n')
+				if authErr != nil || !strings.HasPrefix(authLine, "+OK") {
+					return fmt.Errorf("valkey: AUTH failed (%q)", authErr)
+				}
+			}
+		}
+	}
+
 	if _, err := conn.Write([]byte("*1\r\n$4\r\nPING\r\n")); err != nil {
 		return err
 	}
@@ -199,6 +233,76 @@ func (c valkeyChecker) Check(ctx context.Context) error {
 	}
 	if !strings.HasPrefix(line, "+PONG") {
 		return fmt.Errorf("valkey: unexpected PING reply %q", strings.TrimSpace(line))
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// Temporal
+// ---------------------------------------------------------------------------
+
+type temporalChecker struct {
+	addr string
+}
+
+func TemporalChecker(addr string) HealthChecker {
+	if addr == "" {
+		addr = "localhost:7233"
+	}
+	return temporalChecker{addr: addr}
+}
+
+func (c temporalChecker) Name() string { return "temporal" }
+
+func (c temporalChecker) Check(ctx context.Context) error {
+	endpoint := tlsEndpoint(c.addr, "/namespaces")
+	req, err := http.NewRequestWithContext(ctx, "GET", endpoint, nil)
+	if err != nil {
+		return err
+	}
+	client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return fmt.Errorf("temporal: HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// SeaweedFS
+// ---------------------------------------------------------------------------
+
+type seaweedFSChecker struct {
+	addr string
+}
+
+func SeaweedFSChecker(addr string) HealthChecker {
+	if addr == "" {
+		addr = "localhost:9333"
+	}
+	return seaweedFSChecker{addr: addr}
+}
+
+func (c seaweedFSChecker) Name() string { return "seaweedfs" }
+
+func (c seaweedFSChecker) Check(ctx context.Context) error {
+	endpoint := fmt.Sprintf("http://%s/cluster/status", strings.TrimRight(c.addr, "/"))
+	req, err := http.NewRequestWithContext(ctx, "GET", endpoint, nil)
+	if err != nil {
+		return err
+	}
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return fmt.Errorf("seaweedfs: HTTP %d", resp.StatusCode)
 	}
 	return nil
 }

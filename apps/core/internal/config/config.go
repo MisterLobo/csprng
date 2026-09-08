@@ -13,8 +13,10 @@ type Config struct {
 	DatabaseURL  string
 	NATSURL      string
 	OpenBaoAddr  string
-	ValkeyAddr   string
-	OtelEndpoint string
+	ValkeyAddr      string
+	TemporalAddr    string
+	SeaweedFSAddr   string
+	OtelEndpoint    string
 	Debug        bool
 	LogLevel     string
 }
@@ -25,10 +27,12 @@ func LoadConfig() *Config {
 		Port:         GetEnv("PORT", "8080"),
 		GRPCPort:     GetEnv("GRPC_PORT", "50051"),
 		Env:          GetEnv("ENV", "development"),
-		DatabaseURL:  GetEnv("DATABASE_URL", "postgres://csprng:csprng@localhost:5432/csprng"),
+		DatabaseURL:  GetEnv("DATABASE_URL", "postgres://csprng:csprng@localhost:5432/csprng?sslmode=require&standard_conforming_strings=on&client_encoding=UTF8"),
 		NATSURL:      GetEnv("NATS_URL", "nats://localhost:4222"),
 		OpenBaoAddr:  GetEnv("OPENBAO_ADDR", "http://localhost:8200"),
-		ValkeyAddr:   GetEnv("VALKEY_ADDR", "localhost:6379"),
+		ValkeyAddr:      GetEnv("VALKEY_ADDR", "localhost:6379"),
+		TemporalAddr:    GetEnv("TEMPORAL_ADDRESS", "localhost:8443"),
+		SeaweedFSAddr:   GetEnv("SEAWEEDFS_MASTER", "localhost:9333"),
 		OtelEndpoint: GetEnv("OTEL_EXPORTER_OTLP_ENDPOINT", "localhost:4317"),
 		Debug:        GetEnv("DEBUG", "") == "1",
 		LogLevel:     GetEnv("LOG_LEVEL", "info"),
