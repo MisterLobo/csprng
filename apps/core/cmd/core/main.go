@@ -5,9 +5,13 @@ import (
 	"os"
 
 	"github.com/csprng/core/internal/server"
+	"github.com/joho/godotenv"
 )
 
 func main() {
+	// Load .env file if present (dev-only; prod relies on injected env vars)
+	_ = godotenv.Load()
+
 	autoMigrate := false
 	for _, arg := range os.Args[1:] {
 		if arg == "--auto-migrate" || arg == "-auto-migrate" {
@@ -20,3 +24,5 @@ func main() {
 	}
 	server.Run(context.Background())
 }
+
+
