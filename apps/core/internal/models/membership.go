@@ -7,7 +7,39 @@ import (
 	"github.com/uptrace/bun"
 )
 
-// Membership / role models.
+// Membership / role models — hexagonal ADAPTER DTOs (TKT-053 Seam 2).
+//
+// These Bun-tagged structs are the persistence shape of the
+// membership aggregate: they exist so Bun can map
+// public.users / public.memberships / public.b1_admins /
+// public.invitations column-for-column against the
+// 000003_rbac_membership migration. They are NOT the domain:
+// the domain structs (authz.User, authz.TenantMembership,
+// authz.RoleAssignment, authz.Invitation, authz.B1Admin in
+// internal/authz/membership.go) are stdlib + google/uuid only
+// and carry no Bun tags.
+//
+// The single conversion point between the two shapes is
+// internal/authz/mapping.go, called by
+// authz.BunMembershipRepository at every boundary crossing.
+// The mapping lives in authz (not as methods here) so the
+// dependency direction stays single (authz → models): methods
+// here returning authz types would force models → authz and
+// cycle against the repository's authz → models import. See
+// the TKT-053 Decision log.
+//
+// Differences from the domain structs are deliberate, not drift:
+//   - Membership.Role / Invitation.Role are plain strings here
+//     (the migration's TEXT + CHECK constraint is the
+//     enforcer); the domain uses typed authz.Role validated at
+//     the mapping boundary (fail-closed ErrInvalidRole).
+//   - User.Email / User.DisplayName are nullable (*string,
+//     nullzero) here; the domain uses plain strings with nil
+//     mapping to "" so domain consumers never nil-check.
+//   - The table row is named Membership here vs
+//     TenantMembership in the domain (the domain name says
+//     what the row MEANS; the DTO name says what table it
+//     MAPS).
 //
 // Per docs/architecture/rbac-rls.md §2.2, a user can hold different
 // roles in different tenants (e.g. Alice is Org Admin in Tenant A and

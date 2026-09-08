@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
 
+	"github.com/csprng/core/internal/models"
 	"github.com/csprng/core/internal/resilience"
 )
 
@@ -49,6 +50,17 @@ import (
 // SQL via AppendQuery (the same DB-free pattern the TKT-026
 // models tests use for CreateTable SQL inspection) and assert
 // column-for-column alignment with the migration.
+//
+// Hexagonal boundary (TKT-053 Seam 2): every .Scan target is a
+// models.* DTO (models.Membership / models.Invitation) —
+// NEVER a domain struct. The DTO is then converted via
+// mapping.go (membershipToDomain / invitationToDomain /
+// membershipsToDomain / invitationFromDomain) before the value
+// crosses back to callers. This also fixes a latent
+// correctness gap: the domain structs carry no bun tags, so
+// scanning into them relied on Bun's untagged field mapping;
+// scanning into the tagged DTOs makes the column alignment
+// explicit and auditable against the migration.
 //
 // The fake-driver pattern from internal/db/fakedriver_test.go
 // is reusable here: tests build a *bun.DB backed by the fake
@@ -184,6 +196,12 @@ WHERE id = ?
 // the InMemoryMembershipRepository contract so consumers don't
 // need to re-sort).
 //
+// Hexagonal boundary: Bun scans into models.Membership DTO rows
+// and membershipsToDomain (mapping.go) converts to domain
+// before return — the domain TenantMembership struct never
+// touches the ORM layer, so its field set can evolve without
+// changing the SQL shape and vice versa.
+//
 // SQL: the SELECT filters on revoked_at IS NULL — a revoked row
 // is invisible to the application boundary. The ORDER BY
 // guarantees the same slice a second call returns the same
@@ -192,17 +210,17 @@ func (r *BunMembershipRepository) GetMemberships(ctx context.Context, userID uui
 	if r == nil || r.DB == nil {
 		return nil, fmt.Errorf("authz: BunMembershipRepository has no *bun.DB")
 	}
-	var out []TenantMembership
+	var rows []models.Membership
 	result, err := resilience.Do(ctx, nil, &resilience.RetryConfig{
 		MaxAttempts: 4,
 		InitialInterval: 100 * time.Millisecond,
 		MaxInterval: 2 * time.Second,
 		Multiplier: 2.0,
 	}, func() ([]TenantMembership, error) {
-		if err := r.DB.NewRaw(selectMembershipsSQL, userID).Scan(ctx, &out); err != nil {
+		if err := r.DB.NewRaw(selectMembershipsSQL, userID).Scan(ctx, &rows); err != nil {
 			return nil, fmt.Errorf("authz: get memberships for user %s: %w", userID, err)
 		}
-		return out, nil
+		return membershipsToDomain(rows)
 	})
 	if err != nil {
 		return nil, err
@@ -226,21 +244,21 @@ func (r *BunMembershipRepository) GetMembership(ctx context.Context, userID, ten
 	if !role.IsValid() {
 		return TenantMembership{}, fmt.Errorf("%w: %q", ErrInvalidRole, string(role))
 	}
-	var m TenantMembership
+	var row models.Membership
 	result, err := resilience.Do(ctx, nil, &resilience.RetryConfig{
 		MaxAttempts: 4,
 		InitialInterval: 100 * time.Millisecond,
 		MaxInterval: 2 * time.Second,
 		Multiplier: 2.0,
 	}, func() (TenantMembership, error) {
-		err := r.DB.NewRaw(selectMembershipSQL, userID, tenantID, string(role)).Scan(ctx, &m)
+		err := r.DB.NewRaw(selectMembershipSQL, userID, tenantID, string(role)).Scan(ctx, &row)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return TenantMembership{}, ErrMembershipNotFound
 			}
 			return TenantMembership{}, fmt.Errorf("authz: get membership %s/%s/%s: %w", userID, tenantID, role, err)
 		}
-		return m, nil
+		return membershipToDomain(row)
 	})
 	if err != nil {
 		return TenantMembership{}, err
@@ -327,6 +345,10 @@ func (r *BunMembershipRepository) AssignRole(ctx context.Context, userID, tenant
 // the UPDATE matches no rows). Returns ErrMembershipNotFound if
 // the tuple does not exist at all (sql.ErrNoRows on the
 // RETURNING clause).
+//
+// The RETURNING row scans into a models.Membership DTO (never
+// into the domain struct — hexagonal boundary) and is then
+// discarded: RevokeRole signals success only, like AssignRole.
 func (r *BunMembershipRepository) RevokeRole(ctx context.Context, userID, tenantID uuid.UUID, role Role) error {
 	if r == nil || r.DB == nil {
 		return fmt.Errorf("authz: BunMembershipRepository has no *bun.DB")
@@ -334,8 +356,8 @@ func (r *BunMembershipRepository) RevokeRole(ctx context.Context, userID, tenant
 	if !role.IsValid() {
 		return fmt.Errorf("%w: %q", ErrInvalidRole, string(role))
 	}
-	var m TenantMembership
-	err := r.DB.NewRaw(revokeRoleSQL, userID, tenantID, string(role)).Scan(ctx, &m)
+	var row models.Membership
+	err := r.DB.NewRaw(revokeRoleSQL, userID, tenantID, string(role)).Scan(ctx, &row)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrMembershipNotFound
@@ -354,6 +376,11 @@ func (r *BunMembershipRepository) RevokeRole(ctx context.Context, userID, tenant
 // generate a fresh UUID for the row and a
 // cryptographically-random token when the caller leaves them
 // blank — same contract as InMemoryMembershipRepository.
+//
+// Hexagonal boundary: the INSERT args come from the
+// invitationFromDomain DTO and the RETURNING row scans into a
+// models.Invitation DTO mapped back via invitationToDomain —
+// Bun never touches the domain Invitation struct.
 //
 // Returning the populated Invitation lets the caller read the
 // generated id / token / created_at without a separate lookup.
@@ -379,14 +406,15 @@ func (r *BunMembershipRepository) CreateInvitation(ctx context.Context, inv Invi
 	if inv.CreatedAt.IsZero() {
 		inv.CreatedAt = time.Now().UTC()
 	}
-	var out Invitation
+	dto := invitationFromDomain(inv)
+	var outRow models.Invitation
 	if err := r.DB.NewRaw(
 		insertInvitationSQL,
-		inv.ID, inv.TenantID, inv.Email, string(inv.Role), inv.Token, inv.ExpiresAt, inv.CreatedBy, inv.CreatedAt,
-	).Scan(ctx, &out); err != nil {
+		dto.ID, dto.TenantID, dto.Email, dto.Role, dto.Token, dto.ExpiresAt, dto.CreatedBy, dto.CreatedAt,
+	).Scan(ctx, &outRow); err != nil {
 		return inv, fmt.Errorf("authz: create invitation: %w", err)
 	}
-	return out, nil
+	return invitationToDomain(outRow)
 }
 
 // AcceptInvitation consumes a token: SELECTs the invitation FOR
@@ -396,6 +424,11 @@ func (r *BunMembershipRepository) CreateInvitation(ctx context.Context, inv Invi
 // invite-accept path: either all three statements succeed and
 // commit, or any failure rolls back and the caller sees a
 // typed error.
+//
+// Hexagonal boundary: every statement inside the tx scans into
+// models DTOs; invitationToDomain / membershipToDomain convert
+// to domain before validation / return. The domain structs
+// never touch the ORM layer.
 //
 // Returns the new TenantMembership on success. Idempotency: a
 // second call with the same token sees accepted_at != NULL
@@ -414,12 +447,16 @@ func (r *BunMembershipRepository) AcceptInvitation(ctx context.Context, token st
 	err := r.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		// (1) Look up the invitation FOR UPDATE so concurrent
 		// acceptors serialise behind us.
-		var inv Invitation
-		if err := tx.NewRaw(acceptInvitationSelectSQL, token).Scan(ctx, &inv); err != nil {
+		var invRow models.Invitation
+		if err := tx.NewRaw(acceptInvitationSelectSQL, token).Scan(ctx, &invRow); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return ErrInvitationNotFound
 			}
 			return fmt.Errorf("authz: lookup invitation: %w", err)
+		}
+		inv, err := invitationToDomain(invRow)
+		if err != nil {
+			return err
 		}
 		if inv.IsAccepted() {
 			return ErrInvitationAlreadyAccepted
@@ -434,11 +471,16 @@ func (r *BunMembershipRepository) AcceptInvitation(ctx context.Context, token st
 		// (2) Upsert the membership row. The ON CONFLICT
 		// clause mirrors AssignRole so a re-grant after a
 		// revocation clears cleanly.
+		var mRow models.Membership
 		if err := tx.NewRaw(
 			acceptInvitationInsertMembershipSQL,
 			acceptingUserID, inv.TenantID, string(inv.Role),
-		).Scan(ctx, &out); err != nil {
+		).Scan(ctx, &mRow); err != nil {
 			return fmt.Errorf("authz: insert membership from invitation: %w", err)
+		}
+		out, err = membershipToDomain(mRow)
+		if err != nil {
+			return err
 		}
 
 		// (3) Mark the invitation accepted. accepted_by

@@ -33,9 +33,34 @@
 //
 // # Boundary
 //
-// This package does NOT depend on database/sql, Bun, pgx, or any
-// transport-layer code. It is safe to import from any layer (server,
-// models, CLI) and from tests that need to fake the boundary.
+// The DOMAIN core of this package — the role matrix
+// (matrix.go), the membership domain structs +
+// MembershipRepository port + InMemory / Recording test
+// adapters (membership.go), the request context + RequireRole
+// (context.go), and the claims shape + validator (claims.go) —
+// depends only on the standard library plus google/uuid. That
+// core is safe to import from any layer and is what the
+// TKT-053 ADR means by "domain stdlib-only".
+//
+// The same package ALSO contains the Bun-backed adapter:
+// BunMembershipRepository (bun_repo.go, imports
+// internal/models DTOs + Bun + resilience) and the
+// BootstrapB1Admins startup helper (b1_bootstrap.go, imports
+// Bun). The adapter never lets Bun touch a domain struct —
+// every Scan targets a models DTO and mapping.go converts at
+// the boundary. So the stale "does NOT depend on Bun" claim is
+// corrected to: the domain core does not depend on Bun; the
+// package additionally ships the Bun adapter alongside the
+// port it implements.
+//
+// Why not split into authz + authz/bunadapter: server.Run
+// (internal/server, Seam 1's scope — out of bounds for Seam 2)
+// constructs authz.NewBunMembershipRepository and calls
+// authz.BootstrapB1Admins. Moving those symbols would change
+// Seam 1's consumer surface mid-flight. The single-package
+// layout with a documented mapping boundary is the
+// minimal-churn step; a split can revisit once the server seam
+// lands. Recorded in the TKT-053 Decision log.
 //
 // # Deny by default
 //

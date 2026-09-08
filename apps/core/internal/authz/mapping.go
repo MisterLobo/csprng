@@ -1,0 +1,199 @@
+package authz
+
+import (
+	"fmt"
+
+	"github.com/csprng/core/internal/models"
+)
+
+// Domain ↔ DTO mapping at the hexagonal boundary.
+//
+// The domain structs in membership.go (User, TenantMembership,
+// RoleAssignment, Invitation, B1Admin) are stdlib + google/uuid
+// only. The Bun-tagged structs in internal/models
+// (models.User, models.Membership, models.B1Admin,
+// models.Invitation) are persistence DTOs owned by the adapter
+// side. Bun MUST only ever scan into the DTOs; the functions
+// below are the single conversion point between the two shapes,
+// and BunMembershipRepository (bun_repo.go) calls them at every
+// boundary crossing.
+//
+// Why the mapping lives HERE (authz) rather than as ToDomain /
+// FromDomain methods on the models structs: the repository that
+// performs the conversion lives in this package (server.Run
+// constructs authz.NewBunMembershipRepository, so moving it
+// would change Seam 1's consumer surface — out of scope for
+// Seam 2). If the mapping lived in models, models would import
+// authz for the domain types while authz imports models for the
+// DTOs — a Go import cycle. Housing the free functions here
+// keeps the dependency direction single (authz → models) with
+// models staying dependency-free. See the TKT-053 Decision log.
+//
+// RoleAssignment has no DTO counterpart and no mapping: it is a
+// pure-domain (TenantID, Role) pair with no table behind it.
+
+// membershipToDomain converts a models.Membership DTO row into
+// the domain TenantMembership. A row carrying a role outside
+// the matrix is fail-closed with ErrInvalidRole: the
+// migration's CHECK constraint should make this unreachable,
+// but a corrupt row must not propagate as a stringly-typed
+// role into RequireRole callers (deny-by-default package
+// ethos).
+func membershipToDomain(m models.Membership) (TenantMembership, error) {
+	role := Role(m.Role)
+	if !role.IsValid() {
+		return TenantMembership{}, fmt.Errorf("%w: %q", ErrInvalidRole, m.Role)
+	}
+	return TenantMembership{
+		UserID:    m.UserID,
+		TenantID:  m.TenantID,
+		Role:      role,
+		GrantedAt: m.GrantedAt,
+		GrantedBy: m.GrantedBy,
+		RevokedAt: m.RevokedAt,
+		RevokedBy: m.RevokedBy,
+	}, nil
+}
+
+// membershipFromDomain converts a domain TenantMembership into
+// its persistence DTO. No validation: the domain Role is
+// already typed, so every value produced here satisfies the
+// migration CHECK constraint by construction.
+func membershipFromDomain(m TenantMembership) models.Membership {
+	return models.Membership{
+		UserID:    m.UserID,
+		TenantID:  m.TenantID,
+		Role:      string(m.Role),
+		GrantedAt: m.GrantedAt,
+		GrantedBy: m.GrantedBy,
+		RevokedAt: m.RevokedAt,
+		RevokedBy: m.RevokedBy,
+	}
+}
+
+// membershipsToDomain converts a DTO row slice into domain
+// memberships. The first corrupt row aborts the whole read
+// (fail-closed): a partial membership list would silently
+// under-authorise the caller.
+func membershipsToDomain(rows []models.Membership) ([]TenantMembership, error) {
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	out := make([]TenantMembership, 0, len(rows))
+	for _, row := range rows {
+		m, err := membershipToDomain(row)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, nil
+}
+
+// invitationToDomain converts a models.Invitation DTO row into
+// the domain Invitation. Same fail-closed role rule as
+// membershipToDomain.
+func invitationToDomain(inv models.Invitation) (Invitation, error) {
+	role := Role(inv.Role)
+	if !role.IsValid() {
+		return Invitation{}, fmt.Errorf("%w: %q", ErrInvalidRole, inv.Role)
+	}
+	return Invitation{
+		ID:         inv.ID,
+		TenantID:   inv.TenantID,
+		Email:      inv.Email,
+		Role:       role,
+		Token:      inv.Token,
+		ExpiresAt:  inv.ExpiresAt,
+		AcceptedAt: inv.AcceptedAt,
+		AcceptedBy: inv.AcceptedBy,
+		CreatedBy:  inv.CreatedBy,
+		CreatedAt:  inv.CreatedAt,
+	}, nil
+}
+
+// invitationFromDomain converts a domain Invitation into its
+// persistence DTO. No validation, same reasoning as
+// membershipFromDomain.
+func invitationFromDomain(inv Invitation) models.Invitation {
+	return models.Invitation{
+		ID:         inv.ID,
+		TenantID:   inv.TenantID,
+		Email:      inv.Email,
+		Role:       string(inv.Role),
+		Token:      inv.Token,
+		ExpiresAt:  inv.ExpiresAt,
+		AcceptedAt: inv.AcceptedAt,
+		AcceptedBy: inv.AcceptedBy,
+		CreatedBy:  inv.CreatedBy,
+		CreatedAt:  inv.CreatedAt,
+	}
+}
+
+// b1AdminToDomain converts a models.B1Admin DTO row into the
+// domain B1Admin. No role field exists on this table so no
+// validation applies; the copy is total.
+func b1AdminToDomain(a models.B1Admin) B1Admin {
+	return B1Admin{
+		UserID:    a.UserID,
+		GrantedAt: a.GrantedAt,
+		GrantedBy: a.GrantedBy,
+		RevokedAt: a.RevokedAt,
+		RevokedBy: a.RevokedBy,
+	}
+}
+
+// b1AdminFromDomain converts a domain B1Admin into its
+// persistence DTO.
+func b1AdminFromDomain(a B1Admin) models.B1Admin {
+	return models.B1Admin{
+		UserID:    a.UserID,
+		GrantedAt: a.GrantedAt,
+		GrantedBy: a.GrantedBy,
+		RevokedAt: a.RevokedAt,
+		RevokedBy: a.RevokedBy,
+	}
+}
+
+// userToDomain converts a models.User DTO row into the domain
+// User. The DTO carries nullable Email / DisplayName (a Phase 1
+// core-minted user may not yet have either; see
+// models/membership.go); the domain uses plain strings with nil
+// mapping to "" so domain consumers never nil-check.
+func userToDomain(u models.User) User {
+	var email, displayName string
+	if u.Email != nil {
+		email = *u.Email
+	}
+	if u.DisplayName != nil {
+		displayName = *u.DisplayName
+	}
+	return User{
+		ID:          u.ID,
+		Email:       email,
+		DisplayName: displayName,
+		CreatedAt:   u.CreatedAt,
+		UpdatedAt:   u.UpdatedAt,
+	}
+}
+
+// userFromDomain converts a domain User into its persistence
+// DTO. Empty strings map back to nil so the DTO round-trips
+// through the DTO's nullzero columns without writing empty
+// strings into nullable columns.
+func userFromDomain(u User) models.User {
+	var email, displayName *string
+	if u.Email != "" {
+		email = &u.Email
+	}
+	if u.DisplayName != "" {
+		displayName = &u.DisplayName
+	}
+	return models.User{
+		ID:          u.ID,
+		Email:       email,
+		DisplayName: displayName,
+		CreatedAt:   u.CreatedAt,
+		UpdatedAt:   u.UpdatedAt,
+	}
+}
