@@ -1,0 +1,311 @@
+# SeaweedFS dev object storage (ADR-010, TKT-055).
+#
+# Topology: single-replica Deployment with master + volume + filer + s3
+# gateway containers sharing localhost. The S3 gateway needs a filer
+# backend, so all four roles run in one pod (dev-simple; not HA).
+#
+# Dev-ephemeral: master meta + volume store live on an `emptyDir` volume.
+# Pod restarts lose stored objects. This is deliberate for local dev — the
+# same rationale as the NATS JetStream note in ../README.md (no PVC, works
+# on kind/k3d/docker-desktop without a provisioner). Production must use
+# PVC-backed stores + replication per ADR-010 §Operations.
+#
+# Ports (ADR-010): S3 API 8333, master status 9333. Filer 8888 and volume
+# 8080 are container-local (no Services; the S3 gateway dials the filer
+# over localhost).
+#
+# Image: chrislusf/seaweedfs:4.46 — official upstream builds
+# (https://hub.docker.com/r/chrislusf/seaweedfs/, 10M+ pulls), latest
+# stable release 4.46 per https://github.com/seaweedfs/seaweedfs/releases
+# (released 2026-09-08; tag verified active via the Docker Hub API).
+#
+# Conventions (match ../valkey/valkey.yaml): ServiceAccount, securityContext
+# runAsUser/fsGroup, resources requests/limits, labels app:seaweedfs +
+# runtime:infra, NO `namespace:` fields, NO namePrefix assumptions, bare
+# ClusterIP Service names.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: seaweedfs
+  labels:
+    app: seaweedfs
+    runtime: infra
+---
+# Dev S3 credential store (dev-only values — same pattern as the
+# `valkey-auth` Secret in ../valkey/valkey.yaml: the Secret holds the
+# reference values, the server reads them from the s3.json ConfigMap file
+# below). Keys are named after the ADR-010 env vars
+# (SEAWEEDFS_ACCESS_KEY / SEAWEEDFS_SECRET_KEY). No plaintext prod secrets
+# here; production must source s3.json from a secret manager.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: seaweedfs-s3-auth
+  labels:
+    app: seaweedfs
+    runtime: infra
+type: Opaque
+stringData:
+  SEAWEEDFS_ACCESS_KEY: seaweedfs-dev-access-key
+  SEAWEEDFS_SECRET_KEY: seaweedfs-dev-secret-key
+---
+# S3 gateway identity config. Shape per upstream S3-Credentials docs
+# (https://github.com/seaweedfs/seaweedfs/wiki/S3-Credentials):
+# {"identities": [{"name", "credentials": [{"accessKey", "secretKey"}],
+# "actions"}]}. Consumed by the s3 container via `-config`
+# (the standalone `weed s3` flag). Dev values mirror the
+# seaweedfs-s3-auth Secret above.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: seaweedfs-s3-config
+  labels:
+    app: seaweedfs
+    runtime: infra
+data:
+  s3.json: |
+    {
+      "identities": [
+        {
+          "name": "dev-admin",
+          "credentials": [
+            {
+              "accessKey": "seaweedfs-dev-access-key",
+              "secretKey": "seaweedfs-dev-secret-key"
+            }
+          ],
+          "actions": ["Admin", "Read", "Write"]
+        }
+      ]
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: seaweedfs
+  labels:
+    app: seaweedfs
+    runtime: infra
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: seaweedfs
+  template:
+    metadata:
+      labels:
+        app: seaweedfs
+        runtime: infra
+    spec:
+      serviceAccountName: seaweedfs
+      securityContext:
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        # Master: cluster metadata + HTTP API on 9333 (gRPC 19333).
+        # Flags per upstream compose
+        # (https://github.com/seaweedfs/seaweedfs/blob/master/docker/seaweedfs-compose.yml):
+        # explicit `-ip.bind=0.0.0.0` so kubelet probes and Services can
+        # reach the port; `-ip=127.0.0.1` advertises a dialable address
+        # for the in-pod volume/filer peers (single-pod localhost
+        # topology). `-mdir` keeps raft/meta on the dev-ephemeral volume.
+        - name: master
+          image: chrislusf/seaweedfs:4.46
+          imagePullPolicy: IfNotPresent
+          command:
+            - /usr/bin/weed
+            - master
+            - -ip=127.0.0.1
+            - -ip.bind=0.0.0.0
+            - -port=9333
+            - -mdir=/data/master
+          ports:
+            - containerPort: 9333
+              name: master-http
+            - containerPort: 19333
+              name: master-grpc
+          volumeMounts:
+            - name: seaweedfs-data
+              mountPath: /data
+          # Probe path per upstream Master Server API wiki "Check System
+          # Status" (https://github.com/seaweedfs/seaweedfs/wiki/Master-Server-API):
+          # /cluster/status is the upstream endpoint behind ADR-010
+          # §Health Monitoring's `curl ...:9333/status` shorthand.
+          livenessProbe:
+            httpGet:
+              path: /cluster/status
+              port: 9333
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /cluster/status
+              port: 9333
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+        # Volume: blob store on 8080 (gRPC 18080). `-master` flag spelling
+        # per current upstream README + compose (`weed volume
+        # -master="<master_host>:9333"`). `-dir` on the dev-ephemeral
+        # volume; `-max=8` bounds dev disk use with headroom over the
+        # default while staying tiny.
+        - name: volume
+          image: chrislusf/seaweedfs:4.46
+          imagePullPolicy: IfNotPresent
+          command:
+            - /usr/bin/weed
+            - volume
+            - -ip.bind=0.0.0.0
+            - -port=8080
+            - -master=localhost:9333
+            - -dir=/data/volume
+            - -max=8
+          ports:
+            - containerPort: 8080
+              name: volume-http
+            - containerPort: 18080
+              name: volume-grpc
+          volumeMounts:
+            - name: seaweedfs-data
+              mountPath: /data
+          # Volume server status endpoint (upstream: `curl
+          # http://localhost:8080/status`).
+          livenessProbe:
+            httpGet:
+              path: /status
+              port: 8080
+            initialDelaySeconds: 20
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /status
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 1000m
+              memory: 1Gi
+        # Filer: file/object metadata on 8888 (gRPC 18888); required
+        # backend for the S3 gateway (`-filer=localhost:8888` on the s3
+        # container). LevelDB store defaults to the container fs
+        # (ephemeral — covered by the dev-ephemeral note above).
+        - name: filer
+          image: chrislusf/seaweedfs:4.46
+          imagePullPolicy: IfNotPresent
+          command:
+            - /usr/bin/weed
+            - filer
+            - -ip.bind=0.0.0.0
+            - -port=8888
+            - -master=localhost:9333
+          ports:
+            - containerPort: 8888
+              name: filer-http
+            - containerPort: 18888
+              name: filer-grpc
+          # Filer UI serves / on 8888 (upstream README lists the Filer UI
+          # at http://localhost:8888).
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 8888
+            initialDelaySeconds: 20
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8888
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+        # S3 gateway: S3-compatible API on 8333 (ADR-010 endpoint
+        # http://localhost:8333, path-style, region us-east-1).
+        # Standalone `weed s3` flags per the S3-Credentials wiki
+        # (`weed s3 -config=/path/to/s3.json -filer=localhost:8888`).
+        - name: s3
+          image: chrislusf/seaweedfs:4.46
+          imagePullPolicy: IfNotPresent
+          command:
+            - /usr/bin/weed
+            - s3
+            - -ip.bind=0.0.0.0
+            - -port=8333
+            - -filer=localhost:8888
+            - -config=/etc/seaweedfs/s3.json
+          ports:
+            - containerPort: 8333
+              name: s3
+          volumeMounts:
+            - name: s3-config
+              mountPath: /etc/seaweedfs/s3.json
+              subPath: s3.json
+          # TCP connect check: with identities configured, an
+          # unauthenticated HTTP GET / answers 403 (fails httpGet
+          # probes), so readiness = "gateway is listening". Full
+          # PUT-then-DELETE writability per ADR-010 §Health Monitoring
+          # belongs to app-level smoke, not kubelet probes.
+          livenessProbe:
+            tcpSocket:
+              port: 8333
+            initialDelaySeconds: 20
+            periodSeconds: 30
+          readinessProbe:
+            tcpSocket:
+              port: 8333
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: seaweedfs-data
+          emptyDir: {}
+        - name: s3-config
+          configMap:
+            name: seaweedfs-s3-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: seaweedfs-s3
+spec:
+  type: ClusterIP
+  ports:
+    - port: 8333
+      targetPort: 8333
+      name: s3
+  selector:
+    app: seaweedfs
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: seaweedfs-master
+spec:
+  type: ClusterIP
+  ports:
+    - port: 9333
+      targetPort: 9333
+      name: master-http
+  selector:
+    app: seaweedfs
