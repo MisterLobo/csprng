@@ -1,0 +1,426 @@
+package provision
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+// Interface conformance is a compile-time guarantee for TKT-049 consumers.
+var _ Provisioner = (*DefaultProvisioner)(nil)
+
+func TestValidateSlug(t *testing.T) {
+	tests := []struct {
+		slug    string
+		wantErr bool
+	}{
+		{"a", false},
+		{"ab", false},
+		{"abc", false},
+		{"test-slug", false},
+		{"tenant-123", false},
+		{"my-tenant", false},
+		{"a1-b2-c3", false},
+		{"alphabetic", false},
+		{"123456", false},
+		{"abc123-def456", false},
+		{"", true},
+		{"-leading", true},
+		{"trailing-", true},
+		{"_underscore", true},
+		{"dot.case", true},
+		{"UPPERCASE", true},
+		{"invalid slug", true},
+		{"slug with spaces", true},
+		{"special!char", true},
+		{"unicode-slug-日本", true},
+		{strings.Repeat("a", 65), true},
+		{strings.Repeat("a", 64), false},
+	}
+
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("slug=%q", tt.slug), func(t *testing.T) {
+			err := ValidateSlug(tt.slug)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("ValidateSlug(%q) error = %v, wantErr %v", tt.slug, err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestTenantSpecValidate(t *testing.T) {
+	if err := (TenantSpec{Slug: "acme-1"}).Validate(); err != nil {
+		t.Errorf("valid spec rejected: %v", err)
+	}
+	if err := (TenantSpec{Slug: "-bad-"}).Validate(); err == nil {
+		t.Error("invalid spec accepted")
+	}
+	if err := (TenantSpec{}).Validate(); err == nil {
+		t.Error("empty spec accepted")
+	}
+}
+
+func TestDerivedNames(t *testing.T) {
+	if got := SchemaNameForSlug("acme"); got != "tenant_acme" {
+		t.Errorf("SchemaNameForSlug = %q", got)
+	}
+	if got := ProvisionedKeyForSlug("acme"); got != "acme:provisioned" {
+		t.Errorf("ProvisionedKeyForSlug = %q", got)
+	}
+	payload := string(ValkeySetPayload("acme"))
+	if !strings.Contains(payload, "acme:provisioned") || !strings.Contains(payload, "SET") {
+		t.Errorf("ValkeySetPayload missing key/op: %q", payload)
+	}
+	// Length prefix must match the key length for RESP framing.
+	if want := fmt.Sprintf("$%d\r\nacme:provisioned\r\n", len("acme:provisioned")); !strings.Contains(payload, want) {
+		t.Errorf("ValkeySetPayload bad length prefix: %q", payload)
+	}
+}
+
+func TestNewDefaultProvisionerWiresSteps(t *testing.T) {
+	p := NewDefaultProvisioner("db", "openbao", "valkey", "temporal")
+	if p.temporal == nil || p.postgres == nil || p.openBao == nil || p.valkey == nil || p.tenants == nil {
+		t.Fatal("expected all default steps to be wired")
+	}
+	if p.dbURL != "db" || p.openBaoAddr != "openbao" || p.valkeyAddr != "valkey" || p.temporalAddr != "temporal" {
+		t.Errorf("addresses not stored: %+v", p)
+	}
+}
+
+// withFakes replaces every infrastructure step with a stub.
+func withFakes(p *DefaultProvisioner, fn func(ctx context.Context, slug string) error) *[]string {
+	var calls []string
+	wrap := func(name string) func(ctx context.Context, a, slug string) error {
+		return func(_ context.Context, _, slug string) error {
+			calls = append(calls, name)
+			return fn(context.Background(), slug)
+		}
+	}
+	_ = wrap
+	p.temporal = func(ctx context.Context, _, slug string) error {
+		calls = append(calls, "temporal")
+		return fn(ctx, slug)
+	}
+	p.postgres = func(_ context.Context, _, _ string) error {
+		calls = append(calls, "postgres")
+		return nil
+	}
+	p.openBao = func(_, _ string) error {
+		calls = append(calls, "openbao")
+		return nil
+	}
+	p.valkey = func(_, _ string) error {
+		calls = append(calls, "valkey")
+		return nil
+	}
+	p.tenants = func(_ context.Context, _, _ string) error {
+		calls = append(calls, "tenants")
+		return nil
+	}
+	return &calls
+}
+
+func TestProvisionSuccessWithFakes(t *testing.T) {
+	p := NewDefaultProvisioner("db", "openbao", "valkey", "temporal")
+	calls := withFakes(p, func(_ context.Context, _ string) error { return nil })
+
+	res, err := p.Provision(context.Background(), TenantSpec{Slug: "acme"})
+	if err != nil {
+		t.Fatalf("Provision: %v", err)
+	}
+	if res.Slug != "acme" || res.Schema != "tenant_acme" ||
+		res.TransitPath != "acme/transit/keys" || res.ValkeyPrefix != "acme:" {
+		t.Errorf("unexpected result: %+v", res)
+	}
+	want := []string{"temporal", "postgres", "openbao", "valkey", "tenants"}
+	if len(*calls) != len(want) {
+		t.Fatalf("calls = %v, want %v", *calls, want)
+	}
+	for i := range want {
+		if (*calls)[i] != want[i] {
+			t.Fatalf("calls = %v, want %v", *calls, want)
+		}
+	}
+}
+
+func TestProvisionRejectsInvalidSlugWithoutTouchingInfra(t *testing.T) {
+	p := NewDefaultProvisioner("db", "openbao", "valkey", "temporal")
+	called := false
+	p.temporal = func(_ context.Context, _, _ string) error { called = true; return nil }
+	p.postgres = func(_ context.Context, _, _ string) error { called = true; return nil }
+	p.openBao = func(_, _ string) error { called = true; return nil }
+	p.valkey = func(_, _ string) error { called = true; return nil }
+	p.tenants = func(_ context.Context, _, _ string) error { called = true; return nil }
+
+	_, err := p.Provision(context.Background(), TenantSpec{Slug: "-bad-"})
+	if err == nil {
+		t.Fatal("expected validation error")
+	}
+	if !strings.Contains(err.Error(), "invalid slug") {
+		t.Errorf("error should mention invalid slug: %v", err)
+	}
+	if called {
+		t.Error("no infrastructure step may run for an invalid slug")
+	}
+}
+
+func TestProvisionPropagatesStepErrors(t *testing.T) {
+	steps := []struct {
+		name    string
+		failAt  string
+		wantErr string
+	}{
+		{"temporal", "temporal", "temporal:"},
+		{"postgres", "postgres", "postgres:"},
+		{"openbao", "openbao", "openbao:"},
+		{"valkey", "valkey", "valkey:"},
+		{"tenants", "tenants", "tenants table:"},
+	}
+
+	for _, tt := range steps {
+		t.Run(tt.name, func(t *testing.T) {
+			p := NewDefaultProvisioner("db", "openbao", "valkey", "temporal")
+			var calls []string
+			boom := errors.New("boom")
+			p.temporal = func(_ context.Context, _, _ string) error {
+				calls = append(calls, "temporal")
+				if tt.failAt == "temporal" {
+					return boom
+				}
+				return nil
+			}
+			p.postgres = func(_ context.Context, _, _ string) error {
+				calls = append(calls, "postgres")
+				if tt.failAt == "postgres" {
+					return boom
+				}
+				return nil
+			}
+			p.openBao = func(_, _ string) error {
+				calls = append(calls, "openbao")
+				if tt.failAt == "openbao" {
+					return boom
+				}
+				return nil
+			}
+			p.valkey = func(_, _ string) error {
+				calls = append(calls, "valkey")
+				if tt.failAt == "valkey" {
+					return boom
+				}
+				return nil
+			}
+			p.tenants = func(_ context.Context, _, _ string) error {
+				calls = append(calls, "tenants")
+				if tt.failAt == "tenants" {
+					return boom
+				}
+				return nil
+			}
+
+			_, err := p.Provision(context.Background(), TenantSpec{Slug: "acme"})
+			if err == nil {
+				t.Fatal("expected step error")
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("error %v should carry step prefix %q", err, tt.wantErr)
+			}
+			// Later steps must not run after a failure.
+			for i, c := range calls {
+				if c == tt.failAt && i != len(calls)-1 {
+					t.Errorf("steps ran after failure at %q: %v", tt.failAt, calls)
+				}
+			}
+		})
+	}
+}
+
+func TestProvisionHonoursCancelledContext(t *testing.T) {
+	p := NewDefaultProvisioner("db", "openbao", "valkey", "temporal")
+	calls := withFakes(p, func(ctx context.Context, _ string) error { return ctx.Err() })
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := p.Provision(ctx, TenantSpec{Slug: "acme"})
+	if err == nil {
+		t.Fatal("expected context error")
+	}
+	if len(*calls) != 1 {
+		t.Errorf("orchestration should stop at first failure, calls = %v", *calls)
+	}
+}
+
+func TestSeedOrgAdminDeferred(t *testing.T) {
+	p := NewDefaultProvisioner("db", "openbao", "valkey", "temporal")
+	err := p.SeedOrgAdmin(context.Background(), SeedRequest{TenantID: "tid", UserID: "uid"})
+	if !errors.Is(err, ErrSeedDeferred) {
+		t.Errorf("SeedOrgAdmin = %v, want ErrSeedDeferred", err)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Real adapter steps against httptest servers (no live infra)
+// ---------------------------------------------------------------------------
+
+func TestProvisionTemporalExists(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	if err := provisionTemporal(context.Background(), addr, "acme"); err != nil {
+		t.Errorf("existing namespace should be idempotent: %v", err)
+	}
+}
+
+func TestProvisionTemporalCreate(t *testing.T) {
+	var posts int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		posts++
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	if err := provisionTemporal(context.Background(), addr, "acme"); err != nil {
+		t.Errorf("create flow: %v", err)
+	}
+	if posts != 1 {
+		t.Errorf("expected one create POST, got %d", posts)
+	}
+}
+
+func TestProvisionTemporalUnexpectedStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	if err := provisionTemporal(context.Background(), addr, "acme"); err == nil {
+		t.Error("expected error on 500")
+	}
+}
+
+func TestProvisionTemporalConflictIsIdempotent(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(http.StatusConflict)
+	}))
+	defer srv.Close()
+
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	if err := provisionTemporal(context.Background(), addr, "acme"); err != nil {
+		t.Errorf("409 create should be idempotent: %v", err)
+	}
+}
+
+func TestProvisionOpenBaoExists(t *testing.T) {
+	t.Setenv("OPENBAO_TOKEN", "test-token")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Vault-Token") != "test-token" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	if err := provisionOpenBaoTransit(srv.URL, "acme"); err != nil {
+		t.Errorf("existing path should be idempotent: %v", err)
+	}
+}
+
+func TestProvisionOpenBaoCreate(t *testing.T) {
+	t.Setenv("OPENBAO_TOKEN", "test-token")
+	var posts int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		posts++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	if err := provisionOpenBaoTransit(srv.URL, "acme"); err != nil {
+		t.Errorf("create flow: %v", err)
+	}
+	if posts != 1 {
+		t.Errorf("expected one create POST, got %d", posts)
+	}
+}
+
+func TestProvisionOpenBaoMissingToken(t *testing.T) {
+	t.Setenv("OPENBAO_TOKEN", "")
+	if err := provisionOpenBaoTransit("http://localhost:8200", "acme"); err == nil {
+		t.Error("expected error without OPENBAO_TOKEN")
+	}
+}
+
+func TestProvisionOpenBaoUnexpectedStatus(t *testing.T) {
+	t.Setenv("OPENBAO_TOKEN", "test-token")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	if err := provisionOpenBaoTransit(srv.URL, "acme"); err == nil {
+		t.Error("expected error on 500")
+	}
+}
+
+func TestProvisionValkeySuccess(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	if err := provisionValkeyPrefix(addr, "acme"); err != nil {
+		t.Errorf("valkey verify: %v", err)
+	}
+}
+
+func TestProvisionValkeyBadStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	if err := provisionValkeyPrefix(addr, "acme"); err == nil {
+		t.Error("expected error on 500")
+	}
+}
+
+func TestProvisionPostgresConnectFailure(t *testing.T) {
+	err := provisionPostgresSchema(context.Background(), "postgres://u:p@127.0.0.1:1/db?connect_timeout=1", "acme")
+	if err == nil {
+		t.Error("expected connect error for unreachable DB")
+	} else if !strings.Contains(err.Error(), "connect") {
+		t.Errorf("error should mention connect: %v", err)
+	}
+}
+
+func TestUpdateTenantsConnectFailure(t *testing.T) {
+	err := updateTenantsSubdomain(context.Background(), "postgres://u:p@127.0.0.1:1/db?connect_timeout=1", "acme")
+	if err == nil {
+		t.Error("expected connect error for unreachable DB")
+	} else if !strings.Contains(err.Error(), "connect") {
+		t.Errorf("error should mention connect: %v", err)
+	}
+}
