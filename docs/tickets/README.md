@@ -58,3 +58,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-051](TKT-051-client-journey-impl.md)               | Client journey implementation — signup + discovery + first booking       | feature  | frontend, backend               | draft       |
 | [TKT-052](TKT-052-rbac-rls-implementation.md)           | RBAC + RLS implementation                                                | feature  | backend, security               | in-progress |
 | [TKT-053](TKT-053-hexagonal-rollout.md)                 | Hexagonal rollout (incremental, membership context)                      | feature  | architecture, backend, docs     | in-progress |
+| [TKT-054](TKT-054-graceful-shutdown-panic-recovery.md)  | Graceful shutdown + panic recovery                                       | feature  | backend, architecture, devops   | done        |
