@@ -90,23 +90,24 @@ func DoRetry(ctx context.Context, cfg *RetryConfig, fn func() error) error {
 
 		lastErr = err
 
-		// Compute next backoff duration.
+// Compute next backoff duration.
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	default:
+		duration := bo.NextBackOff()
+		if duration == 0 {
+			// ExponentialBackOff.NextBackOff() can return 0 after
+			// the first call if InitialInterval is 0; fall through
+			// without sleeping.
+		}
+		// Wait for the backoff duration, respecting context cancellation.
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		default:
-			// Wait for the backoff duration, respecting context cancellation.
-			duration := bo.NextBackOff()
-			if duration == 0 {
-				// ExponentialBackOff.NextBackOff() can return 0 after
-				// the first call if InitialInterval is 0; fall through
-				// without sleeping.
-			}
-			// Note: a full production implementation would use
-			// backoff.WithContext or a select + timer, but for
-			// this release we just track the duration and continue.
-			_ = duration
+		case <-time.After(duration):
 		}
+	}
 	}
 
 	// Exhausted all attempts without success.

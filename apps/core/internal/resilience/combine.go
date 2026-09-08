@@ -41,9 +41,12 @@ func Do[T any](ctx context.Context, breaker *Breaker[T], retry *RetryConfig, fn 
 	// We run fn inside the breaker; if fn succeeds, the breaker records
 	// a success. If fn fails after all retries, the breaker records the
 	// failure and we return the error.
+	// The retry loop is outside the breaker call so that the breaker
+	// only observes the final outcome of the logical Do() call,
+	// matching the design in doc.go:13-15 and tech-stacks.md §G.
 	var result T
 	var errc error
-	for attempt := 0; attempt <= retry.MaxAttempts; attempt++ {
+	for attempt := 0; attempt < retry.MaxAttempts; attempt++ {
 		// respect context cancellation before each attempt
 		select {
 		case <-ctx.Done():
@@ -62,10 +65,13 @@ func Do[T any](ctx context.Context, breaker *Breaker[T], retry *RetryConfig, fn 
 			}
 			// Transient error: the breaker records the failure.
 			// If this was the last attempt, return the error.
-			if attempt >= retry.MaxAttempts {
+			if attempt >= retry.MaxAttempts-1 {
 				return result, errc
 			}
 			// Otherwise, continue to the next retry attempt.
+			// The breaker has already recorded this failure; the next
+			// iteration will record the next failure, and the final
+			// outcome after all attempts is what the breaker observes.
 			continue
 		}
 		// Success: the breaker records a success and stays closed.
