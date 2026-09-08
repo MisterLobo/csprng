@@ -73,6 +73,13 @@ k8s_resource(
     resource_deps=['temporal'],
 )
 
+# SeaweedFS object storage (TKT-055, ADR-010)
+k8s_resource(
+    workload='seaweedfs',
+    port_forwards=['8333', '9333'],
+    resource_deps=['postgres'],
+)
+
 # =============================================================================
 # Mode: fullstack — watch-build runtime images into k8s + observability
 # =============================================================================

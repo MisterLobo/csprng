@@ -18,6 +18,12 @@ invocation in the dev loop.
 - `nats/nats.yaml` — hand-written single-node NATS + JetStream
   (dev-ephemeral `emptyDir` store; see note below).
 - `openbao/openbao.yaml` — hand-written OpenBao `-dev` server (dev only).
+- `seaweedfs/seaweedfs.yaml` — hand-written single-replica SeaweedFS
+  (master + volume + filer + S3 gateway in one Deployment, ADR-010);
+  ClusterIP Services `seaweedfs-s3:8333` + `seaweedfs-master:9333`;
+  S3 endpoint `http://localhost:8333` (path-style, region `us-east-1`),
+  keys from `SEAWEEDFS_ACCESS_KEY` / `SEAWEEDFS_SECRET_KEY`;
+  dev-ephemeral `emptyDir` volume store (see note below).
 - `percona/crds.yaml` — vendored verbatim copy of the pg-operator chart
   `crds/crd.yaml` (hand-writing operator CRDs risks subtle breakage).
 - `percona/operator.yaml` — vendored `pg-operator` chart render
@@ -47,6 +53,14 @@ store (`mem 1Gi` + file dir). Pod restarts lose stream data. This is
 deliberate for local dev: it sidesteps the storageClass question (no PVC,
 works on kind/k3d/docker-desktop without a provisioner). Production must
 use a PVC-backed `store_dir`.
+
+## Dev-ephemeral SeaweedFS note
+
+`seaweedfs/seaweedfs.yaml` mounts an `emptyDir` for the volume store.
+Pod restarts lose stored objects. This is deliberate for local dev:
+it mirrors the JetStream note above (no PVC, works on kind/k3d
+without a provisioner). Production must use a PVC-backed volume store
+plus replication per ADR-010 §Operations.
 
 ## Provenance
 
