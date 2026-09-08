@@ -9,6 +9,9 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -88,6 +91,89 @@ func initTracer(ctx context.Context, cfg *config.Config) (*sdktrace.TracerProvid
 }
 
 // ---------------------------------------------------------------------------
+// TKT-054 shutdown helpers
+// ---------------------------------------------------------------------------
+
+// defaultShutdownTimeout is the shared bound for the ordered drain
+// (HTTP Shutdown + gRPC GracefulStop race). 10s preserves the
+// pre-TKT-054 behaviour so existing shutdown tests hold.
+const defaultShutdownTimeout = 10 * time.Second
+
+// resolveShutdownTimeout returns the shared shutdown budget. The knob
+// is env-only (CSPRNG_SHUTDOWN_TIMEOUT, fallback SHUTDOWN_TIMEOUT):
+// config.Config lives in another package owned outside this slice's
+// disjoint-file contract, so a cfg struct field would race ownership;
+// the env var is read here at shutdown time. Accepts Go durations
+// ("2s", "1500ms") and bare seconds ("3"). Empty/invalid/non-positive
+// falls back to defaultShutdownTimeout.
+func resolveShutdownTimeout() time.Duration {
+	for _, key := range []string{"CSPRNG_SHUTDOWN_TIMEOUT", "SHUTDOWN_TIMEOUT"} {
+		raw := strings.TrimSpace(os.Getenv(key))
+		if raw == "" {
+			continue
+		}
+		if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+			return d
+		}
+		if secs, err := strconv.Atoi(raw); err == nil && secs > 0 {
+			return time.Duration(secs) * time.Second
+		}
+	}
+	return defaultShutdownTimeout
+}
+
+// readinessHandlerWithDrain wraps handleReadinessWithCheckers without
+// changing its signature: once stopping flips (shutdown has begun),
+// /readyz short-circuits to 503 degraded instead of reporting 200
+// while the server is draining. The body keeps the readyResponse
+// shape with a synthetic "shutdown" probe so dashboards parsing the
+// services map keep working.
+func readinessHandlerWithDrain(checkers []HealthChecker, stopping *atomic.Bool) fiber.Handler {
+	inner := handleReadinessWithCheckers(checkers)
+	return func(c fiber.Ctx) error {
+		if stopping != nil && stopping.Load() {
+			return c.Status(fiber.StatusServiceUnavailable).JSON(&readyResponse{
+				Status: "degraded",
+				Services: map[string]*probeResult{
+					"shutdown": {Status: "fail", Latency: "0s", Error: "server is shutting down"},
+				},
+			})
+		}
+		return inner(c)
+	}
+}
+
+// grpcStopper is the minimal stop surface stopGRPCGracefully needs.
+// The narrow interface (not *grpc.Server) keeps the race helper
+// unit-testable with a fake blocker per the Seam 1 injectable rule.
+type grpcStopper interface {
+	GracefulStop()
+	Stop()
+}
+
+// stopGRPCGracefully races GracefulStop against timeoutCtx (the shared
+// shutdown budget): GracefulStop blocks until in-flight RPCs finish,
+// so without the race the bound would be fiction. On expiry it calls
+// Stop to abort the remaining RPCs, then waits for the GracefulStop
+// goroutine to return so no goroutine leaks.
+func stopGRPCGracefully(s grpcStopper, timeoutCtx context.Context, logger *zap.Logger) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.GracefulStop()
+	}()
+	select {
+	case <-done:
+	case <-timeoutCtx.Done():
+		if logger != nil {
+			logger.Warn("gRPC graceful stop timed out; forcing stop")
+		}
+		s.Stop()
+		<-done
+	}
+}
+
+// ---------------------------------------------------------------------------
 // Server entry point
 // ---------------------------------------------------------------------------
 
@@ -158,9 +244,10 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 
 	tp, err := initTracer(ctx, cfg)
 	if err != nil {
+		// Explicit ordered shutdown below closes the tracer; nil
+		// here means "nothing to close".
+		tp = nil
 		log.Warn("OTEL tracer init failed, continuing without tracing", zap.Error(err))
-	} else {
-		defer func() { _ = tp.Shutdown(ctx) }()
 	}
 
 	// Dev-only AutoMigrate. Wired behind CSPRNG_AUTO_MIGRATE because
@@ -180,6 +267,11 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 		}
 	}
 
+	// TKT-054 readiness drain flag. Flipped the moment shutdown
+	// begins (after the select below); the /readyz wrapper
+	// short-circuits to 503 from then on.
+	var stopping atomic.Bool
+
 	app := fiber.New(fiber.Config{
 		AppName:      "csprng/core",
 		ReadTimeout:  10 * time.Second,
@@ -187,8 +279,12 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 		IdleTimeout:  120 * time.Second,
 	})
 
+	// TKT-054 recovery slice wiring: per-request panic recovery
+	// first, before any route, so no handler can kill a worker.
+	app.Use(Recovery())
+
 	app.Get("/healthz", handleLiveness)
-	app.Get("/readyz", handleReadinessWithCheckers(checkers))
+	app.Get("/readyz", readinessHandlerWithDrain(checkers, &stopping))
 	app.Get("/metrics", handleMetrics)
 
 	// TKT-052 step 4: wire the JWT-claims middleware on the
@@ -219,23 +315,27 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// deps.MembershipRepository wins and the best-effort DB
 	// open (plus B1 bootstrap, which needs the *sql.DB handle)
 	// is skipped — the caller owns the repo lifecycle.
+	// TKT-054: hoisted to function scope so the ordered shutdown
+	// below can close the DB after the tracer (servers → tracer →
+	// DB → logger). The deferred fallback covers early returns
+	// before the ordered close; the ordered close nils the handle
+	// so the fallback double-close is a no-op. Close errors are
+	// ignored on both paths (best-effort pool teardown at exit).
+	var serverDB *sql.DB
+	defer func() {
+		if serverDB != nil {
+			_ = serverDB.Close()
+		}
+	}()
 	repo := deps.MembershipRepository
 	if repo == nil {
-		var sqldb *sql.DB
 		var dbErr error
-		if sqldb, dbErr = openServerDB(ctx, cfg.DatabaseURL); dbErr != nil {
+		if serverDB, dbErr = openServerDB(ctx, cfg.DatabaseURL); dbErr != nil {
+			serverDB = nil
 			log.Warn("server: failed to open DB for JWT middleware; B1 fallback disabled",
 				zap.Error(dbErr))
 		} else {
-			defer func() {
-				// Closing the *sql.DB after the server stops
-				// is the caller's responsibility; the defer
-				// here cleans up on Run() exit. Tests that
-				// exercise Run() with t.Setenv on PORT can
-				// observe the close by waiting for cancel().
-				_ = sqldb.Close()
-			}()
-			db := bun.NewDB(sqldb, pgdialect.New())
+			db := bun.NewDB(serverDB, pgdialect.New())
 			repo = authz.NewBunMembershipRepository(db)
 
 			// Bootstrap B1 platform admins from
@@ -285,12 +385,16 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 		IdleTimeout:  120 * time.Second,
 	}
 
-	// gRPC server with OTEL instrumentation.
+	// gRPC server with OTEL instrumentation plus the TKT-054
+	// recovery interceptors (panic → codes.Internal, connection
+	// survives).
 	grpcAddr := fmt.Sprintf(":%s", cfg.GRPCPort)
 	grpcServer := grpc.NewServer(
 		grpc.StatsHandler(otelgrpc.NewServerHandler(
 			otelgrpc.WithTracerProvider(otel.GetTracerProvider()),
 		)),
+		grpc.ChainUnaryInterceptor(UnaryRecoveryInterceptor()),
+		grpc.ChainStreamInterceptor(StreamRecoveryInterceptor()),
 	)
 	grpc_health_v1.RegisterHealthServer(grpcServer, &healthServer{})
 
@@ -318,14 +422,45 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	case <-ctx.Done():
 	}
 
+	// TKT-054 ordered, bounded shutdown: stop accepting → drain
+	// HTTP+gRPC under one shared budget → tracer → DB → logger.
+	// Triggers stay ctx.Done + SIGINT/SIGTERM.
+	//
+	// Order matters: the readiness drain flag flips first so
+	// /readyz fails while the drain is in progress; the HTTP and
+	// gRPC drains share shutdownCtx (one budget, not two); the
+	// tracer shuts down on a FRESH Background timeout ctx — the
+	// Run ctx is cancelled by now, and reusing it would abort the
+	// export flush (or hang on an expired deadline). The DB pool
+	// closes after the tracer so late spans can still flush
+	// against a live pool; log.Sync stays deferred so it runs
+	// last and captures the whole shutdown.
+	stopping.Store(true)
 	log.Info("shutting down servers...")
-	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	shutdownTimeout := resolveShutdownTimeout()
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer shutdownCancel()
 
-	grpcServer.GracefulStop()
-
-	if err := srv.Shutdown(shutdownCtx); err != nil {
+	httpErrCh := make(chan error, 1)
+	go func() {
+		httpErrCh <- srv.Shutdown(shutdownCtx)
+	}()
+	stopGRPCGracefully(grpcServer, shutdownCtx, log)
+	if err := <-httpErrCh; err != nil {
 		log.Error("HTTP server forced shutdown", zap.Error(err))
+	}
+
+	if tp != nil {
+		tracerCtx, tracerCancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		if err := tp.Shutdown(tracerCtx); err != nil {
+			log.Warn("tracer shutdown error", zap.Error(err))
+		}
+		tracerCancel()
+	}
+
+	if serverDB != nil {
+		_ = serverDB.Close()
+		serverDB = nil
 	}
 	log.Info("servers stopped")
 }
