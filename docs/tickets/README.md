@@ -56,3 +56,5 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-049](TKT-049-tenant-journey-impl.md)               | Tenant journey implementation — wizard + provisioning wiring             | feature  | frontend, backend               | open        |
 | [TKT-050](TKT-050-provider-journey-impl.md)             | Provider journey implementation — invite accept + profile + availability | feature  | frontend, backend               | draft       |
 | [TKT-051](TKT-051-client-journey-impl.md)               | Client journey implementation — signup + discovery + first booking       | feature  | frontend, backend               | draft       |
+| [TKT-052](TKT-052-rbac-rls-implementation.md)           | RBAC + RLS implementation                                                | feature  | backend, security               | in-progress |
+| [TKT-053](TKT-053-hexagonal-rollout.md)                 | Hexagonal rollout (incremental, membership context)                      | feature  | architecture, backend, docs     | in-progress |
