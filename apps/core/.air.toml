@@ -25,6 +25,9 @@ entrypoint = ["./tmp/core"]
 # Customize binary, can setup environment variables when run your app.
 full_bin = ""
 # Add additional arguments when running binary (bin/full_bin). Will run './tmp/main hello world'.
+# Server CLI args (e.g. --auto-migrate) are handled by dev.sh setting the
+# CSPRNG_AUTO_MIGRATE env var; this file keeps args_bin empty so air does
+# not inject args that the binary is not expecting.
 args_bin = []
 # Watch these filename extensions. Use ["*"] to watch all file extensions.
 include_ext = ["go", "tpl", "tmpl", "html"]
