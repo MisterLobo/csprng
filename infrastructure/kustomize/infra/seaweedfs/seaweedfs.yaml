@@ -4,9 +4,13 @@
 # gateway containers sharing localhost. The S3 gateway needs a filer
 # backend, so all four roles run in one pod (dev-simple; not HA).
 #
-# Dev-ephemeral: master meta + volume store live on an `emptyDir` volume.
-# Pod restarts lose stored objects. This is deliberate for local dev — the
-# same rationale as the NATS JetStream note in ../README.md (no PVC, works
+# Dev-ephemeral: master meta + volume store + filer store live on three
+# per-leaf `emptyDir` volumes mounted at /data/master, /data/volume,
+# /data/filerldb2 (kubelet creates each mountpoint, so `weed volume`
+# `-dir=/data/volume` always stats clean; a root initContainer mkdirs +
+# chowns the leaves to 10001:10001 for deterministic ownership regardless
+# of kubelet fsGroup chmod semantics). Pod restarts lose stored objects.
+# This is deliberate for local dev — the same rationale as the NATS JetStream note in ../README.md (no PVC, works
 # on kind/k3d/docker-desktop without a provisioner). Production must use
 # PVC-backed stores + replication per ADR-010 §Operations.
 #
@@ -101,6 +105,29 @@ spec:
       securityContext:
         runAsUser: 10001
         fsGroup: 10001
+      # Root initContainer: mkdirs + chowns the per-leaf emptyDirs so every
+      # -dir/-mdir/store path exists and is writable by 10001 before weed
+      # starts. It mounts the SAME leaf volumes as the app containers (not
+      # a separate shared /data volume) so the chown lands on the same
+      # emptyDirs the app containers see. Overrides runAsUser to 0; app
+      # containers stay 10001.
+      initContainers:
+        - name: init-data-dirs
+          image: chrislusf/seaweedfs:4.46
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - mkdir -p /data/master /data/volume /data/filerldb2 && chown -R 10001:10001 /data/master /data/volume /data/filerldb2
+          securityContext:
+            runAsUser: 0
+          volumeMounts:
+            - name: seaweedfs-master-data
+              mountPath: /data/master
+            - name: seaweedfs-volume-data
+              mountPath: /data/volume
+            - name: seaweedfs-filer-data
+              mountPath: /data/filerldb2
       containers:
         # Master: cluster metadata + HTTP API on 9333 (gRPC 19333).
         # Flags per upstream compose
@@ -125,8 +152,8 @@ spec:
             - containerPort: 19333
               name: master-grpc
           volumeMounts:
-            - name: seaweedfs-data
-              mountPath: /data
+            - name: seaweedfs-master-data
+              mountPath: /data/master
           # Probe path per upstream Master Server API wiki "Check System
           # Status" (https://github.com/seaweedfs/seaweedfs/wiki/Master-Server-API):
           # /cluster/status is the upstream endpoint behind ADR-010
@@ -172,8 +199,8 @@ spec:
             - containerPort: 18080
               name: volume-grpc
           volumeMounts:
-            - name: seaweedfs-data
-              mountPath: /data
+            - name: seaweedfs-volume-data
+              mountPath: /data/volume
           # Volume server status endpoint (upstream: `curl
           # http://localhost:8080/status`).
           livenessProbe:
@@ -197,8 +224,9 @@ spec:
               memory: 1Gi
         # Filer: file/object metadata on 8888 (gRPC 18888); required
         # backend for the S3 gateway (`-filer=localhost:8888` on the s3
-        # container). LevelDB store defaults to the container fs
-        # (ephemeral — covered by the dev-ephemeral note above).
+        # container). LevelDB store resolves to /data/filerldb2 (image
+        # WORKDIR /data + baked-in filerldb2 dir) on the dev-ephemeral
+        # per-leaf emptyDir below.
         - name: filer
           image: chrislusf/seaweedfs:4.46
           imagePullPolicy: IfNotPresent
@@ -213,6 +241,9 @@ spec:
               name: filer-http
             - containerPort: 18888
               name: filer-grpc
+          volumeMounts:
+            - name: seaweedfs-filer-data
+              mountPath: /data/filerldb2
           # Filer UI serves / on 8888 (upstream README lists the Filer UI
           # at http://localhost:8888).
           livenessProbe:
@@ -278,7 +309,14 @@ spec:
               cpu: 500m
               memory: 512Mi
       volumes:
-        - name: seaweedfs-data
+        # Per-leaf dev-ephemeral stores: kubelet creates each mountpoint,
+        # so weed's non-mkdir paths always exist; the root initContainer
+        # chowns them to 10001:10001. No PVC (dev-ephemeral by design).
+        - name: seaweedfs-master-data
+          emptyDir: {}
+        - name: seaweedfs-volume-data
+          emptyDir: {}
+        - name: seaweedfs-filer-data
           emptyDir: {}
         - name: s3-config
           configMap:
