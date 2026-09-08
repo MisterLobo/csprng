@@ -59,3 +59,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-052](TKT-052-rbac-rls-implementation.md)           | RBAC + RLS implementation                                                | feature  | backend, security               | in-progress |
 | [TKT-053](TKT-053-hexagonal-rollout.md)                 | Hexagonal rollout (incremental, membership context)                      | feature  | architecture, backend, docs     | in-progress |
 | [TKT-054](TKT-054-graceful-shutdown-panic-recovery.md)  | Graceful shutdown + panic recovery                                       | feature  | backend, architecture, devops   | done        |
+| [TKT-055](TKT-055-seaweedfs-infra.md)                   | SeaweedFS object-storage infra deployment                                | feature  | devops, architecture, docs      | done        |
