@@ -14,6 +14,7 @@ import (
 
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/config"
+	"github.com/csprng/core/internal/db"
 	"github.com/csprng/core/internal/models"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
@@ -90,11 +91,56 @@ func initTracer(ctx context.Context, cfg *config.Config) (*sdktrace.TracerProvid
 // Server entry point
 // ---------------------------------------------------------------------------
 
-// Run starts the HTTP+gRPC server.
+// Deps is the injectable dependency set for RunWithDeps (TKT-053
+// Seam 1). Zero values mean "build the production default": nil
+// Checkers resolve to DefaultCheckers(cfg), a nil
+// MembershipRepository triggers the best-effort openServerDB path,
+// and a nil SearchPathSetter leaves tenant-scoped handlers on
+// their own construction. The setter is carried here (reserved)
+// so Seam 2 handlers can accept it from the server root instead
+// of building it per-request; RunWithDeps does not consume it
+// yet.
+type Deps struct {
+	// Checkers is the readiness probe set served at /readyz.
+	// Nil selects DefaultCheckers(cfg).
+	Checkers []HealthChecker
+
+	// MembershipRepository powers the two-source B1 admin rule
+	// in the JWT middleware. Nil selects the best-effort
+	// openServerDB path (warn-and-continue with JWT-claim-only
+	// authorizer when the DB is unreachable).
+	MembershipRepository authz.MembershipRepository
+
+	// SearchPathSetter is reserved for Seam 2 tenant-scoped
+	// handlers. Carried, not yet consumed.
+	SearchPathSetter db.SearchPathSetter
+}
+
+// Run starts the HTTP+gRPC server with production defaults.
 // The provided context is used for cancellation and tracer shutdown.
+//
+// Thin compat wrapper over RunWithDeps: loads cfg from the
+// environment and resolves every dependency to its production
+// default. Existing callers and tests keep calling Run.
 func Run(ctx context.Context) {
+	RunWithDeps(ctx, config.LoadConfig(), Deps{})
+}
+
+// RunWithDeps starts the HTTP+gRPC server with injected cfg and
+// deps. A nil cfg loads from the environment. This is the
+// Seam 1 injection point: tests pass fake HealthCheckers (no
+// network) and an in-memory MembershipRepository to exercise the
+// full wiring hermetically.
+func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	var err error
-	cfg := config.LoadConfig()
+	if cfg == nil {
+		cfg = config.LoadConfig()
+	}
+
+	checkers := deps.Checkers
+	if len(checkers) == 0 {
+		checkers = DefaultCheckers(cfg)
+	}
 
 	if os.Getenv("DEBUG") == "1" {
 		log, err = zap.NewDevelopment()
@@ -142,7 +188,7 @@ func Run(ctx context.Context) {
 	})
 
 	app.Get("/healthz", handleLiveness)
-	app.Get("/readyz", handleReadiness(cfg))
+	app.Get("/readyz", handleReadinessWithCheckers(checkers))
 	app.Get("/metrics", handleMetrics)
 
 	// TKT-052 step 4: wire the JWT-claims middleware on the
@@ -165,37 +211,49 @@ func Run(ctx context.Context) {
 	// /readyz/admin endpoint's authz.RequireRole still works
 	// against JWT-claim-only B1 grants, so a token that
 	// already lists RoleB1PlatformAdmin can still pass.
-	var repo authz.MembershipRepository
-	if sqldb, dbErr := openServerDB(ctx, cfg.DatabaseURL); dbErr != nil {
-		log.Warn("server: failed to open DB for JWT middleware; B1 fallback disabled",
-			zap.Error(dbErr))
-	} else {
-		defer func() {
-			// Closing the *sql.DB after the server stops
-			// is the caller's responsibility; the defer
-			// here cleans up on Run() exit. Tests that
-			// exercise Run() with t.Setenv on PORT can
-			// observe the close by waiting for cancel().
-			_ = sqldb.Close()
-		}()
-		db := bun.NewDB(sqldb, pgdialect.New())
-		repo = authz.NewBunMembershipRepository(db)
+	// /readyz/admin endpoint's authz.RequireRole still works
+	// against JWT-claim-only B1 grants, so a token that
+	// already lists RoleB1PlatformAdmin can still pass.
+	//
+	// Seam 1 injection: an explicitly provided
+	// deps.MembershipRepository wins and the best-effort DB
+	// open (plus B1 bootstrap, which needs the *sql.DB handle)
+	// is skipped — the caller owns the repo lifecycle.
+	repo := deps.MembershipRepository
+	if repo == nil {
+		var sqldb *sql.DB
+		var dbErr error
+		if sqldb, dbErr = openServerDB(ctx, cfg.DatabaseURL); dbErr != nil {
+			log.Warn("server: failed to open DB for JWT middleware; B1 fallback disabled",
+				zap.Error(dbErr))
+		} else {
+			defer func() {
+				// Closing the *sql.DB after the server stops
+				// is the caller's responsibility; the defer
+				// here cleans up on Run() exit. Tests that
+				// exercise Run() with t.Setenv on PORT can
+				// observe the close by waiting for cancel().
+				_ = sqldb.Close()
+			}()
+			db := bun.NewDB(sqldb, pgdialect.New())
+			repo = authz.NewBunMembershipRepository(db)
 
-		// Bootstrap B1 platform admins from
-		// CSPRNG_B1_ADMIN_USER_IDS. The list is
-		// comma-separated UUIDs; an empty value skips
-		// the bootstrap silently per the slice brief.
-		if raw := os.Getenv("CSPRNG_B1_ADMIN_USER_IDS"); raw != "" {
-			userIDs, parseErr := authz.ParseB1AdminEnv(raw)
-			if parseErr != nil {
-				log.Warn("server: CSPRNG_B1_ADMIN_USER_IDS parse failed",
-					zap.Error(parseErr))
-			} else if bootErr := authz.BootstrapB1Admins(ctx, db, userIDs); bootErr != nil {
-				log.Warn("server: B1 admin bootstrap failed",
-					zap.Error(bootErr))
-			} else if len(userIDs) > 0 {
-				log.Info("server: B1 admin bootstrap complete",
-					zap.Int("count", len(userIDs)))
+			// Bootstrap B1 platform admins from
+			// CSPRNG_B1_ADMIN_USER_IDS. The list is
+			// comma-separated UUIDs; an empty value skips
+			// the bootstrap silently per the slice brief.
+			if raw := os.Getenv("CSPRNG_B1_ADMIN_USER_IDS"); raw != "" {
+				userIDs, parseErr := authz.ParseB1AdminEnv(raw)
+				if parseErr != nil {
+					log.Warn("server: CSPRNG_B1_ADMIN_USER_IDS parse failed",
+						zap.Error(parseErr))
+				} else if bootErr := authz.BootstrapB1Admins(ctx, db, userIDs); bootErr != nil {
+					log.Warn("server: B1 admin bootstrap failed",
+						zap.Error(bootErr))
+				} else if len(userIDs) > 0 {
+					log.Info("server: B1 admin bootstrap complete",
+						zap.Int("count", len(userIDs)))
+				}
 			}
 		}
 	}

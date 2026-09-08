@@ -3,17 +3,12 @@ package server
 
 import (
 	"context"
-	"fmt"
-	"net"
-	"net/http"
 	"runtime"
 	"time"
 
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/config"
 	"github.com/gofiber/fiber/v3"
-	"github.com/jackc/pgx/v5"
-	"github.com/valyala/fasthttp"
 )
 
 // ---------------------------------------------------------------------------
@@ -29,7 +24,19 @@ func handleLiveness(c fiber.Ctx) error {
 	})
 }
 
+// handleReadiness builds the production readiness handler from cfg.
+// It is a thin wrapper over handleReadinessWithCheckers using the
+// DefaultCheckers probe set; tests that need hermetic probes call
+// handleReadinessWithCheckers directly with fakes.
 func handleReadiness(cfg *config.Config) fiber.Handler {
+	return handleReadinessWithCheckers(DefaultCheckers(cfg))
+}
+
+// handleReadinessWithCheckers builds the readiness handler from an
+// injected probe set. Each checker runs unwrapped (no breaker, no
+// retry) per ADR-014: a failing probe surfaces as degraded/503
+// immediately.
+func handleReadinessWithCheckers(checkers []HealthChecker) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		ctx, cancel := context.WithTimeout(c.Context(), 3*time.Second)
 		defer cancel()
@@ -38,10 +45,10 @@ func handleReadiness(cfg *config.Config) fiber.Handler {
 			Services: map[string]*probeResult{},
 		}
 
-		res.Services["postgres"] = checkPostgres(ctx, cfg.DatabaseURL)
-		res.Services["nats"] = checkNATS(ctx, cfg.NATSURL)
-		res.Services["openbao"] = checkOpenBao(ctx, cfg.OpenBaoAddr)
-		res.Services["valkey"] = checkValkey(ctx, cfg.ValkeyAddr)
+		for _, hc := range checkers {
+			start := time.Now()
+			res.Services[hc.Name()] = makeResult(start, hc.Check(ctx))
+		}
 
 		for _, r := range res.Services {
 			if r.Status != "ok" {
@@ -148,74 +155,8 @@ type readyResponse struct {
 }
 
 // ---------------------------------------------------------------------------
-// Probe checks
+// Probe result shaping
 // ---------------------------------------------------------------------------
-
-func checkPostgres(ctx context.Context, url string) *probeResult {
-	start := time.Now()
-	conn, err := pgx.Connect(ctx, url)
-	if err != nil {
-		return makeResult(start, err)
-	}
-	defer conn.Close(ctx)
-	return makeResult(start, nil)
-}
-
-func checkNATS(ctx context.Context, url string) *probeResult {
-	start := time.Now()
-	dialer := net.Dialer{Timeout: 3 * time.Second}
-	conn, err := dialer.DialContext(ctx, "tcp", url)
-	if err != nil {
-		return makeResult(start, err)
-	}
-	conn.Close()
-	return makeResult(start, nil)
-}
-
-func checkOpenBao(ctx context.Context, addr string) *probeResult {
-	start := time.Now()
-	url := addr + "/sys/health"
-	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
-	if err != nil {
-		return &probeResult{Status: "fail", Latency: time.Since(start).String(), Error: err.Error()}
-	}
-	client := &http.Client{
-		Timeout: 3 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return &probeResult{Status: "fail", Latency: time.Since(start).String(), Error: err.Error()}
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		return &probeResult{
-			Status:  "fail",
-			Latency: time.Since(start).String(),
-			Error:   fmt.Sprintf("HTTP %d", resp.StatusCode),
-		}
-	}
-	return makeResult(start, nil)
-}
-
-func checkValkey(ctx context.Context, addr string) *probeResult {
-	start := time.Now()
-	mc := &fasthttp.HostClient{
-		Addr: addr,
-		ReadTimeout: 3 * time.Second,
-	}
-	req := fasthttp.AcquireRequest()
-	resp := fasthttp.AcquireResponse()
-	defer fasthttp.ReleaseRequest(req)
-	defer fasthttp.ReleaseResponse(resp)
-
-	req.Header.SetMethod("GET")
-	req.SetRequestURI("/")
-	err := mc.Do(req, resp)
-	return makeResult(start, err)
-}
 
 func makeResult(start time.Time, err error) *probeResult {
 	r := &probeResult{
