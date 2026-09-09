@@ -5,16 +5,26 @@
   "sourceRoot": "apps/ops",
   "targets": {
     "build": {
-      "executor": "nx:noop",
-      "cache": true,
-      "outputs": ["{workspaceRoot}/apps/ops/dist"]
+      "executor": "dotnet/build",
+      "options": {
+        "configuration": "Release"
+      },
+      "cache": true
     },
     "lint": {
-      "executor": "nx:noop",
+      "executor": "dotnet/formatter",
+      "options": {
+        "verifyNoChanges": true,
+        "verbosity": "detailed"
+      },
       "cache": true
     },
     "test": {
-      "executor": "nx:noop",
+      "executor": "dotnet/test",
+      "options": {
+        "configuration": "Release",
+        "logger": "console;verbosity=normal"
+      },
       "cache": true
     }
   }

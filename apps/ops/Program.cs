@@ -1,2 +1,100 @@
-// CsPrng.Ops - Platform operations tooling (.NET 8 LTS).
-Console.WriteLine("csprng/ops - placeholder");
+// Program.cs - CsPrng.Ops entrypoint (TKT-061)
+//
+// HTTP + gRPC side by side in one process via Grpc.AspNetCore on Kestrel.
+// - HTTP: Minimal API on PORT (default 8082) with /healthz, /readyz, /metrics
+// - gRPC: Health Check/Watch (SERVING) + Signal proxy to SIGNAL_GRPC_URL
+// - Graceful shutdown on SIGINT/SIGTERM via IHostApplicationLifetime
+
+using System;
+using System.Threading;
+using CsPrng.Ops;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+var builder = WebApplication.CreateBuilder(args);
+
+// Configuration
+var config = Config.FromEnvironment();
+
+// Logging
+builder.Logging.ClearProviders();
+builder.Logging.AddConsole(options =>
+{
+  options.LogToStandardErrorThreshold = LogLevel.Information;
+  options.FormatterName = "simple";
+});
+
+// Kestrel: dual endpoints (HTTP on config.HttpPort, gRPC on config.GrpcPort)
+builder.WebHost.ConfigureKestrel(options =>
+{
+  options.ListenAnyIP(config.HttpPort, listenOptions =>
+  {
+    listenOptions.Protocols = Microsoft.AspNetCore.Server.Kestrel.Core.HttpProtocols.Http1AndHttp2;
+    // No HTTPS in dev; TLS terminated at ingress in prod
+  });
+
+  options.ListenAnyIP(config.GrpcPort, listenOptions =>
+  {
+    listenOptions.Protocols = Microsoft.AspNetCore.Server.Kestrel.Core.HttpProtocols.Http2;
+    // No HTTPS in dev; TLS terminated at ingress in prod
+  });
+});
+
+// DI: gRPC services (Health + Signal proxy)
+builder.Services.AddOpsGrpcServices();
+
+// HTTP minimal API services
+builder.Services.AddEndpointsApiExplorer();
+
+var app = builder.Build();
+
+// HTTP health endpoints (platform contract: root paths, no /api prefix)
+app.MapGet("/healthz", () => Results.Json(new { status = "ok" }))
+   .ExcludeFromDescription();
+
+app.MapGet("/readyz", () => Results.Json(new { status = "ok" }))
+   .ExcludeFromDescription();
+
+app.MapGet("/metrics", () => Results.Text(
+    "# HELP csprng_ops_requests_total Total requests.\n" +
+    "# TYPE csprng_ops_requests_total counter\n",
+    contentType: "text/plain; version=0.0.4"))
+   .ExcludeFromDescription();
+
+// gRPC service endpoints
+app.MapOpsGrpcServices();
+
+// Graceful shutdown on SIGINT/SIGTERM
+var lifetime = app.Services.GetRequiredService<IHostApplicationLifetime>();
+var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Bootstrap");
+
+var shutdownSignal = new ManualResetEventSlim(false);
+
+void ShutdownHandler()
+{
+  if (shutdownSignal.IsSet) return; // Avoid double-close on rapid signals
+  shutdownSignal.Set();
+  logger.LogInformation("Shutdown signal received: draining HTTP + gRPC");
+}
+
+AppDomain.CurrentDomain.ProcessExit += (_, _) => ShutdownHandler();
+Console.CancelKeyPress += (_, e) =>
+{
+  e.Cancel = true; // Don't terminate immediately; let host shutdown run
+  ShutdownHandler();
+};
+
+// Run the application
+logger.LogInformation("🚀 HTTP server listening on 0.0.0.0:{HttpPort}", config.HttpPort);
+logger.LogInformation("🔌 gRPC server listening on 0.0.0.0:{GrpcPort}", config.GrpcPort);
+
+await app.RunAsync();
+
+// Wait for shutdown to complete (drain in-flight requests)
+app.WaitForShutdown();
+
+logger.LogInformation("Shutdown complete");
