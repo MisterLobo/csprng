@@ -1,0 +1,12 @@
+# Loco settings for the signal runtime, test env (TKT-057).
+# Same shape as development.yaml; port still honors PORT when set.
+
+logger:
+  enable: true
+  level: debug
+  format: compact
+
+server:
+  binding: <%= get_env(name="BINDING", default="0.0.0.0") %>
+  port: <%= get_env(name="PORT", default="8080") %>
+  host: http://localhost

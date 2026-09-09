@@ -1,0 +1,18 @@
+# Loco settings for the signal runtime (TKT-057).
+#
+# Templating uses `<%= get_env(name="...", default="...") %>`; values render
+# into the YAML before parsing, so `PORT`/`BINDING` stay the source of truth
+# for the bind address (defaults 8080 / 0.0.0.0, same as the pre-Loco layout).
+# `LOCO_ENV` (fallback `RAILS_ENV`, `NODE_ENV`, default `development`)
+# selects which file loads. gRPC port is NOT a Loco setting — `main.rs`
+# still reads `GRPC_PORT` (default 50051) directly.
+
+logger:
+  enable: true
+  level: debug
+  format: compact
+
+server:
+  binding: <%= get_env(name="BINDING", default="0.0.0.0") %>
+  port: <%= get_env(name="PORT", default="8080") %>
+  host: http://localhost

@@ -3,13 +3,15 @@
 # apps/signal/scripts/dev.sh — run csprng-signal natively on the host.
 #
 # Rust service: cargo run --bin csprng-signal (CWD apps/signal).
-# NOTE: PORT is a placeholder today — the app binds nothing yet and ignores it.
+# HTTP serves through Loco (`config/development.yaml`, PORT/BINDING honored);
+# gRPC sidecar listens on GRPC_PORT.
 #
 # Usage:
 #   apps/signal/scripts/dev.sh [--help]
 #
 # Runnable from any CWD (resolves its own APP_DIR and cds there before cargo run).
 # Env defaults are localhost port-forwards; override by exporting before running.
+# LOCO_ENV selects the Loco config file (config/<env>.yaml, default development).
 # No sudo, no secrets, no hardcoded K8s names.
 
 set -euo pipefail
@@ -31,7 +33,9 @@ Env (localhost defaults, override by exporting before running):
   VALKEY_ADDR=localhost:6379
   OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317
   OTEL_SERVICE_NAME=csprng-signal
-  PORT=8081 (placeholder — the app binds nothing yet and ignores it)
+  PORT=8081 (Loco server.port via config/development.yaml, honors PORT)
+  GRPC_PORT=50051 (tonic sidecar, honors GRPC_PORT)
+  LOCO_ENV=development (selects config/<env>.yaml)
 
 Options:
   -h, --help  Show this help and exit.
@@ -59,9 +63,10 @@ esac
 : "${OTEL_EXPORTER_OTLP_ENDPOINT:=http://localhost:4317}"
 : "${OTEL_SERVICE_NAME:=csprng-signal}"
 : "${PORT:=8081}"
+: "${GRPC_PORT:=50051}"
 export DATABASE_URL NATS_URL OPENBAO_ADDR VALKEY_ADDR
 export OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
-export PORT
+export PORT GRPC_PORT
 
 # --- Prerequisite check (best-effort version, hard fail on missing binary) ---
 if ! command -v cargo >/dev/null 2>&1; then
