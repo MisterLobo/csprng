@@ -43,16 +43,14 @@ Repo reality: `@csprng/web` (Next.js) + `@csprng/web-e2e` (Playwright) exist; CS
 
 ### R — RT control plane (Rust stable)
 
-**Option A (current):** Tokio + Axum
+**Current (TKT-057, 2026-09-09):** Loco on Tokio + Axum
 
-- Rust stable with Tokio (async runtime) + Axum (web framework), rustls, `nats`/`async-nats` clients, self-hosted binary. Why: control-plane latency and safety guarantees; rustls keeps TLS self-hosted without OpenSSL drift; matches self-hosted SFU (ADR-001 decides MediaSoup vs LiveKit) + NATS clients; explicit control for WebSocket/real-time connections.
-- Resilience: `governor` (token-bucket rate limiting, Apache-2.0) + `backoff` (exponential backoff, MIT/Apache-2.0). Circuit breaker: custom wrapper on connection state or `tower` middleware — no de facto standard crate; implement via state machine on `Arc<Mutex<>>`. Recommended, not yet wired: no `tower`/`backoff` use in `apps/signal` yet, and neither carries a license-policy row — confirm before adopting.
+- Rust stable with Loco 1.1.0 (Rails-like, convention-over-configuration: routing, middleware, config) on Tokio (async runtime) + Axum 0.8 (HTTP layer underneath), tonic 0.14 gRPC sidecar (health + Signal + reflection on `GRPC_PORT`), self-hosted binary. Why: control-plane latency and safety guarantees; Loco removes boilerplate while Axum stays the HTTP layer; sidecar preserves the `PORT`/`GRPC_PORT` (8080/50051) contract with zero client impact. rustls keeps TLS self-hosted without OpenSSL drift; matches self-hosted SFU (ADR-001 decides MediaSoup vs LiveKit) + NATS clients; explicit control for WebSocket/real-time connections.
+- Previous: raw Tokio + Axum 0.7 with hand-rolled router (pre-TKT-057). Rejected going forward: staying on Axum 0.7 (no maintained Loco supports it; tonic 0.12 drags Axum 0.7/tower 0.4, splitting the tree into two Axum/Tower majors).
+- Resilience: `governor` (token-bucket rate limiting, Apache-2.0) + `backoff` (exponential backoff, MIT/Apache-2.0) stay declared deps; the never-mounted pre-Loco limiter was removed (TKT-057) rather than carried as dead code — mounting a real rate-limit layer (e.g. via `tower_governor`, a new dep + license row) is a follow-up. Circuit breaker: custom wrapper on connection state or `tower` middleware — no de facto standard crate; implement via state machine on `Arc<Mutex<>>`. `tower`/`tower-http` are in the tree via Loco + tonic (0.5/0.6).
+- License note: Loco is Apache-2.0 (registry row corrected TKT-057; was wrongly MIT), GREEN — no waiver.
 
-**Option B (alternative):** Loco (built on Axum)
-
-- Rails-like framework with auth, routing, middleware, config built-in. Why: convention-over-configuration reduces boilerplate; batteries-included for common patterns; MIT-licensed. **Built on Axum** — if you choose Loco, Axum is still your HTTP layer underneath. Best fit for teams with Rails background who want faster DX at the cost of some abstraction.
-
-- Versions: `Cargo.lock` pinned with Renovate (verified: workspace `Cargo.lock` at repo root); toolchain file pins stable (verified: `rust-toolchain.toml` channel `stable`), hard pins only where verified. Rejected: nightly-only features (breaks reproducible mirrors); hosted signaling SDKs (no self-hosted story).
+- Versions: `Cargo.lock` pinned with Renovate (verified: workspace `Cargo.lock` at repo root); toolchain file pins stable (verified: `rust-toolchain.toml` channel `stable`), hard pins only where verified. R stack (TKT-057): `loco-rs 1.1.0` (`default-features = false`), `axum 0.8`, `tower-http 0.6`, `tonic`/`tonic-health`/`tonic-reflection`/`tonic-prost-build` `0.14` (+ `tonic-prost 0.14` runtime, required by 0.14 codegen), `prost 0.14`, `tokio 1 full`, `governor 0.6`, `backoff 0.4`. Rejected: nightly-only features (breaks reproducible mirrors); hosted signaling SDKs (no self-hosted story).
 
 ### N — API gateway (Node 22 LTS, NestJS 11)
 
@@ -131,7 +129,7 @@ Per-runtime SDK mapping (all first-class and self-hosted; versions coordinated p
 
 ### Contracts and CI (Buf/protobuf + OpenAPI, local runners)
 
-- Pick: Buf/protobuf for service schemas plus OpenAPI for the gateway surface, breaking-change gate in CI; self-hosted runners only. Why: chosen single-source contract posture; local runners prove the self-hosted shape, not a vendor-hosted one. Recommendation, not yet wired: no `.proto` files or `buf.lock` in repo yet.
+- Pick: Buf/protobuf for service schemas plus OpenAPI for the gateway surface, breaking-change gate in CI; self-hosted runners only. Why: chosen single-source contract posture; local runners prove the self-hosted shape, not a vendor-hosted one. Wired (TKT-058, 2026-09-09): shared sources at `proto/` (`buf.yaml` v2 + `buf.lock`, packages `csprng.signal.v1` + vendored `grpc.health.v1`, ownership/versioning in `proto/README.md`); per-runtime local codegen only (signal `tonic-prost-build` via `build.rs` → `OUT_DIR`, core `buf.gen.yaml` → `internal/grpc/pb/`, gateway `buf.gen.yaml` + `ts-proto` → `src/proto/`, ai `scripts/gen-proto.sh` via `grpcio-tools` → `src/gen/`, ops `Grpc.Tools` via csproj → `obj/`); stubs gitignored, never shared back; frontend (`apps/web*`) consumes REST/OpenAPI only, never protos.
 - Versions: `buf.lock` when adopted plus per-ecosystem lockfiles pinned with Renovate. Rejected: hosted builders, remote cache, off-prem artifact stores (violate local-only posture); no hosted CI is used.
 
 ### Supply-chain scanning (CycloneDX + Sigstore + Renovate)
