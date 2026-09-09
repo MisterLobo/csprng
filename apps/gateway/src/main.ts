@@ -1,21 +1,52 @@
-/**
- * This is not a production server yet!
- * This is only a minimal backend to get started.
- */
-
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app/app.module';
+import { SignalProxyService } from './grpc/signal-proxy.service';
+import { startGrpcServer, stopGrpcServer } from './grpc/grpc-server';
+
+export const DEFAULT_HTTP_PORT = 3001;
+export const DEFAULT_GRPC_PORT = 50052;
+
+export function parsePort(raw: string | undefined, fallback: number): number {
+  const parsed = Number.parseInt(raw ?? '', 10);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   const globalPrefix = 'api';
-  app.setGlobalPrefix(globalPrefix);
-  const port = process.env.PORT || 3000;
+  // Platform probe paths stay at root (core/signal parity); everything else
+  // keeps the scaffold `api` prefix.
+  app.setGlobalPrefix(globalPrefix, {
+    exclude: ['healthz', 'readyz', 'metrics'],
+  });
+
+  const port = parsePort(process.env.PORT, DEFAULT_HTTP_PORT);
+  const grpcPort = parsePort(process.env.GRPC_PORT, DEFAULT_GRPC_PORT);
+
+  // Fail fast if the gRPC port cannot be bound — a gateway serving HTTP
+  // without its gRPC face would silently break the dual-server contract.
+  const grpcServer = await startGrpcServer(
+    app.get(SignalProxyService),
+    grpcPort,
+  );
+
   await app.listen(port);
   Logger.log(
     `🚀 Application is running on: http://localhost:${port}/${globalPrefix}`,
   );
+  Logger.log(`🔌 gRPC server is running on: 0.0.0.0:${grpcPort}`);
+
+  // Clean shutdown for BOTH servers: refuse new work, drain in-flight,
+  // then exit. `once` avoids double-close on rapid SIGINT+SIGTERM.
+  const shutdown = async (signal: string) => {
+    Logger.log(`${signal} received: draining HTTP + gRPC`, 'Bootstrap');
+    await stopGrpcServer(grpcServer);
+    await app.close();
+    Logger.log('Shutdown complete', 'Bootstrap');
+  };
+  process.once('SIGINT', () => void shutdown('SIGINT'));
+  process.once('SIGTERM', () => void shutdown('SIGTERM'));
 }
 
-bootstrap();
+void bootstrap();

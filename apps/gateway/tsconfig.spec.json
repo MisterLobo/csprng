@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "outDir": "dist/out-tsc",
+    "emitDeclarationOnly": false,
+    "noEmitOnError": false,
+    "types": ["jest", "node"]
+  },
+  "include": ["src/**/*.ts"]
+}

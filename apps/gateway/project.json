@@ -26,8 +26,11 @@
       }
     },
     "test": {
-      "executor": "nx:noop",
-      "cache": true
+      "executor": "@nx/jest:jest",
+      "outputs": ["{workspaceRoot}/coverage/apps/gateway"],
+      "options": {
+        "jestConfig": "apps/gateway/jest.config.ts"
+      }
     },
     "proto-generate": {
       "executor": "nx:run-commands",
