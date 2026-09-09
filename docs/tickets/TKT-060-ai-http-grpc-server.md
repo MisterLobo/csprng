@@ -5,6 +5,7 @@
 - **Status:** done
 - **Responsible agent:** backend-lead
 - **Created:** 2026-09-09
+- **Closed:** 2026-09-09 (commit da85bd7)
 - **Linked sessions:** `docs/sessions/2026-09-09.md`
 
 ## Goal
