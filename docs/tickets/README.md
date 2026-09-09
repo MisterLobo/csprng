@@ -63,3 +63,7 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-056](TKT-056-seaweedfs-volume-permissions.md)      | SeaweedFS CrashLoop — data-dir mounts + ownership                        | bugfix   | devops                          | in-progress |
 | [TKT-057](TKT-057-loco-signal-runtime.md)               | Use Loco web framework for the signal runtime                            | feature  | architecture, backend           | done        |
 | [TKT-058](TKT-058-shared-proto-contracts.md)            | Shared protobuf contracts with per-runtime codegen                       | feature  | architecture, backend, devops   | done        |
+| [TKT-059](TKT-059-gateway-http-grpc-server.md)          | Gateway HTTP+gRPC server                                                 | feature  | architecture, backend           | done        |
+| [TKT-060](TKT-060-ai-http-grpc-server.md)               | AI HTTP+gRPC server                                                      | feature  | architecture, backend           | done        |
+| [TKT-061](TKT-061-ops-http-grpc-server.md)              | Ops HTTP+gRPC server                                                     | feature  | architecture, backend           | draft       |
+| [TKT-062](TKT-062-ai-grpc-server-coverage.md)           | AI server grpc_server.py coverage improvement                            | patch    | backend, testing                | open        |

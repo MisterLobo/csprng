@@ -7,21 +7,23 @@ Source of truth for all network ports bound by services in the csprng platform.
 
 ## Port Map
 
-| Port  | Protocol | Service / Resource     | Purpose                                          | Notes                                                      |
-| ----- | -------- | ---------------------- | ------------------------------------------------ | ---------------------------------------------------------- |
-| 80    | TCP      | pgadmin                | HTTP admin UI                                    | Internal k8s only                                          |
-| 4222  | TCP      | nats                   | NATS client connections                          |                                                            |
-| 5432  | TCP      | postgres               | PostgreSQL client connections                    |                                                            |
-| 6379  | TCP      | valkey                 | Redis/Valkey client connections                  |                                                            |
-| 7233  | TCP      | temporal               | Temporal gRPC (frontend)                         | All Temporal services in one pod; configure mTLS via certs |
-| 7234  | TCP      | temporal               | Temporal history service                         | Internal only                                              |
-| 7235  | TCP      | temporal               | Temporal matching service                        | Internal only                                              |
-| 7239  | TCP      | temporal               | Temporal worker service                          | Internal only                                              |
-| 8088  | TCP      | temporal-web           | Temporal Web UI HTTP                             | 8080 reserved for core service                             |
-| 8200  | TCP      | openbao                | Vault HTTP API                                   |                                                            |
-| 8443  | TCP      | temporal-web (Ingress) | TLS termination point                            | Ingress handles TLS, routes to 8088                        |
-| 3001  | TCP      | gateway                | NestJS HTTP (REST + /healthz, /readyz, /metrics) | TKT-059; Tilt convention                                   |
-| 50052 | TCP      | gateway                | NestJS in-process gRPC (health + Signal proxy)   | TKT-059; 50051 taken by core/signal defaults               |
+| Port  | Protocol | Service / Resource     | Purpose                                           | Notes                                                      |
+| ----- | -------- | ---------------------- | ------------------------------------------------- | ---------------------------------------------------------- |
+| 80    | TCP      | pgadmin                | HTTP admin UI                                     | Internal k8s only                                          |
+| 4222  | TCP      | nats                   | NATS client connections                           |                                                            |
+| 5432  | TCP      | postgres               | PostgreSQL client connections                     |                                                            |
+| 6379  | TCP      | valkey                 | Redis/Valkey client connections                   |                                                            |
+| 7233  | TCP      | temporal               | Temporal gRPC (frontend)                          | All Temporal services in one pod; configure mTLS via certs |
+| 7234  | TCP      | temporal               | Temporal history service                          | Internal only                                              |
+| 7235  | TCP      | temporal               | Temporal matching service                         | Internal only                                              |
+| 7239  | TCP      | temporal               | Temporal worker service                           | Internal only                                              |
+| 8088  | TCP      | temporal-web           | Temporal Web UI HTTP                              | 8080 reserved for core service                             |
+| 8200  | TCP      | openbao                | Vault HTTP API                                    |                                                            |
+| 8443  | TCP      | temporal-web (Ingress) | TLS termination point                             | Ingress handles TLS, routes to 8088                        |
+| 3001  | TCP      | gateway                | NestJS HTTP (REST + /healthz, /readyz, /metrics)  | TKT-059; Tilt convention                                   |
+| 50052 | TCP      | gateway                | NestJS in-process gRPC (health + Signal proxy)    | TKT-059; 50051 taken by core/signal defaults               |
+| 8081  | TCP      | ai                     | FastAPI HTTP (REST + /healthz, /readyz, /metrics) | TKT-060; collision-free from signal 8081 via env isolation |
+| 50053 | TCP      | ai                     | FastAPI in-process gRPC (health + Signal proxy)   | TKT-060; 50051/50052 taken by signal/gateway               |
 
 ## Port Allocation Rules
 
