@@ -1,1 +1,5 @@
 *.out
+
+# Generated gRPC stubs from shared proto/ — per-runtime-local, regenerate via
+# `make proto`; never commit (TKT-058).
+internal/grpc/pb/

@@ -1,0 +1,6 @@
+# buf.lock (v2): no remote dependencies.
+# Hand-written minimal lock — `buf dep update` emits no lock file when the
+# module has zero remote deps (TKT-058). If a remote dep is ever added,
+# regenerate with `buf dep update` from proto/.
+version: v2
+deps: []

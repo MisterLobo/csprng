@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""buf local plugin: C# stubs via the pinned Grpc.Tools protoc toolchain.
+
+Reads a CodeGeneratorRequest on stdin, replays it through the SAME binaries
+MSBuild uses for the <Protobuf> items (protoc + grpc_csharp_plugin from the
+Grpc.Tools NuGet package cache), and writes a CodeGeneratorResponse on
+stdout. Local-only, no remote plugins (self-hosted posture, TKT-058).
+
+Toolchain resolution: `dotnet nuget locals global-packages --list` +
+GRPC_TOOLS_VERSION below (must stay in sync with the Grpc.Tools
+PackageReference in CsPrng.Ops.csproj). If the package is not restored, the
+plugin fails with the exact fix (`dotnet restore` in apps/ops).
+Requires: python3 + protobuf runtime (for request/response framing only;
+codegen itself is the pinned protoc). Pure-shell was rejected: embedding
+arbitrary .cs bytes into a CodeGeneratorResponse via protoc --encode needs
+fragile backslash/quote/newline escaping; python framing is exact.
+"""
+
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from google.protobuf import descriptor_pb2
+from google.protobuf.compiler import plugin_pb2
+
+# Pinned codegen toolchain (Apache-2.0, grpc/grpc — license rows in TKT-058).
+# Must stay in sync with the Grpc.Tools PackageReference in CsPrng.Ops.csproj.
+GRPC_TOOLS_VERSION = "2.83.0"
+
+
+def nuget_global_packages() -> str:
+    try:
+        out = subprocess.run(
+            ["dotnet", "nuget", "locals", "global-packages", "--list"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+    except (subprocess.CalledProcessError, FileNotFoundError) as exc:
+        raise SystemExit(
+            "protoc-gen-csharp_local: cannot locate the NuGet global-packages "
+            f"folder ({exc}); install the .NET SDK and run `dotnet restore` "
+            "in apps/ops"
+        )
+    # Format: "global-packages: /path/to/packages/"
+    _label, _, path = out.partition(":")
+    path = path.strip()
+    if not path:
+        raise SystemExit(
+            "protoc-gen-csharp_local: unexpected `dotnet nuget locals` output: "
+            f"{out!r}"
+        )
+    return path
+
+
+def rid() -> str:
+    system = platform.system()
+    machine = platform.machine().lower()
+    table = {
+        ("Linux", "x86_64"): "linux_x64",
+        ("Linux", "aarch64"): "linux_arm64",
+        ("Linux", "x86"): "linux_x86",
+        ("Linux", "i686"): "linux_x86",
+        ("Darwin", "x86_64"): "macosx_x64",
+        ("Darwin", "arm64"): "macosx_arm64",
+        ("Windows", "amd64"): "windows_x64",
+        ("Windows", "x86_64"): "windows_x64",
+        ("Windows", "x86"): "windows_x86",
+    }
+    try:
+        return table[(system, machine)]
+    except KeyError:
+        raise SystemExit(
+            f"protoc-gen-csharp_local: unsupported platform {system}/{machine}; "
+            "Grpc.Tools 2.83.0 ships linux_x64, linux_arm64, linux_x86, "
+            "macosx_x64, windows_x64, windows_x86"
+        )
+
+
+def main() -> int:
+    request = plugin_pb2.CodeGeneratorRequest()
+    request.ParseFromString(sys.stdin.buffer.read())
+
+    tools_dir = os.path.join(
+        nuget_global_packages(), "grpc.tools", GRPC_TOOLS_VERSION, "tools", rid()
+    )
+    exe_suffix = ".exe" if platform.system() == "Windows" else ""
+    protoc = os.path.join(tools_dir, "protoc" + exe_suffix)
+    grpc_plugin = os.path.join(tools_dir, "grpc_csharp_plugin" + exe_suffix)
+    for binary in (protoc, grpc_plugin):
+        if not os.path.isfile(binary):
+            raise SystemExit(
+                f"protoc-gen-csharp_local: missing {binary}; run "
+                "`dotnet restore` in apps/ops to fetch Grpc.Tools "
+                f"{GRPC_TOOLS_VERSION}"
+            )
+
+    tmp = tempfile.mkdtemp(prefix="buf-csharp-")
+    try:
+        fdset_path = os.path.join(tmp, "request.protoset")
+        fdset = descriptor_pb2.FileDescriptorSet()
+        fdset.file.extend(request.proto_file)
+        with open(fdset_path, "wb") as fh:
+            fh.write(fdset.SerializeToString())
+
+        out_dir = os.path.join(tmp, "out")
+        os.makedirs(out_dir)
+        cmd = [
+            protoc,
+            f"--descriptor_set_in={fdset_path}",
+            f"--csharp_out={out_dir}",
+            f"--grpc_out={out_dir}",
+            f"--plugin=protoc-gen-grpc={grpc_plugin}",
+            *request.file_to_generate,
+        ]
+        subprocess.run(cmd, check=True)
+
+        response = plugin_pb2.CodeGeneratorResponse()
+        for root, _dirs, files in os.walk(out_dir):
+            for name in sorted(files):
+                full = os.path.join(root, name)
+                rel = os.path.relpath(full, out_dir)
+                with open(full, "rb") as fh:
+                    content = fh.read().decode("utf-8")
+                entry = response.file.add()
+                entry.name = rel
+                entry.content = content
+        sys.stdout.buffer.write(response.SerializeToString())
+        return 0
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

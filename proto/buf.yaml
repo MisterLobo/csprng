@@ -1,0 +1,28 @@
+version: v2
+modules:
+  - path: .
+lint:
+  use:
+    - STANDARD
+  # Move is byte-verbatim from apps/signal/proto (TKT-058): legacy service,
+  # RPC, and enum names are pinned by the wire contract, so the matching
+  # style rules are ignored here rather than renaming anything in sources.
+  ignore_only:
+    SERVICE_SUFFIX:
+      - csprng/signal/v1/signal.proto
+      - grpc/health/v1/health.proto
+    RPC_REQUEST_RESPONSE_UNIQUE:
+      - grpc/health/v1/health.proto
+    RPC_REQUEST_STANDARD_NAME:
+      - csprng/signal/v1/signal.proto
+      - grpc/health/v1/health.proto
+    RPC_RESPONSE_STANDARD_NAME:
+      - csprng/signal/v1/signal.proto
+      - grpc/health/v1/health.proto
+    ENUM_VALUE_PREFIX:
+      - grpc/health/v1/health.proto
+    ENUM_ZERO_VALUE_SUFFIX:
+      - grpc/health/v1/health.proto
+breaking:
+  use:
+    - FILE

@@ -1,0 +1,3 @@
+# Generated protobuf stubs from shared proto/ — per-runtime-local, regenerate
+# via `npm run proto:generate`; never commit (TKT-058).
+src/proto/

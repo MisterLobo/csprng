@@ -1,0 +1,81 @@
+#!/usr/bin/env -S uv run --with grpcio-tools==1.76.0 --no-project python
+"""buf local plugin: Python grpcio stubs via the pinned grpcio-tools backend.
+
+Reads a CodeGeneratorRequest on stdin, replays it through the SAME
+grpc_tools.protoc backend (same pin: grpcio-tools==1.76.0) that
+scripts/gen-proto.sh uses, and writes a CodeGeneratorResponse on stdout.
+Local-only, no remote plugins (self-hosted posture, TKT-058).
+
+Relocation mirrors gen-proto.sh exactly: grpc/health/v1/* -> grpc_health/v1/*
+with ONLY the intra-package import line rewritten; wire routes
+('/grpc.health.v1.Health/*') untouched, so output is byte-identical to
+gen-proto.sh (diff them to prove parity).
+"""
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from google.protobuf import descriptor_pb2
+from google.protobuf.compiler import plugin_pb2
+
+# Pinned codegen toolchain (Apache-2.0, grpc/grpc — license row in TKT-058).
+# Must stay in sync with scripts/gen-proto.sh GRPCIO_TOOLS_PIN.
+GRPCIO_TOOLS_PIN = "grpcio-tools==1.76.0"  # enforced by the shebang uv --with
+
+
+def main() -> int:
+    request = plugin_pb2.CodeGeneratorRequest()
+    request.ParseFromString(sys.stdin.buffer.read())
+
+    tmp = tempfile.mkdtemp(prefix="buf-grpcio-")
+    try:
+        fdset_path = os.path.join(tmp, "request.protoset")
+        fdset = descriptor_pb2.FileDescriptorSet()
+        fdset.file.extend(request.proto_file)
+        with open(fdset_path, "wb") as fh:
+            fh.write(fdset.SerializeToString())
+
+        out_dir = os.path.join(tmp, "out")
+        os.makedirs(out_dir)
+        cmd = [
+            sys.executable,
+            "-m",
+            "grpc_tools.protoc",
+            f"--descriptor_set_in={fdset_path}",
+            f"--python_out={out_dir}",
+            f"--grpc_python_out={out_dir}",
+            *request.file_to_generate,
+        ]
+        subprocess.run(cmd, check=True)
+
+        response = plugin_pb2.CodeGeneratorResponse()
+        for root, _dirs, files in os.walk(out_dir):
+            for name in sorted(files):
+                full = os.path.join(root, name)
+                rel = os.path.relpath(full, out_dir)
+                with open(full, "rb") as fh:
+                    content = fh.read().decode("utf-8")
+                # gen-proto.sh relocation, byte-identical semantics.
+                if rel.startswith("grpc/health/v1/"):
+                    rel = "grpc_health/v1/" + rel[len("grpc/health/v1/") :]
+                    # Only health_pb2_grpc.py carries this import (it imports
+                    # the message module); health_pb2.py itself has no
+                    # intra-package import, so rewrite-if-present.
+                    content = content.replace(
+                        "from grpc.health.v1 import health_pb2",
+                        "from grpc_health.v1 import health_pb2",
+                    )
+                entry = response.file.add()
+                entry.name = rel
+                entry.content = content
+        sys.stdout.buffer.write(response.SerializeToString())
+        return 0
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

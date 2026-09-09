@@ -28,6 +28,13 @@
     "test": {
       "executor": "nx:noop",
       "cache": true
+    },
+    "proto-generate": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "npm run proto:generate",
+        "cwd": "{projectRoot}"
+      }
     }
   }
 }

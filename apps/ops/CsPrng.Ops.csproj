@@ -7,4 +7,15 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <!-- Shared contracts (TKT-058): .proto sources live once at the repo-root
+       `proto/`; Grpc.Tools generates stubs into obj/ at build time (never
+       checked in — root .gitignore covers obj/). License rows in TKT-058. -->
+  <ItemGroup>
+    <PackageReference Include="Grpc.Tools" Version="2.83.0" PrivateAssets="All" />
+    <PackageReference Include="Grpc.Net.Client" Version="2.83.0" />
+    <PackageReference Include="Google.Protobuf" Version="3.36.1" />
+    <Protobuf Include="..\..\proto\csprng\signal\v1\signal.proto" GrpcServices="Both" />
+    <Protobuf Include="..\..\proto\grpc\health\v1\health.proto" GrpcServices="Both" />
+  </ItemGroup>
+
 </Project>

@@ -1,0 +1,17 @@
+# buf.gen.yaml (v2): TypeScript codegen from the shared repo-root proto module.
+# Run via `npm run proto:generate` (cwd=apps/gateway) or the `proto-generate`
+# nx target. Local plugin only (ts-proto devDependency, no remote plugins),
+# per the self-hosted posture. Static grpc-js stubs (NOT runtime proto
+# loading): the gateway translates protobuf-internal to REST/OpenAPI-external,
+# so typed message + service clients are generated once and type-checked —
+# no .proto file reads at runtime (TKT-058).
+version: v2
+inputs:
+  - directory: ../../proto
+plugins:
+  - local: protoc-gen-ts_proto
+    out: src/proto
+    opt:
+      - outputServices=grpc-js
+      - env=node
+      - esModuleInterop=true

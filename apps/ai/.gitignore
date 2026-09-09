@@ -1,0 +1,6 @@
+# Generated protobuf stubs from shared proto/ — per-runtime-local, regenerate
+# via apps/ai/scripts/gen-proto.sh; never commit (TKT-058).
+# The package marker src/gen/__init__.py IS committed (keeps `python3 -m src`
+# importable); everything else under src/gen/ is generated output.
+src/gen/*
+!src/gen/__init__.py

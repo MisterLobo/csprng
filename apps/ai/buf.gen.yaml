@@ -1,0 +1,17 @@
+# buf.gen.yaml (v2): Python codegen from the shared repo-root proto module.
+# Run via `buf generate` with cwd=apps/ai.
+# Local plugin only (scripts/protoc-gen-grpcio_python: same pinned
+# grpcio-tools==1.76.0 backend as scripts/gen-proto.sh, via uv --with) — no
+# remote plugins, per the self-hosted posture. Output src/gen/ is
+# per-runtime-local (gitignored except the committed __init__.py marker;
+# never commit *_pb2*.py). gen-proto.sh stays canonical (it also owns the
+# __init__.py marker); this config is the buf CLI path — outputs are
+# byte-identical, diff them to prove parity (TKT-058). Wiring deferred: the
+# proto-generate nx target stays on gen-proto.sh (switching the canonical
+# entry is not a one-line change); run `buf generate` here for the buf path.
+version: v2
+inputs:
+  - directory: ../../proto
+plugins:
+  - local: scripts/protoc-gen-grpcio_python
+    out: src/gen

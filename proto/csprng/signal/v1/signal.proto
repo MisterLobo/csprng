@@ -1,0 +1,60 @@
+syntax = "proto3";
+
+package csprng.signal.v1;
+
+// Signal service for relation graph queries and search enrichment.
+
+message EnrichRequest {
+  string query = 1;
+  repeated string entity_ids = 2;
+  map<string, string> context = 3;
+}
+
+message EnrichResponse {
+  repeated EnrichedEntity entities = 1;
+}
+
+message EnrichedEntity {
+  string id = 1;
+  string type = 2;
+  map<string, string> attributes = 3;
+  double score = 4;
+}
+
+message GraphQueryRequest {
+  string query = 1;
+  map<string, string> parameters = 2;
+  int32 limit = 3;
+  int32 offset = 4;
+}
+
+message GraphQueryResponse {
+  repeated GraphResult results = 1;
+  int64 total_count = 2;
+}
+
+message GraphResult {
+  string id = 1;
+  string type = 2;
+  map<string, string> properties = 3;
+}
+
+message HealthCheckRequest {
+  string service = 1;
+}
+
+message HealthCheckResponse {
+  bool healthy = 1;
+  string message = 2;
+}
+
+service Signal {
+  // Enrich entities with additional context and relationships
+  rpc Enrich(EnrichRequest) returns (EnrichResponse);
+  
+  // Execute a graph query
+  rpc Query(GraphQueryRequest) returns (GraphQueryResponse);
+  
+  // Health check for the signal service
+  rpc HealthCheck(HealthCheckRequest) returns (HealthCheckResponse);
+}

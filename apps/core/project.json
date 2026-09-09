@@ -16,6 +16,21 @@
     "test": {
       "executor": "nx:noop",
       "cache": true
+    },
+    "provision-slug": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "go build -o dist/provision-slug ./cmd/provision-slug",
+        "cwd": "{projectRoot}"
+      },
+      "outputs": ["{projectRoot}/dist/provision-slug"]
+    },
+    "proto-generate": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "make proto",
+        "cwd": "{projectRoot}"
+      }
     }
   }
 }

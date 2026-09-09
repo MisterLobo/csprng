@@ -1,0 +1,5 @@
+# buf dev-time mirror output (`buf generate`, cwd=apps/ops) —
+# per-runtime-local, never commit. MSBuild obj/ output stays canonical and is
+# covered by the root .gitignore (bin/ + obj/); this covers the buf mirror.
+# (TKT-058).
+gen/

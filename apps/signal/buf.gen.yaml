@@ -1,0 +1,19 @@
+# buf.gen.yaml (v2): Rust codegen from the shared repo-root proto module.
+# Run via `buf generate` with cwd=apps/signal.
+# Local plugins only (protoc-gen-prost + protoc-gen-tonic v0.5.0 on PATH via
+# `cargo install protoc-gen-prost protoc-gen-tonic --version 0.5.0`) — no
+# remote plugins, per the self-hosted posture. Dev-time mirror ONLY: build.rs
+# stays canonical (tonic-prost-build into Cargo OUT_DIR, no buf dependency at
+# cargo build time) so TKT-057's qa slice stays green; diff gen/ against the
+# OUT_DIR stubs to prove parity. Output gen/ is per-runtime-local and
+# gitignored, never committed (TKT-058). Wiring deferred: no one-line entry
+# point exists (no Makefile/script proto target); run `buf generate` here or
+# `buf generate --template apps/signal/buf.gen.yaml` from the repo root.
+version: v2
+inputs:
+  - directory: ../../proto
+plugins:
+  - local: protoc-gen-prost
+    out: gen
+  - local: protoc-gen-tonic
+    out: gen

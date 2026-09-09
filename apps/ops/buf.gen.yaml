@@ -1,0 +1,17 @@
+# buf.gen.yaml (v2): C# codegen from the shared repo-root proto module.
+# Run via `buf generate` with cwd=apps/ops.
+# Local plugin only (scripts/protoc-gen-csharp_local: drives the pinned
+# Grpc.Tools 2.83.0 protoc + grpc_csharp_plugin from the NuGet package cache
+# — the same binaries MSBuild uses for the <Protobuf> items) — no remote
+# plugins, per the self-hosted posture. Output gen/ is per-runtime-local and
+# gitignored, never committed. The csproj <Protobuf> items stay canonical
+# (obj/ at `dotnet build` time); this config is the buf CLI path — diff gen/
+# against obj/*.cs to prove parity (TKT-058). Wiring deferred: no one-line
+# entry point exists (no Makefile/script proto target); run `buf generate`
+# here or `buf generate --template apps/ops/buf.gen.yaml` from the repo root.
+version: v2
+inputs:
+  - directory: ../../proto
+plugins:
+  - local: scripts/protoc-gen-csharp_local
+    out: gen

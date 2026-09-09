@@ -1,0 +1,26 @@
+# buf.gen.yaml (v2): Go codegen from the shared repo-root proto module.
+# Run via `make proto` (or `buf generate` with cwd=apps/core).
+# Local plugins only (protoc-gen-go, protoc-gen-go-grpc on PATH) — no remote
+# plugins, per the self-hosted posture. `go_package` is injected via managed
+# mode so the shared sources stay free of Go-specific options (byte-verbatim
+# move, TKT-058). Idiomatic package-per-proto layout: one local package per
+# proto package under internal/grpc/pb/ (all gitignored).
+version: v2
+managed:
+  enabled: true
+  override:
+    - file_option: go_package
+      value: github.com/csprng/core/internal/grpc/pb/csprng/signal/v1;signalv1
+      path: csprng/signal/v1/signal.proto
+    - file_option: go_package
+      value: github.com/csprng/core/internal/grpc/pb/grpc/health/v1;healthv1
+      path: grpc/health/v1/health.proto
+inputs:
+  - directory: ../../proto
+plugins:
+  - local: protoc-gen-go
+    out: internal/grpc/pb
+    opt: paths=source_relative
+  - local: protoc-gen-go-grpc
+    out: internal/grpc/pb
+    opt: paths=source_relative

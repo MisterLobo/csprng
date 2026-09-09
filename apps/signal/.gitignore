@@ -1,0 +1,4 @@
+# buf dev-time mirror output (`buf generate`, cwd=apps/signal) —
+# per-runtime-local, never commit. build.rs OUT_DIR stubs stay canonical;
+# Cargo `target/` itself is covered by the root .gitignore (TKT-058).
+gen/
