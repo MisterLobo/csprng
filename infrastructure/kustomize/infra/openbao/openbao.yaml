@@ -182,6 +182,21 @@ spec:
               }
               while true; do
                 STATUS_JSON=$(bao status -format=json 2>/dev/null || true)
+                INIT_VAL=unknown
+                SEALED_VAL=unknown
+                if [ -n "$STATUS_JSON" ]; then
+                  if printf '%s' "$STATUS_JSON" | grep -q '"initialized"[[:space:]]*:[[:space:]]*false'; then
+                    INIT_VAL=false
+                  elif printf '%s' "$STATUS_JSON" | grep -q '"initialized"[[:space:]]*:[[:space:]]*true'; then
+                    INIT_VAL=true
+                  fi
+                  if printf '%s' "$STATUS_JSON" | grep -q '"sealed"[[:space:]]*:[[:space:]]*true'; then
+                    SEALED_VAL=true
+                  elif printf '%s' "$STATUS_JSON" | grep -q '"sealed"[[:space:]]*:[[:space:]]*false'; then
+                    SEALED_VAL=false
+                  fi
+                fi
+                echo "[init] status: initialized=$INIT_VAL sealed=$SEALED_VAL"
                 if [ -z "$STATUS_JSON" ]; then
                   echo "[init] api not ready; sleeping"
                   sleep 10
@@ -189,6 +204,7 @@ spec:
                 fi
                 if printf '%s' "$STATUS_JSON" | grep -q '"initialized"[[:space:]]*:[[:space:]]*false'; then
                   # ---- uninitialized: sidecar is the SINGLE init authority ----
+                  echo "[init] taking init branch"
                   echo "[init] server uninitialized"
                   if [ -f "$KEY_FILE" ]; then
                     if [ -n "$(ls -A "$DATA_DIR" 2>/dev/null)" ]; then
@@ -212,6 +228,7 @@ spec:
                     sleep 30
                     continue
                   fi
+                  echo "[init] operator init succeeded, writing key file"
                   printf '{"unseal_key":"%s","root_token":"%s"}\n' "$(printf '%s' "$UNSEAL_KEY" | base64 | tr -d '\n')" "$(printf '%s' "$ROOT_TOKEN" | base64 | tr -d '\n')" > "$KEY_FILE"
                   chmod 600 "$KEY_FILE"
                   if ! test -s "$KEY_FILE"; then
@@ -231,6 +248,7 @@ spec:
                     sleep 30
                     continue
                   fi
+                  echo "[init] key file verified"
                   if bao operator unseal "$UNSEAL_KEY" >/dev/null 2>&1; then
                     echo "[init] unsealed after fresh init"
                   else
@@ -249,6 +267,7 @@ spec:
                   ROOT_TOKEN=
                 elif printf '%s' "$STATUS_JSON" | grep -q '"sealed"[[:space:]]*:[[:space:]]*true'; then
                   # ---- sealed: unseal from the key file; NEVER re-init here ----
+                  echo "[init] taking sealed branch"
                   echo "[init] server sealed; reading key from $KEY_FILE"
                   UNSEAL_KEY=$(key_field unseal_key)
                   ROOT_TOKEN=$(key_field root_token)
@@ -275,6 +294,7 @@ spec:
                   ROOT_TOKEN=
                 else
                   # ---- active (initialized + unsealed): token comes from the key file only ----
+                  echo "[init] taking active branch"
                   ROOT_TOKEN=$(key_field root_token)
                   if [ -z "${ROOT_TOKEN:-}" ]; then
                     echo "[init] active but root_token unreadable from key file; sleeping"
