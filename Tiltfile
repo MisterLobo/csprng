@@ -52,7 +52,12 @@ k8s_resource(
 # and writes OPENBAO_TOKEN into apps/core/.env — UI never waits on it;
 # red state = init failed, see troubleshooting
 # (kubectl logs -n csprng -l app=openbao -c openbao-init).
-local_resource('openbao-token', cmd='./infrastructure/scripts/fetch-openbao-token.sh', resource_deps=['openbao'], labels=['infra'])
+# No resource_deps BY DESIGN (TKT-072): readiness is seal-gated by design
+# (sealed → 503 → not Ready), so waiting on the `openbao` workload would
+# deadlock dependents (sealed pod → never Ready → resource never runs →
+# no key file → sidecar never unseals → never Ready). The script's own
+# bounded poll (~10 min) is the gate (exec needs container Running, not Ready).
+local_resource('openbao-token', cmd='./infrastructure/scripts/fetch-openbao-token.sh', labels=['infra'])
 
 k8s_resource(
     workload='valkey',

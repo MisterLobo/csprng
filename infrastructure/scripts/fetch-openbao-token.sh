@@ -21,7 +21,18 @@ NAMESPACE="csprng"
 DEPLOY="deploy/openbao"
 CONTAINER="openbao"
 KEY_FILE="/openbao/unseal/openbao-init.json"
+DATA_DIR="/openbao/data"
 REMOTE_ENV='export VAULT_ADDR=https://127.0.0.1:8200 VAULT_CACERT=/tls/ca.crt'
+
+# Dev-only escape hatch: wipe pod + PVC, then run the normal ceremony fresh.
+# Default path (no flag) never deletes anything.
+if [ "${1:-}" = "--reset" ]; then
+  echo "WARNING: --reset DEV-ONLY: deleting OpenBao pod + PVC openbao-data; ALL keys/data will be DESTROYED." >&2
+  kubectl -n "$NAMESPACE" delete pod -l app=openbao
+  kubectl -n "$NAMESPACE" wait --for=delete pod -l app=openbao --timeout=120s || true
+  kubectl -n "$NAMESPACE" delete pvc openbao-data
+  echo "Reset complete; running normal ceremony fresh..."
+fi
 
 # Remote `bao status -format=json` (empty on failure; caller retries).
 remote_status() {
@@ -30,6 +41,10 @@ remote_status() {
 
 key_file_present() {
   kubectl exec -n "$NAMESPACE" "$DEPLOY" -c "$CONTAINER" -- test -f "$KEY_FILE" >/dev/null 2>&1
+}
+
+data_dir_nonempty() {
+  kubectl exec -n "$NAMESPACE" "$DEPLOY" -c "$CONTAINER" -- sh -c 'test -n "$(ls -A /openbao/data 2>/dev/null)"' >/dev/null 2>&1
 }
 
 # $1=key-file JSON; $2=field name; echoes base64-decoded raw value (empty on failure).
@@ -112,7 +127,34 @@ do_init() {
   printf '{"unseal_key":"%s","root_token":"%s"}\n' \
     "$(printf '%s' "$UNSEAL_KEY" | base64 | tr -d '\n')" \
     "$(printf '%s' "$ROOT_TOKEN" | base64 | tr -d '\n')" \
-    | kubectl exec -i -n "$NAMESPACE" "$DEPLOY" -c "$CONTAINER" -- sh -c 'mkdir -p /openbao/unseal && cat > /openbao/unseal/openbao-init.json'
+    | kubectl exec -i -n "$NAMESPACE" "$DEPLOY" -c "$CONTAINER" -- sh -c 'mkdir -p /openbao/unseal && cat > /openbao/unseal/openbao-init.json' || true
+  # Verify-before-continue: transient exec failures (set -euo pipefail host)
+  # can strand an initialized+sealed server with no key file. Never proceed
+  # to unseal/mounts/.env on an unverified write.
+  WRITE_OK=0
+  if kubectl exec -n "$NAMESPACE" "$DEPLOY" -c "$CONTAINER" -- test -s "$KEY_FILE" >/dev/null 2>&1; then
+    WRITE_OK=1
+  else
+    for ATTEMPT in 2 3; do
+      echo "Warning: key file write verify failed; retrying write (attempt $ATTEMPT/3)..." >&2
+      sleep 2
+      printf '{"unseal_key":"%s","root_token":"%s"}\n' \
+        "$(printf '%s' "$UNSEAL_KEY" | base64 | tr -d '\n')" \
+        "$(printf '%s' "$ROOT_TOKEN" | base64 | tr -d '\n')" \
+        | kubectl exec -i -n "$NAMESPACE" "$DEPLOY" -c "$CONTAINER" -- sh -c 'mkdir -p /openbao/unseal && cat > /openbao/unseal/openbao-init.json' || true
+      if kubectl exec -n "$NAMESPACE" "$DEPLOY" -c "$CONTAINER" -- test -s "$KEY_FILE" >/dev/null 2>&1; then
+        WRITE_OK=1
+        break
+      fi
+    done
+  fi
+  if [ "$WRITE_OK" -ne 1 ]; then
+    echo "Error: key file write FAILED verification after 3 attempts; keys NOT stored. Operator recovery required." >&2
+    echo "Inspect the init sidecar: kubectl logs -n $NAMESPACE -l app=openbao -c openbao-init" >&2
+    UNSEAL_KEY=""
+    ROOT_TOKEN=""
+    return 1
+  fi
   echo "Key file written to $KEY_FILE (in-pod, mode via volume defaults)."
   # Fresh init leaves the server sealed: unseal with the key on stdin (never argv).
   if printf '%s' "$UNSEAL_KEY" | kubectl exec -i -n "$NAMESPACE" "$DEPLOY" -c "$CONTAINER" -- sh -c "$REMOTE_ENV; bao operator unseal \"\$(cat)\" >/dev/null" 2>/dev/null; then
@@ -138,13 +180,21 @@ do_sync() {
 # Bounded loop (~10 min: 120 x 5s). Status poll is the true gate — no pod-Ready wait.
 POLLS=0
 while [ "$POLLS" -lt 120 ]; do
-  if key_file_present; then
+  # Terminal fast branch FIRST each iteration: initialized server + key file
+  # absent + data dir non-empty = keys unrecoverable; exit now, never burn
+  # the 10-min poll on this state.
+  if ! key_file_present; then
+    STATUS_JSON="$(remote_status)"
+    if printf '%s' "$STATUS_JSON" | grep -q '"initialized"[[:space:]]*:[[:space:]]*true' && data_dir_nonempty; then
+      echo "Error: keys unrecoverable (initialized server, no key file). To start over: kubectl -n csprng delete pod -l app=openbao && kubectl -n csprng delete pvc openbao-data && re-run setup-local.sh" >&2
+      exit 1
+    fi
+    if [ -n "$STATUS_JSON" ] && printf '%s' "$STATUS_JSON" | grep -q '"initialized"[[:space:]]*:[[:space:]]*false'; then
+      do_init || exit 1
+      exit 0
+    fi
+  else
     do_sync
-    exit 0
-  fi
-  STATUS_JSON="$(remote_status)"
-  if [ -n "$STATUS_JSON" ] && printf '%s' "$STATUS_JSON" | grep -q '"initialized"[[:space:]]*:[[:space:]]*false'; then
-    do_init
     exit 0
   fi
   POLLS=$((POLLS + 1))
