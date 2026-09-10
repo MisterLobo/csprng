@@ -19,12 +19,17 @@ invocation in the dev loop.
   (JetStream file store at `/data` is PVC-backed via `../data/`; see
   Storage below).
 - `openbao/openbao.yaml` — hand-written OpenBao server (dev only,
-  single-node raft; file storage on the tilt-safe `openbao-data` PVC via
-  `../data/` — see Storage below; init-once: `operator init` iff
-  uninitialized, unseal every start, `transit/` + `secret/` (KVv2)
-  enable-if-missing; root token generated once at first init into Secret
-  `openbao-init`. Dev-only posture — do not promote to prod as-is (no HA,
-  no KMS auto-unseal).
+  single-node raft; raft data + `/openbao/unseal/openbao-init.json` key file
+  share fate on the tilt-safe `openbao-data` PVC via `../data/` — see
+  Storage below; stock `openbao/openbao:2.6.2` image for server + sidecar
+  (no Dockerfile, no `docker` invocation in setup); sidecar is `bao`-only
+  (no curl, no K8s API, no RBAC) and unseals from the key file every start;
+  `operator init` + `transit/` + `secret/` (KVv2) enable-if-missing + `.env`
+  sync are host-side ceremony (`setup-local.sh` fast-path + Tilt
+  `openbao-token` resource via `kubectl exec`); no `openbao-init`
+  Secret/Role. Dev-only posture — the key file holds live unseal + root-token
+  material on the volume, do not promote to prod as-is (no HA, no KMS
+  auto-unseal).
 - `seaweedfs/seaweedfs.yaml` — hand-written single-replica SeaweedFS
   (master + volume + filer + S3 gateway in one Deployment, ADR-010);
   ClusterIP Services `seaweedfs-s3:8333` + `seaweedfs-master:9333`;
@@ -74,32 +79,41 @@ Per-service survival (TKT-071 inventory):
 | seaweedfs     | 3× PVCs (`data/`, master/volume/filer)   | Yes                   | Yes                   | Were `emptyDir`s; now PVC-backed            |
 | valkey        | PVC `valkey-data` 1Gi (`data/`, `/data`) | Yes                   | Yes                   | `dir /data` + `appendonly yes`; AOF replays |
 | temporal      | None (stateless; state in postgres)      | Yes                   | Yes                   | Via `postgres-data`                         |
-| openbao       | PVC `openbao-data` 1Gi (`data/`)         | Yes                   | Yes                   | Init-once; unseal per start; skip if set    |
+| openbao       | PVC `openbao-data` 1Gi (`data/`)         | Yes                   | Yes                   | Raft + key file share fate; unseal at start |
 | observability | `emptyDir` (opt-in stack)                | No                    | No                    | Excluded, documented ephemeral (see below)  |
 
-OpenBao init-once (TKT-072): `openbao.yaml` runs a server-mode OpenBao
-(single-node raft file storage on the tilt-safe `openbao-data` PVC in
-`data/`). The init logic runs on every pod start with once-only effects:
-`operator init` (single-node Shamir 1×1) iff the server reports
-uninitialized, unseal iff sealed, and `transit/` + `secret/` (KVv2)
-enable-if-missing (already-present enables are skipped). The root token is
-generated ONCE at first init into Secret `openbao-init` and stays stable
-across restarts; it changes only when the `openbao-data` PVC is deleted and
-the next start re-inits (refresh `OPENBAO_TOKEN` in gitignored
-`apps/core/.env` by re-running `setup-local.sh` or re-running the Tilt
-`openbao-token` resource). Token handoff is async and Tilt-owned:
-`setup-local.sh` keeps only a millisecond fast-path (Secret present →
-write `OPENBAO_TOKEN` now; absent → print a pending notice and continue
-immediately), while Tilt `local_resource('openbao-token',
-resource_deps=['openbao'])` runs
-`infrastructure/scripts/fetch-openbao-token.sh` (polls the Secret up to
-10min, create-or-updates `OPENBAO_TOKEN` in `apps/core/.env`). Setup no
-longer gates Tilt UI on OpenBao — the UI is never blocked. Error reading: sealed vs
+OpenBao init-once (TKT-072, file custody): `openbao.yaml` runs a
+server-mode OpenBao (single-node raft file storage on the tilt-safe
+`openbao-data` PVC in `data/`). Custody is file-based: the unseal key + root
+token live in `/openbao/unseal/openbao-init.json` on the same PVC, so raft
+data and key material share fate — deleting the PVC re-inits with a NEW token
+(stale-token class eliminated); nothing else stores them (no `openbao-init`
+Secret, no custodian Role/Binding). Both containers run the stock
+`openbao/openbao:2.6.2` image (no Dockerfile, no custom image, no `docker`
+invocation anywhere in setup): the server runs raft, the sidecar runs
+`bao`-only helpers (no curl, no K8s API, no RBAC) and unseals from the key
+file on every start. Init/mounts/`.env` sync are host-side ceremony via
+`kubectl exec` + local shell: `operator init` (single-node Shamir 1×1) iff the
+server reports uninitialized, unseal iff sealed, and `transit/` + `secret/`
+(KVv2) enable-if-missing (already-present enables are skipped). The root token
+is generated ONCE at first init into the key file and stays stable across
+restarts; it changes only when the `openbao-data` PVC is deleted and the next
+start re-inits (refresh `OPENBAO_TOKEN` in gitignored `apps/core/.env` by
+re-running `setup-local.sh` or re-running the Tilt `openbao-token` resource).
+Token handoff is async and Tilt-owned: `setup-local.sh` keeps only a
+millisecond fast-path (key file present → write `OPENBAO_TOKEN` now; absent →
+print a pending notice and continue immediately), while Tilt
+`local_resource('openbao-token', resource_deps=['openbao'])` syncs
+`OPENBAO_TOKEN` into `apps/core/.env` via `kubectl exec`. Setup no longer
+gates Tilt UI on OpenBao — the UI is never blocked. Error reading: sealed vs
 uninitialized vs unreachable produce distinct errors — on sealed, wait for
-the sidecar to finish unsealing and retry; on uninitialized, expect the
-init path; on unreachable, check the server and network. Dev-only
-single-node posture — do not promote to prod as-is (no HA, no KMS
-auto-unseal). Live-cluster pod-restart + `tilt down`/`up` → no re-init,
+the sidecar to finish unsealing from the key file and retry; on uninitialized,
+expect the init path; on unreachable, check the server and network; on
+initialized-data-dir-but-missing-key-file, the ceremony hard-fails (recover by
+restoring the file or deleting the PVC to re-init — the latter rotates the
+token, so refresh `.env`). Dev-only single-node posture — the key file is
+plaintext key material on a dev volume, do not promote to prod as-is (no HA,
+no KMS auto-unseal). Live-cluster pod-restart + `tilt down`/`up` → no re-init,
 data-intact proof is a user-verified follow-up (see TKT-072 Verification);
 not asserted here.
 

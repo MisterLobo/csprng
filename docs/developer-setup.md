@@ -110,43 +110,53 @@ kubectl get secret -n csprng postgresql -o jsonpath='{.data.postgres-password}' 
 kubectl exec -n csprng deploy/postgresql -- psql -U csprng
 ```
 
-### OpenBao (init-once, TKT-072)
+### OpenBao (init-once, file custody, TKT-072)
 
 OpenBao runs in server mode (single-node raft on the tilt-safe
-`openbao-data` PVC) with init-once semantics:
+`openbao-data` PVC) with init-once semantics and file-based custody:
 
-- First start: `operator init` runs (single-node Shamir 1×1), the unseal
-  key + initial root token land in Secret `openbao-init`, and `transit/` +
+- First start: `operator init` runs (single-node Shamir 1×1) via host-side
+  `kubectl exec` ceremony, the unseal key + initial root token land in
+  `/openbao/unseal/openbao-init.json` on the same PVC (share fate with raft
+  data — no `openbao-init` Secret, no custodian Role), and `transit/` +
   `secret/` (KVv2) are enabled.
-- Restart (pod restart): init is skipped (already initialized), the sidecar
-  unseals automatically, already-enabled engines are skipped, and data is
-  preserved — no manual `operator init` / `unseal` needed.
+- Restart (pod restart): init is skipped (already initialized), the
+  `bao`-only sidecar (stock image — no curl, no K8s API, no RBAC) unseals
+  from the key file automatically, already-enabled engines are skipped, and
+  data is preserved — no manual `operator init` / `unseal` needed.
 - `tilt down` → `tilt up`: the `openbao-data` PVC lives in
   `infrastructure/kustomize/data/` (outside Tilt's managed set), so it
-  survives the cycle — same as a restart, no re-init.
+  survives the cycle — same as a restart, no re-init. Stock image only: no
+  Dockerfile, no `docker` invocation in setup.
 
-Root token: the source of truth is Secret `openbao-init`. The token
-lands async via the Tilt-owned `openbao-token` resource
-(`resource_deps=['openbao']`), which runs
-`infrastructure/scripts/fetch-openbao-token.sh` — it polls the Secret up
-to 10min and create-or-updates the single `OPENBAO_TOKEN=<token>` line in
-gitignored `apps/core/.env` (`VAULT_TOKEN` left untouched). Never commit
-`.env` — it holds live token material. `setup-local.sh` keeps only a
-millisecond fast-path: Secret present → write now; absent → print a
-pending notice and continue immediately (never gates Tilt UI, so the UI is
-never blocked). On reruns with the Secret already present, the fast-path
-writes the token synchronously.
+Root token: the source of truth is the key file
+`/openbao/unseal/openbao-init.json` on the PVC. The token lands async via
+the Tilt-owned `openbao-token` resource (`resource_deps=['openbao']`), which
+syncs via `kubectl exec` and create-or-updates the single
+`OPENBAO_TOKEN=<token>` line in gitignored `apps/core/.env` (`VAULT_TOKEN`
+left untouched). Never commit `.env` — it holds live token material.
+`setup-local.sh` keeps only a millisecond fast-path: key file present →
+write now; absent → print a pending notice and continue immediately (never
+gates Tilt UI, so the UI is never blocked). Re-init happens ONLY when the
+`openbao-data` PVC is deleted — the next start generates a NEW token, so
+refresh `.env` (re-run setup or re-run `openbao-token`).
 
-- `openbao-token` red in Tilt UI = init failed. Check the sidecar logs:
-  `kubectl logs --namespace=csprng -l app=openbao -c openbao-init`.
+- `openbao-token` red in Tilt UI = init/ceremony failed. Check server +
+  sidecar logs: `kubectl logs --namespace=csprng deploy/openbao --all-containers`.
 - Symptom 403s before `openbao-token` goes green = token not yet fetched.
   Fix: wait for green, or click re-run on `openbao-token` in the Tilt UI.
 - Symptom 403 everywhere after green: stale token after a re-init (happens
   only if the `openbao-data` PVC was deleted). Fix: re-run
   `sudo ./infrastructure/scripts/setup-local.sh` (fast-path refreshes
   `OPENBAO_TOKEN`) or re-run `openbao-token` in the Tilt UI, then retry.
-- Symptom sealed errors: the sidecar is still unsealing after a restart.
-  Fix: wait a few seconds and retry — no manual unseal needed.
+- Symptom sealed errors: the sidecar is still unsealing from the key file
+  after a restart. Fix: wait a few seconds and retry — no manual unseal
+  needed.
+- Symptom hard error "initialized but key file missing": raft data exists
+  without `/openbao/unseal/openbao-init.json` (e.g. the file was deleted out
+  of band). The ceremony fails loud rather than fabricating a token. Fix:
+  restore the file from backup, or delete the `openbao-data` PVC to re-init
+  cleanly (rotates the token — refresh `.env` as above).
 
 Note: live-cluster restart + tilt-cycle → no re-init, data-intact proof is
 a user-verified follow-up (see TKT-072 Verification); not asserted here.
