@@ -110,55 +110,63 @@ kubectl get secret -n csprng postgresql -o jsonpath='{.data.postgres-password}' 
 kubectl exec -n csprng deploy/postgresql -- psql -U csprng
 ```
 
-### OpenBao (init-once, file custody, single automated writer, TKT-072)
+### OpenBao (init-once, file custody, sidecar-owned loop, TKT-072)
 
 OpenBao runs in server mode (single-node raft on the tilt-safe
 `openbao-data` PVC) with init-once semantics and file-based custody. The
-single automated writer is `fetch-openbao-token.sh` (Tilt `openbao-token`
-resource) — it owns the full ceremony via `kubectl exec` + local shell
-(wait → init once → key file → unseal → mounts → `.env` sync):
+root token is generated ONCE at sidecar init into
+`/openbao/unseal/openbao-init.json` (shares fate with raft data on the
+same PVC) and stays stable across restarts — it changes only when the
+`openbao-data` PVC is deleted and the next start re-inits.
 
-- First start: uninitialized + key file absent → the ceremony runs
-  `operator init` once (single-node Shamir 1×1), writes
-  `/openbao/unseal/openbao-init.json` on the same PVC (shares fate with
-  raft data), unseals, enables `transit/` + `secret/` (KVv2) if missing,
-  and syncs the single `OPENBAO_TOKEN=<token>` line into gitignored
-  `apps/core/.env` (`VAULT_TOKEN` left untouched). The sidecar never
-  inits — it waits for the host ceremony, then unseals + enables from the
-  key file with the `bao` CLI only (no curl, no K8s API, no RBAC).
-- Restart (pod restart): init is skipped (already initialized), unseal
-  converges from the key file automatically, already-enabled engines are
-  skipped, `.env` is re-synced, and data is preserved — no manual
-  `operator init` / `unseal` needed.
+Who does what:
+
+- Pod-side — `openbao-init` sidecar owns the ENTIRE loop with the `bao`
+  CLI only: init once iff uninitialized + key file absent → write the key
+  file → auto-unseal every start → enable `transit/` + `secret/` (KVv2) if
+  missing.
+- Host-side — Tilt `openbao-token` (`fetch-openbao-token.sh`) copies the
+  token key-file → `apps/core/.env` (`OPENBAO_TOKEN=` single line,
+  `VAULT_TOKEN` left untouched); `setup-local.sh` step 8 is an echo-only
+  pointer (`run openbao-status.sh…`, never writes `.env`, never prints the
+  token); `openbao-status.sh` is the read-only fallback/debug surface
+  (status + exact `export OPENBAO_TOKEN=…` line, writes nothing).
+
+Lifecycle:
+
+- First start: uninitialized + key file absent → the sidecar inits once
+  (single-node Shamir 1×1), writes the key file, unseals, and enables
+  `transit/` + `secret/` if missing; the host copies the token into
+  gitignored `apps/core/.env` once the key file appears.
+- Restart (pod restart): init is skipped (already initialized), the sidecar
+  unseals from the key file automatically, already-enabled engines are
+  skipped, `.env` is re-synced, and data is preserved — no manual init /
+  unseal needed.
 - `tilt down` → `tilt up`: the `openbao-data` PVC lives in
   `infrastructure/kustomize/data/` (outside Tilt's managed set), so it
   survives the cycle — same as a restart, no re-init. Stock image only: no
   Dockerfile, no `docker` invocation in setup.
 
 Token arrival is async and Tilt-owned: `openbao-token` polls (~10 min)
-and syncs `.env` when the ceremony completes, so the UI is never blocked.
-`setup-local.sh` prints a pointer notice only (never writes `.env`, never
-prints the token). `openbao-status.sh` is the manual fallback/debug
-surface — read-only status plus the exact `export OPENBAO_TOKEN=…` line,
-writes nothing; use it when the UI is red or a shell needs a token
-without re-running the resource. Never commit `.env` — it holds live
-token material. Re-init happens ONLY when the `openbao-data` PVC is
-deleted — the next start generates a NEW token, so refresh `.env`
-(re-run setup or re-run `openbao-token`).
+and syncs `.env` when the key file appears, so the UI is never blocked.
+Never commit `.env` — it holds live token material. Re-init happens ONLY
+when the `openbao-data` PVC is deleted — the next start generates a NEW
+token, so refresh `.env` (re-run `openbao-token` or copy the export line
+from `openbao-status.sh`).
 
-- `openbao-token` red in Tilt UI = ceremony failed. Check server + sidecar
-  logs: `kubectl logs --namespace=csprng deploy/openbao --all-containers`.
+- `openbao-token` red in Tilt UI = sidecar loop failed. Check server +
+  sidecar logs: `kubectl logs --namespace=csprng deploy/openbao --all-containers`.
 - Symptom 403 pre-green (before `openbao-token` goes green) = token not
-  yet synced. Fix: wait for green, or click re-run on `openbao-token` in
+  yet copied. Fix: wait for green, or click re-run on `openbao-token` in
   the Tilt UI.
 - Symptom 403 post-green (everywhere after green) = stale token after a
   re-init (happens only if the `openbao-data` PVC was deleted). Fix:
-  re-run `sudo ./infrastructure/scripts/setup-local.sh` or re-run
-  `openbao-token` in the Tilt UI to refresh `OPENBAO_TOKEN`, then retry.
-  Rule of thumb: pre-green → wait/fetch; post-green → refresh `.env`.
-- Symptom sealed errors: the sidecar + host are still converging from the
-  key file after a restart. Fix: wait a few seconds and retry — no manual
-  unseal needed.
+  re-run `openbao-token` in the Tilt UI (or copy the export line from
+  `openbao-status.sh`) to refresh `OPENBAO_TOKEN`, then retry. Rule of
+  thumb: pre-green → wait/fetch; post-green → refresh `.env`.
+- Symptom sealed errors: the sidecar is still unsealing from the key file
+  after a restart. Fix: wait a few seconds and retry — no manual unseal
+  needed.
 - Server log `tls: unknown certificate` from 127.0.0.1 = a CLIENT
   (in-pod or port-forwarded — almost always a host Go CLI or other HTTPS
   client without the dev CA) rejected the server cert — NOT server misconfig
@@ -170,8 +178,8 @@ deleted — the next start generates a NEW token, so refresh `.env`
   client at the dev CA file directly.
 - Symptom hard error "initialized but key file missing": raft data exists
   without `/openbao/unseal/openbao-init.json`. The keys are unrecoverable —
-  the only copy is gone, and the ceremony rightly refuses to re-init over
-  initialized raft data. Reset and re-run the ceremony:
+  the only copy is gone, and the sidecar rightly refuses to re-init over
+  initialized raft data. Reset and let the sidecar re-init fresh:
 
   ```bash
   kubectl -n csprng scale deploy/openbao --replicas=0
@@ -182,11 +190,11 @@ deleted — the next start generates a NEW token, so refresh `.env`
   Scale to zero first — it stops the Deployment recreating a deleted pod
   within seconds and hanging the PVC delete on its protection finalizer.
 
-  After the deletes, re-run setup (above) to start fresh — the ceremony
-  re-inits and re-syncs `OPENBAO_TOKEN` into `apps/core/.env`: re-init
-  rotates the token. (`fetch-openbao-token.sh --reset` is the equivalent
-  dev-only escape hatch — wipe of pod + PVC, then a fresh ceremony;
-  unchanged.)
+  After the deletes, re-run setup (above) to start fresh — the sidecar
+  re-inits and the host re-syncs `OPENBAO_TOKEN` into `apps/core/.env`:
+  re-init rotates the token. (`fetch-openbao-token.sh --reset` is the
+  equivalent dev-only escape hatch — wipe of pod + PVC, then a fresh
+  sidecar init; unchanged.)
 
 Note: live-cluster restart + tilt-cycle → no re-init, data-intact proof is
 a user-verified follow-up (see TKT-072 Verification); not asserted here.
