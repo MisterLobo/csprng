@@ -125,15 +125,26 @@ OpenBao runs in server mode (single-node raft on the tilt-safe
   `infrastructure/kustomize/data/` (outside Tilt's managed set), so it
   survives the cycle — same as a restart, no re-init.
 
-Root token: the source of truth is Secret `openbao-init`.
-`setup-local.sh` copies it into `OPENBAO_TOKEN=<token>` in gitignored
-`apps/core/.env` (create-or-update that single line; `VAULT_TOKEN` left
-untouched). Never commit `.env` — it holds live token material.
+Root token: the source of truth is Secret `openbao-init`. The token
+lands async via the Tilt-owned `openbao-token` resource
+(`resource_deps=['openbao']`), which runs
+`infrastructure/scripts/fetch-openbao-token.sh` — it polls the Secret up
+to 10min and create-or-updates the single `OPENBAO_TOKEN=<token>` line in
+gitignored `apps/core/.env` (`VAULT_TOKEN` left untouched). Never commit
+`.env` — it holds live token material. `setup-local.sh` keeps only a
+millisecond fast-path: Secret present → write now; absent → print a
+pending notice and continue immediately (never gates Tilt UI, so the UI is
+never blocked). On reruns with the Secret already present, the fast-path
+writes the token synchronously.
 
-- Symptom 403 everywhere: stale token after a re-init (happens only if the
-  `openbao-data` PVC was deleted). Fix: re-run
-  `sudo ./infrastructure/scripts/setup-local.sh` to refresh
-  `OPENBAO_TOKEN`, then retry.
+- `openbao-token` red in Tilt UI = init failed. Check the sidecar logs:
+  `kubectl logs --namespace=csprng -l app=openbao -c openbao-init`.
+- Symptom 403s before `openbao-token` goes green = token not yet fetched.
+  Fix: wait for green, or click re-run on `openbao-token` in the Tilt UI.
+- Symptom 403 everywhere after green: stale token after a re-init (happens
+  only if the `openbao-data` PVC was deleted). Fix: re-run
+  `sudo ./infrastructure/scripts/setup-local.sh` (fast-path refreshes
+  `OPENBAO_TOKEN`) or re-run `openbao-token` in the Tilt UI, then retry.
 - Symptom sealed errors: the sidecar is still unsealing after a restart.
   Fix: wait a few seconds and retry — no manual unseal needed.
 

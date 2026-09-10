@@ -86,7 +86,15 @@ enable-if-missing (already-present enables are skipped). The root token is
 generated ONCE at first init into Secret `openbao-init` and stays stable
 across restarts; it changes only when the `openbao-data` PVC is deleted and
 the next start re-inits (refresh `OPENBAO_TOKEN` in gitignored
-`apps/core/.env` by re-running `setup-local.sh`). Error reading: sealed vs
+`apps/core/.env` by re-running `setup-local.sh` or re-running the Tilt
+`openbao-token` resource). Token handoff is async and Tilt-owned:
+`setup-local.sh` keeps only a millisecond fast-path (Secret present →
+write `OPENBAO_TOKEN` now; absent → print a pending notice and continue
+immediately), while Tilt `local_resource('openbao-token',
+resource_deps=['openbao'])` runs
+`infrastructure/scripts/fetch-openbao-token.sh` (polls the Secret up to
+10min, create-or-updates `OPENBAO_TOKEN` in `apps/core/.env`). Setup no
+longer gates Tilt UI on OpenBao — the UI is never blocked. Error reading: sealed vs
 uninitialized vs unreachable produce distinct errors — on sealed, wait for
 the sidecar to finish unsealing and retry; on uninitialized, expect the
 init path; on unreachable, check the server and network. Dev-only
