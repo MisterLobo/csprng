@@ -171,10 +171,13 @@ refresh `.env` (re-run setup or re-run `openbao-token`).
   the ceremony:
 
   ```bash
-  kubectl -n csprng delete pod -l app=openbao
+  kubectl -n csprng scale deploy/openbao --replicas=0
   kubectl -n csprng delete pvc openbao-data
   sudo ./infrastructure/scripts/setup-local.sh
   ```
+
+  Scale to zero first — it stops the Deployment recreating a deleted pod
+  within seconds and hanging the PVC delete on its protection finalizer.
 
   After the deletes, either re-run setup (above) or re-run
   `infrastructure/scripts/fetch-openbao-token.sh` / the Tilt

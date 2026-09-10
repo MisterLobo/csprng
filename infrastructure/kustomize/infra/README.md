@@ -112,10 +112,12 @@ expect the init path; on unreachable, check the server and network; on
 initialized-data-dir-but-missing-key-file, the ceremony hard-fails (the keys
 are unrecoverable — the only copy died mid-ceremony and the sidecar rightly
 refuses to re-init over initialized raft data; recover with
-`kubectl -n csprng delete pod -l app=openbao` then
+`kubectl -n csprng scale deploy/openbao --replicas=0` then
 `kubectl -n csprng delete pvc openbao-data`, re-run setup or
 `fetch-openbao-token.sh` — a plain re-run, the script takes no `--reset`
-flag — and refresh `.env`, since re-init rotates the token). Server-log
+flag — and refresh `.env`, since re-init rotates the token; scale to zero
+first — it stops the Deployment recreating a deleted pod within seconds and
+hanging the PVC delete on its protection finalizer). Server-log
 `tls: unknown certificate` from 127.0.0.1 is a client-side rejection (an
 in-pod/forwarded client, almost always a host Go CLI or curl without the dev
 CA at `infrastructure/certs/dev-ca.crt`), not server misconfig (server cert
