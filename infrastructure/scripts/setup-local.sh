@@ -218,53 +218,42 @@ if [ "$OBSERVABILITY" = "true" ]; then
   kubectl apply -k infrastructure/kustomize/infra/observability --force
 fi
 
-# Step 8: OpenBao root-token handoff (TKT-072). The openbao-init sidecar
-# generates the root token exactly once (uninitialized branch) and stores it
-# in Secret `openbao-init`; copy it into apps/core/.env as OPENBAO_TOKEN so
-# native-dev can reach OpenBao. The token is never printed.
-# Reruns overwrite the line unconditionally; all other lines stay byte-identical.
-echo "[8/9] Fetching OpenBao root token..."
-if ! kubectl wait --namespace=csprng --for=condition=ready pod -l app=openbao --timeout=180s >/dev/null 2>&1; then
-  echo "Warning: openbao pod not Ready within 180s (still initing/sealed?); continuing to Secret poll..." >&2
-fi
-OPENBAO_SECRET_OK="false"
-OPENBAO_POLLS=0
-while [ "$OPENBAO_POLLS" -lt 24 ]; do
-  if kubectl get secret openbao-init --namespace=csprng >/dev/null 2>&1; then
-    OPENBAO_SECRET_OK="true"
-    break
-  fi
-  OPENBAO_POLLS=$((OPENBAO_POLLS + 1))
-  sleep 5
-done
-if [ "$OPENBAO_SECRET_OK" != "true" ]; then
-  echo "Error: Secret 'openbao-init' did not appear within 120s." >&2
-  echo "Inspect the init sidecar: kubectl logs --namespace=csprng -l app=openbao -c openbao-init" >&2
-  exit 1
-fi
-OPENBAO_TOKEN="$(kubectl get secret openbao-init --namespace=csprng -o 'jsonpath={.data.root_token}' | base64 -d)"
-if [ -z "$OPENBAO_TOKEN" ]; then
-  echo "Error: Secret 'openbao-init' contains an empty root_token." >&2
-  exit 1
-fi
+# Step 8: OpenBao root-token handoff, fast path only (TKT-072). The
+# openbao-init sidecar stores the root token in Secret `openbao-init`;
+# single-shot check here so setup never blocks: if the Secret exists now,
+# copy it into apps/core/.env as OPENBAO_TOKEN (same single-line semantics
+# as the Tilt resource; reruns overwrite unconditionally; token never
+# printed). If absent, the Tilt `openbao-token` resource fetches it async.
+echo "[8/9] Fetching OpenBao root token (fast path)..."
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-if [ ! -d "$REPO_ROOT/apps/core" ]; then
-  echo "Error: $REPO_ROOT/apps/core not found; cannot write .env." >&2
-  exit 1
-fi
 CORE_ENV="$REPO_ROOT/apps/core/.env"
-[ -f "$CORE_ENV" ] || touch "$CORE_ENV"
-OPENBAO_ENV_TMP="$(mktemp)"
-awk -v token="$OPENBAO_TOKEN" '
-  BEGIN { done = 0 }
-  /^OPENBAO_TOKEN=/ { if (!done) { print "OPENBAO_TOKEN=" token; done = 1 } next }
-  { print }
-  END { if (!done) print "OPENBAO_TOKEN=" token }
-' "$CORE_ENV" > "$OPENBAO_ENV_TMP"
-mv "$OPENBAO_ENV_TMP" "$CORE_ENV"
-chmod 600 "$CORE_ENV"
-unset OPENBAO_TOKEN
-echo "OpenBao root token written to apps/core/.env (OPENBAO_TOKEN set, file mode 600)."
+if kubectl get secret openbao-init --namespace=csprng >/dev/null 2>&1; then
+  OPENBAO_TOKEN="$(kubectl get secret openbao-init --namespace=csprng -o 'jsonpath={.data.root_token}' | base64 -d || true)"
+  if [ -z "${OPENBAO_TOKEN:-}" ]; then
+    echo "Warning: Secret 'openbao-init' contains an empty root_token; leaving .env untouched." >&2
+    echo "Tilt resource 'openbao-token' will retry it (UI not blocked)." >&2
+  else
+    if [ ! -d "$REPO_ROOT/apps/core" ]; then
+      echo "Warning: $REPO_ROOT/apps/core not found; cannot write .env now." >&2
+      echo "Tilt resource 'openbao-token' will retry it (UI not blocked)." >&2
+    else
+      [ -f "$CORE_ENV" ] || touch "$CORE_ENV"
+      OPENBAO_ENV_TMP="$(mktemp)"
+      awk -v token="$OPENBAO_TOKEN" '
+        BEGIN { done = 0 }
+        /^OPENBAO_TOKEN=/ { if (!done) { print "OPENBAO_TOKEN=" token; done = 1 } next }
+        { print }
+        END { if (!done) print "OPENBAO_TOKEN=" token }
+      ' "$CORE_ENV" > "$OPENBAO_ENV_TMP"
+      mv "$OPENBAO_ENV_TMP" "$CORE_ENV"
+      chmod 600 "$CORE_ENV"
+      echo "OpenBao root token written to apps/core/.env (OPENBAO_TOKEN set, file mode 600)."
+    fi
+  fi
+  unset OPENBAO_TOKEN || true
+else
+  echo "OPENBAO_TOKEN pending — Tilt resource 'openbao-token' will fetch it (UI not blocked)"
+fi
 
 # Step 9: Hand off to Tilt. Tilt UI shows live status for all infra workloads —
 # no need to wait sequentially here. Tilt blocks by design so it replaces this

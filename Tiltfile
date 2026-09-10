@@ -48,6 +48,11 @@ k8s_resource(
 )
 # OpenBao init-once (TKT-072): restarts unseal automatically, no manual
 # init — init runs iff uninitialized, enables skipped if present.
+# Async token handoff (TKT-072): Tilt resource polls the openbao-init Secret
+# and writes OPENBAO_TOKEN into apps/core/.env — UI never waits on it;
+# red state = init failed, see troubleshooting
+# (kubectl logs -n csprng -l app=openbao -c openbao-init).
+local_resource('openbao-token', cmd='./infrastructure/scripts/fetch-openbao-token.sh', resource_deps=['openbao'], labels=['infra'])
 
 k8s_resource(
     workload='valkey',
