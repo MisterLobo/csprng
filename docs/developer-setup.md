@@ -200,6 +200,26 @@ kubectl delete secret -l "owner=helm" -n csprng 2>/dev/null || true
 kubectl delete -k github.com/k8s-at-home/manifests/flux/infra/overlays/dev 2>/dev/null || true
 ```
 
+### DB wiped after restart (`tilt down` / pod restart)
+
+Cause: pre-TKT-071, Tilt managed the whole infra overlay including the
+`postgres-data` PVC, so `tilt down` deleted the PVC along with everything
+else and the next `tilt up` provisioned an empty volume (postgres entrypoint
+ran `initdb`). The same wipe class hit every other stateful store Tilt
+managed. `setup-local.sh --recreate` also wipes by design — it deletes the
+cluster.
+
+Fix status (TKT-071): `tilt down` is now safe — all PVCs live in
+`infrastructure/kustomize/data/` (applied by `setup-local.sh`, never in
+Tilt-managed kustomize), so Tilt cycles and pod restarts keep data.
+`--recreate` is still destructive by design (opt-in only).
+
+Recovery: if the DB is already empty, re-run the DB migrations
+(`migrate up`) — they re-apply schemas onto the empty database.
+
+Note: live-cluster `tilt down` → `tilt up` → data-present proof is a
+user-verified follow-up (see TKT-071 Verification).
+
 ## Cleanup
 
 ```bash

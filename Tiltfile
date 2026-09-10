@@ -27,6 +27,11 @@ if mode not in ('fullstack', 'infra-only'):
 # runs apps natively on the host reaching it via the port-forwards below.
 # =============================================================================
 
+# WARNING (TKT-071): Tilt deletes everything it applies on `tilt down`.
+# Never add a PVC to this Tilt-managed kustomize set — wiped PVCs come back
+# empty on the next `tilt up`. ALL PVCs live in
+# infrastructure/kustomize/data/ (applied by setup-local.sh, outside Tilt);
+# workloads here keep only `claimName:` references.
 k8s_yaml(kustomize('infrastructure/kustomize/overlays/infra'))
 
 # Ordering: postgres -> nats/openbao/valkey (all gate on postgres).

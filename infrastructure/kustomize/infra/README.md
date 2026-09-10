@@ -16,14 +16,16 @@ invocation in the dev loop.
   `infrastructure/kustomize/base/valkey.yaml`, plus keyspace events,
   rename-command guards, pod security context, ServiceAccount.
 - `nats/nats.yaml` — hand-written single-node NATS + JetStream
-  (dev-ephemeral `emptyDir` store; see note below).
-- `openbao/openbao.yaml` — hand-written OpenBao `-dev` server (dev only).
+  (JetStream file store at `/data` is PVC-backed via `../data/`; see
+  Storage below).
+- `openbao/openbao.yaml` — hand-written OpenBao `-dev` server (dev only;
+  RAM-backed by design, excluded from persistence — see Storage below).
 - `seaweedfs/seaweedfs.yaml` — hand-written single-replica SeaweedFS
   (master + volume + filer + S3 gateway in one Deployment, ADR-010);
   ClusterIP Services `seaweedfs-s3:8333` + `seaweedfs-master:9333`;
   S3 endpoint `http://localhost:8333` (path-style, region `us-east-1`),
   keys from `SEAWEEDFS_ACCESS_KEY` / `SEAWEEDFS_SECRET_KEY`;
-  dev-ephemeral `emptyDir` volume store (see note below).
+  volume store is PVC-backed via `../data/` (see Storage below).
 - `percona/crds.yaml` — vendored verbatim copy of the pg-operator chart
   `crds/crd.yaml` (hand-writing operator CRDs risks subtle breakage).
 - `percona/operator.yaml` — vendored `pg-operator` chart render
@@ -46,21 +48,45 @@ Conventions: no `namespace:` fields in manifests (the consuming
 kustomization owns the namespace), no `namePrefix` assumptions, bare
 Service names (`valkey`, `nats`, `openbao`), no plaintext secrets.
 
-## Dev-ephemeral JetStream note
+## Storage: what survives `tilt down` (TKT-071)
 
-`nats/nats.yaml` mounts an `emptyDir` at `/data` for the JetStream file
-store (`mem 1Gi` + file dir). Pod restarts lose stream data. This is
-deliberate for local dev: it sidesteps the storageClass question (no PVC,
-works on kind/k3d/docker-desktop without a provisioner). Production must
-use a PVC-backed `store_dir`.
+Rule: ALL PVCs live in `infrastructure/kustomize/data/` (`namespace:
+csprng`, never referenced by Tilt), applied once by `setup-local.sh`
+(plain `kubectl apply -k`, idempotent) after the namespace step and before
+the overlay. Never add a PVC to Tilt-managed kustomize (`overlays/infra`,
+`infra/`, `infra/observability`, `base/`): Tilt deletes everything it
+applies on `tilt down`, so a PVC inside its set is wiped with it, and the
+next `tilt up` provisions an empty volume. Workloads in the Tilt set keep
+only `claimName:` references to the `data/` claims.
 
-## Dev-ephemeral SeaweedFS note
+Per-service survival (TKT-071 inventory):
 
-`seaweedfs/seaweedfs.yaml` mounts an `emptyDir` for the volume store.
-Pod restarts lose stored objects. This is deliberate for local dev:
-it mirrors the JetStream note above (no PVC, works on kind/k3d
-without a provisioner). Production must use a PVC-backed volume store
-plus replication per ADR-010 §Operations.
+| Service       | Store (TKT-071)                          | Survives `tilt down`? | Survives pod restart? | Why                                         |
+| ------------- | ---------------------------------------- | --------------------- | --------------------- | ------------------------------------------- |
+| postgres      | PVC `postgres-data` 5Gi (`data/`)        | Yes                   | Yes                   | PVC outside Tilt set; same `claimName`      |
+| pgadmin       | PVC `pgadmin-data` 128Mi (`data/`)       | Yes                   | Yes                   | Same as above                               |
+| nats          | PVC `nats-data` 1Gi (`data/`, `/data`)   | Yes                   | Yes                   | Was `emptyDir`; now PVC-backed              |
+| seaweedfs     | 3× PVCs (`data/`, master/volume/filer)   | Yes                   | Yes                   | Were `emptyDir`s; now PVC-backed            |
+| valkey        | PVC `valkey-data` 1Gi (`data/`, `/data`) | Yes                   | Yes                   | `dir /data` + `appendonly yes`; AOF replays |
+| temporal      | None (stateless; state in postgres)      | Yes                   | Yes                   | Via `postgres-data`                         |
+| openbao       | None (`-dev` RAM)                        | No                    | No                    | Excluded by design (see below)              |
+| observability | `emptyDir` (opt-in stack)                | No                    | No                    | Excluded, documented ephemeral (see below)  |
+
+OpenBao exclusion rationale: `openbao.yaml` runs a `-dev` server
+(single-node, in-memory, auto-unsealed; restarts lose all stored secrets).
+A persistent Vault needs an init-once + unseal ceremony design (root-token
+lifecycle, seal Shamir/transit) — a security design decision, not a volume
+swap — so it is a follow-up ticket, not part of TKT-071.
+
+Observability exclusion: the opt-in stack (`observability/`, plus the
+fullstack-mode `k8s_yaml` in the Tiltfile) stays `emptyDir` everywhere
+(loki `storage` + `tmp`, tempo `storage`, mimir `storage`, grafana
+`storage`; see `mimir.yaml` header). Metrics/logs loss is acceptable dev
+posture — out of scope for TKT-071.
+
+Notes: `--recreate` deletes the cluster and is destructive by design (not
+covered by this rule). Live-cluster `tilt down` → `tilt up` → data-present
+proof is a user-verified follow-up (see TKT-071 Verification).
 
 ## Provenance
 
