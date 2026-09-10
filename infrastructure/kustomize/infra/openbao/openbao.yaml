@@ -206,7 +206,7 @@ spec:
                   UNSEAL_KEY=$(key_field unseal_key)
                   ROOT_TOKEN=$(key_field root_token)
                   if [ -z "${UNSEAL_KEY:-}" ] || [ -z "${ROOT_TOKEN:-}" ]; then
-                    echo "[init] key file absent or unreadable (keys unrecoverable if server is initialized; wipe: delete pod + pvc openbao-data, rerun ceremony); sleeping"
+                    echo "[init] key file absent or unreadable (keys unrecoverable if server is initialized; wipe: scale deploy/openbao to 0, delete pvc openbao-data, rerun setup); sleeping"
                     sleep 30
                     continue
                   fi

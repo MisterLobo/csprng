@@ -28,10 +28,14 @@ REMOTE_ENV='export VAULT_ADDR=https://127.0.0.1:8200 VAULT_CACERT=/tls/ca.crt'
 # Default path (no flag) never deletes anything.
 if [ "${1:-}" = "--reset" ]; then
   echo "WARNING: --reset DEV-ONLY: deleting OpenBao pod + PVC openbao-data; ALL keys/data will be DESTROYED." >&2
-  kubectl -n "$NAMESPACE" delete pod -l app=openbao
+  kubectl -n "$NAMESPACE" scale deploy/openbao --replicas=0
   kubectl -n "$NAMESPACE" wait --for=delete pod -l app=openbao --timeout=120s || true
   kubectl -n "$NAMESPACE" delete pvc openbao-data
   echo "Reset complete; running normal ceremony fresh..."
+  if [ "$(kubectl -n "$NAMESPACE" get "$DEPLOY" -o jsonpath='{.spec.replicas}' 2>/dev/null || echo 1)" = "0" ]; then
+    echo "re-run setup-local.sh to restore replicas"
+    exit 0
+  fi
 fi
 
 # Remote `bao status -format=json` (empty on failure; caller retries).
@@ -186,7 +190,7 @@ while [ "$POLLS" -lt 120 ]; do
   if ! key_file_present; then
     STATUS_JSON="$(remote_status)"
     if printf '%s' "$STATUS_JSON" | grep -q '"initialized"[[:space:]]*:[[:space:]]*true' && data_dir_nonempty; then
-      echo "Error: keys unrecoverable (initialized server, no key file). To start over: kubectl -n csprng delete pod -l app=openbao && kubectl -n csprng delete pvc openbao-data && re-run setup-local.sh" >&2
+      echo "Error: keys unrecoverable (initialized server, no key file). To start over: kubectl -n csprng scale deploy/openbao --replicas=0 && kubectl -n csprng delete pvc openbao-data && re-run setup-local.sh" >&2
       exit 1
     fi
     if [ -n "$STATUS_JSON" ] && printf '%s' "$STATUS_JSON" | grep -q '"initialized"[[:space:]]*:[[:space:]]*false'; then
