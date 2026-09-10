@@ -34,12 +34,15 @@ data:
     disable_mlock = true
     ui            = false
 ---
-# TKT-072 redesign (file-based custody, dev-only): NO K8s Secret, NO RBAC —
+# TKT-072 single-actor (file-based custody, dev-only): NO K8s Secret, NO RBAC —
 # the pod makes zero K8s API calls. Unseal key + root token live in the key
 # file `/openbao/unseal/openbao-init.json` on the `openbao-data` PVC
-# (share-fate with raft data — stale-token class eliminated). The HOST
-# ceremony (infrastructure/scripts/fetch-openbao-token.sh via kubectl exec)
-# owns init; the sidecar only unseals + enables mounts from the key file.
+# (share-fate with raft data — stale-token class eliminated). The SIDECAR
+# `openbao-init` owns init → auto-unseal → key-file write (bao CLI only);
+# the host (infrastructure/scripts/fetch-openbao-token.sh via kubectl exec)
+# only waits for the key file then ensures mounts + reports state — never
+# writes .env, never prints the token; delivery is manual via
+# openbao-status.sh (setup prints a pointer notice).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -142,9 +145,9 @@ spec:
             - name: openbao-config
               mountPath: /openbao/config
               readOnly: true
-        # TKT-072 redesign: stock image, `bao` CLI only (no curl, no K8s API,
-        # no custom image). The host ceremony owns init; this loop only
-        # unseals + enables mounts from the key file. Token/key never echoed.
+        # TKT-072 single-actor: stock image, `bao` CLI only (no curl, no wget,
+        # no K8s API, no custom image). This sidecar owns init → auto-unseal →
+        # key-file write; the host only copies the token file. Token/key never echoed.
         - name: openbao-init
           image: openbao/openbao:2.6.2
           imagePullPolicy: IfNotPresent
@@ -185,21 +188,57 @@ spec:
                   continue
                 fi
                 if printf '%s' "$STATUS_JSON" | grep -q '"initialized"[[:space:]]*:[[:space:]]*false'; then
-                  # ---- uninitialized: host ceremony owns init; NEVER init here ----
-                  echo "[init] server uninitialized"
+                  # ---- uninitialized ----
                   if [ ! -f "$KEY_FILE" ]; then
-                    echo "[init] waiting for host init (key file absent); sleeping"
+                    # Single actor inits here: init → write key file → unseal → login → enables.
+                    echo "[init] uninitialized and key file absent; initializing"
+                    INIT_JSON=$(bao operator init -key-shares=1 -key-threshold=1 -format=json 2>/dev/null || true)
+                    if [ -z "${INIT_JSON:-}" ]; then
+                      echo "[init] operator init failed; sleeping"
+                      sleep 10
+                      continue
+                    fi
+                    UNSEAL_KEY=$(printf '%s' "$INIT_JSON" | sed -n 's/.*"unseal_keys_b64"[[:space:]]*:[[:space:]]*\["\([^"]*\)".*/\1/p')
+                    ROOT_TOKEN=$(printf '%s' "$INIT_JSON" | sed -n 's/.*"root_token"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+                    INIT_JSON=""
+                    if [ -z "${UNSEAL_KEY:-}" ] || [ -z "${ROOT_TOKEN:-}" ]; then
+                      echo "[init] init output parse failed; sleeping"
+                      UNSEAL_KEY=
+                      ROOT_TOKEN=
+                      sleep 10
+                      continue
+                    fi
+                    printf '{"unseal_key":"%s","root_token":"%s"}\n' \
+                      "$(printf '%s' "$UNSEAL_KEY" | base64 | tr -d '\n')" \
+                      "$(printf '%s' "$ROOT_TOKEN" | base64 | tr -d '\n')" > "$KEY_FILE"
+                    chmod 600 "$KEY_FILE"
+                    echo "[init] initialized; key file written"
+                    if bao operator unseal "$UNSEAL_KEY" >/dev/null 2>&1; then
+                      echo "[init] unsealed"
+                    else
+                      echo "[init] unseal failed; sleeping"
+                      UNSEAL_KEY=
+                      ROOT_TOKEN=
+                      sleep 30
+                      continue
+                    fi
+                    if bao login -no-print "$ROOT_TOKEN" >/dev/null 2>&1; then
+                      enable_mounts
+                    else
+                      echo "[init] WARNING: login failed after init-unseal"
+                    fi
+                    UNSEAL_KEY=
+                    ROOT_TOKEN=
+                  else
+                    if [ -n "$(ls -A "$DATA_DIR" 2>/dev/null)" ]; then
+                      echo "[init] FATAL: uninitialized but key file exists and data dir $DATA_DIR is non-empty; refusing re-init (split-brain risk). Restore the volume, or delete the PVC for a documented fresh init."
+                      sleep 30
+                      continue
+                    fi
+                    echo "[init] uninitialized; key file present but data dir empty: init in progress; sleeping"
                     sleep 30
                     continue
                   fi
-                  if [ -n "$(ls -A "$DATA_DIR" 2>/dev/null)" ]; then
-                    echo "[init] FATAL: uninitialized but key file exists and data dir $DATA_DIR is non-empty; refusing re-init (split-brain risk). Restore the volume, or delete the PVC for a documented fresh init via the host ceremony."
-                    sleep 30
-                    continue
-                  fi
-                  echo "[init] key file present but data dir empty: host init in progress; sleeping"
-                  sleep 30
-                  continue
                 elif printf '%s' "$STATUS_JSON" | grep -q '"sealed"[[:space:]]*:[[:space:]]*true'; then
                   # ---- sealed: unseal from the key file; NEVER re-init here ----
                   echo "[init] server sealed; reading key from $KEY_FILE"
@@ -257,11 +296,14 @@ spec:
               mountPath: /tls
               readOnly: true
             - name: openbao-data
-              # Read-only: key-file reads + data-dir emptiness probe for the
-              # anti-split-brain guard only. The sidecar owns no raft writes;
-              # init is host-driven.
-              mountPath: /openbao
+              # Emptiness probe for the anti-split-brain guard only (read-only).
+              mountPath: /openbao/data
+              subPath: data
               readOnly: true
+            - name: openbao-data
+              # Key-file writes live here (rw); owns no raft writes.
+              mountPath: /openbao/unseal
+              subPath: unseal
       volumes:
         - name: openbao-tls
           secret:

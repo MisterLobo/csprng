@@ -48,8 +48,10 @@ k8s_resource(
 )
 # OpenBao init-once (TKT-072): restarts unseal automatically, no manual
 # init — init runs iff uninitialized, enables skipped if present.
-# Async token handoff (TKT-072): Tilt resource polls the openbao-init Secret
-# and writes OPENBAO_TOKEN into apps/core/.env — UI never waits on it;
+# Manual token handoff (TKT-072): Tilt `openbao-token` resource waits for the
+# key file then ensures mounts + reports state only — never writes .env,
+# never prints the token; delivery is manual via openbao-status.sh (setup
+# prints a pointer notice). UI never waits on it;
 # red state = init failed, see troubleshooting
 # (kubectl logs -n csprng -l app=openbao -c openbao-init).
 # No resource_deps BY DESIGN (TKT-072): readiness is seal-gated by design

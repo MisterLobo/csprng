@@ -218,44 +218,12 @@ if [ "$OBSERVABILITY" = "true" ]; then
   kubectl apply -k infrastructure/kustomize/infra/observability --force
 fi
 
-# Step 8: OpenBao root-token handoff, fast path only (TKT-072 redesign). The
-# host ceremony owns init; the key file lives at
-# /openbao/unseal/openbao-init.json on the openbao-data PVC. Single-shot
-# check here so setup never blocks: if the key file exists now, read the
-# token via exec and copy it into apps/core/.env as OPENBAO_TOKEN (same
-# single-line semantics as the Tilt resource; reruns overwrite
-# unconditionally; token never printed). If absent, the Tilt `openbao-token`
-# resource runs the full ceremony async.
-echo "[8/9] Fetching OpenBao root token (fast path)..."
-REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-CORE_ENV="$REPO_ROOT/apps/core/.env"
-if kubectl exec -n csprng deploy/openbao -c openbao -- test -f /openbao/unseal/openbao-init.json >/dev/null 2>&1; then
-  OPENBAO_TOKEN="$(kubectl exec -n csprng deploy/openbao -c openbao -- cat /openbao/unseal/openbao-init.json 2>/dev/null | grep -o '"root_token"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | cut -d'"' -f4 | base64 -d || true)"
-  if [ -z "${OPENBAO_TOKEN:-}" ]; then
-    echo "Warning: key file '/openbao/unseal/openbao-init.json' contains an empty root_token; leaving .env untouched." >&2
-    echo "Tilt resource 'openbao-token' will retry it (UI not blocked)." >&2
-  else
-    if [ ! -d "$REPO_ROOT/apps/core" ]; then
-      echo "Warning: $REPO_ROOT/apps/core not found; cannot write .env now." >&2
-      echo "Tilt resource 'openbao-token' will retry it (UI not blocked)." >&2
-    else
-      [ -f "$CORE_ENV" ] || touch "$CORE_ENV"
-      OPENBAO_ENV_TMP="$(mktemp)"
-      awk -v token="$OPENBAO_TOKEN" '
-        BEGIN { done = 0 }
-        /^OPENBAO_TOKEN=/ { if (!done) { print "OPENBAO_TOKEN=" token; done = 1 } next }
-        { print }
-        END { if (!done) print "OPENBAO_TOKEN=" token }
-      ' "$CORE_ENV" > "$OPENBAO_ENV_TMP"
-      mv "$OPENBAO_ENV_TMP" "$CORE_ENV"
-      chmod 600 "$CORE_ENV"
-      echo "OpenBao root token written to apps/core/.env (OPENBAO_TOKEN set, file mode 600)."
-    fi
-  fi
-  unset OPENBAO_TOKEN || true
-else
-  echo "OPENBAO_TOKEN pending — Tilt resource 'openbao-token' will fetch it (UI not blocked)"
-fi
+# Step 8: OpenBao root-token handoff is MANUAL (TKT-072 manual delivery).
+# No automation writes .env anywhere, ever. The operator fetches the token
+# via openbao-status.sh and exports it. Single echo notice so setup never
+# blocks and never fails here.
+echo "[8/9] OpenBao token handoff..."
+echo "OpenBao token is manual: run infrastructure/scripts/openbao-status.sh, then export OPENBAO_TOKEN as shown (no automation writes .env)."
 
 # Step 9: Hand off to Tilt. Tilt UI shows live status for all infra workloads —
 # no need to wait sequentially here. Tilt blocks by design so it replaces this
