@@ -109,9 +109,23 @@ gates Tilt UI on OpenBao — the UI is never blocked. Error reading: sealed vs
 uninitialized vs unreachable produce distinct errors — on sealed, wait for
 the sidecar to finish unsealing from the key file and retry; on uninitialized,
 expect the init path; on unreachable, check the server and network; on
-initialized-data-dir-but-missing-key-file, the ceremony hard-fails (recover by
-restoring the file or deleting the PVC to re-init — the latter rotates the
-token, so refresh `.env`). Dev-only single-node posture — the key file is
+initialized-data-dir-but-missing-key-file, the ceremony hard-fails (the keys
+are unrecoverable — the only copy died mid-ceremony and the sidecar rightly
+refuses to re-init over initialized raft data; recover with
+`kubectl -n csprng delete pod -l app=openbao` then
+`kubectl -n csprng delete pvc openbao-data`, re-run setup or
+`fetch-openbao-token.sh` — a plain re-run, the script takes no `--reset`
+flag — and refresh `.env`, since re-init rotates the token). Server-log
+`tls: unknown certificate` from 127.0.0.1 is a client-side rejection (an
+in-pod/forwarded client, almost always a host Go CLI or curl without the dev
+CA at `infrastructure/certs/dev-ca.crt`), not server misconfig (server cert
+verified against the dev CA 2026-09-10) — fix the client
+(`BAO_CACERT`/`VAULT_CACERT`, curl `--cacert`), never server TLS.
+(`apps/core/env.example` carries no `OPENBAO_CACERT` entry as of 2026-09-10;
+point the client at the dev CA file directly.) 403s split pre-green (token
+not yet fetched — wait for / re-run Tilt `openbao-token`) vs post-green
+(stale token after a PVC-delete re-init — refresh `OPENBAO_TOKEN` in
+`apps/core/.env`). Dev-only single-node posture — the key file is
 plaintext key material on a dev volume, do not promote to prod as-is (no HA,
 no KMS auto-unseal). Live-cluster pod-restart + `tilt down`/`up` → no re-init,
 data-intact proof is a user-verified follow-up (see TKT-072 Verification);

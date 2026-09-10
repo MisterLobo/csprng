@@ -143,20 +143,44 @@ refresh `.env` (re-run setup or re-run `openbao-token`).
 
 - `openbao-token` red in Tilt UI = init/ceremony failed. Check server +
   sidecar logs: `kubectl logs --namespace=csprng deploy/openbao --all-containers`.
-- Symptom 403s before `openbao-token` goes green = token not yet fetched.
-  Fix: wait for green, or click re-run on `openbao-token` in the Tilt UI.
-- Symptom 403 everywhere after green: stale token after a re-init (happens
-  only if the `openbao-data` PVC was deleted). Fix: re-run
+- Symptom 403s before `openbao-token` goes green (403-pre-green) = token
+  not yet fetched. Fix: wait for green, or click re-run on `openbao-token`
+  in the Tilt UI.
+- Symptom 403 everywhere after green (403-post-green): stale token after a
+  re-init (happens only if the `openbao-data` PVC was deleted). Fix: re-run
   `sudo ./infrastructure/scripts/setup-local.sh` (fast-path refreshes
   `OPENBAO_TOKEN`) or re-run `openbao-token` in the Tilt UI, then retry.
+  Rule of thumb: pre-green → wait/fetch; post-green → refresh `.env`.
 - Symptom sealed errors: the sidecar is still unsealing from the key file
   after a restart. Fix: wait a few seconds and retry — no manual unseal
   needed.
+- Server log `tls: unknown certificate` from 127.0.0.1 = a CLIENT
+  (in-pod or port-forwarded — almost always a host Go CLI or curl without
+  the dev CA) rejected the server cert — NOT server misconfig (server cert
+  verified against the dev CA 2026-09-10). Fix is client-side: trust
+  `infrastructure/certs/dev-ca.crt` (`BAO_CACERT`/`VAULT_CACERT` for the
+  `bao` CLI, `--cacert` for curl, system trust or `SSL_CERT_FILE` for Go)
+  — never change server TLS for this. Note: `apps/core/env.example`
+  carries no `OPENBAO_CACERT` entry (verified 2026-09-10), so point the
+  client at the dev CA file directly.
 - Symptom hard error "initialized but key file missing": raft data exists
   without `/openbao/unseal/openbao-init.json` (e.g. the file was deleted out
-  of band). The ceremony fails loud rather than fabricating a token. Fix:
-  restore the file from backup, or delete the `openbao-data` PVC to re-init
-  cleanly (rotates the token — refresh `.env` as above).
+  of band). The ceremony fails loud rather than fabricating a token. The
+  keys are unrecoverable — the only copy died mid-ceremony, and the sidecar
+  rightly refuses to re-init over initialized raft data. Reset and re-run
+  the ceremony:
+
+  ```bash
+  kubectl -n csprng delete pod -l app=openbao
+  kubectl -n csprng delete pvc openbao-data
+  sudo ./infrastructure/scripts/setup-local.sh
+  ```
+
+  After the deletes, either re-run setup (above) or re-run
+  `infrastructure/scripts/fetch-openbao-token.sh` / the Tilt
+  `openbao-token` resource (the script takes no `--reset` flag — a plain
+  re-run is the reset path). Either way, refresh `OPENBAO_TOKEN` in
+  `apps/core/.env`: re-init rotates the token.
 
 Note: live-cluster restart + tilt-cycle → no re-init, data-intact proof is
 a user-verified follow-up (see TKT-072 Verification); not asserted here.
