@@ -154,6 +154,9 @@ spec:
             - name: openbao-config
               mountPath: /openbao/config
               readOnly: true
+        # TKT-072: openbao-init bootstraps curl via apk at script start
+        # (image openbao:2.6.2 ships no curl; wait-ready + Secret CRUD need
+        # curl flags busybox wget cannot express, so apk bootstrap beats rewrite).
         - name: openbao-init
           image: openbao/openbao:2.6.2
           imagePullPolicy: IfNotPresent
@@ -210,6 +213,7 @@ spec:
               secret_field() {
                 grep -o "\"$2\"[[:space:]]*:[[:space:]]*\"[^\"]*\"" "$1" | head -n 1 | cut -d'"' -f4 | base64 -d 2>/dev/null
               }
+              until command -v curl >/dev/null 2>&1; do echo "[init] curl missing; installing via apk"; apk add --no-cache curl >/dev/null 2>&1 || echo "[init] apk failed; retrying"; sleep 30; done
               while true; do
                 # wait-ready: TLS endpoint answering (any HTTP status; sealed/uninit
                 # are non-2xx by design, so no --fail). Retry <=60x.
