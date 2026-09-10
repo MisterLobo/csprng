@@ -46,6 +46,8 @@ k8s_resource(
     port_forwards='8200',
     resource_deps=['postgres'],
 )
+# OpenBao init-once (TKT-072): restarts unseal automatically, no manual
+# init — init runs iff uninitialized, enables skipped if present.
 
 k8s_resource(
     workload='valkey',

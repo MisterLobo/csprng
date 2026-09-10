@@ -18,8 +18,13 @@ invocation in the dev loop.
 - `nats/nats.yaml` — hand-written single-node NATS + JetStream
   (JetStream file store at `/data` is PVC-backed via `../data/`; see
   Storage below).
-- `openbao/openbao.yaml` — hand-written OpenBao `-dev` server (dev only;
-  RAM-backed by design, excluded from persistence — see Storage below).
+- `openbao/openbao.yaml` — hand-written OpenBao server (dev only,
+  single-node raft; file storage on the tilt-safe `openbao-data` PVC via
+  `../data/` — see Storage below; init-once: `operator init` iff
+  uninitialized, unseal every start, `transit/` + `secret/` (KVv2)
+  enable-if-missing; root token generated once at first init into Secret
+  `openbao-init`. Dev-only posture — do not promote to prod as-is (no HA,
+  no KMS auto-unseal).
 - `seaweedfs/seaweedfs.yaml` — hand-written single-replica SeaweedFS
   (master + volume + filer + S3 gateway in one Deployment, ADR-010);
   ClusterIP Services `seaweedfs-s3:8333` + `seaweedfs-master:9333`;
@@ -69,14 +74,26 @@ Per-service survival (TKT-071 inventory):
 | seaweedfs     | 3× PVCs (`data/`, master/volume/filer)   | Yes                   | Yes                   | Were `emptyDir`s; now PVC-backed            |
 | valkey        | PVC `valkey-data` 1Gi (`data/`, `/data`) | Yes                   | Yes                   | `dir /data` + `appendonly yes`; AOF replays |
 | temporal      | None (stateless; state in postgres)      | Yes                   | Yes                   | Via `postgres-data`                         |
-| openbao       | None (`-dev` RAM)                        | No                    | No                    | Excluded by design (see below)              |
+| openbao       | PVC `openbao-data` 1Gi (`data/`)         | Yes                   | Yes                   | Init-once; unseal per start; skip if set    |
 | observability | `emptyDir` (opt-in stack)                | No                    | No                    | Excluded, documented ephemeral (see below)  |
 
-OpenBao exclusion rationale: `openbao.yaml` runs a `-dev` server
-(single-node, in-memory, auto-unsealed; restarts lose all stored secrets).
-A persistent Vault needs an init-once + unseal ceremony design (root-token
-lifecycle, seal Shamir/transit) — a security design decision, not a volume
-swap — so it is a follow-up ticket, not part of TKT-071.
+OpenBao init-once (TKT-072): `openbao.yaml` runs a server-mode OpenBao
+(single-node raft file storage on the tilt-safe `openbao-data` PVC in
+`data/`). The init logic runs on every pod start with once-only effects:
+`operator init` (single-node Shamir 1×1) iff the server reports
+uninitialized, unseal iff sealed, and `transit/` + `secret/` (KVv2)
+enable-if-missing (already-present enables are skipped). The root token is
+generated ONCE at first init into Secret `openbao-init` and stays stable
+across restarts; it changes only when the `openbao-data` PVC is deleted and
+the next start re-inits (refresh `OPENBAO_TOKEN` in gitignored
+`apps/core/.env` by re-running `setup-local.sh`). Error reading: sealed vs
+uninitialized vs unreachable produce distinct errors — on sealed, wait for
+the sidecar to finish unsealing and retry; on uninitialized, expect the
+init path; on unreachable, check the server and network. Dev-only
+single-node posture — do not promote to prod as-is (no HA, no KMS
+auto-unseal). Live-cluster pod-restart + `tilt down`/`up` → no re-init,
+data-intact proof is a user-verified follow-up (see TKT-072 Verification);
+not asserted here.
 
 Observability exclusion: the opt-in stack (`observability/`, plus the
 fullstack-mode `k8s_yaml` in the Tiltfile) stays `emptyDir` everywhere

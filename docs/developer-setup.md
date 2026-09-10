@@ -110,6 +110,36 @@ kubectl get secret -n csprng postgresql -o jsonpath='{.data.postgres-password}' 
 kubectl exec -n csprng deploy/postgresql -- psql -U csprng
 ```
 
+### OpenBao (init-once, TKT-072)
+
+OpenBao runs in server mode (single-node raft on the tilt-safe
+`openbao-data` PVC) with init-once semantics:
+
+- First start: `operator init` runs (single-node Shamir 1×1), the unseal
+  key + initial root token land in Secret `openbao-init`, and `transit/` +
+  `secret/` (KVv2) are enabled.
+- Restart (pod restart): init is skipped (already initialized), the sidecar
+  unseals automatically, already-enabled engines are skipped, and data is
+  preserved — no manual `operator init` / `unseal` needed.
+- `tilt down` → `tilt up`: the `openbao-data` PVC lives in
+  `infrastructure/kustomize/data/` (outside Tilt's managed set), so it
+  survives the cycle — same as a restart, no re-init.
+
+Root token: the source of truth is Secret `openbao-init`.
+`setup-local.sh` copies it into `OPENBAO_TOKEN=<token>` in gitignored
+`apps/core/.env` (create-or-update that single line; `VAULT_TOKEN` left
+untouched). Never commit `.env` — it holds live token material.
+
+- Symptom 403 everywhere: stale token after a re-init (happens only if the
+  `openbao-data` PVC was deleted). Fix: re-run
+  `sudo ./infrastructure/scripts/setup-local.sh` to refresh
+  `OPENBAO_TOKEN`, then retry.
+- Symptom sealed errors: the sidecar is still unsealing after a restart.
+  Fix: wait a few seconds and retry — no manual unseal needed.
+
+Note: live-cluster restart + tilt-cycle → no re-init, data-intact proof is
+a user-verified follow-up (see TKT-072 Verification); not asserted here.
+
 ### Kubernetes Dashboard
 
 ```bash
