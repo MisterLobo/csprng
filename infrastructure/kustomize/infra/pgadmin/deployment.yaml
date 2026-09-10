@@ -76,8 +76,9 @@ metadata:
     app: pgadmin
     environment: dev
 spec:
-  # Recreate strategy required: pgadmin migrations are forward-only and
-  # destructive; old pod must stop before new one touches pgadmin4.db.
+  # TKT-072 (class extension): single-instance file-locked storage on RWO — surge
+  # overlap shares the lock file (pgadmin4.db sqlite) → CrashLoop + stalled rollout; Recreate kills-then-starts.
+  # Pre-existing guard: forward-only migrations are destructive; old pod must stop first.
   strategy:
     type: Recreate
   replicas: 1

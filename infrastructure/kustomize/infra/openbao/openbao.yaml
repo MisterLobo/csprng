@@ -48,6 +48,10 @@ metadata:
     app: openbao
     runtime: infra
 spec:
+  # TKT-072: single-instance file-locked storage on RWO — surge overlap shares
+  # the lock file (raft bolt) → CrashLoop + stalled rollout (observed live); Recreate kills-then-starts.
+  strategy:
+    type: Recreate
   replicas: 1
   selector:
     matchLabels:

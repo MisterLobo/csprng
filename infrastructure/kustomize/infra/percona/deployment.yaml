@@ -13,6 +13,10 @@ metadata:
     environment: dev
     app: postgres
 spec:
+  # TKT-072 (class extension): single-instance file-locked storage on RWO — surge
+  # overlap shares the lock file (postmaster.pid) → CrashLoop + stalled rollout; Recreate kills-then-starts.
+  strategy:
+    type: Recreate
   replicas: 1
   selector:
     matchLabels:
