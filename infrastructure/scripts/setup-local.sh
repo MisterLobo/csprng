@@ -206,24 +206,6 @@ kubectl apply -k infrastructure/kustomize/data
 echo "[5/9] Generating TLS certificates..."
 MTLS="$MTLS" bash "${SCRIPT_DIR}/generate-certs.sh" ${MTLS:+"--mtls"}
 
-# Step 5b: Pre-baked openbao-init sidecar image (TKT-072 LIVE-PROOF fix).
-# The sidecar runs as uid=100 non-root so runtime `apk add curl` can NEVER
-# work (/lib/apk/db unwritable, proven live); curl must be baked into the
-# image at build time (see infrastructure/dockerfiles/openbao-init.Dockerfile).
-# Built + pushed here BEFORE the overlay apply (local registry exists since
-# step 1; k3d proves docker is present). Failures are HARD: no image means
-# the openbao-init pod goes ImagePullBackOff, so fail loud, never silent-skip
-# (no `|| true` on this path; `set -e` exits non-zero on build/push failure).
-echo "[5b/9] Building openbao-init sidecar image..."
-REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-OPENBAO_INIT_IMAGE="localhost:5000/csprng/openbao-init:2.6.2"
-if docker images -q "$OPENBAO_INIT_IMAGE" | grep -q .; then
-  echo "Image '$OPENBAO_INIT_IMAGE' already present locally; skipping build."
-else
-  docker build -f "$REPO_ROOT/infrastructure/dockerfiles/openbao-init.Dockerfile" -t "$OPENBAO_INIT_IMAGE" "$REPO_ROOT"
-  docker push "$OPENBAO_INIT_IMAGE"
-fi
-
 # Step 6: Core infra overlay (valkey, nats, openbao).
 # --force: needed when migrating from Helm or when live objects were created
 # by a prior kustomize run with different transforms.
@@ -236,19 +218,21 @@ if [ "$OBSERVABILITY" = "true" ]; then
   kubectl apply -k infrastructure/kustomize/infra/observability --force
 fi
 
-# Step 8: OpenBao root-token handoff, fast path only (TKT-072). The
-# openbao-init sidecar stores the root token in Secret `openbao-init`;
-# single-shot check here so setup never blocks: if the Secret exists now,
-# copy it into apps/core/.env as OPENBAO_TOKEN (same single-line semantics
-# as the Tilt resource; reruns overwrite unconditionally; token never
-# printed). If absent, the Tilt `openbao-token` resource fetches it async.
+# Step 8: OpenBao root-token handoff, fast path only (TKT-072 redesign). The
+# host ceremony owns init; the key file lives at
+# /openbao/unseal/openbao-init.json on the openbao-data PVC. Single-shot
+# check here so setup never blocks: if the key file exists now, read the
+# token via exec and copy it into apps/core/.env as OPENBAO_TOKEN (same
+# single-line semantics as the Tilt resource; reruns overwrite
+# unconditionally; token never printed). If absent, the Tilt `openbao-token`
+# resource runs the full ceremony async.
 echo "[8/9] Fetching OpenBao root token (fast path)..."
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 CORE_ENV="$REPO_ROOT/apps/core/.env"
-if kubectl get secret openbao-init --namespace=csprng >/dev/null 2>&1; then
-  OPENBAO_TOKEN="$(kubectl get secret openbao-init --namespace=csprng -o 'jsonpath={.data.root_token}' | base64 -d || true)"
+if kubectl exec -n csprng deploy/openbao -c openbao -- test -f /openbao/unseal/openbao-init.json >/dev/null 2>&1; then
+  OPENBAO_TOKEN="$(kubectl exec -n csprng deploy/openbao -c openbao -- cat /openbao/unseal/openbao-init.json 2>/dev/null | grep -o '"root_token"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | cut -d'"' -f4 | base64 -d || true)"
   if [ -z "${OPENBAO_TOKEN:-}" ]; then
-    echo "Warning: Secret 'openbao-init' contains an empty root_token; leaving .env untouched." >&2
+    echo "Warning: key file '/openbao/unseal/openbao-init.json' contains an empty root_token; leaving .env untouched." >&2
     echo "Tilt resource 'openbao-token' will retry it (UI not blocked)." >&2
   else
     if [ ! -d "$REPO_ROOT/apps/core" ]; then

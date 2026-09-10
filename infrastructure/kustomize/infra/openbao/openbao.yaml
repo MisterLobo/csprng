@@ -34,51 +34,12 @@ data:
     disable_mlock = true
     ui            = false
 ---
-# RBAC for the openbao-init sidecar (TKT-072): least privilege on the single
-# Secret `openbao-init` (get/create/update only — no delete/list/wildcards).
-# DEV-ONLY — do-not-promote beyond local single-node dev.
-# Residual: the RoleBinding targets the pod ServiceAccount `openbao`, which is
-# shared by BOTH containers, so the server container technically holds the
-# same grant. Accepted for dev (ephemeral local data); production must use a
-# dedicated init identity and real (non-dev) unseal.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: openbao-init-custodian
-  labels:
-    app: openbao
-    runtime: infra
-rules:
-  - apiGroups: ['']
-    resources: ['secrets']
-    resourceNames: ['openbao-init']
-    verbs: ['get', 'create', 'update']
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: openbao-init-custodian
-  labels:
-    app: openbao
-    runtime: infra
-subjects:
-  - kind: ServiceAccount
-    name: openbao
-    namespace: csprng
-roleRef:
-  kind: Role
-  apiGroup: rbac.authorization.k8s.io
-  name: openbao-init-custodian
----
-# OpenBao single-node dev server: raft storage on the out-of-band
-# `openbao-data` PVC (survives Tilt cycles, like the TKT-071 data volumes)
-# plus an init-once sidecar in the same Pod.
-# Root-token-once guarantee: the token is generated ONLY by the
-# uninitialized-branch `operator init` and thereafter read from the
-# `openbao-init` Secret. Sealed/active branches NEVER re-init; restarts reuse
-# the Secret. Fresh credentials occur ONLY when the PVC was deleted (empty
-# data dir -> documented re-init + Secret overwrite). The token never appears
-# in applied YAML and is never logged.
+# TKT-072 redesign (file-based custody, dev-only): NO K8s Secret, NO RBAC —
+# the pod makes zero K8s API calls. Unseal key + root token live in the key
+# file `/openbao/unseal/openbao-init.json` on the `openbao-data` PVC
+# (share-fate with raft data — stale-token class eliminated). The HOST
+# ceremony (infrastructure/scripts/fetch-openbao-token.sh via kubectl exec)
+# owns init; the sidecar only unseals + enables mounts from the key file.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -122,7 +83,7 @@ spec:
           livenessProbe:
             httpGet:
               # Lenient by design: sealed/uninitialized must NOT restart the
-              # pod — the sidecar unseals/inits it. Only a dead process restarts.
+              # pod — the sidecar unseals it (init is host-driven). Only a dead process restarts.
               path: /v1/sys/health?standbyok=true&sealedcode=200&uninitcode=200
               port: 8200
               scheme: HTTPS
@@ -150,20 +111,18 @@ spec:
               mountPath: /tls
               readOnly: true
             - name: openbao-data
-              mountPath: /openbao/data
+              # PVC ROOT (rw): raft lives at /openbao/data (see config.hcl —
+              # unchanged) and the file-custody key file at
+              # /openbao/unseal/openbao-init.json shares this volume.
+              mountPath: /openbao
             - name: openbao-config
               mountPath: /openbao/config
               readOnly: true
-        # TKT-072: openbao-init ships curl baked in via
-        # infrastructure/dockerfiles/openbao-init.Dockerfile (localhost:5000/
-        # csprng/openbao-init:2.6.2, built+pushed by setup-local.sh before the
-        # overlay apply). Runtime `apk add` is architecturally dead (sidecar
-        # runs as uid=100 non-root, /lib/apk/db unwritable — proven live), so
-        # the image is primary. The apk-gate stanza below stays as a harmless
-        # instant-pass fallback covering image drift (passes immediately when
-        # curl is present).
+        # TKT-072 redesign: stock image, `bao` CLI only (no curl, no K8s API,
+        # no custom image). The host ceremony owns init; this loop only
+        # unseals + enables mounts from the key file. Token/key never echoed.
         - name: openbao-init
-          image: localhost:5000/csprng/openbao-init:2.6.2
+          image: openbao/openbao:2.6.2
           imagePullPolicy: IfNotPresent
           env:
             - name: VAULT_ADDR
@@ -174,31 +133,11 @@ spec:
           args:
             - |-
               set -u
-              SA_DIR=/var/run/secrets/kubernetes.io/serviceaccount
-              SA_CA="$SA_DIR/ca.crt"
-              K8S_API=https://kubernetes.default.svc
-              K8S_NS=$(cat "$SA_DIR/namespace")
-              SECRET=openbao-init
+              KEY_FILE=/openbao/unseal/openbao-init.json
               DATA_DIR=/openbao/data
-              # GET Secret -> body file $1; echoes HTTP status code.
-              api_get_secret() {
-                curl -s -o "$1" -w '%{http_code}' --cacert "$SA_CA" \
-                  -H "Authorization: Bearer $(cat "$SA_DIR/token")" \
-                  "$K8S_API/api/v1/namespaces/$K8S_NS/secrets/$SECRET"
-              }
-              # Write Secret -> echoes HTTP status code.
-              # $1=METHOD(POST|PUT) $2=body file $3=url suffix ("" for POST, "/$SECRET" for PUT).
-              api_write_secret() {
-                curl -s -o /dev/null -w '%{http_code}' --cacert "$SA_CA" \
-                  -H "Authorization: Bearer $(cat "$SA_DIR/token")" \
-                  -H 'Content-Type: application/json' \
-                  -X "$1" --data-binary "@$2" \
-                  "$K8S_API/api/v1/namespaces/$K8S_NS/secrets$3"
-              }
-              # $1=unseal_b64 $2=root_token_b64 -> writes /tmp/openbao-init-body.json
-              secret_body() {
-                printf '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"%s","namespace":"%s"},"type":"Opaque","data":{"unseal_key":"%s","root_token":"%s"}}' \
-                  "$SECRET" "$K8S_NS" "$1" "$2" > /tmp/openbao-init-body.json
+              # $1=field name; echoes base64-decoded value from the key file (empty on failure).
+              key_field() {
+                grep -o "\"$1\"[[:space:]]*:[[:space:]]*\"[^\"]*\"" "$KEY_FILE" 2>/dev/null | head -n 1 | cut -d'"' -f4 | base64 -d 2>/dev/null
               }
               # Enable required mounts only when missing (idempotent).
               enable_mounts() {
@@ -214,92 +153,36 @@ spec:
                   bao secrets enable -path=secret/ -version=2 kv >/dev/null && echo "[init] mount secret/ enabled (kv-v2)"
                 fi
               }
-              # $1=Secret JSON body file; $2=field name; echoes decoded value (empty on failure).
-              secret_field() {
-                grep -o "\"$2\"[[:space:]]*:[[:space:]]*\"[^\"]*\"" "$1" | head -n 1 | cut -d'"' -f4 | base64 -d 2>/dev/null
-              }
-              until command -v curl >/dev/null 2>&1; do echo "[init] curl missing; installing via apk"; apk add --no-cache curl >/dev/null 2>&1 || echo "[init] apk failed; retrying"; sleep 30; done
               while true; do
-                # wait-ready: TLS endpoint answering (any HTTP status; sealed/uninit
-                # are non-2xx by design, so no --fail). Retry <=60x.
-                READY=0
-                i=0
-                while [ "$i" -lt 60 ]; do
-                  if curl -s --cacert "$VAULT_CACERT" -o /dev/null "$VAULT_ADDR/v1/sys/health" 2>/dev/null; then
-                    READY=1
-                    break
-                  fi
-                  i=$((i + 1))
-                  sleep 2
-                done
-                if [ "$READY" -ne 1 ]; then
-                  echo "[init] api not ready after 60 tries; sleeping"
-                  sleep 30
+                STATUS_JSON=$(bao status -format=json 2>/dev/null || true)
+                if [ -z "$STATUS_JSON" ]; then
+                  echo "[init] api not ready; sleeping"
+                  sleep 10
                   continue
                 fi
-                STATUS_JSON=$(bao status -format=json 2>/dev/null || true)
                 if printf '%s' "$STATUS_JSON" | grep -q '"initialized"[[:space:]]*:[[:space:]]*false'; then
-                  # ---- uninitialized: ONLY branch that may generate a root token ----
+                  # ---- uninitialized: host ceremony owns init; NEVER init here ----
                   echo "[init] server uninitialized"
-                  CODE=$(api_get_secret /tmp/openbao-init.json)
-                  if [ "$CODE" = "200" ]; then
-                    SECRET_EXISTS=1
-                  else
-                    SECRET_EXISTS=0
-                  fi
-                  if [ "$SECRET_EXISTS" = "1" ] && [ -n "$(ls -A "$DATA_DIR" 2>/dev/null)" ]; then
-                    echo "[init] FATAL: uninitialized but Secret $SECRET exists and data dir $DATA_DIR is non-empty; refusing auto-re-init (split-brain risk). Restore the volume, or delete the PVC for a documented fresh re-init."
+                  if [ ! -f "$KEY_FILE" ]; then
+                    echo "[init] waiting for host init (key file absent); sleeping"
                     sleep 30
                     continue
                   fi
-                  if [ "$SECRET_EXISTS" = "1" ]; then
-                    echo "[init] Secret exists but data dir empty: documented re-init case; Secret will be overwritten"
-                  fi
-                  INIT_JSON=$(bao operator init -key-shares=1 -key-threshold=1 -format=json 2>/dev/null) || {
-                    echo "[init] operator init failed; sleeping"
-                    sleep 30
-                    continue
-                  }
-                  UNSEAL_KEY=$(printf '%s' "$INIT_JSON" | sed -n 's/.*"unseal_keys_b64"[[:space:]]*:[[:space:]]*\["\([^"]*\)".*/\1/p')
-                  ROOT_TOKEN=$(printf '%s' "$INIT_JSON" | sed -n 's/.*"root_token"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
-                  INIT_JSON=
-                  if [ -z "${UNSEAL_KEY:-}" ] || [ -z "${ROOT_TOKEN:-}" ]; then
-                    echo "[init] FATAL: init succeeded but output parse failed; keys NOT stored. Operator recovery required; sleeping"
+                  if [ -n "$(ls -A "$DATA_DIR" 2>/dev/null)" ]; then
+                    echo "[init] FATAL: uninitialized but key file exists and data dir $DATA_DIR is non-empty; refusing re-init (split-brain risk). Restore the volume, or delete the PVC for a documented fresh init via the host ceremony."
                     sleep 30
                     continue
                   fi
-                  secret_body "$(printf '%s' "$UNSEAL_KEY" | base64 | tr -d '\n')" "$(printf '%s' "$ROOT_TOKEN" | base64 | tr -d '\n')"
-                  if [ "$SECRET_EXISTS" = "1" ]; then
-                    WCODE=$(api_write_secret PUT /tmp/openbao-init-body.json "/$SECRET")
-                  else
-                    WCODE=$(api_write_secret POST /tmp/openbao-init-body.json "")
-                  fi
-                  case "$WCODE" in
-                    2*) echo "[init] Secret $SECRET stored (init branch)" ;;
-                    *) echo "[init] WARNING: Secret write returned HTTP $WCODE; continuing with in-memory credentials for this boot" ;;
-                  esac
-                  rm -f /tmp/openbao-init-body.json
-                  bao operator unseal "$UNSEAL_KEY" >/dev/null 2>&1 || echo "[init] WARNING: unseal after init failed"
-                  if bao login -no-print "$ROOT_TOKEN" >/dev/null 2>&1; then
-                    enable_mounts
-                  else
-                    echo "[init] WARNING: login after init failed"
-                  fi
-                  UNSEAL_KEY=
-                  ROOT_TOKEN=
+                  echo "[init] key file present but data dir empty: host init in progress; sleeping"
+                  sleep 30
+                  continue
                 elif printf '%s' "$STATUS_JSON" | grep -q '"sealed"[[:space:]]*:[[:space:]]*true'; then
-                  # ---- sealed: read key from Secret; NEVER re-init here ----
-                  echo "[init] server sealed; reading key from Secret $SECRET"
-                  CODE=$(api_get_secret /tmp/openbao-init.json)
-                  if [ "$CODE" != "200" ]; then
-                    echo "[init] Secret $SECRET absent (http $CODE); NOT re-initializing; sleeping"
-                    sleep 30
-                    continue
-                  fi
-                  UNSEAL_KEY=$(secret_field /tmp/openbao-init.json unseal_key)
-                  ROOT_TOKEN=$(secret_field /tmp/openbao-init.json root_token)
+                  # ---- sealed: unseal from the key file; NEVER re-init here ----
+                  echo "[init] server sealed; reading key from $KEY_FILE"
+                  UNSEAL_KEY=$(key_field unseal_key)
+                  ROOT_TOKEN=$(key_field root_token)
                   if [ -z "${UNSEAL_KEY:-}" ] || [ -z "${ROOT_TOKEN:-}" ]; then
-                    echo "[init] Secret $SECRET present but fields unreadable; sleeping"
+                    echo "[init] key file absent or unreadable; sleeping"
                     sleep 30
                     continue
                   fi
@@ -320,16 +203,10 @@ spec:
                   UNSEAL_KEY=
                   ROOT_TOKEN=
                 else
-                  # ---- active (initialized + unsealed): token comes from Secret only ----
-                  CODE=$(api_get_secret /tmp/openbao-init.json)
-                  if [ "$CODE" != "200" ]; then
-                    echo "[init] active but Secret $SECRET absent (http $CODE); nothing to do; sleeping"
-                    sleep 30
-                    continue
-                  fi
-                  ROOT_TOKEN=$(secret_field /tmp/openbao-init.json root_token)
+                  # ---- active (initialized + unsealed): token comes from the key file only ----
+                  ROOT_TOKEN=$(key_field root_token)
                   if [ -z "${ROOT_TOKEN:-}" ]; then
-                    echo "[init] active but root_token unreadable from Secret; sleeping"
+                    echo "[init] active but root_token unreadable from key file; sleeping"
                     sleep 30
                     continue
                   fi
@@ -356,9 +233,10 @@ spec:
               mountPath: /tls
               readOnly: true
             - name: openbao-data
-              # Read-only: data-dir emptiness probe for the anti-split-brain
-              # guard only. The sidecar owns no raft writes.
-              mountPath: /openbao/data
+              # Read-only: key-file reads + data-dir emptiness probe for the
+              # anti-split-brain guard only. The sidecar owns no raft writes;
+              # init is host-driven.
+              mountPath: /openbao
               readOnly: true
       volumes:
         - name: openbao-tls
