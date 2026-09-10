@@ -154,11 +154,16 @@ spec:
             - name: openbao-config
               mountPath: /openbao/config
               readOnly: true
-        # TKT-072: openbao-init bootstraps curl via apk at script start
-        # (image openbao:2.6.2 ships no curl; wait-ready + Secret CRUD need
-        # curl flags busybox wget cannot express, so apk bootstrap beats rewrite).
+        # TKT-072: openbao-init ships curl baked in via
+        # infrastructure/dockerfiles/openbao-init.Dockerfile (localhost:5000/
+        # csprng/openbao-init:2.6.2, built+pushed by setup-local.sh before the
+        # overlay apply). Runtime `apk add` is architecturally dead (sidecar
+        # runs as uid=100 non-root, /lib/apk/db unwritable — proven live), so
+        # the image is primary. The apk-gate stanza below stays as a harmless
+        # instant-pass fallback covering image drift (passes immediately when
+        # curl is present).
         - name: openbao-init
-          image: openbao/openbao:2.6.2
+          image: localhost:5000/csprng/openbao-init:2.6.2
           imagePullPolicy: IfNotPresent
           env:
             - name: VAULT_ADDR

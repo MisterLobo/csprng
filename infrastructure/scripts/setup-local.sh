@@ -206,6 +206,24 @@ kubectl apply -k infrastructure/kustomize/data
 echo "[5/9] Generating TLS certificates..."
 MTLS="$MTLS" bash "${SCRIPT_DIR}/generate-certs.sh" ${MTLS:+"--mtls"}
 
+# Step 5b: Pre-baked openbao-init sidecar image (TKT-072 LIVE-PROOF fix).
+# The sidecar runs as uid=100 non-root so runtime `apk add curl` can NEVER
+# work (/lib/apk/db unwritable, proven live); curl must be baked into the
+# image at build time (see infrastructure/dockerfiles/openbao-init.Dockerfile).
+# Built + pushed here BEFORE the overlay apply (local registry exists since
+# step 1; k3d proves docker is present). Failures are HARD: no image means
+# the openbao-init pod goes ImagePullBackOff, so fail loud, never silent-skip
+# (no `|| true` on this path; `set -e` exits non-zero on build/push failure).
+echo "[5b/9] Building openbao-init sidecar image..."
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+OPENBAO_INIT_IMAGE="localhost:5000/csprng/openbao-init:2.6.2"
+if docker images -q "$OPENBAO_INIT_IMAGE" | grep -q .; then
+  echo "Image '$OPENBAO_INIT_IMAGE' already present locally; skipping build."
+else
+  docker build -f "$REPO_ROOT/infrastructure/dockerfiles/openbao-init.Dockerfile" -t "$OPENBAO_INIT_IMAGE" "$REPO_ROOT"
+  docker push "$OPENBAO_INIT_IMAGE"
+fi
+
 # Step 6: Core infra overlay (valkey, nats, openbao).
 # --force: needed when migrating from Helm or when live objects were created
 # by a prior kustomize run with different transforms.
