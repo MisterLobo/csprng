@@ -254,7 +254,7 @@ func provisionPostgresSchema(ctx context.Context, databaseURL, slug string) erro
 // unexpected-response string (additive, not breaking).
 func classifyOpenBaoFailure(statusCode int, body string) error {
 	if statusCode == http.StatusForbidden {
-		return fmt.Errorf("openbao token rejected (403): re-run setup-local.sh to refresh OPENBAO_TOKEN")
+		return fmt.Errorf("openbao token rejected (403): wait for Tilt resource 'openbao-token' or re-run setup-local.sh to refresh OPENBAO_TOKEN")
 	}
 	lower := strings.ToLower(body)
 	if strings.Contains(lower, "sealed") || statusCode == http.StatusServiceUnavailable {

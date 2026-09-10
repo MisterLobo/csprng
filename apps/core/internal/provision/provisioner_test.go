@@ -472,7 +472,7 @@ func TestProvisionOpenBaoMountTokenRejected(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected token-stale error on mount 403")
 	}
-	if !strings.Contains(err.Error(), "openbao token rejected (403)") {
+	if !strings.Contains(err.Error(), "openbao token rejected (403): wait for Tilt resource 'openbao-token' or re-run setup-local.sh to refresh OPENBAO_TOKEN") {
 		t.Errorf("mount 403 should map to token-stale error, got: %v", err)
 	}
 }
