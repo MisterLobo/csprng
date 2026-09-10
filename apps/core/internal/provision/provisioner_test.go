@@ -345,13 +345,18 @@ func TestProvisionOpenBaoExists(t *testing.T) {
 
 func TestProvisionOpenBaoCreate(t *testing.T) {
 	t.Setenv("OPENBAO_TOKEN", "test-token")
-	var posts int
+	var mounts, keyPosts int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/v1/sys/mounts/") {
+			mounts++
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		if r.Method == http.MethodGet {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		posts++
+		keyPosts++
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
@@ -359,8 +364,11 @@ func TestProvisionOpenBaoCreate(t *testing.T) {
 	if err := provisionOpenBaoTransit(srv.URL, "acme"); err != nil {
 		t.Errorf("create flow: %v", err)
 	}
-	if posts != 1 {
-		t.Errorf("expected one create POST, got %d", posts)
+	if mounts != 1 {
+		t.Errorf("expected one mount-enable POST, got %d", mounts)
+	}
+	if keyPosts != 1 {
+		t.Errorf("expected one key create POST, got %d", keyPosts)
 	}
 }
 
@@ -380,6 +388,141 @@ func TestProvisionOpenBaoUnexpectedStatus(t *testing.T) {
 
 	if err := provisionOpenBaoTransit(srv.URL, "acme"); err == nil {
 		t.Error("expected error on 500")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// TKT-072 mount-enable contract (httptest only, no live OpenBao)
+// ---------------------------------------------------------------------------
+
+func TestProvisionOpenBaoMountThenCreateOrder(t *testing.T) {
+	t.Setenv("OPENBAO_TOKEN", "test-token")
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/v1/sys/mounts/"):
+			if r.Method != http.MethodPost {
+				t.Errorf("mount call should be POST, got %s", r.Method)
+			}
+			if r.Header.Get("X-Vault-Token") != "test-token" {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodGet:
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer srv.Close()
+
+	if err := provisionOpenBaoTransit(srv.URL, "acme"); err != nil {
+		t.Fatalf("mount 204 + key GET 404 + key POST 200 should succeed: %v", err)
+	}
+	if len(calls) != 3 {
+		t.Fatalf("expected 3 calls (mount, key GET, key POST), got %v", calls)
+	}
+	if got, want := calls[0], "POST /v1/sys/mounts/acme"; got != want {
+		t.Errorf("mount call must precede key calls: calls[0] = %q, want %q", got, want)
+	}
+	if !strings.Contains(calls[1], "/transit/keys/") || !strings.HasPrefix(calls[1], "GET ") {
+		t.Errorf("calls[1] should be key GET, got %q", calls[1])
+	}
+	if !strings.Contains(calls[2], "/transit/keys/") || !strings.HasPrefix(calls[2], "POST ") {
+		t.Errorf("calls[2] should be key POST, got %q", calls[2])
+	}
+}
+
+func TestProvisionOpenBaoMountAlreadyInUseIsIdempotent(t *testing.T) {
+	t.Setenv("OPENBAO_TOKEN", "test-token")
+	var keyGets int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/v1/sys/mounts/") {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"errors":["path is already in use"]}`))
+			return
+		}
+		keyGets++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	if err := provisionOpenBaoTransit(srv.URL, "acme"); err != nil {
+		t.Errorf("mount 400 already-in-use + key GET 200 should succeed: %v", err)
+	}
+	if keyGets != 1 {
+		t.Errorf("expected key check to proceed after idempotent mount skip, key GETs = %d", keyGets)
+	}
+}
+
+func TestProvisionOpenBaoMountTokenRejected(t *testing.T) {
+	t.Setenv("OPENBAO_TOKEN", "stale-token")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/v1/sys/mounts/") {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	err := provisionOpenBaoTransit(srv.URL, "acme")
+	if err == nil {
+		t.Fatal("expected token-stale error on mount 403")
+	}
+	if !strings.Contains(err.Error(), "openbao token rejected (403)") {
+		t.Errorf("mount 403 should map to token-stale error, got: %v", err)
+	}
+}
+
+func TestProvisionOpenBaoMountSealed(t *testing.T) {
+	t.Setenv("OPENBAO_TOKEN", "test-token")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/v1/sys/mounts/") {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"errors":["Vault is sealed"]}`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	err := provisionOpenBaoTransit(srv.URL, "acme")
+	if err == nil {
+		t.Fatal("expected sealed error on mount 503")
+	}
+	if !strings.Contains(err.Error(), "openbao sealed") {
+		t.Errorf("mount 503 sealed body should map to sealed error, got: %v", err)
+	}
+}
+
+func TestProvisionOpenBaoMountUnreachable(t *testing.T) {
+	t.Setenv("OPENBAO_TOKEN", "test-token")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	addr := srv.URL
+	srv.Close() // no listener: mount POST fails with a transport error
+
+	err := provisionOpenBaoTransit(addr, "acme")
+	if err == nil {
+		t.Fatal("expected unreachable error on transport failure")
+	}
+	if !strings.Contains(err.Error(), "openbao unreachable") {
+		t.Errorf("transport error should map to unreachable error, got: %v", err)
+	}
+}
+
+func TestProvisionOpenBaoMountMissingTokenPreserved(t *testing.T) {
+	t.Setenv("OPENBAO_TOKEN", "")
+	err := provisionOpenBaoTransit("http://localhost:8200", "acme")
+	if err == nil {
+		t.Fatal("expected not-set error without OPENBAO_TOKEN")
+	}
+	if !strings.Contains(err.Error(), "OPENBAO_TOKEN environment variable not set") {
+		t.Errorf("missing token behavior must be preserved, got: %v", err)
 	}
 }
 

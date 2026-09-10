@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"regexp"
@@ -246,10 +247,60 @@ func provisionPostgresSchema(ctx context.Context, databaseURL, slug string) erro
 	return nil
 }
 
+// classifyOpenBaoFailure maps OpenBao transport/HTTP failures to the TKT-072
+// failure taxonomy. Match order is significant: 403 (stale token) first, then
+// sealed (body substring, case-insensitive, or 503), then uninitialized (body
+// substring, case-insensitive, or 501); anything else keeps the pre-existing
+// unexpected-response string (additive, not breaking).
+func classifyOpenBaoFailure(statusCode int, body string) error {
+	if statusCode == http.StatusForbidden {
+		return fmt.Errorf("openbao token rejected (403): re-run setup-local.sh to refresh OPENBAO_TOKEN")
+	}
+	lower := strings.ToLower(body)
+	if strings.Contains(lower, "sealed") || statusCode == http.StatusServiceUnavailable {
+		return fmt.Errorf("openbao sealed: waiting on sidecar unseal, retry")
+	}
+	if strings.Contains(lower, "not initialized") || statusCode == http.StatusNotImplemented {
+		return fmt.Errorf("openbao uninitialized: run/retry init ceremony, then re-run")
+	}
+	return fmt.Errorf("unexpected response checking transit path: HTTP %d", statusCode)
+}
+
 func provisionOpenBaoTransit(addr, slug string) error {
 	openbaoToken := os.Getenv("OPENBAO_TOKEN")
 	if openbaoToken == "" {
 		return fmt.Errorf("OPENBAO_TOKEN environment variable not set")
+	}
+
+	client := &http.Client{Timeout: 10 * time.Second}
+
+	// Mount-enable step: ensure the per-slug transit mount exists before
+	// touching keys. Slug was already validated by the caller (ValidateSlug
+	// via Provision); reuse it verbatim, never re-derive.
+	mountURL := fmt.Sprintf("%s/v1/sys/mounts/%s", addr, slug)
+	mountReq, err := http.NewRequest("POST", mountURL, strings.NewReader(`{"type":"transit"}`))
+	if err != nil {
+		return err
+	}
+	mountReq.Header.Set("X-Vault-Token", openbaoToken)
+	mountReq.Header.Set("Content-Type", "application/json")
+
+	mountResp, err := client.Do(mountReq)
+	if err != nil {
+		return fmt.Errorf("openbao unreachable: %w", err)
+	}
+	mountBody, _ := io.ReadAll(mountResp.Body)
+	mountResp.Body.Close()
+	switch mountResp.StatusCode {
+	case http.StatusOK, http.StatusNoContent:
+		// Mount created.
+	case http.StatusBadRequest:
+		if !strings.Contains(string(mountBody), "path is already in use") {
+			return classifyOpenBaoFailure(mountResp.StatusCode, string(mountBody))
+		}
+		// Idempotent re-run: mount already present.
+	default:
+		return classifyOpenBaoFailure(mountResp.StatusCode, string(mountBody))
 	}
 
 	// Check if transit path exists by trying to read the key
@@ -260,11 +311,11 @@ func provisionOpenBaoTransit(addr, slug string) error {
 	}
 	req.Header.Set("X-Vault-Token", openbaoToken)
 
-	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("check transit path: %w", err)
 	}
+	checkBody, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 
 	// If we get a 200, path exists — we're idempotent
@@ -274,7 +325,7 @@ func provisionOpenBaoTransit(addr, slug string) error {
 
 	// If 404, we need to create it
 	if resp.StatusCode != 404 {
-		return fmt.Errorf("unexpected response checking transit path: HTTP %d", resp.StatusCode)
+		return classifyOpenBaoFailure(resp.StatusCode, string(checkBody))
 	}
 
 	// Create the transit key path
