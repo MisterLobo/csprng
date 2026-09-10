@@ -55,6 +55,8 @@ spec:
             - name: valkey-config
               mountPath: /etc/valkey/valkey.conf
               subPath: valkey.conf
+            - name: valkey-data
+              mountPath: /data
             - name: valkey-tls
               mountPath: /tls
               readOnly: true
@@ -83,6 +85,9 @@ spec:
         - name: valkey-config
           configMap:
             name: valkey-config
+        - name: valkey-data
+          persistentVolumeClaim:
+            claimName: valkey-data
         - name: valkey-tls
           secret:
             secretName: valkey-tls
@@ -103,6 +108,12 @@ data:
     rename-command FLUSHDB ""
     rename-command FLUSHALL ""
     rename-command SHUTDOWN ""
+
+    # Persistence (TKT-071): AOF on the `valkey-data` PVC (mounted at
+    # /data, outside Tilt). Survives pod restarts and `tilt down`;
+    # replay cost is seconds at dev scale.
+    dir /data
+    appendonly yes
 
     # Auth — dev password (matches valkey-auth secret value)
     requirepass valkey-dev-password

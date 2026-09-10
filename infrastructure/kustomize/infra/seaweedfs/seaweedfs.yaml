@@ -4,15 +4,15 @@
 # gateway containers sharing localhost. The S3 gateway needs a filer
 # backend, so all four roles run in one pod (dev-simple; not HA).
 #
-# Dev-ephemeral: master meta + volume store + filer store live on three
-# per-leaf `emptyDir` volumes mounted at /data/master, /data/volume,
-# /data/filerldb2 (kubelet creates each mountpoint, so `weed volume`
-# `-dir=/data/volume` always stats clean; a root initContainer mkdirs +
-# chowns the leaves to 10001:10001 for deterministic ownership regardless
-# of kubelet fsGroup chmod semantics). Pod restarts lose stored objects.
-# This is deliberate for local dev — the same rationale as the NATS JetStream note in ../README.md (no PVC, works
-# on kind/k3d/docker-desktop without a provisioner). Production must use
-# PVC-backed stores + replication per ADR-010 §Operations.
+# Persistence (TKT-071): master meta + volume store + filer store live on
+# three PVCs (`seaweedfs-master-data`, `seaweedfs-volume-data`,
+# `seaweedfs-filer-data` in infrastructure/kustomize/data/, outside Tilt)
+# mounted at /data/master, /data/volume, /data/filerldb2 (kubelet creates
+# each mountpoint, so `weed volume` `-dir=/data/volume` always stats
+# clean; a root initContainer mkdirs + chowns the leaves to 10001:10001
+# for deterministic ownership regardless of kubelet fsGroup chmod
+# semantics). Data survives pod restarts and `tilt down`.
+# Production must use PVC-backed stores + replication per ADR-010 §Operations.
 #
 # Ports (ADR-010): S3 API 8333, master status 9333. Filer 8888 and volume
 # 8080 are container-local (no Services; the S3 gateway dials the filer
@@ -105,11 +105,11 @@ spec:
       securityContext:
         runAsUser: 10001
         fsGroup: 10001
-      # Root initContainer: mkdirs + chowns the per-leaf emptyDirs so every
+      # Root initContainer: mkdirs + chowns the per-leaf PVC mounts so every
       # -dir/-mdir/store path exists and is writable by 10001 before weed
       # starts. It mounts the SAME leaf volumes as the app containers (not
       # a separate shared /data volume) so the chown lands on the same
-      # emptyDirs the app containers see. Overrides runAsUser to 0; app
+      # PVCs the app containers see. Overrides runAsUser to 0; app
       # containers stay 10001.
       initContainers:
         - name: init-data-dirs
@@ -135,7 +135,7 @@ spec:
         # explicit `-ip.bind=0.0.0.0` so kubelet probes and Services can
         # reach the port; `-ip=127.0.0.1` advertises a dialable address
         # for the in-pod volume/filer peers (single-pod localhost
-        # topology). `-mdir` keeps raft/meta on the dev-ephemeral volume.
+        # topology). `-mdir` keeps raft/meta on the PVC-backed volume.
         - name: master
           image: chrislusf/seaweedfs:4.46
           imagePullPolicy: IfNotPresent
@@ -179,7 +179,7 @@ spec:
               memory: 512Mi
         # Volume: blob store on 8080 (gRPC 18080). `-master` flag spelling
         # per current upstream README + compose (`weed volume
-        # -master="<master_host>:9333"`). `-dir` on the dev-ephemeral
+        # -master="<master_host>:9333"`). `-dir` on the PVC-backed
         # volume; `-max=8` bounds dev disk use with headroom over the
         # default while staying tiny.
         - name: volume
@@ -225,8 +225,8 @@ spec:
         # Filer: file/object metadata on 8888 (gRPC 18888); required
         # backend for the S3 gateway (`-filer=localhost:8888` on the s3
         # container). LevelDB store resolves to /data/filerldb2 (image
-        # WORKDIR /data + baked-in filerldb2 dir) on the dev-ephemeral
-        # per-leaf emptyDir below.
+        # WORKDIR /data + baked-in filerldb2 dir) on the PVC-backed
+        # per-leaf volume below.
         - name: filer
           image: chrislusf/seaweedfs:4.46
           imagePullPolicy: IfNotPresent
@@ -309,15 +309,18 @@ spec:
               cpu: 500m
               memory: 512Mi
       volumes:
-        # Per-leaf dev-ephemeral stores: kubelet creates each mountpoint,
-        # so weed's non-mkdir paths always exist; the root initContainer
-        # chowns them to 10001:10001. No PVC (dev-ephemeral by design).
+        # Per-leaf PVC-backed stores (TKT-071, outside Tilt): kubelet creates
+        # each mountpoint, so weed's non-mkdir paths always exist; the root
+        # initContainer chowns them to 10001:10001.
         - name: seaweedfs-master-data
-          emptyDir: {}
+          persistentVolumeClaim:
+            claimName: seaweedfs-master-data
         - name: seaweedfs-volume-data
-          emptyDir: {}
+          persistentVolumeClaim:
+            claimName: seaweedfs-volume-data
         - name: seaweedfs-filer-data
-          emptyDir: {}
+          persistentVolumeClaim:
+            claimName: seaweedfs-filer-data
         - name: s3-config
           configMap:
             name: seaweedfs-s3-config

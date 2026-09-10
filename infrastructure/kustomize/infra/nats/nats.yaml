@@ -7,10 +7,10 @@ metadata:
     runtime: infra
 ---
 # NATS server config — single-node dev, no clustering.
-# JetStream is dev-ephemeral: memory store 1Gi + file store on an
-# emptyDir volume (see Deployment below). Data does not survive pod
-# restarts — this sidesteps the storageClass question for local dev;
-# production must use a PVC-backed store_dir instead.
+# JetStream persistence (TKT-071): file store on the `nats-data` PVC
+# (see data/ kustomization, outside Tilt) mounted at /data. Survives pod
+# restarts and `tilt down`. Production must size/replicate per its own
+# storage policy.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -111,7 +111,8 @@ spec:
           configMap:
             name: nats-config
         - name: jetstream-data
-          emptyDir: {}
+          persistentVolumeClaim:
+            claimName: nats-data
         - name: nats-tls
           secret:
             secretName: nats-tls

@@ -137,7 +137,7 @@ echo
 
 # Step 1: Ensure k3d cluster with local registry — reuse a healthy existing
 # cluster (skip), delete + create only with --recreate.
-echo "[1/7] Ensuring k3d cluster..."
+echo "[1/8] Ensuring k3d cluster..."
 create_cluster() {
   k3d cluster create "$CLUSTER_NAME" \
     --registry-create "$REGISTRY_NAME" \
@@ -162,28 +162,59 @@ else
 fi
 
 # Step 2: Wait for cluster
-echo "[2/7] Waiting for cluster to be ready..."
+echo "[2/8] Waiting for cluster to be ready..."
 sleep 5
 kubectl cluster-info
 
-# Step 3: Namespace. Postgres is applied by the overlay in step 5 (after certs).
-echo "[3/7] Installing namespace..."
+# Pin current-context: the kubeconfig may default to another cluster
+# (e.g. k3d-dispatch-dev). Tilt and kubectl must target this cluster.
+kubectl config use-context "k3d-$CLUSTER_NAME" >/dev/null
+
+# Share cluster access with the invoking (non-root) user: merge this
+# kubeconfig into theirs so plain (non-sudo) kubectl/Tilt target k3d-csprng too.
+# (No-op when run as root directly.)
+if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
+  USER_HOME="$(getent passwd "$SUDO_USER" | cut -d: -f6)"
+  if [ -n "$USER_HOME" ]; then
+    SRC_KUBE="${KUBECONFIG:-$HOME/.kube/config}"
+    USER_KUBE="$USER_HOME/.kube/config"
+    mkdir -p "$USER_HOME/.kube"
+    [ -f "$USER_KUBE" ] || install -o "$SUDO_USER" -m 600 /dev/null "$USER_KUBE"
+    KUBECONFIG="$SRC_KUBE:$USER_KUBE" kubectl config view --flatten > "$USER_KUBE.merged"
+    kubectl --kubeconfig="$USER_KUBE.merged" config use-context "k3d-$CLUSTER_NAME" >/dev/null
+    mv "$USER_KUBE.merged" "$USER_KUBE"
+    chown -R "$SUDO_USER:$(id -gn "$SUDO_USER")" "$USER_HOME/.kube"
+    chmod 600 "$USER_KUBE"
+    echo "Shared kubeconfig with $SUDO_USER ($USER_KUBE → k3d-$CLUSTER_NAME)."
+  fi
+fi
+
+# Step 3: Namespace. Postgres is applied by the overlay in step 6 (after certs).
+echo "[3/8] Installing namespace..."
 kubectl apply -f infrastructure/kustomize/infra/namespace.yaml
 
-# Step 4: TLS cert generation. All infra services use TLS (server certs);
+# Step 4: Persistent data volumes (TKT-071). These PVCs live OUTSIDE Tilt
+# management so `tilt down` cannot delete them and dev data survives Tilt
+# cycles and pod restarts. Plain apply (never --force): PVCs must never be
+# force-replaced (that would wipe bound volumes); re-apply of an identical
+# name/namespace/spec is a server-side no-op, so reruns are idempotent.
+echo "[4/8] Applying persistent data volumes..."
+kubectl apply -k infrastructure/kustomize/data
+
+# Step 5: TLS cert generation. All infra services use TLS (server certs);
 # with --mtls each service also gets a client cert for mutual auth.
-echo "[4/7] Generating TLS certificates..."
+echo "[5/8] Generating TLS certificates..."
 MTLS="$MTLS" bash "${SCRIPT_DIR}/generate-certs.sh" ${MTLS:+"--mtls"}
 
-# Step 5: Core infra overlay (valkey, nats, openbao).
+# Step 6: Core infra overlay (valkey, nats, openbao).
 # --force: needed when migrating from Helm or when live objects were created
 # by a prior kustomize run with different transforms.
-echo "[5/7] Applying infra overlay..."
+echo "[6/8] Applying infra overlay..."
 kubectl apply -k infrastructure/kustomize/overlays/infra --force
 
-# Step 6: Observability stack (loki, tempo, mimir, grafana) — only if requested.
+# Step 7: Observability stack (loki, tempo, mimir, grafana) — only if requested.
 if [ "$OBSERVABILITY" = "true" ]; then
-  echo "[6/7] Applying observability stack..."
+  echo "[7/8] Applying observability stack..."
   kubectl apply -k infrastructure/kustomize/infra/observability --force
 fi
 
@@ -221,7 +252,7 @@ if [ "${EUID:-$(id -u)}" -eq 0 ]; then
     fi
   fi
   echo ""
-  echo "[7/7] Handing off to Tilt (mode: $TILT_MODE, user: $INVOKING_USER)..."
+  echo "[8/8] Handing off to Tilt (mode: $TILT_MODE, user: $INVOKING_USER)..."
   echo "Running from $REPO_ROOT: tilt up -- --mode=$TILT_MODE"
   cd "$REPO_ROOT" || exit 1
   if command -v runuser >/dev/null 2>&1; then
@@ -231,7 +262,7 @@ if [ "${EUID:-$(id -u)}" -eq 0 ]; then
   fi
 else
   echo ""
-  echo "[7/7] Handing off to Tilt (mode: $TILT_MODE, user: $(id -un))..."
+  echo "[8/8] Handing off to Tilt (mode: $TILT_MODE, user: $(id -un))..."
   echo "Running from $REPO_ROOT: tilt up -- --mode=$TILT_MODE"
   cd "$REPO_ROOT" || exit 1
   exec tilt up -- --mode="$TILT_MODE"

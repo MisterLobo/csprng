@@ -2,24 +2,13 @@
 # Connects to postgres over TLS using the postgres-tls mounted certs.
 # Access via Tilt port-forward or service clusterIP:80.
 #
+# Storage (TKT-071): the `pgadmin-data` PVC lives in
+# infrastructure/kustomize/data/ (outside Tilt); only the claimName
+# reference below remains here.
+#
 # Auto-login: PGADMIN_REPLACE_SERVERS_ON_STARTUP=true ensures servers.json is
 # reloaded every startup (no duplicates). PGPASS_FILE provides the postgres
 # password so pgadmin can connect without prompting.
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: pgadmin-data
-  namespace: csprng
-  labels:
-    app: pgadmin
-    environment: dev
-spec:
-  accessModes:
-    - ReadWriteOnce
-  resources:
-    requests:
-      storage: 128Mi
----
 apiVersion: v1
 kind: Secret
 metadata:

@@ -1,21 +1,9 @@
 # Single-pod Percona Server for PostgreSQL — dev infra.
 # Extensions (pg_tde, pgvector, Apache AGE) are enabled via init SQL.
 # TLS enabled: server cert + key mounted from postgres-tls Secret.
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: postgres-data
-  namespace: csprng
-  labels:
-    environment: dev
-    app: postgres
-spec:
-  accessModes:
-    - ReadWriteOnce
-  resources:
-    requests:
-      storage: 5Gi
----
+# Storage (TKT-071): the `postgres-data` PVC lives in
+# infrastructure/kustomize/data/ (outside Tilt) so `tilt down` cannot
+# delete it; this file keeps only the claimName reference below.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -36,8 +24,8 @@ spec:
         app: postgres
     spec:
       serviceAccountName: default
-      # No init container needed: setup-local.sh generates TLS secrets (step 4)
-      # before applying the infra overlay (step 5), so secrets are guaranteed to
+      # No init container needed: setup-local.sh generates TLS secrets (step 5)
+      # before applying the infra overlay (step 6), so secrets are guaranteed to
       # exist when the pod starts. The TLS handshake failure (alert 40) from
       # busybox wget is a TLS-version/cipher incompatibility with the k3s API
       # server that cannot be worked around in the init container.
