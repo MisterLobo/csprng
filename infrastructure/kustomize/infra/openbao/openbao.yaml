@@ -59,6 +59,26 @@ spec:
         runtime: infra
     spec:
       serviceAccountName: openbao
+      initContainers:
+        # TKT-072 LIVE-PROOF fix (dev-only): fresh PVC has no data/ subdir and
+        # raft/bolt creates files, not parent dirs → FATAL vault.db without
+        # this. Same image (zero new supply chain); runAsUser 0 required
+        # because fresh local-path volume root is root-owned vs runtime uid
+        # 100. Runs on every pod (re)creation; in-place restarts persist dirs.
+        - name: openbao-init-dirs
+          image: openbao/openbao:2.6.2
+          imagePullPolicy: IfNotPresent
+          command:
+            [
+              'sh',
+              '-c',
+              'mkdir -p /openbao/data /openbao/unseal && chown -R 100:1000 /openbao/data /openbao/unseal',
+            ]
+          volumeMounts:
+            - name: openbao-data
+              mountPath: /openbao
+          securityContext:
+            runAsUser: 0
       containers:
         - name: openbao
           image: openbao/openbao:2.6.2
