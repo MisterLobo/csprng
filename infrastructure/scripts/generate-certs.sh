@@ -32,9 +32,11 @@ while [ $# -gt 0 ]; do
 done
 set -- "${remaining[@]}"
 
-# Default services if none specified
+# Default services if none specified (temporal pair included: server mounts
+# temporal-tls, nginx sidecar mounts temporal-frontend-tls — without these
+# temporal-0 never starts and the headless Service has no endpoints).
 if [ -z "$SERVICES" ]; then
-  SERVICES="postgres nats valkey openbao"
+  SERVICES="postgres nats valkey openbao temporal temporal-frontend"
 else
   # Convert comma-separated to space-separated
   SERVICES="${SERVICES//,/ }"
@@ -44,6 +46,15 @@ echo "[certgen] MTLS mode: $MTLS"
 echo "[certgen] CERTS_DIR=$CERTS_DIR"
 
 mkdir -p "$CERTS_DIR"
+
+# Certs should only be generated once; skip generation if they already exist in output dir.
+if [ -f "$CERTS_OUT_DIR/dev-ca.crt" ] && [ -f "$CERTS_DIR/ca.crt" ]; then
+  echo "[certgen] Certs already exist in $CERTS_OUT_DIR; skipping generation."
+  SKIP_GENERATION=true
+else
+  echo "[certgen] No existing certs found; generating new dev CA + service certs..."
+  SKIP_GENERATION=false
+fi
 
 # Cleanup on normal exit only — preserves certs for debugging on failure
 failed=0
@@ -59,19 +70,32 @@ trap 'failed=$?; cleanup_on_exit' EXIT
 # ---------------------------------------------------------------------------
 # CA
 # ---------------------------------------------------------------------------
-echo "[certgen] Generating dev CA..."
-openssl genrsa -out "$CERTS_DIR/ca.key" 2048
-openssl req -x509 -new -nodes -sha256 \
-    -key "$CERTS_DIR/ca.key" \
-    -out "$CERTS_DIR/ca.crt" \
-    -subj "/CN=csprng-dev-CA" \
-    -days 365
+if [ "$SKIP_GENERATION" = false ]; then
+  echo "[certgen] Generating dev CA..."
+  openssl genrsa -out "$CERTS_DIR/ca.key" 2048
+  openssl req -x509 -new -nodes -sha256 \
+      -key "$CERTS_DIR/ca.key" \
+      -out "$CERTS_DIR/ca.crt" \
+      -subj "/CN=csprng-dev-CA" \
+      -days 365
+fi
+
+if [ "$SKIP_GENERATION" = true ]; then
+  echo "[certgen] Restoring existing certs from $CERTS_OUT_DIR to $CERTS_DIR for apply/export..."
+  cp "$CERTS_OUT_DIR/dev-ca.crt" "$CERTS_DIR/ca.crt"
+  for service in $SERVICES; do
+    [ -f "$CERTS_OUT_DIR/${service}.crt" ] && cp "$CERTS_OUT_DIR/${service}.crt" "$CERTS_DIR/${service}.crt"
+    [ -f "$CERTS_OUT_DIR/${service}.key" ] && cp "$CERTS_OUT_DIR/${service}.key" "$CERTS_DIR/${service}.key"
+  done
+fi
 
 # ---------------------------------------------------------------------------
 # Per-service server + optional client certs.
-# openbao is excluded — it uses -dev-tls which auto-generates its own CA/certs.
+# Includes openbao — CA-signed openbao.crt/openbao.key (+ ca.crt) mount at
+# /tls via the openbao-tls Secret for the raft listener (TKT-072).
 OPENSSL_EXT_FILE="$CERTS_DIR/openssl-exts.cnf"
 
+if [ "$SKIP_GENERATION" = false ]; then
 for service in $SERVICES; do
     echo "[certgen] Generating $service server cert..."
 
@@ -114,7 +138,8 @@ EOF
             -extfile "$OPENSSL_EXT_FILE" \
             -extensions v3_san
     fi
-done
+  done
+fi
 
 # ---------------------------------------------------------------------------
 # Apply to k8s
@@ -130,7 +155,7 @@ kubectl create secret generic tls-ca \
     --dry-run=client -o yaml | kubectl apply -f - || true
 
 # Per-service secrets: server cert + key (+ client cert/key + CA if mTLS).
-# openbao excluded — uses -dev-tls auto-generated certs.
+# Covers openbao-tls (openbao.crt/openbao.key/ca.crt) like postgres/nats/valkey.
 # Use `generic` type (not `tls`) since TLS type only accepts tls.crt + tls.key.
 # || true: secret may already exist from a prior run; apply is idempotent.
 for service in $SERVICES; do
@@ -160,6 +185,20 @@ for service in $SERVICES; do
     echo "[certgen]   ${service}-tls secret applied"
 done
 
+# Temporal server reads /tls/tls.crt + /tls/tls.key (not temporal.crt/key),
+# so remap the generated cert onto the expected key names. Guarded: skipped
+# when temporal was excluded via an explicit --services list.
+if [ -f "$CERTS_DIR/temporal.crt" ]; then
+    echo "[certgen]   Remapping temporal-tls to tls.crt/tls.key..."
+    kubectl create secret generic "temporal-tls" \
+        --namespace="$NAMESPACE" \
+        --from-file=tls.crt="$CERTS_DIR/temporal.crt" \
+        --from-file=tls.key="$CERTS_DIR/temporal.key" \
+        --from-file=ca.crt="$CERTS_DIR/ca.crt" \
+        --dry-run=client -o yaml | kubectl apply -f - || true
+    echo "[certgen]   temporal-tls secret remapped"
+fi
+
 echo "[certgen] Done — TLS secrets created in namespace $NAMESPACE (MTLS=$MTLS)"
 
 # ---------------------------------------------------------------------------
@@ -177,7 +216,7 @@ for service in $SERVICES; do
     cp "$CERTS_DIR/${service}.key" "$CERTS_OUT_DIR/${service}.key"
 done
 
-# openbao uses -dev-tls (auto-generated certs), not our CA — skip its certs.
+# All SERVICES (incl. openbao) use the CA above — no per-service skips.
 
 echo "[certgen] Exported dev CA to $CERTS_OUT_DIR/dev-ca.crt"
 echo "[certgen] Exported service certs to $CERTS_OUT_DIR/"

@@ -137,7 +137,7 @@ echo
 
 # Step 1: Ensure k3d cluster with local registry — reuse a healthy existing
 # cluster (skip), delete + create only with --recreate.
-echo "[1/8] Ensuring k3d cluster..."
+echo "[1/9] Ensuring k3d cluster..."
 create_cluster() {
   k3d cluster create "$CLUSTER_NAME" \
     --registry-create "$REGISTRY_NAME" \
@@ -162,7 +162,7 @@ else
 fi
 
 # Step 2: Wait for cluster
-echo "[2/8] Waiting for cluster to be ready..."
+echo "[2/9] Waiting for cluster to be ready..."
 sleep 5
 kubectl cluster-info
 
@@ -190,7 +190,7 @@ if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
 fi
 
 # Step 3: Namespace. Postgres is applied by the overlay in step 6 (after certs).
-echo "[3/8] Installing namespace..."
+echo "[3/9] Installing namespace..."
 kubectl apply -f infrastructure/kustomize/infra/namespace.yaml
 
 # Step 4: Persistent data volumes (TKT-071). These PVCs live OUTSIDE Tilt
@@ -198,27 +198,75 @@ kubectl apply -f infrastructure/kustomize/infra/namespace.yaml
 # cycles and pod restarts. Plain apply (never --force): PVCs must never be
 # force-replaced (that would wipe bound volumes); re-apply of an identical
 # name/namespace/spec is a server-side no-op, so reruns are idempotent.
-echo "[4/8] Applying persistent data volumes..."
+echo "[4/9] Applying persistent data volumes..."
 kubectl apply -k infrastructure/kustomize/data
 
 # Step 5: TLS cert generation. All infra services use TLS (server certs);
 # with --mtls each service also gets a client cert for mutual auth.
-echo "[5/8] Generating TLS certificates..."
+echo "[5/9] Generating TLS certificates..."
 MTLS="$MTLS" bash "${SCRIPT_DIR}/generate-certs.sh" ${MTLS:+"--mtls"}
 
 # Step 6: Core infra overlay (valkey, nats, openbao).
 # --force: needed when migrating from Helm or when live objects were created
 # by a prior kustomize run with different transforms.
-echo "[6/8] Applying infra overlay..."
+echo "[6/9] Applying infra overlay..."
 kubectl apply -k infrastructure/kustomize/overlays/infra --force
 
 # Step 7: Observability stack (loki, tempo, mimir, grafana) — only if requested.
 if [ "$OBSERVABILITY" = "true" ]; then
-  echo "[7/8] Applying observability stack..."
+  echo "[7/9] Applying observability stack..."
   kubectl apply -k infrastructure/kustomize/infra/observability --force
 fi
 
-# Step 7: Hand off to Tilt. Tilt UI shows live status for all infra workloads —
+# Step 8: OpenBao root-token handoff (TKT-072). The openbao-init sidecar
+# generates the root token exactly once (uninitialized branch) and stores it
+# in Secret `openbao-init`; copy it into apps/core/.env as OPENBAO_TOKEN so
+# native-dev can reach OpenBao. The token is never printed.
+# Reruns overwrite the line unconditionally; all other lines stay byte-identical.
+echo "[8/9] Fetching OpenBao root token..."
+if ! kubectl wait --namespace=csprng --for=condition=ready pod -l app=openbao --timeout=180s >/dev/null 2>&1; then
+  echo "Warning: openbao pod not Ready within 180s (still initing/sealed?); continuing to Secret poll..." >&2
+fi
+OPENBAO_SECRET_OK="false"
+OPENBAO_POLLS=0
+while [ "$OPENBAO_POLLS" -lt 24 ]; do
+  if kubectl get secret openbao-init --namespace=csprng >/dev/null 2>&1; then
+    OPENBAO_SECRET_OK="true"
+    break
+  fi
+  OPENBAO_POLLS=$((OPENBAO_POLLS + 1))
+  sleep 5
+done
+if [ "$OPENBAO_SECRET_OK" != "true" ]; then
+  echo "Error: Secret 'openbao-init' did not appear within 120s." >&2
+  echo "Inspect the init sidecar: kubectl logs --namespace=csprng -l app=openbao -c openbao-init" >&2
+  exit 1
+fi
+OPENBAO_TOKEN="$(kubectl get secret openbao-init --namespace=csprng -o 'jsonpath={.data.root_token}' | base64 -d)"
+if [ -z "$OPENBAO_TOKEN" ]; then
+  echo "Error: Secret 'openbao-init' contains an empty root_token." >&2
+  exit 1
+fi
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+if [ ! -d "$REPO_ROOT/apps/core" ]; then
+  echo "Error: $REPO_ROOT/apps/core not found; cannot write .env." >&2
+  exit 1
+fi
+CORE_ENV="$REPO_ROOT/apps/core/.env"
+[ -f "$CORE_ENV" ] || touch "$CORE_ENV"
+OPENBAO_ENV_TMP="$(mktemp)"
+awk -v token="$OPENBAO_TOKEN" '
+  BEGIN { done = 0 }
+  /^OPENBAO_TOKEN=/ { if (!done) { print "OPENBAO_TOKEN=" token; done = 1 } next }
+  { print }
+  END { if (!done) print "OPENBAO_TOKEN=" token }
+' "$CORE_ENV" > "$OPENBAO_ENV_TMP"
+mv "$OPENBAO_ENV_TMP" "$CORE_ENV"
+chmod 600 "$CORE_ENV"
+unset OPENBAO_TOKEN
+echo "OpenBao root token written to apps/core/.env (OPENBAO_TOKEN set, file mode 600)."
+
+# Step 9: Hand off to Tilt. Tilt UI shows live status for all infra workloads —
 # no need to wait sequentially here. Tilt blocks by design so it replaces this
 # script via exec. Tilt must never run as root: under sudo it is re-executed
 # as the invoking user ($SUDO_USER).
@@ -252,7 +300,7 @@ if [ "${EUID:-$(id -u)}" -eq 0 ]; then
     fi
   fi
   echo ""
-  echo "[8/8] Handing off to Tilt (mode: $TILT_MODE, user: $INVOKING_USER)..."
+  echo "[9/9] Handing off to Tilt (mode: $TILT_MODE, user: $INVOKING_USER)..."
   echo "Running from $REPO_ROOT: tilt up -- --mode=$TILT_MODE"
   cd "$REPO_ROOT" || exit 1
   if command -v runuser >/dev/null 2>&1; then
@@ -262,7 +310,7 @@ if [ "${EUID:-$(id -u)}" -eq 0 ]; then
   fi
 else
   echo ""
-  echo "[8/8] Handing off to Tilt (mode: $TILT_MODE, user: $(id -un))..."
+  echo "[9/9] Handing off to Tilt (mode: $TILT_MODE, user: $(id -un))..."
   echo "Running from $REPO_ROOT: tilt up -- --mode=$TILT_MODE"
   cd "$REPO_ROOT" || exit 1
   exec tilt up -- --mode="$TILT_MODE"
