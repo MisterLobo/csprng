@@ -291,6 +291,10 @@ type httpRequest interface {
 }
 
 func doHTTPRequest(req *http.Request) (*http.Response, error) {
-	client := &http.Client{Timeout: 5 * time.Second}
+	// OPENBAO_CACERT (when set) trusts the dev CA; unset keeps system roots.
+	client, err := config.OpenBaoHTTPClient(5 * time.Second)
+	if err != nil {
+		return nil, err
+	}
 	return client.Do(req)
 }

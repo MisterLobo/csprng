@@ -2,10 +2,13 @@ package provision
 
 import (
 	"context"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -565,5 +568,69 @@ func TestUpdateTenantsConnectFailure(t *testing.T) {
 		t.Error("expected connect error for unreachable DB")
 	} else if !strings.Contains(err.Error(), "connect") {
 		t.Errorf("error should mention connect: %v", err)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// TKT-072 OPENBAO_CACERT (httptest TLS only, no live OpenBao)
+// ---------------------------------------------------------------------------
+
+// writeTestCAFile PEM-encodes the test server's certificate to a temp file,
+// mimicking OPENBAO_CACERT pointing at the dev CA.
+func writeTestCAFile(t *testing.T, srv *httptest.Server) string {
+	t.Helper()
+	cert := srv.Certificate()
+	if cert == nil {
+		t.Fatal("test TLS server has no certificate")
+	}
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})
+	path := filepath.Join(t.TempDir(), "ca.crt")
+	if err := os.WriteFile(path, pemBytes, 0644); err != nil {
+		t.Fatalf("write CA file: %v", err)
+	}
+	return path
+}
+
+func TestProvisionOpenBaoTransitTLSWithCACert(t *testing.T) {
+	t.Setenv("OPENBAO_TOKEN", "test-token")
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Vault-Token") != "test-token" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	t.Setenv("OPENBAO_CACERT", writeTestCAFile(t, srv))
+	if err := provisionOpenBaoTransit(srv.URL, "acme"); err != nil {
+		t.Errorf("TLS server with OPENBAO_CACERT should succeed: %v", err)
+	}
+}
+
+func TestProvisionOpenBaoTransitTLSWithoutCACertFails(t *testing.T) {
+	t.Setenv("OPENBAO_TOKEN", "test-token")
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	// Unset/empty keeps system roots, which do not trust the test CA:
+	// the handshake must abort (the TKT-072 live failure mode).
+	t.Setenv("OPENBAO_CACERT", "")
+	err := provisionOpenBaoTransit(srv.URL, "acme")
+	if err == nil {
+		t.Fatal("expected TLS failure without OPENBAO_CACERT")
+	}
+	if !strings.Contains(err.Error(), "openbao unreachable") {
+		t.Errorf("TLS handshake failure should surface as unreachable, got: %v", err)
+	}
+}
+
+func TestProvisionOpenBaoTransitBadCACertIsError(t *testing.T) {
+	t.Setenv("OPENBAO_TOKEN", "test-token")
+	t.Setenv("OPENBAO_CACERT", filepath.Join(t.TempDir(), "missing.crt"))
+	if err := provisionOpenBaoTransit("https://localhost:8200", "acme"); err == nil {
+		t.Error("expected error for unreadable OPENBAO_CACERT")
 	}
 }

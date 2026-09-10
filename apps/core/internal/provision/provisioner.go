@@ -26,6 +26,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/valyala/fasthttp"
+
+	"github.com/csprng/core/internal/config"
 )
 
 var slugRegex = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$|^[a-z0-9]$`)
@@ -272,7 +274,11 @@ func provisionOpenBaoTransit(addr, slug string) error {
 		return fmt.Errorf("OPENBAO_TOKEN environment variable not set")
 	}
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	// OPENBAO_CACERT (when set) trusts the dev CA; unset keeps system roots.
+	client, err := config.OpenBaoHTTPClient(10 * time.Second)
+	if err != nil {
+		return err
+	}
 
 	// Mount-enable step: ensure the per-slug transit mount exists before
 	// touching keys. Slug was already validated by the caller (ValidateSlug
