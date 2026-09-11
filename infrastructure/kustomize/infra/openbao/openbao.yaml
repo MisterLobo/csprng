@@ -98,9 +98,10 @@ spec:
               value: /tls/ca.crt
             - name: VAULT_LICENSE
               value: ''
-          args:
-            - server
-            - -config=/openbao/config/config.hcl
+          command:
+            - 'vault'
+            - 'server'
+            - '-config=/openbao/config/config.hcl'
           securityContext:
             capabilities:
               add: ['IPC_LOCK']
