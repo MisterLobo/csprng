@@ -182,6 +182,7 @@ spec:
               }
               while true; do
                 STATUS_JSON=$(bao status -format=json 2>/dev/null || true)
+                # Redacted: status JSON carries no key material, but never dump raw JSON unquoted (collapses newlines and masks pretty-print bugs).
                 INIT_VAL=unknown
                 SEALED_VAL=unknown
                 if [ -n "$STATUS_JSON" ]; then
@@ -218,8 +219,16 @@ spec:
                   fi
                   echo "[init] key file absent; initializing in-sidecar..."
                   INIT_JSON=$(bao operator init -key-shares=1 -key-threshold=1 -format=json 2>/dev/null || true)
-                  UNSEAL_KEY=$(printf '%s' "$INIT_JSON" | sed -n 's/.*"unseal_keys_b64"[[:space:]]*:[[:space:]]*\["\([^"]*\)".*/\1/p')
-                  ROOT_TOKEN=$(printf '%s' "$INIT_JSON" | sed -n 's/.*"root_token"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+                  # Newline-agnostic parse: `bao operator init -format=json` pretty-prints
+                  # "unseal_keys_b64": [\n  "..."\n], so flatten newlines before sed.
+                  # Busybox-only (sh, tr, sed, wc); no jq/python/curl in openbao:2.6.2.
+                  INIT_FLAT=$(printf '%s' "${INIT_JSON:-}" | tr '\n' ' ')
+                  UNSEAL_KEY=$(printf '%s' "$INIT_FLAT" | sed -n 's/.*"unseal_keys_b64"[[:space:]]*:[[:space:]]*\[[[:space:]]*"\([^"]*\)".*/\1/p')
+                  ROOT_TOKEN=$(printf '%s' "$INIT_FLAT" | sed -n 's/.*"root_token"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+                  INIT_FLAT=""
+                  # Never echo key material: length-only presence checks.
+                  if [ -n "${UNSEAL_KEY:-}" ]; then echo "[init] unseal key parsed (bytes $(printf '%s' "$UNSEAL_KEY" | wc -c))"; else echo "[init] unseal key parse FAILED"; fi
+                  if [ -n "${ROOT_TOKEN:-}" ]; then echo "[init] root token parsed (bytes $(printf '%s' "$ROOT_TOKEN" | wc -c))"; else echo "[init] root token parse FAILED"; fi
                   INIT_JSON=""
                   if [ -z "${UNSEAL_KEY:-}" ] || [ -z "${ROOT_TOKEN:-}" ]; then
                     echo "[init] ERROR: init output parse failed; keys NOT stored; retrying"
