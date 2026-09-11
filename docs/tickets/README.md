@@ -67,3 +67,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-060](TKT-060-ai-http-grpc-server.md)               | AI HTTP+gRPC server                                                      | feature  | architecture, backend           | done        |
 | [TKT-061](TKT-061-ops-http-grpc-server.md)              | Ops HTTP+gRPC server                                                     | feature  | architecture, backend           | draft       |
 | [TKT-062](TKT-062-ai-grpc-server-coverage.md)           | AI server grpc_server.py coverage improvement                            | patch    | backend, testing                | open        |
+| [TKT-073](TKT-073-production-openbao-deployment.md)     | Production OpenBao deployment — CMD override for prod mode               | feature  | devops, production, openbao     | done        |
