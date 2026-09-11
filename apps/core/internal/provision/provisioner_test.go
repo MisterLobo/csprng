@@ -501,6 +501,53 @@ func TestProvisionOpenBaoMountSealed(t *testing.T) {
 	}
 }
 
+func TestProvisionOpenBaoMountUninitialized(t *testing.T) {
+	t.Setenv("OPENBAO_TOKEN", "test-token")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/v1/sys/mounts/") {
+			w.WriteHeader(http.StatusNotImplemented)
+			_, _ = w.Write([]byte(`{"errors":["Vault is not initialized"]}`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	err := provisionOpenBaoTransit(srv.URL, "acme")
+	if err == nil {
+		t.Fatal("expected uninitialized error on mount 501")
+	}
+	if !strings.Contains(err.Error(), "openbao uninitialized") {
+		t.Errorf("mount 501 not-initialized body should map to uninitialized error, got: %v", err)
+	}
+}
+
+func TestProvisionOpenBaoMountBadRequestOtherIsError(t *testing.T) {
+	t.Setenv("OPENBAO_TOKEN", "test-token")
+	var keyGets int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/v1/sys/mounts/") {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"errors":["permission denied"]}`))
+			return
+		}
+		keyGets++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	err := provisionOpenBaoTransit(srv.URL, "acme")
+	if err == nil {
+		t.Fatal("expected error on mount 400 with non-idempotent body (must not be swallowed)")
+	}
+	if !strings.Contains(err.Error(), "unexpected response") {
+		t.Errorf("mount 400 with other body should surface classifyOpenBaoFailure error, got: %v", err)
+	}
+	if keyGets != 0 {
+		t.Errorf("mount failure must short-circuit before key check, key GETs = %d", keyGets)
+	}
+}
+
 func TestProvisionOpenBaoMountUnreachable(t *testing.T) {
 	t.Setenv("OPENBAO_TOKEN", "test-token")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
