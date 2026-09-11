@@ -32,7 +32,7 @@ data:
     cluster_addr  = "https://127.0.0.1:8201"
     api_addr      = "https://127.0.0.1:8200"
     disable_mlock = true
-    ui            = false
+    ui            = true
 ---
 # TKT-072 single-actor (file-based custody, dev-only): NO K8s Secret, NO RBAC —
 # the pod makes zero K8s API calls. Unseal key + root token live in the key
