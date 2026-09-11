@@ -101,6 +101,9 @@ spec:
           args:
             - server
             - -config=/openbao/config/config.hcl
+          securityContext:
+            capabilities:
+              add: ['IPC_LOCK']
           ports:
             - containerPort: 8200
               name: https
