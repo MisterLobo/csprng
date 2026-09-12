@@ -22,6 +22,17 @@ governor = { version = "0.6", features = ["std"] }
 reqwest = { version = "0.12", features = ["json"] }
 tower-http = { version = "0.6", features = ["trace"] }
 
+# OPAQUE PAKE server (TKT-070 Phase 2 spike).
+# Pins mirror the Serenity WASM client's bundled core
+# (serenity-kit/opaque Cargo.toml: opaque-ke 4.0.0 + argon2 0.5,
+# Ristretto255 default) so server message shapes interoperate.
+opaque-ke = { version = "4.0.0", features = ["argon2"] }
+argon2 = "0.5"
+rand = "0.8"
+sha2 = "0.10"
+hmac = "0.12"
+zeroize = "1"
+
 # gRPC (tonic)
 tonic = { version = "0.14", features = ["transport"] }
 tonic-prost = "0.14"

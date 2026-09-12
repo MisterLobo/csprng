@@ -18,8 +18,10 @@ use loco_rs::{
 use tracing::info;
 
 mod app;
+mod auth;
 mod controllers;
 mod grpc;
+mod token;
 
 use app::App;
 use grpc::build_grpc_services;
