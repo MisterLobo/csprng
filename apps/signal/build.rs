@@ -7,6 +7,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR not set");
     let proto_root = std::path::Path::new(&manifest_dir).join("../../proto");
     let signal_proto = proto_root.join("csprng/signal/v1/signal.proto");
+    let opaque_proto = proto_root.join("csprng/signal/v1/opaque.proto");
     let health_proto = proto_root.join("grpc/health/v1/health.proto");
 
     // descriptor.bin stays a per-build artifact in Cargo OUT_DIR (gitignored
@@ -22,10 +23,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build_server(true)
         .build_client(true)
         .file_descriptor_set_path(&descriptor)
-        .compile_protos(&[signal_proto.clone(), health_proto.clone()], &[proto_root])?;
+        .compile_protos(
+            &[
+                signal_proto.clone(),
+                opaque_proto.clone(),
+                health_proto.clone(),
+            ],
+            &[proto_root],
+        )?;
 
     // Re-run codegen only when the shared contracts change.
     println!("cargo:rerun-if-changed={}", signal_proto.display());
+    println!("cargo:rerun-if-changed={}", opaque_proto.display());
     println!("cargo:rerun-if-changed={}", health_proto.display());
     Ok(())
 }

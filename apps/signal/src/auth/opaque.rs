@@ -36,6 +36,7 @@
 use std::collections::HashMap;
 use std::fmt;
 
+#[cfg(test)]
 use argon2::{Algorithm, Argon2, ParamsBuilder, Version};
 use opaque_ke::{
     CipherSuite, CredentialFinalization, CredentialRequest, RegistrationRequest,
@@ -46,12 +47,18 @@ use rand::rngs::OsRng;
 
 /// Argon2id memory cost (KiB) mirrored from the Serenity client default
 /// (`memory-constrained`: 2^16). Named here for compatibility; evaluated
-/// client-side only, never by the server.
-pub const CLIENT_KSF_M_COST_KIB: u32 = 65536;
-/// Argon2id time cost mirrored from the Serenity client default.
-pub const CLIENT_KSF_T_COST: u32 = 3;
-/// Argon2id parallelism mirrored from the Serenity client default.
-pub const CLIENT_KSF_P_COST: u32 = 4;
+/// client-side only, never by the server. Test-only: the server names the
+/// type ([`ClientKsf`]) and never constructs these params outside tests.
+#[cfg(test)]
+pub(crate) const CLIENT_KSF_M_COST_KIB: u32 = 65536;
+/// Argon2id time cost mirrored from the Serenity client default (test-only;
+/// see [`CLIENT_KSF_M_COST_KIB`]).
+#[cfg(test)]
+pub(crate) const CLIENT_KSF_T_COST: u32 = 3;
+/// Argon2id parallelism mirrored from the Serenity client default (test-only;
+/// see [`CLIENT_KSF_M_COST_KIB`]).
+#[cfg(test)]
+pub(crate) const CLIENT_KSF_P_COST: u32 = 4;
 
 /// Key-stretching function naming the client's Argon2id configuration.
 ///
@@ -67,8 +74,10 @@ pub type ClientKsf = opaque_ke::argon2::Argon2<'static>;
 /// Build the client KSF with the mirrored Serenity `memory-constrained`
 /// parameters (m = 2^16 KiB, t = 3, p = 4, Argon2id v0x13).
 ///
-/// Used by tests acting as the WASM client; server paths never call it.
-pub fn client_ksf_memory_constrained() -> Result<ClientKsf, AuthError> {
+/// Test-only: used by tests acting as the WASM client; server paths never
+/// call it (the KSF is evaluated client-side only).
+#[cfg(test)]
+pub(crate) fn client_ksf_memory_constrained() -> Result<ClientKsf, AuthError> {
     let mut builder = ParamsBuilder::default();
     builder.m_cost(CLIENT_KSF_M_COST_KIB);
     builder.t_cost(CLIENT_KSF_T_COST);
@@ -122,7 +131,8 @@ pub type LoginAttemptId = [u8; 16];
 const MAX_PENDING_LOGINS: usize = 1024;
 
 /// Maximum accepted `sub` length in bytes (stable opaque identifier).
-const MAX_SUB_LEN: usize = 256;
+/// Shared with the RPC layer so pre-dial validation matches store bounds.
+pub(crate) const MAX_SUB_LEN: usize = 256;
 
 /// Ephemeral in-memory OPAQUE verifier store (spike only).
 ///
@@ -203,14 +213,30 @@ impl VerifierStore {
         request: &[u8],
     ) -> Result<(LoginAttemptId, Vec<u8>), AuthError> {
         Self::check_sub(sub)?;
+        let record = self.records.get(sub).cloned();
+        self.login_start_with_record(sub, request, record.as_deref())
+    }
+
+    /// Login step 1 against an explicitly-supplied record (A-narrow
+    /// remote-read path: the record was fetched from Core via the narrow
+    /// Signal→Core RPC instead of the local spike store).
+    ///
+    /// `record` is `None` for unknown `sub` (constant-time dummy path) or
+    /// `Some` fetched/stored bytes; corrupt bytes map to the generic denial.
+    /// No logic fork: [`Self::login_start`] delegates here.
+    pub fn login_start_with_record(
+        &mut self,
+        sub: &str,
+        request: &[u8],
+        record: Option<&[u8]>,
+    ) -> Result<(LoginAttemptId, Vec<u8>), AuthError> {
+        Self::check_sub(sub)?;
         if self.pending.len() >= MAX_PENDING_LOGINS {
             return Err(AuthError::Failed);
         }
         let req = CredentialRequest::<SignalSuite>::deserialize(request)
             .map_err(|_| AuthError::Failed)?;
-        let record = self
-            .records
-            .get(sub)
+        let record = record
             .and_then(|bytes| ServerRegistration::<SignalSuite>::deserialize(bytes).ok());
         let result = ServerLogin::start(
             &mut OsRng,

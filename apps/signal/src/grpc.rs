@@ -16,10 +16,13 @@ pub mod signal {
 
 use signal::{
     signal_server::{Signal, SignalServer},
+    opaque_auth_service_server::OpaqueAuthServiceServer,
     EnrichRequest, EnrichResponse, GraphQueryRequest, GraphQueryResponse,
     HealthCheckRequest as SignalHealthCheckRequest, HealthCheckResponse as SignalHealthCheckResponse,
     EnrichedEntity, GraphResult,
 };
+
+use crate::auth::service::OpaqueAuthService;
 
 /// Signal service implementation for relation graph operations.
 #[derive(Debug, Clone)]
@@ -93,4 +96,11 @@ pub fn build_grpc_services() -> (HealthReporter, tonic_health::pb::health_server
     let signal_service = SignalService;
     
     (health_reporter, health_service, SignalServer::new(signal_service))
+}
+
+/// Build the OPAQUE PAKE service (TKT-070 Phase 2): thin handlers over the
+/// existing `auth::opaque` + `token` logic. Served mesh-internally beside
+/// `Signal`; the Gateway dials it in Phase 3.
+pub fn build_opaque_service() -> OpaqueAuthServiceServer<OpaqueAuthService> {
+    OpaqueAuthServiceServer::new(OpaqueAuthService::new())
 }

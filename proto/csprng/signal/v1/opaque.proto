@@ -1,0 +1,141 @@
+syntax = "proto3";
+
+package csprng.signal.v1;
+
+// OPAQUE PAKE RPC (TKT-070 Phase 2: Signal performs PAKE, Core mints JWTs).
+//
+// Ownership (Repair R1): Signal runs OPAQUE enrollment/login verification
+// with WASM clients (via the Gateway proxy) and issues a short-lived
+// assertion on success; Core validates the assertion and owns JWT
+// mint/validate/revoke plus tenancy/role derivation (Repair R3). The Gateway
+// dials this service mesh-internally (Phase 3 owns the proxy); Web talks to
+// the Gateway only. Signal exposes this surface via RPC only — never public
+// HTTP (Repair R2: no `/api/v1/auth/*` on Signal).
+//
+// Wire (ADR-017 §1 evidence for this slice): every Serenity PAKE message
+// crosses as `bytes` carrying the raw `opaque-ke` serialization
+// (Ristretto255 default suite, Argon2id params mirrored client-side). The
+// Serenity WASM client base64-encodes at the JS boundary; the Gateway
+// decodes base64 at its edge (Phase 3) and dials these RPCs with raw bytes.
+// Signal never sees base64 text and never sees credential secrets: no
+// credential-secret field may ever be added here — only OPAQUE proof/record
+// bytes cross the wire (auth.md §2, privacy-ux.md §3).
+//
+// Denials: every semantic denial (unknown `sub`, malformed messages, failed
+// proofs, replayed logins, duplicate enrollments) maps to UNAUTHENTICATED
+// with the single generic message "Authentication failed" — no enumeration
+// oracle (privacy-ux.md §9). Unknown-`sub` logins still return a well-formed
+// `StartLoginResponse` (crate constant-time dummy-record path); only the
+// proof can never verify. Remote record-store failures map to UNAVAILABLE
+// (fail closed, never mocked).
+service OpaqueAuthService {
+  // Salt-serve (public info): serve the server's long-term public key — the
+  // public salt-equivalent the client fetches before deriving locally.
+  rpc GetPublicInfo(GetPublicInfoRequest) returns (GetPublicInfoResponse);
+
+  // Enrollment step 1: turn a registration request into a registration
+  // response. Duplicate enrollment maps to the generic denial.
+  rpc StartRegistration(StartRegistrationRequest) returns (StartRegistrationResponse);
+
+  // Enrollment step 2: store the uploaded record (Argon2id-derived verifier
+  // envelope; useless without the client's secret).
+  rpc FinishRegistration(FinishRegistrationRequest) returns (FinishRegistrationResponse);
+
+  // Login step 1 (proof-verify side): verify the credential request and
+  // return a one-shot attempt id plus the credential response.
+  rpc StartLogin(StartLoginRequest) returns (StartLoginResponse);
+
+  // Login step 2: check the client's finalization against the pending state
+  // and issue the short-lived HMAC-bytes assertion (`src/token.rs`
+  // envelope, NOT a JWT) on success. The attempt is consumed whether
+  // verification succeeds or fails, so replays are rejected. The asserted
+  // `sub` is bound server-side to the `StartLogin` caller — the request
+  // carries no `sub`, so a proven session cannot mint for another `sub`.
+  rpc FinishLogin(FinishLoginRequest) returns (FinishLoginResponse);
+}
+
+message GetPublicInfoRequest {}
+
+message GetPublicInfoResponse {
+  // Server long-term public key bytes (raw serialization).
+  bytes public_info = 1;
+}
+
+message StartRegistrationRequest {
+  // Stable opaque identifier (scoped per ADR-017; 1–256 bytes).
+  string sub = 1;
+  // OPAQUE registration request bytes (raw client serialization).
+  bytes registration_request = 2;
+}
+
+message StartRegistrationResponse {
+  // OPAQUE registration response bytes (raw server serialization).
+  bytes registration_response = 1;
+}
+
+message FinishRegistrationRequest {
+  string sub = 1;
+  // OPAQUE registration upload (record) bytes (raw client serialization).
+  bytes registration_upload = 2;
+}
+
+message FinishRegistrationResponse {}
+
+message StartLoginRequest {
+  string sub = 1;
+  // OPAQUE credential request bytes (raw client serialization).
+  bytes credential_request = 2;
+}
+
+message StartLoginResponse {
+  // One-shot attempt id (16 bytes); consumed by `FinishLogin`.
+  bytes attempt_id = 1;
+  // OPAQUE credential response bytes (raw server serialization).
+  bytes credential_response = 2;
+}
+
+message FinishLoginRequest {
+  // Attempt id from `StartLoginResponse` (16 bytes).
+  bytes attempt_id = 1;
+  // OPAQUE credential finalization bytes (raw client serialization).
+  bytes credential_finalization = 2;
+}
+
+message FinishLoginResponse {
+  // Short-lived assertion bytes (`src/token.rs` HMAC envelope:
+  // `u32 BE len || JSON payload || 32-byte tag`). The Gateway forwards these
+  // bytes to Core `AuthService.ExchangeAssertion`; tenancy/roles are derived
+  // server-side at Core mint time, never read from here.
+  bytes assertion = 1;
+}
+
+// ---------------------------------------------------------------------------
+// OpaqueRecordService — narrow Signal→Core record-read surface (A-narrow
+// model: Signal computes, Core stores; Core resolves sub→tenant→record).
+//
+// Core-backlog: Core implements this service. Signal generates only the
+// client stub to dial it; no server implementation exists in this repo and
+// none may be added here. The request carries `sub` ONLY — never tenancy
+// (Repair R3 derives it server-side at Core mint time).
+//
+// Contract: unknown `sub` returns `found = false` (never NOT_FOUND) so the
+// Signal caller can take its constant-time dummy-record path and unknown /
+// known `sub` timing matches by construction.
+// ---------------------------------------------------------------------------
+
+service OpaqueRecordService {
+  // Narrow read: `sub` in, record bytes out.
+  rpc GetRecord(GetRecordRequest) returns (GetRecordResponse);
+}
+
+message GetRecordRequest {
+  // Stable opaque identifier — the ONLY request input.
+  string sub = 1;
+}
+
+message GetRecordResponse {
+  // Stored OPAQUE record bytes (raw serialization); empty when !found.
+  bytes record = 1;
+  // False for unknown `sub` (never an error code — see contract above).
+  bool found = 2;
+}

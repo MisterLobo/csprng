@@ -133,6 +133,12 @@ impl AssertionIssuer {
     /// Verify an assertion: envelope shape, MAC (constant-time), version,
     /// issuer/audience, lifetime, and `jti` single-use. Returns the `sub` on
     /// success. Successful verification consumes the `jti`.
+    ///
+    /// No in-repo production caller by design: verification of issued
+    /// assertions happens at the Core exchange boundary (Core-backlog), not
+    /// in Signal. Retained as the tested handoff contract, not gated
+    /// `#[cfg(test)]`, so the envelope's verify path cannot rot unnoticed.
+    #[allow(dead_code)]
     pub fn verify(&mut self, bytes: &[u8], now: u64) -> Result<String, TokenError> {
         let payload = self.check_envelope(bytes)?;
         let body: AssertionBody = serde_json::from_slice(payload).map_err(|_| TokenError::Invalid)?;

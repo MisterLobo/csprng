@@ -24,7 +24,9 @@ mod grpc;
 mod token;
 
 use app::App;
-use grpc::build_grpc_services;
+use auth::service::OpaqueAuthService;
+use grpc::{build_grpc_services, build_opaque_service};
+use grpc::signal::opaque_auth_service_server::OpaqueAuthServiceServer;
 use tonic_reflection::server::Builder as ReflectionBuilder;
 
 #[tokio::main]
@@ -57,10 +59,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     // Build gRPC services with health reporter (unchanged behavior).
     let (health_reporter, health_service, signal_service) = build_grpc_services();
+    // OPAQUE PAKE handlers (TKT-070 Phase 2): thin RPC boundary over the
+    // existing auth::opaque + token logic; mesh-internal, Gateway-dialed.
+    let opaque_service = build_opaque_service();
 
     // Set initial health status for services
     health_reporter.set_serving::<grpc::health::health_server::HealthServer<tonic_health::server::HealthService>>().await;
     health_reporter.set_serving::<grpc::signal::signal_server::SignalServer<grpc::SignalService>>().await;
+    health_reporter.set_serving::<OpaqueAuthServiceServer<OpaqueAuthService>>().await;
 
     // Build reflection service for gRPC service discovery (dev only).
     // descriptor.bin is emitted by build.rs into Cargo OUT_DIR (TKT-058).
@@ -79,6 +85,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         tonic::transport::Server::builder()
             .add_service(health_service)
             .add_service(signal_service)
+            .add_service(opaque_service)
             .add_service(reflection_service)
             .serve_with_shutdown(grpc_addr, boot::shutdown_signal())
             .await?;
