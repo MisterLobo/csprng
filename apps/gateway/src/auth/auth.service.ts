@@ -1,0 +1,291 @@
+import {
+  HttpException,
+  HttpStatus,
+  Inject,
+  Injectable,
+  Logger,
+  Optional,
+} from '@nestjs/common';
+import { status } from '@grpc/grpc-js';
+import {
+  AUTH_FORWARD_DEADLINE_MS,
+  BackendError,
+  CORE_AUTH_BACKEND,
+  SIGNAL_AUTH_BACKEND,
+  type BackendCallContext,
+  type CoreAuthBackend,
+  type CoreToken,
+  type SignalAuthBackend,
+} from './backends';
+import type { CallerContext } from '../tenant-journey/jwt-hook';
+import { toAuthEnvelope } from './dto';
+
+/**
+ * Thin auth proxy (TKT-070 Phase 3).
+ *
+ * Proxy-only: no minting, no PAKE, no JWT state. Every leg is a single
+ * backend call with no retry (a failed login must surface, never be
+ * replayed by the proxy — replaying PAKE material risks consuming Signal's
+ * one-shot attempts and masking Core's reuse/revocation signals). No
+ * caching: responses are forwarded and dropped. Logs carry request_id,
+ * route, outcome, latency, and the backend code name only — never subs,
+ * proofs, assertions, or JWTs.
+ */
+
+/** Caller-scoped forward context (request id + optional bearer + deadline). */
+export interface AuthForwardContext {
+  requestId: string;
+  caller: CallerContext;
+  deadlineMs: number;
+}
+
+export function authContext(
+  requestId: string,
+  caller: CallerContext,
+): AuthForwardContext {
+  return { requestId, caller, deadlineMs: AUTH_FORWARD_DEADLINE_MS };
+}
+
+function backendContext(ctx: AuthForwardContext): BackendCallContext {
+  return {
+    requestId: ctx.requestId,
+    bearerToken: ctx.caller.bearerToken,
+    deadlineMs: ctx.deadlineMs,
+  };
+}
+
+@Injectable()
+export class AuthProxyService {
+  private readonly logger = new Logger(AuthProxyService.name);
+
+  constructor(
+    @Optional()
+    @Inject(SIGNAL_AUTH_BACKEND)
+    private readonly signal: SignalAuthBackend | null = null,
+    @Optional()
+    @Inject(CORE_AUTH_BACKEND)
+    private readonly core: CoreAuthBackend | null = null,
+  ) {
+    if (!signal || !core) {
+      this.logger.warn(
+        'Auth backends not fully wired (Signal/Core): ' +
+          'forwards fail with 503 upstream_unavailable until the ' +
+          'OpaqueAuth/AuthService gRPC adapters are registered.',
+      );
+    }
+  }
+
+  private unavailable(
+    route: string,
+    ctx: AuthForwardContext,
+    detail: string,
+  ): never {
+    this.logger.warn(
+      `${route} request_id=${ctx.requestId} outcome=unavailable`,
+    );
+    throw new HttpException(
+      toAuthEnvelope('upstream_unavailable', detail, ctx.requestId),
+      HttpStatus.SERVICE_UNAVAILABLE,
+    );
+  }
+
+  /**
+   * Translate a downstream `BackendError` to a generic upstream HTTP error.
+   * The downstream code + machine detail ride along as `cause` (preserved
+   * distinctly — e.g. Core reuse-vs-revoked stays distinguishable to
+   * downstream observers) while the HTTP body is always generic (no oracle,
+   * no envelope internals echoed).
+   */
+  private translate(
+    route: string,
+    ctx: AuthForwardContext,
+    err: BackendError,
+    latencyMs: number,
+  ): never {
+    const codeName = status[err.grpcCode] ?? String(err.grpcCode);
+    this.logger.warn(
+      `${route} request_id=${ctx.requestId} outcome=backend_error ` +
+        `code=${codeName} latency_ms=${latencyMs}`,
+    );
+    const requestId = ctx.requestId;
+    switch (err.grpcCode) {
+      case status.UNAUTHENTICATED:
+        throw new HttpException(
+          toAuthEnvelope(
+            'invalid_or_expired',
+            'Authentication failed',
+            requestId,
+          ),
+          HttpStatus.UNAUTHORIZED,
+          { cause: err },
+        );
+      case status.INVALID_ARGUMENT:
+        throw new HttpException(
+          toAuthEnvelope('invalid_argument', 'Invalid auth request', requestId),
+          HttpStatus.BAD_REQUEST,
+          { cause: err },
+        );
+      case status.UNAVAILABLE:
+      case status.DEADLINE_EXCEEDED:
+        throw new HttpException(
+          toAuthEnvelope(
+            'upstream_unavailable',
+            'Auth backend unreachable',
+            requestId,
+          ),
+          HttpStatus.SERVICE_UNAVAILABLE,
+          { cause: err },
+        );
+      default:
+        throw new HttpException(
+          toAuthEnvelope('upstream_error', 'Auth backend error', requestId),
+          HttpStatus.BAD_GATEWAY,
+          { cause: err },
+        );
+    }
+  }
+
+  /** Login step 1: `sub` + credential request → Signal `StartLogin` (once). */
+  async loginStart(
+    input: { sub: string; credentialRequest: Buffer },
+    ctx: AuthForwardContext,
+  ): Promise<{ attemptId: Buffer; credentialResponse: Buffer }> {
+    const started = Date.now();
+    this.logger.log(`login.start request_id=${ctx.requestId}`);
+    if (!this.signal) {
+      this.unavailable(
+        'login.start',
+        ctx,
+        'Signal OpaqueAuth backend unreachable (StartLogin): gRPC client not wired',
+      );
+    }
+    try {
+      const out = await (this.signal as SignalAuthBackend).startLogin(
+        input,
+        backendContext(ctx),
+      );
+      this.logger.log(
+        `login.start request_id=${ctx.requestId} outcome=ok ` +
+          `latency_ms=${Date.now() - started}`,
+      );
+      return out;
+    } catch (err) {
+      if (err instanceof BackendError) {
+        this.translate('login.start', ctx, err, Date.now() - started);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Login step 2: `attempt_id` + finalization → Signal `FinishLogin` (once)
+   * → assertion → Core `ExchangeAssertion` (once) → Core JWT. No retry on
+   * either leg: a FinishLogin failure consumes Signal's one-shot attempt,
+   * so replaying it would turn a deterministic denial into a misleading
+   * second error.
+   */
+  async loginFinish(
+    input: { attemptId: Buffer; credentialFinalization: Buffer },
+    ctx: AuthForwardContext,
+  ): Promise<CoreToken> {
+    const started = Date.now();
+    this.logger.log(`login.finish request_id=${ctx.requestId}`);
+    if (!this.signal || !this.core) {
+      this.unavailable(
+        'login.finish',
+        ctx,
+        'Auth backends unreachable (FinishLogin/ExchangeAssertion): gRPC clients not wired',
+      );
+    }
+    try {
+      const { assertion } = await (
+        this.signal as SignalAuthBackend
+      ).finishLogin(input, backendContext(ctx));
+      const token = await (this.core as CoreAuthBackend).exchangeAssertion(
+        { assertion },
+        backendContext(ctx),
+      );
+      this.logger.log(
+        `login.finish request_id=${ctx.requestId} outcome=ok ` +
+          `latency_ms=${Date.now() - started}`,
+      );
+      return token;
+    } catch (err) {
+      if (err instanceof BackendError) {
+        this.translate('login.finish', ctx, err, Date.now() - started);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Validate: assertion bytes → Core `ExchangeAssertion` (once) → Core JWT
+   * unchanged. The Gateway validates nothing independently.
+   */
+  async validate(
+    input: { assertion: Buffer },
+    ctx: AuthForwardContext,
+  ): Promise<CoreToken> {
+    const started = Date.now();
+    this.logger.log(`validate request_id=${ctx.requestId}`);
+    if (!this.core) {
+      this.unavailable(
+        'validate',
+        ctx,
+        'Core Auth backend unreachable (ExchangeAssertion): gRPC client not wired',
+      );
+    }
+    try {
+      const token = await (this.core as CoreAuthBackend).exchangeAssertion(
+        input,
+        backendContext(ctx),
+      );
+      this.logger.log(
+        `validate request_id=${ctx.requestId} outcome=ok ` +
+          `latency_ms=${Date.now() - started}`,
+      );
+      return token;
+    } catch (err) {
+      if (err instanceof BackendError) {
+        this.translate('validate', ctx, err, Date.now() - started);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Refresh: presented Core JWT bytes → Core `ExchangeAssertion` (once) →
+   * new Core JWT unchanged. Rotation and reuse detection are Core-owned;
+   * the Gateway forwards once and maps the result generically upstream.
+   */
+  async refresh(
+    input: { token: Buffer },
+    ctx: AuthForwardContext,
+  ): Promise<CoreToken> {
+    const started = Date.now();
+    this.logger.log(`refresh request_id=${ctx.requestId}`);
+    if (!this.core) {
+      this.unavailable(
+        'refresh',
+        ctx,
+        'Core Auth backend unreachable (ExchangeAssertion): gRPC client not wired',
+      );
+    }
+    try {
+      const token = await (this.core as CoreAuthBackend).exchangeAssertion(
+        { assertion: input.token },
+        backendContext(ctx),
+      );
+      this.logger.log(
+        `refresh request_id=${ctx.requestId} outcome=ok ` +
+          `latency_ms=${Date.now() - started}`,
+      );
+      return token;
+    } catch (err) {
+      if (err instanceof BackendError) {
+        this.translate('refresh', ctx, err, Date.now() - started);
+      }
+      throw err;
+    }
+  }
+}

@@ -1,0 +1,582 @@
+import {
+  ConsoleLogger,
+  HttpException,
+  INestApplication,
+  Logger,
+} from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { status } from '@grpc/grpc-js';
+import { AddressInfo } from 'net';
+import { AuthController } from './auth.controller';
+import { AuthProxyService, authContext } from './auth.service';
+import {
+  BackendError,
+  CORE_AUTH_BACKEND,
+  SIGNAL_AUTH_BACKEND,
+  type CoreAuthBackend,
+  type CoreToken,
+  type SignalAuthBackend,
+} from './backends';
+import { extractBearerToken } from '../tenant-journey/jwt-hook';
+import { AuthModule } from './auth.module';
+
+/**
+ * Auth thin-proxy gateway slice tests (TKT-070 Phase 3).
+ *
+ * Two harnesses:
+ * - `baseUrl` (controller + service, no backends): boundary validation
+ *   returns 400 envelopes, and every backended forward without a backend
+ *   fails 503 `upstream_unavailable` — never mock success. `logout` stays
+ *   200 (stateless client-clear, no backend involved).
+ * - `stubUrl` (controller + service + stub backends): proxy-transparency
+ *   (bytes forwarded/returned verbatim), the three Day-one IDs, and the
+ *   generic-upstream envelope discipline.
+ */
+
+const B64 = (s: string) => Buffer.from(s, 'utf8').toString('base64');
+
+const ATTEMPT_ID = Buffer.alloc(16, 7);
+const CREDENTIAL_RESPONSE = Buffer.from('cred-response-bytes');
+const ASSERTION = Buffer.from('sentinel-assertion-bytes');
+const CORE_JWT = Buffer.from('sentinel-core-jwt');
+
+const STUB_TOKEN: CoreToken = {
+  token: CORE_JWT,
+  tokenType: 'Bearer',
+  expiresIn: 3600,
+  subject: 'user-123',
+  tenantId: 'tenant-9',
+  roles: ['member'],
+};
+
+interface StubCalls {
+  startLogin: Array<{ sub: string; credentialRequest: Buffer }>;
+  finishLogin: Array<{ attemptId: Buffer; credentialFinalization: Buffer }>;
+  exchange: Array<{ assertion: Buffer }>;
+}
+
+function makeStubs(
+  calls: StubCalls,
+  behavior: { fail?: BackendError | null; failOn?: string } = {},
+): {
+  signal: SignalAuthBackend;
+  core: CoreAuthBackend;
+} {
+  const maybeFail = (op: string) => {
+    if (behavior.fail && (!behavior.failOn || behavior.failOn === op)) {
+      throw behavior.fail;
+    }
+  };
+  return {
+    signal: {
+      startLogin: async (input) => {
+        calls.startLogin.push(input);
+        maybeFail('startLogin');
+        return {
+          attemptId: Buffer.from(ATTEMPT_ID),
+          credentialResponse: Buffer.from(CREDENTIAL_RESPONSE),
+        };
+      },
+      finishLogin: async (input) => {
+        calls.finishLogin.push(input);
+        maybeFail('finishLogin');
+        return { assertion: Buffer.from(ASSERTION) };
+      },
+    },
+    core: {
+      exchangeAssertion: async (input) => {
+        calls.exchange.push(input);
+        maybeFail('exchange');
+        return {
+          ...STUB_TOKEN,
+          token: Buffer.from(STUB_TOKEN.token),
+          roles: [...STUB_TOKEN.roles],
+        };
+      },
+    },
+  };
+}
+
+async function startApp(
+  stubs: { signal: SignalAuthBackend; core: CoreAuthBackend } | null,
+  useRealModule = false,
+): Promise<{ app: INestApplication; baseUrl: string }> {
+  let builder;
+  if (useRealModule) {
+    builder = Test.createTestingModule({ imports: [AuthModule] });
+  } else if (stubs) {
+    builder = Test.createTestingModule({
+      controllers: [AuthController],
+      providers: [
+        AuthProxyService,
+        { provide: SIGNAL_AUTH_BACKEND, useValue: stubs.signal },
+        { provide: CORE_AUTH_BACKEND, useValue: stubs.core },
+      ],
+    });
+  } else {
+    builder = Test.createTestingModule({
+      controllers: [AuthController],
+      providers: [AuthProxyService],
+    });
+  }
+  // Silence Nest system logs; the no-logs test captures ConsoleLogger output.
+  builder.setLogger(new ConsoleLogger({ json: false, colors: false }));
+  const moduleRef = await builder.compile();
+  const app = moduleRef.createNestApplication();
+  app.setGlobalPrefix('api', { exclude: ['healthz', 'readyz', 'metrics'] });
+  await app.listen(0);
+  const address = app.getHttpServer().address() as AddressInfo;
+  return { app, baseUrl: `http://127.0.0.1:${address.port}` };
+}
+
+async function fetchJson(
+  url: string,
+  init?: RequestInit,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const res = await fetch(url, init);
+  const body = (await res.json()) as Record<string, unknown>;
+  return { status: res.status, body };
+}
+
+function postJson(
+  url: string,
+  payload: unknown,
+  headers: Record<string, string> = {},
+) {
+  return fetchJson(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(payload),
+  });
+}
+
+/** Capture every ConsoleLogger line emitted inside `fn`. */
+async function captureLogs(fn: () => Promise<void>): Promise<string[]> {
+  const lines: string[] = [];
+  const collect = (...args: unknown[]) =>
+    lines.push(args.map((a) => String(a)).join(' '));
+  const spies = (['log', 'warn', 'error'] as const).map((m) =>
+    jest.spyOn(ConsoleLogger.prototype, m).mockImplementation(((
+      ...a: unknown[]
+    ) => {
+      collect(...a);
+    }) as never),
+  );
+  try {
+    await fn();
+  } finally {
+    for (const spy of spies) {
+      spy.mockRestore();
+    }
+  }
+  return lines;
+}
+
+describe('Auth thin-proxy gateway slice', () => {
+  let app: INestApplication;
+  let baseUrl: string;
+  let stubApp: INestApplication;
+  let stubUrl: string;
+  let calls: StubCalls;
+
+  beforeAll(async () => {
+    ({ app, baseUrl } = await startApp(null));
+    calls = { startLogin: [], finishLogin: [], exchange: [] };
+    const stubs = makeStubs(calls);
+    const started = await startApp(stubs);
+    stubApp = started.app;
+    stubUrl = started.baseUrl;
+  });
+
+  afterAll(async () => {
+    await app.close();
+    await stubApp.close();
+  });
+
+  describe('boundary validation (no backend)', () => {
+    it('rejects a non-base64 credential_request with 400 validation_failed', async () => {
+      const { status: code, body } = await postJson(
+        `${baseUrl}/api/v1/auth/login`,
+        { sub: 'user-1', credential_request: '!!!not-base64!!!' },
+      );
+      expect(code).toBe(400);
+      expect(body['code']).toBe('validation_failed');
+      expect(typeof body['request_id']).toBe('string');
+    });
+
+    it('rejects a login body with neither sub nor attempt_id', async () => {
+      const { status: code, body } = await postJson(
+        `${baseUrl}/api/v1/auth/login`,
+        { nope: true },
+      );
+      expect(code).toBe(400);
+      expect(body['code']).toBe('validation_failed');
+    });
+
+    it('rejects a short attempt_id (must be 16 bytes)', async () => {
+      const { status: code } = await postJson(`${baseUrl}/api/v1/auth/login`, {
+        attempt_id: B64('short'),
+        credential_finalization: B64('final'),
+      });
+      expect(code).toBe(400);
+    });
+
+    it('rejects an oversized sub', async () => {
+      const { status: code } = await postJson(`${baseUrl}/api/v1/auth/login`, {
+        sub: 'x'.repeat(300),
+        credential_request: B64('proof'),
+      });
+      expect(code).toBe(400);
+    });
+
+    it('rejects an empty assertion on validate', async () => {
+      const { status: code } = await postJson(
+        `${baseUrl}/api/v1/auth/validate`,
+        { assertion: '' },
+      );
+      expect(code).toBe(400);
+    });
+
+    it('rejects a missing token on refresh', async () => {
+      const { status: code } = await postJson(
+        `${baseUrl}/api/v1/auth/refresh`,
+        {},
+      );
+      expect(code).toBe(400);
+    });
+
+    it('echoes the caller x-request-id into the error envelope', async () => {
+      const { body } = await postJson(
+        `${baseUrl}/api/v1/auth/refresh`,
+        {},
+        { 'x-request-id': 'req-auth-1' },
+      );
+      expect(body['request_id']).toBe('req-auth-1');
+    });
+  });
+
+  describe('no silent mock success (no backend)', () => {
+    it('login step 1 fails 503 upstream_unavailable', async () => {
+      const { status: code, body } = await postJson(
+        `${baseUrl}/api/v1/auth/login`,
+        { sub: 'user-1', credential_request: B64('proof') },
+      );
+      expect(code).toBe(503);
+      expect(body['code']).toBe('upstream_unavailable');
+    });
+
+    it('login step 2 fails 503 upstream_unavailable', async () => {
+      const { status: code, body } = await postJson(
+        `${baseUrl}/api/v1/auth/login`,
+        {
+          attempt_id: ATTEMPT_ID.toString('base64'),
+          credential_finalization: B64('final'),
+        },
+      );
+      expect(code).toBe(503);
+      expect(body['code']).toBe('upstream_unavailable');
+    });
+
+    it('validate fails 503 upstream_unavailable', async () => {
+      const { status: code, body } = await postJson(
+        `${baseUrl}/api/v1/auth/validate`,
+        { assertion: B64('assertion') },
+      );
+      expect(code).toBe(503);
+      expect(body['code']).toBe('upstream_unavailable');
+    });
+
+    it('refresh fails 503 upstream_unavailable', async () => {
+      const { status: code, body } = await postJson(
+        `${baseUrl}/api/v1/auth/refresh`,
+        { token: B64('jwt') },
+      );
+      expect(code).toBe(503);
+      expect(body['code']).toBe('upstream_unavailable');
+    });
+
+    it('logout stays 200 cleared:true (stateless, no backend needed)', async () => {
+      const { status: code, body } = await postJson(
+        `${baseUrl}/api/v1/auth/logout`,
+        {},
+      );
+      expect(code).toBe(200);
+      expect(body).toEqual(expect.objectContaining({ cleared: true }));
+    });
+  });
+
+  describe('proxy transparency (stub backends)', () => {
+    it('login step 1 returns Signal bytes verbatim', async () => {
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/login`,
+        { sub: 'user-1', credential_request: B64('proof-bytes') },
+      );
+      expect(code).toBe(200);
+      expect(body['attempt_id']).toBe(ATTEMPT_ID.toString('base64'));
+      expect(body['credential_response']).toBe(
+        CREDENTIAL_RESPONSE.toString('base64'),
+      );
+      // Forwarded RPC payload equals the decoded edge input, unchanged.
+      const last = calls.startLogin[calls.startLogin.length - 1];
+      expect(last?.sub).toBe('user-1');
+      expect(last?.credentialRequest.equals(Buffer.from('proof-bytes'))).toBe(
+        true,
+      );
+    });
+
+    it('login step 2 returns the Core JWT unchanged', async () => {
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/login`,
+        {
+          attempt_id: ATTEMPT_ID.toString('base64'),
+          credential_finalization: B64('final-bytes'),
+        },
+      );
+      expect(code).toBe(200);
+      expect(body['token']).toBe(CORE_JWT.toString('base64'));
+      expect(body['token_type']).toBe('Bearer');
+      expect(body['expires_in']).toBe(3600);
+      expect(body['subject']).toBe('user-123');
+      expect(body['tenant_id']).toBe('tenant-9');
+      expect(body['roles']).toEqual(['member']);
+      // Signal got the decoded finalization; Core got Signal's assertion.
+      const finish = calls.finishLogin[calls.finishLogin.length - 1];
+      expect(finish?.attemptId.equals(ATTEMPT_ID)).toBe(true);
+      expect(
+        finish?.credentialFinalization.equals(Buffer.from('final-bytes')),
+      ).toBe(true);
+      const exchange = calls.exchange[calls.exchange.length - 1];
+      expect(exchange?.assertion.equals(ASSERTION)).toBe(true);
+    });
+
+    it('validate forwards the assertion and returns the Core JWT unchanged', async () => {
+      const before = calls.exchange.length;
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/validate`,
+        { assertion: ASSERTION.toString('base64') },
+      );
+      expect(code).toBe(200);
+      expect(body['token']).toBe(CORE_JWT.toString('base64'));
+      expect(calls.exchange.length).toBe(before + 1);
+      expect(
+        calls.exchange[calls.exchange.length - 1]?.assertion.equals(ASSERTION),
+      ).toBe(true);
+    });
+
+    it('refresh forwards the presented token and returns the new JWT unchanged', async () => {
+      const presented = Buffer.from('presented-core-jwt');
+      const before = calls.exchange.length;
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/refresh`,
+        { token: presented.toString('base64') },
+      );
+      expect(code).toBe(200);
+      expect(body['token']).toBe(CORE_JWT.toString('base64'));
+      expect(calls.exchange.length).toBe(before + 1);
+      expect(
+        calls.exchange[calls.exchange.length - 1]?.assertion.equals(presented),
+      ).toBe(true);
+    });
+
+    it('logout never touches either backend', async () => {
+      const start = calls.startLogin.length;
+      const finish = calls.finishLogin.length;
+      const exchange = calls.exchange.length;
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/logout`,
+        {},
+        { authorization: 'Bearer some-jwt' },
+      );
+      expect(code).toBe(200);
+      expect(body).toEqual(expect.objectContaining({ cleared: true }));
+      expect(calls.startLogin.length).toBe(start);
+      expect(calls.finishLogin.length).toBe(finish);
+      expect(calls.exchange.length).toBe(exchange);
+    });
+  });
+
+  describe('Day-one IDs', () => {
+    it('TestGatewayLoginNoRetryOnFail', async () => {
+      const localCalls: StubCalls = {
+        startLogin: [],
+        finishLogin: [],
+        exchange: [],
+      };
+      const stubs = makeStubs(localCalls, {
+        fail: new BackendError(
+          status.UNAUTHENTICATED,
+          'FinishLogin: Authentication failed',
+        ),
+        failOn: 'finishLogin',
+      });
+      const { app: failingApp, baseUrl: failingUrl } = await startApp(stubs);
+      try {
+        const { status: code, body } = await postJson(
+          `${failingUrl}/api/v1/auth/login`,
+          {
+            attempt_id: ATTEMPT_ID.toString('base64'),
+            credential_finalization: B64('final'),
+          },
+        );
+        expect(code).toBe(401);
+        expect(body['code']).toBe('invalid_or_expired');
+        // Exactly one Signal attempt, no replay, no Core leg after failure.
+        expect(localCalls.finishLogin.length).toBe(1);
+        expect(localCalls.exchange.length).toBe(0);
+      } finally {
+        await failingApp.close();
+      }
+    });
+
+    it('TestGatewayPropagatesReuseVsRevokedDistinctly', async () => {
+      const ctx = authContext('req-reuse-1', extractBearerToken(undefined));
+      const reuseCalls: StubCalls = {
+        startLogin: [],
+        finishLogin: [],
+        exchange: [],
+      };
+      const revokedCalls: StubCalls = {
+        startLogin: [],
+        finishLogin: [],
+        exchange: [],
+      };
+      const reuseModule = await Test.createTestingModule({
+        controllers: [AuthController],
+        providers: [
+          AuthProxyService,
+          {
+            provide: SIGNAL_AUTH_BACKEND,
+            useValue: makeStubs(reuseCalls).signal,
+          },
+          {
+            provide: CORE_AUTH_BACKEND,
+            useValue: makeStubs(reuseCalls, {
+              fail: new BackendError(
+                status.UNAUTHENTICATED,
+                'ExchangeAssertion: token_reused',
+              ),
+              failOn: 'exchange',
+            }).core,
+          },
+        ],
+      }).compile();
+      const revokedModule = await Test.createTestingModule({
+        controllers: [AuthController],
+        providers: [
+          AuthProxyService,
+          {
+            provide: SIGNAL_AUTH_BACKEND,
+            useValue: makeStubs(revokedCalls).signal,
+          },
+          {
+            provide: CORE_AUTH_BACKEND,
+            useValue: makeStubs(revokedCalls, {
+              fail: new BackendError(
+                status.UNAUTHENTICATED,
+                'ExchangeAssertion: token_revoked',
+              ),
+              failOn: 'exchange',
+            }).core,
+          },
+        ],
+      }).compile();
+      const reuseService = reuseModule.get(AuthProxyService);
+      const revokedService = revokedModule.get(AuthProxyService);
+
+      // Distinct downstream: the chained causes preserve Core's machine codes.
+      const reuseErr = await reuseService
+        .refresh({ token: Buffer.from('t') }, ctx)
+        .then(
+          () => null,
+          (err: unknown) => err as HttpException,
+        );
+      const revokedErr = await revokedService
+        .refresh({ token: Buffer.from('t') }, ctx)
+        .then(
+          () => null,
+          (err: unknown) => err as HttpException,
+        );
+      expect(reuseErr).toBeInstanceOf(HttpException);
+      expect(revokedErr).toBeInstanceOf(HttpException);
+      const reuseCause = (reuseErr?.cause ?? null) as BackendError | null;
+      const revokedCause = (revokedErr?.cause ?? null) as BackendError | null;
+      expect(reuseCause?.detail).toContain('token_reused');
+      expect(revokedCause?.detail).toContain('token_revoked');
+      expect(reuseCause?.detail).not.toBe(revokedCause?.detail);
+
+      // Generic upstream: identical HTTP bodies for both denials.
+      expect(reuseErr?.getResponse()).toEqual(revokedErr?.getResponse());
+      expect((reuseErr?.getResponse() as Record<string, unknown>)['code']).toBe(
+        'invalid_or_expired',
+      );
+
+      await reuseModule.close();
+      await revokedModule.close();
+    });
+
+    it('TestGatewayNeverLogsOrCachesProofsOrJwts', async () => {
+      const proofB64 = Buffer.from('never-log-proof-9f3k').toString('base64');
+      const finalB64 = Buffer.from('never-log-final-7q2m').toString('base64');
+      const jwtB64 = Buffer.from('never-log-jwt-5z8x').toString('base64');
+      const sub = 'never-log-sub-4w6v';
+      const sentinels = [
+        'never-log-proof-9f3k',
+        'never-log-final-7q2m',
+        'never-log-jwt-5z8x',
+        'never-log-sub-4w6v',
+        proofB64,
+        finalB64,
+        jwtB64,
+      ];
+
+      const finishBefore = calls.finishLogin.length;
+      const exchangeBefore = calls.exchange.length;
+      const lines = await captureLogs(async () => {
+        await postJson(`${stubUrl}/api/v1/auth/login`, {
+          sub,
+          credential_request: proofB64,
+        });
+        await postJson(`${stubUrl}/api/v1/auth/login`, {
+          attempt_id: ATTEMPT_ID.toString('base64'),
+          credential_finalization: finalB64,
+        });
+        // Same finish twice: a caching proxy would serve the second locally.
+        await postJson(`${stubUrl}/api/v1/auth/login`, {
+          attempt_id: ATTEMPT_ID.toString('base64'),
+          credential_finalization: finalB64,
+        });
+        await postJson(`${stubUrl}/api/v1/auth/validate`, {
+          assertion: jwtB64,
+        });
+        await postJson(
+          `${stubUrl}/api/v1/auth/refresh`,
+          { token: jwtB64 },
+          { authorization: `Bearer ${jwtB64}` },
+        );
+        await postJson(`${stubUrl}/api/v1/auth/logout`, {});
+      });
+
+      for (const line of lines) {
+        for (const sentinel of sentinels) {
+          expect(line).not.toContain(sentinel);
+        }
+      }
+      // No cache: every identical request re-invoked the backends.
+      expect(calls.finishLogin.length).toBe(finishBefore + 2);
+      expect(calls.exchange.length).toBe(exchangeBefore + 4);
+    });
+  });
+
+  describe('shared seams', () => {
+    it('reuses the extract-only JWT hook (no duplicate parser)', () => {
+      expect(extractBearerToken(undefined).hasCredentials).toBe(false);
+      const ctx = extractBearerToken('Bearer abc123');
+      expect(ctx.hasCredentials).toBe(true);
+      expect(ctx.bearerToken).toBe('abc123');
+    });
+
+    it('Logger is available for the auth slice', () => {
+      expect(new Logger('auth-probe')).toBeDefined();
+    });
+  });
+});
