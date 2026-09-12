@@ -11,7 +11,7 @@ no key material. Open constructions are deferred, not decided.
 
 ## Audience
 
-- **architect**: owns phase boundaries and approves ADR-003 constructions.
+- **architect**: owns phase boundaries and approves ADR-017 constructions.
 - **backend-lead**: enforces OPAQUE lifecycle, token checks, and migration safety.
 - **frontend-lead**: owns enrollment, login, passkey, and step-up UX flows.
 - **security**: reviews invariants, revocation, binding, and migration ceremonies.
