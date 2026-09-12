@@ -19,14 +19,15 @@ import (
 //   - subdomain   : TEXT, UNIQUE NOT NULL — used as the upsert key by
 //     provision-slug. User-facing host label (e.g. `acme.csprng.app`).
 //     Application-supplied at provisioning time.
-//   - slug        : TEXT, UNIQUE — canonical slug identifier per
+//   - slug        : TEXT, UNIQUE NOT NULL — canonical slug identifier per
 //     tenancy-data.md and rbac-rls.md §3.4. Server-validated against
 //     the slug-format regex (^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$|^[a-z0-9]$,
 //     same shape as provision-slug's `slugRegex`). The slug becomes
 //     the Postgres schema name `tenant_{slug}` and (in the future) the
-//     derived subdomain. Initially NULL on existing rows; a follow-up
-//     migration will backfill and then SET NOT NULL — see the TKT-026
-//     decision log for the rationale.
+//     derived subdomain. NOT NULL since the 000004 backfill migration,
+//     which populated every legacy row (derived from `schema_name` or
+//     `subdomain`) before enforcing the constraint — see the TKT-026
+//     decision log for the derivation order and the rationale.
 //   - name        : TEXT NOT NULL
 //   - schema_name : TEXT NOT NULL — canonical Postgres schema for this
 //     tenant (tenant_{tid} or ind_{provider_id}); kept here
@@ -50,15 +51,15 @@ import (
 // DiscoverSQLType does NOT recognise google/uuid's UUID type and would
 // otherwise encode it as VARCHAR. See TKT-026 decision log.
 //
-// The provision-slug upsert only writes (subdomain, name, created_at,
-// updated_at); other columns are managed by the admin tooling and the
-// platform. Slug backfill is a separate follow-up ticket.
+// The provision-slug upsert writes (subdomain, slug, name, schema_name,
+// created_at, updated_at); other columns are managed by the admin
+// tooling and the platform.
 type Tenant struct {
 	bun.BaseModel `bun:"table:public.tenants"`
 
 	ID         uuid.UUID  `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
 	Subdomain  string     `bun:"subdomain,unique,notnull"`
-	Slug       string     `bun:"slug,unique"`
+	Slug       string     `bun:"slug,unique,notnull"`
 	Name       string     `bun:"name,notnull"`
 	SchemaName string     `bun:"schema_name,notnull"`
 	Status     string     `bun:"status,notnull,default:'active'"`

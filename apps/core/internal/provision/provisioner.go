@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/valyala/fasthttp"
 
@@ -411,14 +412,44 @@ func provisionValkeyPrefix(addr, slug string) error {
 	return nil
 }
 
+// updateTenantsSubdomain ensures the tenants registry row for slug.
+//
+// This is the CREATE path of the TKT-052 reconciliation: the canonical
+// identity of a tenant is public.tenants.id (UUID PK, server-generated),
+// while this step keys on the subdomain. The INSERT ... ON CONFLICT
+// (subdomain) shape is reserved for creating a NEW tenant row; updates
+// to an EXISTING row go through UpdateTenantByID (WHERE id = $N) so
+// role seeds and memberships, which reference tenants.id, can never
+// attach to the wrong row after a subdomain change.
+//
+// The row writes subdomain and slug as SEPARATE columns (never
+// collapsed): slug is the server-validated canonical identifier that
+// names the Postgres schema tenant_{slug} (rbac-rls.md §3.4); subdomain
+// is the user-chosen host label. Both are initialised to the CLI slug
+// here and may diverge later (vanity hostnames); schema_name is derived
+// from the slug via SchemaNameForSlug so the registry row stays
+// consistent with the schema the postgres step just ensured.
+//
+// NOT NULL safety: the 000004 migration enforces slug NOT NULL (and
+// 000001 already enforces schema_name NOT NULL), so the upsert always
+// supplies both. The ALTER TABLE ... ADD COLUMN IF NOT EXISTS guards
+// keep the step working against DBs that predate 000002 (table created
+// by an older fallback without the slug column), and the greenfield
+// fallback CREATE TABLE below carries the full post-000004 shape.
 func updateTenantsSubdomain(ctx context.Context, databaseURL, slug string) error {
+	if err := ValidateSlug(slug); err != nil {
+		return fmt.Errorf("invalid slug: %w", err)
+	}
 	conn, err := pgx.Connect(ctx, databaseURL)
 	if err != nil {
 		return fmt.Errorf("connect: %w", err)
 	}
 	defer conn.Close(ctx)
 
-	// Ensure tenants table exists
+	// Ensure tenants table exists (greenfield fallback, before any
+	// migration has run). The shape carries slug + schema_name so the
+	// row written below satisfies the post-000004 NOT NULL constraints
+	// even on a DB that has never applied a migration.
 	var exists bool
 	err = conn.QueryRow(ctx, "SELECT EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'tenants')").Scan(&exists)
 	if err != nil {
@@ -426,12 +457,13 @@ func updateTenantsSubdomain(ctx context.Context, databaseURL, slug string) error
 	}
 
 	if !exists {
-		// Create minimal tenants table with subdomain column
 		_, err = conn.Exec(ctx, `
 			CREATE TABLE IF NOT EXISTS tenants (
 				id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-				subdomain TEXT UNIQUE,
+				subdomain TEXT UNIQUE NOT NULL,
+				slug TEXT NOT NULL,
 				name TEXT NOT NULL,
+				schema_name TEXT NOT NULL,
 				created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 				updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 			)
@@ -441,18 +473,80 @@ func updateTenantsSubdomain(ctx context.Context, databaseURL, slug string) error
 		}
 	}
 
-	// Insert or update subdomain
-	// Since we don't have the tenant ID here, we create a placeholder entry
-	// The subdomain column is unique, so this is effectively an upsert by subdomain
+	// Column guards for tables created by the pre-slug fallback (or a
+	// DB sitting between 000001 and 000002): the upsert below
+	// references slug/schema_name unconditionally.
+	for _, col := range []string{"slug", "schema_name"} {
+		if _, err := conn.Exec(ctx, fmt.Sprintf("ALTER TABLE tenants ADD COLUMN IF NOT EXISTS %s TEXT", col)); err != nil {
+			return fmt.Errorf("ensure tenants column %s: %w", col, err)
+		}
+	}
+
+	// Create path: insert the registry row, keyed on the subdomain.
+	// The CLI slug doubles as the initial host label AND the canonical
+	// slug; the columns stay separate so they can diverge later. The
+	// DO UPDATE branch only fires on an idempotent re-run (same slug):
+	// re-asserting slug/schema_name from the just-provisioned infra
+	// keeps the registry row consistent with the schema, transit path,
+	// and Valkey prefix the earlier steps ensured.
 	_, err = conn.Exec(ctx, `
-		INSERT INTO tenants (subdomain, name)
-		VALUES ($1, $1)
+		INSERT INTO tenants (subdomain, slug, name, schema_name)
+		VALUES ($1, $2, $2, $3)
 		ON CONFLICT (subdomain) DO UPDATE SET
+			slug = EXCLUDED.slug,
+			schema_name = EXCLUDED.schema_name,
 			updated_at = NOW()
-	`, slug)
+	`, slug, slug, SchemaNameForSlug(slug))
 	if err != nil {
 		return fmt.Errorf("upsert subdomain: %w", err)
 	}
 
+	return nil
+}
+
+// UpdateTenantByID updates the mutable registry columns of an EXISTING
+// tenant row identified by its canonical id.
+//
+// This is the UPDATE path of the TKT-052 reconciliation: canonical
+// identity is public.tenants.id (UUID PK); subdomain and slug are
+// mutable columns addressed via WHERE id. Journey handlers (TKT-049)
+// and admin tooling must call this — never an upsert keyed on
+// subdomain — when renaming or correcting a tenant, so membership rows
+// (which reference tenants.id) stay attached to the right tenant.
+// schema_name is re-derived from the slug so the registry row keeps
+// naming the schema the slug identifies.
+//
+// The update is strict: a zero-rows-affected result returns an error so
+// callers cannot mistake "no such tenant" for success.
+func UpdateTenantByID(ctx context.Context, databaseURL, tenantID, subdomain, slug string) error {
+	if _, err := uuid.Parse(tenantID); err != nil {
+		return fmt.Errorf("invalid tenant id: %w", err)
+	}
+	if strings.TrimSpace(subdomain) == "" {
+		return fmt.Errorf("subdomain cannot be empty")
+	}
+	if err := ValidateSlug(slug); err != nil {
+		return fmt.Errorf("invalid slug: %w", err)
+	}
+	conn, err := pgx.Connect(ctx, databaseURL)
+	if err != nil {
+		return fmt.Errorf("connect: %w", err)
+	}
+	defer conn.Close(ctx)
+
+	tag, err := conn.Exec(ctx, `
+		UPDATE tenants
+		SET subdomain = $1,
+		    slug = $2,
+		    schema_name = $3,
+		    updated_at = NOW()
+		WHERE id = $4
+	`, subdomain, slug, SchemaNameForSlug(slug), tenantID)
+	if err != nil {
+		return fmt.Errorf("update tenant: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("tenant %q not found", tenantID)
+	}
 	return nil
 }

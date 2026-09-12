@@ -399,6 +399,11 @@ func TestUUIDFieldsRoundTrip(t *testing.T) {
 // The constant is exported (capitalised) via this test file's package
 // so an integration test, when one lands, can reference it without
 // duplicating the regex.
+//
+// Note: since the 000004 migration the column is NOT NULL, so the
+// `slug IS NULL OR ...` disjunct is dead but harmless — 000004 keeps
+// the 000002 constraint as-is to avoid constraint churn. The constant
+// below preserves the historical shape for review diffing.
 const tenantSlugFormatCheckSQL = `
     ALTER TABLE public.tenants
         ADD CONSTRAINT tenants_slug_format_chk CHECK (
@@ -408,22 +413,19 @@ const tenantSlugFormatCheckSQL = `
 
 // TestTenantSlugColumnRegistered asserts that the Tenant struct exposes
 // a `slug` column via Bun's reflection pipeline in the shape the
-// 000002 migration expects:
+// 000004 migration expects:
 //
 //   - The column exists in FieldMap under the SQL key "slug".
-//   - It is declared with the bun tag option `unique`, so the rendered
-//     CREATE TABLE / ALTER TABLE SQL emits a UNIQUE constraint.
-//   - It is NOT declared `notnull`: the column is intentionally
-//     nullable in 000002 because provision-slug only writes
-//     (subdomain, name) and cannot be expected to populate slug until
-//     the follow-up backfill migration ships. See TKT-026 decision
-//     log entry "slug column nullable in this slice" for the
-//     rationale.
+//   - It is declared with the bun tag options `unique,notnull`, so the
+//     rendered CREATE TABLE / ALTER TABLE SQL emits UNIQUE + NOT NULL.
+//     NOT NULL landed in the 000004 backfill migration (all legacy rows
+//     were populated before the constraint was enforced); the tag must
+//     agree with the schema. See the TKT-026 decision log.
 //   - The Go field type is plain string (no explicit `type:` override),
 //     so Bun's DiscoverSQLType returns the default for reflect.String,
 //     which is VARCHAR.
 //   - The rendered CREATE TABLE SQL mentions the column with type
-//     VARCHAR and the UNIQUE clause.
+//     VARCHAR, the NOT NULL clause, and the UNIQUE constraint.
 //
 // The CHECK constraint is enforced by the SQL migration; Bun's
 // reflection pipeline does not surface CHECK constraints, so a DB-
@@ -476,8 +478,15 @@ func TestTenantSlugColumnRegistered(t *testing.T) {
 	if field.CreateTableSQLType != "VARCHAR" {
 		t.Errorf("Tenant.Slug CreateTableSQLType = %q, want VARCHAR", field.CreateTableSQLType)
 	}
-	if field.NotNull {
-		t.Errorf("Tenant.Slug NotNull = true, want false (slug is nullable in this slice; see TKT-026)")
+	// NOT NULL landed in the 000004 backfill migration: every legacy
+	// row was populated before the constraint was enforced, and the
+	// provision flow writes slug on every create/upsert, so the model
+	// and the schema agree on NOT NULL.
+	if !field.NotNull {
+		t.Errorf("Tenant.Slug NotNull = false, want true (slug is NOT NULL since 000004; see TKT-026)")
+	}
+	if _, hasNotNull := field.Tag.Option("notnull"); !hasNotNull {
+		t.Errorf("Tenant.Slug bun tag must carry `notnull` (got %q)", field.Tag)
 	}
 
 	// Unique assertion: the `unique` bun tag populates Table.Unique,
@@ -501,10 +510,10 @@ func TestTenantSlugColumnRegistered(t *testing.T) {
 	}
 
 	// Render the actual CREATE TABLE SQL and confirm the column is
-	// present with VARCHAR + UNIQUE. Postgres normalises unquoted
-	// identifiers to lower case, but Bun emits them quoted; the
-	// substring check is case-sensitive on the column name and
-	// case-insensitive on the type and UNIQUE token.
+	// present with VARCHAR + NOT NULL + UNIQUE. Postgres normalises
+	// unquoted identifiers to lower case, but Bun emits them quoted;
+	// the substring check is case-sensitive on the column name and
+	// case-insensitive on the type and constraint tokens.
 	buf, err := db.NewCreateTable().Model((*Tenant)(nil)).AppendQuery(db.QueryGen(), nil)
 	if err != nil {
 		t.Fatalf("CreateTable AppendQuery: %v", err)
@@ -514,8 +523,8 @@ func TestTenantSlugColumnRegistered(t *testing.T) {
 		t.Errorf("CREATE TABLE SQL missing \"slug\" column — got:\n%s", sql)
 	}
 	upperSQL := strings.ToUpper(sql)
-	if !strings.Contains(upperSQL, `"SLUG" VARCHAR`) {
-		t.Errorf("CREATE TABLE SQL missing `\"slug\" VARCHAR` — got:\n%s", sql)
+	if !strings.Contains(upperSQL, `"SLUG" VARCHAR NOT NULL`) {
+		t.Errorf("CREATE TABLE SQL missing `\"slug\" VARCHAR NOT NULL` — got:\n%s", sql)
 	}
 	if !strings.Contains(upperSQL, "UNIQUE") {
 		t.Errorf("CREATE TABLE SQL missing UNIQUE constraint — got:\n%s", sql)

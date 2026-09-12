@@ -30,11 +30,11 @@ func newRootCmd() *cobra.Command {
 		Long: `Provision all infrastructure resources for a given tenant subdomain.
 
 This includes:
-  - Temporal namespace
-  - Postgres schema (tenant_<slug>)
-  - OpenBao transit secret path
-  - Valkey key prefix
-  - tenants table subdomain column update
+   - Temporal namespace
+   - Postgres schema (tenant_<slug>)
+   - OpenBao transit secret path
+   - Valkey key prefix
+   - tenants table registry row (subdomain + slug + schema_name)
 
 All operations are idempotent — re-running is safe.`,
 		SilenceErrors: true,
@@ -82,7 +82,7 @@ func runProvision(cmd *cobra.Command, args []string) {
 	fmt.Printf("  ✓ Postgres schema %q created/verified\n", res.Schema)
 	fmt.Printf("  ✓ OpenBao transit path %q created/verified\n", res.TransitPath)
 	fmt.Printf("  ✓ Valkey prefix %q verified\n", res.ValkeyPrefix)
-	fmt.Printf("  ✓ tenants table subdomain updated for %q\n", res.Slug)
+	fmt.Printf("  ✓ tenants table registry updated for %q (subdomain + slug)\n", res.Slug)
 
 	fmt.Println("\nProvisioning complete.")
 }

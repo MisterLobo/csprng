@@ -618,6 +618,77 @@ func TestUpdateTenantsConnectFailure(t *testing.T) {
 	}
 }
 
+// TestUpdateTenantsSubdomainRejectsInvalidSlug verifies the create-path
+// upsert validates the slug BEFORE touching the database: an invalid
+// slug must surface as a validation error, never as a connect/query
+// error. The unreachable DSN proves no connection was attempted — a
+// connect failure would mention "connect", not "invalid slug".
+func TestUpdateTenantsSubdomainRejectsInvalidSlug(t *testing.T) {
+	for _, slug := range []string{"", "-leading", "trailing-", "UPPERCASE", "has space"} {
+		t.Run(fmt.Sprintf("slug=%q", slug), func(t *testing.T) {
+			err := updateTenantsSubdomain(context.Background(), "postgres://u:p@127.0.0.1:1/db?connect_timeout=1", slug)
+			if err == nil {
+				t.Fatalf("expected validation error for slug %q", slug)
+			}
+			if !strings.Contains(err.Error(), "invalid slug") {
+				t.Errorf("error should mention invalid slug, got: %v", err)
+			}
+		})
+	}
+}
+
+// TestUpdateTenantByIDValidation verifies the update-path entry point
+// enforces the TKT-052 reconciliation contract without a database:
+// the tenant id must be a UUID (canonical identity), the subdomain
+// must be non-empty, and the slug must pass the provision validator.
+// None of these cases may attempt a connection.
+func TestUpdateTenantByIDValidation(t *testing.T) {
+	const dsn = "postgres://u:p@127.0.0.1:1/db?connect_timeout=1"
+	const validID = "550e8400-e29b-41d4-a716-446655440000"
+
+	tests := []struct {
+		name       string
+		tenantID   string
+		subdomain  string
+		slug       string
+		wantSubstr string
+	}{
+		{"empty tenant id", "", "acme", "acme", "invalid tenant id"},
+		{"non-UUID tenant id", "acme", "acme", "acme", "invalid tenant id"},
+		{"subdomain used as id", "acme.csprng.app", "acme", "acme", "invalid tenant id"},
+		{"empty subdomain", validID, "", "acme", "subdomain cannot be empty"},
+		{"blank subdomain", validID, "   ", "acme", "subdomain cannot be empty"},
+		{"empty slug", validID, "acme", "", "invalid slug"},
+		{"bad slug", validID, "acme", "-bad-", "invalid slug"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := UpdateTenantByID(context.Background(), dsn, tt.tenantID, tt.subdomain, tt.slug)
+			if err == nil {
+				t.Fatal("expected validation error, got nil")
+			}
+			if !strings.Contains(err.Error(), tt.wantSubstr) {
+				t.Errorf("error %q should contain %q", err, tt.wantSubstr)
+			}
+		})
+	}
+}
+
+// TestUpdateTenantByIDConnectFailure verifies the update path reaches
+// the database once validation passes: with a valid id/subdomain/slug
+// triple and an unreachable DSN, the error must be a connect error.
+func TestUpdateTenantByIDConnectFailure(t *testing.T) {
+	err := UpdateTenantByID(context.Background(),
+		"postgres://u:p@127.0.0.1:1/db?connect_timeout=1",
+		"550e8400-e29b-41d4-a716-446655440000", "acme", "acme")
+	if err == nil {
+		t.Error("expected connect error for unreachable DB")
+	} else if !strings.Contains(err.Error(), "connect") {
+		t.Errorf("error should mention connect: %v", err)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // TKT-072 OPENBAO_CACERT (httptest TLS only, no live OpenBao)
 // ---------------------------------------------------------------------------
