@@ -1,0 +1,268 @@
+syntax = "proto3";
+
+package csprng.tenant.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// TenantJourney service: gateway→core leg of the TKT-049 tenant journey.
+//
+// Ownership: browser-facing `/v1/*` REST lives on apps/gateway (NestJS
+// :3001). Core serves these domain ops mesh-internally on :50051; the
+// gateway translates REST↔gRPC (JWT validation, TLS/CORS/rate-limit,
+// Idempotency-Key header mapping, HTTP status codes). See TKT-049
+// Decision log (placement correction) + ADR-005 trust boundary.
+//
+// Naming: the service is `TenantJourneyService` (the `-Service` suffix
+// satisfies buf STANDARD `SERVICE_SUFFIX`; "TenantJourney" is the short
+// name used in tickets). RPC names mirror the frozen REST matrix; each
+// RPC uses dedicated `<Rpc>Request`/`<Rpc>Response` wrappers so
+// `RPC_REQUEST_RESPONSE_UNIQUE` / `STANDARD_NAME` stay clean — shared
+// shapes (TenantDetail, ProvisioningStep, InvitationView) are nested
+// fields, never direct RPC types. Field notes cite the
+// `apps/core/internal/journey/contracts_draft.go` Go type each maps to.
+//
+// Transport notes (follow the Signal-proxy pattern, TKT-059):
+//   - `idempotency_key` carries the gateway's `Idempotency-Key` header
+//     verbatim into mutating RPCs; core dedupes on it.
+//   - `actor_user_id` carries the JWT-derived creator identity the gateway
+//     validated (rbac-rls §2.4); core never trusts client-presented tenant
+//     scope and re-derives membership server-side (SeedOrgAdmin hook keys
+//     on tenants.id UUID).
+//   - HTTP status codes (201/200/202/400/404/409/422) are a gateway
+//     translation concern; gRPC errors use canonical codes + the stable
+//     machine-code string from ErrorEnvelope.code in the message.
+//   - Suggested per-call deadline 5s (fail fast like the Signal proxy);
+//     Complete/Retry return once the Temporal workflow is (re)started,
+//     T4 polls GetStatus — no long-lived RPCs.
+service TenantJourneyService {
+  // GET /v1/slugs/{slug}/available. Public (no auth) + gateway rate-limited.
+  rpc SlugAvailable(SlugAvailableRequest) returns (SlugAvailableResponse);
+
+  // POST /v1/tenants. Creates the wizard_in_progress row (slug reservation).
+  rpc CreateTenant(CreateTenantRequest) returns (CreateTenantResponse);
+
+  // GET /v1/tenants/{slug}. Lookup by slug, resolved server-side to id.
+  rpc GetTenant(GetTenantRequest) returns (GetTenantResponse);
+
+  // PATCH /v1/tenants/{slug}. Field updates only; never triggers provisioning.
+  rpc PatchTenant(PatchTenantRequest) returns (PatchTenantResponse);
+
+  // GET /v1/tenants/{slug}/status. Polled by the T4 Complete page.
+  rpc GetStatus(GetStatusRequest) returns (GetStatusResponse);
+
+  // POST /v1/tenants/{slug}/complete. ONLY wizard_in_progress→provisioning edge.
+  rpc Complete(CompleteRequest) returns (CompleteResponse);
+
+  // POST /v1/tenants/{slug}/retry. ONLY provisioning_failed→provisioning.
+  rpc Retry(RetryRequest) returns (RetryResponse);
+
+  // POST /v1/tenants/{slug}/invitations. Token via email/SMS only, never in body.
+  rpc CreateInvitation(CreateInvitationRequest) returns (CreateInvitationResponse);
+
+  // GET /v1/tenants/{slug}/invitations. Token-free views.
+  rpc ListInvitations(ListInvitationsRequest) returns (ListInvitationsResponse);
+}
+
+// ---------------------------------------------------------------------------
+// Shared vocabulary (nested fields only, never direct RPC types)
+// ---------------------------------------------------------------------------
+
+// TenantStatus mirrors journey.TenantStatus wire strings. Zero value is
+// UNSPECIFIED (buf STANDARD ENUM_ZERO_VALUE_SUFFIX); all values carry the
+// TENANT_STATUS_ prefix (ENUM_VALUE_PREFIX).
+enum TenantStatus {
+  TENANT_STATUS_UNSPECIFIED = 0;
+  TENANT_STATUS_WIZARD_IN_PROGRESS = 1;
+  TENANT_STATUS_PROVISIONING = 2;
+  TENANT_STATUS_ACTIVE = 3;
+  TENANT_STATUS_PROVISIONING_FAILED = 4;
+  TENANT_STATUS_SUSPENDED = 5;
+  TENANT_STATUS_DELETED = 6;
+  TENANT_STATUS_ABANDONED = 7;
+}
+
+// TenantDetail mirrors journey.TenantDetail (GET/PATCH response shape).
+message TenantDetail {
+  string id = 1;          // tenants.id UUID (canonical identity)
+  string slug = 2;        // lookup key (immutable once status leaves wizard_in_progress)
+  string name = 3;
+  TenantStatus status = 4;
+  string plan = 5;        // step-3 selection only (no charge in scope)
+  string industry = 6;
+  string timezone = 7;
+  string currency = 8;
+  string website = 9;
+  string schema_name = 10; // tenant_{slug}
+  google.protobuf.Timestamp created_at = 11;
+  google.protobuf.Timestamp updated_at = 12;
+}
+
+// ProvisioningStep mirrors journey.ProvisioningStep (one infra-artifact line).
+// name: temporal_namespace|postgres_schema|openbao_path|valkey_prefix|tenant_row.
+// status: pending|in_progress|done|failed.
+message ProvisioningStep {
+  string name = 1;
+  string status = 2;
+  string error = 3;
+}
+
+// InvitationView mirrors journey.InvitationView (token-free by design).
+// role reuses the RBAC matrix (c.provider, b2.org_admin, b2.org_member);
+// b1.platform_admin is never issuable here. status: pending|accepted|expired.
+message InvitationView {
+  string id = 1;
+  string email = 2;
+  string role = 3;
+  string status = 4;
+  google.protobuf.Timestamp expires_at = 5;
+  google.protobuf.Timestamp created_at = 6;
+}
+
+// ---------------------------------------------------------------------------
+// Slug availability — mirrors journey.SlugAvailabilityResponse
+// (proto name SlugAvailableResponse follows RPC_STANDARD_NAME; see mapping
+// table in TKT-049).
+// ---------------------------------------------------------------------------
+
+message SlugAvailableRequest {
+  string slug = 1;
+}
+
+message SlugAvailableResponse {
+  string slug = 1;
+  bool available = 2;
+  // Set when unavailable-and-held (reservation mirror); absent otherwise.
+  google.protobuf.Timestamp reserved_until = 3;
+  string reservation_ttl = 4; // e.g. "24h"
+}
+
+// ---------------------------------------------------------------------------
+// CreateTenant — mirrors journey.CreateTenantRequest/Response
+// ---------------------------------------------------------------------------
+
+message CreateTenantRequest {
+  string name = 1;
+  string slug = 2;
+  string admin_email = 3;
+  string industry = 4;
+  string timezone = 5;
+  string currency = 6;
+  string website = 7;
+  string idempotency_key = 8; // from gateway Idempotency-Key header
+  string actor_user_id = 9;   // JWT-derived creator (gateway-validated)
+}
+
+message CreateTenantResponse {
+  string id = 1;
+  string slug = 2;
+  string name = 3;
+  TenantStatus status = 4; // always WIZARD_IN_PROGRESS here
+}
+
+// ---------------------------------------------------------------------------
+// GetTenant — response wraps journey.TenantDetail
+// ---------------------------------------------------------------------------
+
+message GetTenantRequest {
+  string slug = 1;
+}
+
+message GetTenantResponse {
+  TenantDetail tenant = 1;
+}
+
+// ---------------------------------------------------------------------------
+// PatchTenant — mirrors journey.PatchTenantRequest; `optional` maps to Go
+// *string (field absent = no change). Slug rename attempt once status !=
+// wizard_in_progress → gateway translates to 409 slug_locked.
+// ---------------------------------------------------------------------------
+
+message PatchTenantRequest {
+  string slug = 1; // lookup key (not updatable here)
+  optional string name = 2;
+  optional string industry = 3;
+  optional string timezone = 4;
+  optional string currency = 5;
+  optional string website = 6;
+  optional string plan = 7; // Free|Pro|Enterprise selection
+}
+
+message PatchTenantResponse {
+  TenantDetail tenant = 1;
+}
+
+// ---------------------------------------------------------------------------
+// GetStatus — mirrors journey.TenantStatusResponse
+// ---------------------------------------------------------------------------
+
+message GetStatusRequest {
+  string slug = 1;
+}
+
+message GetStatusResponse {
+  string id = 1;
+  string slug = 2;
+  TenantStatus status = 3;
+  repeated ProvisioningStep steps = 4;
+}
+
+// ---------------------------------------------------------------------------
+// Complete — mirrors journey.CompleteTenantRequest (empty body) /
+// CompleteTenantResponse. Replay/idempotency + use_retry/invalid_transition
+// guards live in core; gateway maps to 202/200/409.
+// ---------------------------------------------------------------------------
+
+message CompleteRequest {
+  string slug = 1;
+  string idempotency_key = 2;
+}
+
+message CompleteResponse {
+  string id = 1;
+  string slug = 2;
+  TenantStatus status = 3; // PROVISIONING (or ACTIVE on no-op)
+}
+
+// ---------------------------------------------------------------------------
+// Retry — mirrors journey.RetryTenantResponse (valid ONLY from
+// provisioning_failed; else gateway maps to 409 invalid_transition).
+// ---------------------------------------------------------------------------
+
+message RetryRequest {
+  string slug = 1;
+  string idempotency_key = 2;
+}
+
+message RetryResponse {
+  string id = 1;
+  string slug = 2;
+  TenantStatus status = 3; // PROVISIONING
+}
+
+// ---------------------------------------------------------------------------
+// CreateInvitation — mirrors journey.CreateInvitationRequest/
+// CreateInvitationResponse (token-free; token travels via email/SMS only).
+// ---------------------------------------------------------------------------
+
+message CreateInvitationRequest {
+  string slug = 1;
+  string email = 2;
+  string role = 3;
+  string idempotency_key = 4;
+}
+
+message CreateInvitationResponse {
+  InvitationView invitation = 1;
+}
+
+// ---------------------------------------------------------------------------
+// ListInvitations — mirrors journey.ListInvitationsResponse
+// ---------------------------------------------------------------------------
+
+message ListInvitationsRequest {
+  string slug = 1;
+}
+
+message ListInvitationsResponse {
+  repeated InvitationView invitations = 1;
+}
