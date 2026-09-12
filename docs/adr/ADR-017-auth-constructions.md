@@ -1,9 +1,10 @@
 # ADR-017: Auth constructions — OPAQUE, JWT profile, passkeys, migration gates
 
-- **Status:** draft
+- **Status:** accepted
 - **Tags:** security, crypto, backend
 - **Date:** 2026-09-10
 - **Reviewers:** architect, security
+- **Accepted:** 2026-09-12 by security review against the must-fix list (alg binding, OPAQUE properties, passkey ceremony, KDF floor, JWT day-one set, secret floor, lifecycle + process); verifier-store + values still OPEN with 2026-10-12 expiry
 - **Review expiry:** 2026-10-12
 - **Linked tickets:** TKT-009 (auth design; secreview advisories A1–A7), TKT-070 (OPAQUE full layer; Repair R1–R5 authoritative; Day-one ACs)
 
@@ -80,6 +81,7 @@ OPEN (no pick without evidence): Option A — Core-owned envelope store with Sig
 | Attestation/UV poles: require-everywhere, or require-nothing    | Require-everywhere locks out endpoints without authenticators, violating the §6 rule; require-nothing sets no phishing-resistance floor for elevation. Middle holds: UV floor + attestation rule ratified, postures OPEN.                                                               | Device-matrix test report                                          |
 | Reusing the ADR-003 number for auth                             | Slot consumed by the data layer; reuse would collide titles and break the ADR index.                                                                                                                                                                                                    | None (structural)                                                  |
 | Pinning KDF/JWT/threshold values now without operating evidence | Repeats the exact risk TKT-009 called out: invented gates and pins decided without measurement.                                                                                                                                                                                         | Operating evidence per each section's named artefact               |
+| Hold acceptance until values are pinned                         | Rejected at acceptance 2026-09-12 (security review vs must-fix list): all seven properties/bounds present, so values stay OPEN with named artefacts to 2026-10-12; pinning now repeats the TKT-009 invented-values risk.                                                                | Values-ratification evidence per §§0–7 OPEN items                  |
 
 ## Deferred
 
