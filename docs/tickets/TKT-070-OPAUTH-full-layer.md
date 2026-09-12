@@ -488,6 +488,66 @@ TKT-009 A1–A7 carry-forward: A2/A3/A7 covered by ACs above (windows/sizes OPEN
 **Phase 3:** Gateway proxy contracts verified; no state/minting; forwards unchanged; sole public entry point; `AuthService` dial follows TKT-049 adapter pattern + TKT-052 hook
 **Phase 4:** Web flow verified (WASM → Gateway → Signal → Gateway → Core JWT → Gateway → Client); protected routes work via Gateway
 
+### Phase gates (enforceable — authoritative)
+
+This section makes every phase AC enforceable. No phase is complete until its
+gate below is fully green. Per Repair R5, the Phase Tracking table and any
+status edit are tracking only — never gates. Per house rules, the repo QA-gate
+workflow applies to every phase: tests green + static analysis clean
+(`go vet` / `cargo check` / `nx lint`) + ≥60% coverage on touched `internal/`
+packages (Core) + no mock-data where forbidden. Testing/QA agents verify;
+the owning lead closes.
+
+#### Gate 1 — Phase 1 (Core)
+
+- (a) Verification commands (`cwd apps/core` unless noted):
+  - `go test -count=1 ./internal/authz/... ./internal/server/...` — all pass.
+  - `go vet ./...` — clean.
+  - `go test ./... -coverprofile=coverage.out && go tool cover -func=coverage.out` — ≥60% on each touched `internal/` package.
+  - `go build ./...` — compiles clean.
+  - Zero-password-strings gate: repo-wide `rg -i` scan over `apps/core apps/signal apps/gateway` shows zero server-side `password` strings (needle assembled at runtime in the enforcing test so the test source itself stays clean; pre-existing `health.go` Valkey-AUTH matches are out of slice scope as a tracked follow-up, not a pass).
+  - No mock-data where forbidden: exchange/mint/revoke exercise the real `authz` dispatch/allowlist/denylist paths — no stubbed success behind the gate.
+- (b) Day-one test IDs that must pass: `TestValidateUnknownIssuerRejected` (unknown-issuer), `TestValidateUnknownKidRejected` (unknown-kid), `TestValidateExpiredRejected` / `TestValidateWrongAudRejected` (expiry/aud), `TestRefreshReuseRevokesChain` (refresh-reuse), `TestRevokedDeniedAtExchangeTime` / `TestDenylistEntryBoundedByAccessTTL` (denylist), `TestLoginUnknownUserGenericError` / `TestWrongPassphraseGenericError` / `TestErrorTimingDiscipline` / `TestRateLimitReturnsGeneric` / `TestForgotReturnsSilentAlwaysOk` (no-enumeration), `TestAssertionJtiSingleUseReplayRejected` (jti-replay), `TestNoBreakGlassPathExists` / `TestNoImpersonationClaimAccepted` (no-break-glass), zero-password-strings test, plus `TestRotationConfigOnlyNoCodeChange`, `TestSubNeverReassignedOrRecycled`, `TestRpIdImmutableAfterEnrollment`, `TestSenderBindingFailClosed` / `TestStepUpRequiredForConsentPayment`, and the functional `TestValidateSignalToken` / `TestRevokeCoreJWT` / `TestMintClaimsRoundTrip` / `TestB1AdminTwoSource`.
+- (c) Evidence required: full command output for each command in (a) (paste or CI link + excerpt) recorded under Verification Evidence, plus the resolving commit SHAs recorded in the Decision log. No output + SHAs = no close.
+- (d) Closer rule: Phase 1 completes ONLY on all technical ACs green (scope ACs + every test ID in (b)) verified by the testing agent (suite + coverage) and the QA agent (vet + negatives). The owning lead flips the Phase Tracking status. Restates R5 (status edits are tracking, never gates) and the house team-lead-close rule (lead verifies all ACs met, all commits made, SHAs cited).
+
+#### Gate 2 — Phase 2 (Signal)
+
+- (a) Verification commands (`cwd apps/signal` unless noted):
+  - `cargo test --bin csprng-signal` — all pass (16/16 baseline; grows with new Day-one tests, all green).
+  - `cargo check` — clean.
+  - `rg -i password apps/signal/src/auth` — empty, pinned by `no_credential_string_in_server_sources` (repo root `cwd` for the `rg` leg).
+  - No mock-data where forbidden: PAKE verify + HMAC-bytes assertion issuance run against the real `opaque-ke` 4.0.0 / `argon2` 0.5 paths — no fabricated proofs or assertions behind the gate.
+- (b) Day-one test IDs that must pass: `TestOpaqueProofVerifyIssuesAssertion` (PAKE verify), `TestNoPlaintextPasswordOnWireOrStore` (zero-plaintext), `TestVerifierTenantScopedIsolation` (tenant isolation), `TestPakeVerifyRateLimitedGeneric` (rate-limited PAKE verify).
+- (c) Evidence required: full command output for each command in (a) recorded under Verification Evidence, plus the resolving commit SHAs recorded in the Decision log. No output + SHAs = no close.
+- (d) Closer rule: Phase 2 completes ONLY on all technical ACs green (scope ACs + every test ID in (b)) verified by the testing agent (suite) and the QA agent (check + negatives). The owning lead flips the Phase Tracking status. Restates R5 (status edits are tracking, never gates) and the house team-lead-close rule (lead verifies all ACs met, all commits made, SHAs cited).
+
+#### Gate 3 — Phase 3 (Gateway)
+
+- (a) Verification commands (`cwd` repo root):
+  - `npx nx run gateway:test` — all pass.
+  - `npx nx run gateway:lint` — clean.
+  - Precondition check: `AuthService` dial follows the TKT-049 `TenantJourney` grpc-js adapter pattern (credentials, 5s deadline, Metadata, `UNAVAILABLE` mapping) and reuses the TKT-052 JWT-claims middleware hook — no parallel dial shape (reviewed, not invented).
+  - No mock-data where forbidden: proxy legs forward to the real Signal/Core contracts; any downstream leg not yet live returns `UNAVAILABLE` (503-equivalent generic body), never fabricated success — see cross-phase no-stub rule.
+- (b) Day-one test IDs that must pass: `TestGatewayLoginNoRetryOnFail` (no-retry), `TestGatewayPropagatesReuseVsRevokedDistinctly` (propagation: reuse vs revoked distinct downstream, generic upstream), `TestGatewayNeverLogsOrCachesProofsOrJwts` (no-log).
+- (c) Evidence required: full command output for each command in (a) recorded under Verification Evidence, plus the resolving commit SHAs recorded in the Decision log. No output + SHAs = no close.
+- (d) Closer rule: Phase 3 completes ONLY on all technical ACs green (scope ACs + every test ID in (b) + precondition) verified by the testing agent (suite) and the QA agent (lint + negatives). The owning lead flips the Phase Tracking status. Restates R5 (status edits are tracking, never gates) and the house team-lead-close rule (lead verifies all ACs met, all commits made, SHAs cited).
+
+#### Gate 4 — Phase 4 (Web)
+
+- (a) Verification commands (`cwd` repo root):
+  - `npx nx run @csprng/web:test` — all pass.
+  - `npx nx run @csprng/web:lint` — clean.
+  - No mock-data where forbidden: login/logout/refresh exercise the real Gateway endpoints; no fake JWT or stubbed auth success behind the gate.
+- (b) Day-one test IDs that must pass: `TestWebCallsGatewayOnly` (gateway-only), `TestWebJwtStorageHttpOnlyOrMemoryOnly` (storage), `TestWebDisplaysSubOnly` (sub-display), `TestWebLoginFailureGenericCopy` (verbatim privacy-ux §9 copy).
+- (c) Evidence required: full command output for each command in (a) recorded under Verification Evidence, plus the resolving commit SHAs recorded in the Decision log. No output + SHAs = no close.
+- (d) Closer rule: Phase 4 completes ONLY on all technical ACs green (scope ACs + every test ID in (b)) verified by the testing agent (suite) and the QA agent (lint + negatives). The owning lead flips the Phase Tracking status. Restates R5 (status edits are tracking, never gates) and the house team-lead-close rule (lead verifies all ACs met, all commits made, SHAs cited).
+
+#### Cross-phase gates (apply to all phases)
+
+- No-stub rule: no phase starts on a predecessor's stub. A downstream leg that is not yet live fails closed with 503 / `UNAVAILABLE` discipline (generic denial body, no oracle) — never a mocked success behind the gate. Concretely: Gateway without live Signal/Core returns `UNAVAILABLE`-mapped generic denial; Web without live Gateway shows the generic failure/lockout copy, never a fabricated JWT or session.
+- Interim-values rule: all spike-interim pins (TTLs including `authz.InterimAccessTTL` 1h, `aud`/`iss`/`kid`, KDF numbers, suite choice, envelope shapes, HS256→RS256 schedule) carry zero ratification weight and stay interim until each ADR-017 section's named measurement artefact lands per its measurement rule. Review expiry 2026-10-12. No phase gate ratifies a value; gates only verify behavior against the interim vectors.
+
 ### Risks / Open Questions
 
 - OPAQUE protocol edge cases (malformed requests, replay attacks) — Phase 1 concern
