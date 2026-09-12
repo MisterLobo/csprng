@@ -72,6 +72,27 @@ type JWTConfig struct {
 	// as a pure JWT-claim authorizer. Production server.Run
 	// passes a real *bun.DB-backed repository.
 	MembershipRepository authz.MembershipRepository
+
+	// AllowedIssuers is the Core JWT issuer allowlist (auth.md §1
+	// MUST, TKT-070 Repair R5). When non-empty, the validated
+	// claim's `iss` must appear in it or the request is denied
+	// with the same generic 401 as every other invalid-token
+	// case. Rotation is configuration-only: extend the list via
+	// the server's environment wiring (CSPRNG_JWT_ISSUERS) with
+	// no code change. Empty means "no allowlist check" — the
+	// ValidateConfig.ExpectedIssuer check (when set) remains the
+	// enforcement point. Production wiring sets this from the
+	// environment; tests set it explicitly for the allowlist
+	// unit tests.
+	AllowedIssuers []string
+
+	// Denied, when non-nil, is consulted with the raw Bearer
+	// token BEFORE signature verification: a denied token is
+	// rejected with the generic 401 without spending crypto or
+	// leaking whether the token is otherwise valid. Production
+	// wiring passes the shared TTL-bound denylist's IsRevoked
+	// (see AuthService.IsDenied); nil disables the check.
+	Denied func(rawToken string) bool
 }
 
 // authError is the response body for 401 (no/invalid/tampered
@@ -178,7 +199,20 @@ func JWT(cfg JWTConfig) fiber.Handler {
 			})
 		}
 
-		// (2) Validate the JWT. The typed errors come back
+		// (2) Denylist fast path (TKT-070 Phase 1 exchange-time
+		// revocation). A revoked token is denied before crypto
+		// so a replayed token costs a hash lookup, not a verify.
+		// The body is the same generic 401 as every other
+		// invalid-token case.
+		if cfg.Denied != nil && cfg.Denied(rawToken) {
+			return c.Status(fiber.StatusUnauthorized).JSON(authError{
+				Status: "unauthorized",
+				Code:   "invalid_token",
+				Error:  "invalid or expired token",
+			})
+		}
+
+		// (3) Validate the JWT. The typed errors come back
 		// wrapped from authz.classifyJWTError; errors.Is
 		// against authz.ErrInvalidClaims is the canonical
 		// "invalid claim" check.
@@ -191,7 +225,21 @@ func JWT(cfg JWTConfig) fiber.Handler {
 			})
 		}
 
-		// (3) Translate claims.Roles (string[]) to typed
+		// (3b) Issuer allowlist (Repair R5). ValidateClaims
+		// enforces a single ExpectedIssuer when set; the
+		// allowlist is the multi-issuer enforcement point so
+		// rotation needs configuration only. Denied with the
+		// generic 401 — a probe cannot tell "bad signature"
+		// from "untrusted issuer".
+		if len(cfg.AllowedIssuers) > 0 && !authz.IssuerAllowed(claims.Issuer, cfg.AllowedIssuers) {
+			return c.Status(fiber.StatusUnauthorized).JSON(authError{
+				Status: "unauthorized",
+				Code:   "invalid_token",
+				Error:  "invalid or expired token",
+			})
+		}
+
+		// (4) Translate claims.Roles (string[]) to typed
 		// []authz.Role. The string->typed conversion is the
 		// second-line check; ValidateClaims already rejects
 		// unknown roles at parse time, so this is defence in
@@ -205,7 +253,7 @@ func JWT(cfg JWTConfig) fiber.Handler {
 			})
 		}
 
-		// (4) Two-source rule for B1 platform admin. The JWT
+		// (5) Two-source rule for B1 platform admin. The JWT
 		// claim's roles[] may already include
 		// RoleB1PlatformAdmin — that's the fast path. If it
 		// doesn't, we consult the repository (which may be
@@ -252,7 +300,7 @@ func JWT(cfg JWTConfig) fiber.Handler {
 			// applies the deny-by-default rule.
 		}
 
-		// (5) Attach the TenantContext to the request's
+		// (6) Attach the TenantContext to the request's
 		// context.Context. The handler retrieves it via
 		// authz.TenantContextFrom(ctx).
 		tc := &authz.TenantContext{

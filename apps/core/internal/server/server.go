@@ -21,8 +21,10 @@ import (
 	"github.com/csprng/core/internal/models"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
+	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
+
 	// Side-effect import: registers the "pg" database/sql driver.
 	_ "github.com/uptrace/bun/driver/pgdriver"
 	"github.com/uptrace/bun/migrate"
@@ -212,6 +214,91 @@ func Run(ctx context.Context) {
 	RunWithDeps(ctx, config.LoadConfig(), Deps{})
 }
 
+// ---------------------------------------------------------------------------
+// TKT-070 Phase 1 auth wiring
+// ---------------------------------------------------------------------------
+
+// splitEnvList parses a comma-separated environment value into
+// trimmed, non-empty entries. A missing/blank value yields nil so
+// callers can distinguish "unset" (fall back to defaults) from
+// "set" (explicit list, enforced as-is).
+func splitEnvList(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+// newAuthService builds the Core JWT authority from the environment
+// (TKT-070 Phase 1). Every trust-relevant value is configuration,
+// never code — rotation and issuer changes need no rebuild:
+//
+//	CSPRNG_JWT_ISSUER    Core `iss` minted + trusted (default csprng-core)
+//	CSPRNG_JWT_ISSUERS   Core issuer allowlist, comma-separated
+//	                     (default: CSPRNG_JWT_ISSUER alone)
+//	CSPRNG_JWT_AUDIENCE  Core `aud` minted + checked (default csprng-core)
+//	CSPRNG_JWT_KID       Core mint `kid` (default phase1-hs256)
+//	CSPRNG_JWT_SECRET    Core HS256 mint/verify secret (dev default)
+//	CSPRNG_SIGNAL_ISSUERS Signal issuer allowlist, comma-separated
+//	                     (default csprng-signal; Repair R5)
+//	CSPRNG_SIGNAL_AUDIENCE Assertion `aud` Core expects
+//	                     (default: the Core audience — assertions are
+//	                     presented to Core)
+//	CSPRNG_SIGNAL_KID    Signal assertion `kid` (default signal-phase1-hs256)
+//	CSPRNG_SIGNAL_SECRET Signal HS256 verify secret (dev default;
+//	                     distinct from the Core secret — the two
+//	                     authorities never share key material)
+//
+// Core JWT verification uses kid dispatch over the single-entry map
+// {CSPRNG_JWT_KID: CSPRNG_JWT_SECRET} (fail-closed on unknown kid)
+// while the middleware's AllowedIssuers enforces the allowlist —
+// the two halves of the auth.md §1 MUST, wired from day one.
+func newAuthService(repo authz.MembershipRepository) *AuthService {
+	coreIssuer := config.GetEnv("CSPRNG_JWT_ISSUER", authz.DefaultCoreIssuer)
+	coreAudience := config.GetEnv("CSPRNG_JWT_AUDIENCE", authz.DefaultCoreAudience)
+	coreKid := config.GetEnv("CSPRNG_JWT_KID", authz.DefaultCoreKid)
+	coreSecret := []byte(config.GetEnv("CSPRNG_JWT_SECRET", "csprng-dev-secret-do-not-use-in-prod"))
+
+	signalIssuers := splitEnvList(config.GetEnv("CSPRNG_SIGNAL_ISSUERS", authz.DefaultSignalIssuer))
+	signalAudience := config.GetEnv("CSPRNG_SIGNAL_AUDIENCE", coreAudience)
+	signalKid := config.GetEnv("CSPRNG_SIGNAL_KID", authz.DefaultSignalKid)
+	signalSecret := []byte(config.GetEnv("CSPRNG_SIGNAL_SECRET", "csprng-signal-dev-secret-do-not-use-in-prod"))
+
+	// CoreIssuers defaults to the single minted issuer so a fresh
+	// deployment enforces exactly what it mints; extending
+	// CSPRNG_JWT_ISSUERS (comma-separated) rotates without a
+	// rebuild. The middleware allowlist and the revoke handler
+	// both consume this one list — Validate.ExpectedIssuer stays
+	// empty so the allowlist is the single enforcement point.
+	coreIssuers := splitEnvList(config.GetEnv("CSPRNG_JWT_ISSUERS", coreIssuer))
+
+	return &AuthService{
+		Exchange: authz.ExchangeConfig{
+			AllowedIssuers:   signalIssuers,
+			KeyFunc:          authz.KeyFuncForSecrets(map[string][]byte{signalKid: signalSecret}),
+			ExpectedAudience: signalAudience,
+		},
+		Mint: authz.MintConfig{
+			Issuer:   coreIssuer,
+			Audience: coreAudience,
+			Kid:      coreKid,
+			Secret:   coreSecret,
+			TTL:      authz.InterimAccessTTL,
+		},
+		Validate: authz.ValidateConfig{
+			ExpectedAudience: coreAudience,
+			KeyFunc:          authz.KeyFuncForSecrets(map[string][]byte{coreKid: coreSecret}),
+		},
+		CoreIssuers: coreIssuers,
+		Repo:        repo,
+		Denied:      authz.NewDenylist(),
+		Seen:        authz.NewSeenJTIs(),
+	}
+}
+
 // RunWithDeps starts the HTTP+gRPC server with injected cfg and
 // deps. A nil cfg loads from the environment. This is the
 // Seam 1 injection point: tests pass fake HealthCheckers (no
@@ -363,15 +450,29 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// separate path so the JWT middleware can be attached
 	// only to the routes that need it (keeping /healthz,
 	// /readyz, /metrics unauthenticated for probe tooling).
+	//
+	// TKT-070 Phase 1: the shared AuthService owns the Core JWT
+	// authority (Signal-assertion exchange + revocation). It is
+	// built once here so the validate/revoke routes and the JWT
+	// middleware share one denylist instance (exchange-time
+	// revocation is only real when the minter, the revoker, and
+	// the validator consult the same set).
+	authSvc := newAuthService(repo)
 	adminChain := JWT(JWTConfig{
-		Validate: authz.ValidateConfig{
-			ExpectedAudience: config.GetEnv("CSPRNG_JWT_AUDIENCE", "csprng-core"),
-			ExpectedIssuer:   config.GetEnv("CSPRNG_JWT_ISSUER", "csprng-core"),
-			Secret:           []byte(config.GetEnv("CSPRNG_JWT_SECRET", "csprng-dev-secret-do-not-use-in-prod")),
-		},
+		Validate:             authSvc.Validate,
 		MembershipRepository: repo,
+		AllowedIssuers:       authSvc.CoreIssuers,
+		Denied:               authSvc.IsDenied,
 	})
 	app.Get("/readyz/admin", adminChain, handleAdminProbe)
+
+	// TKT-070 Phase 1 exchange endpoints (internal,
+	// Gateway-reached only — never browser-direct). Unauthenticated
+	// at the route layer by design: the caller's credential is the
+	// Signal assertion (validate) or the Core JWT (revoke) in the
+	// body, verified inside the handler.
+	app.Post("/api/v1/auth/validate", authSvc.HandleValidate)
+	app.Post("/api/v1/auth/revoke", authSvc.HandleRevoke)
 
 	fiberHandler := adaptor.FiberApp(app)
 	otelHandler := otelhttp.NewMiddleware("csprng-core")(fiberHandler)
@@ -482,7 +583,7 @@ func openServerDB(ctx context.Context, databaseURL string) (*sql.DB, error) {
 	if databaseURL == "" {
 		return nil, fmt.Errorf("DATABASE_URL is not set")
 	}
-	sqldb, err := sql.Open("pg", databaseURL)
+	sqldb, err := sql.Open("pgx", databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("open: %w", err)
 	}
@@ -510,7 +611,7 @@ func runDevAutoMigrate(ctx context.Context, databaseURL string) error {
 	if databaseURL == "" {
 		return fmt.Errorf("DATABASE_URL is not set")
 	}
-	sqldb, err := sql.Open("pg", databaseURL)
+	sqldb, err := sql.Open("pgx", databaseURL)
 	if err != nil {
 		return fmt.Errorf("open: %w", err)
 	}

@@ -404,3 +404,45 @@ func MintClaims(c Claims, secret []byte) (string, error) {
 	}
 	return tok.SignedString(secret)
 }
+
+// ---------------------------------------------------------------------------
+// Issuer allowlist + multi-kid dispatch (TKT-070 Phase 1, Repair R5)
+// ---------------------------------------------------------------------------
+
+// IssuerAllowed reports whether issuer appears in the allowlist
+// (auth.md §1 "Issuer allowlist plus kid rotation"). An empty
+// allowlist — or an empty issuer — denies (fail-closed), so a
+// misconfigured validator trusts nothing rather than everything.
+// The comparison is exact-match; issuers are opaque identifiers,
+// never user input, so no canonicalisation applies.
+func IssuerAllowed(issuer string, allowlist []string) bool {
+	if issuer == "" {
+		return false
+	}
+	for _, a := range allowlist {
+		if issuer == a {
+			return true
+		}
+	}
+	return false
+}
+
+// KeyFuncForSecrets builds the kid-dispatch key function over the
+// secrets map (kid → HMAC secret). Unknown or empty kids return an
+// error (fail-closed): rotation adds entries by configuration, and
+// a retired kid denies rather than falling back to a default key.
+// An empty map denies every lookup. Wire the result into
+// ValidateConfig.KeyFunc (Phase 1 HS256) — Phase 2 swaps the map
+// values for RS256 keys without changing call sites.
+func KeyFuncForSecrets(secrets map[string][]byte) func(kid string) (any, error) {
+	return func(kid string) (any, error) {
+		if kid == "" {
+			return nil, errors.New("authz: unknown kid")
+		}
+		s, ok := secrets[kid]
+		if !ok || len(s) == 0 {
+			return nil, fmt.Errorf("authz: unknown kid %q", kid)
+		}
+		return s, nil
+	}
+}
