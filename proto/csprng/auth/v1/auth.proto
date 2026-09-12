@@ -1,0 +1,99 @@
+syntax = "proto3";
+
+package csprng.auth.v1;
+
+// AuthService: core→mesh leg of the TKT-070 auth layer (Phase 1 follow-up).
+//
+// Ownership: Core is the sole JWT authority (ADR-017 §0/§3, TKT-070 Repair
+// R1–R3) — validates Signal's short-lived assertions, derives
+// tenant_id/roles server-side via membership lookup (never copied from the
+// assertion), and owns mint/validate/revoke plus the TTL-bound denylist.
+// The Gateway dials this service mesh-internally (Phase 3 owns the proxy;
+// endpoint noted for it: csprng.auth.v1.AuthService on core :50051); Web
+// talks to the Gateway only and never dials Core directly.
+//
+// Trust boundary (ADR-005): this service is served on core :50051
+// (mesh-internal, mTLS) alongside grpc.health.v1 — never on the external
+// HTTP probe port. The retired Fiber POST /api/v1/auth/validate + /revoke
+// routes contradicted that boundary (domain auth on the ingress-reached
+// probe port) and are deleted; one internal surface (gRPC only) remains.
+//
+// Wire (ADR-017 §3 owns envelopes): every credential crosses as `bytes` —
+// the interim HS256-JWT assertion envelope is carried as opaque bytes (no
+// JSON string framing), and `pake_*` fields reserve bytes-native room for
+// future OPAQUE proof/record material without a field-type change. Claim
+// _names_ frozen per auth.md §2 (sub, tenant_id, roles, aud, iss, exp,
+// iat, kid); envelope serialization owned by ADR-017.
+//
+// Error mapping (gateway translation concern, TKT-059 pattern): gRPC uses
+// canonical codes + the stable machine-code string in the message —
+// INVALID_ARGUMENT for empty/missing material, UNAUTHENTICATED with the
+// generic "invalid or expired token" for every semantic denial (unknown
+// issuer, unknown kid, expired, tampered, no-membership, jti reuse —
+// indistinguishable, no enumeration), INTERNAL for mint/revoke
+// unavailability. HTTP status codes are a gateway concern, not Core's.
+//
+// Transport notes: suggested per-call deadline 5s (fail fast like the
+// Signal proxy); revocation is idempotent (re-presenting a revoked token
+// still acks revoked:true) so gateway retries are safe.
+service AuthService {
+  // Gateway→Core exchange: Signal assertion bytes → Core JWT profile v1.
+  // (Retires POST /api/v1/auth/validate; Phase 3 proxy dials this.)
+  rpc ExchangeAssertion(ExchangeAssertionRequest) returns (ExchangeAssertionResponse);
+
+  // Gateway→Core revocation: Core JWT bytes → TTL-bound denylist entry.
+  // (Retires POST /api/v1/auth/revoke; idempotent.)
+  rpc RevokeToken(RevokeTokenRequest) returns (RevokeTokenResponse);
+}
+
+// ---------------------------------------------------------------------------
+// ExchangeAssertion — mirrors authz.ExchangeAssertion
+// (proto names follow RPC_STANDARD_NAME; see TKT-049 mapping precedent).
+// ---------------------------------------------------------------------------
+
+message ExchangeAssertionRequest {
+  // Signal's short-lived assertion as opaque bytes (the PAKE output).
+  // Interim envelope is an HS256 JWT carried as bytes; the ONLY identity
+  // input — tenant/roles are derived server-side, never read from this
+  // value (Repair R3: the validated form carries no tenancy to copy).
+  bytes assertion = 1;
+  // Reserved: future OPAQUE PAKE proof material (bytes-native; unused in
+  // Phase 1 — present so the shape needs no field-type change later).
+  bytes pake_proof = 2;
+  // Reserved: future OPAQUE PAKE record material (bytes-native; unused in
+  // Phase 1 — present so the shape needs no field-type change later).
+  bytes pake_record = 3;
+}
+
+message ExchangeAssertionResponse {
+  // Minted Core JWT profile v1 as opaque bytes (sub, tenant_id, roles,
+  // aud, iss, exp, iat, kid per auth.md §2).
+  bytes token = 1;
+  // Always "Bearer".
+  string token_type = 2;
+  // Seconds, derived from the TTL the minter applied (the minter is the
+  // authority for the lifetime it just issued).
+  int64 expires_in = 3;
+  // Stable opaque sub (audit attribution; the token carries it too).
+  string subject = 4;
+  // Server-derived tenancy (R3); empty for B1 platform admins only.
+  string tenant_id = 5;
+  // Server-derived roles, sorted.
+  repeated string roles = 6;
+}
+
+// ---------------------------------------------------------------------------
+// RevokeToken — mirrors the TTL-bound denylist (auth.md §1: entries live
+// at most as long as the access lifetime they cancel).
+// ---------------------------------------------------------------------------
+
+message RevokeTokenRequest {
+  // Core JWT to invalidate, as opaque bytes (raw tokens never logged or
+  // stored — the denylist keys on fingerprints only).
+  bytes token = 1;
+}
+
+message RevokeTokenResponse {
+  // Idempotent ack: re-presenting a revoked token still returns true.
+  bool revoked = 1;
+}

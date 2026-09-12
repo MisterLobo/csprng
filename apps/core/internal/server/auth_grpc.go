@@ -1,0 +1,145 @@
+package server
+
+import (
+	"context"
+	"strings"
+
+	"github.com/csprng/core/internal/authz"
+	authv1 "github.com/csprng/core/internal/grpc/pb/csprng/auth/v1"
+	"go.uber.org/zap"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+// ---------------------------------------------------------------------------
+// TKT-070 Phase 1 follow-up: AuthService on core :50051 (mesh-internal only)
+// ---------------------------------------------------------------------------
+
+// AuthGRPCServer implements csprng.auth.v1.AuthService — the Core JWT
+// authority's exchange service on core :50051 (mesh-internal, mTLS via
+// the service mesh; never on the external HTTP probe port per ADR-005).
+//
+// It is a thin transport adapter: every decision delegates to the
+// transport-agnostic logic in apps/core/internal/authz/mint.go
+// (ExchangeAssertion for validate+derive+mint, Denylist for revoke) —
+// no claim, validation, or tenancy logic lives here. Phase 3 owns the
+// Gateway dial of this endpoint; Web never dials Core directly.
+//
+// Error mapping keeps the no-enumeration contract: every semantic
+// denial (unknown issuer, unknown kid, expired, tampered,
+// no-membership, jti reuse) is the same UNAUTHENTICATED
+// "invalid or expired token" — a probe cannot distinguish causes.
+// Raw tokens/assertions are NEVER logged — fingerprints only.
+type AuthGRPCServer struct {
+	authv1.UnimplementedAuthServiceServer
+
+	// Svc is the shared Core JWT authority (exchange + mint +
+	// validate configs, membership repo, denylist, jti tracker).
+	// Required — a nil service fails every call.
+	Svc *AuthService
+}
+
+// grpcAuthDenied is the single generic denial for every invalid
+// assertion/token on this surface (no enumeration by cause).
+var grpcAuthDenied = status.Error(codes.Unauthenticated, "invalid or expired token")
+
+// ExchangeAssertion validates the Signal assertion bytes, rejects
+// assertion `jti` reuse, derives tenant_id/roles server-side at
+// exchange time (Repair R3), and mints + returns the Core JWT profile
+// v1. It retires POST /api/v1/auth/validate.
+func (a *AuthGRPCServer) ExchangeAssertion(ctx context.Context, req *authv1.ExchangeAssertionRequest) (*authv1.ExchangeAssertionResponse, error) {
+	if a == nil || a.Svc == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	raw := strings.TrimSpace(string(req.GetAssertion()))
+	if raw == "" {
+		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	}
+
+	// Assertion `jti` single-use (replay reject) precedes the mint:
+	// the pre-parse exposes JTI/expiry for the tracker while the
+	// full orchestration stays in authz.ExchangeAssertion below
+	// (the re-validation inside is deterministic — same input,
+	// same verdict — so no logic fork, one extra signature check).
+	assertion, err := authz.ValidateAssertion(raw, a.Svc.Exchange)
+	if err != nil {
+		authLogWarn("auth grpc exchange: assertion denied",
+			zap.String("fingerprint", authz.TokenFingerprint(raw)))
+		return nil, grpcAuthDenied
+	}
+	if a.Svc.Seen != nil {
+		if err := a.Svc.Seen.CheckAndTrack(assertion.JTI, assertion.Expiry); err != nil {
+			authLogWarn("auth grpc exchange: assertion reuse",
+				zap.String("issuer", assertion.Issuer))
+			return nil, grpcAuthDenied
+		}
+	}
+
+	token, claims, err := authz.ExchangeAssertion(ctx, raw, a.Svc.Exchange, a.Svc.Mint, a.Svc.Repo)
+	if err != nil {
+		authLogWarn("auth grpc exchange: denied",
+			zap.String("fingerprint", authz.TokenFingerprint(raw)))
+		return nil, grpcAuthDenied
+	}
+
+	// expires_in is derived from the TTL the minter applied, not
+	// re-parsed from the token: the minter is the authority for
+	// the lifetime it just issued.
+	ttl := a.Svc.Mint.TTL
+	if ttl <= 0 {
+		ttl = authz.InterimAccessTTL
+	}
+	authLogInfo("auth grpc exchange: minted",
+		zap.String("sub", claims.Subject),
+		zap.String("fingerprint", authz.TokenFingerprint(token)))
+	return &authv1.ExchangeAssertionResponse{
+		Token:     []byte(token),
+		TokenType: "Bearer",
+		ExpiresIn: int64(ttl.Seconds()),
+		Subject:   claims.Subject,
+		TenantId:  claims.TenantID,
+		Roles:     append([]string(nil), claims.Roles...),
+	}, nil
+}
+
+// RevokeToken validates the presented Core JWT and records it in the
+// TTL-bound denylist until its own expiry (auth.md §1: entries live at
+// most as long as the access lifetime they cancel). Revocation is
+// idempotent — re-presenting a revoked token still acks revoked:true.
+// It retires POST /api/v1/auth/revoke.
+func (a *AuthGRPCServer) RevokeToken(_ context.Context, req *authv1.RevokeTokenRequest) (*authv1.RevokeTokenResponse, error) {
+	if a == nil || a.Svc == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	raw := strings.TrimSpace(string(req.GetToken()))
+	if raw == "" {
+		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	}
+
+	claims, err := authz.ValidateClaims(raw, a.Svc.Validate)
+	if err != nil {
+		authLogWarn("auth grpc revoke: token denied",
+			zap.String("fingerprint", authz.TokenFingerprint(raw)))
+		return nil, grpcAuthDenied
+	}
+	// Issuer allowlist on the revoke path (Repair R5): a token
+	// from an untrusted issuer is denied with the generic denial
+	// rather than recorded — the denylist only ever holds tokens
+	// from trusted issuers.
+	if len(a.Svc.CoreIssuers) > 0 && !authz.IssuerAllowed(claims.Issuer, a.Svc.CoreIssuers) {
+		authLogWarn("auth grpc revoke: untrusted issuer",
+			zap.String("fingerprint", authz.TokenFingerprint(raw)))
+		return nil, grpcAuthDenied
+	}
+	if a.Svc.Denied == nil {
+		authLogWarn("auth grpc revoke: no denylist configured")
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	// Exchange-time effect: from this call on, the middleware's
+	// Denied check rejects the token on every request.
+	a.Svc.Denied.Revoke(raw, claims.Expiry)
+	authLogInfo("auth grpc revoke: revoked",
+		zap.String("sub", claims.Subject),
+		zap.String("fingerprint", authz.TokenFingerprint(raw)))
+	return &authv1.RevokeTokenResponse{Revoked: true}, nil
+}

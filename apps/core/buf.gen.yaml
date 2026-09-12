@@ -13,6 +13,12 @@ managed:
       value: github.com/csprng/core/internal/grpc/pb/csprng/signal/v1;signalv1
       path: csprng/signal/v1/signal.proto
     - file_option: go_package
+      value: github.com/csprng/core/internal/grpc/pb/csprng/auth/v1;authv1
+      path: csprng/auth/v1/auth.proto
+    - file_option: go_package
+      value: github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1;tenantv1
+      path: csprng/tenant/v1/tenant.proto
+    - file_option: go_package
       value: github.com/csprng/core/internal/grpc/pb/grpc/health/v1;healthv1
       path: grpc/health/v1/health.proto
 inputs:

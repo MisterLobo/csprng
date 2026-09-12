@@ -18,6 +18,7 @@ import (
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/config"
 	"github.com/csprng/core/internal/db"
+	authv1 "github.com/csprng/core/internal/grpc/pb/csprng/auth/v1"
 	"github.com/csprng/core/internal/models"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
@@ -453,7 +454,7 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	//
 	// TKT-070 Phase 1: the shared AuthService owns the Core JWT
 	// authority (Signal-assertion exchange + revocation). It is
-	// built once here so the validate/revoke routes and the JWT
+	// built once here so the AuthService gRPC server and the JWT
 	// middleware share one denylist instance (exchange-time
 	// revocation is only real when the minter, the revoker, and
 	// the validator consult the same set).
@@ -466,13 +467,12 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	})
 	app.Get("/readyz/admin", adminChain, handleAdminProbe)
 
-	// TKT-070 Phase 1 exchange endpoints (internal,
-	// Gateway-reached only — never browser-direct). Unauthenticated
-	// at the route layer by design: the caller's credential is the
-	// Signal assertion (validate) or the Core JWT (revoke) in the
-	// body, verified inside the handler.
-	app.Post("/api/v1/auth/validate", authSvc.HandleValidate)
-	app.Post("/api/v1/auth/revoke", authSvc.HandleRevoke)
+	// TKT-070 auth surface: gRPC-only (csprng.auth.v1.AuthService on
+	// :50051, registered below alongside grpc.health.v1). The Fiber
+	// POST /api/v1/auth/validate + /revoke routes were retired — domain
+	// auth on the external probe port contradicted the ADR-005 trust
+	// boundary. No auth routes remain on HTTP; /healthz, /readyz,
+	// /metrics stay unauthenticated for probe tooling.
 
 	fiberHandler := adaptor.FiberApp(app)
 	otelHandler := otelhttp.NewMiddleware("csprng-core")(fiberHandler)
@@ -498,6 +498,14 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 		grpc.ChainStreamInterceptor(StreamRecoveryInterceptor()),
 	)
 	grpc_health_v1.RegisterHealthServer(grpcServer, &healthServer{})
+
+	// TKT-070 Phase 1 follow-up: AuthService (csprng.auth.v1) on
+	// :50051, mesh-internal only (ADR-005 trust boundary — never on
+	// the external HTTP probe port). The shared AuthService built
+	// above backs it so the exchanger, the revoker, and the JWT
+	// middleware consult one denylist instance. Phase 3 owns the
+	// Gateway dial of this endpoint; Web never dials Core directly.
+	authv1.RegisterAuthServiceServer(grpcServer, &AuthGRPCServer{Svc: authSvc})
 
 	go func() {
 		log.Info("gRPC server starting", zap.String("addr", grpcAddr))
