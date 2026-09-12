@@ -12,6 +12,14 @@ managed:
     - file_option: go_package
       value: github.com/csprng/core/internal/grpc/pb/csprng/signal/v1;signalv1
       path: csprng/signal/v1/signal.proto
+    # TKT-070 A-narrow (mechanical only): Core implements
+    # OpaqueRecordService.GetRecord, so it needs the Go stubs for
+    # opaque.proto in the same local signalv1 package. The proto
+    # SHAPE is unchanged — this entry only extends codegen to a
+    # contract that already existed.
+    - file_option: go_package
+      value: github.com/csprng/core/internal/grpc/pb/csprng/signal/v1;signalv1
+      path: csprng/signal/v1/opaque.proto
     - file_option: go_package
       value: github.com/csprng/core/internal/grpc/pb/csprng/auth/v1;authv1
       path: csprng/auth/v1/auth.proto

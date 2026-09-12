@@ -197,3 +197,45 @@ func userFromDomain(u User) models.User {
 		UpdatedAt:   u.UpdatedAt,
 	}
 }
+
+// recordToDomain converts a models.OpaqueRecord DTO row into the
+// domain OpaqueRecord. The copy is total: the record bytes are
+// opaque (no validation applies — Core never interprets PAKE
+// interiors), and the nullable tenant column maps to a nil
+// TenantID (B1 record) so domain consumers branch explicitly.
+func recordToDomain(r models.OpaqueRecord) (OpaqueRecord, error) {
+	if r.Sub == "" {
+		return OpaqueRecord{}, fmt.Errorf("%w: empty sub in row", ErrInvalidSub)
+	}
+	out := OpaqueRecord{
+		Sub:       r.Sub,
+		Record:    append([]byte(nil), r.Record...),
+		CreatedAt: r.CreatedAt,
+		UpdatedAt: r.UpdatedAt,
+	}
+	if r.TenantID != nil {
+		tid := *r.TenantID
+		out.TenantID = &tid
+	}
+	return out, nil
+}
+
+// recordFromDomain converts a domain OpaqueRecord into its
+// persistence DTO. No validation, same reasoning as
+// membershipFromDomain: the domain is already shaped, so every
+// value produced here satisfies the migration constraints by
+// construction (the store impls reject empty subs/bytes before
+// the DTO is built).
+func recordFromDomain(r OpaqueRecord) models.OpaqueRecord {
+	out := models.OpaqueRecord{
+		Sub:       r.Sub,
+		Record:    append([]byte(nil), r.Record...),
+		CreatedAt: r.CreatedAt,
+		UpdatedAt: r.UpdatedAt,
+	}
+	if r.TenantID != nil {
+		tid := *r.TenantID
+		out.TenantID = &tid
+	}
+	return out
+}

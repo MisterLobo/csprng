@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"strings"
 
@@ -43,28 +44,30 @@ type AuthGRPCServer struct {
 // assertion/token on this surface (no enumeration by cause).
 var grpcAuthDenied = status.Error(codes.Unauthenticated, "invalid or expired token")
 
-// ExchangeAssertion validates the Signal assertion bytes, rejects
-// assertion `jti` reuse, derives tenant_id/roles server-side at
-// exchange time (Repair R3), and mints + returns the Core JWT profile
-// v1. It retires POST /api/v1/auth/validate.
+// ExchangeAssertion validates the Signal assertion bytes in EITHER
+// envelope form (canonical HMAC-bytes or interim JWT — see
+// authz.ValidateAssertionBytes), rejects assertion `jti` reuse,
+// derives tenant_id/roles server-side at exchange time (Repair R3),
+// and mints + returns the Core JWT profile v1. It retires
+// POST /api/v1/auth/validate.
 func (a *AuthGRPCServer) ExchangeAssertion(ctx context.Context, req *authv1.ExchangeAssertionRequest) (*authv1.ExchangeAssertionResponse, error) {
 	if a == nil || a.Svc == nil {
 		return nil, status.Error(codes.Unavailable, "internal error")
 	}
-	raw := strings.TrimSpace(string(req.GetAssertion()))
-	if raw == "" {
+	raw := req.GetAssertion()
+	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "invalid request")
 	}
 
-	// Assertion `jti` single-use (replay reject) precedes the mint:
-	// the pre-parse exposes JTI/expiry for the tracker while the
-	// full orchestration stays in authz.ExchangeAssertion below
-	// (the re-validation inside is deterministic — same input,
-	// same verdict — so no logic fork, one extra signature check).
-	assertion, err := authz.ValidateAssertion(raw, a.Svc.Exchange)
+	// Form-detected validation (HMAC-canonical first when shaped
+	// + keyed, else interim JWT): one parse, one verdict — the
+	// mint below reuses the validated assertion instead of
+	// re-parsing (previously ValidateAssertion ran twice: here
+	// and inside authz.ExchangeAssertion).
+	assertion, err := authz.ValidateAssertionBytes(raw, a.Svc.Exchange)
 	if err != nil {
 		authLogWarn("auth grpc exchange: assertion denied",
-			zap.String("fingerprint", authz.TokenFingerprint(raw)))
+			zap.String("fingerprint", authz.TokenFingerprint(string(raw))))
 		return nil, grpcAuthDenied
 	}
 	if a.Svc.Seen != nil {
@@ -75,10 +78,10 @@ func (a *AuthGRPCServer) ExchangeAssertion(ctx context.Context, req *authv1.Exch
 		}
 	}
 
-	token, claims, err := authz.ExchangeAssertion(ctx, raw, a.Svc.Exchange, a.Svc.Mint, a.Svc.Repo)
+	token, claims, err := authz.MintForAssertion(ctx, assertion, a.Svc.Mint, a.Svc.Repo)
 	if err != nil {
 		authLogWarn("auth grpc exchange: denied",
-			zap.String("fingerprint", authz.TokenFingerprint(raw)))
+			zap.String("fingerprint", authz.TokenFingerprint(string(raw))))
 		return nil, grpcAuthDenied
 	}
 

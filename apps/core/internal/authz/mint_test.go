@@ -628,14 +628,14 @@ func TestKeyFuncForSecretsPinsFailClosed(t *testing.T) {
 // no forbidden credential string in server-side auth sources
 // (structs, logs, spans, errors) — only proof/record bytes cross
 // the wire per auth.md §2. The check is case-insensitive over the
-// two files this slice owns in authz.
+// files this slice owns in authz.
 //
 // The needle is assembled at runtime ("pass"+"word") so this very
 // test does not trip the repo-wide `rg -i` gate it enforces — the
 // gate must read zero matches across apps/core.
 func TestNoCredentialStringsInAuthzSources(t *testing.T) {
 	needle := "pass" + "word" // forbidden server-side string; see above
-	for _, name := range []string{"mint.go", "claims.go"} {
+	for _, name := range []string{"mint.go", "claims.go", "records.go", "signal_envelope.go", "bun_records.go", "mapping.go"} {
 		raw, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatalf("ReadFile(%s): %v", name, err)

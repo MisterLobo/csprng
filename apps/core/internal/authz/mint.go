@@ -215,6 +215,14 @@ type ExchangeConfig struct {
 	// assertion's `aud`.
 	ExpectedAudience string
 
+	// SignalHMACKey is the shared secret verifying the CANONICAL
+	// HMAC-bytes assertion envelope (see signal_envelope.go). When
+	// non-empty, HMAC-shaped bytes validate on the HMAC path;
+	// when empty the HMAC form is disabled (fail-closed) and only
+	// the interim JWT form validates. Wired from
+	// CSPRNG_SIGNAL_HMAC_SECRET (fallback CSPRNG_SIGNAL_SECRET).
+	SignalHMACKey []byte
+
 	// Now is the time source for exp checks. Nil means time.Now.
 	Now func() time.Time
 
@@ -278,6 +286,12 @@ type AssertionParams struct {
 // MintAssertion mints a Signal-style short-lived assertion JWT for
 // tests and interop harnesses. HS256 only in Phase 1; the `kid`
 // header is set from Kid so Core's dispatch path is exercised.
+//
+// INTERIM-DEPRECATED (TKT-070 reconciliation): the canonical
+// assertion form going forward is the HMAC-bytes envelope
+// (MintSignalEnvelope in signal_envelope.go) — Signal never mints
+// JWTs. This helper stays until ADR-017 §3 ratifies the final
+// envelope, then it is removed (follow-up).
 func MintAssertion(p AssertionParams) (string, error) {
 	if p.Subject == "" {
 		return "", errors.New("authz: cannot mint assertion: missing sub")
@@ -495,34 +509,16 @@ func DeriveTenancy(ctx context.Context, sub string, repo MembershipRepository) (
 // mint the Core JWT profile v1. The minted token is re-validated
 // before return so a misconfigured MintConfig fails loudly at the
 // exchange instead of issuing an unvalidatable token.
+//
+// String-form entry (interim JWT envelope): validates, then shares
+// the MintForAssertion tail with ExchangeAssertionBytes (either
+// envelope form, one mint discipline — see signal_envelope.go).
 func ExchangeAssertion(ctx context.Context, rawAssertion string, ex ExchangeConfig, mint MintConfig, repo MembershipRepository) (string, *Claims, error) {
 	a, err := ValidateAssertion(rawAssertion, ex)
 	if err != nil {
 		return "", nil, err
 	}
-	tenantID, roles, err := DeriveTenancy(ctx, a.Subject, repo)
-	if err != nil {
-		return "", nil, err
-	}
-	raw, err := MintCoreJWT(a.Subject, tenantID, roles, mint)
-	if err != nil {
-		return "", nil, err
-	}
-	vcfg := ValidateConfig{
-		ExpectedAudience: mint.Audience,
-		ExpectedIssuer:   mint.Issuer,
-		Now:              mint.Now,
-	}
-	if len(mint.Keys) > 0 {
-		vcfg.KeyFunc = KeyFuncForSecrets(mint.Keys)
-	} else {
-		vcfg.Secret = mint.Secret
-	}
-	claims, err := ValidateClaims(raw, vcfg)
-	if err != nil {
-		return "", nil, fmt.Errorf("authz: minted token failed validation: %w", err)
-	}
-	return raw, claims, nil
+	return MintForAssertion(ctx, a, mint, repo)
 }
 
 // ---------------------------------------------------------------------------

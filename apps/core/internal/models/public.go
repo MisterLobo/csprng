@@ -77,7 +77,10 @@ type Tenant struct {
 // holds different roles in different tenants — a membership row is
 // GLOBAL, not per-tenant. See membership.go and the TKT-052
 // Decision log entry "Memberships are GLOBAL (in public), not
-// per-tenant" for the full reasoning.
+// per-tenant" for the full reasoning. The OPAQUE verifier-record
+// model (OpaqueRecord) is global for the same reason: records are
+// cross-tenant-addressed by `sub` (see opaque_record.go and the
+// TKT-070 Decision log).
 func PublicModels() []any {
 	return []any{
 		(*Tenant)(nil),
@@ -85,5 +88,6 @@ func PublicModels() []any {
 		(*Membership)(nil),
 		(*B1Admin)(nil),
 		(*Invitation)(nil),
+		(*OpaqueRecord)(nil),
 	}
 }

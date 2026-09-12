@@ -460,7 +460,7 @@ func TestSplitEnvListPinsParsing(t *testing.T) {
 // this test does not trip the repo-wide `rg -i` gate it enforces.
 func TestNoCredentialStringsInServerSources(t *testing.T) {
 	needle := "pass" + "word" // forbidden server-side string; see above
-	for _, name := range []string{"handlers.go", "auth_grpc.go", "middleware.go", "server.go"} {
+	for _, name := range []string{"handlers.go", "auth_grpc.go", "record_grpc.go", "middleware.go", "server.go"} {
 		raw, err := os.ReadFile(name)
 		require.NoError(t, err)
 		require.NotContains(t, strings.ToLower(string(raw)), needle, "%s must not contain a forbidden credential string", name)

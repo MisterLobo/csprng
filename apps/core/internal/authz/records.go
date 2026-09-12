@@ -1,0 +1,314 @@
+package authz
+
+import (
+	"context"
+	"crypto/subtle"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// OPAQUE verifier-record domain (TKT-070 A-narrow: Signal computes,
+// Core stores).
+//
+// Core holds the enrollment records; Signal fetches them over the
+// narrow `OpaqueRecordService.GetRecord` RPC (sub-only in,
+// found-never-NOT_FOUND) and runs the PAKE against the WASM
+// client. Tenancy is resolved server-side at resolve time via the
+// membership repository (Repair R3) — never from a caller-presented
+// tenant, because the request carries none.
+//
+// The record bytes are opaque to Core: stored + served, never
+// interpreted (no PAKE parsing, no logging, no field ever read).
+
+// MaxSubLen mirrors Signal's MAX_SUB_LEN (apps/signal/src/auth/
+// opaque.rs): the stable opaque identifier is 1–256 bytes. The
+// bound is enforced at the resolve boundary (fail-fast
+// ErrInvalidSub) and at the SQL layer (opaque_records_sub_len_chk)
+// so the two shapes agree.
+const MaxSubLen = 256
+
+// DummyRecordLen is the size of the synthetic record the
+// unknown-sub path compares in constant time so its cost tracks
+// the serve path (no oracle by timing). Spike-interim
+// storage-shape guess (real records are sub-KiB); production
+// sizing is a follow-up measurement (see TKT-070 Decision log).
+const DummyRecordLen = 512
+
+// Record errors. The resolve layer maps every one onto either
+// found=false (indistinguishable from unknown-sub) or a generic
+// transport denial — a probe can never learn which branch fired.
+var (
+	// ErrInvalidSub is returned when the presented sub violates
+	// the shape contract (empty or overlong). It is the ONLY
+	// resolve error that surfaces as a client bug
+	// (InvalidArgument): the shape is public knowledge, so
+	// rejecting it leaks nothing about user existence. The
+	// handler maps it with the same "invalid request" string the
+	// exchange path uses for empty material.
+	ErrInvalidSub = errors.New("authz: invalid sub")
+
+	// ErrRecordNotFound is returned by OpaqueRecordStore.GetRecord
+	// when no row exists for sub. The resolver swallows it into
+	// found=false (never NOT_FOUND on the wire).
+	ErrRecordNotFound = errors.New("authz: record not found")
+
+	// ErrRecordStoreUnavailable is returned when the record store
+	// OR the membership lookup itself fails. Fail-closed: the
+	// handler maps it to UNAVAILABLE (generic body), never to
+	// found=false — an outage must not masquerade as
+	// "unknown user".
+	ErrRecordStoreUnavailable = errors.New("authz: record store unavailable")
+)
+
+// OpaqueRecord is the domain verifier record: the stable opaque
+// `sub`, the enrollment tenant (nil = B1 platform / tenant-less
+// record), and the opaque record bytes. Timestamps are audit
+// metadata; the bytes are never inspected.
+type OpaqueRecord struct {
+	Sub       string
+	TenantID  *uuid.UUID
+	Record    []byte
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// OpaqueRecordStore is the storage seam for verifier records. The
+// interface is deliberately narrow (two methods) so the in-memory
+// test double and the Bun-backed production repo stay
+// interchangeable.
+//
+// PutRecord has NO RPC serving it yet: Signal's remote enrollment
+// fails closed until a PutRecord RPC lands (Phase 2 A-narrow edge:
+// "remote-configured enrollment fails closed UNAVAILABLE"). The
+// method exists so tests can seed the store and so the enrollment
+// follow-up lands without an interface change.
+type OpaqueRecordStore interface {
+	// GetRecord returns the record for sub, or ErrRecordNotFound
+	// when no row exists. Any other error is a storage failure
+	// (fail-closed via ErrRecordStoreUnavailable at resolve).
+	GetRecord(ctx context.Context, sub string) (OpaqueRecord, error)
+
+	// PutRecord upserts the record for sub (re-enrollment
+	// overwrites). Overwrites are intentional: enrollment is
+	// idempotent per sub, and the latest upload wins.
+	PutRecord(ctx context.Context, rec OpaqueRecord) error
+}
+
+// ---------------------------------------------------------------------
+// InMemoryOpaqueRecordStore — Go-map-backed implementation for
+// tests and for the A-narrow latency evidence (resolve+serve
+// timings against the login budget). The Bun-backed production
+// repo lives in bun_records.go; the interface is the contract it
+// must satisfy.
+// ---------------------------------------------------------------------
+
+// InMemoryOpaqueRecordStore is a goroutine-safe, in-memory
+// OpaqueRecordStore. Records are deep-copied on write and read so
+// callers can never mutate (or retain) the store's bytes —
+// retention discipline matters because these bytes are
+// credential-adjacent.
+type InMemoryOpaqueRecordStore struct {
+	mu      sync.Mutex
+	records map[string]OpaqueRecord
+}
+
+// NewInMemoryOpaqueRecordStore returns an empty store.
+func NewInMemoryOpaqueRecordStore() *InMemoryOpaqueRecordStore {
+	return &InMemoryOpaqueRecordStore{records: make(map[string]OpaqueRecord)}
+}
+
+var _ OpaqueRecordStore = (*InMemoryOpaqueRecordStore)(nil)
+
+// GetRecord returns a copy of the record for sub, or
+// ErrRecordNotFound. A nil receiver fails closed with
+// ErrRecordStoreUnavailable (never a nil-map panic into the
+// resolve path).
+func (s *InMemoryOpaqueRecordStore) GetRecord(_ context.Context, sub string) (OpaqueRecord, error) {
+	if s == nil {
+		return OpaqueRecord{}, ErrRecordStoreUnavailable
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.records[sub]
+	if !ok {
+		return OpaqueRecord{}, ErrRecordNotFound
+	}
+	out := rec
+	out.Record = append([]byte(nil), rec.Record...)
+	if rec.TenantID != nil {
+		tid := *rec.TenantID
+		out.TenantID = &tid
+	}
+	return out, nil
+}
+
+// PutRecord upserts a copy of rec. Empty sub or empty record bytes
+// are rejected fail-closed (the SQL CHECKs would reject them; the
+// double mirrors the constraint so the two impls agree).
+func (s *InMemoryOpaqueRecordStore) PutRecord(_ context.Context, rec OpaqueRecord) error {
+	if s == nil {
+		return ErrRecordStoreUnavailable
+	}
+	if rec.Sub == "" || len(rec.Sub) > MaxSubLen {
+		return ErrInvalidSub
+	}
+	if len(rec.Record) == 0 {
+		return fmt.Errorf("%w: empty record bytes", ErrInvalidSub)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := rec
+	out.Record = append([]byte(nil), rec.Record...)
+	if rec.TenantID != nil {
+		tid := *rec.TenantID
+		out.TenantID = &tid
+	}
+	now := time.Now().UTC()
+	if out.CreatedAt.IsZero() {
+		out.CreatedAt = now
+	}
+	out.UpdatedAt = now
+	s.records[rec.Sub] = out
+	return nil
+}
+
+// ---------------------------------------------------------------------
+// ResolveRecord — sub→tenant→record, server-side (Repair R3)
+// ---------------------------------------------------------------------
+
+// RecordOutcome is the auditable resolve outcome. "found" serves
+// bytes; every other clean outcome serves found=false with an
+// indistinguishable body. Outcomes exist for the audit log only —
+// never for the wire.
+type RecordOutcome string
+
+const (
+	// RecordFound: record served.
+	RecordFound RecordOutcome = "found"
+	// RecordNotFound: unknown sub, no tenancy, non-UUID sub, or
+	// tenant mismatch — all collapse here (no oracle).
+	RecordNotFound RecordOutcome = "not-found"
+)
+
+// RecordResolution is the resolve result. Record is nil unless
+// Found. Tenant is the derived tenant UUID string ("" for B1, ""
+// when unresolved). Elapsed is the resolve+serve cost the
+// latency-evidence test asserts against the login budget.
+type RecordResolution struct {
+	Record  []byte
+	Tenant  string
+	IsB1    bool
+	Found   bool
+	Outcome RecordOutcome
+	Elapsed time.Duration
+}
+
+// ResolveRecord resolves sub→tenant→record server-side.
+//
+// Steps (every well-formed request runs ALL of them, so
+// known/unknown-sub timing matches by construction):
+//  1. Shape-check sub (empty/overlong → ErrInvalidSub, fail-fast:
+//     the shape is public, no oracle).
+//  2. store.GetRecord(sub) — may miss (ErrRecordNotFound).
+//  3. DeriveTenancy(sub, repo) — may deny (unknown user,
+//     offboarded user, lookup error). Non-UUID subs deny here,
+//     which is what makes them indistinguishable from unknown.
+//  4. Tenant gate: B1 serves regardless of the row's tenant
+//     column; non-B1 requires row.tenant_id == derived tenant
+//     (stale record after tenant migration fails closed).
+//
+// found=true iff the row exists AND tenancy resolves AND the
+// tenant gate passes. Store/repo FAILURES (not misses) return
+// ErrRecordStoreUnavailable — an outage must fail closed as
+// UNAVAILABLE, never masquerade as unknown-sub.
+//
+// Timing discipline: the store miss path runs a constant-time
+// dummy compare over DummyRecordLen synthetic bytes so its cost
+// tracks the serve path; both lookups always execute. Exact
+// equality is not claimable in Go (GC/scheduler noise) — the
+// no-enumeration test asserts a generous delta bound as A-narrow
+// evidence, with production measurement as follow-up.
+func ResolveRecord(ctx context.Context, sub string, store OpaqueRecordStore, repo MembershipRepository) (*RecordResolution, error) {
+	start := time.Now()
+	if sub == "" || len(sub) > MaxSubLen {
+		return nil, ErrInvalidSub
+	}
+	if store == nil {
+		return nil, ErrRecordStoreUnavailable
+	}
+
+	rec, recErr := store.GetRecord(ctx, sub)
+	if recErr != nil && !errors.Is(recErr, ErrRecordNotFound) {
+		return nil, fmt.Errorf("%w: %v", ErrRecordStoreUnavailable, recErr)
+	}
+	recHit := recErr == nil
+
+	tenantID, roles, tenErr := DeriveTenancy(ctx, sub, repo)
+	tenOK := false
+	switch {
+	case tenErr == nil:
+		tenOK = true
+	case errors.Is(tenErr, ErrNoTenancy):
+		// Unknown user, non-UUID sub, or no active memberships:
+		// the dummy path (found=false, indistinguishable).
+	case errors.Is(tenErr, ErrTenancyUnavailable):
+		return nil, fmt.Errorf("%w: %v", ErrRecordStoreUnavailable, tenErr)
+	default:
+		return nil, fmt.Errorf("%w: %v", ErrRecordStoreUnavailable, tenErr)
+	}
+
+	isB1 := tenOK && tenantID == "" && isB1Roles(roles)
+
+	found := false
+	tenant := ""
+	if recHit && tenOK {
+		if isB1 {
+			found = true
+		} else if rec.TenantID != nil && rec.TenantID.String() == tenantID {
+			found = true
+			tenant = tenantID
+		}
+	}
+
+	if !recHit {
+		// Dummy path: constant-time work sized like a serve so
+		// unknown-sub timing tracks known-sub by construction.
+		// The compare is against itself (always equal) — its
+		// purpose is cost, not a decision.
+		dummy := make([]byte, DummyRecordLen)
+		for i := range dummy {
+			dummy[i] = byte(i * 31)
+		}
+		if subtle.ConstantTimeCompare(dummy, dummy) != 1 {
+			return nil, fmt.Errorf("%w: dummy compare failed", ErrRecordStoreUnavailable)
+		}
+	}
+
+	out := &RecordResolution{
+		Tenant:  tenant,
+		IsB1:    isB1 && found,
+		Found:   found,
+		Outcome: RecordNotFound,
+		Elapsed: time.Since(start),
+	}
+	if found {
+		out.Outcome = RecordFound
+		out.Record = append([]byte(nil), rec.Record...)
+	}
+	return out, nil
+}
+
+// isB1Roles reports whether roles is exactly the B1 platform
+// singleton DeriveTenancy mints for platform admins (no tenant).
+// It mirrors the b1Only shape check in MintCoreJWT so the resolve
+// gate and the mint gate agree on what "B1" means.
+func isB1Roles(roles []string) bool {
+	if len(roles) != 1 {
+		return false
+	}
+	return Role(roles[0]).IsB1Platform()
+}

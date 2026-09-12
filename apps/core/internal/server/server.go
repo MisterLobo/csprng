@@ -19,6 +19,7 @@ import (
 	"github.com/csprng/core/internal/config"
 	"github.com/csprng/core/internal/db"
 	authv1 "github.com/csprng/core/internal/grpc/pb/csprng/auth/v1"
+	signalv1 "github.com/csprng/core/internal/grpc/pb/csprng/signal/v1"
 	"github.com/csprng/core/internal/models"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
@@ -252,6 +253,12 @@ func splitEnvList(raw string) []string {
 //	CSPRNG_SIGNAL_SECRET Signal HS256 verify secret (dev default;
 //	                     distinct from the Core secret — the two
 //	                     authorities never share key material)
+//	CSPRNG_SIGNAL_HMAC_SECRET Shared HMAC secret verifying the
+//	                     CANONICAL HMAC-bytes assertion envelope
+//	                     (Signal token.rs shape; falls back to
+//	                     CSPRNG_SIGNAL_SECRET when unset; empty
+//	                     disables the HMAC form fail-closed,
+//	                     leaving the interim JWT form)
 //
 // Core JWT verification uses kid dispatch over the single-entry map
 // {CSPRNG_JWT_KID: CSPRNG_JWT_SECRET} (fail-closed on unknown kid)
@@ -267,6 +274,7 @@ func newAuthService(repo authz.MembershipRepository) *AuthService {
 	signalAudience := config.GetEnv("CSPRNG_SIGNAL_AUDIENCE", coreAudience)
 	signalKid := config.GetEnv("CSPRNG_SIGNAL_KID", authz.DefaultSignalKid)
 	signalSecret := []byte(config.GetEnv("CSPRNG_SIGNAL_SECRET", "csprng-signal-dev-secret-do-not-use-in-prod"))
+	signalHMACSecret := []byte(config.GetEnv("CSPRNG_SIGNAL_HMAC_SECRET", config.GetEnv("CSPRNG_SIGNAL_SECRET", "csprng-signal-dev-secret-do-not-use-in-prod")))
 
 	// CoreIssuers defaults to the single minted issuer so a fresh
 	// deployment enforces exactly what it mints; extending
@@ -281,6 +289,7 @@ func newAuthService(repo authz.MembershipRepository) *AuthService {
 			AllowedIssuers:   signalIssuers,
 			KeyFunc:          authz.KeyFuncForSecrets(map[string][]byte{signalKid: signalSecret}),
 			ExpectedAudience: signalAudience,
+			SignalHMACKey:    signalHMACSecret,
 		},
 		Mint: authz.MintConfig{
 			Issuer:   coreIssuer,
@@ -416,15 +425,23 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 		}
 	}()
 	repo := deps.MembershipRepository
+	// recordStore serves the OPAQUE verifier records (TKT-070
+	// A-narrow). It derives from the same pool as the membership
+	// repo; nil (DB unavailable) fails every GetRecord closed
+	// (UNAVAILABLE) — a missing store must never read as
+	// "unknown user".
+	var recordStore authz.OpaqueRecordStore
 	if repo == nil {
 		var dbErr error
 		if serverDB, dbErr = openServerDB(ctx, cfg.DatabaseURL); dbErr != nil {
 			serverDB = nil
 			log.Warn("server: failed to open DB for JWT middleware; B1 fallback disabled",
 				zap.Error(dbErr))
+			log.Warn("server: record store unavailable; OpaqueRecordService.GetRecord will fail closed")
 		} else {
 			db := bun.NewDB(serverDB, pgdialect.New())
 			repo = authz.NewBunMembershipRepository(db)
+			recordStore = authz.NewBunOpaqueRecordRepository(db)
 
 			// Bootstrap B1 platform admins from
 			// CSPRNG_B1_ADMIN_USER_IDS. The list is
@@ -506,6 +523,20 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// middleware consult one denylist instance. Phase 3 owns the
 	// Gateway dial of this endpoint; Web never dials Core directly.
 	authv1.RegisterAuthServiceServer(grpcServer, &AuthGRPCServer{Svc: authSvc})
+
+	// TKT-070 A-narrow: OpaqueRecordService
+	// (csprng.signal.v1) on :50051, mesh-internal only (same
+	// ADR-005 trust boundary as AuthService above — never on the
+	// external HTTP probe port). Signal dials GetRecord with a
+	// sub-only request; Core resolves sub→tenant→record
+	// server-side. The store is nil when the DB was unreachable
+	// at startup — the handler fails those calls closed
+	// (UNAVAILABLE), never as found=false.
+	recordSvc := newRecordService(repo, recordStore)
+	if recordSvc.AllowPlaintext {
+		log.Warn("server: CSPRNG_RECORD_ALLOW_PLAINTEXT=1 — record peer check permits plaintext (INTERIM dev-only, never in production)")
+	}
+	signalv1.RegisterOpaqueRecordServiceServer(grpcServer, &RecordGRPCServer{Svc: recordSvc})
 
 	go func() {
 		log.Info("gRPC server starting", zap.String("addr", grpcAddr))
