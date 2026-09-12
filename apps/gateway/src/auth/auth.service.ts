@@ -288,4 +288,75 @@ export class AuthProxyService {
       throw err;
     }
   }
+
+  /**
+   * GetPublicInfo: fetch the server's long-term public key bytes (salt-equivalent).
+   * Cacheable-safe: no secrets in the response; clients MAY cache locally.
+   * Stateless: the Gateway holds no state between calls.
+   */
+  async getPublicInfo(
+    ctx: AuthForwardContext,
+  ): Promise<{ publicInfo: string }> {
+    const started = Date.now();
+    this.logger.log(`get_public_info request_id=${ctx.requestId}`);
+    if (!this.signal) {
+      this.unavailable(
+        'get_public_info',
+        ctx,
+        'Signal Auth backend unreachable (GetPublicInfo): gRPC client not wired',
+      );
+    }
+    try {
+      const out = await (this.signal as SignalAuthBackend).getPublicInfo(
+        {},
+        backendContext(ctx),
+      );
+      this.logger.log(
+        `get_public_info request_id=${ctx.requestId} outcome=ok ` +
+          `latency_ms=${Date.now() - started}`,
+      );
+      return { publicInfo: out.publicInfo.toString('base64') };
+    } catch (err) {
+      if (err instanceof BackendError) {
+        this.translate('get_public_info', ctx, err, Date.now() - started);
+      }
+      throw err;
+    }
+  }
+
+  /** Core RevokeToken: mark a presented JWT as revoked in the Core denylist.
+   *  Idempotent — revoking an already-revoked token is a no-op (returns
+   *  revoked:true). The Gateway holds no JWT state; revocation is Core-owned.
+   *  Generic 503 while upstream unavailable; generic error envelope on failure.
+   *  The `token` field is base64-encoded opaque JWT bytes (never logged or stored). */
+  async revokeToken(
+    body: { token: string },
+    requestId: string,
+    authorization: string,
+  ): Promise<{ revoked: boolean }> {
+    const ctx = authContext(requestId, extractBearerToken(authorization));
+    if (!this.core) {
+      this.unavailable(
+        'revoke_token',
+        ctx,
+        'Core Auth backend unreachable (RevokeToken): gRPC client not wired',
+      );
+    }
+    try {
+      const out = await (this.core as CoreAuthBackend).revokeToken(
+        { token: Buffer.from(body.token, 'base64') },
+        backendContext(ctx),
+      );
+      this.logger.log(
+        `revoke_token request_id=${requestId} outcome=ok ` +
+          `revoked=${out.revoked} latency_ms=${Date.now() - started}`,
+      );
+      return { revoked: out.revoked };
+    } catch (err) {
+      if (err instanceof BackendError) {
+        this.translate('revoke_token', ctx, err, Date.now() - started);
+      }
+      throw err;
+    }
+  }
 }

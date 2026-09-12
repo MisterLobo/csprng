@@ -169,4 +169,28 @@ export class AuthController {
     const token = await this.auth.refresh({ token: parsed.token }, ctx);
     return this.tokenBody(token);
   }
+
+  @Post('public-info')
+  @HttpCode(200)
+  async publicInfo(
+    @Headers('x-request-id') requestIdHeader?: string,
+    @Headers('authorization') authorization?: string,
+  ): Promise<Record<string, unknown>> {
+    const requestId = requestIdHeader?.trim() || randomUUID();
+    const ctx = authContext(requestId, extractBearerToken(authorization));
+    const out = await this.auth.getPublicInfo(ctx);
+    return { publicInfo: out.publicInfo };
+  }
+
+  @Post('revoke')
+  @HttpCode(200)
+  async revoke(
+    @Body() body: { token: string },
+    @Headers('x-request-id') requestIdHeader?: string,
+    @Headers('authorization') authorization?: string,
+  ): Promise<Record<string, unknown>> {
+    const requestId = requestIdHeader?.trim() || randomUUID();
+    const out = await this.auth.revokeToken(body, requestId, authorization);
+    return { revoked: out.revoked };
+  }
 }

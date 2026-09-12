@@ -77,6 +77,13 @@ export interface SignalAuthBackend {
     input: { attemptId: Buffer; credentialFinalization: Buffer },
     ctx: BackendCallContext,
   ): Promise<{ assertion: Buffer }>;
+  /** Server public key / salt fetch — the client derives locally. No secret
+   *  material crosses the wire; the bytes are purely the server's long-term
+   *  public key (raw serialization), safe to cache client-side. */
+  getPublicInfo(
+    input: unknown,
+    ctx: BackendCallContext,
+  ): Promise<{ publicInfo: Buffer }>;
 }
 
 /** Core `AuthService` seam (exchange only; Core owns mint/rotation/revoke). */
@@ -85,6 +92,15 @@ export interface CoreAuthBackend {
     input: { assertion: Buffer },
     ctx: BackendCallContext,
   ): Promise<CoreToken>;
+  /** Core RevokeToken: mark a presented JWT as revoked in the Core denylist.
+   *  Idempotent — re-presenting a revoked token still returns `revoked: true`.
+   *  Generic 503 while upstream unavailable; generic error envelope on other
+   *  failures; the denylist key is a fingerprint of the token bytes, never
+   *  the raw JWT string (which is never logged or stored). */
+  revokeToken(
+    input: { token: Buffer },
+    ctx: BackendCallContext,
+  ): Promise<{ revoked: boolean }>;
 }
 
 /** Core `ExchangeAssertion` result, forwarded to the client unchanged. */
@@ -188,13 +204,54 @@ export class SignalOpaqueGrpcBackend
       );
     });
   }
+
+  /** Signal GetPublicInfo: return the server's long-term public key bytes. */
+  getPublicInfo(
+    input: unknown,
+    ctx: BackendCallContext,
+  ): Promise<{ publicInfo: Buffer }> {
+    return new Promise((resolve, reject) => {
+      this.client.getPublicInfo(
+        {},
+        metadataFor(ctx),
+        { deadline: deadlineFor(ctx) },
+        (err: ServiceError | null, response: GetPublicInfoResponse) => {
+          if (err) {
+            reject(toBackendError('GetPublicInfo', err));
+            return;
+          }
+          resolve({ publicInfo: Buffer.from(response.publicInfo) });
+        },
+      );
+    });
+  }
+
+  /** Core RevokeToken: mark a presented JWT as revoked in the Core denylist. */
+  revokeToken(
+    input: { token: Buffer },
+    ctx: BackendCallContext,
+  ): Promise<{ revoked: boolean }> {
+    return new Promise((resolve, reject) => {
+      this.client.revokeToken(
+        { token: input.token },
+        metadataFor(ctx),
+        { deadline: deadlineFor(ctx) },
+        (err: ServiceError | null, response: RevokeTokenResponse) => {
+          if (err) {
+            reject(toBackendError('RevokeToken', err));
+            return;
+          }
+          resolve({ revoked: response.revoked });
+        },
+      );
+    });
+  }
 }
 
 /**
- * grpc-js adapter for Core `AuthService` (same pattern: insecure
- * mesh-internal credentials, per-call deadline, metadata, code-preserving
- * errors). Exchange responses are returned verbatim — the Gateway never
- * interprets claims, never mints, never caches.
+ * grpc-js adapter for Signal `OpaqueAuthService` (same pattern: insecure
+ * mesh-internal credentials, per-call deadline, request-id/bearer
+ * metadata, code-preserving errors, client closed on module destroy).
  */
 @Injectable()
 export class CoreAuthGrpcBackend implements CoreAuthBackend, OnModuleDestroy {
