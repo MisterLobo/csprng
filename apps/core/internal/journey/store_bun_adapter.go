@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/uptrace/bun"
@@ -48,8 +49,12 @@ func (s *BunTenantStore) FindByID(ctx context.Context, id string) (*Tenant, erro
 func (s *BunTenantStore) Insert(ctx context.Context, t *Tenant) error {
 	_, err := s.db.NewInsert().Model(t).Exec(ctx)
 	if err != nil {
-		// Simplified: slug UNIQUE violation → ErrSlugTaken
-		return ErrSlugTaken
+		// Bun/pgx unique constraint violation → ErrSlugTaken
+		msg := err.Error()
+		if strings.Contains(msg, "unique") || strings.Contains(msg, "duplicate") || strings.Contains(msg, "conflict") {
+			return ErrSlugTaken
+		}
+		return err // real DB error (e.g. missing table, wrong schema) — don't mask
 	}
 	return nil
 }
