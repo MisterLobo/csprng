@@ -24,6 +24,23 @@ async function bootstrap() {
   const port = parsePort(process.env.PORT, DEFAULT_HTTP_PORT);
   const grpcPort = parsePort(process.env.GRPC_PORT, DEFAULT_GRPC_PORT);
 
+  // CORS: the web app runs on a different origin in native dev
+  // (:3000 vs gateway :3001), so browsers block wizard fetches without
+  // explicit allow-headers. Allowlist comes from CORS_ORIGIN
+  // (comma-separated, default http://localhost:3000); same-origin prod
+  // needs no entry. Credentials off — auth travels as Bearer metadata,
+  // never cookies — so no preflight credential surface.
+  const corsOrigins = (process.env.CORS_ORIGIN ?? 'http://localhost:3000')
+    .split(',')
+    .map((o) => o.trim())
+    .filter((o) => o.length > 0);
+  app.enableCors({
+    origin: corsOrigins,
+    methods: 'GET,HEAD,POST,PATCH,OPTIONS',
+    allowedHeaders: 'Content-Type,Authorization,Idempotency-Key,x-request-id',
+    maxAge: 86400,
+  });
+
   // Fail fast if the gRPC port cannot be bound — a gateway serving HTTP
   // without its gRPC face would silently break the dual-server contract.
   const grpcServer = await startGrpcServer(
