@@ -10,8 +10,6 @@ import (
 	"time"
 
 	"github.com/uptrace/bun"
-
-
 )
 
 // Bun adapter (TKT-084) — durable store replacement for memstore.
@@ -62,10 +60,10 @@ func (s *BunTenantStore) Insert(ctx context.Context, t *Tenant) error {
 		}
 		return err // real DB error — don't mask
 	}
-	// Assertion: verify the row actually exists in DB after insert
-	verifyT := new(Tenant)
-	verifyErr := s.db.NewSelect().Table("public.tenants").Where("slug = ?", t.Slug).Scan(ctx, verifyT)
-	if verifyErr != nil || verifyT.ID == "" {
+	// Assertion: verify the row actually exists in DB after insert (use adapter's FindBySlug)
+	verifyT, verifyErr := s.FindBySlug(ctx, t.Slug)
+	if verifyErr != nil || verifyT == nil || verifyT.ID == "" {
+		fmt.Printf("bun adapter: insert assertion failed — row not found in DB after insert (slug=%s, err=%v)\n", t.Slug, verifyErr)
 		return fmt.Errorf("bun adapter: insert assertion failed — row not found in DB after insert (slug=%s, err=%v)", t.Slug, verifyErr)
 	}
 	return nil
