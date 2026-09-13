@@ -34,12 +34,7 @@ Options:
   -h, --help  Show this help and exit.
 
 Env (localhost defaults, override by exporting before running):
-  DATABASE_URL=postgres://csprng:csprng@localhost:5432/csprng
-  NATS_URL=nats://localhost:4222
-  OPENBAO_ADDR=http://localhost:8200
-  VALKEY_ADDR=localhost:6379
-  OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317
-  OTEL_SERVICE_NAME=csprng-web
+  NEXT_PUBLIC_GATEWAY_URL=http://localhost:3001
 EOF
 }
 
@@ -52,15 +47,12 @@ if [ "$#" -gt 0 ]; then
   exit 2
 fi
 
-# --- Shared env defaults (localhost port-forwards; override via environment) ---
+# --- Env (only what the app reads: NEXT_PUBLIC_* is inlined by Next
+# at startup; backend vars like DATABASE_URL are gateway/core territory
+# and no web source references them) ---
 : "${PORT:=3000}"
-: "${DATABASE_URL:=postgres://csprng:csprng@localhost:5432/csprng}"
-: "${NATS_URL:=nats://localhost:4222}"
-: "${OPENBAO_ADDR:=http://localhost:8200}"
-: "${VALKEY_ADDR:=localhost:6379}"
-: "${OTEL_EXPORTER_OTLP_ENDPOINT:=http://localhost:4317}"
-: "${OTEL_SERVICE_NAME:=csprng-web}"
-export PORT DATABASE_URL NATS_URL OPENBAO_ADDR VALKEY_ADDR OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
+: "${NEXT_PUBLIC_GATEWAY_URL:=http://localhost:3001}"
+export PORT NEXT_PUBLIC_GATEWAY_URL
 
 # --- Prerequisite checks (hard fail on missing binary; no sudo-install) ---
 need_cmd() {
