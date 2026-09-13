@@ -45,9 +45,7 @@ tower-resilience = { version = "0.13", features = [
   "cache"
 ] }
 
-# Resilience (tech-stacks.md §G)
-backoff = "0.4"
-governor = { version = "0.6", features = ["std"] }
+# Resilience: tower-resilience Layers only (TKT-078; tech-stacks.md §G)
 
 # Health/probe support
 reqwest = { version = "0.12", features = ["json"] }

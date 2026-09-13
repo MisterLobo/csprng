@@ -4,7 +4,7 @@
 // Runtime path: Bun ORM query API on top of pgxpool (hybrid option (c), TKT-026).
 // HTTP layer: Loco 1.1 (on Axum 0.8) via `App` (TKT-057).
 // Health endpoints: /healthz, /readyz, /metrics (matching G runtime contract).
-// Resilience: governor (token-bucket rate limiting) + backoff (exponential retry).
+// Resilience: tower-resilience Layers (TKT-078; backoff/governor dropped).
 // gRPC: Health check + Signal service on :50051 (matching G runtime contract),
 // running as a sidecar task sharing Loco's Ctrl+C/SIGTERM shutdown signal.
 
