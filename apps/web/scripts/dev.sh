@@ -9,7 +9,10 @@
 #   apps/web/scripts/dev.sh [--help]
 #
 # Native command (verified):
-#   PORT=3000 npx nx run @csprng/web:dev
+#   PORT=3000 next dev apps/web
+# (nx is unusable repo-wide: the project graph chokes on apps/ops .NET
+# bin/obj artifact dirs — so this script drives next directly and adds
+# no new dependencies. next dev hot-reloads on save; no --watch flag.)
 #
 
 set -euo pipefail
@@ -24,8 +27,8 @@ Usage: apps/web/scripts/dev.sh [--help]
 Run the web (Next.js frontend) dev server natively on host
 (infra stays in k8s via Tilt infra mode).
 
-Target:  PORT=3000 OTEL_SERVICE_NAME=csprng-web npx nx run @csprng/web:dev
-Port:    3000 (Playwright baseURL expects 3000)
+Target:  PORT=3000 next dev apps/web  (hot-reload on save, no --watch needed)
+Port:    3000 (Playwright baseURL expects 3000; override via PORT)
 
 Options:
   -h, --help  Show this help and exit.
@@ -50,13 +53,14 @@ if [ "$#" -gt 0 ]; then
 fi
 
 # --- Shared env defaults (localhost port-forwards; override via environment) ---
+: "${PORT:=3000}"
 : "${DATABASE_URL:=postgres://csprng:csprng@localhost:5432/csprng}"
 : "${NATS_URL:=nats://localhost:4222}"
 : "${OPENBAO_ADDR:=http://localhost:8200}"
 : "${VALKEY_ADDR:=localhost:6379}"
 : "${OTEL_EXPORTER_OTLP_ENDPOINT:=http://localhost:4317}"
 : "${OTEL_SERVICE_NAME:=csprng-web}"
-export DATABASE_URL NATS_URL OPENBAO_ADDR VALKEY_ADDR OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
+export PORT DATABASE_URL NATS_URL OPENBAO_ADDR VALKEY_ADDR OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
 
 # --- Prerequisite checks (hard fail on missing binary; no sudo-install) ---
 need_cmd() {
@@ -76,6 +80,4 @@ if [ "$missing" -ne 0 ]; then
   exit 1
 fi
 
-PORT=3000 \
-OTEL_SERVICE_NAME="$OTEL_SERVICE_NAME" \
-  npx nx run @csprng/web:dev
+exec npx next dev apps/web
