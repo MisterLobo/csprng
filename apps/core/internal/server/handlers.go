@@ -195,6 +195,18 @@ type AuthService struct {
 	// Seen tracks assertion `jti` single-use (replay reject).
 	// Required for validate; nil disables the replay check.
 	Seen *authz.SeenJTIs
+
+	// Bootstrap configures the registration-session credential
+	// mint (purpose tenant-bootstrap, dedicated aud, short TTL).
+	// Required for MintBootstrapCredential; zero value falls back
+	// to the authz defaults (dedicated aud + BootstrapSessionTTL).
+	Bootstrap authz.BootstrapConfig
+
+	// BootstrapSessions is the shared bootstrap registry: jti→sub
+	// tracking at mint, exactly-one tenant binding at first
+	// create, revocation at SeedOrgAdmin seed. Required for the
+	// mint RPC's Track; validation consults it nil-safely.
+	BootstrapSessions *authz.BootstrapRegistry
 }
 
 // IsDenied reports whether the raw Core JWT is revoked. It is the

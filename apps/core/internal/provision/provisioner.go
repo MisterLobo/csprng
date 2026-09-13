@@ -90,6 +90,18 @@ type Provisioner interface {
 	SeedOrgAdmin(ctx context.Context, req SeedRequest) error
 }
 
+// BootstrapRevoker revokes bootstrap registration-session
+// credentials for a user. Implemented by
+// authz.BootstrapRegistry; kept as an interface here so this
+// package does not import authz (the journey/seed wiring injects
+// the concrete registry). TKT-080: the SeedOrgAdmin path calls
+// NotifyOrgAdminSeeded when the grant lands so the creator's
+// bootstrap window ends at provisioning completion.
+type BootstrapRevoker interface {
+	// RevokeSubject revokes every bootstrap session for sub.
+	RevokeSubject(sub string)
+}
+
 // SchemaNameForSlug returns the Postgres schema name for a tenant slug.
 func SchemaNameForSlug(slug string) string {
 	return "tenant_" + slug
@@ -121,6 +133,14 @@ type DefaultProvisioner struct {
 	openBao  func(addr, slug string) error
 	valkey   func(addr, slug string) error
 	tenants  func(ctx context.Context, databaseURL, slug string) error
+
+	// BootstrapRevoker, when non-nil, receives the creator's
+	// user id via NotifyOrgAdminSeeded after the SeedOrgAdmin
+	// grant lands (TKT-080 revocation at provisioning
+	// completion). Nil disables the hook. Wired by the
+	// journey/seed caller that owns the authz registry — this
+	// package never constructs the registry itself.
+	BootstrapRevoker BootstrapRevoker
 }
 
 // NewDefaultProvisioner builds a Provisioner wired to the real infrastructure
@@ -179,6 +199,25 @@ func (p *DefaultProvisioner) Provision(ctx context.Context, spec TenantSpec) (*P
 // TKT-048 identity reconciliation lands.
 func (p *DefaultProvisioner) SeedOrgAdmin(_ context.Context, _ SeedRequest) error {
 	return ErrSeedDeferred
+}
+
+// NotifyOrgAdminSeeded ends the creator's bootstrap window after
+// the SeedOrgAdmin grant lands (TKT-080): it revokes every
+// bootstrap registration-session credential for req.UserID via
+// the wired BootstrapRevoker. The unblocked SeedOrgAdmin
+// implementation MUST call this after a successful grant — and
+// ONLY after success, never on the deferred/error path (revoking
+// without a membership would strand the creator with no
+// credential at all). Nil-receiver and nil-revoker safe; empty
+// user ids are ignored.
+func (p *DefaultProvisioner) NotifyOrgAdminSeeded(_ context.Context, req SeedRequest) {
+	if p == nil || p.BootstrapRevoker == nil {
+		return
+	}
+	if strings.TrimSpace(req.UserID) == "" {
+		return
+	}
+	p.BootstrapRevoker.RevokeSubject(req.UserID)
 }
 
 // ---------------------------------------------------------------------------

@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/csprng/core/internal/authz"
@@ -145,4 +146,67 @@ func (a *AuthGRPCServer) RevokeToken(_ context.Context, req *authv1.RevokeTokenR
 		zap.String("sub", claims.Subject),
 		zap.String("fingerprint", authz.TokenFingerprint(raw)))
 	return &authv1.RevokeTokenResponse{Revoked: true}, nil
+}
+
+// MintBootstrapCredential mints a registration-session credential
+// for the freshly-registered user id (TKT-080; spec TKT-070
+// 2026-09-12 bootstrap rows). Mesh-internal only — the RPC is the
+// sole mint surface (never a public Core HTTP route per TKT-070
+// R6); the registration-completion caller (TKT-045 OPAQUE
+// registration, follow-up) dials this.
+//
+// The mint consults no repository by design (see
+// authz.MintBootstrapCredential): it succeeds for any well-formed
+// sub, so no existence oracle exists. Error mapping: empty or
+// malformed user_id is INVALID_ARGUMENT (transport shape, not a
+// verdict); key misconfiguration is UNAVAILABLE (never a verdict
+// a probe could mistake for a denial).
+func (a *AuthGRPCServer) MintBootstrapCredential(ctx context.Context, req *authv1.MintBootstrapCredentialRequest) (*authv1.MintBootstrapCredentialResponse, error) {
+	if a == nil || a.Svc == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	sub := strings.TrimSpace(req.GetUserId())
+	if sub == "" {
+		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	}
+
+	token, jti, err := authz.MintBootstrapCredential(sub, a.Svc.Bootstrap)
+	if err != nil {
+		// Shape denial (malformed sub) vs misconfiguration
+		// (no key): the former is caller error, the latter is
+		// ours — a probe learns nothing about any user either
+		// way, since no repository is consulted.
+		if errors.Is(err, authz.ErrBootstrapUnavailable) {
+			authLogWarn("auth grpc bootstrap: mint unavailable")
+			return nil, status.Error(codes.Unavailable, "internal error")
+		}
+		authLogWarn("auth grpc bootstrap: bad user id")
+		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	}
+	if a.Svc.BootstrapSessions != nil {
+		sess, verr := authz.ValidateBootstrapCredential(token, a.Svc.Bootstrap, nil)
+		if verr != nil {
+			authLogWarn("auth grpc bootstrap: minted credential failed validation")
+			return nil, status.Error(codes.Unavailable, "internal error")
+		}
+		a.Svc.BootstrapSessions.Track(jti, sub, sess.Expiry)
+	}
+
+	// expires_in is derived from the TTL the minter applied, not
+	// re-parsed from the token: the minter is the authority for
+	// the lifetime it just issued.
+	ttl := a.Svc.Bootstrap.TTL
+	if ttl <= 0 {
+		ttl = authz.BootstrapSessionTTL
+	}
+	authLogInfo("auth grpc bootstrap: minted",
+		zap.String("sub", sub),
+		zap.String("jti", jti))
+	return &authv1.MintBootstrapCredentialResponse{
+		Token:     []byte(token),
+		TokenType: "Bearer",
+		ExpiresIn: int64(ttl.Seconds()),
+		Subject:   sub,
+		Jti:       jti,
+	}, nil
 }

@@ -32,6 +32,9 @@ package csprng.auth.v1;
 // issuer, unknown kid, expired, tampered, no-membership, jti reuse —
 // indistinguishable, no enumeration), INTERNAL for mint/revoke
 // unavailability. HTTP status codes are a gateway concern, not Core's.
+// The bootstrap mint (TKT-080) maps shape errors to INVALID_ARGUMENT
+// (the mint consults no repository, so no existence oracle exists)
+// and key misconfiguration to UNAVAILABLE.
 //
 // Transport notes: suggested per-call deadline 5s (fail fast like the
 // Signal proxy); revocation is idempotent (re-presenting a revoked token
@@ -44,6 +47,17 @@ service AuthService {
   // Gateway→Core revocation: Core JWT bytes → TTL-bound denylist entry.
   // (Retires POST /api/v1/auth/revoke; idempotent.)
   rpc RevokeToken(RevokeTokenRequest) returns (RevokeTokenResponse);
+
+  // Registration-completion→Core bootstrap mint (TKT-080): fresh
+  // user id → purpose-bound registration-session credential
+  // (purpose tenant-bootstrap, dedicated aud, short exp, jti).
+  // Mesh-internal only, like the rest of this service — never a
+  // public Core HTTP route (TKT-070 R6). The credential validates
+  // on a dedicated path (never ValidateClaims/DeriveTenancy),
+  // binds its jti to exactly one tenants.id at first
+  // POST /v1/tenants success, and revokes when the SeedOrgAdmin
+  // membership seeds.
+  rpc MintBootstrapCredential(MintBootstrapCredentialRequest) returns (MintBootstrapCredentialResponse);
 }
 
 // ---------------------------------------------------------------------------
@@ -96,4 +110,34 @@ message RevokeTokenRequest {
 message RevokeTokenResponse {
   // Idempotent ack: re-presenting a revoked token still returns true.
   bool revoked = 1;
+}
+
+// ---------------------------------------------------------------------------
+// MintBootstrapCredential — mirrors authz.MintBootstrapCredential
+// (TKT-080; spec TKT-070 2026-09-12 bootstrap rows).
+// ---------------------------------------------------------------------------
+
+message MintBootstrapCredentialRequest {
+  // Freshly-registered user id (stable opaque sub, UUID) at
+  // registration completion. The ONLY identity input — no tenancy
+  // fields: the credential authorizes wizard create plus own-row
+  // wizard ops only, never tenant-scoped reads or writes.
+  string user_id = 1;
+}
+
+message MintBootstrapCredentialResponse {
+  // Minted registration-session credential as opaque bytes (sub,
+  // purpose tenant-bootstrap, dedicated aud, exp, iat, jti per the
+  // TKT-070 bootstrap spec — no roles, no tenant_id).
+  bytes token = 1;
+  // Always "Bearer".
+  string token_type = 2;
+  // Seconds, derived from the TTL the minter applied (the minter is the
+  // authority for the lifetime it just issued).
+  int64 expires_in = 3;
+  // Stable opaque sub (audit attribution; the token carries it too).
+  string subject = 4;
+  // Credential id; binds to exactly one tenants.id at first
+  // POST /v1/tenants success (single-use for the create).
+  string jti = 5;
 }

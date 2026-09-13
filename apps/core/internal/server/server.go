@@ -259,6 +259,14 @@ func splitEnvList(raw string) []string {
 //	                     CSPRNG_SIGNAL_SECRET when unset; empty
 //	                     disables the HMAC form fail-closed,
 //	                     leaving the interim JWT form)
+//	CSPRNG_BOOTSTRAP_SECRET Bootstrap registration-session mint
+//	                     secret (TKT-080; falls back to
+//	                     CSPRNG_JWT_SECRET when unset — override
+//	                     to rotate bootstrap minting
+//	                     independently of Core JWTs)
+//	CSPRNG_BOOTSTRAP_AUDIENCE Bootstrap `aud` minted + checked
+//	                     (default csprng-bootstrap; must stay
+//	                     distinct from CSPRNG_JWT_AUDIENCE)
 //
 // Core JWT verification uses kid dispatch over the single-entry map
 // {CSPRNG_JWT_KID: CSPRNG_JWT_SECRET} (fail-closed on unknown kid)
@@ -284,6 +292,14 @@ func newAuthService(repo authz.MembershipRepository) *AuthService {
 	// empty so the allowlist is the single enforcement point.
 	coreIssuers := splitEnvList(config.GetEnv("CSPRNG_JWT_ISSUERS", coreIssuer))
 
+	// Bootstrap mint reuses the Core issuer (Core mints this
+	// credential) but carries the dedicated bootstrap audience +
+	// kid so it is never confusable with a Core JWT. The secret
+	// falls back to the Core secret unless overridden — rotation
+	// independence is configuration, never code.
+	bootstrapSecret := []byte(config.GetEnv("CSPRNG_BOOTSTRAP_SECRET", config.GetEnv("CSPRNG_JWT_SECRET", "csprng-dev-secret-do-not-use-in-prod")))
+	bootstrapAudience := config.GetEnv("CSPRNG_BOOTSTRAP_AUDIENCE", authz.DefaultBootstrapAudience)
+
 	return &AuthService{
 		Exchange: authz.ExchangeConfig{
 			AllowedIssuers:   signalIssuers,
@@ -306,6 +322,14 @@ func newAuthService(repo authz.MembershipRepository) *AuthService {
 		Repo:        repo,
 		Denied:      authz.NewDenylist(),
 		Seen:        authz.NewSeenJTIs(),
+		Bootstrap: authz.BootstrapConfig{
+			Issuer:   coreIssuer,
+			Audience: bootstrapAudience,
+			Kid:      authz.DefaultBootstrapKid,
+			Secret:   bootstrapSecret,
+			TTL:      authz.BootstrapSessionTTL,
+		},
+		BootstrapSessions: authz.NewBootstrapRegistry(),
 	}
 }
 

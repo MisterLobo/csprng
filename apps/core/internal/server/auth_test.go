@@ -30,6 +30,10 @@ const (
 	authTestCoreKid      = "core-test-hs256"
 	authTestSignalIssuer = "csprng-signal-test"
 	authTestSignalKid    = "signal-test-hs256"
+
+	authTestBootstrapSecret   = "auth-test-bootstrap-secret-rotate-me"
+	authTestBootstrapAudience = "csprng-bootstrap-test"
+	authTestBootstrapKid      = "bootstrap-test-hs256"
 )
 
 // testAuthService builds an AuthService with an in-memory
@@ -57,6 +61,13 @@ func testAuthService() (*AuthService, *authz.InMemoryMembershipRepository) {
 		Repo:        repo,
 		Denied:      authz.NewDenylist(),
 		Seen:        authz.NewSeenJTIs(),
+		Bootstrap: authz.BootstrapConfig{
+			Issuer:   authTestCoreIssuer,
+			Audience: authTestBootstrapAudience,
+			Kid:      authTestBootstrapKid,
+			Secret:   []byte(authTestBootstrapSecret),
+		},
+		BootstrapSessions: authz.NewBootstrapRegistry(),
 	}
 	return svc, repo
 }
