@@ -4,10 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/uptrace/bun"
+
+
 )
 
 // Bun adapter (TKT-084) — durable store replacement for memstore.
@@ -24,7 +28,7 @@ func NewBunTenantStore(db *bun.DB) *BunTenantStore {
 
 func (s *BunTenantStore) FindBySlug(ctx context.Context, slug string) (*Tenant, error) {
 	t := new(Tenant)
-	err := s.db.NewSelect().Model(t).Where("slug = ?", slug).Scan(ctx)
+	err := s.db.NewSelect().Table("public.tenants").Where("slug = ?", slug).Scan(ctx, t)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrTenantNotFound
 	}
@@ -36,7 +40,7 @@ func (s *BunTenantStore) FindBySlug(ctx context.Context, slug string) (*Tenant, 
 
 func (s *BunTenantStore) FindByID(ctx context.Context, id string) (*Tenant, error) {
 	t := new(Tenant)
-	err := s.db.NewSelect().Model(t).Where("id = ?", id).Scan(ctx)
+	err := s.db.NewSelect().Table("public.tenants").Where("id = ?", id).Scan(ctx, t)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrTenantNotFound
 	}
@@ -47,20 +51,22 @@ func (s *BunTenantStore) FindByID(ctx context.Context, id string) (*Tenant, erro
 }
 
 func (s *BunTenantStore) Insert(ctx context.Context, t *Tenant) error {
-	_, err := s.db.NewInsert().Model(t).Exec(ctx)
+	if t == nil {
+		return fmt.Errorf("bun adapter: tenant model is nil")
+	}
+	_, err := s.db.NewInsert().Table("public.tenants").Model(t).Exec(ctx)
 	if err != nil {
-		// Bun/pgx unique constraint violation → ErrSlugTaken
 		msg := err.Error()
 		if strings.Contains(msg, "unique") || strings.Contains(msg, "duplicate") || strings.Contains(msg, "conflict") {
 			return ErrSlugTaken
 		}
-		return err // real DB error (e.g. missing table, wrong schema) — don't mask
+		return err // real DB error — don't mask
 	}
 	return nil
 }
 
 func (s *BunTenantStore) Update(ctx context.Context, t *Tenant) error {
-	res, err := s.db.NewUpdate().Model(t).WherePK().Exec(ctx)
+	res, err := s.db.NewUpdate().Table("public.tenants").Model(t).WherePK().Exec(ctx)
 	if err != nil {
 		return err
 	}
@@ -73,7 +79,7 @@ func (s *BunTenantStore) Update(ctx context.Context, t *Tenant) error {
 
 func (s *BunTenantStore) ListWizardStale(ctx context.Context, cutoff time.Time) ([]*Tenant, error) {
 	var list []*Tenant
-	err := s.db.NewSelect().Model(&list).Where("status = ?", StatusWizardInProgress).Where("created_at < ?", cutoff).Scan(ctx)
+	err := s.db.NewSelect().Table("public.tenants").Where("status = ?", StatusWizardInProgress).Where("created_at < ?", cutoff).Scan(ctx, &list)
 	if err != nil {
 		return nil, err
 	}
@@ -88,13 +94,13 @@ func NewBunInvitationStore(db *bun.DB) *BunInvitationStore {
 }
 
 func (s *BunInvitationStore) Insert(ctx context.Context, inv *Invitation) error {
-	_, err := s.db.NewInsert().Model(inv).Exec(ctx)
+	_, err := s.db.NewInsert().Table("public.invitations").Model(inv).Exec(ctx)
 	return err
 }
 
 func (s *BunInvitationStore) ListByTenant(ctx context.Context, tenantID string) ([]*Invitation, error) {
 	var list []*Invitation
-	err := s.db.NewSelect().Model(&list).Where("tenant_id = ?", tenantID).Order("created_at DESC").Scan(ctx)
+	err := s.db.NewSelect().Table("public.invitations").Model(&list).Where("tenant_id = ?", tenantID).Order("created_at DESC").Scan(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +116,7 @@ func NewBunIdempotencyStore(db *bun.DB) *BunIdempotencyStore {
 
 func (s *BunIdempotencyStore) Load(ctx context.Context, op, key string) (*IdempotentRecord, error) {
 	rec := new(IdempotentRecord)
-	err := s.db.NewSelect().Model(rec).Where("op = ? AND key = ?", op, key).Scan(ctx)
+	err := s.db.NewSelect().Table("public.idempotency_records").Model(rec).Where("op = ? AND key = ?", op, key).Scan(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil // first-time: no record
 	}
@@ -121,7 +127,7 @@ func (s *BunIdempotencyStore) Load(ctx context.Context, op, key string) (*Idempo
 }
 
 func (s *BunIdempotencyStore) Save(ctx context.Context, rec *IdempotentRecord) error {
-	_, err := s.db.NewInsert().Model(rec).On("CONFLICT DO NOTHING").Exec(ctx)
+	_, err := s.db.NewInsert().Table("public.idempotency_records").Model(rec).On("CONFLICT DO NOTHING").Exec(ctx)
 	return err
 }
 
