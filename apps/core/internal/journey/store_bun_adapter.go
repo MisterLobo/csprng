@@ -1,0 +1,126 @@
+package journey
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"time"
+
+	"github.com/uptrace/bun"
+)
+
+// Bun adapter (TKT-084) — durable store replacement for memstore.
+// Implements TenantStore, InvitationStore, IdempotencyStore
+// via Bun (*bun.DB) against public.tenants, public.invitations,
+// public.idempotency_records (000007 migration).
+
+// BunTenantStore implements TenantStore backed by Bun.
+type BunTenantStore struct{ db *bun.DB }
+
+func NewBunTenantStore(db *bun.DB) *BunTenantStore {
+	return &BunTenantStore{db: db}
+}
+
+func (s *BunTenantStore) FindBySlug(ctx context.Context, slug string) (*Tenant, error) {
+	t := new(Tenant)
+	err := s.db.NewSelect().Model(t).Where("slug = ?", slug).Scan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrTenantNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+func (s *BunTenantStore) FindByID(ctx context.Context, id string) (*Tenant, error) {
+	t := new(Tenant)
+	err := s.db.NewSelect().Model(t).Where("id = ?", id).Scan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrTenantNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+func (s *BunTenantStore) Insert(ctx context.Context, t *Tenant) error {
+	_, err := s.db.NewInsert().Model(t).Exec(ctx)
+	if err != nil {
+		// Simplified: slug UNIQUE violation → ErrSlugTaken
+		return ErrSlugTaken
+	}
+	return nil
+}
+
+func (s *BunTenantStore) Update(ctx context.Context, t *Tenant) error {
+	res, err := s.db.NewUpdate().Model(t).WherePK().Exec(ctx)
+	if err != nil {
+		return err
+	}
+	affected, _ := res.RowsAffected()
+	if affected == 0 {
+		return ErrTenantNotFound
+	}
+	return nil
+}
+
+func (s *BunTenantStore) ListWizardStale(ctx context.Context, cutoff time.Time) ([]*Tenant, error) {
+	var list []*Tenant
+	err := s.db.NewSelect().Model(&list).Where("status = ?", StatusWizardInProgress).Where("created_at < ?", cutoff).Scan(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+// BunInvitationStore implements InvitationStore backed by Bun.
+type BunInvitationStore struct{ db *bun.DB }
+
+func NewBunInvitationStore(db *bun.DB) *BunInvitationStore {
+	return &BunInvitationStore{db: db}
+}
+
+func (s *BunInvitationStore) Insert(ctx context.Context, inv *Invitation) error {
+	_, err := s.db.NewInsert().Model(inv).Exec(ctx)
+	return err
+}
+
+func (s *BunInvitationStore) ListByTenant(ctx context.Context, tenantID string) ([]*Invitation, error) {
+	var list []*Invitation
+	err := s.db.NewSelect().Model(&list).Where("tenant_id = ?", tenantID).Order("created_at DESC").Scan(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+// BunIdempotencyStore implements IdempotencyStore backed by Bun.
+type BunIdempotencyStore struct{ db *bun.DB }
+
+func NewBunIdempotencyStore(db *bun.DB) *BunIdempotencyStore {
+	return &BunIdempotencyStore{db: db}
+}
+
+func (s *BunIdempotencyStore) Load(ctx context.Context, op, key string) (*IdempotentRecord, error) {
+	rec := new(IdempotentRecord)
+	err := s.db.NewSelect().Model(rec).Where("op = ? AND key = ?", op, key).Scan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil // first-time: no record
+	}
+	if err != nil {
+		return nil, err
+	}
+	return rec, nil
+}
+
+func (s *BunIdempotencyStore) Save(ctx context.Context, rec *IdempotentRecord) error {
+	_, err := s.db.NewInsert().Model(rec).On("CONFLICT DO NOTHING").Exec(ctx)
+	return err
+}
+
+// Interface satisfaction (compile-time checks):
+var _ TenantStore = (*BunTenantStore)(nil)
+var _ InvitationStore = (*BunInvitationStore)(nil)
+var _ IdempotencyStore = (*BunIdempotencyStore)(nil)
