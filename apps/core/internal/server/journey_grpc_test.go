@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/csprng/core/internal/authz"
+	"github.com/csprng/core/internal/config"
 	tenantv1 "github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1"
 	"github.com/csprng/core/internal/journey"
 	"github.com/google/uuid"
@@ -473,7 +474,7 @@ func TestJourneyNilServiceUnavailable(t *testing.T) {
 }
 
 func TestJourneyNewServiceStackRegisters(t *testing.T) {
-	svc := newJourneyService(authz.NewBootstrapRegistry())
+	svc := newJourneyService(authz.NewBootstrapRegistry(), config.LoadConfig())
 	require.NotNil(t, svc.Tenants)
 	require.NotNil(t, svc.Invitations)
 	require.NotNil(t, svc.Idem)

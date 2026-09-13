@@ -5,8 +5,10 @@ import (
 	"strings"
 
 	"github.com/csprng/core/internal/authz"
-	tenantv1 "github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1"
+	"github.com/csprng/core/internal/config"
 	"github.com/csprng/core/internal/journey"
+	"github.com/csprng/core/internal/provision"
+	tenantv1 "github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1"
 	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -60,25 +62,34 @@ type JourneyGRPCServer struct {
 }
 
 // newJourneyService builds the process-local journey stack for
-// registration in RunWithDeps (TKT-081 store decision: memstore).
+// registration in RunWithDeps (TKT-081 store decision: memstore;
+// Slice-B provision executor injection below).
 //
 // The stores are in-memory and single-owner (constructed fresh per
 // call — no globals, so tests build their own stacks without leaking
-// state). The provision starter is the Slice-A Noop: Complete/Retry
-// return 202 + provisioning state honestly (no infra backends are
-// wired in Core yet — no Temporal cluster, no provisioner pool), and
-// GetStatus serves the row-derived projection until the Slice-B
-// executor is injected (Service.Exec stays nil; the workflow-query
-// path activates with a one-line injection then). Restart loses
-// in-flight wizard rows — recorded caveat, coherent with the already
-// in-process executor stage (workflow runs are process-bound too).
-func newJourneyService(registry *authz.BootstrapRegistry) *journey.Service {
+// state). The provision starter is the real WorkflowProvisionStarter
+// backed by an InProcessExecutor: Complete/Retry start the
+// TenantProvisioning workflow in-process and return 202 +
+// provisioning state honestly. GetStatus serves the workflow
+// snapshot (falling back to row status). Restart loses in-flight
+// wizard rows — recorded caveat, coherent with the in-process
+// executor stage (workflow runs are process-bound too).
+func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config) *journey.Service {
+	provisioner := provision.NewDefaultProvisioner(
+		cfg.DatabaseURL, cfg.OpenBaoAddr, cfg.ValkeyAddr, cfg.TemporalAddr,
+	)
+	deps := journey.ExecutorDepsFromProvisioner(
+		provisioner, provisioner, journey.DefaultRetryPolicy(),
+	)
+	exec := journey.NewInProcessExecutor(deps)
+	starter := &journey.WorkflowProvisionStarter{Exec: exec}
 	return &journey.Service{
 		Tenants:     journey.NewMemTenantStore(),
 		Invitations: journey.NewMemInvitationStore(),
 		Idem:        journey.NewMemIdempotencyStore(),
 		Registry:    registry,
-		Provisioner: &journey.NoopProvisionStarter{},
+		Provisioner: starter,
+		Exec:        exec,
 		Cfg:         journey.Config{},
 	}
 }

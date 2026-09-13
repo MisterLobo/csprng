@@ -570,7 +570,7 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// the gateway translates REST↔gRPC and owns HTTP statuses, while
 	// the bootstrap registry + mint config are shared with the
 	// AuthService so bindings and validation never drift.
-	journeySvc := newJourneyService(authSvc.BootstrapSessions)
+	journeySvc := newJourneyService(authSvc.BootstrapSessions, cfg)
 	tenantv1.RegisterTenantJourneyServiceServer(grpcServer, &JourneyGRPCServer{Svc: journeySvc, Bootstrap: authSvc.Bootstrap})
 
 	go func() {
