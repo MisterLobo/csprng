@@ -59,6 +59,13 @@ import type {
  * truthful 503 `upstream_unavailable` (client not wired) into a
  * misleading UNIMPLEMENTED-502 against a Core that serves AuthService but
  * not TenantJourneyService. Registration is the step-3 wiring follow-up.
+ *
+ * Slice C update: the adapter IS now registered in `TenantJourneyModule`
+ * under `TENANT_JOURNEY_BACKEND`. The Core journey RPCs have landed, so
+ * live wizard traffic forwards where backends exist. Where the endpoint is
+ * unreachable the call still fails closed — transport failures map to
+ * `UNAVAILABLE` (`toJourneyBackendError`) and the service translates that
+ * to 503 `upstream_unavailable`, never mock success.
  */
 
 /** Default Core endpoint (journey RPCs served mesh-internally on `:50051`). */

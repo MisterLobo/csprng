@@ -2,6 +2,7 @@ import { ConsoleLogger, HttpException, INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { status } from '@grpc/grpc-js';
 import { AddressInfo } from 'net';
+import { createServer } from 'node:net';
 import { extractBearerToken } from './jwt-hook';
 import {
   JourneyBackendError,
@@ -26,9 +27,9 @@ import { TenantJourneyModule } from './tenant-journey.module';
  * value is never logged (presence only), a missing bearer forwards
  * as-absent (no invented 4xx — Core denies generically), and downstream
  * denials keep the TKT-070 Phase 3 cause-chain discipline (distinct cause,
- * generic upstream body). No mock-success backends: the real module with no
- * backend still fails 503 `upstream_unavailable` even when a bearer is
- * present.
+ * generic upstream body). No mock-success backends: the real module (Slice C
+ * registers the grpc adapter) dialling an unreachable endpoint still fails
+ * 503 `upstream_unavailable` even when a bearer is present.
  */
 
 const VALID_TENANT = {
@@ -153,7 +154,27 @@ describe('TenantJourney bootstrap forward (TKT-080)', () => {
     };
     ({ app: stubApp, baseUrl: stubUrl } = await startApp(capturing));
     ({ app: denyingApp, baseUrl: denyingUrl } = await startApp(denying));
-    ({ app: bareApp, baseUrl: bareUrl } = await startApp(null, true));
+    // Slice C: the real module registers the grpc adapter, so boot it
+    // against a closed endpoint — the no-mock-success pin stays
+    // deterministic however the ambient network looks.
+    const sentinel = createServer();
+    const closedPort = await new Promise<number>((resolve) => {
+      sentinel.listen(0, '127.0.0.1', () =>
+        resolve((sentinel.address() as AddressInfo).port),
+      );
+    });
+    await new Promise<void>((resolve) => sentinel.close(() => resolve()));
+    const prev = process.env.TENANT_JOURNEY_GRPC_URL;
+    process.env.TENANT_JOURNEY_GRPC_URL = `127.0.0.1:${closedPort}`;
+    try {
+      ({ app: bareApp, baseUrl: bareUrl } = await startApp(null, true));
+    } finally {
+      if (prev === undefined) {
+        delete process.env.TENANT_JOURNEY_GRPC_URL;
+      } else {
+        process.env.TENANT_JOURNEY_GRPC_URL = prev;
+      }
+    }
   });
 
   afterAll(async () => {
@@ -335,7 +356,7 @@ describe('TenantJourney bootstrap forward (TKT-080)', () => {
     });
   });
 
-  describe('no mock success (real module, no backend)', () => {
+  describe('no mock success (real module, unreachable backend)', () => {
     it('POST /api/v1/tenants with a bearer still fails 503 upstream_unavailable', async () => {
       const { status: code, body } = await postJson(
         `${bareUrl}/api/v1/tenants`,

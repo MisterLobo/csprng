@@ -27,17 +27,15 @@ import type { CallerContext } from './jwt-hook';
 /**
  * DI token for the core TenantJourney gRPC backend.
  *
- * TODO(TKT-049-step-3): the `.proto` source has landed in the parallel slice
- * (`proto/csprng/tenant/v1/tenant.proto`, `TenantJourneyService` with RPCs
- * mirroring the frozen REST matrix), but no grpc-js client is generated into
- * `apps/gateway/src/proto` yet — generation (`buf generate`) is that slice's
- * scope and is deliberately untouched here. When the stubs land, provide a
- * `TenantJourneyBackend` adapter built on the generated client — following
- * the existing `SignalProxyService` pattern (`ChannelCredentials`, per-call
- * deadline, Metadata, UNAVAILABLE mapping) — and register it under this
- * token. The controller stays untouched; only this module's providers change.
- * Forward `method` strings below already match the proto RPC names so the
- * adapter is a mechanical translation.
+ * Slice C: the generated grpc-js stubs have landed
+ * (`src/proto/csprng/tenant/v1/tenant.ts`, `TenantJourneyServiceClient`)
+ * and `TenantJourneyGrpcBackend` (`backends.ts`, built on those stubs
+ * following the `SignalProxyService` pattern — `ChannelCredentials`,
+ * per-call deadline, Metadata, UNAVAILABLE mapping) is registered under
+ * this token in `TenantJourneyModule`. Forward `method` strings below match
+ * the proto RPC names so the adapter stays a mechanical translation. The
+ * seam stays generic `invoke(method, payload, ctx)` — no typed per-RPC
+ * service methods in this slice.
  */
 export const TENANT_JOURNEY_BACKEND = 'TENANT_JOURNEY_BACKEND';
 
@@ -100,9 +98,9 @@ export class TenantJourneyService {
   ) {
     if (!backend) {
       this.logger.warn(
-        'No TenantJourneyBackend provided (TODO TKT-049-step-3): ' +
-          'all forwards fail with 503 upstream_unavailable until the ' +
-          'generated TenantJourney gRPC client is wired.',
+        'No TenantJourneyBackend provided: ' +
+          'all forwards fail with 503 upstream_unavailable until a ' +
+          'TenantJourneyBackend is wired under TENANT_JOURNEY_BACKEND.',
       );
     }
   }
@@ -122,7 +120,7 @@ export class TenantJourneyService {
       throw new HttpException(
         toEnvelope(
           'upstream_unavailable',
-          `core TenantJourney backend unreachable (${method}): gRPC client not yet wired (TODO TKT-049-step-3)`,
+          `core TenantJourney backend unreachable (${method}): no backend wired under TENANT_JOURNEY_BACKEND`,
           ctx.requestId,
         ),
         HttpStatus.SERVICE_UNAVAILABLE,

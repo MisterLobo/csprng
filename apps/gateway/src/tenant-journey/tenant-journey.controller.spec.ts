@@ -1,6 +1,7 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { AddressInfo } from 'net';
+import { createServer } from 'node:net';
 import {
   validateCreateInvitation,
   validateCreateTenant,
@@ -20,10 +21,12 @@ import { TenantJourneyModule } from './tenant-journey.module';
  * Tenant-journey gateway slice tests (TKT-049).
  *
  * Two harnesses:
- * - `baseUrl` (real `TenantJourneyModule`, no backend): asserts the frozen
- *   routes exist, boundary validation returns the frozen 4xx envelopes, and
- *   every forward without a backend fails 503 `upstream_unavailable` — never
- *   silent mock success.
+ * - `baseUrl` (real `TenantJourneyModule` with the registered grpc adapter
+ *   dialling a closed endpoint, Slice C): asserts the frozen routes exist,
+ *   boundary validation returns the frozen 4xx envelopes, and every forward
+ *   against an unreachable backend fails 503 `upstream_unavailable` — never
+ *   silent mock success. The closed endpoint keeps the fail-closed pin
+ *   deterministic (no ambient `localhost:50051` dependence).
  * - `stubUrl` (controller + stub `TenantJourneyBackend`): asserts the frozen
  *   success semantics (POST create/invite → 201, POST complete/retry → 202,
  *   reads → 200) once a backend is provided.
@@ -79,6 +82,18 @@ function postJson(
   });
 }
 
+/** Reserve an ephemeral port, then release it — the result is closed. */
+async function closedEndpoint(): Promise<string> {
+  const sentinel = createServer();
+  const port = await new Promise<number>((resolve) => {
+    sentinel.listen(0, '127.0.0.1', () =>
+      resolve((sentinel.address() as AddressInfo).port),
+    );
+  });
+  await new Promise<void>((resolve) => sentinel.close(() => resolve()));
+  return `127.0.0.1:${port}`;
+}
+
 describe('TenantJourney gateway slice', () => {
   let app: INestApplication;
   let baseUrl: string;
@@ -91,7 +106,20 @@ describe('TenantJourney gateway slice', () => {
   };
 
   beforeAll(async () => {
-    ({ app, baseUrl } = await startApp(null));
+    // Slice C: the real module now registers the grpc adapter, so boot it
+    // against a closed endpoint — forwards fail closed 503 deterministically
+    // however the ambient network looks.
+    const prev = process.env.TENANT_JOURNEY_GRPC_URL;
+    process.env.TENANT_JOURNEY_GRPC_URL = await closedEndpoint();
+    try {
+      ({ app, baseUrl } = await startApp(null));
+    } finally {
+      if (prev === undefined) {
+        delete process.env.TENANT_JOURNEY_GRPC_URL;
+      } else {
+        process.env.TENANT_JOURNEY_GRPC_URL = prev;
+      }
+    }
     const started = await startApp(stubBackend);
     stubApp = started.app;
     stubUrl = started.baseUrl;
@@ -102,7 +130,7 @@ describe('TenantJourney gateway slice', () => {
     await stubApp.close();
   });
 
-  describe('boundary validation (no backend)', () => {
+  describe('boundary validation (unreachable backend)', () => {
     it('GET /api/v1/slugs/:slug/available rejects a bad slug with 400 invalid_slug', async () => {
       const { status, body } = await fetchJson(
         `${baseUrl}/api/v1/slugs/INVALID_SLUG/available`,
@@ -179,7 +207,7 @@ describe('TenantJourney gateway slice', () => {
     });
   });
 
-  describe('no silent mock success (no backend)', () => {
+  describe('no silent mock success (unreachable backend)', () => {
     it('GET slug availability fails 503 upstream_unavailable, not a fabricated body', async () => {
       const { status, body } = await fetchJson(
         `${baseUrl}/api/v1/slugs/acme/available`,
