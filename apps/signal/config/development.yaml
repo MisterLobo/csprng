@@ -9,10 +9,45 @@
 
 logger:
   enable: true
+  pretty_backtrace: true
   level: debug
   format: compact
+  override_filter: 'trace'
 
 server:
   binding: <%= get_env(name="BINDING", default="0.0.0.0") %>
   port: <%= get_env(name="PORT", default="8080") %>
   host: http://localhost
+  middlewares:
+    limit_payload:
+      enable: true
+      body_limit: 5mb
+    logger:
+      enable: true
+    catch_panic:
+      enable: true
+    timeout_request:
+      enable: true
+      timeout: 5000
+    compression:
+      enable: true
+    cors:
+      enable: true
+
+workers:
+  # specifies the worker mode. Options:
+  #   - BackgroundQueue - Workers operate asynchronously in the background, processing queued.
+  #   - ForegroundBlocking - Workers operate in the foreground and block until tasks are completed.
+  #   - BackgroundAsync - Workers operate asynchronously in the background, processing tasks with async capabilities.
+  mode: BackgroundQueue
+
+queue:
+  kind: Redis
+  uri: <%= get_env(name="REDIS_URL", default="rediss://default:valkey-dev-password@localhost:6380") %>
+  dangerously_flush: false
+  num_workers: 5
+
+cache:
+  kind: Redis
+  uri: <%= get_env(name="REDIS_URL", default="rediss://default:valkey-dev-password@localhost:6380") %>
+  max_size: 10

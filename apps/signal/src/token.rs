@@ -141,7 +141,8 @@ impl AssertionIssuer {
     #[allow(dead_code)]
     pub fn verify(&mut self, bytes: &[u8], now: u64) -> Result<String, TokenError> {
         let payload = self.check_envelope(bytes)?;
-        let body: AssertionBody = serde_json::from_slice(payload).map_err(|_| TokenError::Invalid)?;
+        let body: AssertionBody =
+            serde_json::from_slice(payload).map_err(|_| TokenError::Invalid)?;
         if body.v != ENVELOPE_VERSION
             || body.iss != ASSERTION_ISSUER
             || body.aud != ASSERTION_AUDIENCE
@@ -208,19 +209,31 @@ mod tests {
         let mut bytes = issuer.issue("sub_tamper", now).unwrap();
         let last = bytes.len() - 1;
         bytes[last] ^= 0x01;
-        assert_eq!(issuer.verify(&bytes, now + 1).unwrap_err().to_string(), expected);
+        assert_eq!(
+            issuer.verify(&bytes, now + 1).unwrap_err().to_string(),
+            expected
+        );
 
         let bytes = issuer.issue("sub_exp", now).unwrap();
         assert_eq!(
-            issuer.verify(&bytes, now + ASSERTION_TTL_SECS + 1).unwrap_err().to_string(),
+            issuer
+                .verify(&bytes, now + ASSERTION_TTL_SECS + 1)
+                .unwrap_err()
+                .to_string(),
             expected
         );
 
         let bytes = issuer.issue("sub_reuse", now).unwrap();
         issuer.verify(&bytes, now + 1).unwrap();
-        assert_eq!(issuer.verify(&bytes, now + 2).unwrap_err().to_string(), expected);
+        assert_eq!(
+            issuer.verify(&bytes, now + 2).unwrap_err().to_string(),
+            expected
+        );
 
-        assert_eq!(issuer.verify(b"too short", now).unwrap_err().to_string(), expected);
+        assert_eq!(
+            issuer.verify(b"too short", now).unwrap_err().to_string(),
+            expected
+        );
         assert_eq!(issuer.issue("", now).unwrap_err().to_string(), expected);
     }
 
@@ -242,8 +255,12 @@ mod tests {
         issuer.verify(&bytes, now + 1).unwrap();
         assert_eq!(issuer.seen.len(), 1);
         // A later issuance triggers pruning of the expired entry.
-        let bytes = issuer.issue("sub_prune2", now + ASSERTION_TTL_SECS + 10).unwrap();
-        issuer.verify(&bytes, now + ASSERTION_TTL_SECS + 11).unwrap();
+        let bytes = issuer
+            .issue("sub_prune2", now + ASSERTION_TTL_SECS + 10)
+            .unwrap();
+        issuer
+            .verify(&bytes, now + ASSERTION_TTL_SECS + 11)
+            .unwrap();
         assert_eq!(issuer.seen.len(), 1);
     }
 }

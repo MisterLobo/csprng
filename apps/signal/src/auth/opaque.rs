@@ -196,7 +196,8 @@ impl VerifierStore {
         let upload = RegistrationUpload::<SignalSuite>::deserialize(upload)
             .map_err(|_| AuthError::Failed)?;
         let record = ServerRegistration::<SignalSuite>::finish(upload);
-        self.records.insert(sub.to_string(), record.serialize().to_vec());
+        self.records
+            .insert(sub.to_string(), record.serialize().to_vec());
         Ok(())
     }
 
@@ -236,8 +237,8 @@ impl VerifierStore {
         }
         let req = CredentialRequest::<SignalSuite>::deserialize(request)
             .map_err(|_| AuthError::Failed)?;
-        let record = record
-            .and_then(|bytes| ServerRegistration::<SignalSuite>::deserialize(bytes).ok());
+        let record =
+            record.and_then(|bytes| ServerRegistration::<SignalSuite>::deserialize(bytes).ok());
         let result = ServerLogin::start(
             &mut OsRng,
             &self.setup,
@@ -264,8 +265,8 @@ impl VerifierStore {
         finalization: &[u8],
     ) -> Result<Vec<u8>, AuthError> {
         let state_bytes = self.pending.remove(attempt).ok_or(AuthError::Failed)?;
-        let state = ServerLogin::<SignalSuite>::deserialize(&state_bytes)
-            .map_err(|_| AuthError::Failed)?;
+        let state =
+            ServerLogin::<SignalSuite>::deserialize(&state_bytes).map_err(|_| AuthError::Failed)?;
         let fin = CredentialFinalization::<SignalSuite>::deserialize(finalization)
             .map_err(|_| AuthError::Failed)?;
         let result = state
@@ -321,7 +322,7 @@ mod tests {
             let mut rng = OsRng;
             let start = ClientRegistration::<SignalSuite>::start(&mut rng, credential)
                 .map_err(|_| AuthError::Failed)?;
-            let response_bytes = store.enroll_start(sub, &start.message.serialize().to_vec())?;
+            let response_bytes = store.enroll_start(sub, &start.message.serialize())?;
             let finish = start
                 .state
                 .finish(
@@ -329,10 +330,13 @@ mod tests {
                     credential,
                     RegistrationResponse::deserialize(&response_bytes)
                         .map_err(|_| AuthError::Failed)?,
-                    ClientRegistrationFinishParameters::new(Identifiers::default(), Some(&self.ksf)),
+                    ClientRegistrationFinishParameters::new(
+                        Identifiers::default(),
+                        Some(&self.ksf),
+                    ),
                 )
                 .map_err(|_| AuthError::Failed)?;
-            store.enroll_finish(sub, &finish.message.serialize().to_vec())
+            store.enroll_finish(sub, &finish.message.serialize())
         }
 
         /// Returns `(server_session_key, client_session_key)`.
@@ -345,8 +349,7 @@ mod tests {
             let mut rng = OsRng;
             let start = ClientLogin::<SignalSuite>::start(&mut rng, credential)
                 .map_err(|_| AuthError::Failed)?;
-            let (attempt, response_bytes) =
-                store.login_start(sub, &start.message.serialize().to_vec())?;
+            let (attempt, response_bytes) = store.login_start(sub, &start.message.serialize())?;
             let finish = start
                 .state
                 .finish(
@@ -357,8 +360,7 @@ mod tests {
                     ClientLoginFinishParameters::new(None, Identifiers::default(), Some(&self.ksf)),
                 )
                 .map_err(|_| AuthError::Failed)?;
-            let server_key =
-                store.login_finish(&attempt, &finish.message.serialize().to_vec())?;
+            let server_key = store.login_finish(&attempt, &finish.message.serialize())?;
             Ok((server_key, finish.session_key.to_vec()))
         }
     }
@@ -369,9 +371,13 @@ mod tests {
         let client = TestClient::new();
         let sub = "sub_01HX7 test stable identifier";
         assert!(!store.public_info().is_empty());
-        client.register(&mut store, sub, b"correct horse staple").unwrap();
+        client
+            .register(&mut store, sub, b"correct horse staple")
+            .unwrap();
         assert_eq!(store.record_count(), 1);
-        let (server_key, client_key) = client.login(&mut store, sub, b"correct horse staple").unwrap();
+        let (server_key, client_key) = client
+            .login(&mut store, sub, b"correct horse staple")
+            .unwrap();
         assert!(!server_key.is_empty());
         assert_eq!(server_key, client_key);
     }
@@ -380,7 +386,9 @@ mod tests {
     fn unknown_sub_and_wrong_credential_share_generic_error() {
         let mut store = VerifierStore::new();
         let client = TestClient::new();
-        client.register(&mut store, "sub_enrolled", b"enrolled credential").unwrap();
+        client
+            .register(&mut store, "sub_enrolled", b"enrolled credential")
+            .unwrap();
 
         // Unknown sub: login_start still returns a well-formed response
         // (crate dummy-record path, mirroring Serenity's null-record path),
@@ -388,7 +396,7 @@ mod tests {
         let mut rng = OsRng;
         let start = ClientLogin::<SignalSuite>::start(&mut rng, b"any credential").unwrap();
         let (attempt, response) = store
-            .login_start("sub_unknown", &start.message.serialize().to_vec())
+            .login_start("sub_unknown", &start.message.serialize())
             .expect("unknown sub must still get a response");
         assert!(!response.is_empty());
         let unknown_err = store
@@ -409,12 +417,14 @@ mod tests {
     fn replayed_finalization_rejected() {
         let mut store = VerifierStore::new();
         let client = TestClient::new();
-        client.register(&mut store, "sub_replay", b"replay credential").unwrap();
+        client
+            .register(&mut store, "sub_replay", b"replay credential")
+            .unwrap();
 
         let mut rng = OsRng;
         let start = ClientLogin::<SignalSuite>::start(&mut rng, b"replay credential").unwrap();
         let (attempt, response) = store
-            .login_start("sub_replay", &start.message.serialize().to_vec())
+            .login_start("sub_replay", &start.message.serialize())
             .unwrap();
         let finish = start
             .state
@@ -425,7 +435,7 @@ mod tests {
                 ClientLoginFinishParameters::new(None, Identifiers::default(), Some(&client.ksf)),
             )
             .unwrap();
-        let fin_bytes = finish.message.serialize().to_vec();
+        let fin_bytes = finish.message.serialize();
         store.login_finish(&attempt, &fin_bytes).unwrap();
         // Same attempt id replayed: pending state was consumed.
         let replay_err = store
@@ -446,11 +456,17 @@ mod tests {
         let expected = "Authentication failed";
 
         assert_eq!(
-            store.enroll_start("sub_x", b"not a registration request").unwrap_err().to_string(),
+            store
+                .enroll_start("sub_x", b"not a registration request")
+                .unwrap_err()
+                .to_string(),
             expected
         );
         assert_eq!(
-            store.login_start("sub_x", b"not a credential request").unwrap_err().to_string(),
+            store
+                .login_start("sub_x", b"not a credential request")
+                .unwrap_err()
+                .to_string(),
             expected
         );
         assert_eq!(
@@ -458,13 +474,15 @@ mod tests {
             expected
         );
 
-        client.register(&mut store, "sub_dup", b"dup credential").unwrap();
+        client
+            .register(&mut store, "sub_dup", b"dup credential")
+            .unwrap();
         // Duplicate enrollment: same generic denial, no oracle.
         let mut rng = OsRng;
         let start = ClientRegistration::<SignalSuite>::start(&mut rng, b"dup credential").unwrap();
         assert_eq!(
             store
-                .enroll_start("sub_dup", &start.message.serialize().to_vec())
+                .enroll_start("sub_dup", &start.message.serialize())
                 .unwrap_err()
                 .to_string(),
             expected
@@ -479,21 +497,23 @@ mod tests {
     fn error_timing_discipline() {
         let mut store = VerifierStore::new();
         let client = TestClient::new();
-        client.register(&mut store, "sub_timing", b"timing credential").unwrap();
+        client
+            .register(&mut store, "sub_timing", b"timing credential")
+            .unwrap();
 
         let mut rng = OsRng;
         let mut timed_denial = |store: &mut VerifierStore, sub: &str| {
             let start = ClientLogin::<SignalSuite>::start(&mut rng, b"timing credential").unwrap();
             let t0 = Instant::now();
             let result = (|| {
-                let (attempt, response) =
-                    store.login_start(sub, &start.message.serialize().to_vec())?;
+                let (attempt, response) = store.login_start(sub, &start.message.serialize())?;
                 let finish = start
                     .state
                     .finish(
                         &mut rng,
                         b"timing credential",
-                        CredentialResponse::deserialize(&response).map_err(|_| AuthError::Failed)?,
+                        CredentialResponse::deserialize(&response)
+                            .map_err(|_| AuthError::Failed)?,
                         ClientLoginFinishParameters::new(
                             None,
                             Identifiers::default(),
@@ -501,7 +521,7 @@ mod tests {
                         ),
                     )
                     .map_err(|_| AuthError::Failed)?;
-                store.login_finish(&attempt, &finish.message.serialize().to_vec())
+                store.login_finish(&attempt, &finish.message.serialize())
             })();
             (result, t0.elapsed())
         };
@@ -529,12 +549,14 @@ mod tests {
         let _ksf = client_ksf_memory_constrained().expect("mirrored params build");
         let mut store = VerifierStore::new();
         let client = TestClient::new();
-        client.register(&mut store, "sub_ksf", b"ksf credential").unwrap();
+        client
+            .register(&mut store, "sub_ksf", b"ksf credential")
+            .unwrap();
         let t0 = Instant::now();
         let mut rng = OsRng;
         let start = ClientLogin::<SignalSuite>::start(&mut rng, b"ksf credential").unwrap();
         let (attempt, response) = store
-            .login_start("sub_ksf", &start.message.serialize().to_vec())
+            .login_start("sub_ksf", &start.message.serialize())
             .unwrap();
         let finish = start
             .state
@@ -545,7 +567,9 @@ mod tests {
                 ClientLoginFinishParameters::new(None, Identifiers::default(), Some(&client.ksf)),
             )
             .unwrap();
-        store.login_finish(&attempt, &finish.message.serialize().to_vec()).unwrap();
+        store
+            .login_finish(&attempt, &finish.message.serialize())
+            .unwrap();
         assert!(t0.elapsed().as_secs() < 30);
     }
 

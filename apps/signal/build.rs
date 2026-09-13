@@ -3,8 +3,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `proto/` (Buf module). Paths anchor on CARGO_MANIFEST_DIR so the build
     // script is independent of the Loco runtime CWD constraint (TKT-057);
     // no HTTP/Loco behavior changes here.
-    let manifest_dir =
-        std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR not set");
+    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR not set");
     let proto_root = std::path::Path::new(&manifest_dir).join("../../proto");
     let signal_proto = proto_root.join("csprng/signal/v1/signal.proto");
     let opaque_proto = proto_root.join("csprng/signal/v1/opaque.proto");

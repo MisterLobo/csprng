@@ -7,17 +7,17 @@
 
 use async_trait::async_trait;
 use loco_rs::{
-    app::{AppContext, Hooks},
+    Result,
+    app::{AppContext, Hooks, Initializer},
     bgworker::Queue,
     boot::{BootResult, StartMode},
     config::Config,
     controller::AppRoutes,
     environment::Environment,
     task::Tasks,
-    Result,
 };
 
-use crate::controllers::health;
+use crate::{controllers::health, initializers::initialize_grpc_server};
 
 pub struct App;
 
@@ -45,21 +45,33 @@ impl Hooks for App {
 
     /// Preserve the pre-Loco HTTP tracing middleware explicitly instead of
     /// relying on Loco's default middleware stack.
-    async fn after_routes(
-        router: axum::Router,
-        _ctx: &AppContext,
-    ) -> Result<axum::Router> {
+    async fn after_routes(router: axum::Router, _ctx: &AppContext) -> Result<axum::Router> {
         Ok(router.layer(tower_http::trace::TraceLayer::new_for_http()))
     }
 
-    /// We run `StartMode::ServerOnly`: no background queue, so there is
-    /// nothing to connect. (The gRPC sidecar is spawned in `main`, not via
-    /// the worker queue.)
+    async fn after_context(ctx: AppContext) -> Result<AppContext> {
+        let cc = ctx.clone();
+        tokio::spawn(async move {
+            cc.cache.ping().await.unwrap_or_default();
+        });
+        Ok(ctx)
+    }
+
+    /// Worker wiring is intentionally a no-op: the yaml declares a Redis
+    /// queue (Valkey TLS :6380 per mesh contract) but no jobs exist yet, so
+    /// there is nothing to connect. (The gRPC sidecar is spawned via
+    /// `GrpcServerInitializer`, not via the worker queue.)
     async fn connect_workers(_ctx: &AppContext, _queue: &Queue) -> Result<()> {
         Ok(())
     }
 
     fn register_tasks(_tasks: &mut Tasks) {}
+
+    async fn initializers(_ctx: &AppContext) -> Result<Vec<Box<dyn Initializer>>> {
+        Ok(vec![Box::new(
+            initialize_grpc_server::GrpcServerInitializer,
+        )])
+    }
 
     /// Logging stays exactly as before Loco: `main` installs the
     /// `tracing_subscriber` stack, so Loco must not install its own

@@ -2,8 +2,8 @@
 //!
 //! Thin boundary over the existing [`VerifierStore`](crate::auth::opaque)
 //! + [`AssertionIssuer`](crate::token) logic (no logic fork: every handler
-//! delegates to those modules and only shapes RPC I/O). RPC-only surface —
-//! no HTTP handlers exist or may be added here (Repair R2).
+//!   delegates to those modules and only shapes RPC I/O). RPC-only surface —
+//!   no HTTP handlers exist or may be added here (Repair R2).
 //!
 //! Fail-closed contract: every semantic denial maps to UNAUTHENTICATED with
 //! the single generic message `"Authentication failed"` (no enumeration
@@ -28,10 +28,9 @@ use tracing::info;
 use crate::auth::opaque::{AuthError, LoginAttemptId, VerifierStore};
 use crate::auth::records::CoreRecordClient;
 use crate::grpc::signal::{
-    FinishLoginRequest, FinishLoginResponse, FinishRegistrationRequest,
-    FinishRegistrationResponse, GetPublicInfoRequest, GetPublicInfoResponse,
-    StartLoginRequest, StartLoginResponse, StartRegistrationRequest,
-    StartRegistrationResponse,
+    FinishLoginRequest, FinishLoginResponse, FinishRegistrationRequest, FinishRegistrationResponse,
+    GetPublicInfoRequest, GetPublicInfoResponse, StartLoginRequest, StartLoginResponse,
+    StartRegistrationRequest, StartRegistrationResponse,
     opaque_auth_service_server::OpaqueAuthService as OpaqueAuthProto,
 };
 use crate::token::{AssertionIssuer, TokenError, now_secs};
@@ -176,7 +175,10 @@ impl OpaqueAuthProto for OpaqueAuthService {
                 .login_start(&req.sub, &req.credential_request)
                 .map_err(map_auth)?
         };
-        self.login_subs.lock().await.insert(attempt, req.sub.clone());
+        self.login_subs
+            .lock()
+            .await
+            .insert(attempt, req.sub.clone());
         info!(sub = %req.sub, "opaque start_login");
         Ok(Response::new(StartLoginResponse {
             attempt_id: attempt.to_vec(),
@@ -197,7 +199,12 @@ impl OpaqueAuthProto for OpaqueAuthService {
         // Consume the attempt→`sub` binding first: one-shot at this layer
         // too, so replays fail identically whether the store or this map is
         // consulted first.
-        let sub = self.login_subs.lock().await.remove(&attempt).ok_or_else(denied)?;
+        let sub = self
+            .login_subs
+            .lock()
+            .await
+            .remove(&attempt)
+            .ok_or_else(denied)?;
         let _session_key = self
             .store
             .lock()
@@ -222,8 +229,7 @@ mod tests {
     use super::*;
     use opaque_ke::{
         ClientLogin, ClientLoginFinishParameters, ClientRegistration,
-        ClientRegistrationFinishParameters, CredentialResponse, Identifiers,
-        RegistrationResponse,
+        ClientRegistrationFinishParameters, CredentialResponse, Identifiers, RegistrationResponse,
     };
     use rand::rngs::OsRng;
 
@@ -248,8 +254,7 @@ mod tests {
 
         async fn register(&self, sub: &str, credential: &[u8]) {
             let mut rng = OsRng;
-            let start =
-                ClientRegistration::<SignalSuite>::start(&mut rng, credential).unwrap();
+            let start = ClientRegistration::<SignalSuite>::start(&mut rng, credential).unwrap();
             let resp = self
                 .svc
                 .start_registration(Request::new(StartRegistrationRequest {
@@ -265,7 +270,10 @@ mod tests {
                     &mut rng,
                     credential,
                     RegistrationResponse::deserialize(&resp.registration_response).unwrap(),
-                    ClientRegistrationFinishParameters::new(Identifiers::default(), Some(&self.ksf)),
+                    ClientRegistrationFinishParameters::new(
+                        Identifiers::default(),
+                        Some(&self.ksf),
+                    ),
                 )
                 .unwrap();
             self.svc
@@ -342,7 +350,9 @@ mod tests {
     #[tokio::test]
     async fn unknown_sub_and_wrong_credential_share_generic_error() {
         let client = RpcTestClient::new();
-        client.register("sub_enrolled", b"enrolled credential").await;
+        client
+            .register("sub_enrolled", b"enrolled credential")
+            .await;
         let expected = "Authentication failed";
 
         // Unknown `sub`: start still returns a well-formed response (crate

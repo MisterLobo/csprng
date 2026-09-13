@@ -2,12 +2,13 @@
 #
 # apps/signal/scripts/dev.sh — run csprng-signal natively on the host.
 #
-# Rust service: cargo run --bin csprng-signal (CWD apps/signal).
+# Rust service: cargo run --bin signal-cli (CWD apps/signal).
+# Watch mode: cargo loco watch --server-and-worker
 # HTTP serves through Loco (`config/development.yaml`, PORT/BINDING honored);
 # gRPC sidecar listens on GRPC_PORT.
 #
 # Usage:
-#   apps/signal/scripts/dev.sh [--help]
+#   apps/signal/scripts/dev.sh [--watch] [--help]
 #
 # Runnable from any CWD (resolves its own APP_DIR and cds there before cargo run).
 # Env defaults are localhost port-forwards; override by exporting before running.
@@ -22,9 +23,10 @@ cd "$APP_DIR"
 
 usage() {
   cat <<'EOF'
-Usage: apps/signal/scripts/dev.sh [--help]
+Usage: apps/signal/scripts/dev.sh [--watch] [--help]
 
-Run csprng-signal natively (cargo run --bin csprng-signal, CWD apps/signal).
+Run csprng-signal natively (cargo run --bin signal-cli, CWD apps/signal).
+With --watch, uses loco CLI (cargo loco watch --server-and-worker) to recompile and restart on file changes.
 
 Env (localhost defaults, override by exporting before running):
   DATABASE_URL=postgres://csprng:csprng@localhost:5432/csprng
@@ -38,7 +40,8 @@ Env (localhost defaults, override by exporting before running):
   LOCO_ENV=development (selects config/<env>.yaml)
 
 Options:
-  -h, --help  Show this help and exit.
+  -h, --help   Show this help and exit.
+  -w, --watch  Run in watch mode using loco CLI (recompiles and restarts on file changes).
 EOF
 }
 
@@ -46,6 +49,9 @@ case "${1:-}" in
   -h|--help)
     usage
     exit 0
+    ;;
+  -w|--watch)
+    WATCH=true
     ;;
   "")
     ;;
@@ -59,16 +65,17 @@ esac
 : "${DATABASE_URL:=postgres://csprng:csprng@localhost:5432/csprng}"
 : "${NATS_URL:=nats://localhost:4222}"
 : "${OPENBAO_ADDR:=http://localhost:8200}"
-: "${VALKEY_ADDR:=localhost:6379}"
+: "${VALKEY_ADDR:=rediss://default:valkey-dev-password@localhost:6380}"
 : "${OTEL_EXPORTER_OTLP_ENDPOINT:=http://localhost:4317}"
 : "${OTEL_SERVICE_NAME:=csprng-signal}"
-: "${PORT:=8081}"
+: "${PORT:=58088}"
 : "${GRPC_PORT:=50051}"
-export DATABASE_URL NATS_URL OPENBAO_ADDR VALKEY_ADDR
-export OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
+export VALKEY_ADDR
+#export DATABASE_URL NATS_URL OPENBAO_ADDR VALKEY_ADDR
+#export OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
 export PORT GRPC_PORT
 
-# --- Prerequisite check (best-effort version, hard fail on missing binary) ---
+# --- Prerequisite checks (hard fail on missing binary; no sudo-install) ---
 if ! command -v cargo >/dev/null 2>&1; then
   printf 'dev.sh [signal]: missing required tool %q (%s)\n' "cargo" "install stable Rust (edition2024-capable)" >&2
   printf 'dev.sh [signal]: missing prerequisites (no sudo-install attempted) — install the tool above and retry.\n' >&2
@@ -76,4 +83,9 @@ if ! command -v cargo >/dev/null 2>&1; then
 fi
 cargo --version >/dev/null 2>&1 || printf 'dev.sh [signal]: warning: `cargo --version` failed (best-effort check)\n' >&2
 
-exec cargo run --bin csprng-signal
+if [ "${WATCH:-}" = "true" ]; then
+  # Watch mode: loco CLI watches and restarts server + worker on file changes
+  exec cargo loco watch --server-and-worker
+else
+  exec cargo run --bin signal-cli
+fi
