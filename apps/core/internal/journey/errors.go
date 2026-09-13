@@ -1,0 +1,70 @@
+// Typed journey errors (TKT-049 Slice A).
+//
+// Every failure carries a stable machine-readable Code (the frozen
+// ErrorEnvelope vocabulary) plus the HTTP status the gateway
+// translates to. Handlers never invent ad-hoc codes: use the
+// constructors below so the wire stays frozen-contract-faithful.
+package journey
+
+import "fmt"
+
+// Frozen error codes (TKT-049 contract tables + gateway→core leg).
+const (
+	CodeInvalidSlug       = "invalid_slug"
+	CodeSlugTaken         = "slug_taken"
+	CodeTenantNotFound    = "tenant_not_found"
+	CodeSlugLocked        = "slug_locked"
+	CodeInvalidTransition = "invalid_transition"
+	CodeUseRetry          = "use_retry"
+	CodeInvalidRole       = "invalid_role"
+	CodeValidationFailed  = "validation_failed"
+)
+
+// Additive codes owned by this slice (auth + seam failures). These
+// extend — never replace — the frozen codes: the frozen tables pin
+// no auth/seam-failure codes, and an explicit code beats an
+// invented one at the boundary. Recorded in the TKT-049 Decision log.
+const (
+	CodeUnauthorized         = "unauthorized"
+	CodeForbidden            = "forbidden"
+	CodeProvisionStartFailed = "provision_start_failed"
+)
+
+// JourneyError is the service-layer failure: a stable Code, a human
+// Message (safe to surface — never embeds secrets or tokens), and
+// the HTTPStatus the gateway translates to.
+type JourneyError struct {
+	Code       string
+	Message    string
+	HTTPStatus int
+}
+
+// Error implements error.
+func (e *JourneyError) Error() string {
+	if e == nil {
+		return "<nil journey error>"
+	}
+	return fmt.Sprintf("%s: %s", e.Code, e.Message)
+}
+
+// Envelope renders the frozen ErrorEnvelope body.
+func (e *JourneyError) Envelope() ErrorEnvelope {
+	return ErrorEnvelope{Code: e.Code, Message: e.Message}
+}
+
+// AsJourneyError unwraps err to the first *JourneyError in its chain,
+// or nil when there is none.
+func AsJourneyError(err error) *JourneyError {
+	if je, ok := err.(*JourneyError); ok {
+		return je
+	}
+	return nil
+}
+
+func errInvalidSlugf(format string, args ...any) *JourneyError {
+	return &JourneyError{Code: CodeInvalidSlug, Message: fmt.Sprintf(format, args...), HTTPStatus: 400}
+}
+
+func errValidationf(format string, args ...any) *JourneyError {
+	return &JourneyError{Code: CodeValidationFailed, Message: fmt.Sprintf(format, args...), HTTPStatus: 422}
+}
