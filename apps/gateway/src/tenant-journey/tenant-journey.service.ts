@@ -6,6 +6,8 @@ import {
   Logger,
   Optional,
 } from '@nestjs/common';
+import { status } from '@grpc/grpc-js';
+import { JourneyBackendError } from './backends';
 import type {
   CompleteTenantResponse,
   CreateInvitationRequest,
@@ -76,6 +78,16 @@ export function toEnvelope(
  * no backend is provided, every forward fails with 503 `upstream_unavailable`
  * (never a fabricated entity), mirroring the Signal-proxy UNAVAILABLE
  * discipline.
+ *
+ * Bootstrap-forward discipline (TKT-080): the caller's `Authorization:
+ * Bearer` (the `tenant-bootstrap` registration-session token) travels in
+ * `ForwardContext.caller` untouched — extract-only via `extractBearerToken`,
+ * never verified locally (TKT-052 fills verification later) — and the
+ * backend adapter forwards it as downstream gRPC `authorization` metadata.
+ * A missing bearer is forwarded as-absent: the gateway invents no 4xx for
+ * it (no frozen code exists) and Core denies generically. The token value
+ * is never logged (presence only); downstream denials keep the TKT-070
+ * Phase 3 cause-chain discipline (distinct `cause`, generic HTTP body).
  */
 @Injectable()
 export class TenantJourneyService {
@@ -100,6 +112,7 @@ export class TenantJourneyService {
     payload: unknown,
     ctx: ForwardContext,
   ): Promise<T> {
+    const started = Date.now();
     this.logger.log(
       `forward ${method} request_id=${ctx.requestId} ` +
         `auth=${ctx.caller.hasCredentials ? 'bearer' : 'none'} ` +
@@ -115,7 +128,79 @@ export class TenantJourneyService {
         HttpStatus.SERVICE_UNAVAILABLE,
       );
     }
-    return this.backend.invoke<T>(method, payload, ctx);
+    try {
+      const out = this.backend.invoke<T>(method, payload, ctx);
+      return out.catch((err: unknown) => {
+        throw this.mapError(method, ctx, err, started);
+      });
+    } catch (err) {
+      throw this.mapError(method, ctx, err, started);
+    }
+  }
+
+  /**
+   * Translate a downstream `JourneyBackendError` to a generic upstream HTTP
+   * error (TKT-070 Phase 3 discipline, unchanged): the downstream code +
+   * machine detail ride along as `cause` (preserved distinctly — e.g. Core
+   * reuse-vs-revoked stays distinguishable to downstream observers) while
+   * the HTTP body is always generic (no oracle, no envelope internals
+   * echoed, no token value logged). Non-backend errors (e.g. a stub's own
+   * `HttpException`) pass through untouched.
+   */
+  private mapError(
+    method: string,
+    ctx: ForwardContext,
+    err: unknown,
+    started: number,
+  ): unknown {
+    if (!(err instanceof JourneyBackendError)) {
+      throw err;
+    }
+    const codeName = status[err.grpcCode] ?? String(err.grpcCode);
+    this.logger.warn(
+      `forward ${method} request_id=${ctx.requestId} outcome=backend_error ` +
+        `code=${codeName} latency_ms=${Date.now() - started}`,
+    );
+    const requestId = ctx.requestId;
+    switch (err.grpcCode) {
+      case status.UNAUTHENTICATED:
+        throw new HttpException(
+          toEnvelope('invalid_or_expired', 'Authentication failed', requestId),
+          HttpStatus.UNAUTHORIZED,
+          { cause: err },
+        );
+      case status.INVALID_ARGUMENT:
+        throw new HttpException(
+          toEnvelope(
+            'invalid_argument',
+            'Invalid tenant journey request',
+            requestId,
+          ),
+          HttpStatus.BAD_REQUEST,
+          { cause: err },
+        );
+      case status.UNAVAILABLE:
+      case status.DEADLINE_EXCEEDED:
+        throw new HttpException(
+          toEnvelope(
+            'upstream_unavailable',
+            'TenantJourney backend unreachable',
+            requestId,
+          ),
+          HttpStatus.SERVICE_UNAVAILABLE,
+          { cause: err },
+        );
+      default:
+        throw new HttpException(
+          toEnvelope(
+            'upstream_error',
+            'TenantJourney backend error',
+            requestId,
+          ),
+          HttpStatus.BAD_GATEWAY,
+          { cause: err },
+        );
+    }
   }
 
   getSlugAvailability(
