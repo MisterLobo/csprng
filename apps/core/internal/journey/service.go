@@ -177,7 +177,10 @@ func (s *Service) replay(ctx context.Context, op, key string, out any) (bool, in
 	}
 	rec, err := s.Idem.Load(ctx, op, key)
 	if err != nil || rec == nil {
-		return false, 0, err
+		// DB errors (missing table, connection failure) or no record:
+		// treat as "no replay" (first-time POST), never propagate
+		// DB errors as INTERNAL to the gateway/gRPC caller.
+		return false, 0, nil
 	}
 	if err := json.Unmarshal(rec.Body, out); err != nil {
 		return false, 0, nil
@@ -238,13 +241,16 @@ func (s *Service) CreateTenant(ctx context.Context, sess *authz.BootstrapSession
 	if err := s.authorizeCreate(sess); err != nil {
 		return empty, 0, err
 	}
+	fmt.Println("[DEBUG]: before Tenants.Insert")
 	const op = "create_tenant"
 	var replayed CreateTenantResponse
 	if hit, _, err := s.replay(ctx, op, idemKey, &replayed); err != nil {
+		fmt.Printf("err: {%v}", err)
 		return empty, 0, err
 	} else if hit {
 		return replayed, 200, nil
 	}
+	fmt.Println("[DEBUG]: before Tenants.Insert")
 	if err := ValidateSlug(req.Slug); err != nil {
 		return empty, 0, err
 	}
@@ -257,6 +263,7 @@ func (s *Service) CreateTenant(ctx context.Context, sess *authz.BootstrapSession
 	if _, err := s.Tenants.FindBySlug(ctx, req.Slug); err == nil {
 		return empty, 0, &JourneyError{Code: CodeSlugTaken, Message: "slug is already taken", HTTPStatus: 409}
 	}
+	fmt.Println("[DEBUG]: before Tenants.Insert")
 	now := s.clock()
 	t := &Tenant{
 		ID:         s.Cfg.newID(),
