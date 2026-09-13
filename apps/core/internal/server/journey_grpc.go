@@ -8,9 +8,9 @@ import (
 
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/config"
+	tenantv1 "github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1"
 	"github.com/csprng/core/internal/journey"
 	"github.com/csprng/core/internal/provision"
-	tenantv1 "github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
@@ -121,12 +121,20 @@ func openDB(cfg *config.Config) (*bun.DB, error) {
 	if cfg == nil || cfg.DatabaseURL == "" {
 		return nil, fmt.Errorf("database URL not configured")
 	}
-	sqldb, err := sql.Open("pg", cfg.DatabaseURL)
+	sqldb, err := sql.Open("pgx", cfg.DatabaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("open db: %w", err)
 	}
-	return bun.NewDB(sqldb, pgdialect.New()), nil
+	return bun.NewDB(sqldb, pgdialect.New()).WithQueryHook(queryHook{}), nil
 }
+
+type queryHook struct{}
+
+func (h queryHook) BeforeQuery(ctx context.Context, event *bun.QueryEvent) context.Context {
+	fmt.Printf("[SQL] %s\n", event.Query)
+	return ctx
+}
+func (h queryHook) AfterQuery(ctx context.Context, event *bun.QueryEvent) {}
 
 // journeySession validates the forwarded bootstrap bearer from the
 // incoming `authorization` metadata and returns the session the
