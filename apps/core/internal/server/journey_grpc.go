@@ -1,0 +1,478 @@
+package server
+
+import (
+	"context"
+	"strings"
+
+	"github.com/csprng/core/internal/authz"
+	tenantv1 "github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1"
+	"github.com/csprng/core/internal/journey"
+	"go.uber.org/zap"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+// ---------------------------------------------------------------------------
+// TKT-081: TenantJourneyService on core :50051 (mesh-internal only)
+// ---------------------------------------------------------------------------
+//
+// Contract (proto/csprng/tenant/v1/tenant.proto — shape UNCHANGED by
+// this slice): the nine frozen RPCs of the TKT-049 tenant journey.
+// Browser-facing `/v1/*` REST lives on apps/gateway (NestJS :3001);
+// Core serves these domain ops mesh-internally (ADR-005 trust boundary
+// — never on the external HTTP probe port).
+//
+// The server is a thin transport adapter: every decision delegates to
+// journey.Service — no validation, transition, or projection logic
+// lives here. Bootstrap enforcement rides the TKT-080 surface: the
+// gateway forwards the registration-session bearer verbatim as gRPC
+// `authorization: Bearer <token>` metadata (see
+// apps/gateway/src/tenant-journey/backends.ts metadataForJourney); the
+// handler validates it on the dedicated path and passes the resulting
+// *authz.BootstrapSession to the service, which enforces
+// unbound→create-only / bound→own-row-only (TKT-049 D5). SlugAvailable
+// stays public (no auth) per ADR-011 fail-fast UX.
+//
+// Error mapping preserves the frozen machine codes end-to-end: the
+// gRPC message always starts with the stable ErrorEnvelope.code string
+// (e.g. "tenant_not_found: tenant not found") so the gateway's
+// cause-chain (JourneyBackendError.detail) keeps the downstream
+// distinction while HTTP bodies stay generic. No new wire codes —
+// unknown JourneyError codes and non-journey failures collapse to a
+// generic INTERNAL (never leak store internals).
+
+// JourneyGRPCServer implements csprng.tenant.v1.TenantJourneyService.
+type JourneyGRPCServer struct {
+	tenantv1.UnimplementedTenantJourneyServiceServer
+
+	// Svc is the journey domain service (stores + registry +
+	// provision starter + optional live executor). Required — a nil
+	// service fails every call.
+	Svc *journey.Service
+
+	// Bootstrap configures registration-session validation (purpose
+	// tenant-bootstrap, dedicated aud, short TTL). It must match the
+	// mint the gateway's bearer came from (server wires the shared
+	// AuthService.Bootstrap so mint and validate never drift).
+	Bootstrap authz.BootstrapConfig
+}
+
+// newJourneyService builds the process-local journey stack for
+// registration in RunWithDeps (TKT-081 store decision: memstore).
+//
+// The stores are in-memory and single-owner (constructed fresh per
+// call — no globals, so tests build their own stacks without leaking
+// state). The provision starter is the Slice-A Noop: Complete/Retry
+// return 202 + provisioning state honestly (no infra backends are
+// wired in Core yet — no Temporal cluster, no provisioner pool), and
+// GetStatus serves the row-derived projection until the Slice-B
+// executor is injected (Service.Exec stays nil; the workflow-query
+// path activates with a one-line injection then). Restart loses
+// in-flight wizard rows — recorded caveat, coherent with the already
+// in-process executor stage (workflow runs are process-bound too).
+func newJourneyService(registry *authz.BootstrapRegistry) *journey.Service {
+	return &journey.Service{
+		Tenants:     journey.NewMemTenantStore(),
+		Invitations: journey.NewMemInvitationStore(),
+		Idem:        journey.NewMemIdempotencyStore(),
+		Registry:    registry,
+		Provisioner: &journey.NoopProvisionStarter{},
+		Cfg:         journey.Config{},
+	}
+}
+
+// journeySession validates the forwarded bootstrap bearer from the
+// incoming `authorization` metadata and returns the session the
+// service scopes to the bound row. Missing/malformed/invalid material
+// is UNAUTHENTICATED with a generic body (no oracle — a probe learns
+// nothing about jtis, subjects, or bindings); the service's own-row
+// verdicts (forbidden) keep their frozen additive codes.
+func (s *JourneyGRPCServer) journeySession(ctx context.Context) (*authz.BootstrapSession, error) {
+	if s == nil || s.Svc == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	raw := journeyBearerFromMetadata(ctx)
+	if raw == "" {
+		return nil, status.Error(codes.Unauthenticated, "unauthorized: bootstrap credential required")
+	}
+	sess, err := authz.ValidateBootstrapCredential(raw, s.Bootstrap, s.Svc.Registry)
+	if err != nil {
+		authLogWarn("journey grpc: bootstrap denied",
+			zap.String("fingerprint", authz.TokenFingerprint(raw)))
+		return nil, status.Error(codes.Unauthenticated, "unauthorized: invalid or expired credential")
+	}
+	return sess, nil
+}
+
+// journeyBearerFromMetadata extracts the `Bearer <token>` credential
+// the gateway forwarded verbatim. Empty on absent/malformed (the
+// caller denies generically — never echo the material).
+func journeyBearerFromMetadata(ctx context.Context) string {
+	md, ok := metadata.FromIncomingContext(ctx)
+	if !ok {
+		return ""
+	}
+	for _, v := range md.Get("authorization") {
+		if t, ok := strings.CutPrefix(strings.TrimSpace(v), "Bearer "); ok {
+			if t = strings.TrimSpace(t); t != "" {
+				return t
+			}
+		}
+	}
+	return ""
+}
+
+// journeyRequestID carries the gateway's x-request-id into logs so
+// mesh-internal traces correlate with the edge. Empty when absent.
+func journeyRequestID(ctx context.Context) string {
+	md, ok := metadata.FromIncomingContext(ctx)
+	if !ok {
+		return ""
+	}
+	if vals := md.Get("x-request-id"); len(vals) > 0 {
+		return vals[0]
+	}
+	return ""
+}
+
+// journeyGRPCError maps a service failure onto the frozen-code
+// preserving gRPC surface. The message always leads with the stable
+// machine code; the canonical code is chosen for the gateway's
+// existing translation (INVALID_ARGUMENT→400, UNAUTHENTICATED→401,
+// everything else→502/503 generics with the code in the cause).
+func journeyGRPCError(err error) error {
+	je := journey.AsJourneyError(err)
+	if je == nil {
+		return status.Error(codes.Internal, "internal error")
+	}
+	msg := je.Code + ": " + je.Message
+	switch je.Code {
+	case journey.CodeInvalidSlug, journey.CodeValidationFailed, journey.CodeInvalidRole:
+		return status.Error(codes.InvalidArgument, msg)
+	case journey.CodeTenantNotFound:
+		return status.Error(codes.NotFound, msg)
+	case journey.CodeSlugTaken:
+		return status.Error(codes.AlreadyExists, msg)
+	case journey.CodeSlugLocked, journey.CodeInvalidTransition, journey.CodeUseRetry:
+		return status.Error(codes.FailedPrecondition, msg)
+	case journey.CodeUnauthorized:
+		return status.Error(codes.Unauthenticated, msg)
+	case journey.CodeForbidden:
+		return status.Error(codes.PermissionDenied, msg)
+	case journey.CodeProvisionStartFailed:
+		return status.Error(codes.Internal, msg)
+	default:
+		return status.Error(codes.Internal, "internal error")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Proto conversions (journey shapes → tenant.proto shapes)
+// ---------------------------------------------------------------------------
+
+func journeyStatusToProto(s journey.TenantStatus) tenantv1.TenantStatus {
+	switch s {
+	case journey.StatusWizardInProgress:
+		return tenantv1.TenantStatus_TENANT_STATUS_WIZARD_IN_PROGRESS
+	case journey.StatusProvisioning:
+		return tenantv1.TenantStatus_TENANT_STATUS_PROVISIONING
+	case journey.StatusActive:
+		return tenantv1.TenantStatus_TENANT_STATUS_ACTIVE
+	case journey.StatusProvisioningFailed:
+		return tenantv1.TenantStatus_TENANT_STATUS_PROVISIONING_FAILED
+	case journey.StatusSuspended:
+		return tenantv1.TenantStatus_TENANT_STATUS_SUSPENDED
+	case journey.StatusDeleted:
+		return tenantv1.TenantStatus_TENANT_STATUS_DELETED
+	case journey.StatusAbandoned:
+		return tenantv1.TenantStatus_TENANT_STATUS_ABANDONED
+	default:
+		return tenantv1.TenantStatus_TENANT_STATUS_UNSPECIFIED
+	}
+}
+
+func journeyDetailToProto(d journey.TenantDetail) *tenantv1.TenantDetail {
+	return &tenantv1.TenantDetail{
+		Id:         d.ID,
+		Slug:       d.Slug,
+		Name:       d.Name,
+		Status:     journeyStatusToProto(d.Status),
+		Plan:       d.Plan,
+		Industry:   d.Industry,
+		Timezone:   d.Timezone,
+		Currency:   d.Currency,
+		Website:    d.Website,
+		SchemaName: d.SchemaName,
+		CreatedAt:  timestamppb.New(d.CreatedAt),
+		UpdatedAt:  timestamppb.New(d.UpdatedAt),
+	}
+}
+
+func journeyStepToProto(s journey.ProvisioningStep) *tenantv1.ProvisioningStep {
+	return &tenantv1.ProvisioningStep{Name: s.Name, Status: s.Status, Error: s.Error}
+}
+
+func journeyInvitationToProto(v journey.InvitationView) *tenantv1.InvitationView {
+	return &tenantv1.InvitationView{
+		Id:        v.ID,
+		Email:     v.Email,
+		Role:      v.Role,
+		Status:    v.Status,
+		ExpiresAt: timestamppb.New(v.ExpiresAt),
+		CreatedAt: timestamppb.New(v.CreatedAt),
+	}
+}
+
+// ---------------------------------------------------------------------------
+// RPCs
+// ---------------------------------------------------------------------------
+
+// SlugAvailable implements GET /v1/slugs/{slug}/available. Public —
+// no bootstrap credential (ADR-011 fail-fast UX; the gateway
+// rate-limits this edge).
+func (s *JourneyGRPCServer) SlugAvailable(ctx context.Context, req *tenantv1.SlugAvailableRequest) (*tenantv1.SlugAvailableResponse, error) {
+	if s == nil || s.Svc == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	slug := ""
+	if req != nil {
+		slug = req.GetSlug()
+	}
+	out, err := s.Svc.SlugAvailable(ctx, slug)
+	if err != nil {
+		return nil, journeyGRPCError(err)
+	}
+	resp := &tenantv1.SlugAvailableResponse{
+		Slug:           out.Slug,
+		Available:      out.Available,
+		ReservationTtl: out.ReservationTTL,
+	}
+	if out.ReservedUntil != nil {
+		resp.ReservedUntil = timestamppb.New(*out.ReservedUntil)
+	}
+	return resp, nil
+}
+
+// CreateTenant implements POST /v1/tenants — the slug reservation.
+// Unbound bootstrap sessions only (one token → one row); the service
+// binds jti→tenants.id at first success.
+func (s *JourneyGRPCServer) CreateTenant(ctx context.Context, req *tenantv1.CreateTenantRequest) (*tenantv1.CreateTenantResponse, error) {
+	sess, err := s.journeySession(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var in journey.CreateTenantRequest
+	var idemKey string
+	if req != nil {
+		in = journey.CreateTenantRequest{
+			Name:       req.GetName(),
+			Slug:       req.GetSlug(),
+			AdminEmail: req.GetAdminEmail(),
+			Industry:   req.GetIndustry(),
+			Timezone:   req.GetTimezone(),
+			Currency:   req.GetCurrency(),
+			Website:    req.GetWebsite(),
+		}
+		idemKey = req.GetIdempotencyKey()
+	}
+	out, _, err := s.Svc.CreateTenant(ctx, sess, in, idemKey)
+	if err != nil {
+		return nil, journeyGRPCError(err)
+	}
+	authLogInfo("journey grpc create",
+		zap.String("request_id", journeyRequestID(ctx)),
+		zap.String("slug", out.Slug),
+		zap.String("status", string(out.Status)))
+	return &tenantv1.CreateTenantResponse{
+		Id:     out.ID,
+		Slug:   out.Slug,
+		Name:   out.Name,
+		Status: journeyStatusToProto(out.Status),
+	}, nil
+}
+
+// GetTenant implements GET /v1/tenants/{slug}. Bound sessions may
+// only read their own row.
+func (s *JourneyGRPCServer) GetTenant(ctx context.Context, req *tenantv1.GetTenantRequest) (*tenantv1.GetTenantResponse, error) {
+	sess, err := s.journeySession(ctx)
+	if err != nil {
+		return nil, err
+	}
+	slug := ""
+	if req != nil {
+		slug = req.GetSlug()
+	}
+	out, err := s.Svc.GetTenant(ctx, sess, slug)
+	if err != nil {
+		return nil, journeyGRPCError(err)
+	}
+	return &tenantv1.GetTenantResponse{Tenant: journeyDetailToProto(out)}, nil
+}
+
+// PatchTenant implements PATCH /v1/tenants/{slug} — field updates
+// only, NEVER provisioning. The proto carries no rename member (the
+// frozen wire shape has no slug field): Slug stays nil, so the core
+// rename path is unreachable on this transport — renames arrive via
+// the gateway REST unknown-member mapping only, and the service stays
+// the authoritative slug_locked guard there.
+func (s *JourneyGRPCServer) PatchTenant(ctx context.Context, req *tenantv1.PatchTenantRequest) (*tenantv1.PatchTenantResponse, error) {
+	sess, err := s.journeySession(ctx)
+	if err != nil {
+		return nil, err
+	}
+	slug := ""
+	var in journey.PatchTenantInput
+	if req != nil {
+		slug = req.GetSlug()
+		in = journey.PatchTenantInput{
+			PatchTenantRequest: journey.PatchTenantRequest{
+				Name:     req.Name,
+				Industry: req.Industry,
+				Timezone: req.Timezone,
+				Currency: req.Currency,
+				Website:  req.Website,
+				Plan:     req.Plan,
+			},
+		}
+	}
+	out, err := s.Svc.PatchTenant(ctx, sess, slug, in)
+	if err != nil {
+		return nil, journeyGRPCError(err)
+	}
+	authLogInfo("journey grpc patch",
+		zap.String("request_id", journeyRequestID(ctx)),
+		zap.String("slug", out.Slug))
+	return &tenantv1.PatchTenantResponse{Tenant: journeyDetailToProto(out)}, nil
+}
+
+// GetStatus implements GET /v1/tenants/{slug}/status — the T4 polling
+// endpoint. Steps come from the live workflow snapshot when an
+// executor run exists, else the row-derived projection (see
+// Service.GetStatus).
+func (s *JourneyGRPCServer) GetStatus(ctx context.Context, req *tenantv1.GetStatusRequest) (*tenantv1.GetStatusResponse, error) {
+	sess, err := s.journeySession(ctx)
+	if err != nil {
+		return nil, err
+	}
+	slug := ""
+	if req != nil {
+		slug = req.GetSlug()
+	}
+	out, err := s.Svc.GetStatus(ctx, sess, slug)
+	if err != nil {
+		return nil, journeyGRPCError(err)
+	}
+	steps := make([]*tenantv1.ProvisioningStep, 0, len(out.Steps))
+	for _, st := range out.Steps {
+		steps = append(steps, journeyStepToProto(st))
+	}
+	return &tenantv1.GetStatusResponse{
+		Id:     out.ID,
+		Slug:   out.Slug,
+		Status: journeyStatusToProto(out.Status),
+		Steps:  steps,
+	}, nil
+}
+
+// Complete implements POST /v1/tenants/{slug}/complete — the ONLY
+// wizard_in_progress → provisioning edge. The founder identity for
+// the seed grant flows from the bootstrap session subject through
+// the seam (TenantRef.CreatorUserID); wire statuses (202/200) are a
+// gateway translation concern — the proto carries state only.
+func (s *JourneyGRPCServer) Complete(ctx context.Context, req *tenantv1.CompleteRequest) (*tenantv1.CompleteResponse, error) {
+	sess, err := s.journeySession(ctx)
+	if err != nil {
+		return nil, err
+	}
+	slug, idemKey := "", ""
+	if req != nil {
+		slug, idemKey = req.GetSlug(), req.GetIdempotencyKey()
+	}
+	out, _, err := s.Svc.CompleteTenant(ctx, sess, slug, idemKey)
+	if err != nil {
+		return nil, journeyGRPCError(err)
+	}
+	authLogInfo("journey grpc complete",
+		zap.String("request_id", journeyRequestID(ctx)),
+		zap.String("slug", out.Slug),
+		zap.String("status", string(out.Status)))
+	return &tenantv1.CompleteResponse{
+		Id:     out.ID,
+		Slug:   out.Slug,
+		Status: journeyStatusToProto(out.Status),
+	}, nil
+}
+
+// Retry implements POST /v1/tenants/{slug}/retry — valid ONLY from
+// provisioning_failed.
+func (s *JourneyGRPCServer) Retry(ctx context.Context, req *tenantv1.RetryRequest) (*tenantv1.RetryResponse, error) {
+	sess, err := s.journeySession(ctx)
+	if err != nil {
+		return nil, err
+	}
+	slug, idemKey := "", ""
+	if req != nil {
+		slug, idemKey = req.GetSlug(), req.GetIdempotencyKey()
+	}
+	out, _, err := s.Svc.RetryTenant(ctx, sess, slug, idemKey)
+	if err != nil {
+		return nil, journeyGRPCError(err)
+	}
+	authLogInfo("journey grpc retry",
+		zap.String("request_id", journeyRequestID(ctx)),
+		zap.String("slug", out.Slug),
+		zap.String("status", string(out.Status)))
+	return &tenantv1.RetryResponse{
+		Id:     out.ID,
+		Slug:   out.Slug,
+		Status: journeyStatusToProto(out.Status),
+	}, nil
+}
+
+// CreateInvitation implements POST /v1/tenants/{slug}/invitations.
+// The token travels via email/SMS only — the wire view is token-free
+// by construction.
+func (s *JourneyGRPCServer) CreateInvitation(ctx context.Context, req *tenantv1.CreateInvitationRequest) (*tenantv1.CreateInvitationResponse, error) {
+	sess, err := s.journeySession(ctx)
+	if err != nil {
+		return nil, err
+	}
+	slug, idemKey := "", ""
+	var in journey.CreateInvitationRequest
+	if req != nil {
+		slug, idemKey = req.GetSlug(), req.GetIdempotencyKey()
+		in = journey.CreateInvitationRequest{Email: req.GetEmail(), Role: req.GetRole()}
+	}
+	out, _, err := s.Svc.CreateInvitation(ctx, sess, slug, in, idemKey)
+	if err != nil {
+		return nil, journeyGRPCError(err)
+	}
+	authLogInfo("journey grpc invite",
+		zap.String("request_id", journeyRequestID(ctx)),
+		zap.String("slug", slug))
+	return &tenantv1.CreateInvitationResponse{Invitation: journeyInvitationToProto(out.Invitation)}, nil
+}
+
+// ListInvitations implements GET /v1/tenants/{slug}/invitations —
+// token-free views only.
+func (s *JourneyGRPCServer) ListInvitations(ctx context.Context, req *tenantv1.ListInvitationsRequest) (*tenantv1.ListInvitationsResponse, error) {
+	sess, err := s.journeySession(ctx)
+	if err != nil {
+		return nil, err
+	}
+	slug := ""
+	if req != nil {
+		slug = req.GetSlug()
+	}
+	out, err := s.Svc.ListInvitations(ctx, sess, slug)
+	if err != nil {
+		return nil, journeyGRPCError(err)
+	}
+	views := make([]*tenantv1.InvitationView, 0, len(out.Invitations))
+	for _, v := range out.Invitations {
+		views = append(views, journeyInvitationToProto(v))
+	}
+	return &tenantv1.ListInvitationsResponse{Invitations: views}, nil
+}

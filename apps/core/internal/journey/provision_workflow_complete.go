@@ -16,16 +16,16 @@
 //     stepsForStatus PLACEHOLDER in service.go (workflow snapshot first,
 //     row-status fallback stays with the handler slice).
 //
-// Creator gap (recorded follow-up for Slice A in TKT-049): TenantRef
-// carries {ID, Slug, SchemaName} but NO founder identity, while the
-// seed activity needs the creator's user id for the Org-Admin grant.
-// Until Slice A extends the seam (e.g. TenantRef.CreatorUserID from the
-// bootstrap session subject), WorkflowProvisionStarter starts runs with
-// an empty CreatorUserID and the seed step records a visible deferral
-// (SeedDeferred, reason "no creator on TenantRef") INSTEAD of failing
-// provisioning. Infra still completes to active; the grant lands via
-// the seed-unblock follow-up. The invited-user path is unaffected
-// (TKT-050 owns it and never flows through the seed activity).
+// Creator identity (TKT-081): TenantRef.CreatorUserID carries the
+// wizard founder (Complete/Retry caller's bootstrap session subject)
+// into ProvisionWorkflowInput.CreatorUserID, so the seed activity
+// runs the Org-Admin grant + bootstrap revocation. An empty
+// CreatorUserID (older callers, invited-user path) keeps the visible
+// deferral (SeedDeferred, reason "no creator on TenantRef") INSTEAD
+// of failing provisioning. Infra still completes to active; the
+// grant lands via the seed-unblock follow-up. The invited-user path
+// is unaffected (TKT-050 owns it and never flows through the seed
+// activity).
 package journey
 
 import (
@@ -64,11 +64,14 @@ func (s *WorkflowProvisionStarter) StartProvisioning(ctx context.Context, tenant
 	if tenant.Slug == "" {
 		return fmt.Errorf("invalid tenant ref: empty slug")
 	}
-	// NOTE: CreatorUserID stays empty until the seam carries the
-	// founder (see package doc) — the seed step defers visibly.
+	// CreatorUserID flows from the Complete/Retry caller's bootstrap
+	// session subject (TKT-081): the seed activity grants the founder
+	// Org-Admin and revokes the bootstrap window. Empty (e.g. older
+	// callers) keeps the documented visible-deferral behavior.
 	_, err := s.Exec.Start(ctx, ProvisionWorkflowInput{
-		TenantID: tenant.ID,
-		Slug:     tenant.Slug,
+		TenantID:      tenant.ID,
+		Slug:          tenant.Slug,
+		CreatorUserID: tenant.CreatorUserID,
 	})
 	return err
 }

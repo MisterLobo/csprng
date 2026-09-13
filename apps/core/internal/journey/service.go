@@ -96,13 +96,16 @@ func (c Config) newToken() (string, error) {
 
 // Service is the journey domain service. Stores are interface ports
 // (see store.go); Registry tracks bootstrap bindings; Provisioner is
-// the Slice-B seam (nil-safe: defaults to NoopProvisionStarter).
+// the Slice-B seam (nil-safe: defaults to NoopProvisionStarter); Exec
+// is the optional live-projection source for GetStatus steps[] (TKT-081:
+// workflow snapshot first, row-status fallback — nil-safe).
 type Service struct {
 	Tenants     TenantStore
 	Invitations InvitationStore
 	Idem        IdempotencyStore
 	Registry    *authz.BootstrapRegistry
 	Provisioner ProvisionStarter
+	Exec        WorkflowExecutor
 	Cfg         Config
 }
 
@@ -419,6 +422,12 @@ func stepsForStatus(status TenantStatus) []ProvisioningStep {
 }
 
 // GetStatus implements GET /v1/tenants/{slug}/status.
+//
+// Steps source (TKT-081, replaces the Slice-A placeholder): the live
+// workflow snapshot first (LiveProvisioningSteps — settled records
+// verbatim, frontier in_progress, unreached pending), falling back to
+// the row-derived projection when no run exists yet (wizard rows, or
+// an executor-less wiring). Shape frozen either way.
 func (s *Service) GetStatus(ctx context.Context, sess *authz.BootstrapSession, slug string) (TenantStatusResponse, error) {
 	var empty TenantStatusResponse
 	t, err := s.Tenants.FindBySlug(ctx, slug)
@@ -428,7 +437,13 @@ func (s *Service) GetStatus(ctx context.Context, sess *authz.BootstrapSession, s
 	if err := s.authorizeRow(sess, t.ID); err != nil {
 		return empty, err
 	}
-	return TenantStatusResponse{ID: t.ID, Slug: t.Slug, Status: t.Status, Steps: stepsForStatus(t.Status)}, nil
+	steps := stepsForStatus(t.Status)
+	if s.Exec != nil {
+		if live, ok := LiveProvisioningSteps(s.Exec, t.ID); ok {
+			steps = live
+		}
+	}
+	return TenantStatusResponse{ID: t.ID, Slug: t.Slug, Status: t.Status, Steps: steps}, nil
 }
 
 // CompleteTenant implements POST /v1/tenants/{slug}/complete — the
@@ -471,7 +486,7 @@ func (s *Service) CompleteTenant(ctx context.Context, sess *authz.BootstrapSessi
 	if err := s.Tenants.Update(ctx, t); err != nil {
 		return empty, 0, err
 	}
-	if err := s.provisioner().StartProvisioning(ctx, TenantRef{ID: t.ID, Slug: t.Slug, SchemaName: t.SchemaName}); err != nil {
+	if err := s.provisioner().StartProvisioning(ctx, TenantRef{ID: t.ID, Slug: t.Slug, SchemaName: t.SchemaName, CreatorUserID: sess.Subject}); err != nil {
 		t.Status = StatusProvisioningFailed
 		t.UpdatedAt = s.clock()
 		_ = s.Tenants.Update(ctx, t)
@@ -508,7 +523,7 @@ func (s *Service) RetryTenant(ctx context.Context, sess *authz.BootstrapSession,
 	if err := s.Tenants.Update(ctx, t); err != nil {
 		return empty, 0, err
 	}
-	if err := s.provisioner().StartProvisioning(ctx, TenantRef{ID: t.ID, Slug: t.Slug, SchemaName: t.SchemaName}); err != nil {
+	if err := s.provisioner().StartProvisioning(ctx, TenantRef{ID: t.ID, Slug: t.Slug, SchemaName: t.SchemaName, CreatorUserID: sess.Subject}); err != nil {
 		t.Status = StatusProvisioningFailed
 		t.UpdatedAt = s.clock()
 		_ = s.Tenants.Update(ctx, t)

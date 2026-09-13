@@ -17,11 +17,16 @@ import "context"
 // TenantRef is the minimal tenant identity Slice B needs to start
 // the TenantProvisioning workflow. ID is canonical (tenants.id);
 // Slug derives every infra artifact name (Temporal namespace,
-// tenant_{slug} schema, OpenBao path, Valkey prefix).
+// tenant_{slug} schema, OpenBao path, Valkey prefix). CreatorUserID
+// is the wizard founder (bootstrap session subject at POST
+// …/complete) receiving the Org-Admin grant — empty defers the seed
+// step visibly (SeedDeferred) instead of failing provisioning; the
+// invited-user path (TKT-050) never populates it.
 type TenantRef struct {
-	ID         string
-	Slug       string
-	SchemaName string
+	ID            string
+	Slug          string
+	SchemaName    string
+	CreatorUserID string
 }
 
 // ProvisionStarter starts async provisioning for a tenant. It MUST

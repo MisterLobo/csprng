@@ -20,6 +20,7 @@ import (
 	"github.com/csprng/core/internal/db"
 	authv1 "github.com/csprng/core/internal/grpc/pb/csprng/auth/v1"
 	signalv1 "github.com/csprng/core/internal/grpc/pb/csprng/signal/v1"
+	tenantv1 "github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1"
 	"github.com/csprng/core/internal/models"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
@@ -561,6 +562,16 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 		log.Warn("server: CSPRNG_RECORD_ALLOW_PLAINTEXT=1 — record peer check permits plaintext (INTERIM dev-only, never in production)")
 	}
 	signalv1.RegisterOpaqueRecordServiceServer(grpcServer, &RecordGRPCServer{Svc: recordSvc})
+
+	// TKT-081: TenantJourneyService (csprng.tenant.v1) on :50051,
+	// mesh-internal only (same ADR-005 trust boundary as AuthService
+	// above — never on the external HTTP probe port). Thin adapter
+	// over journey.Service (memstore stack; see newJourneyService):
+	// the gateway translates REST↔gRPC and owns HTTP statuses, while
+	// the bootstrap registry + mint config are shared with the
+	// AuthService so bindings and validation never drift.
+	journeySvc := newJourneyService(authSvc.BootstrapSessions)
+	tenantv1.RegisterTenantJourneyServiceServer(grpcServer, &JourneyGRPCServer{Svc: journeySvc, Bootstrap: authSvc.Bootstrap})
 
 	go func() {
 		log.Info("gRPC server starting", zap.String("addr", grpcAddr))
