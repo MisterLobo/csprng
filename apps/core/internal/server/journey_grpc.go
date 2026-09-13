@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"database/sql"
+	"fmt"
 	"strings"
 
 	"github.com/csprng/core/internal/authz"
@@ -9,6 +11,9 @@ import (
 	"github.com/csprng/core/internal/journey"
 	"github.com/csprng/core/internal/provision"
 	tenantv1 "github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1"
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/uptrace/bun"
+	"github.com/uptrace/bun/dialect/pgdialect"
 	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -83,6 +88,22 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config) *j
 	)
 	exec := journey.NewInProcessExecutor(deps)
 	starter := &journey.WorkflowProvisionStarter{Exec: exec}
+
+	// Bun adapter (TKT-084): durable store replacement for memstore.
+	// Opens Bun-backed DB; falls back to memstore on DB failure.
+	db, dbErr := openDB(cfg)
+	if dbErr == nil && db != nil {
+		return &journey.Service{
+			Tenants:     journey.NewBunTenantStore(db),
+			Invitations: journey.NewBunInvitationStore(db),
+			Idem:        journey.NewBunIdempotencyStore(db),
+			Registry:    registry,
+			Provisioner: starter,
+			Exec:        exec,
+			Cfg:         journey.Config{},
+		}
+	}
+
 	return &journey.Service{
 		Tenants:     journey.NewMemTenantStore(),
 		Invitations: journey.NewMemInvitationStore(),
@@ -92,6 +113,19 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config) *j
 		Exec:        exec,
 		Cfg:         journey.Config{},
 	}
+}
+
+// openDB opens a Bun-backed DB connection for the adapter.
+// Falls back to nil on failure (newJourneyService handles fallback).
+func openDB(cfg *config.Config) (*bun.DB, error) {
+	if cfg == nil || cfg.DatabaseURL == "" {
+		return nil, fmt.Errorf("database URL not configured")
+	}
+	sqldb, err := sql.Open("pg", cfg.DatabaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("open db: %w", err)
+	}
+	return bun.NewDB(sqldb, pgdialect.New()), nil
 }
 
 // journeySession validates the forwarded bootstrap bearer from the
@@ -159,6 +193,7 @@ func journeyGRPCError(err error) error {
 		return status.Error(codes.Internal, "internal error")
 	}
 	msg := je.Code + ": " + je.Message
+	fmt.Printf("[JourneyError] %s (message=%q)\n", msg, je.Message)
 	switch je.Code {
 	case journey.CodeInvalidSlug, journey.CodeValidationFailed, journey.CodeInvalidRole:
 		return status.Error(codes.InvalidArgument, msg)
