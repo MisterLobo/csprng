@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/csprng/core/internal/models"
+	"github.com/google/uuid"
 	"github.com/uptrace/bun"
 )
 
@@ -24,16 +26,52 @@ func NewBunTenantStore(db *bun.DB) *BunTenantStore {
 	return &BunTenantStore{db: db}
 }
 
+func toDBTenant(t *Tenant) *models.TenantBun {
+	return &models.TenantBun{
+		ID:         uuid.MustParse(t.ID),
+		Subdomain:  t.Subdomain,
+		Slug:       t.Slug,
+		Name:       t.Name,
+		SchemaName: t.SchemaName,
+		Status:     string(t.Status),
+		Plan:       t.Plan,
+		Industry:   t.Industry,
+		Timezone:   t.Timezone,
+		Currency:   t.Currency,
+		Website:    t.Website,
+		CreatedAt:  t.CreatedAt,
+		UpdatedAt:  t.UpdatedAt,
+	}
+}
+
+func fromDBTenant(dbT *models.TenantBun) *Tenant {
+	return &Tenant{
+		ID:         dbT.ID.String(),
+		Slug:       dbT.Slug,
+		Subdomain:  dbT.Subdomain,
+		Name:       dbT.Name,
+		SchemaName: dbT.SchemaName,
+		Status:     TenantStatus(dbT.Status),
+		Plan:       dbT.Plan,
+		Industry:   dbT.Industry,
+		Timezone:   dbT.Timezone,
+		Currency:   dbT.Currency,
+		Website:    dbT.Website,
+		CreatedAt:  dbT.CreatedAt,
+		UpdatedAt:  dbT.UpdatedAt,
+	}
+}
+
 func (s *BunTenantStore) FindBySlug(ctx context.Context, slug string) (*Tenant, error) {
-	t := new(Tenant)
-	err := s.db.NewSelect().Table("public.tenants").Where("slug = ?", slug).Scan(ctx, t)
+	dbT := new(models.TenantBun)
+	err := s.db.NewSelect().Table("public.tenants").Model(dbT).Where("slug = ?", slug).Scan(ctx, dbT)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrTenantNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	return t, nil
+	return fromDBTenant(dbT), nil
 }
 
 func (s *BunTenantStore) FindByID(ctx context.Context, id string) (*Tenant, error) {
@@ -52,14 +90,17 @@ func (s *BunTenantStore) Insert(ctx context.Context, t *Tenant) error {
 	if t == nil {
 		return fmt.Errorf("bun adapter: tenant model is nil")
 	}
-	_, err := s.db.NewInsert().Table("public.tenants").Model(t).Exec(ctx)
+	r, err := s.db.NewInsert().Model(t).Exec(ctx)
 	if err != nil {
+		fmt.Printf("[DEBUG] NewInsert failed: %v\n", err)
 		msg := err.Error()
 		if strings.Contains(msg, "unique") || strings.Contains(msg, "duplicate") || strings.Contains(msg, "conflict") {
 			return ErrSlugTaken
 		}
 		return err // real DB error — don't mask
 	}
+	i, err := r.RowsAffected()
+	fmt.Printf("r.RowsAffected(): %v %v\n", i, err)
 	// Assertion: verify the row actually exists in DB after insert (use adapter's FindBySlug)
 	verifyT, verifyErr := s.FindBySlug(ctx, t.Slug)
 	if verifyErr != nil || verifyT == nil || verifyT.ID == "" {
