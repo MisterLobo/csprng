@@ -103,18 +103,46 @@ export class JourneyBackendError extends Error {
 
 /**
  * Downstream gRPC metadata for one forwarded call. The bootstrap bearer is
- * attached verbatim when present and omitted entirely when absent (never an
- * empty header — Core sees as-absent and denies generically). No local
+ * attached when present and omitted entirely when absent (never an empty
+ * header — Core sees as-absent and denies generically). No local
  * verification happens here: any string the extract-only hook produced is
- * forwarded untouched.
+ * forwarded untouched, except for the base64 framing (see below).
+ *
+ * Edge framing: HTTP carries the credential base64-encoded (mint RPC returns
+ * opaque `bytes`; JSON renders them base64, and the UI stores them verbatim),
+ * while Core parses a raw JWT string. The gateway therefore base64-decodes
+ * at its edge — the same bytes/base64 discipline as the auth slice
+ * (`auth.service.ts` login legs). A non-base64 input fails closed downstream
+ * (Core denies generically), never with a gateway-invented error.
  */
 export function metadataForJourney(ctx: JourneyCallContext): Metadata {
   const metadata = new Metadata();
   metadata.set('x-request-id', ctx.requestId);
   if (ctx.bearerToken) {
-    metadata.set('authorization', `Bearer ${ctx.bearerToken}`);
+    metadata.set('authorization', `Bearer ${edgeDecode(ctx.bearerToken)}`);
   }
   return metadata;
+}
+
+/** Base64 (standard or URL-safe) → UTF-8 JWT string; non-base64 passes through. */
+export function edgeDecode(bearer: string): string {
+  const normalized = bearer.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+  if (!/^[A-Za-z0-9+/=]*$/.test(padded) || padded.length === 0) return bearer;
+  let decoded: string;
+  try {
+    decoded = Buffer.from(padded, 'base64').toString('utf8');
+  } catch {
+    return bearer;
+  }
+  // Round-trip guard: real base64 re-encodes to itself; incidental strings
+  // ('sentinel-bootstrap-token') decode to binary garbage that must NOT be
+  // forwarded (grpc-js rejects illegal metadata characters). Verbatim keeps
+  // them failing closed downstream instead of crashing the forward.
+  if (Buffer.from(decoded, 'utf8').toString('base64') !== padded) {
+    return bearer;
+  }
+  return decoded;
 }
 
 function deadlineForJourney(ctx: JourneyCallContext): Date {

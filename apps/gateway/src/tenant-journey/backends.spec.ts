@@ -218,6 +218,35 @@ describe('TenantJourney bootstrap forward (TKT-080)', () => {
       expect(metadata.get('authorization')).toEqual(['Bearer not-a-jwt!!!']);
     });
 
+    it('base64 edge framing decodes to the raw JWT string (TKT-080 bytes discipline)', () => {
+      const jwt =
+        'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0In0.abc';
+      const framed = Buffer.from(jwt, 'utf8').toString('base64');
+      const metadata = metadataForJourney({
+        requestId: 'req-b64',
+        bearerToken: framed,
+        idempotencyKey: undefined,
+        deadlineMs: FORWARD_DEADLINE_MS,
+      });
+      expect(metadata.get('authorization')).toEqual([`Bearer ${jwt}`]);
+    });
+
+    it('URL-safe base64 without padding decodes too', () => {
+      const jwt = 'header.payload.sig';
+      const framed = Buffer.from(jwt, 'utf8')
+        .toString('base64')
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, '');
+      const metadata = metadataForJourney({
+        requestId: 'req-b64u',
+        bearerToken: framed,
+        idempotencyKey: undefined,
+        deadlineMs: FORWARD_DEADLINE_MS,
+      });
+      expect(metadata.get('authorization')).toEqual([`Bearer ${jwt}`]);
+    });
+
     it('unknown journey methods fail closed (no silent misroute)', () => {
       const backend = new TenantJourneyGrpcBackend();
       try {
