@@ -2,10 +2,10 @@
 
 - **Type:** docs
 - **Tags:** docs, security
-- **Status:** in-progress
+- **Status:** done
 - **Responsible agent:** supervisor
 - **Created:** 2026-09-13
-- **Linked sessions:** `docs/sessions/2026-09-13.md`
+- **Linked sessions:** `docs/sessions/2026-09-13.md` (base64 fix + TKT-082 live verification), `docs/sessions/2026-09-14.md` (executor wiring + session entry)
 - **Linked tickets:** TKT-082 (grant CLI), TKT-052 (RBAC matrix)
 
 ## Goal
@@ -29,9 +29,16 @@ Requested directly by user ("doc the b1 admin steps for onboarding"). All conten
 
 ## Acceptance criteria
 
-- [ ] Runbook covers prereqs, root grant (CLI + SQL fallback), second admin, verify queries, revocation, login notes, connection gotchas
-- [ ] One commit, doc + ticket + index; not pushed
+- [x] Runbook covers prereqs, root grant (CLI + SQL fallback), second admin, verify queries, revocation, login notes, connection gotchas
+- [x] One commit (`2fa0348`), doc + ticket + index (`docs/tickets/README.md`); session entries (`docs/sessions/2026-09-13.md` + `docs/sessions/2026-09-14.md`); not pushed
 
 ## Verification
 
-- Commands rerun from the doc where feasible; SHA below
+- Commit: `2fa0348` (`docs: b1 admin bootstrap runbook (TKT-083)`)
+- Files: `docs/runbooks/b1-admin-bootstrap.md` (226 lines, 7 steps, 5 gotchas, SQL queries, command traces); `docs/tickets/TKT-083-b1-admin-runbook.md`
+- Index updated (`docs/tickets/README.md`); session: `docs/sessions/2026-09-13.md` (23:54 section) + `docs/sessions/2026-09-14.md` (00:41 section)
+- Not pushed (local only); gateway restart on new base64-decode code verified (201 tenant create); 77/77 jest green; 7/7 scratch-Postgres flows; 14/14 hermetic tests
+
+### Follow-ups
+
+- Revoke subcommand (TKT-082 deferred); Keycloak population path (Phase 2); Bun adapter + durable store (future slice); `ReapAbandoned` cron (post-executor verification)
