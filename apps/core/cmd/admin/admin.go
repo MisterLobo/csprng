@@ -26,6 +26,7 @@ Usage:
   admin key list            List all keys in OpenBao
   admin tenant create       Create a new tenant
   admin tenant rm <tid>     Remove a tenant and all its data
+  admin b1 grant            Grant B1 platform admin to a user
   admin db stats            Show database connection stats
   admin db checkpoint       Force a WAL checkpoint`,
 		SilenceErrors: true,
@@ -85,6 +86,9 @@ Usage:
 	dbCmd.AddCommand(dbStatsCmd)
 	dbCmd.AddCommand(dbCheckpointCmd)
 	adminCmd.AddCommand(dbCmd)
+
+	// B1 subcommands (operator-only, DB-direct; see b1.go)
+	adminCmd.AddCommand(newB1Cmd())
 
 	return adminCmd
 }
