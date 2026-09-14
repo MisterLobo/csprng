@@ -95,28 +95,6 @@ export default function AuthRegisterPage() {
               />
             </div>
             <div className={styles.formGroup}>
-              <label>Role</label>
-              <div
-                className={styles.roleSelect}
-                role="radiogroup"
-                aria-label="Select your role"
-              >
-                <label className={styles.roleOption}>
-                  <input
-                    type="radio"
-                    name="role"
-                    value="client"
-                    defaultChecked
-                  />
-                  <span>Client</span>
-                </label>
-                <label className={styles.roleOption}>
-                  <input type="radio" name="role" value="provider" />
-                  <span>Provider</span>
-                </label>
-              </div>
-            </div>
-            <div className={styles.formGroup}>
               <label className={styles.checkboxGroup} htmlFor="terms">
                 <input type="checkbox" id="terms" name="terms" />
                 <span>I agree to the Terms of Service</span>
