@@ -15,6 +15,7 @@ package provision
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -35,9 +36,13 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/uptrace/bun"
+	"github.com/uptrace/bun/dialect/pgdialect"
 	"github.com/valyala/fasthttp"
 
 	"github.com/csprng/core/internal/config"
+	"github.com/csprng/core/internal/models"
 )
 
 // TemporalNamespaceTimeout bounds the Describe/Register RPCs in
@@ -184,9 +189,9 @@ func NewDefaultProvisioner(databaseURL, openBaoAddr, valkeyAddr, temporalAddr st
 	}
 }
 
-// Provision ensures, in order: Temporal namespace, Postgres schema, OpenBao
-// transit path, Valkey prefix, tenants-table subdomain row. Every step is
-// idempotent; re-running a successful Provision is safe.
+// Provision ensures, in order: Temporal namespace, Postgres schema + tables,
+// OpenBao transit path, Valkey prefix, tenants-table subdomain row. Every
+// step is idempotent; re-running a successful Provision is safe.
 func (p *DefaultProvisioner) Provision(ctx context.Context, spec TenantSpec) (*ProvisionResult, error) {
 	if err := spec.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid slug: %w", err)
@@ -370,18 +375,101 @@ func isNamespaceAlreadyExists(err error) bool {
 }
 
 func provisionPostgresSchema(ctx context.Context, databaseURL, slug string) error {
+	if _, err := tenantSchemaName(slug); err != nil {
+		return err
+	}
+	if err := ensurePostgresSchemaFunc(ctx, databaseURL, slug); err != nil {
+		return err
+	}
+	if err := ensureTenantTablesFunc(ctx, databaseURL, slug); err != nil {
+		return fmt.Errorf("create tenant tables: %w", err)
+	}
+	return nil
+}
+
+// tenantSchemaName resolves the Postgres schema for slug through BOTH
+// namers — models.SchemaName (the EnsureTenantSchema path) and
+// SchemaNameForSlug (the CREATE SCHEMA path) — and requires them to
+// agree. TKT-090 identifier hazard: TKT-052 fixes canonical identity as
+// UUID tenants.id, while the provision step only ever sees the slug; a
+// UUID string passed where a slug belongs would mint tenant_<uuid>.
+// The pin below makes that drift structurally impossible on this path:
+// the SAME slug string feeds both namers, no tenants.id lookup occurs
+// anywhere in the step, and any future divergence between the namers
+// fails loudly here instead of creating a schema the registry row does
+// not name.
+func tenantSchemaName(slug string) (string, error) {
+	schema, err := models.SchemaName(slug)
+	if err != nil {
+		return "", fmt.Errorf("invalid slug: %w", err)
+	}
+	if want := SchemaNameForSlug(slug); schema != want {
+		return "", fmt.Errorf("tenant schema drift: models resolves %q, provision expects %q", schema, want)
+	}
+	return schema, nil
+}
+
+// ensurePostgresSchemaFunc and ensureTenantTablesFunc are the two halves
+// of the postgres step: schema creation over pgx, table creation over
+// Bun. Package vars — not DefaultProvisioner fields — so unit tests can
+// substitute fakes for sequencing/error tests without a live database,
+// mirroring the newTemporalNamespaceClient precedent. The p.postgres
+// field seam (shared by Provision and RunStep) is unchanged.
+var (
+	ensurePostgresSchemaFunc = ensurePostgresSchema
+	ensureTenantTablesFunc   = ensureTenantTables
+)
+
+// ensurePostgresSchema is the schema half of the postgres step: CREATE
+// SCHEMA IF NOT EXISTS tenant_{slug} over pgx (idempotent). The schema
+// name comes from tenantSchemaName, so the step validates the slug
+// itself instead of relying solely on caller-side validation.
+func ensurePostgresSchema(ctx context.Context, databaseURL, slug string) error {
+	schema, err := tenantSchemaName(slug)
+	if err != nil {
+		return err
+	}
 	conn, err := pgx.Connect(ctx, databaseURL)
 	if err != nil {
 		return fmt.Errorf("connect: %w", err)
 	}
 	defer conn.Close(ctx)
 
-	schemaName := SchemaNameForSlug(slug)
-
 	// CREATE SCHEMA IF NOT EXISTS is idempotent
-	_, err = conn.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+schemaName)
+	_, err = conn.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+schema)
 	if err != nil {
 		return fmt.Errorf("create schema: %w", err)
+	}
+	return nil
+}
+
+// ensureTenantTables is the tables half of the postgres step: it opens a
+// Bun handle over the SAME databaseURL the pgx half just used and runs
+// models.EnsureTenantSchema for slug. Pre-existing empty schemas converge
+// (CREATE TABLE IF NOT EXISTS) and re-runs are no-ops.
+//
+// Handle choice (TKT-090): EnsureTenantSchema needs *bun.DB while the
+// step dials pgx. We open Bun over the pgx stdlib driver
+// (sql.Open("pgx", databaseURL)) — the journey_grpc.go openDB precedent
+// — so the DSN needs zero translation: the exact string pgx.Connect
+// accepted is handed to the same driver's database/sql adapter.
+// Import-cycle safe: provision imports models, and models imports no
+// csprng packages, so the edge is one-way.
+func ensureTenantTables(ctx context.Context, databaseURL, slug string) error {
+	if _, err := tenantSchemaName(slug); err != nil {
+		return err
+	}
+	sqldb, err := sql.Open("pgx", databaseURL)
+	if err != nil {
+		return fmt.Errorf("open bun handle: %w", err)
+	}
+	db := bun.NewDB(sqldb, pgdialect.New())
+	defer db.Close()
+	if err := db.PingContext(ctx); err != nil {
+		return fmt.Errorf("connect: %w", err)
+	}
+	if err := models.EnsureTenantSchema(ctx, db, slug); err != nil {
+		return fmt.Errorf("ensure tenant tables in %q: %w", SchemaNameForSlug(slug), err)
 	}
 	return nil
 }

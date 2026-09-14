@@ -26,7 +26,14 @@ type StepName string
 const (
 	// StepTemporalNamespace ensures the Temporal namespace {slug}.
 	StepTemporalNamespace StepName = "temporal_namespace"
-	// StepPostgresSchema ensures the Postgres schema tenant_{slug}.
+	// StepPostgresSchema ensures the Postgres schema tenant_{slug} AND its
+	// tables (provisionPostgresSchema: pgx CREATE SCHEMA IF NOT EXISTS
+	// followed by models.EnsureTenantSchema over a Bun handle — both
+	// idempotent, so pre-existing empty schemas converge and re-runs
+	// are no-ops). Extended in place (TKT-090) rather than added as a
+	// neighboring step so the journey executor and its frozen step
+	// vocabulary need no change; CLI Provision and journey RunStep share
+	// the same p.postgres func.
 	StepPostgresSchema StepName = "postgres_schema"
 	// StepOpenBaoPath ensures the OpenBao transit mount + key {slug}/.
 	StepOpenBaoPath StepName = "openbao_path"
