@@ -3,3 +3,10 @@
 # Generated gRPC stubs from shared proto/ — per-runtime-local, regenerate via
 # `make proto`; never commit (TKT-058).
 internal/grpc/pb/
+
+# TKT-086: bun dev AutoMigrate scratch files — runDevAutoMigrate now
+# targets an ephemeral temp dir, but ignore the pattern belt-and-braces
+# so a regression can never pollute the repo again. Covers the observed
+# <timestamp>_public_auto.{up,down}.sql strays and any *_auto pair.
+*_auto.up.sql
+*_auto.down.sql

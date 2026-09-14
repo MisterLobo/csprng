@@ -681,6 +681,35 @@ func openServerDB(ctx context.Context, databaseURL string) (*sql.DB, error) {
 // lives in tenant_template (via migrations) and is materialised per
 // tenant by models.EnsureTenantSchema, not by an O(tenants) AutoMigrate
 // cycle on every server start.
+// newAutoMigrateTempDir creates an ephemeral directory for Bun's
+// AutoMigrator SQL files (TKT-086). Bun's AutoMigrator writes
+// <timestamp>_<schema>_auto.{up,down}.sql via os.WriteFile into the
+// migrations directory BEFORE applying, and defaults that directory to
+// the caller's source dir when no directory option is set — which
+// spammed a new file pair into apps/core/internal/server/ on every
+// dev boot with a recurring diff. Pointing it at a temp dir keeps the
+// repo clean while still letting bun write/apply/track normally.
+// The caller must defer the returned cleanup.
+func newAutoMigrateTempDir() (string, func(), error) {
+	dir, err := os.MkdirTemp("", "csprng-automigrate-*")
+	if err != nil {
+		return "", nil, fmt.Errorf("create automigrate temp dir: %w", err)
+	}
+	return dir, func() { _ = os.RemoveAll(dir) }, nil
+}
+
+// autoMigratorOptions builds the AutoMigrator options used by
+// runDevAutoMigrate. Split out (rather than inlined) so unit tests can
+// assert the wiring — ephemeral dir, never the source tree — without a
+// live DB: option construction touches no network.
+func autoMigratorOptions(dir string) []migrate.AutoMigratorOption {
+	return []migrate.AutoMigratorOption{
+		migrate.WithSchemaName("public"),
+		migrate.WithModel(models.PublicModels()...),
+		migrate.WithMigrationsDirectoryAuto(dir),
+	}
+}
+
 func runDevAutoMigrate(ctx context.Context, databaseURL string) error {
 	if databaseURL == "" {
 		return fmt.Errorf("DATABASE_URL is not set")
@@ -698,10 +727,24 @@ func runDevAutoMigrate(ctx context.Context, databaseURL string) error {
 	db := bun.NewDB(sqldb, pgdialect.New())
 	defer db.Close()
 
-	am, err := migrate.NewAutoMigrator(db,
-		migrate.WithSchemaName("public"),
-		migrate.WithModel(models.PublicModels()...),
-	)
+	// Ephemeral scratch dir for bun's generated *_auto.{up,down}.sql
+	// files (TKT-086). Deferred best-effort RemoveAll: the Migrator
+	// tracks applied state in the DB (bun_migrations table), so the
+	// files are not needed after apply — and this dev path only ever
+	// runs Migrate (up), never Rollback (down), which is the sole
+	// consumer that would re-read them. Keeping them would reintroduce
+	// accumulation (now in /tmp instead of the repo), so delete.
+	autoDir, cleanup, err := newAutoMigrateTempDir()
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	if log != nil {
+		log.Debug("dev AutoMigrate using ephemeral migrations dir",
+			zap.String("dir", autoDir))
+	}
+
+	am, err := migrate.NewAutoMigrator(db, autoMigratorOptions(autoDir)...)
 	if err != nil {
 		return fmt.Errorf("init auto-migrator: %w", err)
 	}
