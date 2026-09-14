@@ -79,7 +79,7 @@ func TestRegistryBindHonorsSessionTTL(t *testing.T) {
 	t.Run("bind bumps to the configured horizon", func(t *testing.T) {
 		base, cur := ttlTestClock()
 		r := NewBootstrapRegistry()
-		r.now = func() time.Time { return *cur }
+		r.Now = func() time.Time { return *cur }
 		r.SessionTTL = 2 * time.Hour
 		if err := r.BindTenant("jti-1", "sub-1", "tenant-1"); err != nil {
 			t.Fatal(err)
@@ -92,7 +92,7 @@ func TestRegistryBindHonorsSessionTTL(t *testing.T) {
 	t.Run("unset field binds to the 30m default", func(t *testing.T) {
 		base, cur := ttlTestClock()
 		r := NewBootstrapRegistry()
-		r.now = func() time.Time { return *cur }
+		r.Now = func() time.Time { return *cur }
 		if err := r.BindTenant("jti-1", "sub-1", "tenant-1"); err != nil {
 			t.Fatal(err)
 		}
@@ -106,7 +106,7 @@ func TestRegistryPurgeHonorsSessionTTL(t *testing.T) {
 	t.Run("binding survives past 30m under a long horizon", func(t *testing.T) {
 		base, cur := ttlTestClock()
 		r := NewBootstrapRegistry()
-		r.now = func() time.Time { return *cur }
+		r.Now = func() time.Time { return *cur }
 		r.SessionTTL = 2 * time.Hour
 		if err := r.BindTenant("jti-1", "sub-1", "tenant-1"); err != nil {
 			t.Fatal(err)
@@ -117,17 +117,22 @@ func TestRegistryPurgeHonorsSessionTTL(t *testing.T) {
 		}
 	})
 
-	t.Run("binding purges past the configured horizon", func(t *testing.T) {
+	t.Run("bound founder record survives past the horizon (founder fact, not liveness)", func(t *testing.T) {
 		base, cur := ttlTestClock()
 		r := NewBootstrapRegistry()
-		r.now = func() time.Time { return *cur }
+		r.Now = func() time.Time { return *cur }
 		r.SessionTTL = 2 * time.Hour
 		if err := r.BindTenant("jti-1", "sub-1", "tenant-1"); err != nil {
 			t.Fatal(err)
 		}
 		*cur = base.Add(3 * time.Hour)
-		if _, ok := r.SubjectForTenant("tenant-1"); ok {
-			t.Fatal("binding survived past its 2h horizon")
+		// TKT-088 lifetime incident REVERSAL: this subtest used to
+		// assert purge-drop past the horizon. Bound records are
+		// founder FACTS exempt from purge — expiry never revokes
+		// foundership — so old rows stay continuable; only absent
+		// records deny.
+		if sub, ok := r.SubjectForTenant("tenant-1"); !ok || sub != "sub-1" {
+			t.Fatal("bound founder record must survive past its nominal horizon")
 		}
 	})
 }
@@ -136,7 +141,7 @@ func TestRegistryTombstoneHonorsSessionTTL(t *testing.T) {
 	t.Run("revoke tombstone denies past 30m under a long horizon", func(t *testing.T) {
 		base, cur := ttlTestClock()
 		r := NewBootstrapRegistry()
-		r.now = func() time.Time { return *cur }
+		r.Now = func() time.Time { return *cur }
 		r.SessionTTL = 2 * time.Hour
 		r.Revoke("jti-x")
 		*cur = base.Add(90 * time.Minute)
@@ -148,7 +153,7 @@ func TestRegistryTombstoneHonorsSessionTTL(t *testing.T) {
 	t.Run("spent tombstone passes (unknown JTI)", func(t *testing.T) {
 		base, cur := ttlTestClock()
 		r := NewBootstrapRegistry()
-		r.now = func() time.Time { return *cur }
+		r.Now = func() time.Time { return *cur }
 		r.SessionTTL = 2 * time.Hour
 		r.Revoke("jti-x")
 		*cur = base.Add(3 * time.Hour)
@@ -160,7 +165,7 @@ func TestRegistryTombstoneHonorsSessionTTL(t *testing.T) {
 	t.Run("default tombstone still dies at 30m", func(t *testing.T) {
 		base, cur := ttlTestClock()
 		r := NewBootstrapRegistry()
-		r.now = func() time.Time { return *cur }
+		r.Now = func() time.Time { return *cur }
 		r.Revoke("jti-x")
 		*cur = base.Add(31 * time.Minute)
 		if _, err := r.lookup("jti-x", "sub-x", 0); err != nil {
@@ -176,7 +181,7 @@ func TestRegistrySubjectRevocationHorizonHonorsSessionTTL(t *testing.T) {
 	// subject for untracked JTIs; the memory of the latter lives
 	// one horizon past revocation.
 	r := NewBootstrapRegistry()
-	r.now = func() time.Time { return *cur }
+	r.Now = func() time.Time { return *cur }
 	r.SessionTTL = 2 * time.Hour
 	r.RevokeSubject("sub-1")
 	*cur = base.Add(90 * time.Minute)

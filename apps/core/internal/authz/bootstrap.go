@@ -445,9 +445,10 @@ type bootstrapRecord struct {
 
 // BootstrapRegistry tracks bootstrap registration sessions: jti→
 // sub registration at mint, exactly-one tenant binding at first
-// create, and revocation at SeedOrgAdmin seed. Entries live at
-// most one session TTL past their session's expiry (same
-// TTL-bound shape as the denylist). All methods are safe for
+// create, and revocation at SeedOrgAdmin seed. Unbound entries
+// and tombstones are TTL-bound (same shape as the denylist);
+// records bound to a tenant are founder FACTS and persist for
+// process lifetime (see purgeLocked). All methods are safe for
 // concurrent use.
 type BootstrapRegistry struct {
 	mu sync.Mutex
@@ -455,7 +456,12 @@ type BootstrapRegistry struct {
 	// sessions keys by jti (in-memory fallback / cache).
 	sessions        map[string]bootstrapRecord
 	revokedSubjects map[string]int64
-	now             func() time.Time
+	// Now is the clock (default time.Now). Exported as a
+	// testable seam (repo idiom: journey.Config.Now,
+	// BootstrapConfig.Now) so hermetic tests can time-travel
+	// past TTL horizons. Set once before serving; never
+	// mutate while serving.
+	Now             func() time.Time
 	// SessionTTL is the record lifetime horizon (TKT-088): expiry
 	// bumps on bind, unknown-JTI tombstones, and the subject-
 	// revocation horizon all derive from it. Zero or negative
@@ -471,7 +477,7 @@ func NewBootstrapRegistry(db ...*bun.DB) *BootstrapRegistry {
 	r := &BootstrapRegistry{
 		sessions:        make(map[string]bootstrapRecord),
 		revokedSubjects: make(map[string]int64),
-		now:             time.Now,
+		Now:             time.Now,
 	}
 	if len(db) > 0 && db[0] != nil {
 		r.db = db[0]
@@ -480,10 +486,10 @@ func NewBootstrapRegistry(db ...*bun.DB) *BootstrapRegistry {
 }
 
 func (r *BootstrapRegistry) clock() func() time.Time {
-	if r == nil || r.now == nil {
+	if r == nil || r.Now == nil {
 		return time.Now
 	}
-	return r.now
+	return r.Now
 }
 
 // sessionTTL resolves the record lifetime horizon: the wired
@@ -535,7 +541,9 @@ func (r *BootstrapRegistry) Track(jti, sub string, expiryUnix int64) {
 // replay); binding a DIFFERENT tenant returns
 // ErrBootstrapBoundElsewhere. Binding an untracked jti creates
 // the record (covers sessions minted before a registry restart);
-// its expiry is now+the session TTL horizon.
+// its expiry is now+the session TTL horizon (recorded on the row
+// for observability; founder resolution ignores it — expiry never
+// revokes foundership — and memory purge exempts bound records).
 func (r *BootstrapRegistry) BindTenant(jti, sub, tenantID string) error {
 	if r == nil {
 		return nil
@@ -670,21 +678,30 @@ func (r *BootstrapRegistry) lookup(jti, sub string, issuedAt int64) (string, err
 }
 
 // SubjectForTenant resolves the founder subject recorded for a
-// tenant: the `sub` of the live binding record whose bound tenant
-// is tenantID (TKT-088 subject-continuation). It reports false
-// when no single live founder exists — unknown tenant, revoked
-// binding, expired/purged record, or ambiguous bindings — so the
+// tenant: the `sub` of the binding record whose bound tenant is
+// tenantID (TKT-088 subject-continuation). It reports false when
+// no single founder exists — unknown tenant, revoked binding,
+// purged-and-DB-absent record, or ambiguous bindings — so the
 // caller falls back to the current deny. Nil-registry and empty-
 // tenant safe (both report false, never panic).
 //
+// The binding record is durable proof of the founder FACT:
+// founder identity does not expire, so expiry is deliberately NOT
+// a filter here (TKT-088 lifetime incident: expiry-filtering
+// bricked every row older than the binding TTL, which the 1y knob
+// cannot fix for old rows). Liveness is enforced where it
+// belongs: the presenting credential's own JWT `exp` (validated
+// before authorizeRow ever runs), revocation (revoked bindings
+// are skipped unconditionally — revocation outlives expiry),
+// and subject equality at the call site. An attacker needs a LIVE
+// victim credential either way, so the expiry filter stopped no
+// attacker while denying legitimate continuations.
+//
 // Precedence mirrors lookup: when a DB is attached and the query
 // succeeds, only DB rows decide (the in-memory map is a fallback /
-// cache, not a second authority). Expired DB rows are skipped
-// explicitly — lookup has no DB expiry filter, but founder
-// resolution is a new read and stays fail-closed on stale data.
-// Memory records purge lazily via purgeLocked, so the same
-// liveness rule holds on both paths: revoked, expired, or
-// subject-less records never found a continuation.
+// cache, not a second authority). Memory purge exempts bound
+// records (see purgeLocked), so in-memory founder facts survive
+// their nominal expiry exactly like DB rows do.
 func (r *BootstrapRegistry) SubjectForTenant(tenantID string) (string, bool) {
 	if r == nil || tenantID == "" {
 		return "", false
@@ -699,7 +716,7 @@ func (r *BootstrapRegistry) SubjectForTenant(tenantID string) (string, bool) {
 		if err := r.db.NewSelect().Model(&dbRows).Where("bound_tenant = ?", tenantID).Scan(context.Background()); err == nil {
 			subs := make(map[string]struct{})
 			for _, rec := range dbRows {
-				if rec.Revoked || rec.Sub == "" || cur >= rec.Expiry {
+				if rec.Revoked || rec.Sub == "" {
 					continue
 				}
 				subs[rec.Sub] = struct{}{}
@@ -716,7 +733,7 @@ func (r *BootstrapRegistry) SubjectForTenant(tenantID string) (string, bool) {
 	found := false
 	ambiguous := false
 	for _, rec := range r.sessions {
-		if rec.boundTenant != tenantID || rec.revoked || rec.sub == "" || cur >= rec.expiry {
+		if rec.boundTenant != tenantID || rec.revoked || rec.sub == "" {
 			continue
 		}
 		if !found {
@@ -734,12 +751,24 @@ func (r *BootstrapRegistry) SubjectForTenant(tenantID string) (string, bool) {
 	return founder, true
 }
 
-// purgeLocked drops expired session records and spent subject
-// revocations (a subject entry lives one session TTL horizon past
-// the revocation — after that every session it could cancel has
-// expired on its own).
+// purgeLocked drops expired unbound session records, spent
+// unknown-JTI tombstones, and spent subject revocations (a subject
+// entry lives one session TTL horizon past the revocation — after
+// that every session it could cancel has expired on its own, and
+// the JWT parser remains the expiry authority for presentation).
+//
+// Records bound to a tenant are EXEMPT: a binding is the durable
+// founder FACT, not session liveness, so it persists for process
+// lifetime and resolves old rows exactly like its DB counterpart
+// (TKT-088 lifetime incident). Revoked bound records persist too
+// — the resolver skips them unconditionally, so revocation
+// outlives expiry by construction. Memory cost is one small
+// record per created row on a restart-volatile map.
 func (r *BootstrapRegistry) purgeLocked(cur int64) {
 	for jti, rec := range r.sessions {
+		if rec.boundTenant != "" {
+			continue
+		}
 		if cur >= rec.expiry {
 			delete(r.sessions, jti)
 		}

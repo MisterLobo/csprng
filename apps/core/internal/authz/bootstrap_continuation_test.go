@@ -3,9 +3,15 @@ package authz
 // TKT-088 direct unit tests for SubjectForTenant (the founder-sub
 // resolver behind journey subject-continuation). Memory-path only:
 // the DB branch mirrors lookup's DB-first precedence and is
-// covered by review (no live DB in unit scope).
+// covered by review (no live DB in unit scope). Expiry-
+// independence IS pinned here: bound memory records are purge-
+// exempt, so a clock-advanced registry exercises exactly the
+// "expired-but-present" shape the DB path serves live.
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestSubjectForTenantMemory(t *testing.T) {
 	t.Run("bound tenant resolves founder", func(t *testing.T) {
@@ -94,6 +100,38 @@ func TestSubjectForTenantMemory(t *testing.T) {
 		r := NewBootstrapRegistry()
 		if sub, ok := r.SubjectForTenant(""); ok || sub != "" {
 			t.Fatalf("empty-tenant SubjectForTenant = %q/%v, want \"\"/false", sub, ok)
+		}
+	})
+
+	t.Run("expired binding still resolves founder (lifetime incident)", func(t *testing.T) {
+		base := time.Date(2026, 9, 14, 8, 0, 0, 0, time.UTC)
+		cur := base
+		r := NewBootstrapRegistry()
+		r.Now = func() time.Time { return cur }
+		if err := r.BindTenant("jti-a", "sub-a", "tenant-1"); err != nil {
+			t.Fatal(err)
+		}
+		// Past the 30m horizon — the live shape (bound 08:37Z,
+		// presented 09:24Z). The founder FACT does not expire.
+		cur = base.Add(2 * time.Hour)
+		sub, ok := r.SubjectForTenant("tenant-1")
+		if !ok || sub != "sub-a" {
+			t.Fatalf("SubjectForTenant(expired) = %q/%v, want sub-a/true", sub, ok)
+		}
+	})
+
+	t.Run("revoked-then-expired binding still denies (revocation outlives expiry)", func(t *testing.T) {
+		base := time.Date(2026, 9, 14, 8, 0, 0, 0, time.UTC)
+		cur := base
+		r := NewBootstrapRegistry()
+		r.Now = func() time.Time { return cur }
+		if err := r.BindTenant("jti-a", "sub-a", "tenant-1"); err != nil {
+			t.Fatal(err)
+		}
+		cur = base.Add(2 * time.Hour)
+		r.Revoke("jti-a")
+		if sub, ok := r.SubjectForTenant("tenant-1"); ok || sub != "" {
+			t.Fatalf("SubjectForTenant(revoked, expired) = %q/%v, want \"\"/false", sub, ok)
 		}
 	})
 }

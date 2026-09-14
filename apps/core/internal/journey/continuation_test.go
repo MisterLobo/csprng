@@ -2,12 +2,15 @@ package journey
 
 // TKT-088 subject-continuation: a fresh valid bootstrap credential
 // (same subject, new unbound JTI) may continue that subject's
-// previous wizard rows. The fallback is read-only (no rebind), so
-// exactly-once create semantics are preserved bit-for-bit.
+// previous wizard rows. Reads stay on fallback authority;
+// mutating endpoints adopt the presenting JTI onto the row
+// (fast bound path going forward). Founder identity never
+// expires: bindings past their nominal TTL still resolve.
 
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/csprng/core/internal/authz"
 )
@@ -407,4 +410,81 @@ func TestAdoptionOnMutatingEndpoints(t *testing.T) {
 			t.Fatalf("nil-registry bound patch = %v", err)
 		}
 	})
+}
+
+// TestContinuationSurvivesExpiredBinding is the regression test
+// for the TKT-088 lifetime incident: live, the founder binding
+// (a6d4dfec → aasdasdad2) sat EXPIRED in the DB while a fresh
+// valid credential 403'd. Founder identity is a FACT — expiry
+// never revokes it — so the same-subject credential must be
+// allowed on reads and adopted on mutation even when the binding
+// is long past its nominal TTL.
+func TestContinuationSurvivesExpiredBinding(t *testing.T) {
+	ctx := context.Background()
+
+	requireForbidden := func(t *testing.T, err error, what string) {
+		t.Helper()
+		if err == nil {
+			t.Fatalf("%s allowed, want forbidden", what)
+		}
+		if codeOfErr(t, err) != CodeForbidden {
+			t.Fatalf("%s = %v, want forbidden", what, err)
+		}
+	}
+
+	// Phase A: allow + adopt on an expired binding, then the
+	// revocation scoping rules (per-JTI vs per-subject).
+	f := newFixture()
+	regBase := time.Date(2026, 9, 14, 8, 0, 0, 0, time.UTC)
+	regNow := regBase
+	f.reg.Now = func() time.Time { return regNow }
+	id := createWizardAs(t, f, "acme", "user-1", "jti-founder-1")
+	regNow = regBase.Add(2 * time.Hour)
+
+	// Reads: allowed on fallback authority (no adoption).
+	fresh := freshSess("user-1", "jti-fresh-1")
+	if _, err := f.svc.GetStatus(ctx, fresh, "acme"); err != nil {
+		t.Fatalf("expired-binding status read = %v", err)
+	}
+	if fresh.BoundTenantID != "" {
+		t.Fatalf("read adopted: BoundTenantID = %q, want empty", fresh.BoundTenantID)
+	}
+
+	// Mutation: allowed AND adopted onto the row.
+	name := "Acme Continued"
+	if _, err := f.svc.PatchTenant(ctx, fresh, "acme", PatchTenantInput{
+		PatchTenantRequest: PatchTenantRequest{Name: &name},
+	}); err != nil {
+		t.Fatalf("expired-binding patch = %v", err)
+	}
+	if fresh.BoundTenantID != id {
+		t.Fatalf("adopted BoundTenantID = %q, want %q", fresh.BoundTenantID, id)
+	}
+
+	// Different subject: still 403 on the expired binding.
+	_, err := f.svc.GetStatus(ctx, freshSess("user-2", "jti-other-1"), "acme")
+	requireForbidden(t, err, "cross-subject expired read")
+
+	// JTI-scoped revoke does NOT nuke same-subject siblings:
+	// the adopted credential (same sub, same row) still founds
+	// continuation for a brand-new unbound JTI. RevokeSubject
+	// is the window-closer, not per-JTI revoke.
+	f.reg.Revoke("jti-founder-1")
+	if _, err := f.svc.GetStatus(ctx, freshSess("user-1", "jti-fresh-3"), "acme"); err != nil {
+		t.Fatalf("sibling-JTI read after single revoke = %v, want allow", err)
+	}
+	f.reg.RevokeSubject("user-1")
+	_, err = f.svc.GetStatus(ctx, freshSess("user-1", "jti-fresh-4"), "acme")
+	requireForbidden(t, err, "post-subject-revoke read")
+
+	// Phase B: revoked-then-expired single binding denies (the
+	// outlives-expiry invariant with no sibling to resolve through).
+	f2 := newFixture()
+	regNow2 := regBase
+	f2.reg.Now = func() time.Time { return regNow2 }
+	createWizardAs(t, f2, "acme", "user-1", "jti-founder-9")
+	regNow2 = regBase.Add(2 * time.Hour)
+	f2.reg.Revoke("jti-founder-9")
+	_, err = f2.svc.GetStatus(ctx, freshSess("user-1", "jti-fresh-9"), "acme")
+	requireForbidden(t, err, "revoked-expired single-binding read")
 }
