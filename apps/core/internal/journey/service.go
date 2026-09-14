@@ -139,17 +139,36 @@ func (s *Service) authorizeCreate(sess *authz.BootstrapSession) error {
 // authorizeRow scopes own-row wizard ops (reads and mutations) to the
 // bound tenant: unbound sessions may only call create; bound sessions
 // may only touch the bound row.
+//
+// TKT-088 subject-continuation: a session that is otherwise valid
+// (validated upstream — signature, purpose, audience, issuer,
+// expiry, and its own revocation are all enforced in
+// ValidateBootstrapCredential before this runs) but carries a fresh
+// unbound JTI may still operate the row when its subject equals the
+// founder subject recorded for that tenant. This covers the
+// restart-amnesia gap: the mint Track is memory-only, so a
+// re-minted credential is a new unbound JTI that the JTI rule
+// below would 403 on the subject's own previous rows while the
+// stale row still locks the slug (409). The fallback is
+// read-only — it never rebinds the new JTI — so exactly-once
+// create semantics and the JTI-granular binding are untouched (see
+// the TKT-088 Decision log for the adopt-vs-read-only call).
 func (s *Service) authorizeRow(sess *authz.BootstrapSession, tenantID string) error {
 	if sess == nil || sess.Subject == "" || sess.JTI == "" {
 		return &JourneyError{Code: CodeUnauthorized, Message: "bootstrap credential required", HTTPStatus: 401}
 	}
-	if sess.BoundTenantID == "" {
-		return &JourneyError{Code: CodeForbidden, Message: "credential not bound to a tenant row", HTTPStatus: 403}
+	if sess.BoundTenantID != "" {
+		if sess.BoundTenantID != tenantID {
+			return &JourneyError{Code: CodeForbidden, Message: "not your wizard row", HTTPStatus: 403}
+		}
+		return nil
 	}
-	if sess.BoundTenantID != tenantID {
-		return &JourneyError{Code: CodeForbidden, Message: "not your wizard row", HTTPStatus: 403}
+	if s.Registry != nil {
+		if founder, ok := s.Registry.SubjectForTenant(tenantID); ok && founder == sess.Subject {
+			return nil
+		}
 	}
-	return nil
+	return &JourneyError{Code: CodeForbidden, Message: "credential not bound to a tenant row", HTTPStatus: 403}
 }
 
 // bind records the exactly-once jti → tenants.id binding at first
@@ -159,6 +178,7 @@ func (s *Service) bind(sess *authz.BootstrapSession, tenantID string) error {
 		return nil
 	}
 	if err := s.Registry.BindTenant(sess.JTI, sess.Subject, tenantID); err != nil {
+		fmt.Printf("[DEBUG] bind err: %v\n", err)
 		return &JourneyError{Code: CodeForbidden, Message: "credential already bound to another tenant", HTTPStatus: 403}
 	}
 	return nil
@@ -241,7 +261,6 @@ func (s *Service) CreateTenant(ctx context.Context, sess *authz.BootstrapSession
 	if err := s.authorizeCreate(sess); err != nil {
 		return empty, 0, err
 	}
-	fmt.Println("[DEBUG]: before Tenants.Insert")
 	const op = "create_tenant"
 	var replayed CreateTenantResponse
 	if hit, _, err := s.replay(ctx, op, idemKey, &replayed); err != nil {
@@ -250,7 +269,6 @@ func (s *Service) CreateTenant(ctx context.Context, sess *authz.BootstrapSession
 	} else if hit {
 		return replayed, 200, nil
 	}
-	fmt.Println("[DEBUG]: before Tenants.Insert")
 	if err := ValidateSlug(req.Slug); err != nil {
 		return empty, 0, err
 	}
@@ -263,7 +281,6 @@ func (s *Service) CreateTenant(ctx context.Context, sess *authz.BootstrapSession
 	if _, err := s.Tenants.FindBySlug(ctx, req.Slug); err == nil {
 		return empty, 0, &JourneyError{Code: CodeSlugTaken, Message: "slug is already taken", HTTPStatus: 409}
 	}
-	fmt.Println("[DEBUG]: before Tenants.Insert")
 	now := s.clock()
 	t := &Tenant{
 		ID:         s.Cfg.newID(),
@@ -286,6 +303,7 @@ func (s *Service) CreateTenant(ctx context.Context, sess *authz.BootstrapSession
 		}
 		return empty, 0, err
 	}
+	fmt.Printf("New Tenant: %#v", t)
 	if err := s.bind(sess, t.ID); err != nil {
 		return empty, 0, err
 	}

@@ -1,13 +1,16 @@
 package authz
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
 	"time"
 
+	"github.com/csprng/core/internal/models"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
+	"github.com/uptrace/bun"
 )
 
 // Bootstrap registration-session credential (TKT-080, spec TKT-070
@@ -441,23 +444,24 @@ type bootstrapRecord struct {
 // concurrent use.
 type BootstrapRegistry struct {
 	mu sync.Mutex
-	// sessions keys by jti.
-	sessions map[string]bootstrapRecord
-	// revokedSubjects keys by sub → revocation unix time. Covers
-	// sessions untracked by this instance (e.g. minted before a
-	// restart): any session with iat at or before the revocation
-	// time denies.
+	db *bun.DB
+	// sessions keys by jti (in-memory fallback / cache).
+	sessions        map[string]bootstrapRecord
 	revokedSubjects map[string]int64
 	now             func() time.Time
 }
 
 // NewBootstrapRegistry returns an empty registry using time.Now.
-func NewBootstrapRegistry() *BootstrapRegistry {
-	return &BootstrapRegistry{
+func NewBootstrapRegistry(db ...*bun.DB) *BootstrapRegistry {
+	r := &BootstrapRegistry{
 		sessions:        make(map[string]bootstrapRecord),
 		revokedSubjects: make(map[string]int64),
 		now:             time.Now,
 	}
+	if len(db) > 0 && db[0] != nil {
+		r.db = db[0]
+	}
+	return r
 }
 
 func (r *BootstrapRegistry) clock() func() time.Time {
@@ -482,19 +486,21 @@ func (r *BootstrapRegistry) Track(jti, sub string, expiryUnix int64) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if rec, ok := r.sessions[jti]; ok {
-		// Never clobber a binding or revocation with a
-		// re-track (jti collision across mints is a UUID
-		// collision — practically impossible — but the
-		// fail-closed order is record-first).
+	rec, ok := r.sessions[jti]
+	if !ok {
+		rec = bootstrapRecord{sub: sub, expiry: expiryUnix}
+	} else {
 		rec.sub = sub
 		if expiryUnix > rec.expiry {
 			rec.expiry = expiryUnix
 		}
-		r.sessions[jti] = rec
-		return
 	}
-	r.sessions[jti] = bootstrapRecord{sub: sub, expiry: expiryUnix}
+	r.sessions[jti] = rec
+	if r.db != nil {
+		_, _ = r.db.NewInsert().Model(&models.BootstrapRecordBun{
+			JTI: jti, Sub: sub, BoundTenant: "", Revoked: false, Expiry: expiryUnix,
+		}).On("CONFLICT (jti) DO UPDATE SET sub = EXCLUDED.sub, expiry = EXCLUDED.expiry, revoked = EXCLUDED.revoked").Exec(context.Background())
+	}
 }
 
 // BindTenant binds jti to exactly one tenants.id at the first
@@ -518,27 +524,35 @@ func (r *BootstrapRegistry) BindTenant(jti, sub, tenantID string) error {
 	r.purgeLocked(cur)
 	rec, ok := r.sessions[jti]
 	if !ok {
-		r.sessions[jti] = bootstrapRecord{
+		rec = bootstrapRecord{
 			sub:         sub,
 			boundTenant: tenantID,
 			expiry:      now().Add(BootstrapSessionTTL).Unix(),
 		}
-		return nil
+	} else {
+		if rec.revoked {
+			return ErrBootstrapRevoked
+		}
+		if rec.sub != "" && rec.sub != sub {
+			return fmt.Errorf("%w: subject mismatch", ErrInvalidBootstrap)
+		}
+		if rec.sub == "" {
+			rec.sub = sub
+		}
+		if rec.boundTenant != "" && rec.boundTenant != tenantID {
+			return ErrBootstrapBoundElsewhere
+		}
+		rec.boundTenant = tenantID
+		if rec.expiry < now().Add(BootstrapSessionTTL).Unix() {
+			rec.expiry = now().Add(BootstrapSessionTTL).Unix()
+		}
 	}
-	if rec.revoked {
-		return ErrBootstrapRevoked
-	}
-	if rec.sub != "" && rec.sub != sub {
-		return fmt.Errorf("%w: subject mismatch", ErrInvalidBootstrap)
-	}
-	if rec.sub == "" {
-		rec.sub = sub
-	}
-	if rec.boundTenant != "" && rec.boundTenant != tenantID {
-		return ErrBootstrapBoundElsewhere
-	}
-	rec.boundTenant = tenantID
 	r.sessions[jti] = rec
+	if r.db != nil {
+		_, _ = r.db.NewInsert().Model(&models.BootstrapRecordBun{
+			JTI: jti, Sub: sub, BoundTenant: tenantID, Revoked: false, Expiry: rec.expiry,
+		}).On("CONFLICT (jti) DO UPDATE SET sub = EXCLUDED.sub, bound_tenant = EXCLUDED.bound_tenant, revoked = EXCLUDED.revoked, expiry = EXCLUDED.expiry").Exec(context.Background())
+	}
 	return nil
 }
 
@@ -559,6 +573,9 @@ func (r *BootstrapRegistry) Revoke(jti string) {
 	}
 	rec.revoked = true
 	r.sessions[jti] = rec
+	if r.db != nil {
+		_, _ = r.db.NewUpdate().Model((*models.BootstrapRecordBun)(nil)).Set("revoked = ?", true).Where("jti = ?", jti).Exec(context.Background())
+	}
 }
 
 // RevokeSubject revokes every tracked session for sub AND records
@@ -579,6 +596,9 @@ func (r *BootstrapRegistry) RevokeSubject(sub string) {
 		if rec.sub == sub {
 			rec.revoked = true
 			r.sessions[jti] = rec
+			if r.db != nil {
+				_, _ = r.db.NewUpdate().Model((*models.BootstrapRecordBun)(nil)).Set("revoked = ?", true).Where("jti = ?", jti).Exec(context.Background())
+			}
 		}
 	}
 	r.revokedSubjects[sub] = now().Unix()
@@ -596,6 +616,18 @@ func (r *BootstrapRegistry) lookup(jti, sub string, issuedAt int64) (string, err
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.purgeLocked(cur)
+	if r.db != nil {
+		var dbRec models.BootstrapRecordBun
+		if err := r.db.NewSelect().Model(&dbRec).Where("jti = ?", jti).Scan(context.Background()); err == nil {
+			if dbRec.Revoked {
+				return "", ErrBootstrapRevoked
+			}
+			if dbRec.Sub != "" && dbRec.Sub != sub {
+				return "", fmt.Errorf("%w: subject mismatch", ErrInvalidBootstrap)
+			}
+			return dbRec.BoundTenant, nil
+		}
+	}
 	if rec, ok := r.sessions[jti]; ok {
 		if rec.revoked {
 			return "", ErrBootstrapRevoked
@@ -609,6 +641,71 @@ func (r *BootstrapRegistry) lookup(jti, sub string, issuedAt int64) (string, err
 		return "", ErrBootstrapRevoked
 	}
 	return "", nil
+}
+
+// SubjectForTenant resolves the founder subject recorded for a
+// tenant: the `sub` of the live binding record whose bound tenant
+// is tenantID (TKT-088 subject-continuation). It reports false
+// when no single live founder exists — unknown tenant, revoked
+// binding, expired/purged record, or ambiguous bindings — so the
+// caller falls back to the current deny. Nil-registry and empty-
+// tenant safe (both report false, never panic).
+//
+// Precedence mirrors lookup: when a DB is attached and the query
+// succeeds, only DB rows decide (the in-memory map is a fallback /
+// cache, not a second authority). Expired DB rows are skipped
+// explicitly — lookup has no DB expiry filter, but founder
+// resolution is a new read and stays fail-closed on stale data.
+// Memory records purge lazily via purgeLocked, so the same
+// liveness rule holds on both paths: revoked, expired, or
+// subject-less records never found a continuation.
+func (r *BootstrapRegistry) SubjectForTenant(tenantID string) (string, bool) {
+	if r == nil || tenantID == "" {
+		return "", false
+	}
+	now := r.clock()
+	cur := now().Unix()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.purgeLocked(cur)
+	if r.db != nil {
+		var dbRows []models.BootstrapRecordBun
+		if err := r.db.NewSelect().Model(&dbRows).Where("bound_tenant = ?", tenantID).Scan(context.Background()); err == nil {
+			subs := make(map[string]struct{})
+			for _, rec := range dbRows {
+				if rec.Revoked || rec.Sub == "" || cur >= rec.Expiry {
+					continue
+				}
+				subs[rec.Sub] = struct{}{}
+			}
+			if len(subs) == 1 {
+				for sub := range subs {
+					return sub, true
+				}
+			}
+			return "", false
+		}
+	}
+	founder := ""
+	found := false
+	ambiguous := false
+	for _, rec := range r.sessions {
+		if rec.boundTenant != tenantID || rec.revoked || rec.sub == "" || cur >= rec.expiry {
+			continue
+		}
+		if !found {
+			founder, found = rec.sub, true
+			continue
+		}
+		if rec.sub != founder {
+			ambiguous = true
+			break
+		}
+	}
+	if !found || ambiguous {
+		return "", false
+	}
+	return founder, true
 }
 
 // purgeLocked drops expired session records and spent subject

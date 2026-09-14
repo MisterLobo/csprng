@@ -1,0 +1,242 @@
+package journey
+
+// TKT-088 subject-continuation: a fresh valid bootstrap credential
+// (same subject, new unbound JTI) may continue that subject's
+// previous wizard rows. The fallback is read-only (no rebind), so
+// exactly-once create semantics are preserved bit-for-bit.
+
+import (
+	"context"
+	"testing"
+
+	"github.com/csprng/core/internal/authz"
+)
+
+// createWizardAs creates a wizard row with an explicit founder
+// session so tests know the founder JTI (createWizard mints an
+// opaque JTI per call).
+func createWizardAs(t *testing.T, f *testFixture, slug, sub, jti string) string {
+	t.Helper()
+	out, status, err := f.svc.CreateTenant(context.Background(), &authz.BootstrapSession{
+		Subject: sub,
+		JTI:     jti,
+	}, CreateTenantRequest{Name: "Acme", Slug: slug, AdminEmail: "admin@acme.test"}, "")
+	if err != nil {
+		t.Fatalf("CreateTenant(%q) = %v", slug, err)
+	}
+	if status != 201 {
+		t.Fatalf("CreateTenant(%q) status = %d, want 201", slug, status)
+	}
+	return out.ID
+}
+
+func freshSess(sub, jti string) *authz.BootstrapSession {
+	return &authz.BootstrapSession{Subject: sub, JTI: jti}
+}
+
+func TestSubjectContinuationSameSubject(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture()
+	id := createWizardAs(t, f, "acme", "user-1", "jti-founder-1")
+	fresh := freshSess("user-1", "jti-fresh-1")
+
+	// Founder resolution is the mechanism: the registry must report
+	// the creating subject for the row.
+	if sub, ok := f.reg.SubjectForTenant(id); !ok || sub != "user-1" {
+		t.Fatalf("SubjectForTenant(%q) = %q/%v, want user-1/true", id, sub, ok)
+	}
+
+	// Every row endpoint must accept the fresh same-subject session.
+	if _, err := f.svc.GetTenant(ctx, fresh, "acme"); err != nil {
+		t.Fatalf("GetTenant continuation = %v", err)
+	}
+	if _, err := f.svc.GetStatus(ctx, fresh, "acme"); err != nil {
+		t.Fatalf("GetStatus continuation = %v", err)
+	}
+	name := "Acme Two"
+	if _, err := f.svc.PatchTenant(ctx, fresh, "acme", PatchTenantInput{
+		PatchTenantRequest: PatchTenantRequest{Name: &name},
+	}); err != nil {
+		t.Fatalf("PatchTenant continuation = %v", err)
+	}
+	if _, err := f.svc.ListInvitations(ctx, fresh, "acme"); err != nil {
+		t.Fatalf("ListInvitations continuation = %v", err)
+	}
+	if _, _, err := f.svc.CreateInvitation(ctx, fresh, "acme",
+		CreateInvitationRequest{Email: "c@cont.test", Role: "c.provider"}, "k-cont"); err != nil {
+		t.Fatalf("CreateInvitation continuation = %v", err)
+	}
+	out, status, err := f.svc.CompleteTenant(ctx, fresh, "acme", "")
+	if err != nil || status != 202 || out.Status != StatusProvisioning {
+		t.Fatalf("CompleteTenant continuation = %+v/%d/%v", out, status, err)
+	}
+	// The seam still attributes the creator to the continuing subject.
+	noop := f.svc.Provisioner.(*NoopProvisionStarter)
+	if len(noop.Started) != 1 || noop.Started[0].CreatorUserID != "user-1" {
+		t.Fatalf("seam calls = %+v, want CreatorUserID user-1", noop.Started)
+	}
+
+	// Retry path likewise continues.
+	row, _ := f.tn.FindByID(ctx, id)
+	row.Status = StatusProvisioningFailed
+	_ = f.tn.Update(ctx, row)
+	rout, rstatus, err := f.svc.RetryTenant(ctx, fresh, "acme", "")
+	if err != nil || rstatus != 202 || rout.Status != StatusProvisioning {
+		t.Fatalf("RetryTenant continuation = %+v/%d/%v", rout, rstatus, err)
+	}
+}
+
+func TestSubjectContinuationDifferentSubject(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture()
+	createWizardAs(t, f, "acme", "user-1", "jti-founder-1")
+	other := freshSess("user-2", "jti-other-1")
+
+	if _, err := f.svc.GetTenant(ctx, other, "acme"); codeOfErr(t, err) != CodeForbidden {
+		t.Fatalf("GetTenant cross-subject = %v, want forbidden", err)
+	} else if _, status := codeOf(err); status != 403 {
+		t.Fatalf("GetTenant cross-subject status = %d, want 403", status)
+	}
+	if _, err := f.svc.GetStatus(ctx, other, "acme"); codeOfErr(t, err) != CodeForbidden {
+		t.Fatalf("GetStatus cross-subject = %v, want forbidden", err)
+	}
+	name := "Hijacked"
+	if _, err := f.svc.PatchTenant(ctx, other, "acme", PatchTenantInput{
+		PatchTenantRequest: PatchTenantRequest{Name: &name},
+	}); codeOfErr(t, err) != CodeForbidden {
+		t.Fatalf("PatchTenant cross-subject = %v, want forbidden", err)
+	}
+	if _, _, err := f.svc.CompleteTenant(ctx, other, "acme", ""); codeOfErr(t, err) != CodeForbidden {
+		t.Fatalf("CompleteTenant cross-subject = %v, want forbidden", err)
+	}
+	if _, err := f.svc.ListInvitations(ctx, other, "acme"); codeOfErr(t, err) != CodeForbidden {
+		t.Fatalf("ListInvitations cross-subject = %v, want forbidden", err)
+	}
+	if _, _, err := f.svc.CreateInvitation(ctx, other, "acme",
+		CreateInvitationRequest{Email: "x@y.test", Role: "c.provider"}, "k-x"); codeOfErr(t, err) != CodeForbidden {
+		t.Fatalf("CreateInvitation cross-subject = %v, want forbidden", err)
+	}
+}
+
+func TestSubjectContinuationRevoked(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("revoked founder JTI denies continuation", func(t *testing.T) {
+		f := newFixture()
+		createWizardAs(t, f, "acme", "user-1", "jti-founder-1")
+		f.reg.Revoke("jti-founder-1")
+		if _, err := f.svc.GetTenant(ctx, freshSess("user-1", "jti-fresh-1"), "acme"); codeOfErr(t, err) != CodeForbidden {
+			t.Fatalf("revoked-founder continuation = %v, want forbidden", err)
+		}
+		if _, ok := f.reg.SubjectForTenant("id-1"); ok {
+			t.Fatal("SubjectForTenant should report false for a revoked founder binding")
+		}
+	})
+
+	t.Run("revoked subject denies continuation", func(t *testing.T) {
+		f := newFixture()
+		createWizardAs(t, f, "acme", "user-1", "jti-founder-1")
+		// RevokeSubject is the SeedOrgAdmin-seed hook: the bootstrap
+		// window for the subject ends, so continuation must end too —
+		// even for a credential minted after the revocation (its own
+		// validation would pass on issuedAt, but no live founder
+		// record remains).
+		f.reg.RevokeSubject("user-1")
+		if _, err := f.svc.GetTenant(ctx, freshSess("user-1", "jti-fresh-1"), "acme"); codeOfErr(t, err) != CodeForbidden {
+			t.Fatalf("revoked-subject continuation = %v, want forbidden", err)
+		}
+	})
+
+	t.Run("JTI-bound session on a revoked row still denies", func(t *testing.T) {
+		f := newFixture()
+		id := createWizardAs(t, f, "acme", "user-1", "jti-founder-1")
+		f.reg.Revoke("jti-founder-1")
+		// The JTI-granular path is unchanged by TKT-088; this pins
+		// that revocation still bites the original credential shape.
+		// (Service-level authorizeRow trusts upstream validation for
+		// presented-JTI liveness; the founder record is dead here so
+		// a re-validated session would carry no binding either.)
+		if _, ok := f.reg.SubjectForTenant(id); ok {
+			t.Fatal("SubjectForTenant should report false after founder JTI revocation")
+		}
+	})
+}
+
+func TestSubjectContinuationBindingGone(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("missing founder record falls back to 403", func(t *testing.T) {
+		f := newFixture()
+		// Create with no registry: bind is a nil-safe no-op, so no
+		// founder record exists — the same shape as a purged/expired
+		// binding (memory purge drops expired records; an absent
+		// record must deny either way).
+		f.svc.Registry = nil
+		out, _, err := f.svc.CreateTenant(ctx, freshSess("user-1", "jti-founder-1"),
+			CreateTenantRequest{Name: "Acme", Slug: "acme", AdminEmail: "admin@acme.test"}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Reattach a fresh empty registry (restart-amnesia shape).
+		f.svc.Registry = authz.NewBootstrapRegistry()
+		f.reg = f.svc.Registry
+		if _, err := f.svc.GetTenant(ctx, freshSess("user-1", "jti-fresh-1"), "acme"); codeOfErr(t, err) != CodeForbidden {
+			t.Fatalf("gone-binding continuation = %v, want forbidden", err)
+		} else if _, status := codeOf(err); status != 403 {
+			t.Fatalf("gone-binding status = %d, want 403", status)
+		}
+		if _, ok := f.reg.SubjectForTenant(out.ID); ok {
+			t.Fatal("SubjectForTenant should report false with no binding record")
+		}
+	})
+
+	t.Run("nil registry never panics, still denies unbound", func(t *testing.T) {
+		f := newFixture()
+		id := createWizard(t, f, "acme")
+		f.svc.Registry = nil
+		if _, err := f.svc.GetTenant(ctx, freshSess("user-1", "jti-fresh-9"), "acme"); codeOfErr(t, err) != CodeForbidden {
+			t.Fatalf("nil-registry continuation = %v, want forbidden", err)
+		}
+		if _, err := f.svc.GetTenant(ctx, boundSess(id), "acme"); err != nil {
+			t.Fatalf("nil-registry JTI-bound row = %v, want allow (no registry to contradict the session)", err)
+		}
+		var nilReg *authz.BootstrapRegistry
+		if _, ok := nilReg.SubjectForTenant(id); ok {
+			t.Fatal("nil-registry SubjectForTenant should report false")
+		}
+		if _, ok := f.reg.SubjectForTenant(""); ok {
+			t.Fatal("empty-tenant SubjectForTenant should report false")
+		}
+	})
+}
+
+func TestSubjectContinuationPreservesExactlyOnce(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture()
+	createWizardAs(t, f, "acme", "user-1", "jti-founder-1")
+
+	// Read-only continuation must NOT consume the fresh credential's
+	// create capacity: it can still create exactly one NEW row.
+	fresh := freshSess("user-1", "jti-fresh-1")
+	if _, err := f.svc.GetTenant(ctx, fresh, "acme"); err != nil {
+		t.Fatalf("continuation = %v", err)
+	}
+	out, status, err := f.svc.CreateTenant(ctx, fresh,
+		CreateTenantRequest{Name: "Second", Slug: "second", AdminEmail: "admin@acme.test"}, "")
+	if err != nil || status != 201 {
+		t.Fatalf("post-continuation create = %+v/%d/%v, want 201", out, status, err)
+	}
+	// And the same JTI cannot bind a third row: one token yields at
+	// most one wizard row (bind rejects the second tenant).
+	if _, _, err := f.svc.CreateTenant(ctx, fresh,
+		CreateTenantRequest{Name: "Third", Slug: "third", AdminEmail: "admin@acme.test"}, ""); codeOfErr(t, err) != CodeForbidden {
+		t.Fatalf("second create with same JTI = %v, want forbidden", err)
+	}
+
+	// authorizeCreate itself is untouched: a bound session still
+	// cannot create.
+	if _, _, err := f.svc.CreateTenant(ctx, boundSess(out.ID),
+		CreateTenantRequest{Name: "Fourth", Slug: "fourth", AdminEmail: "admin@acme.test"}, ""); codeOfErr(t, err) != CodeForbidden {
+		t.Fatalf("bound create = %v, want forbidden", err)
+	}
+}

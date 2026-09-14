@@ -221,9 +221,13 @@ func TestRowAuthGuards(t *testing.T) {
 	id := createWizard(t, f, "acme")
 
 	for name, sess := range map[string]*authz.BootstrapSession{
-		"nil session 401":     nil,
-		"unbound session 403": unboundSess(),
-		"wrong row 403":       boundSess("some-other-id"),
+		"nil session 401": nil,
+		// TKT-088: the stranger must own NO rows — a same-subject
+		// unbound session now continues its own row (see
+		// continuation_test.go), so the deny case needs a foreign
+		// subject.
+		"unbound stranger 403": {Subject: "user-2", JTI: "jti-stranger-1"},
+		"wrong row 403":        boundSess("some-other-id"),
 	} {
 		if _, err := f.svc.GetTenant(ctx, sess, "acme"); err == nil {
 			t.Fatalf("%s: GetTenant allowed", name)
