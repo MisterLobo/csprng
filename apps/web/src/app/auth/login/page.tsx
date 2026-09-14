@@ -1,9 +1,17 @@
 'use client';
 import styles from './login.module.css';
+import WorkspaceSwitcher from '../../../components/WorkspaceSwitcher';
+import {
+  setTenantCookie,
+  clearTenantCookie,
+} from '../../../lib/cookie-isolation';
 
 export default function AuthLoginPage() {
   return (
     <div className={styles.container} role="main">
+      <div style={{ position: 'absolute', top: 20, right: 20 }}>
+        <WorkspaceSwitcher />
+      </div>
       <div className={styles.card}>
         <div className={styles.header}>
           <h1>Welcome Back</h1>
@@ -140,6 +148,75 @@ export default function AuthLoginPage() {
           <p className={styles.privacyHint} role="contentinfo">
             🔒 Your password is never sent to our servers
           </p>
+
+          {/* Cookie isolation demonstration — TKT-070 Phase 4 B */}
+          <div
+            aria-label="Cookie isolation demonstration"
+            style={{
+              marginTop: 20,
+              padding: 16,
+              border: '1px solid #e5e7eb',
+              borderRadius: 12,
+              background: '#fafafa',
+              fontSize: 12,
+            }}
+            role="region"
+          >
+            <strong style={{ color: '#667eea', fontSize: 13 }}>
+              Cookie Isolation Demo
+            </strong>
+            <p style={{ margin: '6px 0', color: '#666' }}>
+              Demonstrates subdomain-isolated cookie setting (no backend fetch).
+            </p>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setTenantCookie('csprng_auth_token', 'mock-jwt-stub', {
+                    maxAge: 3600,
+                    secure: true,
+                    sameSite: 'Lax',
+                  });
+                  alert(
+                    'Mock cookie set with domain isolation via cookie-isolation.ts',
+                  );
+                }}
+                aria-label="Set isolated mock auth cookie"
+                style={{
+                  padding: '8px 12px',
+                  borderRadius: 6,
+                  border: '1px solid #667eea',
+                  background: '#fff',
+                  color: '#667eea',
+                  fontSize: 12,
+                  cursor: 'pointer',
+                  fontWeight: 500,
+                }}
+              >
+                Set Mock Cookie (isolated)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  clearTenantCookie('csprng_auth_token');
+                  alert('Mock cookie cleared');
+                }}
+                aria-label="Clear isolated mock auth cookie"
+                style={{
+                  padding: '8px 12px',
+                  borderRadius: 6,
+                  border: '1px solid #ddd',
+                  background: '#fff',
+                  color: '#666',
+                  fontSize: 12,
+                  cursor: 'pointer',
+                  fontWeight: 500,
+                }}
+              >
+                Clear Mock Cookie
+              </button>
+            </div>
+          </div>
 
           <div className={styles.registerPrompt}>
             Don&apos;t have an account? <a href="/auth/register">Create one</a>
