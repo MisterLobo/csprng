@@ -424,17 +424,69 @@ func TestProvisionOpenBaoMountThenCreateOrder(t *testing.T) {
 	if err := provisionOpenBaoTransit(srv.URL, "acme"); err != nil {
 		t.Fatalf("mount 204 + key GET 404 + key POST 200 should succeed: %v", err)
 	}
-	if len(calls) != 3 {
-		t.Fatalf("expected 3 calls (mount, key GET, key POST), got %v", calls)
+	// TKT-089: the transit engine is mounted AT <slug>/, so key URLs are
+	// /v1/<slug>/keys/<slug> — assert the exact paths (a nested /transit/
+	// segment routes nowhere and 404s).
+	want := []string{"POST /v1/sys/mounts/acme", "GET /v1/acme/keys/acme", "POST /v1/acme/keys/acme"}
+	if len(calls) != len(want) {
+		t.Fatalf("calls = %v, want %v", calls, want)
 	}
-	if got, want := calls[0], "POST /v1/sys/mounts/acme"; got != want {
-		t.Errorf("mount call must precede key calls: calls[0] = %q, want %q", got, want)
+	for i := range want {
+		if calls[i] != want[i] {
+			t.Fatalf("calls = %v, want %v", calls, want)
+		}
 	}
-	if !strings.Contains(calls[1], "/transit/keys/") || !strings.HasPrefix(calls[1], "GET ") {
-		t.Errorf("calls[1] should be key GET, got %q", calls[1])
+}
+
+func TestProvisionOpenBaoKeyPresentSkipsCreate(t *testing.T) {
+	t.Setenv("OPENBAO_TOKEN", "test-token")
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		if strings.HasPrefix(r.URL.Path, "/v1/sys/mounts/") {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		// Key already exists: check GET 200 must short-circuit before create.
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	if err := provisionOpenBaoTransit(srv.URL, "acme"); err != nil {
+		t.Fatalf("mount 204 + key GET 200 should succeed: %v", err)
 	}
-	if !strings.Contains(calls[2], "/transit/keys/") || !strings.HasPrefix(calls[2], "POST ") {
-		t.Errorf("calls[2] should be key POST, got %q", calls[2])
+	want := []string{"POST /v1/sys/mounts/acme", "GET /v1/acme/keys/acme"}
+	if len(calls) != len(want) {
+		t.Fatalf("calls = %v, want %v (no create call when the key exists)", calls, want)
+	}
+	for i := range want {
+		if calls[i] != want[i] {
+			t.Fatalf("calls = %v, want %v", calls, want)
+		}
+	}
+}
+
+func TestProvisionOpenBaoCreate404MentionsMount(t *testing.T) {
+	t.Setenv("OPENBAO_TOKEN", "test-token")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/v1/sys/mounts/") {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		// Key absent on check, and the engine itself unroutable on create:
+		// the error must point at the mount, not the generic create path.
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	err := provisionOpenBaoTransit(srv.URL, "acme")
+	if err == nil {
+		t.Fatal("expected actionable error on create 404")
+	}
+	for _, substr := range []string{`mount "acme" not found`, "sys/mounts/acme", "re-run setup"} {
+		if !strings.Contains(err.Error(), substr) {
+			t.Errorf("create 404 should mention the mount (%q), got: %v", substr, err)
+		}
 	}
 }
 
@@ -761,7 +813,8 @@ func TestProvisionOpenBaoTransitBadCACertIsError(t *testing.T) {
 // an https:// addr must reach the mount, key-check, and key-create URLs
 // over TLS. Every request must arrive on a TLS connection (r.TLS != nil —
 // a plaintext http:// addr against the TLS-only listener dies as EOF) and
-// the full create path (mount 204, key GET 404, key POST 200) must succeed.
+// the full create path (mount 204, key GET 404, key POST 200) must succeed
+// against the corrected /v1/<slug>/keys/<slug> paths (no /transit/ segment).
 func TestProvisionOpenBaoTransitHTTPSPreservedEndToEnd(t *testing.T) {
 	t.Setenv("OPENBAO_TOKEN", "test-token")
 	var calls []string
@@ -789,7 +842,7 @@ func TestProvisionOpenBaoTransitHTTPSPreservedEndToEnd(t *testing.T) {
 	if !strings.HasPrefix(srv.URL, "https://") {
 		t.Fatalf("test server URL should carry the https scheme, got %q", srv.URL)
 	}
-	want := []string{"POST /v1/sys/mounts/acme", "GET /v1/acme/transit/keys/acme", "POST /v1/acme/transit/keys/acme"}
+	want := []string{"POST /v1/sys/mounts/acme", "GET /v1/acme/keys/acme", "POST /v1/acme/keys/acme"}
 	if len(calls) != len(want) {
 		t.Fatalf("calls = %v, want %v", calls, want)
 	}

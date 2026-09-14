@@ -546,8 +546,12 @@ func provisionOpenBaoTransit(addr, slug string) error {
 		return classifyOpenBaoFailure(mountResp.StatusCode, string(mountBody))
 	}
 
-	// Check if transit path exists by trying to read the key
-	checkURL := fmt.Sprintf("%s/v1/%s/transit/keys/%s", addr, slug, slug)
+	// Check if transit path exists by trying to read the key. The mount
+	// step above mounted the transit engine AT <slug>/, so the transit
+	// API is /<mount>/keys/:name — there is no nested /transit/ segment
+	// (TKT-089: the extra segment routed nowhere, so GET 404 was misread
+	// as "key absent" and the create POST 404d next).
+	checkURL := fmt.Sprintf("%s/v1/%s/keys/%s", addr, slug, slug)
 	req, err := http.NewRequest("GET", checkURL, nil)
 	if err != nil {
 		return err
@@ -571,8 +575,9 @@ func provisionOpenBaoTransit(addr, slug string) error {
 		return classifyOpenBaoFailure(resp.StatusCode, string(checkBody))
 	}
 
-	// Create the transit key path
-	createURL := fmt.Sprintf("%s/v1/%s/transit/keys/%s", addr, slug, slug)
+	// Create the transit key: same /<mount>/keys/:name shape as the
+	// check (no nested /transit/ segment — see above).
+	createURL := fmt.Sprintf("%s/v1/%s/keys/%s", addr, slug, slug)
 	createReq, err := http.NewRequest("POST", createURL, nil)
 	if err != nil {
 		return err
@@ -586,6 +591,9 @@ func provisionOpenBaoTransit(addr, slug string) error {
 	defer createResp.Body.Close()
 
 	if createResp.StatusCode >= 400 {
+		if createResp.StatusCode == http.StatusNotFound {
+			return fmt.Errorf("create transit key: mount %q not found (HTTP 404) — the transit engine is missing or unroutable; re-run setup and check sys/mounts/%s", slug, slug)
+		}
 		return fmt.Errorf("create transit path: HTTP %d", createResp.StatusCode)
 	}
 
