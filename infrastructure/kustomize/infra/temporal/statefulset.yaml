@@ -39,10 +39,18 @@ spec:
               value: '1'
             - name: TEMPORAL_SERVICES
               value: frontend,history,matching,worker
+            # TKT-087 live follow-up 2026-09-14: bind listeners on all
+            # interfaces so pod-loopback dials succeed. kubelet/Tilt
+            # port-forwards dial `localhost:<port>` inside the pod netns,
+            # but `BIND_ON_IP: status.podIP` bound the frontend to the pod
+            # IP only (`Created gRPC listener 10.42.0.145:7233`) and
+            # loopback dials were refused (`dial tcp4 127.0.0.1:7233:
+            # connect: connection refused`). Wildcard listener still
+            # advertises the pod IP via TEMPORAL_BROADCAST_ADDRESS below,
+            # so gossip/membership is unchanged (entrypoint
+            # docker/entrypoint.sh maps BIND_ON_IP to the rpc bindOnIP).
             - name: BIND_ON_IP
-              valueFrom:
-                fieldRef:
-                  fieldPath: status.podIP
+              value: 0.0.0.0
             - name: TEMPORAL_BROADCAST_ADDRESS
               valueFrom:
                 fieldRef:
