@@ -61,6 +61,14 @@ spec:
             - containerPort: 5432
               name: postgres
           env:
+            # TKT-085: PGDATA must live on the `postgres-data` PVC. The Percona
+            # image defaults to PGDATA=/data/db (ephemeral emptyDir-less
+            # container FS), so the PVC mounted at /var/lib/postgresql/data
+            # stayed empty and every pod recreation re-ran initdb. Subdir
+            # convention: PGDATA must be a subdirectory of the mount, never
+            # the mount root itself.
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
             - name: POSTGRES_PASSWORD
               value: 'csprng-dev'
             - name: POSTGRES_USER
