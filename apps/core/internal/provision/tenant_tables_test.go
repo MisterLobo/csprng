@@ -70,6 +70,24 @@ func TestTenantSchemaNameRejectsInvalidSlug(t *testing.T) {
 	}
 }
 
+func TestQuoteSchemaIdent(t *testing.T) {
+	// The pgx half interpolates the schema into DDL (identifiers ride
+	// no bind params), so quoting is load-bearing for hyphenated slugs
+	// (`tenant_wired-stack` parses `-` as an operator when bare —
+	// SQLSTATE 42601 live). Slug-shape validation already forbids
+	// quotes; the escape is defense in depth, same pattern as
+	// models.quoteIdent.
+	for _, tc := range []struct{ in, want string }{
+		{"tenant_acme", `"tenant_acme"`},
+		{"tenant_wired-stack", `"tenant_wired-stack"`},
+		{`tenant_a"b`, `"tenant_a""b"`},
+	} {
+		if got := quoteSchemaIdent(tc.in); got != tc.want {
+			t.Errorf("quoteSchemaIdent(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestProvisionPostgresSchemaValidatesSlugBeforeIO(t *testing.T) {
 	// The guard runs before any dial: with an unreachable DSN, an
 	// invalid slug must surface as a validation error, never as a

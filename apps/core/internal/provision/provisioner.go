@@ -420,8 +420,18 @@ var (
 	ensureTenantTablesFunc   = ensureTenantTables
 )
 
+// quoteSchemaIdent double-quotes a schema identifier for inline DDL,
+// escaping embedded quotes. The schema arrives via tenantSchemaName
+// (slug-shape validated, so a quote cannot occur), making this defense
+// in depth — the same pattern as models.quoteIdent. Identifiers cannot
+// ride bind params, so quoting at the single interpolation point is the
+// whole injection story for this statement.
+func quoteSchemaIdent(schema string) string {
+	return `"` + strings.ReplaceAll(schema, `"`, `""`) + `"`
+}
+
 // ensurePostgresSchema is the schema half of the postgres step: CREATE
-// SCHEMA IF NOT EXISTS tenant_{slug} over pgx (idempotent). The schema
+// SCHEMA IF NOT EXISTS "tenant_{slug}" over pgx (idempotent). The schema
 // name comes from tenantSchemaName, so the step validates the slug
 // itself instead of relying solely on caller-side validation.
 func ensurePostgresSchema(ctx context.Context, databaseURL, slug string) error {
@@ -435,8 +445,10 @@ func ensurePostgresSchema(ctx context.Context, databaseURL, slug string) error {
 	}
 	defer conn.Close(ctx)
 
-	// CREATE SCHEMA IF NOT EXISTS is idempotent
-	_, err = conn.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+schema)
+	// CREATE SCHEMA IF NOT EXISTS is idempotent. The name is
+	// double-quoted: legal slugs contain hyphens (e.g. `wired-stack`),
+	// which parse as an operator when unquoted (SQLSTATE 42601).
+	_, err = conn.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+quoteSchemaIdent(schema))
 	if err != nil {
 		return fmt.Errorf("create schema: %w", err)
 	}

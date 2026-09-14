@@ -32,21 +32,18 @@ const stepItestDBURL = "postgres://csprng:csprng@localhost:5432/csprng?sslmode=r
 
 var stepItestTenantTables = []string{"bookings", "sessions", "providers", "consumers", "org_settings"}
 
-// stepScratchSlug mints `itest<8 hex>` (hyphen-FREE by necessity, not
-// taste): the step's pgx half builds `CREATE SCHEMA IF NOT EXISTS
-// <schema>` UNQUOTED, so any hyphenated slug (legal per ValidateSlug —
-// e.g. "acme-1") dies with SQLSTATE 42601 before the Bun half runs.
-// Live proof is in this slice's ticket note. The slug stays randomized
-// per run so the suite is re-runnable and name-collision-free; the
-// hyphenated path is already pinned models-side
-// (tenant_integration_test.go uses `itest-<hex>` throughout).
+// stepScratchSlug mints `itest-<8 hex>` (hyphenated, like the models
+// suite): hyphens are legal per ValidateSlug and the step must handle
+// them — the pgx half double-quotes the schema identifier, so
+// `CREATE SCHEMA IF NOT EXISTS "tenant_itest-…"` parses. The slug stays
+// randomized per run so the suite is re-runnable and name-collision-free.
 func stepScratchSlug(t *testing.T) string {
 	t.Helper()
 	var b [4]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		t.Fatalf("rand.Read: %v", err)
 	}
-	return "itest" + hex.EncodeToString(b[:])
+	return "itest-" + hex.EncodeToString(b[:])
 }
 
 // stepListTables returns the BASE TABLE names in schema, straight from
