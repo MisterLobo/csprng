@@ -87,45 +87,65 @@ func TestTenantTableHasNoTenantIDColumn(t *testing.T) {
 	}
 }
 
-// TestSearchPathHookPrefixesQuery verifies that the searchPathHook
-// prepends `SET LOCAL search_path TO <schema>;` to every query that
-// passes through it. The hook must be a no-op for empty queries
-// (Bun emits empty Query strings for some lifecycle events; prepending
-// SET to those would corrupt them).
-func TestSearchPathHookPrefixesQuery(t *testing.T) {
-	hook := &searchPathHook{schema: `"tenant_abc"`}
-	event := &bun.QueryEvent{Query: "SELECT 1"}
-	ctx := hook.BeforeQuery(context.Background(), event)
-	if ctx == nil {
-		t.Fatal("BeforeQuery returned nil context")
+// TestQualifiedTenantTableNames verifies qualifiedTenantTable resolves
+// `"schema"."table"` per model from the dialect registry — the mapping
+// EnsureTenantSchema feeds to ModelTableExpr. Table names come from the
+// models' own struct tags (asserted in TenantModels order), so a renamed
+// tag fails loudly here instead of drifting into a wrong schema.
+func TestQualifiedTenantTableNames(t *testing.T) {
+	sqldb, err := sql.Open("pg", "postgres://invalid:invalid@127.0.0.1:1/invalid?sslmode=disable")
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
 	}
-	if !strings.HasPrefix(event.Query, `SET LOCAL search_path TO "tenant_abc";`) {
-		t.Errorf("expected SET LOCAL prefix, got %q", event.Query)
+	defer sqldb.Close()
+	db := bun.NewDB(sqldb, pgdialect.New())
+	defer db.Close()
+
+	names := []string{"bookings", "sessions", "providers", "consumers", "org_settings"}
+	models := TenantModels()
+	if len(models) != len(names) {
+		t.Fatalf("TenantModels() has %d entries, want %d", len(models), len(names))
 	}
-	if !strings.Contains(event.Query, "SELECT 1") {
-		t.Errorf("expected original query to remain, got %q", event.Query)
+	for i, m := range models {
+		got, err := qualifiedTenantTable(db, `"tenant_abc"`, m)
+		if err != nil {
+			t.Fatalf("qualifiedTenantTable(%T): %v", m, err)
+		}
+		if want := `"tenant_abc"."` + names[i] + `"`; got != want {
+			t.Errorf("qualifiedTenantTable(%T) = %q, want %q", m, got, want)
+		}
 	}
 }
 
-func TestSearchPathHookIgnoresEmptyQuery(t *testing.T) {
-	hook := &searchPathHook{schema: `"tenant_abc"`}
-	event := &bun.QueryEvent{Query: ""}
-	hook.BeforeQuery(context.Background(), event)
-	if event.Query != "" {
-		t.Errorf("expected empty query to stay empty, got %q", event.Query)
+// TestCreateTableRendersQualifiedName is the hermetic regression test
+// for the TKT-090 follow-up live bug (tables created in public): the
+// exact builder chain EnsureTenantSchema executes must render
+// CREATE TABLE IF NOT EXISTS "tenant_<slug>"."<table>". The pre-fix
+// chain (bare Model().IfNotExists(), hook-scoped) rendered an
+// unqualified name — this test fails on that chain. The hyphenated
+// schema exercises identifier quoting end to end.
+func TestCreateTableRendersQualifiedName(t *testing.T) {
+	sqldb, err := sql.Open("pg", "postgres://invalid:invalid@127.0.0.1:1/invalid?sslmode=disable")
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
 	}
-}
+	defer sqldb.Close()
+	db := bun.NewDB(sqldb, pgdialect.New())
+	defer db.Close()
 
-// TestSearchPathHookAfterQueryNoOp confirms the AfterQuery hook is a
-// no-op (the hook exists only to satisfy bun.QueryHook and never
-// inspects results; recording it would be a wasted allocation).
-func TestSearchPathHookAfterQueryNoOp(t *testing.T) {
-	hook := &searchPathHook{schema: `"tenant_abc"`}
-	// Should not panic and should not mutate the event.
-	event := &bun.QueryEvent{Query: "SELECT 1"}
-	hook.AfterQuery(context.Background(), event)
-	if event.Query != "SELECT 1" {
-		t.Errorf("AfterQuery should not modify the event, got %q", event.Query)
+	for _, m := range TenantModels() {
+		qualified, err := qualifiedTenantTable(db, `"tenant_probe-9"`, m)
+		if err != nil {
+			t.Fatalf("qualifiedTenantTable(%T): %v", m, err)
+		}
+		buf, err := db.NewCreateTable().Model(m).ModelTableExpr(qualified).IfNotExists().AppendQuery(db.QueryGen(), nil)
+		if err != nil {
+			t.Fatalf("CreateTable %T: %v", m, err)
+		}
+		sql := string(buf)
+		if !strings.Contains(sql, "CREATE TABLE IF NOT EXISTS "+qualified) {
+			t.Errorf("model %T renders unscoped DDL — got:\n%s", m, sql)
+		}
 	}
 }
 
@@ -572,116 +592,44 @@ func sortStrings(s []string) {
 	}
 }
 
-// queryHookCount returns the number of QueryHook entries attached to a
-// *bun.DB via WithQueryHook / AddQueryHook. The slice is unexported
-// (see bun.DB.queryHooks in uptrace/bun@v1.2.18 db.go), so the test
-// reaches it via reflection — the same pattern fieldMapKeys uses for
-// the unexported FieldMap on bun schema.Table.
-//
-// This is a DB-free check: the returned slice only exists after
-// WithQueryHook was called; it does not require a live connection.
-func queryHookCount(db *bun.DB) int {
-	if db == nil {
-		return 0
-	}
-	v := reflect.ValueOf(db).Elem()
-	qh := v.FieldByName("queryHooks")
-	if !qh.IsValid() || qh.Kind() != reflect.Slice {
-		return -1
-	}
-	return qh.Len()
-}
-
-// TestAfterQueryAcceptsArbitraryEventsNoOp is a defensive coverage
-// assertion: AfterQuery is a method on searchPathHook whose entire
-// contract is "do nothing." Go's coverage tool reports an empty-body
-// function as 0.0% even when it is called (the body registers as
-// zero statements, so the percentage is 0/0 = 0.0% by convention), so
-// the metric on this row will not move regardless of how many tests
-// exercise the method. The test still has value: it pins the
-// behaviour — no panic, no mutation — against a representative sample
-// of QueryEvent shapes (nil result, populated result, populated error)
-// so a future "let's add a one-line trace to AfterQuery" PR has to
-// update the test and the documentation in tenant.go together.
-//
-// See TKT-026 decision log entry for the coverage-fix slice for the
-// full reasoning.
-func TestAfterQueryAcceptsArbitraryEventsNoOp(t *testing.T) {
-	hook := &searchPathHook{schema: `"tenant_abc"`}
-
-	cases := []struct {
-		name  string
-		event *bun.QueryEvent
-	}{
-		{"empty event", &bun.QueryEvent{}},
-		{"query with text", &bun.QueryEvent{Query: "SELECT 1"}},
-		{"populated result", &bun.QueryEvent{Query: "SELECT 1", Result: nil}},
-		{"populated error", &bun.QueryEvent{Query: "SELECT 1", Err: sql.ErrNoRows}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			originalQuery := tc.event.Query
-			// AfterQuery returns nothing; calling it must not panic and
-			// must not mutate the event.
-			hook.AfterQuery(context.Background(), tc.event)
-			if tc.event.Query != originalQuery {
-				t.Errorf("AfterQuery mutated Query: got %q, want %q",
-					tc.event.Query, originalQuery)
-			}
-		})
-	}
-}
-
 // TestNewTenantDB exercises the DB-free surface of NewTenantDB:
-// SchemaName validation, schema-name composition, and the
-// searchPathHook attachment via WithQueryHook. The test never calls
-// sqlDB.Ping, ExecContext, or any other method that would force a
-// real connection — Bun's NewDB + WithQueryHook are pure value-level
-// operations that build a *bun.DB clone and attach a hook slice, so
-// the call returns even with an unreachable DSN.
+// tenant-id validation, DSN parsing, and lazy handle construction. The
+// test never dials: pgx.ParseConfig parses without I/O, sql.OpenDB is
+// lazy, and bun.NewDB only stores the pool — so an unreachable DSN is
+// sufficient and Close is safe without a connection.
 //
-// The valid-path check asserts the returned *bun.DB has exactly one
-// query hook (the searchPathHook) via reflection, mirroring the
-// pattern fieldMapKeys uses for bun schema.Table.FieldMap. The
-// invalid-path check asserts the error wraps the validator's error
-// (errors.Is would not work here because the validator returns a
-// plain fmt.Errorf, so we substring-match the tenant id instead —
-// the existing tests in TestSchemaName already pin the validator
-// output shape).
+// Scoping itself (startup search_path on every pooled connection) is
+// proven against a scratch database per the TKT-090 follow-up probe
+// (see ticket registry), not by fakes: fakes are exactly what missed
+// the dead-hook bug.
 func TestNewTenantDB(t *testing.T) {
-	// Open with a deliberately unreachable DSN; we never call
-	// PingContext, so the connection is never established.
-	sqldb, err := sql.Open("pg", "postgres://invalid:invalid@127.0.0.1:1/invalid?sslmode=disable")
-	if err != nil {
-		t.Fatalf("sql.Open: %v", err)
-	}
-	t.Cleanup(func() { _ = sqldb.Close() })
+	const dsn = "postgres://invalid:invalid@127.0.0.1:1/invalid?sslmode=disable"
 
-	t.Run("valid tenant id attaches searchPathHook", func(t *testing.T) {
-		db, err := NewTenantDB(sqldb, "abc")
+	t.Run("valid tenant id returns closable handle", func(t *testing.T) {
+		db, err := NewTenantDB(dsn, "abc")
 		if err != nil {
 			t.Fatalf("NewTenantDB(abc) = %v, want nil", err)
 		}
 		if db == nil {
 			t.Fatal("NewTenantDB(abc) returned nil *bun.DB")
 		}
-		if got := queryHookCount(db); got != 1 {
-			t.Errorf("NewTenantDB(abc) queryHooks len = %d, want 1 (the searchPathHook)", got)
+		if err := db.Close(); err != nil {
+			t.Errorf("Close: %v", err)
 		}
 	})
 
-	t.Run("valid slug-shaped tenant id attaches searchPathHook", func(t *testing.T) {
+	t.Run("valid slug-shaped tenant id returns closable handle", func(t *testing.T) {
 		// The full slug shape (hyphen, mixed alnum) — exercises the
 		// same SchemaName path the production code uses.
-		db, err := NewTenantDB(sqldb, "abc123-def456")
+		db, err := NewTenantDB(dsn, "abc123-def456")
 		if err != nil {
 			t.Fatalf("NewTenantDB(abc123-def456) = %v, want nil", err)
 		}
 		if db == nil {
 			t.Fatal("NewTenantDB returned nil *bun.DB")
 		}
-		if got := queryHookCount(db); got != 1 {
-			t.Errorf("NewTenantDB queryHooks len = %d, want 1", got)
+		if err := db.Close(); err != nil {
+			t.Errorf("Close: %v", err)
 		}
 	})
 
@@ -689,7 +637,7 @@ func TestNewTenantDB(t *testing.T) {
 		// "INVALID" violates the slug regex (uppercase letters). The
 		// validator rejects it, SchemaName propagates, and NewTenantDB
 		// wraps with `invalid tenant id %q: %w`.
-		db, err := NewTenantDB(sqldb, "INVALID")
+		db, err := NewTenantDB(dsn, "INVALID")
 		if err == nil {
 			t.Fatal("NewTenantDB(INVALID) = nil, want error")
 		}
@@ -709,7 +657,7 @@ func TestNewTenantDB(t *testing.T) {
 	})
 
 	t.Run("empty tenant id returns wrapped error", func(t *testing.T) {
-		db, err := NewTenantDB(sqldb, "")
+		db, err := NewTenantDB(dsn, "")
 		if err == nil {
 			t.Fatal("NewTenantDB(\"\") = nil, want error")
 		}
@@ -718,6 +666,19 @@ func TestNewTenantDB(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), "tenant id is empty") {
 			t.Errorf("error %q does not carry the validator's \"empty\" complaint", err)
+		}
+	})
+
+	t.Run("malformed dsn returns parse error", func(t *testing.T) {
+		db, err := NewTenantDB("not a dsn %%", "abc")
+		if err == nil {
+			t.Fatal("NewTenantDB(bad dsn) = nil, want error")
+		}
+		if db != nil {
+			t.Errorf("NewTenantDB(bad dsn) returned non-nil *bun.DB on error path: %v", db)
+		}
+		if !strings.Contains(err.Error(), "parse dsn") {
+			t.Errorf("error %q should carry the parse-dsn prefix", err)
 		}
 	})
 }

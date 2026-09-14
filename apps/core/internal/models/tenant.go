@@ -4,17 +4,20 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
 	// Side-effect import: registers the "pg" database/sql driver so
-	// NewTenantDB can call sql.Open("pg", dsn). Models that consume
-	// this package (server, migrate, cmd binaries) inherit the
-	// registration transitively; the blank import also makes the
-	// library's contract explicit: a pgdriver-aware runtime.
+	// sql.Open("pg", dsn) keeps working for diagnostics and tests.
+	// Production tenant handles go through the pgx stdlib driver
+	// (see NewTenantDB); the blank import keeps the library's
+	// pgdriver-aware contract explicit.
 	_ "github.com/uptrace/bun/driver/pgdriver"
 )
 
@@ -24,7 +27,7 @@ import (
 // the tenant boundary is the schema, and isolation is structural, not
 // policy. Every model here is reusable across every tenant schema; the
 // schema name is decided per request via NewTenantDB or per query via
-// Schema() on the query builder.
+// ModelTableExpr with qualifiedTenantTable.
 //
 // The columns mirror docs/architecture/table-schemas.md; the additions
 // recorded in this slice are limited to fields the spec calls out
@@ -193,68 +196,76 @@ func ValidateTenantID(tenantID string) error {
 	return nil
 }
 
-// searchPathHook is a bun.QueryHook that prepends a SET LOCAL search_path
-// statement at the start of every query so that schema-agnostic models
-// resolve against the tenant schema. SET LOCAL is scoped to the current
-// transaction, which is the form rbac-rls.md §3.6 recommends for
-// transaction-pooling-friendly isolation.
-//
-// The hook is intentionally a single statement; Bun's pgdriver
-// implements database/sql, which means each query goes through
-// ExecContext/QueryContext on a connection, and Postgres applies SET
-// LOCAL within the implicit transaction of a single statement. For
-// multi-statement transactional blocks, callers should use bun.RunInTx
-// so that all queries in the tx share the SET LOCAL.
-type searchPathHook struct {
-	schema string
+// quoteIdent quotes a single Postgres identifier (schema or table
+// name) by wrapping it in double quotes. Callers must pass values that
+// already passed slug-shape validation; quoting is defense in depth,
+// not the primary guard.
+func quoteIdent(s string) string {
+	return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
 }
 
-func (h *searchPathHook) BeforeQuery(ctx context.Context, event *bun.QueryEvent) context.Context {
-	if event.Query == "" {
-		return ctx
+// qualifiedTenantTable resolves the schema-qualified table name
+// `"schema"."table"` for model m against db's dialect registry. The
+// schema travels IN the statement, so scoping is deterministic —
+// unlike search_path tricks, it cannot be silently dropped between
+// hook and execution (see the TKT-090 follow-up decision).
+func qualifiedTenantTable(db *bun.DB, quotedSchema string, m any) (string, error) {
+	typ := reflect.TypeOf(m)
+	for typ.Kind() == reflect.Ptr {
+		typ = typ.Elem()
 	}
-	// Prefix the SET LOCAL; Bun will run them in the same ExecContext
-	// call and Postgres treats them as a single multi-statement command.
-	// We use a newline separator that pgx accepts.
-	event.Query = fmt.Sprintf("SET LOCAL search_path TO %s;\n%s", h.schema, event.Query)
-	return ctx
+	db.RegisterModel(m)
+	tbl := db.Table(typ)
+	if tbl == nil {
+		return "", fmt.Errorf("bun table not registered for %T", m)
+	}
+	return quotedSchema + "." + quoteIdent(tbl.Name), nil
 }
 
-func (h *searchPathHook) AfterQuery(_ context.Context, _ *bun.QueryEvent) {}
-
-// NewTenantDB returns a *bun.DB pinned to the given tenant schema. All
-// queries on the returned handle resolve against tenant_{tid} (or the
-// schema name returned by SchemaName).
+// NewTenantDB returns a *bun.DB scoped to the given tenant schema. All
+// queries on the returned handle resolve against tenant_{tid} because
+// the handle OWNS its connection pool: every connection is born with
+// the search_path startup parameter set to the tenant schema (pgx
+// startup message), so pooled, concurrent use stays scoped without
+// session-state races.
 //
-// sqlDB must be a *sql.DB already opened against the platform database;
-// the caller is responsible for closing it. Multiple *bun.DB instances
-// can share the same *sql.DB pool — Bun is safe to clone per tenant
-// because it stores no per-connection state on the *bun.DB value itself.
-// The returned handle is a *clone* of a fresh *bun.DB, with the
-// search_path hook attached via WithQueryHook (non-mutating) — the
-// caller can build as many per-tenant handles from the same sqlDB as
-// they need without cross-talk.
+// dsn is a pgx-parseable Postgres DSN (URL or keyword/value —
+// pgx.ParseConfig accepts both); the caller's DSN is never mutated.
+// The handle is lazy (no I/O here); the caller MUST Close the returned
+// *bun.DB, which closes the underlying pool. Never share one handle's
+// pool across tenants — scope lives per pool.
 //
-// The returned *bun.DB is configured with the postgres dialect and the
-// search_path hook. AutoMigrate is intentionally NOT installed: tenant
-// schemas are managed by EnsureTenantSchema, not by per-handle
-// AutoMigrate.
-func NewTenantDB(sqlDB *sql.DB, tenantID string) (*bun.DB, error) {
+// Why not a shared pool + hook: Bun v1.2.18 executes the pre-hook SQL
+// on every path (DB/Conn/Tx × Exec/Query/QueryRow), so a QueryHook can
+// only OBSERVE queries, never re-scope them (TKT-090 follow-up); and a
+// shared pool cannot carry per-tenant session state. A dedicated pool
+// with a startup search_path is the only handle-level mechanism that
+// is both correct and pool-safe.
+//
+// The returned handle carries the postgres dialect. AutoMigrate is
+// intentionally NOT installed: tenant schemas are managed by
+// EnsureTenantSchema, not by per-handle AutoMigrate.
+func NewTenantDB(dsn, tenantID string) (*bun.DB, error) {
 	schema, err := SchemaName(tenantID)
 	if err != nil {
 		return nil, fmt.Errorf("invalid tenant id %q: %w", tenantID, err)
 	}
 
-	// Defensive quote: SET LOCAL search_path does not accept identifiers
-	// via parameter binding, so we must inline. The validator above
-	// restricts tenantID to [a-z0-9-]; SchemaName then prefixes with
-	// `tenant_` and `pgdriver` quotes everything else. We additionally
-	// wrap the schema in double quotes to neutralise any residual risk
-	// and to allow future expansion to non-slug schemas.
-	quotedSchema := `"` + strings.ReplaceAll(schema, `"`, `""`) + `"`
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		return nil, fmt.Errorf("parse dsn: %w", err)
+	}
+	if cfg.RuntimeParams == nil {
+		cfg.RuntimeParams = make(map[string]string)
+	}
+	// Startup-message parameter: Postgres applies it to every new
+	// connection as session state (no SQL parsing involved, so the
+	// hyphen in slug-shaped schemas is literal, not an operator).
+	// Validated above: `tenant_` + [a-z0-9-] interior hyphens only.
+	cfg.RuntimeParams["search_path"] = schema
 
-	db := bun.NewDB(sqlDB, pgdialect.New())
-	return db.WithQueryHook(&searchPathHook{schema: quotedSchema}), nil
+	sqldb := sql.OpenDB(stdlib.GetConnector(*cfg))
+	return bun.NewDB(sqldb, pgdialect.New()), nil
 }
 
 // EnsureTenantSchema creates the per-tenant tables inside the schema
@@ -264,12 +275,14 @@ func NewTenantDB(sqlDB *sql.DB, tenantID string) (*bun.DB, error) {
 // per-tenant reality; in production the same DDL is run by the
 // provision-slug flow (or its successor).
 //
-// Bun v1.2.18 query builders have no Schema(...) method, so we rely on
-// Postgres's search_path to scope CREATE TABLE to the tenant schema.
-// We use db.WithQueryHook(hook) — a *bun.DB clone — to attach the same
-// SET LOCAL search_path hook that NewTenantDB uses, so every query in
-// the transaction resolves against the tenant schema. The caller's DB
-// is left untouched.
+// Scoping is deterministic: every CREATE TABLE names its table
+// schema-qualified (`"tenant_<slug>"."<table>"` via ModelTableExpr, the
+// Bun knob that overrides the model-derived table name). The schema
+// travels IN the statement, so there is no hook, no search_path, and no
+// multi-statement subtlety to go wrong — TKT-090 follow-up proved Bun
+// v1.2.18 QueryHooks can only observe queries (pre-hook SQL is what
+// executes on all nine exec paths), which is exactly how the first
+// slice's tables silently landed in public.
 //
 // The function returns nil on success and a wrapped error on failure;
 // it never panics.
@@ -279,15 +292,18 @@ func EnsureTenantSchema(ctx context.Context, db *bun.DB, tenantID string) error 
 		return fmt.Errorf("invalid tenant id %q: %w", tenantID, err)
 	}
 
-	quotedSchema := `"` + strings.ReplaceAll(schema, `"`, `""`) + `"`
-	scoped := db.WithQueryHook(&searchPathHook{schema: quotedSchema})
+	quotedSchema := quoteIdent(schema)
 
-	return scoped.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+	return db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		if _, err := tx.ExecContext(ctx, "CREATE SCHEMA IF NOT EXISTS "+quotedSchema); err != nil {
 			return fmt.Errorf("create schema %q: %w", schema, err)
 		}
 		for _, m := range TenantModels() {
-			if _, err := tx.NewCreateTable().Model(m).IfNotExists().Exec(ctx); err != nil {
+			qualified, err := qualifiedTenantTable(db, quotedSchema, m)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.NewCreateTable().Model(m).ModelTableExpr(qualified).IfNotExists().Exec(ctx); err != nil {
 				return fmt.Errorf("create table for %T in %q: %w", m, schema, err)
 			}
 		}

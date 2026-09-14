@@ -26,21 +26,27 @@
 //
 // # Picking a tenant schema at runtime
 //
-// Two equivalent mechanisms are available; we pick the per-tenant *bun.DB
-// handle via a QueryHook because it composes naturally with the pgx pool
-// and keeps each *bun.DB immutable for its lifetime:
+// The schema always travels IN the statement — never via search_path
+// hooks. Bun v1.2.18 has no Schema(...) query builder, and its
+// QueryHook.BeforeQuery can only OBSERVE queries: every exec path
+// formats the SQL before hooks run and executes the pre-hook string,
+// so a hook that rewrites event.Query is silently discarded (TKT-090
+// follow-up: this is exactly how tenant tables once landed in public).
 //
-//   - NewTenantDB(sqlDB, tenantID) returns a *bun.DB whose QueryHook issues
-//     `SET LOCAL search_path TO <schema>` at the start of every query.
-//     All queries on the returned handle resolve into the tenant schema
-//     automatically. This is the canonical entry point for application
-//     code (TKT-052 RBAC+RLS will own its callers).
+//   - NewTenantDB(dsn, tenantID) returns a *bun.DB that OWNS its pool;
+//     every connection is born with the search_path startup parameter
+//     set to the tenant schema, so pooled concurrent use stays scoped.
+//     This is the canonical entry point for application code (TKT-052
+//     RBAC+RLS will own its callers). The caller closes the handle;
+//     never share one handle's pool across tenants.
 //
-//   - db.NewSelect().Schema("<schema>") etc. — for one-off queries that
-//     need a different schema than the handle's default (e.g. an admin
-//     tool scanning multiple tenants). The handle's QueryHook still
-//     applies; an explicit Schema(...) on the query overrides the
-//     per-handle default.
+//   - EnsureTenantSchema names every CREATE TABLE schema-qualified
+//     (`"tenant_<slug>"."<table>"` via ModelTableExpr), so DDL scoping
+//     is deterministic statement by statement.
+//
+//   - One-off cross-schema queries qualify explicitly via ModelTableExpr
+//     with a name from qualifiedTenantTable (e.g. an admin tool scanning
+//     multiple tenants).
 //
 // # Why not a tenant_id column?
 //
