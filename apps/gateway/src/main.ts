@@ -2,10 +2,11 @@ import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app/app.module';
 import { SignalProxyService } from './grpc/signal-proxy.service';
+import { SubdomainMiddleware } from './subdomain.middleware';
 import { startGrpcServer, stopGrpcServer } from './grpc/grpc-server';
 
 export const DEFAULT_HTTP_PORT = 3001;
-export const DEFAULT_GRPC_PORT = 50052;
+export const DEFAULT_GRPC_PORT = 55005;
 
 export function parsePort(raw: string | undefined, fallback: number): number {
   const parsed = Number.parseInt(raw ?? '', 10);
@@ -20,6 +21,11 @@ async function bootstrap() {
   app.setGlobalPrefix(globalPrefix, {
     exclude: ['healthz', 'readyz', 'metrics'],
   });
+
+  // Subdomain extractor middleware (TKT-070 Gateway A): reads Host header,
+  // extracts slug, attaches tenantSlug to request for DeriveTenancy hook.
+  const subdomainMiddleware = new SubdomainMiddleware();
+  app.use(subdomainMiddleware.use.bind(subdomainMiddleware));
 
   const port = parsePort(process.env.PORT, DEFAULT_HTTP_PORT);
   const grpcPort = parsePort(process.env.GRPC_PORT, DEFAULT_GRPC_PORT);
