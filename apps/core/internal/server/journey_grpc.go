@@ -87,29 +87,45 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config) *j
 		provisioner, provisioner, journey.DefaultRetryPolicy(),
 	)
 	exec := journey.NewInProcessExecutor(deps)
-	starter := &journey.WorkflowProvisionStarter{Exec: exec}
+	// TKT-087 settle-back: terminal workflow results must settle the
+	// tenant row (provisioning → active / provisioning_failed). A bare
+	// WorkflowProvisionStarter leaves OnComplete nil, wedging the row at
+	// provisioning forever (re-Complete returns 202 no-op, Retry is
+	// invalid_transition). WireProvisioning only sets the completion
+	// hook — Start stays async, so the 202-immediately contract holds.
+	// Settle failures are operator-visible via warn log (the run already
+	// settled — this never becomes a client 5xx).
+	onSettleErr := func(err error) {
+		authLogWarn("journey provision settle failed", zap.Error(err))
+	}
 
 	// Bun adapter (TKT-084): durable store replacement for memstore.
 	// Opens Bun-backed DB; falls back to memstore on DB failure.
+	// The SAME store instance feeds both Service.Tenants and
+	// WireProvisioning so settle writes land on the row the service
+	// reads — never a split-brain pair.
 	db, dbErr := openDB(cfg)
 	if dbErr == nil && db != nil {
+		reg := authz.NewBootstrapRegistry(db)
+		tenants := journey.NewBunTenantStore(db)
 		return &journey.Service{
-			Tenants:     journey.NewBunTenantStore(db),
+			Tenants:     tenants,
 			Invitations: journey.NewBunInvitationStore(db),
 			Idem:        journey.NewBunIdempotencyStore(db),
-			Registry:    registry,
-			Provisioner: starter,
+			Registry:    reg,
+			Provisioner: journey.WireProvisioning(exec, tenants, onSettleErr),
 			Exec:        exec,
 			Cfg:         journey.Config{},
 		}
 	}
 
+	tenants := journey.NewMemTenantStore()
 	return &journey.Service{
-		Tenants:     journey.NewMemTenantStore(),
+		Tenants:     tenants,
 		Invitations: journey.NewMemInvitationStore(),
 		Idem:        journey.NewMemIdempotencyStore(),
 		Registry:    registry,
-		Provisioner: starter,
+		Provisioner: journey.WireProvisioning(exec, tenants, onSettleErr),
 		Exec:        exec,
 		Cfg:         journey.Config{},
 	}

@@ -18,11 +18,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
 	"time"
+
+	"go.temporal.io/api/serviceerror"
+	workflowservice "go.temporal.io/api/workflowservice/v1"
+	"go.temporal.io/sdk/client"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -30,6 +39,20 @@ import (
 
 	"github.com/csprng/core/internal/config"
 )
+
+// TemporalNamespaceTimeout bounds the Describe/Register RPCs in
+// provisionTemporal. The caller's ctx carries no deadline (journey
+// executor: detached background; CLI: Background), and the SDK's own
+// per-RPC retry expiry (~60s) would otherwise stall the whole journey
+// ~6min per run on a dead frontend with zero log lines (TKT-087).
+// 15s fails fast with an actionable error while tolerating a
+// slow-but-live frontend.
+const TemporalNamespaceTimeout = 15 * time.Second
+
+// DefaultTemporalGRPCPort is the Temporal frontend namespace gRPC API
+// port. Port 8443 is the temporal WEB UI (HTTPS) — it speaks no gRPC —
+// so every TEMPORAL_ADDRESS value normalizes to this port (TKT-087).
+const DefaultTemporalGRPCPort = "7233"
 
 var slugRegex = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$|^[a-z0-9]$`)
 
@@ -224,52 +247,126 @@ func (p *DefaultProvisioner) NotifyOrgAdminSeeded(_ context.Context, req SeedReq
 // Adapter step implementations (pgx/fasthttp construction lives here)
 // ---------------------------------------------------------------------------
 
+// DeriveTemporalGRPCAddr normalizes any configured TEMPORAL_ADDRESS
+// value to the host:port of the namespace gRPC API. The port always
+// normalizes to DefaultTemporalGRPCPort (7233): any port carried in
+// the input (8443 UI, or a copied OpenBao-style URL port) names the
+// wrong service, never the namespace API.
+//
+// Accepted shapes: bare host ("localhost"), host:port, scheme-prefixed
+// URLs ("https://host:8443", e.g. copied from env.example comments),
+// bracketed IPv6 ("[::1]:8443"), bare IPv6 ("::1"), and in-cluster DNS
+// ("temporal.csprng.svc.cluster.local:7233", passed through with the
+// port normalized). Empty input maps to localhost:7233. net.JoinHostPort
+// re-applies IPv6 brackets, so bare-IPv6 inputs stay dialable.
+//
+// Exported so the server readiness probe (health.go) derives the exact
+// same address the provisioner dials — one parser, no drift.
+func DeriveTemporalGRPCAddr(addr string) string {
+	addr = strings.TrimSpace(addr)
+	if addr == "" {
+		return "localhost:" + DefaultTemporalGRPCPort
+	}
+	// Scheme-prefixed values: url.Parse handles host, port, userinfo,
+	// and IPv6 brackets uniformly; Hostname() strips all three.
+	if strings.Contains(addr, "://") {
+		if u, err := url.Parse(addr); err == nil && u.Hostname() != "" {
+			return net.JoinHostPort(u.Hostname(), DefaultTemporalGRPCPort)
+		}
+		// Unparseable scheme value: best-effort strip, then fall
+		// through to host:port handling below.
+		addr = addr[strings.Index(addr, "://")+3:]
+	}
+	// Strip any leftover userinfo (user@host).
+	if i := strings.LastIndex(addr, "@"); i >= 0 {
+		addr = addr[i+1:]
+	}
+	// Strip an explicit port; a missing port (bare host) or an
+	// unbracketed IPv6 literal both fail SplitHostPort and fall
+	// through with the host intact.
+	if h, _, err := net.SplitHostPort(addr); err == nil {
+		addr = h
+	}
+	addr = strings.TrimSuffix(strings.TrimPrefix(addr, "["), "]")
+	if addr == "" {
+		return "localhost:" + DefaultTemporalGRPCPort
+	}
+	return net.JoinHostPort(addr, DefaultTemporalGRPCPort)
+}
+
+// newTemporalNamespaceClient constructs the SDK namespace client for
+// grpcAddr. A package var — not a direct SDK call — so unit tests can
+// substitute a fake (timeout/taxonomy behavior) without a live
+// Temporal cluster.
+var newTemporalNamespaceClient = func(grpcAddr string) (client.NamespaceClient, error) {
+	return client.NewNamespaceClient(client.Options{HostPort: grpcAddr})
+}
+
 func provisionTemporal(ctx context.Context, temporalAddr, slug string) error {
-	// Check if namespace exists via HTTP API
-	checkURL := fmt.Sprintf("http://%s/namespaces/%s", temporalAddr, slug)
-	req, err := http.NewRequestWithContext(ctx, "GET", checkURL, nil)
+	grpcAddr := DeriveTemporalGRPCAddr(temporalAddr)
+
+	nsClient, err := newTemporalNamespaceClient(grpcAddr)
 	if err != nil {
-		return fmt.Errorf("create request: %w", err)
+		return fmt.Errorf("namespace client: %w", err)
+	}
+	defer nsClient.Close()
+
+	// Bound the namespace step: 15s for Describe+Register combined
+	// (see TemporalNamespaceTimeout). execute stays async — this
+	// timeout only fails the step fast, it never blocks the caller.
+	stepCtx, cancel := context.WithTimeout(ctx, TemporalNamespaceTimeout)
+	defer cancel()
+
+	// Check existence via Describe (SDK API per official docs). ONLY a
+	// namespace-not-found taxonomy falls through to Register: any other
+	// error (Unavailable, deadline, permission, …) returns immediately
+	// so a dead frontend fails fast instead of doubling every attempt
+	// with a doomed Register.
+	_, describeErr := nsClient.Describe(stepCtx, slug)
+	if describeErr == nil {
+		return nil // exists — idempotent
+	}
+	if !isNamespaceNotFound(describeErr) {
+		return fmt.Errorf("describe namespace %s (temporal %s): %w", slug, grpcAddr, describeErr)
 	}
 
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("check namespace: %w", err)
+	registerReq := &workflowservice.RegisterNamespaceRequest{
+		Namespace:                        slug,
+		WorkflowExecutionRetentionPeriod: durationpb.New(72 * time.Hour),
 	}
-	resp.Body.Close()
-
-	// If we get 200, namespace exists - we're idempotent
-	if resp.StatusCode == 200 {
-		return nil
+	if regErr := nsClient.Register(stepCtx, registerReq); regErr != nil {
+		// Describe→Register race (or idempotent re-run): the namespace
+		// now exists, which already satisfies this step.
+		if isNamespaceAlreadyExists(regErr) {
+			return nil
+		}
+		return fmt.Errorf("register namespace %s: %w", slug, regErr)
 	}
-
-	// If not 404, something unexpected happened
-	if resp.StatusCode != 404 {
-		return fmt.Errorf("unexpected response checking namespace: HTTP %d", resp.StatusCode)
-	}
-
-	// Create namespace via HTTP API
-	createURL := fmt.Sprintf("http://%s/namespaces/%s", temporalAddr, slug)
-	createReqBody := fmt.Sprintf(`{"name": "%s", "description": "Namespace for tenant %s"}`, slug, slug)
-	createReq, err := http.NewRequestWithContext(ctx, "POST", createURL, strings.NewReader(createReqBody))
-	if err != nil {
-		return fmt.Errorf("create request: %w", err)
-	}
-	createReq.Header.Set("Content-Type", "application/json")
-
-	createResp, err := client.Do(createReq)
-	if err != nil {
-		return fmt.Errorf("create namespace: %w", err)
-	}
-	defer createResp.Body.Close()
-
-	if createResp.StatusCode >= 400 && createResp.StatusCode != 409 {
-		return fmt.Errorf("create namespace: HTTP %d", createResp.StatusCode)
-	}
-	// 409 Conflict means namespace already exists - that's fine for idempotency
-
 	return nil
+}
+
+// isNamespaceNotFound matches the SDK's typed NamespaceNotFound (or a
+// raw gRPC NotFound status, e.g. from intermediaries) — never
+// any-error, so Unavailable/deadline failures cannot fall through to
+// Register (TKT-087).
+func isNamespaceNotFound(err error) bool {
+	var notFound *serviceerror.NamespaceNotFound
+	if errors.As(err, &notFound) {
+		return true
+	}
+	return status.Code(err) == codes.NotFound
+}
+
+// isNamespaceAlreadyExists matches the SDK's typed
+// NamespaceAlreadyExists (or a raw gRPC AlreadyExists status) so a
+// concurrent Describe-404 → Register race reads as idempotent success
+// instead of a spurious failure (TKT-087).
+func isNamespaceAlreadyExists(err error) bool {
+	var exists *serviceerror.NamespaceAlreadyExists
+	if errors.As(err, &exists) {
+		return true
+	}
+	return status.Code(err) == codes.AlreadyExists
 }
 
 func provisionPostgresSchema(ctx context.Context, databaseURL, slug string) error {

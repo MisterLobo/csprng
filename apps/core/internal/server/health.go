@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/csprng/core/internal/config"
+	"github.com/csprng/core/internal/provision"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -255,21 +256,25 @@ func TemporalChecker(addr string) HealthChecker {
 func (c temporalChecker) Name() string { return "temporal" }
 
 func (c temporalChecker) Check(ctx context.Context) error {
-	endpoint := tlsEndpoint(c.addr, "/namespaces")
-	req, err := http.NewRequestWithContext(ctx, "GET", endpoint, nil)
+	// TKT-087: probe the namespace gRPC path, not the web UI. The old
+	// probe HTTPS-GET /namespaces against the UI port, so a green
+	// readyz never validated the :7233 frontend the provisioner dials
+	// (and it false-failed against a correct :7233 value, which speaks
+	// plaintext gRPC, not HTTPS). A TCP dial to the derived gRPC
+	// address is the cheapest meaningful signal with no new deps: it
+	// proves the frontend accepts connections on the namespace API
+	// port. A full DescribeNamespace probe would need the Temporal SDK
+	// client in the probe path — rejected: a heavy dep for little extra
+	// signal, since provisioning itself exercises the namespace RPC.
+	// DeriveTemporalGRPCAddr is shared with the provisioner so probe and
+	// dial target can never drift.
+	grpcAddr := provision.DeriveTemporalGRPCAddr(c.addr)
+	dialer := net.Dialer{Timeout: 3 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", grpcAddr)
 	if err != nil {
 		return err
 	}
-	client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		return fmt.Errorf("temporal: HTTP %d", resp.StatusCode)
-	}
-	return nil
+	return conn.Close()
 }
 
 // ---------------------------------------------------------------------------
