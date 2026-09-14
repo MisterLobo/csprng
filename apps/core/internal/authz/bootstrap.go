@@ -59,6 +59,13 @@ const BootstrapPurposeTenantBootstrap = "tenant-bootstrap"
 // constant — never inline literals — so the ratified value
 // replaces it without touching call sites; BootstrapConfig.TTL
 // overrides it per call (tests pin short windows through it).
+//
+// PROD DEFAULT. It stays the fail-closed fallback everywhere:
+// BootstrapConfig.resolveTTL, BootstrapRegistry.sessionTTL, and
+// the CSPRNG_BOOTSTRAP_SESSION_TTL env parse all fall back to it.
+// Dev extends the lifetime via that env knob (dev.sh exports
+// 8760h ≈ 1y); production never sets the knob, so the 30m default
+// stands without any code branch on environment.
 const BootstrapSessionTTL = 30 * time.Minute
 
 // Bootstrap credential mint defaults. Issuer mirrors the Core
@@ -439,7 +446,7 @@ type bootstrapRecord struct {
 // BootstrapRegistry tracks bootstrap registration sessions: jti→
 // sub registration at mint, exactly-one tenant binding at first
 // create, and revocation at SeedOrgAdmin seed. Entries live at
-// most BootstrapSessionTTL past their session's expiry (same
+// most one session TTL past their session's expiry (same
 // TTL-bound shape as the denylist). All methods are safe for
 // concurrent use.
 type BootstrapRegistry struct {
@@ -449,6 +456,14 @@ type BootstrapRegistry struct {
 	sessions        map[string]bootstrapRecord
 	revokedSubjects map[string]int64
 	now             func() time.Time
+	// SessionTTL is the record lifetime horizon (TKT-088): expiry
+	// bumps on bind, unknown-JTI tombstones, and the subject-
+	// revocation horizon all derive from it. Zero or negative
+	// falls back to BootstrapSessionTTL (the prod default), so a
+	// hand-built registry behaves exactly as before. Set once at
+	// server wiring from the resolved env knob; never mutate
+	// while serving.
+	SessionTTL time.Duration
 }
 
 // NewBootstrapRegistry returns an empty registry using time.Now.
@@ -469,6 +484,17 @@ func (r *BootstrapRegistry) clock() func() time.Time {
 		return time.Now
 	}
 	return r.now
+}
+
+// sessionTTL resolves the record lifetime horizon: the wired
+// SessionTTL when positive, otherwise the prod-default constant.
+// Nil-receiver safe (a nil registry resolves the default, and
+// every method already nil-checks before using it).
+func (r *BootstrapRegistry) sessionTTL() time.Duration {
+	if r != nil && r.SessionTTL > 0 {
+		return r.SessionTTL
+	}
+	return BootstrapSessionTTL
 }
 
 // Track registers jti→sub at mint time so the later binding and
@@ -509,7 +535,7 @@ func (r *BootstrapRegistry) Track(jti, sub string, expiryUnix int64) {
 // replay); binding a DIFFERENT tenant returns
 // ErrBootstrapBoundElsewhere. Binding an untracked jti creates
 // the record (covers sessions minted before a registry restart);
-// its expiry is now+BootstrapSessionTTL.
+// its expiry is now+the session TTL horizon.
 func (r *BootstrapRegistry) BindTenant(jti, sub, tenantID string) error {
 	if r == nil {
 		return nil
@@ -527,7 +553,7 @@ func (r *BootstrapRegistry) BindTenant(jti, sub, tenantID string) error {
 		rec = bootstrapRecord{
 			sub:         sub,
 			boundTenant: tenantID,
-			expiry:      now().Add(BootstrapSessionTTL).Unix(),
+			expiry:      now().Add(r.sessionTTL()).Unix(),
 		}
 	} else {
 		if rec.revoked {
@@ -543,8 +569,8 @@ func (r *BootstrapRegistry) BindTenant(jti, sub, tenantID string) error {
 			return ErrBootstrapBoundElsewhere
 		}
 		rec.boundTenant = tenantID
-		if rec.expiry < now().Add(BootstrapSessionTTL).Unix() {
-			rec.expiry = now().Add(BootstrapSessionTTL).Unix()
+		if rec.expiry < now().Add(r.sessionTTL()).Unix() {
+			rec.expiry = now().Add(r.sessionTTL()).Unix()
 		}
 	}
 	r.sessions[jti] = rec
@@ -569,7 +595,7 @@ func (r *BootstrapRegistry) Revoke(jti string) {
 	r.purgeLocked(now().Unix())
 	rec, ok := r.sessions[jti]
 	if !ok {
-		rec = bootstrapRecord{expiry: now().Add(BootstrapSessionTTL).Unix()}
+		rec = bootstrapRecord{expiry: now().Add(r.sessionTTL()).Unix()}
 	}
 	rec.revoked = true
 	r.sessions[jti] = rec
@@ -709,8 +735,8 @@ func (r *BootstrapRegistry) SubjectForTenant(tenantID string) (string, bool) {
 }
 
 // purgeLocked drops expired session records and spent subject
-// revocations (a subject entry lives one session TTL past the
-// revocation — after that every session it could cancel has
+// revocations (a subject entry lives one session TTL horizon past
+// the revocation — after that every session it could cancel has
 // expired on its own).
 func (r *BootstrapRegistry) purgeLocked(cur int64) {
 	for jti, rec := range r.sessions {
@@ -719,7 +745,7 @@ func (r *BootstrapRegistry) purgeLocked(cur int64) {
 		}
 	}
 	for sub, revokedAt := range r.revokedSubjects {
-		if cur >= revokedAt+int64(BootstrapSessionTTL.Seconds()) {
+		if cur >= revokedAt+int64(r.sessionTTL().Seconds()) {
 			delete(r.revokedSubjects, sub)
 		}
 	}

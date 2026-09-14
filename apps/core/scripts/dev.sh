@@ -40,6 +40,7 @@ Env (localhost defaults, override by exporting before running):
   OTEL_SERVICE_NAME=csprng-core
   PORT=8080
   GRPC_PORT=50051
+  CSPRNG_BOOTSTRAP_SESSION_TTL=8760h (dev-only 1y wizard sessions; prod default 30m)
 
 Notes:
   - Health endpoint: http://localhost:8080/healthz
@@ -53,6 +54,27 @@ EOF
 }
 
 DEBUG_MODE=0
+ARGS=()
+
+# Collect server CLI args (e.g. --auto-migrate) to pass to air
+for arg in "$@"; do
+  case $arg in
+    --debug)
+      DEBUG_MODE=1
+      ;;
+    --auto-migrate)
+      ARGS+=("--auto-migrate")
+      ;;
+    --help)
+      usage
+      exit 0
+      ;;
+    *)
+      printf 'dev.sh [core]: unknown argument %q (see --help)\n' "$arg" >&2
+      exit 2
+      ;;
+  esac
+done
 case "${1:-}" in
   -h|--help)
     usage
@@ -88,9 +110,16 @@ esac
 : "${OTEL_SERVICE_NAME:=csprng-core}"
 : "${PORT:=8080}"
 : "${GRPC_PORT:=50051}"
+# NOTE: bootstrap registration-session lifetime, dev-only extension
+# (TKT-088): 8760h ≈ 1y so wizard credentials survive long dev
+# loops without re-minting. The PROD default stays 30m
+# (authz.BootstrapSessionTTL) — nothing outside this dev script
+# sets the knob, and empty/garbage/zero/negative values fail
+# closed to 30m in config.GetDurationEnv.
+: "${CSPRNG_BOOTSTRAP_SESSION_TTL:=8760h}"
 export DATABASE_URL NATS_URL OPENBAO_ADDR OPENBAO_CACERT VALKEY_ADDR
 export OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
-export PORT GRPC_PORT
+export PORT GRPC_PORT CSPRNG_BOOTSTRAP_SESSION_TTL
 
 if [ ! -f "$OPENBAO_CACERT" ]; then
   printf 'dev.sh [core]: warning: OPENBAO_CACERT %q not present (certs regenerate on setup reruns) — continuing; OpenBao TLS will fail until certs exist.\n' "$OPENBAO_CACERT" >&2

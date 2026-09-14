@@ -3,6 +3,10 @@ package config
 
 import (
 	"os"
+	"strings"
+	"time"
+
+	"github.com/csprng/core/internal/authz"
 )
 
 // Config holds all environment-driven configuration.
@@ -19,6 +23,11 @@ type Config struct {
 	OtelEndpoint  string
 	Debug         bool
 	LogLevel      string
+	// BootstrapSessionTTL is the bootstrap registration-session
+	// lifetime (TKT-088): prod default authz.BootstrapSessionTTL
+	// (30m); dev overrides via CSPRNG_BOOTSTRAP_SESSION_TTL
+	// (dev.sh exports 8760h ≈ 1y). Parsed once in LoadConfig.
+	BootstrapSessionTTL time.Duration
 }
 
 // LoadConfig returns a new Config populated from environment variables.
@@ -27,7 +36,7 @@ func LoadConfig() *Config {
 		Port:          GetEnv("PORT", "8080"),
 		GRPCPort:      GetEnv("GRPC_PORT", "50051"),
 		Env:           GetEnv("ENV", "development"),
-		DatabaseURL:   GetEnv("DATABASE_URL", "postgres://csprng:csprng@localhost:5432/csprng?sslmode=require&standard_conforming_strings=on&client_encoding=UTF8"),
+		DatabaseURL:   GetEnv("DATABASE_URL", "postgres://csprng:csprng-dev@localhost:5432/csprng?sslmode=require&standard_conforming_strings=on&client_encoding=UTF8"),
 		NATSURL:       GetEnv("NATS_URL", "nats://localhost:4222"),
 		// NOTE: 8200 is TLS-only (dev OpenBao serves HTTPS with no
 		// tls_disable) — a plaintext http:// default dies as EOF (TKT-089).
@@ -42,6 +51,9 @@ func LoadConfig() *Config {
 		OtelEndpoint:  GetEnv("OTEL_EXPORTER_OTLP_ENDPOINT", "localhost:4317"),
 		Debug:         GetEnv("DEBUG", "") == "1",
 		LogLevel:      GetEnv("LOG_LEVEL", "info"),
+		// Empty/unset → prod default; garbage/zero/negative fail
+		// closed to it (never to a longer lifetime, never panic).
+		BootstrapSessionTTL: GetDurationEnv("CSPRNG_BOOTSTRAP_SESSION_TTL", authz.BootstrapSessionTTL),
 	}
 }
 
@@ -51,4 +63,22 @@ func GetEnv(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// GetDurationEnv parses a Go duration string
+// (time.ParseDuration: "300ms", "30m", "8760h") from the
+// environment. Unset/empty, unparsable, zero, or negative values
+// all fail closed to fallback — a misconfigured lifetime must
+// shrink to the safe default, never extend it and never panic.
+// Surrounding whitespace is tolerated (dotenv editors append it).
+func GetDurationEnv(key string, fallback time.Duration) time.Duration {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		return fallback
+	}
+	return d
 }

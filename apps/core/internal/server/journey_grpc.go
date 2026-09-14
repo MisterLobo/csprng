@@ -107,6 +107,11 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config) *j
 	db, dbErr := openDB(cfg)
 	if dbErr == nil && db != nil {
 		reg := authz.NewBootstrapRegistry(db)
+		// Fresh instance (not the shared authSvc one), so inherit
+		// the resolved session lifetime: otherwise a dev 1y mint
+		// would bind records that purge in 30m. Zero cfg value
+		// falls back to the prod default inside the resolver.
+		reg.SessionTTL = cfg.BootstrapSessionTTL
 		tenants := journey.NewBunTenantStore(db)
 		return &journey.Service{
 			Tenants:     tenants,

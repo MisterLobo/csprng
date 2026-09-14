@@ -268,6 +268,12 @@ func splitEnvList(raw string) []string {
 //	CSPRNG_BOOTSTRAP_AUDIENCE Bootstrap `aud` minted + checked
 //	                     (default csprng-bootstrap; must stay
 //	                     distinct from CSPRNG_JWT_AUDIENCE)
+//	CSPRNG_BOOTSTRAP_SESSION_TTL Bootstrap registration-session
+//	                     lifetime, Go duration string (TKT-088;
+//	                     default 30m — the prod default stands
+//	                     whenever unset; dev.sh exports 8760h).
+//	                     Empty, garbage, zero, or negative values
+//	                     fail closed to 30m (never longer).
 //
 // Core JWT verification uses kid dispatch over the single-entry map
 // {CSPRNG_JWT_KID: CSPRNG_JWT_SECRET} (fail-closed on unknown kid)
@@ -300,6 +306,14 @@ func newAuthService(repo authz.MembershipRepository) *AuthService {
 	// independence is configuration, never code.
 	bootstrapSecret := []byte(config.GetEnv("CSPRNG_BOOTSTRAP_SECRET", config.GetEnv("CSPRNG_JWT_SECRET", "csprng-dev-secret-do-not-use-in-prod")))
 	bootstrapAudience := config.GetEnv("CSPRNG_BOOTSTRAP_AUDIENCE", authz.DefaultBootstrapAudience)
+	// Session lifetime, parsed once here and threaded into BOTH
+	// halves together: the mint TTL below AND the registry
+	// horizon. Threading only the mint would issue tokens whose
+	// records purge in 30m (lookup miss → unbound → 403 again),
+	// so the two must never drift. Fail-closed default 30m.
+	bootstrapTTL := config.GetDurationEnv("CSPRNG_BOOTSTRAP_SESSION_TTL", authz.BootstrapSessionTTL)
+	bootstrapSessions := authz.NewBootstrapRegistry()
+	bootstrapSessions.SessionTTL = bootstrapTTL
 
 	return &AuthService{
 		Exchange: authz.ExchangeConfig{
@@ -328,9 +342,9 @@ func newAuthService(repo authz.MembershipRepository) *AuthService {
 			Audience: bootstrapAudience,
 			Kid:      authz.DefaultBootstrapKid,
 			Secret:   bootstrapSecret,
-			TTL:      authz.BootstrapSessionTTL,
+			TTL:      bootstrapTTL,
 		},
-		BootstrapSessions: authz.NewBootstrapRegistry(),
+		BootstrapSessions: bootstrapSessions,
 	}
 }
 

@@ -3,7 +3,9 @@ package config
 import (
 	"os"
 	"testing"
+	"time"
 
+	"github.com/csprng/core/internal/authz"
 	"github.com/stretchr/testify/require"
 )
 
@@ -52,4 +54,53 @@ func TestLoadConfigOpenBaoAddrOverride(t *testing.T) {
 	t.Setenv("OPENBAO_ADDR", "https://openbao.csprng.svc:8200")
 	cfg := LoadConfig()
 	require.Equal(t, "https://openbao.csprng.svc:8200", cfg.OpenBaoAddr)
+}
+
+func TestGetDurationEnv(t *testing.T) {
+	fb := 30 * time.Minute
+	cases := map[string]struct {
+		set   string
+		unset bool
+		want  time.Duration
+	}{
+		"unset falls back":      {unset: true, want: fb},
+		"empty falls back":      {set: "", want: fb},
+		"valid minutes":         {set: "45m", want: 45 * time.Minute},
+		"valid dev year":        {set: "8760h", want: 8760 * time.Hour},
+		"valid seconds":         {set: "90s", want: 90 * time.Second},
+		"whitespace tolerated":  {set: "  2h\n", want: 2 * time.Hour},
+		"garbage fails closed":  {set: "forever", want: fb},
+		"bare number fails":     {set: "30", want: fb},
+		"zero fails closed":     {set: "0s", want: fb},
+		"negative fails closed": {set: "-5m", want: fb},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			if tc.unset {
+				os.Unsetenv("TEST_DURATION_TTL")
+			} else {
+				t.Setenv("TEST_DURATION_TTL", tc.set)
+			}
+			require.Equal(t, tc.want, GetDurationEnv("TEST_DURATION_TTL", fb))
+		})
+	}
+}
+
+func TestLoadConfigBootstrapSessionTTL(t *testing.T) {
+	t.Run("default is the 30m prod constant", func(t *testing.T) {
+		os.Unsetenv("CSPRNG_BOOTSTRAP_SESSION_TTL")
+		cfg := LoadConfig()
+		require.Equal(t, authz.BootstrapSessionTTL, cfg.BootstrapSessionTTL)
+		require.Equal(t, 30*time.Minute, cfg.BootstrapSessionTTL)
+	})
+	t.Run("dev override parses", func(t *testing.T) {
+		t.Setenv("CSPRNG_BOOTSTRAP_SESSION_TTL", "8760h")
+		cfg := LoadConfig()
+		require.Equal(t, 8760*time.Hour, cfg.BootstrapSessionTTL)
+	})
+	t.Run("garbage fails closed to prod default", func(t *testing.T) {
+		t.Setenv("CSPRNG_BOOTSTRAP_SESSION_TTL", "bogus")
+		cfg := LoadConfig()
+		require.Equal(t, authz.BootstrapSessionTTL, cfg.BootstrapSessionTTL)
+	})
 }
