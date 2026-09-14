@@ -21,7 +21,7 @@ use tonic::Status;
 
 use crate::auth::opaque::MAX_SUB_LEN;
 use crate::grpc::signal::{
-    GetRecordRequest, opaque_record_service_client::OpaqueRecordServiceClient,
+    GetRecordRequest, PutRecordRequest, opaque_record_service_client::OpaqueRecordServiceClient,
 };
 
 /// Per-call deadline for the record read (matches the TKT-049 5s
@@ -81,6 +81,29 @@ impl CoreRecordClient {
         } else {
             Ok(None)
         }
+    }
+
+    /// Narrow write: `sub` + record bytes in; upserts.
+    /// Returns `Err(UNAVAILABLE)` for transport/Core-side denials.
+    pub async fn put_record(&self, sub: &str, record: Vec<u8>) -> Result<(), Status> {
+        if sub.is_empty() || sub.len() > MAX_SUB_LEN {
+            return Err(Status::unauthenticated("Authentication failed"));
+        }
+        let channel = tonic::transport::Endpoint::from_shared(self.endpoint.clone())
+            .map_err(|_| unavailable())?
+            .timeout(Duration::from_secs(RECORD_RPC_TIMEOUT_SECS))
+            .connect()
+            .await
+            .map_err(|_| unavailable())?;
+        let mut client = OpaqueRecordServiceClient::new(channel);
+        client
+            .put_record(PutRecordRequest {
+                sub: sub.to_string(),
+                record,
+            })
+            .await
+            .map_err(|_| unavailable())?;
+        Ok(())
     }
 }
 

@@ -25,7 +25,10 @@ use tokio::sync::Mutex;
 use tonic::{Request, Response, Status};
 use tracing::info;
 
-use crate::auth::opaque::{AuthError, LoginAttemptId, VerifierStore};
+use opaque_ke::{
+    RegistrationUpload, ServerRegistration,
+};
+use crate::auth::opaque::{AuthError, LoginAttemptId, SignalSuite, VerifierStore};
 use crate::auth::records::CoreRecordClient;
 use crate::grpc::signal::{
     FinishLoginRequest, FinishLoginResponse, FinishRegistrationRequest, FinishRegistrationResponse,
@@ -87,12 +90,10 @@ impl OpaqueAuthService {
         }
     }
 
-    /// Enrollment is local-only until Core owns the write path: fail closed
-    /// rather than forking state when the remote store is configured.
+    /// Enrollment writes through Core when configured (`CSPRNG_CORE_RECORD_ENDPOINT`);
+    /// local spike store used only when remote is absent (interim). Fail-closed
+    /// remains: unreachable Core or denied call surfaces UNAVAILABLE, never a mock.
     fn enrollment_allowed(&self) -> Result<(), Status> {
-        if self.records.is_some() {
-            return Err(Status::unavailable("Authentication failed"));
-        }
         Ok(())
     }
 }
@@ -138,11 +139,21 @@ impl OpaqueAuthProto for OpaqueAuthService {
     ) -> Result<Response<FinishRegistrationResponse>, Status> {
         self.enrollment_allowed()?;
         let req = request.into_inner();
-        self.store
-            .lock()
-            .await
-            .enroll_finish(&req.sub, &req.registration_upload)
-            .map_err(map_auth)?;
+        if let Some(records) = &self.records {
+            // A-narrow: remote-configured insertion through Core (`public.opaque_records`).
+        let upload = RegistrationUpload::<SignalSuite>::deserialize(&req.registration_upload)
+            .map_err(|_| denied())?;
+        let record_bytes = ServerRegistration::<SignalSuite>::finish(upload)
+            .serialize()
+            .to_vec();
+            records.put_record(&req.sub, record_bytes).await?;
+        } else {
+            self.store
+                .lock()
+                .await
+                .enroll_finish(&req.sub, &req.registration_upload)
+                .map_err(map_auth)?;
+        }
         info!(sub = %req.sub, "opaque finish_registration");
         Ok(Response::new(FinishRegistrationResponse {}))
     }
