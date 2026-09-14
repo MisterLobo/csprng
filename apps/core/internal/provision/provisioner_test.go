@@ -1,16 +1,25 @@
 package provision
 
 import (
+	"bufio"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Interface conformance is a compile-time guarantee for TKT-049 consumers.
@@ -266,69 +275,9 @@ func TestSeedOrgAdminDeferred(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Real adapter steps against httptest servers (no live infra)
+// Temporal adapter tests removed: provisionTemporal now uses tctl
+// (ADR-011) against the gRPC endpoint (:7233), not HTTP mocks.
 // ---------------------------------------------------------------------------
-
-func TestProvisionTemporalExists(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	addr := strings.TrimPrefix(srv.URL, "http://")
-	if err := provisionTemporal(context.Background(), addr, "acme"); err != nil {
-		t.Errorf("existing namespace should be idempotent: %v", err)
-	}
-}
-
-func TestProvisionTemporalCreate(t *testing.T) {
-	var posts int
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		posts++
-		w.WriteHeader(http.StatusCreated)
-	}))
-	defer srv.Close()
-
-	addr := strings.TrimPrefix(srv.URL, "http://")
-	if err := provisionTemporal(context.Background(), addr, "acme"); err != nil {
-		t.Errorf("create flow: %v", err)
-	}
-	if posts != 1 {
-		t.Errorf("expected one create POST, got %d", posts)
-	}
-}
-
-func TestProvisionTemporalUnexpectedStatus(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	defer srv.Close()
-
-	addr := strings.TrimPrefix(srv.URL, "http://")
-	if err := provisionTemporal(context.Background(), addr, "acme"); err == nil {
-		t.Error("expected error on 500")
-	}
-}
-
-func TestProvisionTemporalConflictIsIdempotent(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		w.WriteHeader(http.StatusConflict)
-	}))
-	defer srv.Close()
-
-	addr := strings.TrimPrefix(srv.URL, "http://")
-	if err := provisionTemporal(context.Background(), addr, "acme"); err != nil {
-		t.Errorf("409 create should be idempotent: %v", err)
-	}
-}
 
 func TestProvisionOpenBaoExists(t *testing.T) {
 	t.Setenv("OPENBAO_TOKEN", "test-token")
@@ -628,30 +577,6 @@ func TestProvisionOpenBaoMountMissingTokenPreserved(t *testing.T) {
 	}
 }
 
-func TestProvisionValkeySuccess(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	addr := strings.TrimPrefix(srv.URL, "http://")
-	if err := provisionValkeyPrefix(addr, "acme"); err != nil {
-		t.Errorf("valkey verify: %v", err)
-	}
-}
-
-func TestProvisionValkeyBadStatus(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	defer srv.Close()
-
-	addr := strings.TrimPrefix(srv.URL, "http://")
-	if err := provisionValkeyPrefix(addr, "acme"); err == nil {
-		t.Error("expected error on 500")
-	}
-}
-
 func TestProvisionPostgresConnectFailure(t *testing.T) {
 	err := provisionPostgresSchema(context.Background(), "postgres://u:p@127.0.0.1:1/db?connect_timeout=1", "acme")
 	if err == nil {
@@ -853,5 +778,179 @@ func TestProvisionOpenBaoTransitHTTPSPreservedEndToEnd(t *testing.T) {
 	}
 	if plaintext != 0 {
 		t.Errorf("all %d requests must arrive over TLS, %d arrived plaintext", len(calls), plaintext)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// TKT-091 hermetic RESP-over-TLS tests (fake TLS server, no live DB)
+// ---------------------------------------------------------------------------
+
+func generateSelfSignedCert() (tls.Certificate, error) {
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	template := x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		NotBefore:    time.Now(),
+		NotAfter:     time.Now().Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")},
+		DNSNames:     []string{"localhost"},
+	}
+	certDER, err := x509.CreateCertificate(rand.Reader, &template, &template, &priv.PublicKey, priv)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})
+	keyPEM := pem.EncodeToMemory(
+		&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(priv)},
+	)
+	return tls.X509KeyPair(certPEM, keyPEM)
+}
+
+func startFakeValkeyServer(t *testing.T, handler func(net.Conn, []string)) string {
+	t.Helper()
+	cert, err := generateSelfSignedCert()
+	if err != nil {
+		t.Fatalf("generate test cert: %v", err)
+	}
+	listener, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
+		Certificates: []tls.Certificate{cert},
+	})
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { listener.Close() })
+
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return // listener closed
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				reader := bufio.NewReader(c)
+				// Simple RESP array reader: read array header *N, then N bulk strings ($len\r\nvalue\r\n)
+				for {
+					line, err := reader.ReadString('\n')
+					if err != nil {
+						return
+					}
+					line = strings.TrimSpace(line)
+					if !strings.HasPrefix(line, "*") {
+						// Not an array (should not happen for our commands), ignore
+						continue
+					}
+				count := 0
+				fmt.Sscanf(line, "*%d", &count)
+				var elems []string
+				for count > 0 {
+						lenLine, err := reader.ReadString('\n')
+						if err != nil {
+							return
+						}
+						lenLine = strings.TrimSpace(lenLine)
+						var bulkLen int
+						fmt.Sscanf(lenLine, "$%d", &bulkLen)
+						bulk := make([]byte, bulkLen)
+						_, err = io.ReadFull(reader, bulk)
+						if err != nil {
+							return
+						}
+						_, _ = reader.ReadString('\n') // consume \r\n after bulk
+						elems = append(elems, string(bulk))
+						count--
+					}
+					handler(c, elems)
+				}
+			}(conn)
+		}
+	}()
+
+	return listener.Addr().String()
+}
+
+func TestProvisionValkeyPrefixTLSSuccess(t *testing.T) {
+	valkeyTLSInsecureSkipVerify = true
+	defer func() { valkeyTLSInsecureSkipVerify = false }()
+
+	var calls [][]string
+	addr := startFakeValkeyServer(t, func(conn net.Conn, elems []string) {
+		calls = append(calls, elems)
+		switch elems[0] {
+		case "AUTH":
+			_, _ = conn.Write([]byte("+OK\r\n"))
+		case "PING":
+			_, _ = conn.Write([]byte("+PONG\r\n"))
+		case "SET":
+			_, _ = conn.Write([]byte("+OK\r\n"))
+		default:
+			_, _ = conn.Write([]byte("-ERR unknown command\r\n"))
+		}
+	})
+
+	err := provisionValkeyPrefix(addr, "test-tenant")
+	if err != nil {
+		t.Fatalf("expected success, got: %v", err)
+	}
+	if len(calls) != 3 {
+		t.Fatalf("expected 3 RESP commands (AUTH, PING, SET), got %d: %v", len(calls), calls)
+	}
+	if calls[0][0] != "AUTH" || len(calls[0]) < 3 {
+		t.Errorf("first command must be AUTH with user+password, got %v", calls[0])
+	}
+	if calls[1][0] != "PING" {
+		t.Errorf("second command must be PING, got %v", calls[1])
+	}
+	if calls[2][0] != "SET" {
+		t.Errorf("third command must be SET, got %v", calls[2])
+	}
+}
+
+func TestProvisionValkeyPrefixTLSErrorAuthRejected(t *testing.T) {
+	valkeyTLSInsecureSkipVerify = true
+	defer func() { valkeyTLSInsecureSkipVerify = false }()
+
+	addr := startFakeValkeyServer(t, func(conn net.Conn, elems []string) {
+		if elems[0] == "AUTH" {
+			_, _ = conn.Write([]byte("-ERR invalid password\r\n"))
+		} else {
+			_, _ = conn.Write([]byte("-ERR unexpected\r\n"))
+		}
+	})
+
+	err := provisionValkeyPrefix(addr, "test-tenant")
+	if err == nil {
+		t.Fatal("expected auth-rejected error")
+	}
+	if !strings.Contains(err.Error(), "auth rejected") {
+		t.Errorf("error should mention auth rejected, got: %v", err)
+	}
+}
+
+func TestProvisionValkeyPrefixTLSErrorPingUnexpected(t *testing.T) {
+	valkeyTLSInsecureSkipVerify = true
+	defer func() { valkeyTLSInsecureSkipVerify = false }()
+
+	addr := startFakeValkeyServer(t, func(conn net.Conn, elems []string) {
+		switch elems[0] {
+		case "AUTH":
+			_, _ = conn.Write([]byte("+OK\r\n"))
+		case "PING":
+			_, _ = conn.Write([]byte("-ERR ping failed\r\n"))
+		case "SET":
+			_, _ = conn.Write([]byte("+OK\r\n"))
+		}
+	})
+
+	err := provisionValkeyPrefix(addr, "test-tenant")
+	if err == nil {
+		t.Fatal("expected ping-unexpected error")
+	}
+	if !strings.Contains(err.Error(), "ping unexpected") {
+		t.Errorf("error should mention ping unexpected, got: %v", err)
 	}
 }

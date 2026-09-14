@@ -14,7 +14,10 @@
 package provision
 
 import (
+	"bufio"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -39,7 +42,6 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
-	"github.com/valyala/fasthttp"
 
 	"github.com/csprng/core/internal/config"
 	"github.com/csprng/core/internal/models"
@@ -147,7 +149,7 @@ func ValkeySetPayload(slug string) []byte {
 }
 
 // DefaultProvisioner is the adapter implementation of Provisioner. All
-// pgx/fasthttp client construction lives in its step functions, never in the
+// client construction lives in its step functions, never in the
 // interface. Step fields default to the real infrastructure implementations
 // but are replaceable in tests, keeping Provision orchestration hermetic.
 type DefaultProvisioner struct {
@@ -249,7 +251,7 @@ func (p *DefaultProvisioner) NotifyOrgAdminSeeded(_ context.Context, req SeedReq
 }
 
 // ---------------------------------------------------------------------------
-// Adapter step implementations (pgx/fasthttp construction lives here)
+// Adapter step implementations (net/tls construction lives here)
 // ---------------------------------------------------------------------------
 
 // DeriveTemporalGRPCAddr normalizes any configured TEMPORAL_ADDRESS
@@ -600,57 +602,117 @@ func provisionOpenBaoTransit(addr, slug string) error {
 	return nil
 }
 
+// valkeyPassword extracts the password from VALKEY_PASSWORD (explicit,
+// preferred for prod) or from VALKEY_URL (rediss://default:<pw>@host:port);
+// falls back to the dev-only default when neither is set. The dev default
+// is acceptable only in dev (committed in manifests); prod must set one.
+// valkeyTLSInsecureSkipVerify is set by hermetic tests only (self-signed
+// fake TLS server). Production must never enable it.
+var valkeyTLSInsecureSkipVerify bool
+
+func valkeyPassword() string {
+	if pw := strings.TrimSpace(os.Getenv("VALKEY_PASSWORD")); pw != "" {
+		return pw
+	}
+	urlStr := strings.TrimSpace(os.Getenv("VALKEY_URL"))
+	if urlStr != "" {
+		if u, err := url.Parse(urlStr); err == nil && u.User != nil {
+			if pw, ok := u.User.Password(); ok && pw != "" {
+				return pw
+			}
+		}
+	}
+	return "valkey-dev-password"
+}
+
+// loadValkeyCACert mirrors config.OpenBaoHTTPClient fail-closed logic:
+// empty/missing VALKEY_TLS_CA → nil pool (system roots for prod); set
+// but unreadable path or invalid PEM → error, never silent fallback.
+func loadValkeyCACert() (*x509.CertPool, error) {
+	caPath := strings.TrimSpace(os.Getenv("VALKEY_TLS_CA"))
+	if caPath == "" {
+		return nil, nil
+	}
+	pem, err := os.ReadFile(caPath)
+	if err != nil {
+		return nil, fmt.Errorf("VALKEY_TLS_CA: read %s: %w", caPath, err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("VALKEY_TLS_CA: no valid certificates in %s", caPath)
+	}
+	return pool, nil
+}
+
+// provisionValkeyPrefix connects to Valkey over TLS (port 6380 per TKT-091),
+// sends RESP AUTH → PING → SET, and parses simple line responses (+OK / +PONG).
+// NOTE: this is a minimal RESP parser — only simple-string prefixes are
+// handled; array/integer responses or bulk-string multi-line replies are
+// not parsed. If future commands need full RESP support, adopt a real
+// RESP client (revisit license-first review at that time).
 func provisionValkeyPrefix(addr, slug string) error {
-	// Use a connection test with PING and SET to verify Valkey connectivity
-	mc := &fasthttp.HostClient{
-		Addr:         addr,
-		ReadTimeout:  5 * time.Second,
-		WriteTimeout: 5 * time.Second,
+	caPool, err := loadValkeyCACert()
+	if err != nil {
+		return fmt.Errorf("valkey tls ca: %w", err)
+	}
+	tlsConfig := &tls.Config{
+		InsecureSkipVerify: valkeyTLSInsecureSkipVerify,
+		ServerName:         "", // SNI not required for localhost/dev CA
+	}
+	if caPool != nil {
+		tlsConfig.RootCAs = caPool
 	}
 
-	// Build a raw RESP command: PING
-	// Valkey uses RESP protocol - we send PING to verify connectivity
-	req := fasthttp.AcquireRequest()
-	resp := fasthttp.AcquireResponse()
-	defer fasthttp.ReleaseRequest(req)
-	defer fasthttp.ReleaseResponse(resp)
-
-	req.Header.SetMethod("POST")
-	req.Header.SetHost(addr)
-	req.SetRequestURI("/")
-
-	// RESP command: PING
-	// *1\r\n$4\r\nPING\r\n
-	req.SetBody([]byte("*1\r\n$4\r\nPING\r\n"))
-
-	err := mc.Do(req, resp)
+	conn, err := tls.Dial("tcp", addr, tlsConfig)
 	if err != nil {
 		return fmt.Errorf("connect to valkey: %w", err)
 	}
+	defer conn.Close()
 
-	if resp.StatusCode() != 200 {
-		return fmt.Errorf("valkey: HTTP %d", resp.StatusCode())
+	reader := bufio.NewReader(conn)
+	writer := conn
+
+	// --- AUTH (first call only; idempotent re-run safe) ---
+	pw := valkeyPassword()
+	authCmd := fmt.Sprintf("*3\r\n$4\r\nAUTH\r\n$7\r\ndefault\r\n$%d\r\n%s\r\n", len(pw), pw)
+	if _, err := writer.Write([]byte(authCmd)); err != nil {
+		return fmt.Errorf("valkey auth write: %w", err)
 	}
 
-	// Additionally, set a key with the prefix to mark provisioning
-	// SET <slug>:provisioned 1
-	setReq := fasthttp.AcquireRequest()
-	setResp := fasthttp.AcquireResponse()
-	defer fasthttp.ReleaseRequest(setReq)
-	defer fasthttp.ReleaseResponse(setResp)
-
-	setReq.Header.SetMethod("POST")
-	setReq.Header.SetHost(addr)
-	setReq.SetRequestURI("/")
-	setReq.SetBody(ValkeySetPayload(slug))
-
-	err = mc.Do(setReq, setResp)
+	line, err := reader.ReadString('\n')
 	if err != nil {
+		return fmt.Errorf("valkey auth response: %w", err)
+	}
+	line = strings.TrimSpace(line)
+	if !(line == "+OK" || strings.HasPrefix(line, "+OK")) {
+		return fmt.Errorf("valkey auth rejected: %s", line)
+	}
+
+	// --- PING (verify connectivity) ---
+	if _, err := writer.Write([]byte("*1\r\n$4\r\nPING\r\n")); err != nil {
+		return fmt.Errorf("valkey ping write: %w", err)
+	}
+	line, err = reader.ReadString('\n')
+	if err != nil {
+		return fmt.Errorf("valkey ping response: %w", err)
+	}
+	line = strings.TrimSpace(line)
+	if !(line == "+PONG" || strings.HasPrefix(line, "+PONG")) {
+		return fmt.Errorf("valkey ping unexpected: %s", line)
+	}
+
+	// --- SET <slug>:provisioned 1 ---
+	setPayload := ValkeySetPayload(slug)
+	if _, err := writer.Write(setPayload); err != nil {
 		return fmt.Errorf("set prefix key: %w", err)
 	}
-
-	if setResp.StatusCode() != 200 {
-		return fmt.Errorf("set prefix key: HTTP %d", setResp.StatusCode())
+	line, err = reader.ReadString('\n')
+	if err != nil {
+		return fmt.Errorf("valkey set response: %w", err)
+	}
+	line = strings.TrimSpace(line)
+	if !(line == "+OK" || strings.HasPrefix(line, "+OK")) {
+		return fmt.Errorf("valkey set unexpected: %s", line)
 	}
 
 	return nil

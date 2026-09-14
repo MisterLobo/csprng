@@ -41,7 +41,11 @@ func LoadConfig() *Config {
 		// NOTE: 8200 is TLS-only (dev OpenBao serves HTTPS with no
 		// tls_disable) — a plaintext http:// default dies as EOF (TKT-089).
 		OpenBaoAddr:   GetEnv("OPENBAO_ADDR", "https://localhost:8200"),
-		ValkeyAddr:    GetEnv("VALKEY_ADDR", "localhost:6379"),
+		// NOTE: TLS port 6380 is the production provisioning path
+		// (matches VALKEY_URL rediss convention and valkey.yaml tls-port).
+		// Plaintext 6379 stays available for debug only (valkey-cli -p 6379);
+		// the provisioner never uses it (TKT-091).
+		ValkeyAddr:    GetEnv("VALKEY_ADDR", "localhost:6380"),
 		// TemporalAddr names the Temporal frontend namespace gRPC API
 		// (:7233). NOTE: 8443 is the temporal WEB UI (HTTPS) — it speaks
 		// no gRPC — so a UI-port default can never serve namespace RPCs

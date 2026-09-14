@@ -35,7 +35,9 @@ Env (localhost defaults, override by exporting before running):
   NATS_URL=nats://localhost:4222
   OPENBAO_ADDR=https://localhost:8200
   OPENBAO_CACERT=<repo>/infrastructure/certs/dev-ca.crt (absolute via APP_DIR)
-  VALKEY_ADDR=localhost:6379
+  # Valkey provisioner uses TLS port 6380 (rediss:// convention, TKT-091).
+  # Plaintext 6379 stays available for debug (valkey-cli -p 6379) only.
+  VALKEY_ADDR=localhost:6380
   OTEL_EXPORTER_OTLP_ENDPOINT=localhost:4317 (scheme-less, see note below)
   OTEL_SERVICE_NAME=csprng-core
   PORT=8080
@@ -103,7 +105,19 @@ esac
 # then fail at handshake time until certs exist.
 : "${OPENBAO_ADDR:=https://localhost:8200}"
 : "${OPENBAO_CACERT:=$REPO_ROOT/infrastructure/certs/dev-ca.crt}"
-: "${VALKEY_ADDR:=localhost:6379}"
+: "${VALKEY_ADDR:=localhost:6380}"
+# NOTE: VALKEY_URL (rediss://default:valkey-dev-password@localhost:6380) is
+# the convention other consumers read; the provisioner parses the embedded
+# password from it (or uses VALKEY_PASSWORD if set) and connects over TLS
+# to VALKEY_ADDR (TKT-091). The TLS CA is exported separately so both the
+# provisioner and other TLS clients share the same CA path.
+: "${VALKEY_URL:=rediss://default:valkey-dev-password@localhost:6380}"
+# VALKEY_TLS_CA soft-defaults to the repo dev CA (same CA that signs the
+# valkey server cert per generate-certs.sh). Missing file warns and
+# continues (certs regenerate on setup reruns); unreadable path errors
+# at TLS handshake time, never silently falls back to system roots when
+# explicitly configured — matching openbao_tls.go fail-closed behavior.
+: "${VALKEY_TLS_CA:=$REPO_ROOT/infrastructure/certs/dev-ca.crt}"
 # NOTE: OTEL endpoint must stay scheme-less (host:port) — server.go uses
 # otlptracegrpc WithEndpoint, which does not accept a URL scheme.
 : "${OTEL_EXPORTER_OTLP_ENDPOINT:=localhost:4317}"
@@ -117,12 +131,15 @@ esac
 # sets the knob, and empty/garbage/zero/negative values fail
 # closed to 30m in config.GetDurationEnv.
 : "${CSPRNG_BOOTSTRAP_SESSION_TTL:=8760h}"
-export DATABASE_URL NATS_URL OPENBAO_ADDR OPENBAO_CACERT VALKEY_ADDR
+export DATABASE_URL NATS_URL OPENBAO_ADDR OPENBAO_CACERT VALKEY_ADDR VALKEY_URL VALKEY_TLS_CA
 export OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
 export PORT GRPC_PORT CSPRNG_BOOTSTRAP_SESSION_TTL
 
 if [ ! -f "$OPENBAO_CACERT" ]; then
   printf 'dev.sh [core]: warning: OPENBAO_CACERT %q not present (certs regenerate on setup reruns) — continuing; OpenBao TLS will fail until certs exist.\n' "$OPENBAO_CACERT" >&2
+fi
+if [ ! -f "$VALKEY_TLS_CA" ]; then
+  printf 'dev.sh [core]: warning: VALKEY_TLS_CA %q not present (certs regenerate on setup reruns) — continuing; Valkey TLS will fail until certs exist.\n' "$VALKEY_TLS_CA" >&2
 fi
 
 # --- Prerequisite check (best-effort version, hard fail on missing binary) ---
