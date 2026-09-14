@@ -11,6 +11,24 @@
  * server-side use (not used directly by the browser client).
  */
 
+/** Convert standard base64 (+/=/padding) → base64url (-/_) with no padding,
+ *  because the `@serenity-kit/opaque` WASM module uses base64url for all
+ *  byte payload inputs (registrationResponse, loginResponse, etc.). */
+function toBase64Url(s: string): string {
+  return s.replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+}
+
+/** Convert base64url (-/_) → standard base64 (+/=/padding) so the gateway's
+ *  strict `decodeBase64Field` (standard base64 regex) accepts it. */
+function toBase64(s: string): string {
+  const normalized = s.replace(/-/g, '+').replace(/_/g, '/');
+  const padding = (4 - (normalized.length % 4)) % 4;
+  if (padding > 0) {
+    return normalized + '='.repeat(padding);
+  }
+  return normalized;
+}
+
 import { client, ready, server } from '@serenity-kit/opaque';
 
 /** Initialize the OPAQUE WASM module. Must be called before any other function. */
@@ -24,7 +42,12 @@ export async function initOpaque(): Promise<void> {
  * `startLoginRequest` is sent to the Gateway as `credential_request`.
  */
 export function startOpaqueLogin(password: string) {
-  return client.startLogin({ password });
+  const result = client.startLogin({ password });
+  if (!result) throw new Error('Opaque startLogin failed');
+  return {
+    ...result,
+    startLoginRequest: toBase64(result.startLoginRequest),
+  };
 }
 
 /**
@@ -39,11 +62,16 @@ export function finishOpaqueLogin(
   loginResponse: string,
   password: string,
 ) {
-  return client.finishLogin({
+  const result = client.finishLogin({
     clientLoginState,
-    loginResponse,
+    loginResponse: toBase64Url(loginResponse),
     password,
   });
+  if (!result) throw new Error('Opaque finishLogin failed');
+  return {
+    ...result,
+    finishLoginRequest: toBase64(result.finishLoginRequest),
+  };
 }
 
 /**
@@ -51,7 +79,12 @@ export function finishOpaqueLogin(
  * Returns `clientRegistrationState` and `registrationRequest` (base64 strings).
  */
 export function startOpaqueRegistration(password: string) {
-  return client.startRegistration({ password });
+  const result = client.startRegistration({ password });
+  if (!result) throw new Error('Opaque startRegistration failed');
+  return {
+    ...result,
+    registrationRequest: toBase64(result.registrationRequest),
+  };
 }
 
 /**
@@ -65,11 +98,16 @@ export function finishOpaqueRegistration(
   registrationResponse: string,
   password: string,
 ) {
-  return client.finishRegistration({
+  const result = client.finishRegistration({
     clientRegistrationState,
-    registrationResponse,
+    registrationResponse: toBase64Url(registrationResponse),
     password,
   });
+  if (!result) throw new Error('Opaque finishRegistration failed');
+  return {
+    ...result,
+    registrationRecord: toBase64(result.registrationRecord),
+  };
 }
 
 /** Re-export `server` namespace for server-side OPAQUE operations if needed. */
