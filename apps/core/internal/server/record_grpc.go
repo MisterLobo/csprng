@@ -2,11 +2,13 @@ package server
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/config"
+	"github.com/google/uuid"
 	signalv1 "github.com/csprng/core/internal/grpc/pb/csprng/signal/v1"
 	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
@@ -228,6 +230,99 @@ func (r *RecordGRPCServer) GetRecord(ctx context.Context, req *signalv1.GetRecor
 		Record: res.Record,
 		Found:  res.Found,
 	}, nil
+}
+
+func (r *RecordGRPCServer) PutRecord(ctx context.Context, req *signalv1.PutRecordRequest) (*signalv1.PutRecordResponse, error) {
+	start := time.Now()
+	if r == nil || r.Svc == nil {
+		return nil, recordUnavailable
+	}
+	svc := r.Svc
+
+	identity := svc.PeerIdentity
+	if identity == nil {
+		identity = peerIdentityFromTLS
+	}
+	caller := identity(ctx)
+	if !svc.peerAllowed(caller) {
+		authLogWarn("record grpc putrecord: peer denied")
+		return nil, recordAuthDenied
+	}
+
+	sub := ""
+	if req != nil {
+		sub = req.GetSub()
+	}
+	fp := authz.TokenFingerprint(sub)
+	if sub == "" || len(sub) > authz.MaxSubLen {
+		authLogWarn("record grpc putrecord: invalid sub",
+			zap.String("outcome", "invalid"))
+		return nil, recordInvalidRequest
+	}
+
+	if svc.Store == nil {
+		authLogWarn("record grpc putrecord: store unavailable",
+			zap.String("sub_fingerprint", fp),
+			zap.String("outcome", "unavailable"))
+		return nil, recordUnavailable
+	}
+
+	if svc.GlobalLimiter != nil && !svc.GlobalLimiter.Allow("global") {
+		authLogWarn("record grpc putrecord: rate limited",
+			zap.String("sub_fingerprint", fp),
+			zap.String("outcome", "rate-limited"))
+		return nil, recordRateDenied
+	}
+	if svc.SubLimiter != nil && !svc.SubLimiter.Allow("sub:"+fp) {
+		authLogWarn("record grpc putrecord: rate limited",
+			zap.String("sub_fingerprint", fp),
+			zap.String("outcome", "rate-limited"))
+		return nil, recordRateDenied
+	}
+
+	rec := authz.OpaqueRecord{
+		Sub:    sub,
+		Record: req.GetRecord(),
+	}
+	// Derive tenant via membership lookup (same path as GetRecord).
+	tenantID, _, tenErr := authz.DeriveTenancy(ctx, sub, svc.Repo)
+	switch {
+	case tenErr == nil:
+		uid, parseErr := uuid.Parse(tenantID)
+		if parseErr != nil {
+			authLogWarn("record grpc putrecord: invalid tenant UUID",
+				zap.String("sub_fingerprint", fp),
+				zap.String("outcome", "invalid"))
+			return nil, recordInvalidRequest
+		}
+		rec.TenantID = &uid
+	case errors.Is(tenErr, authz.ErrNoTenancy):
+		// B1 / tenant-less record: tenant remains nil.
+	default:
+		authLogWarn("record grpc putrecord: tenancy derivation unavailable",
+			zap.String("sub_fingerprint", fp),
+			zap.String("outcome", "unavailable"))
+		return nil, recordUnavailable
+	}
+
+	if err := svc.Store.PutRecord(ctx, rec); err != nil {
+		authLogWarn("record grpc putrecord: store write failed",
+			zap.String("sub_fingerprint", fp),
+			zap.String("outcome", "unavailable"))
+		return nil, recordUnavailable
+	}
+
+	authLogInfo("record grpc putrecord",
+		zap.String("sub_fingerprint", fp),
+		zap.String("tenant", func() string {
+			if rec.TenantID != nil {
+				return rec.TenantID.String()
+			}
+			return "b1"
+		}()),
+		zap.String("outcome", "ok"),
+		zap.Int64("latency_ms", time.Since(start).Milliseconds()))
+	return &signalv1.PutRecordResponse{}, nil
 }
 
 // ---------------------------------------------------------------------------
