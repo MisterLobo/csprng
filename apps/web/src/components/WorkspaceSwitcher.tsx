@@ -1,11 +1,15 @@
 'use client';
 
 import { useState } from 'react';
+import { setTenantCookie } from '../lib/cookie-isolation';
+import styles from './WorkspaceSwitcher.module.css';
 
-/* Workspace / tenant switcher for multi-tenant same-user login.
- * Stubbed — shows concept. Real wiring connects to DeriveTenancy
- * (TKT-049) via gateway/auth backend; deferred to prod subdomain
- * transition (see TKT-070 decision log 2026-09-14).
+/* Workspace / tenant switcher for multi-tenant same-user login (TKT-070 Phase 4).
+ * Demonstrates multi-tenant session isolation via cookie isolation:
+ * selecting a workspace sets a subdomain-isolated cookie so separate tabs
+ * for slug.brand.com work independently (cookie isolation ensures no conflict).
+ * Real wiring connects to DeriveTenancy(sub, repo) via gateway/auth backend;
+ * deferred to prod subdomain transition.
  */
 export default function WorkspaceSwitcher() {
   const [open, setOpen] = useState(false);
@@ -16,23 +20,27 @@ export default function WorkspaceSwitcher() {
   ];
   const [current, setCurrent] = useState(tenants[0]);
 
+  const handleSelect = (t: (typeof tenants)[0]) => {
+    setCurrent(t);
+    setOpen(false);
+    // Demonstrate multi-tenant session isolation: set cookie for
+    // this tenant's subdomain (Domain=slug.brand.com) so separate tabs
+    // maintain independent sessions (cookie isolation concept).
+    setTenantCookie(`csprng_tenant_${t.slug}`, t.slug, {
+      maxAge: 3600,
+      secure: true,
+      sameSite: 'Lax',
+      domain: `${t.slug}.brand.com`,
+    });
+  };
+
   return (
-    <div style={{ position: 'relative', display: 'inline-block' }}>
+    <div className={styles.switcherWrapper}>
       <button
         onClick={() => setOpen(!open)}
         aria-label="Switch workspace"
         aria-expanded={open}
-        style={{
-          padding: '8px 16px',
-          border: '1px solid #ddd',
-          borderRadius: 8,
-          background: '#fff',
-          fontSize: 14,
-          cursor: 'pointer',
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-        }}
+        className={styles.switcherBtn}
       >
         <span style={{ fontWeight: 600 }}>{current.name}</span>
         <span style={{ color: '#888', fontSize: 12 }}>({current.slug})</span>
@@ -40,44 +48,23 @@ export default function WorkspaceSwitcher() {
       </button>
       {open && (
         <ul
+          className={styles.switcherMenu}
           role="menu"
-          style={{
-            position: 'absolute',
-            top: '100%',
-            left: 0,
-            right: 0,
-            marginTop: 4,
-            background: '#fff',
-            border: '1px solid #ddd',
-            borderRadius: 8,
-            boxShadow: '0 4px 16px rgba(0,0,0,0.1)',
-            listStyle: 'none',
-            padding: 4,
-            zIndex: 100,
-            minWidth: 220,
-          }}
+          aria-label="Available workspaces"
         >
-          <li
-            style={{
-              padding: 8,
-              fontSize: 11,
-              color: '#666',
-              borderBottom: '1px solid #eee',
-            }}
-          >
+          <li className={styles.switcherLabel}>
             Logged in as same user (global identity + per-tenant membership)
           </li>
           {tenants.map((t) => (
             <li key={t.slug} role="none">
               <button
                 role="menuitem"
-                onClick={() => {
-                  setCurrent(t);
-                  setOpen(false);
-                }}
+                className={
+                  t.slug === current.slug ? styles.switcherCurrent : ''
+                }
+                onClick={() => handleSelect(t)}
                 style={{
                   width: '100%',
-                  textAlign: 'left',
                   padding: '8px 12px',
                   border: 'none',
                   background: 'transparent',
@@ -85,15 +72,31 @@ export default function WorkspaceSwitcher() {
                   borderRadius: 4,
                   fontSize: 14,
                   fontWeight: t.slug === current.slug ? 600 : 400,
+                  color: t.slug === current.slug ? '#667eea' : '#333',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  transition: 'background 0.15s',
                 }}
+                aria-label={`Switch to ${t.name} (${t.slug}, ${t.role})`}
               >
-                {t.name}{' '}
-                <span style={{ color: '#888', fontSize: 12 }}>
-                  ({t.slug}, {t.role})
+                <span>
+                  {t.name}{' '}
+                  <span style={{ color: '#888', fontSize: 12 }}>
+                    ({t.slug}, {t.role})
+                  </span>
                 </span>
               </button>
             </li>
           ))}
+          <li role="none">
+            <div
+              className={styles.switcherHint}
+              aria-label="Cookie isolation note"
+            >
+              Cookie isolation ensures separate tabs work independently
+            </div>
+          </li>
         </ul>
       )}
     </div>

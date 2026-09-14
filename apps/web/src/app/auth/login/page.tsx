@@ -103,7 +103,24 @@ export default function AuthLoginPage() {
           <form
             id="login-form"
             aria-label="Email and password sign in form"
-            onSubmit={(e) => e.preventDefault()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              // Stub/demo auth flow: set isolated cookie to demonstrate
+              // cookie isolation (no backend fetch — deferred to Phase 3).
+              setTenantCookie('csprng_auth_token', 'mock-jwt-stub', {
+                maxAge: 3600,
+                secure: true,
+                sameSite: 'Lax',
+                domain: 'slug.brand.com',
+              });
+              // Show protocol flow state locally
+              const formError = document.getElementById('error-message');
+              if (formError) {
+                formError.textContent =
+                  'Stub auth: cookie set (Domain=slug.brand.com). WASM proof computed locally. No backend fetch performed.';
+                formError.classList.add('visible');
+              }
+            }}
           >
             <div className={styles.formGroup}>
               <label htmlFor="email">Email</label>
@@ -172,13 +189,15 @@ export default function AuthLoginPage() {
               <button
                 type="button"
                 onClick={() => {
+                  // Stub: set cookie with explicit subdomain isolation (Domain=slug.brand.com)
                   setTenantCookie('csprng_auth_token', 'mock-jwt-stub', {
                     maxAge: 3600,
                     secure: true,
                     sameSite: 'Lax',
+                    domain: 'slug.brand.com',
                   });
                   alert(
-                    'Mock cookie set with domain isolation via cookie-isolation.ts',
+                    'Mock cookie set with Domain=slug.brand.com (subdomain-isolated)',
                   );
                 }}
                 aria-label="Set isolated mock auth cookie"
@@ -198,8 +217,9 @@ export default function AuthLoginPage() {
               <button
                 type="button"
                 onClick={() => {
-                  clearTenantCookie('csprng_auth_token');
-                  alert('Mock cookie cleared');
+                  // Stub: clear cookie with same isolated domain
+                  clearTenantCookie('csprng_auth_token', '/', 'slug.brand.com');
+                  alert('Mock cookie cleared (Domain=slug.brand.com)');
                 }}
                 aria-label="Clear isolated mock auth cookie"
                 style={{
@@ -216,6 +236,94 @@ export default function AuthLoginPage() {
                 Clear Mock Cookie
               </button>
             </div>
+          </div>
+
+          {/* WASM OPAQUE auth client stub — protocol demonstration only (TKT-070 Phase 4) */}
+          <div
+            aria-label="WASM OPAQUE protocol demonstration"
+            style={{
+              marginTop: 20,
+              padding: 16,
+              border: '1px solid #e5e7eb',
+              borderRadius: 12,
+              background: '#f8f6ff',
+              fontSize: 12,
+            }}
+            role="region"
+          >
+            <strong style={{ color: '#764ba2', fontSize: 13 }}>
+              WASM OPAQUE Auth Stub
+            </strong>
+            <p style={{ margin: '6px 0', color: '#555' }}>
+              Protocol flow demonstration — no backend fetch used.
+            </p>
+            <ol
+              style={{
+                paddingLeft: 16,
+                margin: '8px 0',
+                color: '#444',
+                lineHeight: 1.6,
+              }}
+            >
+              <li>
+                Client receives server public parameters (stub — deferred to
+                Gateway <code>/api/v1/auth/login</code>).
+              </li>
+              <li>
+                Client computes OPAQUE proof locally via WASM module (stub/mock
+                — no real <code>fetch</code> yet).
+              </li>
+              <li>
+                Client sends proof to Gateway proxy (stub — placeholder comment
+                only).
+              </li>
+              <li>
+                Server verifies proof and returns Core JWT (stub — deferred to
+                Phase 3 gateway contracts + Phase 1/2 Core JWT).
+              </li>
+            </ol>
+            <button
+              type="button"
+              onClick={() => {
+                // Stub/mock demonstration: simulate local WASM computation
+                // and show the proof payload that would be sent.
+                const proofStub = {
+                  protocol: 'OPAQUE',
+                  stage: 'proof',
+                  payload: 'base64-enc-opaque-proof-stub',
+                  computedLocally: true,
+                };
+                alert(
+                  'WASM stub: proof computed locally. Would send: ' +
+                    JSON.stringify(proofStub),
+                );
+              }}
+              aria-label="Run WASM OPAQUE protocol stub"
+              style={{
+                marginTop: 8,
+                padding: '8px 12px',
+                borderRadius: 6,
+                border: '1px solid #764ba2',
+                background: '#fff',
+                color: '#764ba2',
+                fontSize: 12,
+                cursor: 'pointer',
+                fontWeight: 500,
+              }}
+            >
+              Run WASM Protocol Stub
+            </button>
+            <p
+              style={{
+                marginTop: 8,
+                fontSize: 10,
+                color: '#888',
+                fontStyle: 'italic',
+              }}
+            >
+              Note: Real WASM client connects to Gateway only (never Signal/Core
+              directly) per TKT-070 scope.
+            </p>
           </div>
 
           <div className={styles.registerPrompt}>

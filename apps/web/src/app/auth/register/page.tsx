@@ -68,7 +68,21 @@ export default function AuthRegisterPage() {
           </div>
           <form
             aria-label="Registration form"
-            onSubmit={(e) => e.preventDefault()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              // Stub/demo auth flow: set isolated cookie to demonstrate
+              // cookie isolation (no backend fetch — deferred to Phase 3).
+              setTenantCookie('csprng_auth_token', 'mock-register-stub', {
+                maxAge: 3600,
+                secure: true,
+                sameSite: 'Lax',
+                domain: 'slug.brand.com',
+              });
+              // Show protocol flow state locally (stub — no backend fetch)
+              alert(
+                'Stub auth: cookie set (Domain=slug.brand.com). Registration deferred to Phase 3 gateway wiring.',
+              );
+            }}
           >
             <div className={styles.formGroup}>
               <label htmlFor="fullName">Full name</label>
@@ -138,12 +152,14 @@ export default function AuthRegisterPage() {
               <button
                 type="button"
                 onClick={() => {
+                  // Stub: set cookie with explicit subdomain isolation
                   setTenantCookie('csprng_auth_token', 'mock-register-stub', {
                     maxAge: 3600,
                     secure: true,
                     sameSite: 'Lax',
+                    domain: 'slug.brand.com',
                   });
-                  alert('Mock cookie set with domain isolation');
+                  alert('Mock cookie set with Domain=slug.brand.com');
                 }}
                 aria-label="Set isolated mock cookie on register"
                 style={{
@@ -162,8 +178,9 @@ export default function AuthRegisterPage() {
               <button
                 type="button"
                 onClick={() => {
-                  clearTenantCookie('csprng_auth_token');
-                  alert('Mock cookie cleared');
+                  // Stub: clear cookie with same isolated domain
+                  clearTenantCookie('csprng_auth_token', '/', 'slug.brand.com');
+                  alert('Mock cookie cleared (Domain=slug.brand.com)');
                 }}
                 aria-label="Clear isolated mock cookie on register"
                 style={{
@@ -180,6 +197,89 @@ export default function AuthRegisterPage() {
                 Clear Mock Cookie
               </button>
             </div>
+          </div>
+
+          {/* WASM OPAQUE auth client stub — protocol demonstration only (TKT-070 Phase 4) */}
+          <div
+            aria-label="WASM OPAQUE protocol demonstration"
+            style={{
+              marginTop: 20,
+              padding: 16,
+              border: '1px solid #e5e7eb',
+              borderRadius: 12,
+              background: '#f8f6ff',
+              fontSize: 12,
+            }}
+            role="region"
+          >
+            <strong style={{ color: '#764ba2', fontSize: 13 }}>
+              WASM OPAQUE Auth Stub
+            </strong>
+            <p style={{ margin: '6px 0', color: '#555' }}>
+              Protocol flow demonstration — no backend fetch used.
+            </p>
+            <ol
+              style={{
+                paddingLeft: 16,
+                margin: '8px 0',
+                color: '#444',
+                lineHeight: 1.6,
+              }}
+            >
+              <li>
+                Client receives server public salt/params (stub — deferred to
+                Gateway).
+              </li>
+              <li>
+                Client computes proof locally via WASM (stub/mock — no real{' '}
+                <code>fetch</code> yet).
+              </li>
+              <li>
+                Proof sent to Gateway <code>/api/v1/auth/login</code> (stub —
+                placeholder comment only).
+              </li>
+              <li>Server verifies; JWT returned (stub — deferred).</li>
+            </ol>
+            <button
+              type="button"
+              onClick={() => {
+                const proofStub = {
+                  protocol: 'OPAQUE',
+                  stage: 'proof',
+                  payload: 'base64-enc-opaque-proof-stub',
+                  computedLocally: true,
+                };
+                alert(
+                  'WASM stub: proof computed locally. Would send: ' +
+                    JSON.stringify(proofStub),
+                );
+              }}
+              aria-label="Run WASM OPAQUE protocol stub"
+              style={{
+                marginTop: 8,
+                padding: '8px 12px',
+                borderRadius: 6,
+                border: '1px solid #764ba2',
+                background: '#fff',
+                color: '#764ba2',
+                fontSize: 12,
+                cursor: 'pointer',
+                fontWeight: 500,
+              }}
+            >
+              Run WASM Protocol Stub
+            </button>
+            <p
+              style={{
+                marginTop: 8,
+                fontSize: 10,
+                color: '#888',
+                fontStyle: 'italic',
+              }}
+            >
+              Note: WASM client connects to Gateway only (never Signal/Core
+              directly) per TKT-070.
+            </p>
           </div>
 
           <div className={styles.registerPrompt}>

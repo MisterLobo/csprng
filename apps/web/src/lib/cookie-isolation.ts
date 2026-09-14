@@ -19,12 +19,18 @@ export function setTenantCookie(
     path?: string;
     secure?: boolean;
     sameSite?: 'Strict' | 'Lax' | 'None';
+    domain?: string; // Explicit subdomain isolation: e.g., 'slug.brand.com'
   },
 ): void {
   const currentHost =
     typeof window !== 'undefined' ? window.location.hostname : '';
-  // Domain isolation: cookie applies only to this subdomain, not parent domain
-  const domainPart = currentHost.includes('.') ? currentHost : undefined;
+  // Domain isolation: cookie applies only to this subdomain (slug.brand.com),
+  // not the parent domain. Explicit domain overrides derived host.
+  const domainPart = options?.domain
+    ? options.domain
+    : currentHost.includes('.')
+      ? currentHost
+      : undefined;
   const cookieStr = [
     `${name}=${encodeURIComponent(value)}`,
     `Path=${options?.path ?? '/'}`,
@@ -39,8 +45,17 @@ export function setTenantCookie(
   document.cookie = cookieStr;
 }
 
-export function clearTenantCookie(name: string, path?: string): void {
+export function clearTenantCookie(
+  name: string,
+  path?: string,
+  domain?: string,
+): void {
   const currentHost =
     typeof window !== 'undefined' ? window.location.hostname : '';
-  document.cookie = `${name}=; Path=${path ?? '/'}; Domain=${currentHost}; Max-Age=0; Secure; SameSite=Lax; HttpOnly`;
+  const domainPart = domain
+    ? domain
+    : currentHost.includes('.')
+      ? currentHost
+      : undefined;
+  document.cookie = `${name}=; Path=${path ?? '/'}; Domain=${domainPart ?? currentHost}; Max-Age=0; Secure; SameSite=Lax; HttpOnly`;
 }
