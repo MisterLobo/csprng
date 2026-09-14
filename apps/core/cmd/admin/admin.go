@@ -100,7 +100,9 @@ Usage:
 func runAdminKeyList(cmd *cobra.Command, args []string) {
 	fmt.Println("listing keys in OpenBao...")
 
-	openbaoAddr := config.GetEnv("OPENBAO_ADDR", "http://openbao.csprng.svc:8200")
+	// NOTE: the in-cluster OpenBao service serves the same TLS-only listener
+	// as dev (8200 is HTTPS) — plaintext http:// dies as EOF (TKT-089).
+	openbaoAddr := config.GetEnv("OPENBAO_ADDR", "https://openbao.csprng.svc:8200")
 	url := openbaoAddr + "/v1/secret/metadata?list=true"
 
 	req, err := newHTTPRequest("GET", url, nil)

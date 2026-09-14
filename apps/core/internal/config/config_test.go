@@ -43,4 +43,13 @@ func TestLoadConfigDefaults(t *testing.T) {
 	require.Equal(t, "development", cfg.Env)
 	require.Equal(t, "info", cfg.LogLevel)
 	require.False(t, cfg.Debug)
+	// TKT-089: 8200 is TLS-only — the default must be https (plaintext dies as EOF).
+	require.Equal(t, "https://localhost:8200", cfg.OpenBaoAddr)
+}
+
+func TestLoadConfigOpenBaoAddrOverride(t *testing.T) {
+	// An explicit OPENBAO_ADDR (e.g. in-cluster service address) still wins.
+	t.Setenv("OPENBAO_ADDR", "https://openbao.csprng.svc:8200")
+	cfg := LoadConfig()
+	require.Equal(t, "https://openbao.csprng.svc:8200", cfg.OpenBaoAddr)
 }

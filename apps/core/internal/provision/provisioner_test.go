@@ -752,3 +752,53 @@ func TestProvisionOpenBaoTransitBadCACertIsError(t *testing.T) {
 		t.Error("expected error for unreadable OPENBAO_CACERT")
 	}
 }
+
+// ---------------------------------------------------------------------------
+// TKT-089 https scheme preservation (httptest TLS only, no live OpenBao)
+// ---------------------------------------------------------------------------
+
+// TestProvisionOpenBaoTransitHTTPSPreservedEndToEnd pins the TKT-089 fix:
+// an https:// addr must reach the mount, key-check, and key-create URLs
+// over TLS. Every request must arrive on a TLS connection (r.TLS != nil —
+// a plaintext http:// addr against the TLS-only listener dies as EOF) and
+// the full create path (mount 204, key GET 404, key POST 200) must succeed.
+func TestProvisionOpenBaoTransitHTTPSPreservedEndToEnd(t *testing.T) {
+	t.Setenv("OPENBAO_TOKEN", "test-token")
+	var calls []string
+	var plaintext int
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		if r.TLS == nil {
+			plaintext++
+		}
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/v1/sys/mounts/"):
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodGet:
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv("OPENBAO_CACERT", writeTestCAFile(t, srv))
+	if err := provisionOpenBaoTransit(srv.URL, "acme"); err != nil {
+		t.Fatalf("https mount/check/create flow should succeed: %v", err)
+	}
+	if !strings.HasPrefix(srv.URL, "https://") {
+		t.Fatalf("test server URL should carry the https scheme, got %q", srv.URL)
+	}
+	want := []string{"POST /v1/sys/mounts/acme", "GET /v1/acme/transit/keys/acme", "POST /v1/acme/transit/keys/acme"}
+	if len(calls) != len(want) {
+		t.Fatalf("calls = %v, want %v", calls, want)
+	}
+	for i := range want {
+		if calls[i] != want[i] {
+			t.Fatalf("calls = %v, want %v", calls, want)
+		}
+	}
+	if plaintext != 0 {
+		t.Errorf("all %d requests must arrive over TLS, %d arrived plaintext", len(calls), plaintext)
+	}
+}

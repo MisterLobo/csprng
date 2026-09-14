@@ -29,7 +29,9 @@ func LoadConfig() *Config {
 		Env:           GetEnv("ENV", "development"),
 		DatabaseURL:   GetEnv("DATABASE_URL", "postgres://csprng:csprng@localhost:5432/csprng?sslmode=require&standard_conforming_strings=on&client_encoding=UTF8"),
 		NATSURL:       GetEnv("NATS_URL", "nats://localhost:4222"),
-		OpenBaoAddr:   GetEnv("OPENBAO_ADDR", "http://localhost:8200"),
+		// NOTE: 8200 is TLS-only (dev OpenBao serves HTTPS with no
+		// tls_disable) — a plaintext http:// default dies as EOF (TKT-089).
+		OpenBaoAddr:   GetEnv("OPENBAO_ADDR", "https://localhost:8200"),
 		ValkeyAddr:    GetEnv("VALKEY_ADDR", "localhost:6379"),
 		// TemporalAddr names the Temporal frontend namespace gRPC API
 		// (:7233). NOTE: 8443 is the temporal WEB UI (HTTPS) — it speaks

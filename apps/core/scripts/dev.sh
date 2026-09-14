@@ -33,7 +33,8 @@ Run csprng-core via air live-reload (CWD apps/core).
 Env (localhost defaults, override by exporting before running):
   DATABASE_URL=postgres://csprng:csprng@localhost:5432/csprng
   NATS_URL=nats://localhost:4222
-  OPENBAO_ADDR=http://localhost:8200
+  OPENBAO_ADDR=https://localhost:8200
+  OPENBAO_CACERT=<repo>/infrastructure/certs/dev-ca.crt (absolute via APP_DIR)
   VALKEY_ADDR=localhost:6379
   OTEL_EXPORTER_OTLP_ENDPOINT=localhost:4317 (scheme-less, see note below)
   OTEL_SERVICE_NAME=csprng-core
@@ -71,7 +72,15 @@ esac
 # --- Shared env defaults (localhost port-forwards; override via environment) ---
 : "${DATABASE_URL:=postgres://csprng:csprng@localhost:5432/csprng}"
 : "${NATS_URL:=nats://localhost:4222}"
-: "${OPENBAO_ADDR:=http://localhost:8200}"
+# NOTE: 8200 is TLS-only (dev OpenBao serves HTTPS with no tls_disable) —
+# plaintext http:// dies as EOF (TKT-089). OPENBAO_CACERT soft-defaults to
+# the repo dev CA (dev-ca.crt, CN=csprng-dev-CA — NOT openbao-ca.crt, a
+# different self-signed CN=Vault Dev CA decoy) and deliberately does NOT
+# hard-fail when momentarily absent: infrastructure/certs regenerates on
+# setup reruns, so a missing file warns and continues; OpenBao TLS calls
+# then fail at handshake time until certs exist.
+: "${OPENBAO_ADDR:=https://localhost:8200}"
+: "${OPENBAO_CACERT:=$REPO_ROOT/infrastructure/certs/dev-ca.crt}"
 : "${VALKEY_ADDR:=localhost:6379}"
 # NOTE: OTEL endpoint must stay scheme-less (host:port) — server.go uses
 # otlptracegrpc WithEndpoint, which does not accept a URL scheme.
@@ -79,9 +88,13 @@ esac
 : "${OTEL_SERVICE_NAME:=csprng-core}"
 : "${PORT:=8080}"
 : "${GRPC_PORT:=50051}"
-export DATABASE_URL NATS_URL OPENBAO_ADDR VALKEY_ADDR
+export DATABASE_URL NATS_URL OPENBAO_ADDR OPENBAO_CACERT VALKEY_ADDR
 export OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
 export PORT GRPC_PORT
+
+if [ ! -f "$OPENBAO_CACERT" ]; then
+  printf 'dev.sh [core]: warning: OPENBAO_CACERT %q not present (certs regenerate on setup reruns) — continuing; OpenBao TLS will fail until certs exist.\n' "$OPENBAO_CACERT" >&2
+fi
 
 # --- Prerequisite check (best-effort version, hard fail on missing binary) ---
 if ! command -v go >/dev/null 2>&1; then
