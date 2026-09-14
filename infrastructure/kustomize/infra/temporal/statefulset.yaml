@@ -81,6 +81,24 @@ spec:
               memory: 256Mi
             limits:
               memory: 512Mi
+          # TKT-087 item 4: gRPC readiness signal on the 7233 namespace API.
+          # TCP socket against the frontend gRPC listener — deliberately L4,
+          # NOT the web-UI HTTP probe (temporal-web deployment-web.yaml
+          # already covers UI `/` on 8080/8443). Readiness (not liveness):
+          # an unready pod is removed from the `temporal:7233` endpoints so
+          # clients stop dialing a server that is not yet accepting RPCs,
+          # without triggering restart loops during slow schema loads.
+          # TLS-agnostic by design: TCP accept succeeds whether the frontend
+          # serves plaintext (live today) or TLS later; full namespace-RPC
+          # semantics are gated by the namespace-setup job's tctl check.
+          readinessProbe:
+            tcpSocket:
+              port: grpc
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 5
+            successThreshold: 1
+            failureThreshold: 3
           volumeMounts:
             - name: temporal-tls
               mountPath: /tls
