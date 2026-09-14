@@ -126,6 +126,10 @@ message FinishLoginResponse {
 service OpaqueRecordService {
   // Narrow read: `sub` in, record bytes out.
   rpc GetRecord(GetRecordRequest) returns (GetRecordResponse);
+
+  // Narrow write: `sub` + record bytes in; upserts (re-enrollment
+  // overwrites intentionally — latest upload wins per contract).
+  rpc PutRecord(PutRecordRequest) returns (PutRecordResponse);
 }
 
 message GetRecordRequest {
@@ -139,3 +143,10 @@ message GetRecordResponse {
   // False for unknown `sub` (never an error code — see contract above).
   bool found = 2;
 }
+
+message PutRecordRequest {
+  string sub = 1;
+  bytes record = 2;
+}
+
+message PutRecordResponse {}
