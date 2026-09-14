@@ -240,3 +240,171 @@ func TestSubjectContinuationPreservesExactlyOnce(t *testing.T) {
 		t.Fatalf("bound create = %v, want forbidden", err)
 	}
 }
+
+// TestAdoptionOnMutatingEndpoints pins the TKT-088 follow-up: a
+// fallback-authorized JTI is bound onto the continued row by
+// mutating endpoints, so subsequent requests take the fast bound
+// path and per-JTI audit stays granular.
+func TestAdoptionOnMutatingEndpoints(t *testing.T) {
+	ctx := context.Background()
+
+	// reuseCreateAs proves the registry-side binding: a NEW session
+	// struct with the same JTI (as re-validation would build) must
+	// fail create with the frozen bound-elsewhere vocabulary.
+	reuseCreateAs := func(t *testing.T, f *testFixture, sub, jti string) error {
+		t.Helper()
+		_, _, err := f.svc.CreateTenant(ctx, freshSess(sub, jti),
+			CreateTenantRequest{Name: "Other", Slug: "other-slug", AdminEmail: "admin@acme.test"}, "")
+		return err
+	}
+	assertBoundElsewhere := func(t *testing.T, err error) {
+		t.Helper()
+		if codeOfErr(t, err) != CodeForbidden {
+			t.Fatalf("got %v, want forbidden", err)
+		}
+		if je := AsJourneyError(err); je == nil || je.Message != "credential already bound to another tenant" || je.HTTPStatus != 403 {
+			t.Fatalf("got %+v, want frozen bind vocabulary/403", je)
+		}
+	}
+
+	t.Run("patch adopts the presenting JTI", func(t *testing.T) {
+		f := newFixture()
+		id := createWizardAs(t, f, "acme", "user-1", "jti-founder-1")
+		fresh := freshSess("user-1", "jti-fresh-1")
+		name := "Acme Two"
+		if _, err := f.svc.PatchTenant(ctx, fresh, "acme", PatchTenantInput{
+			PatchTenantRequest: PatchTenantRequest{Name: &name},
+		}); err != nil {
+			t.Fatalf("patch = %v", err)
+		}
+		if fresh.BoundTenantID != id {
+			t.Fatalf("adopted session BoundTenantID = %q, want %q", fresh.BoundTenantID, id)
+		}
+		// Same object now takes the bound path …
+		if _, err := f.svc.GetTenant(ctx, fresh, "acme"); err != nil {
+			t.Fatalf("post-adopt bound read = %v", err)
+		}
+		// … and the registry agrees (re-validated shape denied create).
+		assertBoundElsewhere(t, reuseCreateAs(t, f, "user-1", "jti-fresh-1"))
+	})
+
+	t.Run("complete adopts the presenting JTI", func(t *testing.T) {
+		f := newFixture()
+		id := createWizardAs(t, f, "acme", "user-1", "jti-founder-1")
+		fresh := freshSess("user-1", "jti-fresh-1")
+		if _, _, err := f.svc.CompleteTenant(ctx, fresh, "acme", ""); err != nil {
+			t.Fatalf("complete = %v", err)
+		}
+		if fresh.BoundTenantID != id {
+			t.Fatalf("adopted session BoundTenantID = %q, want %q", fresh.BoundTenantID, id)
+		}
+		assertBoundElsewhere(t, reuseCreateAs(t, f, "user-1", "jti-fresh-1"))
+	})
+
+	t.Run("retry adopts the presenting JTI", func(t *testing.T) {
+		f := newFixture()
+		id := createWizardAs(t, f, "acme", "user-1", "jti-founder-1")
+		row, _ := f.tn.FindByID(ctx, id)
+		row.Status = StatusProvisioningFailed
+		_ = f.tn.Update(ctx, row)
+		fresh := freshSess("user-1", "jti-fresh-1")
+		if _, _, err := f.svc.RetryTenant(ctx, fresh, "acme", ""); err != nil {
+			t.Fatalf("retry = %v", err)
+		}
+		if fresh.BoundTenantID != id {
+			t.Fatalf("adopted session BoundTenantID = %q, want %q", fresh.BoundTenantID, id)
+		}
+		assertBoundElsewhere(t, reuseCreateAs(t, f, "user-1", "jti-fresh-1"))
+	})
+
+	t.Run("invite adopts the presenting JTI", func(t *testing.T) {
+		f := newFixture()
+		id := createWizardAs(t, f, "acme", "user-1", "jti-founder-1")
+		fresh := freshSess("user-1", "jti-fresh-1")
+		if _, _, err := f.svc.CreateInvitation(ctx, fresh, "acme",
+			CreateInvitationRequest{Email: "a@adopt.test", Role: "c.provider"}, "k-adopt"); err != nil {
+			t.Fatalf("invite = %v", err)
+		}
+		if fresh.BoundTenantID != id {
+			t.Fatalf("adopted session BoundTenantID = %q, want %q", fresh.BoundTenantID, id)
+		}
+		assertBoundElsewhere(t, reuseCreateAs(t, f, "user-1", "jti-fresh-1"))
+	})
+
+	t.Run("reads never adopt", func(t *testing.T) {
+		f := newFixture()
+		createWizardAs(t, f, "acme", "user-1", "jti-founder-1")
+		fresh := freshSess("user-1", "jti-fresh-1")
+		if _, err := f.svc.GetTenant(ctx, fresh, "acme"); err != nil {
+			t.Fatalf("get = %v", err)
+		}
+		if _, err := f.svc.GetStatus(ctx, fresh, "acme"); err != nil {
+			t.Fatalf("status = %v", err)
+		}
+		if _, err := f.svc.ListInvitations(ctx, fresh, "acme"); err != nil {
+			t.Fatalf("list = %v", err)
+		}
+		if fresh.BoundTenantID != "" {
+			t.Fatalf("read adopted: BoundTenantID = %q, want empty", fresh.BoundTenantID)
+		}
+		// Create capacity intact after reads only.
+		out, status, err := f.svc.CreateTenant(ctx, fresh,
+			CreateTenantRequest{Name: "Second", Slug: "second", AdminEmail: "admin@acme.test"}, "")
+		if err != nil || status != 201 {
+			t.Fatalf("post-read create = %+v/%d/%v, want 201", out, status, err)
+		}
+	})
+
+	t.Run("JTI bound to a different tenant is denied the frozen vocabulary", func(t *testing.T) {
+		f := newFixture()
+		idA := createWizardAs(t, f, "row-a", "user-1", "jti-a")
+		createWizardAs(t, f, "row-b", "user-1", "jti-b")
+		// jti-b is bound to row B; presenting it (unbound struct, as a
+		// pre-adoption validation would build) against row A passes
+		// the fallback (same founder sub) but adoption must deny:
+		// one token yields at most one row.
+		presenting := freshSess("user-1", "jti-b")
+		name := "Hijack A"
+		_, err := f.svc.PatchTenant(ctx, presenting, "row-a", PatchTenantInput{
+			PatchTenantRequest: PatchTenantRequest{Name: &name},
+		})
+		assertBoundElsewhere(t, err)
+		// Deny precedes mutation: row A is untouched.
+		detail, err := f.svc.GetTenant(ctx, &authz.BootstrapSession{Subject: "user-1", JTI: "jti-a", BoundTenantID: idA}, "row-a")
+		if err != nil {
+			t.Fatalf("founder read of row A = %v", err)
+		}
+		if detail.Name != "Acme" {
+			t.Fatalf("row A name = %q, want untouched Acme", detail.Name)
+		}
+		// Reads still serve the same shape on fallback authority
+		// (no adopt → no deny): the read/mutate split is deliberate.
+		if _, err := f.svc.GetTenant(ctx, freshSess("user-1", "jti-b"), "row-a"); err != nil {
+			t.Fatalf("cross-tenant read = %v, want fallback allow", err)
+		}
+	})
+
+	t.Run("already-bound JTI on its own row is a no-op", func(t *testing.T) {
+		f := newFixture()
+		id := createWizardAs(t, f, "acme", "user-1", "jti-founder-1")
+		sess := &authz.BootstrapSession{Subject: "user-1", JTI: "jti-founder-1", BoundTenantID: id}
+		name := "Acme Bound"
+		if _, err := f.svc.PatchTenant(ctx, sess, "acme", PatchTenantInput{
+			PatchTenantRequest: PatchTenantRequest{Name: &name},
+		}); err != nil {
+			t.Fatalf("bound patch = %v", err)
+		}
+	})
+
+	t.Run("nil registry stays safe on mutating bound path", func(t *testing.T) {
+		f := newFixture()
+		id := createWizard(t, f, "acme")
+		f.svc.Registry = nil
+		name := "Acme Nil"
+		if _, err := f.svc.PatchTenant(ctx, boundSess(id), "acme", PatchTenantInput{
+			PatchTenantRequest: PatchTenantRequest{Name: &name},
+		}); err != nil {
+			t.Fatalf("nil-registry bound patch = %v", err)
+		}
+	})
+}

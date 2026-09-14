@@ -149,10 +149,12 @@ func (s *Service) authorizeCreate(sess *authz.BootstrapSession) error {
 // restart-amnesia gap: the mint Track is memory-only, so a
 // re-minted credential is a new unbound JTI that the JTI rule
 // below would 403 on the subject's own previous rows while the
-// stale row still locks the slug (409). The fallback is
-// read-only — it never rebinds the new JTI — so exactly-once
-// create semantics and the JTI-granular binding are untouched (see
-// the TKT-088 Decision log for the adopt-vs-read-only call).
+// stale row still locks the slug (409).
+//
+// The fallback itself never writes: reads stay on fallback
+// authority every request. Mutating endpoints adopt the presenting
+// JTI onto the row (see adoptContinuation) so continued credentials
+// graduate to the fast bound path with JTI-granular audit.
 func (s *Service) authorizeRow(sess *authz.BootstrapSession, tenantID string) error {
 	if sess == nil || sess.Subject == "" || sess.JTI == "" {
 		return &JourneyError{Code: CodeUnauthorized, Message: "bootstrap credential required", HTTPStatus: 401}
@@ -181,6 +183,52 @@ func (s *Service) bind(sess *authz.BootstrapSession, tenantID string) error {
 		fmt.Printf("[DEBUG] bind err: %v\n", err)
 		return &JourneyError{Code: CodeForbidden, Message: "credential already bound to another tenant", HTTPStatus: 403}
 	}
+	return nil
+}
+
+// adoptContinuation binds a fallback-authorized JTI to the row it
+// just continued (TKT-088 follow-up: the server re-binds the new
+// credential so subsequent requests hit the fast bound path and
+// per-JTI audit stays granular).
+//
+// Mutating row endpoints call it immediately after authorizeRow
+// succeeds; reads never do and stay side-effect-free. No
+// bootstrap.go change was needed: adopting a fresh JTI onto the
+// same tenant is plain BindTenant record creation (verified, not
+// duplicated).
+//
+//   - sess.BoundTenantID == tenantID: already on the bound path,
+//     no-op (as today).
+//   - sess.BoundTenantID == "": the fallback case — bind the
+//     presenting (JTI, sub) to this tenant and record it on the
+//     in-request session, matching what re-validation would
+//     report. Old JTI records are untouched (multi-JTI → one row
+//     for the same subject is permitted); subject-wide revocation
+//     at completion still ends everything.
+//   - sess.BoundTenantID != tenantID: unreachable (authorizeRow
+//     denies first); fail-closed deny.
+//   - Any BindTenant error denies with the frozen bind vocabulary
+//     (fail-closed call, see the Decision log): a JTI already
+//     bound elsewhere keeps one-token-one-row; revoked/mismatched
+//     records are deny signals observed after authorization, and
+//     proceeding on fallback authority would ignore them. This
+//     matches the create-path bind() collapse, so no code or
+//     message is added to the frozen set.
+func (s *Service) adoptContinuation(sess *authz.BootstrapSession, tenantID string) error {
+	if sess.BoundTenantID != "" {
+		if sess.BoundTenantID != tenantID {
+			return &JourneyError{Code: CodeForbidden, Message: "credential already bound to another tenant", HTTPStatus: 403}
+		}
+		return nil
+	}
+	if s.Registry == nil {
+		return nil
+	}
+	if err := s.Registry.BindTenant(sess.JTI, sess.Subject, tenantID); err != nil {
+		fmt.Printf("[DEBUG] adopt err: %v\n", err)
+		return &JourneyError{Code: CodeForbidden, Message: "credential already bound to another tenant", HTTPStatus: 403}
+	}
+	sess.BoundTenantID = tenantID
 	return nil
 }
 
@@ -348,6 +396,9 @@ func (s *Service) PatchTenant(ctx context.Context, sess *authz.BootstrapSession,
 	if err := s.authorizeRow(sess, t.ID); err != nil {
 		return empty, err
 	}
+	if err := s.adoptContinuation(sess, t.ID); err != nil {
+		return empty, err
+	}
 	if in.Slug != nil && *in.Slug != t.Slug {
 		if t.Status != StatusWizardInProgress {
 			return empty, &JourneyError{Code: CodeSlugLocked, Message: "slug is locked after wizard completion", HTTPStatus: 409}
@@ -483,6 +534,9 @@ func (s *Service) CompleteTenant(ctx context.Context, sess *authz.BootstrapSessi
 	if err := s.authorizeRow(sess, t.ID); err != nil {
 		return empty, 0, err
 	}
+	if err := s.adoptContinuation(sess, t.ID); err != nil {
+		return empty, 0, err
+	}
 	op := "complete:" + t.ID
 	var replayed CompleteTenantResponse
 	if hit, _, err := s.replay(ctx, op, idemKey, &replayed); err != nil {
@@ -531,6 +585,9 @@ func (s *Service) RetryTenant(ctx context.Context, sess *authz.BootstrapSession,
 		return empty, 0, &JourneyError{Code: CodeTenantNotFound, Message: "tenant not found", HTTPStatus: 404}
 	}
 	if err := s.authorizeRow(sess, t.ID); err != nil {
+		return empty, 0, err
+	}
+	if err := s.adoptContinuation(sess, t.ID); err != nil {
 		return empty, 0, err
 	}
 	if t.Status != StatusProvisioningFailed {
@@ -598,6 +655,9 @@ func (s *Service) CreateInvitation(ctx context.Context, sess *authz.BootstrapSes
 		return empty, 0, &JourneyError{Code: CodeTenantNotFound, Message: "tenant not found", HTTPStatus: 404}
 	}
 	if err := s.authorizeRow(sess, t.ID); err != nil {
+		return empty, 0, err
+	}
+	if err := s.adoptContinuation(sess, t.ID); err != nil {
 		return empty, 0, err
 	}
 	if !IsIssuableInviteRole(req.Role) {
