@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** backend, security
-- **Status:** in-progress
+- **Status:** done (corrected, gated, committed 2026-09-15; see Verification)
 - **Responsible agent:** backend-auth
 - **Created:** 2026-09-15
 - **Linked sessions:** `docs/sessions/2026-09-15.md`
@@ -55,12 +55,12 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 
 ## Acceptance criteria
 
-- [ ] Consumer signup via app slug yields users + `c.consumer` membership in resolved tid + servable record; login succeeds immediately after.
-- [ ] Independent signup yields `ind_` scope + individual-subscription shape + servable record (per TKT-098).
-- [ ] Org-provider signup without valid invite token attaches nowhere (invite-only holds; no-token → queue/reject per TKT-050 09-12 rule).
-- [ ] Unknown/inactive slug denied indistinguishably (no tenant-enumeration oracle).
-- [ ] Enrollment/login key parity (normalization both sides; mixed-case round-trip test).
-- [ ] `go test` green + `go vet` clean on touched packages; no new dependencies.
+- [x] Consumer signup via app slug yields users + `c.consumer` membership in resolved tid + servable record; login succeeds immediately after.
+- [x] Independent signup yields `ind_` scope + individual-subscription shape + servable record (per TKT-098). (Deterministic v5 scope per user; self-serve only, tokens ignored never consumed; Nil-scope bug fixed.)
+- [x] Org-provider signup without valid invite token attaches nowhere (invite-only holds; no-token → queue/reject per TKT-050 09-12 rule).
+- [x] Unknown/inactive slug denied indistinguishably (no tenant-enumeration oracle).
+- [x] Enrollment/login key parity (normalization both sides; mixed-case round-trip test). (TKT-100 residual closed.)
+- [x] `go test` green + `go vet` clean on touched packages; no new dependencies. (`internal/authz` full package green incl. corrected enrollment tests; vet + build clean; server-6 pre-existing unchanged.)
 
 ## Verification
 
@@ -75,9 +75,11 @@ backend-auth evidence (2026-09-15, `cwd apps/core`):
 
 Open for backend-testing/backend-qa sign-off + supervisor gate/close-out. No commit per instructions.
 
+Supervisor close-out 2026-09-15 (resume turn): correction applied per user steer (`InviteKind` deleted; `{TenantID never Nil, Role, Email}`; independent ignores tokens; Nil-scope fixed with `TestEnrollIndependentScopesDisjointPerUser` + `TestEnrollIndependentIgnoresToken`; entitlement-half tests removed). Gates re-run green (`go test ./internal/authz/...`, `go vet`, `go build` clean; server-6 pre-existing unchanged). Commit `803b24b` (`feat(core): enrollment writes scope, membership and record`, `Refs: TKT-102`) — 7 files scope-pure, no push. All ACs checked → ticket `done`. `InviteDirectory` Bun production wiring stays deferred to TKT-103.
+
 ## Risks / open questions
 
-- CORRECTION FLAG for owner (2026-09-15, user steer — not yet applied to code): `enrollment.go:143-147` (`AudienceIndependent` "platform-invited via an independent-creation token") and `:163-177` (`InviteKind` generalization + `InviteKindIndependentCreation`) encode the superseded model. Invites are B2-admin-issued and always tenant-attaching — no platform-issued entitlements. backend-auth to correct on next touch (collapse to tenant-attach only) before commit; tests encoding the entitlement half go with it.
+- CORRECTION APPLIED 2026-09-15 (user steer, landed in `803b24b`): `InviteKind` generalization deleted; entitlement is now `{TenantID (never Nil), Role, Email}`, B2-admin-issued, always tenant-attaching. Independent path ignores presented tokens; Nil-scope bug fixed (unconditional user-first creation). See Decision log.
 
 - Transactionality across users/membership/record stores (single DB transaction vs compensating saga — owner's decision with evidence).
 - Slug renames vs pinned app config (runbook line, not design problem).

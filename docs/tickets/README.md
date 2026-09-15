@@ -93,3 +93,6 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-098](TKT-098-model-glossary-docs.md)               | Independent model reference + product glossary                              | docs     | architecture, docs              | done        |
 | [TKT-099](TKT-099-noop-email-sender.md)                 | Noop email sender (console print) behind interface                          | feature  | backend                         | done        |
 | [TKT-100](TKT-100-email-sub-login.md)                   | Login broken: email forms vs UUID-only mint                                 | bugfix   | backend, security               | done        |
+| [TKT-101](TKT-101-customer-login-notfound.md)           | Regular user login fails at GetRecord not-found                             | bugfix   | backend, security               | in-progress |
+| [TKT-102](TKT-102-enrollment-completion.md)             | Enrollment: scope + membership + record per audience                        | feature  | backend, security               | done        |
+| [TKT-103](TKT-103-vertical-policy-approval.md)          | Vertical-keyed entry policy + approval workflow                             | feature  | backend, frontend               | open        |
