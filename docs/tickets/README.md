@@ -88,3 +88,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-093](TKT-093-marketplace-settlement-model.md)      | Marketplace settlement model design — tenant charge + provider compensation | docs     | architecture, backend, docs     | open        |
 | [TKT-094](TKT-094-valkey-health-tls.md)                 | Valkey health probe dials plaintext at TLS 6380 (AUTH EOF)                  | bugfix   | backend, devops                 | in-progress |
 | [TKT-095](TKT-095-certgen-idempotent.md)                | generate-certs.sh regenerates dev CA on every setup-local run               | bugfix   | devops, dx                      | done        |
+| [TKT-096](TKT-096-front-door-mockups.md)                | Product front door / main entrypoint mockups                                | feature  | frontend, ux, docs              | done        |
