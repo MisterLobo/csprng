@@ -21,6 +21,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"net"
 	"net/http"
@@ -191,12 +192,70 @@ func ValkeyChecker(addr string) HealthChecker {
 // Name implements HealthChecker.
 func (c valkeyChecker) Name() string { return "valkey" }
 
-// Check implements HealthChecker.
-func (c valkeyChecker) Check(ctx context.Context) error {
-	dialer := net.Dialer{Timeout: 3 * time.Second}
-	conn, err := dialer.DialContext(ctx, "tcp", c.addr)
+// valkeyPassword mirrors provision.valkeyPassword (TKT-091): explicit
+// VALKEY_PASSWORD wins (prod), then the password embedded in VALKEY_URL
+// (rediss://default:<pw>@host:port), then the dev-only default. Kept as
+// a duplicate — not shared — because the provision helpers are
+// unexported and exporting them would widen the provision API for a
+// single probe call site; the two copies are linked by this comment and
+// must stay in step (AUTH shape, precedence, dev default).
+func valkeyPassword() string {
+	if pw := strings.TrimSpace(os.Getenv("VALKEY_PASSWORD")); pw != "" {
+		return pw
+	}
+	if urlStr := strings.TrimSpace(os.Getenv("VALKEY_URL")); urlStr != "" {
+		if u, err := url.Parse(urlStr); err == nil && u.User != nil {
+			if pw, ok := u.User.Password(); ok && pw != "" {
+				return pw
+			}
+		}
+	}
+	return "valkey-dev-password"
+}
+
+// loadValkeyCACert mirrors provision.loadValkeyCACert fail-closed
+// semantics (TKT-091): unset/empty VALKEY_TLS_CA → nil pool (system
+// roots for prod); set-but-unreadable or invalid-PEM → actionable
+// error, never a silent plaintext/insecure fallback. Duplicated (not
+// shared) for the same reason as valkeyPassword above.
+func loadValkeyCACert() (*x509.CertPool, error) {
+	caPath := strings.TrimSpace(os.Getenv("VALKEY_TLS_CA"))
+	if caPath == "" {
+		return nil, nil
+	}
+	pem, err := os.ReadFile(caPath)
 	if err != nil {
-		return err
+		return nil, fmt.Errorf("VALKEY_TLS_CA: read %s: %w", caPath, err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("VALKEY_TLS_CA: no valid certificates in %s", caPath)
+	}
+	return pool, nil
+}
+
+// Check implements HealthChecker.
+//
+// TKT-094: the probe dials TLS (tls.DialWithDialer, empty ServerName so
+// the host is auto-filled from the dial address, same as the
+// provisioner) against the TLS port (ValkeyAddr defaults to
+// localhost:6380). There is no plaintext-6379 fallback by design: the
+// probe must prove the production path the provisioner uses, and a raw
+// RESP write at a TLS listener dies as EOF (the reported bug).
+func (c valkeyChecker) Check(ctx context.Context) error {
+	caPool, err := loadValkeyCACert()
+	if err != nil {
+		return fmt.Errorf("valkey: TLS CA (%w)", err)
+	}
+	tlsConfig := &tls.Config{}
+	if caPool != nil {
+		tlsConfig.RootCAs = caPool
+	}
+
+	dialer := net.Dialer{Timeout: 3 * time.Second}
+	conn, err := tls.DialWithDialer(&dialer, "tcp", c.addr, tlsConfig)
+	if err != nil {
+		return fmt.Errorf("valkey: TLS dial %s: %w", c.addr, err)
 	}
 	defer conn.Close()
 
@@ -208,29 +267,37 @@ func (c valkeyChecker) Check(ctx context.Context) error {
 		return err
 	}
 
-	// Auth if VALKEY_URL includes a password (dev Valkey requires AUTH).
-	valkeyURL := os.Getenv("VALKEY_URL")
-	if valkeyURL != "" {
-		if u, err := url.Parse(valkeyURL); err == nil && u.User != nil {
-			password, _ := u.User.Password()
-			if password != "" {
-				if _, err := conn.Write([]byte(fmt.Sprintf("*2\r\n$4\r\nAUTH\r\n$%d\r\n%s\r\n", len(password), password))); err != nil {
-				return err
-			}
-				authLine, authErr := bufio.NewReader(conn).ReadString('\n')
-				if authErr != nil || !strings.HasPrefix(authLine, "+OK") {
-					return fmt.Errorf("valkey: AUTH failed (%q)", authErr)
-				}
-			}
-		}
+	// One reader for the whole connection: separate bufio.Readers per
+	// command can strand buffered bytes and misattribute the next
+	// reply (the old code built a fresh reader for AUTH and PING).
+	reader := bufio.NewReader(conn)
+
+	// AUTH with the explicit `default` user (*3 AUTH default <pw>),
+	// same shape as provisionValkeyPrefix — the single-arg *2 form
+	// must not drift from the provision path.
+	pw := valkeyPassword()
+	if _, err := conn.Write([]byte(fmt.Sprintf("*3\r\n$4\r\nAUTH\r\n$7\r\ndefault\r\n$%d\r\n%s\r\n", len(pw), pw))); err != nil {
+		return fmt.Errorf("valkey: AUTH write: %w", err)
+	}
+	authLine, authErr := reader.ReadString('\n')
+	authReply := strings.TrimSpace(authLine)
+	if authErr != nil {
+		// Include the server reply line (if any) alongside the read
+		// error: on -WRONGPASS/-NOAUTH the actionable text is the
+		// reply, while a bare EOF means we spoke the wrong protocol
+		// (e.g. plaintext at a TLS listener).
+		return fmt.Errorf("valkey: AUTH failed (reply %q: %v)", authReply, authErr)
+	}
+	if !strings.HasPrefix(authReply, "+OK") {
+		return fmt.Errorf("valkey: AUTH failed (%q)", authReply)
 	}
 
 	if _, err := conn.Write([]byte("*1\r\n$4\r\nPING\r\n")); err != nil {
-		return err
+		return fmt.Errorf("valkey: PING write: %w", err)
 	}
-	line, err := bufio.NewReader(conn).ReadString('\n')
+	line, err := reader.ReadString('\n')
 	if err != nil {
-		return err
+		return fmt.Errorf("valkey: PING failed (reply %q: %v)", strings.TrimSpace(line), err)
 	}
 	if !strings.HasPrefix(line, "+PONG") {
 		return fmt.Errorf("valkey: unexpected PING reply %q", strings.TrimSpace(line))

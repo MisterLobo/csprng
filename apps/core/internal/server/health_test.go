@@ -148,47 +148,17 @@ func TestNATSCheckerAcceptsSchemeURL(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Valkey RESP fix (localhost fake server, no external network)
+// Valkey TLS probe (TKT-094)
+//
+// The probe now dials TLS unconditionally, so the old plaintext-TCP
+// fakes are obsolete (removed). Hermetic TLS+RESP coverage — AUTH→PING
+// order, AUTH wire shape, wrong-pass/NOAUTH/TLS-required taxonomy, CA
+// fail-closed, password precedence — lives in valkey_health_test.go
+// (self-signed cert generated in-test, no live infra).
 // ---------------------------------------------------------------------------
 
-// serveOneRESP accepts a single connection, drains the request,
-// writes reply, then closes. It returns the listener address.
-func serveOneRESP(t *testing.T, reply string) string {
-	t.Helper()
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = lis.Close() })
-	go func() {
-		conn, err := lis.Accept()
-		if err != nil {
-			return
-		}
-		defer conn.Close()
-		_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
-		buf := make([]byte, 256)
-		_, _ = conn.Read(buf)
-		_, _ = conn.Write([]byte(reply))
-	}()
-	return lis.Addr().String()
-}
-
-// TestValkeyCheckerRESPPing proves the Seam 1 fix: the probe
-// speaks RESP PING and accepts +PONG instead of issuing HTTP.
-func TestValkeyCheckerRESPPing(t *testing.T) {
-	addr := serveOneRESP(t, "+PONG\r\n")
-	require.NoError(t, ValkeyChecker(addr).Check(context.Background()))
-}
-
-// TestValkeyCheckerRejectsErrorReply pins the negative path: a
-// RESP error reply is a probe failure, not a silent ok.
-func TestValkeyCheckerRejectsErrorReply(t *testing.T) {
-	addr := serveOneRESP(t, "-ERR unknown command\r\n")
-	err := ValkeyChecker(addr).Check(context.Background())
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "unexpected PING reply")
-}
-
-// TestValkeyCheckerRefused pins the down-server path.
+// TestValkeyCheckerRefused pins the down-server path: a TLS dial to a
+// refused port is a probe failure.
 func TestValkeyCheckerRefused(t *testing.T) {
 	require.Error(t, ValkeyChecker("127.0.0.1:1").Check(context.Background()))
 }
