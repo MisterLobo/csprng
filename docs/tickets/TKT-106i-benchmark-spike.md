@@ -25,7 +25,7 @@ Two measurement tracks:
   - **Track 2 — End-to-end latency benchmark:** Measure full pipeline latency under normal conditions (no failures, normal load); measure per-stage latency (client PII filter, embedder, network: client→N→P, ANN retrieval, schedule filter, graph enrichment, rubric ranking, audit, delivery); verify 5-second threshold is met; measure under degraded conditions (ANN unavailable, graph unavailable, schedule unavailable) — verify graceful degradation preserves correctness; measure bundle load time (cold-start: first embed call after page load) vs warm start.
   - **Evidence format:** Every claim must include source link/reference (model version, dataset, measurement command, environment). Uncertain items tagged `verify`. No bare assertions.
 - Out of scope / non-goals:
-  - Implementation of the pipeline stages (TKT-106a-g) — this is measurement only
+  - Implementation of the pipeline stages (TKT-106a-g) — this is measurement only; Track 2 uses stub/minimal stage implementations (mock P, stub G, stub R) for timing measurement, not full production logic
   - Changing the cleanest-path decision (MIT embedder + embedding-similarity) — the benchmark validates it; replacement only if benchmark fails
   - Production deployment — this spike gates production
   - Voice/STT input surface (TKT-011 deferred)
@@ -47,7 +47,7 @@ Two measurement tracks:
 1. Set up staging environment (`docs/architecture/search-pipeline.md` architecture: Next.js web client, NestJS gateway, Python AI service with vLLM, Go core, Rust signal, Percona DB with pgvector + AGE).
 2. Measure cold-start: first embed call after page load (bundle load + WASM initialization).
 3. Measure warm pipeline: register → type NL → receive ranked results (full flow, no failures).
-4. Measure per-stage latency: client PII filter, embedder, network (N routing), ANN retrieval (P + pgvector), schedule filter (G), graph enrichment (R), rubric ranking (G), audit + delivery (G + N).
+4. Measure per-stage latency: client PII filter, embedder, network (N routing), ANN retrieval (P + pgvector stub — minimal pgvector query, not full production), schedule filter (G stub — minimal time-window check), graph enrichment (R stub — minimal graph traversal), rubric ranking (G stub), audit + delivery (G stub + N stub). **Note:** Track 2 uses stub/minimal stage implementations (not full TKT-106 production code) — the measurement is of the architecture's sequential timing pattern, not production logic correctness.
 5. Verify 5-second threshold: record if any test exceeds 5s; document which stage caused the delay.
 6. Measure degraded scenarios: ANN unavailable (lexical fallback), graph unavailable (rubric-only), schedule unavailable (degraded result).
 7. Document all measurements with environment details (machine specs, WASM engine version, browser version, network conditions, DB state).
@@ -65,7 +65,7 @@ Two measurement tracks:
 - [ ] Reference-phrase dictionary created (JSON, versioned) with 2-3 phrases per taxonomy category; source of taxonomy categories documented (cite `consumer-discovery.md` or `read.txt`)
 - [ ] Benchmark measurement script (`benchmark/intent_accuracy.py` or `benchmark/end_to_end_latency.ts`) exists; runs with `python -m pytest` or `npx jest` or equivalent; does NOT modify production code
 - [ ] Track 1 results: accuracy metrics (precision, recall, F1 per category, overall) measured at thresholds [0.35, 0.5, 0.7, 0.8]; false-positive rate; false-negative rate; benchmark environment documented
-- [ ] Track 2 results: cold-start latency (bundle load + first embed); warm pipeline end-to-end latency; per-stage latency histogram; 5-second threshold verification (pass/fail per test run); degraded scenario results
+- [ ] Track 2 results: cold-start latency (bundle load + first embed); warm pipeline end-to-end latency (stub/minimal stages: mock P → stub G → stub R → stub audit, not full production logic — stages exist as stubs only for timing measurement); per-stage latency histogram; 5-second threshold verification (pass/fail per test run); degraded scenario results
 - [ ] All claims have evidence links (source URLs, file paths, command strings); `verify` tags on uncertain items
 - [ ] Benchmark results do NOT change the cleanest-path decision (embedding-similarity via MIT model) unless accuracy falls below acceptable levels (to be decided by team); alternatives documented for revisit
 - [ ] `prettier --check` clean on benchmark files; `go vet` / `python -m pytest` / `npx jest` clean (benchmark tests separate from production tests)
