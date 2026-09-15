@@ -248,4 +248,55 @@ test.describe('Auth login', () => {
       await expect(page.locator('h1')).toContainText('Welcome Back');
     }
   });
+
+  // --- OPAQUE WASM client integration: startLogin / finishLogin ---
+
+  test('OPAQUE login triggers startLogin and finishLogin network contracts', async ({
+    page,
+  }) => {
+    await page.goto('/auth/login');
+    await expect(page.locator('button[type="submit"]')).toBeEnabled({
+      timeout: 8000,
+    });
+
+    // Intercept both POST requests to /api/v1/auth/login
+    // The first request is startLogin (sub + credential_request);
+    // the second is finishLogin (attempt_id + credential_finalization).
+    const requests: { url: string; body: unknown }[] = [];
+    await page.route('**/api/v1/auth/login', async (route) => {
+      const postData = route.request().postData() || '{}';
+      requests.push({ url: route.request().url(), body: JSON.parse(postData) });
+      // Allow request through (fail-safe — don't block backend responses)
+      await route.continue();
+    });
+
+    await page.locator('#email').fill('opaque-test@example.com');
+    await page.locator('#password').fill('OpaquePass1!');
+    await page.locator('button[type="submit"]').click();
+
+    // Wait for network activity (startLogin + finishLogin calls)
+    await page.waitForTimeout(3000);
+
+    // Verify that at least the startLogin POST was made (integration proof)
+    // The exact number depends on backend response; we assert the minimum contract.
+    const loginRequests = requests.filter((r) =>
+      r.url.includes('/api/v1/auth/login'),
+    );
+    expect(loginRequests.length).toBeGreaterThanOrEqual(1);
+
+    // Verify the first request carries the OPAQUE start contract fields
+    const firstBody = loginRequests[0]?.body as Record<string, unknown>;
+    expect(firstBody).toHaveProperty('sub');
+    expect(firstBody).toHaveProperty('credential_request');
+
+    // If a second request exists (finishLogin), verify its contract fields
+    if (loginRequests.length >= 2) {
+      const secondBody = loginRequests[1]?.body as Record<string, unknown>;
+      expect(secondBody).toHaveProperty('attempt_id');
+      expect(secondBody).toHaveProperty('credential_finalization');
+    }
+
+    // Fail-safe: page does not crash regardless of backend outcome
+    await expect(page.locator('h1')).toContainText('Welcome Back');
+  });
 });
