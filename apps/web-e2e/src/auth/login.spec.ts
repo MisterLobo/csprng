@@ -249,6 +249,27 @@ test.describe('Auth login', () => {
     }
   });
 
+  // --- WASM opaque client initialization ---
+
+  test('WASM opaque client loads without errors and enables submit', async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+
+    await page.goto('/auth/login');
+
+    // Wait for opaque module to initialize (button enabled = WASM ready)
+    const submitBtn = page.locator('button[type="submit"]');
+    await expect(submitBtn).toBeEnabled({ timeout: 8000 });
+
+    // Verify no WASM initialization errors in console
+    // (Some non-fatal console messages are acceptable; we only fail on errors)
+    expect(consoleErrors).toHaveLength(0);
+  });
+
   // --- OPAQUE WASM client integration: startLogin / finishLogin ---
 
   test('finishLogin succeeds and API returns a token (mock fulfilled)', async ({
