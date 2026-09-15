@@ -136,6 +136,23 @@ Notes: `--recreate` deletes the cluster and is destructive by design (not
 covered by this rule). Live-cluster `tilt down` → `tilt up` → data-present
 proof is a user-verified follow-up (see TKT-071 Verification).
 
+## Dev Postgres data location + host-restart survival (TKT-085)
+
+Datadir: PVC `postgres-data` 5Gi (`infrastructure/kustomize/data/`),
+mounted at `/var/lib/postgresql/data`, live datadir at
+`PGDATA=/var/lib/postgresql/data/pgdata` (subdir convention — the Percona
+image default `/data/db` is ephemeral container FS; do not revert).
+
+- Survives: pod recreation (`kubectl delete pod`), host reboot +
+  `setup-local.sh` rerun WITHOUT `--recreate` (PVC outside the Tilt set,
+  idempotent re-apply).
+- Does NOT survive (slice B `--volume` host bind still pending — k3d
+  local-path backing is container-local): `setup-local.sh --recreate` /
+  `k3d cluster delete`, `docker rm` of the k3d node, volume prune.
+- Canary check: write a row → `kubectl delete pod -l app=postgres -n csprng`
+  → row survives (then host reboot + rerun without `--recreate` → row
+  survives).
+
 ## Provenance
 
 | Component        | Upstream source                                                                                      | Chart version + repo SHA                                          | Image pin + digest (amd64)                                                                                                                                                                                                                                                                                                                                                                                         | Regen command                                                                                                                                                                                                                                                       | Date       |
