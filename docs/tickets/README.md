@@ -79,7 +79,7 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-081](TKT-081-journey-transport.md)                 | Core TenantJourney transport (gRPC handlers + store)                        | feature  | backend                         | done        |
 | [TKT-082](TKT-082-b1-grant-cli.md)                      | b1 grant CLI in cmd/admin                                                   | feature  | backend, security               | done        |
 | [TKT-085](TKT-085-host-restart-data-survival.md)        | Host-restart dev DB survival — k3d + local-path persistence                 | bugfix   | devops, database, backend       | in-progress |
-| [TKT-086](TKT-086-auto-migrate-file-spam.md)            | Core dev AutoMigrate spams `*_public_auto` SQL files into repo              | bugfix   | backend, database, dx           | in-progress |
+| [TKT-086](TKT-086-auto-migrate-file-spam.md)            | Core dev AutoMigrate spams `*_public_auto` SQL files into repo              | bugfix   | backend, database, dx           | done        |
 | [TKT-087](TKT-087-temporal-namespace-stall.md)          | Tenant provisioning journey stalls at Temporal namespace registration       | bugfix   | backend, devops, dx             | in-progress |
 | [TKT-088](TKT-088-journey-continuation.md)              | Continue previous tenant journeys with a fresh credential (same user)       | feature  | backend, security               | in-progress |
 | [TKT-089](TKT-089-openbao-https.md)                     | Core dials OpenBao over plaintext HTTP; dev listener is HTTPS-only          | bugfix   | backend, devops                 | in-progress |
