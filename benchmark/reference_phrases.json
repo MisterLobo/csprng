@@ -1,0 +1,41 @@
+{
+  "taxonomy_source": "docs/architecture/consumer-discovery.md §0 + read.txt",
+  "version": "v0.1",
+  "categories": {
+    "tutor": {
+      "subject_tags": ["math", "english", "science", "language"],
+      "service_type": "tutor",
+      "reference_phrases": [
+        "need a math tutor for friday exams",
+        "looking for an english tutor",
+        "science tutor available this weekend"
+      ]
+    },
+    "consultant": {
+      "service_type": "consultant",
+      "reference_phrases": [
+        "business consultant needed",
+        "legal consultant for startup",
+        "management consultant available"
+      ]
+    },
+    "provider": {
+      "service_type": "provider",
+      "reference_phrases": [
+        "i provide tutoring services",
+        "consulting service provider",
+        "available provider for hire"
+      ]
+    },
+    "consumer": {
+      "service_type": "consumer",
+      "reference_phrases": [
+        "looking for tutoring help",
+        "i need a consultant",
+        "searching for available services"
+      ]
+    }
+  },
+  "thresholds": [0.35, 0.5, 0.7, 0.8],
+  "notes": "Reference phrases are sample; actual taxonomy from vertical configuration (TKT-011, consumer-discovery.md) must be finalized by product"
+}
