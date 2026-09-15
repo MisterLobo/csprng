@@ -91,3 +91,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-096](TKT-096-front-door-mockups.md)                | Product front door / main entrypoint mockups                                | feature  | frontend, ux, docs              | done        |
 | [TKT-097](TKT-097-front-door-plain-language.md)         | Front-door copy: canonical terms, no tech jargon                            | patch    | frontend, ux, docs              | done        |
 | [TKT-098](TKT-098-model-glossary-docs.md)               | Independent model reference + product glossary                              | docs     | architecture, docs              | done        |
+| [TKT-099](TKT-099-noop-email-sender.md)                 | Noop email sender (console print) behind interface                          | feature  | backend                         | done        |
