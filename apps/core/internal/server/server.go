@@ -205,6 +205,12 @@ type Deps struct {
 	// SearchPathSetter is reserved for Seam 2 tenant-scoped
 	// handlers. Carried, not yet consumed.
 	SearchPathSetter db.SearchPathSetter
+
+	// Enrollment, when non-nil, replaces the production enrollment
+	// wiring (Bun directories over the server DB) with the caller's
+	// instance — hermetic injection for tests (Seam 1). Nil builds
+	// the production default from the opened DB handle (TKT-104).
+	Enrollment *EnrollmentWiring
 }
 
 // Run starts the HTTP+gRPC server with production defaults.
@@ -470,6 +476,11 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// (UNAVAILABLE) — a missing store must never read as
 	// "unknown user".
 	var recordStore authz.OpaqueRecordStore
+	// bunDBHandle is the shared Bun handle for the production stores
+	// above plus the TKT-104 enrollment directories below. Hoisted (not
+	// block-scoped) so the enrollment wiring reuses the same pool instead
+	// of opening a second one; nil when the DB was unreachable.
+	var bunDBHandle *bun.DB
 	if repo == nil {
 		var dbErr error
 		if serverDB, dbErr = openServerDB(ctx, cfg.DatabaseURL); dbErr != nil {
@@ -479,6 +490,7 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 			log.Warn("server: record store unavailable; OpaqueRecordService.GetRecord will fail closed")
 		} else {
 			db := bun.NewDB(serverDB, pgdialect.New())
+			bunDBHandle = db
 			repo = authz.NewBunMembershipRepository(db)
 			recordStore = authz.NewBunOpaqueRecordRepository(db)
 
@@ -571,11 +583,33 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// server-side. The store is nil when the DB was unreachable
 	// at startup — the handler fails those calls closed
 	// (UNAVAILABLE), never as found=false.
+	//
+	// TKT-104: the registered server routes C1 register writes
+	// (email-shaped subs) through the enrollment unit (users +
+	// membership + bound record triple) with entry-channel resolution
+	// per enrollment_wiring.go; non-email subs keep the legacy
+	// record-only write. deps.Enrollment overrides the production
+	// wiring hermetically (Seam 1); nil builds Bun directories over
+	// the shared pool with the CSPRNG_DEFAULT_APP_SLUG default.
 	recordSvc := newRecordService(repo, recordStore)
 	if recordSvc.AllowPlaintext {
 		log.Warn("server: CSPRNG_RECORD_ALLOW_PLAINTEXT=1 — record peer check permits plaintext (INTERIM dev-only, never in production)")
 	}
-	signalv1.RegisterOpaqueRecordServiceServer(grpcServer, &RecordGRPCServer{Svc: recordSvc})
+	enrollWire := deps.Enrollment
+	if enrollWire == nil {
+		enrollWire = newEnrollmentWiring(bunDBHandle, recordStore, repo, enrollmentDefaultSlug())
+	}
+	if enrollWire != nil {
+		slug := enrollWire.DefaultAppSlug
+		if slug == "" {
+			slug = "(none — x-app-slug metadata only)"
+		}
+		log.Info("server: enrollment wiring active (C1 register routes through Enroll)",
+			zap.String("default_app_slug", slug))
+	} else {
+		log.Warn("server: enrollment wiring unavailable; OpaqueRecordService serves the legacy record-only path")
+	}
+	signalv1.RegisterOpaqueRecordServiceServer(grpcServer, withEnrollment(&RecordGRPCServer{Svc: recordSvc}, enrollWire))
 
 	// TKT-081: TenantJourneyService (csprng.tenant.v1) on :50051,
 	// mesh-internal only (same ADR-005 trust boundary as AuthService
