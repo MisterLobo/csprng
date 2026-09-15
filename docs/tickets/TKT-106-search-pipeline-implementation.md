@@ -39,42 +39,52 @@ Implementation is phased, client-first:
 
 On-device pipeline in `@csprng/web` (Next.js + React 19, browser/WASM runtime):
 
-1. **PII/safety filter** — deterministic regex (emails, phones, URLs, addresses) + multilingual common-first-names list + capitalization/co-occurrence heuristics; safety filter for abuse/controlled topics/platform policy. Runs on raw NL before intent parsing.
-2. **Intent parser** — on-device LLM/inference that transforms PII-sanitized NL into a structured envelope `{service_type, subject, time, language, audience, urgency}` + abuse/topic validation flag.
+1. **PII/safety filter** — deterministic regex (emails, phones, URLs, addresses) + multilingual common-first-names list + capitalization/co-occurrence heuristics; safety filter for abuse/controlled topics/platform policy. Runs on raw NL before intent classification.
+2. **Embedder + intent classification** — `@xenova/transformers.js` + `all-MiniLM-L6-v2` (MIT, ~23 MB wasm). Dual-use: produces int8 vector for search AND classifies intent via cosine similarity against a reference-phrase dictionary. Intent envelope: `{service_type, subject, time, language, audience, urgency}` + abuse/topic validation flag.
 3. **Taxonomy-token extraction** — closed-vocabulary terms extracted from the structured envelope; these are the embedding input surface.
 4. **Embedder** — produces int8 vector over taxonomy tokens; quantized for transport.
 5. **Ship** — `{structured_envelope, int8_vector, model_version}` to server. Zero text.
 
-### Candidate models (see research section below)
+**Design decision:** Intent classification uses embedding similarity (cosine similarity against a reference-phrase dictionary), NOT an LLM. The same embedder that produces the search vector also classifies intent. This is the lightest, cleanest, MIT-licensed path. On-device LLM intent parsing is deferred as an alternative (see Alternatives section).
 
-**On-device embedding (WASM):**
-| Model | Size | Quality | Latency | License | Notes |
-|-------|------|---------|---------|---------|-------|
-| `@ternlight/mini` | ~5 MB wasm | 0.820 Spearman, NDCG@10=0.45 | ~2.5ms p50 | MIT ✓ GREEN | Ternary-bitNet, Rust→WASM SIMD, Node/browser/Edge/Deno/Bun |
-| `@ternlight/base` | ~7 MB wasm | 0.844 Spearman, NDCG@10=0.465 | ~5ms p50 | MIT ✓ GREEN | Same API, quality tier |
-| `@xenova/transformers.js` + all-MiniLM-L6-v2 | 23 MB wasm | 0.5609 MTEB | ~10-50ms | MIT ✓ GREEN | Established, widely used |
-| `wasmicro` + BERT-base | 199 KB bundle | BERT-base parity | CPU-only | Apache-2.0 ✓ GREEN | Tiny, limited model family |
+### Candidate models (cleanest path first, alternatives preserved)
 
-**On-device intent parser (LLM):**
+**On-device embedding + intent classification (primary):**
+| Model | Size | Quality | Latency | License | Verdict |
+|-------|------|---------|---------|---------|---------|
+| `@xenova/transformers.js` + all-MiniLM-L6-v2 | 23 MB wasm | 0.5609 MTEB, 78.90 STS | ~5-10ms | MIT ✓ GREEN | **PRIMARY** — dual-use (search + intent via embedding similarity), no training needed |
+| `@ternlight/base` | ~7 MB wasm | 0.844 Spearman, NDCG@10=0.465 | ~5ms p50 | MIT ✓ GREEN | **Alternative** — smaller/faster, but no built-in intent classification |
+| `@ternlight/mini` | ~5 MB wasm | 0.820 Spearman, NDCG@10=0.45 | ~2.5ms p50 | MIT ✓ GREEN | **Alternative** — latency-critical option |
+| `wasmicro` + BERT-base | 199 KB bundle | BERT-base parity | CPU-only | Apache-2.0 ✓ GREEN | **Alternative** — ultra-small, limited model family |
+
+**On-device intent parser (LLM) — DEFERRED alternatives, NOT the primary path:**
 | Model | Size | Latency | License | Notes |
 |-------|------|---------|---------|-------|
-| Qwen2.5-3B (Q4_K_M) | ~1.6 GB | ~0.2-0.7s | Apache-2.0 ✓ GREEN | Proven stable instruction-following, on-device intent classification |
-| Gemma 4 (E2B) via LiteRT-LM | ~2.58 GB (607MB phys.) | ~52-76 tok/s | Apache-2.0 ✓ GREEN | Google-backed, WebGPU, cross-platform |
-| on-device-intent-sdk (Rust core) | ~63 MB wasm | varies | Apache-2.0 ✓ GREEN | TF-IDF + Naive Bayes intent + ELECTRA-small NER; tract-onnx; WASM/iOS/Android |
+| Qwen2.5-3B (Q4_K_M) | ~1.6 GB | ~0.2-0.7s | Apache-2.0 ✓ GREEN | Deferred fallback — if embedding similarity proves insufficient |
+| Gemma 4 (E2B) via LiteRT-LM | ~2.58 GB (607MB phys.) | ~52-76 tok/s | Apache-2.0 ✓ GREEN | Deferred fallback — Google-backed, WebGPU |
 
-**Recommendation (to be confirmed by ADR):** `@ternlight/base` for embedding (MIT, 7MB, 5ms, 0.844 fidelity) + Qwen2.5-3B or LiteRT-LM/Gemma-4 for intent parsing (Apache-2.0). Ogma family excluded — CC-BY-NC-4.0 is RED under the license policy; would require waiver or replacement with Apache-2.0 teacher.
+**Excluded (license):**
+
+- Ogma family (micro/mini/small/base/large) — CC-BY-NC-4.0 = RED under license policy
+- `on-device-intent-sdk` (DryNRusk) — PolyForm Noncommercial 1.0.0 = RED under license policy
+- Emlet — license ambiguous; requires primary-source verification
+
+**Recommendation:** `@xenova/transformers.js` + all-MiniLM-L6-v2 for embedding + intent classification (MIT, dual-use, no training needed). Intent classification via embedding similarity against a reference-phrase dictionary — the lightest, cleanest path. Benchmark gap flagged: intent classification accuracy on our taxonomy is unmeasured; a benchmark spike is recommended before production. On-device LLM alternatives are deferred, not discarded — revisit if the benchmark spike shows embedding similarity is insufficient.
 
 ### Acceptance criteria
 
-- [ ] PII filter + safety filter runs on-device on raw NL before intent parsing; no text reaches the embedder or server
-- [ ] Intent parser produces typed envelope `{service_type, subject, time, language, audience, urgency}` + abuse/topic validation flag
+- [ ] PII filter + safety filter runs on-device on raw NL before intent classification; no text reaches the embedder or server
+- [ ] Embedder (`@xenova/transformers.js` + all-MiniLM-L6-v2) produces int8 vector AND classifies intent via cosine similarity against reference-phrase dictionary
+- [ ] Intent envelope produced: `{service_type, subject, time, language, audience, urgency}` + abuse/topic validation flag
 - [ ] Taxonomy-token extraction feeds the embedder; embedder operates over taxonomy tokens only (not free-form text)
 - [ ] Ship payload is `{structured_envelope, int8_vector, model_version}` — zero free-form text
 - [ ] Fallback: embedder unavailable → degrade to lexical/token matching (taxonomy tokens only)
 - [ ] PII filter false-positive handling: consumer sees "we excluded: X" notice
+- [ ] Reference-phrase dictionary (JSON) present; cosine similarity threshold configurable
 - [ ] Latency budget: PII filter <100ms, embedder <500ms (on-device, cold-start excluded)
-- [ ] `@xenova/transformers.js` or `@ternlight` package verified in `apps/web` dependency tree; no new license issues
-- [ ] `go test` / `npx jest` / `npx playwright` as applicable; prettier clean
+- [ ] `@xenova/transformers.js` verified in `apps/web` dependency tree; no new license issues
+- [ ] `npx jest` / `npx playwright` as applicable; prettier clean
+- [ ] **Benchmark gap flagged:** intent classification accuracy via embedding similarity on our taxonomy TBD — benchmark spike recommended before production
 
 ## Phase 2 — Server envelope ingestion + semantic retrieval (TKT-106b)
 
@@ -233,24 +243,27 @@ Full pipeline integration test and live user-run proof. Register a consumer → 
 
 ## Research: candidate models (2026-09-15, read-only, ranked by size/quality/perf)
 
-### On-device embedding (WASM/browser)
+### On-device embedding (WASM/browser) — primary + alternatives
 
-| #   | Model                                        | Size          | Quality                       | Latency        | License                                                                         | Verdict                                                              |
-| --- | -------------------------------------------- | ------------- | ----------------------------- | -------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| 1   | `@ternlight/base`                            | ~7 MB wasm    | 0.844 Spearman, NDCG@10=0.465 | ~5ms p50       | MIT ✓ GREEN                                                                     | **Recommended** — quality tier, Rust→WASM SIMD, universal JS runtime |
-| 1b  | `@ternlight/mini`                            | ~5 MB wasm    | 0.820 Spearman, NDCG@10=0.45  | ~2.5ms p50     | MIT ✓ GREEN                                                                     | **Alternative for latency-critical** — 2× faster, 0.835 fidelity     |
-| 2   | `@xenova/transformers.js` + all-MiniLM-L6-v2 | 23 MB wasm    | 0.5609 MTEB                   | ~10-50ms       | MIT ✓ GREEN                                                                     | Established fallback — widely used, 22.7M params                     |
-| 3   | `wasmicro` + BERT-base                       | 199 KB bundle | BERT-base parity              | CPU-only       | Apache-2.0 ✓ GREEN                                                              | Ultra-small option — limited model family, no WebGPU                 |
-| ⚠️  | Ogma family (micro/mini/small/base/large)    | 8.9 MB–124 MB | 52.18–57.41 MTEB              | 40-100× slower | **CC-BY-NC-4.0 = RED**                                                          | **Rejected** — non-commercial license; needs waiver or replacement   |
-| ⚠️  | Emlet                                        | ~1 MB         | Unverified                    | Unverified     | **Unclear** ("Emlet License v1.0 based on Apache 2.0" but HF shows NOASSERTION) | **Rejected pending verification** — license ambiguity                |
+| #   | Model                                        | Size          | Quality                       | Latency    | License            | Verdict                                                                               |
+| --- | -------------------------------------------- | ------------- | ----------------------------- | ---------- | ------------------ | ------------------------------------------------------------------------------------- |
+| 1   | `@xenova/transformers.js` + all-MiniLM-L6-v2 | 23 MB wasm    | 0.5609 MTEB, 78.90 STS        | ~5-10ms    | MIT ✓ GREEN        | **PRIMARY** — dual-use (search + intent via embedding similarity), no training needed |
+| 2   | `@ternlight/base`                            | ~7 MB wasm    | 0.844 Spearman, NDCG@10=0.465 | ~5ms p50   | MIT ✓ GREEN        | **Alternative** — quality tier, Rust→WASM SIMD, no built-in intent classification     |
+| 3   | `@ternlight/mini`                            | ~5 MB wasm    | 0.820 Spearman, NDCG@10=0.45  | ~2.5ms p50 | MIT ✓ GREEN        | **Alternative** — latency-critical, 2× faster                                         |
+| 4   | `wasmicro` + BERT-base                       | 199 KB bundle | BERT-base parity              | CPU-only   | Apache-2.0 ✓ GREEN | **Alternative** — ultra-small, limited model family                                   |
 
-### On-device intent parser (LLM)
+**Excluded (license):** Ogma family (CC-BY-NC-4.0 = RED), Emlet (license ambiguous).
 
-| #   | Model                            | Size                   | Latency             | License            | Verdict                                                                                |
-| --- | -------------------------------- | ---------------------- | ------------------- | ------------------ | -------------------------------------------------------------------------------------- |
-| 1   | Qwen2.5-3B (Q4_K_M)              | ~1.6 GB                | ~0.2-0.7s           | Apache-2.0 ✓ GREEN | **Recommended** — proven stable instruction-following, on-device intent classification |
-| 2   | Gemma 4 (E2B) via LiteRT-LM      | ~2.58 GB (607MB phys.) | ~52-76 tok/s WebGPU | Apache-2.0 ✓ GREEN | **Alternative** — Google-backed, cross-platform, WebGPU                                |
-| 3   | on-device-intent-sdk (Rust core) | ~63 MB wasm            | varies              | Apache-2.0 ✓ GREEN | **Alternative** — TF-IDF + Naive Bayes intent + ELECTRA-small NER; no LLM needed       |
+**Benchmark gap:** Intent classification accuracy via embedding similarity on our taxonomy is UNMEASURED. The pattern is proven conceptually (`lusob/embeddings-is-all-you-need`) but the specific accuracy on our intent categories is unknown. A benchmark spike is recommended before production. The threshold-based approach (cosine similarity > confidence threshold) makes this measurable regardless.
+
+### On-device intent parser (LLM) — DEFERRED alternatives
+
+| #   | Model                       | Size                   | Latency             | License            | Verdict                                                             |
+| --- | --------------------------- | ---------------------- | ------------------- | ------------------ | ------------------------------------------------------------------- |
+| 1   | Qwen2.5-3B (Q4_K_M)         | ~1.6 GB                | ~0.2-0.7s           | Apache-2.0 ✓ GREEN | **Deferred** — fallback if embedding similarity proves insufficient |
+| 2   | Gemma 4 (E2B) via LiteRT-LM | ~2.58 GB (607MB phys.) | ~52-76 tok/s WebGPU | Apache-2.0 ✓ GREEN | **Deferred** — if on-device generative intent parsing is needed     |
+
+**Excluded (license):** `on-device-intent-sdk` (DryNRusk, PolyForm Noncommercial 1.0.0 = RED).
 
 ### Server-side embedding (vLLM/P runtime)
 
