@@ -86,3 +86,5 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-090](TKT-090-tenant-tables.md)                     | Provisioned tenant schemas contain no tables (`EnsureTenantSchema` unwired) | bugfix   | backend, database               | in-progress |
 | [TKT-091](TKT-091-valkey-tls-provision.md)              | Valkey provision dials RESP over HTTP; listener is TLS 6380                 | bugfix   | backend, devops                 | done        |
 | [TKT-093](TKT-093-marketplace-settlement-model.md)      | Marketplace settlement model design — tenant charge + provider compensation | docs     | architecture, backend, docs     | open        |
+| [TKT-094](TKT-094-valkey-health-tls.md)                 | Valkey health probe dials plaintext at TLS 6380 (AUTH EOF)                  | bugfix   | backend, devops                 | in-progress |
+| [TKT-095](TKT-095-certgen-idempotent.md)                | generate-certs.sh regenerates dev CA on every setup-local run               | bugfix   | devops, dx                      | done        |
