@@ -150,6 +150,24 @@ WHERE user_id = ? AND revoked_at IS NULL
 LIMIT 1
 `
 
+	// selectUserIDByEmailSQL is the TKT-100 email→UUID bridge:
+	// web forms identify by email while tokens/memberships are
+	// UUID-keyed. The comparison folds both sides with LOWER so
+	// legacy mixed-case users rows resolve under the same
+	// NormalizeEmail rule the InMemory impl keys on
+	// (case-sensitive `=` would flap per typed case). LOWER(NULL)
+	// never matches, so NULL-email rows are excluded by
+	// construction. Multiple rows for one folded email is corrupt
+	// data — the method fails closed on it (never served, never
+	// guessed). Column target is 000003_rbac_membership.up.sql's
+	// public.users; only id is read (the DTO scan fills just the
+	// ID field).
+	selectUserIDByEmailSQL = `
+SELECT id
+FROM public.users
+WHERE LOWER(email) = LOWER(?)
+`
+
 	insertInvitationSQL = `
 INSERT INTO public.invitations (id, tenant_id, email, role, token, expires_at, accepted_at, accepted_by, created_by, created_at)
 VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)
@@ -299,6 +317,60 @@ func (r *BunMembershipRepository) IsB1Admin(ctx context.Context, userID uuid.UUI
 		return false, err
 	}
 	return result, nil
+}
+
+// LookupUserIDByEmail resolves a human-presented email to the
+// platform user UUID (TKT-100). The comparison folds both sides
+// with LOWER — the SQL expression of the NormalizeEmail rule — so
+// legacy mixed-case users rows resolve instead of flapping per
+// typed case.
+//
+// Hexagonal boundary: Bun scans into models.User DTO rows (only
+// id is selected; the remaining DTO fields stay zero) and the
+// method returns the ID — the domain User struct never touches
+// the ORM layer.
+//
+// Contract: exactly one row → its id (a Nil id fails closed as
+// ErrUserNotFound — a contract violation must mint nothing); zero
+// rows → ErrUserNotFound (callers map it onto the dummy path, so
+// no email oracle exists); multiple rows → a fail-closed error
+// (corrupt data: the UNIQUE index should make this unreachable,
+// but a partial-index edge — NULL emails are excluded from
+// users_email_uidx — must never serve a guessed row).
+func (r *BunMembershipRepository) LookupUserIDByEmail(ctx context.Context, email string) (uuid.UUID, error) {
+	if r == nil || r.DB == nil {
+		return uuid.Nil, fmt.Errorf("authz: BunMembershipRepository has no *bun.DB")
+	}
+	normalized := NormalizeEmail(email)
+	if normalized == "" {
+		return uuid.Nil, ErrUserNotFound
+	}
+	rows, err := resilience.Do(ctx, nil, &resilience.RetryConfig{
+		MaxAttempts: 4,
+		InitialInterval: 100 * time.Millisecond,
+		MaxInterval: 2 * time.Second,
+		Multiplier: 2.0,
+	}, func() ([]models.User, error) {
+		var out []models.User
+		if err := r.DB.NewRaw(selectUserIDByEmailSQL, normalized).Scan(ctx, &out); err != nil {
+			return nil, fmt.Errorf("authz: lookup user by email: %w", err)
+		}
+		return out, nil
+	})
+	if err != nil {
+		return uuid.Nil, err
+	}
+	switch len(rows) {
+	case 0:
+		return uuid.Nil, ErrUserNotFound
+	case 1:
+		if rows[0].ID == uuid.Nil {
+			return uuid.Nil, ErrUserNotFound
+		}
+		return rows[0].ID, nil
+	default:
+		return uuid.Nil, fmt.Errorf("authz: multiple users share one email")
+	}
 }
 
 // ---------------------------------------------------------------------

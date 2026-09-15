@@ -189,7 +189,7 @@ type RecordOutcome string
 const (
 	// RecordFound: record served.
 	RecordFound RecordOutcome = "found"
-	// RecordNotFound: unknown sub, no tenancy, non-UUID sub, or
+	// RecordNotFound: unknown sub, unknown email, no tenancy, or
 	// tenant mismatch — all collapse here (no oracle).
 	RecordNotFound RecordOutcome = "not-found"
 )
@@ -214,9 +214,13 @@ type RecordResolution struct {
 //  1. Shape-check sub (empty/overlong → ErrInvalidSub, fail-fast:
 //     the shape is public, no oracle).
 //  2. store.GetRecord(sub) — may miss (ErrRecordNotFound).
+//     The store key stays byte-exact (the PAKE identifier must
+//     match enrollment exactly — no case folding here).
 //  3. DeriveTenancy(sub, repo) — may deny (unknown user,
-//     offboarded user, lookup error). Non-UUID subs deny here,
-//     which is what makes them indistinguishable from unknown.
+//     offboarded user, lookup error). UUID subs parse directly;
+//     email subs resolve via the users-table lookup
+//     (NormalizeEmail rule); unknown emails deny here, which is
+//     what makes them indistinguishable from unknown.
 //  4. Tenant gate: B1 serves regardless of the row's tenant
 //     column; non-B1 requires row.tenant_id == derived tenant
 //     (stale record after tenant migration fails closed).

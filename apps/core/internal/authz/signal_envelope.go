@@ -264,20 +264,28 @@ func MintSignalEnvelope(p SignalEnvelopeParams) ([]byte, error) {
 }
 
 // MintForAssertion runs the shared exchange tail for a validated
-// assertion of EITHER form: server-side tenancy derivation
+// assertion of EITHER form: resolve the subject to the platform
+// UUID (TKT-100 — email identities map through the users table,
+// UUID subjects pass through), server-side tenancy derivation
 // (Repair R3 — the exchange-time enablement half of the auth.md §1
 // revocation MUST), Core JWT mint, and mint re-validation before
 // return. Both envelope paths converge here so there is one mint
-// discipline, not two.
+// discipline, not two. The minted token always carries the resolved
+// UUID sub — never a raw email — so downstream membership lookups
+// and tenant gates see one subject shape.
 func MintForAssertion(ctx context.Context, a *Assertion, mint MintConfig, repo MembershipRepository) (string, *Claims, error) {
 	if a == nil {
 		return "", nil, ErrInvalidAssertion
 	}
-	tenantID, roles, err := DeriveTenancy(ctx, a.Subject, repo)
+	uid, err := resolveSubjectUID(ctx, a.Subject, repo)
 	if err != nil {
 		return "", nil, err
 	}
-	raw, err := MintCoreJWT(a.Subject, tenantID, roles, mint)
+	tenantID, roles, err := deriveTenancyForUID(ctx, uid, repo)
+	if err != nil {
+		return "", nil, err
+	}
+	raw, err := MintCoreJWT(uid.String(), tenantID, roles, mint)
 	if err != nil {
 		return "", nil, err
 	}

@@ -449,6 +449,14 @@ var (
 // which is what makes "NEVER copied from the assertion" structural
 // rather than conventional.
 //
+// Subject shape (TKT-100): the sub is EITHER a platform UUID
+// (parsed directly) OR an email identity (resolved to the platform
+// UUID through MembershipRepository.LookupUserIDByEmail under the
+// NormalizeEmail rule). Unknown emails deny with ErrNoTenancy —
+// the dummy path, indistinguishable from an unknown UUID subject.
+// The minted token always carries the resolved UUID, never the raw
+// email (see MintForAssertion).
+//
 // Rules: B1 platform admins (via IsB1Admin) mint with no tenant_id
 // and the single B1 role. Otherwise the active memberships select
 // the tenant deterministically (lexicographically smallest tenant
@@ -459,10 +467,19 @@ func DeriveTenancy(ctx context.Context, sub string, repo MembershipRepository) (
 	if sub == "" {
 		return "", nil, fmt.Errorf("%w: missing sub", ErrNoTenancy)
 	}
-	uid, err := uuid.Parse(sub)
+	uid, err := resolveSubjectUID(ctx, sub, repo)
 	if err != nil {
-		return "", nil, fmt.Errorf("%w: sub is not a UUID", ErrNoTenancy)
+		return "", nil, err
 	}
+	return deriveTenancyForUID(ctx, uid, repo)
+}
+
+// deriveTenancyForUID is the UUID-keyed tenancy core shared by
+// DeriveTenancy (sub in) and MintForAssertion (resolved UID in
+// hand): B1 check, membership read, deterministic tenant pick. It
+// takes a UUID so the email→UUID resolution happens exactly once
+// per exchange, not once per layer.
+func deriveTenancyForUID(ctx context.Context, uid uuid.UUID, repo MembershipRepository) (string, []string, error) {
 	if repo == nil {
 		return "", nil, ErrTenancyUnavailable
 	}

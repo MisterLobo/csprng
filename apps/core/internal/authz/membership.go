@@ -188,14 +188,16 @@ var (
 
 // MembershipRepository is the storage-agnostic seam the authz
 // package and its consumers depend on. The interface is
-// deliberately small (seven methods) so the live-DB implementation
+// deliberately small (eight methods) so the live-DB implementation
 // in the follow-up slice can be swapped in without changing
 // call sites, and so the InMemoryMembershipRepository used by
 // tests stays trivial to populate.
 //
 // Method ordering follows the lifecycle of a membership: read
 // (GetMemberships, GetMembership) before write (AssignRole,
-// RevokeRole, IsB1Admin), then invitation create + accept.
+// RevokeRole, IsB1Admin), then invitation create + accept, then the
+// email-identity lookup that bridges form-identified subjects to
+// platform UUIDs (TKT-100).
 //
 // All methods take a context.Context for cancellation and tracing.
 // All methods are safe for concurrent use; the InMemory impl uses
@@ -248,6 +250,20 @@ type MembershipRepository interface {
 	// TenantMembership on success. Idempotency: a second call
 	// with the same token returns ErrInvitationAlreadyAccepted.
 	AcceptInvitation(ctx context.Context, token string, acceptingUserID uuid.UUID) (TenantMembership, error)
+
+	// LookupUserIDByEmail resolves a human-presented email to the
+	// platform user UUID (TKT-100: web forms identify by email
+	// while tokens/memberships are UUID-keyed). The input may
+	// carry any case or surrounding whitespace — implementations
+	// MUST apply the NormalizeEmail fold (lowercase + trim) so
+	// both backends agree, and the comparison MUST be
+	// case-insensitive so legacy mixed-case users rows resolve.
+	// Returns ErrUserNotFound when no row matches (callers map it
+	// onto the dummy path — never onto the wire, so no email
+	// oracle exists). Zero-or-multiple matches deny: multiple
+	// rows for one folded email is corrupt data and fails closed
+	// with a non-NotFound error (never served, never guessed).
+	LookupUserIDByEmail(ctx context.Context, email string) (uuid.UUID, error)
 }
 
 // EffectiveRolesForTenant is a convenience that filters a user's
@@ -318,6 +334,19 @@ type InMemoryMembershipRepository struct {
 	// b1admins keys by UserID. One row per B1 platform admin.
 	b1admins map[uuid.UUID]B1Admin
 
+	// usersByEmail is the TKT-100 email→UUID index over seeded
+	// user rows, keyed by NormalizeEmail(email). Invitation and
+	// membership flows never consult it — only
+	// LookupUserIDByEmail does. A folded email claimed by two
+	// distinct user IDs moves to ambiguousEmails and resolves to
+	// a fail-closed error (never served, never guessed).
+	usersByEmail map[string]uuid.UUID
+
+	// ambiguousEmails holds folded emails claimed by more than
+	// one seeded user ID. Lookups deny (fail-closed) rather than
+	// picking a row.
+	ambiguousEmails map[string]struct{}
+
 	// invitations keys by Token. token → invitation; the
 	// UNIQUE-on-token constraint in the migration maps to
 	// "exactly one invitation per token" in the in-memory form.
@@ -345,10 +374,12 @@ func (k membershipKey) String() string {
 // (set via SeedB1Admin), or CreateInvitation.
 func NewInMemoryMembershipRepository() *InMemoryMembershipRepository {
 	return &InMemoryMembershipRepository{
-		users:       make(map[uuid.UUID]User),
-		memberships: make(map[membershipKey]TenantMembership),
-		b1admins:    make(map[uuid.UUID]B1Admin),
-		invitations: make(map[string]Invitation),
+		users:           make(map[uuid.UUID]User),
+		memberships:     make(map[membershipKey]TenantMembership),
+		b1admins:        make(map[uuid.UUID]B1Admin),
+		invitations:     make(map[string]Invitation),
+		usersByEmail:    make(map[string]uuid.UUID),
+		ambiguousEmails: make(map[string]struct{}),
 	}
 }
 
@@ -360,10 +391,51 @@ func NewInMemoryMembershipRepository() *InMemoryMembershipRepository {
 // production SQL implementation will use ON CONFLICT DO NOTHING on
 // the user_id FK at accept time, so the seed step is a test-only
 // convenience.)
+//
+// The seed also maintains the TKT-100 email→UUID index under the
+// NormalizeEmail fold, mirroring the production UNIQUE index on
+// users(email): a folded email claimed by two distinct IDs is
+// recorded ambiguous and LookupUserIDByEmail denies it
+// fail-closed.
 func (r *InMemoryMembershipRepository) SeedUser(u User) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.users[u.ID] = u
+	email := NormalizeEmail(u.Email)
+	if email == "" {
+		return
+	}
+	if _, bad := r.ambiguousEmails[email]; bad {
+		return
+	}
+	if existing, ok := r.usersByEmail[email]; ok && existing != u.ID {
+		delete(r.usersByEmail, email)
+		r.ambiguousEmails[email] = struct{}{}
+		return
+	}
+	r.usersByEmail[email] = u.ID
+}
+
+// LookupUserIDByEmail resolves the folded email to the seeded user
+// UUID, or ErrUserNotFound. An ambiguous fold (two IDs, one email)
+// denies with a fail-closed non-NotFound error — callers map it
+// onto unavailable, never onto the dummy path, so corrupt data
+// cannot masquerade as "unknown user".
+func (r *InMemoryMembershipRepository) LookupUserIDByEmail(_ context.Context, email string) (uuid.UUID, error) {
+	normalized := NormalizeEmail(email)
+	if normalized == "" {
+		return uuid.Nil, ErrUserNotFound
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, bad := r.ambiguousEmails[normalized]; bad {
+		return uuid.Nil, fmt.Errorf("authz: multiple users share one email")
+	}
+	uid, ok := r.usersByEmail[normalized]
+	if !ok || uid == uuid.Nil {
+		return uuid.Nil, ErrUserNotFound
+	}
+	return uid, nil
 }
 
 // SeedB1Admin inserts or replaces a B1 admin row. The test
@@ -636,6 +708,9 @@ type MembershipCall struct {
 	TenantID uuid.UUID
 	Role     Role
 	Token    string
+	// Email carries the folded email for LookupUserIDByEmail
+	// calls (TKT-100). Empty for every other method.
+	Email string
 }
 
 // RecordingMembershipRepository wraps an inner MembershipRepository
@@ -715,6 +790,12 @@ func (r *RecordingMembershipRepository) CreateInvitation(ctx context.Context, in
 func (r *RecordingMembershipRepository) AcceptInvitation(ctx context.Context, token string, acceptingUserID uuid.UUID) (TenantMembership, error) {
 	r.record(MembershipCall{Method: "AcceptInvitation", UserID: acceptingUserID, Token: token})
 	return r.inner.AcceptInvitation(ctx, token, acceptingUserID)
+}
+
+// LookupUserIDByEmail delegates and records the folded email.
+func (r *RecordingMembershipRepository) LookupUserIDByEmail(ctx context.Context, email string) (uuid.UUID, error) {
+	r.record(MembershipCall{Method: "LookupUserIDByEmail", Email: NormalizeEmail(email)})
+	return r.inner.LookupUserIDByEmail(ctx, email)
 }
 
 // ---------------------------------------------------------------------
