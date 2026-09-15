@@ -54,7 +54,7 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 ## Acceptance criteria
 
 - [x] Root cause proven with evidence (missing record vs key mismatch — queries/logs, not assumptions). (Record EXISTS, nil-tenant, zero memberships/users rows — identity/membership binding missing, not a key mismatch. Diagnosis by backend-auth with read-only DB evidence.)
-- [ ] Fix vehicle LANDED: TKT-102 (`803b24b`) — enrollment now writes the triple. Remaining: orphan-row one-off (per-user re-enrollment, never auto-backfill) + live login proof.
+- [ ] Fix vehicle WIRED: TKT-102 unit (`803b24b`) + TKT-104 live path (`bd9d12b`). Remaining: operator DELETE + re-register per orphan (exact 5-step procedure in TKT-104; DELETE only at your explicit request) + live login proof. Say the word and I'll walk you through the two accounts.
 - [ ] Regular user login succeeds end-to-end (test-pinned; live confirmation where possible).
 - [ ] No-enumeration + token/frozen-vocabulary contracts hold.
 - [ ] `go test` green + `go vet` clean on touched packages (if code changed).

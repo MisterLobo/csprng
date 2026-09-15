@@ -96,3 +96,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-101](TKT-101-customer-login-notfound.md)           | Regular user login fails at GetRecord not-found                             | bugfix   | backend, security               | in-progress |
 | [TKT-102](TKT-102-enrollment-completion.md)             | Enrollment: scope + membership + record per audience                        | feature  | backend, security               | done        |
 | [TKT-103](TKT-103-vertical-policy-approval.md)          | Vertical-keyed entry policy + approval workflow                             | feature  | backend, frontend               | open        |
+| [TKT-104](TKT-104-enrollment-wiring.md)                 | Wire enrollment unit into live register/login path                          | feature  | backend, security               | done        |
