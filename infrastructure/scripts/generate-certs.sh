@@ -2,7 +2,8 @@
 # Generate TLS certificates for infra services (dev only).
 # With --mtls: also generates client certs per service for mutual TLS.
 # Usage:
-#   ./generate-certs.sh [--mtls]
+#   ./generate-certs.sh [--mtls] [--services svc1,svc2] [--force|--rotate]
+#   --force/--rotate: regenerate even when certs exist (rotation; roll pods — TKT-094).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -10,6 +11,7 @@ CERTS_DIR="${CERTS_DIR:-/tmp/csprng-certs}"
 CERTS_OUT_DIR="${CERTS_OUT_DIR:-$(pwd)/infrastructure/certs}"
 NAMESPACE="${NAMESPACE:-csprng}"
 MTLS="${MTLS:-false}"
+FORCE="${FORCE:-false}"
 
 # ---------------------------------------------------------------------------
 # Parse flags
@@ -19,6 +21,7 @@ remaining=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --mtls) MTLS=true; shift ;;
+    --force|--rotate) FORCE=true; shift ;;
     --services|--services=*)
       if [[ "$1" == *=* ]]; then
         SERVICES="${1#*=}"
@@ -44,16 +47,52 @@ fi
 
 echo "[certgen] MTLS mode: $MTLS"
 echo "[certgen] CERTS_DIR=$CERTS_DIR"
+echo "[certgen] CERTS_OUT_DIR=$CERTS_OUT_DIR"
+echo "[certgen] FORCE mode: $FORCE"
 
 mkdir -p "$CERTS_DIR"
 
-# Certs should only be generated once; skip generation if they already exist in output dir.
-if [ -f "$CERTS_OUT_DIR/dev-ca.crt" ] && [ -f "$CERTS_DIR/ca.crt" ]; then
-  echo "[certgen] Certs already exist in $CERTS_OUT_DIR; skipping generation."
-  SKIP_GENERATION=true
-else
-  echo "[certgen] No existing certs found; generating new dev CA + service certs..."
+# Idempotency guard keyed on DURABLE state under $CERTS_OUT_DIR (TKT-095).
+# Previous guard also required $CERTS_DIR/ca.crt, but CERTS_DIR defaults to
+# ephemeral /tmp staging wiped by the EXIT trap on every success, so the guard
+# never fired and every setup-local run minted a fresh CA (TKT-094 skew).
+# Expected set: dev-ca.crt + each effective-SERVICES crt/key, plus -client
+# crt/key pairs when MTLS is active. NOTE: toggling --mtls changes the
+# expected set, so a later --mtls run after a non-mTLS run (or vice versa)
+# sees an "incomplete" set and fully regenerates (new CA) — keep the flag
+# stable across runs or pass --force deliberately and roll serving pods.
+# Incomplete set → full regen (no incremental signing: ca.key is deliberately
+# never persisted, rotation-only model), never a partial top-up.
+if [ "$FORCE" = true ]; then
+  echo "[certgen] WARNING: --force/--rotate requested: regenerating dev CA + all service certs."
+  echo "[certgen] WARNING: serving pods still hold the previous generation — roll/restart them after apply (see TKT-094 CA-rotation skew)."
   SKIP_GENERATION=false
+else
+  MISSING=""
+  [ -f "$CERTS_OUT_DIR/dev-ca.crt" ] || MISSING="$MISSING dev-ca.crt"
+  for service in $SERVICES; do
+    [ -f "$CERTS_OUT_DIR/${service}.crt" ] || MISSING="$MISSING ${service}.crt"
+    [ -f "$CERTS_OUT_DIR/${service}.key" ] || MISSING="$MISSING ${service}.key"
+    if [ "$MTLS" = true ]; then
+      [ -f "$CERTS_OUT_DIR/${service}-client.crt" ] || MISSING="$MISSING ${service}-client.crt"
+      [ -f "$CERTS_OUT_DIR/${service}-client.key" ] || MISSING="$MISSING ${service}-client.key"
+    fi
+  done
+  if [ -z "$MISSING" ]; then
+    echo "[certgen] Certs already exist in $CERTS_OUT_DIR; skipping generation."
+    SKIP_GENERATION=true
+  else
+    # All-or-nothing regen: ca.key is never persisted (by design), so a
+    # missing file cannot be incrementally signed — regenerate the whole set.
+    # ca.key itself is intentionally NOT part of the durable set and is never
+    # written to $CERTS_OUT_DIR.
+    if [ -f "$CERTS_OUT_DIR/dev-ca.crt" ]; then
+      echo "[certgen] Incomplete set in $CERTS_OUT_DIR (missing:$MISSING); regenerating full set (no incremental signing — ca.key is never persisted)."
+    else
+      echo "[certgen] No existing certs found; generating new dev CA + service certs..."
+    fi
+    SKIP_GENERATION=false
+  fi
 fi
 
 # Cleanup on normal exit only — preserves certs for debugging on failure
@@ -86,6 +125,12 @@ if [ "$SKIP_GENERATION" = true ]; then
   for service in $SERVICES; do
     [ -f "$CERTS_OUT_DIR/${service}.crt" ] && cp "$CERTS_OUT_DIR/${service}.crt" "$CERTS_DIR/${service}.crt"
     [ -f "$CERTS_OUT_DIR/${service}.key" ] && cp "$CERTS_OUT_DIR/${service}.key" "$CERTS_DIR/${service}.key"
+    # mTLS client pairs live in the durable set when MTLS is active (TKT-095);
+    # restore them too so the skip path can still apply ${service}-tls secrets.
+    if [ "$MTLS" = true ]; then
+      [ -f "$CERTS_OUT_DIR/${service}-client.crt" ] && cp "$CERTS_OUT_DIR/${service}-client.crt" "$CERTS_DIR/${service}-client.crt"
+      [ -f "$CERTS_OUT_DIR/${service}-client.key" ] && cp "$CERTS_OUT_DIR/${service}-client.key" "$CERTS_DIR/${service}-client.key"
+    fi
   done
 fi
 
@@ -211,9 +256,15 @@ cp "$CERTS_DIR/ca.crt" "$CERTS_OUT_DIR/dev-ca.crt"
 
 # Export per-service certs + keys for apps that need direct TLS access.
 # Apps can also use the k8s secrets directly via env or volume mounts.
+# mTLS client pairs are exported when MTLS is active so the durable set stays
+# complete for the skip guard (TKT-095); ca.key is deliberately never exported.
 for service in $SERVICES; do
     cp "$CERTS_DIR/${service}.crt" "$CERTS_OUT_DIR/${service}.crt"
     cp "$CERTS_DIR/${service}.key" "$CERTS_OUT_DIR/${service}.key"
+    if [ "$MTLS" = true ]; then
+      cp "$CERTS_DIR/${service}-client.crt" "$CERTS_OUT_DIR/${service}-client.crt"
+      cp "$CERTS_DIR/${service}-client.key" "$CERTS_OUT_DIR/${service}-client.key"
+    fi
 done
 
 # All SERVICES (incl. openbao) use the CA above — no per-service skips.
