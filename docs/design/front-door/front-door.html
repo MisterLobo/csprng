@@ -540,10 +540,10 @@
           Signed out
         </button>
         <button type="button" data-auth="org-admin" aria-pressed="false">
-          Org admin (b2.org_admin)
+          Organization admin
         </button>
         <button type="button" data-auth="provider" aria-pressed="false">
-          Provider (c.provider)
+          Provider
         </button>
         <button type="button" data-auth="client" aria-pressed="false">
           Client
@@ -571,19 +571,17 @@
         <div class="nav-user" data-header="org-admin" hidden>
           <span class="avatar" aria-hidden="true">OA</span>
           <span class="who"
-            >Signed in as <strong>Org admin</strong> · b2.org_admin</span
+            >Signed in as <strong>Organization admin</strong></span
           >
           <a
             href="../onboarding/admin-console-dashboard.html"
             class="btn btn-primary btn-sm"
-            >Go to Console</a
+            >Open workspace</a
           >
         </div>
         <div class="nav-user" data-header="provider" hidden>
           <span class="avatar" aria-hidden="true">PR</span>
-          <span class="who"
-            >Signed in as <strong>Provider</strong> · c.provider</span
-          >
+          <span class="who">Signed in as <strong>Provider</strong></span>
           <a
             href="../onboarding/provider-availability.html"
             class="btn btn-primary btn-sm"
@@ -659,12 +657,12 @@
           tabindex="0"
         >
           <div class="panel-intro">
-            <span class="role-tag">Org admin · b2.org_admin</span>
+            <span class="role-tag">Organization admin</span>
             <h2>For Organizations</h2>
             <p>
-              Two ways to bring Acme to your team or school. Provisioning
-              happens first (async, invisible) — then you configure your org
-              with the guided 4-step wizard.
+              Two ways to bring Acme to your team or school. We set up your
+              space first (automatic, behind the scenes) — then you configure
+              your organization with the guided 4-step wizard.
             </p>
           </div>
           <div class="cards">
@@ -672,12 +670,13 @@
               <div class="card-icon" aria-hidden="true">🚀</div>
               <h3>SMB / Self-Service</h3>
               <p>
-                Ready to get started? Provisioning takes a moment, then
-                you&rsquo;ll configure your org with our guided 4-step wizard.
+                Ready to get started? Setup takes a moment behind the scenes,
+                then you&rsquo;ll configure your organization with our guided
+                4-step wizard.
               </p>
               <p class="fine">
-                Phase 1 provisions your environment · Phase 2 opens Step 1 (T1)
-                — “Configure Your Organization”.
+                First we prepare your space behind the scenes · then step 1 of
+                the wizard opens (T1) — “Configure Your Organization”.
               </p>
               <a
                 href="../onboarding/tenant-step1-org.html"
@@ -689,13 +688,13 @@
               <div class="card-icon" aria-hidden="true">🏢</div>
               <h3>Enterprise</h3>
               <p>
-                Need a tailored solution? Our sales team will provision your
-                environment, then you&rsquo;ll configure your org via the same
+                Need a tailored solution? Our sales team will set up your space,
+                then you&rsquo;ll configure your organization with the same
                 guided wizard.
               </p>
               <p class="fine">
-                Sales-assisted provisioning · same T1–T4 wizard as self-service
-                — one training path.
+                Set up with sales help · same 4-step wizard as self-service —
+                one training path.
               </p>
               <a href="#demo" class="btn btn-outline">Book a Demo</a>
             </article>
@@ -711,12 +710,12 @@
           hidden
         >
           <div class="panel-intro">
-            <span class="role-tag">Provider · c.provider · invite-only</span>
+            <span class="role-tag">Provider · invite-only</span>
             <h2>For Providers</h2>
             <p>
-              Providers join by tenant-admin invitation — open signup is
-              disabled by design (tenant isolation, ADR-011). Choose your
-              provider type to see the right setup path.
+              Providers join by invitation from their organization — open signup
+              is turned off by design (each organization&rsquo;s data stays
+              separate). Choose your provider type to see the right setup path.
             </p>
           </div>
           <div class="cards">
@@ -758,10 +757,10 @@
             </article>
           </div>
           <div class="callout">
-            <strong>Have an invite link from a tenant admin?</strong>
+            <strong>Have an invite link from an organization admin?</strong>
             <p>
-              Skip the type picker — your invite carries your tenant scope and
-              role.
+              Skip the type picker — your invite already knows your organization
+              and role.
               <a href="../onboarding/provider-invite.html"
                 >Accept your invitation (P1) →</a
               >
@@ -806,8 +805,8 @@
               <div class="card-icon" aria-hidden="true">👤</div>
               <h3>Create Account</h3>
               <p>
-                Ready to book? Sign up with Google OAuth or email, then jump
-                straight into discovery.
+                Ready to book? Sign up with Google or email, then jump straight
+                into discovery.
               </p>
               <p class="fine">Signup-first · C1 registration → C2 discovery.</p>
               <a href="../onboarding/client-signup.html" class="btn btn-primary"
@@ -823,27 +822,24 @@
         <div class="inner">
           <h2 id="console-h">Already signed in?</h2>
           <p class="sub">
-            Skip the picker — go straight to your console. Not you?
+            Skip the picker — go straight to your account. Not you?
             <a href="../auth/login.html">Switch account</a>.
           </p>
           <div class="cards">
             <article class="card">
               <div class="card-icon" aria-hidden="true">⚙️</div>
-              <h3>Org Admin Console</h3>
-              <p>
-                Team, billing, tenant settings and per-tenant audit
-                (b2.org_admin).
-              </p>
+              <h3>Organization workspace</h3>
+              <p>Team, billing, organization settings, and audit log.</p>
               <a
                 href="../onboarding/admin-console-dashboard.html"
                 class="btn btn-outline"
-                >Open Console</a
+                >Open workspace</a
               >
             </article>
             <article class="card">
               <div class="card-icon" aria-hidden="true">📅</div>
               <h3>Provider Dashboard</h3>
-              <p>Profile, availability blocks and bookings (c.provider).</p>
+              <p>Profile, availability blocks, and bookings.</p>
               <a
                 href="../onboarding/provider-availability.html"
                 class="btn btn-outline"
@@ -882,7 +878,7 @@
           </thead>
           <tbody>
             <tr>
-              <td>Org admin (SMB)</td>
+              <td>Organization admin (SMB)</td>
               <td>Start Free Trial</td>
               <td>
                 <a href="../onboarding/tenant-step1-org.html"
@@ -892,13 +888,13 @@
               <td>T1 · Configure Your Organization</td>
             </tr>
             <tr>
-              <td>Org admin (Enterprise)</td>
+              <td>Organization admin (Enterprise)</td>
               <td>Book a Demo</td>
               <td>Sales → same T1 wizard</td>
-              <td>T1 (sales-provisioned)</td>
+              <td>T1 (set up by sales)</td>
             </tr>
             <tr>
-              <td>Provider (org / independent)</td>
+              <td>Provider (organization / independent)</td>
               <td>Become a Partner</td>
               <td>
                 <a href="../onboarding/provider-type-select.html"
