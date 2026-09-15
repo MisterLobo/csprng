@@ -89,3 +89,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-094](TKT-094-valkey-health-tls.md)                 | Valkey health probe dials plaintext at TLS 6380 (AUTH EOF)                  | bugfix   | backend, devops                 | in-progress |
 | [TKT-095](TKT-095-certgen-idempotent.md)                | generate-certs.sh regenerates dev CA on every setup-local run               | bugfix   | devops, dx                      | done        |
 | [TKT-096](TKT-096-front-door-mockups.md)                | Product front door / main entrypoint mockups                                | feature  | frontend, ux, docs              | done        |
+| [TKT-097](TKT-097-front-door-plain-language.md)         | Front-door copy: canonical terms, no tech jargon                            | patch    | frontend, ux, docs              | done        |
