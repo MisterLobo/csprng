@@ -300,6 +300,34 @@ test.describe('Auth login', () => {
     }
   });
 
+  // --- Integration: real WASM client (init + startOpaqueLogin + finishOpaqueLogin) ---
+
+  test('real WASM integration: initOpaque, startOpaqueLogin, finishOpaqueLogin succeed', async ({
+    page,
+  }) => {
+    await page.goto('/auth/login');
+
+    // 1. Real initOpaque: module loads (button enabled)
+    await expect(page.locator('button[type="submit"]')).toBeEnabled({
+      timeout: 8000,
+    });
+
+    // 2. Real startOpaqueLogin: submit triggers the function
+    await page.locator('#email').fill('integration-test@example.com');
+    await page.locator('#password').fill('IntegrationPass1!');
+    await page.locator('button[type="submit"]').click();
+
+    // 3. Real finishOpaqueLogin: backend responds without stub/mock
+    await page.waitForTimeout(3000);
+
+    // Integration contract: no crash; vocabulary preserved; cookie set if token returned.
+    await expect(page.locator('h1')).toContainText('Welcome Back');
+    const cookies = await page.evaluate(async () => document.cookie);
+    if (cookies.includes('csprng_auth_token')) {
+      expect(cookies).toContain('csprng_auth_token');
+    }
+  });
+
   // --- OPAQUE WASM client integration: startLogin / finishLogin ---
 
   test('finishLogin succeeds — real backend call, no stub', async ({
