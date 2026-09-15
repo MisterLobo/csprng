@@ -17,6 +17,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -49,6 +50,10 @@ type Config struct {
 	// NewToken mints 32-byte base64url invite tokens (default
 	// crypto/rand — same shape as authz's invite tokens).
 	NewToken func() (string, error)
+	// InviteAppBaseURL is the origin the invite accept link is
+	// built on (default CSPRNG_APP_BASE_URL, then
+	// DefaultInviteAppBaseURL dev fallback — see email.go).
+	InviteAppBaseURL string
 }
 
 func (c Config) reservationTTL() time.Duration {
@@ -107,6 +112,11 @@ type Service struct {
 	Provisioner ProvisionStarter
 	Exec        WorkflowExecutor
 	Cfg         Config
+	// Mail is the invite-delivery sender (TKT-099). Nil-safe:
+	// mailer() defaults to the env-gated noop. Tests inject a
+	// fake (send-once / replay-skip assertions) or
+	// SilentEmailSender (suite-output hygiene).
+	Mail EmailSender
 }
 
 func (s *Service) clock() time.Time { return s.Cfg.now() }
@@ -689,6 +699,22 @@ func (s *Service) CreateInvitation(ctx context.Context, sess *authz.BootstrapSes
 	}
 	if err := s.Invitations.Insert(ctx, inv); err != nil {
 		return empty, 0, err
+	}
+	// TKT-099: exactly one delivery attempt per NEW invitation —
+	// the replay path above returns before this point, so a
+	// replayed key never re-sends. Best-effort: the invite row is
+	// the source of truth, so a sender failure warns to stderr and
+	// keeps the 201 (failing here would push the client to retry
+	// into a duplicate row, since no idempotency outcome is stored
+	// yet). Token travels server-side only — the response below
+	// stays the token-free view.
+	acceptURL := InviteAcceptURL(s.inviteAppBaseURL(), token)
+	subject := "Invitation to join " + t.Slug
+	body := "You have been invited to join " + t.Slug + " as " + inv.Role + ".\n\n" +
+		"Accept your invitation:\n" + acceptURL + "\n\n" +
+		"This link expires on " + inv.ExpiresAt.UTC().Format(time.RFC3339) + ".\n"
+	if err := s.mailer().Send(ctx, inv.Email, subject, body); err != nil {
+		fmt.Fprintf(os.Stderr, "[invite-email] send failed (invite %s): %v\n", inv.ID, err)
 	}
 	out := CreateInvitationResponse{Invitation: inv.View(now)}
 	s.storeOutcome(ctx, op, idemKey, 201, out)

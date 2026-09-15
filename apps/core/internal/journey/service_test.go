@@ -33,6 +33,10 @@ func newFixture() *testFixture {
 		Idem:        NewMemIdempotencyStore(),
 		Registry:    f.reg,
 		Provisioner: &NoopProvisionStarter{},
+		// TKT-099: silence delivery in the shared fixture so the
+		// suite stays quiet; delivery-path tests inject their own
+		// fake (see email_test.go).
+		Mail: SilentEmailSender{},
 		Cfg: Config{
 			Now:      func() time.Time { return f.now },
 			NewID:    func() string { n++; return "id-" + string(rune('0'+n)) },

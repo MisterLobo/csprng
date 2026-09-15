@@ -121,6 +121,10 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config) *j
 			Provisioner: journey.WireProvisioning(exec, tenants, onSettleErr),
 			Exec:        exec,
 			Cfg:         journey.Config{},
+			// TKT-099: invite delivery defaults to the env-gated
+			// console-print noop (silent in prod — see
+			// journey/email.go redaction rule).
+			Mail: journey.NewNoopEmailSenderFromEnv(),
 		}
 	}
 
@@ -133,6 +137,10 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config) *j
 		Provisioner: journey.WireProvisioning(exec, tenants, onSettleErr),
 		Exec:        exec,
 		Cfg:         journey.Config{},
+		// TKT-099: invite delivery defaults to the env-gated
+		// console-print noop (silent in prod — see
+		// journey/email.go redaction rule).
+		Mail: journey.NewNoopEmailSenderFromEnv(),
 	}
 }
 
