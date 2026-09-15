@@ -1,0 +1,464 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Acme Platform — Front Door (Mobile)</title>
+    <style>
+      :root {
+        --color-primary-600: #667eea;
+        --color-primary-700: #764ba2;
+        --color-gray-50: #f9fafb;
+        --color-gray-100: #f3f4f6;
+        --color-gray-200: #e5e7eb;
+        --color-gray-300: #d1d5db;
+        --color-gray-400: #9ca3af;
+        --color-gray-500: #6b7280;
+        --color-gray-600: #4b5563;
+        --color-gray-700: #374151;
+        --color-gray-800: #1f2937;
+        --color-gray-900: #111827;
+        --color-success: #10b981;
+        --color-warning: #f59e0b;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background: var(--color-gray-50);
+        color: var(--color-gray-800);
+        min-height: 100vh;
+      }
+      .skip-link {
+        position: absolute;
+        left: -9999px;
+        top: 0;
+        background: var(--color-gray-900);
+        color: #fff;
+        padding: 8px 16px;
+        border-radius: 0 0 8px 0;
+        z-index: 100;
+      }
+      .skip-link:focus {
+        left: 0;
+      }
+      .container {
+        background: #fff;
+        min-height: 100vh;
+        max-width: 480px;
+        margin: 0 auto;
+        box-shadow: 0 0 24px rgba(0, 0, 0, 0.06);
+      }
+      /* Signed-out header (compact); signed-in variant below via preview toggle */
+      .nav {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 14px 16px;
+        border-bottom: 1px solid var(--color-gray-200);
+        background: #fff;
+        position: sticky;
+        top: 0;
+        z-index: 10;
+      }
+      .nav-logo {
+        font-size: 18px;
+        font-weight: 700;
+        color: var(--color-primary-700);
+        text-decoration: none;
+      }
+      .hero {
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600) 0%,
+          var(--color-primary-700) 100%
+        );
+        color: #fff;
+        padding: 36px 20px 28px;
+        text-align: center;
+      }
+      .hero h1 {
+        font-size: 26px;
+        line-height: 1.25;
+        margin-bottom: 8px;
+      }
+      .hero p {
+        font-size: 14px;
+        opacity: 0.92;
+        line-height: 1.6;
+      }
+      .body {
+        padding: 20px 16px 32px;
+      }
+      .body h2 {
+        font-size: 15px;
+        color: var(--color-gray-900);
+        margin: 24px 0 4px;
+      }
+      .body .hint {
+        font-size: 13px;
+        color: var(--color-gray-500);
+        margin-bottom: 12px;
+        line-height: 1.55;
+      }
+      .role-tag {
+        display: inline-block;
+        padding: 3px 10px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.05em;
+        background: #eef2ff;
+        color: var(--color-primary-700);
+        margin-bottom: 6px;
+        text-transform: uppercase;
+      }
+      .btn {
+        display: block;
+        width: 100%;
+        padding: 15px;
+        border-radius: 10px;
+        font-size: 15px;
+        font-weight: 700;
+        text-decoration: none;
+        text-align: center;
+        border: none;
+        cursor: pointer;
+      }
+      .btn:focus-visible,
+      a:focus-visible,
+      button:focus-visible,
+      summary:focus-visible {
+        outline: 2px solid var(--color-primary-600);
+        outline-offset: 2px;
+      }
+      .btn-primary {
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600) 0%,
+          var(--color-primary-700) 100%
+        );
+        color: #fff;
+      }
+      .btn-outline {
+        background: #fff;
+        color: var(--color-primary-600);
+        border: 2px solid var(--color-primary-600);
+      }
+      .btn-green {
+        background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+        color: #fff;
+      }
+      details.door {
+        border: 1px solid var(--color-gray-200);
+        border-radius: 12px;
+        margin-bottom: 12px;
+        overflow: hidden;
+        background: #fff;
+      }
+      details.door summary {
+        list-style: none;
+        padding: 16px;
+        font-size: 15px;
+        font-weight: 700;
+        color: var(--color-gray-900);
+        cursor: pointer;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+      }
+      details.door summary::-webkit-details-marker {
+        display: none;
+      }
+      details.door summary .chev {
+        color: var(--color-primary-600);
+        font-size: 13px;
+      }
+      details.door .door-body {
+        padding: 0 16px 16px;
+      }
+      details.door .door-body p {
+        font-size: 13px;
+        color: var(--color-gray-600);
+        line-height: 1.6;
+        margin-bottom: 10px;
+      }
+      details.door .door-body .fine {
+        font-size: 12px;
+        color: var(--color-gray-400);
+        margin-bottom: 12px;
+      }
+      details.door .door-body .btn + .btn,
+      details.door .door-body .btn + a.btn {
+        margin-top: 10px;
+      }
+      .callout {
+        background: #fff7ed;
+        border-left: 4px solid var(--color-warning);
+        padding: 12px 14px;
+        border-radius: 8px;
+        margin-top: 16px;
+      }
+      .callout strong {
+        color: #92400e;
+        font-size: 12px;
+      }
+      .callout p {
+        color: #78350f;
+        font-size: 12px;
+        margin-top: 4px;
+        line-height: 1.55;
+      }
+      .callout a {
+        color: #92400e;
+        font-weight: 700;
+      }
+      .signedin {
+        border: 1px solid var(--color-gray-200);
+        border-radius: 12px;
+        padding: 16px;
+        margin-top: 8px;
+        background: var(--color-gray-50);
+      }
+      .signedin .row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 10px;
+      }
+      .signedin .row:last-child {
+        margin-bottom: 0;
+      }
+      .avatar {
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600) 0%,
+          var(--color-primary-700) 100%
+        );
+        color: #fff;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 11px;
+        font-weight: 700;
+        flex-shrink: 0;
+      }
+      .signedin .who {
+        font-size: 12px;
+        color: var(--color-gray-600);
+        flex: 1;
+      }
+      .signedin .who strong {
+        color: var(--color-gray-800);
+        display: block;
+        font-size: 13px;
+      }
+      .signedin a.mini {
+        font-size: 12px;
+        font-weight: 700;
+        color: var(--color-primary-600);
+        text-decoration: none;
+        white-space: nowrap;
+      }
+      .footer {
+        padding: 24px 16px 40px;
+        text-align: center;
+      }
+      .footer p {
+        font-size: 12px;
+        color: var(--color-gray-400);
+      }
+      .footer nav {
+        display: flex;
+        gap: 16px;
+        justify-content: center;
+        flex-wrap: wrap;
+        margin-bottom: 10px;
+      }
+      .footer nav a {
+        color: var(--color-gray-500);
+        font-size: 12px;
+        text-decoration: none;
+      }
+      @media (max-width: 640px) {
+        .container {
+          box-shadow: none;
+        }
+      }
+      @media (max-width: 900px) {
+        .hero h1 {
+          font-size: 24px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          transition: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <div class="container">
+      <!-- Signed-out compact header: Sign in → TKT-045 login -->
+      <nav class="nav" aria-label="Main navigation">
+        <a class="nav-logo" href="#" aria-label="Acme home">Acme</a>
+        <a
+          href="../auth/login.html"
+          class="btn btn-outline"
+          style="width: auto; padding: 8px 18px; font-size: 13px"
+          >Sign in</a
+        >
+      </nav>
+
+      <main id="main">
+        <section class="hero" aria-labelledby="hero-h">
+          <h1 id="hero-h">Which door is yours?</h1>
+          <p>
+            Run an organization, offer expertise, or book a session — expand
+            your path below.
+          </p>
+        </section>
+
+        <div class="body">
+          <span class="role-tag">Front door · mobile · signed out</span>
+          <h2>Choose your path</h2>
+          <p class="hint">
+            One accordion per audience — stacked thumb-reach CTAs, no hover
+            affordances.
+          </p>
+
+          <!-- ORG ADMIN DOOR (TKT-046 copy preserved) -->
+          <details class="door" open>
+            <summary>
+              🏢 I run an organization
+              <span class="chev" aria-hidden="true">▼</span>
+            </summary>
+            <div class="door-body">
+              <p>
+                <strong>SMB / Self-Service</strong> — Provisioning takes a
+                moment, then you&rsquo;ll configure your org with our guided
+                4-step wizard.
+              </p>
+              <a
+                href="../onboarding/tenant-step1-org.html"
+                class="btn btn-green"
+                >Start Free Trial</a
+              >
+              <p style="margin-top: 14px">
+                <strong>Enterprise</strong> — Sales provisions your environment,
+                then you configure via the same wizard.
+              </p>
+              <a href="#demo" class="btn btn-outline">Book a Demo</a>
+              <p class="fine">
+                Org admin role: b2.org_admin · target T1 tenant-step1-org.html
+              </p>
+            </div>
+          </details>
+
+          <!-- PROVIDER DOOR (P0/P1 · invite-only) -->
+          <details class="door">
+            <summary>
+              💼 I&rsquo;m a provider
+              <span class="chev" aria-hidden="true">▼</span>
+            </summary>
+            <div class="door-body">
+              <p>
+                Organization or independent — pick your branch. Providers join
+                by tenant-admin invite; open signup is disabled (ADR-011).
+              </p>
+              <a
+                href="../onboarding/provider-type-select.html"
+                class="btn btn-primary"
+                >Become a Partner</a
+              >
+              <div class="callout">
+                <strong>Have an invite link?</strong>
+                <p>
+                  Skip the picker —
+                  <a href="../onboarding/provider-invite.html"
+                    >accept your invitation (P1) →</a
+                  >
+                </p>
+              </div>
+            </div>
+          </details>
+
+          <!-- CLIENT DOOR (C1/C2) -->
+          <details class="door">
+            <summary>
+              👤 I need a session <span class="chev" aria-hidden="true">▼</span>
+            </summary>
+            <div class="door-body">
+              <p>Browse providers with no account, or sign up to book.</p>
+              <a
+                href="../onboarding/client-discovery.html"
+                class="btn btn-outline"
+                >Browse Providers</a
+              >
+              <a href="../onboarding/client-signup.html" class="btn btn-primary"
+                >Sign Up</a
+              >
+              <p class="fine">
+                Discovery-first (C2) or signup-first (C1) — your call.
+              </p>
+            </div>
+          </details>
+
+          <!-- Signed-in routing (compact stacked rows) -->
+          <h2>Already signed in?</h2>
+          <p class="hint">Go straight to your console instead of the picker.</p>
+          <div class="signedin" aria-label="Per-audience consoles">
+            <div class="row">
+              <span class="avatar" aria-hidden="true">OA</span>
+              <span class="who"
+                ><strong>Org admin</strong>b2.org_admin console</span
+              >
+              <a class="mini" href="../onboarding/admin-console-dashboard.html"
+                >Open →</a
+              >
+            </div>
+            <div class="row">
+              <span class="avatar" aria-hidden="true">PR</span>
+              <span class="who"
+                ><strong>Provider</strong>c.provider dashboard</span
+              >
+              <a class="mini" href="../onboarding/provider-availability.html"
+                >Open →</a
+              >
+            </div>
+            <div class="row">
+              <span class="avatar" aria-hidden="true">CL</span>
+              <span class="who"
+                ><strong>Client</strong>discovery &amp; bookings</span
+              >
+              <a class="mini" href="../onboarding/client-discovery.html"
+                >Open →</a
+              >
+            </div>
+          </div>
+
+          <div class="footer">
+            <nav aria-label="Footer">
+              <a href="../auth/login.html">Sign in</a>
+              <a href="front-door.html">Desktop version</a>
+              <a href="../onboarding/client-discovery.html">Browse</a>
+            </nav>
+            <p>
+              © 2026 Acme Platform · Front-door mobile companion to
+              front-door.html (TKT-096).
+            </p>
+          </div>
+        </div>
+      </main>
+    </div>
+  </body>
+</html>

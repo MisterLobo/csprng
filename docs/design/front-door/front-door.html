@@ -1,0 +1,1011 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>
+      Acme Platform — Front Door (Signed-out / Signed-in entrypoint)
+    </title>
+    <style>
+      :root {
+        --color-primary-600: #667eea;
+        --color-primary-700: #764ba2;
+        --color-gray-50: #f9fafb;
+        --color-gray-100: #f3f4f6;
+        --color-gray-200: #e5e7eb;
+        --color-gray-300: #d1d5db;
+        --color-gray-400: #9ca3af;
+        --color-gray-500: #6b7280;
+        --color-gray-600: #4b5563;
+        --color-gray-700: #374151;
+        --color-gray-800: #1f2937;
+        --color-gray-900: #111827;
+        --color-success: #10b981;
+        --color-warning: #f59e0b;
+        --color-error: #ef4444;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background: var(--color-gray-100);
+        color: var(--color-gray-800);
+        min-height: 100vh;
+      }
+      .skip-link {
+        position: absolute;
+        left: -9999px;
+        top: 0;
+        background: var(--color-gray-900);
+        color: #fff;
+        padding: 8px 16px;
+        border-radius: 0 0 8px 0;
+        z-index: 100;
+      }
+      .skip-link:focus {
+        left: 0;
+      }
+
+      /* Mockup-only preview toolbar (not production UI) */
+      .preview-bar {
+        background: var(--color-gray-900);
+        color: #fff;
+        padding: 10px 24px;
+        font-size: 12px;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .preview-bar strong {
+        font-size: 12px;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
+      .preview-bar .seg {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .preview-bar button {
+        background: transparent;
+        color: var(--color-gray-300);
+        border: 1px solid var(--color-gray-600);
+        border-radius: 999px;
+        padding: 5px 12px;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .preview-bar button[aria-pressed='true'] {
+        background: #fff;
+        color: var(--color-gray-900);
+        border-color: #fff;
+        font-weight: 700;
+      }
+      .preview-bar button:focus-visible {
+        outline: 2px solid var(--color-primary-600);
+        outline-offset: 2px;
+      }
+
+      /* Header / nav — signed-out vs signed-in states */
+      .nav {
+        background: #fff;
+        padding: 16px 24px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        border-bottom: 1px solid var(--color-gray-200);
+      }
+      .nav-logo {
+        font-size: 20px;
+        font-weight: 700;
+        color: var(--color-primary-700);
+        text-decoration: none;
+      }
+      .nav-links {
+        display: flex;
+        gap: 24px;
+        align-items: center;
+      }
+      .nav-links a {
+        text-decoration: none;
+        color: var(--color-gray-600);
+        font-size: 14px;
+        font-weight: 500;
+      }
+      .nav-links a:hover {
+        color: var(--color-primary-600);
+      }
+      .nav-cta {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+      }
+      .btn {
+        display: inline-block;
+        padding: 12px 24px;
+        border-radius: 8px;
+        font-size: 14px;
+        font-weight: 600;
+        text-decoration: none;
+        cursor: pointer;
+        border: none;
+        transition: opacity 0.2s;
+      }
+      .btn:hover {
+        opacity: 0.95;
+      }
+      .btn:focus-visible,
+      a:focus-visible,
+      button:focus-visible {
+        outline: 2px solid var(--color-primary-600);
+        outline-offset: 2px;
+      }
+      .btn-primary {
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600) 0%,
+          var(--color-primary-700) 100%
+        );
+        color: #fff;
+      }
+      .btn-outline {
+        background: transparent;
+        color: var(--color-primary-600);
+        border: 2px solid var(--color-primary-600);
+      }
+      .btn-outline:hover {
+        background: var(--color-primary-600);
+        color: #fff;
+      }
+      .btn-sm {
+        padding: 8px 16px;
+        font-size: 13px;
+      }
+      .nav-user {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+      }
+      .avatar {
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600) 0%,
+          var(--color-primary-700) 100%
+        );
+        color: #fff;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 12px;
+        font-weight: 700;
+      }
+      .nav-user .who {
+        font-size: 13px;
+        color: var(--color-gray-600);
+      }
+      .nav-user .who strong {
+        color: var(--color-gray-800);
+      }
+      [hidden] {
+        display: none !important;
+      }
+
+      /* Hero */
+      .hero {
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600) 0%,
+          var(--color-primary-700) 100%
+        );
+        color: #fff;
+        padding: 72px 24px 56px;
+        text-align: center;
+      }
+      .hero h1 {
+        font-size: 44px;
+        font-weight: 700;
+        margin-bottom: 12px;
+        line-height: 1.2;
+      }
+      .hero p {
+        font-size: 17px;
+        opacity: 0.92;
+        max-width: 640px;
+        margin: 0 auto 32px;
+        line-height: 1.6;
+      }
+
+      /* Audience picker (segmented tabs) */
+      .picker {
+        display: flex;
+        gap: 8px;
+        justify-content: center;
+        flex-wrap: wrap;
+      }
+      .picker button {
+        background: rgba(255, 255, 255, 0.15);
+        color: #fff;
+        border: 2px solid rgba(255, 255, 255, 0.5);
+        border-radius: 999px;
+        padding: 10px 22px;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .picker button[aria-selected='true'] {
+        background: #fff;
+        color: var(--color-primary-700);
+        border-color: #fff;
+      }
+      .picker button:focus-visible {
+        outline: 2px solid #fff;
+        outline-offset: 2px;
+      }
+
+      /* Panels */
+      .panel-wrap {
+        max-width: 1020px;
+        margin: -8px auto 0;
+        padding: 40px 24px 24px;
+      }
+      .panel-intro {
+        text-align: center;
+        margin-bottom: 28px;
+      }
+      .panel-intro h2 {
+        font-size: 22px;
+        color: var(--color-gray-900);
+        margin-bottom: 8px;
+      }
+      .panel-intro p {
+        font-size: 14px;
+        color: var(--color-gray-500);
+        max-width: 620px;
+        margin: 0 auto;
+        line-height: 1.6;
+      }
+      .role-tag {
+        display: inline-block;
+        padding: 3px 10px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        background: #eef2ff;
+        color: var(--color-primary-700);
+        margin-bottom: 10px;
+      }
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+        gap: 24px;
+      }
+      .card {
+        background: #fff;
+        border: 2px solid var(--color-gray-200);
+        border-radius: 16px;
+        padding: 32px;
+        text-align: center;
+        transition:
+          border-color 0.2s,
+          box-shadow 0.2s;
+      }
+      .card:hover {
+        border-color: var(--color-primary-600);
+        box-shadow: 0 4px 16px rgba(102, 126, 234, 0.15);
+      }
+      .card.green {
+        border-color: var(--color-success);
+      }
+      .card-icon {
+        width: 56px;
+        height: 56px;
+        border-radius: 14px;
+        margin: 0 auto 16px;
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600) 0%,
+          var(--color-primary-700) 100%
+        );
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 24px;
+      }
+      .card h3 {
+        font-size: 18px;
+        color: var(--color-gray-800);
+        margin-bottom: 8px;
+      }
+      .card p {
+        font-size: 14px;
+        color: var(--color-gray-500);
+        margin-bottom: 12px;
+        line-height: 1.6;
+      }
+      .card .fine {
+        font-size: 12px;
+        color: var(--color-gray-400);
+        margin-bottom: 20px;
+        line-height: 1.5;
+      }
+      .card .btn-row {
+        display: flex;
+        gap: 10px;
+        justify-content: center;
+        flex-wrap: wrap;
+      }
+      .btn-green {
+        background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+        color: #fff;
+      }
+
+      .callout {
+        background: #fff7ed;
+        border-left: 4px solid var(--color-warning);
+        padding: 14px 18px;
+        border-radius: 8px;
+        margin: 24px auto 0;
+        max-width: 1020px;
+      }
+      .callout strong {
+        color: #92400e;
+        font-size: 13px;
+      }
+      .callout p {
+        color: #78350f;
+        font-size: 13px;
+        margin-top: 4px;
+        line-height: 1.55;
+      }
+      .callout a {
+        color: #92400e;
+        font-weight: 600;
+      }
+
+      /* Signed-in routing strip */
+      .console-strip {
+        background: #fff;
+        border-top: 1px solid var(--color-gray-200);
+        padding: 48px 24px;
+        margin-top: 40px;
+      }
+      .console-strip .inner {
+        max-width: 1020px;
+        margin: 0 auto;
+      }
+      .console-strip h2 {
+        font-size: 20px;
+        color: var(--color-gray-900);
+        text-align: center;
+        margin-bottom: 8px;
+      }
+      .console-strip .sub {
+        font-size: 14px;
+        color: var(--color-gray-500);
+        text-align: center;
+        margin-bottom: 28px;
+      }
+
+      /* Journey map */
+      .map {
+        max-width: 1020px;
+        margin: 0 auto;
+        padding: 48px 24px;
+      }
+      .map h2 {
+        font-size: 20px;
+        color: var(--color-gray-900);
+        text-align: center;
+        margin-bottom: 8px;
+      }
+      .map .sub {
+        font-size: 14px;
+        color: var(--color-gray-500);
+        text-align: center;
+        margin-bottom: 24px;
+      }
+      .map table {
+        width: 100%;
+        background: #fff;
+        border-radius: 12px;
+        overflow: hidden;
+        border-collapse: collapse;
+        font-size: 13px;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+      }
+      .map th,
+      .map td {
+        padding: 12px 16px;
+        text-align: left;
+        border-bottom: 1px solid var(--color-gray-200);
+      }
+      .map th {
+        background: var(--color-gray-50);
+        color: var(--color-gray-700);
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+      .map td a {
+        color: var(--color-primary-600);
+        font-weight: 600;
+        text-decoration: none;
+      }
+      .map td a:hover {
+        text-decoration: underline;
+      }
+      .map tr:last-child td {
+        border-bottom: none;
+      }
+
+      .footer {
+        background: var(--color-gray-900);
+        color: #fff;
+        padding: 40px 24px;
+        text-align: center;
+      }
+      .footer p {
+        font-size: 14px;
+        color: var(--color-gray-400);
+      }
+      .footer nav {
+        margin-bottom: 12px;
+        display: flex;
+        gap: 20px;
+        justify-content: center;
+        flex-wrap: wrap;
+      }
+      .footer nav a {
+        color: var(--color-gray-300);
+        font-size: 13px;
+        text-decoration: none;
+      }
+      .footer nav a:hover {
+        color: #fff;
+      }
+
+      @media (max-width: 900px) {
+        .hero h1 {
+          font-size: 34px;
+        }
+        .nav-links {
+          display: none;
+        }
+        .cards {
+          grid-template-columns: 1fr 1fr;
+        }
+      }
+      @media (max-width: 640px) {
+        .hero {
+          padding: 56px 16px 44px;
+        }
+        .hero h1 {
+          font-size: 28px;
+        }
+        .hero p {
+          font-size: 15px;
+        }
+        .panel-wrap,
+        .map {
+          padding-left: 16px;
+          padding-right: 16px;
+        }
+        .cards {
+          grid-template-columns: 1fr;
+        }
+        .card {
+          padding: 24px;
+        }
+        .nav {
+          padding: 12px 16px;
+        }
+        .nav-user .who {
+          display: none;
+        }
+        .map table {
+          font-size: 12px;
+        }
+        .map th:nth-child(3),
+        .map td:nth-child(3) {
+          display: none;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          transition: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <!-- Mockup-only state switcher: demonstrates signed-out vs signed-in header -->
+    <div
+      class="preview-bar"
+      aria-label="Mockup preview states (not production UI)"
+    >
+      <strong>Preview as</strong>
+      <div class="seg" role="group" aria-label="Header auth state">
+        <button type="button" data-auth="signed-out" aria-pressed="true">
+          Signed out
+        </button>
+        <button type="button" data-auth="org-admin" aria-pressed="false">
+          Org admin (b2.org_admin)
+        </button>
+        <button type="button" data-auth="provider" aria-pressed="false">
+          Provider (c.provider)
+        </button>
+        <button type="button" data-auth="client" aria-pressed="false">
+          Client
+        </button>
+      </div>
+    </div>
+
+    <header>
+      <nav class="nav" aria-label="Main navigation">
+        <a class="nav-logo" href="#" aria-label="Acme home">Acme</a>
+        <div class="nav-links">
+          <a href="#audiences">How it Works</a>
+          <a href="#panel-provider">For Providers</a>
+          <a href="#panel-org">For Organizations</a>
+          <a href="../onboarding/client-discovery.html">Browse Providers</a>
+        </div>
+        <!-- Signed-out header state: Sign in → TKT-045 login -->
+        <div class="nav-cta" data-header="signed-out">
+          <a href="../auth/login.html" class="btn btn-outline btn-sm"
+            >Sign in</a
+          >
+          <a href="#audiences" class="btn btn-primary btn-sm">Get Started</a>
+        </div>
+        <!-- Signed-in header states: per-audience console -->
+        <div class="nav-user" data-header="org-admin" hidden>
+          <span class="avatar" aria-hidden="true">OA</span>
+          <span class="who"
+            >Signed in as <strong>Org admin</strong> · b2.org_admin</span
+          >
+          <a
+            href="../onboarding/admin-console-dashboard.html"
+            class="btn btn-primary btn-sm"
+            >Go to Console</a
+          >
+        </div>
+        <div class="nav-user" data-header="provider" hidden>
+          <span class="avatar" aria-hidden="true">PR</span>
+          <span class="who"
+            >Signed in as <strong>Provider</strong> · c.provider</span
+          >
+          <a
+            href="../onboarding/provider-availability.html"
+            class="btn btn-primary btn-sm"
+            >Go to Dashboard</a
+          >
+        </div>
+        <div class="nav-user" data-header="client" hidden>
+          <span class="avatar" aria-hidden="true">CL</span>
+          <span class="who">Signed in as <strong>Client</strong></span>
+          <a
+            href="../onboarding/client-discovery.html"
+            class="btn btn-primary btn-sm"
+            >Find Providers</a
+          >
+        </div>
+      </nav>
+    </header>
+
+    <main id="main">
+      <section class="hero" aria-labelledby="hero-h">
+        <h1 id="hero-h">One front door. Three ways in.</h1>
+        <p>
+          Run your organization, offer your expertise, or book a session — pick
+          the path that fits you and we will route you to the right journey.
+        </p>
+        <div
+          class="picker"
+          role="tablist"
+          aria-label="Choose your audience"
+          id="audiences"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected="true"
+            aria-controls="panel-org"
+            id="tab-org"
+            data-panel="panel-org"
+          >
+            🏢 I run an organization
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected="false"
+            aria-controls="panel-provider"
+            id="tab-provider"
+            data-panel="panel-provider"
+            tabindex="-1"
+          >
+            💼 I&rsquo;m a provider
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected="false"
+            aria-controls="panel-client"
+            id="tab-client"
+            data-panel="panel-client"
+            tabindex="-1"
+          >
+            👤 I need a session
+          </button>
+        </div>
+      </section>
+
+      <div class="panel-wrap">
+        <!-- ORG ADMIN PANEL (T1 · TKT-046 two-phase copy preserved) -->
+        <section
+          id="panel-org"
+          role="tabpanel"
+          aria-labelledby="tab-org"
+          tabindex="0"
+        >
+          <div class="panel-intro">
+            <span class="role-tag">Org admin · b2.org_admin</span>
+            <h2>For Organizations</h2>
+            <p>
+              Two ways to bring Acme to your team or school. Provisioning
+              happens first (async, invisible) — then you configure your org
+              with the guided 4-step wizard.
+            </p>
+          </div>
+          <div class="cards">
+            <article class="card green">
+              <div class="card-icon" aria-hidden="true">🚀</div>
+              <h3>SMB / Self-Service</h3>
+              <p>
+                Ready to get started? Provisioning takes a moment, then
+                you&rsquo;ll configure your org with our guided 4-step wizard.
+              </p>
+              <p class="fine">
+                Phase 1 provisions your environment · Phase 2 opens Step 1 (T1)
+                — “Configure Your Organization”.
+              </p>
+              <a
+                href="../onboarding/tenant-step1-org.html"
+                class="btn btn-green"
+                >Start Free Trial</a
+              >
+            </article>
+            <article class="card">
+              <div class="card-icon" aria-hidden="true">🏢</div>
+              <h3>Enterprise</h3>
+              <p>
+                Need a tailored solution? Our sales team will provision your
+                environment, then you&rsquo;ll configure your org via the same
+                guided wizard.
+              </p>
+              <p class="fine">
+                Sales-assisted provisioning · same T1–T4 wizard as self-service
+                — one training path.
+              </p>
+              <a href="#demo" class="btn btn-outline">Book a Demo</a>
+            </article>
+          </div>
+        </section>
+
+        <!-- PROVIDER PANEL (P0 branch · P1 invite · TKT-050 invite-only) -->
+        <section
+          id="panel-provider"
+          role="tabpanel"
+          aria-labelledby="tab-provider"
+          tabindex="0"
+          hidden
+        >
+          <div class="panel-intro">
+            <span class="role-tag">Provider · c.provider · invite-only</span>
+            <h2>For Providers</h2>
+            <p>
+              Providers join by tenant-admin invitation — open signup is
+              disabled by design (tenant isolation, ADR-011). Choose your
+              provider type to see the right setup path.
+            </p>
+          </div>
+          <div class="cards">
+            <article class="card">
+              <div class="card-icon" aria-hidden="true">🏫</div>
+              <h3>Organization Provider</h3>
+              <p>
+                Manage multiple tutors under one brand — team invites, central
+                billing, brand profile.
+              </p>
+              <p class="fine">
+                Routes to P0 type-select, pre-selecting the organization branch.
+              </p>
+              <div class="btn-row">
+                <a
+                  href="../onboarding/provider-type-select.html"
+                  class="btn btn-primary"
+                  >Become a Partner</a
+                >
+              </div>
+            </article>
+            <article class="card">
+              <div class="card-icon" aria-hidden="true">🎓</div>
+              <h3>Independent Provider</h3>
+              <p>
+                Solo tutor or practitioner — personal profile, direct bookings,
+                your own availability blocks.
+              </p>
+              <p class="fine">
+                Routes to P0 type-select, pre-selecting the independent branch.
+              </p>
+              <div class="btn-row">
+                <a
+                  href="../onboarding/provider-type-select.html"
+                  class="btn btn-primary"
+                  >Become a Partner</a
+                >
+              </div>
+            </article>
+          </div>
+          <div class="callout">
+            <strong>Have an invite link from a tenant admin?</strong>
+            <p>
+              Skip the type picker — your invite carries your tenant scope and
+              role.
+              <a href="../onboarding/provider-invite.html"
+                >Accept your invitation (P1) →</a
+              >
+            </p>
+          </div>
+        </section>
+
+        <!-- CLIENT PANEL (C1 signup-first · C2 discovery-first) -->
+        <section
+          id="panel-client"
+          role="tabpanel"
+          aria-labelledby="tab-client"
+          tabindex="0"
+          hidden
+        >
+          <div class="panel-intro">
+            <span class="role-tag">Client · no invite needed</span>
+            <h2>For Clients</h2>
+            <p>
+              Browse first with no account, or create one to book.
+              Discovery-first keeps the door open; signup-first unlocks booking.
+            </p>
+          </div>
+          <div class="cards">
+            <article class="card">
+              <div class="card-icon" aria-hidden="true">🔍</div>
+              <h3>Browse First</h3>
+              <p>
+                Explore verified providers, compare ratings and availability —
+                no account required.
+              </p>
+              <p class="fine">
+                Discovery-first · sign up later at booking (C2 → C3).
+              </p>
+              <a
+                href="../onboarding/client-discovery.html"
+                class="btn btn-outline"
+                >Browse Providers</a
+              >
+            </article>
+            <article class="card">
+              <div class="card-icon" aria-hidden="true">👤</div>
+              <h3>Create Account</h3>
+              <p>
+                Ready to book? Sign up with Google OAuth or email, then jump
+                straight into discovery.
+              </p>
+              <p class="fine">Signup-first · C1 registration → C2 discovery.</p>
+              <a href="../onboarding/client-signup.html" class="btn btn-primary"
+                >Sign Up</a
+              >
+            </article>
+          </div>
+        </section>
+      </div>
+
+      <!-- Signed-in routing strip: per-audience console -->
+      <section class="console-strip" aria-labelledby="console-h">
+        <div class="inner">
+          <h2 id="console-h">Already signed in?</h2>
+          <p class="sub">
+            Skip the picker — go straight to your console. Not you?
+            <a href="../auth/login.html">Switch account</a>.
+          </p>
+          <div class="cards">
+            <article class="card">
+              <div class="card-icon" aria-hidden="true">⚙️</div>
+              <h3>Org Admin Console</h3>
+              <p>
+                Team, billing, tenant settings and per-tenant audit
+                (b2.org_admin).
+              </p>
+              <a
+                href="../onboarding/admin-console-dashboard.html"
+                class="btn btn-outline"
+                >Open Console</a
+              >
+            </article>
+            <article class="card">
+              <div class="card-icon" aria-hidden="true">📅</div>
+              <h3>Provider Dashboard</h3>
+              <p>Profile, availability blocks and bookings (c.provider).</p>
+              <a
+                href="../onboarding/provider-availability.html"
+                class="btn btn-outline"
+                >Open Dashboard</a
+              >
+            </article>
+            <article class="card">
+              <div class="card-icon" aria-hidden="true">🔍</div>
+              <h3>Client Discovery</h3>
+              <p>Your bookings and finding your next provider.</p>
+              <a
+                href="../onboarding/client-discovery.html"
+                class="btn btn-outline"
+                >Continue Browsing</a
+              >
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Journey cross-link map -->
+      <section class="map" aria-labelledby="map-h">
+        <h2 id="map-h">Where each door leads</h2>
+        <p class="sub">
+          Every entry CTA deep-links to the existing journey mockup — no dead
+          ends.
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Audience</th>
+              <th scope="col">Entry CTA</th>
+              <th scope="col">Target</th>
+              <th scope="col">Journey step</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Org admin (SMB)</td>
+              <td>Start Free Trial</td>
+              <td>
+                <a href="../onboarding/tenant-step1-org.html"
+                  >tenant-step1-org.html</a
+                >
+              </td>
+              <td>T1 · Configure Your Organization</td>
+            </tr>
+            <tr>
+              <td>Org admin (Enterprise)</td>
+              <td>Book a Demo</td>
+              <td>Sales → same T1 wizard</td>
+              <td>T1 (sales-provisioned)</td>
+            </tr>
+            <tr>
+              <td>Provider (org / independent)</td>
+              <td>Become a Partner</td>
+              <td>
+                <a href="../onboarding/provider-type-select.html"
+                  >provider-type-select.html</a
+                >
+              </td>
+              <td>P0 · branch select</td>
+            </tr>
+            <tr>
+              <td>Provider (invited)</td>
+              <td>Accept invitation</td>
+              <td>
+                <a href="../onboarding/provider-invite.html"
+                  >provider-invite.html</a
+                >
+              </td>
+              <td>P1 · invite landing</td>
+            </tr>
+            <tr>
+              <td>Client (signup-first)</td>
+              <td>Sign Up</td>
+              <td>
+                <a href="../onboarding/client-signup.html"
+                  >client-signup.html</a
+                >
+              </td>
+              <td>C1 · registration</td>
+            </tr>
+            <tr>
+              <td>Client (discovery-first)</td>
+              <td>Browse Providers</td>
+              <td>
+                <a href="../onboarding/client-discovery.html"
+                  >client-discovery.html</a
+                >
+              </td>
+              <td>C2 · discovery</td>
+            </tr>
+            <tr>
+              <td>Any (signed out)</td>
+              <td>Sign in</td>
+              <td><a href="../auth/login.html">login.html</a></td>
+              <td>TKT-045 auth</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <nav aria-label="Footer">
+        <a href="#audiences">How it Works</a>
+        <a href="#panel-provider">For Providers</a>
+        <a href="#panel-org">For Organizations</a>
+        <a href="../auth/login.html">Sign in</a>
+      </nav>
+      <p>
+        © 2026 Acme Platform. All rights reserved. · Design mockup — front door
+        entrypoint (TKT-096).
+      </p>
+    </footer>
+
+    <script>
+      // Audience tabs
+      var tabs = Array.prototype.slice.call(
+        document.querySelectorAll('.picker [role="tab"]'),
+      );
+      function selectPanel(id, focus) {
+        tabs.forEach(function (t) {
+          var on = t.getAttribute('data-panel') === id;
+          t.setAttribute('aria-selected', on ? 'true' : 'false');
+          t.tabIndex = on ? 0 : -1;
+          document.getElementById(t.getAttribute('data-panel')).hidden = !on;
+          if (on && focus) t.focus();
+        });
+      }
+      tabs.forEach(function (t) {
+        t.addEventListener('click', function () {
+          selectPanel(t.getAttribute('data-panel'), false);
+        });
+        t.addEventListener('keydown', function (e) {
+          var i = tabs.indexOf(t);
+          if (e.key === 'ArrowRight') {
+            var n = tabs[(i + 1) % tabs.length];
+            selectPanel(n.getAttribute('data-panel'), true);
+          }
+          if (e.key === 'ArrowLeft') {
+            var p = tabs[(i - 1 + tabs.length) % tabs.length];
+            selectPanel(p.getAttribute('data-panel'), true);
+          }
+        });
+      });
+      // Auth-state preview switcher
+      var authBtns = Array.prototype.slice.call(
+        document.querySelectorAll('.preview-bar [data-auth]'),
+      );
+      authBtns.forEach(function (b) {
+        b.addEventListener('click', function () {
+          authBtns.forEach(function (x) {
+            x.setAttribute('aria-pressed', x === b ? 'true' : 'false');
+          });
+          var state = b.getAttribute('data-auth');
+          document.querySelectorAll('[data-header]').forEach(function (el) {
+            el.hidden = el.getAttribute('data-header') !== state;
+          });
+        });
+      });
+    </script>
+  </body>
+</html>
