@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -213,9 +214,18 @@ type RecordResolution struct {
 // known/unknown-sub timing matches by construction):
 //  1. Shape-check sub (empty/overlong → ErrInvalidSub, fail-fast:
 //     the shape is public, no oracle).
-//  2. store.GetRecord(sub) — may miss (ErrRecordNotFound).
-//     The store key stays byte-exact (the PAKE identifier must
-//     match enrollment exactly — no case folding here).
+//  2. store.GetRecord(lookupKey) — may miss (ErrRecordNotFound).
+//     The lookup key is byte-exact EXCEPT for email-shaped subs
+//     (containing "@"): those fold through NormalizeEmail
+//     (TrimSpace+ToLower), matching what the TKT-102 enrollment unit
+//     stores as the record key — enrollment/login key parity, so the
+//     mixed-case fork cannot occur for unit-written rows. UUID subs
+//     and @-free opaque subs stay byte-exact (their identifier space
+//     is case-significant and untouched). Legacy rows keyed under
+//     already-normalized emails are unaffected (the fold is identity
+//     on them); rows keyed under non-normalized forms need
+//     re-enrollment (none observed — TKT-101 evidence shows
+//     uniformly lowercase keys).
 //  3. DeriveTenancy(sub, repo) — may deny (unknown user,
 //     offboarded user, lookup error). UUID subs parse directly;
 //     email subs resolve via the users-table lookup
@@ -245,7 +255,7 @@ func ResolveRecord(ctx context.Context, sub string, store OpaqueRecordStore, rep
 		return nil, ErrRecordStoreUnavailable
 	}
 
-	rec, recErr := store.GetRecord(ctx, sub)
+	rec, recErr := store.GetRecord(ctx, lookupKey(sub))
 	if recErr != nil && !errors.Is(recErr, ErrRecordNotFound) {
 		return nil, fmt.Errorf("%w: %v", ErrRecordStoreUnavailable, recErr)
 	}
@@ -304,6 +314,19 @@ func ResolveRecord(ctx context.Context, sub string, store OpaqueRecordStore, rep
 		out.Record = append([]byte(nil), rec.Record...)
 	}
 	return out, nil
+}
+
+// lookupKey maps the presented sub to the record-store key: UUID
+// subs and @-free opaque subs are byte-exact; email-shaped subs fold
+// through NormalizeEmail for enrollment/login parity (see the
+// ResolveRecord step-2 contract). The "@" discriminator keeps the
+// fold inside the email-identity space NormalizeEmail governs —
+// non-email identifier shapes see zero behavior change.
+func lookupKey(sub string) string {
+	if strings.Contains(sub, "@") {
+		return NormalizeEmail(sub)
+	}
+	return sub
 }
 
 // isB1Roles reports whether roles is exactly the B1 platform

@@ -1,0 +1,224 @@
+package authz
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+
+	"github.com/csprng/core/internal/models"
+	"github.com/google/uuid"
+	"github.com/uptrace/bun"
+)
+
+// Production Bun adapters for the enrollment seams (TKT-102).
+//
+// Scope: UserDirectory + TenantDirectory only. Both are single-table,
+// single-statement ops against frozen vocabularies (public.users, and
+// public.tenants slug + the journey-frozen 'active' status), so they
+// are buildable today with SQL-shape tests on the fake driver — the
+// same hermetic pattern as bun_repo.go.
+//
+// Deliberately NOT here: the InviteDirectory production adapter.
+// Invites are B2-admin-issued and always tenant-attaching, and the
+// kind column for tenant-attach invite validation is TKT-103's;
+// building a Bun adapter against today's invitations shape would
+// either fork the table or ship half a capability. The
+// InMemoryInviteDirectory covers the unit's tests; TKT-103 wires the
+// production invite store alongside the kind column.
+//
+// All three enrollment rows (users, memberships, opaque_records) live
+// in `public` on one Postgres, so the production caller can wrap the
+// unit's steps in a single DB transaction later without changing these
+// adapters (every method takes ctx; no ambient state).
+
+// SQL fragments. Package-level constants so tests can diff them
+// against the migrations (000001 tenants shape, 000003 users shape,
+// 000006 status CHECK) and so a future schema change updates one
+// place.
+const (
+	// selectUserByFoldedEmailSQL is the enrollment read: exactly one
+	// row per folded email. LOWER on both sides is the SQL expression
+	// of NormalizeEmail (mirrors selectUserIDByEmailSQL); LOWER(NULL)
+	// never matches, so NULL-email rows are excluded by
+	// construction.
+	selectUserByFoldedEmailSQL = `
+SELECT id, email, display_name, created_at, updated_at
+FROM public.users
+WHERE LOWER(email) = LOWER(?)
+`
+
+	// insertUserSQL is the enrollment user write. The row carries the
+	// NORMALIZED email (the unit guarantees the fold), so concurrent
+	// same-email inserts arbitrate on the users_email_uidx UNIQUE
+	// index as identical strings. ON CONFLICT DO NOTHING (no
+	// arbiter) keeps the statement immune to the partial-index
+	// predicate edge (NULL emails excluded from the index): a
+	// conflict does nothing and the caller re-reads — first-claim
+	// wins, losers converge on the winner's row.
+	insertUserSQL = `
+INSERT INTO public.users (id, email, created_at, updated_at)
+VALUES (?, ?, NOW(), NOW())
+ON CONFLICT DO NOTHING
+`
+
+	// selectActiveTenantBySlugSQL is the entry-channel resolution:
+	// slug (client routing hint) → id, gated on the frozen 'active'
+	// status (journey contracts_draft StatusActive + 000006
+	// tenants_status_journey_chk). Existence and servability resolve
+	// in ONE predicate so unknown and inactive are indistinguishable
+	// downstream — the no-oracle rule holds at the SQL layer, not
+	// just in Go.
+	selectActiveTenantBySlugSQL = `
+SELECT id
+FROM public.tenants
+WHERE slug = ? AND status = 'active'
+`
+)
+
+// enrollmentActiveTenantStatus is the frozen servability gate for
+// entry-channel resolution. It duplicates journey.StatusActive's value
+// ("active") as a string literal because authz cannot import journey
+// (journey imports authz — sharing would cycle). If the frozen
+// vocabulary ever changes, this constant and the SQL above change
+// together; the SQL-shape test pins the literal.
+const enrollmentActiveTenantStatus = "active"
+
+// BunUserDirectory is the SQL-backed UserDirectory. The DB handle is
+// caller-owned (server.Run builds it once at startup); a nil handle
+// fails every call closed rather than panicking at the first request.
+type BunUserDirectory struct {
+	DB *bun.DB
+}
+
+// NewBunUserDirectory returns a directory on db. A nil db panics
+// (fail-fast at wiring, mirroring NewBunMembershipRepository) so a
+// misconfigured server never enrolls against a missing users table.
+func NewBunUserDirectory(db *bun.DB) *BunUserDirectory {
+	if db == nil {
+		panic("authz: NewBunUserDirectory requires a non-nil *bun.DB")
+	}
+	return &BunUserDirectory{DB: db}
+}
+
+// Compile-time conformance: the Bun directory must satisfy the same
+// UserDirectory the in-memory fake satisfies.
+var _ UserDirectory = (*BunUserDirectory)(nil)
+
+// GetOrCreateUser implements UserDirectory: folded lookup, then
+// insert-on-miss with conflict re-read. Non-normalized input is
+// rejected before any query (contract enforcement — the unit always
+// normalizes, so this fires only on direct misuse).
+//
+// Contract: exactly one folded row → it (created=false); zero rows →
+// insert normalized + re-read (created = row id == attempted id, so a
+// lost race reports created=false and converges); multiple rows →
+// fail-closed error (corrupt folded duplicate — never served, never
+// guessed; mirrors the ambiguous-email rule).
+func (d *BunUserDirectory) GetOrCreateUser(ctx context.Context, email string) (User, bool, error) {
+	if d == nil || d.DB == nil {
+		return User{}, false, fmt.Errorf("authz: BunUserDirectory has no *bun.DB")
+	}
+	if email == "" || email != NormalizeEmail(email) {
+		return User{}, false, fmt.Errorf("%w: email must be normalized", ErrEnrollmentInvalid)
+	}
+	rows, err := recordRetry(ctx, func() ([]models.User, error) {
+		var out []models.User
+		if err := d.DB.NewRaw(selectUserByFoldedEmailSQL, email).Scan(ctx, &out); err != nil {
+			return nil, fmt.Errorf("authz: lookup user by email: %w", err)
+		}
+		return out, nil
+	})
+	if err != nil {
+		return User{}, false, err
+	}
+	switch len(rows) {
+	case 1:
+		return userToDomain(rows[0]), false, nil
+	case 0:
+		// miss → insert, then re-read (conflict re-read converges
+		// races onto the winner's row).
+	default:
+		return User{}, false, fmt.Errorf("authz: multiple users share one email")
+	}
+	id := uuid.New()
+	if _, err := recordRetry(ctx, func() (struct{}, error) {
+		if _, err := d.DB.NewRaw(insertUserSQL, id, email).Exec(ctx); err != nil {
+			return struct{}{}, fmt.Errorf("authz: insert user: %w", err)
+		}
+		return struct{}{}, nil
+	}); err != nil {
+		return User{}, false, err
+	}
+	rows, err = recordRetry(ctx, func() ([]models.User, error) {
+		var out []models.User
+		if err := d.DB.NewRaw(selectUserByFoldedEmailSQL, email).Scan(ctx, &out); err != nil {
+			return nil, fmt.Errorf("authz: re-read user by email: %w", err)
+		}
+		return out, nil
+	})
+	if err != nil {
+		return User{}, false, err
+	}
+	if len(rows) != 1 {
+		return User{}, false, fmt.Errorf("authz: user row missing after insert")
+	}
+	return userToDomain(rows[0]), rows[0].ID == id, nil
+}
+
+// BunTenantDirectory is the SQL-backed TenantDirectory.
+type BunTenantDirectory struct {
+	DB *bun.DB
+}
+
+// NewBunTenantDirectory returns a directory on db. A nil db panics
+// (fail-fast at wiring, mirroring NewBunUserDirectory).
+func NewBunTenantDirectory(db *bun.DB) *BunTenantDirectory {
+	if db == nil {
+		panic("authz: NewBunTenantDirectory requires a non-nil *bun.DB")
+	}
+	return &BunTenantDirectory{DB: db}
+}
+
+// Compile-time conformance.
+var _ TenantDirectory = (*BunTenantDirectory)(nil)
+
+// ResolveTenant implements TenantDirectory. Zero rows (unknown slug
+// or non-active status — the SQL predicate does not distinguish)
+// collapse onto ErrEnrollmentDenied with the single generic message:
+// the no-oracle rule holds at the storage layer. Multiple rows is
+// corrupt data (slug UNIQUE should make it unreachable) and fails
+// closed loud. A nil handle fails closed non-Denied (never "unknown
+// tenant" on outage).
+func (d *BunTenantDirectory) ResolveTenant(ctx context.Context, slug string) (uuid.UUID, error) {
+	if d == nil || d.DB == nil {
+		return uuid.Nil, fmt.Errorf("authz: BunTenantDirectory has no *bun.DB")
+	}
+	if slug == "" {
+		return uuid.Nil, ErrEnrollmentDenied
+	}
+	rows, err := recordRetry(ctx, func() ([]models.Tenant, error) {
+		var out []models.Tenant
+		if err := d.DB.NewRaw(selectActiveTenantBySlugSQL, slug).Scan(ctx, &out); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, nil
+			}
+			return nil, fmt.Errorf("authz: resolve tenant by slug: %w", err)
+		}
+		return out, nil
+	})
+	if err != nil {
+		return uuid.Nil, err
+	}
+	switch len(rows) {
+	case 0:
+		return uuid.Nil, ErrEnrollmentDenied
+	case 1:
+		if rows[0].ID == uuid.Nil {
+			return uuid.Nil, fmt.Errorf("authz: tenant row has nil id")
+		}
+		return rows[0].ID, nil
+	default:
+		return uuid.Nil, fmt.Errorf("authz: multiple tenants share one slug")
+	}
+}

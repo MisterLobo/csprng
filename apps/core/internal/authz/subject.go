@@ -63,11 +63,14 @@ var ErrUserNotFound = errors.New("authz: user not found")
 // of scope; the fold must stay identical on both impls, and
 // strings.ToLower is the shared primitive).
 //
-// Residual (follow-up, not this slice): the enrollment edge
-// (web/gateway) should submit the normalized form so record keys
-// agree case-insensitively too; until then a mixed-case enrollment
-// keyed `Alice@X` still requires the exact-case PAKE identifier at
-// Signal while the Core exchange accepts any case.
+// Residual CLOSED by TKT-102: the enrollment unit (enrollment.go)
+// stores NormalizeEmail(email) as the OPAQUE record key, and
+// ResolveRecord folds email-shaped ("@"-containing) subs identically
+// at lookup (records.go lookupKey) — so enrollment and login keys
+// agree case-insensitively and the mixed-case fork cannot occur for
+// unit-written rows. Pre-unit legacy rows keyed under non-normalized
+// forms need re-enrollment (none observed — TKT-101 evidence shows
+// uniformly lowercase keys).
 func NormalizeEmail(sub string) string {
 	return strings.ToLower(strings.TrimSpace(sub))
 }
