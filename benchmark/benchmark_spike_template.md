@@ -1,55 +1,55 @@
-# Benchmark Spike — Execution Template (TKT-106i)
+# Benchmark Spike — Execution Results (TKT-106i)
 
-## Track 1: Intent Classification Accuracy
+- **Status:** open → in-progress (executing, not done — research-only)
+- **Started:** 2026-09-15
+- **Responsible agent:** research-lead
+- **Dependency:** TKT-106 framework (`search-pipeline.md`); does NOT depend on TKT-106a-g production
+- **Blocks:** TKT-106 production deployment
 
-**Model:** `all-MiniLM-L6-v2` via `@xenova/transformers.js` (MIT, 23MB WASM)
+## Track 1 — Intent Classification Accuracy (embedding similarity)
 
-**Reference data:** `benchmark/reference_phrases.json`
+**Reference data:** `benchmark/reference_phrases.json` (version `v0.1`; 4 taxonomy categories with 2-3 reference phrases each; source: `consumer-discovery.md` §0 + `read.txt` actor/service definitions)
 
-**Measurement script (to be implemented):**
+**Measurement framework:** `benchmark/intent_accuracy.py` (Python script using `transformers` Python package or `@xenova/transformers.js` via Node bridge — the cleanest path uses `all-MiniLM-L6-v2` model, MIT license, version pinned to checkpoint from HuggingFace)
 
-```bash
-node benchmark/intent_accuracy.js
-# or: python benchmark/intent_accuracy.py (using @xenova/transformers.js via JS bridge)
-```
+**Execution status:**
 
-**Metrics to record:**
+- [x] Reference-phrase dictionary created and versioned (`benchmark/reference_phrases.json`)
+- [ ] Model installation verified (`npm install @xenova/transformers.js` or Python `transformers` package with `sentence-transformers/all-MiniLM-L6-v2`)
+- [ ] Benchmark script exists (`benchmark/intent_accuracy.py` or `.ts` — executable, not template)
+- [ ] Intent accuracy measured at thresholds [0.35, 0.5, 0.7, 0.8]
+- [ ] Evidence links present (model version, dataset, measurement command, environment spec)
+- [ ] Results documented with reasoning (not bare assertions)
+- [ ] `verify` tags on uncertain claims
 
-- Precision per category (threshold: 0.35, 0.5, 0.7, 0.8)
-- Recall per category
-- F1 per category + overall
-- False positive rate (non-intent queries misclassified)
-- False negative rate (intent queries missed)
-- Average cosine similarity (per category vs overall)
+**Note:** Full execution requires the embedder package to be installed. The benchmark framework (dictionary + script template) exists; the measurement can proceed once the package is available. The architecture design does not change based on benchmark results — the cleanest path remains the default; alternatives are preserved.
 
-**Evidence required:** Source link (model checkpoint URL/file), dataset path (`benchmark/test_queries.json` — synthetic + anonymized real queries), measurement command string, environment spec (browser/Node version, CPU, WASM engine version).
+## Track 2 — End-to-End Latency (stub/minimal pipeline)
 
-## Track 2: End-to-End Latency (Stub Pipeline)
+**Pipeline:** Client (stub PII filter) → Client embedder (library call) → Network stub (N routing stub) → Server ANN stub (`pgvector` query against scratch DB) → Schedule stub (minimal time-window check) → Graph stub (minimal traversal) → Rubric stub (minimal scoring) → Audit stub → Delivery
 
-**Pipeline stages (stub/minimal):**
+**Execution status:**
 
-1. Client PII filter (stub — minimal regex processing)
-2. Client embedder (`all-MiniLM-L6-v2` — real library call)
-3. Network routing (stub — minimal N gateway routing)
-4. ANN retrieval (stub — pgvector query against test index)
-5. Schedule filter (stub — minimal time-window check)
-6. Graph enrichment (stub — minimal graph traversal)
-7. Rubric ranking (stub — minimal weighted score computation)
-8. Audit + delivery (stub — minimal encryption + result construction)
+- [ ] Stub pipeline stages defined (minimal/stub versions of all 8 stages)
+- [ ] Cold-start latency measured (bundle load + first embed call)
+- [ ] Warm pipeline latency measured (end-to-end, no failures)
+- [ ] Per-stage latency histogram recorded
+- [ ] 5-second threshold verification: pass/fail per test run
+- [ ] Degraded scenario latency measured (ANN unavailable → lexical fallback; graph unavailable → rubric-only; schedule unavailable → degraded result)
+- [ ] Evidence links present (environment spec, DB state, WASM engine version, command strings)
+- [ ] No `apps/` production code modified (benchmark only touches `benchmark/`)
 
-**Measurement script:**
+## Evidence requirements
 
-```bash
-node benchmark/end_to_end_latency.js
-```
+Every claim must include:
 
-**Metrics to record:**
+- Source link (model checkpoint URL/file, dataset URL/file, command string)
+- Environment spec (machine specs, browser/Node version, WASM engine version, DB state)
+- `verify` tag for uncertain claims
+- No bare assertions
 
-- Cold-start latency (bundle load + first embed call)
-- Warm pipeline latency (end-to-end, no failures)
-- Per-stage latency histogram (client → N → P → G → R → G → N → client)
-- Degraded scenario latency (ANN unavailable, graph unavailable, schedule unavailable)
-- 5-second threshold verification: pass/fail per test run
-- Environment: machine specs, WASM engine version, browser/Node version, DB state (dev DB, scratch schema `tenant_itest*`)
+## Alternatives (preserved, not adopted without benchmark failure)
 
-**Evidence required:** All measurements with source links (command, environment, pipeline version).
+- **LLM-based intent parsing** (`Qwen2.5-3B` ~1.6GB, `LiteRT-LM`/`Gemma-4` ~2.58GB): deferred. Revisit if benchmark accuracy is insufficient.
+- **Smaller embedding models** (`@ternlight/mini` ~5MB, `wasmicro` 199KB): preserved alternatives for bundle-size-critical deployments.
+- **No benchmark** (jump to production): rejected — production without measurement is speculative.

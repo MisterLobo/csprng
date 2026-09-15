@@ -1,0 +1,93 @@
+{
+  "benchmark_version": "v0.1",
+  "dataset_type": "synthetic + anonymized real (derived from taxonomy categories in consumer-discovery.md §0)",
+  "license_note": "Synthetic dataset — no PII; no real user queries used; MIT license consistent with benchmark framework",
+  "evidence_note": "Dataset created 2026-09-15 as part of TKT-106i benchmark spike; every query labeled with true taxonomy category from reference_phrases.json",
+  "test_queries": [
+    {
+      "query_text": "need a math tutor for friday exams",
+      "true_category": "tutor",
+      "subject_tags": ["math"],
+      "time_window": { "day": "friday", "time": "18:00" }
+    },
+    {
+      "query_text": "looking for an english tutor available saturday morning",
+      "true_category": "tutor",
+      "subject_tags": ["english"],
+      "time_window": { "day": "saturday" }
+    },
+    {
+      "query_text": "science tutor needed this weekend for exam prep",
+      "true_category": "tutor",
+      "subject_tags": ["science"]
+    },
+    {
+      "query_text": "i want to learn a new language with a tutor",
+      "true_category": "tutor",
+      "subject_tags": ["language"]
+    },
+    {
+      "query_text": "business consultant for startup growth strategy",
+      "true_category": "consultant",
+      "service_type": "consultant"
+    },
+    {
+      "query_text": "need legal consultant for contract review",
+      "true_category": "consultant",
+      "service_type": "consultant"
+    },
+    {
+      "query_text": "management consultant available for team restructuring",
+      "true_category": "consultant",
+      "service_type": "consultant"
+    },
+    {
+      "query_text": "i am a provider offering tutoring services in math",
+      "true_category": "provider",
+      "service_type": "provider"
+    },
+    {
+      "query_text": "consulting service provider for small business",
+      "true_category": "provider",
+      "service_type": "provider"
+    },
+    {
+      "query_text": "searching for tutoring help with math and science",
+      "true_category": "consumer",
+      "service_type": "consumer",
+      "intent_signal": "search_discovery"
+    },
+    {
+      "query_text": "i need a consultant for my business plan",
+      "true_category": "consumer",
+      "service_type": "consumer",
+      "intent_signal": "search_discovery"
+    },
+    {
+      "query_text": "available for hire as a math tutor starting next week",
+      "true_category": "provider",
+      "service_type": "provider",
+      "intent_signal": "provider_availability"
+    }
+  ],
+  "benchmark_gap_tag": "This synthetic dataset measures embedding-similarity intent classification; accuracy depends on reference phrase quality. [verify: dataset is synthetic; real user query accuracy may differ]",
+  "non_intent_queries_for_false_positive_test": [
+    {
+      "query_text": "hello my name is ana i live in paris",
+      "expected_classification": "non_intent",
+      "reason": "contains PII (name, location) — PII filter should exclude; no service intent"
+    },
+    {
+      "query_text": "25 plus 17 equals 42",
+      "expected_classification": "non_intent",
+      "reason": "mathematical expression — no service discovery intent"
+    },
+    {
+      "query_text": "send 50 usdt to alice account number 12345",
+      "expected_classification": "non_intent",
+      "reason": "contains PII (account number, cryptocurrency amount) — no service discovery"
+    }
+  ],
+  "thresholds_for_accuracy_measurement": [0.35, 0.5, 0.7, 0.8],
+  "evidence_format": "Every measurement claim must cite: dataset version (v0.1), query source (synthetic/anonymized), reference phrase version (v0.1), model checkpoint URL/file (all-MiniLM-L6-v2), measurement environment (Node/browser version, WASM engine, CPU specs)"
+}
