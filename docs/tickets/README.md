@@ -98,3 +98,11 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-103](TKT-103-vertical-policy-approval.md)          | Vertical-keyed entry policy + approval workflow                             | feature  | backend, frontend               | open        |
 | [TKT-104](TKT-104-enrollment-wiring.md)                 | Wire enrollment unit into live register/login path                          | feature  | backend, security               | done        |
 | [TKT-105](TKT-105-search-pipeline-model.md)             | Full AI search pipeline architecture model                                  | docs     | architecture, docs              | done        |
+| [TKT-106](TKT-106-search-pipeline-implementation.md)    | Full AI search pipeline implementation (phased, client-first)               | feature  | backend, frontend, security     | draft       |
+| [TKT-106a](TKT-106a-client-pipeline.md)                 | Client-side pipeline (on-device PII filter + intent parser + embedder)      | feature  | frontend, security              | draft       |
+| [TKT-106b](TKT-106b-server-semantic-retrieval.md)       | Server-side semantic retrieval (pgvector ANN)                               | feature  | backend, security               | draft       |
+| [TKT-106c](TKT-106c-availability-search-engine.md)      | Availability search engine (server-side slot matching)                      | feature  | backend                         | draft       |
+| [TKT-106d](TKT-106d-graph-relation-enrichment.md)       | Graph/relation enrichment (tenant-scoped Apache AGE)                        | feature  | backend, security               | draft       |
+| [TKT-106e](TKT-106e-rubric-ranking-composition.md)      | Rubric ranking composition (pure Go engine)                                 | feature  | backend                         | draft       |
+| [TKT-106f](TKT-106f-observability-audit.md)             | Observability + audit + encrypted result delivery                           | feature  | backend, devops, security       | draft       |
+| [TKT-106g](TKT-106g-e2e-integration.md)                 | End-to-end integration + live proof (search pipeline)                       | feature  | backend, frontend, security     | draft       |
