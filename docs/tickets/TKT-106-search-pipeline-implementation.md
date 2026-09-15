@@ -7,7 +7,7 @@
 - **Created:** 2026-09-15
 - **Linked sessions:** `docs/sessions/2026-09-15.md`
 - **Depends on:** TKT-105 (`docs/architecture/search-pipeline.md`, design ratified `eacd3f5`), TKT-011 (`docs/architecture/consumer-discovery.md`, five-rule contract)
-- **Sub-tickets:** TKT-106a (client pipeline), TKT-106b (server semantic retrieval), TKT-106c (availability search engine), TKT-106d (graph/relation enrichment), TKT-106e (rubric ranking composition), TKT-106f (observability + audit + delivery), TKT-106g (end-to-end integration + live proof)
+- **Sub-tickets:** TKT-106a (client pipeline), TKT-106b (server semantic retrieval), TKT-106c (availability search engine), TKT-106d (graph/relation enrichment), TKT-106e (rubric ranking composition), TKT-106f (observability + audit + delivery), TKT-106g (end-to-end integration + live proof), TKT-106h (database schema)
 
 ## Goal
 
@@ -18,6 +18,16 @@ Implement the full AI-powered search pipeline end to end — plain natural-langu
 The design is ratified in `docs/architecture/search-pipeline.md` (TKT-105, committed `eacd3f5`). The key architectural decision from the design thread is that **intent parsing + embedding happen entirely on-device** (client-side AI), and the server receives only `{structured_envelope, int8_vector, model_version}` — no free-form text of any kind. This satisfies TKT-011 Rule 3 ("server holds only structured envelope + taxonomy tokens") and makes PII-free-by-construction the only possible state.
 
 The client runtime is `@csprng/web` (Next.js + React 19). The server runtime `P` (Python 3.12 + FastAPI) owns AI inference via vLLM (Apache-2.0, already cleared in the license registry). The `G` runtime (Go) owns business logic. The `R` runtime (Rust) owns the graph/relation plane. pgvector (PostgreSQL Licence) and Apache AGE (Apache-2.0) are the vector and graph extensions.
+
+## Hard rule: end-to-end latency threshold
+
+The search pipeline MUST complete within **5 seconds** end-to-end. This is a hard UX threshold — beyond 5 seconds, the experience degrades. The current per-stage budgets (~1.5-2.0s sum) are well within this threshold, but the threshold must be enforced, not just targeted.
+
+**Enforcement mechanism: gRPC deadlines.** All inter-runtime communication (N → P, P → G, G → R, etc.) uses gRPC with explicit deadlines. Each stage's gRPC deadline is set to its per-stage budget. If a stage exceeds its deadline, the deadline triggers the stage's fallback behavior — no timeout ambiguity, no unbounded waiting. The 5-second threshold is enforced at the protocol level, not just documented as a budget.
+
+**Why gRPC deadlines:** The architecture already uses gRPC (proto/protobuf, tonic in Rust, grpcio-tools in Python, Grpc.Net.Client in .NET). gRPC deadlines are a native, zero-addition mechanism for time-boxing inter-runtime calls. This is an ADR question (deferred #11 below) — the specific deadline values and fallback triggers need to be decided.
+
+**N → P boundary is maintained.** N (NestJS gateway) handles auth, tenant identity extraction, and routing. P sits behind N — no direct client-to-P communication. The edge placement question (P at the edge for search) is deferred — the current architecture (P behind N) is sufficient given the 1.5-2.0s budgets are well within 5s. P at the edge would only help if the 5s threshold were tighter, which it is not.
 
 ## Phases
 
@@ -30,6 +40,7 @@ Implementation is phased, client-first:
 | **Phase 3 — Availability search engine**                     | Slot matching against tenant-scoped schedule data; time-window filtering; new query surface                       | backend-lead + backend-dev    | Phase 2; schedule data model        |
 | **Phase 4 — Graph/relation enrichment**                      | Apache AGE tenant-scoped graph traversal; per-candidate relation features                                         | backend-lead + backend-dev    | Phase 3; AGE graph schema           |
 | **Phase 5 — Rubric ranking composition**                     | Pure Go rubric engine; EST + rubric + settlement-signal composition; cold-start handling                          | backend-lead + backend-dev    | Phase 4; rubric config schema       |
+| **Phase 6 — Database schema (new sub-ticket)**               | Per-tenant pgvector index + availability schema; references to AGE graph + settlement schemas                     | backend-lead + database-lead  | Phase 3-4; TKT-105 deferred #2      |
 | **Phase 6 — Observability + audit + delivery**               | Privacy-preserving logging, tenant-scoped metrics, encrypted result delivery                                      | backend-lead + devops         | Phase 5; OTel infra                 |
 | **Phase 7 — End-to-end integration + live proof**            | Full pipeline test; register→search→rank→book flow; live user-run                                                 | all                           | Phases 1–6                          |
 
@@ -108,6 +119,7 @@ Server-side `P` runtime (Python 3.12 + FastAPI + vLLM) receives `{envelope, int8
 
 ### Acceptance criteria
 
+- [ ] Inter-runtime gRPC calls carry explicit deadlines matching per-stage budgets; deadline exceeded → stage's fallback behavior triggers automatically
 - [ ] `vllm serve` with the selected embedding model; OpenAI-compatible embedding API
 - [ ] Tenant-scoped ANN query: `provider.tenant_visibility ⊇ tenant_id` applied at query time, never post-filter
 - [ ] Server receives ONLY `{envelope, int8_vector, model_version}` — verified no text input
@@ -307,6 +319,8 @@ Full pipeline integration test and live user-run proof. Register a consumer → 
 | 8   | **Voice input plug-in shape**                                                                               | Discovery ADR (suggested ADR-004)     |
 | 9   | **Audit log retention enforcement**                                                                         | Audit ADR                             |
 | 10  | **Cache key strategy and eviction**                                                                         | Caching ADR                           |
+| 11  | **gRPC deadline enforcement of the 5-second threshold**                                                     | Infrastructure ADR                    |
+| 12  | **Benchmark spike — embedding similarity intent accuracy + end-to-end latency**                             | Research spike (TKT-106i)             |
 
 ## Risks / open questions
 
