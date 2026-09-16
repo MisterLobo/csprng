@@ -88,7 +88,7 @@ On-device pipeline in `@csprng/web` (Next.js + React 19, browser/WASM runtime):
 - [ ] Embedder (`@xenova/transformers.js` + all-MiniLM-L6-v2) produces int8 vector AND classifies intent via cosine similarity against reference-phrase dictionary
 - [ ] Intent envelope produced: `{service_type, subject, time, language, audience, urgency}` + abuse/topic validation flag
 - [ ] Taxonomy-token extraction feeds the embedder; embedder operates over taxonomy tokens only (not free-form text)
-- [ ] Ship payload is `{structured_envelope, int8_vector, model_version}` — zero free-form text
+- [ ] Ship payload is `{PII-filtered_text, structured_envelope, int8_vector, model_version}` — zero raw NL (never unfiltered text)
 - [ ] Fallback: embedder unavailable → degrade to lexical/token matching (taxonomy tokens only)
 - [ ] PII filter false-positive handling: consumer sees "we excluded: X" notice
 - [ ] Reference-phrase dictionary (JSON) present; cosine similarity threshold configurable
@@ -101,11 +101,11 @@ On-device pipeline in `@csprng/web` (Next.js + React 19, browser/WASM runtime):
 
 ### Scope
 
-Server-side `P` runtime (Python 3.12 + FastAPI + vLLM) receives `{envelope, int8_vector, model_version}` and runs ANN retrieval over tenant-scoped pgvector index.
+Server-side `P` runtime (Python 3.12 + FastAPI + vLLM) receives `{PII-filtered_text, int8_vector, structured_envelope, model_version}` and runs ANN retrieval over tenant-scoped pgvector index.
 
-- **Inputs:** `int8_vector` + `tenant_id` (from verified session) + `structured_envelope`
+- **Inputs:** `PII-filtered_text` + `int8_vector` + `structured_envelope` + `model_version` + `tenant_id` (from verified session)
 - **Outputs:** Top-N candidate set (provider IDs + match scores), pre-filtered by `provider.tenant_visibility ⊇ tenant_id`
-- **AI function:** Vector similarity search over provider embeddings (service descriptions authored by providers). The server never sees the raw or filtered query text — only the int8 vector and the typed envelope.
+- **AI function:** Vector similarity search over provider embeddings (service descriptions authored by providers). The server receives the PII-filtered text (`:consumer-discovery.md:134`; `search-pipeline.md:98,111`) — never raw NL — plus the int8 vector and structured envelope derived from it server-side (Stage 3).
 - **Trust zone:** Server — tenant-scoped. All reads carry the tenant predicate at query time.
 
 **Candidate models (server-side, vLLM):**
@@ -122,7 +122,7 @@ Server-side `P` runtime (Python 3.12 + FastAPI + vLLM) receives `{envelope, int8
 - [ ] Inter-runtime gRPC calls carry explicit deadlines matching per-stage budgets; deadline exceeded → stage's fallback behavior triggers automatically
 - [ ] `vllm serve` with the selected embedding model; OpenAI-compatible embedding API
 - [ ] Tenant-scoped ANN query: `provider.tenant_visibility ⊇ tenant_id` applied at query time, never post-filter
-- [ ] Server receives ONLY `{envelope, int8_vector, model_version}` — verified no text input
+- [ ] Server receives `{PII-filtered_text, int8_vector, structured_envelope, model_version}` — never raw NL (verified per `ADR-018` D2; `search-pipeline.md:98`, `consumer-discovery.md:134`); PII-filtered text used for ANN retrieval and intent parsing.
 - [ ] Top-N candidates with match scores; zero candidates → proceed to Stage 5 with empty set
 - [ ] ANN service unavailable → fall back to lexical/token matching on taxonomy tokens (not on text)
 - [ ] Index stale after model upgrade → serve with previous model's vectors, flag staleness
