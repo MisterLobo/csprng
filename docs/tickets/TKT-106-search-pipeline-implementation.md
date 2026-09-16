@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** architecture, backend, frontend, security, docs
-- **Status:** draft
+- **Status:** `in-progress` (Phase 1 — Client pipeline, TKT-106a started 2026-09-16; ADR-018 `accepted`)
 - **Responsible agent:** architect (owner), backend-auth, frontend-lead, backend-lead
 - **Created:** 2026-09-15
 - **Linked sessions:** `docs/sessions/2026-09-15.md`
