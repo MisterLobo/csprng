@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** frontend, security, docs
-- **Status:** draft
+- **Status:** `in-progress` (Phase 1 started 2026-09-16; parent TKT-106 `in-progress`; ADR-018 `accepted`)
 - **Responsible agent:** frontend-lead, research-lead
 - **Created:** 2026-09-15
 - **Linked sessions:** `docs/sessions/2026-09-15.md`
@@ -11,9 +11,9 @@
 
 ## Goal
 
-Implement the client-side pipeline on-device in `@csprng/web` (Next.js + React 19, browser/WASM runtime). The raw NL never leaves the device. On-device stages: PII/safety filter → embedder (dual-use: embedding + intent classification via similarity) → taxonomy-token extraction → quantizer → ship `{structured_envelope, int8_vector, model_version}` to the server. Zero free-form text of any kind reaches the server.
+Implement the client-side pipeline on-device in `@csprng/web` (Next.js + React 19, browser/WASM runtime). The raw NL never leaves the device; PII-filtered text is produced client-side (not free-form text). On-device stages: PII/safety filter → embedder (dual-use: embedding + intent classification via similarity) → taxonomy-token extraction → quantizer → ship `{PII-filtered_text, structured_envelope, int8_vector, model_version}` to the server. Zero raw NL reaches the server (`ADR-018` D2; `search-pipeline.md:98`, `consumer-discovery.md:134`).
 
-**Design decision:** Intent classification uses embedding similarity (cosine similarity against a reference-phrase dictionary), NOT an LLM. The same embedder that produces the search vector also classifies intent. This is the lightest, cleanest, MIT-licensed path. Alternatives are documented for later if needs change (see Alternatives section).
+**Design decision:** Intent classification uses embedding similarity (cosine similarity against a reference-phrase dictionary), NOT an LLM. The same embedder that produces the search vector also classifies intent. This is the lightest, cleanest, Apache-2.0-licensed path (`@xenova/transformers` library + `all-MiniLM-L6-v2` model). Alternatives are documented for later if needs change (see Alternatives section).
 
 ## Scope
 
@@ -35,11 +35,11 @@ Implement the client-side pipeline on-device in `@csprng/web` (Next.js + React 1
 
 ## Primary approach: embedding-similarity intent classification
 
-The embedder (`all-MiniLM-L6-v2`, 22.7M params, 384-dim, MIT) produces a vector for the PII-sanitized query. Cosine similarity against a small dictionary of reference phrases per intent category determines the intent. This is dual-use: the same vector is the semantic search input, and the similarity score is the intent classifier.
+The embedder (`all-MiniLM-L6-v2`, 22.7M params, 384-dim, Apache-2.0) produces a vector for the PII-sanitized query. Cosine similarity against a small dictionary of reference phrases per intent category determines the intent. This is dual-use: the same vector is the semantic search input, and the similarity score is the intent classifier.
 
 **Why this path (cleanest):**
 
-- MIT license — no license risk
+- Apache-2.0 license (`transformers` + `MiniLM-L6-v2`) — no license risk (GREEN, cleared in registry)
 - No training data needed — reference phrases only
 - No LLM dependency — smallest possible client bundle
 - Same model serves both search and intent — no duplicate inference
@@ -52,7 +52,7 @@ The embedder (`all-MiniLM-L6-v2`, 22.7M params, 384-dim, MIT) produces a vector 
 **On-device embedding + intent classification:**
 | # | Model | Size | Quality | Latency | License | Verdict |
 |---|-------|------|---------|---------|---------|---------|
-| 1 | `@xenova/transformers.js` + all-MiniLM-L6-v2 | 23 MB wasm | 0.5609 MTEB, 78.90 STS | ~5-10ms | MIT ✓ GREEN | **PRIMARY** — dual-use (search + intent), no training needed |
+| 1 | `@xenova/transformers` + all-MiniLM-L6-v2 | 23 MB wasm | 0.5609 MTEB, 78.90 STS | ~5-10ms | Apache-2.0 ✓ GREEN | **PRIMARY** — dual-use (search + intent), no training needed |
 | 2 | `@ternlight/base` | ~7 MB wasm | 0.844 Spearman, NDCG@10=0.465 | ~5ms p50 | MIT ✓ GREEN | **Alternative** — smaller, faster, but no built-in intent classification |
 | 3 | `@ternlight/mini` | ~5 MB wasm | 0.820 Spearman, NDCG@10=0.45 | ~2.5ms p50 | MIT ✓ GREEN | **Alternative** — latency-critical option |
 | 4 | `wasmicro` + BERT-base | 199 KB bundle | BERT-base parity | CPU-only | Apache-2.0 ✓ GREEN | **Alternative** — ultra-small, limited model family |
@@ -75,15 +75,15 @@ The embedder (`all-MiniLM-L6-v2`, 22.7M params, 384-dim, MIT) produces a vector 
 - [ ] Embedder produces int8 vector via `@xenova/transformers.js` + all-MiniLM-L6-v2; intent classification via cosine similarity against reference-phrase dictionary
 - [ ] Intent envelope produced: `{service_type, subject, time, language, audience, urgency}` + abuse/topic validation flag
 - [ ] Taxonomy-token extraction feeds the embedder; embedder operates over taxonomy tokens only (not free-form text)
-- [ ] Ship payload is `{structured_envelope, int8_vector, model_version}` — zero free-form text (verified by packet inspection)
+- [ ] Ship payload is `{PII-filtered_text, structured_envelope, int8_vector, model_version}` — zero raw NL (`ADR-018` D2; `search-pipeline.md:98`, `consumer-discovery.md:134`)
 - [ ] Fallback: embedder unavailable → degrade to lexical/token matching (taxonomy tokens only)
 - [ ] PII filter false-positive handling: consumer sees "we excluded: X" notice
 - [ ] Reference phrases dictionary (JSON) present in `apps/web`; cosine similarity threshold configurable
 - [ ] Latency budget: PII filter <100ms, embedder <500ms (on-device, cold-start excluded)
-- [ ] `@xenova/transformers.js` verified in `apps/web` dependency tree; no new license issues
+- [ ] `@xenova/transformers` verified in `apps/web` dependency tree; no new license issues (Apache-2.0, cleared)
 - [ ] `npx jest` + `npx playwright` tests green; `npx prettier --check` clean
 - [ ] Cross-references resolve: `search-pipeline.md` Stage 1-2, `consumer-discovery.md` §1, `tech-stacks.md` (web client)
-- [ ] Benchmark gap flagged: intent classification accuracy via embedding similarity on our taxonomy TBD; benchmark spike recommended
+- [ ] Benchmark gap: synthetic F1=58.33% measured (`106i` v0.1); real-user accuracy unverified (`106i`); production requires verified accuracy gate
 
 ## Verification
 
