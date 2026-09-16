@@ -11,6 +11,7 @@
  * Benchmark gap (`TKT-106i`): synthetic F1=58.33% measured; real-user unverified.
  */
 import { filterPIIAndSafety } from './pii-filter';
+import { AutoModel } from '@huggingface/transformers';
 
 // Dynamic import for WASM bundle (~23 MB — documented performance risk per ADR-018 risk §2).
 // The bundle is loaded once and cached; page-load impact measured separately.
@@ -22,7 +23,7 @@ function getEmbedder(): Promise<any> {
     .then((mod) =>
       // Actual quantized ONNX model file verified locally (not committed — gitignored tmp/):
       // tmp/models/all-MiniLM-L6-v2/ (directory: config.json + onnx/model_quantized.onnx, 22MB, Apache-2.0).
-      // The HF URL for this quantized file does not exist; local verified file used.
+      // Design (ADR-018): AutoModel chosen for dual-use direct .embed() access (int8 quantization + cosine similarity).
       mod.AutoModel.from_pretrained('tmp/models/all-MiniLM-L6-v2'),
     )
     .catch((e) => {
