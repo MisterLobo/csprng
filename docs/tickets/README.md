@@ -114,3 +114,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-112](TKT-112-login-redirect-dashboard.md)          | Login succeeds but app stays on `/auth/login` instead of redirecting        | bugfix   | frontend, security, testing      | done        |
 | [TKT-113](TKT-113-auth-validate-fresh-token.md)         | Gateway validate 401 `invalid_or_expired` for fresh login tokens (dev)      | bugfix   | backend, security, testing       | done        |
 | [TKT-114](TKT-114-public-sub-uuid.md)                   | Evaluate user-id-as-`sub` vs dedicated public-sub UUID                      | research | security, architecture, database | done        |
+| [TKT-115](TKT-115-dashboard-refresh-session.md)         | Dashboard refresh loses session (`No authentication token found`)           | bugfix   | frontend, security, testing      | done        |

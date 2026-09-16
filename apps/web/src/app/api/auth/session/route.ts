@@ -87,6 +87,94 @@ export async function POST(request: NextRequest) {
   return response;
 }
 
+/** Read the session from the HttpOnly cookie (TKT-115 rehydration).
+ *
+ * Hard refresh wipes the in-memory token cache (TKT-070: survives
+ * navigation, not hard-refresh), and JS cannot read the HttpOnly cookie —
+ * so the dashboard cannot re-validate from memory after a reload. This
+ * endpoint lets the client rehydrate WITHOUT ever exposing the token to
+ * JS: it reads the cookie server-side, re-validates it against the gateway
+ * `POST /api/v1/auth/validate`, and returns only session state
+ * (`authenticated`/`subject`/`roles`). The token itself is never echoed.
+ *
+ * Error bodies stay generic (no token echo, no sub/email leakage) to keep
+ * the login no-enumeration contract intact.
+ */
+export async function GET(request: NextRequest) {
+  const raw = request.cookies.get(SESSION_COOKIE)?.value ?? '';
+  if (raw.length === 0 || raw.length > MAX_TOKEN_LENGTH) {
+    return NextResponse.json(
+      {
+        authenticated: false,
+        code: 'unauthenticated',
+        message: 'Session expired or invalid. Please sign in again.',
+      },
+      { status: 401 },
+    );
+  }
+
+  const gatewayBase = process.env['NEXT_PUBLIC_GATEWAY_URL'] ?? '';
+  let res: Response;
+  try {
+    res = await fetch(`${gatewayBase}/api/v1/auth/validate`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${raw}`,
+        'Idempotency-Key': crypto.randomUUID(),
+      },
+      body: JSON.stringify({ assertion: raw }),
+    });
+  } catch {
+    return NextResponse.json(
+      {
+        authenticated: false,
+        code: 'upstream_unavailable',
+        message: 'Session could not be verified. Please try again.',
+      },
+      { status: 503 },
+    );
+  }
+
+  if (!res.ok) {
+    const generic =
+      res.status === 503 || res.status === 502
+        ? {
+            authenticated: false as const,
+            code: 'upstream_unavailable',
+            message: 'Session could not be verified. Please try again.',
+          }
+        : {
+            authenticated: false as const,
+            code: 'unauthenticated',
+            message: 'Session expired or invalid. Please sign in again.',
+          };
+    return NextResponse.json(generic, {
+      status: generic.code === 'upstream_unavailable' ? 503 : 401,
+    });
+  }
+
+  let data: {
+    subject?: unknown;
+    roles?: unknown;
+  } | null = null;
+  try {
+    data = (await res.json()) as { subject?: unknown; roles?: unknown };
+  } catch {
+    data = null;
+  }
+  // Least-privilege: subject + roles only — never echo the token.
+  return NextResponse.json({
+    authenticated: true,
+    subject: typeof data?.subject === 'string' ? data.subject : '',
+    roles: Array.isArray(data?.roles)
+      ? (data.roles as unknown[]).filter(
+          (r): r is string => typeof r === 'string',
+        )
+      : [],
+  });
+}
+
 /** Clear the session cookie. Mirrors the plant attributes (minus Max-Age). */
 export async function DELETE(request: NextRequest) {
   const response = NextResponse.json({ cleared: true });

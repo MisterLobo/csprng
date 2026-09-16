@@ -18,16 +18,41 @@ export default function DashboardPage() {
     setLoading(true);
     try {
       const token = getCachedToken();
-      if (!token) {
-        setAuthenticated(false);
-        setError('No authentication token found.');
+      if (token) {
+        const result = await authApi.authValidate(token);
+
+        setUsername(result.subject);
+        setRoles(result.roles);
+        setAuthenticated(true);
         return;
       }
 
-      const result = await authApi.authValidate(token);
-
-      setUsername(result.subject);
-      setRoles(result.roles);
+      // Memory cache is empty (e.g. hard refresh wipes the TKT-070
+      // in-memory token, and JS cannot read the HttpOnly cookie). Rehydrate
+      // server-side via GET /api/auth/session, which reads the cookie and
+      // returns session state WITHOUT exposing the token (TKT-115).
+      const res = await fetch('/api/auth/session', { method: 'GET' });
+      if (!res.ok) {
+        setAuthenticated(false);
+        setError('Session expired or invalid. Please sign in again.');
+        return;
+      }
+      const session = (await res.json()) as {
+        authenticated?: unknown;
+        subject?: unknown;
+        roles?: unknown;
+      };
+      if (session?.authenticated !== true) {
+        setAuthenticated(false);
+        setError('Session expired or invalid. Please sign in again.');
+        return;
+      }
+      setUsername(typeof session.subject === 'string' ? session.subject : null);
+      setRoles(
+        Array.isArray(session.roles)
+          ? session.roles.filter((r): r is string => typeof r === 'string')
+          : [],
+      );
       setAuthenticated(true);
     } catch {
       setAuthenticated(false);
