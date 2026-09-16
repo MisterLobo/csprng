@@ -40,7 +40,7 @@ The discovery journey direction — who is searching for whom — is vertical-sp
 
 These MUSTs survive all phases of the pipeline, including future ADR-driven changes to embeddings, indexes, or ranking models. Violating any one of them is a privacy-contract break, not a feature decision.
 
-### 1.1 The four-rule contract
+### 1.1 The five-rule contract
 
 **Rule 1 — Plain NL input.** The composer accepts natural-language phrasing as the consumer typed it. Concrete examples of what the input actually looks like:
 
