@@ -3,11 +3,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { authApi } from '@/lib/auth/api';
-import { clearTenantCookie } from '@/lib/cookie-isolation';
 import { getCachedToken, setCachedToken } from '@/lib/token-store';
 import WorkspaceSwitcher from '../../components/WorkspaceSwitcher';
-
-const TENANT_DOMAIN = process.env.NEXT_PUBLIC_TENANT_DOMAIN ?? 'slug.brand.com';
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -51,7 +48,12 @@ export default function DashboardPage() {
       // Best-effort logout
     } finally {
       setCachedToken(null);
-      clearTenantCookie('csprng_auth_token', '/', TENANT_DOMAIN);
+      // HttpOnly session cookie can only be cleared server-side (TKT-112).
+      try {
+        await fetch('/api/auth/session', { method: 'DELETE' });
+      } catch {
+        // Best-effort logout
+      }
       router.push('/auth/login');
     }
   }, [router]);

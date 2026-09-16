@@ -111,3 +111,5 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-109](TKT-109-how-to-run-tests.md)                  | How to run tests guide (unit, e2e, per-runtime, nx)                         | docs     | docs, dx                        | done        |
 | [TKT-110](TKT-110-spike-finishlogin-undefined.md)       | OPAQUE `finishLogin` returns `undefined` for spike handshake                | bugfix   | frontend, security, backend     | done        |
 | [TKT-111](TKT-111-spike-hermetic-dummy-opaque.md)       | Isolate `spike-e2e.spec.ts` onto dummy OPAQUE server (in-memory store)      | feature  | frontend, testing, security     | closed      |
+| [TKT-112](TKT-112-login-redirect-dashboard.md)          | Login succeeds but app stays on `/auth/login` instead of redirecting        | bugfix   | frontend, security, testing     | qa          |
+| [TKT-113](TKT-113-auth-validate-fresh-token.md)         | Gateway validate 401 `invalid_or_expired` for fresh login tokens (dev)      | bugfix   | backend, security, testing      | open        |

@@ -2,28 +2,76 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
+import { Lock, Eye, EyeOff, User, ShieldCheck } from 'lucide-react';
 import {
   initOpaque,
   startOpaqueLogin,
   finishOpaqueLogin,
 } from '@/lib/opaque-client';
 import { authApi } from '@/lib/auth/api';
-import { setTenantCookie, clearTenantCookie } from '@/lib/cookie-isolation';
 import { setCachedToken, getCachedToken } from '@/lib/token-store';
 import WorkspaceSwitcher from '../../../components/WorkspaceSwitcher';
 
-const TENANT_DOMAIN = process.env.NEXT_PUBLIC_TENANT_DOMAIN ?? 'slug.brand.com';
+/**
+ * Same-origin redirect guard (TKT-112): honor `?redirect=` only when it is
+ * a plain absolute path on this origin. Anything else (protocol-relative
+ * `//evil`, scheme URLs, backslashes) falls back to `/dashboard` so a
+ * crafted link cannot turn the post-login navigation into an open redirect.
+ */
+function safeRedirectTarget(raw: string | null): string {
+  if (!raw) return '/dashboard';
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    return '/dashboard';
+  }
+  if (
+    !decoded.startsWith('/') ||
+    decoded.startsWith('//') ||
+    decoded.startsWith('/\\') ||
+    decoded.includes('://') ||
+    decoded.includes('\\')
+  ) {
+    return '/dashboard';
+  }
+  return decoded.length > 0 ? decoded : '/dashboard';
+}
+
+/** Plant the session cookie server-side (HttpOnly requires Set-Cookie). */
+async function establishServerSession(
+  token: string,
+  maxAge: number,
+): Promise<void> {
+  const res = await fetch('/api/auth/session', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token, maxAge }),
+  });
+  if (!res.ok) {
+    throw new Error('Session could not be established.');
+  }
+}
+
+/** Clear the server session cookie (best-effort; logout must not strand). */
+async function clearServerSession(): Promise<void> {
+  try {
+    await fetch('/api/auth/session', { method: 'DELETE' });
+  } catch {
+    // Best-effort logout
+  }
+}
 
 export default function AuthLoginPage() {
   const router = useRouter();
   const [sub, setSub] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
   const [opaqueReady, setOpaqueReady] = useState(false);
 
-  // Load the OPAQUE WASM module on mount
   useEffect(() => {
     let cancelled = false;
     initOpaque()
@@ -31,7 +79,7 @@ export default function AuthLoginPage() {
         if (!cancelled) setOpaqueReady(true);
       })
       .catch(() => {
-        // WASM module failed to load; login form will show a generic error
+        /* WASM load failure is handled gracefully below */
       });
     return () => {
       cancelled = true;
@@ -49,18 +97,18 @@ export default function AuthLoginPage() {
         if (!opaqueReady) {
           throw new Error('Authentication module is still loading.');
         }
+        if (!sub.trim() || !password.trim()) {
+          throw new Error('All fields are required.');
+        }
 
-        // Step 1: Start OPAQUE login locally
         const { clientLoginState, startLoginRequest } =
           startOpaqueLogin(password);
 
-        // Step 2: Send credential_request to Gateway
         const loginStartResult = await authApi.authLoginStart(
           sub,
           startLoginRequest,
         );
 
-        // Step 3: Finish OPAQUE login locally with the server response
         const finishResult = finishOpaqueLogin(
           clientLoginState,
           loginStartResult.credential_response,
@@ -71,28 +119,25 @@ export default function AuthLoginPage() {
         }
         const { finishLoginRequest } = finishResult;
 
-        // Step 4: Send credential_finalization to Gateway, receive Core JWT
         const tokenResult = await authApi.authLoginFinish(
           loginStartResult.attempt_id,
           finishLoginRequest,
         );
 
-        // Step 5: Store token in memory and cookie
         setCachedToken(tokenResult.token);
-        setTenantCookie('csprng_auth_token', tokenResult.token, {
-          maxAge: tokenResult.expires_in,
-          secure: true,
-          sameSite: 'Lax',
-          domain: TENANT_DOMAIN,
-        });
+        await establishServerSession(tokenResult.token, tokenResult.expires_in);
 
         setSuccess(true);
-        // Redirect to dashboard after short delay
-        setTimeout(() => {
-          router.push('/dashboard');
-        }, 500);
+        // Session cookie is now readable by the proxy guard, so navigate
+        // (replace: no back-button return to the success banner).
+        const redirectTarget =
+          typeof window !== 'undefined'
+            ? safeRedirectTarget(
+                new URLSearchParams(window.location.search).get('redirect'),
+              )
+            : '/dashboard';
+        router.replace(redirectTarget);
       } catch {
-        // Generic error — never enumerate whether sub exists or password is wrong
         setError(
           'Authentication failed. Please check your credentials and try again.',
         );
@@ -108,10 +153,10 @@ export default function AuthLoginPage() {
     try {
       await authApi.authLogout();
     } catch {
-      // Logout best-effort
+      // Best-effort logout
     } finally {
       setCachedToken(null);
-      clearTenantCookie('csprng_auth_token');
+      await clearServerSession();
       router.push('/auth/login');
     }
   }, [router]);
@@ -119,161 +164,183 @@ export default function AuthLoginPage() {
   const hasToken = getCachedToken() !== null;
 
   return (
-    <div className="container" role="main">
-      <div style={{ position: 'absolute', top: 20, right: 20 }}>
+    <main className="min-h-screen bg-gradient-to-br from-violet-50 via-slate-50 to-violet-100 dark:from-violet-950 dark:via-slate-950 dark:to-violet-950 flex items-center justify-center px-4 py-12 sm:px-6 lg:px-8">
+      <div className="absolute top-4 right-4 sm:top-6 sm:right-6">
         <WorkspaceSwitcher />
       </div>
-      <div className="card">
-        <div className="header">
-          <h1>Welcome Back</h1>
-          <p>Sign in to your account</p>
-        </div>
 
-        <div className="formBody">
+      <div className="w-full max-w-md bg-white/80 dark:bg-slate-900/90 backdrop-blur-xl rounded-3xl shadow-2xl shadow-violet-900/10 dark:shadow-slate-950/20 border border-white/20 dark:border-slate-800/60 p-8 sm:p-10 relative overflow-hidden">
+        {/* Decorative gradient orb */}
+        <div className="absolute -top-20 -right-20 w-48 h-48 rounded-full bg-gradient-to-br from-[#667eea]/20 to-[#764ba2]/10 dark:from-violet-400/20 dark:to-violet-600/10 blur-3xl pointer-events-none" />
+
+        <div className="relative z-10">
+          <div className="text-center mb-8">
+            <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-gradient-to-br from-[#667eea] to-[#764ba2] shadow-lg shadow-[#667eea]/20 mb-6">
+              <ShieldCheck className="w-8 h-8 text-white" />
+            </div>
+            <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 mb-2">
+              Welcome Back
+            </h1>
+            <p className="text-slate-500 text-base">
+              Sign in to your workspace with OPAQUE authentication
+            </p>
+          </div>
+
           {error && (
             <div
-              id="error-message"
-              className="errorMessage visible"
+              className="mb-6 rounded-xl bg-rose-50/80 border border-rose-200/60 px-4 py-3 text-sm text-rose-600 flex items-start gap-3"
               role="alert"
               aria-live="polite"
             >
-              {error}
+              <span className="mt-0.5">
+                <Lock className="w-4 h-4 shrink-0" />
+              </span>
+              <span>
+                <span className="font-semibold">Authentication failed.</span>{' '}
+                Please check your credentials and try again.
+              </span>
             </div>
           )}
 
           {success && (
             <div
-              id="success-message"
-              className="errorMessage visible"
+              className="mb-6 rounded-xl bg-emerald-50/80 border border-emerald-200/60 px-4 py-3 text-sm text-emerald-700 flex items-start gap-3"
               role="status"
               aria-live="polite"
-              style={{
-                background: '#f0fdf4',
-                borderColor: '#86efac',
-                color: '#16a34a',
-              }}
             >
-              Sign in successful! Redirecting…
+              <ShieldCheck className="w-4 h-4 mt-0.5 shrink-0" />
+              <span>
+                <span className="font-semibold">Sign in successful!</span>{' '}
+                Redirecting to your dashboard...
+              </span>
             </div>
           )}
 
           <form
             onSubmit={handleLogin}
-            aria-label="Email and password sign in form"
+            aria-label="Sign in form"
+            className="space-y-4"
           >
-            <div className="formGroup">
-              <label htmlFor="email">Email</label>
-              <input
-                type="email"
-                id="email"
-                name="email"
-                placeholder="alex@example.com"
-                autoComplete="email"
-                aria-required="true"
-                value={sub}
-                onChange={(e) => setSub(e.target.value)}
-                disabled={loading}
-              />
-            </div>
-            <div className="formGroup">
-              <label htmlFor="password">Password</label>
-              <input
-                type="password"
-                id="password"
-                name="password"
-                placeholder="Enter your password"
-                autoComplete="current-password"
-                aria-required="true"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                disabled={loading}
-              />
-            </div>
-            <div className="formRow">
-              <div className="checkboxGroup">
-                <input type="checkbox" id="remember" name="remember" />
-                <label htmlFor="remember">Remember me</label>
+            <div>
+              <label
+                htmlFor="email"
+                className="block text-sm font-medium text-slate-700 mb-1.5"
+              >
+                Email
+              </label>
+              <div className="relative">
+                <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                <input
+                  type="email"
+                  id="email"
+                  name="email"
+                  placeholder="alex@example.com"
+                  autoComplete="email"
+                  aria-required="true"
+                  value={sub}
+                  onChange={(e) => setSub(e.target.value)}
+                  disabled={loading}
+                  className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-200 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border-slate-200 dark:border-slate-600 focus:outline-none focus:ring-2 focus:ring-[#667eea]/20 dark:focus:ring-violet-500/30 focus:border-[#667eea] dark:focus:border-violet-400 transition-all text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                />
               </div>
-              <a href="/auth/forgot-password" className="forgotLink">
+            </div>
+
+            <div>
+              <label
+                htmlFor="password"
+                className="block text-sm font-medium text-slate-700 mb-1.5"
+              >
+                Password
+              </label>
+              <div className="relative">
+                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  id="password"
+                  name="password"
+                  placeholder="Enter your password"
+                  autoComplete="current-password"
+                  aria-required="true"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  disabled={loading}
+                  className="w-full pl-10 pr-10 py-3 rounded-xl border border-slate-200 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border-slate-200 dark:border-slate-600 focus:outline-none focus:ring-2 focus:ring-[#667eea]/20 dark:focus:ring-violet-500/30 focus:border-[#667eea] dark:focus:border-violet-400 transition-all text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                />
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={() => setShowPassword((v) => !v)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? (
+                    <EyeOff className="w-4 h-4" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between text-sm">
+              <label className="flex items-center gap-2 text-slate-600 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  id="remember"
+                  name="remember"
+                  className="w-4 h-4 rounded border-slate-300 text-[#667eea] focus:ring-[#667eea]/20 accent-violet-600"
+                />
+                <span>Remember me</span>
+              </label>
+              <a
+                href="/auth/forgot-password"
+                className="text-[#667eea] hover:text-[#5a3fa8] font-medium hover:underline transition-colors"
+              >
                 Forgot password?
               </a>
             </div>
+
             <button
               type="submit"
-              className={`btn btnPrimary`}
-              aria-label="Sign in with email and password"
               disabled={loading || !opaqueReady}
+              className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#667eea] to-[#764ba2] text-white font-semibold text-sm shadow-lg shadow-[#667eea]/20 hover:shadow-violet-600/30 hover:brightness-110 active:scale-[0.99] transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:brightness-100"
             >
               {loading ? 'Signing in…' : 'Sign In'}
             </button>
           </form>
 
-          <p className="privacyHint" role="contentinfo">
-            🔒 Your password is never sent to our servers
-          </p>
-
-          {/* Cookie isolation demo (simplified) */}
-          <div
-            aria-label="Cookie isolation demonstration"
-            style={{
-              marginTop: 20,
-              padding: 16,
-              border: '1px solid #e5e7eb',
-              borderRadius: 12,
-              background: '#fafafa',
-              fontSize: 12,
-            }}
-            role="region"
-          >
-            <strong style={{ color: '#667eea', fontSize: 13 }}>
-              Cookie Isolation Demo
-            </strong>
-            <p style={{ margin: '6px 0', color: '#666' }}>
-              Demonstrates subdomain-isolated cookie setting.
-            </p>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                onClick={() => {
-                  clearTenantCookie('csprng_auth_token', '/', TENANT_DOMAIN);
-                  setCachedToken(null);
-                  alert('Cookie cleared.');
-                }}
-                aria-label="Clear auth cookie"
-                style={{
-                  padding: '8px 12px',
-                  borderRadius: 6,
-                  border: '1px solid #ddd',
-                  background: '#fff',
-                  color: '#666',
-                  fontSize: 12,
-                  cursor: 'pointer',
-                  fontWeight: 500,
-                }}
-              >
-                Clear Auth Cookie
-              </button>
-            </div>
+          <div className="mt-6 text-center text-xs text-slate-400">
+            <span className="inline-flex items-center gap-1.5">
+              <Lock className="w-3 h-3" />
+              Your password never leaves your device — pure OPAQUE PAKE
+              authentication
+            </span>
           </div>
 
-          <div className="registerPrompt">
-            Don&apos;t have an account? <a href="/auth/register">Create one</a>
+          <div className="mt-6 pt-6 border-t border-slate-100 text-center text-sm text-slate-500">
+            <span>Don't have an account? </span>
+            <a
+              href="/auth/register"
+              className="text-[#667eea] hover:text-[#5a3fa8] font-semibold hover:underline transition-colors"
+            >
+              Create one
+            </a>
           </div>
 
-          {/* Logout button — shown when authenticated */}
+          {/* Authenticated actions */}
           {hasToken && (
-            <div style={{ marginTop: 16 }}>
+            <div className="mt-6 pt-6 border-t border-slate-100 flex gap-3">
+              <a
+                href="/dashboard"
+                className="flex-1 text-center py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#667eea] to-[#764ba2] text-white font-semibold text-sm shadow-md shadow-violet-600/15 hover:shadow-violet-600/25 transition-all duration-200 hover:brightness-110"
+              >
+                Go to Dashboard
+              </a>
               <button
                 type="button"
                 onClick={handleLogout}
-                className="btn btnSecondary"
+                className="flex-1 py-2.5 px-4 rounded-xl bg-white text-[#667eea] font-semibold text-sm border border-[#c4b5fd] hover:bg-[#f0f3ff] hover:border-violet-300 transition-all duration-200"
                 aria-label="Sign out"
-                style={{
-                  width: '100%',
-                  background: '#fff',
-                  color: '#667eea',
-                  border: '1px solid #667eea',
-                }}
               >
                 Sign Out
               </button>
@@ -281,6 +348,6 @@ export default function AuthLoginPage() {
           )}
         </div>
       </div>
-    </div>
+    </main>
   );
 }

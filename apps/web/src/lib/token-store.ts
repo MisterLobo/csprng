@@ -3,8 +3,9 @@
  *
  * Stores the Core JWT token in memory so it survives page
  * navigation but not hard refreshes. The cookie (`csprng_auth_token`)
- * is set separately via `setTenantCookie` for middleware/server-side
- * validation.
+ * is set separately, server-side via `POST /api/auth/session`
+ * (TKT-112 — `document.cookie` cannot carry `HttpOnly`), for
+ * middleware/server-side validation.
  */
 
 let cachedToken: string | null = null;
