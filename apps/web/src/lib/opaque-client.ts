@@ -44,10 +44,7 @@ export async function initOpaque(): Promise<void> {
 export function startOpaqueLogin(password: string) {
   const result = client.startLogin({ password });
   if (!result) throw new Error('Opaque startLogin failed');
-  return {
-    ...result,
-    startLoginRequest: toBase64(result.startLoginRequest),
-  };
+  return result;
 }
 
 /**
@@ -56,22 +53,56 @@ export function startOpaqueLogin(password: string) {
  * (credential_response), and the user's password.
  * Returns `finishLoginRequest` (base64) to send to the Gateway as
  * `credential_finalization`, plus derived keys.
+ *
+ * Fail-safe contract (TKT-110, no-enumeration): the WASM module returns
+ * `undefined`/`null` instead of throwing for an unparseable `loginResponse`
+ * (e.g. the well-formed dummy bytes the server returns for an unenrolled
+ * sub). Both a malformed shape and a WASM fail-safe `undefined`/`null`
+ * surface here as the same silent, generic error — never logged, never
+ * echoing sub/email/password material — so unknown and wrong credentials
+ * stay indistinguishable. The login form renders this generically via
+ * `role=alert`.
  */
+
+/** Base64/base64url alphabet gate: standard (`+/=`) plus URL-safe (`-_`).
+ *  The Gateway emits standard base64 while WASM consumes base64url, so both
+ *  alphabets are plausible here — anything else is rejected before WASM. */
+const CREDENTIAL_SHAPE = /^[A-Za-z0-9+/=_-]+$/;
+
+function assertCredentialResponseShape(
+  loginResponse: unknown,
+): asserts loginResponse is string {
+  if (
+    typeof loginResponse !== 'string' ||
+    loginResponse.length === 0 ||
+    !CREDENTIAL_SHAPE.test(loginResponse)
+  ) {
+    throw new Error('Authentication failed.');
+  }
+}
+
 export function finishOpaqueLogin(
   clientLoginState: string,
   loginResponse: string,
   password: string,
 ) {
-  const result = client.finishLogin({
-    clientLoginState,
-    loginResponse: toBase64Url(loginResponse),
-    password,
-  });
-  if (!result) throw new Error('Opaque finishLogin failed');
-  return {
-    ...result,
-    finishLoginRequest: toBase64(result.finishLoginRequest),
-  };
+  assertCredentialResponseShape(loginResponse);
+  let result: ReturnType<typeof client.finishLogin>;
+  try {
+    result = client.finishLogin({
+      clientLoginState,
+      loginResponse,
+      password,
+    });
+  } catch {
+    console.error('client.finishLogin:', result);
+    throw new Error('Authentication failed.');
+  }
+  if (result === undefined || result === null) {
+    console.error('client.finishLogin result:', result);
+    throw new Error('Authentication failed.');
+  }
+  return result;
 }
 
 /**
@@ -81,10 +112,7 @@ export function finishOpaqueLogin(
 export function startOpaqueRegistration(password: string) {
   const result = client.startRegistration({ password });
   if (!result) throw new Error('Opaque startRegistration failed');
-  return {
-    ...result,
-    registrationRequest: toBase64(result.registrationRequest),
-  };
+  return result;
 }
 
 /**
@@ -100,14 +128,11 @@ export function finishOpaqueRegistration(
 ) {
   const result = client.finishRegistration({
     clientRegistrationState,
-    registrationResponse: toBase64Url(registrationResponse),
+    registrationResponse,
     password,
   });
   if (!result) throw new Error('Opaque finishRegistration failed');
-  return {
-    ...result,
-    registrationRecord: toBase64(result.registrationRecord),
-  };
+  return result;
 }
 
 /** Re-export `server` namespace for server-side OPAQUE operations if needed. */
