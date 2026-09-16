@@ -2,8 +2,9 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
 /**
- * Protected route middleware with real JWT validation (TKT-070).
+ * Protected route proxy with real JWT validation (TKT-070).
  *
+ * Next.js 16 `proxy` file convention (renamed from `middleware`).
  * Checks for `csprng_auth_token` cookie on protected routes
  * (`/dashboard`, `/dashboard/*`). If present, validates the JWT
  * by calling `POST /api/v1/auth/validate` against the Gateway.
@@ -40,7 +41,7 @@ async function validateToken(token: string): Promise<boolean> {
   }
 }
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
 
   if (!isProtectedRoute(pathname)) {
