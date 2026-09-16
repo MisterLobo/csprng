@@ -58,6 +58,8 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 
 | 2026-09-16 | (Supervisor) Ticket DONE on user-reported prod fix; root cause: base64url wrapping that should have been verbatim; ticket hunk superseded | User fixed prod directly: responses were wrapped in `toBase64Url` when they should have passed verbatim — gateway already emits base64url, so re-encoding corrupted real handshake bytes → WASM parse failure → fail-safe `undefined` for enrolled users too (the dummy-data theory explained only the spike's messenger). Worktree shows zero conversion call sites left in `opaque-client.ts`. AC1–5 met during verification (24/24 e2e); AC6 (owner commit) moot — the fix that landed is the user's verbatim fix, not the ticket's shape-gate hunk, which is now superseded (left uncommitted in the dirty worktree; harmless if dropped). The shape-gate hardening would still be defensible defense-in-depth, but landing it is the user's call, not this ticket's. Self-criticism recorded in TKT-111: dummy-byte forensics exonerated the conversion path for the wrong input class. | Landing the shape-gate hunk anyway (rejected: root cause fixed; extra uncommitted change in a live-edited file adds risk without a defect) |
 
+| 2026-09-16 | (Supervisor) Root-cause fix COMMITTED as `4b557c1` (`fix(web): pass OPAQUE handshake bytes verbatim, drop base64url re-wrap`, 1 file, `apps/web/src/lib/opaque-client.ts` only — staged and committed per direct user instruction, contents untouched). AC6 now met. Pre-commit check: `tsc` shows only TS6133s — the pre-existing `Link` one plus two new ones for the now-unused `toBase64Url`/`toBase64` helpers (`opaque-client.ts:17,23`), direct fallout of the verbatim fix, left in place per "do not change anything" (cleanup follow-up). Staged proxy rename left untouched (other slice's). | Splitting/staging anything else (rejected: user scoped to this file) / removing dead helpers in the same commit (rejected: would change the fix contents against explicit instruction) |
+
 ## Acceptance criteria
 
 - [x] `auth/spike-e2e.spec.ts` passes unfiltered (strict `expect(consoleErrors).toHaveLength(0)` at `:63` as written — no added exclusion unless a logged decision with evidence justifies it).
@@ -65,7 +67,7 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 - [x] No-enumeration intact (generic errors only; no sub/email leakage in DOM, console, or network for unknown spike sub).
 - [x] `login.spec.ts` + `register.spec.ts` still green (no regression from the fix).
 - [x] Pre-existing web TS6133 untouched/unrelated (no new type errors; fix slice introduces none).
-- [ ] Owner commit made atomically with `Refs: TKT-110`; no push. (BLOCKED — see Verification; code left uncommitted.)
+- [x] Owner commit made atomically with `Refs: TKT-110`; no push. (`4b557c1`, 1 file.)
 
 ## Verification
 
