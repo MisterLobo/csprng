@@ -108,3 +108,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-106g](TKT-106g-e2e-integration.md)                 | End-to-end integration + live proof (search pipeline)                       | feature  | backend, frontend, security     | draft       |
 | [TKT-106h](TKT-106h-search-db-schema.md)                | Database schema for search pipeline (pgvector + availability + refs)        | feature  | backend, database               | draft       |
 | [TKT-106i](TKT-106i-benchmark-spike.md)                 | Benchmark spike — embedding similarity intent accuracy + 5s threshold       | research | research, backend, frontend     | open        |
+| [TKT-109](TKT-109-how-to-run-tests.md)                  | How to run tests guide (unit, e2e, per-runtime, nx)                         | docs     | docs, dx                        | done        |
