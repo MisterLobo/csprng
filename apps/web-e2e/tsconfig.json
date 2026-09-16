@@ -9,7 +9,6 @@
     "**/*.ts",
     "**/*.js",
     "playwright.config.mts",
-    "spike.config.mts",
     "src/**/*.spec.ts",
     "src/**/*.spec.js",
     "src/**/*.test.ts",
