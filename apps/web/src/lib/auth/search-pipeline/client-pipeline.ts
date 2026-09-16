@@ -11,7 +11,7 @@
  * Benchmark gap (`TKT-106i`): synthetic F1=58.33% measured; real-user unverified.
  */
 import { filterPIIAndSafety } from './pii-filter';
-import { AutoModel } from '@huggingface/transformers';
+import { pipeline } from '@huggingface/transformers';
 
 // Dynamic import for WASM bundle (~23 MB — documented performance risk per ADR-018 risk §2).
 // The bundle is loaded once and cached; page-load impact measured separately.
@@ -21,9 +21,8 @@ function getEmbedder(): Promise<any> {
   if (embedderPromise) return embedderPromise;
   embedderPromise = import('@huggingface/transformers')
     .then((mod) =>
-      // Design (ADR-018): AutoModel chosen for dual-use direct .embed() access.
-      // Model: Xenova/all-MiniLM-L6-v2 (verified reference; library handles download/config).
-      mod.AutoModel.from_pretrained('Xenova/all-MiniLM-L6-v2'),
+      // User instruction: use Xenova/all-MiniLM-L6-v2 (HF reference); pipeline for feature-extraction.
+      pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2'),
     )
     .catch((e) => {
       console.error(
@@ -65,9 +64,14 @@ export async function runClientPipeline(
   let int8Vector: Int8Array;
   let envelope: PipelinePayload['structuredEnvelope'];
   try {
-    const model = await getEmbedder();
-    // Real embedding: tokenize taxonomy tokens, compute dense vector.
-    const embedding = await model.embed(taxonomyTokens.join(' '));
+    const pipeline = await getEmbedder();
+    // Feature-extraction pipeline returns embeddings directly (docs: huggingface.co/docs/transformers/en/main_classes/pipelines).
+    const embeddingResult = await pipeline(taxonomyTokens.join(' '), {
+      pooling: 'mean',
+    });
+    const embedding = embeddingResult
+      ? new Float32Array(embeddingResult.map((v: number) => v))
+      : new Float32Array(384);
     int8Vector = quantizeToInt8(embedding);
     // Intent classification: cosine similarity against reference phrases.
     envelope = await classifyIntentWithSimilarity(
