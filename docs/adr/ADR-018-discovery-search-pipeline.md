@@ -72,9 +72,9 @@ Reviewed by architect + research-qa. Verdict: **`request-changes`** — three bl
 ### Required changes (before acceptance)
 
 - **F2–F4 RESOLVED** (this revision): `embeddinggemma-300m` (gemma + ToU), `@xenova/transformers` (package name + Apache-2.0), `all-MiniLM-L6-v2` (Apache-2.0), deferred table + D1/risk corrected.
-- **F5 (architect)** — D5 vs deferred #11 wording.
-- **F6 (architect)** — D6 scope citations.
-- **F7 (architect)** — Rule citation disambiguation.
+- **F5 RESOLVED** — D5 wording: principle decided (`deadline = budget`), exact ms / trigger / header deferred (#11).
+- **F6 RESOLVED** — D6 scope: `tech-stacks.md` + registry citations added (`vLLM` Apache-2.0, cleared; registration/update-time only); `docs/adr/ADR-018` line 32 updated.
+- **F7 RESOLVED** — D2 citation (`TKT-011 Rule 3 = TKT-105 Rule 2`) + source `consumer-discovery.md:43` (`four-rule` → `five-rule`) corrected; `docs/adr/ADR-018` line 28 updated.
 - **F8 (architect)** — TKT-106 ticket bugs (duplicate Phase 6, missing 106i, deferred #11 cross-reference).
 - **F9 (architect)** — Risk language update (benchmark now synthetic-measured).
 - **Residual — TKT-106 amendment (required).** TKT-106 AC `:125` + scope `:108` must amend to match softened D2.
