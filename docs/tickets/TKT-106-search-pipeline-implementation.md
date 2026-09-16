@@ -63,7 +63,7 @@ On-device pipeline in `@csprng/web` (Next.js + React 19, browser/WASM runtime):
 **On-device embedding + intent classification (primary):**
 | Model | Size | Quality | Latency | License | Verdict |
 |-------|------|---------|---------|---------|---------|
-| `@xenova/transformers.js` + all-MiniLM-L6-v2 | 23 MB wasm | 0.5609 MTEB, 78.90 STS | ~5-10ms | MIT ✓ GREEN | **PRIMARY** — dual-use (search + intent via embedding similarity), no training needed |
+| `@xenova/transformers` + all-MiniLM-L6-v2 | 23 MB wasm | 0.5609 MTEB, 78.90 STS | ~5-10ms | Apache-2.0 ✓ GREEN | **PRIMARY** — dual-use (search + intent via embedding similarity), no training needed |
 | `@ternlight/base` | ~7 MB wasm | 0.844 Spearman, NDCG@10=0.465 | ~5ms p50 | MIT ✓ GREEN | **Alternative** — smaller/faster, but no built-in intent classification |
 | `@ternlight/mini` | ~5 MB wasm | 0.820 Spearman, NDCG@10=0.45 | ~2.5ms p50 | MIT ✓ GREEN | **Alternative** — latency-critical option |
 | `wasmicro` + BERT-base | 199 KB bundle | BERT-base parity | CPU-only | Apache-2.0 ✓ GREEN | **Alternative** — ultra-small, limited model family |
@@ -80,7 +80,7 @@ On-device pipeline in `@csprng/web` (Next.js + React 19, browser/WASM runtime):
 - `on-device-intent-sdk` (DryNRusk) — PolyForm Noncommercial 1.0.0 = RED under license policy
 - Emlet — license ambiguous; requires primary-source verification
 
-**Recommendation:** `@xenova/transformers.js` + all-MiniLM-L6-v2 for embedding + intent classification (MIT, dual-use, no training needed). Intent classification via embedding similarity against a reference-phrase dictionary — the lightest, cleanest path. Benchmark gap flagged: intent classification accuracy on our taxonomy is unmeasured; a benchmark spike is recommended before production. On-device LLM alternatives are deferred, not discarded — revisit if the benchmark spike shows embedding similarity is insufficient.
+**Recommendation:** `@xenova/transformers` + all-MiniLM-L6-v2 for embedding + intent classification (Apache-2.0, dual-use, no training needed). Intent classification via embedding similarity against a reference-phrase dictionary — the lightest, cleanest path. Benchmark gap flagged: synthetic F1=58.33% measured (TKT-106i); real-user accuracy unverified; benchmark spike (`106i`) recommended before production. On-device LLM alternatives deferred.
 
 ### Acceptance criteria
 
@@ -93,9 +93,9 @@ On-device pipeline in `@csprng/web` (Next.js + React 19, browser/WASM runtime):
 - [ ] PII filter false-positive handling: consumer sees "we excluded: X" notice
 - [ ] Reference-phrase dictionary (JSON) present; cosine similarity threshold configurable
 - [ ] Latency budget: PII filter <100ms, embedder <500ms (on-device, cold-start excluded)
-- [ ] `@xenova/transformers.js` verified in `apps/web` dependency tree; no new license issues
+- [ ] `@xenova/transformers` verified in `apps/web` dependency tree; no new license issues (Apache-2.0, cleared)
 - [ ] `npx jest` / `npx playwright` as applicable; prettier clean
-- [ ] **Benchmark gap flagged:** intent classification accuracy via embedding similarity on our taxonomy TBD — benchmark spike recommended before production
+- [ ] **Benchmark gap:** synthetic F1=58.33% measured (`106i` v0.1); real-user accuracy unverified (`106i`); production requires verified accuracy gate
 
 ## Phase 2 — Server envelope ingestion + semantic retrieval (TKT-106b)
 
