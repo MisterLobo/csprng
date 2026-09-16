@@ -67,7 +67,7 @@ Fix slice (frontend-dev) + supervisor rerun, 2026-09-16:
 - Route probed live: `POST /api/auth/session` → `Set-Cookie: csprng_auth_token=…; Path=/; Max-Age=600; HttpOnly; SameSite=lax` (no Domain/Secure on http); empty token → generic 400; `DELETE` → `Max-Age=0`.
 - Live throwaway register→login: cookie present (`httpOnly:true`, 532 chars), `replace('/dashboard')` fires, `?redirect=` loop GONE. Landing still fails at the guard: gateway `POST /api/v1/auth/validate` returns **401 `invalid_or_expired`** for the fresh token (reproduced via direct fetch) → `?reason=unauthorized`. Cookie layer proven fixed; residual is backend-owned (`ExchangeAssertion` in dev) — follow-up ticket.
 - Playwright `minimal.config.mts` login+register: 22 passed / 1 failed; failure pre-existing (stashed-repro).
-- Commit `<TKT-112-SHA>` (5 files, scope `apps/web` only).
+- Commit `5282f3b` (5 files, scope `apps/web` only).
 
 ## Risks / open questions
 
