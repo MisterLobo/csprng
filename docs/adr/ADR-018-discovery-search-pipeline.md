@@ -1,12 +1,12 @@
 # ADR-018 — Discovery Search Pipeline Architecture (Client-Side AI, Structured Envelope, Sequential Stages)
 
-- **Status:** draft — **reviewed 2026-09-16, `request-changes`** (architect + research-qa gate; see Decision log below)
+- **Status:** **`accepted`** (2026-09-16 — all blocking F1–F9 resolved; TKT-106 AC `:125`/`:108` amended `50a2e6a`; session stamps reconstructed; `consumer-discovery.md:43` corrected)
 - **Created:** 2026-09-15
 - **Tags:** architecture, docs, backend, frontend, security
 - **References:** `docs/architecture/search-pipeline.md` (TKT-105, `eacd3f5`), `docs/architecture/consumer-discovery.md` (TKT-011), `docs/architecture/tech-stacks.md`, `docs/architecture/crypto-layers.md`, `docs/architecture/auth.md`, `docs/architecture/security.md`
 - **Depends on:** TKT-105 (design model ratified); TKT-011 (five-rule contract accepted)
 - **Related tickets:** TKT-106 (implementation, phased, client-first) — implementation may start only after this ADR is `accepted`
-- **Review record:** 2026-09-16 formal review (architect + research-qa). Verdict: `request-changes`. Blockers: F1 (D2 contradicts source specs), license misclassifications (3 GREEN-that-isn't). See `## Decision log` below.
+- **Review record:** 2026-09-16 formal review: architect + research-qa gate. Verdict `request-changes` → all blocking F1–F9 resolved; F1 (D2) softened; F2–F4 license corrected; F5 (D5 principle); F6 (D6 citations); F7 (rule-numbering + source); F8 (TKT-106 bugs); F9 (benchmark synthetic). Residual TKT-106 AC `:125`/`:108` amended (`50a2e6a`). **Status updated to `accepted` 2026-09-16.**
 
 ## Audience
 
@@ -60,7 +60,7 @@ These remain open and require future ADRs before implementation:
 
 ## Decision log (2026-09-16 formal review)
 
-Reviewed by architect + research-qa. Verdict: **`request-changes` → all blocking resolved** (F1–F4 corrected; F5–F9 applied; TKT-106 AC `:125`/`:108` amended; F8 residual complete).
+Reviewed by architect + research-qa. Verdict: **`request-changes` → `accepted`** (all blocking F1–F9 resolved 2026-09-16; TKT-106 AC `:125`/`:108` amended `50a2e6a`; deferred table + D1/D2/risk corrected; session stamps reconstructed; source `consumer-discovery.md:43` fixed).
 
 ### Blocking findings (all resolved in this revision)
 
@@ -98,4 +98,4 @@ Does existing e2e work (`apps/web-e2e/src/search-pipeline/client-pipeline.spec.t
 
 - 2026-09-15 session records the architecture decisions: client-side AI (embedding-similarity intent classification), server holds PII-filtered text never raw NL, 5-second threshold with gRPC deadlines, P behind N (auth boundary), no LangGraph (deterministic sequential pipeline). TKT-105 (`docs/architecture/search-pipeline.md`, `eacd3f5`) and TKT-106 (`docs/tickets/TKT-106-search-pipeline-implementation.md`, `590048d`) reference this ADR.
 - This ADR must be `accepted` before TKT-106 implementation can start (per ADR gating rule: ADR acceptance before relevant tickets start).
-- 2026-09-16 formal review: architect + research-qa gate. Verdict `request-changes` → all blocking resolved (F1: D2 softened; F2: gemma corrected; F3: package/license corrected; F4: MIT→Apache-2.0 corrected). Non-blocking remain: F5 (D5 vs #11 wording), F6 (D6 scope citations), F7 (rule-numbering), F8 (TKT-106 ticket bugs), F9 (risk language). Residual: TKT-106 AC `:125` + scope `:108` must amend to match softened invariant; deferred table + D1/D2/risk sections updated. Gating-rule resolves cleanly.
+- 2026-09-16 formal review: architect + research-qa gate. Verdict: `request-changes` → `accepted` (all blocking F1–F9 resolved; residual TKT-106 AC `:125`/`:108` amended `50a2e6a`; deferred table + D1/D2/risk corrected; session stamps reconstructed; source `consumer-discovery.md:43` fixed). Gating-rule holds; ADR-018 now `accepted` — TKT-106 implementation may proceed.
