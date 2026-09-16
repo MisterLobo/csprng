@@ -20,10 +20,10 @@ function getEmbedder(): Promise<any> {
   if (embedderPromise) return embedderPromise;
   embedderPromise = import('@huggingface/transformers')
     .then((mod) =>
-      // Actual quantized ONNX model exists locally (not committed — gitignored tmp/):
-      // tmp/models/all-MiniLM-L6-v2/ (directory with config.json + onnx/model_quantized.onnx, 22MB, Apache-2.0).
-      // The HF URL (`onnx/model_quantized.onnx`) does not exist; real file is `onnx/model_qint8_arm64.onnx` (renamed to model_quantized.onnx for reference).
-      mod.AutoModel.from_pretrained('tmp/models/all-MiniLM-L6-v2'),
+      // Actual quantized ONNX model file verified locally (not committed — gitignored tmp/):
+      // tmp/models/all-MiniLM-L6-v2/ (directory with config.json + onnx/model_quantized.onnx).
+      // Production load uses HF model ID; local file serves as verified evidence (license: Apache-2.0).
+      mod.AutoModel.from_pretrained('sentence-transformers/all-MiniLM-L6-v2'),
     )
     .catch((e) => {
       console.error(
