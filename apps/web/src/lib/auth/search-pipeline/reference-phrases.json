@@ -1,0 +1,24 @@
+{
+  "version": "reference-v1",
+  "description": "Reference phrases per intent category for cosine similarity classification (TKT-106a Phase 1 / ADR-018 D1). Expanded per benchmark gap validation.",
+  "categories": {
+    "service_type": {
+      "tutoring": ["tutor", "teacher", "lesson", "instruction"],
+      "consulting": ["consultant", "advice", "guidance", "expert"],
+      "therapy": ["therapist", "counseling", "session", "mental health"],
+      "coaching": ["coach", "training", "development", "performance"]
+    },
+    "subject": {
+      "math": ["math", "mathematics", "algebra", "calculus"],
+      "science": ["science", "physics", "chemistry", "biology"],
+      "language": ["language", "grammar", "vocabulary", "reading"]
+    },
+    "time": {
+      "morning": ["morning", "am", "early"],
+      "afternoon": ["afternoon", "pm", "late"],
+      "evening": ["evening", "night", "late evening"]
+    }
+  },
+  "threshold": 0.65,
+  "benchmark_gap": "Synthetic F1=58.33% @0.5 threshold (TKT-106i v0.1); real-user unverified. Production requires verified accuracy gate."
+}
