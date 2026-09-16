@@ -31,6 +31,8 @@ function ChevronIcon() {
   );
 }
 
+import { PipelineDemo } from './page-pipeline-demo';
+
 export default function Index() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-700 dark:bg-slate-950 dark:text-slate-200">
@@ -514,6 +516,15 @@ export default function Index() {
           </p>
         </div>
       </div>
+      <h2 className="text-xl font-medium text-slate-900 dark:text-white">
+        Search Pipeline (Phase 1)
+      </h2>
+      <p className="text-sm text-slate-500">
+        Client-side PII filter + embedder + intent classification. Server
+        contract: PII-filtered text only (`ADR-018` D2). Benchmark: synthetic
+        F1=58.33% (`TKT-106i`).
+      </p>
+      <PipelineDemo />
     </div>
   );
 }
