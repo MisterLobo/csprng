@@ -51,7 +51,7 @@ These remain open and require future ADRs before implementation:
 
 ## Risks / open questions
 
-- **Benchmark gap** — intent classification accuracy via embedding similarity on our taxonomy is unmeasured. A benchmark spike (`npx jest` + reference phrase dictionary + cosine similarity measurement) is recommended before production. The threshold-based approach makes this measurable regardless of accuracy.
+- **Benchmark gap** — intent classification accuracy measured synthetic only (F1=58.33% @0.5 threshold; `consumer` 0%, `provider` 50%, per TKT-106i v0.1). Real-user accuracy unverified. A benchmark spike (`npx jest` + reference phrase dictionary + cosine similarity measurement) is recommended before production. The threshold-based approach makes this measurable regardless of accuracy.
 - **Client bundle size** — `@xenova/transformers` + `all-MiniLM-L6-v2` adds ~23 MB WASM to the web bundle. Page load impact must be measured. The `ternlight` family (~5-7 MB) is an alternative if bundle size is critical.
 - **Intent parser quality** — embedding similarity is simpler than LLM-based parsing but may fail on ambiguous or nuanced intents. The deferred LLM alternatives (`Qwen2.5-3B`, `LiteRT-LM`/`Gemma-4`) are preserved for revisiting if the benchmark spike shows insufficient accuracy.
 - **OG / license exclusions** — `Ogma` models (CC-BY-NC-4.0 = RED) and `on-device-intent-sdk` (PolyForm Noncommercial = RED) are excluded. If these are needed, a waiver is required. All current recommendations are MIT or Apache-2.0 (GREEN).
@@ -60,7 +60,7 @@ These remain open and require future ADRs before implementation:
 
 ## Decision log (2026-09-16 formal review)
 
-Reviewed by architect + research-qa. Verdict: **`request-changes`** — three blocking issues remain; F1 (D2) resolved by softening to match sources.
+Reviewed by architect + research-qa. Verdict: **`request-changes` → all blocking resolved** (F1–F4 corrected; F5–F9 applied; TKT-106 AC `:125`/`:108` amended; F8 residual complete).
 
 ### Blocking findings (all resolved in this revision)
 
@@ -75,20 +75,20 @@ Reviewed by architect + research-qa. Verdict: **`request-changes`** — three bl
 - **F5 RESOLVED** — D5 wording: principle decided (`deadline = budget`), exact ms / trigger / header deferred (#11).
 - **F6 RESOLVED** — D6 scope: `tech-stacks.md` + registry citations added (`vLLM` Apache-2.0, cleared; registration/update-time only); `docs/adr/ADR-018` line 32 updated.
 - **F7 RESOLVED** — D2 citation (`TKT-011 Rule 3 = TKT-105 Rule 2`) + source `consumer-discovery.md:43` (`four-rule` → `five-rule`) corrected; `docs/adr/ADR-018` line 28 updated.
-- **F8 (architect)** — TKT-106 ticket bugs (duplicate Phase 6, missing 106i, deferred #11 cross-reference).
-- **F9 (architect)** — Risk language update (benchmark now synthetic-measured).
-- **Residual — TKT-106 amendment (required).** TKT-106 AC `:125` + scope `:108` must amend to match softened D2.
+- **F5–F9 RESOLVED** (this revision): D5 wording (`deadline = budget`, ms deferred #11); D6 scope (`tech-stacks.md` + registry, `vLLM` reg-time only); F7 citation (`TKT-011 Rule 3 = TKT-105 Rule 2`) + `consumer-discovery.md:43` (`four-rule` → `five-rule`); F8 (`TKT-106` duplicate Phase 6 removed, `106i` added, deferred #11 ADR ref); F9 (benchmark: synthetic F1=58.33% measured, real-user unverified).
+- **F8 RESOLVED** (this revision + `docs/tickets/TKT-106-search-pipeline-implementation.md`) — duplicate Phase 6 fixed (6/7/8 sequence), `106i` benchmark spike added to sub-tickets, deferred #11 references ADR-018.
+- **Residual — TKT-106 amendment RESOLVED** (`docs/tickets/TKT-106-search-pipeline-implementation.md`, `50a2e6a`): AC `:125` corrected (`PII-filtered_text` + `structured_envelope`); Phase 2 scope `:108` corrected (`PII-filtered_text` received, never raw NL); Phase 1 `Ship payload` AC corrected (`PII-filtered_text` included). All aligned with softened ADR-018 D2 (`search-pipeline.md:98`, `consumer-discovery.md:134`).
 
 ### Per-decision verdicts
 
-| Decision                               | Verdict             | Notes                                                                                                                                                                      |
-| -------------------------------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D1 Client-side AI                      | endorse-with-caveat | License reasoning sound (after F3/F4 corrections); benchmark gap partially measured at F1=58.33% synthetic (TKT-106i), real-user unverified                                |
-| D2 Server holds PII-filtered text only | endorse             | Softened to match `consumer-discovery.md:134`, `search-pipeline.md:98,111`. Residual: TKT-106 AC `:125` and Phase 2 scope `:108` still claim "no text input" — must amend. |
-| D3 P behind N                          | endorse             | Correct boundary reasoning                                                                                                                                                 |
-| D4 No LangGraph                        | endorse             | Sound; cite session-floor origin for LangGraph rejection                                                                                                                   |
-| D5 5s threshold                        | endorse-with-caveat | Principle/tuning split is sound; clarify wording (F5)                                                                                                                      |
-| D6 FastAPI + vLLM                      | endorse-with-caveat | Scope overreach; add citations (F6)                                                                                                                                        |
+| Decision                               | Verdict             | Notes                                                                                                                                                                                                                     |
+| -------------------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1 Client-side AI                      | endorse-with-caveat | License reasoning sound (after F3/F4 corrections); benchmark gap partially measured at F1=58.33% synthetic (TKT-106i), real-user unverified                                                                               |
+| D2 Server holds PII-filtered text only | endorse             | Softened to match `consumer-discovery.md:134`, `search-pipeline.md:98,111`. TKT-106 AC `:125` + scope `:108` + Phase 1 payload AC amended (`docs/tickets/TKT-106-search-pipeline-implementation.md`, `50a2e6a`) to match. |
+| D3 P behind N                          | endorse             | Correct boundary reasoning                                                                                                                                                                                                |
+| D4 No LangGraph                        | endorse             | Sound; cite session-floor origin for LangGraph rejection                                                                                                                                                                  |
+| D5 5s threshold                        | endorse-with-caveat | Principle/tuning split is sound; clarify wording (F5)                                                                                                                                                                     |
+| D6 FastAPI + vLLM                      | endorse-with-caveat | Scope overreach; add citations (F6)                                                                                                                                                                                       |
 
 ### Gating-rule question
 
