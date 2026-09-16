@@ -7,7 +7,7 @@
 - **Created:** 2026-09-15
 - **Linked sessions:** `docs/sessions/2026-09-15.md`
 - **Depends on:** TKT-105 (`docs/architecture/search-pipeline.md`, design ratified `eacd3f5`), TKT-011 (`docs/architecture/consumer-discovery.md`, five-rule contract)
-- **Sub-tickets:** TKT-106a (client pipeline), TKT-106b (server semantic retrieval), TKT-106c (availability search engine), TKT-106d (graph/relation enrichment), TKT-106e (rubric ranking composition), TKT-106f (observability + audit + delivery), TKT-106g (end-to-end integration + live proof), TKT-106h (database schema)
+- **Sub-tickets:** TKT-106a (client pipeline), TKT-106b (server semantic retrieval), TKT-106c (availability search engine), TKT-106d (graph/relation enrichment), TKT-106e (rubric ranking composition), TKT-106f (observability + audit + delivery), TKT-106g (end-to-end integration + live proof), TKT-106h (database schema), TKT-106i (benchmark spike — embedding similarity accuracy, synthetic + real-user)
 
 ## Goal
 
@@ -25,7 +25,7 @@ The search pipeline MUST complete within **5 seconds** end-to-end. This is a har
 
 **Enforcement mechanism: gRPC deadlines.** All inter-runtime communication (N → P, P → G, G → R, etc.) uses gRPC with explicit deadlines. Each stage's gRPC deadline is set to its per-stage budget. If a stage exceeds its deadline, the deadline triggers the stage's fallback behavior — no timeout ambiguity, no unbounded waiting. The 5-second threshold is enforced at the protocol level, not just documented as a budget.
 
-**Why gRPC deadlines:** The architecture already uses gRPC (proto/protobuf, tonic in Rust, grpcio-tools in Python, Grpc.Net.Client in .NET). gRPC deadlines are a native, zero-addition mechanism for time-boxing inter-runtime calls. This is an ADR question (deferred #11 below) — the specific deadline values and fallback triggers need to be decided.
+**Why gRPC deadlines:** The architecture already uses gRPC (proto/protobuf, tonic in Rust, grpcio-tools in Python, Grpc.Net.Client in .NET). gRPC deadlines are a native, zero-addition mechanism for time-boxing inter-runtime calls. This is an ADR question (`ADR-018` #11, deferred) — the specific deadline values and fallback triggers need to be decided.
 
 **N → P boundary is maintained.** N (NestJS gateway) handles auth, tenant identity extraction, and routing. P sits behind N — no direct client-to-P communication. The edge placement question (P at the edge for search) is deferred — the current architecture (P behind N) is sufficient given the 1.5-2.0s budgets are well within 5s. P at the edge would only help if the 5s threshold were tighter, which it is not.
 
@@ -40,9 +40,9 @@ Implementation is phased, client-first:
 | **Phase 3 — Availability search engine**                     | Slot matching against tenant-scoped schedule data; time-window filtering; new query surface                       | backend-lead + backend-dev    | Phase 2; schedule data model        |
 | **Phase 4 — Graph/relation enrichment**                      | Apache AGE tenant-scoped graph traversal; per-candidate relation features                                         | backend-lead + backend-dev    | Phase 3; AGE graph schema           |
 | **Phase 5 — Rubric ranking composition**                     | Pure Go rubric engine; EST + rubric + settlement-signal composition; cold-start handling                          | backend-lead + backend-dev    | Phase 4; rubric config schema       |
-| **Phase 6 — Database schema (new sub-ticket)**               | Per-tenant pgvector index + availability schema; references to AGE graph + settlement schemas                     | backend-lead + database-lead  | Phase 3-4; TKT-105 deferred #2      |
-| **Phase 6 — Observability + audit + delivery**               | Privacy-preserving logging, tenant-scoped metrics, encrypted result delivery                                      | backend-lead + devops         | Phase 5; OTel infra                 |
-| **Phase 7 — End-to-end integration + live proof**            | Full pipeline test; register→search→rank→book flow; live user-run                                                 | all                           | Phases 1–6                          |
+| **Phase 6 — Database schema**                                | Per-tenant pgvector index + availability schema; references to AGE graph + settlement schemas                     | backend-lead + database-lead  | Phase 3-4; TKT-105 deferred #2      |
+| **Phase 7 — Observability + audit + delivery**               | Privacy-preserving logging, tenant-scoped metrics, encrypted result delivery                                      | backend-lead + devops         | Phase 5; OTel infra                 |
+| **Phase 8 — End-to-end integration + live proof**            | Full pipeline test; register→search→rank→book flow; live user-run                                                 | all                           | Phases 1–7                          |
 
 ## Phase 1 — Client pipeline (TKT-106a)
 
