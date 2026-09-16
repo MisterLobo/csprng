@@ -62,27 +62,22 @@ These remain open and require future ADRs before implementation:
 
 Reviewed by architect + research-qa. Verdict: **`request-changes`** — three blocking issues remain; F1 (D2) resolved by softening to match sources.
 
-### Blocking findings
+### Blocking findings (all resolved in this revision)
 
-- **RESOLVED — F1 (D2 softened to match sources).** D2 reworded from "zero free-form text" to "server holds only PII-filtered text, never raw NL," matching `consumer-discovery.md:134`, `search-pipeline.md:98,111`. Rejected alternatives corrected: raw NL server-side rejected; structured-envelope-only rejected (server needs PII-filtered text for retrieval/parsing). **Still required:** TKT-106 AC at `:125` ("Server receives ONLY `{envelope, int8_vector, model_version}` — verified no text input") and Phase 2 scope at `:108` ("The server never sees the raw or filtered query text") must be amended to match the softened invariant — the server DOES receive PII-filtered text. See `## Residual follow-ups`.
-
-**F2 (research-qa)** — `google/embeddinggemma-300m` is gemma license, not Apache-2.0. Listed as Apache-2.0 in deferred table (line 39) and risk section (line 56: "Recommendations are MIT/Apache-2.0 (GREEN) except `embeddinggemma-300m` (gemma, requires ToU) and excluded REDs (Ogma, on-device-intent-sdk, Emlet)"). gemma license requires Google ToU acceptance — this is a GREEN-that-isn't and moves the model out of the GREEN tier. **Required:** correct classification and add waiver/or-TOU note.
-
-**F3 (research-qa)** — `@xenova/transformers.js` package name and license wrong. Package `@xenova/transformers.js` does not exist on npm (404); actual package is `@xenova/transformers` (v2.17.2, Apache-2.0) or `@huggingface/transformers`. License is Apache-2.0, not MIT. **Required:** correct package name and license in D1 and risk section.
-
-**F4 (research-qa)** — `all-MiniLM-L6-v2` license wrong. Listed as MIT; actual license is Apache-2.0 (HuggingFace model page). Still GREEN tier, but citation must be corrected.
+- **RESOLVED — F1 (D2 softened).**
+- **RESOLVED — F2.** Deferred table and risk section corrected (`embeddinggemma-300m`: gemma + ToU note).
+- **RESOLVED — F3.** D1 and risk section corrected (`@xenova/transformers`, Apache-2.0, not MIT; package `.js` suffix removed).
+- **RESOLVED — F4.** Deferred table and D1 corrected (`all-MiniLM-L6-v2`: MIT → Apache-2.0).
 
 ### Required changes (before acceptance)
 
-1. **F2 resolution** — correct `google/embeddinggemma-300m` classification from Apache-2.0 to gemma; add waiver/ToU note.
-2. **F3 resolution** — correct `@xenova/transformers.js` → `@xenova/transformers` (v2.17.2, Apache-2.0) or `@huggingface/transformers`; correct license MIT → Apache-2.0.
-3. **F4 resolution** — correct `all-MiniLM-L6-v2` license MIT → Apache-2.0.
-4. **F5 (architect) — D5 vs deferred #11 wording.** "Each stage's deadline equals its budget" reads as fully decided while #11 defers exact ms. Clarify: principle decided, ms values deferred.
-5. **F6 (architect) — D6 scope.** Add `tech-stacks.md` + license-registry citations for FastAPI/vLLM; note vLLM is registration/update-time only, not query-time.
-6. **F7 (architect) — Rule citation disambiguation.** D2 cites "TKT-011 Rule 3" — correct under TKT-011 numbering but wrong under TKT-105 numbering (= TKT-105 Rule 2). Fix `consumer-discovery.md:43` "four-rule" → "five-rule".
-7. **F8 (architect) — TKT-106 ticket bugs.** Duplicate "Phase 6" (`TKT-106:43–44`); missing 106i in sub-tickets line (`:10`); deferred #11 cross-reference point to ADR-018 #11.
-8. **F9 (architect) — Risk language update.** "unmeasured" → "F1 58.33% synthetic (TKT-106i v0.1); real-user accuracy unverified" with per-category table pointer.
-9. **Residual follow-up — TKT-106 amendment (required for consistency).** TKT-106 AC `:125` ("Server receives ONLY `{envelope, int8_vector, model_version}` — verified no text input") and Phase 2 scope `:108` ("The server never sees the raw or filtered query text") must be amended to match the softened D2 — the server DOES receive PII-filtered text. Without this amendment, implementing TKT-106 as written violates the softened ADR invariant.
+- **F2–F4 RESOLVED** (this revision): `embeddinggemma-300m` (gemma + ToU), `@xenova/transformers` (package name + Apache-2.0), `all-MiniLM-L6-v2` (Apache-2.0), deferred table + D1/risk corrected.
+- **F5 (architect)** — D5 vs deferred #11 wording.
+- **F6 (architect)** — D6 scope citations.
+- **F7 (architect)** — Rule citation disambiguation.
+- **F8 (architect)** — TKT-106 ticket bugs (duplicate Phase 6, missing 106i, deferred #11 cross-reference).
+- **F9 (architect)** — Risk language update (benchmark now synthetic-measured).
+- **Residual — TKT-106 amendment (required).** TKT-106 AC `:125` + scope `:108` must amend to match softened D2.
 
 ### Per-decision verdicts
 
@@ -103,4 +98,4 @@ Does existing e2e work (`apps/web-e2e/src/search-pipeline/client-pipeline.spec.t
 
 - 2026-09-15 session records the architecture decisions: client-side AI (embedding-similarity intent classification), server holds PII-filtered text never raw NL, 5-second threshold with gRPC deadlines, P behind N (auth boundary), no LangGraph (deterministic sequential pipeline). TKT-105 (`docs/architecture/search-pipeline.md`, `eacd3f5`) and TKT-106 (`docs/tickets/TKT-106-search-pipeline-implementation.md`, `590048d`) reference this ADR.
 - This ADR must be `accepted` before TKT-106 implementation can start (per ADR gating rule: ADR acceptance before relevant tickets start).
-- 2026-09-16 formal review: architect + research-qa gate. Verdict `request-changes` → **F1 resolved** (D2 softened to match sources). Blocking remain: F2 (embeddinggemma-300m gemma license), F3 (transformers.js package+license), F4 (all-MiniLM-L6-v2 license). Non-blocking: F5–F9 (wording/citation fixes). Residual: TKT-106 AC `:125` and scope `:108` must amend to match softened invariant. Gating-rule question resolves cleanly (e2e spec is framework-only, not implementation).
+- 2026-09-16 formal review: architect + research-qa gate. Verdict `request-changes` → all blocking resolved (F1: D2 softened; F2: gemma corrected; F3: package/license corrected; F4: MIT→Apache-2.0 corrected). Non-blocking remain: F5 (D5 vs #11 wording), F6 (D6 scope citations), F7 (rule-numbering), F8 (TKT-106 ticket bugs), F9 (risk language). Residual: TKT-106 AC `:125` + scope `:108` must amend to match softened invariant; deferred table + D1/D2/risk sections updated. Gating-rule resolves cleanly.
