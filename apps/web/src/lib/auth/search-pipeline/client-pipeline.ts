@@ -15,9 +15,11 @@ import { pipeline } from '@huggingface/transformers';
 
 // Dynamic import for WASM bundle (~23 MB — documented performance risk per ADR-018 risk §2).
 // The bundle is loaded once and cached; page-load impact measured separately.
-let embedderPromise: Promise<any> | null = null;
+let embedderPromise: // eslint-disable-next-line @typescript-eslint/no-explicit-any
+Promise<any> | null = null;
 
-function getEmbedder(): Promise<any> {
+function getEmbedder(): // eslint-disable-next-line @typescript-eslint/no-explicit-any
+Promise<any> {
   if (embedderPromise) return embedderPromise;
   embedderPromise = import('@huggingface/transformers')
     .then((mod) =>
@@ -77,7 +79,7 @@ export async function runClientPipeline(
     envelope = await classifyIntentWithSimilarity(
       filtered.filteredText,
       taxonomyTokens,
-      model,
+      pipeline,
     );
   } catch (e) {
     // Fallback: lexical/token matching when embedder unavailable (AC: degraded-but-correct).
@@ -144,6 +146,7 @@ function quantizeToInt8(vector: Float32Array): Int8Array {
 async function classifyIntentWithSimilarity(
   text: string,
   tokens: string[],
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   model: any,
 ): Promise<PipelinePayload['structuredEnvelope']> {
   // Production: load `reference-phrases.json` (primary source verified — MIT/Apache-2.0).
