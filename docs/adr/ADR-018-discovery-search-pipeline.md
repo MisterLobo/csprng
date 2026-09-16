@@ -1,11 +1,12 @@
 # ADR-018 — Discovery Search Pipeline Architecture (Client-Side AI, Structured Envelope, Sequential Stages)
 
-- **Status:** draft
+- **Status:** draft — **reviewed 2026-09-16, `request-changes`** (architect + research-qa gate; see Decision log below)
 - **Created:** 2026-09-15
 - **Tags:** architecture, docs, backend, frontend, security
 - **References:** `docs/architecture/search-pipeline.md` (TKT-105, `eacd3f5`), `docs/architecture/consumer-discovery.md` (TKT-011), `docs/architecture/tech-stacks.md`, `docs/architecture/crypto-layers.md`, `docs/architecture/auth.md`, `docs/architecture/security.md`
 - **Depends on:** TKT-105 (design model ratified); TKT-011 (five-rule contract accepted)
 - **Related tickets:** TKT-106 (implementation, phased, client-first) — implementation may start only after this ADR is `accepted`
+- **Review record:** 2026-09-16 formal review (architect + research-qa). Verdict: `request-changes`. Blockers: F1 (D2 contradicts source specs), license misclassifications (3 GREEN-that-isn't). See `## Decision log` below.
 
 ## Audience
 
@@ -57,7 +58,50 @@ These remain open and require future ADRs before implementation:
 - **P runtime deployment** — `P` stays behind `N` (auth boundary preserved); `vLLM` serves embedding models for provider-side vector generation. If provider vector generation needs high throughput or GPU scaling, the deployment model for `P` may need review (but this doesn't affect the architecture contract).
 - **Workspace is dirty with other slices' work** — this ADR records architecture decisions only; it does not commit code.
 
+## Decision log (2026-09-16 formal review)
+
+Reviewed by architect + research-qa. Verdict: **`request-changes`** — two blocking issues must be resolved before acceptance.
+
+### Blocking findings
+
+**F1 (architect) — D2 contradicts source specs.** D2 claims the "strict invariant preserved: server holds ONLY `{structured_envelope, taxonomy_tokens, int8_vector}` — zero free-form text." Both cited sources (`consumer-discovery.md` stages, `search-pipeline.md` stages 2–4) ship PII-filtered text server-side. D2 is a normative tightening, not a faithful record. **Required:** amend D2 to label it as a deliberate change and list TKT-105/TKT-106 amendments, OR soften D2 to match sources. See `consumer-discovery.md:89,134,148,199–203,211–215` and `search-pipeline.md:98,108,111,125`.
+
+**F2 (research-qa) — `google/embeddinggemma-300m` is gemma license, not Apache-2.0.** Listed as Apache-2.0 in deferred table (line 39) and risk section (line 56: "All current recommendations are MIT or Apache-2.0 (GREEN)"). gemma license requires Google ToU acceptance — this is a GREEN-that-isn't and moves the model out of the GREEN tier. **Required:** correct classification and add waiver/or-TOU note.
+
+**F3 (research-qa) — `@xenova/transformers.js` package name and license wrong.** Package `@xenova/transformers.js` does not exist on npm (404); actual package is `@xenova/transformers` (or `@huggingface/transformers`). License is Apache-2.0, not MIT. **Required:** correct package name and license.
+
+**F4 (research-qa) — `all-MiniLM-L6-v2` license wrong.** Listed as MIT; actual license is Apache-2.0 (HuggingFace model page). Still GREEN tier, but citation must be corrected.
+
+### Required changes (before acceptance)
+
+1. **F1 resolution** — amend D2 row + file consequential TKT-105/TKT-106 amendments OR soften D2.
+2. **F2 resolution** — correct `google/embeddinggemma-300m` classification from Apache-2.0 to gemma; add waiver/ToU note.
+3. **F3 resolution** — correct `@xenova/transformers.js` → `@xenova/transformers` (or `@huggingface/transformers`); correct license MIT → Apache-2.0.
+4. **F4 resolution** — correct `all-MiniLM-L6-v2` license MIT → Apache-2.0.
+5. **F5 (architect) — D5 vs deferred #11 wording.** "Each stage's deadline equals its budget" reads as fully decided while #11 defers exact ms. Clarify: principle decided, ms values deferred.
+6. **F6 (architect) — D6 scope.** Add `tech-stacks.md` + license-registry citations for FastAPI/vLLM; note vLLM is registration/update-time only, not query-time.
+7. **F7 (architect) — Rule citation disambiguation.** D2 cites "TKT-011 Rule 3" — correct under TKT-011 numbering but wrong under TKT-105 numbering (= TKT-105 Rule 2). Fix `consumer-discovery.md:43` "four-rule" → "five-rule".
+8. **F8 (architect) — TKT-106 ticket bugs.** Duplicate "Phase 6" (`TKT-106:43–44`); missing 106i in sub-tickets line (`:10`); deferred #11 cross-reference point to ADR-018 #11.
+9. **F9 (architect) — Risk language update.** "unmeasured" → "F1 58.33% synthetic (TKT-106i v0.1); real-user accuracy unverified" with per-category table pointer.
+10. **Verify-needed (not blocking):** `Ogma` CC-BY-NC-4.0 (404 on HF/GitHub), `on-device-intent-sdk` PolyForm (404 on npm), `ternlight` MIT (404), `Qwen2.5-3B` qwen-research license, ~23MB WASM claim. Tag `verify`.
+
+### Per-decision verdicts
+
+| Decision            | Verdict             | Notes                                                                                                                                       |
+| ------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1 Client-side AI   | endorse-with-caveat | License reasoning sound (after F3/F4 corrections); benchmark gap partially measured at F1=58.33% synthetic (TKT-106i), real-user unverified |
+| D2 Strict invariant | challenge           | Contradicts source specs (F1)                                                                                                               |
+| D3 P behind N       | endorse             | Correct boundary reasoning                                                                                                                  |
+| D4 No LangGraph     | endorse             | Sound; cite session-floor origin for LangGraph rejection                                                                                    |
+| D5 5s threshold     | endorse-with-caveat | Principle/tuning split is sound; clarify wording (F5)                                                                                       |
+| D6 FastAPI + vLLM   | endorse-with-caveat | Scope overreach; add citations (F6)                                                                                                         |
+
+### Gating-rule question
+
+Does existing e2e work (`apps/web-e2e/src/search-pipeline/client-pipeline.spec.ts`, 5/5 green) breach "implementation may start only after this ADR is accepted"? **No.** The spec self-declares as framework/stub ("not full production", "no production logic"), is untracked (`??`), and TKT-106i is a benchmark spike (research input for the ADR), not implementation. The gating rule holds. Required hygiene: keep spec uncommitted until acceptance; on landing, rename/re-header as framework-only so 5/5 stub-green cannot be cited as pipeline verification.
+
 ## Session entry
 
 - 2026-09-15 session records the architecture decisions: client-side AI (embedding-similarity intent classification), strict invariant (zero text server-side), 5-second threshold with gRPC deadlines, P behind N (auth boundary), no LangGraph (deterministic sequential pipeline). TKT-105 (`docs/architecture/search-pipeline.md`, `eacd3f5`) and TKT-106 (`docs/tickets/TKT-106-search-pipeline-implementation.md`, `590048d`) reference this ADR.
 - This ADR must be `accepted` before TKT-106 implementation can start (per ADR gating rule: ADR acceptance before relevant tickets start).
+- 2026-09-16 formal review: architect + research-qa gate. Verdict `request-changes`. Blocking: F1 (D2 contradicts source specs), F2 (embeddinggemma-300m gemma license misclassified as Apache-2.0), F3 (transformers.js package+license wrong), F4 (all-MiniLM-L6-v2 license wrong). Non-blocking: F5–F9 (wording/citation fixes). Gating-rule question resolves cleanly (e2e spec is framework-only, not implementation).
