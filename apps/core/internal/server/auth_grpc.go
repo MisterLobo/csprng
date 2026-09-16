@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/csprng/core/internal/authz"
 	authv1 "github.com/csprng/core/internal/grpc/pb/csprng/auth/v1"
@@ -51,6 +52,20 @@ var grpcAuthDenied = status.Error(codes.Unauthenticated, "invalid or expired tok
 // derives tenant_id/roles server-side at exchange time (Repair R3),
 // and mints + returns the Core JWT profile v1. It retires
 // POST /api/v1/auth/validate.
+//
+// TKT-113: the same RPC also serves the gateway's
+// `POST /api/v1/auth/validate` + `/refresh` guard path, which
+// forwards the browser's already-minted Core JWT in the
+// `assertion` field (see apps/web/src/proxy.ts — the dashboard
+// guard sends `{assertion: <core-jwt>}`). A Core JWT is not a
+// Signal assertion, so Signal-assertion validation denies it;
+// when that validation fails the handler falls through to a
+// Core-JWT verify-and-echo (validateCoreJWT): a live, non-revoked,
+// allowlisted Core JWT is returned unchanged (no re-mint, no
+// lifetime extension, no single-use consumption — verification is
+// idempotent by design since the guard calls it on every hit).
+// Every denial on either path carries the same generic
+// UNAUTHENTICATED body (no enumeration).
 func (a *AuthGRPCServer) ExchangeAssertion(ctx context.Context, req *authv1.ExchangeAssertionRequest) (*authv1.ExchangeAssertionResponse, error) {
 	if a == nil || a.Svc == nil {
 		return nil, status.Error(codes.Unavailable, "internal error")
@@ -67,6 +82,15 @@ func (a *AuthGRPCServer) ExchangeAssertion(ctx context.Context, req *authv1.Exch
 	// and inside authz.ExchangeAssertion).
 	assertion, err := authz.ValidateAssertionBytes(raw, a.Svc.Exchange)
 	if err != nil {
+		// TKT-113: not a Signal assertion — it may be the
+		// gateway guard presenting an already-minted Core JWT
+		// for verification. Echo it back unchanged when it
+		// verifies; otherwise fall through to the generic
+		// denial below (indistinguishable from a bad
+		// assertion — no oracle).
+		if echo, echoErr := a.validateCoreJWT(raw); echoErr == nil {
+			return echo, nil
+		}
 		authLogWarn("auth grpc exchange: assertion denied",
 			zap.String("fingerprint", authz.TokenFingerprint(string(raw))))
 		return nil, grpcAuthDenied
@@ -100,6 +124,79 @@ func (a *AuthGRPCServer) ExchangeAssertion(ctx context.Context, req *authv1.Exch
 		Token:     []byte(token),
 		TokenType: "Bearer",
 		ExpiresIn: int64(ttl.Seconds()),
+		Subject:   claims.Subject,
+		TenantId:  claims.TenantID,
+		Roles:     append([]string(nil), claims.Roles...),
+	}, nil
+}
+
+// validateCoreJWT verifies presented Core JWT bytes for the TKT-113
+// guard path (gateway `POST /api/v1/auth/validate` + `/refresh`
+// forward the browser's Core JWT in the `assertion` field) and
+// returns it UNCHANGED on success — a pure verification echo, not
+// a mint: no new lifetime (expires_in is the remaining lifetime,
+// never a fresh TTL), no tenancy re-derivation (claims ride
+// through verbatim), no SeenJTIs consumption (idempotent — the
+// guard calls this on every protected hit).
+//
+// Enforcement mirrors the JWT middleware + RevokeToken layers so
+// the echo path trusts exactly what the rest of the system
+// trusts: denylist first (before crypto, like middleware step
+// 2), then signature/shape via authz.ValidateClaims (HS256 now,
+// kid-dispatched), then the Core issuer allowlist (Repair R5,
+// like RevokeToken + middleware step 3b). A registration-session
+// (bootstrap) credential never passes: it carries the dedicated
+// bootstrap audience, not the Core audience.
+//
+// Every failure returns a non-nil error and the caller maps it to
+// the single generic UNAUTHENTICATED denial — a probe cannot tell
+// unknown-issuer from expired from revoked from "not a JWT at
+// all". Logs carry fingerprints + sub only (never raw tokens).
+func (a *AuthGRPCServer) validateCoreJWT(raw []byte) (*authv1.ExchangeAssertionResponse, error) {
+	// Respect the HMAC no-fallback rule (see
+	// ValidateAssertionBytes): envelope-shaped bytes with a
+	// configured HMAC key already had their verdict — a MAC
+	// failure must not probe a second parser.
+	if len(a.Svc.Exchange.SignalHMACKey) > 0 && authz.LooksLikeSignalEnvelope(raw) {
+		return nil, authz.ErrInvalidAssertion
+	}
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" {
+		return nil, authz.ErrInvalidAssertion
+	}
+	// Denylist before crypto (middleware step 2): a revoked token
+	// is denied without spending verification or leaking whether
+	// it is otherwise valid. Nil-safe via IsDenied.
+	if a.Svc.IsDenied(trimmed) {
+		return nil, authz.ErrInvalidAssertion
+	}
+	claims, err := authz.ValidateClaims(trimmed, a.Svc.Validate)
+	if err != nil {
+		return nil, err
+	}
+	// Issuer allowlist (Repair R5): Validate.ExpectedIssuer stays
+	// empty in production wiring (the allowlist is the single
+	// enforcement point), so check it explicitly like RevokeToken
+	// does — an allowlisted signature from an untrusted issuer
+	// still denies.
+	if len(a.Svc.CoreIssuers) > 0 && !authz.IssuerAllowed(claims.Issuer, a.Svc.CoreIssuers) {
+		return nil, authz.ErrInvalidAssertion
+	}
+	now := time.Now()
+	if a.Svc.Validate.Now != nil {
+		now = a.Svc.Validate.Now()
+	}
+	remaining := claims.Expiry - now.Unix()
+	if remaining < 0 {
+		remaining = 0
+	}
+	authLogInfo("auth grpc exchange: validated",
+		zap.String("sub", claims.Subject),
+		zap.String("fingerprint", authz.TokenFingerprint(trimmed)))
+	return &authv1.ExchangeAssertionResponse{
+		Token:     []byte(trimmed),
+		TokenType: "Bearer",
+		ExpiresIn: remaining,
 		Subject:   claims.Subject,
 		TenantId:  claims.TenantID,
 		Roles:     append([]string(nil), claims.Roles...),
