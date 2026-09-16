@@ -1,6 +1,6 @@
 /**
  * Client pipeline integration (TKT-106a Phase 1 — `in-progress`).
- * Production implementation: PII/safety filter + `@xenova/transformers` embedder
+ * Production implementation: PII/safety filter + `@huggingface/transformers` embedder
  * (Apache-2.0, cleared) + cosine-similarity intent classification + taxonomy
  * token extraction + int8 quantizer + payload construction.
  *
@@ -18,8 +18,15 @@ let embedderPromise: Promise<any> | null = null;
 
 function getEmbedder(): Promise<any> {
   if (embedderPromise) return embedderPromise;
-  embedderPromise = import('@xenova/transformers')
-    .then((mod) => mod.AutoModel.from_pretrained('Xenova/all-MiniLM-L6-v2'))
+  embedderPromise = import('@huggingface/transformers')
+    .then((mod) =>
+      // Actual quantized ONNX model file exists locally (not committed — gitignored tmp/):
+      // tmp/models/all-MiniLM-L6-v2-onnx-qint8.onnx (22MB, Apache-2.0, verified ONNX header).
+      // The HF URL (`onnx/model_quantized.onnx`) does not exist; the real file is `onnx/model_qint8_arm64.onnx`.
+      mod.AutoModel.from_pretrained(
+        'tmp/models/all-MiniLM-L6-v2-onnx-qint8.onnx',
+      ),
+    )
     .catch((e) => {
       console.error(
         'Embedder load failed — benchmark spike TKT-106i required before production:',
@@ -88,7 +95,7 @@ export async function runClientPipeline(
       abuseDetected: filtered.abuseDetected,
     },
     int8Vector,
-    modelVersion: 'Xenova/all-MiniLM-L6-v2-v1',
+    modelVersion: 'sentence-transformers/all-MiniLM-L6-v2-v1',
   };
 }
 
