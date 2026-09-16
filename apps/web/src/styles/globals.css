@@ -1,0 +1,113 @@
+@import 'tailwindcss';
+
+/* Class-based dark mode for next-themes (`.dark` on <html>).
+   Tailwind v4 defaults `dark:` to prefers-color-scheme; this variant
+   rebinds it to the ThemeProvider-driven class instead. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI',
+    Roboto, 'Helvetica Neue', Arial, sans-serif;
+
+  /* Brand pair (replaces repeated from-[#667eea] to-[#764ba2] arbitrary
+     values): enables from-brand / to-brand-dark / text-brand utilities. */
+  --color-brand: #667eea;
+  --color-brand-dark: #764ba2;
+  --color-brand-deep: #5a3fa8;
+
+  /* Mockup design colors (TKT-045) */
+  --color-purple-500: #667eea;
+  --color-purple-600: #764ba2;
+  --color-purple-700: #5a3fa8;
+  --color-purple-900: #3a1f6e;
+  --color-purple-950: #1e0a3a;
+  --color-purple-50: #f0f3ff;
+
+  --color-violet-50: #f5f3ff;
+  --color-violet-100: #ede9fe;
+  --color-violet-200: #ddd6fe;
+  --color-violet-300: #c4b5fd;
+  --color-violet-400: #a78bfa;
+  --color-violet-500: #8b5cf6;
+  --color-violet-600: #7c3aed;
+  --color-violet-700: #6d28d9;
+  --color-violet-800: #5b21b6;
+  --color-violet-900: #4c1d95;
+  --color-violet-950: #2e1065;
+
+  --color-slate-50: #f8fafc;
+  --color-slate-100: #f1f5f9;
+  --color-slate-200: #e2e8f0;
+  --color-slate-300: #cbd5e1;
+  --color-slate-400: #94a3b8;
+  --color-slate-500: #64748b;
+  --color-slate-600: #475569;
+  --color-slate-700: #334155;
+  --color-slate-800: #1e293b;
+  --color-slate-900: #0f172a;
+  --color-slate-950: #020617;
+
+  --color-rose-50: #fff1f2;
+  --color-rose-100: #ffe4e6;
+  --color-rose-500: #f43f5e;
+  --color-rose-600: #e11d48;
+
+  --color-emerald-50: #ecfdf5;
+  --color-emerald-100: #d1fae5;
+  --color-emerald-500: #10b981;
+  --color-emerald-600: #059669;
+
+  /* CSS custom properties for design system (per TKT-045 mockup spec) */
+  --brand-gradient: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  --brand-gradient-soft: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  --brand-purple: #667eea;
+  --brand-purple-dark: #764ba2;
+  --brand-rose: #f43f5e;
+  --brand-emerald: #10b981;
+  --shadow-card: 0 4px 16px rgba(102, 126, 234, 0.08);
+  --shadow-card-hover: 0 8px 32px rgba(102, 126, 234, 0.12);
+  --radius-card: 16px;
+  --radius-input: 8px;
+  --radius-btn: 8px;
+}
+
+/* Dark mode handled by next-themes (ThemeProvider + .dark class) via Tailwind dark: variants */
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--color-slate-50);
+    color: var(--color-slate-900);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  .dark body {
+    background-color: var(--color-slate-950);
+    color: var(--color-slate-100);
+  }
+  ::selection {
+    background-color: var(--color-violet-200);
+    color: var(--color-violet-950);
+  }
+  input,
+  button,
+  textarea,
+  select {
+    font-family: inherit;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-brand);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}

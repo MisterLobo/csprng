@@ -1,6 +1,22 @@
+import { clsx } from 'clsx';
 import type { ReactNode } from 'react';
 import Link from 'next/link';
-import styles from './wizard.module.css';
+import {
+  wzAuthLink,
+  wzAuthRow,
+  wzBody,
+  wzContainer,
+  wzHeader,
+  wzHeaderSub,
+  wzHeaderTitle,
+  wzPage,
+  wzStep,
+  wzStepLabel,
+  wzStepLabelActive,
+  wzStepNum,
+  wzStepNumActive,
+  wzSteps,
+} from './wizard-ui';
 
 const STEPS = ['Organization', 'Team', 'Billing', 'Complete'] as const;
 
@@ -26,40 +42,50 @@ export function WizardShell({
   children,
 }: WizardShellProps) {
   return (
-    <div className={styles.page}>
-      <div className={styles.container}>
-        <div className={styles.header}>
-          <h1>{title}</h1>
-          <p>{subtitle}</p>
+    <div className={wzPage}>
+      <div className={wzContainer}>
+        <div className={wzHeader}>
+          <h1 className={wzHeaderTitle}>{title}</h1>
+          <p className={wzHeaderSub}>{subtitle}</p>
         </div>
-        <nav aria-label="Onboarding progress" className={styles.authRow}>
-          <Link href="/auth/login">Sign in</Link>
-          <Link href="/auth/register">Create account</Link>
+        <nav aria-label="Onboarding progress" className={wzAuthRow}>
+          <Link className={wzAuthLink} href="/auth/login">
+            Sign in
+          </Link>
+          <Link className={wzAuthLink} href="/auth/register">
+            Create account
+          </Link>
         </nav>
-        <ol className={styles.steps} aria-label="Setup steps">
+        <ol className={wzSteps} aria-label="Setup steps">
           {STEPS.map((label, index) => {
             const step = (index + 1) as 1 | 2 | 3 | 4;
-            const state =
-              step < activeStep
-                ? styles.stepDone
-                : step === activeStep
-                  ? styles.stepActive
-                  : '';
+            const isDone = step < activeStep;
+            const isActive = step === activeStep;
             return (
               <li
                 key={label}
-                className={`${styles.step} ${state}`}
-                aria-current={step === activeStep ? 'step' : undefined}
+                className={wzStep}
+                aria-current={isActive ? 'step' : undefined}
               >
-                <span className={styles.stepNum} aria-hidden="true">
-                  {step < activeStep ? '✓' : step}
+                <span
+                  className={clsx(
+                    wzStepNum,
+                    (isDone || isActive) && wzStepNumActive,
+                  )}
+                  aria-hidden="true"
+                >
+                  {isDone ? '✓' : step}
                 </span>
-                <div className={styles.stepLabel}>{label}</div>
+                <div
+                  className={clsx(wzStepLabel, isActive && wzStepLabelActive)}
+                >
+                  {label}
+                </div>
               </li>
             );
           })}
         </ol>
-        <div className={styles.body}>{children}</div>
+        <div className={wzBody}>{children}</div>
       </div>
     </div>
   );

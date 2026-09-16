@@ -1,44 +1,58 @@
 'use client';
-import styles from './provider-invite-accept.module.css';
+import { MailPlus } from 'lucide-react';
+import {
+  AuthCard,
+  AuthFooterLink,
+  authPrimaryBtnClass,
+  authSecondaryBtnClass,
+} from '../AuthCard';
 
 export default function AuthProviderInviteAcceptPage() {
   return (
-    <div className={styles.container} role="main">
-      <div className={styles.card}>
-        <div className={styles.header}>
-          <h1>Provider Invite</h1>
-          <p>You&apos;ve been invited to join a tenant</p>
+    <AuthCard
+      icon={<MailPlus className="h-8 w-8 text-white" />}
+      title="Provider Invite"
+      subtitle="You've been invited to join a tenant"
+    >
+      <div
+        className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-violet-200/60 bg-violet-50/80 px-4 py-3 dark:border-violet-500/30 dark:bg-violet-950/40"
+        aria-label="Organization context"
+      >
+        <div className="text-sm font-semibold text-violet-900 dark:text-violet-100">
+          Acme Corp
         </div>
-        <div className={styles.formBody}>
-          <div className={styles.orgBanner} aria-label="Organization context">
-            <div className={styles.orgName}>Acme Corp</div>
-            <span className={styles.orgBadge}>Provider</span>
-          </div>
-          <div className={styles.privacyBanner} role="note">
-            This invite is scoped to this organization. Accepting grants access
-            only to this tenant.
-          </div>
-          <div className={styles.actions}>
-            <button
-              className={`${styles.btn} ${styles.btnPrimary}`}
-              aria-label="Accept provider invite"
-              type="button"
-            >
-              Accept Invite
-            </button>
-            <button
-              className={`${styles.btn} ${styles.btnSecondary}`}
-              aria-label="Decline provider invite"
-              type="button"
-            >
-              Decline
-            </button>
-          </div>
-          <div className={styles.registerPrompt}>
-            Already have an account? <a href="/auth/login">Sign in</a>
-          </div>
-        </div>
+        <span className="rounded-full bg-violet-100 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-violet-700 dark:bg-violet-500/20 dark:text-violet-200">
+          Provider
+        </span>
       </div>
-    </div>
+      <div
+        className="mb-6 rounded-xl border border-slate-200/70 bg-slate-50 px-4 py-3 text-sm text-slate-600 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300"
+        role="note"
+      >
+        This invite is scoped to this organization. Accepting grants access only
+        to this tenant.
+      </div>
+      <div className="flex flex-col gap-3">
+        <button
+          className={authPrimaryBtnClass}
+          aria-label="Accept provider invite"
+          type="button"
+        >
+          Accept Invite
+        </button>
+        <button
+          className={authSecondaryBtnClass}
+          aria-label="Decline provider invite"
+          type="button"
+        >
+          Decline
+        </button>
+      </div>
+      <AuthFooterLink
+        prompt="Already have an account?"
+        href="/auth/login"
+        linkText="Sign in"
+      />
+    </AuthCard>
   );
 }

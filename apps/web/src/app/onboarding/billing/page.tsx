@@ -11,7 +11,25 @@ import {
   saveWizardDraft,
 } from '@/lib/tenant-journey/wizard-state';
 import { WizardShell } from '../WizardShell';
-import styles from '../wizard.module.css';
+import { clsx } from 'clsx';
+import {
+  wzAlert,
+  wzAlertError,
+  wzAlertInfo,
+  wzBtn,
+  wzBtnGroup,
+  wzBtnGroupBtn,
+  wzBtnPrimary,
+  wzBtnSecondary,
+  wzHelp,
+  wzPlanCard,
+  wzPlanCards,
+  wzPlanFeature,
+  wzPlanFeatures,
+  wzPlanName,
+  wzPlanPeriod,
+  wzPlanPrice,
+} from '../wizard-ui';
 
 const PLAN_DETAILS: Record<
   PlanValue,
@@ -119,12 +137,16 @@ function BillingStepInner() {
         title="Choose Your Plan"
         subtitle="Start free, upgrade as you grow"
       >
-        <div className={`${styles.alert} ${styles.alertInfo}`} role="status">
+        <div className={clsx(wzAlert, wzAlertInfo)} role="status">
           No organization selected yet. Complete step 1 first so the plan
           attaches to the right tenant.
         </div>
         <Link
-          className={`${styles.btn} ${styles.btnPrimary}`}
+          className={clsx(
+            wzBtn,
+            wzBtnPrimary,
+            'block text-center no-underline',
+          )}
           href="/onboarding/organization"
         >
           ← Back to Organization
@@ -142,34 +164,36 @@ function BillingStepInner() {
       subtitle="Start free, upgrade as you grow"
     >
       {error ? (
-        <div className={`${styles.alert} ${styles.alertError}`} role="alert">
+        <div className={clsx(wzAlert, wzAlertError)} role="alert">
           {error}
         </div>
       ) : null}
 
       {loading ? (
-        <div className={styles.help} role="status" aria-live="polite">
+        <div className={wzHelp} role="status" aria-live="polite">
           Loading your current plan…
         </div>
       ) : null}
 
-      <div className={styles.planCards} role="group" aria-label="Billing plans">
+      <div className={wzPlanCards} role="group" aria-label="Billing plans">
         {(PLAN_OPTIONS as readonly PlanValue[]).map((option) => {
           const info = PLAN_DETAILS[option];
           return (
             <button
               key={option}
               type="button"
-              className={styles.planCard}
+              className={wzPlanCard(plan === option)}
               aria-pressed={plan === option}
               onClick={() => setPlan(option)}
             >
-              <div className={styles.planName}>{option}</div>
-              <div className={styles.planPrice}>{info.price}</div>
-              <div className={styles.planPeriod}>{info.period}</div>
-              <ul className={styles.planFeatures}>
+              <div className={wzPlanName}>{option}</div>
+              <div className={wzPlanPrice}>{info.price}</div>
+              <div className={wzPlanPeriod}>{info.period}</div>
+              <ul className={wzPlanFeatures}>
                 {info.features.map((feature) => (
-                  <li key={feature}>{feature}</li>
+                  <li key={feature} className={wzPlanFeature}>
+                    {feature}
+                  </li>
                 ))}
               </ul>
             </button>
@@ -177,21 +201,26 @@ function BillingStepInner() {
         })}
       </div>
 
-      <div className={`${styles.alert} ${styles.alertInfo}`} role="note">
+      <div className={clsx(wzAlert, wzAlertInfo)} role="note">
         No charge today — your {plan} ({details.price} {details.period})
         selection is saved only. Payment capture is out of scope for setup.
       </div>
 
-      <div className={styles.btnGroup}>
+      <div className={wzBtnGroup}>
         <Link
-          className={`${styles.btn} ${styles.btnSecondary}`}
+          className={clsx(
+            wzBtn,
+            wzBtnGroupBtn,
+            wzBtnSecondary,
+            'block text-center no-underline',
+          )}
           href={`/onboarding/team?slug=${encodeURIComponent(slug)}`}
         >
           ← Back
         </Link>
         <button
           type="button"
-          className={`${styles.btn} ${styles.btnPrimary}`}
+          className={clsx(wzBtn, wzBtnGroupBtn, wzBtnPrimary)}
           disabled={saving}
           onClick={() => void onContinue()}
         >
@@ -206,7 +235,7 @@ export default function BillingStep() {
   return (
     <Suspense
       fallback={
-        <div className={styles.help} role="status">
+        <div className={wzHelp} role="status">
           Loading…
         </div>
       }

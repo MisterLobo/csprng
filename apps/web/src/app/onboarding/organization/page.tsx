@@ -16,7 +16,24 @@ import {
   stableIdempotencyKey,
 } from '@/lib/tenant-journey/wizard-state';
 import { WizardShell } from '../WizardShell';
-import styles from '../wizard.module.css';
+import { clsx } from 'clsx';
+import {
+  wzAlert,
+  wzAlertError,
+  wzBtn,
+  wzBtnPrimary,
+  wzField,
+  wzFieldError,
+  wzHelp,
+  wzIndustryGrid,
+  wzIndustryOption,
+  wzInput,
+  wzInputInvalid,
+  wzLabel,
+  wzRow,
+  wzRowField,
+  wzSlugOk,
+} from '../wizard-ui';
 
 const INDUSTRIES = [
   'Tutoring',
@@ -201,18 +218,18 @@ export default function OrganizationStep() {
     >
       <form onSubmit={onSubmit} noValidate>
         {submitError ? (
-          <div className={`${styles.alert} ${styles.alertError}`} role="alert">
+          <div className={clsx(wzAlert, wzAlertError)} role="alert">
             {submitError}
           </div>
         ) : null}
 
-        <div className={styles.field}>
-          <label className={styles.label} htmlFor="org-name">
+        <div className={wzField}>
+          <label className={wzLabel} htmlFor="org-name">
             Organization Name
           </label>
           <input
             id="org-name"
-            className={styles.input}
+            className={clsx(wzInput, errors.name && wzInputInvalid)}
             type="text"
             autoComplete="organization"
             placeholder="Acme Tutoring Co."
@@ -222,23 +239,26 @@ export default function OrganizationStep() {
             aria-describedby={errors.name ? 'org-name-error' : 'org-name-help'}
           />
           {errors.name ? (
-            <div id="org-name-error" className={styles.fieldError} role="alert">
+            <div id="org-name-error" className={wzFieldError} role="alert">
               {errors.name}
             </div>
           ) : (
-            <div id="org-name-help" className={styles.help}>
+            <div id="org-name-help" className={wzHelp}>
               This will appear on your booking page and invoices
             </div>
           )}
         </div>
 
-        <div className={styles.field}>
-          <label className={styles.label} htmlFor="org-slug">
+        <div className={wzField}>
+          <label className={wzLabel} htmlFor="org-slug">
             Organization Slug
           </label>
           <input
             id="org-slug"
-            className={styles.input}
+            className={clsx(
+              wzInput,
+              (errors.slug || slugState.kind === 'taken') && wzInputInvalid,
+            )}
             type="text"
             inputMode="url"
             autoCapitalize="none"
@@ -253,31 +273,31 @@ export default function OrganizationStep() {
             aria-invalid={Boolean(errors.slug) || slugState.kind === 'taken'}
             aria-describedby={slugDescribedBy}
           />
-          <div id="slug-help" className={styles.help}>
+          <div id="slug-help" className={wzHelp}>
             Lowercase letters, numbers, and hyphens, starting with a letter.
             Locked after setup.
           </div>
           {errors.slug ? (
-            <div id="slug-error" className={styles.fieldError} role="alert">
+            <div id="slug-error" className={wzFieldError} role="alert">
               {errors.slug}
             </div>
           ) : null}
           {slugState.kind === 'checking' ? (
-            <div className={styles.help} role="status" aria-live="polite">
+            <div className={wzHelp} role="status" aria-live="polite">
               Checking availability…
             </div>
           ) : null}
           {slugState.kind === 'available' ? (
-            <div id="slug-ok" className={styles.slugOk} role="status">
+            <div id="slug-ok" className={wzSlugOk} role="status">
               ✓ “{normalizedSlug}” is available
             </div>
           ) : null}
           {slugState.kind === 'taken' ? (
-            <div className={styles.fieldError} role="alert">
+            <div className={wzFieldError} role="alert">
               “{normalizedSlug}” is already taken.{' '}
               <button
                 type="button"
-                className={styles.btnSm}
+                className="font-medium text-brand underline hover:text-brand-deep"
                 onClick={() => {
                   setSlug(slugState.suggestion);
                   setSlugTouched(true);
@@ -288,19 +308,19 @@ export default function OrganizationStep() {
             </div>
           ) : null}
           {slugState.kind === 'error' ? (
-            <div className={styles.help} role="status">
+            <div className={wzHelp} role="status">
               {slugState.message}
             </div>
           ) : null}
         </div>
 
-        <div className={styles.field}>
-          <label className={styles.label} htmlFor="admin-email">
+        <div className={wzField}>
+          <label className={wzLabel} htmlFor="admin-email">
             Admin Email
           </label>
           <input
             id="admin-email"
-            className={styles.input}
+            className={clsx(wzInput, errors.adminEmail && wzInputInvalid)}
             type="email"
             autoComplete="email"
             placeholder="admin@acmetutoring.com"
@@ -312,22 +332,18 @@ export default function OrganizationStep() {
             }
           />
           {errors.adminEmail ? (
-            <div
-              id="admin-email-error"
-              className={styles.fieldError}
-              role="alert"
-            >
+            <div id="admin-email-error" className={wzFieldError} role="alert">
               {errors.adminEmail}
             </div>
           ) : null}
         </div>
 
-        <div className={styles.field}>
-          <span className={styles.label} id="industry-label">
+        <div className={wzField}>
+          <span className={wzLabel} id="industry-label">
             Industry
           </span>
           <div
-            className={styles.industryGrid}
+            className={wzIndustryGrid}
             role="group"
             aria-labelledby="industry-label"
           >
@@ -335,7 +351,7 @@ export default function OrganizationStep() {
               <button
                 key={option}
                 type="button"
-                className={styles.industryOption}
+                className={wzIndustryOption(industry === option)}
                 aria-pressed={industry === option}
                 onClick={() => setIndustry(option)}
               >
@@ -345,14 +361,14 @@ export default function OrganizationStep() {
           </div>
         </div>
 
-        <div className={styles.row}>
-          <div className={styles.field}>
-            <label className={styles.label} htmlFor="timezone">
+        <div className={wzRow}>
+          <div className={clsx(wzField, wzRowField)}>
+            <label className={wzLabel} htmlFor="timezone">
               Primary Timezone
             </label>
             <select
               id="timezone"
-              className={styles.select}
+              className={wzInput}
               value={timezone}
               onChange={(e) => setTimezone(e.target.value)}
               aria-invalid={Boolean(errors.timezone)}
@@ -364,18 +380,18 @@ export default function OrganizationStep() {
               ))}
             </select>
             {errors.timezone ? (
-              <div className={styles.fieldError} role="alert">
+              <div className={wzFieldError} role="alert">
                 {errors.timezone}
               </div>
             ) : null}
           </div>
-          <div className={styles.field}>
-            <label className={styles.label} htmlFor="currency">
+          <div className={clsx(wzField, wzRowField)}>
+            <label className={wzLabel} htmlFor="currency">
               Currency
             </label>
             <select
               id="currency"
-              className={styles.select}
+              className={wzInput}
               value={currency}
               onChange={(e) => setCurrency(e.target.value)}
               aria-invalid={Boolean(errors.currency)}
@@ -387,20 +403,20 @@ export default function OrganizationStep() {
               ))}
             </select>
             {errors.currency ? (
-              <div className={styles.fieldError} role="alert">
+              <div className={wzFieldError} role="alert">
                 {errors.currency}
               </div>
             ) : null}
           </div>
         </div>
 
-        <div className={styles.field}>
-          <label className={styles.label} htmlFor="website">
-            Website <span className={styles.help}>(optional)</span>
+        <div className={wzField}>
+          <label className={wzLabel} htmlFor="website">
+            Website <span className={wzHelp}>(optional)</span>
           </label>
           <input
             id="website"
-            className={styles.input}
+            className={clsx(wzInput, errors.website && wzInputInvalid)}
             type="url"
             inputMode="url"
             autoComplete="url"
@@ -411,7 +427,7 @@ export default function OrganizationStep() {
             aria-describedby={errors.website ? 'website-error' : undefined}
           />
           {errors.website ? (
-            <div id="website-error" className={styles.fieldError} role="alert">
+            <div id="website-error" className={wzFieldError} role="alert">
               {errors.website}
             </div>
           ) : null}
@@ -419,7 +435,7 @@ export default function OrganizationStep() {
 
         <button
           type="submit"
-          className={`${styles.btn} ${styles.btnPrimary}`}
+          className={clsx(wzBtn, wzBtnPrimary)}
           disabled={submitting}
         >
           {submitting ? 'Creating organization…' : 'Continue to Team Setup →'}

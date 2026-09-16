@@ -18,7 +18,35 @@ import {
   stableIdempotencyKey,
 } from '@/lib/tenant-journey/wizard-state';
 import { WizardShell } from '../WizardShell';
-import styles from '../wizard.module.css';
+import { clsx } from 'clsx';
+import {
+  wzAlert,
+  wzAlertError,
+  wzAlertInfo,
+  wzAlertSuccess,
+  wzAvatar,
+  wzBtn,
+  wzBtnGroup,
+  wzBtnGroupBtn,
+  wzBtnPrimary,
+  wzBtnSecondary,
+  wzBtnSm,
+  wzFieldError,
+  wzHelp,
+  wzInviteCard,
+  wzInviteCardTitle,
+  wzInviteInputWrap,
+  wzInviteRow,
+  wzInvitedEmail,
+  wzInvitedInfo,
+  wzInvitedItem,
+  wzInvitedList,
+  wzInvitedMeta,
+  wzInput,
+  wzRoleBadge,
+  wzSkipAnchor,
+  wzSkipLink,
+} from '../wizard-ui';
 
 function initials(email: string): string {
   const local = email.split('@')[0] ?? '';
@@ -125,12 +153,16 @@ function TeamStepInner() {
         title="Invite Your Team"
         subtitle="Add admins and providers to get started"
       >
-        <div className={`${styles.alert} ${styles.alertInfo}`} role="status">
+        <div className={clsx(wzAlert, wzAlertInfo)} role="status">
           No organization selected yet. Complete step 1 first so invites attach
           to the right tenant.
         </div>
         <Link
-          className={`${styles.btn} ${styles.btnPrimary}`}
+          className={clsx(
+            wzBtn,
+            wzBtnPrimary,
+            'block text-center no-underline',
+          )}
           href="/onboarding/organization"
         >
           ← Back to Organization
@@ -146,17 +178,17 @@ function TeamStepInner() {
       subtitle="Add admins and providers to get started"
     >
       {notice ? (
-        <div className={`${styles.alert} ${styles.alertSuccess}`} role="status">
+        <div className={clsx(wzAlert, wzAlertSuccess)} role="status">
           {notice}
         </div>
       ) : null}
 
-      <div className={styles.inviteCard}>
-        <h3>Invite by email</h3>
+      <div className={wzInviteCard}>
+        <h3 className={wzInviteCardTitle}>Invite by email</h3>
         <form onSubmit={onInvite} noValidate>
-          <div className={styles.inviteRow}>
+          <div className={wzInviteRow}>
             <input
-              className={styles.input}
+              className={clsx(wzInput, wzInviteInputWrap)}
               type="email"
               autoComplete="email"
               placeholder="provider@company.com"
@@ -167,7 +199,7 @@ function TeamStepInner() {
               aria-describedby={formError ? 'invite-error' : undefined}
             />
             <select
-              className={styles.select}
+              className={clsx(wzInput, 'w-auto')}
               aria-label="Invite role"
               value={role}
               onChange={(e) => setRole(e.target.value)}
@@ -178,79 +210,89 @@ function TeamStepInner() {
                 </option>
               ))}
             </select>
-            <button type="submit" className={styles.btnSm} disabled={inviting}>
+            <button type="submit" className={wzBtnSm} disabled={inviting}>
               {inviting ? 'Sending…' : 'Invite'}
             </button>
           </div>
           {formError ? (
-            <div id="invite-error" className={styles.fieldError} role="alert">
+            <div id="invite-error" className={wzFieldError} role="alert">
               {formError}
             </div>
           ) : null}
         </form>
       </div>
 
-      <h3 style={{ fontSize: 14, margin: '0 0 8px' }}>Pending invites</h3>
+      <h3 className="mb-2 text-sm font-semibold text-slate-800 dark:text-slate-100">
+        Pending invites
+      </h3>
       {loading ? (
-        <div className={styles.help} role="status" aria-live="polite">
+        <div className={wzHelp} role="status" aria-live="polite">
           Loading invites…
         </div>
       ) : loadError ? (
         <div>
-          <div className={`${styles.alert} ${styles.alertError}`} role="alert">
+          <div className={clsx(wzAlert, wzAlertError)} role="alert">
             {loadError}
           </div>
           <button
             type="button"
-            className={`${styles.btn} ${styles.btnSecondary}`}
+            className={clsx(wzBtn, wzBtnSecondary)}
             onClick={() => void refresh()}
           >
             Retry loading invites
           </button>
         </div>
       ) : invitations.length === 0 ? (
-        <div className={`${styles.alert} ${styles.alertInfo}`} role="status">
+        <div className={clsx(wzAlert, wzAlertInfo)} role="status">
           No pending invites yet. Invite a provider or admin above — or skip and
           invite later from settings.
         </div>
       ) : (
-        <ul className={styles.invitedList} aria-label="Pending invitations">
+        <ul className={wzInvitedList} aria-label="Pending invitations">
           {invitations.map((inv) => (
-            <li key={inv.id} className={styles.invitedItem}>
-              <div className={styles.invitedInfo}>
-                <span className={styles.avatar} aria-hidden="true">
+            <li key={inv.id} className={wzInvitedItem}>
+              <div className={wzInvitedInfo}>
+                <span className={wzAvatar} aria-hidden="true">
                   {initials(inv.email)}
                 </span>
                 <div>
-                  <div className={styles.invitedEmail}>{inv.email}</div>
-                  <div className={styles.invitedMeta}>
+                  <div className={wzInvitedEmail}>{inv.email}</div>
+                  <div className={wzInvitedMeta}>
                     {inv.status} · expires{' '}
                     {new Date(inv.expires_at).toLocaleDateString()}
                   </div>
                 </div>
               </div>
-              <span className={styles.roleBadge}>{roleLabel(inv.role)}</span>
+              <span className={wzRoleBadge}>{roleLabel(inv.role)}</span>
             </li>
           ))}
         </ul>
       )}
 
-      <div className={styles.skipLink}>
-        <Link href={`/onboarding/billing?slug=${encodeURIComponent(slug)}`}>
+      <div className={wzSkipLink}>
+        <Link
+          className={wzSkipAnchor}
+          href={`/onboarding/billing?slug=${encodeURIComponent(slug)}`}
+        >
           Skip for now — invite later from settings
         </Link>
       </div>
 
-      <div className={styles.btnGroup}>
+      <div className={wzBtnGroup}>
         <Link
-          className={`${styles.btn} ${styles.btnSecondary}`}
+          className={clsx(
+            wzBtn,
+            wzBtnGroupBtn,
+            wzBtnSecondary,
+            'block text-center no-underline',
+          )}
           href="/onboarding/organization"
         >
           ← Back
         </Link>
         <button
           type="button"
-          className={`${styles.btn} ${styles.btnPrimary}`}
+          className={clsx(wzBtn, wzBtnGroupBtn, wzBtnPrimary)}
           onClick={() =>
             router.push(`/onboarding/billing?slug=${encodeURIComponent(slug)}`)
           }
@@ -266,7 +308,7 @@ export default function TeamStep() {
   return (
     <Suspense
       fallback={
-        <div className={styles.help} role="status">
+        <div className={wzHelp} role="status">
           Loading…
         </div>
       }

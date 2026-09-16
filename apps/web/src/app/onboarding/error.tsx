@@ -1,8 +1,16 @@
 'use client';
 
 import Link from 'next/link';
-import styles from './wizard.module.css';
+import { clsx } from 'clsx';
 import { WizardShell } from './WizardShell';
+import {
+  wzAlert,
+  wzAlertError,
+  wzBtn,
+  wzBtnGroup,
+  wzBtnPrimary,
+  wzBtnSecondary,
+} from './wizard-ui';
 
 export default function OnboardingError({
   error,
@@ -17,20 +25,24 @@ export default function OnboardingError({
       title="Configure Your Organization"
       subtitle="Set up your platform org details"
     >
-      <div className={`${styles.alert} ${styles.alertError}`} role="alert">
+      <div className={clsx(wzAlert, wzAlertError)} role="alert">
         Something went wrong loading this step. No data was changed.
         {error.digest ? ` (ref ${error.digest})` : ''}
       </div>
-      <div className={styles.btnGroup}>
+      <div className={wzBtnGroup}>
         <button
           type="button"
-          className={`${styles.btn} ${styles.btnPrimary}`}
+          className={clsx(wzBtn, wzBtnPrimary, 'flex-1')}
           onClick={reset}
         >
           Try again
         </button>
         <Link
-          className={`${styles.btn} ${styles.btnSecondary}`}
+          className={clsx(
+            wzBtn,
+            wzBtnSecondary,
+            'block flex-1 text-center no-underline',
+          )}
           href="/onboarding/organization"
         >
           Back to step 1

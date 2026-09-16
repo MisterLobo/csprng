@@ -15,7 +15,30 @@ import {
   stableIdempotencyKey,
 } from '@/lib/tenant-journey/wizard-state';
 import { WizardShell } from '../WizardShell';
-import styles from '../wizard.module.css';
+import { clsx } from 'clsx';
+import {
+  wzAlert,
+  wzAlertError,
+  wzAlertInfo,
+  wzAlertSuccess,
+  wzBtn,
+  wzBtnGroup,
+  wzBtnPrimary,
+  wzBtnSecondary,
+  wzChecklist,
+  wzChecklistItem,
+  wzFieldError,
+  wzHelp,
+  wzProgressActive,
+  wzProgressDone,
+  wzProgressDot,
+  wzProgressFailed,
+  wzProgressItem,
+  wzProgressList,
+  wzSuccessHeader,
+  wzSuccessSub,
+  wzSuccessTitle,
+} from '../wizard-ui';
 
 const POLL_INTERVAL_MS = 3000;
 
@@ -35,15 +58,15 @@ function stepClass(status: string): string {
     s === 'succeeded' ||
     s === 'success'
   ) {
-    return `${styles.progressDot} ${styles.progressDone}`;
+    return clsx(wzProgressDot, wzProgressDone);
   }
   if (s === 'failed' || s === 'error') {
-    return `${styles.progressDot} ${styles.progressFailed}`;
+    return clsx(wzProgressDot, wzProgressFailed);
   }
   if (s === 'in_progress' || s === 'running' || s === 'pending') {
-    return `${styles.progressDot} ${styles.progressActive}`;
+    return clsx(wzProgressDot, wzProgressActive);
   }
-  return styles.progressDot;
+  return wzProgressDot;
 }
 
 function friendlyError(err: unknown): string {
@@ -202,11 +225,15 @@ function CompleteStepInner() {
         title="You're All Set!"
         subtitle="Your organization is ready to go"
       >
-        <div className={`${styles.alert} ${styles.alertInfo}`} role="status">
+        <div className={clsx(wzAlert, wzAlertInfo)} role="status">
           No organization selected yet. Complete the earlier steps first.
         </div>
         <Link
-          className={`${styles.btn} ${styles.btnPrimary}`}
+          className={clsx(
+            wzBtn,
+            wzBtnPrimary,
+            'block text-center no-underline',
+          )}
           href="/onboarding/organization"
         >
           ← Back to Organization
@@ -222,33 +249,45 @@ function CompleteStepInner() {
         title="You're All Set!"
         subtitle="Your organization is ready to go"
       >
-        <div className={styles.successHeader}>
-          <h1>🎉 Setup complete</h1>
-          <p>{slug} is live and ready to go</p>
+        <div className={wzSuccessHeader}>
+          <h1 className={wzSuccessTitle}>🎉 Setup complete</h1>
+          <p className={wzSuccessSub}>{slug} is live and ready to go</p>
         </div>
-        <div style={{ paddingTop: 24 }}>
-          <h2 style={{ fontSize: 16, marginBottom: 12 }}>
+        <div className="pt-6">
+          <h2 className="mb-3 text-base font-semibold text-slate-800 dark:text-slate-100">
             Quick Start Checklist
           </h2>
-          <ul className={styles.checklist}>
-            <li>1 — Invite your team: add providers and admins</li>
-            <li>
+          <ul className={wzChecklist}>
+            <li className={wzChecklistItem}>
+              1 — Invite your team: add providers and admins
+            </li>
+            <li className={wzChecklistItem}>
               2 — Set up availability: define when providers can take sessions
             </li>
-            <li>
+            <li className={wzChecklistItem}>
               3 — Create a booking page: customize your public booking link
             </li>
-            <li>4 — Connect calendar: sync with Google Calendar or Outlook</li>
+            <li className={wzChecklistItem}>
+              4 — Connect calendar: sync with Google Calendar or Outlook
+            </li>
           </ul>
-          <div className={styles.btnGroup}>
+          <div className={wzBtnGroup}>
             <Link
-              className={`${styles.btn} ${styles.btnPrimary}`}
+              className={clsx(
+                wzBtn,
+                wzBtnPrimary,
+                'block flex-1 text-center no-underline',
+              )}
               href="/dashboard"
             >
               Go to Dashboard →
             </Link>
             <Link
-              className={`${styles.btn} ${styles.btnSecondary}`}
+              className={clsx(
+                wzBtn,
+                wzBtnSecondary,
+                'block flex-1 text-center no-underline',
+              )}
               href="/docs"
             >
               View Documentation
@@ -268,21 +307,21 @@ function CompleteStepInner() {
       subtitle="Finish setup and bring your organization live"
     >
       {error ? (
-        <div className={`${styles.alert} ${styles.alertError}`} role="alert">
+        <div className={clsx(wzAlert, wzAlertError)} role="alert">
           {error}
         </div>
       ) : null}
 
       {phase === 'ready' ? (
         <div>
-          <div className={`${styles.alert} ${styles.alertInfo}`} role="note">
+          <div className={clsx(wzAlert, wzAlertInfo)} role="note">
             Review complete: organization, team invites, and plan are saved.
             Clicking below finishes setup — this runs once and is safe to retry
             if it fails.
           </div>
           <button
             type="button"
-            className={`${styles.btn} ${styles.btnPrimary}`}
+            className={clsx(wzBtn, wzBtnPrimary)}
             disabled={busy}
             onClick={() => void onComplete()}
           >
@@ -293,13 +332,13 @@ function CompleteStepInner() {
 
       {polling || status ? (
         <div aria-live="polite">
-          <h3 style={{ fontSize: 14, margin: '16px 0 8px' }}>
+          <h3 className="my-2 mb-2 mt-4 text-sm font-semibold text-slate-800 dark:text-slate-100">
             {phase === 'failed' ? 'Setup progress (failed)' : 'Setup progress'}
           </h3>
           {status?.steps && status.steps.length > 0 ? (
-            <ul className={styles.progressList}>
+            <ul className={wzProgressList}>
               {status.steps.map((step) => (
-                <li key={step.name} className={styles.progressItem}>
+                <li key={step.name} className={wzProgressItem}>
                   <span className={stepClass(step.status)} aria-hidden="true">
                     {step.status.toLowerCase() === 'done' ||
                     step.status.toLowerCase() === 'complete' ||
@@ -310,21 +349,21 @@ function CompleteStepInner() {
                   <span>
                     <strong>{step.name}</strong> — {step.status}
                     {step.error ? (
-                      <div className={styles.fieldError}>{step.error}</div>
+                      <div className={wzFieldError}>{step.error}</div>
                     ) : null}
                   </span>
                 </li>
               ))}
             </ul>
           ) : (
-            <div className={styles.help} role="status">
+            <div className={wzHelp} role="status">
               {polling
                 ? 'Working… progress updates every few seconds.'
                 : 'No progress details yet.'}
             </div>
           )}
           {status ? (
-            <div className={styles.help}>
+            <div className={wzHelp}>
               Status: <strong>{status.status}</strong>
             </div>
           ) : null}
@@ -332,10 +371,10 @@ function CompleteStepInner() {
       ) : null}
 
       {phase === 'failed' ? (
-        <div className={styles.btnGroup}>
+        <div className={wzBtnGroup}>
           <button
             type="button"
-            className={`${styles.btn} ${styles.btnPrimary}`}
+            className={clsx(wzBtn, wzBtnPrimary)}
             disabled={busy}
             onClick={() => void onRetry()}
           >
@@ -345,10 +384,10 @@ function CompleteStepInner() {
       ) : null}
 
       {phase === 'unavailable' ? (
-        <div className={styles.btnGroup}>
+        <div className={wzBtnGroup}>
           <button
             type="button"
-            className={`${styles.btn} ${styles.btnSecondary}`}
+            className={clsx(wzBtn, wzBtnSecondary)}
             disabled={busy}
             onClick={() => void pollUntilTerminal()}
           >
@@ -358,7 +397,7 @@ function CompleteStepInner() {
       ) : null}
 
       {phase === 'done' ? (
-        <div className={`${styles.alert} ${styles.alertSuccess}`} role="status">
+        <div className={clsx(wzAlert, wzAlertSuccess)} role="status">
           Setup finished. <Link href="/dashboard">Go to Dashboard →</Link>
         </div>
       ) : null}
@@ -370,7 +409,7 @@ export default function CompleteStep() {
   return (
     <Suspense
       fallback={
-        <div className={styles.help} role="status">
+        <div className={wzHelp} role="status">
           Loading…
         </div>
       }
