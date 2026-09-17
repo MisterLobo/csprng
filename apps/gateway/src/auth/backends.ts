@@ -1,34 +1,49 @@
-import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import {
-  ChannelCredentials,
-  Metadata,
-  ServiceError,
-  status,
-} from '@grpc/grpc-js';
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
+import { Metadata, status } from '@grpc/grpc-js';
+import { firstValueFrom, TimeoutError, timeout } from 'rxjs';
+import type { ClientGrpc } from '@nestjs/microservices';
 import {
-  AuthServiceClient,
+  AUTH_SERVICE_NAME,
+  type AuthServiceClient,
   type ExchangeAssertionResponse,
+  type RevokeTokenResponse,
 } from '../proto/csprng/auth/v1/auth';
 import {
-  OpaqueAuthServiceClient,
+  OPAQUE_AUTH_SERVICE_NAME,
   type FinishLoginResponse,
+  type GetPublicInfoResponse,
+  type OpaqueAuthServiceClient,
   type StartLoginResponse,
+  type StartRegistrationResponse,
 } from '../proto/csprng/signal/v1/opaque';
 
 /**
  * Auth backend seams (TKT-070 Phase 3, Gateway thin proxy).
  *
  * Mirrors the TKT-049 `TENANT_JOURNEY_BACKEND` pattern: one injectable seam
- * per backend runtime, grpc-js adapters built on the generated stubs
- * (`ChannelCredentials`, per-call deadline, Metadata, code-preserving error
- * mapping). No silent mocks — unreachable backends surface as UNAVAILABLE
- * and the service translates that to 503 (never fabricated success).
+ * per backend runtime, NestJS adapters built on the generated Observable
+ * stubs (`ClientGrpc` service lookup, `firstValueFrom` bridges, per-call
+ * `Metadata`, client-side deadline, code-preserving error mapping). No
+ * silent mocks — unreachable backends surface as UNAVAILABLE and the service
+ * translates that to 503 (never fabricated success).
  */
 
-/** DI token for the Signal `OpaqueAuthService` grpc-js backend. */
+/** `ClientsModule` token for the Signal `OpaqueAuthService` gRPC client. */
+export const SIGNAL_OPAQUE_GRPC_CLIENT = 'SIGNAL_OPAQUE_GRPC_CLIENT';
+
+/** `ClientsModule` token for the Core `AuthService` gRPC client. */
+export const CORE_AUTH_GRPC_CLIENT = 'CORE_AUTH_GRPC_CLIENT';
+
+/** DI token for the Signal `OpaqueAuthService` backend seam. */
 export const SIGNAL_AUTH_BACKEND = 'SIGNAL_AUTH_BACKEND';
 
-/** DI token for the Core `AuthService` grpc-js backend. */
+/** DI token for the Core `AuthService` backend seam. */
 export const CORE_AUTH_BACKEND = 'CORE_AUTH_BACKEND';
 
 /** Per-call deadline for auth forwards (fail fast, don't hang callers). */
@@ -38,7 +53,7 @@ export const AUTH_FORWARD_DEADLINE_MS = 5000;
 export const DEFAULT_CORE_AUTH_GRPC_URL = 'localhost:50051';
 
 /** Default Signal endpoint (mirrors the Signal-proxy default). */
-export const DEFAULT_SIGNAL_AUTH_GRPC_URL = 'localhost:50051';
+export const DEFAULT_SIGNAL_AUTH_GRPC_URL = 'localhost:61666';
 
 /** Forward context attached to every backend invocation. */
 export interface BackendCallContext {
@@ -67,8 +82,15 @@ export class BackendError extends Error {
   }
 }
 
-/** Signal `OpaqueAuthService` seam (PAKE steps only; no enrollment here). */
 export interface SignalAuthBackend {
+  startRegistration(
+    input: { sub: string; registrationRequest: Buffer },
+    ctx: BackendCallContext,
+  ): Promise<{ registrationResponse: Buffer }>;
+  finishRegistration(
+    input: { sub: string; registrationUpload: Buffer },
+    ctx: BackendCallContext,
+  ): Promise<void>;
   startLogin(
     input: { sub: string; credentialRequest: Buffer },
     ctx: BackendCallContext,
@@ -122,183 +144,270 @@ function metadataFor(ctx: BackendCallContext): Metadata {
   return metadata;
 }
 
-function deadlineFor(ctx: BackendCallContext): Date {
-  return new Date(Date.now() + ctx.deadlineMs);
+/**
+ * Copy a Buffer into a plain Uint8Array for proto `bytes` fields.
+ * Reasoning: tsc 6 generic typed-array variance rejects passing `Buffer`
+ * directly as `Uint8Array` (TS2322); an explicit copy is version-robust and
+ * keeps the gateway's bytes discipline (raw bytes on the wire, base64 only
+ * at the HTTP edge). Payloads here are small (OPAQUE messages, JWTs), so
+ * the copy cost is negligible and avoids aliasing pooled Buffer memory.
+ */
+function toProtoBytes(value: Buffer): Uint8Array {
+  return new Uint8Array(value);
 }
 
-function toBackendError(method: string, err: ServiceError): BackendError {
+function grpcCodeOf(err: unknown): status {
+  if (
+    typeof err === 'object' &&
+    err !== null &&
+    'code' in err &&
+    typeof err.code === 'number'
+  ) {
+    return err.code as status;
+  }
   // Transport failures may carry no code — fail closed as UNAVAILABLE.
-  const code = typeof err.code === 'number' ? err.code : status.UNAVAILABLE;
-  const raw = typeof err.message === 'string' ? err.message : 'unknown error';
-  return new BackendError(code, `${method}: ${raw}`);
+  return status.UNAVAILABLE;
+}
+
+function toBackendError(
+  method: string,
+  ctx: BackendCallContext,
+  err: unknown,
+): BackendError {
+  // No per-call deadline option exists on `ClientGrpc` service methods, so
+  // the deadline is enforced with rxjs `timeout`: a `TimeoutError` is the
+  // client-side equivalent of a grpc-js deadline-exceeded failure.
+  if (err instanceof TimeoutError) {
+    return new BackendError(
+      status.DEADLINE_EXCEEDED,
+      `${method}: deadline exceeded after ${ctx.deadlineMs}ms`,
+    );
+  }
+  const raw = err instanceof Error ? err.message : 'unknown error';
+  return new BackendError(grpcCodeOf(err), `${method}: ${raw}`);
 }
 
 /**
- * grpc-js adapter for Signal `OpaqueAuthService` (TKT-049 adapter pattern:
+ * NestJS adapter for Signal `OpaqueAuthService` (TKT-049 adapter pattern:
  * insecure mesh-internal credentials, per-call deadline, request-id/bearer
  * metadata, code-preserving errors, client closed on module destroy).
  */
 @Injectable()
 export class SignalOpaqueGrpcBackend
-  implements SignalAuthBackend, OnModuleDestroy
+  implements SignalAuthBackend, OnModuleInit, OnModuleDestroy
 {
   private readonly logger = new Logger(SignalOpaqueGrpcBackend.name);
-  private readonly client: OpaqueAuthServiceClient;
+  private opaque!: OpaqueAuthServiceClient;
 
-  constructor() {
-    const endpoint =
-      process.env.SIGNAL_GRPC_URL || DEFAULT_SIGNAL_AUTH_GRPC_URL;
-    this.logger.log(`Signal OpaqueAuth backend target: ${endpoint}`);
-    this.client = new OpaqueAuthServiceClient(
-      endpoint,
-      ChannelCredentials.createInsecure(),
+  constructor(
+    @Inject(SIGNAL_OPAQUE_GRPC_CLIENT) private readonly grpc: ClientGrpc,
+  ) {
+    this.logger.log(
+      `Signal OpaqueAuth backend target: ${process.env.SIGNAL_GRPC_URL || DEFAULT_SIGNAL_AUTH_GRPC_URL}`,
+    );
+  }
+
+  onModuleInit() {
+    this.opaque = this.grpc.getService<OpaqueAuthServiceClient>(
+      OPAQUE_AUTH_SERVICE_NAME,
     );
   }
 
   onModuleDestroy() {
-    this.client.close();
+    this.grpc
+      .getClientByServiceName<{ close(): void }>(OPAQUE_AUTH_SERVICE_NAME)
+      .close();
   }
 
-  startLogin(
+  async startLogin(
     input: { sub: string; credentialRequest: Buffer },
     ctx: BackendCallContext,
   ): Promise<{ attemptId: Buffer; credentialResponse: Buffer }> {
-    return new Promise((resolve, reject) => {
-      this.client.startLogin(
-        { sub: input.sub, credentialRequest: input.credentialRequest },
-        metadataFor(ctx),
-        { deadline: deadlineFor(ctx) },
-        (err: ServiceError | null, response: StartLoginResponse) => {
-          if (err) {
-            reject(toBackendError('StartLogin', err));
-            return;
-          }
-          resolve({
-            attemptId: Buffer.from(response.attemptId),
-            credentialResponse: Buffer.from(response.credentialResponse),
-          });
-        },
+    try {
+      const response: StartLoginResponse = await firstValueFrom(
+        this.opaque
+          .startLogin(
+            {
+              sub: input.sub,
+              credentialRequest: toProtoBytes(input.credentialRequest),
+            },
+            metadataFor(ctx),
+          )
+          .pipe(timeout({ each: ctx.deadlineMs })),
       );
-    });
+      return {
+        attemptId: Buffer.from(response.attemptId),
+        credentialResponse: Buffer.from(response.credentialResponse),
+      };
+    } catch (err) {
+      throw toBackendError('StartLogin', ctx, err);
+    }
   }
 
-  finishLogin(
+  async finishLogin(
     input: { attemptId: Buffer; credentialFinalization: Buffer },
     ctx: BackendCallContext,
   ): Promise<{ assertion: Buffer }> {
-    return new Promise((resolve, reject) => {
-      this.client.finishLogin(
-        {
-          attemptId: input.attemptId,
-          credentialFinalization: input.credentialFinalization,
-        },
-        metadataFor(ctx),
-        { deadline: deadlineFor(ctx) },
-        (err: ServiceError | null, response: FinishLoginResponse) => {
-          if (err) {
-            reject(toBackendError('FinishLogin', err));
-            return;
-          }
-          resolve({ assertion: Buffer.from(response.assertion) });
-        },
+    try {
+      const response: FinishLoginResponse = await firstValueFrom(
+        this.opaque
+          .finishLogin(
+            {
+              attemptId: toProtoBytes(input.attemptId),
+              credentialFinalization: toProtoBytes(
+                input.credentialFinalization,
+              ),
+            },
+            metadataFor(ctx),
+          )
+          .pipe(timeout({ each: ctx.deadlineMs })),
       );
-    });
+      return { assertion: Buffer.from(response.assertion) };
+    } catch (err) {
+      throw toBackendError('FinishLogin', ctx, err);
+    }
+  }
+
+  /** Signal StartRegistration: enrollment step 1 (salt-serve). */
+  async startRegistration(
+    input: { sub: string; registrationRequest: Buffer },
+    ctx: BackendCallContext,
+  ): Promise<{ registrationResponse: Buffer }> {
+    try {
+      const response: StartRegistrationResponse = await firstValueFrom(
+        this.opaque
+          .startRegistration(
+            {
+              sub: input.sub,
+              registrationRequest: toProtoBytes(input.registrationRequest),
+            },
+            metadataFor(ctx),
+          )
+          .pipe(timeout({ each: ctx.deadlineMs })),
+      );
+      return {
+        registrationResponse: Buffer.from(response.registrationResponse),
+      };
+    } catch (err) {
+      throw toBackendError('StartRegistration', ctx, err);
+    }
+  }
+
+  /** Signal FinishRegistration: enrollment step 2 (store record). */
+  async finishRegistration(
+    input: { sub: string; registrationUpload: Buffer },
+    ctx: BackendCallContext,
+  ): Promise<void> {
+    try {
+      await firstValueFrom(
+        this.opaque
+          .finishRegistration(
+            {
+              sub: input.sub,
+              registrationUpload: toProtoBytes(input.registrationUpload),
+            },
+            metadataFor(ctx),
+          )
+          .pipe(timeout({ each: ctx.deadlineMs })),
+      );
+    } catch (err) {
+      throw toBackendError('FinishRegistration', ctx, err);
+    }
   }
 
   /** Signal GetPublicInfo: return the server's long-term public key bytes. */
-  getPublicInfo(
-    input: unknown,
+  async getPublicInfo(
+    _input: unknown,
     ctx: BackendCallContext,
   ): Promise<{ publicInfo: Buffer }> {
-    return new Promise((resolve, reject) => {
-      this.client.getPublicInfo(
-        {},
-        metadataFor(ctx),
-        { deadline: deadlineFor(ctx) },
-        (err: ServiceError | null, response: GetPublicInfoResponse) => {
-          if (err) {
-            reject(toBackendError('GetPublicInfo', err));
-            return;
-          }
-          resolve({ publicInfo: Buffer.from(response.publicInfo) });
-        },
+    try {
+      const response: GetPublicInfoResponse = await firstValueFrom(
+        this.opaque
+          .getPublicInfo({}, metadataFor(ctx))
+          .pipe(timeout({ each: ctx.deadlineMs })),
       );
-    });
-  }
-
-  /** Core RevokeToken: mark a presented JWT as revoked in the Core denylist. */
-  revokeToken(
-    input: { token: Buffer },
-    ctx: BackendCallContext,
-  ): Promise<{ revoked: boolean }> {
-    return new Promise((resolve, reject) => {
-      this.client.revokeToken(
-        { token: input.token },
-        metadataFor(ctx),
-        { deadline: deadlineFor(ctx) },
-        (err: ServiceError | null, response: RevokeTokenResponse) => {
-          if (err) {
-            reject(toBackendError('RevokeToken', err));
-            return;
-          }
-          resolve({ revoked: response.revoked });
-        },
-      );
-    });
+      return { publicInfo: Buffer.from(response.publicInfo) };
+    } catch (err) {
+      throw toBackendError('GetPublicInfo', ctx, err);
+    }
   }
 }
 
 /**
- * grpc-js adapter for Signal `OpaqueAuthService` (same pattern: insecure
- * mesh-internal credentials, per-call deadline, request-id/bearer
- * metadata, code-preserving errors, client closed on module destroy).
+ * NestJS adapter for Core `AuthService` (same pattern: insecure
+ * mesh-internal credentials, per-call deadline, metadata, code-preserving
+ * errors). Exchange responses are returned verbatim — the Gateway never
+ * interprets claims, never mints, never caches.
  */
 @Injectable()
-export class CoreAuthGrpcBackend implements CoreAuthBackend, OnModuleDestroy {
+export class CoreAuthGrpcBackend
+  implements CoreAuthBackend, OnModuleInit, OnModuleDestroy
+{
   private readonly logger = new Logger(CoreAuthGrpcBackend.name);
-  private readonly client: AuthServiceClient;
+  private auth!: AuthServiceClient;
 
-  constructor() {
-    const endpoint = process.env.CORE_GRPC_URL || DEFAULT_CORE_AUTH_GRPC_URL;
-    this.logger.log(`Core Auth backend target: ${endpoint}`);
-    this.client = new AuthServiceClient(
-      endpoint,
-      ChannelCredentials.createInsecure(),
+  constructor(
+    @Inject(CORE_AUTH_GRPC_CLIENT) private readonly grpc: ClientGrpc,
+  ) {
+    this.logger.log(
+      `Core Auth backend target: ${process.env.CORE_GRPC_URL || DEFAULT_CORE_AUTH_GRPC_URL}`,
     );
   }
 
-  onModuleDestroy() {
-    this.client.close();
+  onModuleInit() {
+    this.auth = this.grpc.getService<AuthServiceClient>(AUTH_SERVICE_NAME);
   }
 
-  exchangeAssertion(
+  onModuleDestroy() {
+    this.grpc
+      .getClientByServiceName<{ close(): void }>(AUTH_SERVICE_NAME)
+      .close();
+  }
+
+  async exchangeAssertion(
     input: { assertion: Buffer },
     ctx: BackendCallContext,
   ): Promise<CoreToken> {
-    return new Promise((resolve, reject) => {
-      this.client.exchangeAssertion(
-        {
-          assertion: input.assertion,
-          pakeProof: Buffer.alloc(0),
-          pakeRecord: Buffer.alloc(0),
-        },
-        metadataFor(ctx),
-        { deadline: deadlineFor(ctx) },
-        (err: ServiceError | null, response: ExchangeAssertionResponse) => {
-          if (err) {
-            reject(toBackendError('ExchangeAssertion', err));
-            return;
-          }
-          resolve({
-            token: Buffer.from(response.token),
-            tokenType: response.tokenType,
-            expiresIn: response.expiresIn,
-            subject: response.subject,
-            tenantId: response.tenantId,
-            roles: [...response.roles],
-          });
-        },
+    try {
+      const response: ExchangeAssertionResponse = await firstValueFrom(
+        this.auth
+          .exchangeAssertion(
+            {
+              assertion: toProtoBytes(input.assertion),
+              pakeProof: toProtoBytes(Buffer.alloc(0)),
+              pakeRecord: toProtoBytes(Buffer.alloc(0)),
+            },
+            metadataFor(ctx),
+          )
+          .pipe(timeout({ each: ctx.deadlineMs })),
       );
-    });
+      return {
+        token: Buffer.from(response.token),
+        tokenType: response.tokenType,
+        expiresIn: response.expiresIn,
+        subject: response.subject,
+        tenantId: response.tenantId,
+        roles: [...response.roles],
+      };
+    } catch (err) {
+      throw toBackendError('ExchangeAssertion', ctx, err);
+    }
+  }
+
+  /** Core RevokeToken: mark a presented JWT as revoked in the Core denylist. */
+  async revokeToken(
+    input: { token: Buffer },
+    ctx: BackendCallContext,
+  ): Promise<{ revoked: boolean }> {
+    try {
+      const response: RevokeTokenResponse = await firstValueFrom(
+        this.auth
+          .revokeToken({ token: toProtoBytes(input.token) }, metadataFor(ctx))
+          .pipe(timeout({ each: ctx.deadlineMs })),
+      );
+      return { revoked: response.revoked };
+    } catch (err) {
+      throw toBackendError('RevokeToken', ctx, err);
+    }
   }
 }

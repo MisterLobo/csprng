@@ -1,12 +1,16 @@
-import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import {
-  ChannelCredentials,
-  Metadata,
-  ServiceError,
-  status,
-} from '@grpc/grpc-js';
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
+import { Metadata, status } from '@grpc/grpc-js';
+import { firstValueFrom, TimeoutError, timeout } from 'rxjs';
+import type { ClientGrpc } from '@nestjs/microservices';
+import type { Timestamp } from '../proto/google/protobuf/timestamp';
 import {
-  TenantJourneyServiceClient,
+  TENANT_JOURNEY_SERVICE_NAME,
   TenantStatus,
   type CompleteRequest,
   type CompleteResponse,
@@ -19,11 +23,14 @@ import {
   type GetTenantRequest,
   type InvitationView as ProtoInvitationView,
   type ListInvitationsRequest,
+  type ListInvitationsResponse,
   type ProvisioningStep as ProtoProvisioningStep,
   type RetryRequest,
   type RetryResponse,
   type SlugAvailableRequest,
+  type SlugAvailableResponse,
   type TenantDetail as ProtoTenantDetail,
+  type TenantJourneyServiceClient,
 } from '../proto/csprng/tenant/v1/tenant';
 import type {
   CompleteTenantResponse,
@@ -45,7 +52,7 @@ import type {
  * TenantJourney gRPC backend seam (TKT-080 gateway slice).
  *
  * Mirrors the TKT-070 Phase 3 `auth/backends.ts` adapter pattern on the
- * generated `TenantJourneyService` grpc-js stub: insecure mesh-internal
+ * generated `TenantJourneyService` Observable stub: insecure mesh-internal
  * credentials, per-call 5s deadline, `x-request-id`/bearer `Metadata`,
  * code-preserving errors. Proxy-only: no minting, no JWT state, no local
  * verification — the presented bootstrap bearer (`tenant-bootstrap`
@@ -54,19 +61,15 @@ import type {
  * gateway verification later). The token value is never logged; only its
  * presence is (see `tenant-journey.service.ts` forward logging).
  *
- * NOT registered in `TenantJourneyModule` by this slice: Core has not
- * landed the server-side journey RPCs yet, so dialling now would turn the
- * truthful 503 `upstream_unavailable` (client not wired) into a
- * misleading UNIMPLEMENTED-502 against a Core that serves AuthService but
- * not TenantJourneyService. Registration is the step-3 wiring follow-up.
- *
- * Slice C update: the adapter IS now registered in `TenantJourneyModule`
- * under `TENANT_JOURNEY_BACKEND`. The Core journey RPCs have landed, so
- * live wizard traffic forwards where backends exist. Where the endpoint is
- * unreachable the call still fails closed — transport failures map to
- * `UNAVAILABLE` (`toJourneyBackendError`) and the service translates that
- * to 503 `upstream_unavailable`, never mock success.
+ * The adapter IS registered in `TenantJourneyModule` under
+ * `TENANT_JOURNEY_BACKEND`: live wizard traffic forwards where backends
+ * exist. Where the endpoint is unreachable the call still fails closed —
+ * transport failures map to `UNAVAILABLE` (`toJourneyBackendError`) and the
+ * service translates that to 503 `upstream_unavailable`, never mock success.
  */
+
+/** `ClientsModule` token for the Core `TenantJourneyService` gRPC client. */
+export const TENANT_JOURNEY_GRPC_CLIENT = 'TENANT_JOURNEY_GRPC_CLIENT';
 
 /** Default Core endpoint (journey RPCs served mesh-internally on `:50051`). */
 export const DEFAULT_TENANT_JOURNEY_GRPC_URL = 'localhost:50051';
@@ -145,18 +148,35 @@ export function edgeDecode(bearer: string): string {
   return decoded;
 }
 
-function deadlineForJourney(ctx: JourneyCallContext): Date {
-  return new Date(Date.now() + ctx.deadlineMs);
+function grpcCodeOf(err: unknown): status {
+  if (
+    typeof err === 'object' &&
+    err !== null &&
+    'code' in err &&
+    typeof err.code === 'number'
+  ) {
+    return err.code as status;
+  }
+  // Transport failures may carry no code — fail closed as UNAVAILABLE.
+  return status.UNAVAILABLE;
 }
 
 function toJourneyBackendError(
   method: string,
-  err: ServiceError,
+  ctx: JourneyCallContext,
+  err: unknown,
 ): JourneyBackendError {
-  // Transport failures may carry no code — fail closed as UNAVAILABLE.
-  const code = typeof err.code === 'number' ? err.code : status.UNAVAILABLE;
-  const raw = typeof err.message === 'string' ? err.message : 'unknown error';
-  return new JourneyBackendError(code, `${method}: ${raw}`);
+  // No per-call deadline option exists on `ClientGrpc` service methods, so
+  // the deadline is enforced with rxjs `timeout`: a `TimeoutError` is the
+  // client-side equivalent of a grpc-js deadline-exceeded failure.
+  if (err instanceof TimeoutError) {
+    return new JourneyBackendError(
+      status.DEADLINE_EXCEEDED,
+      `${method}: deadline exceeded after ${ctx.deadlineMs}ms`,
+    );
+  }
+  const raw = err instanceof Error ? err.message : 'unknown error';
+  return new JourneyBackendError(grpcCodeOf(err), `${method}: ${raw}`);
 }
 
 function asString(value: unknown): string {
@@ -165,6 +185,27 @@ function asString(value: unknown): string {
 
 function asOptionalString(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined;
+}
+
+/**
+ * Proto `Timestamp` → ISO-8601 string. The transport delivers plain
+ * `{seconds, nanos}` objects (never `Date`), so the mapping is explicit
+ * rather than a `.toISOString()` call on a mistyped value. Absent stays
+ * absent (`''`, preserving the previous `?? ''` REST semantics); a
+ * non-finite value fails closed to `''` rather than throwing inside a mapper.
+ */
+function timestampToIso(value: Timestamp | undefined): string {
+  if (value === undefined) {
+    return '';
+  }
+  const seconds =
+    typeof value.seconds === 'number' ? value.seconds : Number(value.seconds);
+  const nanos =
+    typeof value.nanos === 'number' ? value.nanos : Number(value.nanos);
+  if (!Number.isFinite(seconds) || !Number.isFinite(nanos)) {
+    return '';
+  }
+  return new Date(seconds * 1000 + nanos / 1_000_000).toISOString();
 }
 
 function toRestStatus(statusValue: TenantStatus): RestTenantStatus {
@@ -203,8 +244,8 @@ function toRestTenantDetail(tenant: ProtoTenantDetail): RestTenantDetail {
     currency: tenant.currency || undefined,
     website: tenant.website || undefined,
     schema_name: tenant.schemaName,
-    created_at: tenant.createdAt?.toISOString() ?? '',
-    updated_at: tenant.updatedAt?.toISOString() ?? '',
+    created_at: timestampToIso(tenant.createdAt),
+    updated_at: timestampToIso(tenant.updatedAt),
   };
 }
 
@@ -233,13 +274,13 @@ function toRestInvitationView(view: ProtoInvitationView): {
     email: view.email,
     role: view.role,
     status: view.status,
-    expires_at: view.expiresAt?.toISOString() ?? '',
-    created_at: view.createdAt?.toISOString() ?? '',
+    expires_at: timestampToIso(view.expiresAt),
+    created_at: timestampToIso(view.createdAt),
   };
 }
 
 /**
- * grpc-js adapter for Core `TenantJourneyService` (TKT-049 adapter pattern:
+ * NestJS adapter for Core `TenantJourneyService` (TKT-049 adapter pattern:
  * insecure mesh-internal credentials, per-call deadline, request-id/bearer
  * metadata, code-preserving errors, client closed on module destroy).
  *
@@ -250,25 +291,31 @@ function toRestInvitationView(view: ProtoInvitationView): {
  */
 @Injectable()
 export class TenantJourneyGrpcBackend
-  implements TenantJourneyBackend, OnModuleDestroy
+  implements TenantJourneyBackend, OnModuleInit, OnModuleDestroy
 {
   private readonly logger = new Logger(TenantJourneyGrpcBackend.name);
-  private readonly client: TenantJourneyServiceClient;
+  private journey!: TenantJourneyServiceClient;
 
-  constructor() {
+  constructor(
+    @Inject(TENANT_JOURNEY_GRPC_CLIENT) private readonly grpc: ClientGrpc,
+  ) {
     const endpoint =
       process.env.TENANT_JOURNEY_GRPC_URL ||
       process.env.CORE_GRPC_URL ||
       DEFAULT_TENANT_JOURNEY_GRPC_URL;
     this.logger.log(`TenantJourney backend target: ${endpoint}`);
-    this.client = new TenantJourneyServiceClient(
-      endpoint,
-      ChannelCredentials.createInsecure(),
+  }
+
+  onModuleInit() {
+    this.journey = this.grpc.getService<TenantJourneyServiceClient>(
+      TENANT_JOURNEY_SERVICE_NAME,
     );
   }
 
   onModuleDestroy() {
-    this.client.close();
+    this.grpc
+      .getClientByServiceName<{ close(): void }>(TENANT_JOURNEY_SERVICE_NAME)
+      .close();
   }
 
   invoke<T>(method: string, payload: unknown, ctx: ForwardContext): Promise<T> {
@@ -307,36 +354,32 @@ export class TenantJourneyGrpcBackend
     }
   }
 
-  private slugAvailable(
+  private async slugAvailable(
     payload: unknown,
     ctx: JourneyCallContext,
   ): Promise<RestSlugAvailabilityResponse> {
     const body = (payload ?? {}) as Record<string, unknown>;
     const request: SlugAvailableRequest = { slug: asString(body['slug']) };
-    return new Promise((resolve, reject) => {
-      this.client.slugAvailable(
-        request,
-        metadataForJourney(ctx),
-        { deadline: deadlineForJourney(ctx) },
-        (err: ServiceError | null, response) => {
-          if (err) {
-            reject(toJourneyBackendError('SlugAvailable', err));
-            return;
-          }
-          resolve({
-            slug: response.slug,
-            available: response.available,
-            ...(response.reservedUntil
-              ? { reserved_until: response.reservedUntil.toISOString() }
-              : {}),
-            reservation_ttl: response.reservationTtl,
-          });
-        },
+    try {
+      const response: SlugAvailableResponse = await firstValueFrom(
+        this.journey
+          .slugAvailable(request, metadataForJourney(ctx))
+          .pipe(timeout({ each: ctx.deadlineMs })),
       );
-    });
+      return {
+        slug: response.slug,
+        available: response.available,
+        ...(response.reservedUntil
+          ? { reserved_until: timestampToIso(response.reservedUntil) }
+          : {}),
+        reservation_ttl: response.reservationTtl,
+      };
+    } catch (err) {
+      throw toJourneyBackendError('SlugAvailable', ctx, err);
+    }
   }
 
-  private createTenant(
+  private async createTenant(
     payload: unknown,
     ctx: JourneyCallContext,
   ): Promise<RestCreateTenantResponse> {
@@ -356,59 +399,51 @@ export class TenantJourneyGrpcBackend
       // forwarded bearer metadata alone.
       actorUserId: '',
     };
-    return new Promise((resolve, reject) => {
-      this.client.createTenant(
-        request,
-        metadataForJourney(ctx),
-        { deadline: deadlineForJourney(ctx) },
-        (err: ServiceError | null, response: ProtoCreateTenantResponse) => {
-          if (err) {
-            reject(toJourneyBackendError('CreateTenant', err));
-            return;
-          }
-          resolve({
-            id: response.id,
-            slug: response.slug,
-            name: response.name,
-            status: toRestStatus(response.status),
-          });
-        },
+    try {
+      const response: ProtoCreateTenantResponse = await firstValueFrom(
+        this.journey
+          .createTenant(request, metadataForJourney(ctx))
+          .pipe(timeout({ each: ctx.deadlineMs })),
       );
-    });
+      return {
+        id: response.id,
+        slug: response.slug,
+        name: response.name,
+        status: toRestStatus(response.status),
+      };
+    } catch (err) {
+      throw toJourneyBackendError('CreateTenant', ctx, err);
+    }
   }
 
-  private getTenant(
+  private async getTenant(
     payload: unknown,
     ctx: JourneyCallContext,
   ): Promise<RestTenantDetail> {
     const body = (payload ?? {}) as Record<string, unknown>;
     const request: GetTenantRequest = { slug: asString(body['slug']) };
-    return new Promise((resolve, reject) => {
-      this.client.getTenant(
-        request,
-        metadataForJourney(ctx),
-        { deadline: deadlineForJourney(ctx) },
-        (err: ServiceError | null, response) => {
-          if (err) {
-            reject(toJourneyBackendError('GetTenant', err));
-            return;
-          }
-          if (!response.tenant) {
-            reject(
-              new JourneyBackendError(
-                status.INTERNAL,
-                'GetTenant: backend returned no tenant',
-              ),
-            );
-            return;
-          }
-          resolve(toRestTenantDetail(response.tenant));
-        },
+    try {
+      const response = await firstValueFrom(
+        this.journey
+          .getTenant(request, metadataForJourney(ctx))
+          .pipe(timeout({ each: ctx.deadlineMs })),
       );
-    });
+      if (!response.tenant) {
+        throw new JourneyBackendError(
+          status.INTERNAL,
+          'GetTenant: backend returned no tenant',
+        );
+      }
+      return toRestTenantDetail(response.tenant);
+    } catch (err) {
+      if (err instanceof JourneyBackendError) {
+        throw err;
+      }
+      throw toJourneyBackendError('GetTenant', ctx, err);
+    }
   }
 
-  private patchTenant(
+  private async patchTenant(
     payload: unknown,
     ctx: JourneyCallContext,
   ): Promise<RestTenantDetail> {
@@ -422,61 +457,53 @@ export class TenantJourneyGrpcBackend
       website: asOptionalString(body['website']),
       plan: asOptionalString(body['plan']),
     };
-    return new Promise((resolve, reject) => {
-      this.client.patchTenant(
-        request,
-        metadataForJourney(ctx),
-        { deadline: deadlineForJourney(ctx) },
-        (err: ServiceError | null, response) => {
-          if (err) {
-            reject(toJourneyBackendError('PatchTenant', err));
-            return;
-          }
-          if (!response.tenant) {
-            reject(
-              new JourneyBackendError(
-                status.INTERNAL,
-                'PatchTenant: backend returned no tenant',
-              ),
-            );
-            return;
-          }
-          resolve(toRestTenantDetail(response.tenant));
-        },
+    try {
+      const response = await firstValueFrom(
+        this.journey
+          .patchTenant(request, metadataForJourney(ctx))
+          .pipe(timeout({ each: ctx.deadlineMs })),
       );
-    });
+      if (!response.tenant) {
+        throw new JourneyBackendError(
+          status.INTERNAL,
+          'PatchTenant: backend returned no tenant',
+        );
+      }
+      return toRestTenantDetail(response.tenant);
+    } catch (err) {
+      if (err instanceof JourneyBackendError) {
+        throw err;
+      }
+      throw toJourneyBackendError('PatchTenant', ctx, err);
+    }
   }
 
-  private getStatus(
+  private async getStatus(
     payload: unknown,
     ctx: JourneyCallContext,
   ): Promise<RestTenantStatusResponse> {
     const body = (payload ?? {}) as Record<string, unknown>;
     const request: GetStatusRequest = { slug: asString(body['slug']) };
-    return new Promise((resolve, reject) => {
-      this.client.getStatus(
-        request,
-        metadataForJourney(ctx),
-        { deadline: deadlineForJourney(ctx) },
-        (err: ServiceError | null, response: GetStatusResponse) => {
-          if (err) {
-            reject(toJourneyBackendError('GetStatus', err));
-            return;
-          }
-          resolve({
-            id: response.id,
-            slug: response.slug,
-            status: toRestStatus(response.status),
-            ...(response.steps?.length
-              ? { steps: response.steps.map(toRestStep) }
-              : {}),
-          });
-        },
+    try {
+      const response: GetStatusResponse = await firstValueFrom(
+        this.journey
+          .getStatus(request, metadataForJourney(ctx))
+          .pipe(timeout({ each: ctx.deadlineMs })),
       );
-    });
+      return {
+        id: response.id,
+        slug: response.slug,
+        status: toRestStatus(response.status),
+        ...(response.steps?.length
+          ? { steps: response.steps.map(toRestStep) }
+          : {}),
+      };
+    } catch (err) {
+      throw toJourneyBackendError('GetStatus', ctx, err);
+    }
   }
 
-  private complete(
+  private async complete(
     payload: unknown,
     ctx: JourneyCallContext,
   ): Promise<CompleteTenantResponse> {
@@ -485,27 +512,23 @@ export class TenantJourneyGrpcBackend
       slug: asString(body['slug']),
       idempotencyKey: ctx.idempotencyKey ?? '',
     };
-    return new Promise((resolve, reject) => {
-      this.client.complete(
-        request,
-        metadataForJourney(ctx),
-        { deadline: deadlineForJourney(ctx) },
-        (err: ServiceError | null, response: CompleteResponse) => {
-          if (err) {
-            reject(toJourneyBackendError('Complete', err));
-            return;
-          }
-          resolve({
-            id: response.id,
-            slug: response.slug,
-            status: toRestStatus(response.status),
-          });
-        },
+    try {
+      const response: CompleteResponse = await firstValueFrom(
+        this.journey
+          .complete(request, metadataForJourney(ctx))
+          .pipe(timeout({ each: ctx.deadlineMs })),
       );
-    });
+      return {
+        id: response.id,
+        slug: response.slug,
+        status: toRestStatus(response.status),
+      };
+    } catch (err) {
+      throw toJourneyBackendError('Complete', ctx, err);
+    }
   }
 
-  private retry(
+  private async retry(
     payload: unknown,
     ctx: JourneyCallContext,
   ): Promise<RetryTenantResponse> {
@@ -514,27 +537,23 @@ export class TenantJourneyGrpcBackend
       slug: asString(body['slug']),
       idempotencyKey: ctx.idempotencyKey ?? '',
     };
-    return new Promise((resolve, reject) => {
-      this.client.retry(
-        request,
-        metadataForJourney(ctx),
-        { deadline: deadlineForJourney(ctx) },
-        (err: ServiceError | null, response: RetryResponse) => {
-          if (err) {
-            reject(toJourneyBackendError('Retry', err));
-            return;
-          }
-          resolve({
-            id: response.id,
-            slug: response.slug,
-            status: toRestStatus(response.status),
-          });
-        },
+    try {
+      const response: RetryResponse = await firstValueFrom(
+        this.journey
+          .retry(request, metadataForJourney(ctx))
+          .pipe(timeout({ each: ctx.deadlineMs })),
       );
-    });
+      return {
+        id: response.id,
+        slug: response.slug,
+        status: toRestStatus(response.status),
+      };
+    } catch (err) {
+      throw toJourneyBackendError('Retry', ctx, err);
+    }
   }
 
-  private createInvitation(
+  private async createInvitation(
     payload: unknown,
     ctx: JourneyCallContext,
   ): Promise<RestCreateInvitationResponse> {
@@ -545,52 +564,44 @@ export class TenantJourneyGrpcBackend
       role: asString(body['role']),
       idempotencyKey: ctx.idempotencyKey ?? '',
     };
-    return new Promise((resolve, reject) => {
-      this.client.createInvitation(
-        request,
-        metadataForJourney(ctx),
-        { deadline: deadlineForJourney(ctx) },
-        (err: ServiceError | null, response: CreateInvitationResponse) => {
-          if (err) {
-            reject(toJourneyBackendError('CreateInvitation', err));
-            return;
-          }
-          if (!response.invitation) {
-            reject(
-              new JourneyBackendError(
-                status.INTERNAL,
-                'CreateInvitation: backend returned no invitation',
-              ),
-            );
-            return;
-          }
-          resolve({ invitation: toRestInvitationView(response.invitation) });
-        },
+    try {
+      const response: CreateInvitationResponse = await firstValueFrom(
+        this.journey
+          .createInvitation(request, metadataForJourney(ctx))
+          .pipe(timeout({ each: ctx.deadlineMs })),
       );
-    });
+      if (!response.invitation) {
+        throw new JourneyBackendError(
+          status.INTERNAL,
+          'CreateInvitation: backend returned no invitation',
+        );
+      }
+      return { invitation: toRestInvitationView(response.invitation) };
+    } catch (err) {
+      if (err instanceof JourneyBackendError) {
+        throw err;
+      }
+      throw toJourneyBackendError('CreateInvitation', ctx, err);
+    }
   }
 
-  private listInvitations(
+  private async listInvitations(
     payload: unknown,
     ctx: JourneyCallContext,
   ): Promise<RestListInvitationsResponse> {
     const body = (payload ?? {}) as Record<string, unknown>;
     const request: ListInvitationsRequest = { slug: asString(body['slug']) };
-    return new Promise((resolve, reject) => {
-      this.client.listInvitations(
-        request,
-        metadataForJourney(ctx),
-        { deadline: deadlineForJourney(ctx) },
-        (err: ServiceError | null, response) => {
-          if (err) {
-            reject(toJourneyBackendError('ListInvitations', err));
-            return;
-          }
-          resolve({
-            invitations: (response.invitations ?? []).map(toRestInvitationView),
-          });
-        },
+    try {
+      const response: ListInvitationsResponse = await firstValueFrom(
+        this.journey
+          .listInvitations(request, metadataForJourney(ctx))
+          .pipe(timeout({ each: ctx.deadlineMs })),
       );
-    });
+      return {
+        invitations: (response.invitations ?? []).map(toRestInvitationView),
+      };
+    } catch (err) {
+      throw toJourneyBackendError('ListInvitations', ctx, err);
+    }
   }
 }

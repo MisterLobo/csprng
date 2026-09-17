@@ -1,24 +1,28 @@
-import {
-  ChannelCredentials,
-  Server,
-  ServerCredentials,
-  ServiceError,
-  status,
-} from '@grpc/grpc-js';
+import { Controller, INestApplication } from '@nestjs/common';
+import { Test, TestingModule } from '@nestjs/testing';
+import { status } from '@grpc/grpc-js';
+import { ClientsModule, type ClientGrpc } from '@nestjs/microservices';
+import { firstValueFrom } from 'rxjs';
 import { createServer } from 'net';
 import {
   HealthCheckResponse_ServingStatus,
-  HealthClient,
+  type HealthCheckResponse,
+  type HealthClient,
 } from '../proto/grpc/health/v1/health';
 import {
-  EnrichRequest,
-  EnrichResponse,
-  HealthCheckResponse as SignalHealthCheckResponse,
-  SignalClient,
-  SignalService,
+  SignalControllerMethods,
+  type EnrichResponse,
+  type GraphQueryResponse,
+  type HealthCheckResponse as SignalHealthCheckResponse,
+  type SignalClient,
+  type SignalController,
 } from '../proto/csprng/signal/v1/signal';
-import { startGrpcServer, stopGrpcServer } from './grpc-server';
-import { SignalProxyService } from './signal-proxy.service';
+import {
+  GATEWAY_GRPC_PACKAGES,
+  gatewayGrpcClientOptions,
+  gatewayGrpcServerOptions,
+} from './grpc-options';
+import { GrpcModule } from './grpc.module';
 
 /** Bind an ephemeral port, close it, and hand the number back. */
 async function freePort(): Promise<number> {
@@ -29,189 +33,209 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-function checkAsync(
-  client: HealthClient,
-): Promise<{ status: HealthCheckResponse_ServingStatus }> {
-  return new Promise((resolve, reject) => {
-    client.check({ service: '' }, (err, res) => {
-      if (err) {
-        reject(err);
-        return;
-      }
-      resolve(res);
-    });
-  });
+/**
+ * Fake signal backend speaking the real wire contract (NestJS microservice).
+ * Proves the gateway proxy against protobuf on the wire — never an in-process
+ * stub of the proxy itself.
+ */
+@Controller()
+@SignalControllerMethods()
+class FakeSignalController implements SignalController {
+  enrich(request: { query: string; entityIds: string[] }): EnrichResponse {
+    return {
+      entities: request.entityIds.map((id: string) => ({
+        id,
+        type: 'entity',
+        attributes: { enriched: 'true' },
+        score: 0.95,
+      })),
+    };
+  }
+
+  query(): GraphQueryResponse {
+    return { results: [], totalCount: 0 };
+  }
+
+  healthCheck(): SignalHealthCheckResponse {
+    return { healthy: true, message: 'backend ok' };
+  }
 }
 
-function enrichAsync(
-  client: SignalClient,
-  request: EnrichRequest,
-): Promise<EnrichResponse> {
-  return new Promise((resolve, reject) => {
-    client.enrich(request, (err, res) => {
-      if (err) {
-        reject(err);
-        return;
-      }
-      resolve(res);
-    });
-  });
+async function startFakeBackend(port: number): Promise<INestApplication> {
+  const moduleRef = await Test.createTestingModule({
+    controllers: [FakeSignalController],
+  }).compile();
+  const app = moduleRef.createNestApplication();
+  app.connectMicroservice(
+    gatewayGrpcClientOptions(
+      GATEWAY_GRPC_PACKAGES.signal,
+      ['csprng', 'signal', 'v1', 'signal.proto'],
+      `127.0.0.1:${port}`,
+    ),
+  );
+  await app.init();
+  await app.startAllMicroservices();
+  return app;
 }
 
-function healthCheckAsync(
-  client: SignalClient,
-): Promise<SignalHealthCheckResponse> {
-  return new Promise((resolve, reject) => {
-    client.healthCheck({ service: '' }, (err, res) => {
-      if (err) {
-        reject(err);
-        return;
-      }
-      resolve(res);
-    });
-  });
-}
-
-const OLD_ENV = process.env.SIGNAL_GRPC_URL;
-
-describe('gRPC server (health + Signal proxy)', () => {
-  afterEach(() => {
-    if (OLD_ENV === undefined) {
+/** Gateway under test: real proxy + NestJS gRPC face, backend via env. */
+async function startGateway(
+  backendTarget: string,
+  port: number,
+): Promise<INestApplication> {
+  const prev = process.env.SIGNAL_GRPC_URL;
+  process.env.SIGNAL_GRPC_URL = backendTarget;
+  try {
+    const moduleRef = await Test.createTestingModule({
+      imports: [GrpcModule],
+    }).compile();
+    const app = moduleRef.createNestApplication();
+    await app.init();
+    app.connectMicroservice(gatewayGrpcServerOptions(`127.0.0.1:${port}`));
+    await app.startAllMicroservices();
+    return app;
+  } finally {
+    if (prev === undefined) {
       delete process.env.SIGNAL_GRPC_URL;
     } else {
-      process.env.SIGNAL_GRPC_URL = OLD_ENV;
+      process.env.SIGNAL_GRPC_URL = prev;
     }
-  });
+  }
+}
 
+const GATEWAY_SIGNAL_TEST_CLIENT = 'GATEWAY_SIGNAL_TEST_CLIENT';
+const GATEWAY_HEALTH_TEST_CLIENT = 'GATEWAY_HEALTH_TEST_CLIENT';
+
+/** Test driver: NestJS gRPC clients against the gateway face. */
+async function startTestClients(gatewayPort: number): Promise<{
+  moduleRef: TestingModule;
+  signal: SignalClient;
+  health: HealthClient;
+}> {
+  const moduleRef = await Test.createTestingModule({
+    imports: [
+      ClientsModule.register([
+        {
+          name: GATEWAY_SIGNAL_TEST_CLIENT,
+          ...gatewayGrpcClientOptions(
+            GATEWAY_GRPC_PACKAGES.signal,
+            ['csprng', 'signal', 'v1', 'signal.proto'],
+            `127.0.0.1:${gatewayPort}`,
+          ),
+        },
+        {
+          name: GATEWAY_HEALTH_TEST_CLIENT,
+          ...gatewayGrpcClientOptions(
+            GATEWAY_GRPC_PACKAGES.health,
+            ['grpc', 'health', 'v1', 'health.proto'],
+            `127.0.0.1:${gatewayPort}`,
+          ),
+        },
+      ]),
+    ],
+  }).compile();
+  const signal = moduleRef
+    .get<ClientGrpc>(GATEWAY_SIGNAL_TEST_CLIENT)
+    .getService<SignalClient>('Signal');
+  const health = moduleRef
+    .get<ClientGrpc>(GATEWAY_HEALTH_TEST_CLIENT)
+    .getService<HealthClient>('Health');
+  return { moduleRef, signal, health };
+}
+
+async function closeTestClients(moduleRef: TestingModule): Promise<void> {
+  moduleRef
+    .get<ClientGrpc>(GATEWAY_SIGNAL_TEST_CLIENT)
+    .getClientByServiceName<{ close(): void }>('Signal')
+    .close();
+  moduleRef
+    .get<ClientGrpc>(GATEWAY_HEALTH_TEST_CLIENT)
+    .getClientByServiceName<{ close(): void }>('Health')
+    .close();
+  await moduleRef.close();
+}
+
+describe('gRPC server (health + Signal proxy)', () => {
   it('Health/Check returns SERVING', async () => {
-    process.env.SIGNAL_GRPC_URL = `127.0.0.1:${await freePort()}`;
-    const proxy = new SignalProxyService();
-    const port = await freePort();
-    const server = await startGrpcServer(proxy, port);
+    const gatewayPort = await freePort();
+    const gateway = await startGateway(
+      `127.0.0.1:${await freePort()}`,
+      gatewayPort,
+    );
+    const clients = await startTestClients(gatewayPort);
     try {
-      const client = new HealthClient(
-        `127.0.0.1:${port}`,
-        ChannelCredentials.createInsecure(),
+      const res: HealthCheckResponse = await firstValueFrom(
+        clients.health.check({ service: '' }),
       );
-      const res = await checkAsync(client);
       expect(res.status).toBe(HealthCheckResponse_ServingStatus.SERVING);
-      client.close();
     } finally {
-      await stopGrpcServer(server);
-      proxy.onModuleDestroy();
+      await closeTestClients(clients.moduleRef);
+      await gateway.close();
     }
   });
 
   it('Health/Watch emits a SERVING snapshot', async () => {
-    process.env.SIGNAL_GRPC_URL = `127.0.0.1:${await freePort()}`;
-    const proxy = new SignalProxyService();
-    const port = await freePort();
-    const server = await startGrpcServer(proxy, port);
+    const gatewayPort = await freePort();
+    const gateway = await startGateway(
+      `127.0.0.1:${await freePort()}`,
+      gatewayPort,
+    );
+    const clients = await startTestClients(gatewayPort);
     try {
-      const client = new HealthClient(
-        `127.0.0.1:${port}`,
-        ChannelCredentials.createInsecure(),
+      const first: HealthCheckResponse = await firstValueFrom(
+        clients.health.watch({ service: '' }),
       );
-      const first = await new Promise<{ status: number }>((resolve, reject) => {
-        const stream = client.watch({ service: '' });
-        stream.on('data', (msg) => {
-          stream.cancel();
-          resolve(msg);
-        });
-        stream.on('error', reject);
-      });
       expect(first.status).toBe(HealthCheckResponse_ServingStatus.SERVING);
-      client.close();
     } finally {
-      await stopGrpcServer(server);
-      proxy.onModuleDestroy();
+      await closeTestClients(clients.moduleRef);
+      await gateway.close();
     }
   });
 
   it('Signal proxy forwards to the backend (reachability)', async () => {
-    // Fake signal backend speaking the real wire contract.
-    const backend = new Server();
-    backend.addService(SignalService, {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      enrich: (call: any, callback: any) =>
-        callback(null, {
-          entities: call.request.entityIds.map((id: string) => ({
-            id,
-            type: 'entity',
-            attributes: { enriched: 'true' },
-            score: 0.95,
-          })),
-        }),
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      query: (call: any, callback: any) =>
-        callback(null, { results: [], totalCount: 0 }),
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      healthCheck: (_call: any, callback: any) =>
-        callback(null, { healthy: true, message: 'backend ok' }),
-    });
     const backendPort = await freePort();
-    await new Promise<void>((resolve, reject) =>
-      backend.bindAsync(
-        `127.0.0.1:${backendPort}`,
-        ServerCredentials.createInsecure(),
-        (err) => (err ? reject(err) : resolve()),
-      ),
-    );
-
-    process.env.SIGNAL_GRPC_URL = `127.0.0.1:${backendPort}`;
-    const proxy = new SignalProxyService();
+    const backend = await startFakeBackend(backendPort);
     const gatewayPort = await freePort();
-    const gateway = await startGrpcServer(proxy, gatewayPort);
+    const gateway = await startGateway(`127.0.0.1:${backendPort}`, gatewayPort);
+    const clients = await startTestClients(gatewayPort);
     try {
-      const client = new SignalClient(
-        `127.0.0.1:${gatewayPort}`,
-        ChannelCredentials.createInsecure(),
+      const enriched = await firstValueFrom(
+        clients.signal.enrich({ query: 'q', entityIds: ['e1'], context: {} }),
       );
-      const enriched = await enrichAsync(client, {
-        query: 'q',
-        entityIds: ['e1'],
-        context: {},
-      });
       expect(enriched.entities).toHaveLength(1);
       expect(enriched.entities[0].id).toBe('e1');
 
-      const health = await healthCheckAsync(client);
+      const health: SignalHealthCheckResponse = await firstValueFrom(
+        clients.signal.healthCheck({ service: '' }),
+      );
       expect(health.healthy).toBe(true);
       expect(health.message).toBe('backend ok');
-      client.close();
     } finally {
-      await stopGrpcServer(gateway);
-      proxy.onModuleDestroy();
-      await new Promise<void>((resolve) =>
-        backend.tryShutdown(() => resolve()),
-      );
+      await closeTestClients(clients.moduleRef);
+      await gateway.close();
+      await backend.close();
     }
   });
 
   it('Signal proxy maps backend-down to UNAVAILABLE (no silent mocks)', async () => {
-    process.env.SIGNAL_GRPC_URL = `127.0.0.1:${await freePort()}`;
-    const proxy = new SignalProxyService();
     const gatewayPort = await freePort();
-    const gateway = await startGrpcServer(proxy, gatewayPort);
+    const gateway = await startGateway(
+      `127.0.0.1:${await freePort()}`,
+      gatewayPort,
+    );
+    const clients = await startTestClients(gatewayPort);
     try {
-      const client = new SignalClient(
-        `127.0.0.1:${gatewayPort}`,
-        ChannelCredentials.createInsecure(),
-      );
-      const err = await enrichAsync(client, {
-        query: 'q',
-        entityIds: ['e1'],
-        context: {},
-      }).then(
+      const err = await firstValueFrom(
+        clients.signal.enrich({ query: 'q', entityIds: ['e1'], context: {} }),
+      ).then(
         () => null,
-        (e: ServiceError) => e,
+        (e: { code?: unknown }) => e,
       );
       expect(err).not.toBeNull();
       expect(err?.code).toBe(status.UNAVAILABLE);
-      client.close();
     } finally {
-      await stopGrpcServer(gateway);
-      proxy.onModuleDestroy();
+      await closeTestClients(clients.moduleRef);
+      await gateway.close();
     }
   }, 15000);
 });

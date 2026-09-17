@@ -1,9 +1,8 @@
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app/app.module';
-import { SignalProxyService } from './grpc/signal-proxy.service';
 import { SubdomainMiddleware } from './subdomain.middleware';
-import { startGrpcServer, stopGrpcServer } from './grpc/grpc-server';
+import { gatewayGrpcServerOptions } from './grpc/grpc-options';
 
 export const DEFAULT_HTTP_PORT = 3001;
 export const DEFAULT_GRPC_PORT = 55005;
@@ -49,10 +48,9 @@ async function bootstrap() {
 
   // Fail fast if the gRPC port cannot be bound — a gateway serving HTTP
   // without its gRPC face would silently break the dual-server contract.
-  const grpcServer = await startGrpcServer(
-    app.get(SignalProxyService),
-    grpcPort,
-  );
+  // `startAllMicroservices` rejects when the bind fails.
+  app.connectMicroservice(gatewayGrpcServerOptions(`0.0.0.0:${grpcPort}`));
+  await app.startAllMicroservices();
 
   await app.listen(port);
   Logger.log(
@@ -61,10 +59,10 @@ async function bootstrap() {
   Logger.log(`🔌 gRPC server is running on: 0.0.0.0:${grpcPort}`);
 
   // Clean shutdown for BOTH servers: refuse new work, drain in-flight,
-  // then exit. `once` avoids double-close on rapid SIGINT+SIGTERM.
+  // then exit. `app.close()` drains the HTTP server and every connected
+  // microservice. `once` avoids double-close on rapid SIGINT+SIGTERM.
   const shutdown = async (signal: string) => {
     Logger.log(`${signal} received: draining HTTP + gRPC`, 'Bootstrap');
-    await stopGrpcServer(grpcServer);
     await app.close();
     Logger.log('Shutdown complete', 'Bootstrap');
   };

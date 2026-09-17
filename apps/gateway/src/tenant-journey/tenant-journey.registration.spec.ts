@@ -1,18 +1,34 @@
-import { INestApplication } from '@nestjs/common';
+import { Controller, INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { Server, ServerCredentials, status } from '@grpc/grpc-js';
+import { Metadata, status } from '@grpc/grpc-js';
 import { createServer } from 'node:net';
 import { AddressInfo } from 'node:net';
+import {
+  GATEWAY_GRPC_PACKAGES,
+  gatewayGrpcClientOptions,
+} from '../grpc/grpc-options';
+import {
+  TenantJourneyServiceControllerMethods,
+  TenantStatus,
+  type CompleteResponse,
+  type CreateInvitationResponse,
+  type CreateTenantRequest,
+  type CreateTenantResponse,
+  type GetStatusResponse,
+  type GetTenantResponse,
+  type ListInvitationsResponse,
+  type PatchTenantResponse,
+  type RetryResponse,
+  type SlugAvailableRequest,
+  type SlugAvailableResponse,
+  type TenantJourneyServiceController,
+} from '../proto/csprng/tenant/v1/tenant';
 import { TenantJourneyGrpcBackend } from './backends';
 import { TenantJourneyModule } from './tenant-journey.module';
 import {
   TENANT_JOURNEY_BACKEND,
   type TenantJourneyBackend,
 } from './tenant-journey.service';
-import {
-  TenantJourneyServiceService,
-  TenantStatus,
-} from '../proto/csprng/tenant/v1/tenant';
 
 /**
  * Tenant-journey Slice C registration tests (TKT-049).
@@ -41,6 +57,117 @@ interface SeenCreate {
   requestId: string[];
   idempotencyKey: string;
   slug: string;
+}
+
+/** Unused RPCs fail loudly if ever reached (never silent mock success). */
+function unusedRpc(method: string): never {
+  throw Object.assign(new Error(`${method}: unused`), {
+    code: status.UNIMPLEMENTED,
+  });
+}
+
+/** Reserve an ephemeral port, then release it — the result is usable for bind. */
+async function freePort(): Promise<number> {
+  const sentinel = createServer();
+  const port = await new Promise<number>((resolve) => {
+    sentinel.listen(0, '127.0.0.1', () =>
+      resolve((sentinel.address() as AddressInfo).port),
+    );
+  });
+  await new Promise<void>((resolve) => sentinel.close(() => resolve()));
+  return port;
+}
+
+async function startFakeCore(): Promise<{
+  app: INestApplication;
+  port: number;
+  seenCreates: SeenCreate[];
+  slugAvailableCalls: () => number;
+}> {
+  const seenCreates: SeenCreate[] = [];
+  let slugCalls = 0;
+
+  /**
+   * Fake Core speaking the real wire contract (NestJS microservice):
+   * captures downstream metadata + request fields so the tests pin what the
+   * gateway actually puts on the wire. Defined here to close over the
+   * capture arrays — no DI plumbing for spec-only state.
+   */
+  @Controller()
+  @TenantJourneyServiceControllerMethods()
+  class FakeCoreController implements TenantJourneyServiceController {
+    slugAvailable(request: SlugAvailableRequest): SlugAvailableResponse {
+      slugCalls += 1;
+      return {
+        slug: request.slug,
+        available: true,
+        reservedUntil: undefined,
+        reservationTtl: '24h',
+      };
+    }
+
+    createTenant(
+      request: CreateTenantRequest,
+      metadata?: Metadata,
+    ): CreateTenantResponse {
+      seenCreates.push({
+        authorization: (metadata?.get('authorization') ?? []).map(String),
+        requestId: (metadata?.get('x-request-id') ?? []).map(String),
+        idempotencyKey: request.idempotencyKey,
+        slug: request.slug,
+      });
+      return {
+        id: '11111111-1111-4111-8111-111111111111',
+        slug: request.slug,
+        name: request.name,
+        status: TenantStatus.TENANT_STATUS_WIZARD_IN_PROGRESS,
+      };
+    }
+
+    getTenant(): GetTenantResponse {
+      return unusedRpc('GetTenant');
+    }
+
+    patchTenant(): PatchTenantResponse {
+      return unusedRpc('PatchTenant');
+    }
+
+    getStatus(): GetStatusResponse {
+      return unusedRpc('GetStatus');
+    }
+
+    complete(): CompleteResponse {
+      return unusedRpc('Complete');
+    }
+
+    retry(): RetryResponse {
+      return unusedRpc('Retry');
+    }
+
+    createInvitation(): CreateInvitationResponse {
+      return unusedRpc('CreateInvitation');
+    }
+
+    listInvitations(): ListInvitationsResponse {
+      return unusedRpc('ListInvitations');
+    }
+  }
+
+  const moduleRef = await Test.createTestingModule({
+    controllers: [FakeCoreController],
+  }).compile();
+  const app = moduleRef.createNestApplication();
+  await app.init();
+  const port = await freePort();
+  app.connectMicroservice(
+    gatewayGrpcClientOptions(
+      GATEWAY_GRPC_PACKAGES.tenantJourney,
+      ['csprng', 'tenant', 'v1', 'tenant.proto'],
+      `127.0.0.1:${port}`,
+    ),
+  );
+  await app.startAllMicroservices();
+  return { app, port, seenCreates, slugAvailableCalls: () => slugCalls };
 }
 
 async function fetchJson(
@@ -88,89 +215,9 @@ async function bootRealModule(
   }
 }
 
-async function startFakeCore(): Promise<{
-  server: Server;
-  port: number;
-  seenCreates: SeenCreate[];
-  slugAvailableCalls: () => number;
-}> {
-  const seenCreates: SeenCreate[] = [];
-  let slugCalls = 0;
-  const server = new Server();
-  server.addService(
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    TenantJourneyServiceService as any,
-    {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      slugAvailable: (call: any, callback: any) => {
-        slugCalls += 1;
-        callback(null, {
-          slug: call.request.slug as string,
-          available: true,
-          reservedUntil: undefined,
-          reservationTtl: '24h',
-        });
-      },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      createTenant: (call: any, callback: any) => {
-        seenCreates.push({
-          authorization: (call.metadata.get('authorization') ?? []).map(String),
-          requestId: (call.metadata.get('x-request-id') ?? []).map(String),
-          idempotencyKey: call.request.idempotencyKey as string,
-          slug: call.request.slug as string,
-        });
-        callback(null, {
-          id: '11111111-1111-4111-8111-111111111111',
-          slug: call.request.slug as string,
-          name: call.request.name as string,
-          status: TenantStatus.TENANT_STATUS_WIZARD_IN_PROGRESS,
-        });
-      },
-      // Unused in this slice — fail loudly if ever reached.
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      getTenant: (_call: any, callback: any) =>
-        callback({ code: status.UNIMPLEMENTED, message: 'unused' }, null),
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      patchTenant: (_call: any, callback: any) =>
-        callback({ code: status.UNIMPLEMENTED, message: 'unused' }, null),
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      getStatus: (_call: any, callback: any) =>
-        callback({ code: status.UNIMPLEMENTED, message: 'unused' }, null),
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      complete: (_call: any, callback: any) =>
-        callback({ code: status.UNIMPLEMENTED, message: 'unused' }, null),
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      retry: (_call: any, callback: any) =>
-        callback({ code: status.UNIMPLEMENTED, message: 'unused' }, null),
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      createInvitation: (_call: any, callback: any) =>
-        callback({ code: status.UNIMPLEMENTED, message: 'unused' }, null),
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      listInvitations: (_call: any, callback: any) =>
-        callback({ code: status.UNIMPLEMENTED, message: 'unused' }, null),
-    },
-  );
-  const port = await new Promise<number>((resolve, reject) => {
-    server.bindAsync(
-      '127.0.0.1:0',
-      ServerCredentials.createInsecure(),
-      (err, boundPort) => (err ? reject(err) : resolve(boundPort)),
-    );
-  });
-  server.start();
-  return { server, port, seenCreates, slugAvailableCalls: () => slugCalls };
-}
-
 /** Reserve an ephemeral port, then release it — the result is closed. */
 async function closedEndpoint(): Promise<string> {
-  const sentinel = createServer();
-  const port = await new Promise<number>((resolve) => {
-    sentinel.listen(0, '127.0.0.1', () =>
-      resolve((sentinel.address() as AddressInfo).port),
-    );
-  });
-  await new Promise<void>((resolve) => sentinel.close(() => resolve()));
-  return `127.0.0.1:${port}`;
+  return `127.0.0.1:${await freePort()}`;
 }
 
 describe('TenantJourney Slice C registration (TKT-049)', () => {
@@ -193,11 +240,7 @@ describe('TenantJourney Slice C registration (TKT-049)', () => {
   afterAll(async () => {
     await liveApp?.close();
     await deadApp?.close();
-    if (core) {
-      await new Promise<void>((resolve) =>
-        core?.server.tryShutdown(() => resolve()),
-      );
-    }
+    await core?.app.close();
   });
 
   describe('registration (adapter resolves + forwards)', () => {

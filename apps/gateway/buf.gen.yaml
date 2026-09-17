@@ -1,17 +1,25 @@
 # buf.gen.yaml (v2): TypeScript codegen from the shared repo-root proto module.
 # Run via `npm run proto:generate` (cwd=apps/gateway) or the `proto-generate`
 # nx target. Local plugin only (ts-proto devDependency, no remote plugins),
-# per the self-hosted posture. Static grpc-js stubs (NOT runtime proto
-# loading): the gateway translates protobuf-internal to REST/OpenAPI-external,
-# so typed message + service clients are generated once and type-checked —
-# no .proto file reads at runtime (TKT-058).
+# per the self-hosted posture. Idiomatic NestJS stubs (TKT-119): ts-proto
+# `nestJs=true` emits Observable `*Client` interfaces, `*Controller`
+# interfaces, and `*ControllerMethods()` decorator factories — no grpc-js
+# service definitions or client impls. Transport is `@nestjs/microservices`
+# (`ClientGrpc` clients, `Transport.GRPC` server) loading these same `.proto`
+# sources at runtime via `@grpc/proto-loader` (the TKT-058 static-only
+# posture is superseded for the gateway transport by user direction; wire
+# contracts are unchanged — no `.proto` edits). `include_imports` keeps the
+# well-known-type helpers (e.g. `Timestamp`) emitted locally so no remote
+# imports are needed. `addGrpcMetadata` types the per-call `Metadata` second
+# argument the thin proxy uses for `x-request-id`/`authorization` forwarding.
 version: v2
 inputs:
   - directory: ../../proto
 plugins:
-  - local: protoc-gen-ts_proto
+  - local: node_modules/ts-proto/protoc-gen-ts_proto
     out: src/proto
+    include_imports: true
     opt:
-      - outputServices=grpc-js
-      - env=node
+      - nestJs=true
+      - addGrpcMetadata=true
       - esModuleInterop=true

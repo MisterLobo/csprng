@@ -1,6 +1,7 @@
 import { ConsoleLogger, HttpException, INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { status } from '@grpc/grpc-js';
+import type { ClientGrpc } from '@nestjs/microservices';
 import { AddressInfo } from 'net';
 import { createServer } from 'node:net';
 import { extractBearerToken } from './jwt-hook';
@@ -248,7 +249,13 @@ describe('TenantJourney bootstrap forward (TKT-080)', () => {
     });
 
     it('unknown journey methods fail closed (no silent misroute)', () => {
-      const backend = new TenantJourneyGrpcBackend();
+      // Dispatch under test never reaches the transport: stub the client.
+      const backend = new TenantJourneyGrpcBackend({
+        getService: () => {
+          throw new Error('transport must not be reached');
+        },
+        getClientByServiceName: () => ({ close: () => undefined }),
+      } as unknown as ClientGrpc);
       try {
         expect(() => backend.invoke('Nope', {}, forwardContext('tok'))).toThrow(
           JourneyBackendError,
