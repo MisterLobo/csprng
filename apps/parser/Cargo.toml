@@ -7,6 +7,15 @@ build = "build.rs"
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# CUDA is OPTIONAL (default off): `cargo build -p parser` always works without
+# a CUDA toolkit. Users with a compatible toolkit enable GPU acceleration with
+# `--features cuda`. The cuda feature forwards to candle-core's cuda feature,
+# which pulls in cudarc — only on native targets (the target-gated section
+# below keeps it out of the wasm graph entirely).
+default = []
+cuda = ["candle-core/cuda"]
+
 [dependencies]
 wasm-bindgen = "0.2"
 serde = { version = "1.0", features = ["derive"] }
@@ -20,6 +29,10 @@ tsify = "0.5.8"
 # The wasm generate loop runs quantized Qwen3 on Device::Cpu from
 # runtime-injected bytes (see Model::load_from_bytes) — the bundle stays KBs.
 # - candle-core (default features = CPU only; memmap2/rayon compile to wasm)
+#   Enriched on native only: the [target.'cfg(not(target_arch =
+#   "wasm32"))'.dependencies] section below adds `features = ["cuda"]` for
+#   GPU acceleration (TKT-106a cuda slice, 2026-09-18). wasm keeps the plain
+#   CPU entry, so the wasm bundle never links cudarc.
 # - candle-transformers (quantized_qwen3 + LogitsProcessor; default = no cuda)
 # - tokenizers (default-features=false + unstable_wasm; the explicit
 #   getrandom/wasm_js row below — not feature unification — is what
@@ -35,8 +48,8 @@ tsify = "0.5.8"
 #   diagnostics (set_once() in the load path) instead of silent traps.
 # License: both are MIT/Apache-2.0, same family as wasm-bindgen — GREEN,
 # no waiver.
-candle-core = "0.11.0"
-candle-transformers = { version = "0.11.0" }
+candle-core = { version = "0.11.0", default-features = false, features = [] }
+candle-transformers = { version = "0.11.0", default-features = false, features = [] }
 candle-wasm-chat-template = { git = "https://github.com/huggingface/candle", version = "0.1.0" }
 tokenizers = { version = "0.23.1", default-features = false, features = ["unstable_wasm"] }
 getrandom = { version = "0.3", default-features = false, features = ["wasm_js"] }
@@ -54,6 +67,12 @@ console_error_panic_hook = "0.1.7"
 #   (No longer called by the parser — the LLM generate loop replaced the
 #   embedding path — but retained gated so the native graph is unchanged.)
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Candle-core CUDA is NOT enabled here by default (TKT-106a, 2026-09-18):
+# the `cuda` feature in [features] above controls it — `cargo build -p parser`
+# works without a CUDA toolkit; `cargo build -p parser --features cuda`
+# enables the GPU path for users with a compatible toolkit. On wasm32 this
+# entry is inactive, so cudarc never compiles into the wasm bundle.
+candle-core = "0.11.0"
 ort = "=2.0.0-rc.13"
 fastembed = { version = "7", features = ["qwen3"] }
 
@@ -72,5 +91,4 @@ web-sys = { version = "0.3", features = ["Window", "WorkerGlobalScope", "Request
 [dev-dependencies]
 wasm-bindgen-test = "0.3"
 
-[features]
-default = []
+

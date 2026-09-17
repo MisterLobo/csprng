@@ -125,7 +125,7 @@ use wasm_bindgen::prelude::*;
 #[cfg(not(target_arch = "wasm32"))]
 static QWEN_GGUF_BYTES: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/include/Qwen3-0.6B-Q4_K_M/Qwen3.5-0.8B-Q4_K_M.gguf"
+    "/include/Qwen3-0.6B-Q4_K_M/Qwen3-0.6B-Q4_K_M.gguf"
 ));
 #[cfg(not(target_arch = "wasm32"))]
 static QWEN_GGUF_TOKENIZER: &[u8] = include_bytes!(concat!(
@@ -259,8 +259,9 @@ impl Model {
     /// * `tokenizer_bytes` — raw `tokenizer.json` bytes (`Uint8Array` in JS).
     /// * `gguf_bytes` — raw quantized-Qwen3 `.gguf` bytes (`Uint8Array`).
     ///
-    /// Pure CPU load on `Device::Cpu`; no network, no threads, no `expect`
-    /// traps — every failure surfaces as a JS-throwable `JsError`.
+    /// Loads on CUDA when a GPU is visible (native only), else CPU; no
+    /// network, no threads, no `expect` traps — every failure surfaces as
+    /// a JS-throwable `JsError`. wasm is always CPU (CUDA is cfg-gated out).
     #[wasm_bindgen]
     pub fn load_from_bytes(tokenizer_bytes: &[u8], gguf_bytes: &[u8]) -> Result<Model, JsError> {
         Self::load_from_bytes_inner(tokenizer_bytes, gguf_bytes).map_err(|e| JsError::new(&e))
@@ -297,8 +298,9 @@ impl Model {
     /// [`EMBEDDING_DIM`], L2-normalized. Hash-based and deterministic —
     /// shape-compatible with MiniLM but NOT semantically equivalent (see
     /// module docs: recalibrate the `0.65` cosine threshold + TKT-106i).
-    /// Runs the quantized Qwen3 generate loop synchronously on
-    /// `Device::Cpu`; call from a Worker so the UI thread never blocks.
+    /// Runs the quantized Qwen3 generate loop synchronously on CUDA when
+    /// available (native), CPU on wasm; call from a Worker so the UI thread
+    /// never blocks.
     /// No network IO on this path.
     #[wasm_bindgen]
     pub fn parse(&mut self, text: &str, max_tokens: Option<usize>) -> Result<Vec<f32>, JsError> {
@@ -425,7 +427,7 @@ impl Model {
         if gguf_bytes.is_empty() {
             return Err("gguf_bytes must not be empty".to_string());
         }
-        let device = Device::Cpu;
+        let device = device();
 
         // Browser-only progress logging: `console_log!` calls the JS
         // `console.log` import, which traps on non-wasm targets, so it stays
@@ -490,7 +492,7 @@ impl Model {
 
         // Single-turn parse: reset KV state so each call is independent.
         self.model.clear_kv_cache();
-        let device = Device::Cpu;
+        let device = device();
 
         let input = Tensor::new(token_ids.as_slice(), &device)
             .map_err(|e| e.to_string())?
@@ -547,6 +549,26 @@ impl Model {
         let envelope = parse_envelope_json(&json)?;
         serde_json::to_string(&envelope).map_err(|e| e.to_string())
     }
+}
+
+/// Compute-device selector for the LLM generate loop (TKT-106a, 2026-09-18).
+///
+/// * `cuda` feature ON, native target: try CUDA, fall back to CPU.
+/// * `cuda` feature OFF (always, on any target): `Device::Cpu`. No cudarc
+///   compilation attempted, so `cargo build -p parser` works without a CUDA
+///   toolkit.
+/// * wasm32: `Device::Cpu` is the only option regardless of features (cudarc
+///   cannot compile to wasm32).
+#[cfg(all(not(target_arch = "wasm32"), feature = "cuda"))]
+fn device() -> Device {
+    Device::new_cuda_if_available().unwrap_or(Device::Cpu)
+}
+
+/// Fallback device selector when the `cuda` feature is NOT enabled (or on
+/// wasm32): always CPU, never attempts CUDA initialization.
+#[cfg(any(target_arch = "wasm32", not(feature = "cuda")))]
+fn device() -> Device {
+    Device::Cpu
 }
 
 /// Resolve the per-call thinking override against the loaded-model default.
