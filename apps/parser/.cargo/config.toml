@@ -1,0 +1,13 @@
+# Mirrors candle-wasm-examples/quant-qwen3/.cargo/config.toml, MINUS the
+# `-C target-feature=+simd128` line (TKT-106a, 2026-09-17): crates.io
+# candle-core 0.11.0's `cpu::simd128` module exports only `CurrentCpu` — the
+# generic bf16/f16 helpers still reference `CurrentCpuBF16`/`CurrentCpuF16`,
+# so enabling simd128 breaks the wasm build (38 errors in cpu/mod.rs).
+# Upstream fixed this at git HEAD (simd128.rs there defines all three types),
+# but this crate pins crates.io 0.11.0, so SIMD stays on the scalar fallback
+# until the candle bump. FOLLOW-UP: re-add `+simd128` with the candle upgrade
+# (README perf numbers 8.7/5.8 tok/s were measured with SIMD on).
+[target.wasm32-unknown-unknown]
+rustflags = [
+    '--cfg', 'getrandom_backend="wasm_js"',
+]

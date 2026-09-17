@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["apps/signal"]
+members = ["apps/signal", "apps/parser"]
 
 [profile.dev]
 opt-level = 0
