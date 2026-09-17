@@ -67,7 +67,7 @@ fastembed = { version = "7", features = ["qwen3"] }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["Window", "Request", "Response"] }
+web-sys = { version = "0.3", features = ["Window", "WorkerGlobalScope", "Request", "Response"] }
 
 [dev-dependencies]
 wasm-bindgen-test = "0.3"

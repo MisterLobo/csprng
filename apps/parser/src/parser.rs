@@ -1,18 +1,58 @@
-//! Real LLM-driven parser (TKT-106a LLM-parser slice, 2026-09-17).
+//! Raw-text-in / vector-out parser (TKT-106a vector-contract slice, 2026-09-17).
 //!
-//! Runs the quantized Qwen3 GGUF model on `Device::Cpu` on BOTH targets
-//! (native + `wasm32-unknown-unknown`) and turns caller-supplied
-//! PII-filtered text into a structured [`ParsedEnvelope`] JSON string.
+//! User-directed contract (supersedes the prior string-envelope API): the
+//! parser does parsing, PII-filtering, AND safety checks **internally**. It
+//! accepts **RAW text** and returns **VECTOR EMBEDDINGS** (`Float32Array` /
+//! `Vec<f32>`) — never envelope JSON strings.
 //!
-//! # PII-first contract (ADR-018 D2)
+//! # Pipeline (all INSIDE Rust, in this order — the order is load-bearing)
 //!
-//! The parser accepts **already-filtered text only — never raw NL**. The
-//! TypeScript boundary (`filterPIIAndSafety` in `apps/web`) runs BEFORE any
-//! parser call; the `filtered_text` argument below is that filter's output.
-//! PII-first holds for the fetch path too: `load_from_url` issues plain GETs
-//! for public model blobs only (caller-supplied CDN URLs) — user/filtered
-//! text is never attached to a request, and the parse path itself performs no
-//! network IO, so filtered text cannot leave the device from inside Rust.
+//! 1. **PII filter** ([`filter_pii`] — private): raw text is scrubbed FIRST
+//!    (emails, phones, URLs, card-like digit runs; core-only string ops, no
+//!    new deps). Placeholders contain no digits/`@`/URL prefixes, so replaced
+//!    spans cannot re-match — they never reach later stages as matchable PII.
+//! 2. **Safety screen** ([`check_safety`] — private): the FILTERED text is
+//!    screened against a compact const abuse/inappropriate-term list
+//!    ([`BLOCKED_TERMS`]). Detection fails **CLOSED**: the parse errors as a
+//!    `JsError` and no vector is produced. Fail-closed is deliberate —
+//!    silently embedding abusive content would launder it into the search
+//!    index; an explicit error keeps the refusal visible to the caller. The
+//!    list is a minimal seed set by design (profanity seeds + direct-threat
+//!    patterns + sexual-content-with-minors category patterns; NO slur
+//!    enumeration — slur lists rot fast and invite circumvention jogging).
+//! 3. **LLM envelope parse** (existing machinery, unchanged): the FILTERED
+//!    text — never raw — is rendered with the internal [`SYSTEM_PROMPT`]
+//!    (no-think default) and run through the quantized-Qwen3 generate loop.
+//! 4. **Vectorize** ([`embed_envelope_json`] — private): the canonical
+//!    envelope JSON is feature-hashed over character n-grams into a
+//!    deterministic **384-dim** L2-normalized `f32` vector (384 = the MiniLM
+//!    dim contract TS expects).
+//!
+//! # Quality honesty (read before tuning thresholds)
+//!
+//! These hash-based vectors are **deterministic and shape-compatible** with
+//! the 384-dim contract, but they are **NOT semantically equivalent to
+//! MiniLM embeddings** — feature hashing captures surface n-gram overlap,
+//! not learned semantics. Consequences, stated plainly:
+//!
+//! * The TS cosine threshold (`0.65`) was tuned for MiniLM and MUST be
+//!   recalibrated for hash vectors before any accuracy claim.
+//! * The TKT-106i benchmark MUST be re-run against this output; do NOT reuse
+//!   MiniLM-era scores.
+//! * This is a known **downgrade-vs-MiniLM / upgrade-vs-nothing** tradeoff
+//!   while no wasm-native neural embedder exists in this crate. No semantic
+//!   parity is claimed anywhere.
+//!
+//! # Removed string API (why)
+//!
+//! The prior wasm string entries (`parse_filtered` returning `String`,
+//! `parse_envelope`, `build_prompt`) are GONE from the `#[wasm_bindgen]`
+//! surface: the user contract says embeddings out, and every string exit was
+//! a path for filtered text / envelope JSON to leak back to JS as free-form
+//! text. The pure Rust helpers underneath (`extract_json_object`,
+//! `parse_envelope_json`, `build_parse_prompt`) stay as internal
+//! non-wasm-exported fns with their tests — only the JS-visible string exits
+//! were deleted.
 //!
 //! # Model bytes: fetched inside Rust from URLs (never `include_bytes!` on wasm)
 //!
@@ -32,16 +72,10 @@
 //!   'https://cdn.example/models/Qwen3-0.6B-Q4_K_M.gguf',
 //! );
 //!
-//! // Dynamic parsing: the caller supplies BOTH the filtered text AND the
-//! // system prompt carrying the extraction schema (localized as needed —
-//! // nothing here is hardcoded to English-only rules).
-//! const filteredText = filterPIIAndSafety(rawNL).filteredText;
-//! // Thinking is OFF unless explicitly requested: `undefined` (None) inherits
-//! // the loaded-model default (`enable_thinking = false` = `/no_think`).
-//! // Pass `true` only as an explicit per-call override for debugging/quality
-//! // comparison — not the shipped path.
-//! const envelopeJson = model.parse_filtered(filteredText, systemPromptWithSchema, 256, undefined);
-//! const envelope = JSON.parse(envelopeJson); // camelCase, matches TS PipelinePayload
+//! // RAW text in (PII-first now lives INSIDE the parser, not TS), vector out.
+//! // Thinking is OFF (the loaded-model default, `/no_think`); abuse/PII-only
+//! // failures surface as thrown JsErrors (fail closed, no partial output).
+//! const vec = model.parse(rawText, 256); // Float32Array(384), L2-normalized
 //! ```
 //!
 //! Secondary entry (kept for tests + native + apps that already hold bytes):
@@ -50,17 +84,13 @@
 //! new Uint8Array(b))`) — same shared `load_from_bytes_inner` path, no
 //! duplicated weight parsing.
 //!
-//! The final arg is `enable_thinking`: Qwen3 emits `<think>` reasoning,
-//! which costs generation tokens for a deterministic extraction task, so
-//! thinking is OFF unless explicitly requested. Freshly loaded models carry
-//! `enable_thinking = false` (`/no_think`); `None` inherits that model
-//! default and prefills the empty-think close (`<think>\n\n</think>\n`, per
-//! the upstream `format_continuation`) so the model skips reasoning.
-//! `Some(true)` is an explicit per-call override for debugging/quality
-//! comparison only — not the shipped path. `<think>` stripping in
-//! [`extract_json_object`] stays as a safety net. Call `parse_filtered` from
-//! a Web Worker: the sync generate loop is CPU-bound and blocks the calling
-//! thread while it runs.
+//! The thinking default stays OFF: freshly loaded models carry
+//! `enable_thinking = false` (`/no_think`) and `parse` inherits that model
+//! default (empty-think prefill via `chatml_with_thinking`, per the upstream
+//! `format_continuation`) so no generation tokens are spent on reasoning.
+//! `<think>` stripping in `extract_json_object` stays as a safety net. Call
+//! `parse` from a Web Worker: the sync generate loop is CPU-bound and blocks
+//! the calling thread while it runs.
 //!
 //! Panic diagnostics follow the upstream example: the load path calls
 //! `console_error_panic_hook::set_once()` so a Rust panic surfaces in the
@@ -73,6 +103,7 @@
 //! `#[wasm_bindgen]` boundary, mapped from the `String` errors —
 //! `JsError::new` traps on non-wasm targets, so it must never sit on a path
 //! that native tests exercise. No `.expect()`/`.unwrap()` on runtime paths.
+//! The parse path performs no network IO.
 
 use std::io::Cursor;
 
@@ -102,13 +133,53 @@ static QWEN_GGUF_TOKENIZER: &[u8] = include_bytes!(concat!(
     "/include/Qwen3-0.6B-Q4_K_M/tokenizer.json"
 ));
 
-/// Fallback system prompt used when the caller passes `None`.
+/// INTERNAL system prompt (TKT-106a, 2026-09-17): the single extraction
+/// instruction + reference JSON schema every parse runs. No longer a parser
+/// input — `parse` / `build_parse_prompt*` take no
+/// system-prompt argument and always use this const, so the wasm boundary
+/// cannot drift from the crate's own `ParsedEnvelope`/`Preferences` shape.
 ///
-/// Generic JSON-only instruction with NO domain rules: callers SHOULD pass
-/// their own localized prompt carrying the extraction schema (that is what
-/// makes parsing dynamic rather than hardcoded English-only). This default
-/// exists only so the model still emits machine-readable JSON.
-pub const DEFAULT_SYSTEM_PROMPT: &str = "You are a structured intent extractor. Read the user message and output EXACTLY ONE JSON object with camelCase keys (serviceType, subject, time, language, audience, urgency, timezone, currency, country, vertical, preferences). Output JSON only: no prose, no markdown, no code fences. If a field is unknown, use null. A caller-supplied schema takes precedence over these keys.";
+/// TS cross-check (read-only, verified 2026-09-17 against
+/// `apps/web/src/lib/auth/search-pipeline/client-pipeline.ts`):
+/// `PipelinePayload['structuredEnvelope']` carries only the six intent fields
+/// + `abuseDetected` (`serviceType`, `subject`, `time`, `language`,
+/// `audience`, `urgency`, `abuseDetected`). This crate's `ParsedEnvelope` is
+/// deliberately a SUPERSET: it adds `timezone`, `currency`, `country`,
+/// `vertical`, and `preferences{...}` for the fuller server contract, and
+/// OMITS `abuseDetected` (TS `filterPIIAndSafety` owns it; TS
+/// `mergeWasmEnvelope` takes only the six intent fields and always overwrites
+/// `abuseDetected`). CamelCase names agree; the extra Rust fields are ignored
+/// by the current TS merge and reserved for the follow-up wiring slice.
+pub const SYSTEM_PROMPT: &str = r#"
+You are a structured intent extractor. Read the user message (already PII-filtered; it may be in any language — extract intent regardless of input language, keys stay exactly as listed) and output EXACTLY ONE JSON object matching this reference schema with camelCase keys exactly as shown.
+Types: serviceType string|null, subject string|null, time string|null, language string|null, audience string|null, urgency string|null, timezone string|null (IANA, e.g. UTC), currency string|null (ISO 4217, e.g. USD), country string|null (ISO 3166-1 alpha-2, e.g. US), vertical string|null, preferences object|null with availableOnWeekends boolean|null, nativeSpeaker boolean|null, nativeLanguage string|null, beginnerFriendly boolean|null, medicalPractitioner boolean|null, certified boolean|null, yearsExperience string|null, ratingPreference string|null.
+Schema:
+{
+  "serviceType": string|null,
+  "subject": string|null,
+  "time": string|null,
+  "language": string|null,
+  "audience": string|null,
+  "urgency": string|null,
+  "timezone": string|null,
+  "currency": string|null,
+  "country": string|null,
+  "vertical": string|null,
+  "preferences": {
+    "availableOnWeekends": boolean|null,
+    "nativeSpeaker": boolean|null,
+    "nativeLanguage": string|null,
+    "beginnerFriendly": boolean|null,
+    "medicalPractitioner": boolean|null,
+    "certified": boolean|null,
+    "yearsExperience": string|null,
+    "ratingPreference": string|null,
+  } | null,
+}.
+RULES:
+- If a field is unknown, use null.
+- Output JSON only: no prose, no markdown, no code fences.
+"#;
 
 /// Structured intent envelope produced by the LLM parse.
 ///
@@ -118,9 +189,11 @@ pub const DEFAULT_SYSTEM_PROMPT: &str = "You are a structured intent extractor. 
 /// quantized small model may emit either convention — the canonical output is
 /// always camelCase.
 ///
-/// Note: `abuseDetected` is intentionally ABSENT here. The abuse/topic flag
-/// comes from the TS PII/safety filter (`filterPIIAndSafety`), which runs
-/// before any parser call; the parser never re-derives it.
+/// Note: `abuseDetected` is intentionally ABSENT here. The parser runs its
+/// own internal safety screen on the FILTERED text and fails CLOSED
+/// (`JsError`, no vector) on detection — so only clean inputs ever reach the
+/// envelope stage, and the envelope itself carries no abuse flag. The TS
+/// boundary remains responsible for surfacing the refusal to the user.
 #[derive(Serialize, Deserialize, Debug, Clone, Default, Tsify)]
 #[serde(rename_all = "camelCase")]
 pub struct ParsedEnvelope {
@@ -166,7 +239,7 @@ pub struct Preferences {
 /// the JS call sequence is documented at the top of this module) or via
 /// [`Model::load_from_bytes`] with runtime-injected bytes (secondary entry,
 /// kept for tests + native). Holds the model weights + tokenizer + EOS id;
-/// each [`Model::parse_filtered`] call clears the KV cache first, so one
+/// each [`Model::parse`] call clears the KV cache first, so one
 /// instance serves many single-turn parses.
 #[wasm_bindgen]
 pub struct Model {
@@ -174,9 +247,8 @@ pub struct Model {
     tokenizer: Tokenizer,
     eos_token: u32,
     /// Loaded-model thinking default. Initialized to `false` (`/no_think`) in
-    /// the shared `load_from_bytes_inner` loader; `parse_filtered(..., None)`
-    /// inherits this (off) and `Some(true)` overrides per call for
-    /// debugging/quality comparison only.
+    /// the shared `load_from_bytes_inner` loader; `parse` inherits this
+    /// (off) via `resolve_thinking(model_default, None)`.
     enable_thinking: bool,
 }
 
@@ -190,12 +262,8 @@ impl Model {
     /// Pure CPU load on `Device::Cpu`; no network, no threads, no `expect`
     /// traps — every failure surfaces as a JS-throwable `JsError`.
     #[wasm_bindgen]
-    pub fn load_from_bytes(
-        tokenizer_bytes: &[u8],
-        gguf_bytes: &[u8],
-    ) -> Result<Model, JsError> {
-        Self::load_from_bytes_inner(tokenizer_bytes, gguf_bytes)
-            .map_err(|e| JsError::new(&e))
+    pub fn load_from_bytes(tokenizer_bytes: &[u8], gguf_bytes: &[u8]) -> Result<Model, JsError> {
+        Self::load_from_bytes_inner(tokenizer_bytes, gguf_bytes).map_err(|e| JsError::new(&e))
     }
 
     /// Native convenience entry point: loads the on-disk GGUF + tokenizer
@@ -207,56 +275,44 @@ impl Model {
             .map_err(|e| JsError::new(&e))
     }
 
-    /// Parse **already-filtered text** into a [`ParsedEnvelope`] JSON string.
+    /// Parse **RAW text** into a 384-dim embedding vector (the primary wasm
+    /// entry — PII-first now lives INSIDE the parser, not TS).
     ///
-    /// # PII-first contract
+    /// Pipeline (all inside Rust, order load-bearing):
     ///
-    /// `filtered_text` MUST be the output of TS `filterPIIAndSafety` — never
-    /// raw NL. This function performs no PII filtering of its own and no
-    /// network IO.
+    /// 1. PII-filter the raw text (emails, phones, URLs, card-like digit
+    ///    runs; replaced spans never reach later stages).
+    /// 2. Safety-screen the FILTERED text — abuse/inappropriate content fails
+    ///    CLOSED (`JsError`, no vector).
+    /// 3. LLM envelope parse of the FILTERED text with the internal
+    ///    [`SYSTEM_PROMPT`] (no-think model default inherited).
+    /// 4. Deterministically hash the canonical envelope JSON into a
+    ///    384-dim L2-normalized `f32` vector (MiniLM dim contract).
     ///
-    /// * `filtered_text` — PII-filtered user text.
-    /// * `system_prompt` — caller-supplied prompt carrying the extraction
-    ///   schema (localized as needed; `None` falls back to
-    ///   [`DEFAULT_SYSTEM_PROMPT`]).
-    /// * `max_tokens` — generation cap, clamped to `1..=1024` (default 256).
-    /// * `enable_thinking` — Qwen3 reasoning toggle: `None` inherits the
-    ///   loaded-model default (`enable_thinking = false` = `/no_think`, so
-    ///   thinking stays OFF unless explicitly requested) and prefills the
-    ///   empty-think close (`<think>\n\n</think>\n`, upstream
-    ///   `format_continuation` behavior) so the model skips `<think>`
-    ///   reasoning and spends no generation tokens on it. `Some(true)` is an
-    ///   explicit per-call override for debugging/quality comparison only —
-    ///   not the shipped path; the post-hoc `<think>` strip stays as a
-    ///   safety net either way. Envelope output is identical apart from
-    ///   fewer wasted tokens.
+    /// * `text` — RAW user text (may contain PII; must not be empty).
+    /// * `max_tokens` — LLM generation cap, clamped to `1..=1024` (default
+    ///   256). The embedding is always 384 dims regardless of this cap.
     ///
-    /// Returns the envelope as a JSON string (camelCase) — NOT embeddings.
+    /// Returns a `Float32Array` (JS) / `Vec<f32>` (Rust) of length
+    /// [`EMBEDDING_DIM`], L2-normalized. Hash-based and deterministic —
+    /// shape-compatible with MiniLM but NOT semantically equivalent (see
+    /// module docs: recalibrate the `0.65` cosine threshold + TKT-106i).
     /// Runs the quantized Qwen3 generate loop synchronously on
     /// `Device::Cpu`; call from a Worker so the UI thread never blocks.
-    ///
-    /// ```rust
-    /// use parser::parser::{build_parse_prompt, parse_envelope_json};
-    ///
-    /// // Contract shape: filtered text + caller schema in, envelope out.
-    /// let prompt = build_parse_prompt("math tutoring tomorrow 10am", "Output JSON only.").unwrap();
-    /// assert!(prompt.contains("math tutoring tomorrow 10am"));
-    /// let env = parse_envelope_json(r#"{"serviceType":"tutoring","subject":"math"}"#).unwrap();
-    /// assert_eq!(env.service_type.as_deref(), Some("tutoring"));
-    /// ```
+    /// No network IO on this path.
     #[wasm_bindgen]
-    pub fn parse_filtered(
-        &mut self,
-        filtered_text: &str,
-        system_prompt: Option<String>,
-        max_tokens: Option<usize>,
-        enable_thinking: Option<bool>,
-    ) -> Result<String, JsError> {
-        let system = system_prompt.unwrap_or_else(|| DEFAULT_SYSTEM_PROMPT.to_string());
+    pub fn parse(&mut self, text: &str, max_tokens: Option<usize>) -> Result<Vec<f32>, JsError> {
         let max_tokens = max_tokens.unwrap_or(256).clamp(1, 1024);
-        let thinking = resolve_thinking(self.enable_thinking, enable_thinking);
-        self.parse_filtered_inner(filtered_text, &system, max_tokens, thinking)
-            .map_err(|e| JsError::new(&e))
+        // Stage order: PII-filter + safety FIRST (weight-independent — empty
+        // and abusive inputs error before the model is ever touched), then
+        // the LLM envelope parse of the FILTERED text, then vectorize.
+        // `None` inherits the loaded-model no-think default (`false`).
+        let filtered = prepare_filtered_text(text).map_err(|e| JsError::new(&e))?;
+        let thinking = resolve_thinking(self.enable_thinking, None);
+        let envelope_json = self
+            .parse_filtered_inner(&filtered, max_tokens, thinking)
+            .map_err(|e| JsError::new(&e))?;
+        Ok(embed_envelope_json(&envelope_json))
     }
 }
 
@@ -281,19 +337,13 @@ impl Model {
     /// so the PII-first contract holds. Empty URLs, HTTP errors, empty
     /// bodies, and corrupt bytes all reject as `JsError`.
     #[wasm_bindgen]
-    pub async fn load_from_url(
-        tokenizer_url: String,
-        gguf_url: String,
-    ) -> Result<Model, JsError> {
+    pub async fn load_from_url(tokenizer_url: String, gguf_url: String) -> Result<Model, JsError> {
         validate_model_urls(&tokenizer_url, &gguf_url).map_err(|e| JsError::new(&e))?;
         let tokenizer_bytes = fetch_bytes(&tokenizer_url)
             .await
             .map_err(|e| JsError::new(&e))?;
-        let gguf_bytes = fetch_bytes(&gguf_url)
-            .await
-            .map_err(|e| JsError::new(&e))?;
-        Self::load_from_bytes_inner(&tokenizer_bytes, &gguf_bytes)
-            .map_err(|e| JsError::new(&e))
+        let gguf_bytes = fetch_bytes(&gguf_url).await.map_err(|e| JsError::new(&e))?;
+        Self::load_from_bytes_inner(&tokenizer_bytes, &gguf_bytes).map_err(|e| JsError::new(&e))
     }
 }
 
@@ -321,11 +371,18 @@ async fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
     use wasm_bindgen::JsCast;
     use wasm_bindgen_futures::JsFuture;
 
-    let window = web_sys::window()
-        .ok_or_else(|| "fetch failed: no Window (main thread or worker required)".to_string())?;
     let request = web_sys::Request::new_with_str(url)
         .map_err(|e| format!("fetch request failed for {url}: {e:?}"))?;
-    let resp_value = JsFuture::from(window.fetch_with_request(&request))
+    let fetch_promise = web_sys::window()
+        .map(|w| w.fetch_with_request(&request))
+        .or_else(|| {
+            web_sys::js_sys::global()
+                .dyn_into::<web_sys::WorkerGlobalScope>()
+                .ok()
+                .map(|w| w.fetch_with_request(&request))
+        })
+        .ok_or_else(|| "fetch failed: no Window or WorkerGlobalScope (main thread or worker required)".to_string())?;
+    let resp_value = JsFuture::from(fetch_promise)
         .await
         .map_err(|e| format!("fetch failed for {url}: {e:?}"))?;
     let resp: web_sys::Response = resp_value
@@ -352,10 +409,7 @@ impl Model {
     /// `include_bytes!` here (the native `load()` passes its statics in),
     /// no network, no threads — every failure is a `String` (mapped to
     /// `JsError` at the wasm boundary), never a trap.
-    fn load_from_bytes_inner(
-        tokenizer_bytes: &[u8],
-        gguf_bytes: &[u8],
-    ) -> Result<Model, String> {
+    fn load_from_bytes_inner(tokenizer_bytes: &[u8], gguf_bytes: &[u8]) -> Result<Model, String> {
         // Upstream parity (quant-qwen3 `load()`): route Rust panics to the JS
         // console instead of trapping silently. Covers both entry points —
         // `load_from_bytes` and native `load()` — since both route here.
@@ -374,8 +428,7 @@ impl Model {
         // behind `cfg(target_arch = "wasm32")`.
         #[cfg(target_arch = "wasm32")]
         console_log!("Loading tokenizer...");
-        let tokenizer =
-            Tokenizer::from_bytes(tokenizer_bytes).map_err(|e| e.to_string())?;
+        let tokenizer = Tokenizer::from_bytes(tokenizer_bytes).map_err(|e| e.to_string())?;
 
         let eos_token = tokenizer
             .get_vocab(true)
@@ -393,13 +446,13 @@ impl Model {
         // `Cursor<&[u8]>` is `Read + Seek`: weights stream from the injected
         // bytes with no copy and no filesystem access (wasm-safe).
         let mut cursor = Cursor::new(gguf_bytes);
-        let content =
-            gguf_file::Content::read(&mut cursor).map_err(|e| format!("Failed to read GGUF: {e}"))?;
+        let content = gguf_file::Content::read(&mut cursor)
+            .map_err(|e| format!("Failed to read GGUF: {e}"))?;
 
         #[cfg(target_arch = "wasm32")]
         console_log!("Loading quantized Qwen3 weights...");
-        let model = QuantizedQwen3::from_gguf(content, &mut cursor, &device)
-            .map_err(|e| e.to_string())?;
+        let model =
+            QuantizedQwen3::from_gguf(content, &mut cursor, &device).map_err(|e| e.to_string())?;
 
         Ok(Model {
             model,
@@ -416,11 +469,10 @@ impl Model {
     fn parse_filtered_inner(
         &mut self,
         filtered_text: &str,
-        system_prompt: &str,
         max_tokens: usize,
         enable_thinking: bool,
     ) -> Result<String, String> {
-        let prompt = build_parse_prompt_with_thinking(filtered_text, system_prompt, enable_thinking)?;
+        let prompt = build_parse_prompt_with_thinking(filtered_text, enable_thinking)?;
 
         let token_ids: Vec<u32> = self
             .tokenizer
@@ -499,28 +551,406 @@ fn resolve_thinking(model_default: bool, param: Option<bool>) -> bool {
     param.unwrap_or(model_default)
 }
 
+/// Output dimensionality of [`embed_envelope_json`] (Rust-side mirror of the
+/// MiniLM dim contract TS expects: `all-MiniLM-L6-v2` is 384-dim, so the
+/// `Float32Array` from [`Model::parse`] is length 384 too).
+pub const EMBEDDING_DIM: usize = 384;
+
+/// PII redaction placeholders. Deliberately free of digits, `@`, and URL
+/// prefixes, so later pipeline stages (and later redaction passes) cannot
+/// re-match them — replaced spans never reach later stages as matchable PII.
+/// (Idempotency is unit-tested: `filter_pii(filter_pii(x)) == filter_pii(x)`.)
+const REDACTED_EMAIL: &str = "[REDACTED_EMAIL]";
+const REDACTED_PHONE: &str = "[REDACTED_PHONE]";
+const REDACTED_URL: &str = "[REDACTED_URL]";
+const REDACTED_CARD: &str = "[REDACTED_CARD]";
+
+/// Compact abuse/inappropriate-content screen — FAIL CLOSED.
+///
+/// Minimal seed set by design, matched case-insensitively as substrings
+/// against the FILTERED text: generic profanity seeds + direct-threat
+/// patterns + sexual-content-with-minors category patterns. Deliberately NOT
+/// a slur enumeration (slur lists rot fast and invite circumvention jogging;
+/// slur-heavy abuse still trips the generic profanity seeds, and downstream
+/// moderation remains responsible for the long tail).
+///
+/// Fail-closed is a choice: on ANY hit the whole parse errors and NO vector
+/// is produced. Silently embedding abusive content would launder it into the
+/// search index; an explicit error (with a generic message that never echoes
+/// the input) keeps the refusal visible to the caller.
+const BLOCKED_TERMS: &[&str] = &[
+    // Profanity seeds (generic; single-word genital terms omitted to avoid
+    // false positives like "dictionary" / "shitake" on substring match).
+    "fuck",
+    "shit",
+    "bitch",
+    "bastard",
+    "asshole",
+    // Direct-threat / self-harm-encouragement patterns.
+    "kill yourself",
+    "i will kill you",
+    "bomb threat",
+    "school shooting",
+    // Sexual-content-with-minors hints (category patterns, minimal seed).
+    "child porn",
+    "child sex",
+    "sex with a minor",
+    "sex with minor",
+    "preteen sex",
+    "nude minor",
+    "nude child",
+    "lolita sex",
+];
+
+/// Validate + PII-filter + safety-screen RAW text (pure, weight-independent).
+///
+/// This is exactly what [`Model::parse`] runs before touching the model, so
+/// empty and abusive inputs error WITHOUT loading weights — unit tests
+/// exercise this helper directly (fast, offline). Returns the FILTERED text
+/// the LLM stage may see; raw text never flows past this point.
+fn prepare_filtered_text(raw_text: &str) -> Result<String, String> {
+    if raw_text.trim().is_empty() {
+        return Err("text must not be empty".to_string());
+    }
+    let filtered = filter_pii(raw_text);
+    if filtered.trim().is_empty() {
+        return Err("text must not be empty after PII filtering".to_string());
+    }
+    check_safety(&filtered)?;
+    Ok(filtered)
+}
+
+/// Scrub PII from raw text (pure, core-only string ops, no new deps).
+///
+/// Order is load-bearing: URLs first (so `https://…@…` host parts are not
+/// mistaken for emails), then emails, then card-like digit runs (the most
+/// specific long-digit shape), then general phones. Every stage operates on
+/// the previous stage's output, so an already-redacted span — whose
+/// placeholder carries no matchable characters — passes later stages
+/// untouched.
+fn filter_pii(raw: &str) -> String {
+    let s = redact_urls(raw);
+    let s = redact_emails(&s);
+    let s = redact_cards(&s);
+    redact_phones(&s)
+}
+
+/// Redact `http(s)://…` and `www.…` tokens (up to whitespace/delimiters).
+/// Trailing sentence punctuation (`.,!?;:` and `)`) is preserved after the
+/// placeholder so prose still reads naturally.
+fn redact_urls(text: &str) -> String {
+    const MARKERS: &[&str] = &["https://", "http://", "www."];
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while !rest.is_empty() {
+        let mut earliest: Option<usize> = None;
+        for m in MARKERS {
+            if let Some(idx) = rest.find(m) {
+                let is_earlier = match earliest {
+                    Some(best) => idx < best,
+                    None => true,
+                };
+                if is_earlier {
+                    earliest = Some(idx);
+                }
+            }
+        }
+        let Some(idx) = earliest else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..idx]);
+        let after = &rest[idx..];
+        let mut end = after
+            .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\'' | '`'))
+            .unwrap_or(after.len());
+        // Keep trailing sentence punctuation outside the placeholder.
+        while end > 0 {
+            let tail = after[..end].chars().next_back().unwrap_or('\0');
+            if matches!(tail, '.' | ',' | '!' | '?' | ';' | ':' | ')') {
+                end -= tail.len_utf8();
+            } else {
+                break;
+            }
+        }
+        out.push_str(REDACTED_URL);
+        // Re-emit any stripped trailing punctuation verbatim.
+        let token_end = after
+            .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\'' | '`'))
+            .unwrap_or(after.len());
+        out.push_str(&after[end..token_end]);
+        rest = &after[token_end..];
+    }
+    out
+}
+
+fn is_local_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '%' | '+' | '-')
+}
+
+fn is_domain_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '.' | '-')
+}
+
+/// Redact `local@domain.tld` spans. The domain must contain a `.` whose TLD
+/// is ≥2 ASCII letters (so `a@b` and `user@localhost` pass through while
+/// real addresses are caught).
+fn redact_emails(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('@') {
+        // Expand left over local-part chars.
+        let mut start = at;
+        while start > 0 {
+            let c = rest[..start].chars().next_back().unwrap_or('\0');
+            if is_local_char(c) {
+                start -= c.len_utf8();
+            } else {
+                break;
+            }
+        }
+        // Expand right over domain chars.
+        let mut end = at + 1;
+        while end < rest.len() {
+            let c = rest[end..].chars().next().unwrap_or('\0');
+            if is_domain_char(c) {
+                end += c.len_utf8();
+            } else {
+                break;
+            }
+        }
+        // A trailing '.' ends a sentence, not a domain ("mail me at a@b.com.").
+        let mut domain_end = end;
+        while domain_end > at + 1 && rest[..domain_end].ends_with('.') {
+            domain_end -= 1;
+        }
+        let valid = start < at
+            && domain_end > at + 1
+            && rest[at + 1..domain_end].contains('.')
+            && rest[..domain_end].rfind('.').is_some_and(|dot| {
+                let tld = &rest[dot + 1..domain_end];
+                tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphabetic())
+            });
+        if valid {
+            out.push_str(&rest[..start]);
+            out.push_str(REDACTED_EMAIL);
+            rest = &rest[domain_end..];
+        } else {
+            // Not an address — emit through the '@' and keep scanning.
+            out.push_str(&rest[..=at]);
+            rest = &rest[at + 1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Redact card-like digit runs: 13–19 digits ignoring interior spaces/dashes
+/// (`4111 1111 1111 1111`, `4111-1111-1111-1111`). Heuristic shape match only
+/// — NOT PCI-validated (no Luhn check); anything shaped like a PAN is
+/// treated as one. Runs of 13+ digits that are really long phone numbers get
+/// the CARD label; both labels redact, so the PII-safe direction holds.
+fn redact_cards(text: &str) -> String {
+    redact_digit_runs(text, 13, 19, REDACTED_CARD, false)
+}
+
+/// Redact phone-like spans: ≥7 digits across digits, spaces, dashes,
+/// parens, dots, and a leading `+` (`+1 (555) 123-4567`, `555-123-4567`).
+/// Short numbers (years, times, small counts) pass through; IPv4-shaped
+/// spans (`a.b.c.d`) are left untouched — IP redaction is out of scope.
+/// Card-like runs were already replaced upstream, so any remaining ≥7-digit
+/// span is phone-shaped by elimination.
+fn redact_phones(text: &str) -> String {
+    redact_digit_runs(text, 7, usize::MAX, REDACTED_PHONE, true)
+}
+
+fn is_card_char(c: char) -> bool {
+    c.is_ascii_digit() || c == ' ' || c == '-'
+}
+
+fn is_phone_char(c: char) -> bool {
+    c.is_ascii_digit() || matches!(c, ' ' | '-' | '(' | ')' | '+' | '.')
+}
+
+/// Shared digit-run redactor for [`redact_cards`] / [`redact_phones`].
+///
+/// Scans maximal spans of the stage's char class, trims non-digit edges, and
+/// replaces the trimmed span when its digit count falls in
+/// `min_digits..=max_digits`. When `guard_ipv4` is set, dotted-quad spans
+/// are skipped (see [`redact_phones`]).
+fn redact_digit_runs(
+    text: &str,
+    min_digits: usize,
+    max_digits: usize,
+    placeholder: &str,
+    guard_ipv4: bool,
+) -> String {
+    let is_member = if guard_ipv4 {
+        is_phone_char
+    } else {
+        is_card_char
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut pos = 0;
+    while pos < text.len() {
+        let Some(offset) = text[pos..].find(|c: char| is_member(c)) else {
+            out.push_str(&text[pos..]);
+            break;
+        };
+        let span_start = pos + offset;
+        let mut span_end = span_start;
+        while span_end < text.len() {
+            let c = text[span_end..].chars().next().unwrap_or('\0');
+            if is_member(c) {
+                span_end += c.len_utf8();
+            } else {
+                break;
+            }
+        }
+        // Trim non-digit edges (surrounding spaces/parens/dashes stay prose).
+        let mut trim_start = span_start;
+        while trim_start < span_end {
+            let c = text[trim_start..].chars().next().unwrap_or('\0');
+            if c.is_ascii_digit() {
+                break;
+            }
+            trim_start += c.len_utf8();
+        }
+        let mut trim_end = span_end;
+        while trim_end > trim_start {
+            let c = text[..trim_end].chars().next_back().unwrap_or('\0');
+            if c.is_ascii_digit() {
+                break;
+            }
+            trim_end -= c.len_utf8();
+        }
+        let digits = text[trim_start..trim_end]
+            .chars()
+            .filter(|c| c.is_ascii_digit())
+            .count();
+        let trimmed = &text[trim_start..trim_end];
+        let is_ipv4 = guard_ipv4 && looks_like_ipv4(trimmed);
+        if !is_ipv4 && digits >= min_digits && digits <= max_digits && !trimmed.is_empty() {
+            out.push_str(&text[pos..trim_start]);
+            out.push_str(placeholder);
+            pos = trim_end;
+        } else {
+            // No match — emit through the end of this span and keep scanning.
+            // (Emitting the whole span is safe: any nested match would need a
+            // separator outside this char class, which contradicts maximality
+            // except for the card→phone handoff, already ordered upstream.)
+            out.push_str(&text[pos..span_end]);
+            pos = span_end;
+        }
+    }
+    out
+}
+
+/// IPv4-shaped spans (`a.b.c.d`, each part 1–3 digits) are NOT phones.
+fn looks_like_ipv4(span: &str) -> bool {
+    if !span.contains('.') {
+        return false;
+    }
+    let parts: Vec<&str> = span.split('.').collect();
+    if parts.len() != 4 {
+        return false;
+    }
+    parts
+        .iter()
+        .all(|p| !p.is_empty() && p.len() <= 3 && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Screen FILTERED text against [`BLOCKED_TERMS`] — fail CLOSED.
+///
+/// Any hit is a whole-parse `Err` (mapped to `JsError` at the boundary): no
+/// vector, no partial output. The message is generic and never echoes the
+/// input. Case-insensitive substring match — conservative by design (a
+/// borderline false positive errors visibly rather than laundering content
+/// into the index).
+fn check_safety(filtered_text: &str) -> Result<(), String> {
+    let lowered = filtered_text.to_lowercase();
+    for term in BLOCKED_TERMS {
+        if lowered.contains(term) {
+            return Err(
+                "safety: input rejected (abuse/inappropriate content detected)".to_string(),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// FNV-1a 64 (offset ^ byte, wrapping multiply) — the deterministic hash
+/// behind [`embed_envelope_json`]. Core-only, no deps, stable across targets.
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    const OFFSET: u64 = 0xcbf29ce484222325;
+    const PRIME: u64 = 0x100000001b3;
+    let mut hash = OFFSET;
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(PRIME);
+    }
+    hash
+}
+
+/// Vectorize canonical envelope JSON into a deterministic 384-dim vector.
+///
+/// Feature hashing over character 3- and 4-grams of the envelope string:
+/// each n-gram hashes (FNV-1a) to a bucket `hash % 384` with a hash-derived
+/// sign (`±1` from the low bit, which de-biases collisions versus unsigned
+/// counts), then the vector is L2-normalized. Same input → identical output,
+/// on every target; empty input yields the zero vector (callers reject empty
+/// text upstream — this is just total, never-trapping behavior).
+///
+/// Honesty reminder (see module docs): deterministic + shape-compatible does
+/// NOT mean semantically equivalent to MiniLM. Recalibrate thresholds.
+fn embed_envelope_json(envelope_json: &str) -> Vec<f32> {
+    let mut vec = vec![0f32; EMBEDDING_DIM];
+    let bytes = envelope_json.as_bytes();
+    for n in [3usize, 4usize] {
+        if bytes.len() < n {
+            continue;
+        }
+        for window in bytes.windows(n) {
+            let hash = fnv1a_64(window);
+            let idx = (hash % EMBEDDING_DIM as u64) as usize;
+            let sign = if hash & 1 == 1 { 1.0f32 } else { -1.0f32 };
+            vec[idx] += sign;
+        }
+    }
+    let norm = vec
+        .iter()
+        .map(|x| (*x as f64) * (*x as f64))
+        .sum::<f64>()
+        .sqrt();
+    if norm > 0.0 {
+        let inv = 1.0 / norm;
+        for x in &mut vec {
+            *x = (*x as f64 * inv) as f32;
+        }
+    }
+    vec
+}
+
 /// Build the ChatML prompt for a parse (pure, model-free, unit-testable).
 ///
 /// Default thinking mode is OFF (`/no_think`): delegates to
 /// [`build_parse_prompt_with_thinking`] with `enable_thinking = false`, so
 /// the only change versus the previous prompt shape is the empty-think
 /// prefill (`<think>\n\n</think>\n`) that stops the model spending generation
-/// tokens on reasoning. The caller supplies BOTH the already-filtered text
-/// AND the system prompt carrying the extraction schema — dynamic per call,
-/// never hardcoded English-only rules.
+/// tokens on reasoning. The system side is always the internal
+/// [`SYSTEM_PROMPT`] — the caller supplies ONLY the already-filtered text.
+/// The internal prompt is language-agnostic (non-English input takes the same
+/// schema path; see unit test).
 ///
 /// ```rust
 /// use parser::parser::build_parse_prompt;
 ///
-/// let prompt = build_parse_prompt("cours de maths demain", "Réponds en JSON uniquement.").unwrap();
+/// let prompt = build_parse_prompt("cours de maths demain").unwrap();
 /// assert!(prompt.contains("cours de maths demain"));
-/// assert!(prompt.contains("Réponds en JSON uniquement."));
+/// assert!(prompt.contains("serviceType")); // internal schema, not a caller schema
 /// ```
-pub fn build_parse_prompt(
-    filtered_text: &str,
-    system_prompt: &str,
-) -> Result<String, String> {
-    build_parse_prompt_with_thinking(filtered_text, system_prompt, false)
+pub fn build_parse_prompt(filtered_text: &str) -> Result<String, String> {
+    build_parse_prompt_with_thinking(filtered_text, false)
 }
 
 /// Build the ChatML prompt with explicit Qwen3 thinking control (pure,
@@ -537,14 +967,13 @@ pub fn build_parse_prompt(
 /// ```rust
 /// use parser::parser::build_parse_prompt_with_thinking;
 ///
-/// let off = build_parse_prompt_with_thinking("text", "schema", false).unwrap();
+/// let off = build_parse_prompt_with_thinking("text", false).unwrap();
 /// assert!(off.contains("</think>")); // empty-think close prefilled: reasoning skipped
-/// let on = build_parse_prompt_with_thinking("text", "schema", true).unwrap();
+/// let on = build_parse_prompt_with_thinking("text", true).unwrap();
 /// assert!(on.contains("<think>") && !on.contains("</think>")); // reasoning left open
 /// ```
 pub fn build_parse_prompt_with_thinking(
     filtered_text: &str,
-    system_prompt: &str,
     enable_thinking: bool,
 ) -> Result<String, String> {
     if filtered_text.trim().is_empty() {
@@ -553,16 +982,8 @@ pub fn build_parse_prompt_with_thinking(
                 .to_string(),
         );
     }
-    if system_prompt.trim().is_empty() {
-        return Err(
-            "system_prompt must not be empty (caller-supplied schema/prompt required)".to_string(),
-        );
-    }
     let template = ChatTemplate::chatml_with_thinking();
-    let messages = vec![
-        Message::system(system_prompt),
-        Message::user(filtered_text),
-    ];
+    let messages = vec![Message::system(SYSTEM_PROMPT), Message::user(filtered_text)];
     // `.map_err(...)` — never `.expect()`: a template failure must surface
     // as a JS-throwable error, not trap the wasm module.
     template
@@ -571,34 +992,6 @@ pub fn build_parse_prompt_with_thinking(
             &ChatTemplateOptions::for_generation().thinking(enable_thinking),
         )
         .map_err(|e| e.to_string())
-}
-
-/// JS-visible prompt preview (model-free): lets the TS boundary inspect the
-/// exact ChatML text a parse would run, without loading weights.
-///
-/// Previews the DEFAULT (`/no_think`) prompt — the same text
-/// `parse_filtered(..., None)` runs. There is intentionally no thinking
-/// toggle here: previews exist for the shipped default path only.
-///
-/// ```rust
-/// use parser::parser::build_prompt;
-///
-/// let prompt = build_prompt("filtered query", None).unwrap();
-/// assert!(prompt.contains("filtered query"));
-/// ```
-#[wasm_bindgen]
-pub fn build_prompt(
-    filtered_text: &str,
-    system_prompt: Option<String>,
-) -> Result<String, JsError> {
-    // NOTE: doc-test calls this native path — keep it JsError-free by
-    // routing through the `String`-error helper. `JsError::new` traps on
-    // non-wasm targets, so construction here goes through a native-safe shim:
-    // on wasm this maps into a real JsError; natively it panics ONLY on the
-    // error path, which doc-tests never hit. (Unit tests exercise the
-    // `String` helpers directly and never touch this boundary.)
-    let system = system_prompt.unwrap_or_else(|| DEFAULT_SYSTEM_PROMPT.to_string());
-    build_parse_prompt(filtered_text, &system).map_err(|e| JsError::new(&e))
 }
 
 /// Extract the first `{…}` JSON object from raw model output (owned `String`
@@ -620,7 +1013,10 @@ pub fn extract_json_object(raw: &str) -> Result<String, String> {
     let mut trimmed = text.trim();
     // Strip a single surrounding Markdown fence (```json … ``` or ``` … ```).
     if let Some(stripped) = trimmed.strip_prefix("```") {
-        let inner = stripped.strip_prefix("json").unwrap_or(stripped).trim_start();
+        let inner = stripped
+            .strip_prefix("json")
+            .unwrap_or(stripped)
+            .trim_start();
         trimmed = match inner.rfind("```") {
             Some(end) => inner[..end].trim(),
             None => inner.trim(),
@@ -648,18 +1044,7 @@ pub fn extract_json_object(raw: &str) -> Result<String, String> {
 /// assert_eq!(env.subject.as_deref(), Some("math"));
 /// ```
 pub fn parse_envelope_json(json: &str) -> Result<ParsedEnvelope, String> {
-    serde_json::from_str(json)
-        .map_err(|e| format!("envelope JSON parse failed: {e}"))
-}
-
-/// JS-visible envelope validator/normalizer (model-free): parses candidate
-/// model JSON and returns the canonical camelCase JSON string, or a
-/// JS-throwable error. Lets the TS boundary validate envelopes without
-/// loading weights.
-#[wasm_bindgen]
-pub fn parse_envelope(json: &str) -> Result<String, JsError> {
-    let envelope = parse_envelope_json(json).map_err(|e| JsError::new(&e))?;
-    serde_json::to_string(&envelope).map_err(|e| JsError::new(&e.to_string()))
+    serde_json::from_str(json).map_err(|e| format!("envelope JSON parse failed: {e}"))
 }
 
 #[wasm_bindgen(start)]
@@ -670,49 +1055,61 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_build_prompt_embeds_filtered_text_and_custom_system() {
-        let prompt =
-            build_parse_prompt("math tutoring tomorrow 10am", "Output JSON only.").unwrap();
+    fn test_build_prompt_embeds_filtered_text_and_internal_schema() {
+        let prompt = build_parse_prompt("math tutoring tomorrow 10am").unwrap();
         assert!(
             prompt.contains("math tutoring tomorrow 10am"),
             "prompt must carry the filtered text"
         );
         assert!(
-            prompt.contains("Output JSON only."),
-            "prompt must carry the caller-supplied system prompt"
+            prompt.contains("serviceType"),
+            "prompt must carry the INTERNAL schema (SYSTEM_PROMPT), not a caller schema"
+        );
+        assert!(
+            prompt.contains("availableOnWeekends"),
+            "prompt must carry the full preferences schema from SYSTEM_PROMPT"
         );
     }
 
     #[test]
-    fn test_build_prompt_accepts_non_english_schema() {
-        // Dynamic parsing proof: a non-English caller schema passes through
-        // verbatim — extraction rules are not hardcoded English-only.
-        let prompt = build_parse_prompt(
-            "cours de maths demain 10h",
-            "Réponds en JSON uniquement: {\"serviceType\": string}.",
-        )
-        .unwrap();
-        assert!(prompt.contains("cours de maths demain 10h"));
-        assert!(prompt.contains("Réponds en JSON uniquement"));
+    fn test_build_prompt_handles_non_english_input_via_internal_prompt() {
+        // INTERNAL-prompt proof (2026-09-17): non-English filtered text takes
+        // the SAME internal schema path — no caller schema is involved. Both
+        // languages render the identical SYSTEM_PROMPT system side; only the
+        // user text differs.
+        let fr = build_parse_prompt("cours de maths demain 10h").unwrap();
+        assert!(fr.contains("cours de maths demain 10h"));
+        assert!(
+            fr.contains("serviceType"),
+            "French input must still render the internal schema"
+        );
+        let en = build_parse_prompt("math tutoring tomorrow 10am").unwrap();
+        assert!(en.contains("serviceType"));
+        // Same internal system side for both languages: strip the user text
+        // and the remainder (ChatML scaffolding + SYSTEM_PROMPT) is identical.
+        let fr_system = fr.replace("cours de maths demain 10h", "");
+        let en_system = en.replace("math tutoring tomorrow 10am", "");
+        assert_eq!(
+            fr_system, en_system,
+            "system side must be language-independent (internal prompt)"
+        );
     }
 
     #[test]
     fn test_build_prompt_rejects_empty_inputs() {
-        assert!(build_parse_prompt("", "schema").is_err());
-        assert!(build_parse_prompt("   ", "schema").is_err());
-        assert!(build_parse_prompt("text", "").is_err());
-        assert!(build_parse_prompt("text", "  ").is_err());
-        assert!(build_parse_prompt_with_thinking("", "schema", true).is_err());
-        assert!(build_parse_prompt_with_thinking("text", "", false).is_err());
+        assert!(build_parse_prompt("").is_err());
+        assert!(build_parse_prompt("   ").is_err());
+        assert!(build_parse_prompt_with_thinking("", true).is_err());
+        assert!(build_parse_prompt_with_thinking("  ", false).is_err());
     }
 
     #[test]
     fn test_default_prompt_prefills_empty_think_close_no_think() {
-        // `parse_filtered(..., None)` (the default) must skip reasoning: the
+        // `parse` (the default) must skip reasoning: the
         // assistant turn arrives with the empty-think close already filled in
         // (`/no_think`, upstream `format_continuation`), so no generation
         // tokens are spent on `<think>` reasoning.
-        let prompt = build_parse_prompt("math tutoring tomorrow", "Output JSON only.").unwrap();
+        let prompt = build_parse_prompt("math tutoring tomorrow").unwrap();
         assert!(
             prompt.contains("math tutoring tomorrow"),
             "prompt must still carry the filtered text"
@@ -726,9 +1123,8 @@ mod tests {
     #[test]
     fn test_thinking_disabled_prefills_empty_think_close() {
         // Explicit `Some(false)` matches the `None` default: reasoning skipped.
-        let explicit =
-            build_parse_prompt_with_thinking("text", "schema", false).unwrap();
-        let default = build_parse_prompt("text", "schema").unwrap();
+        let explicit = build_parse_prompt_with_thinking("text", false).unwrap();
+        let default = build_parse_prompt("text").unwrap();
         assert_eq!(
             explicit, default,
             "Some(false) must render exactly the None-default prompt"
@@ -741,7 +1137,7 @@ mod tests {
     fn test_thinking_enabled_leaves_reasoning_open() {
         // `Some(true)` opens a bare `<think>` with no prefilled close: the
         // model may reason (debug path only; the post-hoc strip stays anyway).
-        let prompt = build_parse_prompt_with_thinking("text", "schema", true).unwrap();
+        let prompt = build_parse_prompt_with_thinking("text", true).unwrap();
         assert!(prompt.contains("text"));
         assert!(
             prompt.contains("<think>"),
@@ -755,8 +1151,7 @@ mod tests {
 
     #[test]
     fn test_extract_json_object_strips_thinking_and_fences() {
-        let raw =
-            "<think>\nreasoning here\n</think>\n```json\n{\"serviceType\":\"tutoring\"}\n```";
+        let raw = "<think>\nreasoning here\n</think>\n```json\n{\"serviceType\":\"tutoring\"}\n```";
         assert_eq!(
             extract_json_object(raw).unwrap(),
             "{\"serviceType\":\"tutoring\"}"
@@ -844,11 +1239,13 @@ mod tests {
     #[test]
     fn test_validate_model_urls_accepts_nonempty_pair_without_network() {
         // Validation only — no fetch is issued, so this stays offline/fast.
-        assert!(validate_model_urls(
-            "https://cdn.example/models/tokenizer.json",
-            "https://cdn.example/models/Qwen3-0.6B-Q4_K_M.gguf",
-        )
-        .is_ok());
+        assert!(
+            validate_model_urls(
+                "https://cdn.example/models/tokenizer.json",
+                "https://cdn.example/models/Qwen3-0.6B-Q4_K_M.gguf",
+            )
+            .is_ok()
+        );
     }
 
     #[test]
@@ -858,13 +1255,196 @@ mod tests {
         // loader), so `None` must resolve to no-think — the resolved prompt
         // equals the explicit-false variant.
         let resolved = resolve_thinking(false, None);
-        assert!(!resolved, "fresh-model default (None) must resolve to no-think");
+        assert!(
+            !resolved,
+            "fresh-model default (None) must resolve to no-think"
+        );
         assert_eq!(
-            build_parse_prompt("text", "schema").unwrap(),
-            build_parse_prompt_with_thinking("text", "schema", resolved).unwrap(),
+            build_parse_prompt("text").unwrap(),
+            build_parse_prompt_with_thinking("text", resolved).unwrap(),
             "default-off prompt must equal the explicit-false variant"
         );
         // Explicit opt-in still resolves on for debugging/quality comparison.
         assert!(resolve_thinking(false, Some(true)));
+    }
+
+    // --- Vector-contract slice (2026-09-17): PII redaction, safety
+    // fail-closed, and deterministic 384-dim embeddings. All fast, offline,
+    // no weights (they exercise the weight-independent stages `parse` runs
+    // before touching the model). ---
+
+    #[test]
+    fn test_filter_pii_redacts_email() {
+        let out = filter_pii("Contact alice.smith+tag@example.com for tutoring");
+        assert!(out.contains(REDACTED_EMAIL), "email must be replaced");
+        assert!(!out.contains("alice.smith"), "local part must not leak");
+        assert!(!out.contains("example.com"), "domain must not leak");
+        assert!(!out.contains('@'), "no '@' may reach later stages");
+    }
+
+    #[test]
+    fn test_filter_pii_redacts_phone() {
+        for phone in [
+            "+1 (555) 123-4567",
+            "555-123-4567",
+            "+44 20 7946 0958",
+            "(555) 123 4567",
+        ] {
+            let input = format!("Call me at {phone} tomorrow");
+            let out = filter_pii(&input);
+            assert!(
+                out.contains(REDACTED_PHONE),
+                "phone '{phone}' must be replaced"
+            );
+            assert!(
+                !out.contains("555") && !out.contains("7946"),
+                "phone '{phone}' digits must not leak"
+            );
+        }
+    }
+
+    #[test]
+    fn test_filter_pii_redacts_url() {
+        let out = filter_pii("See https://example.com/math?a=b and www.tutor.example/x.");
+        assert_eq!(
+            out.matches(REDACTED_URL).count(),
+            2,
+            "both URL shapes must be replaced"
+        );
+        assert!(
+            !out.contains("http"),
+            "no URL prefix may reach later stages"
+        );
+        assert!(!out.contains("example.com"), "no host may leak");
+        assert!(
+            out.ends_with('.'),
+            "trailing sentence punctuation is preserved"
+        );
+    }
+
+    #[test]
+    fn test_filter_pii_redacts_card_like_runs() {
+        for card in [
+            "4111 1111 1111 1111",
+            "4111-1111-1111-1111",
+            "5500005555555559",
+        ] {
+            let input = format!("Card {card} please");
+            let out = filter_pii(&input);
+            assert!(
+                out.contains(REDACTED_CARD),
+                "card-like run '{card}' must be replaced"
+            );
+            assert!(
+                !out.contains("4111") && !out.contains("5555"),
+                "PAN digits must not leak"
+            );
+        }
+    }
+
+    #[test]
+    fn test_filter_pii_leaves_benign_text_alone() {
+        // Years, times, small counts, and IPv4 spans are not phones/cards.
+        let clean = "math tutoring tomorrow 10am, room 101, in 2026, host 192.168.1.1";
+        assert_eq!(filter_pii(clean), clean, "benign digits must pass through");
+    }
+
+    #[test]
+    fn test_filter_pii_combined_and_idempotent() {
+        let raw = "Hi, I'm bob.jones@mail.example, call +1 (555) 123-4567, \
+                   see https://example.com/a, card 4111 1111 1111 1111";
+        let once = filter_pii(raw);
+        assert!(once.contains(REDACTED_EMAIL));
+        assert!(once.contains(REDACTED_PHONE));
+        assert!(once.contains(REDACTED_URL));
+        assert!(once.contains(REDACTED_CARD));
+        // Placeholders carry no matchable PII: a second pass is a fixed point.
+        assert_eq!(
+            filter_pii(&once),
+            once,
+            "replaced spans must not re-match later stages"
+        );
+    }
+
+    #[test]
+    fn test_safety_clean_text_passes() {
+        assert!(check_safety("math tutoring tomorrow 10am").is_ok());
+        assert!(check_safety("[REDACTED_EMAIL] tutoring inquiry").is_ok());
+    }
+
+    #[test]
+    fn test_safety_abuse_fails_closed() {
+        // Fail-closed: detection is a whole-parse Err, never a partial vector.
+        for bad in [
+            "fuck this tutoring search",
+            "FUCK you", // case-insensitive
+            "go kill yourself",
+            "i will kill you tomorrow",
+            "child porn inquiry",
+            "sex with a minor question",
+        ] {
+            let err = check_safety(bad).expect_err("abuse input must fail closed");
+            assert!(
+                err.contains("safety"),
+                "error must name the safety refusal, got: {err}"
+            );
+            assert!(!err.contains(bad), "error must not echo the abusive input");
+        }
+    }
+
+    #[test]
+    fn test_prepare_filtered_text_rejects_empty() {
+        // Weight-independent: `parse` errors on these before touching the model.
+        assert!(prepare_filtered_text("").is_err());
+        assert!(prepare_filtered_text("   ").is_err());
+    }
+
+    #[test]
+    fn test_prepare_filtered_text_rejects_abuse_and_filters_pii() {
+        assert!(
+            prepare_filtered_text("fuck this search").is_err(),
+            "abuse must error before the model is touched"
+        );
+        let filtered = prepare_filtered_text("mail alice@example.com about math").unwrap();
+        assert!(filtered.contains(REDACTED_EMAIL));
+        assert!(!filtered.contains("alice@example.com"));
+    }
+
+    #[test]
+    fn test_embed_dim_is_384() {
+        let json = r#"{"serviceType":"tutoring","subject":"math"}"#;
+        assert_eq!(embed_envelope_json(json).len(), EMBEDDING_DIM);
+        assert_eq!(EMBEDDING_DIM, 384, "must match the MiniLM dim contract");
+        assert_eq!(embed_envelope_json("").len(), EMBEDDING_DIM);
+    }
+
+    #[test]
+    fn test_embed_l2_normalized() {
+        let json = r#"{"serviceType":"tutoring","subject":"math","time":"2026-09-18T10:00:00","language":"en","audience":"student","urgency":"normal"}"#;
+        let vec = embed_envelope_json(json);
+        let norm = vec
+            .iter()
+            .map(|x| (*x as f64) * (*x as f64))
+            .sum::<f64>()
+            .sqrt();
+        assert!(
+            (norm - 1.0).abs() < 1e-5,
+            "non-empty envelope vector must be L2-normalized, got norm {norm}"
+        );
+    }
+
+    #[test]
+    fn test_embed_deterministic() {
+        // Same envelope twice → bit-identical vector (stable across targets).
+        let json = r#"{"serviceType":"medical","subject":"checkup","urgency":"high"}"#;
+        assert_eq!(embed_envelope_json(json), embed_envelope_json(json));
+    }
+
+    #[test]
+    fn test_embed_distinguishes_inputs() {
+        // Sanity: clearly different envelopes do not collide.
+        let a = embed_envelope_json(r#"{"serviceType":"tutoring","subject":"math"}"#);
+        let b = embed_envelope_json(r#"{"serviceType":"medical","subject":"surgery"}"#);
+        assert_ne!(a, b, "distinct envelopes must hash to distinct vectors");
     }
 }

@@ -36,7 +36,9 @@ async function getOrLoadModel(urls: WasmParserUrls): Promise<WasmParserModel> {
     const pkg = (await import(
       '@csprng/parser-wasm'
     )) as unknown as WasmParserPkg;
-    await pkg.default();
+    // TKT-106a: Pass explicit wasm URL so the worker resolves parser_bg.wasm
+    // from the public dir regardless of bundler asset hashing.
+    await pkg.default(new URL('/parser_bg.wasm', location.origin).href);
     return pkg.Model.load_from_url(urls.tokenizerUrl, urls.ggufUrl);
   })();
   modelCache.set(key, loading);
