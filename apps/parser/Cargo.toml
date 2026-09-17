@@ -1,0 +1,43 @@
+[package]
+name = "parser"
+version = "0.1.0"
+edition = "2024"
+build = "build.rs"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+wasm-bindgen = "0.2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tracing = "0.1"
+tsify = "0.5.8"
+
+# Native-only stack (TKT-106a compilation-only slice, 2026-09-17): none of
+# these compile for wasm32-unknown-unknown, so they are target-gated out of
+# the wasm unit graph entirely (their build scripts — e.g. ort-sys prebuilt
+# fetch, openssl-sys via ureq/native-tls — then never run for wasm):
+# - ort (=2.0.0-rc.13): native ONNX Runtime dylib; ort-sys build-dep pulls
+#   ureq -> native-tls -> openssl-sys, which cannot cross-compile to wasm32
+#   (verified: `cargo tree -i openssl-sys` roots at ort-sys + hf-hub).
+# - fastembed[qwen3]: tokio + hf-hub network download + ort; all native-only.
+# - candle-core / candle-transformers: native GGUF quantized-Qwen3 weights.
+# - candle-wasm-chat-template: only used for stub prompt formatting (native).
+# - tokenizers: only consumed by native Model::load; wasm has no model bytes
+#   yet (include_bytes! blob is cfg'd out), so no tokenizer is needed there.
+#   (Re-enabling tokenizers on wasm via `unstable_wasm` is a follow-up for
+#   when fetch-injected model bytes land — not this slice.)
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ort = "=2.0.0-rc.13"
+fastembed = { version = "7", features = ["qwen3"] }
+candle-core = "0.11.0"
+candle-transformers = { version = "0.11.0" }
+candle-wasm-chat-template = { git = "https://github.com/huggingface/candle", version = "0.1.0" }
+tokenizers = { version = "0.23.1", default-features = false, features = ["unstable_wasm"] }
+
+[dev-dependencies]
+wasm-bindgen-test = "0.3"
+
+[features]
+default = []

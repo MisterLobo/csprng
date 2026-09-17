@@ -1,0 +1,4 @@
+target/
+pkg/
+include/
+.fastembed_cache/
