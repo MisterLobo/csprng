@@ -11,24 +11,6 @@
  * server-side use (not used directly by the browser client).
  */
 
-/** Convert standard base64 (+/=/padding) → base64url (-/_) with no padding,
- *  because the `@serenity-kit/opaque` WASM module uses base64url for all
- *  byte payload inputs (registrationResponse, loginResponse, etc.). */
-function toBase64Url(s: string): string {
-  return s.replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
-}
-
-/** Convert base64url (-/_) → standard base64 (+/=/padding) so the gateway's
- *  strict `decodeBase64Field` (standard base64 regex) accepts it. */
-function toBase64(s: string): string {
-  const normalized = s.replace(/-/g, '+').replace(/_/g, '/');
-  const padding = (4 - (normalized.length % 4)) % 4;
-  if (padding > 0) {
-    return normalized + '='.repeat(padding);
-  }
-  return normalized;
-}
-
 import { client, ready, server } from '@serenity-kit/opaque';
 
 /** Initialize the OPAQUE WASM module. Must be called before any other function. */
