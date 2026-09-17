@@ -9,6 +9,18 @@ import { filterPIIAndSafety } from './pii-filter';
 import { parseWithWasmParser, WASM_PARSER_SAFETY_ERROR } from './wasm-parser';
 import type { WasmParserUrls } from './wasm-parser';
 
+/**
+ * Default WASM model URLs (TKT-106a — default-on).
+ * Served from HuggingFace; explicit override via `ClientPipelineOptions.wasmParserUrls`
+ * for testing. Lazy-loaded on first call — no download at import time.
+ */
+export const DEFAULT_WASM_URLS: WasmParserUrls = {
+  tokenizerUrl:
+    'https://huggingface.co/Xenova/Qwen3.5-0.8B-GGUF/resolve/main/tokenizer.json',
+  ggufUrl:
+    'https://huggingface.co/Xenova/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf',
+};
+
 export interface PipelinePayload {
   PIIFilteredText: string;
   structuredEnvelope: {
@@ -43,57 +55,48 @@ function loadReferencePhrases(): {
   };
 }
 
-/** Production pipeline entrypoint (TKT-106a — WASM-first, lexical fallback). */
+/**
+ * Production pipeline entrypoint (TKT-106a — WASM-first, lexical fallback).
+ *
+ * WASM parsing is now ON by default (lazy-loaded from DEFAULT_WASM_URLS).
+ * An explicit override is kept for testing / custom model endpoints.
+ */
 export interface ClientPipelineOptions {
   /**
-   * Model blob URLs for the wasm parser (explicit caller args; no hardcoded
-   * CDN). Absent/empty URLs mean zero WASM attempt, zero model network, and a
-   * direct deterministic lexical fallback.
+   * Optional model blob URL override for the wasm parser.
+   * When provided, these URLs are used instead of DEFAULT_WASM_URLS.
+   * Useful for testing with local/stub model servers.
    */
   wasmParserUrls?: WasmParserUrls;
-}
-
-function hasWasmParserUrls(
-  urls: WasmParserUrls | undefined,
-): urls is WasmParserUrls {
-  return (
-    !!urls &&
-    typeof urls.tokenizerUrl === 'string' &&
-    urls.tokenizerUrl.trim() !== '' &&
-    typeof urls.ggufUrl === 'string' &&
-    urls.ggufUrl.trim() !== ''
-  );
 }
 
 export async function runClientPipeline(
   rawNL: string,
   options: ClientPipelineOptions = {},
 ): Promise<PipelinePayload> {
-  // WASM is always attempted first when configured. Raw text goes verbatim
-  // to Rust, which owns PII/safety before parsing and vector generation.
+  // WASM is always attempted first (default-on). Use explicit override when
+  // provided, otherwise default HF URLs. Raw text goes verbatim to Rust, which
+  // owns PII/safety before parsing and vector generation.
+  const urls = options.wasmParserUrls ?? DEFAULT_WASM_URLS;
   let wasmFloat: Float32Array | undefined;
-  if (hasWasmParserUrls(options.wasmParserUrls)) {
-    try {
-      wasmFloat = await parseWithWasmParser(rawNL, {
-        urls: options.wasmParserUrls,
-      });
-    } catch (error) {
-      // Safety rejection is terminal, not an availability failure. Match
-      // structurally as well as by string so cross-realm errors stay blocked.
-      if (
-        error === WASM_PARSER_SAFETY_ERROR ||
-        (typeof error === 'object' &&
-          error !== null &&
-          'message' in error &&
-          error.message === WASM_PARSER_SAFETY_ERROR)
-      ) {
-        throw error;
-      }
-      // Do not log parser error details: they may contain user text.
-      console.warn(
-        'Client pipeline: wasm parser unavailable — deterministic lexical fallback active.',
-      );
+  try {
+    wasmFloat = await parseWithWasmParser(rawNL, { urls });
+  } catch (error) {
+    // Safety rejection is terminal, not an availability failure. Match
+    // structurally as well as by string so cross-realm errors stay blocked.
+    if (
+      error === WASM_PARSER_SAFETY_ERROR ||
+      (typeof error === 'object' &&
+        error !== null &&
+        'message' in error &&
+        error.message === WASM_PARSER_SAFETY_ERROR)
+    ) {
+      throw error;
     }
+    // Do not log parser error details: they may contain user text.
+    console.warn(
+      'Client pipeline: wasm parser unavailable — deterministic lexical fallback active.',
+    );
   }
 
   // The vector-only WASM contract returns no text/envelope. Produce those
