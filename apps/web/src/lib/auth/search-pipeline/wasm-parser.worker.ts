@@ -38,7 +38,9 @@ async function getOrLoadModel(urls: WasmParserUrls): Promise<WasmParserModel> {
     )) as unknown as WasmParserPkg;
     // TKT-106a: Pass explicit wasm URL so the worker resolves parser_bg.wasm
     // from the public dir regardless of bundler asset hashing.
-    await pkg.default(new URL('/parser_bg.wasm', location.origin).href);
+    await pkg.default({
+      module_or_path: new URL('/parser_bg.wasm', location.origin).href,
+    });
     return pkg.Model.load_from_url(urls.tokenizerUrl, urls.ggufUrl);
   })();
   modelCache.set(key, loading);
@@ -82,9 +84,27 @@ ctx.onmessage = async (event: MessageEvent<WorkerRequest>) => {
   }
   if (data.type !== 'parse') return;
   const { id, text, urls, maxTokens } = data;
+
+  const WORKER_TIMEOUT_MS = 30_000;
+  let timedOut = false;
+  const timeoutHandle = setTimeout(() => {
+    timedOut = true;
+    const error: WorkerParseError = {
+      type: 'parse:error',
+      id,
+      error: {
+        message: `parse timed out after ${WORKER_TIMEOUT_MS / 1000}s`,
+        name: 'TimeoutError',
+      },
+    };
+    ctx.postMessage(error);
+  }, WORKER_TIMEOUT_MS);
+
   try {
     const model = await getOrLoadModel(urls);
     const vector = model.parse(text, maxTokens);
+    if (timedOut) return;
+    clearTimeout(timeoutHandle);
     if (!(vector instanceof Float32Array)) {
       const error: WorkerParseError = {
         type: 'parse:error',
@@ -100,6 +120,8 @@ ctx.onmessage = async (event: MessageEvent<WorkerRequest>) => {
     const result: WorkerParseResult = { type: 'parse:result', id, vector };
     ctx.postMessage(result, [vector.buffer]);
   } catch (err) {
+    if (timedOut) return;
+    clearTimeout(timeoutHandle);
     const error: WorkerParseError = {
       type: 'parse:error',
       id,

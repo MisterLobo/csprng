@@ -302,7 +302,9 @@ impl Model {
     /// No network IO on this path.
     #[wasm_bindgen]
     pub fn parse(&mut self, text: &str, max_tokens: Option<usize>) -> Result<Vec<f32>, JsError> {
-        let max_tokens = max_tokens.unwrap_or(256).clamp(1, 1024);
+        let max_tokens = max_tokens.unwrap_or(64).clamp(1, 1024);
+        #[cfg(target_arch = "wasm32")]
+        console_log!("[parser] parse() called (max_tokens={})", max_tokens);
         // Stage order: PII-filter + safety FIRST (weight-independent — empty
         // and abusive inputs error before the model is ever touched), then
         // the LLM envelope parse of the FILTERED text, then vectorize.
@@ -312,6 +314,8 @@ impl Model {
         let envelope_json = self
             .parse_filtered_inner(&filtered, max_tokens, thinking)
             .map_err(|e| JsError::new(&e))?;
+        #[cfg(target_arch = "wasm32")]
+        console_log!("[parser] Generation complete");
         Ok(embed_envelope_json(&envelope_json))
     }
 }
@@ -513,6 +517,10 @@ impl Model {
                 break;
             }
             generated.push(next);
+            #[cfg(target_arch = "wasm32")]
+            if generated.len() % 10 == 0 {
+                console_log!("Generated {}/{} tokens", generated.len(), max_tokens);
+            }
             let piece = self
                 .tokenizer
                 .decode(&[next], true)
@@ -613,10 +621,14 @@ fn prepare_filtered_text(raw_text: &str) -> Result<String, String> {
         return Err("text must not be empty".to_string());
     }
     let filtered = filter_pii(raw_text);
+    #[cfg(target_arch = "wasm32")]
+    console_log!("[parser] PII filter complete");
     if filtered.trim().is_empty() {
         return Err("text must not be empty after PII filtering".to_string());
     }
     check_safety(&filtered)?;
+    #[cfg(target_arch = "wasm32")]
+    console_log!("[parser] Safety check passed");
     Ok(filtered)
 }
 
