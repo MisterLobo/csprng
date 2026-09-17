@@ -36,7 +36,11 @@
 //! // system prompt carrying the extraction schema (localized as needed —
 //! // nothing here is hardcoded to English-only rules).
 //! const filteredText = filterPIIAndSafety(rawNL).filteredText;
-//! const envelopeJson = model.parse_filtered(filteredText, systemPromptWithSchema, 256, false);
+//! // Thinking is OFF unless explicitly requested: `undefined` (None) inherits
+//! // the loaded-model default (`enable_thinking = false` = `/no_think`).
+//! // Pass `true` only as an explicit per-call override for debugging/quality
+//! // comparison — not the shipped path.
+//! const envelopeJson = model.parse_filtered(filteredText, systemPromptWithSchema, 256, undefined);
 //! const envelope = JSON.parse(envelopeJson); // camelCase, matches TS PipelinePayload
 //! ```
 //!
@@ -46,14 +50,17 @@
 //! new Uint8Array(b))`) — same shared `load_from_bytes_inner` path, no
 //! duplicated weight parsing.
 //!
-//! The final `false` is `enable_thinking`: Qwen3 emits `<think>` reasoning,
-//! which costs generation tokens for a deterministic extraction task, so the
-//! default (`None`/`false` = `/no_think`) prefills the empty-think close
-//! (`<think>\n\n</think>\n`, per the upstream `format_continuation`) and the
-//! model skips reasoning. Pass `true` only to debug what the model "thinks".
-//! `<think>` stripping in [`extract_json_object`] stays as a safety net. Call
-//! `parse_filtered` from a Web Worker: the sync generate loop is CPU-bound
-//! and blocks the calling thread while it runs.
+//! The final arg is `enable_thinking`: Qwen3 emits `<think>` reasoning,
+//! which costs generation tokens for a deterministic extraction task, so
+//! thinking is OFF unless explicitly requested. Freshly loaded models carry
+//! `enable_thinking = false` (`/no_think`); `None` inherits that model
+//! default and prefills the empty-think close (`<think>\n\n</think>\n`, per
+//! the upstream `format_continuation`) so the model skips reasoning.
+//! `Some(true)` is an explicit per-call override for debugging/quality
+//! comparison only — not the shipped path. `<think>` stripping in
+//! [`extract_json_object`] stays as a safety net. Call `parse_filtered` from
+//! a Web Worker: the sync generate loop is CPU-bound and blocks the calling
+//! thread while it runs.
 //!
 //! Panic diagnostics follow the upstream example: the load path calls
 //! `console_error_panic_hook::set_once()` so a Rust panic surfaces in the
@@ -166,6 +173,11 @@ pub struct Model {
     model: QuantizedQwen3,
     tokenizer: Tokenizer,
     eos_token: u32,
+    /// Loaded-model thinking default. Initialized to `false` (`/no_think`) in
+    /// the shared `load_from_bytes_inner` loader; `parse_filtered(..., None)`
+    /// inherits this (off) and `Some(true)` overrides per call for
+    /// debugging/quality comparison only.
+    enable_thinking: bool,
 }
 
 #[wasm_bindgen]
@@ -208,13 +220,16 @@ impl Model {
     ///   schema (localized as needed; `None` falls back to
     ///   [`DEFAULT_SYSTEM_PROMPT`]).
     /// * `max_tokens` — generation cap, clamped to `1..=1024` (default 256).
-    /// * `enable_thinking` — Qwen3 reasoning toggle (default `None` = `false`
-    ///   = `/no_think`): the prompt prefills the empty-think close
-    ///   (`<think>\n\n</think>\n`, upstream `format_continuation` behavior) so
-    ///   the model skips `<think>` reasoning and spends no generation tokens
-    ///   on it. Pass `Some(true)` only to debug model reasoning; the
-    ///   post-hoc `<think>` strip stays as a safety net either way. Envelope
-    ///   output is identical apart from fewer wasted tokens.
+    /// * `enable_thinking` — Qwen3 reasoning toggle: `None` inherits the
+    ///   loaded-model default (`enable_thinking = false` = `/no_think`, so
+    ///   thinking stays OFF unless explicitly requested) and prefills the
+    ///   empty-think close (`<think>\n\n</think>\n`, upstream
+    ///   `format_continuation` behavior) so the model skips `<think>`
+    ///   reasoning and spends no generation tokens on it. `Some(true)` is an
+    ///   explicit per-call override for debugging/quality comparison only —
+    ///   not the shipped path; the post-hoc `<think>` strip stays as a
+    ///   safety net either way. Envelope output is identical apart from
+    ///   fewer wasted tokens.
     ///
     /// Returns the envelope as a JSON string (camelCase) — NOT embeddings.
     /// Runs the quantized Qwen3 generate loop synchronously on
@@ -239,7 +254,7 @@ impl Model {
     ) -> Result<String, JsError> {
         let system = system_prompt.unwrap_or_else(|| DEFAULT_SYSTEM_PROMPT.to_string());
         let max_tokens = max_tokens.unwrap_or(256).clamp(1, 1024);
-        let thinking = enable_thinking.unwrap_or(false);
+        let thinking = resolve_thinking(self.enable_thinking, enable_thinking);
         self.parse_filtered_inner(filtered_text, &system, max_tokens, thinking)
             .map_err(|e| JsError::new(&e))
     }
@@ -390,6 +405,10 @@ impl Model {
             model,
             tokenizer,
             eos_token,
+            // No-think is a property of the loaded model, not just a per-call
+            // default: every load path routes through here, so fresh models
+            // always start with thinking OFF (`None` inherits this).
+            enable_thinking: false,
         })
     }
 
@@ -468,6 +487,16 @@ impl Model {
         let envelope = parse_envelope_json(&json)?;
         serde_json::to_string(&envelope).map_err(|e| e.to_string())
     }
+}
+
+/// Resolve the per-call thinking override against the loaded-model default.
+///
+/// `None` inherits `model_default` (fresh models load with `false`, so
+/// thinking stays OFF unless explicitly requested); `Some(v)` is an explicit
+/// per-call override for debugging/quality comparison — not the shipped path.
+/// Pure, model-free, and unit-testable without loading weights.
+fn resolve_thinking(model_default: bool, param: Option<bool>) -> bool {
+    param.unwrap_or(model_default)
 }
 
 /// Build the ChatML prompt for a parse (pure, model-free, unit-testable).
@@ -820,5 +849,22 @@ mod tests {
             "https://cdn.example/models/Qwen3-0.6B-Q4_K_M.gguf",
         )
         .is_ok());
+    }
+
+    #[test]
+    fn test_fresh_model_default_resolves_to_no_think() {
+        // Fast, offline, no weights: a freshly loaded model carries
+        // `enable_thinking = false` (set in the shared `load_from_bytes_inner`
+        // loader), so `None` must resolve to no-think — the resolved prompt
+        // equals the explicit-false variant.
+        let resolved = resolve_thinking(false, None);
+        assert!(!resolved, "fresh-model default (None) must resolve to no-think");
+        assert_eq!(
+            build_parse_prompt("text", "schema").unwrap(),
+            build_parse_prompt_with_thinking("text", "schema", resolved).unwrap(),
+            "default-off prompt must equal the explicit-false variant"
+        );
+        // Explicit opt-in still resolves on for debugging/quality comparison.
+        assert!(resolve_thinking(false, Some(true)));
     }
 }
