@@ -51,6 +51,19 @@ export interface PipelinePayload {
   modelVersion: string;
 }
 
+/** Lazy-load reference-phrases.json (primary source) to avoid hard-coded keyword arrays. */
+function loadReferencePhrases(): {
+  version: string;
+  categories: Record<string, Record<string, string[]>>;
+} {
+  // Dynamic require avoids TypeScript include-pattern conflicts for JSON files.
+  // Source of truth: apps/web/src/lib/auth/search-pipeline/reference-phrases.json
+  return require('./reference-phrases.json') as {
+    version: string;
+    categories: Record<string, Record<string, string[]>>;
+  };
+}
+
 /** Production pipeline entrypoint (Phase 1 — TKT-106a). */
 export async function runClientPipeline(
   rawNL: string,
@@ -103,28 +116,34 @@ export async function runClientPipeline(
   };
 }
 
-/** Real taxonomy-token extraction (closed vocabulary from reference phrases). */
+/** Taxonomy-token extraction (closed vocabulary from reference-phrases.json). */
 function extractTaxonomyTokens(text: string): string[] {
-  // Production: vocabulary extracted from reference-phrase dictionary (`reference-phrases.json`).
-  // Full expanded dictionary loaded at build time; minimal set kept for benchmark-spike isolation (`TKT-106i`).
-  const vocab = new Set([
-    'tutor',
-    'teacher',
-    'lesson',
-    'consultant',
-    'advice',
-    'therapy',
-    'counseling',
-    'coach',
-    'training',
-    'development',
-    'math',
-    'science',
-    'language',
-    'morning',
-    'afternoon',
-    'evening',
-  ]);
+  // Production: vocabulary built from the reference-phrase dictionary
+  // (`reference-phrases.json` — no hard-coded arrays).
+  const vocab = new Set<string>();
+  const serviceType = loadReferencePhrases().categories?.service_type || {};
+  for (const phrases of Object.values(serviceType)) {
+    for (const phrase of phrases) {
+      phrase
+        .toLowerCase()
+        .split(/\s+/)
+        .forEach((w) => {
+          if (w) vocab.add(w);
+        });
+    }
+  }
+  const time = loadReferencePhrases().categories?.time || {};
+  for (const phrases of Object.values(time)) {
+    for (const phrase of phrases) {
+      phrase
+        .toLowerCase()
+        .split(/\s+/)
+        .forEach((w) => {
+          if (w) vocab.add(w);
+        });
+    }
+  }
+  // Strict taxonomy-only filter: unknown tokens are dropped, never embedded.
   const tokens = text
     .toLowerCase()
     .split(/\s+/)
@@ -152,11 +171,8 @@ async function classifyIntentWithSimilarity(
   // Production: load `reference-phrases.json` (primary source verified — MIT/Apache-2.0).
   // Compute cosine similarity between embedded query and each category's reference phrase set.
   // Confidence threshold: 0.65 (configurable; benchmark gap flagged until verified).
-  const categories: Record<string, string[]> = {
-    tutoring: ['tutor', 'teacher', 'lesson'],
-    consulting: ['consultant', 'advice', 'guidance'],
-    coaching: ['coach', 'training', 'development'],
-  };
+  // Categories from the JSON dictionary (no hard-coded arrays).
+  const categories = loadReferencePhrases().categories.service_type || {};
 
   // Production: token-overlap scoring (degraded mode when full cosine similarity requires benchmark-spike reference embeddings — deferred to `TKT-106i`).
   // Full cosine similarity: embed query + reference phrases → similarity scores; production gate requires verified accuracy.
