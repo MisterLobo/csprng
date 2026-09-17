@@ -9,28 +9,28 @@
 //! The parser accepts **already-filtered text only — never raw NL**. The
 //! TypeScript boundary (`filterPIIAndSafety` in `apps/web`) runs BEFORE any
 //! parser call; the `filtered_text` argument below is that filter's output.
-//! This crate performs no network IO, so filtered text cannot leave the
-//! device from inside Rust.
+//! PII-first holds for the fetch path too: `load_from_url` issues plain GETs
+//! for public model blobs only (caller-supplied CDN URLs) — user/filtered
+//! text is never attached to a request, and the parse path itself performs no
+//! network IO, so filtered text cannot leave the device from inside Rust.
 //!
-//! # Model bytes via runtime injection (never `include_bytes!` on wasm)
+//! # Model bytes: fetched inside Rust from URLs (never `include_bytes!` on wasm)
 //!
 //! The `.gguf` weights + `tokenizer.json` are NOT baked into the wasm bundle.
-//! JS fetches/streams them (browser cache/CDN) and injects them at runtime:
+//! The wasm module fetches them itself from caller-supplied URLs — TS passes
+//! two URL strings; the browser HTTP cache / a CDN still holds the blobs:
 //!
 //! ```js
 //! import init, { Model } from './pkg/parser.js';
 //! await init(); // instantiate the KB-sized wasm module (no model bytes inside)
 //!
-//! // Fetch once; the browser HTTP cache / a CDN holds the blobs, not the bundle.
-//! const [tokBytes, modelBytes] = await Promise.all([
-//!   fetch('https://cdn.example/models/tokenizer.json')
-//!     .then((r) => r.arrayBuffer()).then((b) => new Uint8Array(b)),
-//!   fetch('https://cdn.example/models/Qwen3-0.6B-Q4_K_M.gguf')
-//!     .then((r) => r.arrayBuffer()).then((b) => new Uint8Array(b)),
-//! ]);
-//!
-//! // Throws (JsError) on corrupt bytes; never traps the wasm module.
-//! const model = Model.load_from_bytes(tokBytes, modelBytes);
+//! // Fetch happens INSIDE Rust (Window fetch + ArrayBuffer); the browser HTTP
+//! // cache / a CDN holds the blobs, not the bundle. Rejects (JsError) on
+//! // empty URLs, HTTP errors, or corrupt bytes; never traps the wasm module.
+//! const model = await Model.load_from_url(
+//!   'https://cdn.example/models/tokenizer.json',
+//!   'https://cdn.example/models/Qwen3-0.6B-Q4_K_M.gguf',
+//! );
 //!
 //! // Dynamic parsing: the caller supplies BOTH the filtered text AND the
 //! // system prompt carrying the extraction schema (localized as needed —
@@ -39,6 +39,12 @@
 //! const envelopeJson = model.parse_filtered(filteredText, systemPromptWithSchema, 256, false);
 //! const envelope = JSON.parse(envelopeJson); // camelCase, matches TS PipelinePayload
 //! ```
+//!
+//! Secondary entry (kept for tests + native + apps that already hold bytes):
+//! `Model.load_from_bytes(tokBytes, modelBytes)` injects JS-fetched
+//! `Uint8Array`s instead (`fetch(url).then(r => r.arrayBuffer()).then(b =>
+//! new Uint8Array(b))`) — same shared `load_from_bytes_inner` path, no
+//! duplicated weight parsing.
 //!
 //! The final `false` is `enable_thinking`: Qwen3 emits `<think>` reasoning,
 //! which costs generation tokens for a deterministic extraction task, so the
@@ -149,10 +155,12 @@ pub struct Preferences {
 
 /// Loaded quantized-Qwen3 parser.
 ///
-/// Construct via [`Model::load_from_bytes`] with runtime-injected bytes (the
-/// JS call sequence is documented at the top of this module). Holds the model
-/// weights + tokenizer + EOS id; each [`Model::parse_filtered`] call clears
-/// the KV cache first, so one instance serves many single-turn parses.
+/// Construct via `load_from_url` (wasm: the module fetches its own bytes —
+/// the JS call sequence is documented at the top of this module) or via
+/// [`Model::load_from_bytes`] with runtime-injected bytes (secondary entry,
+/// kept for tests + native). Holds the model weights + tokenizer + EOS id;
+/// each [`Model::parse_filtered`] call clears the KV cache first, so one
+/// instance serves many single-turn parses.
 #[wasm_bindgen]
 pub struct Model {
     model: QuantizedQwen3,
@@ -235,6 +243,93 @@ impl Model {
         self.parse_filtered_inner(filtered_text, &system, max_tokens, thinking)
             .map_err(|e| JsError::new(&e))
     }
+}
+
+/// URL-fetching loader (wasm-only): the module fetches its own model bytes.
+///
+/// `cfg(target_arch = "wasm32")` only — native never links web APIs and keeps
+/// `load()` / `load_from_bytes`. TS passes two URL strings; both blobs are
+/// fetched with `Window` fetch as `ArrayBuffer`s, converted to `Vec<u8>`,
+/// then run through the SAME shared `load_from_bytes_inner` path as
+/// `load_from_bytes` (no duplicated weight parsing). Every failure surfaces
+/// as a JS-throwable `JsError`, never a trap.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+impl Model {
+    /// Load the parser by fetching both blobs from the given URLs.
+    ///
+    /// * `tokenizer_url` — URL of `tokenizer.json` (e.g. CDN; browser HTTP
+    ///   cache holds the blob, not the bundle).
+    /// * `gguf_url` — URL of the quantized-Qwen3 `.gguf` weights.
+    ///
+    /// Plain static-blob GETs only — no user/filtered text is ever attached,
+    /// so the PII-first contract holds. Empty URLs, HTTP errors, empty
+    /// bodies, and corrupt bytes all reject as `JsError`.
+    #[wasm_bindgen]
+    pub async fn load_from_url(
+        tokenizer_url: String,
+        gguf_url: String,
+    ) -> Result<Model, JsError> {
+        validate_model_urls(&tokenizer_url, &gguf_url).map_err(|e| JsError::new(&e))?;
+        let tokenizer_bytes = fetch_bytes(&tokenizer_url)
+            .await
+            .map_err(|e| JsError::new(&e))?;
+        let gguf_bytes = fetch_bytes(&gguf_url)
+            .await
+            .map_err(|e| JsError::new(&e))?;
+        Self::load_from_bytes_inner(&tokenizer_bytes, &gguf_bytes)
+            .map_err(|e| JsError::new(&e))
+    }
+}
+
+/// Validate `load_from_url` arguments without touching the network (pure, so
+/// offline unit-testable: compiled on wasm AND under `cfg(test)`; the native
+/// non-test build omits it so there is no dead code there).
+#[cfg(any(target_arch = "wasm32", test))]
+fn validate_model_urls(tokenizer_url: &str, gguf_url: &str) -> Result<(), String> {
+    if tokenizer_url.trim().is_empty() {
+        return Err("tokenizer_url must not be empty".to_string());
+    }
+    if gguf_url.trim().is_empty() {
+        return Err("gguf_url must not be empty".to_string());
+    }
+    Ok(())
+}
+
+/// GET a URL with `Window` fetch and return the response bytes (wasm-only).
+///
+/// Plain static-blob GET only — the URL is caller-supplied (CDN) and no user
+/// or filtered text is ever attached, so the PII-first contract holds. Every
+/// failure is a `String` (mapped to `JsError` at the boundary), never a trap.
+#[cfg(target_arch = "wasm32")]
+async fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen_futures::JsFuture;
+
+    let window = web_sys::window()
+        .ok_or_else(|| "fetch failed: no Window (main thread or worker required)".to_string())?;
+    let request = web_sys::Request::new_with_str(url)
+        .map_err(|e| format!("fetch request failed for {url}: {e:?}"))?;
+    let resp_value = JsFuture::from(window.fetch_with_request(&request))
+        .await
+        .map_err(|e| format!("fetch failed for {url}: {e:?}"))?;
+    let resp: web_sys::Response = resp_value
+        .dyn_into()
+        .map_err(|e| format!("fetch response cast failed for {url}: {e:?}"))?;
+    if !resp.ok() {
+        return Err(format!("fetch failed for {url}: HTTP {}", resp.status()));
+    }
+    let buffer = resp
+        .array_buffer()
+        .map_err(|e| format!("arrayBuffer failed for {url}: {e:?}"))?;
+    let bytes_value = JsFuture::from(buffer)
+        .await
+        .map_err(|e| format!("arrayBuffer await failed for {url}: {e:?}"))?;
+    let bytes = js_sys::Uint8Array::new(&bytes_value).to_vec();
+    if bytes.is_empty() {
+        return Err(format!("fetch returned empty bytes for {url}"));
+    }
+    Ok(bytes)
 }
 
 impl Model {
@@ -705,5 +800,25 @@ mod tests {
         let bad_tokenizer = b"definitely not a tokenizer";
         let fake_gguf = vec![0u8; 64];
         assert!(Model::load_from_bytes_inner(bad_tokenizer, &fake_gguf).is_err());
+    }
+
+    #[test]
+    fn test_validate_model_urls_rejects_empty_without_network() {
+        // Fast, offline: URL validation fails before any Window fetch is
+        // issued (no network in this test — validation only).
+        assert!(validate_model_urls("", "").is_err());
+        assert!(validate_model_urls("   ", "https://cdn.example/q.gguf").is_err());
+        assert!(validate_model_urls("https://cdn.example/tok.json", "").is_err());
+        assert!(validate_model_urls("https://cdn.example/tok.json", "  ").is_err());
+    }
+
+    #[test]
+    fn test_validate_model_urls_accepts_nonempty_pair_without_network() {
+        // Validation only — no fetch is issued, so this stays offline/fast.
+        assert!(validate_model_urls(
+            "https://cdn.example/models/tokenizer.json",
+            "https://cdn.example/models/Qwen3-0.6B-Q4_K_M.gguf",
+        )
+        .is_ok());
     }
 }

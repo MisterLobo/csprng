@@ -57,6 +57,18 @@ console_error_panic_hook = "0.1.7"
 ort = "=2.0.0-rc.13"
 fastembed = { version = "7", features = ["qwen3"] }
 
+# Wasm-only fetch stack (TKT-106a load_from_url slice, 2026-09-17): the wasm
+# module fetches the GGUF + tokenizer bytes itself from caller-supplied URLs
+# (Window fetch + ArrayBuffer via JsFuture), so TS passes two URL strings
+# instead of Uint8Arrays. Gated to `cfg(target_arch = "wasm32")` so the
+# native graph never links web APIs; native keeps load()/load_from_bytes.
+# License: all three are MIT/Apache-2.0, same family as wasm-bindgen — GREEN,
+# no waiver. No other new deps in this slice.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Window", "Request", "Response"] }
+
 [dev-dependencies]
 wasm-bindgen-test = "0.3"
 
