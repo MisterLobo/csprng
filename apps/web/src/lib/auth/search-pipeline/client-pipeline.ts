@@ -16,9 +16,9 @@ import type { WasmParserUrls } from './wasm-parser';
  */
 export const DEFAULT_WASM_URLS: WasmParserUrls = {
   tokenizerUrl:
-    'https://huggingface.co/Qwen/Qwen3.5-0.8B/resolve/main/tokenizer.json',
+    'https://huggingface.co/Qwen/Qwen3-0.6B/resolve/main/tokenizer.json',
   ggufUrl:
-    'https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf',
+    'https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf',
 };
 
 export interface PipelinePayload {
