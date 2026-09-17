@@ -16,9 +16,9 @@ import type { WasmParserUrls } from './wasm-parser';
  */
 export const DEFAULT_WASM_URLS: WasmParserUrls = {
   tokenizerUrl:
-    'https://huggingface.co/Qwen/Qwen3.5-0.8B/resolve/main/tokenizer.json',
+    'https://huggingface.co/Qwen/Qwen3-0.6B/resolve/main/tokenizer.json',
   ggufUrl:
-    'https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf',
+    'https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf',
 };
 
 export interface PipelinePayload {
@@ -82,6 +82,7 @@ export async function runClientPipeline(
   try {
     wasmFloat = await parseWithWasmParser(rawNL, { urls });
   } catch (error) {
+    console.error('Client pipeline: wasm parser error', error);
     // Safety rejection is terminal, not an availability failure. Match
     // structurally as well as by string so cross-realm errors stay blocked.
     if (
