@@ -1,11 +1,14 @@
-//! Raw-text-in / vector-out parser (TKT-106a vector-contract slice, 2026-09-17).
+//! Deterministic-default / vector-out parser (TKT-106a, 2026-09-18).
 //!
-//! User-directed contract (supersedes the prior string-envelope API): the
-//! parser does parsing, PII-filtering, AND safety checks **internally**. It
-//! accepts **RAW text** and returns **VECTOR EMBEDDINGS** (`Float32Array` /
-//! `Vec<f32>`) — never envelope JSON strings.
+//! User-directed contract: the parser does parsing, PII-filtering, AND
+//! safety checks **internally**. It accepts **RAW text** and returns
+//! **VECTOR EMBEDDINGS** (`Float32Array` / `Vec<f32>`) — never envelope JSON
+//! strings.
 //!
-//! # Pipeline (all INSIDE Rust, in this order — the order is load-bearing)
+//! # Default: deterministic (no feature flags)
+//!
+//! `cargo build -p parser` (and the wasm32 target) compiles the offline
+//! pipeline ONLY — no model download, no LLM, no network, tiny bundle:
 //!
 //! 1. **PII filter** ([`filter_pii`] — private): raw text is scrubbed FIRST
 //!    (emails, phones, URLs, card-like digit runs; core-only string ops, no
@@ -20,13 +23,46 @@
 //!    list is a minimal seed set by design (profanity seeds + direct-threat
 //!    patterns + sexual-content-with-minors category patterns; NO slur
 //!    enumeration — slur lists rot fast and invite circumvention jogging).
-//! 3. **LLM envelope parse** (existing machinery, unchanged): the FILTERED
-//!    text — never raw — is rendered with the internal [`SYSTEM_PROMPT`]
-//!    (no-think default) and run through the quantized-Qwen3 generate loop.
+//! 3. **Deterministic envelope** ([`crate::deterministic`]): the FILTERED
+//!    text — never raw — runs through flat rule/regex tables (time, timezone
+//!    incl. `CET`, date-time like `Friday 18:00`, `USD`-default currency,
+//!    price amount, country, language, audience, urgency) plus the lexical
+//!    service/subject fallback. No embeddings, no similarity, no weights.
 //! 4. **Vectorize** ([`embed_envelope_json`] — private): the canonical
 //!    envelope JSON is feature-hashed over character n-grams into a
 //!    deterministic **384-dim** L2-normalized `f32` vector (384 = the MiniLM
 //!    dim contract TS expects).
+//!
+//! `Model::parse(text, max_tokens?)` keeps its `Float32Array(384)` ABI in
+//! every build. `max_tokens` is IGNORED by the deterministic path (no
+//! generation happens) and kept solely for ABI stability with the `llm`
+//! build, so `apps/web/src/lib/auth/search-pipeline/wasm-parser.ts` needs
+//! zero changes. `load_from_bytes` / `load_from_url` stay present in every
+//! build as instant lightweight initializers when `llm` is off (they validate
+//! their args and return an empty model — zero network, zero weight parsing),
+//! plus a `Model::new()` constructor that skips loading entirely.
+//!
+//! # Opt-in: `llm` cargo feature (default OFF)
+//!
+//! `cargo build -p parser --features llm` additionally compiles the
+//! quantized-Qwen3 candle path: `load_from_bytes` parses real weights,
+//! wasm `load_from_url` fetches them, and step 3 above becomes the **LLM
+//! envelope parse** (FILTERED text rendered with the internal
+//! [`SYSTEM_PROMPT`] — no-think default — through the generate loop).
+//! `parse_stage_raw` (LLM-only verification) and the ChatML prompt builders
+//! exist ONLY under `llm`. Candle/tokenizer/fetch deps are `optional = true`
+//! in `Cargo.toml`, so the default graph excludes them entirely.
+//!
+//! # Provenance stamps (TS-owned, recorded here — NOT changed here)
+//!
+//! * TS stamps LLM-path vectors `parser-wasm-qwen3-hash-384-v1`
+//!   (`client-pipeline.ts` `WASM_PARSER_MODEL_VERSION`).
+//! * Proposed deterministic-path stamp: `parser-wasm-deterministic-384-v1`.
+//!   Reasoning: the vector bytes differ by construction path (rule-table
+//!   envelope vs LLM envelope, both feature-hashed to 384 dims), so one
+//!   stamp cannot honestly cover both; the `-deterministic-` infix names the
+//!   producing path while keeping the `-384-v1` dim/version suffix stable.
+//!   Flipping the TS constant is a separate follow-up slice (forbidden here).
 //!
 //! # Quality honesty (read before tuning thresholds)
 //!
@@ -50,19 +86,19 @@
 //! surface: the user contract says embeddings out, and every string exit was
 //! a path for filtered text / envelope JSON to leak back to JS as free-form
 //! text. The pure Rust helpers underneath (`extract_json_object`,
-//! `parse_envelope_json`, `build_parse_prompt`) stay as internal
-//! non-wasm-exported fns with their tests — only the JS-visible string exits
-//! were deleted.
+//! `parse_envelope_json`, plus the `llm`-gated `build_parse_prompt`) stay
+//! with their tests — only the JS-visible string exits were deleted.
 //!
-//! # Model bytes: fetched inside Rust from URLs (never `include_bytes!` on wasm)
+//! # Model bytes (`llm` only — never `include_bytes!` on wasm)
 //!
-//! The `.gguf` weights + `tokenizer.json` are NOT baked into the wasm bundle.
-//! The wasm module fetches them itself from caller-supplied URLs — TS passes
-//! two URL strings; the browser HTTP cache / a CDN still holds the blobs:
+//! Under `llm`, the `.gguf` weights + `tokenizer.json` are NOT baked into the
+//! wasm bundle. The wasm module fetches them itself from caller-supplied
+//! URLs — TS passes two URL strings; the browser HTTP cache / a CDN still
+//! holds the blobs:
 //!
 //! ```js
 //! import init, { Model } from './pkg/parser.js';
-//! await init(); // instantiate the KB-sized wasm module (no model bytes inside)
+//! await init(); // instantiate the wasm module (no model bytes inside)
 //!
 //! // Fetch happens INSIDE Rust (Window fetch + ArrayBuffer); the browser HTTP
 //! // cache / a CDN holds the blobs, not the bundle. Rejects (JsError) on
@@ -78,23 +114,26 @@
 //! const vec = model.parse(rawText, 256); // Float32Array(384), L2-normalized
 //! ```
 //!
+//! Without `llm` there is no fetch at all: `load_from_url` validates the URL
+//! strings and returns an empty deterministic model immediately (offline).
 //! Secondary entry (kept for tests + native + apps that already hold bytes):
 //! `Model.load_from_bytes(tokBytes, modelBytes)` injects JS-fetched
 //! `Uint8Array`s instead (`fetch(url).then(r => r.arrayBuffer()).then(b =>
-//! new Uint8Array(b))`) — same shared `load_from_bytes_inner` path, no
-//! duplicated weight parsing.
+//! new Uint8Array(b))`) — under `llm` it runs the shared
+//! `load_from_bytes_inner` path (no duplicated weight parsing); without
+//! `llm` it validates non-emptiness and returns an empty model.
 //!
-//! The thinking default stays OFF: freshly loaded models carry
+//! The thinking default stays OFF under `llm`: freshly loaded models carry
 //! `enable_thinking = false` (`/no_think`) and `parse` inherits that model
 //! default (empty-think prefill via `chatml_with_thinking`, per the upstream
 //! `format_continuation`) so no generation tokens are spent on reasoning.
 //! `<think>` stripping in `extract_json_object` stays as a safety net. Call
-//! `parse` from a Web Worker: the sync generate loop is CPU-bound and blocks
-//! the calling thread while it runs.
+//! `parse` from a Web Worker under `llm`: the sync generate loop is
+//! CPU-bound and blocks the calling thread while it runs.
 //!
-//! Panic diagnostics follow the upstream example: the load path calls
-//! `console_error_panic_hook::set_once()` so a Rust panic surfaces in the
-//! JS console instead of trapping silently.
+//! Panic diagnostics follow the upstream example under `llm`: the load path
+//! calls `console_error_panic_hook::set_once()` so a Rust panic surfaces in
+//! the JS console instead of trapping silently.
 //!
 //! # Error discipline
 //!
@@ -105,29 +144,34 @@
 //! that native tests exercise. No `.expect()`/`.unwrap()` on runtime paths.
 //! The parse path performs no network IO.
 
+#[cfg(feature = "llm")]
 use std::io::Cursor;
 
+#[cfg(feature = "llm")]
 use candle_core::{DType, Device, Tensor, quantized::gguf_file};
+#[cfg(feature = "llm")]
 use candle_transformers::{
     generation::LogitsProcessor, models::quantized_qwen3::ModelWeights as QuantizedQwen3,
 };
+#[cfg(feature = "llm")]
 use candle_wasm_chat_template::{ChatTemplate, ChatTemplateOptions, Message};
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "llm")]
 use tokenizers::Tokenizer;
 use tsify::Tsify;
 use wasm_bindgen::prelude::*;
 
-// Native-only model bytes (NOT compiled into the wasm build): the GGUF blob +
-// tokenizer stay on disk for native use and are injected through the same
-// `load_from_bytes` path the browser uses at runtime (see module docs).
-// Keeping these `cfg(not(target_arch = "wasm32"))` is what keeps the wasm
-// bundle KB-sized instead of baking in a ~500MB blob.
-#[cfg(not(target_arch = "wasm32"))]
+// Native-only model bytes (`llm` only — NOT compiled into the wasm build and
+// NOT into the default native build): the GGUF blob + tokenizer stay on disk
+// for native LLM use and are injected through the same `load_from_bytes` path
+// the browser uses at runtime (see module docs). Gating them behind `llm`
+// keeps the default native test binary free of the ~500MB blob.
+#[cfg(all(not(target_arch = "wasm32"), feature = "llm"))]
 static QWEN_GGUF_BYTES: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/include/Qwen3-0.6B-Q4_K_M/Qwen3-0.6B-Q4_K_M.gguf"
 ));
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "llm"))]
 static QWEN_GGUF_TOKENIZER: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/include/Qwen3-0.6B-Q4_K_M/tokenizer.json"
@@ -142,7 +186,7 @@ static QWEN_GGUF_TOKENIZER: &[u8] = include_bytes!(concat!(
 /// TS cross-check (read-only, verified 2026-09-17 against
 /// `apps/web/src/lib/auth/search-pipeline/client-pipeline.ts`):
 /// `PipelinePayload['structuredEnvelope']` carries only the six intent fields
-/// + `abuseDetected` (`serviceType`, `subject`, `time`, `language`,
+/// plus `abuseDetected` (`serviceType`, `subject`, `time`, `language`,
 /// `audience`, `urgency`, `abuseDetected`). This crate's `ParsedEnvelope` is
 /// deliberately a SUPERSET: it adds `timezone`, `currency`, `country`,
 /// `vertical`, and `preferences{...}` for the fuller server contract, and
@@ -152,7 +196,7 @@ static QWEN_GGUF_TOKENIZER: &[u8] = include_bytes!(concat!(
 /// by the current TS merge and reserved for the follow-up wiring slice.
 pub const SYSTEM_PROMPT: &str = r#"
 You are a structured intent extractor. Read the user message (already PII-filtered; it may be in any language — extract intent regardless of input language, keys stay exactly as listed) and output EXACTLY ONE JSON object matching this reference schema with camelCase keys exactly as shown.
-Types: serviceType string|null, subject string|null, time string|null, language string|null, audience string|null, urgency string|null, timezone string|null (IANA, e.g. UTC), currency string|null (ISO 4217, e.g. USD), country string|null (ISO 3166-1 alpha-2, e.g. US), vertical string|null, preferences object|null with availableOnWeekends boolean|null, nativeSpeaker boolean|null, nativeLanguage string|null, beginnerFriendly boolean|null, medicalPractitioner boolean|null, certified boolean|null, yearsExperience string|null, ratingPreference string|null.
+Types: serviceType string|null, subject string|null, time string|null, language string|null, audience string|null, urgency string|null, timezone string|null (IANA, e.g. UTC), currency string|null (ISO 4217, e.g. USD), country string|null (ISO 3166-1 alpha-2, e.g. US), vertical string|null, dateTime string|null (ISO-ish clock plus day anchor, e.g. Friday 18:00), price string|null (cheapest|budget|premium), priceAmount number|null, preferences object|null with availableOnWeekends boolean|null, nativeSpeaker boolean|null, nativeLanguage string|null, beginnerFriendly boolean|null, medicalPractitioner boolean|null, certified boolean|null, yearsExperience string|null, ratingPreference string|null.
 Schema:
 {
   "serviceType": string|null,
@@ -165,6 +209,9 @@ Schema:
   "currency": string|null,
   "country": string|null,
   "vertical": string|null,
+  "dateTime": string|null,
+  "price": string|null,
+  "priceAmount": number|null,
   "preferences": {
     "availableOnWeekends": boolean|null,
     "nativeSpeaker": boolean|null,
@@ -181,13 +228,20 @@ RULES:
 - Output JSON only: no prose, no markdown, no code fences.
 "#;
 
-/// Structured intent envelope produced by the LLM parse.
+/// Structured intent envelope (deterministic default + `llm`).
 ///
 /// `rename_all = "camelCase"` so the serialized JSON matches the TS
 /// `PipelinePayload['structuredEnvelope']` shape (`serviceType`, …).
 /// `alias` entries additionally accept `snake_case` keys on input, because a
 /// quantized small model may emit either convention — the canonical output is
 /// always camelCase.
+///
+/// `dateTime`/`price`/`priceAmount` (TKT-106a full-coverage slice, 2026-09-18)
+/// align the Rust shape with the HF parser: the deterministic path populates
+/// `dateTime` (e.g. `Friday 18:00`) and `priceAmount` (currency-marked
+/// number) while `price` stays `None` (similarity-only in TS — no
+/// deterministic keyword fallback is invented); the `llm` path populates them
+/// only when the model emits them (prompt schema updated additively).
 ///
 /// Note: `abuseDetected` is intentionally ABSENT here. The parser runs its
 /// own internal safety screen on the FILTERED text and fails CLOSED
@@ -208,6 +262,11 @@ pub struct ParsedEnvelope {
     pub currency: Option<String>,
     pub country: Option<String>,
     pub vertical: Option<String>,
+    #[serde(alias = "date_time")]
+    pub date_time: Option<String>,
+    pub price: Option<String>,
+    #[serde(alias = "price_amount")]
+    pub price_amount: Option<f64>,
     pub preferences: Option<Preferences>,
 }
 
@@ -233,51 +292,98 @@ pub struct Preferences {
     pub rating_preference: Option<String>,
 }
 
-/// Loaded quantized-Qwen3 parser.
+/// Parser model handle (both builds share the wasm ABI).
 ///
-/// Construct via `load_from_url` (wasm: the module fetches its own bytes —
-/// the JS call sequence is documented at the top of this module) or via
-/// [`Model::load_from_bytes`] with runtime-injected bytes (secondary entry,
-/// kept for tests + native). Holds the model weights + tokenizer + EOS id;
-/// each [`Model::parse`] call clears the KV cache first, so one
-/// instance serves many single-turn parses.
+/// * Default build: an EMPTY handle — no weights, no tokenizer. Construct via
+///   [`Model::new`] (preferred, zero work) or the instant `load_from_*`
+///   compat initializers (they validate args, ignore bytes/URLs, do zero IO).
+/// * `llm` build: holds the quantized-Qwen3 weights + tokenizer + EOS id;
+///   construct via `load_from_url` (wasm: the module fetches its own bytes —
+///   the JS call sequence is documented at the top of this module) or via
+///   [`Model::load_from_bytes`] with runtime-injected bytes (secondary entry,
+///   kept for tests + native). Each [`Model::parse`] call clears the KV cache
+///   first, so one instance serves many single-turn parses.
 #[wasm_bindgen]
 pub struct Model {
+    #[cfg(feature = "llm")]
     model: QuantizedQwen3,
+    #[cfg(feature = "llm")]
     tokenizer: Tokenizer,
+    #[cfg(feature = "llm")]
     eos_token: u32,
-    /// Loaded-model thinking default. Initialized to `false` (`/no_think`) in
-    /// the shared `load_from_bytes_inner` loader; `parse` inherits this
-    /// (off) via `resolve_thinking(model_default, None)`.
+    /// Loaded-model thinking default (`llm` only). Initialized to `false`
+    /// (`/no_think`) in the shared `load_from_bytes_inner` loader; `parse`
+    /// inherits this (off) via `resolve_thinking(model_default, None)`.
+    #[cfg(feature = "llm")]
     enable_thinking: bool,
 }
 
+#[cfg(not(feature = "llm"))]
+impl Default for Model {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Deterministic constructors + ABI-compat loaders (EVERY build).
+///
+/// `new()` is the preferred deterministic entry (zero work, zero IO).
+/// `load_from_bytes` stays for ABI stability with the `llm` build and with
+/// `apps/web` `wasm-parser.ts`: without `llm` it validates non-emptiness and
+/// returns an empty model immediately (bytes are IGNORED — no weight parsing,
+/// no network), so existing callers keep working with zero changes and zero
+/// downloads. Under `llm` it parses real weights (see below).
 #[wasm_bindgen]
 impl Model {
-    /// Load the parser from runtime-injected bytes.
+    /// Preferred deterministic constructor: no bytes, no fetch, no IO.
+    ///
+    /// Without `llm` this is the whole initialization story. Under `llm`
+    /// this constructor does NOT exist (a handle without weights cannot
+    /// parse) — use `load_from_bytes` / `load_from_url` there.
+    #[cfg(not(feature = "llm"))]
+    #[wasm_bindgen]
+    pub fn new() -> Model {
+        Model {}
+    }
+
+    /// Load the parser from runtime-injected bytes (ABI-stable across builds).
     ///
     /// * `tokenizer_bytes` — raw `tokenizer.json` bytes (`Uint8Array` in JS).
     /// * `gguf_bytes` — raw quantized-Qwen3 `.gguf` bytes (`Uint8Array`).
     ///
-    /// Loads on CUDA when a GPU is visible (native only), else CPU; no
-    /// network, no threads, no `expect` traps — every failure surfaces as
-    /// a JS-throwable `JsError`. wasm is always CPU (CUDA is cfg-gated out).
+    /// Without `llm`: validates both slices are non-empty, then returns an
+    /// empty deterministic model — bytes ignored, zero weight parsing, zero
+    /// network. Under `llm`: loads on CUDA when a GPU is visible (native
+    /// only), else CPU; no threads, no `expect` traps — every failure
+    /// surfaces as a JS-throwable `JsError`. wasm is always CPU (CUDA is
+    /// cfg-gated out).
     #[wasm_bindgen]
     pub fn load_from_bytes(tokenizer_bytes: &[u8], gguf_bytes: &[u8]) -> Result<Model, JsError> {
-        Self::load_from_bytes_inner(tokenizer_bytes, gguf_bytes).map_err(|e| JsError::new(&e))
+        #[cfg(feature = "llm")]
+        {
+            Self::load_from_bytes_inner(tokenizer_bytes, gguf_bytes).map_err(|e| JsError::new(&e))
+        }
+        #[cfg(not(feature = "llm"))]
+        {
+            // Compat initializer: keep the non-empty contract (empty input is
+            // still a caller bug), but do zero weight work.
+            validate_load_bytes(tokenizer_bytes, gguf_bytes).map_err(|e| JsError::new(&e))?;
+            Ok(Model {})
+        }
     }
 
-    /// Native convenience entry point: loads the on-disk GGUF + tokenizer
-    /// via the SAME `load_from_bytes` path the browser uses (no divergent
-    /// logic). `cfg(not(wasm32))` only — the wasm build has no model bytes.
-    #[cfg(not(target_arch = "wasm32"))]
+    /// Native convenience entry point (`llm` only): loads the on-disk GGUF +
+    /// tokenizer via the SAME `load_from_bytes` path the browser uses (no
+    /// divergent logic). Native deterministic callers use `Model::new()` or
+    /// the compat `load_from_bytes` instead.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "llm"))]
     pub fn load() -> Result<Model, JsError> {
         Self::load_from_bytes_inner(QWEN_GGUF_TOKENIZER, QWEN_GGUF_BYTES)
             .map_err(|e| JsError::new(&e))
     }
 
     /// Parse **RAW text** into a 384-dim embedding vector (the primary wasm
-    /// entry — PII-first now lives INSIDE the parser, not TS).
+    /// entry — PII-first lives INSIDE the parser, not TS).
     ///
     /// Pipeline (all inside Rust, order load-bearing):
     ///
@@ -285,55 +391,188 @@ impl Model {
     ///    runs; replaced spans never reach later stages).
     /// 2. Safety-screen the FILTERED text — abuse/inappropriate content fails
     ///    CLOSED (`JsError`, no vector).
-    /// 3. LLM envelope parse of the FILTERED text with the internal
-    ///    [`SYSTEM_PROMPT`] (no-think model default inherited).
+    /// 3. Envelope parse of the FILTERED text — deterministic rule tables by
+    ///    default ([`crate::deterministic`]); quantized-Qwen3 generate loop
+    ///    with the internal [`SYSTEM_PROMPT`] (no-think model default
+    ///    inherited) under `llm`.
     /// 4. Deterministically hash the canonical envelope JSON into a
     ///    384-dim L2-normalized `f32` vector (MiniLM dim contract).
     ///
     /// * `text` — RAW user text (may contain PII; must not be empty).
-    /// * `max_tokens` — LLM generation cap, clamped to `1..=1024` (default
-    ///   256). The embedding is always 384 dims regardless of this cap.
+    /// * `max_tokens` — LLM generation cap under `llm`, clamped to
+    ///   `1..=1024` (default 64). IGNORED by the deterministic path (no
+    ///   generation happens) — kept solely so the wasm ABI is identical in
+    ///   both builds and `wasm-parser.ts` needs zero changes. The embedding
+    ///   is always 384 dims regardless of this cap.
     ///
     /// Returns a `Float32Array` (JS) / `Vec<f32>` (Rust) of length
     /// [`EMBEDDING_DIM`], L2-normalized. Hash-based and deterministic —
     /// shape-compatible with MiniLM but NOT semantically equivalent (see
     /// module docs: recalibrate the `0.65` cosine threshold + TKT-106i).
-    /// Runs the quantized Qwen3 generate loop synchronously on CUDA when
-    /// available (native), CPU on wasm; call from a Worker so the UI thread
-    /// never blocks.
+    /// Under `llm` runs the quantized Qwen3 generate loop synchronously on
+    /// CUDA when available (native), CPU on wasm; call from a Worker so the
+    /// UI thread never blocks.
     /// No network IO on this path.
     #[wasm_bindgen]
     pub fn parse(&mut self, text: &str, max_tokens: Option<usize>) -> Result<Vec<f32>, JsError> {
-        let max_tokens = max_tokens.unwrap_or(64).clamp(1, 1024);
+        // `let _ =` (not a `_`-prefixed rename): the parameter name is part
+        // of the wasm ABI (`max_tokens?: number | null` in `pkg/*.d.ts`).
+        let _ = max_tokens;
         #[cfg(target_arch = "wasm32")]
-        console_log!("[parser] parse() called (max_tokens={})", max_tokens);
-        // Stage order: PII-filter + safety FIRST (weight-independent — empty
-        // and abusive inputs error before the model is ever touched), then
-        // the LLM envelope parse of the FILTERED text, then vectorize.
-        // `None` inherits the loaded-model no-think default (`false`).
-        let filtered = prepare_filtered_text(text).map_err(|e| JsError::new(&e))?;
-        let thinking = resolve_thinking(self.enable_thinking, None);
-        let envelope_json = self
-            .parse_filtered_inner(&filtered, max_tokens, thinking)
+        console_log!("[parser] parse() called");
+        let vec = self
+            .parse_inner(text, max_tokens)
             .map_err(|e| JsError::new(&e))?;
         #[cfg(target_arch = "wasm32")]
-        console_log!("[parser] Generation complete");
-        Ok(embed_envelope_json(&envelope_json))
+        console_log!("[parser] parse complete");
+        Ok(vec)
+    }
+
+    /// Stripped-down LLM-only parse (`llm` only): run ONLY the
+    /// quantized-Qwen3 generate loop on raw text — no PII filter, no safety
+    /// screen, no vectorization.
+    ///
+    /// TKT-106a verification method: proves wasm32 CPU inference produces
+    /// end-to-end output (even if slow). Uses the same prompt building +
+    /// generate loop as `parse_filtered_inner`, but feeds the text straight
+    /// in and returns the raw model output string (the extracted envelope
+    /// JSON) — no further stages touch it.
+    ///
+    /// * `text` — RAW user text (must not be empty; no filtering here).
+    /// * `max_tokens` — LLM generation cap, clamped to `1..=1024` (default
+    ///   64 to keep the verification fast — the output is JSON, not prose).
+    ///
+    /// Returns the JSON envelope string the model produced. Call from a
+    /// Worker (the sync generate loop blocks the calling thread). No PII,
+    /// safety, or vector stages — this is purely "does inference work".
+    /// No network IO on this path.
+    #[cfg(feature = "llm")]
+    #[wasm_bindgen]
+    pub fn parse_stage_raw(&mut self, text: &str, max_tokens: Option<usize>) -> Result<String, JsError> {
+        let max_tokens = max_tokens.unwrap_or(64).clamp(1, 1024);
+        #[cfg(target_arch = "wasm32")]
+        console_log!("[parser] parse_stage_raw() called (max_tokens={})", max_tokens);
+        if text.trim().is_empty() {
+            return Err(JsError::new("text must not be empty"));
+        }
+        // No PII filter, no safety screen — straight to the model.
+        // `None` inherits the loaded-model no-think default (`false`).
+        let thinking = resolve_thinking(self.enable_thinking, None);
+        let envelope_json = self
+            .parse_filtered_inner(text, max_tokens, thinking)
+            .map_err(|e| JsError::new(&e))?;
+        #[cfg(target_arch = "wasm32")]
+        console_log!("[parser] parse_stage_raw generation complete");
+        Ok(envelope_json)
     }
 }
 
-/// URL-fetching loader (wasm-only): the module fetches its own model bytes.
+/// Shared parse pipeline (EVERY build; `String` errors so native tests can
+/// exercise it without the JS boundary).
 ///
-/// `cfg(target_arch = "wasm32")` only — native never links web APIs and keeps
-/// `load()` / `load_from_bytes`. TS passes two URL strings; both blobs are
-/// fetched with `Window` fetch as `ArrayBuffer`s, converted to `Vec<u8>`,
-/// then run through the SAME shared `load_from_bytes_inner` path as
-/// `load_from_bytes` (no duplicated weight parsing). Every failure surfaces
-/// as a JS-throwable `JsError`, never a trap.
+/// Stage order is load-bearing: PII-filter + safety FIRST (weight- and
+/// table-independent — empty and abusive inputs error before anything else
+/// is ever touched), then the envelope stage (deterministic rule tables by
+/// default, `parse_filtered_inner` generate loop under `llm`), then the
+/// feature-hash vectorize. `max_tokens` is the LLM generation cap under
+/// `llm` and is IGNORED by the deterministic path (kept for ABI stability).
+impl Model {
+    fn parse_inner(&mut self, text: &str, max_tokens: Option<usize>) -> Result<Vec<f32>, String> {
+        let _ = max_tokens;
+        let filtered = prepare_filtered_text(text)?;
+        #[cfg(not(feature = "llm"))]
+        {
+            let envelope = crate::deterministic::parse_deterministic(&filtered);
+            let envelope_json = serde_json::to_string(&envelope).map_err(|e| e.to_string())?;
+            Ok(embed_envelope_json(&envelope_json))
+        }
+        #[cfg(feature = "llm")]
+        {
+            let max_tokens = max_tokens.unwrap_or(64).clamp(1, 1024);
+            // `None` inherits the loaded-model no-think default (`false`).
+            let thinking = resolve_thinking(self.enable_thinking, None);
+            let envelope_json = self.parse_filtered_inner(&filtered, max_tokens, thinking)?;
+            Ok(embed_envelope_json(&envelope_json))
+        }
+    }
+}
+
+/// Native-only wrapper for `parse` logic (both builds).
+///
+/// Same reason as `parse_stage_raw_native`: `#[wasm_bindgen]` methods trap
+/// on non-wasm targets. Gives tests + CLI tools the exact same pipeline
+/// without the JS boundary.
+#[cfg(not(target_arch = "wasm32"))]
+impl Model {
+    pub fn parse_native(
+        &mut self,
+        text: &str,
+        max_tokens: Option<usize>,
+    ) -> Result<Vec<f32>, String> {
+        self.parse_inner(text, max_tokens)
+    }
+}
+
+/// Native-only wrapper for `parse_stage_raw` logic (`llm` only; TKT-106a,
+/// 2026-09-18).
+///
+/// `#[wasm_bindgen]` methods panic on non-wasm targets ("cannot call
+/// wasm-bindgen imported functions on non-wasm targets") because the
+/// generated shim expects a JS runtime. This native impl gives tests + CLI
+/// tools the exact same logic without the wasm boundary — used by the
+/// integration test that verifies end-to-end CPU inference.
+#[cfg(all(not(target_arch = "wasm32"), feature = "llm"))]
+impl Model {
+    pub fn parse_stage_raw_native(
+        &mut self,
+        text: &str,
+        max_tokens: Option<usize>,
+    ) -> Result<String, String> {
+        let max_tokens = max_tokens.unwrap_or(64).clamp(1, 1024);
+        if text.trim().is_empty() {
+            return Err("text must not be empty".to_string());
+        }
+        let thinking = resolve_thinking(self.enable_thinking, None);
+        self.parse_filtered_inner(text, max_tokens, thinking)
+    }
+}
+
+/// URL loader (wasm-only, every build — behavior differs by feature).
+///
+/// Without `llm`: validates both URL strings and returns an empty
+/// deterministic model IMMEDIATELY — zero fetch, zero network, offline-safe.
+/// Existing TS callers (`load_from_url(tokenizerUrl, ggufUrl)`) keep working
+/// with zero changes and zero downloads. Under `llm`: the module fetches its
+/// own model bytes (see below).
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 impl Model {
-    /// Load the parser by fetching both blobs from the given URLs.
+    /// Load the parser by fetching both blobs from the given URLs (`llm`),
+    /// or validate-and-return-empty without `llm`.
+    ///
+    /// * `tokenizer_url` — URL of `tokenizer.json` (e.g. CDN; browser HTTP
+    ///   cache holds the blob, not the bundle).
+    /// * `gguf_url` — URL of the quantized-Qwen3 `.gguf` weights.
+    ///
+    /// Plain static-blob GETs only (`llm`) — no user/filtered text is ever
+    /// attached, so the PII-first contract holds. Empty URLs, HTTP errors,
+    /// empty bodies, and corrupt bytes all reject as `JsError`.
+    ///
+    /// Sync-vs-async note: without `llm` this is a SYNC immediate return
+    /// (no `wasm-bindgen-futures` linked — an `async` wasm export would pull
+    /// it in and defeat the tiny-bundle goal); under `llm` it is `async`
+    /// (fetch awaits). Both spellings are `await`-compatible, so existing TS
+    /// (`await Model.load_from_url(a, b)`) needs zero changes either way.
+    #[cfg(not(feature = "llm"))]
+    #[wasm_bindgen]
+    pub fn load_from_url(tokenizer_url: String, gguf_url: String) -> Result<Model, JsError> {
+        // Compat initializer: URLs accepted for ABI stability, never
+        // fetched. No `wasm-bindgen-futures`/`js-sys`/`web-sys` linked.
+        validate_model_urls(&tokenizer_url, &gguf_url).map_err(|e| JsError::new(&e))?;
+        Ok(Model {})
+    }
+
+    /// Load the parser by fetching both blobs from the given URLs (`llm`).
     ///
     /// * `tokenizer_url` — URL of `tokenizer.json` (e.g. CDN; browser HTTP
     ///   cache holds the blob, not the bundle).
@@ -342,6 +581,7 @@ impl Model {
     /// Plain static-blob GETs only — no user/filtered text is ever attached,
     /// so the PII-first contract holds. Empty URLs, HTTP errors, empty
     /// bodies, and corrupt bytes all reject as `JsError`.
+    #[cfg(feature = "llm")]
     #[wasm_bindgen]
     pub async fn load_from_url(tokenizer_url: String, gguf_url: String) -> Result<Model, JsError> {
         validate_model_urls(&tokenizer_url, &gguf_url).map_err(|e| JsError::new(&e))?;
@@ -349,7 +589,8 @@ impl Model {
             .await
             .map_err(|e| JsError::new(&e))?;
         let gguf_bytes = fetch_bytes(&gguf_url).await.map_err(|e| JsError::new(&e))?;
-        Self::load_from_bytes_inner(&tokenizer_bytes, &gguf_bytes).map_err(|e| JsError::new(&e))
+        Self::load_from_bytes_inner(&tokenizer_bytes, &gguf_bytes)
+            .map_err(|e| JsError::new(&e))
     }
 }
 
@@ -367,12 +608,13 @@ fn validate_model_urls(tokenizer_url: &str, gguf_url: &str) -> Result<(), String
     Ok(())
 }
 
-/// GET a URL with `Window` fetch and return the response bytes (wasm-only).
+/// GET a URL with `Window` fetch and return the response bytes (`llm` +
+/// wasm-only).
 ///
 /// Plain static-blob GET only — the URL is caller-supplied (CDN) and no user
 /// or filtered text is ever attached, so the PII-first contract holds. Every
 /// failure is a `String` (mapped to `JsError` at the boundary), never a trap.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "llm"))]
 async fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
     use wasm_bindgen::JsCast;
     use wasm_bindgen_futures::JsFuture;
@@ -410,23 +652,32 @@ async fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+/// Validate injected model bytes without parsing them (pure, shared by both
+/// builds: the default compat initializer AND the `llm` weight loader run
+/// the same non-empty contract, so empty input is a caller bug everywhere).
+fn validate_load_bytes(tokenizer_bytes: &[u8], gguf_bytes: &[u8]) -> Result<(), String> {
+    if tokenizer_bytes.is_empty() {
+        return Err("tokenizer_bytes must not be empty".to_string());
+    }
+    if gguf_bytes.is_empty() {
+        return Err("gguf_bytes must not be empty".to_string());
+    }
+    Ok(())
+}
+
+/// Shared LLM loader for both targets (`llm` only): bytes in, ready model
+/// out. No `include_bytes!` here (the native `load()` passes its statics
+/// in), no network, no threads — every failure is a `String` (mapped to
+/// `JsError` at the wasm boundary), never a trap.
+#[cfg(feature = "llm")]
 impl Model {
-    /// Shared loader for both targets: bytes in, ready model out. No
-    /// `include_bytes!` here (the native `load()` passes its statics in),
-    /// no network, no threads — every failure is a `String` (mapped to
-    /// `JsError` at the wasm boundary), never a trap.
     fn load_from_bytes_inner(tokenizer_bytes: &[u8], gguf_bytes: &[u8]) -> Result<Model, String> {
         // Upstream parity (quant-qwen3 `load()`): route Rust panics to the JS
         // console instead of trapping silently. Covers both entry points —
         // `load_from_bytes` and native `load()` — since both route here.
         // Safe on non-wasm targets (hook install only; Ok/Err paths untouched).
         console_error_panic_hook::set_once();
-        if tokenizer_bytes.is_empty() {
-            return Err("tokenizer_bytes must not be empty".to_string());
-        }
-        if gguf_bytes.is_empty() {
-            return Err("gguf_bytes must not be empty".to_string());
-        }
+        validate_load_bytes(tokenizer_bytes, gguf_bytes)?;
         let device = device();
 
         // Browser-only progress logging: `console_log!` calls the JS
@@ -551,12 +802,14 @@ impl Model {
     }
 }
 
-/// Compute-device selector for the LLM generate loop (TKT-106a, 2026-09-18).
+/// Compute-device selector for the LLM generate loop (`llm` only; TKT-106a,
+/// 2026-09-18).
 ///
-/// * `cuda` feature ON, native target: try CUDA, fall back to CPU.
+/// * `cuda` feature ON (implies `llm`), native target: try CUDA, fall back
+///   to CPU.
 /// * `cuda` feature OFF (always, on any target): `Device::Cpu`. No cudarc
-///   compilation attempted, so `cargo build -p parser` works without a CUDA
-///   toolkit.
+///   compilation attempted, so `cargo build -p parser --features llm` works
+///   without a CUDA toolkit.
 /// * wasm32: `Device::Cpu` is the only option regardless of features (cudarc
 ///   cannot compile to wasm32).
 #[cfg(all(not(target_arch = "wasm32"), feature = "cuda"))]
@@ -565,18 +818,21 @@ fn device() -> Device {
 }
 
 /// Fallback device selector when the `cuda` feature is NOT enabled (or on
-/// wasm32): always CPU, never attempts CUDA initialization.
-#[cfg(any(target_arch = "wasm32", not(feature = "cuda")))]
+/// wasm32): always CPU, never attempts CUDA initialization. `llm`-only (the
+/// deterministic path uses no device at all).
+#[cfg(all(feature = "llm", any(target_arch = "wasm32", not(feature = "cuda"))))]
 fn device() -> Device {
     Device::Cpu
 }
 
-/// Resolve the per-call thinking override against the loaded-model default.
+/// Resolve the per-call thinking override against the loaded-model default
+/// (`llm` only).
 ///
 /// `None` inherits `model_default` (fresh models load with `false`, so
 /// thinking stays OFF unless explicitly requested); `Some(v)` is an explicit
 /// per-call override for debugging/quality comparison — not the shipped path.
 /// Pure, model-free, and unit-testable without loading weights.
+#[cfg(feature = "llm")]
 fn resolve_thinking(model_default: bool, param: Option<bool>) -> bool {
     param.unwrap_or(model_default)
 }
@@ -634,10 +890,10 @@ const BLOCKED_TERMS: &[&str] = &[
 
 /// Validate + PII-filter + safety-screen RAW text (pure, weight-independent).
 ///
-/// This is exactly what [`Model::parse`] runs before touching the model, so
-/// empty and abusive inputs error WITHOUT loading weights — unit tests
+/// This is exactly what [`Model::parse`] runs before the envelope stage, so
+/// empty and abusive inputs error WITHOUT weights or tables — unit tests
 /// exercise this helper directly (fast, offline). Returns the FILTERED text
-/// the LLM stage may see; raw text never flows past this point.
+/// the envelope stage may see; raw text never flows past this point.
 fn prepare_filtered_text(raw_text: &str) -> Result<String, String> {
     if raw_text.trim().is_empty() {
         return Err("text must not be empty".to_string());
@@ -965,7 +1221,8 @@ fn embed_envelope_json(envelope_json: &str) -> Vec<f32> {
     vec
 }
 
-/// Build the ChatML prompt for a parse (pure, model-free, unit-testable).
+/// Build the ChatML prompt for a parse (`llm` only — pure, model-free,
+/// unit-testable).
 ///
 /// Default thinking mode is OFF (`/no_think`): delegates to
 /// [`build_parse_prompt_with_thinking`] with `enable_thinking = false`, so
@@ -977,18 +1234,22 @@ fn embed_envelope_json(envelope_json: &str) -> Vec<f32> {
 /// schema path; see unit test).
 ///
 /// ```rust
+/// # #[cfg(feature = "llm")]
+/// # {
 /// use parser::parser::build_parse_prompt;
 ///
 /// let prompt = build_parse_prompt("cours de maths demain").unwrap();
 /// assert!(prompt.contains("cours de maths demain"));
 /// assert!(prompt.contains("serviceType")); // internal schema, not a caller schema
+/// # }
 /// ```
+#[cfg(feature = "llm")]
 pub fn build_parse_prompt(filtered_text: &str) -> Result<String, String> {
     build_parse_prompt_with_thinking(filtered_text, false)
 }
 
-/// Build the ChatML prompt with explicit Qwen3 thinking control (pure,
-/// model-free, unit-testable).
+/// Build the ChatML prompt with explicit Qwen3 thinking control (`llm` only —
+/// pure, model-free, unit-testable).
 ///
 /// Uses `ChatTemplate::chatml_with_thinking` (upstream quant-qwen3): with
 /// `enable_thinking = false` the assistant turn starts prefilled with the
@@ -999,13 +1260,17 @@ pub fn build_parse_prompt(filtered_text: &str) -> Result<String, String> {
 /// (each parse clears the KV cache; out of scope by slice design).
 ///
 /// ```rust
+/// # #[cfg(feature = "llm")]
+/// # {
 /// use parser::parser::build_parse_prompt_with_thinking;
 ///
 /// let off = build_parse_prompt_with_thinking("text", false).unwrap();
 /// assert!(off.contains("</think>")); // empty-think close prefilled: reasoning skipped
 /// let on = build_parse_prompt_with_thinking("text", true).unwrap();
 /// assert!(on.contains("<think>") && !on.contains("</think>")); // reasoning left open
+/// # }
 /// ```
+#[cfg(feature = "llm")]
 pub fn build_parse_prompt_with_thinking(
     filtered_text: &str,
     enable_thinking: bool,
@@ -1089,6 +1354,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(feature = "llm")]
     fn test_build_prompt_embeds_filtered_text_and_internal_schema() {
         let prompt = build_parse_prompt("math tutoring tomorrow 10am").unwrap();
         assert!(
@@ -1106,6 +1372,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "llm")]
     fn test_build_prompt_handles_non_english_input_via_internal_prompt() {
         // INTERNAL-prompt proof (2026-09-17): non-English filtered text takes
         // the SAME internal schema path — no caller schema is involved. Both
@@ -1130,6 +1397,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "llm")]
     fn test_build_prompt_rejects_empty_inputs() {
         assert!(build_parse_prompt("").is_err());
         assert!(build_parse_prompt("   ").is_err());
@@ -1138,6 +1406,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "llm")]
     fn test_default_prompt_prefills_empty_think_close_no_think() {
         // `parse` (the default) must skip reasoning: the
         // assistant turn arrives with the empty-think close already filled in
@@ -1155,6 +1424,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "llm")]
     fn test_thinking_disabled_prefills_empty_think_close() {
         // Explicit `Some(false)` matches the `None` default: reasoning skipped.
         let explicit = build_parse_prompt_with_thinking("text", false).unwrap();
@@ -1168,6 +1438,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "llm")]
     fn test_thinking_enabled_leaves_reasoning_open() {
         // `Some(true)` opens a bare `<think>` with no prefilled close: the
         // model may reason (debug path only; the post-hoc strip stays anyway).
@@ -1209,27 +1480,36 @@ mod tests {
 
     #[test]
     fn test_parse_envelope_json_camelcase_roundtrip() {
-        let json = r#"{"serviceType":"tutoring","subject":"math","time":"2026-09-18T10:00:00","language":"en","audience":"student","urgency":"normal","timezone":"UTC","currency":"USD","country":"US","vertical":"education","preferences":{"availableOnWeekends":true,"nativeSpeaker":false}}"#;
+        let json = r#"{"serviceType":"tutoring","subject":"math","time":"evening","language":"en","audience":"student","urgency":"normal","timezone":"UTC","currency":"USD","country":"US","vertical":"education","dateTime":"Friday 18:00","price":"budget","priceAmount":20.5,"preferences":{"availableOnWeekends":true,"nativeSpeaker":false}}"#;
         let env = parse_envelope_json(json).unwrap();
         assert_eq!(env.service_type.as_deref(), Some("tutoring"));
         assert_eq!(env.subject.as_deref(), Some("math"));
         assert_eq!(env.currency.as_deref(), Some("USD"));
+        // Full-coverage fields survive the round trip.
+        assert_eq!(env.date_time.as_deref(), Some("Friday 18:00"));
+        assert_eq!(env.price.as_deref(), Some("budget"));
+        assert_eq!(env.price_amount, Some(20.5));
         let prefs = env.preferences.as_ref().unwrap();
         assert_eq!(prefs.available_on_weekends, Some(true));
         // Canonical output is camelCase (matches TS PipelinePayload envelope).
         let out = serde_json::to_string(&env).unwrap();
         assert!(out.contains("\"serviceType\""));
+        assert!(out.contains("\"dateTime\":\"Friday 18:00\""));
+        assert!(out.contains("\"priceAmount\":20.5"));
         assert!(out.contains("\"availableOnWeekends\""));
         assert!(!out.contains("service_type"));
+        assert!(!out.contains("price_amount"));
     }
 
     #[test]
     fn test_parse_envelope_json_accepts_snake_case_aliases() {
         let env = parse_envelope_json(
-            r#"{"service_type":"medical","preferences":{"available_on_weekends":false}}"#,
+            r#"{"service_type":"medical","date_time":"Friday 18:00","price_amount":20,"preferences":{"available_on_weekends":false}}"#,
         )
         .unwrap();
         assert_eq!(env.service_type.as_deref(), Some("medical"));
+        assert_eq!(env.date_time.as_deref(), Some("Friday 18:00"));
+        assert_eq!(env.price_amount, Some(20.0));
         assert_eq!(
             env.preferences.as_ref().unwrap().available_on_weekends,
             Some(false)
@@ -1244,6 +1524,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "llm")]
     fn test_load_from_bytes_rejects_empty_slices_without_network() {
         // Fast, offline: empty bytes fail before any weight parsing/download.
         assert!(Model::load_from_bytes_inner(&[], &[]).is_err());
@@ -1252,6 +1533,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "llm")]
     fn test_load_from_bytes_rejects_corrupt_tokenizer_fast() {
         // Corrupt (non-JSON) tokenizer bytes fail at Tokenizer::from_bytes —
         // no model download, no network, returns Err instead of trapping.
@@ -1283,6 +1565,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "llm")]
     fn test_fresh_model_default_resolves_to_no_think() {
         // Fast, offline, no weights: a freshly loaded model carries
         // `enable_thinking = false` (set in the shared `load_from_bytes_inner`
@@ -1480,5 +1763,100 @@ mod tests {
         let a = embed_envelope_json(r#"{"serviceType":"tutoring","subject":"math"}"#);
         let b = embed_envelope_json(r#"{"serviceType":"medical","subject":"surgery"}"#);
         assert_ne!(a, b, "distinct envelopes must hash to distinct vectors");
+    }
+
+    // --- Deterministic-default slice (2026-09-18): end-to-end `parse_native`
+    // (no weights, no network) + compat-loader behavior without `llm`. All
+    // fast, offline. `parse_native` is the native mirror of the wasm `parse`
+    // boundary (which traps on non-wasm targets, hence the shim). ---
+
+    #[test]
+    #[cfg(not(feature = "llm"))]
+    fn test_deterministic_parse_returns_384_normalized_vector() {
+        let mut model = Model::new();
+        let vec = model
+            .parse_native("math tutoring tomorrow", None)
+            .expect("deterministic parse must succeed on safe input");
+        assert_eq!(vec.len(), EMBEDDING_DIM);
+        assert_eq!(vec.len(), 384);
+        let norm = vec.iter().map(|x| f64::from(*x) * f64::from(*x)).sum::<f64>().sqrt();
+        assert!(
+            (norm - 1.0).abs() < 1e-5,
+            "deterministic vector must be L2-normalized, got norm {norm}"
+        );
+    }
+
+    #[test]
+    #[cfg(not(feature = "llm"))]
+    fn test_deterministic_parse_is_stable_and_input_sensitive() {
+        let mut model = Model::new();
+        let a = model.parse_native("math tutoring tomorrow", None).unwrap();
+        let b = model.parse_native("math tutoring tomorrow", None).unwrap();
+        assert_eq!(a, b, "same input must hash bit-identically");
+        let c = model.parse_native("medical surgery urgent", None).unwrap();
+        assert_ne!(a, c, "distinct intents must hash distinctly");
+    }
+
+    #[test]
+    #[cfg(not(feature = "llm"))]
+    fn test_deterministic_parse_ignores_max_tokens() {
+        // ABI-compat proof: the cap is accepted (wasm signature stability)
+        // but changes nothing — there is no generation loop to cap.
+        let mut model = Model::new();
+        let base = model.parse_native("math tutoring tomorrow", None).unwrap();
+        let capped = model.parse_native("math tutoring tomorrow", Some(16)).unwrap();
+        let large = model.parse_native("math tutoring tomorrow", Some(1024)).unwrap();
+        assert_eq!(base, capped);
+        assert_eq!(base, large);
+    }
+
+    #[test]
+    #[cfg(not(feature = "llm"))]
+    fn test_deterministic_parse_fails_closed_without_weights() {
+        // PII-first + safety run BEFORE any envelope work: empty and abusive
+        // inputs error with zero weights loaded (there are none to load).
+        let mut model = Model::new();
+        assert!(model.parse_native("", None).is_err());
+        assert!(model.parse_native("   ", None).is_err());
+        let err = model
+            .parse_native("fuck this search", None)
+            .expect_err("abuse must fail closed");
+        assert!(err.contains("safety"), "got: {err}");
+    }
+
+    #[test]
+    #[cfg(not(feature = "llm"))]
+    fn test_deterministic_parse_scrubs_pii_before_envelope() {
+        // The vector must not depend on the raw PII: the same query with and
+        // without an email hashes identically once filtered (both become the
+        // redacted placeholder before the envelope stage).
+        let mut model = Model::new();
+        let with_pii = model
+            .parse_native("mail alice@example.com about math", None)
+            .unwrap();
+        let redacted = model
+            .parse_native("mail [REDACTED_EMAIL] about math", None)
+            .unwrap();
+        assert_eq!(
+            with_pii, redacted,
+            "PII must be scrubbed before the envelope stage"
+        );
+    }
+
+    #[test]
+    #[cfg(not(feature = "llm"))]
+    fn test_compat_load_from_bytes_ignores_bytes_without_llm() {
+        // ABI-compat proof: existing callers (incl. TS `wasm-parser.ts` via
+        // the wasm boundary) keep working — non-empty bytes yield an empty
+        // deterministic model with zero weight parsing; empty stays an error.
+        // NOTE: the `JsError` boundary traps on non-wasm targets, so native
+        // tests exercise the pure validator directly for the Err cases and
+        // only the Ok path through the wasm-bound method (which constructs
+        // no `JsError` on success).
+        assert!(validate_load_bytes(b"tok", b"gguf").is_ok());
+        assert!(validate_load_bytes(&[], &[]).is_err());
+        assert!(validate_load_bytes(b"tok", &[]).is_err());
+        assert!(validate_load_bytes(&[], b"gguf").is_err());
+        assert!(Model::load_from_bytes(b"{}", b"gguf").is_ok());
     }
 }

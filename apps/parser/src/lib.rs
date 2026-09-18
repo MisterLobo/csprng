@@ -1,3 +1,34 @@
+//! Deterministic-first parser crate (TKT-106a, 2026-09-18).
+//!
+//! Default build (no features) is the **offline deterministic pipeline**:
+//! PII-filter → safety fail-closed → rule-table envelope
+//! ([`deterministic`]) → 384-dim feature-hash vector. No model download, no
+//! LLM, no network, tiny wasm bundle. `Model::parse(text, max_tokens?)` keeps
+//! its `Float32Array(384)` ABI in every build so the TS caller needs zero
+//! changes; `load_from_*` stay as instant lightweight initializers when the
+//! `llm` feature is off (they validate their args and return an empty model).
+//!
+//! Cargo features:
+//!
+//! * _(default)_ — deterministic only. Zero model/tokenizer/fetch deps.
+//! * `llm` — additionally compiles the quantized-Qwen3 candle path
+//!   (`load_from_bytes` parses real weights, wasm `load_from_url` fetches
+//!   them, `parse` runs the generate loop). Opt-in: builds with
+//!   `cargo build -p parser --features llm`.
+//! * `cuda` — implies `llm` plus `candle-core/cuda` (native only; wasm is
+//!   always CPU). Requires a CUDA toolkit.
+//!
+//! MiniLM-cosine honesty: the deterministic rule tables cover every TS field
+//! with a flat regex/table extractor (time, timezone incl. `CET`, date-time
+//! like `Friday 18:00`, `USD`-default currency, price amount, country,
+//! language, audience, urgency) plus the lexical service/subject fallback.
+//! `service_type`/`subject`/`price`-tier **similarity** stays TS-only —
+//! MiniLM needs an ONNX runtime unavailable to Rust wasm — until a
+//! wasm-native neural embedder exists. Hash vectors are deterministic and
+//! shape-compatible (384-dim, L2-normalized) but NOT MiniLM-semantic: the TS
+//! `0.65` cosine threshold and the TKT-106i benchmark must be recalibrated,
+//! never reused.
+
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -11,4 +42,5 @@ macro_rules! console_log {
     ($($t:tt)*) => ($crate::log(&format_args!($($t)*).to_string()))
 }
 
+pub mod deterministic;
 pub mod parser;

@@ -8,13 +8,26 @@ build = "build.rs"
 crate-type = ["cdylib", "rlib"]
 
 [features]
-# CUDA is OPTIONAL (default off): `cargo build -p parser` always works without
-# a CUDA toolkit. Users with a compatible toolkit enable GPU acceleration with
-# `--features cuda`. The cuda feature forwards to candle-core's cuda feature,
-# which pulls in cudarc — only on native targets (the target-gated section
-# below keeps it out of the wasm graph entirely).
+# Default is DETERMINISTIC (TKT-106a deterministic-default slice, 2026-09-18):
+# `cargo build -p parser` (and the wasm32 target) compiles the offline
+# PII-first + safety fail-closed + deterministic rule-table + feature-hash
+# pipeline ONLY — no model download, no LLM, no network, tiny bundle.
+# The quantized-Qwen3 LLM path (candle generate loop + weight fetch) is opt-in
+# behind `llm` (default OFF): `cargo build -p parser --features llm`.
+# CUDA is OPTIONAL and implies `llm` (native only; wasm is always CPU).
 default = []
-cuda = ["candle-core/cuda"]
+llm = [
+  "dep:candle-core",
+  "dep:candle-transformers",
+  "dep:candle-wasm-chat-template",
+  "dep:tokenizers",
+  "dep:getrandom",
+  "dep:console_error_panic_hook",
+  "dep:wasm-bindgen-futures",
+  "dep:js-sys",
+  "dep:web-sys",
+]
+cuda = ["llm", "candle-core/cuda"]
 
 [dependencies]
 wasm-bindgen = "0.2"
@@ -23,16 +36,16 @@ serde_json = "1.0"
 tracing = "0.1"
 tsify = "0.5.8"
 
-# WASM-compatible LLM stack (TKT-106a LLM-parser slice, 2026-09-17): these
-# crates compile for wasm32-unknown-unknown (pure-Rust CPU backend, no build
-# scripts that fetch native dylibs) and are therefore shared by BOTH targets.
-# The wasm generate loop runs quantized Qwen3 on Device::Cpu from
-# runtime-injected bytes (see Model::load_from_bytes) — the bundle stays KBs.
+# WASM-compatible LLM stack (TKT-106a LLM-parser slice, 2026-09-17; gated
+# behind `llm` by the deterministic-default slice, 2026-09-18): these crates
+# compile for wasm32-unknown-unknown (pure-Rust CPU backend) but are
+# `optional = true` so the DEFAULT build excludes them entirely (tiny bundle,
+# no model bytes, no network). Enable with `--features llm`.
+# See [features] for the full list; each row below documents its LLM-only use.
 # - candle-core (default features = CPU only; memmap2/rayon compile to wasm)
-#   Enriched on native only: the [target.'cfg(not(target_arch =
-#   "wasm32"))'.dependencies] section below adds `features = ["cuda"]` for
-#   GPU acceleration (TKT-106a cuda slice, 2026-09-18). wasm keeps the plain
-#   CPU entry, so the wasm bundle never links cudarc.
+#   The wasm generate loop runs quantized Qwen3 on Device::Cpu from
+#   runtime-injected bytes (see Model::load_from_bytes under `llm`) — the
+#   default bundle stays KBs because this dep is absent without the feature.
 # - candle-transformers (quantized_qwen3 + LogitsProcessor; default = no cuda)
 # - tokenizers (default-features=false + unstable_wasm; the explicit
 #   getrandom/wasm_js row below — not feature unification — is what
@@ -45,50 +58,45 @@ tsify = "0.5.8"
 #   sampling needs randomness on wasm32; the wasm_js backend routes it
 #   through JS crypto instead of trapping.
 # - console_error_panic_hook 0.1.7: Rust panics surface as JS-console
-#   diagnostics (set_once() in the load path) instead of silent traps.
-# License: both are MIT/Apache-2.0, same family as wasm-bindgen — GREEN,
-# no waiver.
-candle-core = { version = "0.11.0", default-features = false, features = [] }
-candle-transformers = { version = "0.11.0", default-features = false, features = [] }
-candle-wasm-chat-template = { git = "https://github.com/huggingface/candle", version = "0.1.0" }
-tokenizers = { version = "0.23.1", default-features = false, features = ["unstable_wasm"] }
-getrandom = { version = "0.3", default-features = false, features = ["wasm_js"] }
-console_error_panic_hook = "0.1.7"
+#   diagnostics (set_once() in the llm load path) instead of silent traps.
+# License: all are MIT/Apache-2.0, same family as wasm-bindgen — GREEN,
+# no waiver. Zero new deps in the deterministic-default slice.
+candle-core = { version = "0.11.0", default-features = false, features = [], optional = true }
+candle-transformers = { version = "0.11.0", default-features = false, features = [], optional = true }
+candle-wasm-chat-template = { git = "https://github.com/huggingface/candle", version = "0.1.0", optional = true }
+tokenizers = { version = "0.23.1", default-features = false, features = ["unstable_wasm"], optional = true }
+getrandom = { version = "0.3", default-features = false, features = ["wasm_js"], optional = true }
+console_error_panic_hook = { version = "0.1.7", optional = true }
 
-# Native-only stack (TKT-106a, 2026-09-17): none of these compile for
-# wasm32-unknown-unknown, so they stay target-gated out of the wasm unit graph
-# entirely (their build scripts — e.g. ort-sys prebuilt fetch, openssl-sys via
-# ureq/native-tls, fastembed's tokio + hf-hub network download — then never run
-# for wasm):
-# - ort (=2.0.0-rc.13): native ONNX Runtime dylib; ort-sys build-dep pulls
-#   ureq -> native-tls -> openssl-sys, which cannot cross-compile to wasm32
-#   (verified: `cargo tree -i openssl-sys` roots at ort-sys + hf-hub).
-# - fastembed[qwen3]: tokio + hf-hub network download + ort; all native-only.
-#   (No longer called by the parser — the LLM generate loop replaced the
-#   embedding path — but retained gated so the native graph is unchanged.)
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-# Candle-core CUDA is NOT enabled here by default (TKT-106a, 2026-09-18):
-# the `cuda` feature in [features] above controls it — `cargo build -p parser`
-# works without a CUDA toolkit; `cargo build -p parser --features cuda`
-# enables the GPU path for users with a compatible toolkit. On wasm32 this
-# entry is inactive, so cudarc never compiles into the wasm bundle.
-candle-core = "0.11.0"
+# The redundant `candle-core` target entry from the cuda slice is REMOVED by
+# the deterministic-default slice (2026-09-18): the single shared optional
+# `candle-core` above covers native too, and `cuda = ["llm",
+# "candle-core/cuda"]` forwards the GPU feature without a duplicate table row
+# (duplicate optional entries would make `dep:candle-core` ambiguous).
 ort = "=2.0.0-rc.13"
 fastembed = { version = "7", features = ["qwen3"] }
 
-# Wasm-only fetch stack (TKT-106a load_from_url slice, 2026-09-17): the wasm
-# module fetches the GGUF + tokenizer bytes itself from caller-supplied URLs
-# (Window fetch + ArrayBuffer via JsFuture), so TS passes two URL strings
-# instead of Uint8Arrays. Gated to `cfg(target_arch = "wasm32")` so the
-# native graph never links web APIs; native keeps load()/load_from_bytes.
+# Wasm-only fetch stack (TKT-106a load_from_url slice, 2026-09-17; gated
+# behind `llm` by the deterministic-default slice, 2026-09-18): the llm-build
+# wasm module fetches the GGUF + tokenizer bytes itself from caller-supplied
+# URLs (Window fetch + ArrayBuffer via JsFuture). The DEFAULT build has no
+# fetch path at all — `load_from_url` validates URLs and returns an empty
+# deterministic model with zero network — so these three stay
+# `optional = true` and are enabled only by the `llm` feature. Gated to
+# `cfg(target_arch = "wasm32")` so the native graph never links web APIs.
 # License: all three are MIT/Apache-2.0, same family as wasm-bindgen — GREEN,
-# no waiver. No other new deps in this slice.
+# no waiver. Zero new deps in the deterministic-default slice.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wasm-bindgen-futures = "0.4"
-js-sys = "0.3"
-web-sys = { version = "0.3", features = ["Window", "WorkerGlobalScope", "Request", "Response"] }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+js-sys = { version = "0.3", optional = true }
+web-sys = { version = "0.3", optional = true, features = ["Window", "WorkerGlobalScope", "Request", "Response"] }
+
+[[example]]
+# SmolLM2 validation binary drives candle directly — it only compiles with
+# the LLM stack present, so the default `cargo build/test` skips it.
+name = "smollm2_extract"
+required-features = ["llm"]
 
 [dev-dependencies]
 wasm-bindgen-test = "0.3"
-
-
