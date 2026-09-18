@@ -10,11 +10,18 @@
  *
  * Flat/composable design (2026-09-18 user constraint): one input embedding
  * feeds independent per-field scorers — cosine similarity for
- * service_type/subject against `reference-phrases.json`, data-driven
- * rule tables for time/language/audience/urgency. Single threshold rule
- * (`score < threshold → null`, default 0.65 mirroring the JSON). No
- * per-language branches; language detection is a flat marker table with a
- * single `?? 'en'` default.
+ * service_type/subject/price-tier against `reference-phrases.json`,
+ * data-driven rule/regex tables for time/timezone/date_time/currency/
+ * country/language/audience/urgency plus a currency-marked numeric regex
+ * for price amount. Single threshold rule (`score < threshold → null`,
+ * default 0.65 mirroring the JSON). No per-language branches; language
+ * detection is a flat marker table with an `en` default and `mixed` when
+ * markers from several languages co-occur. Timezone `CET` is detected from
+ * the code abbreviation table even though absent from the JSON seed list;
+ * `dateTime` emits ISO-ish `HH:MM` plus a day anchor (full calendar
+ * resolution is server-side); `currency` defaults to `USD`; `priceAmount`
+ * requires a currency marker so clocks never fabricate prices; the JSON
+ * `5 USD` default is documented server-side, never fabricated here.
  *
  * Bundle discipline: `@huggingface/transformers` is loaded via dynamic
  * `import()` only on this path, so the default bundle ships zero extra
@@ -46,7 +53,7 @@ export const HF_INTENT_PARSER_EMBEDDING_DIM = 384;
 /** Code default mirroring `reference-phrases.json` v1 `threshold: 0.65`. */
 export const HF_INTENT_PARSER_DEFAULT_THRESHOLD = 0.65;
 
-/** Six intent fields (abuse flag is caller-owned, never set here). */
+/** Six intent fields + full JSON coverage (abuse flag is caller-owned, never set here). */
 export interface HfIntentEnvelope {
   serviceType?: string;
   subject?: string;
@@ -54,11 +61,17 @@ export interface HfIntentEnvelope {
   language?: string;
   audience?: string;
   urgency?: string;
+  timezone?: string;
+  dateTime?: string;
+  currency?: string;
+  price?: string;
+  priceAmount?: number;
+  country?: string;
 }
 
 /** Per-field score: matched label (or undefined) with its confidence 0..1. */
 export interface HfFieldScore {
-  value: string | undefined;
+  value: string | number | undefined;
   confidence: number;
 }
 
@@ -70,6 +83,12 @@ export interface HfIntentConfidence {
   language: HfFieldScore;
   audience: HfFieldScore;
   urgency: HfFieldScore;
+  timezone: HfFieldScore;
+  dateTime: HfFieldScore;
+  currency: HfFieldScore;
+  price: HfFieldScore;
+  priceAmount: HfFieldScore;
+  country: HfFieldScore;
   intentConfidence: number;
 }
 
@@ -242,16 +261,55 @@ interface DeterministicRule {
   markers: string[];
 }
 
-const TIME_RULES: DeterministicRule[] = [
-  { value: 'morning', markers: ['morning', 'breakfast', 'early'] },
-  { value: 'afternoon', markers: ['afternoon', 'midday'] },
-  { value: 'evening', markers: ['evening', 'night'] },
+/** Flat regex-table entry: single-pass scan, no per-value branches. */
+export interface RegexRule {
+  value: string;
+  patterns: RegExp[];
+}
+
+/**
+ * Time markers aligned to `reference-phrases.json` v1 exactly
+ * (morning: morning/am/early; afternoon: afternoon/pm/late; evening:
+ * evening/night/late evening). Prior `TIME_RULES` drift (`breakfast`,
+ * `midday`) removed. Word-boundary regexes so short `am`/`pm` never match
+ * inside `exams`. Order is evening-before-afternoon so `late evening` wins
+ * over bare `late`. Clock hour (when present) takes precedence via
+ * `TIME_HOUR_RANGES` so `6PM` → evening (18h), not afternoon.
+ */
+const TIME_MARKER_RULES: RegexRule[] = [
+  { value: 'morning', patterns: [/\bmorning\b/i, /\bearly\b/i, /\bam\b/i] },
+  {
+    value: 'evening',
+    patterns: [/\bevening\b/i, /\bnight\b/i, /late\s+evening/i],
+  },
+  {
+    value: 'afternoon',
+    patterns: [/\bafternoon\b/i, /\bpm\b/i, /\blate\b/i],
+  },
 ];
 
+/** Hour-of-day → time label (flat, data-driven; night 0-4 maps to evening). */
+const TIME_HOUR_RANGES: Array<{ value: string; min: number; max: number }> = [
+  { value: 'morning', min: 5, max: 11 },
+  { value: 'afternoon', min: 12, max: 17 },
+  { value: 'evening', min: 18, max: 23 },
+  { value: 'evening', min: 0, max: 4 },
+];
+
+/** Clock with am/pm (matches `6PM`, `6 PM`, `10:30 am`). */
+const CLOCK_REGEX = /(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i;
+
+/**
+ * Language markers aligned to JSON `en/es/fr` (mixed `["en","es","fr"]`).
+ * JSON carries no markers (only code examples), so this code table is the
+ * marker source; prior `de` row removed as out-of-JSON drift. `en` is the
+ * default (no markers needed); `mixed` is returned when markers from more
+ * than one language co-occur (single loop + set-size check, no per-language
+ * branches).
+ */
 const LANGUAGE_RULES: DeterministicRule[] = [
   { value: 'es', markers: ['hola', 'gracias', 'por favor', 'qué'] },
   { value: 'fr', markers: ['bonjour', 'merci', 'quoi'] },
-  { value: 'de', markers: ['hallo', 'danke', 'bitte'] },
 ];
 
 const AUDIENCE_RULES: DeterministicRule[] = [
@@ -290,12 +348,304 @@ export function extractByRules(
   return undefined;
 }
 
+interface EarliestMatch {
+  value: string;
+  index: number;
+  match: string;
+}
+
+/**
+ * Earliest regex-table scan (flat, data-driven): returns the leftmost match
+ * across all patterns; ties break by table order (first row wins). No
+ * per-value branches — a single loop tracks the minimum index.
+ */
+export function findEarliestRegexMatch(
+  haystack: string,
+  rules: RegexRule[],
+): EarliestMatch | undefined {
+  let best: EarliestMatch | undefined;
+  for (const rule of rules) {
+    for (const pattern of rule.patterns) {
+      pattern.lastIndex = 0;
+      const m = pattern.exec(haystack);
+      if (m?.index === undefined) continue;
+      if (
+        best === undefined ||
+        m.index < best.index ||
+        (m.index === best.index && m[0].length > best.match.length)
+      ) {
+        best = { value: rule.value, index: m.index, match: m[0] };
+      }
+    }
+  }
+  return best;
+}
+
+/** Value-only wrapper over `findEarliestRegexMatch`. */
+export function extractByRegexRules(
+  haystack: string,
+  rules: RegexRule[],
+): string | undefined {
+  return findEarliestRegexMatch(haystack, rules)?.value;
+}
+
+function parseClock(
+  haystack: string,
+): { hour24: number; minute: number; text: string } | undefined {
+  CLOCK_REGEX.lastIndex = 0;
+  const m = CLOCK_REGEX.exec(haystack);
+  if (!m) return undefined;
+  const hour12 = parseInt(m[1] ?? '', 10);
+  if (Number.isNaN(hour12) || hour12 < 1 || hour12 > 12) return undefined;
+  const minute = m[2] !== undefined ? parseInt(m[2], 10) : 0;
+  if (Number.isNaN(minute) || minute < 0 || minute > 59) return undefined;
+  const ampm = (m[3] ?? '').toLowerCase();
+  const hour24 = ampm === 'pm' ? (hour12 % 12) + 12 : hour12 % 12;
+  const text = `${String(hour24).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+  return { hour24, minute, text };
+}
+
+/**
+ * Time label: clock hour wins (flat range table) so `6PM` → evening;
+ * otherwise the JSON-aligned marker table (evening-before-afternoon so
+ * `late evening` beats bare `late`).
+ */
+export function extractTime(haystack: string): string | undefined {
+  const clock = parseClock(haystack);
+  if (clock) {
+    for (const range of TIME_HOUR_RANGES) {
+      if (clock.hour24 >= range.min && clock.hour24 <= range.max)
+        return range.value;
+    }
+  }
+  return findEarliestRegexMatch(haystack, TIME_MARKER_RULES)?.value;
+}
+
+/**
+ * Timezone: earliest win across abbreviations, `Region/City`, and `UTC±N`.
+ * Abbreviations return their canonical upper form; `Region/City` returns the
+ * matched text verbatim; offsets return uppercased spaceless form.
+ */
+export function extractTimezone(haystack: string): string | undefined {
+  const abbrev = findEarliestRegexMatch(haystack, TIMEZONE_ABBREVIATIONS);
+  REGION_CITY_REGEX.lastIndex = 0;
+  const regionExec = REGION_CITY_REGEX.exec(haystack);
+  const region: EarliestMatch | undefined =
+    regionExec?.index !== undefined
+      ? { value: regionExec[0], index: regionExec.index, match: regionExec[0] }
+      : undefined;
+  UTC_OFFSET_REGEX.lastIndex = 0;
+  const offsetExec = UTC_OFFSET_REGEX.exec(haystack);
+  const offset: EarliestMatch | undefined =
+    offsetExec?.index !== undefined
+      ? {
+          value: offsetExec[0].toUpperCase().replace(/\s+/g, ''),
+          index: offsetExec.index,
+          match: offsetExec[0],
+        }
+      : undefined;
+  let best: EarliestMatch | undefined;
+  for (const candidate of [abbrev, region, offset]) {
+    if (candidate === undefined) continue;
+    if (
+      best === undefined ||
+      candidate.index < best.index ||
+      (candidate.index === best.index &&
+        candidate.match.length > best.match.length)
+    ) {
+      best = candidate;
+    }
+  }
+  return best?.value;
+}
+
+/**
+ * Date-time: ISO-ish `HH:MM` time plus day anchor (`Friday 18:00`,
+ * `today 16:00`), time-only (`18:00`), or day-only (`tomorrow`).
+ * Format limits (documented): no calendar (YYYY-MM-DD) resolution and no
+ * timezone application client-side — the server resolves the anchor to ISO
+ * 8601 using the request date plus the detected `timezone`.
+ */
+export function extractDateTime(haystack: string): string | undefined {
+  const clock = parseClock(haystack);
+  const timeText = clock?.text;
+  const weekday = findEarliestRegexMatch(haystack, WEEKDAY_RULES);
+  const relative = findEarliestRegexMatch(haystack, RELATIVE_DAY_RULES);
+  let day: EarliestMatch | undefined;
+  for (const candidate of [weekday, relative]) {
+    if (candidate === undefined) continue;
+    if (
+      day === undefined ||
+      candidate.index < day.index ||
+      (candidate.index === day.index &&
+        candidate.match.length > day.match.length)
+    ) {
+      day = candidate;
+    }
+  }
+  if (timeText && day) return `${day.value} ${timeText}`;
+  if (timeText) return timeText;
+  if (day) return day.value;
+  return undefined;
+}
+
+/** Explicit currency code, or undefined when absent (caller defaults to USD). */
+export function extractCurrencyCode(haystack: string): string | undefined {
+  return findEarliestRegexMatch(haystack, CURRENCY_RULES)?.value;
+}
+
+/** Country code (`US`/`CA`/`MX` seed), or undefined when absent. */
+export function extractCountry(haystack: string): string | undefined {
+  return findEarliestRegexMatch(haystack, COUNTRY_RULES)?.value;
+}
+
+/**
+ * Query language: `en` default, explicit `es`/`fr`, `mixed` when markers
+ * from more than one language co-occur. Single loop + set-size check — no
+ * per-language branches.
+ */
+export function extractLanguage(haystack: string): string {
+  const lower = haystack.toLowerCase();
+  const hits = new Set<string>();
+  for (const rule of LANGUAGE_RULES) {
+    for (const marker of rule.markers) {
+      if (lower.includes(marker)) {
+        hits.add(rule.value);
+        break;
+      }
+    }
+  }
+  if (hits.size === 0) return 'en';
+  if (hits.size === 1) return [...hits][0] as string;
+  return 'mixed';
+}
+
+/**
+ * Price amount: first currency-marked number, or undefined. The currency
+ * marker requirement keeps clock times (`6PM`) from fabricating prices.
+ */
+export function extractPriceAmount(haystack: string): number | undefined {
+  PRICE_AMOUNT_REGEX.lastIndex = 0;
+  const m = PRICE_AMOUNT_REGEX.exec(haystack);
+  if (!m) return undefined;
+  const raw = m[1] ?? m[2];
+  if (raw === undefined) return undefined;
+  const n = parseFloat(raw);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+/**
+ * Price-tier similarity dict from JSON `price` (array-valued entries only —
+ * the `decimal` string entry is skipped, not scored). Data-driven so JSON
+ * stays the source with zero hardcoded tier lists.
+ */
+function buildPriceDict(
+  categories: Record<string, Record<string, string[]>>,
+): Record<string, string[]> | undefined {
+  const raw = categories['price'] as unknown as Record<string, unknown>;
+  if (!raw || typeof raw !== 'object') return undefined;
+  const dict: Record<string, string[]> = {};
+  for (const [label, phrases] of Object.entries(raw)) {
+    if (
+      Array.isArray(phrases) &&
+      phrases.length > 0 &&
+      phrases.every((p) => typeof p === 'string')
+    ) {
+      dict[label] = phrases as string[];
+    }
+  }
+  return Object.keys(dict).length > 0 ? dict : undefined;
+}
+
 /** Deterministic extractor set composed as a flat list (no branching). */
 const DETERMINISTIC_FIELDS = [
-  { field: 'time' as const, rules: TIME_RULES },
   { field: 'audience' as const, rules: AUDIENCE_RULES },
   { field: 'urgency' as const, rules: URGENCY_RULES },
 ];
+
+/**
+ * Timezone abbreviations (flat table, extensible by adding rows — no code
+ * branches). JSON `timezone: ["EST","Asia/Manila","PDT"]` is the seed, NOT a
+ * closed set: `CET` (+ common US/EU abbreviations) is included so `CET` is
+ * detected even though absent from the JSON. Case-insensitive word-boundary
+ * regexes so `est` in `best`/`test` never matches.
+ */
+const TIMEZONE_ABBREVIATIONS: RegexRule[] = [
+  { value: 'EST', patterns: [/\bEST\b/i] },
+  { value: 'EDT', patterns: [/\bEDT\b/i] },
+  { value: 'CST', patterns: [/\bCST\b/i] },
+  { value: 'CDT', patterns: [/\bCDT\b/i] },
+  { value: 'MST', patterns: [/\bMST\b/i] },
+  { value: 'MDT', patterns: [/\bMDT\b/i] },
+  { value: 'PST', patterns: [/\bPST\b/i] },
+  { value: 'PDT', patterns: [/\bPDT\b/i] },
+  { value: 'CET', patterns: [/\bCET\b/i] },
+  { value: 'CEST', patterns: [/\bCEST\b/i] },
+  { value: 'GMT', patterns: [/\bGMT\b/i] },
+  { value: 'UTC', patterns: [/\bUTC\b/i] },
+  { value: 'BST', patterns: [/\bBST\b/i] },
+];
+
+/** `Region/City` (e.g. Asia/Manila) — one generic pattern, no per-region rows. */
+const REGION_CITY_REGEX = /[A-Z][a-z]+[A-Za-z]*\/[A-Za-z_]+/;
+
+/** `UTC±N` / `GMT±N(:MM)` offsets (e.g. UTC+8, GMT-5, UTC+01:00). */
+const UTC_OFFSET_REGEX = /(?:UTC|GMT)\s*[+-]\s*\d{1,2}(?::?\d{2})?/i;
+
+/**
+ * Currency markers (flat table, extensible by adding rows). Default is USD
+ * per JSON `currency: { string: ["default to USD"] }` — absent input yields
+ * `USD` at 0.5 confidence (same default-with-low-confidence pattern as
+ * language `en`), explicit markers yield 1.0.
+ */
+const CURRENCY_RULES: RegexRule[] = [
+  { value: 'USD', patterns: [/\bUSD\b/i, /\$/, /\bdollars?\b/i] },
+  { value: 'EUR', patterns: [/\bEUR\b/i, /€/, /\beuros?\b/i] },
+  { value: 'GBP', patterns: [/\bGBP\b/i, /£/, /\bpounds?\b/i] },
+  { value: 'PHP', patterns: [/\bPHP\b/i, /₱/, /\bpesos?\b/i] },
+  { value: 'CAD', patterns: [/\bCAD\b/i] },
+  { value: 'MXN', patterns: [/\bMXN\b/i] },
+  { value: 'JPY', patterns: [/\bJPY\b/i, /¥/] },
+];
+
+/**
+ * Country codes (flat table seeded from JSON `country code (e.g. US, CA,
+ * MX)` — extensible by adding rows, no branching). Two-letter codes match
+ * case-sensitive uppercase with word boundaries so the English pronoun `us`
+ * never maps to `US`; full names match case-insensitively.
+ */
+const COUNTRY_RULES: RegexRule[] = [
+  { value: 'US', patterns: [/\bUSA\b/i, /\bUS\b/, /united\s+states/i] },
+  { value: 'CA', patterns: [/\bCanada\b/i, /\bCA\b/] },
+  { value: 'MX', patterns: [/\bMexico\b/i, /\bMX\b/] },
+];
+
+/** Weekday anchors (canonical full names). */
+const WEEKDAY_RULES: RegexRule[] = [
+  { value: 'Monday', patterns: [/\bmonday\b/i, /\bmon\b/i] },
+  { value: 'Tuesday', patterns: [/\btuesday\b/i, /\btue\b/i, /\btues\b/i] },
+  { value: 'Wednesday', patterns: [/\bwednesday\b/i, /\bwed\b/i] },
+  { value: 'Thursday', patterns: [/\bthursday\b/i, /\bthu\b/i, /\bthur\b/i] },
+  { value: 'Friday', patterns: [/\bfriday\b/i, /\bfri\b/i] },
+  { value: 'Saturday', patterns: [/\bsaturday\b/i, /\bsat\b/i] },
+  { value: 'Sunday', patterns: [/\bsunday\b/i, /\bsun\b/i] },
+];
+
+/** Relative-day anchors from JSON `date_time.examples`. */
+const RELATIVE_DAY_RULES: RegexRule[] = [
+  { value: 'today', patterns: [/\btoday\b/i] },
+  { value: 'tomorrow', patterns: [/\btomorrow\b/i] },
+  { value: 'weekend', patterns: [/\bweekend\b/i] },
+  { value: 'next week', patterns: [/next\s+week/i] },
+];
+
+/**
+ * Price amount: requires an explicit currency marker so clock times (`6PM`)
+ * and bare counts never fabricate a price. Matches `$20`, `$20.50`,
+ * `20 USD`, `20 dollars`.
+ */
+const PRICE_AMOUNT_REGEX =
+  /(?:\$\s*(\d+(?:\.\d{1,2})?)|\b(\d+(?:\.\d{1,2})?)\s*(USD|dollars?|euros?|€|£|₱|pesos?|pounds?)\b)/i;
 
 /**
  * Parse already-PII-filtered text into an intent envelope + 384-dim vector.
@@ -327,7 +677,8 @@ export async function parseIntentWithHF(
   const haystack = [filteredText, ...(taxonomyTokens ?? [])].join(' ');
   const categories = loadReferencePhrases().categories ?? {};
 
-  const [serviceType, subject] = await Promise.all([
+  const priceDict = buildPriceDict(categories);
+  const [serviceType, subject, priceTier] = await Promise.all([
     scoreSimilarityField(
       vector,
       categories['service_type'],
@@ -335,6 +686,7 @@ export async function parseIntentWithHF(
       threshold,
     ),
     scoreSimilarityField(vector, categories['subject'], extractor, threshold),
+    scoreSimilarityField(vector, priceDict, extractor, threshold),
   ]);
 
   const deterministic: Record<string, HfFieldScore> = {};
@@ -346,25 +698,67 @@ export async function parseIntentWithHF(
     };
   }
 
-  const languageMatch = extractByRules(haystack, LANGUAGE_RULES);
+  const timeValue = extractTime(haystack);
+  const time: HfFieldScore = {
+    value: timeValue,
+    confidence: timeValue === undefined ? 0 : 1,
+  };
+
+  const languageValue = extractLanguage(haystack);
   const language: HfFieldScore = {
-    value: languageMatch ?? 'en',
-    confidence: languageMatch === undefined ? 0.5 : 1,
+    value: languageValue,
+    confidence: languageValue === 'en' ? 0.5 : 1,
+  };
+
+  const timezoneValue = extractTimezone(haystack);
+  const timezone: HfFieldScore = {
+    value: timezoneValue,
+    confidence: timezoneValue === undefined ? 0 : 1,
+  };
+
+  const dateTimeValue = extractDateTime(haystack);
+  const dateTime: HfFieldScore = {
+    value: dateTimeValue,
+    confidence: dateTimeValue === undefined ? 0 : 1,
+  };
+
+  const currencyExplicit = extractCurrencyCode(haystack);
+  const currency: HfFieldScore = {
+    value: currencyExplicit ?? 'USD',
+    confidence: currencyExplicit === undefined ? 0.5 : 1,
+  };
+
+  const countryValue = extractCountry(haystack);
+  const country: HfFieldScore = {
+    value: countryValue,
+    confidence: countryValue === undefined ? 0 : 1,
+  };
+
+  const priceAmountValue = extractPriceAmount(haystack);
+  const priceAmount: HfFieldScore = {
+    value: priceAmountValue,
+    confidence: priceAmountValue === undefined ? 0 : 1,
   };
 
   const envelope: HfIntentEnvelope = {
-    serviceType: serviceType.value,
-    subject: subject.value,
-    time: deterministic['time']?.value,
-    language: language.value,
-    audience: deterministic['audience']?.value,
-    urgency: deterministic['urgency']?.value,
+    serviceType: serviceType.value as string | undefined,
+    subject: subject.value as string | undefined,
+    time: time.value as string | undefined,
+    language: language.value as string | undefined,
+    audience: deterministic['audience']?.value as string | undefined,
+    urgency: deterministic['urgency']?.value as string | undefined,
+    timezone: timezone.value as string | undefined,
+    dateTime: dateTime.value as string | undefined,
+    currency: currency.value as string | undefined,
+    price: priceTier.value as string | undefined,
+    priceAmount: priceAmount.value as number | undefined,
+    country: country.value as string | undefined,
   };
 
   const confidence: HfIntentConfidence = {
     serviceType,
     subject,
-    time: deterministic['time'] ?? { value: undefined, confidence: 0 },
+    time,
     language,
     audience: deterministic['audience'] ?? {
       value: undefined,
@@ -374,6 +768,12 @@ export async function parseIntentWithHF(
       value: undefined,
       confidence: 0,
     },
+    timezone,
+    dateTime,
+    currency,
+    price: priceTier,
+    priceAmount,
+    country,
     intentConfidence: Math.max(serviceType.confidence, subject.confidence),
   };
 

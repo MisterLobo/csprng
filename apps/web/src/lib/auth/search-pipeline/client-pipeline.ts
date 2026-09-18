@@ -36,6 +36,12 @@ export interface PipelinePayload {
     audience?: string;
     urgency?: string;
     abuseDetected?: boolean;
+    timezone?: string;
+    dateTime?: string;
+    currency?: string;
+    price?: string;
+    priceAmount?: number;
+    country?: string;
   };
   int8Vector: Int8Array; // 384-dim quantized WASM or deterministic lexical vector
   modelVersion: string;
@@ -285,17 +291,23 @@ function lexicalFallbackIntent(
     serviceType: tokens.includes('tutor') ? 'tutoring' : 'unknown',
     subject: tokens.includes('math') ? 'math' : 'general',
     language: 'en',
+    currency: 'USD',
   };
 }
 
 /**
  * Minimal accessible display string for the demo UI (TKT-106a confidence
- * slice). Pure helper so the format is unit-testable offline: high
- * confidence renders `tutoring (0.72) / math (0.68)`; nulled
+ * slice + full-coverage slice). Pure helper so the format is unit-testable
+ * offline: high confidence renders `tutoring (0.72) / math (0.68)`; nulled
  * low-confidence renders `general (0.42) / any (0.31)` — the fallback
  * label plus its sub-threshold score, so low confidence is distinct in
- * plain text (no color-only signal). Absent confidence (pre-slice
- * WASM-path payloads) falls back to the legacy `service/subject` form.
+ * plain text (no color-only signal). New coverage fields append flatly
+ * (`; tz CET (1.00); dt Friday 18:00 (1.00); …`) only when present in the
+ * envelope, so pre-slice payloads keep the exact legacy base string.
+ * Currency appends only when explicit (confidence 1) — the `USD` default
+ * (0.5/0) stays transport-only to avoid noise and preserve the legacy
+ * exact-match form. Absent confidence (pre-slice WASM-path payloads)
+ * falls back to the legacy `service/subject` form.
  */
 export function formatEnvelopeWithConfidence(
   envelope: PipelinePayload['structuredEnvelope'],
@@ -306,7 +318,36 @@ export function formatEnvelopeWithConfidence(
   if (intentConfidence === undefined) return `${serviceLabel}/${subjectLabel}`;
   const serviceScore = intentConfidence.serviceType.confidence.toFixed(2);
   const subjectScore = intentConfidence.subject.confidence.toFixed(2);
-  return `${serviceLabel} (${serviceScore}) / ${subjectLabel} (${subjectScore})`;
+  const base = `${serviceLabel} (${serviceScore}) / ${subjectLabel} (${subjectScore})`;
+  const extras: string[] = [];
+  if (envelope.timezone !== undefined) {
+    const c = (intentConfidence.timezone?.confidence ?? 0).toFixed(2);
+    extras.push(`tz ${envelope.timezone} (${c})`);
+  }
+  if (envelope.dateTime !== undefined) {
+    const c = (intentConfidence.dateTime?.confidence ?? 0).toFixed(2);
+    extras.push(`dt ${envelope.dateTime} (${c})`);
+  }
+  if (envelope.country !== undefined) {
+    const c = (intentConfidence.country?.confidence ?? 0).toFixed(2);
+    extras.push(`${envelope.country} (${c})`);
+  }
+  if (envelope.price !== undefined) {
+    const c = (intentConfidence.price?.confidence ?? 0).toFixed(2);
+    extras.push(`price ${envelope.price} (${c})`);
+  }
+  if (envelope.priceAmount !== undefined) {
+    const c = (intentConfidence.priceAmount?.confidence ?? 0).toFixed(2);
+    extras.push(`$${envelope.priceAmount} (${c})`);
+  }
+  if (
+    envelope.currency !== undefined &&
+    (intentConfidence.currency?.confidence ?? 0) >= 1
+  ) {
+    const c = intentConfidence.currency.confidence.toFixed(2);
+    extras.push(`${envelope.currency} (${c})`);
+  }
+  return extras.length === 0 ? base : `${base}; ${extras.join('; ')}`;
 }
 
 /**
@@ -327,6 +368,12 @@ function lexicalFallbackConfidence(): HfIntentConfidence {
     language: { value: 'en', confidence: 0 },
     audience: { value: undefined, confidence: 0 },
     urgency: { value: undefined, confidence: 0 },
+    timezone: { value: undefined, confidence: 0 },
+    dateTime: { value: undefined, confidence: 0 },
+    currency: { value: 'USD', confidence: 0 },
+    price: { value: undefined, confidence: 0 },
+    priceAmount: { value: undefined, confidence: 0 },
+    country: { value: undefined, confidence: 0 },
     intentConfidence: 0,
   };
 }

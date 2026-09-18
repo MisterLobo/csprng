@@ -19,6 +19,21 @@ export function PipelineDemo() {
     setResultText(null);
     try {
       const payload = await runClientPipeline(text, { useHfParser: true });
+      console.log(
+        'Pipeline result (JSON):',
+        JSON.stringify(
+          {
+            filteredText: payload.PIIFilteredText,
+            envelope: payload.structuredEnvelope,
+            confidence: payload.intentConfidence ?? null,
+            modelVersion: payload.modelVersion,
+            vectorLength: payload.int8Vector.length,
+            vectorPreview: Array.from(payload.int8Vector.slice(0, 8)),
+          },
+          null,
+          2,
+        ),
+      );
       const matchSummary = formatEnvelopeWithConfidence(
         payload.structuredEnvelope,
         payload.intentConfidence,

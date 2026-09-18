@@ -15,6 +15,13 @@ import {
   parseIntentWithHF,
   cosineSimilarity,
   extractByRules,
+  extractTime,
+  extractTimezone,
+  extractDateTime,
+  extractCurrencyCode,
+  extractCountry,
+  extractLanguage,
+  extractPriceAmount,
   HF_INTENT_PARSER_MODEL_ID,
   HF_INTENT_PARSER_MODEL_VERSION,
   HF_INTENT_PARSER_EMBEDDING_DIM,
@@ -45,6 +52,15 @@ const STUB_KEYWORDS = [
   'math',
   'science',
   'language',
+  'cheapest',
+  'lowest',
+  'minimum',
+  'budget',
+  'affordable',
+  'inexpensive',
+  'premium',
+  'expensive',
+  'high',
 ];
 
 function keywordVector(text: string): Float32Array {
@@ -523,5 +539,211 @@ describe('confidence passthrough (TKT-106a confidence slice, offline)', () => {
       ),
     ).toBe('tutoring/math');
     expect(formatEnvelopeWithConfidence({}, undefined)).toBe('general/any');
+  });
+});
+
+describe('full JSON coverage (offline, stubbed)', () => {
+  it('time aligns to JSON markers with clock-hour precedence (no breakfast/midday drift)', async () => {
+    __setHfIntentParserImporterForTests(async () =>
+      stubModule(stubExtractor()),
+    );
+    expect(extractTime('meet in the morning')).toBe('morning');
+    expect(extractTime('meet early')).toBe('morning');
+    expect(extractTime('10AM session')).toBe('morning');
+    expect(extractTime('4PM today')).toBe('afternoon');
+    expect(extractTime('late appointment')).toBe('afternoon');
+    expect(extractTime('evening session')).toBe('evening');
+    // Clock hour wins over the bare pm marker: 6PM is evening, not afternoon.
+    expect(extractTime('6PM session')).toBe('evening');
+    expect(extractTime('late evening session')).toBe('evening');
+    // `exams` must not false-positive on the short `am` marker.
+    expect(extractTime('Friday exams')).toBeUndefined();
+    expect(extractTime('find tutor for math')).toBeUndefined();
+    const evening = await parseIntentWithHF('tutor math 6PM', []);
+    expect(evening.envelope.time).toBe('evening');
+    expect(evening.confidence.time.confidence).toBe(1);
+    const none = await parseIntentWithHF('find tutor for math', []);
+    expect(none.envelope.time).toBeUndefined();
+    expect(none.confidence.time.confidence).toBe(0);
+  });
+
+  it('timezone detects CET even though absent from the JSON seed (EST/PDT/Asia/Manila still work)', async () => {
+    __setHfIntentParserImporterForTests(async () =>
+      stubModule(stubExtractor()),
+    );
+    // Proof obligation: CET is NOT in the JSON seed list.
+    const reference = require('./reference-phrases.json') as {
+      categories: { timezone: string[] };
+    };
+    expect(reference.categories.timezone).toContain('EST');
+    expect(reference.categories.timezone).toContain('PDT');
+    expect(reference.categories.timezone).toContain('Asia/Manila');
+    expect(reference.categories.timezone).not.toContain('CET');
+    // Code abbreviation table still detects it (seed, not closed set).
+    expect(extractTimezone('session at 6PM CET')).toBe('CET');
+    expect(extractTimezone('session at 6PM EST')).toBe('EST');
+    expect(extractTimezone('session PDT')).toBe('PDT');
+    expect(extractTimezone('session in Asia/Manila')).toBe('Asia/Manila');
+    expect(extractTimezone('session UTC+8')).toBe('UTC+8');
+    expect(extractTimezone('find tutor for math')).toBeUndefined();
+    const cet = await parseIntentWithHF('tutor math CET', []);
+    expect(cet.envelope.timezone).toBe('CET');
+    expect(cet.confidence.timezone.confidence).toBe(1);
+    const est = await parseIntentWithHF('tutor math EST', []);
+    expect(est.envelope.timezone).toBe('EST');
+    const none = await parseIntentWithHF('find tutor for math', []);
+    expect(none.envelope.timezone).toBeUndefined();
+    expect(none.confidence.timezone.confidence).toBe(0);
+  });
+
+  it('date_time emits ISO-ish clock plus day anchor, null when absent', async () => {
+    __setHfIntentParserImporterForTests(async () =>
+      stubModule(stubExtractor()),
+    );
+    expect(extractDateTime('session 6PM')).toBe('18:00');
+    expect(extractDateTime('Friday 6PM')).toBe('Friday 18:00');
+    expect(extractDateTime('4PM today')).toBe('today 16:00');
+    expect(extractDateTime('tomorrow')).toBe('tomorrow');
+    expect(extractDateTime('next week')).toBe('next week');
+    expect(extractDateTime('find tutor for math')).toBeUndefined();
+    const full = await parseIntentWithHF('tutor math Friday 6PM', []);
+    expect(full.envelope.dateTime).toBe('Friday 18:00');
+    expect(full.confidence.dateTime.confidence).toBe(1);
+    const none = await parseIntentWithHF('find tutor for math', []);
+    expect(none.envelope.dateTime).toBeUndefined();
+    expect(none.confidence.dateTime.confidence).toBe(0);
+  });
+
+  it('currency defaults to USD, explicit codes win', async () => {
+    __setHfIntentParserImporterForTests(async () =>
+      stubModule(stubExtractor()),
+    );
+    expect(extractCurrencyCode('find tutor')).toBeUndefined();
+    expect(extractCurrencyCode('tutor $20')).toBe('USD');
+    expect(extractCurrencyCode('tutor 20 EUR')).toBe('EUR');
+    const implicit = await parseIntentWithHF('find tutor for math', []);
+    expect(implicit.envelope.currency).toBe('USD');
+    expect(implicit.confidence.currency.confidence).toBe(0.5);
+    const explicit = await parseIntentWithHF('tutor math $20', []);
+    expect(explicit.envelope.currency).toBe('USD');
+    expect(explicit.confidence.currency.confidence).toBe(1);
+  });
+
+  it('price tier uses similarity, amount needs a currency marker (clocks never fabricate)', async () => {
+    __setHfIntentParserImporterForTests(async () =>
+      stubModule(stubExtractor()),
+    );
+    const cheapest = await parseIntentWithHF('cheapest plan', []);
+    expect(cheapest.envelope.price).toBe('cheapest');
+    expect(cheapest.confidence.price.confidence).toBeGreaterThanOrEqual(0.65);
+    const budget = await parseIntentWithHF('budget plan', []);
+    expect(budget.envelope.price).toBe('budget');
+    const premium = await parseIntentWithHF('premium plan', []);
+    expect(premium.envelope.price).toBe('premium');
+    const none = await parseIntentWithHF('find tutor for math', []);
+    expect(none.envelope.price).toBeUndefined();
+    // Amount happy path + null path + clock guard.
+    expect(extractPriceAmount('tutor $20')).toBe(20);
+    expect(extractPriceAmount('tutor 20 USD')).toBe(20);
+    expect(extractPriceAmount('tutor 6PM')).toBeUndefined();
+    expect(extractPriceAmount('find tutor')).toBeUndefined();
+    const withAmount = await parseIntentWithHF('tutor math $20', []);
+    expect(withAmount.envelope.priceAmount).toBe(20);
+    expect(withAmount.confidence.priceAmount.confidence).toBe(1);
+    const noAmount = await parseIntentWithHF('tutor math 6PM', []);
+    expect(noAmount.envelope.priceAmount).toBeUndefined();
+    expect(noAmount.confidence.priceAmount.confidence).toBe(0);
+  });
+
+  it('country matches US/CA/MX codes without pronoun false-positives', async () => {
+    __setHfIntentParserImporterForTests(async () =>
+      stubModule(stubExtractor()),
+    );
+    expect(extractCountry('tutor in US')).toBe('US');
+    expect(extractCountry('tutor in Canada')).toBe('CA');
+    expect(extractCountry('tutor in MX')).toBe('MX');
+    // Lowercase pronoun `us` must not map to `US`.
+    expect(extractCountry('tutor for us')).toBeUndefined();
+    expect(extractCountry('find tutor for math')).toBeUndefined();
+    const us = await parseIntentWithHF('tutor math US', []);
+    expect(us.envelope.country).toBe('US');
+    expect(us.confidence.country.confidence).toBe(1);
+    const none = await parseIntentWithHF('find tutor for math', []);
+    expect(none.envelope.country).toBeUndefined();
+    expect(none.confidence.country.confidence).toBe(0);
+  });
+
+  it('language keeps en default with explicit es/fr and mixed (Latin stays en)', async () => {
+    __setHfIntentParserImporterForTests(async () =>
+      stubModule(stubExtractor()),
+    );
+    expect(extractLanguage('find tutor for math')).toBe('en');
+    expect(extractLanguage('hola tutor')).toBe('es');
+    expect(extractLanguage('bonjour tutor')).toBe('fr');
+    expect(extractLanguage('hola bonjour tutor')).toBe('mixed');
+    expect(extractLanguage('Math tutor for Friday exams, Latin')).toBe('en');
+    const mixed = await parseIntentWithHF('hola bonjour tutor', []);
+    expect(mixed.envelope.language).toBe('mixed');
+    expect(mixed.confidence.language.confidence).toBe(1);
+    const latin = await parseIntentWithHF(
+      'Math tutor for Friday exams, Latin',
+      [],
+    );
+    expect(latin.envelope.language).toBe('en');
+  });
+
+  it('full example carries every field with scores ("Math tutor for Friday exams, Latin, 6PM EST/CET")', async () => {
+    __setHfIntentParserImporterForTests(async () =>
+      stubModule(stubExtractor()),
+    );
+    __setWasmParserImporterForTests(async () => {
+      throw new Error('wasm must not load on the HF path');
+    });
+    const payload = await runClientPipeline(
+      'Math tutor for Friday exams, Latin, 6PM EST/CET',
+      { useHfParser: true },
+    );
+    expect(payload.structuredEnvelope.serviceType).toBe('tutoring');
+    expect(payload.structuredEnvelope.subject).toBe('math');
+    expect(payload.structuredEnvelope.time).toBe('evening');
+    expect(payload.structuredEnvelope.timezone).toBe('EST');
+    expect(payload.structuredEnvelope.dateTime).toBe('Friday 18:00');
+    expect(payload.structuredEnvelope.currency).toBe('USD');
+    expect(payload.structuredEnvelope.language).toBe('en');
+    // Filtered text ships (no PII in this query, so content is preserved);
+    // abuse stays caller-owned (never set inside the HF parser).
+    expect(payload.PIIFilteredText).toContain('tutor');
+    expect(payload.structuredEnvelope.abuseDetected).toBe(false);
+    expect('abuseDetected' in (payload.intentConfidence ?? {})).toBe(false);
+    const summary = formatEnvelopeWithConfidence(
+      payload.structuredEnvelope,
+      payload.intentConfidence,
+    );
+    expect(summary).toContain('tutoring (');
+    expect(summary).toContain('tz EST (1.00)');
+    expect(summary).toContain('dt Friday 18:00 (1.00)');
+  });
+
+  it('format appends new fields only when present (legacy base preserved)', () => {
+    expect(
+      formatEnvelopeWithConfidence(
+        { serviceType: 'tutoring', subject: 'math', timezone: 'CET' },
+        {
+          serviceType: { value: 'tutoring', confidence: 0.71 },
+          subject: { value: 'math', confidence: 0.71 },
+          time: { value: undefined, confidence: 0 },
+          language: { value: 'en', confidence: 0.5 },
+          audience: { value: undefined, confidence: 0 },
+          urgency: { value: undefined, confidence: 0 },
+          timezone: { value: 'CET', confidence: 1 },
+          dateTime: { value: undefined, confidence: 0 },
+          currency: { value: 'USD', confidence: 0.5 },
+          price: { value: undefined, confidence: 0 },
+          priceAmount: { value: undefined, confidence: 0 },
+          country: { value: undefined, confidence: 0 },
+          intentConfidence: 0.71,
+        },
+      ),
+    ).toBe('tutoring (0.71) / math (0.71); tz CET (1.00)');
   });
 });
