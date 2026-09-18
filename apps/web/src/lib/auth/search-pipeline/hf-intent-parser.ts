@@ -19,9 +19,12 @@
  * markers from several languages co-occur. Timezone `CET` is detected from
  * the code abbreviation table even though absent from the JSON seed list;
  * `dateTime` emits ISO-ish `HH:MM` plus a day anchor (full calendar
- * resolution is server-side); `currency` defaults to `USD`; `priceAmount`
- * requires a currency marker so clocks never fabricate prices; the JSON
- * `5 USD` default is documented server-side, never fabricated here.
+ *  resolution is server-side); `currency` defaults to `USD` at 0.5;
+ *  `priceAmount` defaults to 5 (USD) at 0.5 when no currency-marked number
+ *  is present per the JSON `price.decimal` schema note — explicit amounts
+ *  (`$20` → 20 at 1.0) override the default, and the currency-marker
+ *  requirement still keeps clocks (`6PM`) from fabricating prices (the
+ *  default is schema-driven, not detected).
  *
  * Bundle discipline: `@huggingface/transformers` is loaded via dynamic
  * `import()` only on this path, so the default bundle ships zero extra
@@ -52,6 +55,15 @@ export const HF_INTENT_PARSER_EMBEDDING_DIM = 384;
 
 /** Code default mirroring `reference-phrases.json` v1 `threshold: 0.65`. */
 export const HF_INTENT_PARSER_DEFAULT_THRESHOLD = 0.65;
+
+/**
+ * Default price amount (USD) per `reference-phrases.json`
+ * `price.decimal: "the detected price. defaults to 5 USD"` (user direction
+ * 2026-09-18). Applied when no currency-marked number is present, at 0.5
+ * confidence mirroring the currency/language defaults — honest (not 1.0,
+ * nothing was measured) and not 0 (a default IS carried, unlike nulls).
+ */
+export const HF_INTENT_PARSER_DEFAULT_PRICE_AMOUNT = 5;
 
 /** Six intent fields + full JSON coverage (abuse flag is caller-owned, never set here). */
 export interface HfIntentEnvelope {
@@ -734,10 +746,10 @@ export async function parseIntentWithHF(
     confidence: countryValue === undefined ? 0 : 1,
   };
 
-  const priceAmountValue = extractPriceAmount(haystack);
+  const priceAmountExplicit = extractPriceAmount(haystack);
   const priceAmount: HfFieldScore = {
-    value: priceAmountValue,
-    confidence: priceAmountValue === undefined ? 0 : 1,
+    value: priceAmountExplicit ?? HF_INTENT_PARSER_DEFAULT_PRICE_AMOUNT,
+    confidence: priceAmountExplicit === undefined ? 0.5 : 1,
   };
 
   const envelope: HfIntentEnvelope = {

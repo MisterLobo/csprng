@@ -286,12 +286,15 @@ function lexicalFallbackVector(tokens: string[]): Int8Array {
 function lexicalFallbackIntent(
   tokens: string[],
 ): PipelinePayload['structuredEnvelope'] {
-  // Deterministic fallback: taxonomy-only, no LLM parsing.
+  // Deterministic fallback: taxonomy-only, no LLM parsing. Carries the
+  // schema `5 USD` default (user direction 2026-09-18) so downstream
+  // consumers see a stable price shape even when nothing was measured.
   return {
     serviceType: tokens.includes('tutor') ? 'tutoring' : 'unknown',
     subject: tokens.includes('math') ? 'math' : 'general',
     language: 'en',
     currency: 'USD',
+    priceAmount: 5,
   };
 }
 
@@ -304,10 +307,12 @@ function lexicalFallbackIntent(
  * plain text (no color-only signal). New coverage fields append flatly
  * (`; tz CET (1.00); dt Friday 18:00 (1.00); …`) only when present in the
  * envelope, so pre-slice payloads keep the exact legacy base string.
- * Currency appends only when explicit (confidence 1) — the `USD` default
- * (0.5/0) stays transport-only to avoid noise and preserve the legacy
- * exact-match form. Absent confidence (pre-slice WASM-path payloads)
- * falls back to the legacy `service/subject` form.
+ *  Currency appends only when explicit (confidence 1) — the `USD` default
+ *  (0.5/0) stays transport-only to avoid noise and preserve the legacy
+ *  exact-match form. Price amount mirrors currency: the `5` default
+ *  (0.5 HF / 0 lexical) stays transport-only, explicit amounts
+ *  (confidence 1) render as `$20 (1.00)`. Absent confidence (pre-slice WASM-path payloads)
+ *  falls back to the legacy `service/subject` form.
  */
 export function formatEnvelopeWithConfidence(
   envelope: PipelinePayload['structuredEnvelope'],
@@ -336,8 +341,11 @@ export function formatEnvelopeWithConfidence(
     const c = (intentConfidence.price?.confidence ?? 0).toFixed(2);
     extras.push(`price ${envelope.price} (${c})`);
   }
-  if (envelope.priceAmount !== undefined) {
-    const c = (intentConfidence.priceAmount?.confidence ?? 0).toFixed(2);
+  if (
+    envelope.priceAmount !== undefined &&
+    (intentConfidence.priceAmount?.confidence ?? 0) >= 1
+  ) {
+    const c = intentConfidence.priceAmount.confidence.toFixed(2);
     extras.push(`$${envelope.priceAmount} (${c})`);
   }
   if (
@@ -358,7 +366,10 @@ export function formatEnvelopeWithConfidence(
  * by staying at the floor). Language mirrors the envelope default (`en`)
  * with 0 confidence — the same "default with low confidence" pattern the
  * HF parser uses (0.5 when unmarked), floored to 0 here since nothing was
- * measured.
+ * measured. `priceAmount` carries the schema `5 USD` default (user
+ * direction 2026-09-18) at 0 — NOT 0.5 — to distinguish degraded (nothing
+ * measured, not even deterministic rules ran) from the HF deterministic
+ * default (rules ran, no amount found, 0.5 mirroring currency/language).
  */
 function lexicalFallbackConfidence(): HfIntentConfidence {
   return {
@@ -372,7 +383,7 @@ function lexicalFallbackConfidence(): HfIntentConfidence {
     dateTime: { value: undefined, confidence: 0 },
     currency: { value: 'USD', confidence: 0 },
     price: { value: undefined, confidence: 0 },
-    priceAmount: { value: undefined, confidence: 0 },
+    priceAmount: { value: 5, confidence: 0 },
     country: { value: undefined, confidence: 0 },
     intentConfidence: 0,
   };

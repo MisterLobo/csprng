@@ -629,7 +629,7 @@ describe('full JSON coverage (offline, stubbed)', () => {
     expect(explicit.confidence.currency.confidence).toBe(1);
   });
 
-  it('price tier uses similarity, amount needs a currency marker (clocks never fabricate)', async () => {
+  it('price tier uses similarity, amount defaults to 5 USD unless currency-marked (clocks never fabricate)', async () => {
     __setHfIntentParserImporterForTests(async () =>
       stubModule(stubExtractor()),
     );
@@ -642,17 +642,87 @@ describe('full JSON coverage (offline, stubbed)', () => {
     expect(premium.envelope.price).toBe('premium');
     const none = await parseIntentWithHF('find tutor for math', []);
     expect(none.envelope.price).toBeUndefined();
-    // Amount happy path + null path + clock guard.
+    // Raw extractor still measures only: no marker → undefined (no fabrication).
     expect(extractPriceAmount('tutor $20')).toBe(20);
     expect(extractPriceAmount('tutor 20 USD')).toBe(20);
     expect(extractPriceAmount('tutor 6PM')).toBeUndefined();
     expect(extractPriceAmount('find tutor')).toBeUndefined();
+    // Explicit amounts override the default at 1.0.
     const withAmount = await parseIntentWithHF('tutor math $20', []);
     expect(withAmount.envelope.priceAmount).toBe(20);
     expect(withAmount.confidence.priceAmount.confidence).toBe(1);
+    expect(withAmount.confidence.priceAmount.value).toBe(20);
+    // Absent → schema default 5 (USD) at honest 0.5 (mirrors currency/language
+    // defaults — not 1.0, nothing measured; not 0, a default IS carried).
+    // Reference: reference-phrases.json price.decimal "defaults to 5 USD".
     const noAmount = await parseIntentWithHF('tutor math 6PM', []);
-    expect(noAmount.envelope.priceAmount).toBeUndefined();
-    expect(noAmount.confidence.priceAmount.confidence).toBe(0);
+    expect(noAmount.envelope.priceAmount).toBe(5);
+    expect(noAmount.confidence.priceAmount.confidence).toBe(0.5);
+    expect(noAmount.confidence.priceAmount.value).toBe(5);
+    const bareNone = await parseIntentWithHF('find tutor for math', []);
+    expect(bareNone.envelope.priceAmount).toBe(5);
+    expect(bareNone.confidence.priceAmount.confidence).toBe(0.5);
+  });
+
+  it('lexical fallback carries the schema 5 USD default at 0 (degraded, not measured)', async () => {
+    __setHfIntentParserImporterForTests(async () => {
+      throw new Error('model CDN unreachable');
+    });
+    __setWasmParserImporterForTests(async () => stubWasmPkg());
+    const payload = await runClientPipeline('find math tutoring tomorrow', {
+      useHfParser: true,
+    });
+    expect(payload.modelVersion).toBe(LEXICAL_FALLBACK_MODEL_VERSION);
+    // User mandates the 5 default even on the degraded path; 0 (not 0.5)
+    // distinguishes "nothing measured" from the HF deterministic default
+    // (rules ran, no amount found → 0.5). Prior fallback zeros preserved.
+    expect(payload.structuredEnvelope.priceAmount).toBe(5);
+    expect(payload.structuredEnvelope.currency).toBe('USD');
+    expect(payload.intentConfidence?.priceAmount.value).toBe(5);
+    expect(payload.intentConfidence?.priceAmount.confidence).toBe(0);
+    // Default stays transport-only in display (mirrors currency): no `$5` noise.
+    const summary = formatEnvelopeWithConfidence(
+      payload.structuredEnvelope,
+      payload.intentConfidence,
+    );
+    expect(summary).not.toContain('$5');
+  });
+
+  it('formatter prints priceAmount only when explicit (default stays transport-only)', () => {
+    const base = {
+      serviceType: { value: 'tutoring', confidence: 0.71 },
+      subject: { value: 'math', confidence: 0.71 },
+      time: { value: undefined, confidence: 0 },
+      language: { value: 'en', confidence: 0.5 },
+      audience: { value: undefined, confidence: 0 },
+      urgency: { value: undefined, confidence: 0 },
+      timezone: { value: undefined, confidence: 0 },
+      dateTime: { value: undefined, confidence: 0 },
+      currency: { value: 'USD', confidence: 0.5 },
+      price: { value: undefined, confidence: 0 },
+      country: { value: undefined, confidence: 0 },
+      intentConfidence: 0.71,
+    } as const;
+    // Default 5 @0.5 (HF) and 5 @0 (lexical) render as the bare base string.
+    expect(
+      formatEnvelopeWithConfidence(
+        { serviceType: 'tutoring', subject: 'math', priceAmount: 5 },
+        { ...base, priceAmount: { value: 5, confidence: 0.5 } },
+      ),
+    ).toBe('tutoring (0.71) / math (0.71)');
+    expect(
+      formatEnvelopeWithConfidence(
+        { serviceType: 'tutoring', subject: 'math', priceAmount: 5 },
+        { ...base, priceAmount: { value: 5, confidence: 0 } },
+      ),
+    ).toBe('tutoring (0.71) / math (0.71)');
+    // Explicit $20 @1.0 renders (mirrors explicit-currency display).
+    expect(
+      formatEnvelopeWithConfidence(
+        { serviceType: 'tutoring', subject: 'math', priceAmount: 20 },
+        { ...base, priceAmount: { value: 20, confidence: 1 } },
+      ),
+    ).toBe('tutoring (0.71) / math (0.71); $20 (1.00)');
   });
 
   it('country matches US/CA/MX codes without pronoun false-positives', async () => {
