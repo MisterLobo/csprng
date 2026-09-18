@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { runClientPipeline } from '../lib/auth/search-pipeline/client-pipeline';
+import { WASM_PARSER_SAFETY_ERROR } from '../lib/auth/search-pipeline/wasm-parser';
 
 export function PipelineDemo() {
   const [query, setQuery] = useState('');
@@ -14,17 +15,23 @@ export function PipelineDemo() {
     setLoading(true);
     setResultText(null);
     try {
-      const payload = await runClientPipeline(text);
+      const payload = await runClientPipeline(text, { useHfParser: true });
       setResultText(
-        `Envelope: ${payload.structuredEnvelope.serviceType ?? 'unknown'}/${payload.structuredEnvelope.subject ?? 'general'}; ` +
-          `Filtered: ${payload.PIIFilteredText.length} chars; ` +
-          `Int8 dim: ${payload.int8Vector.length}; ` +
-          `Model: ${payload.modelVersion}`,
+        `Found matches for: ${payload.structuredEnvelope.serviceType ?? 'general'}/${payload.structuredEnvelope.subject ?? 'any'}; ` +
+          `Filtered from ${payload.PIIFilteredText.length} characters; ` +
+          `Results prepared securely (version ${payload.modelVersion}).`,
       );
     } catch (e) {
-      setResultText(
-        `Pipeline degraded (benchmark gate TKT-106i required): ${(e as Error).message}`,
-      );
+      const message = e instanceof Error ? e.message : String(e);
+      // Safety fail-closed: surface the exact rejection verbatim (no fallback,
+      // no generic rewrite). Availability failures keep the generic retry copy.
+      if (message === WASM_PARSER_SAFETY_ERROR) {
+        setResultText(message);
+      } else {
+        setResultText(
+          `We couldn't complete the search right now. Please try again shortly.`,
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -43,7 +50,7 @@ export function PipelineDemo() {
           rows={3}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Natural-language query..."
+          placeholder="Describe your needs..."
           className="w-full rounded-xl border-2 border-slate-200 bg-slate-50 px-4 py-4 text-sm text-slate-800 shadow-sm transition-colors focus:border-[#6366f1] focus:outline-none focus:ring-4 focus:ring-[#eef2ff] resize-y dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:focus:ring-[#6366f1]/30"
         />
         <button
@@ -51,17 +58,16 @@ export function PipelineDemo() {
           disabled={loading || !query.trim()}
           className="mt-4 w-full rounded-lg bg-gradient-to-r from-[#6366f1] to-[#7c3aed] px-6 py-2.5 text-sm font-medium text-white transition-all hover:-translate-y-0.5 hover:shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          {loading ? 'Processing...' : 'Run Client Pipeline'}
+          {loading ? 'Searching...' : 'Search providers'}
         </button>
       </form>
       {resultText && (
-        <div className="mt-4 rounded-lg bg-slate-50 px-4 py-3 text-xs font-mono text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+        <div className="mt-4 rounded-lg bg-slate-50 px-4 py-3 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
           <strong>Result:</strong> {resultText}
         </div>
       )}
       <div className="mt-2 text-[11px] text-slate-400">
-        Contract: `PII-filtered_text` + `structured_envelope` + `int8_vector` +
-        `model_version` — zero raw NL (`ADR-018` D2).
+        Your search stays private. Only filtered, structured results are shared.
       </div>
     </div>
   );
