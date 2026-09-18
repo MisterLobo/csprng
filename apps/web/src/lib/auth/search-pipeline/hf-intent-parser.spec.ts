@@ -1,0 +1,413 @@
+/**
+ * HF intent parser contract (TKT-106a, 2026-09-18).
+ *
+ * No network, no model downloads: the transformers `pipeline` importer is
+ * stub-injected (mirrors the `wasm-parser.spec.ts` stub-importer pattern).
+ * Covers: lazy singleton-per-model, empty-text rejection without touching
+ * the importer, threshold nulling (`< threshold → null`), flat scorer
+ * composition (similarity for service_type/subject + deterministic flat
+ * rule tables for time/language/audience/urgency, no per-language
+ * branches), 384-dim validation, failure → throw (never fabricate),
+ * version stamp, and default-off wiring in `runClientPipeline`
+ * (flag absent/false → zero HF network, zero behavior change).
+ */
+import {
+  parseIntentWithHF,
+  cosineSimilarity,
+  extractByRules,
+  HF_INTENT_PARSER_MODEL_ID,
+  HF_INTENT_PARSER_MODEL_VERSION,
+  HF_INTENT_PARSER_EMBEDDING_DIM,
+  HF_INTENT_PARSER_DEFAULT_THRESHOLD,
+  __setHfIntentParserImporterForTests,
+  __resetHfIntentParserCacheForTests,
+  HfExtractorFn,
+  HfTransformersModule,
+} from './hf-intent-parser';
+import {
+  runClientPipeline,
+  WASM_PARSER_MODEL_VERSION,
+  LEXICAL_FALLBACK_MODEL_VERSION,
+} from './client-pipeline';
+import {
+  __setWasmParserImporterForTests,
+  __resetWasmParserCacheForTests,
+  WASM_PARSER_SAFETY_ERROR,
+} from './wasm-parser';
+
+/** Keywords the stub extractor encodes as one-hot dims (L2-normalized). */
+const STUB_KEYWORDS = [
+  'tutor',
+  'consultant',
+  'therapist',
+  'coach',
+  'math',
+  'science',
+  'language',
+];
+
+function keywordVector(text: string): Float32Array {
+  const v = new Float32Array(HF_INTENT_PARSER_EMBEDDING_DIM);
+  const lower = text.toLowerCase();
+  STUB_KEYWORDS.forEach((kw, idx) => {
+    if (lower.includes(kw)) v[idx] = 1;
+  });
+  let norm = 0;
+  for (let i = 0; i < v.length; i++) norm += v[i] * v[i];
+  norm = Math.sqrt(norm);
+  if (norm > 0) {
+    for (let i = 0; i < v.length; i++) v[i] /= norm;
+  }
+  return v;
+}
+
+function stubExtractor(
+  overrides: Partial<{
+    fn: HfExtractorFn;
+  }> = {},
+): HfExtractorFn {
+  if (overrides.fn) return overrides.fn;
+  return async (text: string) => ({
+    data: keywordVector(text),
+    dims: [1, HF_INTENT_PARSER_EMBEDDING_DIM],
+  });
+}
+
+function stubModule(extractor: HfExtractorFn): HfTransformersModule {
+  return {
+    pipeline: async () => extractor,
+  };
+}
+
+function stubWasmVector(): Float32Array {
+  const v = new Float32Array(384);
+  for (let i = 0; i < v.length; i++) v[i] = ((i % 5) - 2) / 4;
+  return v;
+}
+
+function stubWasmPkg(): {
+  default: () => Promise<unknown>;
+  Model: { load_from_url: () => Promise<{ parse: () => Float32Array }> };
+} {
+  return {
+    default: async () => undefined,
+    Model: {
+      load_from_url: async () => ({
+        parse: () => stubWasmVector(),
+      }),
+    },
+  };
+}
+
+beforeEach(() => {
+  __resetHfIntentParserCacheForTests();
+  __setHfIntentParserImporterForTests(null);
+  __resetWasmParserCacheForTests();
+  __setWasmParserImporterForTests(null);
+});
+
+afterAll(() => {
+  __resetHfIntentParserCacheForTests();
+  __setHfIntentParserImporterForTests(null);
+  __resetWasmParserCacheForTests();
+  __setWasmParserImporterForTests(null);
+});
+
+describe('hf-intent-parser constants', () => {
+  it('pins the v4 onnx-community model id (Xenova/* is the legacy name)', () => {
+    expect(HF_INTENT_PARSER_MODEL_ID).toBe(
+      'onnx-community/all-MiniLM-L6-v2-ONNX',
+    );
+  });
+
+  it('stamps a distinct HF model version and 384-dim contract', () => {
+    expect(HF_INTENT_PARSER_MODEL_VERSION).toBe('hf-minilm-L6-v2-384-v1');
+    expect(HF_INTENT_PARSER_EMBEDDING_DIM).toBe(384);
+    expect(HF_INTENT_PARSER_DEFAULT_THRESHOLD).toBe(0.65);
+  });
+});
+
+describe('parseIntentWithHF (offline, stubbed pipeline)', () => {
+  it('rejects empty filtered text without touching the importer', async () => {
+    const importer = jest.fn(async () => stubModule(stubExtractor()));
+    __setHfIntentParserImporterForTests(importer);
+    await expect(parseIntentWithHF('   ', [])).rejects.toThrow(
+      /non-empty PII-filtered text/,
+    );
+    expect(importer).not.toHaveBeenCalled();
+  });
+
+  it('loads the extractor once per model (lazy singleton)', async () => {
+    const pipeline = jest.fn(async () => stubExtractor());
+    const importer = jest.fn(async () => ({ pipeline }));
+    __setHfIntentParserImporterForTests(importer);
+    await parseIntentWithHF('find tutor for math', []);
+    await parseIntentWithHF('find tutor for math', []);
+    expect(importer).toHaveBeenCalledTimes(1);
+    expect(pipeline).toHaveBeenCalledTimes(1);
+    expect(pipeline).toHaveBeenCalledWith(
+      'feature-extraction',
+      HF_INTENT_PARSER_MODEL_ID,
+      { dtype: 'q8' },
+    );
+  });
+
+  it('evicts failed loads so the next call retries', async () => {
+    const pipeline = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('CDN down'))
+      .mockImplementation(async () => stubExtractor());
+    const importer = jest.fn(async () => ({ pipeline }));
+    __setHfIntentParserImporterForTests(importer);
+    await expect(parseIntentWithHF('find tutor', [])).rejects.toThrow(
+      /CDN down/,
+    );
+    await parseIntentWithHF('find tutor for math', []);
+    expect(pipeline).toHaveBeenCalledTimes(2);
+  });
+
+  it('classifies service_type/subject via similarity above threshold', async () => {
+    __setHfIntentParserImporterForTests(async () =>
+      stubModule(stubExtractor()),
+    );
+    const result = await parseIntentWithHF('find tutor for math', []);
+    expect(result.envelope.serviceType).toBe('tutoring');
+    expect(result.envelope.subject).toBe('math');
+    expect(result.vector).toBeInstanceOf(Float32Array);
+    expect(result.vector).toHaveLength(384);
+    expect(result.confidence.serviceType.confidence).toBeGreaterThanOrEqual(
+      0.65,
+    );
+    expect(result.confidence.intentConfidence).toBeGreaterThanOrEqual(0.65);
+  });
+
+  it('nulls similarity fields below threshold (single threshold rule)', async () => {
+    __setHfIntentParserImporterForTests(async () =>
+      stubModule(stubExtractor()),
+    );
+    const strict = await parseIntentWithHF('find tutor for math', [], {
+      threshold: 0.99,
+    });
+    expect(strict.envelope.serviceType).toBeUndefined();
+    expect(strict.envelope.subject).toBeUndefined();
+    expect(strict.confidence.serviceType.confidence).toBeLessThan(0.99);
+    const lax = await parseIntentWithHF('find tutor for math', [], {
+      threshold: 0,
+    });
+    expect(lax.envelope.serviceType).toBe('tutoring');
+    expect(lax.envelope.subject).toBe('math');
+  });
+
+  it('nulls unknown text with zero similarity (no fabrication)', async () => {
+    __setHfIntentParserImporterForTests(async () =>
+      stubModule(stubExtractor()),
+    );
+    const result = await parseIntentWithHF('zebra quantum unrelated', []);
+    expect(result.envelope.serviceType).toBeUndefined();
+    expect(result.envelope.subject).toBeUndefined();
+    expect(result.confidence.intentConfidence).toBe(0);
+  });
+
+  it('composes deterministic extractors flatly (no per-field interference)', async () => {
+    __setHfIntentParserImporterForTests(async () =>
+      stubModule(stubExtractor()),
+    );
+    const base = await parseIntentWithHF('find tutor for math', []);
+    const withTime = await parseIntentWithHF('find tutor for math morning', []);
+    // Time marker fills only time; similarity fields stay stable.
+    expect(withTime.envelope.time).toBe('morning');
+    expect(base.envelope.time).toBeUndefined();
+    expect(withTime.envelope.serviceType).toBe(base.envelope.serviceType);
+    expect(withTime.envelope.subject).toBe(base.envelope.subject);
+  });
+
+  it('extracts audience/urgency via flat rule tables', async () => {
+    __setHfIntentParserImporterForTests(async () =>
+      stubModule(stubExtractor()),
+    );
+    const result = await parseIntentWithHF(
+      'urgent math tutoring for kids tomorrow',
+      [],
+    );
+    expect(result.envelope.audience).toBe('kids');
+    expect(result.envelope.urgency).toBe('urgent');
+  });
+
+  it('detects language via a flat marker table with en default (no branches)', async () => {
+    __setHfIntentParserImporterForTests(async () =>
+      stubModule(stubExtractor()),
+    );
+    const english = await parseIntentWithHF('find tutor for math', []);
+    expect(english.envelope.language).toBe('en');
+    const spanish = await parseIntentWithHF('hola find tutor for math', []);
+    expect(spanish.envelope.language).toBe('es');
+    const french = await parseIntentWithHF('bonjour find tutor', []);
+    expect(french.envelope.language).toBe('fr');
+  });
+
+  it('uses taxonomy tokens as extra haystack signal without branching', async () => {
+    __setHfIntentParserImporterForTests(async () =>
+      stubModule(stubExtractor()),
+    );
+    const without = await parseIntentWithHF('find tutor', []);
+    expect(without.envelope.time).toBeUndefined();
+    const withTokens = await parseIntentWithHF('find tutor', ['morning']);
+    expect(withTokens.envelope.time).toBe('morning');
+  });
+
+  it('throws (no fabrication) when the importer fails', async () => {
+    __setHfIntentParserImporterForTests(async () => {
+      throw new Error('model CDN unreachable');
+    });
+    await expect(parseIntentWithHF('find tutor', [])).rejects.toThrow(
+      /model CDN unreachable/,
+    );
+  });
+
+  it('throws (no fabrication) when inference fails', async () => {
+    __setHfIntentParserImporterForTests(async () =>
+      stubModule(async () => {
+        throw new Error('inference crashed');
+      }),
+    );
+    await expect(parseIntentWithHF('find tutor', [])).rejects.toThrow(
+      /inference crashed/,
+    );
+  });
+
+  it('throws when the vector has the wrong length', async () => {
+    __setHfIntentParserImporterForTests(async () =>
+      stubModule(async () => ({ data: new Float32Array(10), dims: [1, 10] })),
+    );
+    await expect(parseIntentWithHF('find tutor', [])).rejects.toThrow(
+      /length 10, expected 384/,
+    );
+  });
+
+  it('throws when the extractor returns a misshapen value', async () => {
+    __setHfIntentParserImporterForTests(async () =>
+      stubModule(
+        async () => '{"serviceType":"tutoring"}' as unknown as Float32Array,
+      ),
+    );
+    await expect(parseIntentWithHF('find tutor', [])).rejects.toThrow(
+      /must return a Float32Array/,
+    );
+  });
+
+  it('never sets abuseDetected (caller owns safety)', async () => {
+    __setHfIntentParserImporterForTests(async () =>
+      stubModule(stubExtractor()),
+    );
+    const result = await parseIntentWithHF('find tutor for math', []);
+    expect('abuseDetected' in result.envelope).toBe(false);
+  });
+});
+
+describe('cosineSimilarity + extractByRules units', () => {
+  it('scores 1 for identical vectors and 0 for zero-norm input', () => {
+    const a = new Float32Array([1, 0, 0]);
+    const b = new Float32Array([1, 0, 0]);
+    expect(cosineSimilarity(a, b)).toBeCloseTo(1);
+    const zero = new Float32Array([0, 0, 0]);
+    expect(cosineSimilarity(a, zero)).toBe(0);
+  });
+
+  it('extractByRules scans a flat table (first match wins)', () => {
+    expect(
+      extractByRules('meet in the morning', [
+        { value: 'morning', markers: ['morning'] },
+        { value: 'evening', markers: ['evening'] },
+      ]),
+    ).toBe('morning');
+    expect(
+      extractByRules('nothing scheduled', [
+        { value: 'morning', markers: ['morning'] },
+      ]),
+    ).toBeUndefined();
+  });
+});
+
+describe('runClientPipeline HF opt-in wiring', () => {
+  it('default-off: never touches the HF importer (zero network, zero change)', async () => {
+    const hfImporter = jest.fn(async () => stubModule(stubExtractor()));
+    __setHfIntentParserImporterForTests(hfImporter);
+    __setWasmParserImporterForTests(async () => stubWasmPkg());
+    const payload = await runClientPipeline('find math tutoring tomorrow');
+    expect(hfImporter).not.toHaveBeenCalled();
+    expect(payload.modelVersion).toBe(WASM_PARSER_MODEL_VERSION);
+    expect(payload.int8Vector).toBeInstanceOf(Int8Array);
+  });
+
+  it('explicit false: never touches the HF importer', async () => {
+    const hfImporter = jest.fn(async () => stubModule(stubExtractor()));
+    __setHfIntentParserImporterForTests(hfImporter);
+    __setWasmParserImporterForTests(async () => stubWasmPkg());
+    const payload = await runClientPipeline('find math tutoring tomorrow', {
+      useHfParser: false,
+    });
+    expect(hfImporter).not.toHaveBeenCalled();
+    expect(payload.modelVersion).toBe(WASM_PARSER_MODEL_VERSION);
+  });
+
+  it('opt-in success: HF envelope+vector with HF version stamp', async () => {
+    __setHfIntentParserImporterForTests(async () =>
+      stubModule(stubExtractor()),
+    );
+    // WASM must be skipped on the HF path — fail the test if it is reached.
+    __setWasmParserImporterForTests(async () => {
+      throw new Error('wasm must not load on the HF path');
+    });
+    const raw = 'Contact alice@example.com for math tutoring tomorrow';
+    const payload = await runClientPipeline(raw, { useHfParser: true });
+    expect(payload.modelVersion).toBe(HF_INTENT_PARSER_MODEL_VERSION);
+    expect(payload.int8Vector).toBeInstanceOf(Int8Array);
+    expect(payload.int8Vector).toHaveLength(384);
+    // PII-first holds: only TS-sanitized text leaves the device.
+    expect(payload.PIIFilteredText).not.toContain('alice@example.com');
+    expect(payload.structuredEnvelope.abuseDetected).toBe(false);
+    expect(payload.structuredEnvelope.serviceType).toBe('tutoring');
+    expect(payload.structuredEnvelope.subject).toBe('math');
+  });
+
+  it('opt-in respects a custom threshold', async () => {
+    __setHfIntentParserImporterForTests(async () =>
+      stubModule(stubExtractor()),
+    );
+    __setWasmParserImporterForTests(async () => stubWasmPkg());
+    const payload = await runClientPipeline('find tutor for math', {
+      useHfParser: true,
+      hfThreshold: 0.99,
+    });
+    expect(payload.modelVersion).toBe(HF_INTENT_PARSER_MODEL_VERSION);
+    expect(payload.structuredEnvelope.serviceType).toBeUndefined();
+  });
+
+  it('opt-in failure: deterministic lexical fallback with distinct version', async () => {
+    __setHfIntentParserImporterForTests(async () => {
+      throw new Error('model CDN unreachable');
+    });
+    __setWasmParserImporterForTests(async () => stubWasmPkg());
+    const payload = await runClientPipeline('find math tutoring tomorrow', {
+      useHfParser: true,
+    });
+    expect(payload.int8Vector).toBeInstanceOf(Int8Array);
+    expect(payload.int8Vector).toHaveLength(384);
+    expect(payload.modelVersion).toBe(LEXICAL_FALLBACK_MODEL_VERSION);
+    expect(payload.modelVersion).not.toBe(HF_INTENT_PARSER_MODEL_VERSION);
+    expect(payload.structuredEnvelope.abuseDetected).toBe(false);
+  });
+
+  it('opt-in safety: TS detection blocks with the exact message (no fallback)', async () => {
+    const hfImporter = jest.fn(async () => stubModule(stubExtractor()));
+    __setHfIntentParserImporterForTests(hfImporter);
+    __setWasmParserImporterForTests(async () => stubWasmPkg());
+    await expect(
+      runClientPipeline('threat math tutoring tomorrow', {
+        useHfParser: true,
+      }),
+    ).rejects.toThrow(WASM_PARSER_SAFETY_ERROR);
+    // Safety blocks before any HF inference runs.
+    expect(hfImporter).not.toHaveBeenCalled();
+  });
+});

@@ -8,6 +8,10 @@
 import { filterPIIAndSafety } from './pii-filter';
 import { parseWithWasmParser, WASM_PARSER_SAFETY_ERROR } from './wasm-parser';
 import type { WasmParserUrls } from './wasm-parser';
+import {
+  parseIntentWithHF,
+  HF_INTENT_PARSER_MODEL_VERSION,
+} from './hf-intent-parser';
 
 /**
  * Default WASM model URLs (TKT-106a — default-on).
@@ -68,12 +72,27 @@ export interface ClientPipelineOptions {
    * Useful for testing with local/stub model servers.
    */
   wasmParserUrls?: WasmParserUrls;
+  /**
+   * Opt-in HF MiniLM intent parser (TKT-106a — default OFF).
+   * When true, the WASM path is skipped entirely: filtered text is parsed
+   * via `parseIntentWithHF` for envelope+vector with an HF model version
+   * stamp. Any HF error falls back to the deterministic lexical path.
+   * When false/absent → zero behavior change, zero HF network.
+   */
+  useHfParser?: boolean;
+  /** Cosine-similarity threshold for the HF opt-in path (default 0.65). */
+  hfThreshold?: number;
 }
 
 export async function runClientPipeline(
   rawNL: string,
   options: ClientPipelineOptions = {},
 ): Promise<PipelinePayload> {
+  // Opt-in HF path (default OFF): exclusive branch so the default WASM-first
+  // behavior and bundle stay untouched when the flag is absent/false.
+  if (options.useHfParser === true) {
+    return runHfParserPath(rawNL, options.hfThreshold);
+  }
   // WASM is always attempted first (default-on). Use explicit override when
   // provided, otherwise default HF URLs. Raw text goes verbatim to Rust, which
   // owns PII/safety before parsing and vector generation.
@@ -130,6 +149,66 @@ export async function runClientPipeline(
     int8Vector,
     modelVersion,
   };
+}
+
+/**
+ * Opt-in HF MiniLM path (TKT-106a — default OFF, zero WASM/network when off).
+ *
+ * PII-first: TS `filterPIIAndSafety` runs before any HF call and owns
+ * `PIIFilteredText`/`abuseDetected`; only filtered text reaches the embedder.
+ * Safety fail-closed mirrors the WASM path (exact `WASM_PARSER_SAFETY_ERROR`,
+ * no fallback). HF success stamps `HF_INTENT_PARSER_MODEL_VERSION`; any
+ * availability/shape failure degrades to the unchanged lexical fallback.
+ */
+async function runHfParserPath(
+  rawNL: string,
+  hfThreshold?: number,
+): Promise<PipelinePayload> {
+  const filtered = filterPIIAndSafety(rawNL);
+  if (!filtered.safe || filtered.abuseDetected) {
+    throw new Error(WASM_PARSER_SAFETY_ERROR);
+  }
+  if (filtered.exclusions.length > 0) {
+    console.log('PII exclusions:', filtered.exclusions);
+  }
+  const taxonomyTokens = extractTaxonomyTokens(filtered.filteredText);
+  try {
+    const hf = await parseIntentWithHF(filtered.filteredText, taxonomyTokens, {
+      threshold: hfThreshold,
+    });
+    return {
+      PIIFilteredText: filtered.filteredText,
+      structuredEnvelope: {
+        ...hf.envelope,
+        abuseDetected: filtered.abuseDetected,
+      },
+      int8Vector: quantizeToInt8(hf.vector),
+      modelVersion: HF_INTENT_PARSER_MODEL_VERSION,
+    };
+  } catch (error) {
+    if (
+      error === WASM_PARSER_SAFETY_ERROR ||
+      (typeof error === 'object' &&
+        error !== null &&
+        'message' in error &&
+        error.message === WASM_PARSER_SAFETY_ERROR)
+    ) {
+      throw error;
+    }
+    console.warn(
+      'Client pipeline: hf parser unavailable — deterministic lexical fallback active.',
+    );
+    const envelope = lexicalFallbackIntent(taxonomyTokens);
+    return {
+      PIIFilteredText: filtered.filteredText,
+      structuredEnvelope: {
+        ...envelope,
+        abuseDetected: filtered.abuseDetected,
+      },
+      int8Vector: lexicalFallbackVector(taxonomyTokens),
+      modelVersion: LEXICAL_FALLBACK_MODEL_VERSION,
+    };
+  }
 }
 
 /** Taxonomy-token extraction (closed vocabulary from reference-phrases.json). */
