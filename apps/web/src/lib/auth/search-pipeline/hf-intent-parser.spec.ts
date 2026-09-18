@@ -114,10 +114,8 @@ afterAll(() => {
 });
 
 describe('hf-intent-parser constants', () => {
-  it('pins the v4 onnx-community model id (Xenova/* is the legacy name)', () => {
-    expect(HF_INTENT_PARSER_MODEL_ID).toBe(
-      'onnx-community/all-MiniLM-L6-v2-ONNX',
-    );
+  it('pins the model id hosting the q8 quantized build (onnx-community lacks model_quantized.onnx → 404)', () => {
+    expect(HF_INTENT_PARSER_MODEL_ID).toBe('Xenova/all-MiniLM-L6-v2');
   });
 
   it('stamps a distinct HF model version and 384-dim contract', () => {

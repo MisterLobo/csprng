@@ -22,8 +22,20 @@
  * module never fabricates envelopes or vectors.
  */
 
-/** Canonical v4 model id (see Decision log: Xenova/* is the legacy name). */
-export const HF_INTENT_PARSER_MODEL_ID = 'onnx-community/all-MiniLM-L6-v2-ONNX';
+/**
+ * Model id hosting the v4 `q8` (`_quantized`) single-file ONNX build.
+ *
+ * `onnx-community/all-MiniLM-L6-v2-ONNX` is the newer canonical org name but
+ * that repo ships only `model(.onnx)` / `model_fp16` / `model_q4` /
+ * `model_q4f16` (+ sharded `*_data` blobs) — no `onnx/model_quantized.onnx`,
+ * so `pipeline('feature-extraction', id, { dtype: 'q8' })` 404s there
+ * (`q8` → suffix `_quantized` per `DEFAULT_DTYPE_SUFFIX_MAPPING` in
+ * `@huggingface/transformers@4.3.0`). `Xenova/all-MiniLM-L6-v2` hosts the
+ * real `onnx/model_quantized.onnx` single file (~23 MB, Apache-2.0) that the
+ * `q8` mapping resolves to. `dtype` stays `'q8'` (`'quantized'` is not a
+ * valid v4 `DATA_TYPES` key and would silently fall back).
+ */
+export const HF_INTENT_PARSER_MODEL_ID = 'Xenova/all-MiniLM-L6-v2';
 
 /** Provenance stamp for payloads whose vector+envelope come from this parser. */
 export const HF_INTENT_PARSER_MODEL_VERSION = 'hf-minilm-L6-v2-384-v1';
