@@ -26,8 +26,10 @@
 //! 3. **Deterministic envelope** ([`crate::deterministic`]): the FILTERED
 //!    text — never raw — runs through flat rule/regex tables (time, timezone
 //!    incl. `CET`, date-time like `Friday 18:00`, `USD`-default currency,
-//!    price amount, country, language, audience, urgency) plus the lexical
-//!    service/subject fallback. No embeddings, no similarity, no weights.
+//!    price amount defaulting to `5.0` USD when absent per
+//!    [`crate::deterministic::DEFAULT_PRICE_AMOUNT`], country, language,
+//!    audience, urgency) plus the lexical service/subject fallback. No
+//!    embeddings, no similarity, no weights.
 //! 4. **Vectorize** ([`embed_envelope_json`] — private): the canonical
 //!    envelope JSON is feature-hashed over character n-grams into a
 //!    deterministic **384-dim** L2-normalized `f32` vector (384 = the MiniLM
@@ -238,10 +240,13 @@ RULES:
 ///
 /// `dateTime`/`price`/`priceAmount` (TKT-106a full-coverage slice, 2026-09-18)
 /// align the Rust shape with the HF parser: the deterministic path populates
-/// `dateTime` (e.g. `Friday 18:00`) and `priceAmount` (currency-marked
-/// number) while `price` stays `None` (similarity-only in TS — no
-/// deterministic keyword fallback is invented); the `llm` path populates them
-/// only when the model emits them (prompt schema updated additively).
+/// `dateTime` (e.g. `Friday 18:00`) and `priceAmount` (explicit
+/// currency-marked number, else the `5.0` USD schema default per
+/// [`crate::deterministic::DEFAULT_PRICE_AMOUNT`] — schema default, not a
+/// measurement, deterministic tables carry no numeric confidence) while
+/// `price` stays `None` (similarity-only in TS — no deterministic keyword
+/// fallback is invented); the `llm` path populates them only when the model
+/// emits them (prompt schema updated additively).
 ///
 /// Note: `abuseDetected` is intentionally ABSENT here. The parser runs its
 /// own internal safety screen on the FILTERED text and fails CLOSED

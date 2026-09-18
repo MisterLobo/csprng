@@ -59,6 +59,13 @@
 //! * `price` is always `None` here (the JSON `cheapest`/`budget`/`premium`
 //!   tiers are similarity-scored in TS; no deterministic keyword fallback is
 //!   invented — inventing one would silently diverge from the measured path).
+//! * `price_amount` defaults to [`DEFAULT_PRICE_AMOUNT`] (`Some(5.0)` USD)
+//!   when no explicit currency-marked number is present (user direction
+//!   2026-09-18, provenance `reference-phrases.json` `price.decimal`:
+//!   "the detected price. defaults to 5 USD"). Confidence semantics: this is
+//!   a schema default, NOT a measurement — deterministic tables have no
+//!   numeric confidence, so `Some(5.0)` means "absent, defaulted" and explicit
+//!   amounts override it. Pairs with the `USD` currency default.
 //! * `service_type`/`subject` use the narrow lexical fallback (`tutor`,
 //!   `math`), NOT full-vocabulary keyword tables — same values TS falls back
 //!   to when similarity is unavailable.
@@ -88,6 +95,21 @@
 //!    vanishingly rare and every table stays core-only with zero new deps.
 
 use crate::parser::ParsedEnvelope;
+
+/// Default price amount in USD when no explicit currency-marked number is
+/// present (user direction 2026-09-18: "the price should default to 5USD per
+/// schema").
+///
+/// Provenance: `apps/web/src/lib/auth/search-pipeline/reference-phrases.json`
+/// `price.decimal` reads "the detected price. defaults to 5 USD". This is a
+/// SCHEMA default applied in the parser (not a measurement): deterministic
+/// tables carry no numeric confidence (unlike the TS HF path, which scores
+/// explicit amounts at 1.0 and absent amounts at 0), so callers must not treat
+/// `Some(5.0)` as a detected amount — it means "absent, schema default".
+/// Explicit currency-marked numbers (see [`extract_price_amount`]) always
+/// override this default. Pairs with the `USD` currency default applied by
+/// [`parse_deterministic`].
+pub const DEFAULT_PRICE_AMOUNT: f64 = 5.0;
 
 // ---------------------------------------------------------------------------
 // Byte-level matching primitives (core-only, no regex crate — zero new deps)
@@ -807,7 +829,11 @@ pub fn extract_price_amount(haystack: &str) -> Option<f64> {
 /// stages. `service_type`/`subject` use the lexical fallback
 /// (`client-pipeline.ts` `lexicalFallbackIntent` values); `currency` defaults
 /// to `USD`; `price` stays `None` (similarity-only in TS — see module docs);
-/// `vertical`/`preferences` stay `None` (no deterministic source).
+/// `price_amount` defaults to [`DEFAULT_PRICE_AMOUNT`] (`Some(5.0)`) when no
+/// explicit currency-marked number is present (schema default, not a
+/// measurement — deterministic tables have no numeric confidence; explicit
+/// amounts override); `vertical`/`preferences` stay `None` (no deterministic
+/// source).
 pub fn parse_deterministic(filtered_text: &str) -> ParsedEnvelope {
     ParsedEnvelope {
         service_type: Some(
@@ -837,7 +863,9 @@ pub fn parse_deterministic(filtered_text: &str) -> ParsedEnvelope {
         preferences: None,
         date_time: extract_datetime(filtered_text),
         price: None,
-        price_amount: extract_price_amount(filtered_text),
+        price_amount: Some(
+            extract_price_amount(filtered_text).unwrap_or(DEFAULT_PRICE_AMOUNT),
+        ),
     }
 }
 
@@ -997,7 +1025,41 @@ mod tests {
         assert_eq!(env.language.as_deref(), Some("en"));
         // Similarity-only price stays None (documented TS-only gap).
         assert_eq!(env.price, None);
-        assert_eq!(env.price_amount, None);
+        // No currency-marked number → schema default 5.0 USD (user 2026-09-18,
+        // provenance `reference-phrases.json` price.decimal; not a measurement).
+        assert_eq!(env.price_amount, Some(DEFAULT_PRICE_AMOUNT));
+        assert_eq!(env.price_amount, Some(5.0));
+    }
+
+    #[test]
+    fn price_amount_defaults_to_five_usd_when_absent() {
+        // Absent → schema default (with the USD currency default); clocks and
+        // bare counts never fabricate at the extractor level, so the envelope
+        // carries the default, not the clock number.
+        for text in ["find tutor for math", "tutor 6PM", "Friday exams"] {
+            assert_eq!(extract_price_amount(text), None, "extractor: {text}");
+            let env = parse_deterministic(text);
+            assert_eq!(env.price_amount, Some(5.0), "envelope default: {text}");
+            assert_eq!(
+                env.currency.as_deref(),
+                Some("USD"),
+                "default pairs with USD: {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn price_amount_explicit_overrides_default() {
+        // Explicit currency-marked numbers override the 5.0 default.
+        for (text, expected) in [
+            ("tutor $20", 20.0),
+            ("tutor 20 USD", 20.0),
+            ("tutor 20€", 20.0),
+        ] {
+            assert_eq!(extract_price_amount(text), Some(expected));
+            let env = parse_deterministic(text);
+            assert_eq!(env.price_amount, Some(expected), "explicit wins: {text}");
+        }
     }
 
     #[test]
