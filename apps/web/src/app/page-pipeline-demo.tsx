@@ -1,7 +1,10 @@
 'use client';
 
 import { useState } from 'react';
-import { runClientPipeline } from '../lib/auth/search-pipeline/client-pipeline';
+import {
+  runClientPipeline,
+  formatEnvelopeWithConfidence,
+} from '../lib/auth/search-pipeline/client-pipeline';
 import { WASM_PARSER_SAFETY_ERROR } from '../lib/auth/search-pipeline/wasm-parser';
 
 export function PipelineDemo() {
@@ -16,8 +19,12 @@ export function PipelineDemo() {
     setResultText(null);
     try {
       const payload = await runClientPipeline(text, { useHfParser: true });
+      const matchSummary = formatEnvelopeWithConfidence(
+        payload.structuredEnvelope,
+        payload.intentConfidence,
+      );
       setResultText(
-        `Found matches for: ${payload.structuredEnvelope.serviceType ?? 'general'}/${payload.structuredEnvelope.subject ?? 'any'}; ` +
+        `Found matches for: ${matchSummary}; ` +
           `Filtered from ${payload.PIIFilteredText.length} characters; ` +
           `Results prepared securely (version ${payload.modelVersion}).`,
       );

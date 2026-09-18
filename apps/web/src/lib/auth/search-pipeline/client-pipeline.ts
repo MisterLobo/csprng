@@ -12,6 +12,7 @@ import {
   parseIntentWithHF,
   HF_INTENT_PARSER_MODEL_VERSION,
 } from './hf-intent-parser';
+import type { HfIntentConfidence } from './hf-intent-parser';
 
 /**
  * Default WASM model URLs (TKT-106a — default-on).
@@ -38,6 +39,14 @@ export interface PipelinePayload {
   };
   int8Vector: Int8Array; // 384-dim quantized WASM or deterministic lexical vector
   modelVersion: string;
+  /**
+   * Additive confidence passthrough (TKT-106a confidence slice).
+   * Present on the opt-in HF path only (success carries the measured
+   * `parseIntentWithHF` scores verbatim; HF-path lexical fallback carries
+   * zeros). Optional so existing WASM-path consumers keep working with
+   * zero behavior change when the flag is off/absent.
+   */
+  intentConfidence?: HfIntentConfidence;
 }
 
 /** Model version stamped when the payload vector comes from the wasm parser. */
@@ -184,6 +193,7 @@ async function runHfParserPath(
       },
       int8Vector: quantizeToInt8(hf.vector),
       modelVersion: HF_INTENT_PARSER_MODEL_VERSION,
+      intentConfidence: hf.confidence,
     };
   } catch (error) {
     if (
@@ -207,6 +217,7 @@ async function runHfParserPath(
       },
       int8Vector: lexicalFallbackVector(taxonomyTokens),
       modelVersion: LEXICAL_FALLBACK_MODEL_VERSION,
+      intentConfidence: lexicalFallbackConfidence(),
     };
   }
 }
@@ -274,5 +285,48 @@ function lexicalFallbackIntent(
     serviceType: tokens.includes('tutor') ? 'tutoring' : 'unknown',
     subject: tokens.includes('math') ? 'math' : 'general',
     language: 'en',
+  };
+}
+
+/**
+ * Minimal accessible display string for the demo UI (TKT-106a confidence
+ * slice). Pure helper so the format is unit-testable offline: high
+ * confidence renders `tutoring (0.72) / math (0.68)`; nulled
+ * low-confidence renders `general (0.42) / any (0.31)` — the fallback
+ * label plus its sub-threshold score, so low confidence is distinct in
+ * plain text (no color-only signal). Absent confidence (pre-slice
+ * WASM-path payloads) falls back to the legacy `service/subject` form.
+ */
+export function formatEnvelopeWithConfidence(
+  envelope: PipelinePayload['structuredEnvelope'],
+  intentConfidence?: HfIntentConfidence,
+): string {
+  const serviceLabel = envelope.serviceType ?? 'general';
+  const subjectLabel = envelope.subject ?? 'any';
+  if (intentConfidence === undefined) return `${serviceLabel}/${subjectLabel}`;
+  const serviceScore = intentConfidence.serviceType.confidence.toFixed(2);
+  const subjectScore = intentConfidence.subject.confidence.toFixed(2);
+  return `${serviceLabel} (${serviceScore}) / ${subjectLabel} (${subjectScore})`;
+}
+
+/**
+ * Zeroed confidence for the lexical fallback (TKT-106a confidence slice).
+ * The lexical path performs no similarity measurement, so any non-zero
+ * score would be fabricated. Zeros honestly signal "unmeasured" while
+ * keeping the payload shape stable (satisfies the ≤0.5 research-spec cap
+ * by staying at the floor). Language mirrors the envelope default (`en`)
+ * with 0 confidence — the same "default with low confidence" pattern the
+ * HF parser uses (0.5 when unmarked), floored to 0 here since nothing was
+ * measured.
+ */
+function lexicalFallbackConfidence(): HfIntentConfidence {
+  return {
+    serviceType: { value: undefined, confidence: 0 },
+    subject: { value: undefined, confidence: 0 },
+    time: { value: undefined, confidence: 0 },
+    language: { value: 'en', confidence: 0 },
+    audience: { value: undefined, confidence: 0 },
+    urgency: { value: undefined, confidence: 0 },
+    intentConfidence: 0,
   };
 }

@@ -26,6 +26,7 @@ import {
 } from './hf-intent-parser';
 import {
   runClientPipeline,
+  formatEnvelopeWithConfidence,
   WASM_PARSER_MODEL_VERSION,
   LEXICAL_FALLBACK_MODEL_VERSION,
 } from './client-pipeline';
@@ -407,5 +408,120 @@ describe('runClientPipeline HF opt-in wiring', () => {
     ).rejects.toThrow(WASM_PARSER_SAFETY_ERROR);
     // Safety blocks before any HF inference runs.
     expect(hfImporter).not.toHaveBeenCalled();
+  });
+});
+
+describe('confidence passthrough (TKT-106a confidence slice, offline)', () => {
+  it('opt-in success carries measured per-field confidences + top intentConfidence verbatim', async () => {
+    __setHfIntentParserImporterForTests(async () =>
+      stubModule(stubExtractor()),
+    );
+    __setWasmParserImporterForTests(async () => {
+      throw new Error('wasm must not load on the HF path');
+    });
+    const payload = await runClientPipeline('find tutor for math', {
+      useHfParser: true,
+    });
+    expect(payload.modelVersion).toBe(HF_INTENT_PARSER_MODEL_VERSION);
+    // Per-field scores present with measured (non-zero) similarity.
+    expect(payload.intentConfidence).toBeDefined();
+    expect(payload.intentConfidence?.serviceType.value).toBe('tutoring');
+    expect(
+      payload.intentConfidence?.serviceType.confidence,
+    ).toBeGreaterThanOrEqual(0.65);
+    expect(payload.intentConfidence?.subject.value).toBe('math');
+    expect(payload.intentConfidence?.subject.confidence).toBeGreaterThanOrEqual(
+      0.65,
+    );
+    // Top is the max of the two similarity fields.
+    expect(payload.intentConfidence?.intentConfidence).toBeCloseTo(
+      Math.max(
+        payload.intentConfidence?.serviceType.confidence ?? 0,
+        payload.intentConfidence?.subject.confidence ?? 0,
+      ),
+      5,
+    );
+    // Envelope labels match the confidence values where measured.
+    expect(payload.structuredEnvelope.serviceType).toBe(
+      payload.intentConfidence?.serviceType.value,
+    );
+    expect(payload.structuredEnvelope.subject).toBe(
+      payload.intentConfidence?.subject.value,
+    );
+    // Demo UI string renders scores with two decimals.
+    const summary = formatEnvelopeWithConfidence(
+      payload.structuredEnvelope,
+      payload.intentConfidence,
+    );
+    expect(summary).toMatch(/^tutoring \(\d\.\d\d\) \/ math \(\d\.\d\d\)$/);
+  });
+
+  it('strict threshold: nulls stay null with their sub-threshold score attached for debug', async () => {
+    __setHfIntentParserImporterForTests(async () =>
+      stubModule(stubExtractor()),
+    );
+    __setWasmParserImporterForTests(async () => stubWasmPkg());
+    const payload = await runClientPipeline('find tutor for math', {
+      useHfParser: true,
+      hfThreshold: 0.99,
+    });
+    expect(payload.modelVersion).toBe(HF_INTENT_PARSER_MODEL_VERSION);
+    // Nulled in the envelope but the measured score is preserved for debug.
+    expect(payload.structuredEnvelope.serviceType).toBeUndefined();
+    expect(payload.structuredEnvelope.subject).toBeUndefined();
+    expect(payload.intentConfidence?.serviceType.value).toBeUndefined();
+    expect(payload.intentConfidence?.serviceType.confidence).toBeLessThan(0.99);
+    expect(typeof payload.intentConfidence?.serviceType.confidence).toBe(
+      'number',
+    );
+    // Nulled low-confidence renders distinctly: fallback label + score.
+    const summary = formatEnvelopeWithConfidence(
+      payload.structuredEnvelope,
+      payload.intentConfidence,
+    );
+    expect(summary).toMatch(/^general \(\d\.\d\d\) \/ any \(\d\.\d\d\)$/);
+  });
+
+  it('opt-in failure fallback carries zeroed confidence (no fabrication, ≤0.5 cap)', async () => {
+    __setHfIntentParserImporterForTests(async () => {
+      throw new Error('model CDN unreachable');
+    });
+    __setWasmParserImporterForTests(async () => stubWasmPkg());
+    const payload = await runClientPipeline('find math tutoring tomorrow', {
+      useHfParser: true,
+    });
+    expect(payload.modelVersion).toBe(LEXICAL_FALLBACK_MODEL_VERSION);
+    expect(payload.intentConfidence).toBeDefined();
+    expect(payload.intentConfidence?.intentConfidence).toBe(0);
+    for (const field of [
+      'serviceType',
+      'subject',
+      'time',
+      'language',
+      'audience',
+      'urgency',
+    ] as const) {
+      expect(payload.intentConfidence?.[field].confidence).toBe(0);
+      // Lexical performs no similarity measurement: capped low at the floor.
+      expect(payload.intentConfidence?.[field].confidence).toBeLessThanOrEqual(
+        0.5,
+      );
+    }
+    expect(payload.intentConfidence?.language.value).toBe('en');
+    const summary = formatEnvelopeWithConfidence(
+      payload.structuredEnvelope,
+      payload.intentConfidence,
+    );
+    expect(summary).toContain('(0.00)');
+  });
+
+  it('formatEnvelopeWithConfidence falls back to legacy form when confidence is absent (WASM-path compat)', () => {
+    expect(
+      formatEnvelopeWithConfidence(
+        { serviceType: 'tutoring', subject: 'math' },
+        undefined,
+      ),
+    ).toBe('tutoring/math');
+    expect(formatEnvelopeWithConfidence({}, undefined)).toBe('general/any');
   });
 });
