@@ -96,8 +96,9 @@ type User struct {
 
 	ID          uuid.UUID `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
 	Email       *string   `bun:"email,unique,nullzero"`
-	EmailLookup *string   `bun:"email_lookup,nullzero"`
-	DisplayName *string   `bun:"display_name,nullzero"`
+	EmailLookup    *string  `bun:"email_lookup,nullzero"`
+	EncryptedEmail []byte   `bun:"encrypted_email,nullzero"`
+	DisplayName    *string  `bun:"display_name,nullzero"`
 	CreatedAt   time.Time `bun:"created_at,notnull,default:now()"`
 	UpdatedAt   time.Time `bun:"updated_at,notnull,default:now()"`
 }
