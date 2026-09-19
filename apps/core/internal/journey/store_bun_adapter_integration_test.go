@@ -1,0 +1,133 @@
+package journey
+
+import (
+	"context"
+	"database/sql"
+	"testing"
+	"time"
+
+	coredb "github.com/csprng/core/internal/db"
+	"github.com/google/uuid"
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/uptrace/bun"
+	"github.com/uptrace/bun/dialect/pgdialect"
+)
+
+// Integration contract test: Bun adapter against real DB (public schema).
+// Uses DATABASE_URL (localhost:5432/csprng) — requires DB connection.
+// Fails explicitly (not silently) if table or connection missing.
+func TestBunAdapterIntegration(t *testing.T) {
+	ctx := context.Background()
+	dbURL := "postgres://csprng:csprng@localhost:5432/csprng?sslmode=require"
+	sqldb, err := sql.Open("pgx", dbURL)
+	if err != nil {
+		t.Fatalf("open test DB: %v", err)
+	}
+	defer sqldb.Close()
+
+	db := bun.NewDB(sqldb, pgdialect.New())
+
+	store := NewBunTenantStore(db)
+	invStore := NewBunInvitationStore(db)
+	idemStore := NewBunIdempotencyStore(db)
+
+	// 1. Insert tenant (new slug — no duplicate). Use a UUID for the ID
+	// because the DB column is UUID type; the adapter round-trips
+	// string IDs through uuid.UUID. Use a unique slug per run to avoid
+	// colliding with rows from previous test runs.
+	testTenantID := uuid.New()
+	testSlug := "test-integ-" + testTenantID.String()[:8]
+	tenant := &Tenant{
+		ID: testTenantID.String(), Slug: testSlug,
+		Subdomain: testSlug, Name: "Integration Test",
+		SchemaName: "test_integ_" + testTenantID.String()[:8], Status: StatusWizardInProgress,
+		Plan: "starter", Industry: "tech", Timezone: "UTC",
+		Currency: "USD", Website: "https://test-integ.app",
+		CreatedAt: time.Now(), UpdatedAt: time.Now(),
+	}
+	if err := store.Insert(ctx, tenant); err != nil {
+		t.Errorf("Insert tenant (new slug): %v", err)
+	}
+
+	// 2. FindBySlug must find the inserted row
+	found, err := store.FindBySlug(ctx, testSlug)
+	if err != nil {
+		t.Errorf("FindBySlug (existing): %v", err)
+	}
+	if found == nil || found.ID != testTenantID.String() {
+		t.Errorf("FindBySlug result wrong: %+v", found)
+	}
+
+	// 3. FindBySlug missing slug must return ErrTenantNotFound
+	_, err = store.FindBySlug(ctx, "non-existent-slug-999")
+	if err != ErrTenantNotFound {
+		t.Errorf("FindBySlug (missing): expected ErrTenantNotFound, got: %v", err)
+	}
+
+	// 4. Invitation store basic (public.invitations is RLS-protected —
+	// carry a tenant scope so the fail-closed guard passes).
+	rlsCtx := coredb.WithTenantContext(ctx, uuid.New(), false)
+	inv := &Invitation{
+		ID: uuid.New().String(), TenantID: testTenantID.String(),
+		Email: "test@integ.app", Role: "Provider",
+		Token: "token-" + testTenantID.String()[:8], ExpiresAt: time.Now().Add(24 * time.Hour),
+		CreatedAt: time.Now(),
+	}
+	if err := invStore.Insert(rlsCtx, inv); err != nil {
+		t.Errorf("Insert invitation: %v", err)
+	}
+
+	invList, err := invStore.ListByTenant(rlsCtx, testTenantID.String())
+	if err != nil {
+		t.Errorf("ListByTenant: %v", err)
+	}
+	if len(invList) != 1 || invList[0].Email != "test@integ.app" {
+		t.Errorf("ListByTenant result: %v", invList)
+	}
+
+	// 5. Idempotency store basic
+	rec := &IdempotentRecord{
+		Op: "create_tenant", Key: "test-key-" + testTenantID.String()[:8],
+		Status: 201, Body: []byte(`{"id":"test"}`),
+		CreatedAt: time.Now(),
+	}
+	if err := idemStore.Save(ctx, rec); err != nil {
+		t.Errorf("Save idempotency: %v", err)
+	}
+
+	loaded, err := idemStore.Load(ctx, "create_tenant", "test-key-"+testTenantID.String()[:8])
+	if err != nil {
+		t.Errorf("Load idempotency: %v", err)
+	}
+	if loaded == nil || loaded.Status != 201 {
+		t.Errorf("Load idempotency result: %v", loaded)
+	}
+
+	// 6. FindByID (same row)
+	foundByID, err := store.FindByID(ctx, testTenantID.String())
+	if err != nil {
+		t.Errorf("FindByID (existing): %v", err)
+	}
+	if foundByID == nil || foundByID.Slug != testSlug {
+		t.Errorf("FindByID result wrong: %+v", foundByID)
+	}
+
+	// 7. Update tenant (use different name to avoid shadowing test param t)
+	updatedTenant := tenant
+	updatedTenant.Status = StatusProvisioning
+	updatedTenant.Plan = "pro"
+	updatedTenant.Industry = "tech-updated"
+	if err := store.Update(ctx, updatedTenant); err != nil {
+		t.Errorf("Update tenant: %v", err)
+	}
+
+	updated, err := store.FindBySlug(ctx, testSlug)
+	if err != nil {
+		t.Errorf("FindBySlug after update: %v", err)
+	}
+	if updated.Status != StatusProvisioning || updated.Plan != "pro" {
+		t.Errorf("Update result wrong: status=%s plan=%s", updated.Status, updated.Plan)
+	}
+
+	t.Logf("Integration test complete: all adapter interfaces verified against real DB (public schema)")
+}

@@ -11,6 +11,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/uptrace/bun"
 )
 
 // ErrTenantNotFound is returned by stores when no row matches.
@@ -50,11 +52,13 @@ type InvitationStore interface {
 // IdempotentRecord is a stored POST outcome for Idempotency-Key
 // replay: the original success body re-served with HTTP 200.
 type IdempotentRecord struct {
-	Op        string
-	Key       string
-	Status    int
-	Body      []byte
-	CreatedAt time.Time
+	bun.BaseModel `bun:"table:public.idempotency_records"`
+
+	Op        string    `bun:"op,notnull"`
+	Key       string    `bun:"key,notnull"`
+	Status    int       `bun:"status,notnull"`
+	Body      []byte    `bun:"body,notnull"`
+	CreatedAt time.Time `bun:"created_at,notnull,default:now()"`
 }
 
 // IdempotencyStore keeps POST outcomes keyed by (op, key).
