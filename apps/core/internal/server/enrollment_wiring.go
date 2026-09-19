@@ -394,7 +394,8 @@ func (s *EnrollmentRecordServer) PutRecord(ctx context.Context, req *signalv1.Pu
 	if err != nil {
 		authLogWarn("enrollment putrecord: not enrolled",
 			zap.String("sub_fingerprint", fp),
-			zap.String("outcome", enrollOutcomeName(err)))
+			zap.String("outcome", enrollOutcomeName(err)),
+			zap.Error(err))
 		return nil, enrollmentGRPCError(err)
 	}
 	authLogInfo("enrollment putrecord: enrolled",
