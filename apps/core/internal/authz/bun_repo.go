@@ -168,6 +168,19 @@ FROM public.users
 WHERE LOWER(email) = LOWER(?)
 `
 
+	// selectUserIDByBlindIndexSQL is the TKT-127 phase-4
+	// counterpart: the tag was computed server-side via Transit,
+	// so the comparison is byte-exact on email_lookup (HMAC tags
+	// are deterministic — no fold needed, and folding a tag
+	// would be wrong). NULL tags never match by construction.
+	// Zero rows → ErrUserNotFound (dummy path, no tag oracle);
+	// multiple rows → fail-closed (corrupt data, never served).
+	selectUserIDByBlindIndexSQL = `
+SELECT id
+FROM public.users
+WHERE email_lookup = ?
+`
+
 	insertInvitationSQL = `
 INSERT INTO public.invitations (id, tenant_id, email, role, token, expires_at, accepted_at, accepted_by, created_by, created_at)
 VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)
@@ -230,10 +243,10 @@ func (r *BunMembershipRepository) GetMemberships(ctx context.Context, userID uui
 	}
 	var rows []models.Membership
 	result, err := resilience.Do(ctx, nil, &resilience.RetryConfig{
-		MaxAttempts: 4,
+		MaxAttempts:     4,
 		InitialInterval: 100 * time.Millisecond,
-		MaxInterval: 2 * time.Second,
-		Multiplier: 2.0,
+		MaxInterval:     2 * time.Second,
+		Multiplier:      2.0,
 	}, func() ([]TenantMembership, error) {
 		if err := r.DB.NewRaw(selectMembershipsSQL, userID).Scan(ctx, &rows); err != nil {
 			return nil, fmt.Errorf("authz: get memberships for user %s: %w", userID, err)
@@ -264,10 +277,10 @@ func (r *BunMembershipRepository) GetMembership(ctx context.Context, userID, ten
 	}
 	var row models.Membership
 	result, err := resilience.Do(ctx, nil, &resilience.RetryConfig{
-		MaxAttempts: 4,
+		MaxAttempts:     4,
 		InitialInterval: 100 * time.Millisecond,
-		MaxInterval: 2 * time.Second,
-		Multiplier: 2.0,
+		MaxInterval:     2 * time.Second,
+		Multiplier:      2.0,
 	}, func() (TenantMembership, error) {
 		err := r.DB.NewRaw(selectMembershipSQL, userID, tenantID, string(role)).Scan(ctx, &row)
 		if err != nil {
@@ -298,10 +311,10 @@ func (r *BunMembershipRepository) IsB1Admin(ctx context.Context, userID uuid.UUI
 		return false, fmt.Errorf("authz: BunMembershipRepository has no *bun.DB")
 	}
 	result, err := resilience.Do(ctx, nil, &resilience.RetryConfig{
-		MaxAttempts: 4,
+		MaxAttempts:     4,
 		InitialInterval: 100 * time.Millisecond,
-		MaxInterval: 2 * time.Second,
-		Multiplier: 2.0,
+		MaxInterval:     2 * time.Second,
+		Multiplier:      2.0,
 	}, func() (bool, error) {
 		var got uuid.UUID
 		err := r.DB.NewRaw(selectIsB1AdminSQL, userID).Scan(ctx, &got)
@@ -346,10 +359,10 @@ func (r *BunMembershipRepository) LookupUserIDByEmail(ctx context.Context, email
 		return uuid.Nil, ErrUserNotFound
 	}
 	rows, err := resilience.Do(ctx, nil, &resilience.RetryConfig{
-		MaxAttempts: 4,
+		MaxAttempts:     4,
 		InitialInterval: 100 * time.Millisecond,
-		MaxInterval: 2 * time.Second,
-		Multiplier: 2.0,
+		MaxInterval:     2 * time.Second,
+		Multiplier:      2.0,
 	}, func() ([]models.User, error) {
 		var out []models.User
 		if err := r.DB.NewRaw(selectUserIDByEmailSQL, normalized).Scan(ctx, &out); err != nil {
@@ -372,6 +385,65 @@ func (r *BunMembershipRepository) LookupUserIDByEmail(ctx context.Context, email
 		return uuid.Nil, fmt.Errorf("authz: multiple users share one email")
 	}
 }
+
+// ---------------------------------------------------------------------
+// TKT-127 blind-index lookup (phase-4 read path)
+// ---------------------------------------------------------------------
+
+// LookupUserIDByBlindIndex resolves a blind-index tag to the
+// platform user UUID WITHOUT touching plaintext email (the
+// BlindIndexUserResolver seam, see pii.go). Contract mirrors
+// LookupUserIDByEmail row-for-row: exactly one row → its id (Nil
+// fails closed as ErrUserNotFound); zero rows → ErrUserNotFound
+// (dummy path, no tag oracle); multiple rows → fail-closed error
+// (corrupt data — the partial unique index should make this
+// unreachable, but a tag collision must never serve a guess).
+func (r *BunMembershipRepository) LookupUserIDByBlindIndex(ctx context.Context, tag string) (uuid.UUID, error) {
+	if r == nil || r.DB == nil {
+		return uuid.Nil, fmt.Errorf("authz: BunMembershipRepository has no *bun.DB")
+	}
+	if tag == "" {
+		return uuid.Nil, ErrUserNotFound
+	}
+	rows, err := resilience.Do(ctx, nil, &resilience.RetryConfig{
+		MaxAttempts:     4,
+		InitialInterval: 100 * time.Millisecond,
+		MaxInterval:     2 * time.Second,
+		Multiplier:      2.0,
+	}, func() ([]models.User, error) {
+		var out []models.User
+		if err := r.DB.NewRaw(selectUserIDByBlindIndexSQL, tag).Scan(ctx, &out); err != nil {
+			return nil, fmt.Errorf("authz: lookup user by blind index: %w", err)
+		}
+		return out, nil
+	})
+	if err != nil {
+		return uuid.Nil, err
+	}
+	switch len(rows) {
+	case 0:
+		return uuid.Nil, ErrUserNotFound
+	case 1:
+		if rows[0].ID == uuid.Nil {
+			return uuid.Nil, ErrUserNotFound
+		}
+		return rows[0].ID, nil
+	default:
+		return uuid.Nil, fmt.Errorf("authz: multiple users share one blind index")
+	}
+}
+
+// Compile-time conformance: the Bun repository serves the TKT-127
+// switched read path (BlindIndexUserResolver seam, see pii.go).
+var _ BlindIndexUserResolver = (*BunMembershipRepository)(nil)
+
+// Compile-time conformance: the in-memory repository serves the
+// TKT-127 switched read path.
+var _ BlindIndexUserResolver = (*InMemoryMembershipRepository)(nil)
+
+// Compile-time conformance: the recording wrapper forwards the
+// TKT-127 switched read path.
+var _ BlindIndexUserResolver = (*RecordingMembershipRepository)(nil)
 
 // ---------------------------------------------------------------------
 // Write methods (membership)

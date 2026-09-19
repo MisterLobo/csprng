@@ -32,21 +32,41 @@ import (
 // re-enrolling a sub overwrites the record bytes + tenant while
 // preserving created_at for the audit trail (the INSERT path sets
 // both timestamps; ON CONFLICT refreshes updated_at only).
+//
+// TKT-127 user_id rule: the upsert SETs user_id from EXCLUDED but
+// COALESCEs to the stored value when the write carries none —
+// legacy record-only writes (which predate the FK) must never
+// NULL out a backfilled or dual-written user_id. Dual-write rows
+// always carry it, so convergence is monotonic: once set, only an
+// explicit re-enrollment with a new uid moves it.
 const (
 	selectOpaqueRecordSQL = `
-SELECT sub, tenant_id, record, created_at, updated_at
+SELECT sub, tenant_id, user_id, record, created_at, updated_at
 FROM public.opaque_records
 WHERE sub = ?
 `
 
 	upsertOpaqueRecordSQL = `
-INSERT INTO public.opaque_records (sub, tenant_id, record, created_at, updated_at)
-VALUES (?, ?, ?, NOW(), NOW())
+INSERT INTO public.opaque_records (sub, tenant_id, user_id, record, created_at, updated_at)
+VALUES (?, ?, ?, ?, NOW(), NOW())
 ON CONFLICT (sub) DO UPDATE
     SET tenant_id = EXCLUDED.tenant_id,
+        user_id = COALESCE(EXCLUDED.user_id, public.opaque_records.user_id),
         record = EXCLUDED.record,
         updated_at = NOW()
-RETURNING sub, tenant_id, record, created_at, updated_at
+RETURNING sub, tenant_id, user_id, record, created_at, updated_at
+`
+
+	// selectOpaqueRecordsByUserSQL is the TKT-127 phase-4 read
+	// path: every row bound to one user_id (a user may hold
+	// records in several scopes), deterministic ORDER BY sub so
+	// the in-Go tenant gate picks the same row as the in-memory
+	// double (which sorts identically).
+	selectOpaqueRecordsByUserSQL = `
+SELECT sub, tenant_id, user_id, record, created_at, updated_at
+FROM public.opaque_records
+WHERE user_id = ?
+ORDER BY sub
 `
 )
 
@@ -72,6 +92,10 @@ func NewBunOpaqueRecordRepository(db *bun.DB) *BunOpaqueRecordRepository {
 // Compile-time conformance: the Bun repo must satisfy the store
 // contract. A future signature drift fails the build here.
 var _ OpaqueRecordStore = (*BunOpaqueRecordRepository)(nil)
+
+// Compile-time conformance: the Bun repo serves the TKT-127
+// switched read path (UserIDRecordStore seam, see pii.go).
+var _ UserIDRecordStore = (*BunOpaqueRecordRepository)(nil)
 
 // recordRetry is the read/write retry shape for the record path.
 // It mirrors the membership repo's resilience.Do envelope (4
@@ -131,12 +155,42 @@ func (r *BunOpaqueRecordRepository) PutRecord(ctx context.Context, rec OpaqueRec
 	dto := recordFromDomain(rec)
 	_, err := recordRetry(ctx, func() (models.OpaqueRecord, error) {
 		var out models.OpaqueRecord
-		if err := r.DB.NewRaw(upsertOpaqueRecordSQL, dto.Sub, recordTenantOrNil(dto.TenantID), dto.Record).Scan(ctx, &out); err != nil {
+		if err := r.DB.NewRaw(upsertOpaqueRecordSQL, dto.Sub, recordTenantOrNil(dto.TenantID), recordUserOrNil(dto.UserID), dto.Record).Scan(ctx, &out); err != nil {
 			return models.OpaqueRecord{}, fmt.Errorf("authz: put opaque record: %w", err)
 		}
 		return out, nil
 	})
 	return err
+}
+
+// GetRecordsByUserID returns every record bound to uid via the
+// TKT-127 user_id FK (the UserIDRecordStore seam the phase-4
+// read switch resolves through). Empty slice on miss — the
+// resolver takes the dummy path; any query error fails closed.
+// Rows scan through the models DTO + recordToDomain boundary
+// like every other record read.
+func (r *BunOpaqueRecordRepository) GetRecordsByUserID(ctx context.Context, uid uuid.UUID) ([]OpaqueRecord, error) {
+	if r == nil || r.DB == nil {
+		return nil, ErrRecordStoreUnavailable
+	}
+	if uid == uuid.Nil {
+		return nil, ErrInvalidSub
+	}
+	return recordRetry(ctx, func() ([]OpaqueRecord, error) {
+		var rows []models.OpaqueRecord
+		if err := r.DB.NewRaw(selectOpaqueRecordsByUserSQL, uid).Scan(ctx, &rows); err != nil {
+			return nil, fmt.Errorf("authz: get opaque records by user: %w", err)
+		}
+		out := make([]OpaqueRecord, 0, len(rows))
+		for _, row := range rows {
+			rec, err := recordToDomain(row)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, rec)
+		}
+		return out, nil
+	})
 }
 
 // recordTenantOrNil renders the nullable tenant column for the
@@ -148,4 +202,15 @@ func recordTenantOrNil(tid *uuid.UUID) any {
 		return nil
 	}
 	return *tid
+}
+
+// recordUserOrNil renders the nullable TKT-127 user_id column for
+// the upsert args. Nil is intentional (B1 records, non-email
+// subs, pre-dual-write rows) — and the upsert COALESCEs it to the
+// stored value so legacy writes never clear a populated FK.
+func recordUserOrNil(uid *uuid.UUID) any {
+	if uid == nil {
+		return nil
+	}
+	return *uid
 }

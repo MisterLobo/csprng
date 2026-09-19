@@ -159,18 +159,23 @@ func b1AdminFromDomain(a B1Admin) models.B1Admin {
 // User. The DTO carries nullable Email / DisplayName (a Phase 1
 // core-minted user may not yet have either; see
 // models/membership.go); the domain uses plain strings with nil
-// mapping to "" so domain consumers never nil-check.
+// mapping to "" so domain consumers never nil-check. EmailLookup
+// (TKT-127 blind index tag) follows the same nil-to-"" rule.
 func userToDomain(u models.User) User {
-	var email, displayName string
+	var email, displayName, lookup string
 	if u.Email != nil {
 		email = *u.Email
 	}
 	if u.DisplayName != nil {
 		displayName = *u.DisplayName
 	}
+	if u.EmailLookup != nil {
+		lookup = *u.EmailLookup
+	}
 	return User{
 		ID:          u.ID,
 		Email:       email,
+		EmailLookup: lookup,
 		DisplayName: displayName,
 		CreatedAt:   u.CreatedAt,
 		UpdatedAt:   u.UpdatedAt,
@@ -182,16 +187,20 @@ func userToDomain(u models.User) User {
 // through the DTO's nullzero columns without writing empty
 // strings into nullable columns.
 func userFromDomain(u User) models.User {
-	var email, displayName *string
+	var email, displayName, lookup *string
 	if u.Email != "" {
 		email = &u.Email
 	}
 	if u.DisplayName != "" {
 		displayName = &u.DisplayName
 	}
+	if u.EmailLookup != "" {
+		lookup = &u.EmailLookup
+	}
 	return models.User{
 		ID:          u.ID,
 		Email:       email,
+		EmailLookup: lookup,
 		DisplayName: displayName,
 		CreatedAt:   u.CreatedAt,
 		UpdatedAt:   u.UpdatedAt,
@@ -203,6 +212,8 @@ func userFromDomain(u User) models.User {
 // opaque (no validation applies — Core never interprets PAKE
 // interiors), and the nullable tenant column maps to a nil
 // TenantID (B1 record) so domain consumers branch explicitly.
+// The nullable user_id column (TKT-127 login-time resolution FK)
+// maps to a nil UserID for pre-dual-write rows the same way.
 func recordToDomain(r models.OpaqueRecord) (OpaqueRecord, error) {
 	if r.Sub == "" {
 		return OpaqueRecord{}, fmt.Errorf("%w: empty sub in row", ErrInvalidSub)
@@ -216,6 +227,10 @@ func recordToDomain(r models.OpaqueRecord) (OpaqueRecord, error) {
 	if r.TenantID != nil {
 		tid := *r.TenantID
 		out.TenantID = &tid
+	}
+	if r.UserID != nil {
+		uid := *r.UserID
+		out.UserID = &uid
 	}
 	return out, nil
 }
@@ -236,6 +251,10 @@ func recordFromDomain(r OpaqueRecord) models.OpaqueRecord {
 	if r.TenantID != nil {
 		tid := *r.TenantID
 		out.TenantID = &tid
+	}
+	if r.UserID != nil {
+		uid := *r.UserID
+		out.UserID = &uid
 	}
 	return out
 }

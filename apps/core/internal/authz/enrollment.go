@@ -398,6 +398,34 @@ func (d *InMemoryUserDirectory) Find(email string) (User, bool) {
 	return u, ok
 }
 
+// SetEmailLookup implements UserLookupWriter: stores the TKT-127
+// Transit HMAC tag on the row for userID. Idempotent (same tag
+// rewrites cleanly). Unknown IDs and empty tags fail closed —
+// the enrollment unit maps them onto Unavailable so a lost tag
+// fill retries instead of denying the user.
+func (d *InMemoryUserDirectory) SetEmailLookup(_ context.Context, userID uuid.UUID, tag string) error {
+	if d == nil {
+		return fmt.Errorf("%w: no user directory", ErrEnrollmentUnavailable)
+	}
+	if userID == uuid.Nil || tag == "" {
+		return fmt.Errorf("%w: SetEmailLookup requires a user id and a non-empty tag", ErrEnrollmentInvalid)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for email, u := range d.users {
+		if u.ID == userID {
+			u.EmailLookup = tag
+			d.users[email] = u
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: unknown user for email_lookup fill", ErrEnrollmentUnavailable)
+}
+
+// Compile-time conformance: the in-memory directory persists the
+// TKT-127 dual-write tag (UserLookupWriter seam, see pii.go).
+var _ UserLookupWriter = (*InMemoryUserDirectory)(nil)
+
 // Count reports the row count (test assertion helper).
 func (d *InMemoryUserDirectory) Count() int {
 	d.mu.Lock()
@@ -642,7 +670,11 @@ func (o *EnrollmentOutcome) copy() *EnrollmentOutcome {
 // (ErrEnrollmentUnavailable — a missing seam must never read as a
 // denial). Nil StatusHook selects ActiveMembershipHook. Nil Now
 // selects time.Now UTC (tests pin it). Nil Idempotency disables
-// keyed replay (natural replay still applies).
+// keyed replay (natural replay still applies). Nil BlindIndex
+// disables the TKT-127 dual-write (legacy plaintext-only rows —
+// the pre-phase-3 behavior, byte-identical); non-nil enables it
+// (tags computed via Transit BEFORE any write, fail-closed on
+// HMAC error — never a row without its tag).
 type EnrollmentDeps struct {
 	Users       UserDirectory
 	Members     MembershipRepository
@@ -652,6 +684,7 @@ type EnrollmentDeps struct {
 	StatusHook  MembershipStatusHook
 	Idempotency EnrollmentIdempotency
 	Now         func() time.Time
+	BlindIndex  BlindIndexer
 }
 
 func (d EnrollmentDeps) clock() time.Time {
@@ -785,6 +818,30 @@ func Enroll(ctx context.Context, deps EnrollmentDeps, req EnrollmentRequest) (*E
 		// guard failure as a denial (mirrors journey.replay).
 	}
 
+	// ---- TKT-127 dual-write pre-computation. ----
+	// When a BlindIndexer is wired, the HMAC tag is computed FIRST
+	// — before ANY store write — so a Transit failure aborts with
+	// ErrEnrollmentUnavailable while the triple is still untouched
+	// (never a row without its tag: the fail-closed rule). The tag
+	// is threaded into the user fill (step 5b) and the record
+	// write (step 7) below. Plaintext stays the source of truth:
+	// every read below still keys on the normalized email, and a
+	// nil BlindIndex skips tagging entirely (legacy rows,
+	// byte-identical). The input is the already-normalized email —
+	// the same NormalizeEmail fold the backfill CLI uses — so
+	// enrollment tags, backfill tags, and login tags agree.
+	var blindTag string
+	if deps.BlindIndex != nil {
+		tag, err := deps.BlindIndex.BlindIndexEmailLookup(ctx, email)
+		if err != nil {
+			return nil, fmt.Errorf("%w: blind index hmac: %v", ErrEnrollmentUnavailable, err)
+		}
+		if tag == "" {
+			return nil, fmt.Errorf("%w: blind index returned empty tag", ErrEnrollmentUnavailable)
+		}
+		blindTag = tag
+	}
+
 	// ---- 3. Resolve the entry channel. ----
 	var (
 		tid  uuid.UUID
@@ -893,6 +950,25 @@ func Enroll(ctx context.Context, deps EnrollmentDeps, req EnrollmentRequest) (*E
 		uid, user, created = u.ID, &u, wasCreated
 	}
 
+	// ---- 5b. TKT-127 dual-write tag fill. ----
+	// Single convergence point for both creation branches above:
+	// the users row exists here (fresh or resumed), so the tag
+	// fill is idempotent — a crash between creation and fill
+	// heals on retry (existing row → fill), or via the
+	// idempotent backfill CLI. A missing UserLookupWriter
+	// capability or a fill error fails closed Unavailable (loud):
+	// dual-write is all-or-nothing per enrollment, never a
+	// silent plaintext-only row while the flag is on.
+	if blindTag != "" {
+		writer, ok := deps.Users.(UserLookupWriter)
+		if !ok {
+			return nil, fmt.Errorf("%w: user directory lacks email_lookup fill", ErrEnrollmentUnavailable)
+		}
+		if err := writer.SetEmailLookup(ctx, uid, blindTag); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrEnrollmentUnavailable, err)
+		}
+	}
+
 	// ---- 6. Membership reconciliation. ----
 	if _, err := deps.Members.GetMembership(ctx, uid, tid, role); err != nil {
 		if !errors.Is(err, ErrMembershipNotFound) {
@@ -934,6 +1010,15 @@ func Enroll(ctx context.Context, deps EnrollmentDeps, req EnrollmentRequest) (*E
 		}
 	case errors.Is(err, ErrRecordNotFound):
 		rec := OpaqueRecord{Sub: sub, TenantID: &tid, Record: append([]byte(nil), req.Record...)}
+		if blindTag != "" {
+			// TKT-127 dual-write: bind the login-time resolution
+			// FK at write time, alongside the plaintext sub
+			// (which remains the source of truth). The uid is
+			// already in hand — no extra lookup, no extra
+			// failure mode beyond the record write itself.
+			uidCopy := uid
+			rec.UserID = &uidCopy
+		}
 		if err := deps.Records.PutRecord(ctx, rec); err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrEnrollmentUnavailable, err)
 		}

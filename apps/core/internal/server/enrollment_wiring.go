@@ -29,10 +29,12 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/config"
 	signalv1 "github.com/csprng/core/internal/grpc/pb/csprng/signal/v1"
+	"github.com/csprng/core/internal/openbao"
 	"github.com/uptrace/bun"
 	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
@@ -67,11 +69,41 @@ func enrollmentDefaultSlug() string {
 // enrollment_bun.go header). Consequence, fail-closed and honest: the org_provider
 // audience denies until TKT-103 lands (no entitlement source), while consumer and
 // independent (both self-serve, no token) work today.
+//
+// BlindIndex is the TKT-127 Transit HMAC capability: non-nil enables the
+// enrollment dual-write (email_lookup + user_id tags alongside plaintext —
+// phase 3), and gates the phase-4 read switch (GetRecord resolves via the
+// blind index only when the indexer AND CSPRNG_PII_READ_SWITCH=1 are both
+// present — flag without capability fails closed loud, never silent
+// plaintext). Nil selects the legacy plaintext-only behavior byte-for-byte.
 type EnrollmentWiring struct {
 	// Deps is the TKT-102 unit's contract. Adapted TO, never changed.
 	Deps authz.EnrollmentDeps
 	// DefaultAppSlug resolves consumer enrollments lacking x-app-slug metadata.
 	DefaultAppSlug string
+	// BlindIndex is the Transit HMAC seam (nil = dual-write off).
+	BlindIndex authz.BlindIndexer
+}
+
+// newBlindIndexer builds the production Transit HMAC seam. A construction
+// failure (OPENBAO_ADDR unset, bad CA, unreachable at dial) yields nil plus
+// a LOUD warn — dual-write stays off and enrollment serves the legacy
+// plaintext path (rollback-phase-3 posture: plaintext is the source of
+// truth, so "no tags" is safe). This is startup capability detection, NOT
+// the per-call fail-closed rule: once wired, a Transit HMAC failure
+// mid-enrollment aborts the enrollment (Enroll returns Unavailable with
+// nothing written). Split rationale: a missing Transit at boot is a
+// deployment state (safe to serve legacy); a Transit that dies mid-write
+// is an outage during a tagged write (must never land a row without its
+// tag).
+func newBlindIndexer() authz.BlindIndexer {
+	svc, err := openbao.NewBlindIndexService()
+	if err != nil {
+		authLogWarn("enrollment wiring: BlindIndexService unavailable, dual-write OFF (plaintext source of truth)",
+			zap.Error(err))
+		return nil
+	}
+	return svc
 }
 
 // newEnrollmentWiring builds the production wiring. Any nil store handle yields nil
@@ -81,6 +113,7 @@ func newEnrollmentWiring(db *bun.DB, store authz.OpaqueRecordStore, repo authz.M
 	if db == nil || store == nil || repo == nil {
 		return nil
 	}
+	blind := newBlindIndexer()
 	return &EnrollmentWiring{
 		Deps: authz.EnrollmentDeps{
 			Users:   authz.NewBunUserDirectory(db),
@@ -92,8 +125,10 @@ func newEnrollmentWiring(db *bun.DB, store authz.OpaqueRecordStore, repo authz.M
 			// StatusHook nil selects ActiveMembershipHook; Idempotency nil
 			// keeps natural replay (PutRecord carries no idempotency key on
 			// the wire — metadata may supply one per-call when forwarded).
+			BlindIndex: blind,
 		},
 		DefaultAppSlug: defaultSlug,
+		BlindIndex:     blind,
 	}
 }
 
@@ -178,8 +213,9 @@ func enrollOutcomeName(err error) string {
 }
 
 // EnrollmentRecordServer is the live OpaqueRecordService: GetRecord delegates
-// untouched (login resolves through the bound rows Enroll wrote — no read-side
-// change needed); PutRecord routes email-shaped subs through Enroll and delegates
+// to the legacy resolve by default and to the TKT-127 blind-index resolve
+// when CSPRNG_PII_READ_SWITCH=1 with a wired BlindIndex (see GetRecord);
+// PutRecord routes email-shaped subs through Enroll and delegates
 // everything else to the legacy write. Register THIS (via withEnrollment), not
 // *RecordGRPCServer directly, at the wiring point in server.go.
 type EnrollmentRecordServer struct {
@@ -199,13 +235,103 @@ func withEnrollment(inner *RecordGRPCServer, enroll *EnrollmentWiring) signalv1.
 	return &EnrollmentRecordServer{inner: inner, enroll: enroll}
 }
 
-// GetRecord is the login read: pure delegation — servability of Enroll-written
-// rows is already pinned by ResolveRecord (recHit && tenOK).
+// GetRecord is the login read: legacy delegation by default; the TKT-127
+// phase-4 blind-index path when the operator flipped CSPRNG_PII_READ_SWITCH=1
+// AND the Transit capability is wired. Non-email subs (UUID/B1) always take
+// the legacy path — they carry no PII and have no blind-index row (see
+// authz.ResolveRecordBlindIndex). Flag-set-but-no-capability fails closed
+// UNAVAILABLE (loud): the flag declares reads must not touch plaintext, so
+// silently serving plaintext would defeat the cutover and mask the outage —
+// the operator reverts by unsetting the flag (no redeploy).
 func (s *EnrollmentRecordServer) GetRecord(ctx context.Context, req *signalv1.GetRecordRequest) (*signalv1.GetRecordResponse, error) {
 	if s == nil || s.inner == nil {
 		return nil, recordUnavailable
 	}
-	return s.inner.GetRecord(ctx, req)
+	sub := ""
+	if req != nil {
+		sub = req.GetSub()
+	}
+	if s.enroll == nil || !authz.PIIReadSwitchOn() || !strings.Contains(sub, "@") {
+		return s.inner.GetRecord(ctx, req)
+	}
+	if s.enroll.BlindIndex == nil {
+		authLogWarn("enrollment getrecord: read switch ON but no BlindIndex capability (Transit unwired) — failing closed; unset CSPRNG_PII_READ_SWITCH to revert",
+			zap.String("sub_fingerprint", authz.TokenFingerprint(sub)),
+			zap.String("outcome", "unavailable"))
+		return nil, recordUnavailable
+	}
+	return s.getRecordBlindIndex(ctx, sub)
+}
+
+// getRecordBlindIndex serves the login read through the blind index
+// (email_lookup → user; user_id → memberships → record). The peer,
+// shape, and limiter gates are MIRRORED from RecordGRPCServer.GetRecord
+// (same rule, same denials — the checks live inline in record_grpc.go,
+// a file this slice does not own; if that gate changes, this mirror
+// must follow — same follow-up convention as the PutRecord mirror
+// above). Audit shape matches the legacy path (fingerprint + tenant +
+// outcome + latency; record bytes never logged).
+func (s *EnrollmentRecordServer) getRecordBlindIndex(ctx context.Context, sub string) (*signalv1.GetRecordResponse, error) {
+	start := time.Now()
+	svc := s.inner.Svc
+	if svc == nil {
+		return nil, recordUnavailable
+	}
+
+	identity := svc.PeerIdentity
+	if identity == nil {
+		identity = peerIdentityFromTLS
+	}
+	caller := identity(ctx)
+	if !svc.peerAllowed(caller) {
+		authLogWarn("enrollment getrecord (blind index): peer denied")
+		return nil, recordAuthDenied
+	}
+	if caller == "" {
+		authLogWarn("enrollment getrecord (blind index): plaintext call allowed (INTERIM dev-only)")
+	}
+	fp := authz.TokenFingerprint(sub)
+	if sub == "" || len(sub) > authz.MaxSubLen {
+		authLogWarn("enrollment getrecord (blind index): invalid sub",
+			zap.String("outcome", "invalid"))
+		return nil, recordInvalidRequest
+	}
+	if svc.GlobalLimiter != nil && !svc.GlobalLimiter.Allow("global") {
+		authLogWarn("enrollment getrecord (blind index): rate limited",
+			zap.String("sub_fingerprint", fp),
+			zap.String("outcome", "rate-limited"))
+		return nil, recordRateDenied
+	}
+	if svc.SubLimiter != nil && !svc.SubLimiter.Allow("sub:"+fp) {
+		authLogWarn("enrollment getrecord (blind index): rate limited",
+			zap.String("sub_fingerprint", fp),
+			zap.String("outcome", "rate-limited"))
+		return nil, recordRateDenied
+	}
+
+	res, err := authz.ResolveRecordBlindIndex(ctx, sub, s.enroll.BlindIndex, svc.Store, svc.Repo)
+	if err != nil {
+		authLogWarn("enrollment getrecord (blind index): store unavailable",
+			zap.String("sub_fingerprint", fp),
+			zap.String("outcome", "unavailable"))
+		return nil, recordUnavailable
+	}
+	tenant := res.Tenant
+	if tenant == "" {
+		tenant = "unknown"
+		if res.IsB1 {
+			tenant = "b1"
+		}
+	}
+	authLogInfo("enrollment getrecord (blind index)",
+		zap.String("sub_fingerprint", fp),
+		zap.String("tenant", tenant),
+		zap.String("outcome", string(res.Outcome)),
+		zap.Int64("latency_ms", time.Since(start).Milliseconds()))
+	return &signalv1.GetRecordResponse{
+		Record: res.Record,
+		Found:  res.Found,
+	}, nil
 }
 
 // PutRecord is the C1 register write: email subs enroll (users + membership +

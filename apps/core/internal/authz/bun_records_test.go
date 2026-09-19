@@ -40,18 +40,21 @@ func renderRaw(t *testing.T, db *bun.DB, query string, args ...any) string {
 }
 
 // TestBunRecordSQLMatchesMigration asserts the record SQL is
-// column-for-column aligned with 000005_opaque_records.up.sql:
-// the SELECT names every column the table carries, and the upsert
-// writes (sub, tenant_id, record) with the re-enrollment
-// overwrite semantics (record + tenant refreshed, created_at
-// preserved) RETURNING the full row.
+// column-for-column aligned with 000005_opaque_records.up.sql +
+// 000010_opaque_records_user_id.up.sql: the SELECT names every
+// column the table carries (including the TKT-127 user_id FK),
+// and the upsert writes (sub, tenant_id, user_id, record) with
+// the re-enrollment overwrite semantics (record + tenant
+// refreshed, user_id converged monotonically via COALESCE so
+// legacy writes never clear it, created_at preserved) RETURNING
+// the full row.
 func TestBunRecordSQLMatchesMigration(t *testing.T) {
 	db := fakeRecordDB(t)
 
 	sel := renderRaw(t, db, selectOpaqueRecordSQL, "sub_01")
 	for _, frag := range []string{
 		"public.opaque_records",
-		"sub", "tenant_id", "record", "created_at", "updated_at",
+		"sub", "tenant_id", "user_id", "record", "created_at", "updated_at",
 		"WHERE sub = ",
 	} {
 		if !strings.Contains(sel, frag) {
@@ -60,13 +63,15 @@ func TestBunRecordSQLMatchesMigration(t *testing.T) {
 	}
 
 	tid := uuid.New()
-	up := renderRaw(t, db, upsertOpaqueRecordSQL, "sub_01", tid, []byte("rec"))
+	uid := uuid.New()
+	up := renderRaw(t, db, upsertOpaqueRecordSQL, "sub_01", tid, uid, []byte("rec"))
 	for _, frag := range []string{
 		"public.opaque_records",
 		"ON CONFLICT (sub) DO UPDATE",
 		"EXCLUDED.tenant_id",
+		"EXCLUDED.user_id",
 		"EXCLUDED.record",
-		"RETURNING sub, tenant_id, record, created_at, updated_at",
+		"RETURNING sub, tenant_id, user_id, record, created_at, updated_at",
 	} {
 		if !strings.Contains(up, frag) {
 			t.Errorf("upsert SQL missing %q — got:\n%s", frag, up)

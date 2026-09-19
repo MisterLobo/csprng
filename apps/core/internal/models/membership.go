@@ -86,11 +86,17 @@ import (
 //
 // DisplayName is intentionally nullable for the same reason: a
 // freshly-created user row may not yet carry a name.
+//
+// EmailLookup is the TKT-127 blind index (HMAC-SHA256 of the folded
+// email via OpenBao Transit, 000009): nullable so pre-dual-write
+// rows stay valid; the phase-4 login path matches on it instead of
+// the plaintext email.
 type User struct {
 	bun.BaseModel `bun:"table:public.users"`
 
 	ID          uuid.UUID `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
 	Email       *string   `bun:"email,unique,nullzero"`
+	EmailLookup *string   `bun:"email_lookup,nullzero"`
 	DisplayName *string   `bun:"display_name,nullzero"`
 	CreatedAt   time.Time `bun:"created_at,notnull,default:now()"`
 	UpdatedAt   time.Time `bun:"updated_at,notnull,default:now()"`

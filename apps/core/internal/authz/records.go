@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -69,9 +70,18 @@ var (
 // `sub`, the enrollment tenant (nil = B1 platform / tenant-less
 // record), and the opaque record bytes. Timestamps are audit
 // metadata; the bytes are never inspected.
+//
+// UserID is the TKT-127 login-time resolution FK (opaque_records.
+// user_id, 000010): populated at enrollment dual-write time (or by
+// the backfill CLI for legacy rows), nil for B1 records, non-email
+// subs, and pre-dual-write rows. The phase-4 read switch resolves
+// HMAC(email) → user_id → memberships → tenant through it without
+// touching plaintext email. Plaintext sub remains the source of
+// truth until the phase-5 cleanup.
 type OpaqueRecord struct {
 	Sub       string
 	TenantID  *uuid.UUID
+	UserID    *uuid.UUID
 	Record    []byte
 	CreatedAt time.Time
 	UpdatedAt time.Time
@@ -124,6 +134,10 @@ func NewInMemoryOpaqueRecordStore() *InMemoryOpaqueRecordStore {
 
 var _ OpaqueRecordStore = (*InMemoryOpaqueRecordStore)(nil)
 
+// Compile-time conformance: the in-memory double serves the
+// TKT-127 switched read path (UserIDRecordStore seam, see pii.go).
+var _ UserIDRecordStore = (*InMemoryOpaqueRecordStore)(nil)
+
 // GetRecord returns a copy of the record for sub, or
 // ErrRecordNotFound. A nil receiver fails closed with
 // ErrRecordStoreUnavailable (never a nil-map panic into the
@@ -138,13 +152,7 @@ func (s *InMemoryOpaqueRecordStore) GetRecord(_ context.Context, sub string) (Op
 	if !ok {
 		return OpaqueRecord{}, ErrRecordNotFound
 	}
-	out := rec
-	out.Record = append([]byte(nil), rec.Record...)
-	if rec.TenantID != nil {
-		tid := *rec.TenantID
-		out.TenantID = &tid
-	}
-	return out, nil
+	return copyOpaqueRecord(rec), nil
 }
 
 // PutRecord upserts a copy of rec. Empty sub or empty record bytes
@@ -162,12 +170,7 @@ func (s *InMemoryOpaqueRecordStore) PutRecord(_ context.Context, rec OpaqueRecor
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := rec
-	out.Record = append([]byte(nil), rec.Record...)
-	if rec.TenantID != nil {
-		tid := *rec.TenantID
-		out.TenantID = &tid
-	}
+	out := copyOpaqueRecord(rec)
 	now := time.Now().UTC()
 	if out.CreatedAt.IsZero() {
 		out.CreatedAt = now
@@ -175,6 +178,52 @@ func (s *InMemoryOpaqueRecordStore) PutRecord(_ context.Context, rec OpaqueRecor
 	out.UpdatedAt = now
 	s.records[rec.Sub] = out
 	return nil
+}
+
+// copyOpaqueRecord deep-copies a record so callers can never
+// mutate (or retain) the store's bytes or its nullable UUID
+// pointers — retention discipline matters because these bytes are
+// credential-adjacent.
+func copyOpaqueRecord(rec OpaqueRecord) OpaqueRecord {
+	out := rec
+	out.Record = append([]byte(nil), rec.Record...)
+	if rec.TenantID != nil {
+		tid := *rec.TenantID
+		out.TenantID = &tid
+	}
+	if rec.UserID != nil {
+		uid := *rec.UserID
+		out.UserID = &uid
+	}
+	return out
+}
+
+// GetRecordsByUserID returns every record bound to uid (the
+// TKT-127 dual-write user_id), sorted by Sub for determinism
+// (Go map iteration order is random; the resolve gate picks the
+// tenant-matching row, and B1 prefers the tenant-less one —
+// both need a stable order). Empty (non-nil) on miss — callers
+// map "no rows" onto the dummy path, never onto an error. A nil
+// receiver fails closed with ErrRecordStoreUnavailable.
+//
+// This is the UserIDRecordStore seam the phase-4 read switch
+// resolves through (see pii.go). The Bun production impl carries
+// the same ORDER BY sub so both backends agree row-for-row.
+func (s *InMemoryOpaqueRecordStore) GetRecordsByUserID(_ context.Context, uid uuid.UUID) ([]OpaqueRecord, error) {
+	if s == nil {
+		return nil, ErrRecordStoreUnavailable
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]OpaqueRecord, 0)
+	for _, rec := range s.records {
+		if rec.UserID == nil || *rec.UserID != uid {
+			continue
+		}
+		out = append(out, copyOpaqueRecord(rec))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Sub < out[j].Sub })
+	return out, nil
 }
 
 // ---------------------------------------------------------------------

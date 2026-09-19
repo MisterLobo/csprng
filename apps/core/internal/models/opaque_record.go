@@ -47,6 +47,13 @@ import (
 //     path ignores the column for B1 and requires equality
 //     otherwise (stale record after tenant migration fails
 //     closed to found=false).
+//   - user_id    : UUID NULL REFERENCES public.users(id) ON DELETE SET
+//     NULL — TKT-127 login-time resolution FK (000010). Populated at
+//     enrollment dual-write time (or by the backfill CLI for legacy
+//     rows); NULL for B1 records and non-email subs. The phase-4 read
+//     switch resolves HMAC(email) → user_id → memberships → tenant
+//     without touching plaintext email, querying this column instead
+//     of sub.
 //   - record     : BYTEA NOT NULL — the opaque OPAQUE record bytes.
 //     Opaque to Core: Core stores + serves, never interprets PAKE
 //     interiors (no parsing, no logging, no field ever read).
@@ -63,6 +70,7 @@ type OpaqueRecord struct {
 
 	Sub       string     `bun:"sub,pk,notnull"`
 	TenantID  *uuid.UUID `bun:"tenant_id,type:uuid,nullzero"`
+	UserID    *uuid.UUID `bun:"user_id,type:uuid,nullzero"`
 	Record    []byte     `bun:"record,notnull,type:bytea"`
 	CreatedAt time.Time  `bun:"created_at,notnull,default:now()"`
 	UpdatedAt time.Time  `bun:"updated_at,notnull,default:now()"`

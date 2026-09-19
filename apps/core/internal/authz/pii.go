@@ -1,0 +1,252 @@
+package authz
+
+import (
+	"context"
+	"crypto/subtle"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// PII-at-rest read switch + blind-index seams (TKT-127 phase 3/4).
+//
+// Rollout position: enrollment dual-writes blind-index tags
+// alongside plaintext (phase 3; plaintext remains the source of
+// truth, rollback = stop dual-writing). The read switch
+// (phase 4) moves GetRecord/login resolution onto the tags; the
+// operator flips it with the environment — no redeploy — and
+// reverts the same way. Plaintext cleanup (phase 5) is a
+// separate, destructive migration with its own gates and is NOT
+// part of this slice.
+//
+// Capability design (deliberate): the switched-path storage
+// methods are NARROW optional interfaces (UserLookupWriter,
+// BlindIndexUserResolver, UserIDRecordStore), NOT widenings of
+// OpaqueRecordStore / MembershipRepository / UserDirectory.
+// Rationale: widening would break every out-of-package test
+// double that implements those interfaces explicitly
+// (failingRecordStore, failOnceRecordStore), while embedding
+// doubles keep working either way. A store that lacks a switched
+// capability fails the switched read LOUD (Unavailable), never
+// silently falling back to plaintext — the flag declares
+// "reads must not touch plaintext", so a missing capability is
+// misconfiguration, not a fallback trigger.
+
+// PIIReadSwitchEnv is the phase-4 cutover flag. Exact "1"
+// enables the blind-index read path; unset, absent, or any other
+// value (including "true") keeps the legacy plaintext path.
+// Default OFF. Strictness is deliberate: the cutover must be an
+// explicit operator act, never an accident of truthy parsing.
+const PIIReadSwitchEnv = "CSPRNG_PII_READ_SWITCH"
+
+// PIIReadSwitchOn reports whether the blind-index read path is
+// enabled. Read per call (not cached) so tests and operators can
+// flip it without a restart.
+func PIIReadSwitchOn() bool {
+	return os.Getenv(PIIReadSwitchEnv) == "1"
+}
+
+// BlindIndexer computes HMAC blind-index tags via OpenBao
+// Transit. The pepper never leaves Transit: the server sends the
+// folded email and receives the tag; application code holds zero
+// key material (TKT-127 Decision log). Production impl is
+// *openbao.BlindIndexService (wired in server/enrollment_wiring.go
+// to keep authz dependency-free of the Transit SDK); tests use a
+// stub. The input MUST already be folded with NormalizeEmail —
+// the same fold the backfill CLI uses — so enrollment tags,
+// backfill tags, and login tags agree byte-for-byte.
+type BlindIndexer interface {
+	// BlindIndexEmailLookup returns HMAC-SHA256(email) for the
+	// public.users / public.invitations email_lookup columns.
+	BlindIndexEmailLookup(ctx context.Context, email string) (string, error)
+}
+
+// UserLookupWriter persists the blind-index tag onto an existing
+// users row. Implemented by the enrollment user directories
+// (InMemory + Bun). Separate from UserDirectory.GetOrCreateUser
+// on purpose: creation stays plaintext-atomic (source of truth),
+// the tag follows as an idempotent fill — a crash between the
+// two heals on retry (existing row → tag fill) or via the
+// idempotent backfill CLI.
+type UserLookupWriter interface {
+	// SetEmailLookup stores tag on the users row for userID.
+	// Idempotent: rewriting the same tag is a no-op success.
+	SetEmailLookup(ctx context.Context, userID uuid.UUID, tag string) error
+}
+
+// BlindIndexUserResolver resolves a blind-index tag to the
+// platform user UUID WITHOUT touching plaintext email. It is the
+// switched-path counterpart of LookupUserIDByEmail: the tag was
+// computed server-side via Transit, so no email crosses this
+// boundary. Returns ErrUserNotFound on miss (callers collapse it
+// onto the dummy path — no tag oracle); any other error is a
+// storage failure (fail-closed).
+type BlindIndexUserResolver interface {
+	LookupUserIDByBlindIndex(ctx context.Context, tag string) (uuid.UUID, error)
+}
+
+// UserIDRecordStore serves verifier records by the TKT-127
+// user_id FK instead of by sub. Returns every row bound to uid
+// (one user may hold records in several scopes — consumer plus
+// independent); the resolve gate picks the tenant-matching one.
+// Empty slice on miss (callers take the dummy path); any error
+// is a storage failure (fail-closed, never "unknown user").
+type UserIDRecordStore interface {
+	GetRecordsByUserID(ctx context.Context, uid uuid.UUID) ([]OpaqueRecord, error)
+}
+
+// ResolveRecordBlindIndex resolves sub→tenant→record through the
+// blind index (phase-4 read path):
+//
+//  1. Shape-check sub (empty/overlong → ErrInvalidSub — the shape
+//     is public, no oracle).
+//  2. Non-email subs (no "@": UUID/B1 identities) delegate to the
+//     legacy ResolveRecord byte-for-byte. They carry no PII, have
+//     no email_lookup row, and the ticket scopes the blind index
+//     to the email-identity space — B1 login must keep working
+//     under the switch.
+//  3. tag = indexer.HMAC(NormalizeEmail(sub)). HMAC failure →
+//     ErrRecordStoreUnavailable (fail-closed: an HMAC outage must
+//     never masquerade as "unknown user").
+//  4. uid = repo.LookupUserIDByBlindIndex(tag). Miss → dummy
+//     found=false (indistinguishable from unknown); corrupt
+//     (ambiguous) or storage error → Unavailable.
+//  5. rows = store.GetRecordsByUserID(uid). Miss → dummy;
+//     error → Unavailable.
+//  6. Tenancy derives from uid directly (the same deterministic
+//     deriveTenancyForUID the legacy path uses post-resolution —
+//     one tenant pick, B1 check included), and the tenant gate
+//     mirrors legacy exactly: B1 serves the tenant-less row;
+//     non-B1 requires row.tenant_id == derived tenant (stale
+//     record after tenant migration fails closed to found=false).
+//
+// found=true iff the tag resolves AND tenancy resolves AND the
+// gate passes. Timing discipline mirrors legacy: the miss path
+// runs the same constant-time dummy compare over DummyRecordLen
+// bytes.
+//
+// A nil indexer, a repo without BlindIndexUserResolver, or a
+// store without UserIDRecordStore fails closed Unavailable
+// (loud): the switch declares reads must not touch plaintext,
+// so a missing capability is misconfiguration, never a reason
+// to fall back.
+func ResolveRecordBlindIndex(ctx context.Context, sub string, indexer BlindIndexer, store OpaqueRecordStore, repo MembershipRepository) (*RecordResolution, error) {
+	start := time.Now()
+	if sub == "" || len(sub) > MaxSubLen {
+		return nil, ErrInvalidSub
+	}
+	if store == nil || repo == nil || indexer == nil {
+		return nil, ErrRecordStoreUnavailable
+	}
+	if !strings.Contains(sub, "@") {
+		// UUID/B1 identity space: no PII, no blind index — the
+		// legacy path owns these subs (byte-identical under the
+		// switch, pinned by test).
+		return ResolveRecord(ctx, sub, store, repo)
+	}
+
+	tag, err := indexer.BlindIndexEmailLookup(ctx, NormalizeEmail(sub))
+	if err != nil {
+		return nil, fmt.Errorf("%w: blind index hmac: %v", ErrRecordStoreUnavailable, err)
+	}
+	if tag == "" {
+		return nil, fmt.Errorf("%w: blind index returned empty tag", ErrRecordStoreUnavailable)
+	}
+
+	tagRepo, ok := repo.(BlindIndexUserResolver)
+	if !ok {
+		return nil, fmt.Errorf("%w: membership repo lacks blind-index lookup", ErrRecordStoreUnavailable)
+	}
+	uid, err := tagRepo.LookupUserIDByBlindIndex(ctx, tag)
+	switch {
+	case err == nil:
+		// Resolved — continue below.
+	case errors.Is(err, ErrUserNotFound):
+		return blindIndexDummy(start), nil
+	default:
+		return nil, fmt.Errorf("%w: %v", ErrRecordStoreUnavailable, err)
+	}
+
+	userStore, ok := store.(UserIDRecordStore)
+	if !ok {
+		return nil, fmt.Errorf("%w: record store lacks user_id lookup", ErrRecordStoreUnavailable)
+	}
+	rows, err := userStore.GetRecordsByUserID(ctx, uid)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrRecordStoreUnavailable, err)
+	}
+
+	tenantID, roles, tenErr := deriveTenancyForUID(ctx, uid, repo)
+	tenOK := false
+	switch {
+	case tenErr == nil:
+		tenOK = true
+	case errors.Is(tenErr, ErrNoTenancy):
+		// No tenancy — dummy path below.
+	case errors.Is(tenErr, ErrTenancyUnavailable):
+		return nil, fmt.Errorf("%w: %v", ErrRecordStoreUnavailable, tenErr)
+	default:
+		return nil, fmt.Errorf("%w: %v", ErrRecordStoreUnavailable, tenErr)
+	}
+
+	isB1 := tenOK && tenantID == "" && isB1Roles(roles)
+
+	var (
+		found  bool
+		tenant string
+		served []byte
+	)
+	if tenOK {
+		for _, rec := range rows {
+			if isB1 {
+				// B1 serves the tenant-less row (B1 records are
+				// tenant-less by design; a B1 identity's servable
+				// record is its nil-tenant row — never a guess
+				// across tenant-bound rows).
+				if rec.TenantID != nil {
+					continue
+				}
+				found = true
+				served = rec.Record
+				break
+			}
+			if rec.TenantID != nil && rec.TenantID.String() == tenantID {
+				found = true
+				tenant = tenantID
+				served = rec.Record
+				break
+			}
+		}
+	}
+
+	if !found {
+		return blindIndexDummy(start), nil
+	}
+	return &RecordResolution{
+		Record:  append([]byte(nil), served...),
+		Tenant:  tenant,
+		IsB1:    isB1,
+		Found:   true,
+		Outcome: RecordFound,
+		Elapsed: time.Since(start),
+	}, nil
+}
+
+// blindIndexDummy is the indistinguishable miss shape for the
+// switched path: found=false with the same constant-time cost
+// discipline as the legacy dummy path (compare-against-itself
+// over DummyRecordLen bytes — cost, not a decision).
+func blindIndexDummy(start time.Time) *RecordResolution {
+	dummy := make([]byte, DummyRecordLen)
+	for i := range dummy {
+		dummy[i] = byte(i * 31)
+	}
+	if subtle.ConstantTimeCompare(dummy, dummy) != 1 {
+		return &RecordResolution{Outcome: RecordNotFound, Elapsed: time.Since(start)}
+	}
+	return &RecordResolution{Outcome: RecordNotFound, Elapsed: time.Since(start)}
+}

@@ -67,6 +67,7 @@ import (
 type User struct {
 	ID          uuid.UUID
 	Email       string
+	EmailLookup string // TKT-127 blind index tag (HMAC of the folded email); "" pre-dual-write
 	DisplayName string
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
@@ -347,6 +348,20 @@ type InMemoryMembershipRepository struct {
 	// picking a row.
 	ambiguousEmails map[string]struct{}
 
+	// usersByLookup is the TKT-127 blind-index→UUID index over
+	// seeded tags (HMAC of the folded email), consulted ONLY by
+	// LookupUserIDByBlindIndex on the phase-4 read-switch path.
+	// Populated by SeedUserLookup (the hermetic stand-in for the
+	// production public.users.email_lookup column, which the
+	// enrollment dual-write and the backfill CLI fill). Same
+	// ambiguity discipline as the email index: a tag claimed by
+	// two IDs moves to ambiguousLookups and denies fail-closed.
+	usersByLookup map[string]uuid.UUID
+
+	// ambiguousLookups holds blind-index tags claimed by more
+	// than one seeded user ID.
+	ambiguousLookups map[string]struct{}
+
 	// invitations keys by Token. token → invitation; the
 	// UNIQUE-on-token constraint in the migration maps to
 	// "exactly one invitation per token" in the in-memory form.
@@ -374,12 +389,14 @@ func (k membershipKey) String() string {
 // (set via SeedB1Admin), or CreateInvitation.
 func NewInMemoryMembershipRepository() *InMemoryMembershipRepository {
 	return &InMemoryMembershipRepository{
-		users:           make(map[uuid.UUID]User),
-		memberships:     make(map[membershipKey]TenantMembership),
-		b1admins:        make(map[uuid.UUID]B1Admin),
-		invitations:     make(map[string]Invitation),
-		usersByEmail:    make(map[string]uuid.UUID),
-		ambiguousEmails: make(map[string]struct{}),
+		users:            make(map[uuid.UUID]User),
+		memberships:      make(map[membershipKey]TenantMembership),
+		b1admins:         make(map[uuid.UUID]B1Admin),
+		invitations:      make(map[string]Invitation),
+		usersByEmail:     make(map[string]uuid.UUID),
+		ambiguousEmails:  make(map[string]struct{}),
+		usersByLookup:    make(map[string]uuid.UUID),
+		ambiguousLookups: make(map[string]struct{}),
 	}
 }
 
@@ -432,6 +449,58 @@ func (r *InMemoryMembershipRepository) LookupUserIDByEmail(_ context.Context, em
 		return uuid.Nil, fmt.Errorf("authz: multiple users share one email")
 	}
 	uid, ok := r.usersByEmail[normalized]
+	if !ok || uid == uuid.Nil {
+		return uuid.Nil, ErrUserNotFound
+	}
+	return uid, nil
+}
+
+// SeedUserLookup indexes tag → userID for the phase-4
+// blind-index read path (hermetic stand-in for the production
+// public.users.email_lookup column; see the usersByLookup field
+// doc). Empty tags are ignored (pre-dual-write rows carry none).
+// A tag claimed by two distinct IDs is recorded ambiguous and
+// LookupUserIDByBlindIndex denies it fail-closed.
+func (r *InMemoryMembershipRepository) SeedUserLookup(userID uuid.UUID, tag string) {
+	if tag == "" || userID == uuid.Nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.usersByLookup == nil {
+		r.usersByLookup = make(map[string]uuid.UUID)
+		r.ambiguousLookups = make(map[string]struct{})
+	}
+	if _, bad := r.ambiguousLookups[tag]; bad {
+		return
+	}
+	if existing, ok := r.usersByLookup[tag]; ok && existing != userID {
+		delete(r.usersByLookup, tag)
+		r.ambiguousLookups[tag] = struct{}{}
+		return
+	}
+	r.usersByLookup[tag] = userID
+}
+
+// LookupUserIDByBlindIndex resolves the blind-index tag to the
+// seeded user UUID, or ErrUserNotFound. It is the phase-4
+// read-switch counterpart of LookupUserIDByEmail: the caller
+// (ResolveRecordBlindIndex) computed the tag server-side via
+// Transit, so no email — folded or otherwise — crosses this
+// boundary. An ambiguous tag (two IDs, one tag — corrupt data)
+// denies with a fail-closed non-NotFound error: callers map it
+// onto unavailable, never onto the dummy path, so corrupt data
+// cannot masquerade as "unknown user".
+func (r *InMemoryMembershipRepository) LookupUserIDByBlindIndex(_ context.Context, tag string) (uuid.UUID, error) {
+	if tag == "" {
+		return uuid.Nil, ErrUserNotFound
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, bad := r.ambiguousLookups[tag]; bad {
+		return uuid.Nil, fmt.Errorf("authz: multiple users share one blind index")
+	}
+	uid, ok := r.usersByLookup[tag]
 	if !ok || uid == uuid.Nil {
 		return uuid.Nil, ErrUserNotFound
 	}
@@ -796,6 +865,19 @@ func (r *RecordingMembershipRepository) AcceptInvitation(ctx context.Context, to
 func (r *RecordingMembershipRepository) LookupUserIDByEmail(ctx context.Context, email string) (uuid.UUID, error) {
 	r.record(MembershipCall{Method: "LookupUserIDByEmail", Email: NormalizeEmail(email)})
 	return r.inner.LookupUserIDByEmail(ctx, email)
+}
+
+// LookupUserIDByBlindIndex delegates and records the tag. The
+// inner must implement BlindIndexUserResolver (all production
+// and in-memory impls do); otherwise fail closed loud — the
+// switched read path must never silently fall back to plaintext.
+func (r *RecordingMembershipRepository) LookupUserIDByBlindIndex(ctx context.Context, tag string) (uuid.UUID, error) {
+	r.record(MembershipCall{Method: "LookupUserIDByBlindIndex", Token: tag})
+	inner, ok := r.inner.(BlindIndexUserResolver)
+	if !ok {
+		return uuid.Nil, fmt.Errorf("%w: inner repository lacks blind-index lookup", ErrTenancyUnavailable)
+	}
+	return inner.LookupUserIDByBlindIndex(ctx, tag)
 }
 
 // ---------------------------------------------------------------------

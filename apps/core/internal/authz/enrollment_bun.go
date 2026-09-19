@@ -43,7 +43,7 @@ const (
 	// never matches, so NULL-email rows are excluded by
 	// construction.
 	selectUserByFoldedEmailSQL = `
-SELECT id, email, display_name, created_at, updated_at
+SELECT id, email, email_lookup, display_name, created_at, updated_at
 FROM public.users
 WHERE LOWER(email) = LOWER(?)
 `
@@ -73,6 +73,18 @@ ON CONFLICT DO NOTHING
 SELECT id
 FROM public.tenants
 WHERE slug = ? AND status = 'active'
+`
+
+	// updateUserLookupSQL is the TKT-127 dual-write tag fill:
+	// stores the Transit HMAC tag on an existing users row. The
+	// enrollment insert stays plaintext-only (source of truth);
+	// this UPDATE converges the tag idempotently — rewriting the
+	// same tag is a no-op success, and a crash between insert and
+	// fill heals on retry or via the idempotent backfill CLI.
+	updateUserLookupSQL = `
+UPDATE public.users
+SET email_lookup = ?, updated_at = NOW()
+WHERE id = ?
 `
 )
 
@@ -104,6 +116,10 @@ func NewBunUserDirectory(db *bun.DB) *BunUserDirectory {
 // Compile-time conformance: the Bun directory must satisfy the same
 // UserDirectory the in-memory fake satisfies.
 var _ UserDirectory = (*BunUserDirectory)(nil)
+
+// Compile-time conformance: the Bun directory persists the TKT-127
+// dual-write tag (UserLookupWriter seam, see pii.go).
+var _ UserLookupWriter = (*BunUserDirectory)(nil)
 
 // GetOrCreateUser implements UserDirectory: folded lookup, then
 // insert-on-miss with conflict re-read. Non-normalized input is
@@ -164,6 +180,29 @@ func (d *BunUserDirectory) GetOrCreateUser(ctx context.Context, email string) (U
 		return User{}, false, fmt.Errorf("authz: user row missing after insert")
 	}
 	return userToDomain(rows[0]), rows[0].ID == id, nil
+}
+
+// SetEmailLookup implements UserLookupWriter: stores the TKT-127
+// Transit HMAC tag on the users row for userID. Empty tags and
+// nil handles fail closed (a tag must never be blanked —
+// clearing is a migration's job, not enrollment's). Unknown IDs
+// surface the update error (fail-closed, never a denial —
+// callers map it onto Unavailable so a lost tag fill retries
+// instead of denying the user).
+func (d *BunUserDirectory) SetEmailLookup(ctx context.Context, userID uuid.UUID, tag string) error {
+	if d == nil || d.DB == nil {
+		return fmt.Errorf("authz: BunUserDirectory has no *bun.DB")
+	}
+	if userID == uuid.Nil || tag == "" {
+		return fmt.Errorf("authz: SetEmailLookup requires a user id and a non-empty tag")
+	}
+	_, err := recordRetry(ctx, func() (struct{}, error) {
+		if _, err := d.DB.NewRaw(updateUserLookupSQL, tag, userID).Exec(ctx); err != nil {
+			return struct{}{}, fmt.Errorf("authz: update user email_lookup: %w", err)
+		}
+		return struct{}{}, nil
+	})
+	return err
 }
 
 // BunTenantDirectory is the SQL-backed TenantDirectory.
