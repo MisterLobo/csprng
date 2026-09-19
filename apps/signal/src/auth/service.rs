@@ -23,12 +23,10 @@ use std::sync::Arc;
 
 use tokio::sync::Mutex;
 use tonic::{Request, Response, Status};
-use tracing::info;
+use tracing::{info, warn};
 
-use opaque_ke::{
-    RegistrationUpload, ServerRegistration,
-};
 use crate::auth::opaque::{AuthError, LoginAttemptId, SignalSuite, VerifierStore};
+use crate::auth::openbao::OpenBaoReadClient;
 use crate::auth::records::CoreRecordClient;
 use crate::grpc::signal::{
     FinishLoginRequest, FinishLoginResponse, FinishRegistrationRequest, FinishRegistrationResponse,
@@ -37,6 +35,7 @@ use crate::grpc::signal::{
     opaque_auth_service_server::OpaqueAuthService as OpaqueAuthProto,
 };
 use crate::token::{AssertionIssuer, TokenError, now_secs};
+use opaque_ke::{RegistrationUpload, ServerRegistration};
 
 /// Single generic denial: the only semantic failure surface (no oracle).
 fn denied() -> Status {
@@ -59,22 +58,38 @@ const MAX_TRACKED_ATTEMPTS: usize = 1024;
 const ATTEMPT_ID_LEN: usize = 16;
 
 /// `OpaqueAuthService` implementation: shared verifier store, ephemeral
-/// assertion issuer, optional narrow Core record client, attempt→`sub` map.
+/// assertion issuer, optional narrow Core record client, optional readonly
+/// OpenBao client, attempt→`sub` map.
 pub struct OpaqueAuthService {
     store: Arc<Mutex<VerifierStore>>,
     issuer: Arc<Mutex<AssertionIssuer>>,
     records: Option<CoreRecordClient>,
+    /// Readonly OpenBao client (TKT-133): constructed alongside
+    /// `CoreRecordClient` (same lifecycle) for availability only. No auth
+    /// flow reads it in this slice — construction + availability, no flow
+    /// rerouting.
+    openbao: Option<OpenBaoReadClient>,
     login_subs: Arc<Mutex<HashMap<LoginAttemptId, String>>>,
 }
 
 impl OpaqueAuthService {
     /// Production constructor: record client from the environment (`None`
     /// when `CSPRNG_CORE_RECORD_ENDPOINT` is unset — local spike store).
+    /// The OpenBao client follows the same lifecycle (`None` when no token
+    /// is configured; misconfiguration warns once and stays `None` —
+    /// fail-closed, flows unchanged).
     pub fn new() -> Self {
         Self {
             store: Arc::new(Mutex::new(VerifierStore::new())),
-            issuer: Arc::new(Mutex::new(AssertionIssuer::generate())),
+            issuer: Arc::new(Mutex::new(AssertionIssuer::from_env())),
             records: CoreRecordClient::from_env(),
+            openbao: match OpenBaoReadClient::from_env_with_token() {
+                Ok(client) => client,
+                Err(e) => {
+                    warn!(error = %e, "openbao readonly client misconfigured; continuing without it");
+                    None
+                }
+            },
             login_subs: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -86,8 +101,16 @@ impl OpaqueAuthService {
             store: Arc::new(Mutex::new(VerifierStore::new())),
             issuer: Arc::new(Mutex::new(AssertionIssuer::generate())),
             records: None,
+            openbao: None,
             login_subs: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// Readonly OpenBao availability (TKT-133): `true` when a token was
+    /// configured and the client constructed. No auth flow reads the
+    /// client in this slice — availability hook for follow-ups only.
+    pub fn openbao_available(&self) -> bool {
+        self.openbao.is_some()
     }
 
     /// Enrollment writes through Core when configured (`CSPRNG_CORE_RECORD_ENDPOINT`);
@@ -141,11 +164,11 @@ impl OpaqueAuthProto for OpaqueAuthService {
         let req = request.into_inner();
         if let Some(records) = &self.records {
             // A-narrow: remote-configured insertion through Core (`public.opaque_records`).
-        let upload = RegistrationUpload::<SignalSuite>::deserialize(&req.registration_upload)
-            .map_err(|_| denied())?;
-        let record_bytes = ServerRegistration::<SignalSuite>::finish(upload)
-            .serialize()
-            .to_vec();
+            let upload = RegistrationUpload::<SignalSuite>::deserialize(&req.registration_upload)
+                .map_err(|_| denied())?;
+            let record_bytes = ServerRegistration::<SignalSuite>::finish(upload)
+                .serialize()
+                .to_vec();
             records.put_record(&req.sub, record_bytes).await?;
         } else {
             self.store

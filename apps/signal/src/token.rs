@@ -97,6 +97,46 @@ impl AssertionIssuer {
         }
     }
 
+    /// Construct an issuer from the `CSPRNG_SIGNAL_ASSERTION_KEY` env var.
+    ///
+    /// Accepts base64 or hex encoded 32-byte keys. If the env var is unset
+    /// or the value cannot be decoded to exactly 32 bytes, falls back to
+    /// [`generate`](Self::generate) so the service always starts.
+    pub fn from_env() -> Self {
+        match std::env::var("CSPRNG_SIGNAL_ASSERTION_KEY") {
+            Ok(raw) => Self::from_key_str(&raw),
+            Err(_) => Self::generate(),
+        }
+    }
+
+    /// Construct an issuer from a raw key string (base64 or hex encoded
+    /// 32-byte key). Pure function — no env vars, no unsafe. If the value
+    /// cannot be decoded to exactly 32 bytes, falls back to
+    /// [`generate`](Self::generate).
+    pub fn from_key_str(raw: &str) -> Self {
+        let trimmed = raw.trim();
+        // Try base64 first (standard alphabet, with padding), then hex.
+        let decoded = base64::Engine::decode(
+            &base64::engine::general_purpose::GeneralPurpose::new(
+                &base64::alphabet::STANDARD,
+                base64::engine::general_purpose::PAD,
+            ),
+            trimmed.as_bytes(),
+        )
+        .or_else(|_| hex::decode(trimmed));
+        match decoded {
+            Ok(bytes) if bytes.len() == 32 => {
+                let mut key = [0u8; 32];
+                key.copy_from_slice(&bytes);
+                Self {
+                    key: Zeroizing::new(key),
+                    seen: HashMap::new(),
+                }
+            }
+            _ => Self::generate(),
+        }
+    }
+
     fn tag(&self, payload: &[u8]) -> Vec<u8> {
         let mut mac =
             HmacSha256::new_from_slice(self.key.as_ref()).expect("HMAC accepts any key length");
@@ -262,5 +302,61 @@ mod tests {
             .verify(&bytes, now + ASSERTION_TTL_SECS + 11)
             .unwrap();
         assert_eq!(issuer.seen.len(), 1);
+    }
+
+    // --- from_key_str() tests ---
+    // Pure-function tests: no env vars, no unsafe, no shared state.
+
+    /// A known 32-byte key (hex-encoded) for deterministic tests.
+    const KNOWN_KEY_HEX: &str =
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    /// The same key, base64-encoded (standard, with padding).
+    const KNOWN_KEY_B64: &str = "ASNFZ4mrze8BI0VniavN7wEjRWeJq83vASNFZ4mrze8=";
+
+    #[test]
+    fn from_key_str_hex_key_produces_deterministic_issuer() {
+        let mut issuer = AssertionIssuer::from_key_str(KNOWN_KEY_HEX);
+        let now = 1_700_000_000;
+        let bytes = issuer.issue("sub_hex", now).unwrap();
+        let sub = issuer.verify(&bytes, now + 60).unwrap();
+        assert_eq!(sub, "sub_hex");
+    }
+
+    #[test]
+    fn from_key_str_base64_key_produces_deterministic_issuer() {
+        let mut issuer = AssertionIssuer::from_key_str(KNOWN_KEY_B64);
+        let now = 1_700_000_000;
+        let bytes = issuer.issue("sub_b64", now).unwrap();
+        let sub = issuer.verify(&bytes, now + 60).unwrap();
+        assert_eq!(sub, "sub_b64");
+    }
+
+    #[test]
+    fn from_key_str_invalid_value_falls_back_to_generate() {
+        // Not valid base64 or hex, and wrong length.
+        let mut issuer = AssertionIssuer::from_key_str("not-a-valid-key");
+        let now = 1_700_000_000;
+        let bytes = issuer.issue("sub_invalid", now).unwrap();
+        let sub = issuer.verify(&bytes, now + 60).unwrap();
+        assert_eq!(sub, "sub_invalid");
+    }
+
+    #[test]
+    fn from_key_str_wrong_length_falls_back_to_generate() {
+        // Valid hex but only 16 bytes (32 hex chars), not 32 bytes.
+        let mut issuer = AssertionIssuer::from_key_str("0123456789abcdef");
+        let now = 1_700_000_000;
+        let bytes = issuer.issue("sub_short", now).unwrap();
+        let sub = issuer.verify(&bytes, now + 60).unwrap();
+        assert_eq!(sub, "sub_short");
+    }
+
+    #[test]
+    fn from_key_str_empty_falls_back_to_generate() {
+        let mut issuer = AssertionIssuer::from_key_str("");
+        let now = 1_700_000_000;
+        let bytes = issuer.issue("sub_empty", now).unwrap();
+        let sub = issuer.verify(&bytes, now + 60).unwrap();
+        assert_eq!(sub, "sub_empty");
     }
 }

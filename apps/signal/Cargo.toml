@@ -34,7 +34,18 @@ redis = { version = "1.2.0", features = [
   "uuid"
 ] }
 async-nats = { version = "0.50.0", features = ["jetstream"] }
-openbao = "2.1.8"
+# OpenBao readonly surface (TKT-133): exact pin; default-features off so the
+# admin/operator/auth-method surface is never compiled in. Enabled: kv2
+# (secret reads), transit (datum HMAC + key-metadata probe), rustls-tls
+# (TLS without OpenSSL).
+# Accepted footprint (TKT-133 Decision log): dual TLS providers — ring via
+# this crate's rustls 0.23 plus aws-lc-rs via openbao's reqwest 0.13 stack —
+# and reqwest 0.12 (direct dep below) + 0.13 (via openbao) coexistence.
+# Follow-up spike if unification is wanted.
+openbao = { version = "=2.1.8", default-features = false, features = ["kv2", "transit", "rustls-tls"] }
+# base64 STANDARD for Transit HMAC input encoding (Transit takes
+# base64-encoded input wrapped in SecretString).
+base64 = "0.22"
 tower-resilience = { version = "0.13", features = [
   "circuitbreaker",
   "bulkhead",
@@ -61,6 +72,7 @@ rand = "0.8"
 sha2 = "0.10"
 hmac = "0.12"
 zeroize = "1"
+hex = "0.4"
 
 # gRPC (tonic)
 tonic = { version = "0.14", features = ["transport"] }
