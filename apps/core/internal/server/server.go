@@ -556,13 +556,22 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 
 	// gRPC server with OTEL instrumentation plus the TKT-054
 	// recovery interceptors (panic → codes.Internal, connection
-	// survives).
+	// survives) and the TKT-127 tenant context interceptor
+	// (CSPRNG_DEFAULT_APP_SLUG → tenant_id for RLS on the OPAQUE
+	// login path).
 	grpcAddr := fmt.Sprintf(":%s", cfg.GRPCPort)
+	var tenantDir authz.TenantDirectory
+	if bunDBHandle != nil {
+		tenantDir = authz.NewBunTenantDirectory(bunDBHandle)
+	}
 	grpcServer := grpc.NewServer(
 		grpc.StatsHandler(otelgrpc.NewServerHandler(
 			otelgrpc.WithTracerProvider(otel.GetTracerProvider()),
 		)),
-		grpc.ChainUnaryInterceptor(UnaryRecoveryInterceptor()),
+		grpc.ChainUnaryInterceptor(
+			UnaryRecoveryInterceptor(),
+			NewTenantContextInterceptor(tenantDir),
+		),
 		grpc.ChainStreamInterceptor(StreamRecoveryInterceptor()),
 	)
 	grpc_health_v1.RegisterHealthServer(grpcServer, &healthServer{})
