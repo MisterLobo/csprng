@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/csprng/core/internal/db"
 	"github.com/google/uuid"
 )
 
@@ -154,13 +155,13 @@ func TestEnrollDualWritePopulatesTags(t *testing.T) {
 		t.Errorf("email_lookup %q, want %q", u.EmailLookup, fakeTag(email))
 	}
 
-	// opaque record: plaintext sub preserved + user_id bound.
-	rec, err := h.store.GetRecord(h.ctx, NormalizeEmail(email))
+	// opaque record: HMAC tag as sub (TKT-127) + user_id bound.
+	rec, err := h.store.GetRecord(h.ctx, fakeTag(email))
 	if err != nil {
 		t.Fatalf("GetRecord: %v", err)
 	}
-	if rec.Sub != NormalizeEmail(email) {
-		t.Errorf("record sub %q, want plaintext folded email", rec.Sub)
+	if rec.Sub != fakeTag(email) {
+		t.Errorf("record sub %q, want HMAC tag %q", rec.Sub, fakeTag(email))
 	}
 	if rec.UserID == nil || *rec.UserID != out.UserID {
 		t.Errorf("record user_id %v, want %v", rec.UserID, out.UserID)
@@ -169,15 +170,17 @@ func TestEnrollDualWritePopulatesTags(t *testing.T) {
 		t.Errorf("record tenant %v, want %v", rec.TenantID, tid)
 	}
 
-	// The triple stays servable on the legacy path (phase-3
-	// posture: reads still on plaintext until the flag flips).
+	// The triple stays servable via the blind-index path (TKT-127:
+	// opaque_records.sub is the blinded index; resolution computes
+	// tag → user_id → records, never reading plaintext from the store).
 	h.bindRepoUser(t, out.UserID, out.Email)
-	res, err := ResolveRecord(h.ctx, out.Email, h.store, h.repo)
+	h.repo.SeedUserLookup(out.UserID, fakeTag(email))
+	res, err := ResolveRecordBlindIndex(h.ctx, NormalizeEmail(email), h.deps.BlindIndex, h.store, h.repo)
 	if err != nil {
-		t.Fatalf("ResolveRecord: %v", err)
+		t.Fatalf("ResolveRecordBlindIndex: %v", err)
 	}
 	if !res.Found || string(res.Record) != string(record) {
-		t.Errorf("legacy triple not servable: Found=%v", res.Found)
+		t.Errorf("blind-index triple not servable: Found=%v", res.Found)
 	}
 }
 
@@ -247,7 +250,7 @@ func TestEnrollBlindIndexFailureAbortsEnrollment(t *testing.T) {
 	if err != nil {
 		t.Fatalf("post-abort enroll must succeed, got %v", err)
 	}
-	rec, err := h.store.GetRecord(h.ctx, NormalizeEmail(email))
+	rec, err := h.store.GetRecord(h.ctx, fakeTag(email))
 	if err != nil {
 		t.Fatalf("GetRecord: %v", err)
 	}
@@ -706,7 +709,8 @@ func TestBunBlindIndexLookupMiss(t *testing.T) {
 
 func TestBunGetRecordsByUserIDMiss(t *testing.T) {
 	r := NewBunOpaqueRecordRepository(newFakeBunDB(t))
-	rows, err := r.GetRecordsByUserID(context.Background(), uuid.New())
+	ctx := db.WithTenantContext(context.Background(), uuid.New(), false)
+	rows, err := r.GetRecordsByUserID(ctx, uuid.New())
 	if err != nil || len(rows) != 0 {
 		t.Errorf("empty fake: want empty nil-error, got %v %v", rows, err)
 	}

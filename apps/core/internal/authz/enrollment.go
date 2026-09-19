@@ -996,10 +996,15 @@ func Enroll(ctx context.Context, deps EnrollmentDeps, req EnrollmentRequest) (*E
 	}
 	// else: active row present — replay/resume; the record step decides.
 
-	// ---- 7. OPAQUE record, keyed by the normalized email and bound
-	// to the resolved tid — never nil-tenant (the TKT-101 closure:
-	// every servable record carries the scope login will gate on). ----
+	// ---- 7. OPAQUE record, keyed by the HMAC blind index (TKT-127
+	// architecture: opaque_records.sub holds the blinded index, not
+	// plaintext email) and bound to the resolved tid — never nil-tenant
+	// (the TKT-101 closure: every servable record carries the scope
+	// login will gate on). ----
 	sub := email
+	if blindTag != "" {
+		sub = blindTag
+	}
 	existing, err := deps.Records.GetRecord(ctx, sub)
 	switch {
 	case err == nil:
@@ -1012,10 +1017,9 @@ func Enroll(ctx context.Context, deps EnrollmentDeps, req EnrollmentRequest) (*E
 		rec := OpaqueRecord{Sub: sub, TenantID: &tid, Record: append([]byte(nil), req.Record...)}
 		if blindTag != "" {
 			// TKT-127 dual-write: bind the login-time resolution
-			// FK at write time, alongside the plaintext sub
-			// (which remains the source of truth). The uid is
-			// already in hand — no extra lookup, no extra
-			// failure mode beyond the record write itself.
+			// FK at write time. The uid is already in hand —
+			// no extra lookup, no extra failure mode beyond the
+			// record write itself.
 			uidCopy := uid
 			rec.UserID = &uidCopy
 		}
