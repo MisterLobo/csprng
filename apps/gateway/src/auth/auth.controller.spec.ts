@@ -7,6 +7,8 @@ import {
 import { Test } from '@nestjs/testing';
 import { status } from '@grpc/grpc-js';
 import { AddressInfo } from 'net';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { AuthController } from './auth.controller';
 import { AuthProxyService, authContext } from './auth.service';
 import {
@@ -37,6 +39,7 @@ const B64 = (s: string) => Buffer.from(s, 'utf8').toString('base64');
 
 const ATTEMPT_ID = Buffer.alloc(16, 7);
 const CREDENTIAL_RESPONSE = Buffer.from('cred-response-bytes');
+const REGISTRATION_RESPONSE = Buffer.from('sentinel-registration-response');
 const ASSERTION = Buffer.from('sentinel-assertion-bytes');
 const CORE_JWT = Buffer.from('sentinel-core-jwt');
 
@@ -52,6 +55,8 @@ const STUB_TOKEN: CoreToken = {
 interface StubCalls {
   startLogin: Array<{ sub: string; credentialRequest: Buffer }>;
   finishLogin: Array<{ attemptId: Buffer; credentialFinalization: Buffer }>;
+  startRegistration: Array<{ sub: string; registrationRequest: Buffer }>;
+  finishRegistration: Array<{ sub: string; registrationUpload: Buffer }>;
   exchange: Array<{ assertion: Buffer }>;
 }
 
@@ -81,6 +86,17 @@ function makeStubs(
         calls.finishLogin.push(input);
         maybeFail('finishLogin');
         return { assertion: Buffer.from(ASSERTION) };
+      },
+      startRegistration: async (input) => {
+        calls.startRegistration.push(input);
+        maybeFail('startRegistration');
+        return {
+          registrationResponse: Buffer.from(REGISTRATION_RESPONSE),
+        };
+      },
+      finishRegistration: async (input) => {
+        calls.finishRegistration.push(input);
+        maybeFail('finishRegistration');
       },
     },
     core: {
@@ -181,7 +197,13 @@ describe('Auth thin-proxy gateway slice', () => {
 
   beforeAll(async () => {
     ({ app, baseUrl } = await startApp(null));
-    calls = { startLogin: [], finishLogin: [], exchange: [] };
+    calls = {
+      startLogin: [],
+      finishLogin: [],
+      startRegistration: [],
+      finishRegistration: [],
+      exchange: [],
+    };
     const stubs = makeStubs(calls);
     const started = await startApp(stubs);
     stubApp = started.app;
@@ -395,11 +417,102 @@ describe('Auth thin-proxy gateway slice', () => {
     });
   });
 
+  describe('TKT-127 PII-at-rest gateway contract', () => {
+    // The gateway is a pure proxy: it performs NO local email/user lookup
+    // and computes NO blind index. Raw `sub` (email-shaped) travels verbatim
+    // to Signal over mTLS; server-side HMAC via Transit happens downstream
+    // (Signal/Core), where the pepper never leaves Transit. These tests pin
+    // that contract so future slices cannot silently add a local lookup or a
+    // gateway-side HMAC computation.
+    const EMAIL_SUB = 'Alice.Example+alias@Example.COM';
+
+    it('login start forwards an email-shaped sub verbatim (no normalization, no HMAC)', async () => {
+      const before = calls.startLogin.length;
+      const { status: code } = await postJson(`${stubUrl}/api/v1/auth/login`, {
+        sub: EMAIL_SUB,
+        credential_request: B64('proof-bytes'),
+      });
+      expect(code).toBe(200);
+      expect(calls.startLogin.length).toBe(before + 1);
+      const last = calls.startLogin[calls.startLogin.length - 1];
+      // Byte-identical: no lowercasing, trimming, or blind-index derivation.
+      expect(last?.sub).toBe(EMAIL_SUB);
+      expect(last?.credentialRequest.equals(Buffer.from('proof-bytes'))).toBe(
+        true,
+      );
+    });
+
+    it('enroll start/finish forward the raw sub verbatim (no local email lookup)', async () => {
+      const regStart = calls.startRegistration.length;
+      const regFinish = calls.finishRegistration.length;
+      const { status: startCode, body: startBody } = await postJson(
+        `${stubUrl}/api/v1/auth/enroll`,
+        { sub: EMAIL_SUB, registration_request: B64('reg-request-bytes') },
+      );
+      expect(startCode).toBe(200);
+      // Response framing is TKT-135-owned; only assert presence here, never
+      // the encoding alphabet, so this contract stays orthogonal to it.
+      expect(typeof startBody['registration_response']).toBe('string');
+      const { status: finishCode, body: finishBody } = await postJson(
+        `${stubUrl}/api/v1/auth/enroll`,
+        { sub: EMAIL_SUB, registration_upload: B64('reg-upload-bytes') },
+      );
+      expect(finishCode).toBe(200);
+      expect(finishBody).toEqual(expect.objectContaining({ enrolled: true }));
+      expect(calls.startRegistration.length).toBe(regStart + 1);
+      expect(calls.finishRegistration.length).toBe(regFinish + 1);
+      const started =
+        calls.startRegistration[calls.startRegistration.length - 1];
+      const finished =
+        calls.finishRegistration[calls.finishRegistration.length - 1];
+      expect(started?.sub).toBe(EMAIL_SUB);
+      expect(
+        started?.registrationRequest.equals(Buffer.from('reg-request-bytes')),
+      ).toBe(true);
+      expect(finished?.sub).toBe(EMAIL_SUB);
+      expect(
+        finished?.registrationUpload.equals(Buffer.from('reg-upload-bytes')),
+      ).toBe(true);
+    });
+
+    it('registers no local email-lookup/HMAC provider (no gateway-side blind index)', () => {
+      const getMetadata = (
+        Reflect as unknown as {
+          getMetadata?: (key: string, target: object) => unknown;
+        }
+      ).getMetadata;
+      expect(typeof getMetadata).toBe('function');
+      const providers =
+        (getMetadata?.('providers', AuthModule) as unknown[] | undefined) ?? [];
+      const names = providers
+        .map((p) => {
+          if (typeof p === 'function') {
+            return (p as { name?: string }).name ?? '';
+          }
+          if (p !== null && typeof p === 'object' && 'provide' in p) {
+            return String((p as { provide: unknown }).provide);
+          }
+          return String(p);
+        })
+        .join(' ')
+        .toLowerCase();
+      // Any gateway-side blind-index/HMAC/Transit wiring would surface here.
+      expect(names).not.toMatch(/blind|hmac|transit|openbao|email_lookup/);
+    });
+
+    it('holds no gateway-side blind-index module (pepper never leaves Transit downstream)', () => {
+      expect(existsSync(join(__dirname, 'blind-index.service.ts'))).toBe(false);
+      expect(existsSync(join(__dirname, 'blind-index.service.js'))).toBe(false);
+    });
+  });
+
   describe('Day-one IDs', () => {
     it('TestGatewayLoginNoRetryOnFail', async () => {
       const localCalls: StubCalls = {
         startLogin: [],
         finishLogin: [],
+        startRegistration: [],
+        finishRegistration: [],
         exchange: [],
       };
       const stubs = makeStubs(localCalls, {
@@ -433,11 +546,15 @@ describe('Auth thin-proxy gateway slice', () => {
       const reuseCalls: StubCalls = {
         startLogin: [],
         finishLogin: [],
+        startRegistration: [],
+        finishRegistration: [],
         exchange: [],
       };
       const revokedCalls: StubCalls = {
         startLogin: [],
         finishLogin: [],
+        startRegistration: [],
+        finishRegistration: [],
         exchange: [],
       };
       const reuseModule = await Test.createTestingModule({
