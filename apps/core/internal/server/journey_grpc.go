@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/config"
@@ -83,6 +84,18 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config) *j
 	provisioner := provision.NewDefaultProvisioner(
 		cfg.DatabaseURL, cfg.OpenBaoAddr, cfg.ValkeyAddr, cfg.TemporalAddr,
 	)
+	// TKT-124: wire TRK generation into the tenant provision journey.
+	// When openBaoClient is set, the provisioner uses the OpenBao SDK
+	// path (provisionOpenBaoTransitWithClient) which mounts the transit
+	// engine, generates the TRK, and derives per-purpose KEKs. Without
+	// this, the provisioner falls back to the legacy HTTP path and TRK
+	// generation never runs during onboarding.
+	trkClient, err := provision.NewOpenBaoTransitClient(cfg.OpenBaoAddr, 30*time.Second)
+	if err != nil {
+		authLogWarn("journey: failed to build openbao transit client, falling back to legacy HTTP path", zap.Error(err))
+	} else {
+		provisioner.SetOpenBaoClient(trkClient)
+	}
 	deps := journey.ExecutorDepsFromProvisioner(
 		provisioner, provisioner, journey.DefaultRetryPolicy(),
 	)

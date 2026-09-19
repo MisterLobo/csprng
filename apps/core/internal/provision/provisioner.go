@@ -45,6 +45,7 @@ import (
 
 	"github.com/csprng/core/internal/config"
 	"github.com/csprng/core/internal/models"
+	"github.com/csprng/core/internal/openbao"
 )
 
 // TemporalNamespaceTimeout bounds the Describe/Register RPCs in
@@ -164,6 +165,13 @@ type DefaultProvisioner struct {
 	valkey   func(addr, slug string) error
 	tenants  func(ctx context.Context, databaseURL, slug string) error
 
+	// openBaoClient, when non-nil, is used for TRK generation via the
+	// official OpenBao SDK (TKT-124). When set, the openBao step uses
+	// provisionOpenBaoTransitWithClient instead of the legacy HTTP-based
+	// openBao function field. Tests that inject fake step functions
+	// leave this nil and continue to use the openBao field.
+	openBaoClient *openbao.TransitClient
+
 	// BootstrapRevoker, when non-nil, receives the creator's
 	// user id via NotifyOrgAdminSeeded after the SeedOrgAdmin
 	// grant lands (TKT-080 revocation at provisioning
@@ -191,6 +199,13 @@ func NewDefaultProvisioner(databaseURL, openBaoAddr, valkeyAddr, temporalAddr st
 	}
 }
 
+// SetOpenBaoClient sets the OpenBao TransitClient used for TRK generation
+// (TKT-124). When non-nil, the openBao step uses provisionOpenBaoTransitWithClient
+// instead of the legacy HTTP-based openBao function field.
+func (p *DefaultProvisioner) SetOpenBaoClient(client *openbao.TransitClient) {
+	p.openBaoClient = client
+}
+
 // Provision ensures, in order: Temporal namespace, Postgres schema + tables,
 // OpenBao transit path, Valkey prefix, tenants-table subdomain row. Every
 // step is idempotent; re-running a successful Provision is safe.
@@ -206,7 +221,11 @@ func (p *DefaultProvisioner) Provision(ctx context.Context, spec TenantSpec) (*P
 	if err := p.postgres(ctx, p.dbURL, slug); err != nil {
 		return nil, fmt.Errorf("postgres: %w", err)
 	}
-	if err := p.openBao(p.openBaoAddr, slug); err != nil {
+	if p.openBaoClient != nil {
+		if err := provisionOpenBaoTransitWithClient(p.openBaoClient, p.openBaoAddr, slug); err != nil {
+			return nil, fmt.Errorf("openbao: %w", err)
+		}
+	} else if err := p.openBao(p.openBaoAddr, slug); err != nil {
 		return nil, fmt.Errorf("openbao: %w", err)
 	}
 	if err := p.valkey(p.valkeyAddr, slug); err != nil {
