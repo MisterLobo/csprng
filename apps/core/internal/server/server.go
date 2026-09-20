@@ -18,6 +18,8 @@ import (
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/config"
 	"github.com/csprng/core/internal/db"
+	"github.com/csprng/core/internal/openbao"
+	"github.com/csprng/core/internal/provision"
 	authv1 "github.com/csprng/core/internal/grpc/pb/csprng/auth/v1"
 	signalv1 "github.com/csprng/core/internal/grpc/pb/csprng/signal/v1"
 	tenantv1 "github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1"
@@ -211,6 +213,15 @@ type Deps struct {
 	// instance — hermetic injection for tests (Seam 1). Nil builds
 	// the production default from the opened DB handle (TKT-104).
 	Enrollment *EnrollmentWiring
+
+	// SignalAssertionKey, when non-nil, replaces the production live
+	// Transit ensure+export-read for the Signal-assertion HMAC key
+	// (TKT-138) with the caller's bytes — hermetic injection for
+	// tests (Seam 1). Nil builds the production default: construct
+	// the Transit client from cfg.OpenBaoAddr, ensure the
+	// signal-assertion key exists, read it back, and abort boot
+	// loudly (fail-closed) on any error.
+	SignalAssertionKey []byte
 }
 
 // Run starts the HTTP+gRPC server with production defaults.
@@ -242,8 +253,9 @@ func splitEnvList(raw string) []string {
 }
 
 // newAuthService builds the Core JWT authority from the environment
-// (TKT-070 Phase 1). Every trust-relevant value is configuration,
-// never code — rotation and issuer changes need no rebuild:
+// plus the Transit-read Signal-assertion HMAC key (TKT-138 Phase 1).
+// Every trust-relevant value is configuration, never code — rotation
+// and issuer changes need no rebuild:
 //
 //	CSPRNG_JWT_ISSUER    Core `iss` minted + trusted (default csprng-core)
 //	CSPRNG_JWT_ISSUERS   Core issuer allowlist, comma-separated
@@ -257,15 +269,24 @@ func splitEnvList(raw string) []string {
 //	                     (default: the Core audience — assertions are
 //	                     presented to Core)
 //	CSPRNG_SIGNAL_KID    Signal assertion `kid` (default signal-phase1-hs256)
-//	CSPRNG_SIGNAL_SECRET Signal HS256 verify secret (dev default;
-//	                     distinct from the Core secret — the two
-//	                     authorities never share key material)
-//	CSPRNG_SIGNAL_HMAC_SECRET Shared HMAC secret verifying the
-//	                     CANONICAL HMAC-bytes assertion envelope
-//	                     (Signal token.rs shape; falls back to
-//	                     CSPRNG_SIGNAL_SECRET when unset; empty
-//	                     disables the HMAC form fail-closed,
-//	                     leaving the interim JWT form)
+//	signalKey            Signal assertion HMAC bytes read back from
+//	                     OpenBao Transit (mount transit/, key
+//	                     signal-assertion) by the RunWithDeps boot
+//	                     wiring BEFORE this constructor runs. It keys
+//	                     BOTH Exchange secret slots (the HS256 KeyFunc
+//	                     kid entry AND SignalHMACKey) — today's default
+//	                     already keyed both from one value, so wiring
+//	                     both from the Transit bytes preserves behavior
+//	                     exactly while making Transit the single source.
+//
+// TKT-138 deprecation note (kept here so the env names stay
+// discoverable): CSPRNG_SIGNAL_SECRET and CSPRNG_SIGNAL_HMAC_SECRET
+// are NO LONGER READ for keying — Transit is now the source of the
+// assertion trust root. The old "empty disables HMAC" path dies with
+// the env read: with Transit bytes always present at boot, the HMAC
+// envelope form is always enabled; disable semantics, if ever needed,
+// become a future explicit flag, not an inherited accident.
+//
 //	CSPRNG_BOOTSTRAP_SECRET Bootstrap registration-session mint
 //	                     secret (TKT-080; falls back to
 //	                     CSPRNG_JWT_SECRET when unset — override
@@ -285,7 +306,12 @@ func splitEnvList(raw string) []string {
 // {CSPRNG_JWT_KID: CSPRNG_JWT_SECRET} (fail-closed on unknown kid)
 // while the middleware's AllowedIssuers enforces the allowlist —
 // the two halves of the auth.md §1 MUST, wired from day one.
-func newAuthService(repo authz.MembershipRepository) *AuthService {
+//
+// signalKey must be non-empty: RunWithDeps guarantees this via the
+// fail-closed Transit ensure+read (boot aborts before this runs when
+// the trust root is unavailable). An empty key fails closed
+// behaviorally (every assertion denies), never open.
+func newAuthService(repo authz.MembershipRepository, signalKey []byte) *AuthService {
 	coreIssuer := config.GetEnv("CSPRNG_JWT_ISSUER", authz.DefaultCoreIssuer)
 	coreAudience := config.GetEnv("CSPRNG_JWT_AUDIENCE", authz.DefaultCoreAudience)
 	coreKid := config.GetEnv("CSPRNG_JWT_KID", authz.DefaultCoreKid)
@@ -294,8 +320,8 @@ func newAuthService(repo authz.MembershipRepository) *AuthService {
 	signalIssuers := splitEnvList(config.GetEnv("CSPRNG_SIGNAL_ISSUERS", authz.DefaultSignalIssuer))
 	signalAudience := config.GetEnv("CSPRNG_SIGNAL_AUDIENCE", coreAudience)
 	signalKid := config.GetEnv("CSPRNG_SIGNAL_KID", authz.DefaultSignalKid)
-	signalSecret := []byte(config.GetEnv("CSPRNG_SIGNAL_SECRET", "csprng-signal-dev-secret-do-not-use-in-prod"))
-	signalHMACSecret := []byte(config.GetEnv("CSPRNG_SIGNAL_HMAC_SECRET", config.GetEnv("CSPRNG_SIGNAL_SECRET", "csprng-signal-dev-secret-do-not-use-in-prod")))
+	// TKT-138: BOTH Exchange secret slots key from the Transit-read
+	// bytes (see doc comment above — env secret vars deprecated).
 
 	// CoreIssuers defaults to the single minted issuer so a fresh
 	// deployment enforces exactly what it mints; extending
@@ -324,9 +350,9 @@ func newAuthService(repo authz.MembershipRepository) *AuthService {
 	return &AuthService{
 		Exchange: authz.ExchangeConfig{
 			AllowedIssuers:   signalIssuers,
-			KeyFunc:          authz.KeyFuncForSecrets(map[string][]byte{signalKid: signalSecret}),
+			KeyFunc:          authz.KeyFuncForSecrets(map[string][]byte{signalKid: signalKey}),
 			ExpectedAudience: signalAudience,
-			SignalHMACKey:    signalHMACSecret,
+			SignalHMACKey:    signalKey,
 		},
 		Mint: authz.MintConfig{
 			Issuer:   coreIssuer,
@@ -352,6 +378,26 @@ func newAuthService(repo authz.MembershipRepository) *AuthService {
 		},
 		BootstrapSessions: bootstrapSessions,
 	}
+}
+
+// signalAssertionKeySource is the minimal Transit surface the boot
+// wiring needs (TKT-138): ensure the assertion key exists, read the
+// latest version's bytes back. *openbao.TransitClient satisfies it;
+// tests inject Deps.SignalAssertionKey bytes instead (Seam 1) so no
+// test path touches live OpenBao.
+type signalAssertionKeySource interface {
+	EnsureAndReadSignalAssertionKey() ([]byte, error)
+}
+
+// compile-time assertion: *openbao.TransitClient implements signalAssertionKeySource.
+var _ signalAssertionKeySource = (*openbao.TransitClient)(nil)
+
+// loadSignalAssertionKey resolves the assertion trust root: the
+// injected test bytes win (Seam 1 hermetic path); otherwise ensure +
+// export-read from the live client. Errors fail closed — the caller
+// aborts boot loudly.
+func loadSignalAssertionKey(client signalAssertionKeySource) ([]byte, error) {
+	return client.EnsureAndReadSignalAssertionKey()
 }
 
 // RunWithDeps starts the HTTP+gRPC server with injected cfg and
@@ -526,7 +572,37 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// middleware share one denylist instance (exchange-time
 	// revocation is only real when the minter, the revoker, and
 	// the validator consult the same set).
-	authSvc := newAuthService(repo)
+	// TKT-138: Core owns the Signal-assertion HMAC key in OpenBao
+	// Transit (mount transit/, key signal-assertion). Ensure it
+	// exists (create if missing) and read the raw bytes back BEFORE
+	// the auth authority below is built, so the assertion-exchange
+	// path can never serve with a wrong or missing key. The client
+	// construction mirrors newJourneyService (provision seam over
+	// OPENBAO_TOKEN/OPENBAO_CACERT).
+	//
+	// Fail-LOUD (log.Fatal): this deliberately breaks this file's
+	// warn-and-continue convention (DB, tracer, bootstrap) because
+	// the assertion trust root must never boot wrong-keyed — a
+	// silent fallback here would wedge every login while looking
+	// healthy, the exact failure mode being removed. RunWithDeps
+	// returns void, so loud means log.Fatal/exit inside boot.
+	// Tests inject Deps.SignalAssertionKey (Seam 1) and never reach
+	// the live path.
+	signalKey := deps.SignalAssertionKey
+	if signalKey == nil {
+		transitClient, transitErr := provision.NewOpenBaoTransitClient(cfg.OpenBaoAddr, 30*time.Second)
+		if transitErr != nil {
+			log.Fatal("server: openbao transit client build failed; refusing to boot without the assertion trust root",
+				zap.Error(transitErr))
+		}
+		liveKey, ensureErr := loadSignalAssertionKey(transitClient)
+		if ensureErr != nil {
+			log.Fatal("server: signal assertion key ensure/read failed; refusing to boot without the assertion trust root",
+				zap.Error(ensureErr))
+		}
+		signalKey = liveKey
+	}
+	authSvc := newAuthService(repo, signalKey)
 	adminChain := JWT(JWTConfig{
 		Validate:             authSvc.Validate,
 		MembershipRepository: repo,

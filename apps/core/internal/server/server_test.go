@@ -102,7 +102,13 @@ func TestRunStartsAndStops(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		defer close(done)
-		Run(ctx)
+		// TKT-138: RunWithDeps with the hermetic assertion key
+		// replaces the bare Run call — production Run boots
+		// fail-closed against live Transit (log.Fatal without
+		// OpenBao), so hermetic tests inject Deps bytes.
+		RunWithDeps(ctx, config.LoadConfig(), Deps{
+			SignalAssertionKey: []byte("0123456789abcdef0123456789abcdef"),
+		})
 	}()
 
 	httpAddr := "127.0.0.1:" + httpPort
@@ -129,7 +135,11 @@ func TestRunGracefulShutdown(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		defer close(done)
-		Run(ctx)
+		// TKT-138: see TestRunStartsAndStops — hermetic key
+		// injection; bare Run would fail closed without OpenBao.
+		RunWithDeps(ctx, config.LoadConfig(), Deps{
+			SignalAssertionKey: []byte("0123456789abcdef0123456789abcdef"),
+		})
 	}()
 
 	httpAddr := "127.0.0.1:" + httpPort
@@ -358,6 +368,9 @@ func TestRunWithDepsCancelDrivenShutdown(t *testing.T) {
 		Checkers: []HealthChecker{
 			CheckerFunc{Service: "test", Fn: func(context.Context) error { return nil }},
 		},
+		// TKT-138: inject the assertion key bytes so the
+		// fail-closed live Transit path never runs in tests.
+		SignalAssertionKey: []byte("0123456789abcdef0123456789abcdef"),
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())

@@ -17,7 +17,7 @@ import (
 func TestNewAuthServiceBootstrapTTLWiring(t *testing.T) {
 	t.Run("unset knob wires the 30m prod default on both halves", func(t *testing.T) {
 		os.Unsetenv("CSPRNG_BOOTSTRAP_SESSION_TTL")
-		svc := newAuthService(nil)
+		svc := newAuthService(nil, []byte("0123456789abcdef0123456789abcdef"))
 		if svc.Bootstrap.TTL != authz.BootstrapSessionTTL {
 			t.Fatalf("mint TTL = %v, want %v", svc.Bootstrap.TTL, authz.BootstrapSessionTTL)
 		}
@@ -28,7 +28,7 @@ func TestNewAuthServiceBootstrapTTLWiring(t *testing.T) {
 
 	t.Run("dev 1y knob reaches mint and registry together", func(t *testing.T) {
 		t.Setenv("CSPRNG_BOOTSTRAP_SESSION_TTL", "8760h")
-		svc := newAuthService(nil)
+		svc := newAuthService(nil, []byte("0123456789abcdef0123456789abcdef"))
 		if svc.Bootstrap.TTL != 8760*time.Hour {
 			t.Fatalf("mint TTL = %v, want 8760h", svc.Bootstrap.TTL)
 		}
@@ -40,7 +40,7 @@ func TestNewAuthServiceBootstrapTTLWiring(t *testing.T) {
 	t.Run("garbage and negative knobs fail closed to 30m", func(t *testing.T) {
 		for _, v := range []string{"forever", "-5m", "0s", "30"} {
 			t.Setenv("CSPRNG_BOOTSTRAP_SESSION_TTL", v)
-			svc := newAuthService(nil)
+			svc := newAuthService(nil, []byte("0123456789abcdef0123456789abcdef"))
 			if svc.Bootstrap.TTL != authz.BootstrapSessionTTL {
 				t.Fatalf("knob %q: mint TTL = %v, want 30m", v, svc.Bootstrap.TTL)
 			}

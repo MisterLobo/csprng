@@ -423,8 +423,13 @@ func TestMiddlewareIssuerAllowlistRejects(t *testing.T) {
 }
 
 // TestNewAuthServiceWiringDefaults pins the environment wiring:
-// defaults match the authz constants, the Core/Signal secrets
-// differ, and the allowlists are fail-closed non-empty.
+// defaults match the authz constants, the Core/Signal authorities
+// stay distinct, and the allowlists are fail-closed non-empty.
+//
+// TKT-138: the Signal-assertion HMAC bytes arrive as the signalKey
+// argument (Transit read-back at boot) — NOT via CSPRNG_SIGNAL_SECRET
+// / CSPRNG_SIGNAL_HMAC_SECRET, which are no longer read for keying.
+// Only the non-secret Signal config (issuers/audience/kid) stays env.
 func TestNewAuthServiceWiringDefaults(t *testing.T) {
 	t.Setenv("CSPRNG_JWT_ISSUER", "")
 	t.Setenv("CSPRNG_JWT_ISSUERS", "")
@@ -434,15 +439,16 @@ func TestNewAuthServiceWiringDefaults(t *testing.T) {
 	t.Setenv("CSPRNG_SIGNAL_ISSUERS", "")
 	t.Setenv("CSPRNG_SIGNAL_AUDIENCE", "")
 	t.Setenv("CSPRNG_SIGNAL_KID", "")
-	t.Setenv("CSPRNG_SIGNAL_SECRET", "")
 
-	svc := newAuthService(nil)
+	transitKey := []byte("0123456789abcdef0123456789abcdef")
+	svc := newAuthService(nil, transitKey)
 	require.Equal(t, authz.DefaultCoreIssuer, svc.Mint.Issuer)
 	require.Equal(t, authz.DefaultCoreAudience, svc.Mint.Audience)
 	require.Equal(t, authz.DefaultCoreKid, svc.Mint.Kid)
 	require.Equal(t, []string{authz.DefaultCoreIssuer}, svc.CoreIssuers)
 	require.Equal(t, []string{authz.DefaultSignalIssuer}, svc.Exchange.AllowedIssuers)
 	require.Equal(t, authz.DefaultCoreAudience, svc.Exchange.ExpectedAudience)
+	require.Equal(t, transitKey, svc.Exchange.SignalHMACKey)
 	require.NotNil(t, svc.Denied)
 	require.NotNil(t, svc.Seen)
 	require.Equal(t, authz.InterimAccessTTL, svc.Mint.TTL)
@@ -451,9 +457,88 @@ func TestNewAuthServiceWiringDefaults(t *testing.T) {
 	// code change.
 	t.Setenv("CSPRNG_JWT_ISSUERS", "csprng-core, csprng-core-next")
 	t.Setenv("CSPRNG_SIGNAL_ISSUERS", "csprng-signal, csprng-signal-next")
-	rotated := newAuthService(nil)
+	rotated := newAuthService(nil, transitKey)
 	require.Equal(t, []string{"csprng-core", "csprng-core-next"}, rotated.CoreIssuers)
 	require.Equal(t, []string{"csprng-signal", "csprng-signal-next"}, rotated.Exchange.AllowedIssuers)
+	require.Equal(t, transitKey, rotated.Exchange.SignalHMACKey)
+}
+
+// TestNewAuthServiceHonorsTransitKey proves the TKT-138 boot wiring:
+// BOTH Exchange secret slots (the HS256 KeyFunc kid entry AND
+// SignalHMACKey) verify material minted with the Transit-read bytes,
+// and deny material minted with any other key. No env secret is
+// consulted.
+func TestNewAuthServiceHonorsTransitKey(t *testing.T) {
+	t.Setenv("CSPRNG_SIGNAL_ISSUERS", "transit-signal-test")
+	t.Setenv("CSPRNG_SIGNAL_AUDIENCE", "transit-aud-test")
+	t.Setenv("CSPRNG_SIGNAL_KID", "transit-kid-test")
+	// Even if the deprecated env vars are set, they must not key
+	// anything (Transit is the single source).
+	t.Setenv("CSPRNG_SIGNAL_SECRET", "stale-env-secret-must-be-ignored")
+	t.Setenv("CSPRNG_SIGNAL_HMAC_SECRET", "stale-env-hmac-secret-must-be-ignored")
+
+	transitKey := []byte("abcdef0123456789abcdef0123456789")
+	otherKey := []byte("00000000000000000000000000000000")
+	svc := newAuthService(nil, transitKey)
+
+	// Slot 1 (JWT form): assertion minted under the Transit key +
+	// env kid verifies through the KeyFunc slot.
+	now := time.Now()
+	jwtRaw, err := authz.MintAssertion(authz.AssertionParams{
+		Subject:  "user-123",
+		Issuer:   "transit-signal-test",
+		Audience: "transit-aud-test",
+		Kid:      "transit-kid-test",
+		Expiry:   now.Add(5 * time.Minute).Unix(),
+		IssuedAt: now.Unix(),
+		Secret:   transitKey,
+	})
+	require.NoError(t, err)
+	a, err := authz.ValidateAssertion(jwtRaw, svc.Exchange)
+	require.NoError(t, err)
+	require.Equal(t, "user-123", a.Subject)
+
+	// Slot 1 denies a JWT minted with a different key.
+	badJWT, err := authz.MintAssertion(authz.AssertionParams{
+		Subject:  "user-123",
+		Issuer:   "transit-signal-test",
+		Audience: "transit-aud-test",
+		Kid:      "transit-kid-test",
+		Expiry:   now.Add(5 * time.Minute).Unix(),
+		IssuedAt: now.Unix(),
+		Secret:   otherKey,
+	})
+	require.NoError(t, err)
+	_, err = authz.ValidateAssertion(badJWT, svc.Exchange)
+	require.Error(t, err, "JWT minted with a non-Transit key must deny")
+
+	// Slot 2 (HMAC envelope form): envelope minted under the Transit
+	// key verifies through the SignalHMACKey slot.
+	envRaw, err := authz.MintSignalEnvelope(authz.SignalEnvelopeParams{
+		Sub:      "user-123",
+		Issuer:   "transit-signal-test",
+		Audience: "transit-aud-test",
+		Key:      transitKey,
+		Iat:      uint64(now.Unix()),
+		Exp:      uint64(now.Add(5 * time.Minute).Unix()),
+	})
+	require.NoError(t, err)
+	ea, err := authz.ValidateAssertionBytes(envRaw, svc.Exchange)
+	require.NoError(t, err)
+	require.Equal(t, "user-123", ea.Subject)
+
+	// Slot 2 denies an envelope minted with a different key.
+	badEnv, err := authz.MintSignalEnvelope(authz.SignalEnvelopeParams{
+		Sub:      "user-123",
+		Issuer:   "transit-signal-test",
+		Audience: "transit-aud-test",
+		Key:      otherKey,
+		Iat:      uint64(now.Unix()),
+		Exp:      uint64(now.Add(5 * time.Minute).Unix()),
+	})
+	require.NoError(t, err)
+	_, err = authz.ValidateAssertionBytes(badEnv, svc.Exchange)
+	require.Error(t, err, "envelope minted with a non-Transit key must deny")
 }
 
 // TestSplitEnvListPinsParsing pins the env list helper.

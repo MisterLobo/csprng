@@ -211,6 +211,9 @@ func TestRunWithDepsStartsAndStops(t *testing.T) {
 		// MembershipRepository nil: exercises the
 		// best-effort DB path (unreachable DB warns and
 		// continues with JWT-claim-only authz).
+		// TKT-138: inject the assertion key bytes so the
+		// fail-closed live Transit path never runs in tests.
+		SignalAssertionKey: []byte("0123456789abcdef0123456789abcdef"),
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -247,7 +250,12 @@ func TestRunWithDepsNilConfigLoadsFromEnv(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		RunWithDeps(ctx, nil, Deps{Checkers: []HealthChecker{okChecker("postgres")}})
+		RunWithDeps(ctx, nil, Deps{
+			Checkers: []HealthChecker{okChecker("postgres")},
+			// TKT-138: inject the assertion key bytes so the
+			// fail-closed live Transit path never runs in tests.
+			SignalAssertionKey: []byte("0123456789abcdef0123456789abcdef"),
+		})
 	}()
 
 	httpAddr := fmt.Sprintf("127.0.0.1:%s", httpPort)
