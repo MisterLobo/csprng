@@ -319,8 +319,9 @@ func TestProvisionOpenBaoCreate(t *testing.T) {
 	if mounts != 1 {
 		t.Errorf("expected one mount-enable POST, got %d", mounts)
 	}
-	if keyPosts != 1 {
-		t.Errorf("expected one key create POST, got %d", keyPosts)
+	// TKT-124: one TRK create + one create per purpose (4 purposes).
+	if keyPosts != 5 {
+		t.Errorf("expected five key create POSTs (TRK + 4 purpose keys), got %d", keyPosts)
 	}
 }
 
@@ -375,8 +376,14 @@ func TestProvisionOpenBaoMountThenCreateOrder(t *testing.T) {
 	}
 	// TKT-089: the transit engine is mounted AT <slug>/, so key URLs are
 	// /v1/<slug>/keys/<slug> — assert the exact paths (a nested /transit/
-	// segment routes nowhere and 404s).
-	want := []string{"POST /v1/sys/mounts/acme", "GET /v1/acme/keys/acme", "POST /v1/acme/keys/acme"}
+	// segment routes nowhere and 404s). TKT-124: the TRK check/create is
+	// followed by one GET+POST per purpose key (identity, storage, audit,
+	// booking — openbao.AllPurposes order).
+	want := []string{"POST /v1/sys/mounts/acme", "GET /v1/acme/keys/acme", "POST /v1/acme/keys/acme",
+		"GET /v1/acme/keys/acme-identity", "POST /v1/acme/keys/acme-identity",
+		"GET /v1/acme/keys/acme-storage", "POST /v1/acme/keys/acme-storage",
+		"GET /v1/acme/keys/acme-audit", "POST /v1/acme/keys/acme-audit",
+		"GET /v1/acme/keys/acme-booking", "POST /v1/acme/keys/acme-booking"}
 	if len(calls) != len(want) {
 		t.Fatalf("calls = %v, want %v", calls, want)
 	}
@@ -404,9 +411,13 @@ func TestProvisionOpenBaoKeyPresentSkipsCreate(t *testing.T) {
 	if err := provisionOpenBaoTransit(srv.URL, "acme"); err != nil {
 		t.Fatalf("mount 204 + key GET 200 should succeed: %v", err)
 	}
-	want := []string{"POST /v1/sys/mounts/acme", "GET /v1/acme/keys/acme"}
+	// TKT-124: the TRK check short-circuits its own create, but the
+	// purpose-key checks still run (no keyless tenant on re-run).
+	want := []string{"POST /v1/sys/mounts/acme", "GET /v1/acme/keys/acme",
+		"GET /v1/acme/keys/acme-identity", "GET /v1/acme/keys/acme-storage",
+		"GET /v1/acme/keys/acme-audit", "GET /v1/acme/keys/acme-booking"}
 	if len(calls) != len(want) {
-		t.Fatalf("calls = %v, want %v (no create call when the key exists)", calls, want)
+		t.Fatalf("calls = %v, want %v (no TRK create when the key exists, purpose checks still run)", calls, want)
 	}
 	for i := range want {
 		if calls[i] != want[i] {
@@ -456,7 +467,8 @@ func TestProvisionOpenBaoMountAlreadyInUseIsIdempotent(t *testing.T) {
 	if err := provisionOpenBaoTransit(srv.URL, "acme"); err != nil {
 		t.Errorf("mount 400 already-in-use + key GET 200 should succeed: %v", err)
 	}
-	if keyGets != 1 {
+	// TKT-124: TRK check + one check per purpose key (all 200 here).
+	if keyGets != 5 {
 		t.Errorf("expected key check to proceed after idempotent mount skip, key GETs = %d", keyGets)
 	}
 }
@@ -574,6 +586,143 @@ func TestProvisionOpenBaoMountMissingTokenPreserved(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "OPENBAO_TOKEN environment variable not set") {
 		t.Errorf("missing token behavior must be preserved, got: %v", err)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// TKT-124 legacy purpose keys (httptest only, no live OpenBao)
+// ---------------------------------------------------------------------------
+
+// TestProvisionOpenBaoLegacyPurposeKeyBodiesAreDerived pins the create
+// shape: purpose-key POSTs must carry type aes256-gcm96 + derived=true
+// (mirroring TransitClient.EnsurePerPurposeKeys), while the TRK POST keeps
+// the historic empty body.
+func TestProvisionOpenBaoLegacyPurposeKeyBodiesAreDerived(t *testing.T) {
+	t.Setenv("OPENBAO_TOKEN", "test-token")
+	bodies := map[string]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/v1/sys/mounts/") {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.Method == http.MethodGet {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		bodies[r.URL.Path] = string(raw)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	if err := provisionOpenBaoTransit(srv.URL, "acme"); err != nil {
+		t.Fatalf("create flow: %v", err)
+	}
+	if got := bodies["/v1/acme/keys/acme"]; got != "" {
+		t.Errorf("TRK create body = %q, want empty (historic shape)", got)
+	}
+	for _, purpose := range []string{"identity", "storage", "audit", "booking"} {
+		got := bodies["/v1/acme/keys/acme-"+purpose]
+		if !strings.Contains(got, `"derived":true`) || !strings.Contains(got, "aes256-gcm96") {
+			t.Errorf("purpose %q create body = %q, want type aes256-gcm96 + derived=true", purpose, got)
+		}
+	}
+}
+
+// TestProvisionOpenBaoLegacyEnsuresPurposeKeysWhenTRKExists is the
+// early-return regression test: a pre-existing TRK (GET 200) must NOT skip
+// purpose-key creation — the tenant still gets all four purpose keys and
+// no TRK create POST fires.
+func TestProvisionOpenBaoLegacyEnsuresPurposeKeysWhenTRKExists(t *testing.T) {
+	t.Setenv("OPENBAO_TOKEN", "test-token")
+	var trkPosts, purposePosts int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/v1/sys/mounts/") {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.Method == http.MethodGet {
+			if r.URL.Path == "/v1/acme/keys/acme" {
+				w.WriteHeader(http.StatusOK) // TRK pre-exists
+				return
+			}
+			w.WriteHeader(http.StatusNotFound) // purpose keys absent
+			return
+		}
+		if r.URL.Path == "/v1/acme/keys/acme" {
+			trkPosts++
+		} else {
+			purposePosts++
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	if err := provisionOpenBaoTransit(srv.URL, "acme"); err != nil {
+		t.Fatalf("TRK-exists flow: %v", err)
+	}
+	if trkPosts != 0 {
+		t.Errorf("TRK create POSTs = %d, want 0 (key pre-exists)", trkPosts)
+	}
+	if purposePosts != 4 {
+		t.Errorf("purpose create POSTs = %d, want 4 (no keyless tenant)", purposePosts)
+	}
+}
+
+// TestProvisionOpenBaoLegacyPurposeCreateFailure verifies a purpose-key
+// failure aborts onboarding with a purpose-scoped error (before the
+// tenants-row step in Provision).
+func TestProvisionOpenBaoLegacyPurposeCreateFailure(t *testing.T) {
+	t.Setenv("OPENBAO_TOKEN", "test-token")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/v1/sys/mounts/") {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.Method == http.MethodGet {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "acme-audit") {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	err := provisionOpenBaoTransit(srv.URL, "acme")
+	if err == nil {
+		t.Fatal("expected error when a purpose-key create fails")
+	}
+	if !strings.Contains(err.Error(), `ensure purpose key "audit"`) {
+		t.Errorf("error should scope to the failing purpose key, got: %v", err)
+	}
+}
+
+// TestProvisionOpenBaoTransitRejectsInvalidSlug verifies the legacy entry
+// point validates the slug BEFORE touching the network: with a dead
+// address, an invalid slug must surface as a validation error (not a
+// transport error) and emit zero requests.
+func TestProvisionOpenBaoTransitRejectsInvalidSlug(t *testing.T) {
+	t.Setenv("OPENBAO_TOKEN", "test-token")
+	var hits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits++
+		w.WriteHeader(http.StatusOK)
+	}))
+	addr := srv.URL
+	srv.Close() // no listener: any network attempt errors
+
+	for _, slug := range []string{"", "-leading", "trailing-", "UPPERCASE"} {
+		if err := provisionOpenBaoTransit(addr, slug); err == nil {
+			t.Errorf("slug %q: expected validation error, got nil", slug)
+		} else if !strings.Contains(err.Error(), "invalid slug") {
+			t.Errorf("slug %q: error should mention invalid slug, got: %v", slug, err)
+		}
+	}
+	if hits != 0 {
+		t.Errorf("invalid slugs must not reach the network, server hits = %d", hits)
 	}
 }
 
@@ -767,7 +916,11 @@ func TestProvisionOpenBaoTransitHTTPSPreservedEndToEnd(t *testing.T) {
 	if !strings.HasPrefix(srv.URL, "https://") {
 		t.Fatalf("test server URL should carry the https scheme, got %q", srv.URL)
 	}
-	want := []string{"POST /v1/sys/mounts/acme", "GET /v1/acme/keys/acme", "POST /v1/acme/keys/acme"}
+	want := []string{"POST /v1/sys/mounts/acme", "GET /v1/acme/keys/acme", "POST /v1/acme/keys/acme",
+		"GET /v1/acme/keys/acme-identity", "POST /v1/acme/keys/acme-identity",
+		"GET /v1/acme/keys/acme-storage", "POST /v1/acme/keys/acme-storage",
+		"GET /v1/acme/keys/acme-audit", "POST /v1/acme/keys/acme-audit",
+		"GET /v1/acme/keys/acme-booking", "POST /v1/acme/keys/acme-booking"}
 	if len(calls) != len(want) {
 		t.Fatalf("calls = %v, want %v", calls, want)
 	}

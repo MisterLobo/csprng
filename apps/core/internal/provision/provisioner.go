@@ -526,7 +526,20 @@ func classifyOpenBaoFailure(statusCode int, body string) error {
 	return fmt.Errorf("unexpected response checking transit path: HTTP %d", statusCode)
 }
 
+// provisionOpenBaoTransit ensures the per-slug transit mount, the TRK, and
+// the per-purpose KEKs over the legacy HTTP path (no SDK client).
+//
+// TKT-124 close: this path is key-equivalent to
+// provisionOpenBaoTransitWithClient — mount, TRK generate, then per-purpose
+// keys for identity/storage/audit/booking. The TRK-exists (GET 200) branch
+// MUST fall through to the purpose-key loop, never return early: otherwise
+// an idempotent re-run (or a TRK created by another path) would onboard a
+// tenant with no purpose keys. Any purpose-key failure aborts Provision
+// before the tenants-row step, so no tenant onboards without purpose keys.
 func provisionOpenBaoTransit(addr, slug string) error {
+	if err := ValidateSlug(slug); err != nil {
+		return fmt.Errorf("invalid slug: %w", err)
+	}
 	openbaoToken := os.Getenv("OPENBAO_TOKEN")
 	if openbaoToken == "" {
 		return fmt.Errorf("OPENBAO_TOKEN environment variable not set")
@@ -567,17 +580,43 @@ func provisionOpenBaoTransit(addr, slug string) error {
 		return classifyOpenBaoFailure(mountResp.StatusCode, string(mountBody))
 	}
 
+	// TRK: empty payload preserves the historic create shape (no JSON
+	// body). A 200 here falls through to purpose keys — never returns
+	// early (see doc comment).
+	if err := ensureLegacyTransitKey(client, openbaoToken, addr, slug, slug, ""); err != nil {
+		return err
+	}
+
+	// Per-purpose KEKs: one derived Transit key per purpose at
+	// /v1/<slug>/keys/<slug>-<purpose>, mirroring
+	// TransitClient.EnsurePerPurposeKeys (type aes256-gcm96, derived=true).
+	for _, purpose := range openbao.AllPurposes {
+		keyName := openbao.PerPurposeKeyName(slug, purpose)
+		if err := ensureLegacyTransitKey(client, openbaoToken, addr, slug, keyName, `{"type":"aes256-gcm96","derived":true}`); err != nil {
+			return fmt.Errorf("ensure purpose key %q: %w", string(purpose), err)
+		}
+	}
+
+	return nil
+}
+
+// ensureLegacyTransitKey ensures one Transit key exists at
+// /v1/<slug>/keys/<keyName>: GET, create via POST on 404, classify
+// anything else. An empty payload POSTs with no body (the historic TRK
+// create shape); a non-empty payload is sent as the JSON create body
+// (per-purpose KEKs need derived=true).
+func ensureLegacyTransitKey(client *http.Client, token, addr, slug, keyName, payload string) error {
 	// Check if transit path exists by trying to read the key. The mount
 	// step above mounted the transit engine AT <slug>/, so the transit
 	// API is /<mount>/keys/:name — there is no nested /transit/ segment
 	// (TKT-089: the extra segment routed nowhere, so GET 404 was misread
 	// as "key absent" and the create POST 404d next).
-	checkURL := fmt.Sprintf("%s/v1/%s/keys/%s", addr, slug, slug)
+	checkURL := fmt.Sprintf("%s/v1/%s/keys/%s", addr, slug, keyName)
 	req, err := http.NewRequest("GET", checkURL, nil)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("X-Vault-Token", openbaoToken)
+	req.Header.Set("X-Vault-Token", token)
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -598,12 +637,20 @@ func provisionOpenBaoTransit(addr, slug string) error {
 
 	// Create the transit key: same /<mount>/keys/:name shape as the
 	// check (no nested /transit/ segment — see above).
-	createURL := fmt.Sprintf("%s/v1/%s/keys/%s", addr, slug, slug)
-	createReq, err := http.NewRequest("POST", createURL, nil)
+	createURL := fmt.Sprintf("%s/v1/%s/keys/%s", addr, slug, keyName)
+	var createReq *http.Request
+	if payload == "" {
+		createReq, err = http.NewRequest("POST", createURL, nil)
+	} else {
+		createReq, err = http.NewRequest("POST", createURL, strings.NewReader(payload))
+	}
 	if err != nil {
 		return err
 	}
-	createReq.Header.Set("X-Vault-Token", openbaoToken)
+	createReq.Header.Set("X-Vault-Token", token)
+	if payload != "" {
+		createReq.Header.Set("Content-Type", "application/json")
+	}
 
 	createResp, err := client.Do(createReq)
 	if err != nil {

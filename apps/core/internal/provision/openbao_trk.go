@@ -30,7 +30,16 @@ var _ transitClient = (*openbao.TransitClient)(nil)
 //  3. Ensure per-purpose KEK keys at /v1/<slug>/keys/<slug>-<purpose>.
 //
 // Slug was already validated by the caller; token comes from OPENBAO_TOKEN.
+// The ValidateSlug guard below is defense in depth for direct callers
+// (RunStep/Provision both validate first): an empty slug must fail before
+// any Transit call, never create a key under a malformed name.
 func provisionOpenBaoTransitWithClient(client transitClient, addr, slug string) error {
+	if client == nil {
+		return fmt.Errorf("transit client is nil")
+	}
+	if err := ValidateSlug(slug); err != nil {
+		return fmt.Errorf("invalid slug: %w", err)
+	}
 	// Step 1: Mount transit engine + generate TRK.
 	// GenerateTRK mounts the transit engine if sysMount is non-nil.
 	if err := client.GenerateTRK(slug); err != nil {
@@ -66,8 +75,16 @@ type ProvisionOpenBaoResult struct {
 }
 
 // TRKExists reports whether a TRK already exists for the given slug. Useful
-// for idempotency checks and "is provisioned?" probes.
+// for idempotency checks and "is provisioned?" probes. Nil clients and
+// invalid (including empty) slugs report false without touching the network —
+// an empty slug must never reach Transit.
 func TRKExists(client *openbao.TransitClient, slug string) bool {
+	if client == nil {
+		return false
+	}
+	if err := ValidateSlug(slug); err != nil {
+		return false
+	}
 	info, err := client.ReadTRK(slug)
 	return err == nil && info != nil
 }

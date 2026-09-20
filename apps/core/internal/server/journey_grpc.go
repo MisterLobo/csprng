@@ -87,12 +87,22 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config) *j
 	// TKT-124: wire TRK generation into the tenant provision journey.
 	// When openBaoClient is set, the provisioner uses the OpenBao SDK
 	// path (provisionOpenBaoTransitWithClient) which mounts the transit
-	// engine, generates the TRK, and derives per-purpose KEKs. Without
-	// this, the provisioner falls back to the legacy HTTP path and TRK
-	// generation never runs during onboarding.
+	// engine, generates the TRK, and ensures per-purpose KEKs
+	// (identity/storage/audit/booking).
+	//
+	// Fallback safety (TKT-124 close): if the SDK client fails to build
+	// (bad OPENBAO_CACERT, etc.) onboarding continues on the legacy HTTP
+	// path instead of failing closed. That path is key-equivalent — it
+	// mounts, generates the TRK, AND ensures the same four per-purpose
+	// KEKs — so warn-only fallback cannot yield a keyless tenant; any
+	// purpose-key failure aborts Provision before the tenants-row step,
+	// so no tenant onboards without purpose keys on either path. Slug
+	// validation happens in Provision/RunStep (spec.Validate) before any
+	// Transit call, and both Transit entry points re-validate
+	// defensively, so an empty slug can never reach Transit from here.
 	trkClient, err := provision.NewOpenBaoTransitClient(cfg.OpenBaoAddr, 30*time.Second)
 	if err != nil {
-		authLogWarn("journey: failed to build openbao transit client, falling back to legacy HTTP path", zap.Error(err))
+		authLogWarn("journey: failed to build openbao transit client, falling back to legacy HTTP path (key-equivalent: TRK + per-purpose KEKs still ensured)", zap.Error(err))
 	} else {
 		provisioner.SetOpenBaoClient(trkClient)
 	}
