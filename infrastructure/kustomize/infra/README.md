@@ -81,7 +81,7 @@ Per-service survival (TKT-071 inventory):
 | seaweedfs     | 3× PVCs (`data/`, master/volume/filer)   | Yes                   | Yes                   | Were `emptyDir`s; now PVC-backed            |
 | valkey        | PVC `valkey-data` 1Gi (`data/`, `/data`) | Yes                   | Yes                   | `dir /data` + `appendonly yes`; AOF replays |
 | temporal      | None (stateless; state in postgres)      | Yes                   | Yes                   | Via `postgres-data`                         |
-| openbao       | PVC `openbao-data` 1Gi (`data/`)         | Yes                   | Yes                   | Raft + key file share fate; unseal at start |
+| openbao       | PVC `openbao-data` 10Gi (`data/`)        | Yes                   | Yes                   | Raft + key file share fate; unseal at start |
 | observability | `emptyDir` (opt-in stack)                | No                    | No                    | Excluded, documented ephemeral (see below)  |
 
 OpenBao init-once (TKT-072, file custody, sidecar-owned loop):
