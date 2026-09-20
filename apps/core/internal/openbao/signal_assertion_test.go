@@ -32,6 +32,12 @@ func TestEnsureSignalAssertionKeyFreshCreate(t *testing.T) {
 	if f.signalKeyParams["exportable"] != true {
 		t.Errorf("create exportable = %v, want true", f.signalKeyParams["exportable"])
 	}
+	// Live-boot regression guard (TKT-138 fix): omitting key_size
+	// makes the server reject create with 500 invalid-key-size for
+	// HMAC keys. Pin the exact payload field, in bytes.
+	if f.signalKeyParams["key_size"] != SignalAssertionKeySize {
+		t.Errorf("create key_size = %v, want %d", f.signalKeyParams["key_size"], SignalAssertionKeySize)
+	}
 }
 
 func TestEnsureSignalAssertionKeyAlreadyExists(t *testing.T) {

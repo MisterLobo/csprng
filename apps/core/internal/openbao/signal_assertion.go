@@ -21,7 +21,9 @@ import (
 //   - Mount: transit/ (already exists — sidecar enables it; the ensure
 //     below is key-create-only and never touches sys mounts).
 //   - Key: signal-assertion, type hmac, exportable (Signal needs raw
-//     bytes for local HMAC), default 32B size.
+//     bytes for local HMAC), explicit key_size 32B (omitting it makes
+//     the server reject create with 500 invalid-key-size — live
+//     boot evidence, TKT-138 fix).
 //   - Export read-back (latest version): transit/export/hmac-key/signal-assertion.
 //
 // Exportable HMAC key is the security-critical tradeoff (see ticket):
@@ -34,8 +36,13 @@ const (
 	SignalAssertionMount = "transit"
 	// SignalAssertionKeyName is the Transit key name for Signal assertions.
 	SignalAssertionKeyName = "signal-assertion"
-	// SignalAssertionKeySize is the expected raw key size in bytes
-	// (Transit HMAC default, matching Signal's 32-byte gate).
+	// SignalAssertionKeySize is the HMAC key size in BYTES (not bits):
+	// 32. It is sent as key_size on create — omitting it makes the
+	// server validate a 0-byte size and reject with 500 "invalid key
+	// size for HMAC key, must be between 32 and 512 bytes" (live boot
+	// evidence, TKT-138 fix) — and it is enforced again on export
+	// read-back. 32 matches Signal's 32-byte assertion-key gate and
+	// sits at the low end of the server's [32,512]-byte valid range.
 	SignalAssertionKeySize = 32
 )
 
@@ -63,6 +70,10 @@ func (c *TransitClient) EnsureSignalAssertionKey() error {
 	_, err := c.logical.Write(signalAssertionKeyPath(), map[string]interface{}{
 		"type":       "hmac",
 		"exportable": true,
+		// key_size is REQUIRED (bytes, not bits): without it the
+		// server rejects create with 500 invalid-key-size for HMAC
+		// keys (live boot evidence, TKT-138 fix).
+		"key_size": SignalAssertionKeySize,
 	})
 	if err != nil && !signalKeyExistsError(err) {
 		return fmt.Errorf("ensure signal assertion key: %w", err)
