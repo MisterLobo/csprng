@@ -49,10 +49,11 @@ Related: TKT-072 (openbao init-once, PVC in data/), TKT-071 rule (PVCs live outs
 
 ## Acceptance criteria
 
-- [ ] `infrastructure/kustomize/data/openbao-pvc.yaml` requests `10Gi`
-- [ ] `kubectl apply --dry-run=server -k infrastructure/kustomize/data` succeeds with no Forbidden error
-- [ ] Live `openbao-data` PVC remains Bound, 10Gi, data intact (no delete/recreate)
-- [ ] `go vet ./...` N/A (infra-only change); static gate is `kubectl kustomize` clean
+- [x] `infrastructure/kustomize/data/openbao-pvc.yaml` requests `10Gi`
+- [x] `kubectl apply --dry-run=server -k infrastructure/kustomize/data` succeeds with no Forbidden error
+- [x] Live `openbao-data` PVC remains Bound, 10Gi, data intact (no delete/recreate)
+- [x] Live `kubectl apply -k infrastructure/kustomize/data` succeeds (all 8 PVCs `unchanged`)
+- [x] `go vet ./...` N/A (infra-only change); static gate is `kubectl kustomize` clean
 
 ## Verification
 
