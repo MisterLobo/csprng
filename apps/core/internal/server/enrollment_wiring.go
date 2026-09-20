@@ -96,6 +96,30 @@ type EnrollmentWiring struct {
 // deployment state (safe to serve legacy); a Transit that dies mid-write
 // is an outage during a tagged write (must never land a row without its
 // tag).
+func newEmailEncryptor() authz.EmailEncryptor {
+	cfg := openbao.TransitClientConfig{
+		Addr:       strings.TrimSpace(config.GetEnv("OPENBAO_ADDR", "")),
+		Token:      strings.TrimSpace(config.GetEnv("OPENBAO_TOKEN", "")),
+		CACertPath: strings.TrimSpace(config.GetEnv("OPENBAO_CACERT", "")),
+		Timeout:    10 * time.Second,
+	}
+	client, err := openbao.NewTransitClient(cfg)
+	if err != nil {
+		authLogWarn("enrollment wiring: EmailEncryptor unavailable, encrypted_email dual-write OFF",
+			zap.Error(err))
+		return nil
+	}
+	return &emailEncryptorImpl{client: client}
+}
+
+type emailEncryptorImpl struct {
+	client *openbao.TransitClient
+}
+
+func (e *emailEncryptorImpl) EncryptEmail(ctx context.Context, email string) (string, error) {
+	return e.client.EncryptEmail([]byte(email))
+}
+
 func newBlindIndexer() authz.BlindIndexer {
 	svc, err := openbao.NewBlindIndexService()
 	if err != nil {
@@ -114,6 +138,7 @@ func newEnrollmentWiring(db *bun.DB, store authz.OpaqueRecordStore, repo authz.M
 		return nil
 	}
 	blind := newBlindIndexer()
+	encrypt := newEmailEncryptor()
 	return &EnrollmentWiring{
 		Deps: authz.EnrollmentDeps{
 			Users:   authz.NewBunUserDirectory(db),
@@ -126,6 +151,7 @@ func newEnrollmentWiring(db *bun.DB, store authz.OpaqueRecordStore, repo authz.M
 			// keeps natural replay (PutRecord carries no idempotency key on
 			// the wire — metadata may supply one per-call when forwarded).
 			BlindIndex: blind,
+			Encryptor:  encrypt,
 		},
 		DefaultAppSlug: defaultSlug,
 		BlindIndex:     blind,

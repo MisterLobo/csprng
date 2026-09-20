@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/csprng/core/internal/db"
 	"github.com/csprng/core/internal/models"
 	"github.com/csprng/core/internal/resilience"
 	"github.com/google/uuid"
@@ -126,9 +127,15 @@ func (r *BunOpaqueRecordRepository) GetRecord(ctx context.Context, sub string) (
 	if sub == "" || len(sub) > MaxSubLen {
 		return OpaqueRecord{}, ErrInvalidSub
 	}
+	// TKT-129: the SELECT touches public.opaque_records
+	// (RLS-protected) — RLS wrapper, fail-closed without scope.
+	// The retry wraps the whole RLS tx (fresh tx per attempt);
+	// see GetMemberships in bun_repo.go for the rationale.
 	return recordRetry(ctx, func() (OpaqueRecord, error) {
 		var row models.OpaqueRecord
-		if err := r.DB.NewRaw(selectOpaqueRecordSQL, sub).Scan(ctx, &row); err != nil {
+		if err := db.RunInTxWithRLS(ctx, r.DB, nil, func(ctx context.Context, tx bun.Tx) error {
+			return tx.NewRaw(selectOpaqueRecordSQL, sub).Scan(ctx, &row)
+		}); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return OpaqueRecord{}, ErrRecordNotFound
 			}
@@ -153,9 +160,13 @@ func (r *BunOpaqueRecordRepository) PutRecord(ctx context.Context, rec OpaqueRec
 		return fmt.Errorf("%w: empty record bytes", ErrInvalidSub)
 	}
 	dto := recordFromDomain(rec)
+	// TKT-129: the upsert touches public.opaque_records
+	// (RLS-protected) — RLS wrapper, fail-closed without scope.
 	_, err := recordRetry(ctx, func() (models.OpaqueRecord, error) {
 		var out models.OpaqueRecord
-		if err := r.DB.NewRaw(upsertOpaqueRecordSQL, dto.Sub, recordTenantOrNil(dto.TenantID), recordUserOrNil(dto.UserID), dto.Record).Scan(ctx, &out); err != nil {
+		if err := db.RunInTxWithRLS(ctx, r.DB, nil, func(ctx context.Context, tx bun.Tx) error {
+			return tx.NewRaw(upsertOpaqueRecordSQL, dto.Sub, recordTenantOrNil(dto.TenantID), recordUserOrNil(dto.UserID), dto.Record).Scan(ctx, &out)
+		}); err != nil {
 			return models.OpaqueRecord{}, fmt.Errorf("authz: put opaque record: %w", err)
 		}
 		return out, nil
@@ -176,9 +187,13 @@ func (r *BunOpaqueRecordRepository) GetRecordsByUserID(ctx context.Context, uid 
 	if uid == uuid.Nil {
 		return nil, ErrInvalidSub
 	}
+	// TKT-129: the SELECT touches public.opaque_records
+	// (RLS-protected) — RLS wrapper, fail-closed without scope.
 	return recordRetry(ctx, func() ([]OpaqueRecord, error) {
 		var rows []models.OpaqueRecord
-		if err := r.DB.NewRaw(selectOpaqueRecordsByUserSQL, uid).Scan(ctx, &rows); err != nil {
+		if err := db.RunInTxWithRLS(ctx, r.DB, nil, func(ctx context.Context, tx bun.Tx) error {
+			return tx.NewRaw(selectOpaqueRecordsByUserSQL, uid).Scan(ctx, &rows)
+		}); err != nil {
 			return nil, fmt.Errorf("authz: get opaque records by user: %w", err)
 		}
 		out := make([]OpaqueRecord, 0, len(rows))

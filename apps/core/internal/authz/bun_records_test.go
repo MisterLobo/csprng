@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/csprng/core/internal/db"
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
@@ -87,7 +88,8 @@ func TestBunRecordSQLMatchesMigration(t *testing.T) {
 // GetMembership) without a live Postgres.
 func TestBunRecordGetNotFound(t *testing.T) {
 	repo := NewBunOpaqueRecordRepository(fakeRecordDB(t))
-	if _, err := repo.GetRecord(context.Background(), "no-such-sub"); !errors.Is(err, ErrRecordNotFound) {
+	ctx := db.WithTenantContext(context.Background(), uuid.New(), false)
+	if _, err := repo.GetRecord(ctx, "no-such-sub"); !errors.Is(err, ErrRecordNotFound) {
 		t.Errorf("want ErrRecordNotFound, got %v", err)
 	}
 }

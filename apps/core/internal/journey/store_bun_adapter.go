@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/csprng/core/internal/db"
 	"github.com/csprng/core/internal/models"
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
@@ -26,9 +27,21 @@ func NewBunTenantStore(db *bun.DB) *BunTenantStore {
 	return &BunTenantStore{db: db}
 }
 
+// tenantIDToUUID converts a Tenant's string ID to uuid.UUID. When the
+// string is already a UUID, it parses directly; otherwise it generates
+// a deterministic UUID v5 from the string (namespace=name, data=id),
+// so non-UUID test identifiers like "test-integ-001" round-trip
+// through the UUID-valued DB column without collision.
+func tenantIDToUUID(id string) uuid.UUID {
+	if u, err := uuid.Parse(id); err == nil {
+		return u
+	}
+	return uuid.NewSHA1(uuid.Nil, []byte(id))
+}
+
 func toDBTenant(t *Tenant) *models.TenantBun {
 	return &models.TenantBun{
-		ID:         uuid.MustParse(t.ID),
+		ID:         tenantIDToUUID(t.ID),
 		Subdomain:  t.Subdomain,
 		Slug:       t.Slug,
 		Name:       t.Name,
@@ -64,7 +77,9 @@ func fromDBTenant(dbT *models.TenantBun) *Tenant {
 
 func (s *BunTenantStore) FindBySlug(ctx context.Context, slug string) (*Tenant, error) {
 	dbT := new(models.TenantBun)
-	err := s.db.NewSelect().Table("public.tenants").Model(dbT).Where("slug = ?", slug).Scan(ctx, dbT)
+	// Use tenant_bun alias to avoid ambiguous column references when
+	// bun auto-joins the model's table with the explicit Table() target.
+	err := s.db.NewSelect().Table("public.tenants").Model(dbT).Where("tenant_bun.slug = ?", slug).Scan(ctx, dbT)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrTenantNotFound
 	}
@@ -75,22 +90,23 @@ func (s *BunTenantStore) FindBySlug(ctx context.Context, slug string) (*Tenant, 
 }
 
 func (s *BunTenantStore) FindByID(ctx context.Context, id string) (*Tenant, error) {
-	t := new(Tenant)
-	err := s.db.NewSelect().Table("public.tenants").Where("id = ?", id).Scan(ctx, t)
+	dbT := new(models.TenantBun)
+	err := s.db.NewSelect().Table("public.tenants").Model(dbT).Where("tenant_bun.id = ?", tenantIDToUUID(id)).Scan(ctx, dbT)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrTenantNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	return t, nil
+	return fromDBTenant(dbT), nil
 }
 
 func (s *BunTenantStore) Insert(ctx context.Context, t *Tenant) error {
 	if t == nil {
 		return fmt.Errorf("bun adapter: tenant model is nil")
 	}
-	r, err := s.db.NewInsert().Model(t).Exec(ctx)
+	dbT := toDBTenant(t)
+	r, err := s.db.NewInsert().Model(dbT).Exec(ctx)
 	if err != nil {
 		fmt.Printf("[DEBUG] NewInsert failed: %v\n", err)
 		msg := err.Error()
@@ -111,7 +127,8 @@ func (s *BunTenantStore) Insert(ctx context.Context, t *Tenant) error {
 }
 
 func (s *BunTenantStore) Update(ctx context.Context, t *Tenant) error {
-	res, err := s.db.NewUpdate().Table("public.tenants").Model(t).WherePK().Exec(ctx)
+	dbT := toDBTenant(t)
+	res, err := s.db.NewUpdate().Model(dbT).WherePK().Exec(ctx)
 	if err != nil {
 		return err
 	}
@@ -124,7 +141,7 @@ func (s *BunTenantStore) Update(ctx context.Context, t *Tenant) error {
 
 func (s *BunTenantStore) ListWizardStale(ctx context.Context, cutoff time.Time) ([]*Tenant, error) {
 	var list []*Tenant
-	err := s.db.NewSelect().Table("public.tenants").Where("status = ?", StatusWizardInProgress).Where("created_at < ?", cutoff).Scan(ctx, &list)
+	err := s.db.NewSelect().Table("public.tenants").Where("tenant_bun.status = ?", StatusWizardInProgress).Where("tenant_bun.created_at < ?", cutoff).Scan(ctx, &list)
 	if err != nil {
 		return nil, err
 	}
@@ -139,15 +156,64 @@ func NewBunInvitationStore(db *bun.DB) *BunInvitationStore {
 }
 
 func (s *BunInvitationStore) Insert(ctx context.Context, inv *Invitation) error {
-	_, err := s.db.NewInsert().Table("public.invitations").Model(inv).Exec(ctx)
-	return err
+	// TKT-129: public.invitations is RLS-protected — the INSERT runs
+	// inside RunInTxWithRLS (RLS context first-in-tx, fail-closed
+	// with ErrNoRLSTenantContext when ctx carries no tenant scope).
+	dbInv := &models.InvitationBun{
+		ID:        inv.ID,
+		TenantID:  inv.TenantID,
+		Email:     inv.Email,
+		Role:      inv.Role,
+		Token:     inv.Token,
+		ExpiresAt: inv.ExpiresAt,
+		CreatedAt: inv.CreatedAt,
+	}
+	return db.RunInTxWithRLS(ctx, s.db, nil, func(ctx context.Context, tx bun.Tx) error {
+		_, err := tx.NewInsert().Model(dbInv).Exec(ctx)
+		return err
+	})
+}
+
+func (s *BunInvitationStore) FindEncryptedEmail(ctx context.Context, id string) ([]byte, error) {
+	var dbInv models.InvitationBun
+	err := db.RunInTxWithRLS(ctx, s.db, nil, func(ctx context.Context, tx bun.Tx) error {
+		return tx.NewSelect().Model(&dbInv).
+			Where("id = ?", id).
+			Scan(ctx)
+	})
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return dbInv.EncryptedEmail, nil
 }
 
 func (s *BunInvitationStore) ListByTenant(ctx context.Context, tenantID string) ([]*Invitation, error) {
-	var list []*Invitation
-	err := s.db.NewSelect().Table("public.invitations").Model(&list).Where("tenant_id = ?", tenantID).Order("created_at DESC").Scan(ctx)
-	if err != nil {
+	// TKT-129: public.invitations is RLS-protected — same wrapper as
+	// Insert; the app-level tenant_id filter stays as defense in
+	// depth under the RLS policy.
+	var dbList []*models.InvitationBun
+	if err := db.RunInTxWithRLS(ctx, s.db, nil, func(ctx context.Context, tx bun.Tx) error {
+		return tx.NewSelect().Model(&dbList).
+			Where("tenant_id = ?", tenantID).
+			Order("created_at DESC").
+			Scan(ctx)
+	}); err != nil {
 		return nil, err
+	}
+	list := make([]*Invitation, len(dbList))
+	for i, dbInv := range dbList {
+		list[i] = &Invitation{
+			ID:        dbInv.ID,
+			TenantID:  dbInv.TenantID,
+			Email:     dbInv.Email,
+			Role:      dbInv.Role,
+			Token:     dbInv.Token,
+			ExpiresAt: dbInv.ExpiresAt,
+			CreatedAt: dbInv.CreatedAt,
+		}
 	}
 	return list, nil
 }
@@ -161,7 +227,11 @@ func NewBunIdempotencyStore(db *bun.DB) *BunIdempotencyStore {
 
 func (s *BunIdempotencyStore) Load(ctx context.Context, op, key string) (*IdempotentRecord, error) {
 	rec := new(IdempotentRecord)
-	err := s.db.NewSelect().Table("public.idempotency_records").Model(rec).Where("op = ? AND key = ?", op, key).Scan(ctx)
+	// IdempotentRecord has bun.BaseModel with table:public.idempotency_records.
+	// Use Model() only (the model carries the table tag) — combining
+	// .Table() with .Model() creates a self-join that makes column
+	// references ambiguous.
+	err := s.db.NewSelect().Model(rec).Where("op = ? AND key = ?", op, key).Scan(ctx, rec)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil // first-time: no record
 	}
@@ -172,7 +242,8 @@ func (s *BunIdempotencyStore) Load(ctx context.Context, op, key string) (*Idempo
 }
 
 func (s *BunIdempotencyStore) Save(ctx context.Context, rec *IdempotentRecord) error {
-	_, err := s.db.NewInsert().Table("public.idempotency_records").Model(rec).On("CONFLICT DO NOTHING").Exec(ctx)
+	// Use the model's table tag directly; no Table() call (ambiguous self-join).
+	_, err := s.db.NewInsert().Model(rec).On("CONFLICT DO NOTHING").Exec(ctx)
 	return err
 }
 

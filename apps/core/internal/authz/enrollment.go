@@ -422,6 +422,33 @@ func (d *InMemoryUserDirectory) SetEmailLookup(_ context.Context, userID uuid.UU
 	return fmt.Errorf("%w: unknown user for email_lookup fill", ErrEnrollmentUnavailable)
 }
 
+// SetEncryptedEmail implements EncryptedEmailWriter: stores the L3
+// AES-GCM ciphertext on the row for userID. Fail-closed: empty
+// ciphertext is never written (encrypt failure must abort, not
+// leave an empty column).
+func (d *InMemoryUserDirectory) SetEncryptedEmail(_ context.Context, userID uuid.UUID, ciphertext string) error {
+	if d == nil {
+		return fmt.Errorf("%w: no user directory", ErrEnrollmentUnavailable)
+	}
+	if userID == uuid.Nil || ciphertext == "" {
+		return fmt.Errorf("%w: SetEncryptedEmail requires a user id and non-empty ciphertext", ErrEnrollmentInvalid)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for email, u := range d.users {
+		if u.ID == userID {
+			u.EncryptedEmail = ciphertext
+			d.users[email] = u
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: unknown user for encrypted_email fill", ErrEnrollmentUnavailable)
+}
+
+// Compile-time conformance: the in-memory directory persists the
+// TKT-128 dual-write ciphertext (EncryptedEmailWriter seam).
+var _ EncryptedEmailWriter = (*InMemoryUserDirectory)(nil)
+
 // Compile-time conformance: the in-memory directory persists the
 // TKT-127 dual-write tag (UserLookupWriter seam, see pii.go).
 var _ UserLookupWriter = (*InMemoryUserDirectory)(nil)
@@ -684,7 +711,9 @@ type EnrollmentDeps struct {
 	StatusHook  MembershipStatusHook
 	Idempotency EnrollmentIdempotency
 	Now         func() time.Time
-	BlindIndex  BlindIndexer
+	BlindIndex        BlindIndexer
+	EncryptedWriter EncryptedEmailWriter // TKT-128: L3 AES-GCM ciphertext dual-write
+	Encryptor      EmailEncryptor      // TKT-128: L3 AES-GCM encryption (SMTP-boundary-only)
 }
 
 func (d EnrollmentDeps) clock() time.Time {
@@ -966,6 +995,34 @@ func Enroll(ctx context.Context, deps EnrollmentDeps, req EnrollmentRequest) (*E
 		}
 		if err := writer.SetEmailLookup(ctx, uid, blindTag); err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrEnrollmentUnavailable, err)
+		}
+	}
+
+	// ---- 5c. TKT-128 dual-write ciphertext fill. ----
+	// Fail-closed: encrypt failure aborts the enrollment (never a
+	// row with empty ciphertext); DB write failure logs the error
+	// but still aborts so the caller knows the write did not converge.
+	// The encryptor is separate from the blind-index service (L3 key
+	// `pii-email`, separate rotation/audit); a nil encryptor selects
+	// legacy plaintext-only behavior byte-for-byte.
+	if deps.Encryptor != nil {
+		ciphertext, err := deps.Encryptor.EncryptEmail(ctx, email)
+		if err != nil {
+			return nil, fmt.Errorf("%w: encrypted_email encrypt: %v", ErrEnrollmentUnavailable, err)
+		}
+		if ciphertext == "" {
+			return nil, fmt.Errorf("%w: encrypted_email empty ciphertext", ErrEnrollmentUnavailable)
+		}
+		if writer, ok := deps.Users.(EncryptedEmailWriter); ok {
+			if err := writer.SetEncryptedEmail(ctx, uid, ciphertext); err != nil {
+				return nil, fmt.Errorf("%w: encrypted_email write: %v", ErrEnrollmentUnavailable, err)
+			}
+		} else if deps.EncryptedWriter != nil {
+			if err := deps.EncryptedWriter.SetEncryptedEmail(ctx, uid, ciphertext); err != nil {
+				return nil, fmt.Errorf("%w: encrypted_email write: %v", ErrEnrollmentUnavailable, err)
+			}
+		} else {
+			return nil, fmt.Errorf("%w: user directory lacks encrypted_email fill", ErrEnrollmentUnavailable)
 		}
 	}
 

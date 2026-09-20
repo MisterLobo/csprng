@@ -68,8 +68,9 @@ type Invitation struct {
 	TenantID  string
 	Email     string
 	Role      string
-	Token     string
-	ExpiresAt time.Time
+	Token         string
+	EncryptedEmail []byte    // TKT-128 L3 AES-GCM ciphertext; nil before backfill
+	ExpiresAt    time.Time
 	CreatedAt time.Time
 	// AcceptedAt is nil until TKT-050's accept flow consumes the token.
 	AcceptedAt *time.Time

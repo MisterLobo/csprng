@@ -474,7 +474,12 @@ func TestJourneyNilServiceUnavailable(t *testing.T) {
 }
 
 func TestJourneyNewServiceStackRegisters(t *testing.T) {
-	svc := newJourneyService(authz.NewBootstrapRegistry(), config.LoadConfig())
+	// Force memstore: empty DatabaseURL makes openDB fail, newJourneyService
+	// falls back to in-memory stores (hermetic — no duplicate-key from
+	// prior DB-backed test runs).
+	cfg := config.LoadConfig()
+	cfg.DatabaseURL = ""
+	svc := newJourneyService(authz.NewBootstrapRegistry(), cfg)
 	require.NotNil(t, svc.Tenants)
 	require.NotNil(t, svc.Invitations)
 	require.NotNil(t, svc.Idem)

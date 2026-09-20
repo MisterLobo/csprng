@@ -122,6 +122,19 @@ func (m *MemInvitationStore) Insert(_ context.Context, inv *Invitation) error {
 	return nil
 }
 
+func (m *MemInvitationStore) FindEncryptedEmail(_ context.Context, id string) ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, invs := range m.rows {
+		for _, inv := range invs {
+			if inv.ID == id {
+				return inv.EncryptedEmail, nil
+			}
+		}
+	}
+	return nil, nil
+}
+
 // ListByTenant implements InvitationStore (newest first).
 func (m *MemInvitationStore) ListByTenant(_ context.Context, tenantID string) ([]*Invitation, error) {
 	m.mu.Lock()

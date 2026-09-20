@@ -8,8 +8,8 @@ import (
 
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/config"
-	"github.com/google/uuid"
 	signalv1 "github.com/csprng/core/internal/grpc/pb/csprng/signal/v1"
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -208,6 +208,7 @@ func (r *RecordGRPCServer) GetRecord(ctx context.Context, req *signalv1.GetRecor
 
 	res, err := authz.ResolveRecord(ctx, sub, svc.Store, svc.Repo)
 	if err != nil {
+		authLogInfo("err", zap.String("error", err.Error()))
 		authLogWarn("record grpc getrecord: store unavailable",
 			zap.String("sub_fingerprint", fp),
 			zap.String("outcome", "unavailable"))

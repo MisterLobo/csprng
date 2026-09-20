@@ -24,6 +24,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/csprng/core/internal/authz"
+	"github.com/csprng/core/internal/openbao"
 )
 
 // DefaultReservationTTL is the frozen slug-reservation TTL (ADR-011
@@ -117,6 +118,26 @@ type Service struct {
 	// fake (send-once / replay-skip assertions) or
 	// SilentEmailSender (suite-output hygiene).
 	Mail EmailSender
+}
+
+// decryptEmail resolves ciphertext through the L3 `pii-email` Transit
+// key at the SMTP boundary only. Plaintext is never cached or logged.
+func (s *Service) decryptEmail(ctx context.Context, ciphertext string) (string, error) {
+	cfg := openbao.TransitClientConfig{
+		Addr:       os.Getenv("OPENBAO_ADDR"),
+		Token:      os.Getenv("OPENBAO_TOKEN"),
+		CACertPath: os.Getenv("OPENBAO_CACERT"),
+		Timeout:    10 * time.Second,
+	}
+	client, err := openbao.NewTransitClient(cfg)
+	if err != nil {
+		return "", fmt.Errorf("decryptEmail: build transit client: %w", err)
+	}
+	pt, err := client.DecryptEmail(ciphertext)
+	if err != nil {
+		return "", fmt.Errorf("decryptEmail: %w", err)
+	}
+	return string(pt), nil
 }
 
 func (s *Service) clock() time.Time { return s.Cfg.now() }
@@ -713,8 +734,27 @@ func (s *Service) CreateInvitation(ctx context.Context, sess *authz.BootstrapSes
 	body := "You have been invited to join " + t.Slug + " as " + inv.Role + ".\n\n" +
 		"Accept your invitation:\n" + acceptURL + "\n\n" +
 		"This link expires on " + inv.ExpiresAt.UTC().Format(time.RFC3339) + ".\n"
-	if err := s.mailer().Send(ctx, inv.Email, subject, body); err != nil {
-		fmt.Fprintf(os.Stderr, "[invite-email] send failed (invite %s): %v\n", inv.ID, err)
+
+	// TKT-128 SMTP boundary: resolve recipient ONLY via encrypted_email
+	// + DecryptEmail. Plaintext email must not be cached or logged.
+	cipher, err := s.Invitations.FindEncryptedEmail(ctx, inv.ID)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "[invite-email] lookup encrypted_email failed (invite %s): %v\n", inv.ID, err)
+	} else if len(cipher) == 0 {
+		// Fail-closed: row not yet backfilled; do not send rather than
+		// fall back to plaintext. The invitation row remains the source
+		// of truth; delivery will converge once the backfill completes.
+		fmt.Fprintf(os.Stderr, "[invite-email] skip send: encrypted_email NULL for invite %s (backfill pending)\n", inv.ID)
+	} else {
+		// Decrypt at the SMTP boundary only; no plaintext retention.
+		decrypted, decErr := s.decryptEmail(ctx, string(cipher))
+		if decErr != nil {
+			fmt.Fprintf(os.Stderr, "[invite-email] decrypt failed (invite %s): %v\n", inv.ID, decErr)
+		} else {
+			if err := s.mailer().Send(ctx, decrypted, subject, body); err != nil {
+				fmt.Fprintf(os.Stderr, "[invite-email] send failed (invite %s): %v\n", inv.ID, err)
+			}
+		}
 	}
 	out := CreateInvitationResponse{Invitation: inv.View(now)}
 	s.storeOutcome(ctx, op, idemKey, 201, out)

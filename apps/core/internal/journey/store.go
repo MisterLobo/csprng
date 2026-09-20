@@ -44,6 +44,11 @@ type InvitationStore interface {
 	// Insert creates a pending invitation. The Token field must be
 	// populated by the caller (the Service mints it).
 	Insert(ctx context.Context, inv *Invitation) error
+	// FindEncryptedEmail returns the L3 AES-GCM ciphertext for the
+	// invitation row identified by id. NULL/empty result means the
+	// row has not yet been backfilled (encrypted_email IS NULL).
+	FindEncryptedEmail(ctx context.Context, id string) ([]byte, error)
+
 	// ListByTenant returns every invitation for the tenant id,
 	// newest first.
 	ListByTenant(ctx context.Context, tenantID string) ([]*Invitation, error)

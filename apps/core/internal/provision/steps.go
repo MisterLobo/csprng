@@ -82,6 +82,12 @@ func (p *DefaultProvisioner) RunStep(ctx context.Context, step StepName, slug st
 		}
 		return nil
 	case StepOpenBaoPath:
+		if p.openBaoClient != nil {
+			if err := provisionOpenBaoTransitWithClient(p.openBaoClient, p.openBaoAddr, slug); err != nil {
+				return fmt.Errorf("openbao: %w", err)
+			}
+			return nil
+		}
 		if err := p.openBao(p.openBaoAddr, slug); err != nil {
 			return fmt.Errorf("openbao: %w", err)
 		}

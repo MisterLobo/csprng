@@ -101,22 +101,25 @@ func TestHandleReadinessDegradedWithFakes(t *testing.T) {
 	require.Contains(t, got.Services["nats"].Error, "unavailable")
 }
 
-// TestDefaultCheckersNames pins the production probe set: four
-// checkers keyed exactly as the pre-Seam-1 services map.
+// TestDefaultCheckersNames pins the production probe set: six
+// checkers keyed exactly as the services map (TKT-127 added
+// temporal + seaweedfs).
 func TestDefaultCheckersNames(t *testing.T) {
 	cfg := &config.Config{
-		DatabaseURL: "postgres://localhost:5432/db",
-		NATSURL:     "nats://localhost:4222",
-		OpenBaoAddr: "http://localhost:8200",
-		ValkeyAddr:  "localhost:6379",
+		DatabaseURL:   "postgres://localhost:5432/db",
+		NATSURL:       "nats://localhost:4222",
+		OpenBaoAddr:   "http://localhost:8200",
+		ValkeyAddr:    "localhost:6379",
+		TemporalAddr:  "localhost:7233",
+		SeaweedFSAddr: "localhost:9333",
 	}
 	checkers := DefaultCheckers(cfg)
-	require.Len(t, checkers, 4)
+	require.Len(t, checkers, 6)
 	names := make([]string, 0, len(checkers))
 	for _, hc := range checkers {
 		names = append(names, hc.Name())
 	}
-	require.Equal(t, []string{"postgres", "nats", "openbao", "valkey"}, names)
+	require.Equal(t, []string{"postgres", "nats", "openbao", "valkey", "temporal", "seaweedfs"}, names)
 }
 
 // ---------------------------------------------------------------------------
@@ -168,8 +171,10 @@ func TestValkeyCheckerRefused(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestOpenBaoCheckerShapes(t *testing.T) {
-	healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, "/sys/health", r.URL.Path)
+	// OpenBaoChecker uses TLS (tlsEndpoint converts http:// to https://),
+	// so the test server must be a TLS server.
+	healthy := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/v1/sys/health", r.URL.Path)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer healthy.Close()
@@ -178,7 +183,7 @@ func TestOpenBaoCheckerShapes(t *testing.T) {
 	// Trailing-slash addr must not produce a doubled path.
 	require.NoError(t, OpenBaoChecker(healthy.URL+"/").Check(context.Background()))
 
-	sealed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	sealed := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	defer sealed.Close()

@@ -86,6 +86,16 @@ UPDATE public.users
 SET email_lookup = ?, updated_at = NOW()
 WHERE id = ?
 `
+
+	// updateEncryptedEmailSQL is the TKT-128 dual-write ciphertext
+	// fill: stores the L3 AES-GCM ciphertext on an existing users row.
+	// Empty ciphertext is never written (encrypt failure must abort,
+	// not leave a blank column — fail-closed).
+	updateEncryptedEmailSQL = `
+UPDATE public.users
+SET encrypted_email = ?, updated_at = NOW()
+WHERE id = ?
+`
 )
 
 // enrollmentActiveTenantStatus is the frozen servability gate for
@@ -204,6 +214,26 @@ func (d *BunUserDirectory) SetEmailLookup(ctx context.Context, userID uuid.UUID,
 	})
 	return err
 }
+
+func (d *BunUserDirectory) SetEncryptedEmail(ctx context.Context, userID uuid.UUID, ciphertext string) error {
+	if d == nil || d.DB == nil {
+		return fmt.Errorf("authz: BunUserDirectory has no *bun.DB")
+	}
+	if userID == uuid.Nil || ciphertext == "" {
+		return fmt.Errorf("authz: SetEncryptedEmail requires a user id and non-empty ciphertext")
+	}
+	_, err := recordRetry(ctx, func() (struct{}, error) {
+		if _, err := d.DB.NewRaw(updateEncryptedEmailSQL, ciphertext, userID).Exec(ctx); err != nil {
+			return struct{}{}, fmt.Errorf("authz: update user encrypted_email: %w", err)
+		}
+		return struct{}{}, nil
+	})
+	return err
+}
+
+// Compile-time conformance: the Bun directory persists the TKT-128
+// dual-write ciphertext (EncryptedEmailWriter seam).
+var _ EncryptedEmailWriter = (*BunUserDirectory)(nil)
 
 // BunTenantDirectory is the SQL-backed TenantDirectory.
 type BunTenantDirectory struct {

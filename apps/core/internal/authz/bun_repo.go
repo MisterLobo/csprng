@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
 
+	"github.com/csprng/core/internal/db"
 	"github.com/csprng/core/internal/models"
 	"github.com/csprng/core/internal/resilience"
 )
@@ -241,14 +242,23 @@ func (r *BunMembershipRepository) GetMemberships(ctx context.Context, userID uui
 	if r == nil || r.DB == nil {
 		return nil, fmt.Errorf("authz: BunMembershipRepository has no *bun.DB")
 	}
-	var rows []models.Membership
+	// TKT-129: the SELECT touches public.memberships (RLS-protected),
+	// so it runs inside RunInTxWithRLS — the wrapper sets
+	// app.current_tenant / app.is_b1_admin first-in-tx and fails
+	// closed with ErrNoRLSTenantContext when ctx carries no tenant
+	// scope. The resilience retry wraps the whole RLS tx (fresh tx
+	// per attempt) rather than retrying statements inside one tx,
+	// where a Postgres abort would poison every subsequent attempt.
 	result, err := resilience.Do(ctx, nil, &resilience.RetryConfig{
 		MaxAttempts:     4,
 		InitialInterval: 100 * time.Millisecond,
 		MaxInterval:     2 * time.Second,
 		Multiplier:      2.0,
 	}, func() ([]TenantMembership, error) {
-		if err := r.DB.NewRaw(selectMembershipsSQL, userID).Scan(ctx, &rows); err != nil {
+		var rows []models.Membership
+		if err := db.RunInTxWithRLS(ctx, r.DB, nil, func(ctx context.Context, tx bun.Tx) error {
+			return tx.NewRaw(selectMembershipsSQL, userID).Scan(ctx, &rows)
+		}); err != nil {
 			return nil, fmt.Errorf("authz: get memberships for user %s: %w", userID, err)
 		}
 		return membershipsToDomain(rows)
@@ -275,6 +285,7 @@ func (r *BunMembershipRepository) GetMembership(ctx context.Context, userID, ten
 	if !role.IsValid() {
 		return TenantMembership{}, fmt.Errorf("%w: %q", ErrInvalidRole, string(role))
 	}
+	// TKT-129: RLS wrapper — see GetMemberships for the rationale.
 	var row models.Membership
 	result, err := resilience.Do(ctx, nil, &resilience.RetryConfig{
 		MaxAttempts:     4,
@@ -282,8 +293,10 @@ func (r *BunMembershipRepository) GetMembership(ctx context.Context, userID, ten
 		MaxInterval:     2 * time.Second,
 		Multiplier:      2.0,
 	}, func() (TenantMembership, error) {
-		err := r.DB.NewRaw(selectMembershipSQL, userID, tenantID, string(role)).Scan(ctx, &row)
-		if err != nil {
+		row = models.Membership{}
+		if err := db.RunInTxWithRLS(ctx, r.DB, nil, func(ctx context.Context, tx bun.Tx) error {
+			return tx.NewRaw(selectMembershipSQL, userID, tenantID, string(role)).Scan(ctx, &row)
+		}); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return TenantMembership{}, ErrMembershipNotFound
 			}
@@ -476,8 +489,14 @@ func (r *BunMembershipRepository) AssignRole(ctx context.Context, userID, tenant
 	// the single-row GetMembership path can use the same
 	// RETURNING shape if it ever needs to round-trip in one
 	// statement.
-	_, err := r.DB.NewRaw(assignRoleSQL, userID, tenantID, string(role)).Exec(ctx)
-	if err != nil {
+	//
+	// TKT-129: the INSERT touches public.memberships
+	// (RLS-protected), so it runs inside RunInTxWithRLS — RLS
+	// context set first-in-tx, fail-closed without tenant scope.
+	if err := db.RunInTxWithRLS(ctx, r.DB, nil, func(ctx context.Context, tx bun.Tx) error {
+		_, err := tx.NewRaw(assignRoleSQL, userID, tenantID, string(role)).Exec(ctx)
+		return err
+	}); err != nil {
 		return fmt.Errorf("authz: assign role %s/%s/%s: %w", userID, tenantID, role, err)
 	}
 	return nil
@@ -501,8 +520,11 @@ func (r *BunMembershipRepository) RevokeRole(ctx context.Context, userID, tenant
 		return fmt.Errorf("%w: %q", ErrInvalidRole, string(role))
 	}
 	var row models.Membership
-	err := r.DB.NewRaw(revokeRoleSQL, userID, tenantID, string(role)).Scan(ctx, &row)
-	if err != nil {
+	// TKT-129: the UPDATE ... RETURNING touches public.memberships
+	// (RLS-protected) — RLS wrapper, fail-closed without scope.
+	if err := db.RunInTxWithRLS(ctx, r.DB, nil, func(ctx context.Context, tx bun.Tx) error {
+		return tx.NewRaw(revokeRoleSQL, userID, tenantID, string(role)).Scan(ctx, &row)
+	}); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrMembershipNotFound
 		}
@@ -552,10 +574,16 @@ func (r *BunMembershipRepository) CreateInvitation(ctx context.Context, inv Invi
 	}
 	dto := invitationFromDomain(inv)
 	var outRow models.Invitation
-	if err := r.DB.NewRaw(
-		insertInvitationSQL,
-		dto.ID, dto.TenantID, dto.Email, dto.Role, dto.Token, dto.ExpiresAt, dto.CreatedBy, dto.CreatedAt,
-	).Scan(ctx, &outRow); err != nil {
+	// TKT-129: the INSERT touches public.invitations (RLS-protected)
+	// — RLS wrapper, fail-closed without scope. Pure computation
+	// (UUID/token/created_at minting, DTO conversion) stays outside
+	// the tx; only the statement runs inside.
+	if err := db.RunInTxWithRLS(ctx, r.DB, nil, func(ctx context.Context, tx bun.Tx) error {
+		return tx.NewRaw(
+			insertInvitationSQL,
+			dto.ID, dto.TenantID, dto.Email, dto.Role, dto.Token, dto.ExpiresAt, dto.CreatedBy, dto.CreatedAt,
+		).Scan(ctx, &outRow)
+	}); err != nil {
 		return inv, fmt.Errorf("authz: create invitation: %w", err)
 	}
 	return invitationToDomain(outRow)
@@ -588,7 +616,12 @@ func (r *BunMembershipRepository) AcceptInvitation(ctx context.Context, token st
 	}
 
 	var out TenantMembership
-	err := r.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+	// TKT-129: the tx touches public.invitations + public.memberships
+	// (both RLS-protected) — RunInTxWithRLS sets app.current_tenant
+	// / app.is_b1_admin first-in-tx and fails closed without tenant
+	// scope. Same three-statement shape as before, only the wrapper
+	// changed.
+	err := db.RunInTxWithRLS(ctx, r.DB, nil, func(ctx context.Context, tx bun.Tx) error {
 		// (1) Look up the invitation FOR UPDATE so concurrent
 		// acceptors serialise behind us.
 		var invRow models.Invitation

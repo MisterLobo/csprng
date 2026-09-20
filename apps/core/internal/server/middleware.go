@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/csprng/core/internal/authz"
+	"github.com/csprng/core/internal/db"
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 )
@@ -170,7 +171,11 @@ var (
 // Bearer JWT against cfg.Validate, attaches the resulting
 // TenantContext to the request context, and (for B1 platform
 // admin requests) consults cfg.MembershipRepository for the
-// two-source rule.
+// two-source rule. It also attaches the RLS tenant scope
+// (db.WithTenantContext, TKT-129 step 6) so downstream
+// transactions over RLS-protected tables carry the correct
+// app.current_tenant / app.is_b1_admin session variables,
+// failing closed when a non-B1 request has no tenant scope.
 //
 // On any failure the middleware responds with 401 and a
 // generic authError body — never 500. A handler that wants a
@@ -303,12 +308,46 @@ func JWT(cfg JWTConfig) fiber.Handler {
 		// (6) Attach the TenantContext to the request's
 		// context.Context. The handler retrieves it via
 		// authz.TenantContextFrom(ctx).
+		//
+		// TKT-129 step 6: also attach the RLS tenant scope via
+		// db.WithTenantContext so downstream repository calls
+		// that touch RLS-protected tables (public.memberships,
+		// public.invitations, public.opaque_records) can run
+		// inside db.RunInTxWithRLS. The B1-admin flag here is
+		// the ground-truth outcome of the two-source rule
+		// above (JWT claim OR IsB1Admin repo lookup) — never
+		// the raw JWT claim alone. Fail-closed: a non-B1
+		// request without a parseable tenant UUID is denied
+		// with the generic 401 before any DB access; a B1
+		// request without a tenant carries uuid.Nil (RLS
+		// policies then hide tenant-scoped rows, while the
+		// opaque_records B1 exemption still applies).
 		tc := &authz.TenantContext{
 			UserID:   claims.Subject,
 			TenantID: claims.TenantID,
 			Roles:    roles,
 		}
+		isB1Admin := hasRole(roles, authz.RoleB1PlatformAdmin)
+		var rlsTenantID uuid.UUID
+		if claims.TenantID != "" {
+			parsed, parseErr := uuid.Parse(claims.TenantID)
+			if parseErr != nil {
+				return c.Status(fiber.StatusUnauthorized).JSON(authError{
+					Status: "unauthorized",
+					Code:   "invalid_token",
+					Error:  "invalid or expired token",
+				})
+			}
+			rlsTenantID = parsed
+		} else if !isB1Admin {
+			return c.Status(fiber.StatusUnauthorized).JSON(authError{
+				Status: "unauthorized",
+				Code:   "invalid_token",
+				Error:  "invalid or expired token",
+			})
+		}
 		newCtx := authz.WithTenantContext(ctx, tc)
+		newCtx = db.WithTenantContext(newCtx, rlsTenantID, isB1Admin)
 		c.SetContext(newCtx)
 
 		return c.Next()

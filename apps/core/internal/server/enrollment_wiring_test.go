@@ -55,8 +55,10 @@ func newEnrollWireFixture(t *testing.T, defaultSlug string) *enrollWireFixture {
 		Invites: authz.NewInMemoryInviteDirectory(),
 	}
 	inner := &RecordGRPCServer{Svc: &RecordService{
-		Store: store,
-		Repo:  repo,
+		Store:         store,
+		Repo:          repo,
+		PeerAllowlist: []string{"signal"},
+		PeerIdentity:  func(context.Context) string { return "signal" },
 	}}
 	return &enrollWireFixture{
 		srv:     &EnrollmentRecordServer{inner: inner, enroll: &EnrollmentWiring{Deps: deps, DefaultAppSlug: defaultSlug}},

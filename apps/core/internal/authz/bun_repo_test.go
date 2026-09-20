@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/csprng/core/internal/db"
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
@@ -487,9 +488,9 @@ func TestBunMembershipRepositoryAcceptInvitationMarkSQL(t *testing.T) {
 // swallowed inside the wrap.
 func TestBunMembershipRepositoryGetMembershipNotFound(t *testing.T) {
 	repo := NewBunMembershipRepository(newFakeBunDB(t))
-	ctx := context.Background()
-	user := uuid.New()
 	tenant := uuid.New()
+	ctx := db.WithTenantContext(context.Background(), tenant, false)
+	user := uuid.New()
 
 	_, err := repo.GetMembership(ctx, user, tenant, RoleOrgAdmin)
 	if !errors.Is(err, ErrMembershipNotFound) {
@@ -562,7 +563,7 @@ func TestBunMembershipRepositoryRevokeRoleInvalidRole(t *testing.T) {
 // signal.
 func TestBunMembershipRepositoryRevokeRoleNotFound(t *testing.T) {
 	repo := NewBunMembershipRepository(newFakeBunDB(t))
-	ctx := context.Background()
+	ctx := db.WithTenantContext(context.Background(), uuid.New(), false)
 	err := repo.RevokeRole(ctx, uuid.New(), uuid.New(), RoleOrgAdmin)
 	if !errors.Is(err, ErrMembershipNotFound) {
 		t.Errorf("RevokeRole on empty table: want ErrMembershipNotFound, got %v", err)
@@ -606,7 +607,7 @@ func TestBunMembershipRepositoryAcceptInvitationEmptyToken(t *testing.T) {
 // sql.ErrNoRows to ErrInvitationNotFound.
 func TestBunMembershipRepositoryAcceptInvitationNotFound(t *testing.T) {
 	repo := NewBunMembershipRepository(newFakeBunDB(t))
-	ctx := context.Background()
+	ctx := db.WithTenantContext(context.Background(), uuid.New(), false)
 	_, err := repo.AcceptInvitation(ctx, "bogus-token", uuid.New())
 	if !errors.Is(err, ErrInvitationNotFound) {
 		t.Errorf("AcceptInvitation(bogus): want ErrInvitationNotFound, got %v", err)

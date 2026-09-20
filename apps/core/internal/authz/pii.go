@@ -78,6 +78,21 @@ type UserLookupWriter interface {
 	SetEmailLookup(ctx context.Context, userID uuid.UUID, tag string) error
 }
 
+// EmailEncryptor computes L3 AES-GCM ciphertext from a normalized
+// email via the separate `pii-email` Transit key. The encrypt key
+// is never shared with the HMAC blind-index key (separate rotation,
+// audit, and access policies).
+type EmailEncryptor interface {
+	EncryptEmail(ctx context.Context, email string) (string, error)
+}
+
+// EncryptedEmailWriter writes the AES-GCM ciphertext onto the users row.
+// Separate from UserLookupWriter so the encryption boundary stays
+// explicit (SMTP-boundary-only decrypt; never cached in plaintext).
+type EncryptedEmailWriter interface {
+	SetEncryptedEmail(ctx context.Context, userID uuid.UUID, ciphertext string) error
+}
+
 // BlindIndexUserResolver resolves a blind-index tag to the
 // platform user UUID WITHOUT touching plaintext email. It is the
 // switched-path counterpart of LookupUserIDByEmail: the tag was
