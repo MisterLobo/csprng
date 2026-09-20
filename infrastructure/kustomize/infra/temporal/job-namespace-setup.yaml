@@ -8,7 +8,7 @@ metadata:
     app.kubernetes.io/component: namespace-setup
 spec:
   ttlSecondsAfterFinished: 300
-  backoffLimit: 0
+  backoffLimit: 4
   template:
     spec:
       restartPolicy: OnFailure
@@ -29,9 +29,18 @@ spec:
               # Create additional namespaces (idempotent)
               for ns in csprng-saga csprng-onboarding csprng-ops csprng-ai; do
                 echo "Creating namespace: $ns"
-                tctl --address temporal.csprng.svc.cluster.local:7233 namespace describe "$ns" > /dev/null 2>&1 && echo "$ns already exists" || \
-                  tctl --address temporal.csprng.svc.cluster.local:7233 --namespace "$ns" namespace register "$ns" --description "$ns namespace" --retention 72
+                if tctl --address temporal.csprng.svc.cluster.local:7233 namespace describe "$ns" > /dev/null 2>&1; then
+                  echo "$ns already exists"
+                else
+                  # Race-safe: Describe-404 -> Register can lose to a concurrent
+                  # registrar; AlreadyExists means the desired state holds, so
+                  # treat it as success instead of failing the Job.
+                  out=$(tctl --address temporal.csprng.svc.cluster.local:7233 --namespace "$ns" namespace register "$ns" --description "$ns namespace" --retention 72 2>&1) || {
+                    echo "$out" | grep -qi "already.*exists\|AlreadyExists" && echo "$ns already exists (register race)" || { echo "$out"; exit 1; };
+                  }
+                  echo "$out"
+                fi
               done
 
               echo "Namespace setup complete"
-              tctl namespace list
+              tctl --address temporal.csprng.svc.cluster.local:7233 namespace list
