@@ -298,18 +298,41 @@ Resource { Type, ID, TenantID }
 
 **What**: Wraps DEKs for L2 tenant storage and manages L3 platform keys. Not a general-purpose secret store.
 
-**Interface contract** (IPC via Unix socket or localhost HTTP):
+**Ownership (post-decision reality, TKT-124):** **Core owns the TRK lifecycle** — Core provisions
+tenants, mounts the per-slug Transit engine, generates the TRK (`GenerateTRK`), derives
+per-purpose KEKs (`EnsurePerPurposeKeys`), and runs rotation/offboard ceremonies
+(`apps/core/internal/server/journey_grpc.go`: TRK wired into the tenant provision journey).
+Signal is a compute runtime: it requests wrap/unwrap from Core via gRPC and never mounts Transit
+or manages keys directly. The "sidecar" below is the local OpenBao agent IPC path each runtime
+uses to reach Core-managed keys — not a per-runtime key authority.
+
+**Interface contract** (IPC via Unix socket or localhost HTTP; scoped calls thread org/purpose/kid):
 
 ```text
 VaultAgent:
-  WrapDEK(plaintextDEK []byte, tenantID string) (wrappedDEK []byte, err error)
-  UnwrapDEK(wrappedDEK []byte, tenantID string) (plaintextDEK []byte, err error)
+  WrapDEK(plaintextDEK []byte, tenantID string) (wrappedDEK []byte, err error)   // tenant-only, unscoped
+  UnwrapDEK(wrappedDEK []byte, tenantID string) (plaintextDEK []byte, err error) // tenant-only, unscoped
+  WrapDEKForPurpose(slug string, kid Kid, plaintextDEK []byte) (wrappedDEK []byte, err error)
+  UnwrapDEKForPurpose(slug string, kid Kid, ciphertextDEK []byte) (plaintextDEK []byte, err error)
   GetSecret(path string) (map[string]string, error)
+
+Kid:
+  TenantID string   // opaque tid (≤64 chars), never a slug
+  OrgID    string   // opaque oid; empty = KEK form
+  Purpose  Purpose  // identity | storage | audit | booking
+  Version  uint32
 ```
 
-**Distribution**: Sidecar — one OpenBao agent per pod/deployment. Each runtime communicates with its local agent via IPC (not over the network).
+Scoped envelopes MUST use the `ForPurpose` calls: the full `kid` string
+(`tenant/{tid}/org/{oid}/deks/{purpose}/v{n}`) travels as the Transit `context` (AAD), binding the
+wrap to one (org, purpose) scope — a mismatched scope fails unwrap. The tenant-only
+`WrapDEK`/`UnwrapDEK` adapter passes empty context and is unscoped; it MUST NOT be used for
+envelopes. Per-purpose KEKs live at `<slug>-<purpose>` under the TRK (`<slug>/keys/<slug>`);
+`kid` carries `tid`, routing carries `slug` (see `key-hierarchy-lifecycle.md` §2.2 slug-vs-`tid`).
 
-**Per crypto-layers.md**: OpenBao handles L2 (tenant DEKs) and L3 (platform keys). L1 (session keys) are client-side only and never touch OpenBao.
+**Distribution**: Sidecar — one OpenBao agent per pod/deployment. Each runtime communicates with its local agent via IPC (not over the network). Core is the only runtime that mounts/generates; Signal reaches keys via Core gRPC, never directly.
+
+**Per crypto-layers.md**: OpenBao handles L2 (TRK → per-purpose KEKs → per-(org, purpose) DEKs) and L3 (platform keys). L1 (session keys) are client-side only and never touch OpenBao.
 
 **Note**: OpenBao (MPL-2.0) chosen over Vault (BSL 1.1, rejected). See `license-policy.md`.
 
@@ -423,4 +446,4 @@ When a capability library is updated:
 
 ---
 
-_Last updated: 2026-09-06_
+_Last updated: 2026-09-21_

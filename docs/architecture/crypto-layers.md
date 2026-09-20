@@ -40,15 +40,21 @@ admin unwrap.
 
 - **L1 client-side E2EE.** Ephemeral per-session keys, ratcheted per epoch; libsodium-style sealed/message boxes between
   endpoints. Session keys never leave endpoints and are never escrowed server-side.
-- **L2 tenant/org keys.** One KEK per tenant; DEKs per org plus purpose, with purposes fixed and few (e.g. identity,
-  booking, docs — final set decided by ADR). KEKs are non-exportable Vault Transit keys: services request wrap, unwrap,
-  and re-wrap by `kid` and never see KEK bytes, each service identity is authorized on the exact `kid` prefix of its
-  tenant/org scope only, and Transit never decrypts or exports L1 session keys. Sensitive ceremonies (re-wrap, destroy)
-  require dual-control approval and are audit-logged. Strict envelope discipline: the DEK encrypts data, the KEK wraps
+- **L2 tenant/org keys.** TRK per tenant → per-purpose KEKs → DEKs per (org, purpose), with purposes fixed and few
+  (identity, storage, audit, booking — `booking`, not `session`, is the L2 purpose; `session` belongs to L1 CRK
+  derivation only). The TRK is a non-exportable Vault Transit key per tenant (`<slug>/keys/<slug>`, aes256-gcm96,
+  tenant-lifetime, generated at onboarding by Core); per-purpose KEKs (`<slug>-<purpose>`, derived=true) wrap DEKs and
+  never wrap data directly; DEKs encrypt data per (org, purpose) scope. Services request wrap, unwrap,
+  and re-wrap by `kid` (`tenant/{tid}/kek/{purpose}/v{n}` for KEKs, `tenant/{tid}/org/{oid}/deks/{purpose}/v{n}`
+  for DEKs, full `kid` as Transit context) and never see TRK/KEK bytes, each service identity is authorized on the exact `kid` prefix of its
+  tenant/org scope only, and Transit never decrypts or exports L1 session keys. Sensitive ceremonies (rotate, re-wrap,
+  escrow-then-destroy) require dual-control approval (≥2 distinct approvers, escrow before destroy)
+  and are audit-logged. Strict envelope discipline: the DEK encrypts data, the per-purpose KEK wraps
   the DEK, services handle wrapped DEKs only. Rotation at a lower layer never forces re-encryption of the layers above
-  it: a KEK rotation re-wraps DEKs without touching ciphertext, while a DEK rotation re-encrypts only that DEK's
+  it: a TRK/KEK rotation re-wraps DEKs without touching ciphertext, while a DEK rotation re-encrypts only that DEK's
   org+purpose scope. Superseded `kid` versions stay decryptable until the rotation ceremony completes, then the old key
-  material is destroyed. Cadence: tenant KEK yearly plus on org offboard; DEKs rotate per purpose policy.
+  material is retired. Cadence: TRK rotate on schedule/incident, destroy on tenant offboard only; per-purpose KEKs
+  yearly plus on org offboard; DEKs rotate per purpose policy.
 - **L3 platform keys.** Symmetric and signing keys for service tokens, infra credentials, and inter-service auth, sealed
   with SOPS/age. Cadence: roughly every 90 days, plus on personnel or host compromise.
 - **L4 TDE.** Percona Server for PostgreSQL with pg_tde (production-ready TDE) plus LUKS/ZFS volume encryption for stolen-disk and compliance-at-rest coverage. Cadence: per
@@ -56,7 +62,7 @@ admin unwrap.
 - **Independent providers** ride the org key path under a disjoint type-tagged namespace, `org_id =
 provider:{provider_id}`, so a solo provider gets the same envelope scoping as an org without a second key hierarchy
   and a provider ID can never collide with an org ID. Vault policy authorizes the exact `kid` prefix of that
-  namespace, and provider offboard follows the same dual-control re-wrap-vs-destroy ceremony as org offboard.
+  namespace, and provider offboard follows the same dual-control escrow-then-destroy ceremony as org offboard.
 
 ## 4. Blind index + key-ID convention
 
@@ -116,3 +122,7 @@ scoped blind indexes); the ADR chooses constructions such as the AEAD or the gro
 - AI path: which service may pull which consented artifact, and how is non-consented content technically unreachable?
 - Multi-party consent: whose consent discloses a two-party session artifact, and how are disputes or revocations handled?
 - DEK cache discipline: where may unwrapped DEKs live, for how long, and what evicts them on rotation or offboard?
+
+---
+
+_Last updated: 2026-09-21_

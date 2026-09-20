@@ -83,3 +83,30 @@ L4 — TDE (database files, filesystem volumes at rest)
 - `docs/architecture/crypto-layers.md`
 - `docs/architecture/key-hierarchy-lifecycle.md`
 - TKT-004 (crypto layers doc)
+
+## Accepted delta — TKT-124 L2 TRK refinement (2026-09-21, appendix; decision above unchanged)
+
+This note records how TKT-124 refined the L2 hierarchy without altering the accepted decision:
+
+- **TRK → per-purpose KEK → DEK.** The "KEK (Key Encryption Key)" in the hierarchy above is now one
+  TRK per tenant (Transit key `<slug>`, aes256-gcm96, non-exportable, tenant-lifetime, generated at
+  onboarding by Core) with per-purpose KEKs (`<slug>-<purpose>`, `derived=true`) for the canonical
+  L2 purpose set `identity | storage | audit | booking` (`AllPurposes` in
+  `apps/core/internal/openbao/kid.go`). Compromise of one purpose's KEK does not expose other
+  purposes' DEKs — the isolation motive already stated in this ADR, now structural.
+- **Per-(org, purpose) DEKs vs per-envelope.** "Generated per envelope, wrapped by KEK" is reconciled
+  as: DEK **scope** is per (org, purpose) (`tenant/{tid}/org/{oid}/deks/{purpose}/v{n}`); the
+  **envelope** stores the wrapped DEK plus its `kid` header, so each envelope instance carries the
+  scoped DEK it was encrypted under. Rotation semantics are unchanged: DEK rotation re-encrypts
+  ciphertext; TRK/KEK rotation only re-wraps.
+- **KEK `kid` carries purpose.** KEK `kid` form is `tenant/{tid}/kek/{purpose}/v{n}` (not the
+  purpose-less `kek/v{n}` sketch elsewhere); wrap/unwrap bind scope via the full `kid` string as
+  Transit `context` (AAD).
+- **Slug-vs-`tid`.** Transit routing uses the tenant slug (per-slug mount); `kid` uses the opaque
+  `tid` (log-safe). Core resolves slug → `tenants.id` at the journey boundary.
+- **Custody.** Core owns the TRK lifecycle (mounts, generates, rotates, destroys); Signal requests
+  via Core gRPC. Offboard is escrow-then-destroy under dual control (≥2 distinct approvers; escrow
+  failure aborts before `DestroyTRK`).
+
+Full lifecycle, ceremonies, and policy templates: `docs/architecture/key-hierarchy-lifecycle.md`
+(§1–§6, updated 2026-09-21).
