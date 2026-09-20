@@ -1,8 +1,11 @@
 package openbao
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -20,6 +23,17 @@ func PerPurposeKeyName(slug string, purpose Purpose) string {
 // The derived keys are created at /v1/<slug>/keys/<slug>-<purpose> with
 // type=aes256-gcm96 and derived=true. This allows OpenBao to derive per-purpose
 // keys from the TRK without exporting the TRK material.
+//
+// Non-exportable TRK note (TKT-124): the TRK never leaves OpenBao
+// Transit, so raw TRK bytes are unavailable to application code in
+// production (see doc.go hierarchy notes). The app-side HMAC helpers
+// DeriveKEK / DeriveBlindIndexKey therefore cannot be fed production TRK
+// material and live ONLY as test helpers in kek_test.go (a _test.go file
+// is excluded from production builds by the Go toolchain) — production
+// wrapping MUST go through these Transit-derived per-purpose keys.
+// Deletion follow-up for the supervisor: fully removing those helpers
+// requires updating openbao_test.go TestDeriveKEK and
+// TestDeriveKEKDomainSeparation (not owned by this slice).
 func (c *TransitClient) EnsurePerPurposeKeys(slug string) error {
 	for _, purpose := range AllPurposes {
 		keyName := PerPurposeKeyName(slug, purpose)
@@ -65,6 +79,13 @@ func (c *TransitClient) RotatePerPurposeKeys(slug string) error {
 // The kid is used as the wrap context to bind the DEK to a specific
 // (tenant, org, purpose, version) scope. This prevents wrap-replay attacks
 // across different (org, purpose) pairs within the same tenant.
+//
+// Live Transit wire contract (mirrors TransitClient.WrapDEK): the
+// plaintext parameter is base64-encoded, the kid context is base64-encoded
+// per Transit's convention for derived keys, and the response ciphertext
+// is a raw "vault:vN:..." string returned VERBATIM as raw string bytes
+// (NOT re-encoded). Callers must persist it opaquely and hand it back to
+// UnwrapDEKForPurpose unchanged.
 func (c *TransitClient) WrapDEKForPurpose(slug string, kid Kid, plaintextDEK []byte) ([]byte, error) {
 	if err := kid.Validate(); err != nil {
 		return nil, fmt.Errorf("wrap DEK for purpose: invalid kid: %w", err)
@@ -94,6 +115,14 @@ func (c *TransitClient) WrapDEKForPurpose(slug string, kid Kid, plaintextDEK []b
 // UnwrapDEKForPurpose unwraps a ciphertext DEK under the per-purpose KEK.
 // The kid must match the kid used during wrap (same tenant, org, purpose,
 // and version).
+//
+// Live Transit wire contract (mirrors TransitClient.UnwrapDEK + Decrypt):
+// the ciphertext parameter is the raw "vault:vN:..." string returned by
+// WrapDEKForPurpose and MUST be sent verbatim — base64-encoding it first
+// double-encodes (the vault: prefix is not base64) and live Transit
+// rejects it. The response plaintext IS base64 and is decoded here. The
+// kid context, when set, is base64-encoded per Transit's convention for
+// derived keys.
 func (c *TransitClient) UnwrapDEKForPurpose(slug string, kid Kid, ciphertextDEK []byte) ([]byte, error) {
 	if err := kid.Validate(); err != nil {
 		return nil, fmt.Errorf("unwrap DEK for purpose: invalid kid: %w", err)
@@ -103,8 +132,8 @@ func (c *TransitClient) UnwrapDEKForPurpose(slug string, kid Kid, ciphertextDEK 
 	}
 	keyName := PerPurposeKeyName(slug, kid.Purpose)
 	data := map[string]interface{}{
-		"ciphertext": EncodeBase64(ciphertextDEK),
-		"context":   EncodeBase64([]byte(kid.String())),
+		"ciphertext": string(ciphertextDEK),
+		"context":    EncodeBase64([]byte(kid.String())),
 	}
 	secret, err := c.logical.Write(fmt.Sprintf("%s/unwrap/%s", slug, keyName), data)
 	if err != nil {
@@ -117,7 +146,11 @@ func (c *TransitClient) UnwrapDEKForPurpose(slug string, kid Kid, ciphertextDEK 
 	if !ok {
 		return nil, fmt.Errorf("unwrap DEK for purpose: no plaintext in response")
 	}
-	return DecodeBase64(pt)
+	decoded, err := base64.StdEncoding.DecodeString(pt)
+	if err != nil {
+		return nil, fmt.Errorf("unwrap DEK for purpose decode: %w", err)
+	}
+	return decoded, nil
 }
 
 // TRKInfo holds metadata about a tenant's TRK read from OpenBao Transit.
@@ -144,20 +177,14 @@ func (c *TransitClient) ReadTRK(slug string) (*TRKInfo, error) {
 		return nil, nil
 	}
 	info := &TRKInfo{}
-	if v, ok := secret.Data["latest_version"].(json.Number); ok {
-		if n, err := v.Int64(); err == nil {
-			info.LatestVersion = uint32(n)
-		}
+	if v, ok := trkVersionUint32(secret.Data["latest_version"]); ok {
+		info.LatestVersion = v
 	}
-	if v, ok := secret.Data["min_available_version"].(json.Number); ok {
-		if n, err := v.Int64(); err == nil {
-			info.MinAvailableVersion = uint32(n)
-		}
+	if v, ok := trkVersionUint32(secret.Data["min_available_version"]); ok {
+		info.MinAvailableVersion = v
 	}
-	if v, ok := secret.Data["min_decryption_version"].(json.Number); ok {
-		if n, err := v.Int64(); err == nil {
-			info.MinDecryptionVersion = uint32(n)
-		}
+	if v, ok := trkVersionUint32(secret.Data["min_decryption_version"]); ok {
+		info.MinDecryptionVersion = v
 	}
 	if ts, ok := secret.Data["created_time"].(string); ok {
 		if t, err := time.Parse(time.RFC3339Nano, ts); err == nil {
@@ -165,6 +192,48 @@ func (c *TransitClient) ReadTRK(slug string) (*TRKInfo, error) {
 		}
 	}
 	return info, nil
+}
+
+// trkVersionUint32 coerces a Transit key-metadata version field to uint32.
+//
+// The OpenBao HTTP API decodes JSON numbers as float64 by default (json.Number
+// only appears with a UseNumber decoder), and test doubles may serve string
+// or integer shapes. Negative, fractional, overflowing, or unparseable values
+// report ok=false so the caller leaves the field at zero instead of silently
+// wrapping.
+func trkVersionUint32(v interface{}) (uint32, bool) {
+	switch n := v.(type) {
+	case json.Number:
+		if i, err := n.Int64(); err == nil && i >= 0 && i <= math.MaxUint32 {
+			return uint32(i), true
+		}
+	case float64:
+		if n >= 0 && n <= math.MaxUint32 && n == math.Trunc(n) {
+			return uint32(n), true
+		}
+	case float32:
+		f := float64(n)
+		if f >= 0 && f <= math.MaxUint32 && f == math.Trunc(f) {
+			return uint32(f), true
+		}
+	case int:
+		if n >= 0 && int64(n) <= math.MaxUint32 {
+			return uint32(n), true
+		}
+	case int64:
+		if n >= 0 && n <= math.MaxUint32 {
+			return uint32(n), true
+		}
+	case uint64:
+		if n <= math.MaxUint32 {
+			return uint32(n), true
+		}
+	case string:
+		if i, err := strconv.ParseInt(strings.TrimSpace(n), 10, 64); err == nil && i >= 0 && i <= math.MaxUint32 {
+			return uint32(i), true
+		}
+	}
+	return 0, false
 }
 
 // keyExistsError reports whether err is a Transit "key already exists" error.
