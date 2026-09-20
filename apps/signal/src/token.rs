@@ -9,7 +9,7 @@
 //!
 //! Envelope (bytes-native, per the ADR-017 bytes-envelope direction):
 //! `u32 BE payload length || JSON payload || 32-byte HMAC-SHA256 tag` over
-//! the payload, keyed by an ephemeral per-boot secret. `jti` single-use is
+//! the payload, keyed by the process-held Transit-fetched secret (TKT-138). `jti` single-use is
 //! enforced with TTL-pruned tracking, so replays are rejected within the
 //! assertion window. Every denial maps to [`TokenError::Invalid`]
 //! ("Assertion invalid"): no enumeration oracle.
@@ -76,11 +76,12 @@ pub fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
-/// Ephemeral per-boot assertion issuer.
+/// Process-held assertion issuer (TKT-138).
 ///
-/// Holds the HMAC secret (zeroized on drop) and the `jti` single-use set.
-/// Nothing persists: restart invalidates outstanding assertions, which is
-/// acceptable for the spike (persistent issuance state out of scope).
+/// Holds the HMAC secret (exported once from OpenBao Transit, then held for
+/// the process lifetime; zeroized on drop) and the `jti` single-use set.
+/// Nothing persists: restart drops the held key and invalidates outstanding
+/// assertions (persistent issuance state out of scope).
 pub struct AssertionIssuer {
     key: Zeroizing<[u8; 32]>,
     seen: HashMap<[u8; 16], u64>,
@@ -97,44 +98,35 @@ impl AssertionIssuer {
         }
     }
 
-    /// Construct an issuer from the `CSPRNG_SIGNAL_ASSERTION_KEY` env var.
-    ///
-    /// Accepts base64 or hex encoded 32-byte keys. If the env var is unset
-    /// or the value cannot be decoded to exactly 32 bytes, falls back to
-    /// [`generate`](Self::generate) so the service always starts.
-    pub fn from_env() -> Self {
-        match std::env::var("CSPRNG_SIGNAL_ASSERTION_KEY") {
-            Ok(raw) => Self::from_key_str(&raw),
-            Err(_) => Self::generate(),
-        }
-    }
-
     /// Construct an issuer from a raw key string (base64 or hex encoded
-    /// 32-byte key). Pure function — no env vars, no unsafe. If the value
-    /// cannot be decoded to exactly 32 bytes, falls back to
-    /// [`generate`](Self::generate).
-    pub fn from_key_str(raw: &str) -> Self {
+    /// 32-byte key). Pure function — no env vars, no unsafe. Returns `None`
+    /// when the value cannot be decoded to exactly 32 bytes (fail-closed:
+    /// callers deny issuance; no silent fallback key is ever minted here).
+    pub fn from_key_str(raw: &str) -> Option<Self> {
         let trimmed = raw.trim();
-        // Try base64 first (standard alphabet, with padding), then hex.
-        let decoded = base64::Engine::decode(
-            &base64::engine::general_purpose::GeneralPurpose::new(
-                &base64::alphabet::STANDARD,
-                base64::engine::general_purpose::PAD,
-            ),
-            trimmed.as_bytes(),
-        )
-        .or_else(|_| hex::decode(trimmed));
-        match decoded {
-            Ok(bytes) if bytes.len() == 32 => {
-                let mut key = [0u8; 32];
-                key.copy_from_slice(&bytes);
-                Self {
-                    key: Zeroizing::new(key),
-                    seen: HashMap::new(),
-                }
+        // Try base64 first (standard alphabet, with padding), then hex —
+        // but each attempt must yield EXACTLY 32 bytes, else fall through.
+        // A 128-hex-char key is itself valid base64 alphabet (decoding to
+        // 96 bytes), so a bare `or_else` on decode success would accept the
+        // base64 mis-decode and shadow hex entirely; the old silent
+        // `generate()` fallback masked this vacuity (the old hex test
+        // passed via the fallback, never via the hex path).
+        let engine = base64::engine::general_purpose::GeneralPurpose::new(
+            &base64::alphabet::STANDARD,
+            base64::engine::general_purpose::PAD,
+        );
+        let decoded = base64::Engine::decode(&engine, trimmed.as_bytes())
+            .ok()
+            .filter(|bytes| bytes.len() == 32)
+            .or_else(|| hex::decode(trimmed).ok().filter(|bytes| bytes.len() == 32));
+        decoded.map(|bytes| {
+            let mut key = [0u8; 32];
+            key.copy_from_slice(&bytes);
+            Self {
+                key: Zeroizing::new(key),
+                seen: HashMap::new(),
             }
-            _ => Self::generate(),
-        }
+        })
     }
 
     fn tag(&self, payload: &[u8]) -> Vec<u8> {
@@ -315,7 +307,7 @@ mod tests {
 
     #[test]
     fn from_key_str_hex_key_produces_deterministic_issuer() {
-        let mut issuer = AssertionIssuer::from_key_str(KNOWN_KEY_HEX);
+        let mut issuer = AssertionIssuer::from_key_str(KNOWN_KEY_HEX).expect("known hex key gates");
         let now = 1_700_000_000;
         let bytes = issuer.issue("sub_hex", now).unwrap();
         let sub = issuer.verify(&bytes, now + 60).unwrap();
@@ -324,7 +316,8 @@ mod tests {
 
     #[test]
     fn from_key_str_base64_key_produces_deterministic_issuer() {
-        let mut issuer = AssertionIssuer::from_key_str(KNOWN_KEY_B64);
+        let mut issuer =
+            AssertionIssuer::from_key_str(KNOWN_KEY_B64).expect("known base64 key gates");
         let now = 1_700_000_000;
         let bytes = issuer.issue("sub_b64", now).unwrap();
         let sub = issuer.verify(&bytes, now + 60).unwrap();
@@ -332,31 +325,33 @@ mod tests {
     }
 
     #[test]
-    fn from_key_str_invalid_value_falls_back_to_generate() {
-        // Not valid base64 or hex, and wrong length.
-        let mut issuer = AssertionIssuer::from_key_str("not-a-valid-key");
+    fn from_key_str_hex_and_base64_vectors_agree_on_key() {
+        // Same logical 32 bytes via both encodings: cross-verify (each
+        // issuer verifies the other's assertion) so the gate is pinned to
+        // decode the identical key, not merely accept both shapes.
         let now = 1_700_000_000;
-        let bytes = issuer.issue("sub_invalid", now).unwrap();
-        let sub = issuer.verify(&bytes, now + 60).unwrap();
-        assert_eq!(sub, "sub_invalid");
+        let mut from_hex =
+            AssertionIssuer::from_key_str(KNOWN_KEY_HEX).expect("known hex key gates");
+        let mut from_b64 =
+            AssertionIssuer::from_key_str(KNOWN_KEY_B64).expect("known base64 key gates");
+        let bytes = from_hex.issue("sub_agree", now).unwrap();
+        assert_eq!(from_b64.verify(&bytes, now + 60).unwrap(), "sub_agree");
     }
 
     #[test]
-    fn from_key_str_wrong_length_falls_back_to_generate() {
+    fn from_key_str_invalid_value_denies() {
+        // Not valid base64 or hex, and wrong length: fail-closed, no issuer.
+        assert!(AssertionIssuer::from_key_str("not-a-valid-key").is_none());
+    }
+
+    #[test]
+    fn from_key_str_wrong_length_denies() {
         // Valid hex but only 16 bytes (32 hex chars), not 32 bytes.
-        let mut issuer = AssertionIssuer::from_key_str("0123456789abcdef");
-        let now = 1_700_000_000;
-        let bytes = issuer.issue("sub_short", now).unwrap();
-        let sub = issuer.verify(&bytes, now + 60).unwrap();
-        assert_eq!(sub, "sub_short");
+        assert!(AssertionIssuer::from_key_str("0123456789abcdef").is_none());
     }
 
     #[test]
-    fn from_key_str_empty_falls_back_to_generate() {
-        let mut issuer = AssertionIssuer::from_key_str("");
-        let now = 1_700_000_000;
-        let bytes = issuer.issue("sub_empty", now).unwrap();
-        let sub = issuer.verify(&bytes, now + 60).unwrap();
-        assert_eq!(sub, "sub_empty");
+    fn from_key_str_empty_denies() {
+        assert!(AssertionIssuer::from_key_str("").is_none());
     }
 }

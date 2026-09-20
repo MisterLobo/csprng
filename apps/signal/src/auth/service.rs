@@ -26,7 +26,7 @@ use tonic::{Request, Response, Status};
 use tracing::{info, warn};
 
 use crate::auth::opaque::{AuthError, LoginAttemptId, SignalSuite, VerifierStore};
-use crate::auth::openbao::OpenBaoReadClient;
+use crate::auth::openbao::{ASSERTION_TRANSIT_MOUNT, OpenBaoReadClient};
 use crate::auth::records::CoreRecordClient;
 use crate::grpc::signal::{
     FinishLoginRequest, FinishLoginResponse, FinishRegistrationRequest, FinishRegistrationResponse,
@@ -50,6 +50,15 @@ fn map_token(_: TokenError) -> Status {
     denied()
 }
 
+/// Pure export→issuer mapping (TKT-138; network-free unit seam): a
+/// successful export gates through the 32-byte key parser, while ANY fetch
+/// failure (network/403/404/shape) or malformed material yields `None`
+/// (caller denies generically). The caller owns logging; nothing secret is
+/// formatted here.
+fn issuer_from_export(exported: Result<String, openbao::Error>) -> Option<AssertionIssuer> {
+    AssertionIssuer::from_key_str(&exported.ok()?)
+}
+
 /// Bound on tracked login attempts: mirrors the store's pending-login bound
 /// so the attempt→`sub` map cannot grow unboundedly either.
 const MAX_TRACKED_ATTEMPTS: usize = 1024;
@@ -57,17 +66,22 @@ const MAX_TRACKED_ATTEMPTS: usize = 1024;
 /// Attempt-id wire length in bytes (16-byte random ids).
 const ATTEMPT_ID_LEN: usize = 16;
 
-/// `OpaqueAuthService` implementation: shared verifier store, ephemeral
+/// `OpaqueAuthService` implementation: shared verifier store, lazily-held
 /// assertion issuer, optional narrow Core record client, optional readonly
 /// OpenBao client, attempt→`sub` map.
 pub struct OpaqueAuthService {
     store: Arc<Mutex<VerifierStore>>,
-    issuer: Arc<Mutex<AssertionIssuer>>,
+    /// Process-held assertion issuer (TKT-138): `None` until the first
+    /// `finish_login` needing issuance exports the key via `openbao`
+    /// (fetch-once-then-hold inside the existing `Arc<Mutex<..>>` shape).
+    /// `issue()` itself stays sync; any fetch failure denies generically —
+    /// never a silent locally-minted key.
+    issuer: Arc<Mutex<Option<AssertionIssuer>>>,
     records: Option<CoreRecordClient>,
-    /// Readonly OpenBao client (TKT-133): constructed alongside
-    /// `CoreRecordClient` (same lifecycle) for availability only. No auth
-    /// flow reads it in this slice — construction + availability, no flow
-    /// rerouting.
+    /// Readonly OpenBao client (TKT-133; TKT-138 issuance source):
+    /// constructed alongside `CoreRecordClient` (same lifecycle) for
+    /// availability. The assertion key is exported through it lazily at
+    /// first issuance — never at construction.
     openbao: Option<OpenBaoReadClient>,
     login_subs: Arc<Mutex<HashMap<LoginAttemptId, String>>>,
 }
@@ -77,11 +91,15 @@ impl OpaqueAuthService {
     /// when `CSPRNG_CORE_RECORD_ENDPOINT` is unset — local spike store).
     /// The OpenBao client follows the same lifecycle (`None` when no token
     /// is configured; misconfiguration warns once and stays `None` —
-    /// fail-closed, flows unchanged).
+    /// fail-closed, flows unchanged). The assertion issuer starts EMPTY and
+    /// is exported once via OpenBao at first issuance (TKT-138
+    /// fetch-once-then-hold): construction performs no I/O and mints no
+    /// key, so a missing/unreachable OpenBao can never silently fall back
+    /// to a per-boot key in the prod path.
     pub fn new() -> Self {
         Self {
             store: Arc::new(Mutex::new(VerifierStore::new())),
-            issuer: Arc::new(Mutex::new(AssertionIssuer::from_env())),
+            issuer: Arc::new(Mutex::new(None)),
             records: CoreRecordClient::from_env(),
             openbao: match OpenBaoReadClient::from_env_with_token() {
                 Ok(client) => client,
@@ -99,7 +117,7 @@ impl OpaqueAuthService {
     pub(crate) fn for_tests() -> Self {
         Self {
             store: Arc::new(Mutex::new(VerifierStore::new())),
-            issuer: Arc::new(Mutex::new(AssertionIssuer::generate())),
+            issuer: Arc::new(Mutex::new(Some(AssertionIssuer::generate()))),
             records: None,
             openbao: None,
             login_subs: Arc::new(Mutex::new(HashMap::new())),
@@ -111,6 +129,38 @@ impl OpaqueAuthService {
     /// client in this slice — availability hook for follow-ups only.
     pub fn openbao_available(&self) -> bool {
         self.openbao.is_some()
+    }
+
+    /// Lazy fetch-once-then-hold for the assertion key (TKT-138): the first
+    /// issuance needing a key exports it via the readonly client and holds
+    /// it for the process lifetime. No mutex is held across the network
+    /// await (shared borrow of the client only; the issuer mutex is locked
+    /// briefly to check, then again to store). Any failure — absent client,
+    /// network/403/404/shape error, malformed material — denies generically
+    /// via the module no-oracle contract with status-only server-side logs,
+    /// never key material, never a silent local key.
+    async fn ensure_issuer(&self) -> Result<(), Status> {
+        if self.issuer.lock().await.is_some() {
+            return Ok(());
+        }
+        let Some(client) = self.openbao.as_ref() else {
+            warn!("signal assertion issuance denied: no openbao client held");
+            return Err(denied());
+        };
+        let exported = client.export_hmac_key(ASSERTION_TRANSIT_MOUNT).await;
+        if let Err(e) = &exported {
+            warn!(error = %e, "signal assertion key export failed; denying issuance");
+        }
+        match issuer_from_export(exported) {
+            Some(fetched) => {
+                *self.issuer.lock().await = Some(fetched);
+                Ok(())
+            }
+            None => {
+                warn!("signal assertion issuance denied: no usable assertion key");
+                Err(denied())
+            }
+        }
     }
 
     /// Enrollment writes through Core when configured (`CSPRNG_CORE_RECORD_ENDPOINT`);
@@ -245,12 +295,17 @@ impl OpaqueAuthProto for OpaqueAuthService {
             .await
             .login_finish(&attempt, &req.credential_finalization)
             .map_err(map_auth)?;
-        // Proof verified for the bound `sub`: issue the short-lived
-        // HMAC-bytes assertion (NOT a JWT; Core derives tenancy/roles).
+        // Proof verified for the bound `sub`: ensure the Transit-fetched key
+        // is held (TKT-138 fetch-once-then-hold; fail-closed denial when no
+        // usable key), then issue the short-lived HMAC-bytes assertion (NOT
+        // a JWT; Core derives tenancy/roles). `issue()` stays sync.
+        self.ensure_issuer().await?;
         let assertion = self
             .issuer
             .lock()
             .await
+            .as_mut()
+            .ok_or_else(denied)?
             .issue(&sub, now_secs())
             .map_err(map_token)?;
         info!(sub = %sub, "opaque finish_login issued assertion");
@@ -376,6 +431,8 @@ mod tests {
             .issuer
             .lock()
             .await
+            .as_mut()
+            .expect("test issuer held")
             .verify(&assertion, now_secs())
             .expect("fresh assertion verifies");
         assert_eq!(bound, sub);
@@ -549,5 +606,122 @@ mod tests {
             .expect_err("duplicate enrollment denied");
         assert_eq!(err.code(), tonic::Code::Unauthenticated);
         assert_eq!(err.message(), expected);
+    }
+
+    // --- TKT-138 Transit assertion-key tests ---
+    // Offline and network-free: the export→issuer mapping is pure
+    // (`issuer_from_export`), and the full-path tests hold `openbao: None`
+    // (via `for_tests()`), so `ensure_issuer` short-circuits on the cached
+    // issuer or the absent client without ever dialing. No env vars are
+    // touched, so no `env_lock` serialization is needed.
+
+    /// Deterministic Transit-export test vector: 32 bytes, hex-encoded
+    /// (same bytes as `crate::token`'s `KNOWN_KEY_HEX` unit vector).
+    const TRANSIT_TEST_KEY_HEX: &str =
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn export_success_wires_deterministic_key() {
+        let mut issuer =
+            issuer_from_export(Ok(TRANSIT_TEST_KEY_HEX.to_string())).expect("known key gates");
+        let now = now_secs();
+        let bytes = issuer.issue("sub_transit", now).expect("issues");
+        // Cross-verify against an independently gated issuer over the same
+        // material: the wired key IS the exported key, byte for byte.
+        let mut independent = AssertionIssuer::from_key_str(TRANSIT_TEST_KEY_HEX)
+            .expect("same material gates independently");
+        assert_eq!(independent.verify(&bytes, now + 60).unwrap(), "sub_transit");
+    }
+
+    #[test]
+    fn export_failure_maps_to_no_issuer() {
+        // Network/403/404/shape failures all deny: the mapping yields
+        // nothing to hold, and the caller answers generically.
+        let err = openbao::Error::InvalidParameter("tkt-138 test status".into());
+        assert!(issuer_from_export(Err(err)).is_none());
+    }
+
+    #[test]
+    fn export_malformed_material_maps_to_no_issuer() {
+        for bad in ["", "not-a-valid-key", "0123456789abcdef"] {
+            assert!(
+                issuer_from_export(Ok(bad.to_string())).is_none(),
+                "malformed export must not wire: {bad:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn absent_client_without_cached_key_denies_finish_generically() {
+        // Production posture in miniature: no OpenBao client, no held key.
+        // Registration + start still serve (they never need the key), but
+        // the proven login cannot mint: generic denial, never silent local
+        // issuance.
+        let client = RpcTestClient::new();
+        assert!(!client.svc.openbao_available());
+        client.svc.issuer.lock().await.take();
+        assert!(client.svc.issuer.lock().await.is_none());
+
+        let sub = "sub_absent_openbao";
+        client.register(sub, b"absent openbao credential").await;
+
+        let mut rng = OsRng;
+        let start =
+            ClientLogin::<SignalSuite>::start(&mut rng, b"absent openbao credential").unwrap();
+        let resp = client
+            .svc
+            .start_login(Request::new(StartLoginRequest {
+                sub: sub.to_string(),
+                credential_request: start.message.serialize().to_vec(),
+            }))
+            .await
+            .expect("start_login succeeds")
+            .into_inner();
+        let finish = start
+            .state
+            .finish(
+                &mut rng,
+                b"absent openbao credential",
+                CredentialResponse::deserialize(&resp.credential_response).unwrap(),
+                ClientLoginFinishParameters::new(None, Identifiers::default(), Some(&client.ksf)),
+            )
+            .unwrap();
+        let err = client
+            .svc
+            .finish_login(Request::new(FinishLoginRequest {
+                attempt_id: resp.attempt_id,
+                credential_finalization: finish.message.serialize().to_vec(),
+            }))
+            .await
+            .expect_err("issuance without a key must fail closed");
+        assert_eq!(err.code(), tonic::Code::Unauthenticated);
+        assert_eq!(err.message(), "Authentication failed");
+        // Still nothing held: the denial minted no fallback key.
+        assert!(client.svc.issuer.lock().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn wired_transit_key_issues_and_holds_without_openbao() {
+        // Fetch-success in miniature: wire the deterministic export exactly
+        // as `ensure_issuer` would store it, then prove (a) issuance works,
+        // (b) each assertion verifies under the exported key, and (c) a
+        // second login still issues with `openbao: None` — the hold, not a
+        // per-issue fetch.
+        let client = RpcTestClient::new();
+        let fetched =
+            issuer_from_export(Ok(TRANSIT_TEST_KEY_HEX.to_string())).expect("known key gates");
+        *client.svc.issuer.lock().await = Some(fetched);
+
+        let sub = "sub_wired_transit";
+        client.register(sub, b"wired transit credential").await;
+        let first = client.login(sub, b"wired transit credential").await;
+        let second = client.login(sub, b"wired transit credential").await;
+        assert_ne!(first, second, "fresh jti per issuance");
+
+        for bytes in [&first, &second] {
+            let mut independent = AssertionIssuer::from_key_str(TRANSIT_TEST_KEY_HEX)
+                .expect("exported material gates independently");
+            assert_eq!(independent.verify(bytes, now_secs()).unwrap(), sub);
+        }
     }
 }
