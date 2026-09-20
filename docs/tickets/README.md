@@ -68,6 +68,8 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-061](TKT-061-ops-http-grpc-server.md)              | Ops HTTP+gRPC server                                                        | feature  | architecture, backend            | done        |
 | [TKT-062](TKT-062-ai-grpc-server-coverage.md)           | AI server grpc_server.py coverage improvement                               | patch    | backend, testing                 | open        |
 | [TKT-070](TKT-070-OPAUTH-full-layer.md)                 | Full OPAQUE Auth Layer End-to-End                                           | feature  | backend, security, frontend      | in-progress |
+| [TKT-071](TKT-071-tilt-down-data-survival.md)           | Tilt-down data survival — PVCs out of Tilt management                       | bugfix   | devops, database, backend        | in-progress |
+| [TKT-072](TKT-072-openbao-init-once.md)                 | OpenBao init-once — persistent raft + init/unseal ceremony                  | feature  | devops, security, backend        | in-progress |
 | [TKT-073](TKT-073-production-openbao-deployment.md)     | Production OpenBao deployment — CMD override for prod mode                  | feature  | devops, production, openbao      | done        |
 | [TKT-074](TKT-074-local-iac-stack.md)                   | Suggest local IaC stack                                                     | research | devops, architecture, docs       | done        |
 | [TKT-075](TKT-075-design-patterns-doc.md)               | Document adoptable system architecture design patterns                      | docs     | architecture, docs               | done        |
@@ -78,6 +80,8 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-080](TKT-080-bootstrap-credential.md)              | Bootstrap registration-session credential (mint + forward)                  | feature  | backend, security                | done        |
 | [TKT-081](TKT-081-journey-transport.md)                 | Core TenantJourney transport (gRPC handlers + store)                        | feature  | backend                          | done        |
 | [TKT-082](TKT-082-b1-grant-cli.md)                      | b1 grant CLI in cmd/admin                                                   | feature  | backend, security                | done        |
+| [TKT-083](TKT-083-b1-admin-runbook.md)                  | b1 admin bootstrap runbook                                                  | docs     | docs, security                   | done        |
+| [TKT-084](TKT-084-bun-adapter.md)                       | Bun adapter for journey stores (durable replacement for memstore)           | feature  | backend, database, durability    | in-progress |
 | [TKT-085](TKT-085-host-restart-data-survival.md)        | Host-restart dev DB survival — k3d + local-path persistence                 | bugfix   | devops, database, backend        | done        |
 | [TKT-086](TKT-086-auto-migrate-file-spam.md)            | Core dev AutoMigrate spams `*_public_auto` SQL files into repo              | bugfix   | backend, database, dx            | done        |
 | [TKT-087](TKT-087-temporal-namespace-stall.md)          | Tenant provisioning journey stalls at Temporal namespace registration       | bugfix   | backend, devops, dx              | in-progress |
@@ -85,6 +89,7 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-089](TKT-089-openbao-https.md)                     | Core dials OpenBao over plaintext HTTP; dev listener is HTTPS-only          | bugfix   | backend, devops                  | in-progress |
 | [TKT-090](TKT-090-tenant-tables.md)                     | Provisioned tenant schemas contain no tables (`EnsureTenantSchema` unwired) | bugfix   | backend, database                | in-progress |
 | [TKT-091](TKT-091-valkey-tls-provision.md)              | Valkey provision dials RESP over HTTP; listener is TLS 6380                 | bugfix   | backend, devops                  | done        |
+| [TKT-092](TKT-092-admin-ops-onboarding-mockups.md)      | Admin/Ops onboarding UI mockups                                             | feature  | frontend, ux, onboarding, docs   | in-progress |
 | [TKT-093](TKT-093-marketplace-settlement-model.md)      | Marketplace settlement model design — tenant charge + provider compensation | docs     | architecture, backend, docs      | open        |
 | [TKT-094](TKT-094-valkey-health-tls.md)                 | Valkey health probe dials plaintext at TLS 6380 (AUTH EOF)                  | bugfix   | backend, devops                  | in-progress |
 | [TKT-095](TKT-095-certgen-idempotent.md)                | generate-certs.sh regenerates dev CA on every setup-local run               | bugfix   | devops, dx                       | done        |
@@ -108,6 +113,8 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-106g](TKT-106g-e2e-integration.md)                 | End-to-end integration + live proof (search pipeline)                       | feature  | backend, frontend, security      | draft       |
 | [TKT-106h](TKT-106h-search-db-schema.md)                | Database schema for search pipeline (pgvector + availability + refs)        | feature  | backend, database                | draft       |
 | [TKT-106i](TKT-106i-benchmark-spike.md)                 | Benchmark spike — embedding similarity intent accuracy + 5s threshold       | research | research, backend, frontend      | open        |
+| [TKT-107](TKT-107-auth-flow-browser-tests.md)           | Auth flow browser tests (login + register)                                  | feature  | frontend, testing, security      | open        |
+| [TKT-108](TKT-108-serenity-wasm-integration-test.md)    | Serenity opaque WASM client integration test                                | feature  | frontend, testing, security      | in-progress |
 | [TKT-109](TKT-109-how-to-run-tests.md)                  | How to run tests guide (unit, e2e, per-runtime, nx)                         | docs     | docs, dx                         | done        |
 | [TKT-110](TKT-110-spike-finishlogin-undefined.md)       | OPAQUE `finishLogin` returns `undefined` for spike handshake                | bugfix   | frontend, security, backend      | done        |
 | [TKT-111](TKT-111-spike-hermetic-dummy-opaque.md)       | Isolate `spike-e2e.spec.ts` onto dummy OPAQUE server (in-memory store)      | feature  | frontend, testing, security      | closed      |
@@ -116,3 +123,25 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-114](TKT-114-public-sub-uuid.md)                   | Evaluate user-id-as-`sub` vs dedicated public-sub UUID                      | research | security, architecture, database | done        |
 | [TKT-115](TKT-115-dashboard-refresh-session.md)         | Dashboard refresh loses session (`No authentication token found`)           | bugfix   | frontend, security, testing      | done        |
 | [TKT-116](TKT-116-tailwind-theming.md)                  | Fix theming so layouts/pages use Tailwind CSS + design tokens               | refactor | frontend                         | done        |
+| [TKT-117](TKT-117-browser-runnable-llm-research.md)     | Browser-runnable LLM models — research findings                             | research | research, frontend, docs         | in-progress |
+| [TKT-118](TKT-118-gateway-ts-errors.md)                 | Fix gateway TypeScript errors (38 errors, tsc --noEmit)                     | bugfix   | backend, dx                      | closed      |
+| [TKT-119](TKT-119-gateway-nestjs-idiomatic.md)          | Gateway idiomatic NestJS microservices conversion                           | refactor | backend, architecture            | done        |
+| [TKT-120](TKT-120-parser-tz-time-iso.md)                | Parser timezone/time/date_time normalization                                | feature  | frontend                         | qa          |
+| [TKT-121](TKT-121-country-browser-fallback.md)          | Country browser fallback                                                    | feature  | frontend                         | open        |
+| [TKT-122](TKT-122-audience-expert-false-positive.md)    | Audience false positive — "expert" matches professionals                    | bugfix   | frontend                         | qa          |
+| [TKT-123](TKT-123-price-urgency-subject-defaults.md)    | Price text, urgency normalization, and subject required field               | feature  | frontend                         | open        |
+| [TKT-124](TKT-124-l2-tenant-root-key.md)                | L2 — Tenant Root Key (TRK) infrastructure                                   | feature  | backend, security                | done        |
+| [TKT-125](TKT-125-l1-client-root-key-booking-pii.md)    | L1 — Client Root Key (CRK) and booking PII blinding                         | feature  | frontend, security, backend      | draft       |
+| [TKT-126](TKT-126-audit-trail.md)                       | Audit trail implementation                                                  | feature  | backend, security                | draft       |
+| [TKT-127](TKT-127-pii-at-rest-restructure.md)           | PII-at-rest data model restructuring (Phase 1: Architecture)                | feature  | backend, security, database      | in-progress |
+| [TKT-128](TKT-128-pii-at-rest-impl.md)                  | PII-at-rest data model restructuring (Phase 2: Implementation)              | feature  | backend, security, database      | draft       |
+| [TKT-129](TKT-129-rls-enforcement.md)                   | Row-Level Security (RLS) enforcement on global tables                       | feature  | backend, security, database      | in-progress |
+| [TKT-130](TKT-130-provider-consumer-signup-fields.md)   | Provider/Consumer signup fields — what to collect at signup                 | docs     | docs, frontend, architecture     | done        |
+| [TKT-131](TKT-131-signup-pii-age-brackets.md)           | Signup docs — PII inventory + age-bracket collection approach               | docs     | docs, security, frontend         | done        |
+| [TKT-132](TKT-132-compliance-readiness-research.md)     | Regulatory compliance research + prod-hardening readiness                   | research | research, security, docs         | done        |
+| [TKT-133](TKT-133-signal-readonly-openbao.md)           | Signal readonly OpenBao access via the openbao crate                        | feature  | backend, security                | in-progress |
+| [TKT-134](TKT-134-ports-doc-audit.md)                   | Ports doc audit — reconcile ports.md with reality                           | docs     | docs, devops                     | done        |
+| [TKT-135](TKT-135-opaque-enrollment-regression.md)      | OPAQUE enrollment regression — why signup no longer completes               | bugfix   | backend, security                | in-progress |
+| [TKT-136](TKT-136-openbao-pvc-shrink.md)                | Fix openbao-data PVC shrink forbidden error (align manifest to live 10Gi)   | bugfix   | devops                           | done        |
+| [TKT-137](TKT-137-temporal-namespace-idempotent.md)     | Make temporal-namespace-setup Job idempotent and re-runnable                | bugfix   | devops                           | done        |
+| [TKT-138](TKT-138-transit-assertion-key.md)             | Core-owned Transit assertion key; Signal fetches on demand                  | feature  | backend, security                | in-progress |
