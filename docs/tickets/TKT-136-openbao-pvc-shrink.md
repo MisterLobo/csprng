@@ -75,11 +75,7 @@ Supervisor live verification 2026-09-20:
 4. Live `kubectl -n csprng get pvc openbao-data -o yaml` confirms `spec.resources.requests.storage: 10Gi`
    and `last-applied-configuration` already `10Gi`, so the aligned manifest is a server-side no-op.
 
-- [x] `infrastructure/kustomize/data/openbao-pvc.yaml` requests `10Gi`
-- [x] `kubectl apply --dry-run=server -k infrastructure/kustomize/data` succeeds with no Forbidden error
-- [x] Live `openbao-data` PVC remains Bound, 10Gi, data intact (no delete/recreate)
-- [x] Live apply (`kubectl apply -k infrastructure/kustomize/data`) — supervisor verified 2026-09-20: all 8 PVCs `unchanged`, `openbao-data` `10Gi/10Gi/Bound`
-- `go vet ./...` N/A (infra-only change); static gate is `kubectl kustomize` clean — passed.
+(Coverage: items 1–4 above evidence the Acceptance criteria in order; the live-apply bullet under Supervisor verification covers the fourth box.)
 
 ## Risks / open questions
 
