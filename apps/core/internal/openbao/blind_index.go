@@ -46,6 +46,11 @@ func NewBlindIndexService() (*BlindIndexService, error) {
 		return nil, fmt.Errorf("openbao: OPENBAO_ADDR not set")
 	}
 
+	token := strings.TrimSpace(os.Getenv("OPENBAO_TOKEN"))
+	if token == "" {
+		return nil, fmt.Errorf("openbao: OPENBAO_TOKEN not set")
+	}
+
 	// Build HTTP client with optional CA cert.
 	httpClient := &http.Client{Timeout: 5 * time.Second}
 	if caPath := os.Getenv("OPENBAO_CACERT"); caPath != "" {
@@ -70,6 +75,7 @@ func NewBlindIndexService() (*BlindIndexService, error) {
 	if err != nil {
 		return nil, fmt.Errorf("openbao: create BlindIndexService client: %w", err)
 	}
+	client.SetToken(token)
 
 	if err := ensureBlindIndexMount(client); err != nil {
 		return nil, err

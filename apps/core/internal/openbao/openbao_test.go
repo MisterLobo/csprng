@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -848,5 +850,64 @@ func TestGetSecretRejectsNonString(t *testing.T) {
 	}
 	if _, err := client.GetSecret("secret/csprng/tenant/acme/config"); err == nil {
 		t.Error("GetSecret must fail closed on non-string fields (§2.9 map[string]string)")
+	}
+}
+
+// TestNewBlindIndexServiceSendsToken pins the TKT-128 fix: the token from
+// OPENBAO_TOKEN must be sent as X-Vault-Token on every request. The fake
+// server asserts the header and serves the pii mount + key so the
+// constructor completes.
+func TestNewBlindIndexServiceSendsToken(t *testing.T) {
+	const wantToken = "test-token-128"
+	var sawToken bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Vault-Token") != wantToken {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"errors":["permission denied"]}`))
+			return
+		}
+		sawToken = true
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/sys/mounts":
+			_, _ = w.Write([]byte(`{"data":{"pii/":{"type":"transit"}}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/pii/keys/pii-blind-index":
+			_, _ = w.Write([]byte(`{"data":{"name":"pii-blind-index"}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"errors":["not found"]}`))
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv("OPENBAO_ADDR", srv.URL)
+	t.Setenv("OPENBAO_TOKEN", wantToken)
+	t.Setenv("OPENBAO_CACERT", "")
+
+	svc, err := NewBlindIndexService()
+	if err != nil {
+		t.Fatalf("NewBlindIndexService() error = %v", err)
+	}
+	if svc == nil {
+		t.Fatal("NewBlindIndexService() returned nil service")
+	}
+	if !sawToken {
+		t.Error("NewBlindIndexService() sent no authenticated request (X-Vault-Token missing)")
+	}
+}
+
+// TestNewBlindIndexServiceEmptyTokenFailClosed pins fail-closed behavior:
+// empty or whitespace-only OPENBAO_TOKEN is an error naming the env var,
+// never an unauthenticated client.
+func TestNewBlindIndexServiceEmptyTokenFailClosed(t *testing.T) {
+	for _, token := range []string{"", "   "} {
+		t.Setenv("OPENBAO_ADDR", "http://127.0.0.1:1")
+		t.Setenv("OPENBAO_TOKEN", token)
+		t.Setenv("OPENBAO_CACERT", "")
+		if _, err := NewBlindIndexService(); err == nil {
+			t.Errorf("NewBlindIndexService() with OPENBAO_TOKEN=%q must fail closed", token)
+		} else if !strings.Contains(err.Error(), "OPENBAO_TOKEN") {
+			t.Errorf("NewBlindIndexService() error = %q, must name OPENBAO_TOKEN", err)
+		}
 	}
 }
