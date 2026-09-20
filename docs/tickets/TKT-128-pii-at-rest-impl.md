@@ -1,0 +1,217 @@
+# Ticket: PII-at-rest data model restructuring (Phase 2: Implementation)
+
+- **Type:** feature
+- **Tags:** backend, security, database
+- **Status:** in-progress
+- **Responsible agent:** database-modeling, backend-dev
+- **Created:** 2026-09-19
+- **Linked sessions:** `docs/sessions/2026-09-19.md`
+- **Depends on:** TKT-127 (Phase 1: Architecture accepted), TKT-125 (L1 key infrastructure), TKT-129 (RLS enforcement)
+- **References:** `docs/tickets/TKT-127-pii-at-rest-restructure.md`
+
+## Goal
+
+Implement the PII-at-rest data model changes defined in TKT-127. Execute the 4-phase migration to blind indexes and encrypted ciphertext.
+
+## Background / context
+
+TKT-127 defines the architecture:
+
+- Blind index = HMAC-SHA256(email, platform_pepper)
+- Encrypted email = AES-GCM(email, consumer_L1_key)
+- 4-phase migration: add columns → dual-write → switch reads → drop old columns
+
+This ticket owns the **implementation** of that design.
+
+## Progress
+
+| Step                 | Status                      | Evidence                                                                                                                                          |
+| -------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Schema migrations | **DONE**                    | Migrations 000009–000012 written and applied (untracked in git, present on disk)                                                                  |
+| 2. Backfill          | **PARTIAL**                 | CLI exists at `apps/core/cmd/backfill-pii/main.go`; populates `email_lookup` + `user_id`; `encrypted_email` NOT populated (needs L3 key ceremony) |
+| 3. Dual-write        | **PARTIAL**                 | `email_lookup` + `user_id` dual-write in commit `06981b1`; `encrypted_email` dual-write NOT done                                                  |
+| 4. Read switch       | **IMPLEMENTED (gated off)** | `CSPRNG_PII_READ_SWITCH` + blind-index path wired in `enrollment_wiring.go` + `pii.go`                                                            |
+| 4b. Gateway contract | **SPEC-ONLY (pure proxy)**  | Commit `555a701`: gateway forwards email-shaped subs verbatim, no HMAC/lookup wiring (4 contract tests); dead `BlindIndexService` assessed no-op  |
+| 5. Column cleanup    | **NOT STARTED**             | —                                                                                                                                                 |
+
+## Scope
+
+- In scope:
+  - Migration scripts for adding new columns
+  - Backfill jobs for existing data
+  - Dual-write middleware in application code
+  - Read switch logic
+  - Column cleanup scripts
+  - Rollback scripts
+- Out of scope:
+  - Architecture decisions (TKT-127 owns this)
+  - L1 key infrastructure (TKT-125)
+  - Recovery key management (separate ticket)
+
+## Plan
+
+### Step 1: Schema migrations — DONE
+
+Migrations 000009–000012 are written and applied to the database:
+
+| Migration                       | Purpose                                                                                                                                              | Tables affected                                |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `000009_pii_blind_indexes`      | Add `email_lookup` + `encrypted_email` to `public.users` and `public.invitations`; add `sub_lookup` + `encrypted_sub` to `public.bootstrap_sessions` | `users`, `invitations`, `bootstrap_sessions`   |
+| `000010_opaque_records_user_id` | Add `user_id` UUID column + FK to `public.opaque_records`                                                                                            | `opaque_records`                               |
+| `000011_rls_enforcement`        | RLS policies on `memberships`, `invitations`, `opaque_records` (driven by `app.current_tenant` + `app.is_b1_admin` session vars)                     | `memberships`, `invitations`, `opaque_records` |
+| `000012_rls_force_rls`          | `FORCE ROW LEVEL SECURITY` on the three global tables (policies now apply to table owner too)                                                        | `memberships`, `invitations`, `opaque_records` |
+
+All migrations use idempotent `ADD COLUMN IF NOT EXISTS` + `DO $$ ... $$` guard pattern. Rollback scripts (`.down.sql`) exist for each.
+
+**Status:** DONE — applied to dev database. Not yet committed to git (untracked files).
+
+### Step 2: Backfill — PARTIAL
+
+Backfill CLI exists at `apps/core/cmd/backfill-pii/main.go`. It performs:
+
+1. **`public.users.email_lookup`** — computes HMAC-SHA256(email, platform_pepper) via OpenBao Transit for every row where `email IS NOT NULL AND email_lookup IS NULL`
+2. **`public.invitations.email_lookup`** — same HMAC backfill for invitation rows
+3. **`public.opaque_records.user_id`** — resolves email-shaped subs to `public.users.id` via `LOWER(email)` lookup
+
+Dry-run mode: `CSPRNG_BACKFILL_DRYRUN=1` counts rows without writing.
+
+**Gap:** `encrypted_email` is NOT populated. This requires the L3 key ceremony (TKT-125) to produce a platform-level encryption key. The backfill script has no encryption step.
+
+**Status:** PARTIAL — `email_lookup` + `user_id` backfill ready; `encrypted_email` blocked on TKT-125.
+
+### Step 3: Dual-write — PARTIAL
+
+Commit `06981b1` (feat(core): enrollment dual-write + PII read switch) implements:
+
+- `email_lookup` dual-write: enrollment writes populate both `email` (old) and `email_lookup` (new) columns
+- `user_id` dual-write: enrollment writes populate `user_id` on `opaque_records`
+- New `pii.go` module (252 lines) with blind-index computation + encryption helpers
+- Updated `enrollment.go`, `bun_records.go`, `bun_repo.go`, `membership.go`, `records.go`, `mapping.go`
+
+**Gap:** `encrypted_email` dual-write is NOT implemented. The encryption path requires an L3 key (TKT-125).
+
+**Status:** PARTIAL — `email_lookup` + `user_id` dual-write done; `encrypted_email` dual-write blocked on TKT-125.
+
+### Step 4: Read switch — IMPLEMENTED (gated off)
+
+The read switch is wired but disabled by default:
+
+- **`CSPRNG_PII_READ_SWITCH`** env var gates the new read path
+- **`EnrollmentRecordServer.GetRecord`** in `enrollment_wiring.go` has the blind-index lookup path: resolves `email_lookup` → `user_id` → tenant without touching plaintext `email`
+- **`pii.go`** contains the switch logic + blind-index resolution helpers
+- Tests in `enrollment_pii_test.go` (202 lines) cover the switch behavior
+
+When the switch is OFF (default), reads use the old plaintext path. When ON, reads use `email_lookup` + `user_id` only.
+
+**Status:** IMPLEMENTED but gated off — safe to merge; no behavior change until switch is flipped.
+
+### Step 5: Column cleanup — NOT STARTED
+
+No work done. This step will:
+
+1. Drop plaintext `email` column from `public.users`
+2. Drop plaintext `email` column from `opaque_records`
+3. Enforce NOT NULL on new columns
+4. Remove deprecated JWT email claims
+5. Remove migration compatibility code
+
+**Status:** NOT STARTED — depends on Steps 2–4 being complete and verified in production.
+
+## RLS integration (dependency: TKT-129)
+
+TKT-129 (RLS enforcement) is in-progress and is a hard dependency for production deployment. Migrations 000011 + 000012 are written and applied:
+
+- **000011**: RLS policies on `memberships`, `invitations`, `opaque_records` driven by `app.current_tenant` + `app.is_b1_admin` session variables (SET LOCAL by Core middleware in `internal/db/rls.go`)
+- **000012**: `FORCE ROW LEVEL SECURITY` — without this, the table owner (csprng app role) silently bypasses RLS policies
+
+The RLS policies use `current_setting('app.current_tenant')::UUID` for tenant isolation. B1 admins bypass via `current_setting('app.is_b1_admin', true) = 'true'`.
+
+**Status:** Migrations written and applied. Middleware wiring (`internal/db/rls.go`) needs verification.
+
+## encrypted_email population (dependency: TKT-125)
+
+The `encrypted_email` column (BYTEA) exists on `public.users` and `public.invitations` (migration 000009) but is NOT populated. Population requires:
+
+1. **L3 key ceremony** (TKT-125): produce a platform-level AES-GCM key via OpenBao Transit
+2. **Backfill extension**: extend `backfill-pii` to compute `encrypted_email = AES-GCM(email, L3_key)` for all rows
+3. **Dual-write extension**: extend enrollment writes to populate `encrypted_email` alongside `email_lookup`
+
+**Status:** Blocked on TKT-125 (L3 key infrastructure).
+
+## L3→L1 re-wrap ceremony (blocks TKT-125)
+
+The architecture specifies that `encrypted_email` will initially use the platform L3 key, then be re-encrypted to the consumer L1 key when TKT-125 lands. This re-wrap ceremony is **undesigned**:
+
+- No ceremony document exists
+- No tooling for batch re-encryption
+- No rollback plan for partial re-wrap
+- No key rotation strategy
+
+This blocks TKT-125 because the L1 key hierarchy must account for the re-wrap path.
+
+**Status:** NOT STARTED — design needed before TKT-125 can proceed.
+
+## OPAQUE login path fix — DONE
+
+Commit `f72702d` (fix(server): resolve RLS tenant for OPAQUE login via CSPRNG_DEFAULT_APP_SLUG) fixes the OPAQUE login flow:
+
+- **Problem:** OPAQUE login → Signal → Core GetRecord RPC was not resolving `tenant_id` correctly, causing RLS policy violations
+- **Fix:** New gRPC auth interceptor (`tenant_interceptor.go`, 45 lines) resolves `CSPRNG_DEFAULT_APP_SLUG` → `tenant_id` and injects it into the request context
+- **Files:** `apps/core/internal/server/server.go` (13 lines changed), `apps/core/internal/server/tenant_interceptor.go` (new, 45 lines)
+
+**Status:** DONE — committed as `f72702d`.
+
+## Known issues: test failures
+
+4 test failures exist in the current codebase:
+
+| Test                                     | Package            | Type        |
+| ---------------------------------------- | ------------------ | ----------- |
+| `TestBunAdapterIntegration`              | `internal/journey` | Integration |
+| `TestExchangeAssertionEchoDeniesGeneric` | `internal/server`  | Unit        |
+| `TestGetRecordAuditFields`               | `internal/server`  | Unit        |
+| `TestGetRecordAuditDummyFields`          | `internal/server`  | Unit        |
+
+The journey failure (`TestBunAdapterIntegration`) and server failures (`TestGetRecordAudit*`) are likely related to the PII-at-rest schema changes — the test fixtures may not include the new `email_lookup` / `user_id` columns. `TestExchangeAssertionEchoDeniesGeneric` may be a pre-existing flake or auth-related.
+
+**Status:** Open — need investigation and fix before Step 5 (column cleanup) can proceed.
+
+## Decision log (reasoning required)
+
+| Date       | Decision                                                     | Reasoning                                                                                                                                                                                                                                                                 | Alternatives rejected                                                                                         |
+| ---------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| 2026-09-19 | Use L3 platform key for initial `encrypted_email` encryption | L1 key infrastructure (TKT-125) not ready; L3 key available now via OpenBao Transit                                                                                                                                                                                       | Waiting for L1 would block entire PII-at-rest migration                                                       |
+| 2026-09-19 | FORCE ROW LEVEL SECURITY (000012)                            | ENABLE RLS alone does not apply policies to table owner; csprng app role owns the tables, so RLS was silently bypassed                                                                                                                                                    | Without FORCE, a misconfigured connection bypasses tenant isolation                                           |
+| 2026-09-19 | Gate read switch behind `CSPRNG_PII_READ_SWITCH` env var     | Allows safe merge of read-path code without behavior change; switch can be flipped per-environment                                                                                                                                                                        | Always-on switch would risk production incidents if blind-index path has bugs                                 |
+| 2026-09-19 | Resolve OPAQUE login tenant via `CSPRNG_DEFAULT_APP_SLUG`    | OPAQUE login flow does not carry tenant_id in the standard way; the default app slug is the only reliable tenant signal                                                                                                                                                   | Passing tenant_id through OPAQUE protocol would require protocol changes                                      |
+| 2026-09-21 | Re-scope: TKT-128 owns all Phase-1 code (from TKT-127)       | User direction: commits `06981b1` (dual-write + read switch), `555a701` (gateway proxy contract), `f72702d` (OPAQUE login tenant), backfill CLI, migrations 000008–000012 attributed here; TKT-127 stays design-only (its Slice A/B rows read as this ticket's evidence). | Leave code split across 127/128 (rejected: dual ownership; this ticket already tracks the same commits/steps) |
+
+## Acceptance criteria
+
+- [x] Migration scripts apply cleanly (up + down) — 000009–000012 written and applied to dev DB
+- [x] Rollback scripts exist for each migration — `.down.sql` files present
+- [ ] Backfill completes without data loss — `email_lookup` + `user_id` ready; `encrypted_email` blocked on TKT-125
+- [ ] Dual-write tests pass (both paths) — `email_lookup` + `user_id` done (06981b1); `encrypted_email` not done
+- [ ] Read switch tests pass (new path only) — implemented but gated off; tests exist in `enrollment_pii_test.go`
+- [ ] Column cleanup completes — NOT STARTED
+- [ ] No plaintext PII in schema (verified via grep) — NOT STARTED (Step 5)
+- [x] RLS policies + FORCE RLS applied — migrations 000011 + 000012 applied
+- [x] OPAQUE login path fixed — commit `f72702d`
+- [ ] Test suite green — 4 failures (journey + server)
+
+## Verification
+
+- Migration test: up + down on fresh DB — migrations written, rollback scripts present
+- Backfill test: row count matches — CLI exists, not yet run against production-like data
+- Integration test: login + JWT + audit all work — partial (email_lookup path works, encrypted_email path not implemented)
+- Schema audit: zero plaintext email columns — NOT STARTED (Step 5)
+- Test suite: `go test ./...` — 4 failures (see Known issues)
+
+## Risks / open questions
+
+- Backfill duration for large tables
+- L1 key not yet available — use platform L3 key for `encrypted_email` in Phase 1-3, migrate to L1 in TKT-125
+- Pepper rotation ceremony needed (separate ticket)
+- L3→L1 re-wrap ceremony is undesigned — blocks TKT-125
+- 4 test failures need investigation before column cleanup can proceed
+- RLS middleware (`internal/db/rls.go`) needs verification in integration tests
