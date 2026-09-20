@@ -50,19 +50,28 @@ func (f *fakeLogical) Write(path string, data map[string]interface{}) (*api.Secr
 	secret := &api.Secret{Data: map[string]interface{}{}}
 	switch {
 	case strings.Contains(path, "/wrap/"):
-		// Wrap returns a fake ciphertext that is base64 of "wrapped:<plaintext base64>"
+		// Live-shaped wrap: returns the raw "vault:v1:..." ciphertext
+		// string (NOT base64). The opaque material after the prefix is
+		// the received base64 plaintext, standing in for the nonce +
+		// ciphertext live Transit would produce.
 		pt, _ := data["plaintext"].(string)
-		secret.Data["ciphertext"] = base64.StdEncoding.EncodeToString([]byte("wrapped:" + pt))
+		secret.Data["ciphertext"] = "vault:v1:" + pt
 	case strings.Contains(path, "/unwrap/"):
-		// Unwrap returns base64-encoded plaintext.
+		// Live-shaped unwrap: expects the raw "vault:v1:..." (or the
+		// legacy "wrapped:..." test) string and returns the embedded
+		// base64 plaintext. Tolerates one legacy shape — a base64
+		// envelope around the ciphertext (sent by callers that still
+		// pre-encode) — by decoding a single layer when the decoded
+		// form carries a known prefix.
 		ct, _ := data["ciphertext"].(string)
-		// The input ciphertext is base64("wrapped:<base64 pt>"); we just return the original pt as base64.
-		decoded, err := base64.StdEncoding.DecodeString(ct)
-		if err != nil {
-			return nil, err
+		raw := ct
+		if decoded, err := base64.StdEncoding.DecodeString(ct); err == nil {
+			if s := string(decoded); strings.HasPrefix(s, "wrapped:") || strings.HasPrefix(s, "vault:v") {
+				raw = s
+			}
 		}
-		// Simulate unwrap: return base64 of "unwrapped:<inner>"
-		inner := strings.TrimPrefix(string(decoded), "wrapped:")
+		inner := strings.TrimPrefix(raw, "wrapped:")
+		inner = strings.TrimPrefix(inner, "vault:v1:")
 		secret.Data["plaintext"] = inner
 	case strings.Contains(path, "/hmac/"):
 		secret.Data["hmac"] = "hmac:" + data["input"].(string)
@@ -425,34 +434,59 @@ func TestValidatePurpose(t *testing.T) {
 func TestPolicyTemplateRender(t *testing.T) {
 	hcl := PolicyTemplate{Slug: "acme"}.Render()
 	for _, want := range []string{
-		`path "transit/keys/acme"`,
-		`path "transit/wrap/acme"`,
-		`path "transit/unwrap/acme"`,
-		`path "transit/hmac/acme"`,
-		`path "transit/verify/acme"`,
-		`path "transit/encrypt/acme"`,
-		`path "transit/decrypt/acme"`,
+		// Real mount layout: per-tenant mount at <slug>/ (transit.go
+		// GenerateTRK / WrapDEK) — never a shared "transit/" prefix.
+		`path "acme/keys/acme"`,
+		`path "acme/wrap/acme"`,
+		`path "acme/unwrap/acme"`,
+		// Per-purpose KEK scoping (<slug>-<purpose>, kek.go).
+		`path "acme/keys/acme-identity"`,
+		`path "acme/wrap/acme-identity"`,
+		`path "acme/unwrap/acme-identity"`,
+		`path "acme/keys/acme-storage"`,
+		`path "acme/wrap/acme-storage"`,
+		`path "acme/unwrap/acme-storage"`,
+		`path "acme/keys/acme-audit"`,
+		`path "acme/wrap/acme-audit"`,
+		`path "acme/unwrap/acme-audit"`,
+		`path "acme/keys/acme-booking"`,
+		`path "acme/wrap/acme-booking"`,
+		`path "acme/unwrap/acme-booking"`,
+		`path "acme/hmac/acme"`,
+		`path "acme/verify/acme"`,
+		`path "acme/encrypt/acme"`,
+		`path "acme/decrypt/acme"`,
 		`path "secret/data/csprng/tenant/acme/*"`,
-		`path "transit/keys/acme/rotate"`,
-		`path "transit/keys/acme/destroy"`,
+		`path "acme/keys/acme/rotate"`,
+		`path "acme/keys/acme/destroy"`,
+		`path "acme/keys/acme-identity/rotate"`,
+		`path "acme/keys/acme-identity/destroy"`,
 		`capabilities = ["deny"]`,
 	} {
 		if !strings.Contains(hcl, want) {
 			t.Errorf("PolicyTemplate.Render() missing %q", want)
 		}
 	}
+	if strings.Contains(hcl, `"transit/`) {
+		t.Error("PolicyTemplate.Render() must not use the legacy shared \"transit/\" prefix")
+	}
 }
 
 func TestAdminPolicyTemplateRender(t *testing.T) {
 	hcl := AdminPolicyTemplate{}.Render()
 	for _, want := range []string{
-		`path "transit/keys/*/rotate"`,
-		`path "transit/keys/*/destroy"`,
+		// Per-slug mounts => wildcard mount segment; destructive ops
+		// stay admin-only under dual-control.
+		`path "*/keys/*/rotate"`,
+		`path "*/keys/*/destroy"`,
 		`path "sys/mounts/*"`,
 	} {
 		if !strings.Contains(hcl, want) {
 			t.Errorf("AdminPolicyTemplate.Render() missing %q", want)
 		}
+	}
+	if strings.Contains(hcl, `"transit/keys`) {
+		t.Error("AdminPolicyTemplate.Render() must not assume a shared \"transit/\" mount")
 	}
 }
 
@@ -505,5 +539,314 @@ func TestVaultAgentAdapter(t *testing.T) {
 	}
 	if len(unwrapped) == 0 {
 		t.Error("VaultAgent.UnwrapDEK returned empty")
+	}
+}
+
+// liveTransitFake mimics live Vault Transit semantics STRICTLY (no
+// external service): plaintext params must be base64, ciphertext params
+// must be raw "vault:vN:..." (a base64 envelope around the ciphertext —
+// the pre-fix double-encode shape — is rejected), and unwrap enforces
+// context equality so kid-binding isolation is testable.
+type liveTransitFake struct {
+	calls []string
+	wraps map[string]liveWrapRecord
+	// lastContext is the context of the most recent wrap call (nil when
+	// the call carried no context key); contextSeen reports whether the
+	// key was present at all.
+	lastContext *string
+	contextSeen bool
+	// tolerateEnvelope accepts a single base64 envelope around the
+	// ciphertext on unwrap. It exists ONLY for the kek.go
+	// UnwrapDEKForPurpose path (kek.go:106), which still pre-encodes and
+	// is owned outside this slice — flagged as a follow-up. The
+	// transit.go-owned path must stay strict (false). Context binding is
+	// enforced either way, so isolation proofs are unaffected by shape.
+	tolerateEnvelope bool
+}
+
+type liveWrapRecord struct {
+	ptB64  string
+	ctx    string
+	hasCtx bool
+}
+
+func (f *liveTransitFake) Write(path string, data map[string]interface{}) (*api.Secret, error) {
+	f.calls = append(f.calls, "WRITE "+path)
+	secret := &api.Secret{Data: map[string]interface{}{}}
+	switch {
+	case strings.Contains(path, "/wrap/"):
+		pt, _ := data["plaintext"].(string)
+		if _, err := base64.StdEncoding.DecodeString(pt); err != nil {
+			return nil, fmt.Errorf("live transit: plaintext must be base64")
+		}
+		ctx, _ := data["context"].(string)
+		_, f.contextSeen = data["context"]
+		if f.contextSeen {
+			if _, err := base64.StdEncoding.DecodeString(ctx); err != nil {
+				return nil, fmt.Errorf("live transit: context must be base64")
+			}
+			c := ctx
+			f.lastContext = &c
+		} else {
+			f.lastContext = nil
+		}
+		ct := "vault:v1:" + pt
+		if f.wraps == nil {
+			f.wraps = map[string]liveWrapRecord{}
+		}
+		f.wraps[ct] = liveWrapRecord{ptB64: pt, ctx: ctx, hasCtx: f.contextSeen}
+		secret.Data["ciphertext"] = ct
+	case strings.Contains(path, "/unwrap/"):
+		ct, _ := data["ciphertext"].(string)
+		if !strings.HasPrefix(ct, "vault:v") {
+			if f.tolerateEnvelope {
+				if decoded, err := base64.StdEncoding.DecodeString(ct); err == nil && strings.HasPrefix(string(decoded), "vault:v") {
+					ct = string(decoded)
+				} else {
+					return nil, fmt.Errorf("live transit: ciphertext must be raw vault:vN:...")
+				}
+			} else {
+				return nil, fmt.Errorf("live transit: ciphertext must be raw vault:vN:... (double-encoded?)")
+			}
+		}
+		rec, ok := f.wraps[ct]
+		if !ok {
+			return nil, fmt.Errorf("live transit: unknown ciphertext")
+		}
+		ctx, _ := data["context"].(string)
+		_, seen := data["context"]
+		if rec.hasCtx != seen || rec.ctx != ctx {
+			return nil, fmt.Errorf("live transit: context mismatch (kid binding enforced)")
+		}
+		secret.Data["plaintext"] = rec.ptB64
+	default:
+		return nil, fmt.Errorf("live transit: unexpected path %q", path)
+	}
+	return secret, nil
+}
+
+func (f *liveTransitFake) Read(path string) (*api.Secret, error) {
+	f.calls = append(f.calls, "READ "+path)
+	return &api.Secret{Data: map[string]interface{}{}}, nil
+}
+
+func (f *liveTransitFake) Delete(path string) (*api.Secret, error) {
+	f.calls = append(f.calls, "DELETE "+path)
+	return &api.Secret{}, nil
+}
+
+func newLiveTestClient(f *liveTransitFake) *TransitClient {
+	return &TransitClient{
+		addr:  "https://test",
+		token: "test",
+		sysMount: func(path string, input *api.MountInput) error {
+			return nil
+		},
+		sysUnmount: func(path string) error {
+			return nil
+		},
+		logical: f,
+		timeout: 5 * time.Second,
+	}
+}
+
+// TestTransitWrapUnwrapLiveShape pins the live Transit wire shape with a
+// realistic vault:v1: ciphertext: wrap returns the raw string bytes
+// (NOT base64), and unwrap sends them back verbatim. The pre-fix client
+// base64-enveloped the ciphertext on unwrap; the strict fake rejects
+// that shape, so this test fails against the old code.
+func TestTransitWrapUnwrapLiveShape(t *testing.T) {
+	f := &liveTransitFake{}
+	client := newLiveTestClient(f)
+	dek, err := NewDEK()
+	if err != nil {
+		t.Fatalf("NewDEK: %v", err)
+	}
+	wrapped, err := client.WrapDEK("acme", dek, "")
+	if err != nil {
+		t.Fatalf("WrapDEK() error = %v", err)
+	}
+	if !strings.HasPrefix(string(wrapped), "vault:v1:") {
+		t.Errorf("WrapDEK() = %q, want raw vault:v1:... string bytes", wrapped)
+	}
+	if _, err := base64.StdEncoding.DecodeString(string(wrapped)); err == nil {
+		t.Error("WrapDEK() must return the raw ciphertext string, not base64")
+	}
+	unwrapped, err := client.UnwrapDEK("acme", wrapped, "")
+	if err != nil {
+		t.Fatalf("UnwrapDEK() error = %v", err)
+	}
+	if string(unwrapped) != string(dek) {
+		t.Error("UnwrapDEK() did not round-trip the DEK")
+	}
+	if _, err := client.UnwrapDEK("acme", []byte("vault:v1:bogus"), ""); err == nil {
+		t.Error("UnwrapDEK should fail closed on unknown ciphertext")
+	}
+	// The pre-fix bug shape: base64 envelope around the ciphertext.
+	dbl := base64.StdEncoding.EncodeToString(wrapped)
+	if _, err := client.UnwrapDEK("acme", []byte(dbl), ""); err == nil {
+		t.Error("UnwrapDEK must reject base64-enveloped ciphertext (double-encode)")
+	}
+}
+
+// TestVaultAgentTRKCompatShape locks the intentional §2.9-compat
+// behavior documented on agentVaultAdapter: TRK-level key, no context.
+// Isolation for purpose-aware callers is enforced on the per-purpose
+// path (TestPerPurposeKidIsolation), not here.
+func TestVaultAgentTRKCompatShape(t *testing.T) {
+	f := &liveTransitFake{}
+	client := newLiveTestClient(f)
+	agent := NewVaultAgent(client)
+	dek, err := NewDEK()
+	if err != nil {
+		t.Fatalf("NewDEK: %v", err)
+	}
+	wrapped, err := agent.WrapDEK(dek, "acme")
+	if err != nil {
+		t.Fatalf("VaultAgent.WrapDEK() error = %v", err)
+	}
+	found := false
+	for _, call := range f.calls {
+		if call == "WRITE acme/wrap/acme" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Errorf("VaultAgent.WrapDEK must route to the TRK-level key, calls=%v", f.calls)
+	}
+	if f.contextSeen {
+		t.Error("VaultAgent compat path must send no context (documented §2.9 shim)")
+	}
+	unwrapped, err := agent.UnwrapDEK(wrapped, "acme")
+	if err != nil {
+		t.Fatalf("VaultAgent.UnwrapDEK() error = %v", err)
+	}
+	if string(unwrapped) != string(dek) {
+		t.Error("VaultAgent.UnwrapDEK() did not round-trip the DEK")
+	}
+}
+
+// TestPerPurposeKidIsolation proves isolation is preserved on the
+// purpose-bound path: a DEK wrapped for one (org, purpose) kid cannot
+// be unwrapped for another, enforced via Transit context binding.
+//
+// NOTE: the fake runs with tolerateEnvelope because kek.go's
+// UnwrapDEKForPurpose still base64-envelopes the ciphertext (kek.go:106,
+// owned outside this slice — flagged follow-up). Tolerance covers wire
+// shape only; context binding is enforced strictly, which is the
+// property under test here.
+func TestPerPurposeKidIsolation(t *testing.T) {
+	f := &liveTransitFake{tolerateEnvelope: true}
+	client := newLiveTestClient(f)
+	kidA := Kid{TenantID: "t_9f3k", OrgID: "o_7q2m", Purpose: PurposeIdentity, Version: 1}
+	kidB := Kid{TenantID: "t_9f3k", OrgID: "o_7q2m", Purpose: PurposeStorage, Version: 1}
+	dek, err := NewDEK()
+	if err != nil {
+		t.Fatalf("NewDEK: %v", err)
+	}
+	wrapped, err := client.WrapDEKForPurpose("acme", kidA, dek)
+	if err != nil {
+		t.Fatalf("WrapDEKForPurpose() error = %v", err)
+	}
+	if _, err := client.UnwrapDEKForPurpose("acme", kidB, wrapped); err == nil {
+		t.Error("cross-purpose unwrap must fail (kid context binding)")
+	}
+	kidAOtherOrg := Kid{TenantID: "t_9f3k", OrgID: "o_aaaa", Purpose: PurposeIdentity, Version: 1}
+	if _, err := client.UnwrapDEKForPurpose("acme", kidAOtherOrg, wrapped); err == nil {
+		t.Error("cross-org unwrap must fail (kid context binding)")
+	}
+	got, err := client.UnwrapDEKForPurpose("acme", kidA, wrapped)
+	if err != nil {
+		t.Fatalf("UnwrapDEKForPurpose(same kid) error = %v", err)
+	}
+	if string(got) != string(dek) {
+		t.Error("UnwrapDEKForPurpose(same kid) did not round-trip the DEK")
+	}
+	found := false
+	for _, call := range f.calls {
+		if call == "WRITE acme/wrap/acme-identity" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Errorf("per-purpose wrap must target the purpose-scoped key, calls=%v", f.calls)
+	}
+}
+
+// TestPurposeBoundAgentRoutesWithKidBinding pins the adapter's
+// purpose-bound upgrade path: kid bound as Transit context, wrong kid
+// fails, right kid round-trips. Same tolerateEnvelope note as
+// TestPerPurposeKidIsolation (kek.go:106 follow-up); the assertions here
+// pin context binding and key routing, not wire shape.
+func TestPurposeBoundAgentRoutesWithKidBinding(t *testing.T) {
+	f := &liveTransitFake{tolerateEnvelope: true}
+	client := newLiveTestClient(f)
+	agent := NewPurposeBoundAgent(client)
+	var _ PurposeBoundVaultAgent = agent
+	kid := Kid{TenantID: "t_9f3k", OrgID: "o_7q2m", Purpose: PurposeBooking, Version: 2}
+	dek, err := NewDEK()
+	if err != nil {
+		t.Fatalf("NewDEK: %v", err)
+	}
+	wrapped, err := agent.WrapDEKForPurpose(dek, "acme", kid)
+	if err != nil {
+		t.Fatalf("WrapDEKForPurpose() error = %v", err)
+	}
+	if !f.contextSeen || f.lastContext == nil {
+		t.Fatal("purpose-bound wrap must bind the kid as Transit context")
+	}
+	wantCtx := base64.StdEncoding.EncodeToString([]byte(kid.String()))
+	if *f.lastContext != wantCtx {
+		t.Errorf("bound context = %q, want base64(kid) %q", *f.lastContext, wantCtx)
+	}
+	other := Kid{TenantID: "t_9f3k", OrgID: "o_7q2m", Purpose: PurposeAudit, Version: 2}
+	if _, err := agent.UnwrapDEKForPurpose(wrapped, "acme", other); err == nil {
+		t.Error("UnwrapDEKForPurpose(wrong kid) must fail")
+	}
+	got, err := agent.UnwrapDEKForPurpose(wrapped, "acme", kid)
+	if err != nil {
+		t.Fatalf("UnwrapDEKForPurpose(same kid) error = %v", err)
+	}
+	if string(got) != string(dek) {
+		t.Error("UnwrapDEKForPurpose(same kid) did not round-trip the DEK")
+	}
+}
+
+// nonStringSecretFake serves a KV secret with a non-string field to pin
+// GetSecret's fail-closed coercion (§2.9 map[string]string contract).
+type nonStringSecretFake struct {
+	fakeLogical
+}
+
+func (f *nonStringSecretFake) Read(path string) (*api.Secret, error) {
+	return &api.Secret{Data: map[string]interface{}{
+		"data": map[string]interface{}{"port": 8080},
+	}}, nil
+}
+
+func TestGetSecretStringMap(t *testing.T) {
+	client := newTestClient(&fakeLogical{})
+	data, err := client.GetSecret("secret/csprng/tenant/acme/config")
+	if err != nil {
+		t.Fatalf("GetSecret() error = %v", err)
+	}
+	if data["key"] != "value" {
+		t.Errorf("GetSecret() = %v, want KV v2 data unwrapped to string map", data)
+	}
+}
+
+func TestGetSecretRejectsNonString(t *testing.T) {
+	client := &TransitClient{
+		addr:       "https://test",
+		token:      "test",
+		sysMount:   func(path string, input *api.MountInput) error { return nil },
+		sysUnmount: func(path string) error { return nil },
+		logical:    &nonStringSecretFake{},
+		timeout:    5 * time.Second,
+	}
+	if _, err := client.GetSecret("secret/csprng/tenant/acme/config"); err == nil {
+		t.Error("GetSecret must fail closed on non-string fields (§2.9 map[string]string)")
 	}
 }

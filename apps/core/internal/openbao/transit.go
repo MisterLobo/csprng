@@ -192,6 +192,11 @@ func (c *TransitClient) DestroyMount(slug string) error {
 }
 
 // WrapDEK wraps plaintextDEK with the tenant's TRK at /v1/<slug>/wrap/<slug>.
+//
+// Live Transit semantics: the plaintext parameter is base64-encoded;
+// the response ciphertext is a raw "vault:vN:..." string which is
+// returned VERBATIM as raw string bytes (NOT re-encoded). Callers must
+// persist it opaquely and hand it back to UnwrapDEK unchanged.
 func (c *TransitClient) WrapDEK(slug string, plaintextDEK []byte, context string) ([]byte, error) {
 	if len(plaintextDEK) == 0 {
 		return nil, fmt.Errorf("openbao: wrap DEK: plaintext DEK is empty")
@@ -216,13 +221,22 @@ func (c *TransitClient) WrapDEK(slug string, plaintextDEK []byte, context string
 	return []byte(ct), nil
 }
 
-// UnwrapDEK unwraps ciphertextDEK with the tenant's TRK.
+// UnwrapDEK unwraps ciphertextDEK with the tenant's TRK at
+// /v1/<slug>/unwrap/<slug>.
+//
+// Live Transit semantics: the ciphertext parameter is the raw
+// "vault:vN:..." string returned by WrapDEK and MUST be sent verbatim —
+// base64-encoding it first double-encodes (the vault: prefix is not
+// base64) and live Transit rejects it. This mirrors Decrypt, which
+// likewise sends ciphertext raw. The response plaintext IS base64 and
+// is decoded here. Context (kid binding / AAD), when set, is
+// base64-encoded per Transit's convention for derived keys.
 func (c *TransitClient) UnwrapDEK(slug string, ciphertextDEK []byte, context string) ([]byte, error) {
 	if len(ciphertextDEK) == 0 {
 		return nil, fmt.Errorf("openbao: unwrap DEK: ciphertext is empty")
 	}
 	data := map[string]interface{}{
-		"ciphertext": base64.StdEncoding.EncodeToString(ciphertextDEK),
+		"ciphertext": string(ciphertextDEK),
 	}
 	if context != "" {
 		data["context"] = base64.StdEncoding.EncodeToString([]byte(context))
