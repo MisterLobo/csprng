@@ -23,7 +23,7 @@ flowchart TB
         G["G = Go: Owns data, authority, business logic, payments"]
     end
     subgraph SG_RTC["RTC media plane"]
-        LK["LiveKit + coturn"]
+        LK["MediaSoup + coturn"]
         L1N["L1 client-side E2EE: live media, confidential doc bodies; endpoints hold"]
         L1N -.-> LK
     end

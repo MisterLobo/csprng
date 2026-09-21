@@ -5,7 +5,7 @@ mirror contains, and how polyglot services stay consistent on contracts, observa
 errors, supply chain, and CI. This doc is the deployment view only.
 
 Crypto-component homes (Vault Transit, SOPS/age, LUKS/ZFS plus Postgres TDE,
-libsodium-style boxes, LiveKit with coturn, Keycloak, NATS with mTLS) are authoritative
+libsodium-style boxes, MediaSoup SFU with coturn, Keycloak, NATS with mTLS) are authoritative
 in [crypto-layers §5](./crypto-layers.md#5-self-hosted-oss-mapping) and are linked, not
 restated, here. Crypto layers L1–L4 are authoritative in
 [crypto-layers §1](./crypto-layers.md#1-layer-table).
@@ -33,7 +33,7 @@ G = Go: Owns data, authority, business logic, payments
 | ------- | ------------------------ | --------------------------------------------- |
 | CS      | ops tooling and runbooks | Keycloak roles, OTel collector                |
 | P       | inference worker pool    | consented artifacts only, OTel collector      |
-| R       | realtime control plane   | LiveKit with coturn, NATS with mTLS           |
+| R       | realtime control plane   | mediasoup-rust (SFU) + coturn, NATS with mTLS |
 | N       | API gateway service      | Keycloak, G services, NATS with mTLS          |
 | G       | data and domain services | Postgres TDE volumes, Vault Transit, Keycloak |
 
@@ -46,7 +46,7 @@ placement (edge vs NestJS) and inter-service auth token shape.
 
 ```text
 clients -> gateway tier -> G domain services -> Postgres (TDE volumes)
-clients -> R signaling -> LiveKit + coturn (media never stored server-side)
+clients -> R signaling -> MediaSoup SFU + coturn (media never stored server-side)
 services <-> NATS with mTLS (service traffic only, no session keys)
 services -> Vault Transit (wrap/unwrap by kid, dual-control ceremonies)
 services -> Keycloak (identity) -> OTel collector (kid plus scope labels only)

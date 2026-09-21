@@ -26,5 +26,6 @@ Tags use the shared area vocabulary (`backend`, `frontend`, `database`, `devops`
 | ADR-016 | Delegated authorization for background AI services outside authenticated contexts                                   | backend, security, ai                           | draft    |
 | ADR-017 | Auth constructions — OPAQUE, JWT profile, passkeys, migration gates                                                 | security, crypto, backend                       | draft    |
 | ADR-018 | Discovery search pipeline architecture (client-side AI, structured envelope, sequential stages, 5-second threshold) | architecture, backend, frontend, security, docs | draft    |
+| ADR-022 | WebRTC SFU + signaling: mediasoup-rust, coturn, co-located WS, Temporal lifecycle                                   | architecture, backend, security                 | draft    |
 
 Note (ADR-002 file): present as `ADR-002-temporal-workflows.md`; no missing-file gap.

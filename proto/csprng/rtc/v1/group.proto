@@ -1,0 +1,86 @@
+syntax = "proto3";
+
+package csprng.rtc.v1;
+
+// Group session RPCs (Temporal ↔ SFU).
+// Extends the 1-1 Rtc service with multi-party room management.
+
+message CreateGroupRoomRequest {
+  string room_id = 1;
+  string session_id = 2;
+  string tenant_id = 3;
+  string org_id = 4;
+  // Session mode.
+  RoomMode mode = 5;          // SMALL_GROUP | MEDIUM_GROUP | LARGE_GROUP | WEBINAR
+  int32 max_peers = 6;        // default 50 for medium-group, 500 for large-group
+  int32 max_bitrate_bps = 7;  // per-peer cap, default 2_500_000
+  int32 max_visible_video_publishers = 8;  // default 3 (ASD)
+}
+
+enum RoomMode {
+  ROOM_MODE_UNSPECIFIED = 0;
+  ROOM_MODE_SMALL_GROUP = 1;    // 3-8 peers, full mesh
+  ROOM_MODE_MEDIUM_GROUP = 2;   // 8-50 peers, ASD-driven
+  ROOM_MODE_LARGE_GROUP = 3;    // 50-500 peers, ASD + pipeToRouter
+  ROOM_MODE_WEBINAR = 4;        // 1 publisher, many audience
+}
+
+message CreateGroupRoomResponse {
+  string router_id = 1;
+  repeated string sub_router_ids = 2;   // for large-group
+  string turn_server = 3;
+  string turn_username = 4;
+  string turn_credential = 5;
+  int64 turn_ttl_seconds = 6;
+}
+
+message SetPeerRoleRequest {
+  string room_id = 1;
+  string peer_id = 2;
+  PeerRole role = 3;  // PUBLISHER | AUDIENCE
+}
+
+enum PeerRole {
+  PEER_ROLE_UNSPECIFIED = 0;
+  PEER_ROLE_PUBLISHER = 1;
+  PEER_ROLE_AUDIENCE = 2;
+}
+
+message SetPeerRoleResponse {
+  bool success = 1;
+}
+
+message RaiseHandRequest {
+  string room_id = 1;
+  string peer_id = 2;
+}
+
+message LowerHandRequest {
+  string room_id = 1;
+  string peer_id = 2;
+}
+
+message GroupRoomStatusResponse {
+  string room_id = 1;
+  RoomMode mode = 2;
+  int32 peer_count = 3;
+  int32 publisher_count = 4;
+  int32 audience_count = 5;
+  repeated string active_speaker_ids = 6;
+  int32 sub_router_count = 7;
+}
+
+message DestroyGroupRoomRequest {
+  string room_id = 1;
+}
+
+message Empty {}
+
+service GroupRtc {
+  rpc CreateGroupRoom(CreateGroupRoomRequest) returns (CreateGroupRoomResponse);
+  rpc DestroyGroupRoom(DestroyGroupRoomRequest) returns (Empty);
+  rpc SetPeerRole(SetPeerRoleRequest) returns (SetPeerRoleResponse);
+  rpc RaiseHand(RaiseHandRequest) returns (Empty);
+  rpc LowerHand(LowerHandRequest) returns (Empty);
+  rpc GroupRoomStatus(RoomStatusRequest) returns (GroupRoomStatusResponse);
+}

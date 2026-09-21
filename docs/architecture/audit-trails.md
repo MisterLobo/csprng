@@ -139,13 +139,158 @@ Envelope hash is the SHA-256 of the encrypted L2 envelope (opaque to the pipelin
 
 ## 4. Storage and Retention
 
+### 4.1 Storage Architecture Options
+
+The fundamental design question is: **how do we store audit logs so that (a) tenant isolation is enforced and (b) B1 platform admins can query across all tenants?**
+
+Three options are under evaluation. **None is chosen yet** — this section documents each for architectural review.
+
+---
+
+#### Option A: Global `public.audit_log` table with RLS + partitioning
+
+Single table in the `public` schema, partitioned by `tenant_id`, with Row-Level Security enforcing tenant isolation.
+
+```sql
+CREATE TABLE public.audit_log (
+    id              UUID NOT NULL DEFAULT gen_random_uuid(),
+    tenant_id       TEXT NOT NULL,
+    occurred_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    version         TEXT NOT NULL DEFAULT '1',
+    action          TEXT NOT NULL,
+    actor_type      TEXT NOT NULL,
+    actor_id        TEXT,
+    actor_ip_hash   TEXT,
+    session_id      UUID,
+    org_id          TEXT,
+    resource_type   TEXT NOT NULL,
+    resource_id     TEXT NOT NULL,
+    outcome         TEXT NOT NULL,
+    failure_reason  TEXT,
+    envelope_hash   TEXT,
+    rubric_version  TEXT,
+    stage           TEXT,
+    metadata        JSONB NOT NULL DEFAULT '{}',
+    signature       TEXT NOT NULL,
+    signer_kid      TEXT NOT NULL,
+    PRIMARY KEY (tenant_id, id)
+) PARTITION BY LIST (tenant_id);
+
+-- Partition per tenant (created on provisioning)
+CREATE TABLE public.audit_log_t_9f3k PARTITION OF public.audit_log
+    FOR VALUES IN ('t_9f3k');
+
+-- RLS: tenant users see only their tenant's rows
+ALTER TABLE public.audit_log ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.audit_log
+    USING (tenant_id = current_setting('app.current_tenant')::TEXT);
+
+-- B1 platform admin bypasses RLS
+CREATE ROLE b1_platform_admin BYPASSRLS;
+```
+
+**B1 queries:**
+
+```sql
+-- B1 admin (BYPASSRLS): sees everything
+SELECT * FROM public.audit_log WHERE action = 'key_rotated' ORDER BY occurred_at DESC LIMIT 100;
+
+-- B1 admin: filter by tenant
+SELECT * FROM public.audit_log WHERE tenant_id = 't_9f3k';
+
+-- B1 admin: cross-tenant aggregation
+SELECT tenant_id, action, COUNT(*) FROM public.audit_log
+    WHERE occurred_at > now() - interval '24 hours'
+    GROUP BY tenant_id, action;
+
+-- Tenant admin (RLS-enforced): sees only own rows
+-- SET app.current_tenant = 't_9f3k';
+SELECT * FROM public.audit_log;  -- RLS filters to t_9f3k only
+```
+
+| Pros                                                                               | Cons                                                                                                   |
+| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| B1 can query across all tenants without dynamic SQL                                | Shared schema (`public`) — a misconfigured RLS policy could leak data (mitigated: RLS is default-deny) |
+| Partitioning gives per-tenant physical separation (retention, backup, performance) | Partition management must be automated (create on tenant provision, drop on offboard)                  |
+| RLS enforces tenant isolation at the DB layer (not just app-level)                 | Indexes are global — large table performance depends on partitioning                                   |
+| Per-tenant retention: `DROP PARTITION` for expired tenants is clean                |                                                                                                        |
+| Simple query surface for both tenant-local and B1-global queries                   |                                                                                                        |
+
+---
+
+#### Option B: Per-tenant tables + materialized view for B1
+
+Keep the per-tenant tables as currently designed, but add a **materialized view** that unions them for B1 queries.
+
+```sql
+-- Per-tenant tables (unchanged)
+CREATE TABLE tenant_t_9f3k.audit_log ( ... );
+
+-- B1 read-only materialized view
+CREATE MATERIALIZED VIEW public.b1_audit_log AS
+SELECT 't_9f3k' AS tenant_id, * FROM tenant_t_9f3k.audit_log
+UNION ALL
+SELECT 't_7q2m' AS tenant_id, * FROM tenant_t_7q2m.audit_log;
+
+-- Refresh periodically
+REFRESH MATERIALIZED VIEW CONCURRENTLY public.b1_audit_log;
+```
+
+| Pros                                | Cons                                                                 |
+| ----------------------------------- | -------------------------------------------------------------------- |
+| Tenant schema isolation is absolute | Stale data (materialized view is point-in-time)                      |
+| B1 gets a simple query surface      | Refresh is expensive at scale (re-reads all partitions)              |
+| No RLS complexity                   | Doesn't solve real-time B1 needs (incident response needs live data) |
+|                                     | View must be updated when tenants are added/removed                  |
+
+---
+
+#### Option C: Per-tenant tables + B1 audit stream (NATS/JetStream)
+
+Per-tenant tables for tenant-local queries + a **B1 audit stream** that all tenants publish to.
+
+```
+Tenant A audit ──→ tenant_a.audit_log (local table)
+        │
+        └──→ NATS subject "audit.tenant_a.>" ──→ JetStream mirror ──→ B1 audit store
+
+Tenant B audit ──→ tenant_b.audit_log (local table)
+        │
+        └──→ NATS subject "audit.tenant_b.>" ──→ JetStream mirror ──→ B1 audit store
+```
+
+**B1 queries** a separate read-replica or aggregated store populated by JetStream.
+
+| Pros                                                      | Cons                                                                             |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Clean separation: tenant data stays in tenant schema      | Dual-write problem (DB write + NATS publish must be atomic — use outbox pattern) |
+| B1 gets real-time stream (not stale)                      | More infrastructure (JetStream stream management, consumer groups)               |
+| JetStream provides retention, replay, delivery guarantees | B1 store is eventually consistent                                                |
+|                                                           | Outbox pattern adds complexity to write path                                     |
+
+---
+
+#### Comparison
+
+| Criterion                 | Option A (global + RLS)       | Option B (per-tenant + view) | Option C (per-tenant + stream) |
+| ------------------------- | ----------------------------- | ---------------------------- | ------------------------------ |
+| Tenant isolation          | RLS (DB-layer)                | Schema (strongest)           | Schema (strongest)             |
+| B1 query capability       | Native (BYPASSRLS)            | Materialized view (stale)    | Stream (real-time)             |
+| Write path complexity     | Low (single INSERT)           | Low (single INSERT)          | High (dual-write via outbox)   |
+| Read path complexity      | Low (simple SELECT)           | Low (SELECT on view)         | Medium (JetStream consumer)    |
+| Operational complexity    | Medium (partition management) | Low                          | High (stream + store)          |
+| Real-time B1              | Yes                           | No (stale view)              | Yes                            |
+| Per-tenant retention      | DROP PARTITION                | DROP TABLE                   | JetStream retention policy     |
+| Risk of cross-tenant leak | Low (RLS default-deny)        | None                         | None                           |
+
+---
+
+**Decision pending.** The chosen option will be recorded in this document's decision log with reasoning.
+
 ### Primary Storage
 
-Audit logs live in the **tenant schema** (`tenant_{tid}.audit_log`), alongside other tenant data. This means:
-
-- Schema isolation applies — no cross-tenant visibility
-- Backup and retention handled with same tooling as other tenant data
-- Retention is configurable per tenant
+The primary storage strategy depends on the chosen option above. Once a decision is made, this section will be updated with the definitive schema placement and partitioning strategy.
 
 ### Retention Policy
 
@@ -160,12 +305,20 @@ Retention is enforced at the application layer (not relied on Postgres TTL). A b
 
 ### Cross-Tenant Audit Access (Break-Glass)
 
-Platform admins (`platform:admin` role) may need to access a tenant's audit logs for incident response. This requires:
+The break-glass mechanism depends on the chosen storage option:
+
+- **Option A**: B1 uses a `BYPASSRLS` role assigned to the platform admin service account. The access is time-boxed and purpose-recorded per `audit-trails.md` §4.
+- **Option B**: B1 queries the materialized view directly. No break-glass needed for read access (view is read-only). Write access to tenant schemas still requires the dual-control ceremony.
+- **Option C**: B1 reads from the B1 audit store (populated by JetStream). No break-glass needed for the B1 store. Direct access to tenant schemas still requires the dual-control ceremony.
+
+In all options, **every cross-tenant audit read is itself logged** — to the affected tenant's audit log AND to a separate platform-admin audit log.
+
+The break-glass ceremony requirements remain fixed regardless of storage option:
 
 1. **Dual-control ceremony**: two platform admins must co-authorize the access session
 2. **Time-boxed session**: access expires after 4 hours
 3. **Purpose recorded**: reason string required at authorization time, stored with the access record
-4. **Access audit**: every cross-tenant audit read is itself logged — to the affected tenant's audit log AND to a separate platform-admin audit log
+4. **Access audit**: every cross-tenant audit read is itself logged
 
 Cross-tenant access record (in affected tenant's schema):
 

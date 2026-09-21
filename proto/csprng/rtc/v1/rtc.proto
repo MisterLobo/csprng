@@ -1,0 +1,68 @@
+syntax = "proto3";
+
+package csprng.rtc.v1;
+
+// RTC lifecycle events between Temporal (orchestrator) and Signal (SFU).
+// Temporal drives room create/destroy; Signal confirms and reports status.
+
+message CreateRoomRequest {
+  string room_id = 1;
+  string session_id = 2;
+  // Tenancy tuple (opaque IDs only).
+  string tenant_id = 3;
+  string org_id = 4;
+  string provider_id = 5;
+  string consumer_id = 6;
+  // Room resource limits.
+  int32 max_peers = 7;       // default 8
+  int32 max_bitrate_bps = 8; // per-peer cap, default 2_500_000 (2.5 Mbps)
+}
+
+message CreateRoomResponse {
+  string router_id = 1;
+  string turn_server = 2;    // e.g., turn:signal.csprng.example:5349
+  string turn_username = 3;  // ephemeral, JWT-derived
+  string turn_credential = 4; // ephemeral, HMAC-signed
+  int64 turn_ttl_seconds = 5;
+}
+
+message DestroyRoomRequest {
+  string room_id = 1;
+}
+
+message DestroyRoomResponse {
+  bool success = 1;
+  string error = 2;
+}
+
+message RoomStatusRequest {
+  string room_id = 1;
+}
+
+message RoomStatusResponse {
+  string room_id = 1;
+  int32 peer_count = 2;
+  int32 producer_count = 3;
+  int32 consumer_count = 4;
+  int64 uptime_seconds = 5;
+}
+
+message HealthCheckRequest {
+  string service = 1;
+}
+
+message HealthCheckResponse {
+  enum ServingStatus {
+    SERVING_STATUS_UNSPECIFIED = 0;
+    SERVING_STATUS_SERVING = 1;
+    SERVING_STATUS_NOT_SERVING = 2;
+  }
+  ServingStatus status = 1;
+}
+
+service Rtc {
+  rpc CreateRoom(CreateRoomRequest) returns (CreateRoomResponse);
+  rpc DestroyRoom(DestroyRoomRequest) returns (DestroyRoomResponse);
+  rpc RoomStatus(RoomStatusRequest) returns (RoomStatusResponse);
+  rpc HealthCheck(HealthCheckRequest) returns (HealthCheckResponse);
+}

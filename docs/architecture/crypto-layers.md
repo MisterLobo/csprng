@@ -90,7 +90,7 @@ never appear in logs, metrics, traces, or spans — `kid` plus scope labels only
 
 Tenant KEKs live in non-exportable Vault Transit keys, authorized per exact `kid` prefix with dual-control ceremonies
 and audit logging; platform secrets are sealed with SOPS/age; data volumes use LUKS/ZFS with Postgres TDE; clients use
-libsodium-style boxes. Live sessions run over self-hosted LiveKit with coturn; identity stays in Keycloak; service
+libsodium-style boxes. Live sessions run over self-hosted mediasoup (SFU) with coturn; identity stays in Keycloak; service
 traffic uses NATS with mTLS; crypto operations emit OpenTelemetry spans carrying `kid` plus scope labels only — never
 key bytes, wrapped DEKs, blind-index keys/values, or plaintext PII.
 

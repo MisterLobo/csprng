@@ -149,12 +149,13 @@ flowchart TB
 
 ## 7. Doc map
 
-| Doc                                         | Owns                                                     | Read when                           |
-| ------------------------------------------- | -------------------------------------------------------- | ----------------------------------- |
-| [overview.md](./overview.md)                | context, runtimes, journeys, constraints, map            | you need the big picture first      |
-| [tenancy-data.md](./tenancy-data.md)        | tenancy key, org vs independent, classification, indexes | you model or store tenant data      |
-| [security.md](./security.md)                | boundaries, guarantees, threats, disclosure, carve-outs  | you assess risk or consent flows    |
-| [operations.md](./operations.md)            | topology, OSS, mirrors, contracts, supply chain          | you build, run, or mirror the stack |
-| [crypto-layers.md](./crypto-layers.md)      | L1–L4 mechanisms, §§1-3                                  | you implement envelopes or keys     |
-| [diagram (inline above)](#6-system-diagram) | system diagram: actors, runtimes, planes, crypto homes   | you need the visual topology first  |
-| [stacks](./tech-stacks.md)                  | recommended stacks: runtimes + shared infra              | you pick a runtime or infra stack   |
+| Doc                                         | Owns                                                     | Read when                                                          |
+| ------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------- | --- |
+| [overview.md](./overview.md)                | context, runtimes, journeys, constraints, map            | you need the big picture first                                     |
+| [tenancy-data.md](./tenancy-data.md)        | tenancy key, org vs independent, classification, indexes | you model or store tenant data                                     |
+| [security.md](./security.md)                | boundaries, guarantees, threats, disclosure, carve-outs  | you assess risk or consent flows                                   |
+|                                             | [webrtc-sfu.md](./webrtc-sfu.md)                         | WebRTC SFU + signaling: mediasoup-rust, coturn, WS plane           | you build the live-session media path |     |
+|                                             | [webrtc-group.md](./webrtc-group.md)                     | Group / multi-party: pipe-to-router, ASD, group E2EE, webinar mode | you build conferences / classrooms    |     |
+| [crypto-layers.md](./crypto-layers.md)      | L1–L4 mechanisms, §§1-3                                  | you implement envelopes or keys                                    |
+| [diagram (inline above)](#6-system-diagram) | system diagram: actors, runtimes, planes, crypto homes   | you need the visual topology first                                 |
+|                                             | [roadmap-mvp-v1.md](./roadmap-mvp-v1.md)                 | MVP → v1 scope, critical path, open decisions                      | you plan the next build slice         |     |
