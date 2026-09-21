@@ -93,7 +93,7 @@ func TestTenantTableHasNoTenantIDColumn(t *testing.T) {
 // models' own struct tags (asserted in TenantModels order), so a renamed
 // tag fails loudly here instead of drifting into a wrong schema.
 func TestQualifiedTenantTableNames(t *testing.T) {
-	sqldb, err := sql.Open("pg", "postgres://invalid:invalid@127.0.0.1:1/invalid?sslmode=disable")
+	sqldb, err := sql.Open("pg", "postgres://invalid:***@127.0.0.1:1/invalid?sslmode=disable")
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestQualifiedTenantTableNames(t *testing.T) {
 	db := bun.NewDB(sqldb, pgdialect.New())
 	defer db.Close()
 
-	names := []string{"bookings", "sessions", "providers", "consumers", "org_settings"}
+	names := []string{"bookings", "sessions", "providers", "consumers", "org_settings", "audit_log", "audit_log_outbox"}
 	models := TenantModels()
 	if len(models) != len(names) {
 		t.Fatalf("TenantModels() has %d entries, want %d", len(models), len(names))

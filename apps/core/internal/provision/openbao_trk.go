@@ -14,6 +14,7 @@ import (
 type transitClient interface {
 	GenerateTRK(slug string) error
 	EnsurePerPurposeKeys(slug string) error
+	EnsureAuditSigningKey(slug string) error
 }
 
 // compile-time assertion: *openbao.TransitClient implements transitClient.
@@ -28,6 +29,8 @@ var _ transitClient = (*openbao.TransitClient)(nil)
 //  2. Generate the non-exportable TRK (aes256-gcm96) at
 //     /v1/<slug>/keys/<slug> (idempotent).
 //  3. Ensure per-purpose KEK keys at /v1/<slug>/keys/<slug>-<purpose>.
+//  4. Ensure the Ed25519 audit-signing key at
+//     /v1/<slug>/keys/audit-signing (TKT-126, idempotent).
 //
 // Slug was already validated by the caller; token comes from OPENBAO_TOKEN.
 // The ValidateSlug guard below is defense in depth for direct callers
@@ -49,6 +52,12 @@ func provisionOpenBaoTransitWithClient(client transitClient, addr, slug string) 
 	// Step 2: Ensure per-purpose KEK keys exist for DEK wrap/unwrap.
 	if err := client.EnsurePerPurposeKeys(slug); err != nil {
 		return fmt.Errorf("ensure purpose keys: %w", err)
+	}
+
+	// Step 3 (TKT-126): Ensure the tenant-scoped Ed25519 audit-signing key
+	// exists for the audit trail. Idempotent — key already exists is success.
+	if err := client.EnsureAuditSigningKey(slug); err != nil {
+		return fmt.Errorf("ensure audit signing key: %w", err)
 	}
 
 	return nil

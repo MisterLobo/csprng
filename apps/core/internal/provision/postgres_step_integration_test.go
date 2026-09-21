@@ -30,7 +30,7 @@ import (
 
 const stepItestDBURL = "postgres://csprng:csprng@localhost:5432/csprng?sslmode=require"
 
-var stepItestTenantTables = []string{"bookings", "sessions", "providers", "consumers", "org_settings"}
+var stepItestTenantTables = []string{"bookings", "sessions", "providers", "consumers", "org_settings", "audit_log", "audit_log_outbox"}
 
 // stepScratchSlug mints `itest-<8 hex>` (hyphenated, like the models
 // suite): hyphens are legal per ValidateSlug and the step must handle

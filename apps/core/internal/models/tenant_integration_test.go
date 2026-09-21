@@ -42,7 +42,7 @@ const itestDBURL = "postgres://csprng:csprng@localhost:5432/csprng?sslmode=requi
 
 // itestTenantTables is the full set TenantModels() must materialize per
 // tenant schema (order matches TenantModels for diagnosability).
-var itestTenantTables = []string{"bookings", "sessions", "providers", "consumers", "org_settings"}
+var itestTenantTables = []string{"bookings", "sessions", "providers", "consumers", "org_settings", "audit_log", "audit_log_outbox"}
 
 // openItestDB opens the admin (unscoped) Bun handle and fails LOUDLY
 // when the dev DB is unreachable — never Skip.

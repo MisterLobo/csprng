@@ -28,19 +28,27 @@ func (f *fakeTransitClient) EnsurePerPurposeKeys(slug string) error {
 	return nil
 }
 
+func (f *fakeTransitClient) EnsureAuditSigningKey(slug string) error {
+	f.calls = append(f.calls, "EnsureAuditSigningKey:"+slug)
+	return nil
+}
+
 func TestProvisionOpenBaoTransitWithClientOrchestratesTRKThenPurposeKeys(t *testing.T) {
 	client := &fakeTransitClient{}
 	if err := provisionOpenBaoTransitWithClient(client, "addr", "acme"); err != nil {
 		t.Fatalf("provisionOpenBaoTransitWithClient() error = %v", err)
 	}
-	if len(client.calls) != 2 {
-		t.Fatalf("expected 2 calls (GenerateTRK + EnsurePerPurposeKeys), got %v", client.calls)
+	if len(client.calls) != 3 {
+		t.Fatalf("expected 3 calls (GenerateTRK + EnsurePerPurposeKeys + EnsureAuditSigningKey), got %v", client.calls)
 	}
 	if client.calls[0] != "GenerateTRK:acme" {
 		t.Errorf("first call = %q, want GenerateTRK:acme", client.calls[0])
 	}
 	if client.calls[1] != "EnsurePerPurposeKeys:acme" {
 		t.Errorf("second call = %q, want EnsurePerPurposeKeys:acme", client.calls[1])
+	}
+	if client.calls[2] != "EnsureAuditSigningKey:acme" {
+		t.Errorf("third call = %q, want EnsureAuditSigningKey:acme", client.calls[2])
 	}
 }
 
@@ -51,6 +59,7 @@ func TestProvisionOpenBaoTransitWithClientGeneratesBeforePurposeKeys(t *testing.
 	}
 	trkIdx := -1
 	purposeIdx := -1
+	auditIdx := -1
 	for i, call := range client.calls {
 		if strings.HasPrefix(call, "GenerateTRK:") {
 			trkIdx = i
@@ -58,12 +67,21 @@ func TestProvisionOpenBaoTransitWithClientGeneratesBeforePurposeKeys(t *testing.
 		if strings.HasPrefix(call, "EnsurePerPurposeKeys:") {
 			purposeIdx = i
 		}
+		if strings.HasPrefix(call, "EnsureAuditSigningKey:") {
+			auditIdx = i
+		}
 	}
 	if trkIdx < 0 || purposeIdx < 0 {
 		t.Fatalf("expected both GenerateTRK and EnsurePerPurposeKeys, got %v", client.calls)
 	}
 	if trkIdx >= purposeIdx {
 		t.Errorf("GenerateTRK (idx %d) must come before EnsurePerPurposeKeys (idx %d)", trkIdx, purposeIdx)
+	}
+	if auditIdx < 0 {
+		t.Fatalf("expected EnsureAuditSigningKey call, got %v", client.calls)
+	}
+	if auditIdx <= purposeIdx {
+		t.Errorf("EnsureAuditSigningKey (idx %d) must come after EnsurePerPurposeKeys (idx %d)", auditIdx, purposeIdx)
 	}
 }
 

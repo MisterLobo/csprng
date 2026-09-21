@@ -214,6 +214,16 @@ func TestTenantModelsParityWithTenantTemplate(t *testing.T) {
 		},
 		"consumers":    {"id", "display_name", "status", "created_at", "updated_at"},
 		"org_settings": {"id", "org_id", "key", "value", "updated_at"},
+		"audit_log": {
+			"id", "occurred_at", "version", "action", "actor_type", "actor_id",
+			"actor_ip_hash", "session_id", "resource_type", "resource_id",
+			"outcome", "failure_reason", "envelope_hash", "rubric_version", "stage",
+			"metadata", "signature", "signer_kid",
+		},
+		"audit_log_outbox": {
+			"id", "audit_log_id", "tenant_id", "event_type", "payload",
+			"created_at", "processed", "processed_at", "attempts", "last_error",
+		},
 	}
 
 	models := models.TenantModels()

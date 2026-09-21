@@ -155,6 +155,8 @@ func TenantModels() []any {
 		(*Provider)(nil),
 		(*Consumer)(nil),
 		(*OrgSetting)(nil),
+		(*AuditLog)(nil),
+		(*AuditLogOutbox)(nil),
 	}
 }
 
