@@ -1,0 +1,682 @@
+---
+name: nx-workflow
+description: 'Nx monorepo delegation, QA gates, and ticketing workflow.'
+version: 1.0.0
+author: Hermes Agent
+license: MIT
+platforms: [linux]
+metadata:
+  hermes:
+    tags: [nx, workflow, delegation, monorepo, ticketing]
+---
+
+# Nx Monorepo Development Workflow
+
+## Overview
+
+This repo (`csprng`) uses Nx with a ticket-first delegation model. The Supervisor must NOT do development work directly — delegate to specialist agents per the domain ownership table.
+
+**Core principle:** The Supervisor delegates. Specialists execute. QA gates must pass before commits.
+
+## The Iron Rules
+
+```
+NO DIRECT CODE CHANGES BY THE Supervisor
+NO COMMITS WITHOUT QA GREEN
+NO TICKET WORK WITHOUT A TICKET
+```
+
+## Workflow Steps
+
+### 1. Ticket-First Check
+
+Before any work:
+
+- Check `docs/tickets/` for existing ticket
+- If new feature/long-running/bug fix → create from `docs/tickets/TEMPLATE.md`
+- Filename: `TKT-NNN-<short-slug>.md`
+- Update `docs/tickets/README.md` index
+
+### 2. Delegate to Specialist
+
+Map domain → agent:
+
+| Domain                                        | Agent               |
+| --------------------------------------------- | ------------------- |
+| Backend runtimes (gateway/core/signal/ai/ops) | `backend-dev`       |
+| Frontend (web, web-e2e, Next.js, React)       | `frontend-dev`      |
+| Database schema/migrations                    | `database-modeling` |
+| DevOps/CI/deploy                              | `devops-deploy`     |
+| Architecture decisions                        | `architect`         |
+| Security reviews                              | `security`          |
+| Research/evaluation                           | `research-analyst`  |
+
+Use `delegate_task` with:
+
+- `goal`: specific, self-contained
+- `context`: everything the child needs (paths, constraints, output language)
+- `output_schema`: if structured output needed
+
+### 3. QA Gate Workflow (every code-change ticket)
+
+1. **Dev** writes code changes (delegated)
+2. **Testing** runs test suite with coverage (delegated)
+   - Minimum 60% for `internal/` packages
+3. **QA** runs static analysis (delegated)
+   - `go vet`, `prettier --check`, `eslint`
+4. **Done** only if tests pass AND static analysis clean
+
+### Ticket Status Flow
+
+```
+draft → open → in-progress → qa → done/closed
+```
+
+- **draft**: not started
+- **open**: planned/scheduled, no impl yet
+- **in-progress**: implementation shipped but not all ACs checked (e.g. waiting on follow-up slice)
+- **qa**: all ACs checked, waiting for QA approval per the source-change gate
+- **done**: QA passed (team lead closes)
+- **closed**: canceled, superseded, or merged (always record why)
+
+**Gates:**
+
+- Do NOT mark `done` without all ACs checked and QA review passed.
+- Do NOT mark `done` — team lead owns closing tickets after verifying ACs met, all commits made, and including commit SHAs for reference.
+- Supervisor does NOT change ticket status directly. Team lead reports/closes tickets.
+
+### 4. Commit Ownership
+
+- Agent that made the change owns the commit
+- One logical change per commit
+- Message: `<type>(<scope>): <subject>`
+- Body: `Refs: TKT-NNN`
+- Never commit another agent's scope
+- Commit only after QA gates pass
+
+### 5. Session Recording
+
+At session end, write to `docs/sessions/YYYY-MM-DD.md`:
+
+- All sessions same day → APPEND to same file
+- Format: `## YYYY-MM-DDTHH:MM:SS±HH:MM — <topic>`
+- Include: tickets touched, decisions + reasoning, verification evidence, open follow-ups
+
+**Timestamp rule:** The stamp MUST be the exact file write time — use `stat -c '%y' docs/sessions/YYYY-MM-DD.md` AFTER writing to get the precise timestamp. Do NOT estimate or use the session start time. The stamp reflects when the record was committed to disk, not when work began.
+
+**Filename rule:** Uniform naming — always `YYYY-MM-DD.md`, never suffixed variants like `YYYY-MM-DD-web.md` or `YYYY-MM-DD-<topic>.md`. All sessions on the same day append to the SAME file.
+
+### Ticket Status Management
+
+The Supervisor does NOT change ticket status directly. Status changes follow a strict flow:
+
+```
+draft → open → in-progress → qa → done/closed
+```
+
+- **Team lead** (e.g., frontend-lead) reports status changes and closes tickets after verifying all ACs are met, all commits are made, and including commit SHAs for reference.
+- **Supervisor** tracks status but does NOT modify ticket status fields — that is the team lead's responsibility.
+- **Do NOT skip the qa state.** All code-change tickets must go through QA review before being marked done.
+- **Do NOT mark done without:** all ACs checked, QA review passed, and team lead sign-off.
+
+**Mechanism:** The ticket status reflects the team's progress and gates commits. The Supervisor observing and recording is not the same as the team lead certifying the work. Confusing these roles leads to unverified code being marked complete.
+
+### Decision Log Completeness
+
+Every material decision in a ticket MUST include: Decision, Reasoning, and Alternatives rejected (with why). A decision without reasoning is incomplete.
+
+**Mechanism:** The ticket template requires a Decision log section. Tickets created without it (or with incomplete entries) fail to capture why a path was taken — future readers cannot distinguish deliberate choices from accidents. Every time a non-trivial choice is made during implementation, record it in the ticket's Decision log before moving on.
+
+## Pitfalls
+
+### Load the Workflow Skill Before ANY Task
+
+Before starting ANY non-trivial task, load the `nx-workflow` skill via `skill_view(name='nx-workflow')`. This skill contains the delegation rules, QA gates, and ticket workflow that the Supervisor must follow.
+
+**Mechanism:** The Supervisor operates on autopilot without the skill loaded, falling into direct work, skipping QA, and violating role separation. The skill is always available in the skills list — there is no reason not to load it. The cost of loading is one tool call; the cost of not loading is an entire session of workflow violations the user must correct.
+
+### Direct Work by Supervisor
+
+The Supervisor is a router, not a doer. When you find yourself writing code, running tests, or editing configs directly, STOP. Dispatch a subagent instead.
+
+**Mechanism:** AGENTS.md explicitly states the Supervisor delegates to owning teams. Direct work bypasses QA gates, creates untraceable changes, and violates role separation. This applies to EVERY non-trivial task — config edits, dependency fixes, alias changes, debug investigations, and build fixes all go through `delegate_task` to the owning specialist (frontend-dev, frontend-testing, frontend-qa, etc.). Only the most trivial single-line reads/queries are Supervisor-direct.
+
+**User correction received:** Supervisor was caught doing all work directly (investigation, edits, commits, verification). The user had to explicitly demand delegation twice. The rule is not optional even when "it's faster to just do it."
+
+**First-action rule:** The VERY FIRST action when receiving a non-trivial task must be to determine if delegation is needed — BEFORE any investigation, file reads, or code changes. If the task maps to a specialist domain (frontend, backend, database, devops, etc.), create a ticket (if needed) and delegate immediately. Do not "just look around first" — looking leads to touching, touching leads to committing, committing violates role separation.
+
+**Recovery pattern:** If you've already started doing direct work (investigation, partial edits) and the user corrects you to follow the workflow: (1) STOP all direct work immediately, (2) restore any modified files with `git checkout -- <paths>`, (3) create the ticket if needed, (4) delegate to the specialist with full context including what you learned during investigation.
+
+**Investigation before delegation:** When the user asks you to find or trace code (e.g., "find the code that throws this error", "where is X resolved"), this IS the delegated work — dispatch it to backend-dev or the relevant specialist. Do NOT read files yourself to trace call chains; the user wants the specialist's analysis, not your reading. The exception is when the user explicitly says "do not make any changes" — then read-only investigation is acceptable, but still prefer delegation when the task is non-trivial.
+
+### Ticket Status Flow
+
+```
+draft → open → in-progress → qa → done/closed
+```
+
+- **draft**: not started
+- **open**: planned/scheduled, no impl yet
+- **in-progress**: implementation shipped but not all ACs checked (e.g. waiting on follow-up slice)
+- **qa**: all ACs checked, waiting for QA approval per the source-change gate
+- **done**: QA passed (team lead closes)
+- **closed**: canceled, superseded, or merged (always record why)
+
+**Gates:**
+
+- Do NOT mark `done` without all ACs checked and QA review passed.
+- Do NOT mark `done` — team lead owns closing tickets after verifying ACs met, all commits made, and including commit SHAs for reference.
+- Supervisor does NOT change ticket status directly. Team lead reports/closes tickets.
+
+**Mechanism:** The ticket status reflects the team's progress and gates commits. The Supervisor observing and recording is not the same as the team lead certifying the work. Confusing these roles leads to unverified code being marked complete.
+
+### Scope Creep in Delegated Tasks
+
+Subagents may expand scope ("while I'm here" cleanup). Always review `git diff --name-only` after delegation and revert unintended changes.
+
+**Mechanism:** Subagents lack full context and optimize locally. Without review, dead-code removal, unrelated fixes, and style changes sneak into commits.
+
+### AC Verification Before QA
+
+All Acceptance Criteria checkboxes MUST be verified and checked BEFORE submitting for QA review.
+
+**Mechanism:** ACs define what "done" means for a ticket. Unchecked ACs mean the ticket's completion criteria are unknown — it may or may not be finished. Checking ACs requires running tests, verifying outputs, and confirming each criterion has real evidence. This is a gate: no QA submission without all ACs checked. The evidence goes in the Verification section with concrete command output, not assertions.
+
+**User correction received:** Tickets were marked "done" and committed without ACs being checked or QA gates passing. The Supervisor does not own ticket status — team leads close tickets after verifying ACs. Do not mark done unilaterally.
+
+**Ticket review before proceeding:** When the user directs you to review a ticket (e.g., "review 128 first before proceeding"), read the ticket file, check its ACs against actual implementation state, and report gaps. Do NOT assume the ticket is accurate — verify against the codebase. If the ticket is stale, update it before opening.
+
+### Ticket Index Synchronization
+
+After ANY ticket creation or status change, update `docs/tickets/README.md` IMMEDIATELY — same turn, not batched or deferred. The index must always reflect the current state of `docs/tickets/TKT-*.md` files.
+
+**Mechanism:** The ticket index drifts from reality when updates are deferred. A stale index leads to duplicate work, missed dependencies, and incorrect status reporting. Verify the index matches actual ticket files after every change with `grep` or `ls docs/tickets/ | sort`.
+
+**User correction received:** The index was severely out of sync — wrong statuses, missing entries, out-of-order listing. This was flagged as unacceptable and required a full rebuild of the index.
+
+### Decision Log Completeness
+
+A ticket without a Decision Log section is INCOMPLETE and cannot proceed to implementation. Every material decision MUST include: the decision itself, reasoning behind it, and alternatives rejected with why.
+
+**Mechanism:** The ticket template requires a Decision log. Tickets created without it fail to capture WHY a path was taken — future readers cannot distinguish deliberate choices from accidents. This is especially critical for security and architecture decisions where the reasoning gates future work.
+
+**User correction received:** Multiple tickets were created without decision logs or with incomplete entries. The user explicitly requires decision logs on ALL tickets — no exceptions.
+
+**Pitfall — Create ADRs for major architectural decisions:** When a ticket makes a significant architectural choice (storage architecture, signing approach, cross-cutting patterns), create an ADR in `docs/adr/` — do NOT record the decision only in the ticket or architecture doc. The ADR locks the decision, records rejected alternatives, and survives ticket closure. Filename: `ADR-NNN-<short-topic>.md`. Link the ADR from the ticket's header. Status: `accepted` once reviewed.
+
+**Pitfall — Remove dead code AND update docs when decisions change:** When a decision is corrected mid-implementation (e.g., SOPS/age → Transit, platform-wide → tenant-wide), do BOTH in the same commit: (1) update ALL affected docs — package doc comments, migration file headers, architecture docs, and the ticket's Decision log; (2) remove dead code — old files, imports, and references that have no callers. Dead code with no callers (e.g., `sops.go` after switching to Transit) should be deleted, not kept for "future use" or "offline tooling." Inconsistent docs (e.g., package doc still says "SOPS/age" after the decision changed to Transit) confuse future readers. Search for the old approach's keywords across the repo after every decision change.
+
+**Pitfall — Scan all related work when a fundamental assumption is corrected:** When the user corrects a foundational assumption (e.g., "gateway is the public-facing API, core is internal-only"), do NOT fix only the immediate file. Scan ALL related work for the same assumption: hardcoded schema prefixes (`public.` vs unqualified), table names, mount paths, documentation, and test fixtures. A single assumption change (like core-vs-gateway ownership) often reveals multiple files with the same outdated pattern. After correcting a fundamental assumption, `grep` the entire codebase for keywords related to the old assumption.
+
+**Pitfall — Create follow-up tickets immediately when identified:** When implementation reveals a dependency, follow-up, or adjacent work (e.g., "tenant journey needs audit wiring", "rate limiting needed for all runtimes"), create the ticket immediately — do NOT defer it to a future session. The ticket should reference the current ticket, have a clear goal and scope, and be added to the index. This prevents follow-ups from being forgotten and allows parallel work to start.
+
+**Pitfall — Watch for chicken-and-egg problems with tenant-scoped resources:** When a handler operates BEFORE the tenant schema exists (e.g., CreateTenant, CompleteTenant), it CANNOT audit to `tenant_{slug}.audit_log` — the schema doesn't exist yet. Use a platform-level audit table (`public.platform_audit_log`) for lifecycle events that occur during provisioning. Domain events (after provisioning) can use the tenant-scoped table. Document this split in the ticket's Decision log.
+
+**Pitfall — AutoMigrate JSONB default / column reference errors:** When dev AutoMigrate fails with `cannot use column reference in DEFAULT expression (SQLSTATE 0A000)`, this is a PostgreSQL limitation with Bun's generated SQL (often from JSONB columns with complex defaults or foreign-key-like references in `public`-schema tables). For `public`-schema tables that AutoMigrate cannot handle, fall back to raw SQL migrations in `apps/core/migrations/`. Run them via `go run ./cmd/migrate up` with a properly formatted `DATABASE_URL` (e.g., `postgres://localhost:5432/csprng?sslmode=disable` — note `sslmode=disable` for local dev). Do NOT keep retrying AutoMigrate — if it fails twice on the same generated SQL, switch to a hand-written migration.
+
+**Pitfall — Migration runner connection requires sslmode=disable:** The migrate CLI (`apps/core/cmd/migrate/`) and `runDevAutoMigrate` both fail with `pgdriver: requires that standard_conforming_strings=on and client_encoding=UTF8` or `role "postgres" does not exist` if the DATABASE_URL lacks `sslmode=disable` or the role doesn't exist. For local dev: `DATABASE_URL="postgres://csprng:csprng@localhost:5432/csprng?sslmode=disable"`. Verify the role and database exist before running.
+
+### Steering Subagents (Mid-Phase Corrections)
+
+When the user corrects an approach mid-phase (e.g., "tenant-scoped, not platform-wide"), use `delegate_task(action='steer', subagent_id=<id>, message=<correction>)` to redirect a running subagent. This appends the correction to the subagent's next tool result without stopping it. Use this when:
+
+- The subagent has more work to do after the correction
+- The correction doesn't invalidate what the subagent has already done
+- You want to avoid the overhead of stopping and re-dispatching
+
+Use `action='stop'` + re-dispatch when the subagent's current task is fully invalidated and continuing would produce work that needs rollback.
+
+### Platform-Level Tables (B1 / Cross-Tenant) Use the Same Outbox Pattern
+
+When creating cross-tenant tables (like `public.b1_audit_events`, `public.platform_audit_log`), apply the same transactional outbox pattern (ADR-009) used for tenant tables:
+
+- Maintain a matching outbox table (`public.<name>_outbox`)
+- Insert to both tables in the same transaction from the logger
+- The existing relay polls both tenant outboxes AND platform outbox
+- Use a distinct JetStream subject prefix for platform events (e.g., `audit.platform.>` vs `audit.<slug>.>`)
+- The B1 store consumes both subject prefixes
+
+This ensures cross-tenant lifecycle events flow through the same pipeline and appear in the B1 cross-tenant store without special-casing.
+
+### Subagent Decision Logging
+
+Subagents MUST record their own decisions with reasoning in the ticket's decision log WHILE working on the ticket — not the Supervisor after the fact. Every material decision (approach chosen, alternatives rejected) goes into the ticket decision log as it happens. The Supervisor does not backfill subagent decisions.
+
+**Mechanism:** Subagents are closest to the code and the trade-offs. If they wait for the Supervisor to record decisions, the reasoning is reconstructed from summaries — lossy and often wrong. The decision log is a living document that grows with the work, not a retrospective artifact.
+
+**Pitfall — Update Decision logs throughout implementation, not just at ticket creation.** When implementation reveals new decisions (e.g., "use platform-level audit table for tenant lifecycle events", "B1 tables need Bun models"), add them to the ticket's Decision log immediately — do NOT wait until the ticket is closed. The user flagged missing Decision log entries after TKT-126 Phase 5 completed. Every material choice (approach chosen, alternative rejected, scope change) needs a dated entry with reasoning.
+
+### Ticket Status Updates
+
+**Pitfall — Update ticket status to in-progress IMMEDIATELY when work starts.** When a subagent begins implementation on a ticket, change its status from `draft` or `open` to `in-progress` the same turn — do NOT leave it as `draft` while work is running. The user flagged TKT-049b still showing `draft` status after work started. The status must reflect actual progress so the index and board are accurate.
+
+**Rule:** Status flow: `draft → open → in-progress → qa → done/closed`. When a phase begins, the ticket becomes `in-progress`. When all phases complete and QA passes, it moves toward `done`/`closed`.
+
+### Go/core Bun ORM Migration Pattern (MANDATORY)
+
+**This is the only approved schema-change workflow in Go/core.** Hand-written SQL migration files are the EXCEPTION, not the rule.
+
+```
+NEW TABLE -> BUN MODEL -> AUTOMIGRATE -> DIFF FOR .SQL
+NO HANDWRITTEN SQL MIGRATIONS
+ALL SCHEMA CHANGES VIA BUN MODEL STRUCTS
+RLS / INDEXES / CONSTRAINTS IN GO CODE
+MIGRATIONS/ DIR ONLY FOR EXCEPTIONS
+```
+
+#### The Workflow (all agents must follow)
+
+1. **Create a Bun model struct** in `apps/core/internal/models/<name>_bun.go` with `bun.BaseModel` and `bun:"table:..."` tags
+2. **Register the model** in `models.TenantModels()` (tenant-scoped) or `models.PublicModels()` (public-schema)
+3. **Run dev AutoMigrate** (`CSPRNG_AUTO_MIGRATE=true`) — creates tables in `public` for inspection
+4. **Diff via CLI** — compare the generated schema against the live DB and produce `.sql` files if needed:
+   ```bash
+   cd apps/core && go run ./cmd/migrate diff
+   # or use bun's built-in diff tooling
+   ```
+5. **Apply** — dev AutoMigrate at server startup, or `go run ./cmd/migrate up` for production
+
+#### Exceptions (column data type changes — RARE)
+
+Hand-written `.up.sql` files are ONLY allowed when:
+
+- A column changes its data type (e.g., `int` → `uuid`, `text` → `jsonb`) — requires table rewrite
+- Cross-schema foreign keys
+- Extension-specific operations (pg_tde, pgvector, Apache AGE)
+- Data backfill migrations (not schema)
+
+**This is rare** — tables should be properly designed upfront to avoid changing column types. Every hand-written migration MUST include a comment explaining WHY AutoMigrate could not handle it.
+
+#### What belongs in Go Bun code (NEVER hand-written SQL)
+
+| Operation        | Where                  | How                                    |
+| ---------------- | ---------------------- | -------------------------------------- |
+| New table        | `internal/models/*.go` | `bun.BaseModel` struct                 |
+| Add column       | `internal/models/*.go` | Add field with bun tag                 |
+| RLS policy       | `internal/db/rls.go`   | Go function with `CREATE POLICY`       |
+| Index            | `internal/models/*.go` | `bun:"..."` tag + `EnsureTenantSchema` |
+| Constraint       | `internal/models/*.go` | bun struct tags                        |
+| Schema migration | Go code                | `EnsureTenantSchema` / `NewTenantDB`   |
+
+#### What belongs in `apps/core/migrations/` (EXCEPTION ONLY)
+
+| Exception                                                            | Why                                                                     |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Column data type change                                              | PostgreSQL requires table rewrite; bun cannot auto-migrate type changes |
+| Cross-schema foreign keys                                            | AutoMigrate works within one schema                                     |
+| Extension-specific (pg_tde, pgvector, AGE)                           | Requires raw SQL DDL                                                    |
+| Data backfill                                                        | Not schema                                                              |
+| PostgreSQL limitation (JSONB defaults, column references in DEFAULT) | Bun AutoMigrate bug                                                     |
+
+Every hand-written migration MUST include a comment explaining WHY.
+
+#### Design docs and tickets must include
+
+Every ticket or design doc that touches the database MUST document:
+
+1. The Bun model struct (field-by-field, with bun tags)
+2. The registration point (`TenantModels()` or `PublicModels()`)
+3. Index/constraint definitions
+4. RLS policy if applicable
+5. Why a hand-written migration is needed (if applicable)
+
+#### Pitfalls
+
+**Pitfall — Hand-written SQL for tenant tables:** Do NOT create raw SQL migrations in `apps/core/migrations/` for tenant-scoped tables. The `migrations/` directory is for `public`-schema exceptions only. Tenant tables (bookings, sessions, audit_log, etc.) are managed by `TenantModels()` + `EnsureTenantSchema()`.
+
+**Pitfall — Schema changes in Go code without updating models:** When you add a column or index, you MUST update the Bun model struct. The struct is the source of truth — `EnsureTenantSchema` reads from it. A column without a bun tag will not be created.
+
+**Pitfall — Public-schema tables without Bun model:** Even if a hand-written migration is required for a public-schema table, you MUST still create a Bun model struct and register it in `PublicModels()`. The model is used for type-safe queries and dev AutoMigrate (when possible).
+
+**Pitfall — RLS policies in SQL:** RLS policies MUST be written in Go code (`internal/db/rls.go`), not in hand-written SQL. The Go function ensures the policy is idempotent and version-controlled alongside the model.
+
+**How to verify:** `grep -r 'bun:"table:' apps/core/internal/models/` lists all tables. `grep 'TenantModels()' apps/core/internal/models/tenant.go` shows tenant registrations. `grep 'PublicModels()' apps/core/internal/models/public.go` shows public registrations. `grep -n 'public\.' <file>.go` catches hardcoded schema prefixes in new code. `ls apps/core/migrations/*.sql` shows hand-written migrations — every file there should have a comment explaining WHY.
+
+### Tenant-scoped (L2) vs Platform-wide (L3) Transit Operations
+
+OpenBao Transit operations in core use the tenant mount (`<slug>/`) for tenant-scoped operations and the platform mount (`transit/`) only for true platform singletons.
+
+**Tenant-scoped (L2) — use `<slug>/` mount:**
+
+- Audit signing keys (`<slug>/keys/audit-signing`)
+- Per-purpose KEKs (`<slug>/keys/<slug>-<purpose>`)
+- TRK (`<slug>/keys/<slug>`)
+- Wrap/unwrap DEKs
+- HMAC for blind indexes
+
+**Platform-wide (L3) — use `transit/` mount:**
+
+- Signal assertion key (`transit/keys/signal-assertion`) — shared across all tenants
+
+**Rule:** If the data belongs to a single tenant (audit logs, encrypted PII, blind indexes), the signing/encryption key MUST be tenant-scoped. A compromised tenant key should only affect that tenant. Platform singletons are only for truly shared infrastructure.
+
+**User correction received:** Designed audit signing as platform-wide (L3) with SOPS/age. Corrected to tenant-scoped (L2) via OpenBao Transit — each tenant signs its own audit log with its own key.
+
+### Quick Fixes Should Be Quick
+
+When the user says "this should be a quick fix" or the task is a one-line change, STOP investigating and just make the change. Do not read 10 files to understand the full call graph for a one-line fix.
+
+**Mechanism:** Subagents have a tendency to over-investigate simple changes, reading the entire surrounding code when only one line needs editing. This wastes time and produces large diffs for trivial changes. The user's expectation: a one-line fix should take under 5 minutes including verification.
+
+**Rule:** If the fix is a single line change (e.g., `sub := email` → `sub := blindTag`), make it immediately, run the build and tests, and commit. Do not trace the full call graph.
+
+### Session Log Date Accuracy
+
+Session logs MUST be written to the correct date file. If work happens at 03:35 on September 20, it goes into `docs/sessions/2026-09-20.md`, NOT `2026-09-19.md`.
+
+**Mechanism:** The session start timestamp is when the Supervisor began the turn, not when individual tasks ran. If a task runs past midnight or into a new day, the session log for that work belongs in the file matching the actual work date. Check `date` before appending to a session file.
+
+### Foundational Infrastructure Sequencing
+
+Before any business feature work (booking, search, marketplace, settlement), foundational infrastructure MUST be complete. The platform has four crypto layers:
+
+| Layer                | Purpose                                | Blocks                                   |
+| -------------------- | -------------------------------------- | ---------------------------------------- |
+| **L4 TDE**           | Data-at-rest encryption (pg_tde, LUKS) | —                                        |
+| **L3 Platform keys** | mTLS, signing, infra credentials       | Audit log signing                        |
+| **L2 Tenant keys**   | Per-tenant KEK/DEK, blind indexes      | Tenant-scoped data encryption, search    |
+| **L1 Client keys**   | CRK, booking PII, per-user encryption  | PII-at-rest protection, booking blinding |
+
+**Rule:** Do not start business features until the foundational layers they depend on are implemented. Document these dependencies in `docs/architecture/foundational-infrastructure.md`.
+
+**Mechanism:** Business features assume security infrastructure exists. Building features on top of TDE-only (all-or-nothing at-rest) instead of per-tenant/per-user encryption creates retrofitting risk. The user explicitly flagged this as a sequencing requirement — foundational work gates features, not the reverse.
+
+A build may fail on errors unrelated to your ticket (unused vars, missing deps). Fix narrowly — only what blocks the build, nothing more.
+
+**Mechanism:** Strict TypeScript/`next build` flags treat warnings as errors. Pre-existing issues surface during your build but aren't yours to fix broadly.
+
+### Next.js Client Component Imports
+
+Next.js client components cannot use absolute filesystem path imports ("server relative imports not implemented"). Use relative paths in `next.config.js` aliases.
+
+**Mechanism:** Next.js resolves aliases starting with `/` or absolute paths as server-relative, which fails in client components. Relative paths like `'../parser/pkg/parser.js'` work.
+
+### Nx Project Graph Breakage
+
+Nx may fail to build the project graph when apps have deep nested artifacts (e.g., `apps/ops/bin/Debug/net10.0/Tests/...`). Work around by running tools directly from the app directory.
+
+**Mechanism:** Nx scans all directories for `project.json`. Deep nested build artifacts create duplicate project names. Use `bunx jest` or `bunx next build` from the app directory instead of `nx run`.
+
+### Phased Implementation for Complex Tickets (MANDATORY)
+
+**This is a mandatory policy, not optional.** When a ticket's scope is wide, break implementation into phases BEFORE first delegation. Each phase is a separate delegation with its own QA gate.
+
+**Triggers for phasing (ANY one of these requires phasing):**
+
+1. **Cross-runtime implementation** — the ticket touches 2+ runtimes (e.g., core + signal, backend + frontend, Go + Rust + TS)
+2. **Major architectural change** — ADR-level decisions, new subsystem, cross-cutting concerns, or anything that changes module boundaries
+3. **Research-first** — the ticket requires a spike, tech evaluation, or benchmark before implementation can begin
+4. **Wide scope** — more than 3-4 distinct work items in the plan
+5. **Estimated long duration** — any phase that would take a subagent >20-30 minutes to complete
+6. **User request** — the user explicitly asks to split work into phases
+
+**How to phase:**
+
+- Update the ticket's Plan section with a phase breakdown
+- Each phase should be a self-contained unit that can be verified independently
+- Phases are delegated sequentially — Phase 2 starts only after Phase 1's QA gate passes
+- If a phase reveals a blocker, stop and escalate — do not push into the next phase
+
+**Phase structure:**
+
+```
+### Phase 1: Foundation — <what>
+1. ...
+2. ...
+
+### Phase 2: <next slice> — <what>
+3. ...
+4. ...
+
+### Phase N: Retention + QA
+N. ...
+N+1. Full test suite: ...
+```
+
+**Benefits:**
+
+- Stop and correct scope mid-work (stop one phase, fix the ticket, re-dispatch)
+- Surface blockers earlier (a Phase 1 blocker doesn't waste 5 phases of work)
+- User can review partial progress and redirect
+- Each phase has a clear QA gate, preventing "big bang" commits
+
+**Stopping a phase:** If you dispatched a phase and the user corrects the approach, STOP the running subagent immediately with `action='stop'`. Re-read the current ticket state, update the ticket with the corrected decision, then re-dispatch. Do NOT let the old subagent continue with stale instructions — it will produce work that needs to be rolled back.
+
+**Pitfall — Verify subagent output matches final ticket decisions:** After a subagent completes a phase, verify its output against the ticket's Decision log. If the user corrected the approach mid-phase (e.g., "tenant-scoped, not platform-wide"), the subagent may have produced work based on the pre-correction state. Check for hardcoded values, wrong schema prefixes, or unused files that reflect the old approach. Remove or fix them before committing.
+
+### Subagent Produces Broken Intermediate State
+
+A subagent may report success while leaving the file in a syntactically broken state: duplicate `const` declarations, functions referencing constants declared after use (forward references to `const` are NOT hoisted), or mismatched patch contexts that corrupt the file. Always verify the result compiles or at least parses before reporting completion to the user.
+
+**Mechanism:** Subagents apply patches sequentially. A patch may fail silently (e.g., "old_string and new_string are identical" or "Found 4 matches") and the subagent moves on, leaving the file in an inconsistent state. The subagent's final summary claims success because its last tool call succeeded — but earlier broken patches remain. LSP diagnostics in the result report surface these, but only if you check.
+
+**Compilation gate:** After EVERY code-modifying delegation, run the build (`go build ./...`, `cargo check`, `npx tsc --noEmit`) and tests (`go test`, `cargo test`, `bunx jest`) for the affected runtime before reporting the subagent's completion to the user. Do NOT trust the subagent's self-reported "success" — verify independently. If the build fails, do not try to manually fix the subagent's broken state. Restore with `git checkout -- <paths>` and re-delegate with corrected context.
+
+**Mechanism:** Subagents are instructed to verify their own work, but they often skip compilation checks or misinterpret LSP diagnostics as pre-existing. The Supervisor owns the build gate — a subagent claiming success while leaving broken code is a silent failure that propagates to the user. Independent verification is the only reliable check. This applies to ALL code changes: new files, patches, dependency updates, and migrations.
+
+**User correction received:** Multiple subagents reported success while leaving 23+ compilation errors in `l2_trk.rs`, duplicate imports in `transit.go`, and non-existent module paths (`github.com/openbao/openbao/api` doesn't exist — should be `github.com/hashicorp/vault/api`). The Supervisor reported the subagents' "success" without verifying compilation, forcing the user to catch the errors.
+
+**Pitfall — Subagent produces stale work after user correction:** When the user corrects the approach mid-phase (e.g., "must use OpenBao Transit, not SOPS/age" or "tenant-scoped, not platform-wide"), the running subagent may continue with stale instructions and produce work that needs to be rolled back. STOP the subagent immediately, update the ticket with the corrected decision, then re-dispatch. Do NOT let the old subagent finish — its output will be committed and require cleanup.
+
+**Pitfall — Library without callers:** When a phase produces a library or component with no callers, the user will ask "why no callers?" Either wire the component in the same phase, or document the planned consumer explicitly in the ticket's phase description. A library that exists only for future phases is technical debt until called.
+
+### Batch Related Micro-Tasks
+
+When the user requests multiple small, related changes to the same file or class in sequence (e.g., normalize timezone, then time, then date_time, then country, then language — all in `hf-intent-parser.ts`), batch them into a SINGLE delegation rather than spawning a subagent per micro-task.
+
+**Mechanism:** Each delegation has overhead (context loading, exploration, tool warm-up). Sequential micro-delegations make the user wait for each one individually. A single batched delegation lets the subagent see the full scope, avoid redundant file reads, and produce a coherent diff. The user's iterative refinement ("also do X", "now add Y") is a signal that more related work is coming — wait for the full set or explicitly ask if there's more before delegating.
+
+**Rule:** If the user makes a second request on the same file within the same turn or immediately after the first completes, batch it with the first. If you've already dispatched and the user adds more, steer the running subagent with `action='steer'` + `message` rather than dispatching a new one.
+
+### Subagent Timeout / Unacceptable Wait Times
+
+Subagents can get stuck exploring (searching, reading) for 5000+ seconds without making progress. Monitor live transcripts and stop subagents that exceed ~120s without a tool result.
+
+**Mechanism:** Subagents may enter exploration loops (searching for patterns that don't exist, reading unrelated files). Check `delegate_task(action='list')` for `running_seconds` and use `action='stop'` with `subagent_id` to kill stuck children. Steering with `action='steer'` + `message` is gentler but may not interrupt an in-flight tool call.
+
+**User tolerance:** The user's tolerance for subagent wait times is ~20 minutes. At that point, they will say "subagent is taking too long" — stop immediately. Do not wait for 25+ minutes. The user has zero tolerance for subagents that iterate on the same failure without converging.
+
+**Fix-loop detection:** A subagent may be making tool results (not idle) but not converging — same test failures across multiple runs, patching and re-patching without progress. This is worse than an idle subagent because it looks productive while burning time. If you see the same failure signature across 2+ test runs, stop the subagent immediately. Either reset the test DB (see below) or dispatch a fresh subagent with a different approach. Do NOT let a subagent iterate on the same failure for 30+ minutes.
+
+**Stronger rule:** If you dispatch a subagent for a task you know is time-bound (like loading a 0.6B LLM for inference, downloading 378MB+ models, or running a full generate loop), and it becomes clear the task won't complete in minutes — stop it immediately. Do NOT keep the parent agent alive by polling waits or sleep loops. The user's tolerance for a subagent that's taking ~20+ minutes is zero. Kill the work, report the blocker, and let the user decide whether to pursue an alternative. A subagent that's still running is not a reason to keep the parent turn open.
+
+**Fix-loop detection:** A subagent may be making tool results (not idle) but not converging — same test failures across multiple runs, patching and re-patching without progress. This is worse than an idle subagent because it looks productive while burning time. If you see the same failure signature across 2+ test runs, stop the subagent immediately. Either reset the test DB (see below) or dispatch a fresh subagent with a different approach. Do NOT let a subagent iterate on the same failure for 30+ minutes.
+
+### Test DB Reset as First Action for Integration Test Failures
+
+When integration tests fail with duplicate-key violations, stale-row errors, or missing-table errors on a shared test DB, the FIRST action is to reset the test DB — not to add workarounds (unique slugs per run, DELETE statements, test isolation hacks).
+
+**Mechanism:** A shared test DB accumulates stale rows from prior runs. Workarounds like unique slugs or DELETE statements are fragile — they don't address the root cause (dirty schema state) and they pollute the test code with production-DB-awareness. The correct fix is to drop and recreate the test DB, then apply all migrations from SQL files directly. This gives every test run a clean, known-good starting state.
+
+**Rule:** When you see `duplicate key value violates unique constraint` or `relation X does not exist` in test output, stop debugging the test code. Reset the DB first. Do NOT try workarounds first — the user's preference is the simplest, most direct solution. If the user denies a destructive DB operation (e.g., DROP DATABASE), fall back to non-destructive cleanup (DELETE/TRUNCATE of test fixture rows only) — but always ask before running destructive commands.
+
+**User correction received:** The subagent spent 30+ minutes iterating on test isolation workarounds (unique slugs, DELETE statements) instead of resetting the DB. The user had to explicitly say "why not just reset the test db" to redirect. The skill rule existed but was not followed — the subagent treated it as a suggestion rather than a hard gate.
+
+**Subagent steering:** When a subagent is stuck in a fix-loop (same test failures across multiple runs, patching and re-patching without progress), steer it immediately with `action='steer'` + `message` to reset the DB. Do NOT wait for the subagent to figure it out — the user's tolerance for fix-loops is zero.
+
+### Destructive DB Operations Need User Approval
+
+Never run `DROP DATABASE`, `DROP TABLE`, `TRUNCATE`, or other destructive DB operations without explicit user approval. The user may have data they want to preserve, or the DB may be shared with other work.
+
+**Mechanism:** Subagents may attempt destructive operations to "start fresh" — this is a legitimate need, but it requires user consent. The user's denial of a DROP DATABASE command is not a blocker to work — it's a signal to use non-destructive alternatives (DELETE of test fixture rows, or asking the user to reset manually).
+
+**Rule:** Before running any destructive DB command, ask the user. If denied, use non-destructive cleanup or wait for the user to reset manually.
+
+**User correction received:** The subagent attempted `DROP DATABASE` without asking. The user denied it. The subagent then spent 30+ minutes on workarounds instead of asking the user to reset the DB manually or using non-destructive cleanup. The rule existed but the subagent treated it as a soft suggestion.
+
+### Batch Related Micro-Tasks
+
+When the user requests multiple small, related changes to the same file or class in sequence (e.g., normalize timezone, then time, then date_time, then country, then language — all in `hf-intent-parser.ts`), batch them into a SINGLE delegation rather than spawning a subagent per micro-task.
+
+**Mechanism:** Each delegation has overhead (context loading, exploration, tool warm-up). Sequential micro-delegations make the user wait for each one individually. A single batched delegation lets the subagent see the full scope, avoid redundant file reads, and produce a coherent diff. The user's iterative refinement ("also do X", "now add Y") is a signal that more related work is coming — wait for the full set or explicitly ask if there's more before delegating.
+
+**Rule:** If the user makes a second request on the same file within the same turn or immediately after the first completes, batch it with the first. If you've already dispatched and the user adds more, steer the running subagent with `action='steer'` + `message` rather than dispatching a new one.
+
+### Provide Exact Commands When Asked
+
+When the user asks "what is the exact command" or "how do I run X", provide the exact command — not general guidance, not a description of the steps, not a link to documentation.
+
+**Mechanism:** The user wants to copy-paste and run. A paragraph explaining the testing strategy is not useful when they asked for the command. Give them the command, then optionally explain what it does.
+
+**Rule:** If the user asks for a command, lead with the command. If they ask "how do I...", give the command first, then the explanation.
+
+**Common commands for this repo:**
+
+- Run all Go tests: `go test ./... -count=1 -timeout=5m`
+- Run scoped Go tests: `cd apps/core && go test ./internal/... -count=1 -timeout=5m`
+- Build: `go build ./...`
+- Vet: `go vet ./...`
+- Apply migrations: `go run ./cmd/migrate up` (or via psql if DSN parsing fails)
+
+### External Crate / SDK API Verification
+
+Subagents frequently assume crate APIs incorrectly — wrong import paths, non-existent methods, wrong argument counts. ALWAYS verify the actual crate API before writing code that depends on it:
+
+1. Check the crate's `lib.rs` / `mod.rs` for module structure
+2. Verify struct/enum/method signatures in the source
+3. Run `cargo check` / `go vet` immediately after writing the code
+
+**Mechanism:** The `openbao` Rust crate (v2.1.8) has `Client::new(url_string)` (not `Client::new(config)`), `client.transit(mount)` returns `Transit`, and Transit methods are `async`. The Go module path is `github.com/openbao/openbao/api/v2` — the `/api` suffix (without `/v2`) is a NON-EXISTENT PATH that will fail at build time. Subagents hallucinated `TransitClient`, `from_plaintext_bytes`, `with_token`, `allow_insecure_verification` — none of which exist. The cost is 23+ compilation errors that the subagent's summary falsely reports as "success."
+
+**CRITICAL USER PREFERENCE:** Do NOT let subagents finish their task without ensuring that the code compiles. After every code-modifying delegation, run the build (`go build ./...`, `cargo check`, `npx tsc --noEmit`) and tests for the affected runtime BEFORE reporting the subagent's completion to the user. Do NOT trust the subagent's self-reported "success" — verify independently.
+
+**Rule:** After a subagent writes code against an external crate, spot-check the import paths and method names against the crate's actual source BEFORE reporting completion. A 30-second grep of the crate source saves an hour of debugging.
+
+### HashiCorp Vault License Rejection
+
+HashiCorp Vault (and its Go SDK `github.com/hashicorp/vault/api`) is rejected per license docs. Use OpenBao (`github.com/openbao/openbao/api/v2`) instead. OpenBao is the MPL-2.0 fork and is API-compatible.
+
+**CRITICAL PATH NOTE:** The path `github.com/openbao/openbao/api` (without `/v2`) does NOT exist. Only `/api/v2` is valid. Subagents that accidentally download `hashicorp/vault/api` must have it removed via `go mod tidy` and replaced with the OpenBao fork.
+
+**Mechanism:** HashiCorp switched to BSL-1.1 in 2024. The user requires OSS-friendly licensing — see `docs/architecture/license-policy.md`. OpenBao maintains API compatibility, so code written for Vault's SDK works unchanged with OpenBao's fork.
+
+### Runtime Ownership: Gateway vs Core for HTTP APIs
+
+**Gateway is the public-facing API.** REST controllers live in `apps/gateway/src/` (TypeScript/NestJS), NOT in core. Core's Fiber HTTP server is for health probes (`/readyz`, `/livez`) and internal endpoints only.
+
+**Gateway pattern:**
+
+- `@Controller('v1/<resource>')` prefixed with `/api` (see `main.ts` global prefix)
+- Thin controllers: validation → delegate to service → return JSON
+- Services call core via gRPC (proto-generated TS stubs)
+- Admin-only: require org:admin or platform:admin role (same as auth middleware)
+- Tenant-scoped: extract tenant from JWT (same as tenant-journey)
+
+**Core pattern:**
+
+- gRPC services for inter-runtime communication
+- Fiber HTTP for health/readiness probes only
+- Never adds public REST endpoints — those go in the gateway
+
+**User correction received:** Designed audit REST API handlers in core's Fiber server. Corrected — gateway is the public-facing API. Core HTTP is for probing only. REST controllers (like `AuthController`, `TenantJourneyController`) live in `apps/gateway/src/`.
+
+**Rule:** When a ticket specifies a REST API endpoint, the implementation goes in `apps/gateway/src/`, not `apps/core/internal/server/`. Core exposes gRPC services; the gateway wraps them in REST.
+
+Core owns key lifecycle management (TRK generation, rotation, destruction, DEK wrap/unwrap). Signal is a compute runtime with read-only access to OpenBao Transit. Signal requests encryption/decryption from Core via gRPC — it does not mount Transit or manage keys directly.
+
+**Mechanism:** Core is the tenant authority — it provisions tenants, mounts Transit, generates keys. Signal is a worker that processes data. Putting key lifecycle in Signal violates separation of concerns and creates a blast-radius problem: a compromised Signal pod could destroy tenant keys.
+
+**Exception:** Signal may have a read-only Transit client for decrypting data it processes locally (e.g., PAKE verification). This client can decrypt and verify HMACs but cannot create, rotate, or delete keys.
+
+### External URL Verification
+
+Always verify external URLs (HuggingFace, CDN, API endpoints) with `curl -sI` before committing them to code. Don't assume repo paths or file names exist.
+
+**Mechanism:** HF repo names, file paths, and model variants are non-obvious (e.g., `Xenova/Qwen3.5-0.8B-GGUF` doesn't exist, `unsloth/Qwen3.5-0.8B-GGUF` has no tokenizer.json). A 401/404 at runtime wastes a full session. Verify both tokenizer and weight URLs independently.
+
+### Inference Engine Architecture Compatibility
+
+When using a Rust inference engine (e.g., candle), verify the model architecture matches the engine's supported architectures. Qwen3 and Qwen3.5 have different metadata keys and layer structures.
+
+**Mechanism:** candle-transformers 0.11.0 only supports `model_type: "qwen3"`. Qwen3.5 uses `model_type: "qwen3_5"` with different tensor names (e.g., `attn_output_gate`, linear-attention layers). Loading an unsupported arch fails with metadata lookup errors like `cannot find qwen3.attention.head_count in metadata`.
+
+### Web Worker + wasm-pack URL Resolution
+
+`wasm-pack --target web` output uses `import.meta.url` to resolve the `.wasm` blob. This breaks inside module workers because `import.meta.url` resolves to a blob URL, not the real file path.
+
+**Mechanism:** Module workers run from blob URLs. `new URL('parser_bg.wasm', import.meta.url)` inside a worker produces an invalid blob URL. Fix by either (a) copying the `.wasm` to `public/` and passing an explicit absolute URL to `pkg.default()`, or (b) configuring the bundler to emit the wasm as a static asset and reference it by known URL.
+
+### Silent Synchronous Generate Loops in WASM
+
+When a Rust/WASM module logs model loading but produces no output, the culprit is usually a long-running synchronous loop (e.g., token-by-token generation) with zero progress logging. The load logs fire; then silence — because the loop is either still computing (minutes on wasm32 CPU) or has errored silently and been caught by a caller-side fallback.
+
+**Mechanism:** wasm32 is single-threaded with no native threading. A synchronous `for _ in 0..max_tokens` loop runs to completion or EOS without yielding. No `console_log!` inside the loop means the UI shows nothing. If the loop throws (e.g., JSON extraction fails), a `catch` in the TS caller silently falls back — user sees a generic warning, not the underlying error.
+
+**Fix pattern:** (1) Add `console_log!` progress every N iterations inside long-running loops. (2) Bound the loop (`max_tokens` default to 64, not 256). (3) Add stage-level logging — before/after each pipeline stage. (4) Add a timeout to the worker RPC (e.g., 30s) so the promise rejects instead of hanging forever. (5) Never let caller-side `catch` swallow errors silently — always log or surface.
+
+### Native-First Testing for Rust→WASM Crates
+
+When verifying a Rust crate that compiles to wasm (parser, signal, etc.), write integration tests as native Rust tests in the same crate first — not as Jest/wasm/TS integration tests. Native tests run the identical core logic without the wasm-pack + Node + worker + bundler bridge, and errors surface at model-load time rather than after silent caller-side fallbacks.
+
+**Mechanism:** The wasm→JS→worker→caller chain adds multiple silent-failure layers: wasm module loads but the worker thread is silent; model loading logs fire but the generate loop is silent; if parse() throws, the TS caller catches and falls back to lexical with only a console.warn. A native `cargo test` runs the same `Model::load_from_bytes()` + `Model::parse()` code path directly — model architecture mismatches, missing metadata keys, and load failures surface immediately as test failures with full stack traces instead of disappearing into a lexical fallback.
+
+```
+Native test:  cargo test -p parser --test parse_integration   → fails with: cannot find qwen3.attention.head_count
+Wasm+TS test: npx jest wasm-parser.integration             → silent fallback, no vector, no error
+```
+
+**Rule:** Verify core logic (model load, parse, vector output) with native Rust tests. Add TS wiring tests (stubbed pkg) for the loader/worker integration layer. Only attempt real-wasm browser tests after both pass.
+
+### WASM Bundle Size Debug Builds
+
+A `wasm-pack build` without `--release` produces a debug build with symbols and unoptimized code that can be 20-30x larger than the release build (e.g., 164M vs 4.5M). Always check `ls -lh pkg/parser_bg.wasm` after building and rebuild with `--release` if size matters.
+
+**Mechanism:** Debug builds include wasm debug symbols, retains full symbol tables, and skip `wasm-opt` size passes. The `.wasm` shipped in `pkg/` may silently be a debug artifact if the build command omits `--release`.
+
+### Client-Side Inference Architecture Tradeoffs
+
+For privacy-focused products where raw user text (queries containing PII, medical info, location) must never leave the device, client-side inference is the correct architecture — not an artifact of earlier decisions. Sending filtered text to a server still reveals user intent (what they're searching for), which is sensitive data.
+
+When evaluating model swaps for browser inference, the constraint chain is: (1) model architecture must match the inference engine's supported architectures, (2) model size must be tolerable for browser download + wasm instantiation (≈380MB is the practical ceiling), (3) extraction quality must be validated natively before committing to wasm.
+
+**Engines tested:**
+
+- Candle: supports Qwen3, Llama, Mistral, Phi (via mixformer). CPU-only in wasm. Proven extraction quality with Qwen3-0.6B.
+- FlareLLM: WASM-first, WebGPU-accelerated, progressive load. Supports Llama, Qwen2, Mistral, Phi-3, Gemma 2. NOT Qwen3. Qwen2-0.5B produced garbage output (tokenizer/chat-template bug) — do not retry without upstream fix.
+- Transformers.js + ONNX Runtime Web: WebGPU support. Would require full TS rewrite.
+
+**Models tested for extraction quality:**
+
+- Qwen3-0.6B Q4_K_M: 379MB, works, extraction quality proven
+- SmolLM2-135M Q4_K_M: 100MB, fails — copies few-shot example values instead of extracting intent
+- Qwen2-0.5B Q4_K_M via FlareLLM: 380MB, garbage output (engine bug, not model)
+
+**Native-first validation pattern** (avoids wasm bridge fragility when testing new models): write a stripped-down copy of upstream m.rs in `apps/parser/tests/` that loads the model via `include_bytes!`, runs the real generate loop, and reports extraction quality. See the nx-workflow skill for the full pattern.
+
+## Quick Reference
+
+| Step         | Action                        | Tool                                                  |
+| ------------ | ----------------------------- | ----------------------------------------------------- |
+| Ticket check | Search docs/tickets/          | `search_files`                                        |
+| Delegate     | Spawn subagent                | `delegate_task`                                       |
+| QA: Test     | Run test suite                | `delegate_task` → `bunx jest`                         |
+| QA: Lint     | Run static analysis           | `delegate_task` → `bunx prettier/eslint`              |
+| Commit       | Atomic commit                 | `delegate_task` → `git`                               |
+| Session      | Record work                   | `delegate_task` → append to `docs/sessions/`          |
+| Scope check  | Verify changes                | `git diff --name-only` after delegation               |
+| Spike        | Validate ML model replacement | `delegate_task` → research-analyst (time-boxed, 2-3h) |
+
+## Reference
+
+- `references/pii-at-rest-architecture.md` — two-tier encryption model, blind index construction, RLS enforcement, runtime ownership (Core vs Signal)
+- `references/audit-signing.md` — audit signing via OpenBao Transit, tenant-scoped pattern, file layout
+
+## With delegate_task
+
+Always dispatch parallel independent work:
+
+```python
+delegate_task(tasks=[
+    {"goal": "...", "context": "..."},
+    {"goal": "...", "context": "..."},
+])
+```
+
+For QA gates, dispatch testing and linting in parallel:
+
+```python
+delegate_task(tasks=[
+    {"goal": "Run test suite", "context": "cd apps/web && bunx jest path/to/spec.ts"},
+    {"goal": "Run prettier check", "context": "bunx prettier --check path/to/file.ts"},
+])
+```
