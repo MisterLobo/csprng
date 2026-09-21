@@ -89,6 +89,7 @@ func PublicModels() []any {
 		(*B1Admin)(nil),
 		(*Invitation)(nil),
 		(*OpaqueRecord)(nil),
+		(*PlatformAuditLog)(nil),
 		(*B1AuditEvent)(nil),
 	}
 }
