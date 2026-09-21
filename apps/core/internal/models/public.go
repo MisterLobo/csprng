@@ -89,6 +89,7 @@ func PublicModels() []any {
 		(*B1Admin)(nil),
 		(*Invitation)(nil),
 		(*OpaqueRecord)(nil),
+		(*B1AuditEvent)(nil),
 	}
 }
 
@@ -100,12 +101,11 @@ func PublicModels() []any {
 // messages published by the audit relay.
 //
 // The table lives in public schema (cross-tenant query surface) and is
-// created by migration 000018 (NOT AutoMigrate — the AutoMigrator has a
-// bug with JSONB defaults).
+// auto-created by AutoMigrate via PublicModels().
 type B1AuditEvent struct {
 	bun.BaseModel `bun:"table:public.b1_audit_events"`
 
-	ID           uuid.UUID `bun:"id,pk,type:uuid"`
+	ID           uuid.UUID `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
 	TenantID     string    `bun:"tenant_id,notnull"`
 	OccurredAt   time.Time `bun:"occurred_at,notnull,default:now()"`
 	Action       string    `bun:"action,notnull,default:''"`
