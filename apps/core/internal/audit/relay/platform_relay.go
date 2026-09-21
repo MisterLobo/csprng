@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
+
+	"github.com/csprng/core/internal/models"
 )
 
 // PlatformRelay publishes unprocessed platform_audit_log_outbox rows to
@@ -20,7 +22,7 @@ type PlatformRelay struct {
 	delay    time.Duration
 }
 
-// NewPlatformRelay creates a PlatformRelay that polls
+// NewPlatformAuditRelay creates a PlatformRelay that polls
 // public.platform_audit_log_outbox via querier and publishes to NATS.
 func NewPlatformAuditRelay(natsClient NATSClient, querier PlatformOutboxQuerier, batchSize int) (*PlatformRelay, error) {
 	if natsClient == nil {
@@ -75,7 +77,7 @@ func (r *PlatformRelay) PollAndPublish(ctx context.Context) (int, error) {
 // publishRow sends a single platform outbox row to JetStream.
 // Subject: audit.platform.<event_type>
 // Nats-Msg-Id = outbox.id for dedup.
-func (r *PlatformRelay) publishRow(ctx context.Context, row *PlatformOutboxRow) error {
+func (r *PlatformRelay) publishRow(ctx context.Context, row *models.PlatformAuditLogOutbox) error {
 	subject := PlatformSubjectFor(row.EventType)
 
 	msg := &nats.Msg{
