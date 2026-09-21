@@ -2,10 +2,10 @@
 
 - **Type:** feature
 - **Tags:** backend, security
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-dev
 - **Created:** 2026-09-19
-- **Depends on:** `docs/tickets/TKT-124-l2-tenant-root-key.md` (done ✓), **`audit-trails.md` §4.1 storage decision** (blocking — schema placement unknown until resolved)
+- **Depends on:** `docs/tickets/TKT-124-l2-tenant-root-key.md` (done ✓)
 - **Linked sessions:** `docs/sessions/2026-09-19.md`
 - **References:** `docs/architecture/audit-trails.md` (schema + signing design)
 
@@ -21,8 +21,11 @@ Implement append-only, signed audit trail infrastructure: schema deployment, Ed2
 
 - In scope:
   - `audit_log` table schema (per tenant, append-only)
-  - Ed25519 signing keypair (platform-level, stored sealed in SOPS/age L3)
+  - `outbox` table schema (per tenant, for JetStream relay)
+  - Ed25519 signing keypair (tenant-scoped L2, stored in OpenBao Transit — private key never leaves Transit)
   - Audit library interface (`AuditLogger.Log(ctx, action, actor, resource, ...)`)
+  - JetStream relay (reads outbox → publishes to NATS)
+  - B1 audit store (JetStream consumer → queryable store for cross-tenant admin)
   - REST API: `GET /api/v1/audit` (tenant-scoped, admin-only)
   - Verification endpoint: `GET /api/v1/audit/verify/:id` (signature check)
   - Retention policy hooks (configurable per tenant/regulation)
@@ -34,45 +37,9 @@ Implement append-only, signed audit trail infrastructure: schema deployment, Ed2
 
 ## Schema
 
-**Storage architecture decision is pending** — see `audit-trails.md` §4.1 for three options under evaluation (global table + RLS, per-tenant tables + materialized view, per-tenant tables + NATS stream). The schema below assumes Option A (global table) but will be updated once a decision is made.
+Storage architecture: **Option C** (per-tenant tables + NATS JetStream for B1 cross-tenant queries). Decision recorded in `audit-trails.md` §4.1.
 
 ```sql
--- Option A schema (global table with partitioning + RLS)
-CREATE TABLE public.audit_log (
-    id              UUID NOT NULL DEFAULT gen_random_uuid(),
-    tenant_id       TEXT NOT NULL,
-    occurred_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
-    version         TEXT NOT NULL DEFAULT '1',
-    action          TEXT NOT NULL,
-    actor_type      TEXT NOT NULL,
-    actor_id        TEXT,
-    actor_ip_hash   TEXT,                    -- SHA-256 of IP + salt (GDPR: no raw IP stored)
-    session_id      UUID,
-    org_id          TEXT,
-    resource_type   TEXT NOT NULL,
-    resource_id     TEXT NOT NULL,
-    outcome         TEXT NOT NULL,
-    failure_reason  TEXT,
-    envelope_hash   TEXT,
-    rubric_version  TEXT,
-    stage           TEXT,
-    metadata        JSONB NOT NULL DEFAULT '{}',
-    signature       TEXT NOT NULL,
-    signer_kid      TEXT NOT NULL,           -- identifies which Ed25519 key signed this record
-    PRIMARY KEY (tenant_id, id)
-) PARTITION BY LIST (tenant_id);
-
--- RLS: tenant users see only their tenant's rows
-ALTER TABLE public.audit_log ENABLE ROW LEVEL SECURITY;
-CREATE POLICY tenant_isolation ON public.audit_log
-    USING (tenant_id = current_setting('app.current_tenant')::TEXT);
-
--- B1 platform admin bypasses RLS
-CREATE ROLE b1_platform_admin BYPASSRLS;
-```
-
-```sql
--- Option B schema (per-tenant tables + materialized view) — alternative
 CREATE TABLE tenant_{tid}.audit_log (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     occurred_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -80,7 +47,7 @@ CREATE TABLE tenant_{tid}.audit_log (
     action          TEXT NOT NULL,
     actor_type      TEXT NOT NULL,
     actor_id        TEXT,
-    actor_ip_hash   TEXT,
+    actor_ip_hash   TEXT,                    -- SHA-256 of IP + salt (GDPR: no raw IP stored)
     session_id      UUID,
     resource_type   TEXT NOT NULL,
     resource_id     TEXT NOT NULL,
@@ -91,23 +58,71 @@ CREATE TABLE tenant_{tid}.audit_log (
     stage           TEXT,
     metadata        JSONB NOT NULL DEFAULT '{}',
     signature       TEXT NOT NULL,
-    signer_kid      TEXT NOT NULL
+    signer_kid      TEXT NOT NULL            -- identifies which Ed25519 key signed this record
 );
 
--- B1 read-only materialized view
-CREATE MATERIALIZED VIEW public.b1_audit_log AS
-SELECT '{tid}' AS tenant_id, * FROM tenant_{tid}.audit_log;
+-- Indexes for common query patterns
+CREATE INDEX ON tenant_{tid}.audit_log (occurred_at DESC);
+CREATE INDEX ON tenant_{tid}.audit_log (actor_id, occurred_at DESC);
+CREATE INDEX ON tenant_{tid}.audit_log (resource_type, resource_id);
+CREATE INDEX ON tenant_{tid}.audit_log (action, occurred_at DESC);
 ```
+
+### B1 Cross-tenant access
+
+Audit records are mirrored to a NATS JetStream subject `audit.{tenant_id}.>` consumed by a B1 audit store. B1 platform admins query the aggregated JetStream-backed store — no break-glass needed for reads. Direct access to tenant schemas still requires the dual-control ceremony (documented in `audit-trails.md` §4).
+
+### Outbox pattern
+
+To avoid the dual-write problem (DB INSERT + NATS publish), the audit write path uses a transactional outbox:
+
+1. `INSERT INTO tenant_{tid}.audit_log` and `INSERT INTO tenant_{tid}.outbox` in the same transaction
+2. A relay process reads the outbox and publishes to NATS JetStream
+3. On successful publish, the outbox row is marked as sent
+
+This guarantees at-least-once delivery with exactly-once semantics handled by JetStream deduplication.
 
 ## Signing
 
-| Component      | Detail                                                       |
-| -------------- | ------------------------------------------------------------ |
-| Algorithm      | Ed25519                                                      |
-| Key generation | At platform init, sealed in SOPS/age (L3)                    |
-| Public key     | Distributed to all runtimes for verification                 |
-| Private key    | Used by audit service only (never leaves the service)        |
-| Canonical form | JSON excluding `id`, `signature`, non-deterministic metadata |
+| Component      | Detail                                                                                                                                                                                                                                                       |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Algorithm      | Ed25519                                                                                                                                                                                                                                                      |
+| Key creation   | `TransitClient.EnsureAuditSigningKey(slug)` — creates `ed25519` key at `<slug>/keys/audit-signing` on the tenant Transit mount (idempotent, create-if-missing). **Tenant-scoped (L2)** — each tenant has its own signing key, derived from the tenant's TRK. |
+| Signing        | `TransitClient.SignAuditRecord(slug, input)` — calls Transit's `sign` endpoint on the tenant mount. Key material never leaves Transit.                                                                                                                       |
+| Verification   | `TransitClient.VerifyAuditSignature(slug, input, signature)` — calls Transit's `verify` endpoint on the tenant mount.                                                                                                                                        |
+| Signer kid     | Transit key identifier (stable across rotations), prefixed with tenant slug for cross-tenant uniqueness.                                                                                                                                                     |
+| Canonical form | JSON excluding `id`, `signature`, non-deterministic metadata                                                                                                                                                                                                 |
+
+### Why tenant-scoped (L2), not platform-wide (L3)
+
+Each tenant's `audit_log` table is isolated. Signing must use the tenant's own key (derived from the tenant TRK at `<slug>/keys/audit-signing`) so that:
+
+- A compromised tenant key only affects that tenant's audit logs, not the whole platform
+- Per-tenant cryptographic separation aligns with the compliance requirement (GDPR Article 30) that each tenant's audit trail is independently verifiable
+- Key rotation for one tenant does not invalidate signatures for other tenants
+- Audit logs signed with a tenant key prove the record originated from that tenant's context
+
+This follows the same pattern as `EnsurePerPurposeKeys()` — all per-tenant Transit operations use the tenant mount (`<slug>/`), not the platform `transit/` mount. The platform mount (`transit/`) is reserved for true platform singletons like the Signal assertion key.
+
+### OpenBao Transit client pattern (universal)
+
+The `internal/openbao.TransitClient` already provides methods for HMAC, encrypt/decrypt, wrap/unwrap, and key lifecycle — all tenant-scoped on the tenant mount. Audit signing extends this with:
+
+```go
+// EnsureAuditSigningKey creates the Ed25519 signing key at the tenant
+// Transit mount (idempotent, create-if-missing).
+func (c *TransitClient) EnsureAuditSigningKey(slug string) error
+
+// SignAuditRecord signs the canonical audit record via Transit's sign
+// endpoint on the tenant mount. The private key never leaves OpenBao.
+func (c *TransitClient) SignAuditRecord(slug string, input []byte) (signature string, kid string, err error)
+
+// VerifyAuditSignature verifies a signature against input using Transit's
+// verify endpoint on the tenant mount.
+func (c *TransitClient) VerifyAuditSignature(slug string, input []byte, signature string) (bool, error)
+```
+
+This follows the same pattern as `HMAC()`, `VerifyHMAC()`, `Encrypt()`, `Decrypt()` — all Transit operations that never expose key material to the caller, all tenant-scoped.
 
 ## Library interface
 
@@ -148,30 +163,64 @@ GET /api/v1/audit/verify/:id
 
 ## Plan
 
-1. Generate Ed25519 keypair, seal private key in SOPS/age
-2. Deploy `audit_log` schema to all tenant schemas
-3. Implement `AuditLogger` library with signing
-4. Implement REST API endpoints (read + verify)
-5. Add middleware for automatic audit on state-changing endpoints
-6. Test: sign → verify → tamper detection
+Implementation is split into phases. Each phase is a separate delegation with its own QA gate.
+
+### Phase 1: Foundation — Schema + Signing
+
+1. Add `EnsureAuditSigningKey(slug)`, `SignAuditRecord(slug, input)`, `VerifyAuditSignature(slug, input, signature)` to `internal/openbao.TransitClient` — tenant-scoped (L2) on the tenant mount, follows existing HMAC/encrypt pattern
+2. Create Bun model structs `AuditLog` and `AuditLogOutbox` in `internal/models/audit_bun.go` with proper `bun:"table:..."` tags
+3. Add `AuditLog` and `AuditLogOutbox` to `models.TenantModels()` so they are auto-created in every tenant schema by `EnsureTenantSchema()`
+4. Wire `EnsureAuditSigningKey()` into the tenant provisioner (`provisionOpenBaoTransitWithClient`) so it runs alongside `EnsurePerPurposeKeys()`
+5. Update `public.tenant_template` migration to include audit tables (for dev psql inspection)
+
+**Key insight:** Core uses Bun Automigrate for tenant models — adding to `TenantModels()` is sufficient. The existing `EnsureTenantSchema()` iterates `TenantModels()` and creates each table with `CREATE TABLE IF NOT EXISTS`. No per-tenant migration files needed.
+
+**Note:** The previous Phase 1 commit (`8b18cf3`) created `public.audit_log` directly and was rolled back. This rewrite uses the correct Bun model + `TenantModels()` pattern.
+
+### Phase 2: Library + Write Path
+
+4. Implement `AuditLogger` library — Log() calls OpenBao Transit for signing, then stores record
+5. Wire AuditLogger into DB operations with outbox pattern (transactional INSERT)
+
+### Phase 3: Read Path + API
+
+6. Implement REST API: `GET /api/v1/audit` (tenant-scoped, admin-only, paginated)
+7. Implement `GET /api/v1/audit/verify/:id` (signature validity check)
+
+### Phase 4: JetStream + B1 Store
+
+8. Implement JetStream relay (reads outbox → publishes to NATS subject `audit.{tenant_id}.>`)
+9. Implement B1 audit store (JetStream consumer → queryable store for cross-tenant admin)
+
+### Phase 5: Retention + QA
+
+10. Retention policy hooks (configurable per tenant/regulation)
+11. Full test suite: sign → verify → tamper detection, outbox → JetStream → B1 round-trip, API endpoint tests, schema audit for PII leakage
 
 ## Decision log (reasoning required)
 
-| Date       | Decision                   | Reasoning                                    | Alternatives rejected                                                                                 |
-| ---------- | -------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| 2026-09-19 | Ed25519 for signing        | Fast, compact signatures, widely supported   | RSA-2048 (rejected: slower, larger signatures), HMAC (rejected: symmetric, server can forge)          |
-| 2026-09-19 | Per-tenant audit_log table | RLS-enforced isolation, per-tenant retention | Shared table with tenant_id column (rejected: no per-tenant retention, harder to enforce append-only) |
-| 2026-09-19 | Append-only at DB level    | Compliance requirement; no updates/deletes   | Soft-delete (rejected: doesn't satisfy compliance)                                                    |
+| Date       | Decision                                  | Reasoning                                                                                                                                                                                                   | Alternatives rejected                                                                                                     |
+| ---------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| 2026-09-19 | Ed25519 for signing                       | Fast, compact signatures, widely supported                                                                                                                                                                  | RSA-2048 (rejected: slower, larger signatures), HMAC (rejected: symmetric, server can forge)                              |
+| 2026-09-21 | Option C storage (per-tenant + JetStream) | Schema-level isolation (strongest), real-time B1 via JetStream, no stale reads                                                                                                                              | Option A (shared schema + RLS risk), Option B (materialized view — stale reads unacceptable for incident response)        |
+| 2026-09-19 | Append-only at DB level                   | Compliance requirement; no updates/deletes                                                                                                                                                                  | Soft-delete (rejected: doesn't satisfy compliance)                                                                        |
+| 2026-09-21 | Transactional outbox for DB→NATS          | Avoids dual-write problem; at-least-once + JetStream dedup gives exactly-once                                                                                                                               | Direct publish (reliable but not atomic), polling (adds latency and complexity)                                           |
+| 2026-09-21 | Tenant-scoped audit signing key (L2)      | Each tenant signs its own audit log with a TRK-derived Ed25519 key. Blast radius of a compromised key is one tenant. Aligned with GDPR/HIPAA per-tenant audit requirement. Per-tenant rotation independent. | Platform-wide L3 key (rejected: single key compromise invalidates all tenants' audit trails; no cryptographic separation) |
+| 2026-09-21 | OpenBao Transit for signing               | Centralized key management, no key material on app hosts, automatic rotation, access audit trail                                                                                                            | SOPS/age (rejected: static, no rotation or audit, key material distributed), local signing (rejected: no centralization)  |
 
 ## Acceptance criteria
 
 - [ ] `audit_log` table deployed in tenant schemas
+- [ ] `outbox` table deployed in tenant schemas (for JetStream relay)
 - [ ] Ed25519 keypair generated and sealed
 - [ ] `AuditLogger.Log()` signs and stores records
 - [ ] `AuditLogger.Verify()` validates signatures
 - [ ] Tampered records fail verification
 - [ ] REST API returns tenant-scoped results (admin-only)
 - [ ] Verification endpoint confirms signature validity
+- [ ] JetStream relay publishes outbox events to NATS
+- [ ] B1 audit store receives and indexes records from JetStream
+- [ ] Outbox → JetStream → B1 store round-trip verified (no lost events)
 - [ ] No key bytes, PII, or wrapped DEKs in audit logs (verified)
 - [ ] Retention hooks configurable per tenant
 

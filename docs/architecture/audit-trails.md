@@ -286,11 +286,23 @@ Tenant B audit ──→ tenant_b.audit_log (local table)
 
 ---
 
-**Decision pending.** The chosen option will be recorded in this document's decision log with reasoning.
+**Decision: Option C (Per-tenant tables + NATS JetStream for B1).**
+
+Per-tenant tables for tenant-local queries + a NATS JetStream mirror that aggregates audit records into a B1 audit store for cross-tenant queries.
+
+| Criterion             | How Option C satisfies it                                                         |
+| --------------------- | --------------------------------------------------------------------------------- |
+| Tenant isolation      | Schema-level separation — strongest isolation, zero RLS risk                      |
+| B1 query capability   | Real-time via JetStream, no stale reads                                           |
+| Write path complexity | Higher (outbox pattern for DB→NATS), but acceptable — audit writes are infrequent |
+| Per-tenant retention  | `DROP TABLE` on tenant offboard (cleaner than partition drop)                     |
+| Cross-tenant leak     | None — B1 store is separate, direct tenant access still requires break-glass      |
+
+Rejected Option A (global table + RLS): shared schema risk, RLS misconfiguration could leak data. Rejected Option B (materialized view): stale B1 reads are unacceptable for incident response.
 
 ### Primary Storage
 
-The primary storage strategy depends on the chosen option above. Once a decision is made, this section will be updated with the definitive schema placement and partitioning strategy.
+The primary storage uses per-tenant tables: each tenant schema has its own `audit_log` table.
 
 ### Retention Policy
 
@@ -411,7 +423,7 @@ GET /api/v1/audit
 
 1. **Append-only enforcement**: the audit table has no `UPDATE` or `DELETE` grants to any application role. Only a break-glass migration role (separate from application) can modify records — and that role requires dual-control ceremony.
 
-2. **Signature chain**: each record is signed with the platform signing key (HSM-backed). On read, the signature is verified. Tampered records fail signature verification and are flagged.
+2. **Signature chain**: each record is signed with the tenant's Ed25519 signing key (stored in OpenBao Transit at `<slug>/keys/audit-signing`). On read, the signature is verified. Tampered records fail signature verification and are flagged.
 
 3. **Periodic digest**: every hour, the audit service computes a running hash (SHA-256) of the last N records and publishes it to a signed timestamp authority (RFC 3161). This provides evidence that records existed at a specific time and haven't been backdated or inserted.
 
