@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/csprng/core/internal/audit"
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/config"
 	tenantv1 "github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1"
@@ -65,6 +66,11 @@ type JourneyGRPCServer struct {
 	// mint the gateway's bearer came from (server wires the shared
 	// AuthService.Bootstrap so mint and validate never drift).
 	Bootstrap authz.BootstrapConfig
+
+	// Audit is the structured audit logger (TKT-049b). Nil-safe:
+	// if nil, audit calls are no-ops and the legacy ad-hoc log
+	// lines remain as a fallback.
+	Audit audit.AuditLogger
 }
 
 // newJourneyService builds the process-local journey stack for
@@ -391,6 +397,9 @@ func (s *JourneyGRPCServer) CreateTenant(ctx context.Context, req *tenantv1.Crea
 		zap.String("request_id", journeyRequestID(ctx)),
 		zap.String("slug", out.Slug),
 		zap.String("status", string(out.Status)))
+	if s.Audit != nil {
+		_ = s.Audit.Log(ctx, "tenant.created", audit.Actor{Type: audit.ActorTypeUser, ID: sess.Subject}, audit.Resource{Type: "tenant", ID: out.ID}, audit.WithOutcome("success"), audit.WithMetadata(map[string]interface{}{"slug": out.Slug, "name": out.Name}))
+	}
 	return &tenantv1.CreateTenantResponse{
 		Id:     out.ID,
 		Slug:   out.Slug,
@@ -498,12 +507,18 @@ func (s *JourneyGRPCServer) Complete(ctx context.Context, req *tenantv1.Complete
 	}
 	out, _, err := s.Svc.CompleteTenant(ctx, sess, slug, idemKey)
 	if err != nil {
+		if s.Audit != nil {
+			_ = s.Audit.Log(ctx, "tenant.provisioning_started", audit.Actor{Type: audit.ActorTypeUser, ID: sess.Subject}, audit.Resource{Type: "tenant", ID: slug}, audit.WithOutcome("failure"), audit.WithMetadata(map[string]interface{}{"error": err.Error()}))
+		}
 		return nil, journeyGRPCError(err)
 	}
 	authLogInfo("journey grpc complete",
 		zap.String("request_id", journeyRequestID(ctx)),
 		zap.String("slug", out.Slug),
 		zap.String("status", string(out.Status)))
+	if s.Audit != nil {
+		_ = s.Audit.Log(ctx, "tenant.provisioning_started", audit.Actor{Type: audit.ActorTypeUser, ID: sess.Subject}, audit.Resource{Type: "tenant", ID: out.ID}, audit.WithOutcome("success"), audit.WithMetadata(map[string]interface{}{"slug": out.Slug}))
+	}
 	return &tenantv1.CompleteResponse{
 		Id:     out.ID,
 		Slug:   out.Slug,
@@ -524,12 +539,18 @@ func (s *JourneyGRPCServer) Retry(ctx context.Context, req *tenantv1.RetryReques
 	}
 	out, _, err := s.Svc.RetryTenant(ctx, sess, slug, idemKey)
 	if err != nil {
+		if s.Audit != nil {
+			_ = s.Audit.Log(ctx, "tenant.provisioning_retry", audit.Actor{Type: audit.ActorTypeUser, ID: sess.Subject}, audit.Resource{Type: "tenant", ID: slug}, audit.WithOutcome("failure"), audit.WithMetadata(map[string]interface{}{"error": err.Error()}))
+		}
 		return nil, journeyGRPCError(err)
 	}
 	authLogInfo("journey grpc retry",
 		zap.String("request_id", journeyRequestID(ctx)),
 		zap.String("slug", out.Slug),
 		zap.String("status", string(out.Status)))
+	if s.Audit != nil {
+		_ = s.Audit.Log(ctx, "tenant.provisioning_retry", audit.Actor{Type: audit.ActorTypeUser, ID: sess.Subject}, audit.Resource{Type: "tenant", ID: out.ID}, audit.WithOutcome("success"), audit.WithMetadata(map[string]interface{}{"slug": out.Slug}))
+	}
 	return &tenantv1.RetryResponse{
 		Id:     out.ID,
 		Slug:   out.Slug,

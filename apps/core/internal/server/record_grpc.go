@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/csprng/core/internal/audit"
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/config"
 	signalv1 "github.com/csprng/core/internal/grpc/pb/csprng/signal/v1"
@@ -113,6 +114,11 @@ type RecordGRPCServer struct {
 	// Svc is the record authority. Required — a nil service
 	// fails every call.
 	Svc *RecordService
+
+	// Audit is the structured audit logger (TKT-049b). Nil-safe:
+	// if nil, audit calls are no-ops and the legacy ad-hoc log
+	// lines remain as a fallback.
+	Audit audit.AuditLogger
 }
 
 // peerIdentityFromTLS extracts the mTLS peer identity from the
@@ -227,6 +233,9 @@ func (r *RecordGRPCServer) GetRecord(ctx context.Context, req *signalv1.GetRecor
 		zap.String("tenant", tenant),
 		zap.String("outcome", string(res.Outcome)),
 		zap.Int64("latency_ms", time.Since(start).Milliseconds()))
+	if r.Audit != nil {
+		_ = r.Audit.Log(ctx, "record.accessed", audit.Actor{Type: audit.ActorTypeService, ID: caller}, audit.Resource{Type: "record", ID: fp}, audit.WithOutcome(string(res.Outcome)), audit.WithMetadata(map[string]interface{}{"tenant": tenant, "found": res.Found}))
+	}
 	return &signalv1.GetRecordResponse{
 		Record: res.Record,
 		Found:  res.Found,
@@ -313,16 +322,18 @@ func (r *RecordGRPCServer) PutRecord(ctx context.Context, req *signalv1.PutRecor
 		return nil, recordUnavailable
 	}
 
+	tenantStr := "b1"
+	if rec.TenantID != nil {
+		tenantStr = rec.TenantID.String()
+	}
 	authLogInfo("record grpc putrecord",
 		zap.String("sub_fingerprint", fp),
-		zap.String("tenant", func() string {
-			if rec.TenantID != nil {
-				return rec.TenantID.String()
-			}
-			return "b1"
-		}()),
+		zap.String("tenant", tenantStr),
 		zap.String("outcome", "ok"),
 		zap.Int64("latency_ms", time.Since(start).Milliseconds()))
+	if r.Audit != nil {
+		_ = r.Audit.Log(ctx, "record.created", audit.Actor{Type: audit.ActorTypeService, ID: caller}, audit.Resource{Type: "record", ID: fp}, audit.WithOutcome("success"), audit.WithMetadata(map[string]interface{}{"tenant": tenantStr}))
+	}
 	return &signalv1.PutRecordResponse{}, nil
 }
 

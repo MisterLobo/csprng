@@ -31,6 +31,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/csprng/core/internal/audit"
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/config"
 	signalv1 "github.com/csprng/core/internal/grpc/pb/csprng/signal/v1"
@@ -83,6 +84,10 @@ type EnrollmentWiring struct {
 	DefaultAppSlug string
 	// BlindIndex is the Transit HMAC seam (nil = dual-write off).
 	BlindIndex authz.BlindIndexer
+	// Audit is the structured audit logger (TKT-049b). Nil-safe:
+	// if nil, audit calls are no-ops and the legacy ad-hoc log
+	// lines remain as a fallback.
+	Audit audit.AuditLogger
 }
 
 // newBlindIndexer builds the production Transit HMAC seam. A construction
@@ -163,6 +168,7 @@ func newEnrollmentWiring(db *bun.DB, store authz.OpaqueRecordStore, repo authz.M
 		},
 		DefaultAppSlug: defaultSlug,
 		BlindIndex:     blind,
+		Audit:          nil, // set by caller (RunWithDeps) via withEnrollment
 	}
 }
 
@@ -267,6 +273,22 @@ func withEnrollment(inner *RecordGRPCServer, enroll *EnrollmentWiring) signalv1.
 		return inner
 	}
 	return &EnrollmentRecordServer{inner: inner, enroll: enroll}
+}
+
+// withAudit returns the EnrollmentRecordServer with the audit logger set,
+// or the legacy server unchanged when no wiring is configured.
+// This is the post-construction injection point for the audit logger
+// (TKT-049b): the enrollment wiring is built before the audit logger
+// is available, so the audit field is set after construction.
+func withAudit(s signalv1.OpaqueRecordServiceServer, audit audit.AuditLogger) signalv1.OpaqueRecordServiceServer {
+	if audit == nil {
+		return s
+	}
+	if e, ok := s.(*EnrollmentRecordServer); ok {
+		e.enroll.Audit = audit
+		return e
+	}
+	return s
 }
 
 // GetRecord is the login read: legacy delegation by default; the TKT-127
@@ -430,6 +452,9 @@ func (s *EnrollmentRecordServer) PutRecord(ctx context.Context, req *signalv1.Pu
 			zap.String("sub_fingerprint", fp),
 			zap.String("outcome", enrollOutcomeName(err)),
 			zap.Error(err))
+		if s.enroll.Audit != nil {
+			_ = s.enroll.Audit.Log(ctx, "enrollment.completed", audit.Actor{Type: audit.ActorTypeService, ID: "enroll"}, audit.Resource{Type: "record", ID: fp}, audit.WithOutcome("failure"), audit.WithMetadata(map[string]interface{}{"error": err.Error(), "outcome": enrollOutcomeName(err)}))
+		}
 		return nil, enrollmentGRPCError(err)
 	}
 	authLogInfo("enrollment putrecord: enrolled",
@@ -437,5 +462,8 @@ func (s *EnrollmentRecordServer) PutRecord(ctx context.Context, req *signalv1.Pu
 		zap.String("tenant", out.TenantID.String()),
 		zap.String("role", string(out.Role)),
 		zap.String("outcome", "enrolled"))
+	if s.enroll.Audit != nil {
+		_ = s.enroll.Audit.Log(ctx, "enrollment.completed", audit.Actor{Type: audit.ActorTypeService, ID: "enroll"}, audit.Resource{Type: "record", ID: fp}, audit.WithOutcome("success"), audit.WithMetadata(map[string]interface{}{"tenant": out.TenantID.String(), "role": string(out.Role)}))
+	}
 	return &signalv1.PutRecordResponse{}, nil
 }
