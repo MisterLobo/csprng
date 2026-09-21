@@ -134,7 +134,7 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-125](TKT-125-l1-client-root-key-booking-pii.md)    | L1 — Client Root Key (CRK) and booking PII blinding                         | feature  | frontend, security, backend      | draft       |
 | [TKT-126](TKT-126-audit-trail.md)                       | Audit trail implementation                                                  | feature  | backend, security                | draft       |
 | [TKT-127](TKT-127-pii-at-rest-restructure.md)           | PII-at-rest data model restructuring (Phase 1: Architecture)                | feature  | backend, security, database      | in-progress |
-| [TKT-128](TKT-128-pii-at-rest-impl.md)                  | PII-at-rest data model restructuring (Phase 2: Implementation)              | feature  | backend, security, database      | draft       |
+| [TKT-128](TKT-128-pii-at-rest-impl.md)                  | PII-at-rest data model restructuring (Phase 2: Implementation)              | feature  | backend, security, database      | in-progress |
 | [TKT-129](TKT-129-rls-enforcement.md)                   | Row-Level Security (RLS) enforcement on global tables                       | feature  | backend, security, database      | in-progress |
 | [TKT-130](TKT-130-provider-consumer-signup-fields.md)   | Provider/Consumer signup fields — what to collect at signup                 | docs     | docs, frontend, architecture     | done        |
 | [TKT-131](TKT-131-signup-pii-age-brackets.md)           | Signup docs — PII inventory + age-bracket collection approach               | docs     | docs, security, frontend         | done        |
