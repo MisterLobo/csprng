@@ -1,12 +1,16 @@
 -- 000015_audit_log — TKT-126 Phase 1: append-only, signed audit trail table.
 --
--- Context: audit-trails.md §3 record schema. Each record is a signed JSON
--- document. Storage uses per-tenant tables (tenant_{tid}.audit_log); this
--- migration creates the canonical shape in public. Tenant-provision time
--- creates identical tables in tenant schemas.
+-- NOTE: This migration is RETAINED FOR REFERENCE ONLY. Per Option C, audit
+-- tables do NOT live in `public`. They are created in each tenant schema by
+-- `EnsureTenantSchema()` via `models.TenantModels()` (Bun Automigrate).
 --
--- Idempotency: CREATE TABLE IF NOT EXISTS + DO $$ ... pg_constraint ... $$
--- pattern (established 000002/000003/000009).
+-- The tables are:
+--   - audit_log       (signed append-only audit records)
+--   - audit_log_outbox (transactional outbox for JetStream relay)
+--
+-- See: internal/models/audit_bun.go (Bun model structs)
+--      internal/models/tenant.go (TenantModels() registration)
+--      internal/provision/provisioner.go (EnsureAuditSigningKey wiring)
 --
 -- What never appears in this table (audit-trails.md §1):
 --   - key bytes, wrapped DEKs, blind-index values
