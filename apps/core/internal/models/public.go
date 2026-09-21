@@ -89,5 +89,34 @@ func PublicModels() []any {
 		(*B1Admin)(nil),
 		(*Invitation)(nil),
 		(*OpaqueRecord)(nil),
+		(*B1AuditEvent)(nil),
 	}
+}
+
+// B1AuditEvent is the cross-tenant audit record for platform admin queries.
+//
+// B1 = "Break-glass 1" — per audit-trails.md §4, cross-tenant audit
+// queries use the JetStream-backed store instead of breaking into tenant
+// schemas. This table is populated by the B1 consumer from JetStream
+// messages published by the audit relay.
+//
+// The table lives in public schema (cross-tenant query surface) and is
+// auto-created by AutoMigrate via PublicModels().
+type B1AuditEvent struct {
+	bun.BaseModel `bun:"table:public.b1_audit_events"`
+
+	ID           uuid.UUID `bun:"id,pk,type:uuid"`
+	TenantID     string    `bun:"tenant_id,notnull"`
+	OccurredAt   time.Time `bun:"occurred_at,notnull,default:now()"`
+	Action       string    `bun:"action,notnull,default:''"`
+	ActorType    string    `bun:"actor_type,notnull,default:''"`
+	ActorID      *string   `bun:"actor_id,nullzero"`
+	ResourceType string    `bun:"resource_type,notnull,default:''"`
+	ResourceID   string    `bun:"resource_id,notnull,default:''"`
+	Outcome      string    `bun:"outcome,notnull,default:''"`
+	Signature    string    `bun:"signature,notnull,default:''"`
+	SignerKID    string    `bun:"signer_kid,notnull,default:''"`
+	RawData      []byte    `bun:"raw_data,notnull,default:'{}',type:jsonb"`
+	ConsumedAt   time.Time `bun:"consumed_at,notnull,default:now()"`
+	JetstreamSeq int64     `bun:"jetstream_seq,default:0"`
 }

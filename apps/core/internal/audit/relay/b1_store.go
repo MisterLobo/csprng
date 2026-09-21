@@ -23,20 +23,20 @@ type B1AuditStore struct {
 	stream    string
 }
 
-// B1AuditEvent is a persisted audit record in the B1 cross-tenant store.
-type B1AuditEvent struct {
-	ID           uuid.UUID `db:"id"`
-	TenantID     string    `db:"tenant_id"`
-	OccurredAt   time.Time `db:"occurred_at"`
-	Action       string    `db:"action"`
-	ActorType    string    `db:"actor_type"`
-	ActorID      *string   `db:"actor_id"`
-	ResourceType string    `db:"resource_type"`
-	ResourceID   string    `db:"resource_id"`
-	Outcome      string    `db:"outcome"`
-	Signature    string    `db:"signature"`
-	SignerKID    string    `db:"signer_kid"`
-	RawData      []byte    `db:"raw_data"`
+// rawB1Event is an intermediate type for parsing JetStream messages.
+type rawB1Event struct {
+	ID           uuid.UUID
+	TenantID     string
+	OccurredAt   time.Time
+	Action       string
+	ActorType    string
+	ActorID      *string
+	ResourceType string
+	ResourceID   string
+	Outcome      string
+	Signature    string
+	SignerKID    string
+	RawData      []byte
 }
 
 // NewB1AuditStore creates a B1 store backed by db with a JetStream
@@ -53,7 +53,7 @@ func NewB1AuditStore(db *sql.DB, js nats.JetStreamContext, stream, consumerName 
 	// Ensure the consumer exists. PullSubscribe with a durable name
 	// creates the consumer on first use if it doesn't exist.
 	sub, err := js.PullSubscribe(
-		StreamSubjects[0], // "audit.>"
+		PlatformSubjectPrefix, // "audit.platform."
 		consumerName,
 		nats.Durable(consumerName),
 		nats.Description("B1 audit store consumer"),
@@ -139,10 +139,10 @@ func (s *B1AuditStore) storeMessage(ctx context.Context, msg *nats.Msg) error {
 	return nil
 }
 
-// ParseB1Event extracts a B1AuditEvent from a JetStream message.
+// ParseB1Event extracts a rawB1Event from a JetStream message.
 // The message headers carry tenant_id and event_type; the data is
 // the audit log payload.
-func ParseB1Event(msg *nats.Msg) (*B1AuditEvent, error) {
+func ParseB1Event(msg *nats.Msg) (*rawB1Event, error) {
 	tenantID := msg.Header.Get("Tenant-Id")
 	if tenantID == "" {
 		// Extract from subject: audit.<slug>.<event_type>
@@ -154,7 +154,7 @@ func ParseB1Event(msg *nats.Msg) (*B1AuditEvent, error) {
 		rawData = msg.Data
 	}
 
-	event := &B1AuditEvent{
+	event := &rawB1Event{
 		TenantID:  tenantID,
 		Signature: msg.Header.Get("Signature"),
 		SignerKID: msg.Header.Get("Signer-Kid"),
