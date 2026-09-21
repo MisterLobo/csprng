@@ -19,12 +19,12 @@ import (
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/config"
 	"github.com/csprng/core/internal/db"
-	"github.com/csprng/core/internal/openbao"
-	"github.com/csprng/core/internal/provision"
 	authv1 "github.com/csprng/core/internal/grpc/pb/csprng/auth/v1"
 	signalv1 "github.com/csprng/core/internal/grpc/pb/csprng/signal/v1"
 	tenantv1 "github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1"
 	"github.com/csprng/core/internal/models"
+	"github.com/csprng/core/internal/openbao"
+	"github.com/csprng/core/internal/provision"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -855,7 +855,7 @@ func openServerDB(ctx context.Context, databaseURL string) (*sql.DB, error) {
 // repo clean while still letting bun write/apply/track normally.
 // The caller must defer the returned cleanup.
 func newAutoMigrateTempDir() (string, func(), error) {
-	dir, err := os.MkdirTemp("", "csprng-automigrate-*")
+	dir, err := os.MkdirTemp(os.TempDir(), "csprng-automigrate-*")
 	if err != nil {
 		return "", nil, fmt.Errorf("create automigrate temp dir: %w", err)
 	}
