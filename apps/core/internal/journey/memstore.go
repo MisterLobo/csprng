@@ -118,11 +118,16 @@ func (m *MemInvitationStore) Insert(_ context.Context, inv *Invitation) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	cp := *inv
-	// TKT-128: fixtures inject mock encrypted_email so invitation-send
-	// tests run against the fail-closed SMTP boundary (backfill-converged
-	// state) rather than NULL fixtures.
+	// TKT-128 P1 decrypt seam: fixtures inject mock encrypted_email so
+	// invitation-send tests run against the decrypt-then-send path
+	// (backfill-converged state) rather than the NULL fail-closed skip.
+	// The fake ciphertext reversibly embeds the trimmed recipient
+	// (`fake:<email>`) so the test decrypt seam (Service.DecryptEmail
+	// in newFixture) resolves the exact SMTP recipient without a
+	// plaintext fallback in service.go. Production (Bun adapter + real
+	// Transit `pii-email` key) never sees this prefix.
 	if cp.EncryptedEmail == nil {
-		cp.EncryptedEmail = []byte("fake-ciphertext")
+		cp.EncryptedEmail = []byte("fake:" + cp.Email)
 	}
 	m.rows[inv.TenantID] = append(m.rows[inv.TenantID], &cp)
 	return nil

@@ -118,11 +118,24 @@ type Service struct {
 	// fake (send-once / replay-skip assertions) or
 	// SilentEmailSender (suite-output hygiene).
 	Mail EmailSender
+	// DecryptEmail is the SMTP-boundary decrypt seam (TKT-128 P1).
+	// Nil selects production: OpenBao Transit `pii-email` decrypt
+	// via decryptEmail's env-built client (fail-closed). Tests
+	// inject a fake that reverses the memstore's `fake:` ciphertext
+	// (see memstore.go); production constructors leave this nil.
+	DecryptEmail func(ctx context.Context, ciphertext string) (string, error)
 }
 
 // decryptEmail resolves ciphertext through the L3 `pii-email` Transit
 // key at the SMTP boundary only. Plaintext is never cached or logged.
+// When Service.DecryptEmail is set (tests), the seam is used instead
+// of the production Transit client — same fail-closed contract at the
+// call site (NULL skips before this runs; error here means no send,
+// no plaintext fallback).
 func (s *Service) decryptEmail(ctx context.Context, ciphertext string) (string, error) {
+	if s != nil && s.DecryptEmail != nil {
+		return s.DecryptEmail(ctx, ciphertext)
+	}
 	cfg := openbao.TransitClientConfig{
 		Addr:       os.Getenv("OPENBAO_ADDR"),
 		Token:      os.Getenv("OPENBAO_TOKEN"),

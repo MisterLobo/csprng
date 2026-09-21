@@ -3,6 +3,7 @@ package journey
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -37,6 +38,18 @@ func newFixture() *testFixture {
 		// suite stays quiet; delivery-path tests inject their own
 		// fake (see email_test.go).
 		Mail: SilentEmailSender{},
+		// TKT-128 P1 decrypt seam: reverse the memstore's `fake:<email>`
+		// ciphertext to the exact recipient. Fail-closed on any other
+		// shape (no plaintext fallback to inv.Email — that lives only
+		// in the row, never in the send path). Production leaves this
+		// nil and uses the OpenBao Transit `pii-email` client.
+		DecryptEmail: func(_ context.Context, ciphertext string) (string, error) {
+			const prefix = "fake:"
+			if !strings.HasPrefix(ciphertext, prefix) {
+				return "", fmt.Errorf("test decrypt: unexpected ciphertext %q", ciphertext)
+			}
+			return strings.TrimPrefix(ciphertext, prefix), nil
+		},
 		Cfg: Config{
 			Now:      func() time.Time { return f.now },
 			NewID:    func() string { n++; return "id-" + string(rune('0'+n)) },
