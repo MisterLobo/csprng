@@ -629,11 +629,32 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	authSvc := newAuthService(repo, signalKey)
 
 	// TKT-049b: Platform-level audit logger for cross-tenant lifecycle events.
-	// Wired only when deps.PlatformAudit is provided (Seam 1 injection).
-	// The journey handler uses this logger instead of the tenant-scoped
-	// Audit because the tenant_{slug} schema may not exist during the call.
-	// Both loggers can coexist: PlatformAudit for journey lifecycle events,
-	// deps.Audit for record/enrollment domain events.
+	// Uses the platform Transit signing key (transit/keys/platform-audit-signing).
+	// This must be created BEFORE the journey handler wiring because the
+	// handler uses deps.PlatformAudit for tenant lifecycle events.
+	if deps.PlatformAudit == nil && serverDB != nil {
+		var transitClient *openbao.TransitClient
+		tc, tErr := provision.NewOpenBaoTransitClient(cfg.OpenBaoAddr, 30*time.Second)
+		if tErr != nil {
+			log.Warn("server: platform audit transit client build failed; platform audit logging disabled",
+				zap.Error(tErr))
+		} else {
+			transitClient = tc
+		}
+		if transitClient != nil {
+			if ensureErr := transitClient.EnsurePlatformAuditSigningKey(); ensureErr != nil {
+				log.Warn("server: platform audit signing key ensure failed; platform audit logging disabled",
+					zap.Error(ensureErr))
+			} else {
+				if pLogger, pErr := audit.NewPlatformAuditLogger(serverDB, transitClient); pErr != nil {
+					log.Warn("server: platform audit logger build failed; platform audit logging disabled",
+						zap.Error(pErr))
+				} else {
+					deps.PlatformAudit = pLogger
+				}
+			}
+		}
+	}
 	adminChain := JWT(JWTConfig{
 		Validate:             authSvc.Validate,
 		MembershipRepository: repo,
