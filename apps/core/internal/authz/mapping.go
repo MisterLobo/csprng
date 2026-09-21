@@ -98,17 +98,26 @@ func invitationToDomain(inv models.Invitation) (Invitation, error) {
 	if !role.IsValid() {
 		return Invitation{}, fmt.Errorf("%w: %q", ErrInvalidRole, inv.Role)
 	}
+	var lookup, enc string
+	if inv.EmailLookup != nil {
+		lookup = *inv.EmailLookup
+	}
+	if len(inv.EncryptedEmail) > 0 {
+		enc = string(inv.EncryptedEmail)
+	}
 	return Invitation{
-		ID:         inv.ID,
-		TenantID:   inv.TenantID,
-		Email:      inv.Email,
-		Role:       role,
-		Token:      inv.Token,
-		ExpiresAt:  inv.ExpiresAt,
-		AcceptedAt: inv.AcceptedAt,
-		AcceptedBy: inv.AcceptedBy,
-		CreatedBy:  inv.CreatedBy,
-		CreatedAt:  inv.CreatedAt,
+		ID:             inv.ID,
+		TenantID:       inv.TenantID,
+		Email:          inv.Email,
+		EmailLookup:    lookup,
+		EncryptedEmail: enc,
+		Role:           role,
+		Token:          inv.Token,
+		ExpiresAt:      inv.ExpiresAt,
+		AcceptedAt:     inv.AcceptedAt,
+		AcceptedBy:     inv.AcceptedBy,
+		CreatedBy:      inv.CreatedBy,
+		CreatedAt:      inv.CreatedAt,
 	}, nil
 }
 
@@ -116,17 +125,27 @@ func invitationToDomain(inv models.Invitation) (Invitation, error) {
 // persistence DTO. No validation, same reasoning as
 // membershipFromDomain.
 func invitationFromDomain(inv Invitation) models.Invitation {
+	var lookup *string
+	if inv.EmailLookup != "" {
+		lookup = &inv.EmailLookup
+	}
+	var enc []byte
+	if inv.EncryptedEmail != "" {
+		enc = []byte(inv.EncryptedEmail)
+	}
 	return models.Invitation{
-		ID:         inv.ID,
-		TenantID:   inv.TenantID,
-		Email:      inv.Email,
-		Role:       string(inv.Role),
-		Token:      inv.Token,
-		ExpiresAt:  inv.ExpiresAt,
-		AcceptedAt: inv.AcceptedAt,
-		AcceptedBy: inv.AcceptedBy,
-		CreatedBy:  inv.CreatedBy,
-		CreatedAt:  inv.CreatedAt,
+		ID:             inv.ID,
+		TenantID:       inv.TenantID,
+		Email:          inv.Email,
+		EmailLookup:    lookup,
+		EncryptedEmail: enc,
+		Role:           string(inv.Role),
+		Token:          inv.Token,
+		ExpiresAt:      inv.ExpiresAt,
+		AcceptedAt:     inv.AcceptedAt,
+		AcceptedBy:     inv.AcceptedBy,
+		CreatedBy:      inv.CreatedBy,
+		CreatedAt:      inv.CreatedAt,
 	}
 }
 
@@ -161,8 +180,10 @@ func b1AdminFromDomain(a B1Admin) models.B1Admin {
 // models/membership.go); the domain uses plain strings with nil
 // mapping to "" so domain consumers never nil-check. EmailLookup
 // (TKT-127 blind index tag) follows the same nil-to-"" rule.
+// EncryptedEmail (TKT-128 L3 ciphertext, DTO []byte via nullzero)
+// follows the same nil/empty-to-"" rule.
 func userToDomain(u models.User) User {
-	var email, displayName, lookup string
+	var email, displayName, lookup, enc string
 	if u.Email != nil {
 		email = *u.Email
 	}
@@ -172,13 +193,17 @@ func userToDomain(u models.User) User {
 	if u.EmailLookup != nil {
 		lookup = *u.EmailLookup
 	}
+	if len(u.EncryptedEmail) > 0 {
+		enc = string(u.EncryptedEmail)
+	}
 	return User{
-		ID:          u.ID,
-		Email:       email,
-		EmailLookup: lookup,
-		DisplayName: displayName,
-		CreatedAt:   u.CreatedAt,
-		UpdatedAt:   u.UpdatedAt,
+		ID:             u.ID,
+		Email:          email,
+		EmailLookup:    lookup,
+		EncryptedEmail: enc,
+		DisplayName:    displayName,
+		CreatedAt:      u.CreatedAt,
+		UpdatedAt:      u.UpdatedAt,
 	}
 }
 
@@ -197,13 +222,18 @@ func userFromDomain(u User) models.User {
 	if u.EmailLookup != "" {
 		lookup = &u.EmailLookup
 	}
+	var enc []byte
+	if u.EncryptedEmail != "" {
+		enc = []byte(u.EncryptedEmail)
+	}
 	return models.User{
-		ID:          u.ID,
-		Email:       email,
-		EmailLookup: lookup,
-		DisplayName: displayName,
-		CreatedAt:   u.CreatedAt,
-		UpdatedAt:   u.UpdatedAt,
+		ID:             u.ID,
+		Email:          email,
+		EmailLookup:    lookup,
+		EncryptedEmail: enc,
+		DisplayName:    displayName,
+		CreatedAt:      u.CreatedAt,
+		UpdatedAt:      u.UpdatedAt,
 	}
 }
 

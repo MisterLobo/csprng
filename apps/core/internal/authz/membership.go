@@ -65,13 +65,13 @@ import (
 // stable home. Phase 2 (Keycloak) will populate this row on first
 // login.
 type User struct {
-	ID              uuid.UUID
-	Email           string
-	EmailLookup     string // TKT-127 blind index tag (HMAC of the folded email); "" pre-dual-write
-	EncryptedEmail  string // TKT-128 L3 AES-GCM ciphertext; "" pre-dual-write
-	DisplayName     string
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	ID             uuid.UUID
+	Email          string
+	EmailLookup    string // TKT-127 blind index tag (HMAC of the folded email); "" pre-dual-write
+	EncryptedEmail string // TKT-128 L3 AES-GCM ciphertext; "" pre-dual-write
+	DisplayName    string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 // TenantMembership is the per-(user, tenant) role assignment row
@@ -128,16 +128,18 @@ func (a B1Admin) IsActive() bool {
 // (TKT-049) consumes the token, creates a TenantMembership, and
 // marks accepted_at.
 type Invitation struct {
-	ID         uuid.UUID
-	TenantID   uuid.UUID
-	Email      string
-	Role       Role
-	Token      string
-	ExpiresAt  time.Time
-	AcceptedAt *time.Time
-	AcceptedBy *uuid.UUID
-	CreatedBy  *uuid.UUID
-	CreatedAt  time.Time
+	ID             uuid.UUID
+	TenantID       uuid.UUID
+	Email          string
+	EmailLookup    string // TKT-127 blind index tag (HMAC of the folded email); "" pre-dual-write
+	EncryptedEmail string // TKT-128 L3 AES-GCM ciphertext; "" pre-dual-write
+	Role           Role
+	Token          string
+	ExpiresAt      time.Time
+	AcceptedAt     *time.Time
+	AcceptedBy     *uuid.UUID
+	CreatedBy      *uuid.UUID
+	CreatedAt      time.Time
 }
 
 // IsAccepted reports whether the invitation has been consumed.

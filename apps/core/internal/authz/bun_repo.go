@@ -183,9 +183,9 @@ WHERE email_lookup = ?
 `
 
 	insertInvitationSQL = `
-INSERT INTO public.invitations (id, tenant_id, email, role, token, expires_at, accepted_at, accepted_by, created_by, created_at)
-VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)
-RETURNING id, tenant_id, email, role, token, expires_at, accepted_at, accepted_by, created_by, created_at
+INSERT INTO public.invitations (id, tenant_id, email, email_lookup, encrypted_email, role, token, expires_at, accepted_at, accepted_by, created_by, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)
+RETURNING id, tenant_id, email, email_lookup, encrypted_email, role, token, expires_at, accepted_at, accepted_by, created_by, created_at
 `
 
 	// AcceptInvitation runs inside a single tx. The token lookup,
@@ -198,7 +198,7 @@ RETURNING id, tenant_id, email, role, token, expires_at, accepted_at, accepted_b
 	// re-grant semantics so an invite-accept after a prior
 	// revocation clears the revocation cleanly.
 	acceptInvitationSelectSQL = `
-SELECT id, tenant_id, email, role, token, expires_at, accepted_at, accepted_by, created_by, created_at
+SELECT id, tenant_id, email, email_lookup, encrypted_email, role, token, expires_at, accepted_at, accepted_by, created_by, created_at
 FROM public.invitations
 WHERE token = ?
 FOR UPDATE
@@ -581,7 +581,7 @@ func (r *BunMembershipRepository) CreateInvitation(ctx context.Context, inv Invi
 	if err := db.RunInTxWithRLS(ctx, r.DB, nil, func(ctx context.Context, tx bun.Tx) error {
 		return tx.NewRaw(
 			insertInvitationSQL,
-			dto.ID, dto.TenantID, dto.Email, dto.Role, dto.Token, dto.ExpiresAt, dto.CreatedBy, dto.CreatedAt,
+			dto.ID, dto.TenantID, dto.Email, dto.EmailLookup, dto.EncryptedEmail, dto.Role, dto.Token, dto.ExpiresAt, dto.CreatedBy, dto.CreatedAt,
 		).Scan(ctx, &outRow)
 	}); err != nil {
 		return inv, fmt.Errorf("authz: create invitation: %w", err)

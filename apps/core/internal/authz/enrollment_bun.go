@@ -43,7 +43,7 @@ const (
 	// never matches, so NULL-email rows are excluded by
 	// construction.
 	selectUserByFoldedEmailSQL = `
-SELECT id, email, email_lookup, display_name, created_at, updated_at
+SELECT id, email, email_lookup, encrypted_email, display_name, created_at, updated_at
 FROM public.users
 WHERE LOWER(email) = LOWER(?)
 `

@@ -94,13 +94,13 @@ import (
 type User struct {
 	bun.BaseModel `bun:"table:public.users"`
 
-	ID          uuid.UUID `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
-	Email       *string   `bun:"email,unique,nullzero"`
-	EmailLookup    *string  `bun:"email_lookup,nullzero"`
-	EncryptedEmail []byte   `bun:"encrypted_email,nullzero"`
-	DisplayName    *string  `bun:"display_name,nullzero"`
-	CreatedAt   time.Time `bun:"created_at,notnull,default:now()"`
-	UpdatedAt   time.Time `bun:"updated_at,notnull,default:now()"`
+	ID             uuid.UUID `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
+	Email          *string   `bun:"email,unique,nullzero"`
+	EmailLookup    *string   `bun:"email_lookup,nullzero"`
+	EncryptedEmail []byte    `bun:"encrypted_email,nullzero"`
+	DisplayName    *string   `bun:"display_name,nullzero"`
+	CreatedAt      time.Time `bun:"created_at,notnull,default:now()"`
+	UpdatedAt      time.Time `bun:"updated_at,notnull,default:now()"`
 }
 
 // Membership is public.memberships.
@@ -173,16 +173,18 @@ func (a B1Admin) IsActive() bool {
 type Invitation struct {
 	bun.BaseModel `bun:"table:public.invitations"`
 
-	ID         uuid.UUID  `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
-	TenantID   uuid.UUID  `bun:"tenant_id,notnull,type:uuid"`
-	Email      string     `bun:"email,notnull"`
-	Role       string     `bun:"role,notnull"`
-	Token      string     `bun:"token,notnull,unique"`
-	ExpiresAt  time.Time  `bun:"expires_at,notnull"`
-	AcceptedAt *time.Time `bun:"accepted_at,nullzero"`
-	AcceptedBy *uuid.UUID `bun:"accepted_by,type:uuid,nullzero"`
-	CreatedBy  *uuid.UUID `bun:"created_by,type:uuid,nullzero"`
-	CreatedAt  time.Time  `bun:"created_at,notnull,default:now()"`
+	ID             uuid.UUID  `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
+	TenantID       uuid.UUID  `bun:"tenant_id,notnull,type:uuid"`
+	Email          string     `bun:"email,notnull"`
+	EmailLookup    *string    `bun:"email_lookup,nullzero"`
+	EncryptedEmail []byte     `bun:"encrypted_email,nullzero"`
+	Role           string     `bun:"role,notnull"`
+	Token          string     `bun:"token,notnull,unique"`
+	ExpiresAt      time.Time  `bun:"expires_at,notnull"`
+	AcceptedAt     *time.Time `bun:"accepted_at,nullzero"`
+	AcceptedBy     *uuid.UUID `bun:"accepted_by,type:uuid,nullzero"`
+	CreatedBy      *uuid.UUID `bun:"created_by,type:uuid,nullzero"`
+	CreatedAt      time.Time  `bun:"created_at,notnull,default:now()"`
 }
 
 // IsAccepted reports whether the invitation has been accepted. A
