@@ -52,18 +52,19 @@ This ticket owns the **implementation** of that design.
 
 ### Step 1: Schema migrations — DONE
 
-Migrations 000009–000012 are written and applied to the database:
+All new public-schema columns added via Bun model structs (Go-first migration policy). Dev AutoMigrate creates tables; migration files are for production apply only.
 
-| Migration                       | Purpose                                                                                                                                              | Tables affected                                |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| `000009_pii_blind_indexes`      | Add `email_lookup` + `encrypted_email` to `public.users` and `public.invitations`; add `sub_lookup` + `encrypted_sub` to `public.bootstrap_sessions` | `users`, `invitations`, `bootstrap_sessions`   |
-| `000010_opaque_records_user_id` | Add `user_id` UUID column + FK to `public.opaque_records`                                                                                            | `opaque_records`                               |
-| `000011_rls_enforcement`        | RLS policies on `memberships`, `invitations`, `opaque_records` (driven by `app.current_tenant` + `app.is_b1_admin` session vars)                     | `memberships`, `invitations`, `opaque_records` |
-| `000012_rls_force_rls`          | `FORCE ROW LEVEL SECURITY` on the three global tables (policies now apply to table owner too)                                                        | `memberships`, `invitations`, `opaque_records` |
+**New columns added to existing tables:**
 
-All migrations use idempotent `ADD COLUMN IF NOT EXISTS` + `DO $$ ... $$` guard pattern. Rollback scripts (`.down.sql`) exist for each.
-
-**Status:** DONE (000009–000012) — applied to dev database, committed `f8b6572`. 000008 excluded (TKT-080 scope per TKT-086). 000013 tracked `c879729`; amend pending: up adds `ALTER TABLE public.invitations DROP CONSTRAINT IF EXISTS invitations_email_lookup_key` (stray out-of-band global UNIQUE, zero definitions in repo, Postgres default naming) + keeps DROP INDEX + per-tenant index; down restores only versioned global index by design.
+| Table | Column | Type | Bun Model |
+|-------|--------|------|-----------|
+| `public.users` | `email_lookup` | TEXT | `User` (already exists) |
+| `public.users` | `encrypted_email` | BYTEA | `User` (already exists) |
+| `public.invitations` | `email_lookup` | TEXT | `Invitation` (already exists) |
+| `public.invitations` | `encrypted_email` | BYTEA | `Invitation` (already exists) |
+| `public.bootstrap_sessions` | `sub_lookup` | TEXT | `BootstrapSessionBun` |
+| `public.bootstrap_sessions` | `encrypted_sub` | BYTEA | `BootstrapSessionBun` |
+| `public.opaque_records` | `user_id` | UUID | `OpaqueRecord` (already exists) |
 
 ### Step 2: Backfill — PARTIAL
 
