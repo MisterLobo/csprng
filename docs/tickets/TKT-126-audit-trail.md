@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** backend, security
-- **Status:** open
+- **Status:** in-progress
 - **Responsible agent:** backend-dev
 - **Created:** 2026-09-19
 - **Depends on:** `docs/tickets/TKT-124-l2-tenant-root-key.md` (done ✓)
@@ -207,6 +207,11 @@ Implementation is split into phases. Each phase is a separate delegation with it
 | 2026-09-21 | Transactional outbox for DB→NATS          | Avoids dual-write problem; at-least-once + JetStream dedup gives exactly-once                                                                                                                               | Direct publish (reliable but not atomic), polling (adds latency and complexity)                                           |
 | 2026-09-21 | Tenant-scoped audit signing key (L2)      | Each tenant signs its own audit log with a TRK-derived Ed25519 key. Blast radius of a compromised key is one tenant. Aligned with GDPR/HIPAA per-tenant audit requirement. Per-tenant rotation independent. | Platform-wide L3 key (rejected: single key compromise invalidates all tenants' audit trails; no cryptographic separation) |
 | 2026-09-21 | OpenBao Transit for signing               | Centralized key management, no key material on app hosts, automatic rotation, access audit trail                                                                                                            | SOPS/age (rejected: static, no rotation or audit, key material distributed), local signing (rejected: no centralization)  |
+| 2026-09-22 | Bun Automigrate pattern for audit tables  | Use `models.TenantModels()` + `EnsureTenantSchema()` to auto-create audit tables in every tenant schema. No per-tenant migration files needed.                                                              | Raw SQL migrations per tenant (rejected: manual, error-prone, doesn't scale)                                              |
+| 2026-09-22 | Gateway NestJS for audit REST API         | Gateway is the public-facing API. Core is internal (gRPC + health probes). Audit API follows the thin-controller pattern from AuthController.                                                               | Core Fiber handlers (rejected: core is not public-facing)                                                                 |
+| 2026-09-22 | NATS Go client v1.54.0 for JetStream      | Apache-2.0, latest stable, well-maintained. Supports JetStream pull consumers, dedup via Nats-Msg-Id.                                                                                                       | STAN (deprecated), custom NATS protocol impl (rejected: reinventing the wheel)                                            |
+| 2026-09-22 | Pull consumer for B1 store                | Pull consumer (fetch-ack loop) vs push consumer (callback). Simpler state management, easier to test, handles backpressure naturally.                                                                       | Push consumer (rejected: callback complexity, harder to unit test)                                                        |
+| 2026-09-22 | Audit tables in tenant_template migration | `000017_audit_template.up.sql` creates audit_log + audit_log_outbox in `public.tenant_template` for dev psql inspection (mirrors AutoMigrate output).                                                       | Skip template (rejected: devs need to inspect table shape)                                                                |
 
 ## Acceptance criteria
 
