@@ -64,14 +64,15 @@ func (t *Tenant) Detail() TenantDetail {
 // credential (32-byte rand, base64url) delivered via email/SMS link
 // ONLY — it never leaves this struct toward a response; use View.
 type Invitation struct {
-	ID        string
-	TenantID  string
-	Email     string
-	Role      string
-	Token         string
-	EncryptedEmail []byte    // TKT-128 L3 AES-GCM ciphertext; nil before backfill
-	ExpiresAt    time.Time
-	CreatedAt time.Time
+	ID             string
+	TenantID       string
+	Email          string
+	Role           string
+	Token          string
+	EncryptedEmail []byte  // TKT-128 L3 AES-GCM ciphertext; nil before backfill
+	EmailLookup    *string // TKT-128 HMAC blind index; nil before backfill/dual-write; pass-through only (no Transit compute in journey store)
+	ExpiresAt      time.Time
+	CreatedAt      time.Time
 	// AcceptedAt is nil until TKT-050's accept flow consumes the token.
 	AcceptedAt *time.Time
 }

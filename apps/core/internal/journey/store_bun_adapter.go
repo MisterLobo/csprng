@@ -167,6 +167,12 @@ func (s *BunInvitationStore) Insert(ctx context.Context, inv *Invitation) error 
 		Token:     inv.Token,
 		ExpiresAt: inv.ExpiresAt,
 		CreatedAt: inv.CreatedAt,
+		// TKT-128 GAP-3: pass-through only — preserve caller-supplied
+		// EmailLookup + EncryptedEmail into the new cols. No Transit
+		// compute here (compute stays in authz enrollment/backfill).
+		// nil/empty maps to NULL via `nullzero` tags on InvitationBun.
+		EncryptedEmail: inv.EncryptedEmail,
+		EmailLookup:    inv.EmailLookup,
 	}
 	return db.RunInTxWithRLS(ctx, s.db, nil, func(ctx context.Context, tx bun.Tx) error {
 		_, err := tx.NewInsert().Model(dbInv).Exec(ctx)
@@ -213,6 +219,11 @@ func (s *BunInvitationStore) ListByTenant(ctx context.Context, tenantID string) 
 			Token:     dbInv.Token,
 			ExpiresAt: dbInv.ExpiresAt,
 			CreatedAt: dbInv.CreatedAt,
+			// TKT-128 GAP-5: project new cols into domain so callers
+			// see backfill/dual-write state. SMTP path (FindEncryptedEmail
+			// + decryptEmail + fail-closed) untouched.
+			EncryptedEmail: dbInv.EncryptedEmail,
+			EmailLookup:    dbInv.EmailLookup,
 		}
 	}
 	return list, nil
