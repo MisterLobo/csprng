@@ -94,6 +94,23 @@ func (c *natsClientImpl) Close() {
 // SubjectPrefix is the JetStream subject prefix for all audit events.
 const SubjectPrefix = "audit."
 
+// PlatformSubjectPrefix is the subject prefix for platform lifecycle events
+// (cross-tenant events that occur before tenant schema exists).
+// Format: audit.platform.<event_type>
+// The JetStream stream's "audit.>" wildcard covers both audit.<slug>.>
+// and audit.platform.>.
+const PlatformSubjectPrefix = "audit.platform."
+
+// PlatformSubjectFor builds the NATS subject for a platform-level event.
+// Format: audit.platform.<event_type>
+// Example: audit.platform.tenant.created
+func PlatformSubjectFor(eventType string) string {
+	if eventType == "" {
+		eventType = "record_created"
+	}
+	return fmt.Sprintf("%s%s", PlatformSubjectPrefix, eventType)
+}
+
 // SubjectFor builds the NATS subject for a given tenant slug and event type.
 // Format: audit.<slug>.<event_type>
 // Example: audit.acme.audit.record_created

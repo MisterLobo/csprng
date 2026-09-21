@@ -229,7 +229,23 @@ type Deps struct {
 	// state transitions, record access, and enrollment events are
 	// written to the signed audit trail. Nil disables structured
 	// audit logging (legacy ad-hoc logging only).
+	//
+	// This logger targets the tenant-scoped audit_log (tenant_{slug}
+	// schema). For journey handlers, the chicken-and-egg problem
+	// (tenant schema does not exist during the call) is resolved by
+	// injecting a PlatformAuditLogger via PlatformAudit instead —
+	// both may be set simultaneously.
 	Audit audit.AuditLogger
+
+	// PlatformAudit, when non-nil, injects a pre-built AuditLogger
+	// that writes to public.platform_audit_log for cross-tenant
+	// lifecycle events (tenant.created, tenant.provisioning_started,
+	// tenant.provisioning_completed). This logger uses the platform
+	// Transit signing key (transit/keys/platform-audit-signing) and
+	// is used by Journey handlers where the tenant schema may not yet
+	// exist. Nil disables platform audit logging for the journey
+	// service.
+	PlatformAudit audit.AuditLogger
 }
 
 // Run starts the HTTP+gRPC server with production defaults.
@@ -611,6 +627,13 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 		signalKey = liveKey
 	}
 	authSvc := newAuthService(repo, signalKey)
+
+	// TKT-049b: Platform-level audit logger for cross-tenant lifecycle events.
+	// Wired only when deps.PlatformAudit is provided (Seam 1 injection).
+	// The journey handler uses this logger instead of the tenant-scoped
+	// Audit because the tenant_{slug} schema may not exist during the call.
+	// Both loggers can coexist: PlatformAudit for journey lifecycle events,
+	// deps.Audit for record/enrollment domain events.
 	adminChain := JWT(JWTConfig{
 		Validate:             authSvc.Validate,
 		MembershipRepository: repo,
@@ -712,7 +735,7 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// the bootstrap registry + mint config are shared with the
 	// AuthService so bindings and validation never drift.
 	journeySvc := newJourneyService(authSvc.BootstrapSessions, cfg)
-	tenantv1.RegisterTenantJourneyServiceServer(grpcServer, &JourneyGRPCServer{Svc: journeySvc, Bootstrap: authSvc.Bootstrap, Audit: deps.Audit})
+	tenantv1.RegisterTenantJourneyServiceServer(grpcServer, &JourneyGRPCServer{Svc: journeySvc, Bootstrap: authSvc.Bootstrap, Audit: deps.PlatformAudit})
 
 	go func() {
 		log.Info("gRPC server starting", zap.String("addr", grpcAddr))
