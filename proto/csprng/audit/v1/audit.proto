@@ -1,0 +1,95 @@
+syntax = "proto3";
+
+package csprng.audit.v1;
+
+// AuditService: core→mesh leg of the TKT-126 audit read + verify path.
+//
+// The gateway dials this service mesh-internally (on core :50051) to:
+//   - List/filter audit records (admin-only, tenant-scoped)
+//   - Verify a record's signature against the stored canonical form
+//
+// Trust boundary (ADR-005): served mesh-internally on core :50051 (mTLS),
+// never on the external HTTP probe port. The retired Fiber audit routes are
+// deleted; this internal surface (gRPC only) is the sole read path.
+//
+// Tenant scoping: the core adapter opens a tenant-scoped DB (search_path →
+// tenant_{slug}), so unqualified `audit_log` names resolve per-tenant. The
+// gateway forwards the JWT-derived tenant via gRPC `x-tenant-id` metadata;
+// Core never trusts a client-presented tenant and re-derives it server-side.
+//
+// Error mapping (gateway translation concern, TKT-070 pattern): gRPC uses
+// canonical codes + the stable machine-code string. HTTP status codes are a
+// gateway concern, not Core's.
+service AuditService {
+  // List audit records (filterable, paginated, admin-only).
+  rpc ListAuditRecords(ListAuditRecordsRequest) returns (ListAuditRecordsResponse);
+
+  // Verify a record's signature against the stored canonical form.
+  rpc VerifyAuditRecord(VerifyAuditRecordRequest) returns (VerifyAuditRecordResponse);
+}
+
+// ---------------------------------------------------------------------------
+// ListAuditRecords — tenant-scoped, admin-only audit read
+// ---------------------------------------------------------------------------
+
+message ListAuditRecordsRequest {
+  // Filter: action IN (action_filter). Empty = all actions.
+  repeated string action = 1;
+  // Filter: actor_id = actor_id. Empty = all actors.
+  string actor_id = 2;
+  // Filter: resource_type = resource_type. Empty = all resource types.
+  string resource_type = 3;
+  // Filter: occurred_at >= from (ISO-8601).
+  string from = 4;
+  // Filter: occurred_at <= to (ISO-8601).
+  string to = 5;
+  // Pagination: max page size.
+  int32 page_size = 6;
+  // Pagination: continuation token from previous response.
+  string page_token = 7;
+}
+
+message AuditRecordView {
+  string id = 1;
+  string occurred_at = 2; // ISO-8601
+  string version = 3;
+  string action = 4;
+  string actor_type = 5;
+  string actor_id = 6;
+  string actor_ip_hash = 7;
+  string session_id = 8;
+  string resource_type = 9;
+  string resource_id = 10;
+  string outcome = 11;
+  string failure_reason = 12;
+  string envelope_hash = 13;
+  string rubric_version = 14;
+  string stage = 15;
+  string metadata = 16; // JSON string
+  string signature = 17;
+  string signer_kid = 18;
+}
+
+message ListAuditRecordsResponse {
+  repeated AuditRecordView records = 1;
+  // Token for the next page; empty when no more results.
+  string next_page_token = 2;
+}
+
+// ---------------------------------------------------------------------------
+// VerifyAuditRecord — tamper-check a stored record
+// ---------------------------------------------------------------------------
+
+message VerifyAuditRecordRequest {
+  // The record ID to verify.
+  string id = 1;
+}
+
+message VerifyAuditRecordResponse {
+  // True if the signature matches the stored canonical form.
+  bool valid = 1;
+  // When the record was signed (ISO-8601).
+  string signed_at = 2;
+  // Key ID that produced the signature.
+  string signer_kid = 3;
+}

@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { Transport, type GrpcOptions } from '@nestjs/microservices';
 import { protobufPackage as authPackage } from '../proto/csprng/auth/v1/auth';
+import { protobufPackage as auditPackage } from '../proto/csprng/audit/v1/audit';
 import { protobufPackage as healthPackage } from '../proto/grpc/health/v1/health';
 import { protobufPackage as opaquePackage } from '../proto/csprng/signal/v1/opaque';
 import { protobufPackage as signalPackage } from '../proto/csprng/signal/v1/signal';
@@ -39,6 +40,7 @@ export const GATEWAY_GRPC_PACKAGES = {
   opaqueAuth: opaquePackage,
   auth: authPackage,
   tenantJourney: tenantPackage,
+  audit: auditPackage,
 };
 
 /** Repo-root `proto/` directory (dev `src/`, test, and compiled `dist/` share depth). */
