@@ -224,6 +224,16 @@ Implementation is split into phases. Each phase is a separate delegation with it
 - [ ] No key bytes, PII, or wrapped DEKs in audit logs (verified)
 - [ ] Retention hooks configurable per tenant
 
-## Verification
+## Follow-ups
 
-<go test: sign + verify round-trip, tamper detection, API endpoint tests, schema audit for PII leakage>
+These items are out of scope for this ticket but are owned by their respective feature tickets.
+
+| Item                                                                                                                                               | Owner ticket | Status |
+| -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ | ------ |
+| Wire tenant journey gRPC into AuditLogger (TKT-049 `internal/server/journey_grpc.go` calls `AuditLogger.Log()` for provisioning state transitions) | TKT-049      | open   |
+| Wire record gRPC (GetRecord/PutRecord) into AuditLogger                                                                                            | TKT-049      | open   |
+| Wire enrollment into AuditLogger                                                                                                                   | TKT-049      | open   |
+| Booking PII unmask audit (required by TKT-125)                                                                                                     | TKT-125      | open   |
+| Key lifecycle audit (TRK rotate/destroy — required by TKT-124)                                                                                     | TKT-124      | open   |
+
+Each follow-up replaces legacy ad-hoc audit logging (sub fingerprints, outcome strings) with structured, signed records via `internal/audit.AuditLogger`.
