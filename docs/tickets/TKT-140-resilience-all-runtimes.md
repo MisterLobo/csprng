@@ -1,0 +1,150 @@
+# Ticket: Resilience layer — all runtimes
+
+- **Type:** feature
+- **Tags:** backend, devops, architecture
+- **Status:** draft
+- **Responsible agent:** supervisor
+- **Created:** 2026-09-22
+- **References:** `docs/architecture/tech-stacks.md` §G, `internal/resilience/breaker.go`, `internal/resilience/backoff.go`, `internal/server/record_grpc.go`
+
+## Goal
+
+Extend the Go resilience layer (circuit breaker + retry) and rate limiting to all other runtimes — Gateway (TS/NestJS), Web (Next.js), Signal (Rust), AI (Python), Ops (.NET) — so every runtime has the same resilience contracts: circuit breaking, exponential backoff, rate limiting, graceful degradation.
+
+## Background / context
+
+Core currently has the only resilience implementation (`internal/resilience/` — gobreaker + backoff) plus a fixed-window rate limiter in `internal/server/record_grpc.go` (spike-interim, in-memory). Other runtimes lack equivalent patterns:
+
+| Runtime | Language     | Breaker + Retry                               | Rate Limiting                                                | Needed                                                           |
+| ------- | ------------ | --------------------------------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------- |
+| Core    | Go           | ✅ gobreaker/v2 + backoff/v5                  | ✅ `record_grpc.go` (fixed-window, in-memory, spike-interim) | —                                                                |
+| Gateway | TS (NestJS)  | ❌                                            | ❌                                                           | opossum/cockatiel + retry + rate-limit middleware                |
+| Web     | TS (Next.js) | ❌                                            | ❌                                                           | react-query retry + backoff + circuit breaker + fetch rate limit |
+| Signal  | Rust         | Partial (tower-resilience evaluated, TKT-078) | ❌                                                           | tower-resilience + rate limit                                    |
+| AI      | Python       | ❌                                            | ❌                                                           | tenacity/pybreaker + rate limit                                  |
+| Ops     | C# (.NET)    | ❌                                            | ❌                                                           | Polly + rate limit                                               |
+
+The goal is a consistent resilience contract per runtime:
+
+1. **Circuit breaker** — fail fast after N consecutive failures, half-open after timeout
+2. **Exponential backoff** — retry with jitter, max attempts cap
+3. **Rate limiting** — fixed-window or token-bucket to cap request rates per actor/tenant
+4. **Observability** — state changes logged (slog equivalent)
+5. **Composition** — breaker wraps retry (retry first, breaker trips if retries exhaust), rate limit gates entry
+
+## Scope
+
+- In scope:
+  - Evaluate OSS-friendly libraries per runtime
+  - Implement resilience wrapper(s) in each runtime
+  - Rate limiting per runtime
+  - Document the contract (README + ADR update)
+- Out of scope:
+  - Cross-runtime resilience (e.g. coordinating breaker state across services)
+  - Integration with specific services (owned by feature tickets)
+
+## Plan
+
+### Phase 1: Research — library evaluation (all runtimes)
+
+1. **Gateway (TS)**: Evaluate `@nestjs/circuit-breaker`, `opossum` (Netflix), `cockatiel` (Microsoft)
+2. **Signal (Rust)**: Evaluate `tower-resilience` (confirmed TKT-078), `backoff`, `recloser`
+3. **AI (Python)**: Evaluate `pybreaker`, `tenacity`, `stamina`
+4. **Ops (.NET)**: Evaluate `Polly` (industry standard), `Polly.Core`
+5. **Rate limiting**: Evaluate options per runtime (express-rate-limit for gateway, p-limit/axios-retry for web, governor for signal, pyrate-limiter for AI, AspNetCoreRateLimit for ops)
+
+**Deliverable**: `docs/adr/ADR-NNN-resilience-libraries.md` — library choices with reasoning
+
+### Phase 2: Gateway — NestJS resilience
+
+1. Install chosen library (e.g. `opossum`)
+2. Create `apps/gateway/src/resilience/breaker.ts` (factory + decorator/pipe)
+3. Create `apps/gateway/src/resilience/retry.ts` (exponential backoff)
+4. Wire into gRPC backend calls (auth, tenant-journey, audit)
+5. Rate limiting: middleware for HTTP request throttling
+6. Tests: circuit open/half-open/closed transitions, backoff timing, rate limit enforcement
+
+**Deliverable**: Working circuit breaker + retry + rate limit in gateway, all existing tests pass
+
+### Phase 2b: Web — Next.js resilience
+
+1. Leverage react-query's built-in retry/stale-while-revalidate for data fetching
+2. Add exponential backoff to fetch wrappers (or use axios-retry if axios is present)
+3. Circuit breaker for API routes — failure-count threshold, open after N consecutive failures, half-open after timeout. Prevents hammering downed APIs, degrades fast (error UI immediately vs waiting on timeouts)
+4. Browser-friendly state — breaker state in memory (no persistence needed; per-tab lifecycle). Shared via context for SPA-wide coordination
+5. Rate limiting: client-side throttle for outgoing requests (e.g., 10 req/s max per user)
+6. Tests: mock failed responses, verify retry behavior + breaker transitions + rate limit
+
+**Deliverable**: Retry + backoff + circuit breaker + rate limit in web data fetching, tests pass
+
+### Phase 3: Signal — Rust resilience
+
+1. Add `tower-resilience` to `Cargo.toml` (apps/signal)
+2. Implement `ResilienceLayer` — wraps gRPC HTTP calls to Core
+3. Backoff with exponential jitter (use `backoff` crate)
+4. Tower service integration (Middleware pattern)
+5. Rate limiting: tower middleware (governor crate or custom)
+6. Tests
+
+**Deliverable**: Resilience layer + rate limit in signal gRPC client, tests pass
+
+### Phase 4: AI — Python resilience
+
+1. Add `tenacity` to `requirements.txt` (apps/ai)
+2. Implement retry decorator for LLM API calls
+3. Optional: `pybreaker` for circuit breaking
+4. Rate limiting: pyrate-limiter or custom token bucket
+5. Integration tests
+
+**Deliverable**: Resilience + rate limit for LLM inference calls, tests pass
+
+### Phase 5: Ops — .NET resilience
+
+1. Add `Polly` NuGet package (apps/ops)
+2. Implement retry policy + circuit breaker policy for Core gRPC calls
+3. Register via DI (`IHttpClientFactory` + Polly)
+4. Rate limiting: AspNetCoreRateLimit or custom middleware
+5. Integration tests
+
+**Deliverable**: Polly policies + rate limit wired into gRPC clients, tests pass
+
+### Phase 6: Documentation + ADR
+
+1. Update `docs/architecture/tech-stacks.md` — add resilience row
+2. ADR-NNN — record library choices and trade-offs
+3. Runbook for operators (monitoring breaker state, tuning thresholds)
+
+## Decision log (reasoning required)
+
+| Date       | Decision      | Reasoning                                      | Alternatives rejected                                                               |
+| ---------- | ------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------- |
+| 2026-09-22 | Draft created | Cross-cutting infrastructure, needs evaluation | Do nothing (rejected: other runtimes have no protection against cascading failures) |
+
+## Acceptance criteria
+
+- [ ] ADR-0NNN resilience libraries accepted
+- [ ] Gateway circuit breaker + retry + rate limit wired into gRPC backends
+- [ ] Web retry + backoff + circuit breaker + rate limit in data fetching
+- [ ] Signal tower-resilience + rate limit integrated
+- [ ] AI tenacity/pybreaker + rate limit integrated
+- [ ] Ops Polly + rate limit integrated
+- [ ] All existing tests pass in every runtime
+- [ ] New resilience tests in every runtime (breaker transitions, backoff behavior, rate limit enforcement)
+- [ ] tech-stacks.md updated with resilience row
+
+## Verification
+
+```
+cd apps/gateway && npx nx test gateway — all pass
+cd apps/signal && cargo test — all pass
+cd apps/ai && pytest — all pass
+cd apps/ops && dotnet test — all pass
+```
+
+## Risks / open questions
+
+- **Library licensing**: Must verify OSS-friendly (MIT, Apache-2.0, MPL-2.0) per license-policy.md
+- **Signal tower-resilience**: TKT-078 noted it was "spike pending" — may need fresh evaluation
+- **.NET Polly**: Mature but large API surface — scope to retry + circuit breaker + rate limit only
+- **Testing**: Each runtime's resilience tests should run in CI (check nx project config)
+- **Rate limiting scope**: Client-side (web) vs server-side (gateway) — gateway should enforce tenant-level limits, web should throttle per-user
