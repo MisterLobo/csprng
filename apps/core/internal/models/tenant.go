@@ -95,39 +95,64 @@ type Session struct {
 
 // Provider is tenant.providers.
 //
-// ID stays TEXT (slug-shaped, e.g. `p_4h8s`) per
-// docs/architecture/tenancy-data.md §2 and table-schemas.md §Providers:
-// provider IDs are application-supplied opaque identifiers, NOT
-// server-generated UUIDs. The column is therefore a TEXT PK with no
-// default; the application owns ID generation. See TKT-026 decision log.
+// ID is uuid.UUID (server-generated). The slug column provides a
+// slug-shaped identifier (e.g. `p_4h8s`) for indexed search — used by
+// the discovery pipeline (TKT-106) and human-readable URLs.
+//
+// L1 key storage:
+//   - pubkey: Provider long-term X25519 public key (used by consumers for DHKE)
+//   - wrapped_privkey: Provider long-term X25519 private key, wrapped with KEK derived from CRK
+//   - default_schedule_id: UUID of the provider's default schedule
+//
+// Multiple schedules are stored in tenant_{slug}.provider_schedules.
 type Provider struct {
 	bun.BaseModel `bun:"table:providers"`
 
-	ID          string    `bun:"id,pk"`
-	OrgID       *string   `bun:"org_id,nullzero"` // NULL for independent providers
-	DisplayName string    `bun:"display_name,notnull"`
-	Status      string    `bun:"status,notnull"` // active|inactive|suspended
-	KYCStatus   string    `bun:"kyc_status,notnull,default:'pending'"`
-	Credentials []byte    `bun:"credentials,notnull,default:'[]',type:jsonb"`
-	CreatedAt   time.Time `bun:"created_at,notnull,default:now()"`
-	UpdatedAt   time.Time `bun:"updated_at,notnull,default:now()"`
+	ID              uuid.UUID  `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
+	Slug            string     `bun:"slug,unique,notnull"`
+	OrgID           *string    `bun:"org_id,nullzero"` // NULL for independent providers
+	DisplayName     string     `bun:"display_name,notnull"`
+	Status          string     `bun:"status,notnull"` // active|inactive|suspended
+	KYCStatus       string     `bun:"kyc_status,notnull,default:'pending'"`
+	Credentials     []byte     `bun:"credentials,notnull,default:'[]',type:jsonb"`
+	Pubkey          []byte     `bun:"pubkey,notnull,default:'[]'"`
+	WrappedPrivkey  []byte     `bun:"wrapped_privkey,notnull,default:'[]'"`
+	DefaultSchedule *uuid.UUID `bun:"default_schedule_id,nullzero,type:uuid"`
+	CreatedAt       time.Time  `bun:"created_at,notnull,default:now()"`
+	UpdatedAt       time.Time  `bun:"updated_at,notnull,default:now()"`
 }
 
 // Consumer is tenant.consumers.
 //
-// ID stays TEXT (slug-shaped, e.g. `c_2m6p`) per
-// docs/architecture/tenancy-data.md §2 and table-schemas.md §Consumers:
-// consumer IDs are application-supplied opaque identifiers, NOT
-// server-generated UUIDs. Same rationale as Provider.ID — see TKT-026
-// decision log.
+// ID is uuid.UUID (server-generated).
 type Consumer struct {
 	bun.BaseModel `bun:"table:consumers"`
 
-	ID          string    `bun:"id,pk"`
+	ID          uuid.UUID `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
 	DisplayName string    `bun:"display_name,notnull"`
 	Status      string    `bun:"status,notnull,default:'active'"`
 	CreatedAt   time.Time `bun:"created_at,notnull,default:now()"`
 	UpdatedAt   time.Time `bun:"updated_at,notnull,default:now()"`
+}
+
+// ProviderSchedule is tenant.provider_schedules — a provider can define
+// multiple schedules (e.g. weekday, weekend, holiday). The default
+// schedule is referenced by providers.default_schedule_id.
+type ProviderSchedule struct {
+	bun.BaseModel `bun:"table:provider_schedules"`
+
+	ID          uuid.UUID `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
+	ProviderID  uuid.UUID `bun:"provider_id,notnull,type:uuid"`
+	Name        string    `bun:"name,notnull,default:'Default'"`
+	Description string    `bun:"description,notnull,default:''"`
+	IsDefault   bool      `bun:"is_default,notnull,default:false"`
+	// Weekly schedule: 7 slots (Mon-Sun), each containing available time ranges
+	// Stored as JSONB: [{"day":0,"slots":[{"start":"09:00","end":"17:00"}]}, ...]
+	WeeklySchedule []byte    `bun:"weekly_schedule,notnull,default:'[]',type:jsonb"`
+	ValidFrom      time.Time `bun:"valid_from,notnull,default:now()"`
+	ValidUntil     time.Time `bun:"valid_until,nullzero"`
+	CreatedAt      time.Time `bun:"created_at,notnull,default:now()"`
+	UpdatedAt      time.Time `bun:"updated_at,notnull,default:now()"`
 }
 
 // OrgSetting is tenant.org_settings.
@@ -155,6 +180,7 @@ func TenantModels() []any {
 		(*Provider)(nil),
 		(*Consumer)(nil),
 		(*OrgSetting)(nil),
+		(*ProviderSchedule)(nil),
 		(*AuditLog)(nil),
 		(*AuditLogOutbox)(nil),
 	}

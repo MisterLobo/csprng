@@ -34,6 +34,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
+	"github.com/google/uuid"
 )
 
 // itestDBURL is the dev-DB DSN, hardcoded exactly like the existing
@@ -42,7 +43,7 @@ const itestDBURL = "postgres://csprng:csprng@localhost:5432/csprng?sslmode=requi
 
 // itestTenantTables is the full set TenantModels() must materialize per
 // tenant schema (order matches TenantModels for diagnosability).
-var itestTenantTables = []string{"bookings", "sessions", "providers", "consumers", "org_settings", "audit_log", "audit_log_outbox"}
+var itestTenantTables = []string{"bookings", "sessions", "providers", "provider_schedules", "consumers", "org_settings", "audit_log", "audit_log_outbox"}
 
 // openItestDB opens the admin (unscoped) Bun handle and fails LOUDLY
 // when the dev DB is unreachable — never Skip.
@@ -287,14 +288,14 @@ func TestNewTenantDBRuntimeScoping(t *testing.T) {
 
 	// INSERT through the tenant handle (unqualified model — scoping must
 	// come from the handle, not the query).
-	prov := &Provider{ID: "p_scope", DisplayName: "Scope", Status: "active", KYCStatus: "pending", Credentials: []byte(`[]`)}
+	prov := &Provider{ID: uuid.New(), Slug: "p_scope", DisplayName: "Scope", Status: "active", KYCStatus: "pending", Credentials: []byte(`[]`)}
 	if _, err := tenantDB.NewInsert().Model(prov).Exec(ctx); err != nil {
 		t.Fatalf("insert provider via tenant handle: %v", err)
 	}
 
 	// SELECT reads tenant-side.
-	got := &Provider{ID: "p_scope"}
-	if err := tenantDB.NewSelect().Model(got).Where("id = ?", "p_scope").Scan(ctx); err != nil {
+	got := &Provider{ID: prov.ID}
+	if err := tenantDB.NewSelect().Model(got).Where("id = ?", prov.ID).Scan(ctx); err != nil {
 		t.Fatalf("select provider via tenant handle: %v", err)
 	}
 	if got.DisplayName != "Scope" {
