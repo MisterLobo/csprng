@@ -8,8 +8,14 @@
 --
 -- Fix (database-modeling): (tenant_id, email_lookup), NULL excluded.
 
--- Drop the old global unique index (collision site 23505).
+-- Drop the old global unique artifacts (collision site 23505):
+-- (a) the versioned partial-unique index from 000009, and
+-- (b) the out-of-band UNIQUE(email_lookup) constraint
+-- invitations_email_lookup_key (present in live dev DB, defined in
+-- no migration/code). Both enforce global uniqueness on email_lookup
+-- and both must go, else 23505 persists on same-email-different-tenant.
 DROP INDEX IF EXISTS public.invitations_email_lookup_uidx;
+ALTER TABLE public.invitations DROP CONSTRAINT IF EXISTS invitations_email_lookup_key;
 
 -- Create the per-tenant partial-unique index.
 CREATE UNIQUE INDEX IF NOT EXISTS invitations_email_lookup_tenant_uidx
