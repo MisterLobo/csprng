@@ -139,9 +139,17 @@ func newEnrollmentWiring(db *bun.DB, store authz.OpaqueRecordStore, repo authz.M
 	}
 	blind := newBlindIndexer()
 	encrypt := newEmailEncryptor()
+	usersDir := authz.NewBunUserDirectory(db)
+	usersDir.BlindIndex = blind
+	usersDir.Encryptor = encrypt
+
+	if bunRepo, ok := repo.(*authz.BunMembershipRepository); ok {
+		bunRepo.BlindIndex = blind
+	}
+
 	return &EnrollmentWiring{
 		Deps: authz.EnrollmentDeps{
-			Users:   authz.NewBunUserDirectory(db),
+			Users:   usersDir,
 			Members: repo,
 			Records: store,
 			Tenants: authz.NewBunTenantDirectory(db),

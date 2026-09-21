@@ -78,7 +78,8 @@ import (
 // per-connection state; it is safe for concurrent use by virtue of
 // the underlying *bun.DB being pool-safe.
 type BunMembershipRepository struct {
-	DB *bun.DB
+	DB         *bun.DB
+	BlindIndex BlindIndexer
 }
 
 // NewBunMembershipRepository returns a repository that runs its
@@ -166,7 +167,7 @@ LIMIT 1
 	selectUserIDByEmailSQL = `
 SELECT id
 FROM public.users
-WHERE LOWER(email) = LOWER(?)
+WHERE email_lookup = ?
 `
 
 	// selectUserIDByBlindIndexSQL is the TKT-127 phase-4
@@ -183,9 +184,9 @@ WHERE email_lookup = ?
 `
 
 	insertInvitationSQL = `
-INSERT INTO public.invitations (id, tenant_id, email, email_lookup, encrypted_email, role, token, expires_at, accepted_at, accepted_by, created_by, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)
-RETURNING id, tenant_id, email, email_lookup, encrypted_email, role, token, expires_at, accepted_at, accepted_by, created_by, created_at
+INSERT INTO public.invitations (id, tenant_id, email_lookup, encrypted_email, role, token, expires_at, accepted_at, accepted_by, created_by, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)
+RETURNING id, tenant_id, email_lookup, encrypted_email, role, token, expires_at, accepted_at, accepted_by, created_by, created_at
 `
 
 	// AcceptInvitation runs inside a single tx. The token lookup,
@@ -198,7 +199,7 @@ RETURNING id, tenant_id, email, email_lookup, encrypted_email, role, token, expi
 	// re-grant semantics so an invite-accept after a prior
 	// revocation clears the revocation cleanly.
 	acceptInvitationSelectSQL = `
-SELECT id, tenant_id, email, email_lookup, encrypted_email, role, token, expires_at, accepted_at, accepted_by, created_by, created_at
+SELECT id, tenant_id, email_lookup, encrypted_email, role, token, expires_at, accepted_at, accepted_by, created_by, created_at
 FROM public.invitations
 WHERE token = ?
 FOR UPDATE
@@ -371,6 +372,14 @@ func (r *BunMembershipRepository) LookupUserIDByEmail(ctx context.Context, email
 	if normalized == "" {
 		return uuid.Nil, ErrUserNotFound
 	}
+	tag := normalized
+	if r.BlindIndex != nil {
+		t, err := r.BlindIndex.BlindIndexEmailLookup(ctx, normalized)
+		if err != nil {
+			return uuid.Nil, fmt.Errorf("authz: lookup user by email: %w", err)
+		}
+		tag = t
+	}
 	rows, err := resilience.Do(ctx, nil, &resilience.RetryConfig{
 		MaxAttempts:     4,
 		InitialInterval: 100 * time.Millisecond,
@@ -378,7 +387,7 @@ func (r *BunMembershipRepository) LookupUserIDByEmail(ctx context.Context, email
 		Multiplier:      2.0,
 	}, func() ([]models.User, error) {
 		var out []models.User
-		if err := r.DB.NewRaw(selectUserIDByEmailSQL, normalized).Scan(ctx, &out); err != nil {
+		if err := r.DB.NewRaw(selectUserIDByEmailSQL, tag).Scan(ctx, &out); err != nil {
 			return nil, fmt.Errorf("authz: lookup user by email: %w", err)
 		}
 		return out, nil
@@ -581,7 +590,7 @@ func (r *BunMembershipRepository) CreateInvitation(ctx context.Context, inv Invi
 	if err := db.RunInTxWithRLS(ctx, r.DB, nil, func(ctx context.Context, tx bun.Tx) error {
 		return tx.NewRaw(
 			insertInvitationSQL,
-			dto.ID, dto.TenantID, dto.Email, dto.EmailLookup, dto.EncryptedEmail, dto.Role, dto.Token, dto.ExpiresAt, dto.CreatedBy, dto.CreatedAt,
+			dto.ID, dto.TenantID, dto.EmailLookup, dto.EncryptedEmail, dto.Role, dto.Token, dto.ExpiresAt, dto.CreatedBy, dto.CreatedAt,
 		).Scan(ctx, &outRow)
 	}); err != nil {
 		return inv, fmt.Errorf("authz: create invitation: %w", err)

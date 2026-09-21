@@ -43,9 +43,9 @@ const (
 	// never matches, so NULL-email rows are excluded by
 	// construction.
 	selectUserByFoldedEmailSQL = `
-SELECT id, email, email_lookup, encrypted_email, display_name, created_at, updated_at
+SELECT id, email_lookup, encrypted_email, display_name, created_at, updated_at
 FROM public.users
-WHERE LOWER(email) = LOWER(?)
+WHERE email_lookup = ?
 `
 
 	// insertUserSQL is the enrollment user write. The row carries the
@@ -57,8 +57,8 @@ WHERE LOWER(email) = LOWER(?)
 	// conflict does nothing and the caller re-reads — first-claim
 	// wins, losers converge on the winner's row.
 	insertUserSQL = `
-INSERT INTO public.users (id, email, created_at, updated_at)
-VALUES (?, ?, NOW(), NOW())
+INSERT INTO public.users (id, email_lookup, encrypted_email, created_at, updated_at)
+VALUES (?, ?, ?, NOW(), NOW())
 ON CONFLICT DO NOTHING
 `
 
@@ -110,7 +110,9 @@ const enrollmentActiveTenantStatus = "active"
 // caller-owned (server.Run builds it once at startup); a nil handle
 // fails every call closed rather than panicking at the first request.
 type BunUserDirectory struct {
-	DB *bun.DB
+	DB         *bun.DB
+	BlindIndex BlindIndexer
+	Encryptor  EmailEncryptor
 }
 
 // NewBunUserDirectory returns a directory on db. A nil db panics
@@ -150,7 +152,15 @@ func (d *BunUserDirectory) GetOrCreateUser(ctx context.Context, email string) (U
 	}
 	rows, err := recordRetry(ctx, func() ([]models.User, error) {
 		var out []models.User
-		if err := d.DB.NewRaw(selectUserByFoldedEmailSQL, email).Scan(ctx, &out); err != nil {
+		tag := email
+		if d.BlindIndex != nil {
+			t, err := d.BlindIndex.BlindIndexEmailLookup(ctx, email)
+			if err != nil {
+			return nil, fmt.Errorf("authz: blind index lookup: %w", err)
+			}
+			tag = t
+		}
+		if err := d.DB.NewRaw(selectUserByFoldedEmailSQL, tag).Scan(ctx, &out); err != nil {
 			return nil, fmt.Errorf("authz: lookup user by email: %w", err)
 		}
 		return out, nil
@@ -167,9 +177,25 @@ func (d *BunUserDirectory) GetOrCreateUser(ctx context.Context, email string) (U
 	default:
 		return User{}, false, fmt.Errorf("authz: multiple users share one email")
 	}
+	tag := email
+	ciphertext := ""
+	if d.BlindIndex != nil {
+		t, err := d.BlindIndex.BlindIndexEmailLookup(ctx, email)
+		if err != nil {
+			return User{}, false, fmt.Errorf("authz: blind index lookup: %w", err)
+		}
+		tag = t
+	}
+	if d.Encryptor != nil {
+		c, err := d.Encryptor.EncryptEmail(ctx, email)
+		if err != nil {
+			return User{}, false, fmt.Errorf("authz: encrypt email: %w", err)
+		}
+		ciphertext = c
+	}
 	id := uuid.New()
 	if _, err := recordRetry(ctx, func() (struct{}, error) {
-		if _, err := d.DB.NewRaw(insertUserSQL, id, email).Exec(ctx); err != nil {
+		if _, err := d.DB.NewRaw(insertUserSQL, id, tag, ciphertext).Exec(ctx); err != nil {
 			return struct{}{}, fmt.Errorf("authz: insert user: %w", err)
 		}
 		return struct{}{}, nil
@@ -178,7 +204,11 @@ func (d *BunUserDirectory) GetOrCreateUser(ctx context.Context, email string) (U
 	}
 	rows, err = recordRetry(ctx, func() ([]models.User, error) {
 		var out []models.User
-		if err := d.DB.NewRaw(selectUserByFoldedEmailSQL, email).Scan(ctx, &out); err != nil {
+		reReadTag := tag
+		if reReadTag == "" {
+			reReadTag = email
+		}
+		if err := d.DB.NewRaw(selectUserByFoldedEmailSQL, reReadTag).Scan(ctx, &out); err != nil {
 			return nil, fmt.Errorf("authz: re-read user by email: %w", err)
 		}
 		return out, nil
