@@ -11,14 +11,18 @@ import (
 )
 
 type PlatformOutboxRow struct {
-	ID         uuid.UUID `bun:"id,pk"`
-	AuditLogID uuid.UUID `bun:"audit_log_id"`
-	TenantID   *string   `bun:"tenant_id"`
-	EventType  string    `bun:"event_type"`
-	Payload    []byte    `bun:"payload"`
-	CreatedAt  time.Time `bun:"created_at"`
-	Processed  bool      `bun:"processed"`
-	Attempts   int       `bun:"attempts"`
+	bun.BaseModel `bun:"table:platform_audit_log_outbox"`
+
+	ID           uuid.UUID  `bun:"id,pk,type:uuid"`
+	AuditLogID   uuid.UUID  `bun:"audit_log_id"`
+	TenantID     *string    `bun:"tenant_id"`
+	EventType    string     `bun:"event_type"`
+	Payload      []byte     `bun:"payload"`
+	CreatedAt    time.Time  `bun:"created_at"`
+	Processed    bool       `bun:"processed"`
+	ProcessedAt  *time.Time `bun:"processed_at"`
+	Attempts     int        `bun:"attempts"`
+	LastError    *string    `bun:"last_error"`
 }
 
 // PlatformOutboxQuerier fetches unprocessed platform_audit_log_outbox rows

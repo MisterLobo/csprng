@@ -42,3 +42,19 @@ type PlatformAuditLog struct {
 	SignerKid     string     `bun:"signer_kid,notnull"`
 	TenantID      *string    `bun:"tenant_id,nullzero"`
 }
+
+// PlatformAuditLogOutbox mirrors public.platform_audit_log_outbox.
+type PlatformAuditLogOutbox struct {
+	bun.BaseModel `bun:"table:platform_audit_log_outbox"`
+
+	ID           uuid.UUID  `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
+	AuditLogID   uuid.UUID  `bun:"audit_log_id,notnull"`
+	TenantID     *string    `bun:"tenant_id,nullzero"`
+	EventType    string     `bun:"event_type,notnull,default:'audit.record_created'"`
+	Payload      []byte     `bun:"payload,notnull,default:'{}',type:jsonb"`
+	CreatedAt    time.Time  `bun:"created_at,notnull,default:now()"`
+	Processed    bool       `bun:"processed,notnull,default:false"`
+	ProcessedAt  *time.Time `bun:"processed_at,nullzero"`
+	Attempts     int        `bun:"attempts,notnull,default:0"`
+	LastError    *string    `bun:"last_error,nullzero"`
+}

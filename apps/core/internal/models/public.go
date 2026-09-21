@@ -64,6 +64,10 @@ type Tenant struct {
 	SchemaName string     `bun:"schema_name,notnull"`
 	Status     string     `bun:"status,notnull,default:'active'"`
 	Plan       string     `bun:"plan,notnull,default:'starter'"`
+	Industry   string     `bun:"industry,nullable"`
+	Timezone   string     `bun:"timezone,nullable"`
+	Currency   string     `bun:"currency,nullable"`
+	Website    string     `bun:"website,nullable"`
 	CreatedAt  time.Time  `bun:"created_at,notnull,default:now()"`
 	UpdatedAt  time.Time  `bun:"updated_at,notnull,default:now()"`
 	DeletedAt  *time.Time `bun:"deleted_at,soft_delete,nullzero"`
@@ -90,6 +94,7 @@ func PublicModels() []any {
 		(*Invitation)(nil),
 		(*OpaqueRecord)(nil),
 		(*PlatformAuditLog)(nil),
+		(*PlatformAuditLogOutbox)(nil),
 		(*B1AuditEvent)(nil),
 	}
 }
