@@ -386,7 +386,7 @@ func TestBunMembershipRepositoryCreateInvitationSQL(t *testing.T) {
 	}
 	buf, err := repo.DB.NewRaw(
 		insertInvitationSQL,
-		inv.ID, inv.TenantID, inv.Email, string(inv.Role), inv.Token, inv.ExpiresAt, inv.CreatedBy, inv.CreatedAt,
+		inv.ID, inv.TenantID, inv.Email, nil, nil, string(inv.Role), inv.Token, inv.ExpiresAt, inv.CreatedBy, inv.CreatedAt,
 	).AppendQuery(repo.DB.QueryGen(), nil)
 	if err != nil {
 		t.Fatalf("AppendQuery: %v", err)
@@ -395,7 +395,7 @@ func TestBunMembershipRepositoryCreateInvitationSQL(t *testing.T) {
 
 	wantFragments := []string{
 		`insert into public.invitations`,
-		`(id, tenant_id, email, role, token, expires_at, accepted_at, accepted_by, created_by, created_at)`,
+		`(id, tenant_id, email, email_lookup, encrypted_email, role, token, expires_at, accepted_at, accepted_by, created_by, created_at)`,
 		`values`,
 		`returning`,
 	}
