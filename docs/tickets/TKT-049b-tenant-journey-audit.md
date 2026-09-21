@@ -2,7 +2,7 @@
 
 - **Type:** patch
 - **Tags:** backend, security
-- **Status:** draft
+- **Status:** in-progress
 - **Responsible agent:** backend-dev
 - **Created:** 2026-09-22
 - **Depends on:** `docs/tickets/TKT-049-tenant-journey-impl.md` (in-progress), **`docs/tickets/TKT-126-audit-trail.md`** (done ✓)
