@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** backend, security, design
-- **Status:** draft
+- **Status:** open (handoff: TKT-142 done)
 - **Responsible agent:** backend-api
 - **Created:** 2026-09-22
 - **Linked sessions:** `docs/sessions/2026-09-22.md`

@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** database, security, design
-- **Status:** draft
+- **Status:** open (handoff: TKT-142 done)
 - **Responsible agent:** database-lead
 - **Created:** 2026-09-22
 - **Linked sessions:** `docs/sessions/2026-09-22.md`

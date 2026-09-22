@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** database, backend
-- **Status:** draft
+- **Status:** open (handoff: TKT-142 done; gated on timeout ruling for seeds beyond the §7 literal)
 - **Responsible agent:** database-lead
 - **Created:** 2026-09-22
 - **Depends on:** TKT-142 (design: normative shape + coexistence rule)
