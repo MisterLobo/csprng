@@ -24,11 +24,11 @@ This ADR is consistent with ADR-001 (E2EE scope, L1–L4 hierarchy, non-unwrap r
 
 ### 1. Hybrid identity scope
 
-Shared identity is retained for B1 platform admins and ops only — cross-tenant operation is their job function, and isolating operator logins per tenant would multiply credentials for zero threat-model gain. B2 staff enroll per tenant like C-side, distinguished solely by door: invite-only (B1-issued), never self-serve registration. A B2 admin joining a second org accepts a second invite and enrolls a second tenant-scoped identity — the existing `AcceptInvitation` door branched by audience at accept time (decided 2026-09-22). No B2 identity is shared across tenants; the door, not the scope, is what differs from C-side.
+Shared identity is retained for B1 platform vendor staff only — cross-tenant operation is their job function, and isolating operator logins per tenant would multiply credentials for zero threat-model gain. B2 is the tenant (the customer business): tenant admins enroll per tenant — first admin via B1 provisioning/sales invite, subsequent admins via tenant-admin invite, never self-serve registration. Providers are C-side: onboarded per tenant by their tenant (tenant-issued invites for org-managed providers) or self-serve registration (consumers). No B2 or C-side identity is shared across tenants; populations differ in door, not in scope.
 
 Per-tenant isolated identity applies to C-side marketplace participants (providers, consumers, independents). Each tenancy is a separate enrollment with its own identity row, its own credential, and its own `sub`. No `users` rows are shared across tenants for C-side participants.
 
-Reasoning: identity scope follows trust function. Operators administer across tenants, so sharing is their job requirement; B2 admins are admitted per tenant by tenant authority (invite), so their scope follows the admitting tenant like C-side. Marketplace participants transact within tenants that distrust each other, so sharing is pure exposure: one compromised credential rules all tenancies, and the attach path — the only authentication ceremony under sharing — has no gate on the consumer self-serve door.
+Reasoning: identity scope follows trust function. B1 vendor staff administer across tenants, so sharing is their job requirement; B2 tenant admins are admitted per tenant (first via B1 provisioning, subsequent via tenant invite), and providers/consumers enroll per tenant via tenant doors — so all non-vendor scope follows the admitting tenant. Marketplace participants transact within tenants that distrust each other, so sharing is pure exposure: one compromised credential rules all tenancies, and the attach path — the only authentication ceremony under sharing — has no gate on the consumer self-serve door.
 
 ### 2. Observational unlinkability (C-side property)
 
@@ -38,7 +38,7 @@ Reasoning: per-tenant containment without unlinkability leaks the tenancy graph 
 
 ### 3. Invitation scope
 
-Invitations are designed for L2 and L3 (org membership, platform grants) and within L1 for org-managed providers only — never consumers or clients. Consumer flows must never depend on an invite step: no product flow issues consumer invites, and none may be added as a workaround for second-tenant join.
+Invitations are designed for L2 and L3 (org membership, platform grants) and within L1 for org-managed providers only — never consumers or clients. Issuer rule: provider invites are issued by the tenant's own admins; the first B2 admin's invite originates at B1 provisioning/sales. Consumer flows must never depend on an invite step: no product flow issues consumer invites, and none may be added as a workaround for second-tenant join.
 
 Reasoning: the invitation primitive is an admin grant (someone with authority admits someone else). Consumer self-serve join is the opposite direction (the joiner admits themselves). Routing consumer join through an admin-grant primitive would couple the flagship marketplace motion to an operator action that by design never exists for consumers.
 
