@@ -757,7 +757,64 @@ org_booking_policies JSONB DEFAULT '{
 
 | Item                                                           | Owner | Blocking | Notes                                      |
 | -------------------------------------------------------------- | ----- | -------- | ------------------------------------------ |
-| Slot cache implementation (Redis TTL)                          | G     | No       | Performance optimization; can ship without |
+| Slot cache implementation (Valkey TTL)                         | G     | No       | Performance optimization; can ship without |
 | Provider conflict settings (max concurrent holds per provider) | G     | No       | Business rule; configurable later          |
 | Waitlist / auto-rebook on cancellation                         | G     | No       | Future enhancement                         |
 | Group booking (multiple consumers same slot)                   | G     | No       | Different schema; not in v1                |
+
+---
+
+## Accepted delta — 2026-09-22 audit appendix (appendix; decision above unchanged)
+
+Audit source: `docs/sessions/2026-09-22.md` § "2026-09-22T20:15:00+08:00 (est.) — ADR-007
+accepted-ADR audit". Status stays **accepted**; the notes below refine without altering the
+decision. Follow-ups: TKT-142..TKT-148.
+
+### A1. Webhook: PaymentIntent events + verification + amount assertion
+
+- PENDING → HELD listens for PaymentIntent lifecycle events (`payment_intent.succeeded` /
+  `payment_intent.payment_failed`), superseding the `charge.succeeded` shorthand in §2.3.
+- Verify before any state mutation: Stripe signature + timestamp tolerance + dedup on `event.id`.
+- Amount assertion: assert event amount/currency equals the booking deposit before transitioning;
+  mismatch → no transition + alert.
+- Idempotency keys stay namespaced `booking:{booking_id}:payment:{seq}` (§6.2) and never contain PII.
+
+### A2. Temporal payload discipline
+
+- Workflow/activity args carry opaque L2 envelopes only (ADR-002 §4). The plaintext structs in the
+  §3 pseudo-code are illustrative tech debt, tracked to Phase-3 blinding (TKT-125) — not permission
+  to ship plaintext.
+
+### A3. Transition authZ preconditions
+
+- Every §2.3 row additionally requires: caller == owning party of the action + role permits it +
+  tenant scope matches (ADR-004).
+- `cancelledBy` is server-derived from the authenticated caller, never client-supplied.
+- Denied transitions emit denial audits (emitter matrix owned by TKT-143, signing via TKT-126).
+
+### A4. Blinding baseline note
+
+- Phase-0 booking PII plaintext is the labeled baseline per TKT-125; Phase 3 blinds the named
+  booking columns under L2 purpose=`booking` with blind indexes (TKT-125 / TKT-139). This ADR takes
+  no new crypto position.
+
+### A5. Normativity and naming
+
+- §7 DDL is normative where it conflicts with §1 sketches (sketches illustrative; column
+  reconciliation incl. `org_id` owned by TKT-142).
+- §8 industry profiles are non-normative defaults, subordinate to the TKT-103 vertical-policy engine.
+- Deferred cache row: "Redis" renamed Valkey (adopted cache).
+
+### A6. Idempotency / workflow-ID opacity rules
+
+- Idempotency keys are opaque random values; the `consumer_123-booking-…` pattern in §6.1 is
+  illustrative only and must not embed user refs.
+- Workflow IDs use the opaque `tid`, never the tenant slug; no PII in keys or IDs.
+- Rejected: human-readable keys embedding emails/user-ids (leak via logs and workflow histories).
+
+### Ruled outstanding (not applied here)
+
+- Timeout-default value — 15min diagram vs 2h text/code vs 15min DDL self-contradiction unresolved.
+- Temporal-vs-NATS timer home — needs architect ruling.
+- Availability-shape choice — blocks vs JSONB vs overrides/settings coexistence, owned by TKT-142.
+- Identity-guard delta — tenant-local opaque refs / no global-sub FK, conditional on ADR-025 acceptance.
