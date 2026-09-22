@@ -6,7 +6,7 @@
 - **Responsible agent:** architect (ADR prerequisite); implementation owner TBD
 - **Created:** 2026-09-22
 - **Linked sessions:** `docs/sessions/2026-09-22.md`
-- **Requires ADR:** new ADR (or `rbac-rls.md`/`auth.md` amendment) reviewed + accepted BEFORE implementation starts (per ticket rules: ticket must link its ADR and record acceptance)
+- **ADR:** `docs/adr/ADR-025-tenant-isolated-identity.md` (draft, `3c913dc` — acceptance pending; implementation HELD until accepted, then record hash here)
 
 ## Goal
 
