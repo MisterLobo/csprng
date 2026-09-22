@@ -32,7 +32,7 @@ Core operating principles and forbidden rules for all agents.
 - No ticket marked done until 100% ACs met
 - Commit atomically: one logical change per commit, scoped to the change
 - Never commit another agent's scope
-- Session end: append to `docs/sessions/YYYY-MM-DD.md` (file dated by completion date when work crosses midnight) — immutable and append-only: write each section as work completes, stamped with the exact local system clock time at writing (never estimated, never backdated; past work is stamped now with event times in the body); timestamps ascending down the file, no gaps or duplicates; never edit, reorder, or reword an existing section, never insert out of order; corrections to the log go in a NEW appended section, never in a rewrite
+- Session end: append to `docs/sessions/YYYY-MM-DD.md` (file dated by completion date when work crosses midnight) — immutable and append-only: write each section as work completes, stamped with the exact local system clock time at writing (never estimated, never backdated; past work is stamped now with event times in the body); timestamps ascending down the file, no gaps or duplicates; never edit, reorder, or reword an existing section, never insert out of order; corrections to the log go in a NEW appended section, never in a rewrite; long-running or phased work logs each significant increment as its own section on completion, never one big log at the end
 
 ### Team Leads
 
