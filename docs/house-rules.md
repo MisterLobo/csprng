@@ -22,7 +22,7 @@ Core operating principles and forbidden rules for all agents.
 
 - Ticket-first: always check `docs/tickets/` before starting work
 - Migration policy: read `docs/architecture/migration-policy.md` before starting ticket work; Go-first (models → register → `migrate diff` → same commit), model≡SQL, never hand-written SQL
-- Record decisions with reasoning in ticket Decision log
+- Record decisions with reasoning in ticket Decision log — append-only: new dated rows supersede, never rewrite existing rows (same immutability as session logs)
 - Team lead owns ticket close — includes commit SHAs for reference
 - PM owns ticket index — maintains accuracy, statuses, sequencing
 - QA gate: Dev writes code → Testing agent runs tests → QA runs `go vet` → Done if passed
