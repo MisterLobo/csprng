@@ -12,6 +12,8 @@
 
 Alice (one human) can join multiple tenants. Each tenancy is a separate enrollment with an isolated identity: no shared `users` rows, no shared credential, no shared `sub` across tenants — even when it is the same person. Registration succeeds in every tenant she joins; there is no cross-tenant "user already exists" state.
 
+Core property — **observational unlinkability:** Alice herself cannot observe any linkage between her tenancies. Separate credentials, sessions, and recovery per tenant; no surface (login, signup, password reset, error messages, emails, tenant switcher) reveals that the same human holds both. Behavioral tests must assert the negative: exercising TenantA surfaces reveals nothing about TenantB membership and vice versa.
+
 ## Background / context
 
 The current model shares identity platform-wide (one `public.users` row, one credential, one `sub`, N membership rows — `membership.go:44-58`, `rbac-rls.md` §2.2, TKT-070 workspace switcher, TKT-052 same-user tests). Session analysis 2026-09-22 proved the consumer second-tenant join is not merely awkward but **unrepresentable**:
