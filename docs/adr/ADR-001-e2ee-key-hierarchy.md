@@ -139,3 +139,43 @@ This note clarifies the escrow wording gap found in TKT-125 review without alter
   standing decryption right).
 - **Still OPEN per crypto-layers §7 (out of this delta).** KDF/AEAD/nonce choices,
   pubkey-authenticity construction, ratchet design.
+
+## Accepted delta — ADR-026 per-session recording escrow exception (c) (2026-09-22, appendix; decision above unchanged)
+
+This note extends the TKT-125 wrapped-at-client escrow permission to per-session recording
+material without altering the accepted decision. Cited from ADR-026 §§3–6 (hierarchy, escrow,
+placement, pins); ADR-001 is not renumbered.
+
+- **Non-unwrap rule reaffirmed (unchanged).** The server NEVER requests or performs unwrap of
+  L1 key material; no server-side unwrap endpoint ever exists; wrap happens client-side
+  before storage; the server stores opaque blobs only.
+- **Explicit exception (c): per-session recording escrow.** Permitted for `wrapped_srk`
+  (SRK value random per session, wrapped per participant — fan-out — under each
+  participant's CRK-derived `srkKEK_p`) and `wrapped_eph_priv` (per participant per
+  session/artifact, wrapped with the participant's SRK-derived `user_KEK`), stored alongside
+  the session/artifact in tenant-scoped tables (`tenant_{id}.recording_session_keys`,
+  `tenant_{id}.recording_ephemeral_keys`), with recording ciphertext in SeaweedFS
+  (`recordings/{tid}/{sid}/{artifact_id}`) and `object_ref` + IV + metadata in
+  `tenant_{id}.recording_artifacts` (ADR-010; ADR-025 anchor doctrine). CRK scope is
+  per-(person,tenant) with cross-tenant reuse forbidden (B1/ops shared exception per
+  ADR-025 §1 only); the CRK wrapped copy lives at its identity-row scope
+  (`tenant_{id}.users.wrapped_crk`).
+- **Conditions on exception (c) — identical to (a)/(b).** Wrapping is committing AEAD with
+  AAD binding `kid`/`purpose`/`version`/`session_id`+`artifact_id` (the recording analogue
+  of `booking_id`; content IV + AAD additionally bind consent-scope per ADR-026 §6;
+  constructions pinned later per crypto-layers §7 open questions, same deferral rule as
+  ADR-001 Deferred + ADR-017 properties-now/values-open pattern); unwrap failures are
+  generic (no oracle); no plaintext/AAD PII in envelope headers; `user_id` bindings use the
+  tenant-local `sub` only; retention/deletion is owned by a named follow-up ticket with a
+  24h default-deny interim (consent timeout → declined, withdrawn blocks playback).
+  Forward secrecy holds against ephemeral-key compromise only while escrow is retained;
+  already-distributed bytes are not revocable (ADR-026 §4 bounds).
+- **Rejected alternatives.** Plaintext escrow (rejected: server sees key material). No escrow
+  at all incl. wrapped (rejected: bricks cross-device re-derivation and legitimate
+  recovery). Server-side unwrap endpoint (rejected: violates non-unwrap rule, creates
+  standing decryption right). Raw-DH-as-key, unauthenticated `eph_pub`, bare DHKE-Combine
+  groups (rejected per ADR-026 §§6, 8).
+- **Still OPEN per crypto-layers §7 (out of this delta).** KDF/AEAD final primitives beyond
+  ADR-026 §6 baselines, pairwise-or-MLS group follow-on with required properties, CRK
+  rotation ceremony, ephemeral-destruction timing within retention bounds, retention-owner
+  ticket, multi-party consent semantics.
