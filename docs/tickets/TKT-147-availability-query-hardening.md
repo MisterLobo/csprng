@@ -1,7 +1,7 @@
 # Ticket: Availability query hardening
 
 - **Type:** feature
-- **Tags:** backend, security
+- **Tags:** backend, security, design
 - **Status:** draft
 - **Responsible agent:** backend-api
 - **Created:** 2026-09-22

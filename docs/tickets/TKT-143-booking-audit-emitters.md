@@ -1,7 +1,7 @@
 # Ticket: Booking-lifecycle audit emitters
 
 - **Type:** feature
-- **Tags:** backend, security
+- **Tags:** backend, security, design
 - **Status:** draft
 - **Responsible agent:** backend-lead
 - **Created:** 2026-09-22

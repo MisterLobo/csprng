@@ -1,7 +1,7 @@
 # Ticket: Availability schema reconciliation
 
 - **Type:** feature
-- **Tags:** database, backend
+- **Tags:** database, backend, design
 - **Status:** draft
 - **Responsible agent:** database-lead
 - **Created:** 2026-09-22

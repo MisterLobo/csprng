@@ -1,7 +1,7 @@
 # Ticket: Booking config authZ
 
 - **Type:** feature
-- **Tags:** backend, security
+- **Tags:** backend, security, design
 - **Status:** draft
 - **Responsible agent:** backend-auth
 - **Created:** 2026-09-22

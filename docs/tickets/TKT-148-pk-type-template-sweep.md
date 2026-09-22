@@ -1,7 +1,7 @@
 # Ticket: PK-type + template-sync sweep
 
 - **Type:** patch
-- **Tags:** database, backend
+- **Tags:** database, backend, design
 - **Status:** draft
 - **Responsible agent:** database-lead
 - **Created:** 2026-09-22

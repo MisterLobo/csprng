@@ -1,7 +1,7 @@
 # Ticket: Booking retention matrix
 
 - **Type:** feature
-- **Tags:** database, security
+- **Tags:** database, security, design
 - **Status:** draft
 - **Responsible agent:** database-lead
 - **Created:** 2026-09-22
