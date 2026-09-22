@@ -19,7 +19,8 @@ TKT-142 (design-only) specifies the conformance matrix, chosen shape, coexistenc
 ## Scope
 
 - In scope:
-  - Migration SQL (up/down) for absent tables/columns incl. `org_id` resolution.
+  - Migration SQL (up/down) for absent tables/columns per TKT-142 R1–R8 (org_id already ruled dropped — join via providers.org_id, no column).
+  - `name TEXT NULL` display-only column on `availability_blocks` (human label, e.g. "Monday AM"; length-capped, provider-visible only, never consumer-facing, never a matching key).
   - Model sync + template entries for the normative shape.
   - Review against ADR-003 tenant-schema pattern.
 - Out of scope / non-goals:
@@ -34,10 +35,11 @@ TKT-142 (design-only) specifies the conformance matrix, chosen shape, coexistenc
 
 ## Decision log (reasoning required)
 
-| Date       | Decision                                         | Reasoning                                                                                                                               | Alternatives rejected (and why)                                           |
-| ---------- | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| 2026-09-22 | Cut as build split from TKT-142 design           | Design/build split keeps the normative decision reviewable ahead of DDL blast radius                                                    | Single design+build ticket (rejected: schema rollout needs separate gate) |
-| 2026-09-23 | Wire migration-policy compliance into Plan + ACs | User direction + canonical rule (AGENTS.md): implementation must honor Go-first chain via ticket ACs, not just reference the policy doc | Policy-by-reference only (rejected: ACs are what gates enforce)           |
+| Date       | Decision                                              | Reasoning                                                                                                                                                                                                                                         | Alternatives rejected (and why)                                                                                                                 |
+| ---------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-09-22 | Cut as build split from TKT-142 design                | Design/build split keeps the normative decision reviewable ahead of DDL blast radius                                                                                                                                                              | Single design+build ticket (rejected: schema rollout needs separate gate)                                                                       |
+| 2026-09-23 | Wire migration-policy compliance into Plan + ACs      | User direction + canonical rule (AGENTS.md): implementation must honor Go-first chain via ticket ACs, not just reference the policy doc                                                                                                           | Policy-by-reference only (rejected: ACs are what gates enforce)                                                                                 |
+| 2026-09-23 | Add display-only `name` column on availability_blocks | User direction: provider console (155a) needs human-readable block labels; nullable + length-capped + provider-visible-only keeps it out of matching logic, indexes, and consumer surfaces (same provider-private precedent as override `reason`) | Consumer-visible names (rejected: free-text PII leak + unlinkability surface); matching/indexing on name (rejected: names are labels, not keys) |
 
 ## Acceptance criteria
 
