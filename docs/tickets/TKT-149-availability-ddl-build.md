@@ -28,19 +28,22 @@ TKT-142 (design-only) specifies the conformance matrix, chosen shape, coexistenc
 
 ## Plan
 
-1. Write migration SQL (up/down) from the TKT-142 requirements.
+1. Define/extend Bun models from the TKT-142 requirements; register in `TenantModels()`; generate migration SQL via `migrate diff` (never hand-written); every file carries a WHY comment + matching `.down.sql`.
 2. Sync models + template entries; run the TKT-148 gate input check.
-3. Review + apply migrations per tenant-schema runbook.
+3. Review + apply migrations per tenant-schema runbook (`EnsureTenantSchema`; dev AutoMigrate never touches repo `migrations/`).
 
 ## Decision log (reasoning required)
 
-| Date       | Decision                               | Reasoning                                                                            | Alternatives rejected (and why)                                           |
-| ---------- | -------------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
-| 2026-09-22 | Cut as build split from TKT-142 design | Design/build split keeps the normative decision reviewable ahead of DDL blast radius | Single design+build ticket (rejected: schema rollout needs separate gate) |
+| Date       | Decision                                         | Reasoning                                                                                                                               | Alternatives rejected (and why)                                           |
+| ---------- | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| 2026-09-22 | Cut as build split from TKT-142 design           | Design/build split keeps the normative decision reviewable ahead of DDL blast radius                                                    | Single design+build ticket (rejected: schema rollout needs separate gate) |
+| 2026-09-23 | Wire migration-policy compliance into Plan + ACs | User direction + canonical rule (AGENTS.md): implementation must honor Go-first chain via ticket ACs, not just reference the policy doc | Policy-by-reference only (rejected: ACs are what gates enforce)           |
 
 ## Acceptance criteria
 
 - [ ] Migration SQL (up/down) applied and reviewed against ADR-003 tenant-schema pattern.
+- [ ] Migration-policy chain honored per `docs/architecture/migration-policy.md` §1: Bun models → `TenantModels()` → `migrate diff` SQL (never hand-written) → model + SQL in the same commit.
+- [ ] Model fields ≡ SQL columns exactly (zero drift); tenant tables via `EnsureTenantSchema`; WHY comment + `.down.sql` on every file.
 - [ ] Models + template entries synced; no drift per TKT-148 gate input.
 - [ ] `go test ./...` passes with ≥60% coverage on touched `internal/` packages.
 - [ ] `go vet ./...` reports no issues; code merged.
