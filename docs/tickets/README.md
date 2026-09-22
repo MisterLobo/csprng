@@ -152,7 +152,7 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-142](TKT-142-availability-schema-reconciliation.md) | Availability schema reconciliation (blocks vs JSONB vs overrides)           | feature  | database, backend, design        | done        |
 | [TKT-143](TKT-143-booking-audit-emitters.md)             | Booking-lifecycle audit emitters (per-transition matrix + denial audits)    | feature  | backend, security, design        | draft       |
 | [TKT-144](TKT-144-booking-notification-channel.md)       | Booking notification channel (transport pin + template allowlist)           | feature  | backend, security, design        | draft       |
-| [TKT-145](TKT-145-booking-config-authz.md)               | Booking config authZ (writer matrix + reason readers + mass-assignment)     | feature  | backend, security, design        | open        |
+| [TKT-145](TKT-145-booking-config-authz.md)               | Booking config authZ (writer matrix + reason readers + mass-assignment)     | feature  | backend, security, design        | done        |
 | [TKT-146](TKT-146-booking-retention-matrix.md)           | Booking retention matrix (owners + windows + deletion attestation)          | feature  | database, security, design       | open        |
 | [TKT-147](TKT-147-availability-query-hardening.md)       | Availability query hardening (rate-limit + pagination + no bulk export)     | feature  | backend, security, design        | open        |
 | [TKT-148](TKT-148-pk-type-template-sweep.md)             | PK-type + template-sync sweep (UUID vs TEXT convergence + model≡SQL gate)   | patch    | database, backend, design        | open        |

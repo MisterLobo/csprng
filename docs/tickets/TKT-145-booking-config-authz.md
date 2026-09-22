@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** backend, security, design
-- **Status:** open (handoff: TKT-142 done)
+- **Status:** done (supervisor close-out 2026-09-23: 4/4 ACs checked with evidence, commit `67aa0ca`; enforcement tracked in TKT-152)
 - **Responsible agent:** backend-auth
 - **Created:** 2026-09-22
 - **Linked sessions:** `docs/sessions/2026-09-22.md`
