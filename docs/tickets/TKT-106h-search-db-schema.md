@@ -50,24 +50,41 @@ CREATE INDEX provider_embeddings_similarity_idx ON provider_embeddings USING hns
 
 Note: The `embedding` column uses `VECTOR` type from `pgvector`. The dimension (384) matches `all-MiniLM-L6-v2` output. The `model_version` is part of the cache key (per `search-pipeline.md` Stage 2).
 
-**Per-tenant availability/schedule (`availability_blocks` equivalent):**
+**Per-tenant availability/schedule (block-based recurring, per ADR-007 §1/§7 — reshaped 2026-09-22):**
 
 ```
 CREATE TABLE IF NOT EXISTS availability_blocks (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  provider_id UUID NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
-  start_time TIMESTAMP WITH TIME ZONE NOT NULL,
-  end_time TIMESTAMP WITH TIME ZONE NOT NULL,
-  slot_duration_minutes INTEGER DEFAULT 60,
-  is_available BOOLEAN DEFAULT TRUE,
-  tenant_scope UUID NOT NULL,
-  created_at TIMESTAMP DEFAULT now()
+  provider_id TEXT NOT NULL,
+  org_id TEXT NOT NULL,
+  day_of_week SMALLINT NOT NULL CHECK (day_of_week BETWEEN 0 AND 6),
+  start_local TIME NOT NULL,
+  end_local TIME NOT NULL,
+  CHECK (end_local > start_local),
+  timezone TEXT NOT NULL,
+  buffer_minutes INTEGER NOT NULL DEFAULT 0 CHECK (buffer_minutes >= 0),
+  is_active BOOLEAN NOT NULL DEFAULT true,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX availability_provider_time_idx ON availability_blocks(provider_id, start_time, end_time);
-CREATE INDEX availability_tenant_idx ON availability_blocks(tenant_scope);
+CREATE INDEX availability_blocks_provider_active_idx ON availability_blocks (provider_id, is_active);
+
+CREATE TABLE IF NOT EXISTS availability_overrides (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  provider_id TEXT NOT NULL,
+  start_date DATE NOT NULL,
+  end_date DATE NOT NULL,
+  start_local TIME NULL,
+  end_local TIME NULL,
+  timezone TEXT NOT NULL,
+  is_blocking BOOLEAN NOT NULL DEFAULT true,
+  reason TEXT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX availability_overrides_provider_dates_idx ON availability_overrides (provider_id, start_date, end_date);
 ```
 
-Note: This schema supports the slot-matching logic (Stage 5 of the pipeline, owned by G runtime). The `provider_id` references the provider table (from `TKT-049` / `tenancy-data.md`). The time-window overlap logic operates on `(start_time, end_time)` ranges.
+Notes (direction 2026-09-22, supervisor-authorized reshape of this draft): recurring-block write model per ADR-007 (providers think in weekly patterns; slots generated at query time, never stored). `provider_id TEXT` matches existing repo bookings/provider refs (UUID migration = PK-type sweep, separate ticket). No `tenant_scope` column — schema is the boundary (tables live in `tenant_<slug>`). `start_local/end_local NULL` = full-day override (ADR-007 §7 `NOT NULL` is a known inconsistency; NULL wins). `reason` free TEXT, never exposed to consumers. Phase-0 slot matching is time-window overlap only (no semantic/ANN input); `slot_duration_minutes` lives in `provider_settings` (typed table, separate slice), not here.
 
 **Schema references (no new DDL needed, just references):**
 
@@ -85,8 +102,8 @@ Note: This schema supports the slot-matching logic (Stage 5 of the pipeline, own
 CREATE SCHEMA IF NOT EXISTS tenant_template;  -- reference schema
 CREATE INDEX IF NOT EXISTS provider_embeddings_tenant_idx ON provider_embeddings(tenant_scope);
 CREATE INDEX IF NOT EXISTS provider_embeddings_similarity_idx ON provider_embeddings USING hnsw(embedding vector_cosine_ops);
-CREATE INDEX IF NOT EXISTS availability_provider_time_idx ON availability_blocks(provider_id, start_time, end_time);
-CREATE INDEX IF NOT EXISTS availability_tenant_idx ON availability_blocks(tenant_scope);
+CREATE INDEX IF NOT EXISTS availability_blocks_provider_active_idx ON availability_blocks(provider_id, is_active);
+CREATE INDEX IF NOT EXISTS availability_overrides_provider_dates_idx ON availability_overrides(provider_id, start_date, end_date);
 ```
 
 Note: Migration uses `IF NOT EXISTS` for idempotency; empty schemas fill on next run.
@@ -101,7 +118,7 @@ Note: Migration uses `IF NOT EXISTS` for idempotency; empty schemas fill on next
 **Idempotency verification:**
 
 - `SELECT table_name FROM information_schema.tables WHERE table_schema LIKE 'tenant_%'` — confirms tables exist in tenant schema
-- `SELECT count(*) FROM public.providers` — confirms no drift (provider tables stay in public, search/availability tables live in tenant schema per design decision)
+- No `public.providers` table exists or is created (providers are tenant-scoped `tenant_<slug>.providers`); provision run creates zero new `public.*` tables (no drift)
 - Re-run `migrate` produces zero new tables (idempotency)
 
 ## Schema isolation verification
@@ -112,10 +129,10 @@ Note: Migration uses `IF NOT EXISTS` for idempotency; empty schemas fill on next
 
 - `SELECT table_name FROM information_schema.tables WHERE table_schema = 'tenant_<slug>'` — confirms search/availability tables in correct schema
 - `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'` — confirms no search/availability tables leaked to public
-- `SELECT count(*) FROM public.providers` — provider reference table stays in public (as per design — providers are shared across tenants, only visibility is tenant-scoped via `provider.tenant_visibility`)
+- Providers are tenant-scoped (`tenant_<slug>.providers`); no shared provider table, no `tenant_visibility` predicate (retired with the shared-providers assumption)
 - `SELECT n_live_tup FROM pg_stat_user_tables WHERE schemaname = 'tenant_<slug>'` — confirms tables are live
 
-**Note:** Provider embeddings are stored in the tenant schema (`provider_embeddings` in `tenant_<slug>`). This ensures no cross-tenant bleed: a query with `tenant_id = T1` only searches `T1`'s embeddings. Provider descriptions (the source text for embeddings) are authored by providers and stored in `public.providers` — the embeddings derived from them are tenant-scoped in the index.
+**Note:** Provider embeddings are stored in the tenant schema (`provider_embeddings` in `tenant_<slug>`). This ensures no cross-tenant bleed. Provider descriptions (the source text for embeddings) are authored by providers and stored in `tenant_<slug>.providers` — the embeddings derived from them are tenant-scoped in the same schema.
 
 ## References to existing DB infrastructure
 
@@ -134,9 +151,9 @@ Note: Migration uses `IF NOT EXISTS` for idempotency; empty schemas fill on next
 - [ ] `NewTenantDB` updated: `search_path` pinned to `tenant_<slug>, public`; `*bun.DB` backed by `pgxpool.Pool`
 - [ ] `EnsureTenantSchema` calls new table DDL; empty schemas converge; re-runs no-op
 - [ ] Index `provider_embeddings_similarity_idx` (HNSW, `vector_cosine_ops`) verified via `\d+` or `pg_indexes`
-- [ ] Index `availability_provider_time_idx` verified
+- [ ] Indexes `availability_blocks_provider_active_idx` + `availability_overrides_provider_dates_idx` verified
 - [ ] `pgx.ParseConfig` + `RuntimeParams["search_path"]` + `stdlib.GetConnector` verified; zero `public.` drift on query
-- [ ] Idempotency verified: `CREATE ... IF NOT EXISTS` no-op on re-run; scratch DB test: `public.providers` stays empty (or unchanged), `tenant_itest*` tables present
+- [ ] Idempotency verified: `CREATE ... IF NOT EXISTS` no-op on re-run; scratch DB test: zero new `public.*` tables, `tenant_itest*` tables present
 - [ ] `go test ./internal/provision/` + `go test ./internal/models/` green; `go vet` clean; prettier clean
 - [ ] Cross-references resolve: `search-pipeline.md` Stage 2-3, `tech-stacks.md` (pgvector, AGE, Bun ORM), `tenancy-data.md`, `marketplace-settlement-model.md`, `TKT-049`, `TKT-026`, `TKT-090`
 
@@ -163,3 +180,9 @@ Note: Migration uses `IF NOT EXISTS` for idempotency; empty schemas fill on next
 - **Schema drift** — `ProviderEmbeddings` (table + HNSW index) and `AvailabilityBlocks` (table + B-tree index) must stay in sync with model updates (embedding dimension changes, rubric axis additions). The `model_version` column supports tracking, but re-indexing cadence is deferred.
 - **Graph schema** — `Apache AGE` named graph schema (`tenancy-data.md`) is consumed but not redesigned here. The graph schema design is deferred to ADR / `TKT-049` / `tenancy-data.md` amendments.
 - **Workspace is dirty with other slices' work; stage only owned files.**
+
+## Decision log
+
+| Date       | Decision                                                                                                                                                            | Reasoning                                                                                                                                                                                                                                                                                                                                                                          | Alternatives rejected                                                                                                                                  |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 2026-09-22 | Reshape availability to ADR-007 recurring blocks; drop `tenant_scope`; `provider_id TEXT`; add `availability_overrides`; retire shared-providers verification lines | Supervisor-authorized reshape of this draft: blocks match provider mental model + ADR-007 write model; `tenant_scope` violates schema isolation; TEXT matches existing repo refs (UUID migration = PK-type sweep, separate ticket); overrides needed for full-day/blocking exceptions; shared-providers lines contradicted repo reality (tenant-scoped providers, no public table) | Instant-range shape (rejected: wrong mental model + isolation violation); keeping shared-providers lines (rejected: assert the opposite of the schema) |
