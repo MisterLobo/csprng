@@ -7,7 +7,7 @@
 - **Created:** 2026-09-23
 - **Linked sessions:** `docs/sessions/2026-09-23.md`
 - **Linked ADRs:** [ADR-007 booking/scheduling engine](../adr/ADR-007-booking-scheduling-engine.md) (incl. 2026-09-22 audit appendix A1–A6)
-- **Linked tickets:** TKT-050 (provider journey), TKT-051 (client journey), TKT-107/108 (e2e harness), engine lane TKT-142–TKT-154
+- **Linked tickets:** TKT-050 (provider journey), TKT-051 (client journey), TKT-107/108 (e2e harness), engine lane TKT-142–TKT-154; visual precedent: TKT-044 (onboarding mockups), TKT-096 (front-door mockups), TKT-092 (admin/ops console mockups) — behavior specified here, visuals live there (a dedicated booking-mockups ticket may follow as TKT-155e)
 
 ## Goal
 
