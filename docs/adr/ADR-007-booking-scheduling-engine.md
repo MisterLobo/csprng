@@ -6,7 +6,7 @@
 
 ## Context
 
-The CSPRNG platform is B2B2C: B1 platform operators host B2 service providers (tutors, recruiters, coaches, counselors) who offer time-slotted services to C consumers. Each booking requires:
+The CSPRNG platform is B2B2C: B1 platform operators host B2 service providers (tutors, recruiters, coaches, counselors) who offer time-slotted services to C consumers. [Actor wording superseded by ADR-025 §1: B2 = tenant, providers/consumers are C-side.] Each booking requires:
 
 - Provider availability definition (recurring patterns, ad-hoc blocks)
 - Slot selection with double-booking prevention
