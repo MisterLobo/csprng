@@ -10,7 +10,7 @@ The CSPRNG platform is B2B2C: B1 platform operators host B2 service providers (t
 
 - Provider availability definition (recurring patterns, ad-hoc blocks)
 - Slot selection with double-booking prevention
-- Deposit collection before confirmation (Kill Bill integration)
+- Deposit collection before confirmation (Stripe integration)
 - Long-running state management with configurable timeouts
 - Cancellation with tiered refund policy
 - Idempotent operations throughout (consumer double-click safety)
@@ -167,12 +167,12 @@ availability_override
 | From        | To           | Trigger                                              | Actions                                                                |
 | ----------- | ------------ | ---------------------------------------------------- | ---------------------------------------------------------------------- |
 | `PENDING`   | `EXPIRED`    | 2-hour Temporal timer fires                          | Release slot hold; emit `BookingExpired` event                         |
-| `PENDING`   | `HELD`       | Kill Bill payment webhook: `charge.succeeded`        | Record payment; start 48h confirmation timer                           |
+| `PENDING`   | `HELD`       | Stripe payment webhook: `charge.succeeded`           | Record payment; start 48h confirmation timer                           |
 | `PENDING`   | `CANCELLED`  | Consumer explicitly cancels before payment           | None (slot was soft-locked only)                                       |
 | `EXPIRED`   | — (terminal) | —                                                    | —                                                                      |
 | `HELD`      | `CONFIRMED`  | Provider approves via API                            | Cancel confirmation timer; schedule reminders; emit `BookingConfirmed` |
-| `HELD`      | `RELEASED`   | Provider rejects via API                             | Full refund via Kill Bill; emit `BookingReleased`                      |
-| `HELD`      | `EXPIRED`    | 48-hour confirmation timer fires                     | Full refund via Kill Bill; emit `BookingExpired`                       |
+| `HELD`      | `RELEASED`   | Provider rejects via API                             | Full refund via Stripe; emit `BookingReleased`                         |
+| `HELD`      | `EXPIRED`    | 48-hour confirmation timer fires                     | Full refund via Stripe; emit `BookingExpired`                          |
 | `CONFIRMED` | `COMPLETED`  | Both parties join session or provider marks attended | Emit `BookingCompleted`                                                |
 | `CONFIRMED` | `NO_SHOW`    | Session end time passed + no attendance record       | Assess refund policy; emit `NoShowRecorded`                            |
 | `CONFIRMED` | `CANCELLED`  | Cancellation request; refund assessed                | Full or partial refund per policy; emit `BookingCancelled`             |
@@ -320,7 +320,7 @@ func BookingCancellationWorkflow(ctx workflow.Context, req BookingCancelRequest)
     // Step 2: Calculate refund amount based on cancellation policy
     refundAmount, fullRefund := calculateRefund(booking, req.CancelledBy) // actor: consumer | provider
 
-    // Step 3: If refund > 0, process refund via Kill Bill
+    // Step 3: If refund > 0, process refund via Stripe
     var refundRecord *Payment
     if refundAmount > 0 {
         refundRecord, err = processRefund(ctx, RefundRequest{
@@ -566,17 +566,17 @@ ALTER TABLE tenant_t9f3k.bookings ADD CONSTRAINT bookings_idempotency_key_unique
 
 #### 6.2 Payment Idempotency
 
-Kill Bill payments are idempotent at the payment processor level. The platform passes:
+Stripe payments are idempotent at the payment processor level. The platform passes:
 
 ```
-Kill Bill: {
+Stripe: {
   "idempotency_key": "booking:{booking_id}:payment:{payment_sequence}",
   "amount": 50.00,
   "currency": "USD"
 }
 ```
 
-If the Kill Bill webhook fires twice (network retry), Kill Bill returns the original charge, not a new one.
+If the Stripe webhook fires twice (network retry), Stripe returns the original charge, not a new one.
 
 #### 6.3 Temporal Workflow Idempotency
 
@@ -811,6 +811,13 @@ decision. Follow-ups: TKT-142..TKT-148.
   illustrative only and must not embed user refs.
 - Workflow IDs use the opaque `tid`, never the tenant slug; no PII in keys or IDs.
 - Rejected: human-readable keys embedding emails/user-ids (leak via logs and workflow histories).
+
+### A7. Session scope: built for 1-1, seamed for multi-party (multi-party deferred)
+
+- Engine behavior, money movement, crypto, and UX target one provider and one consumer (product scope per `read.txt`: live 1-1 sessions). Multi-party (group classes, cohorts, open houses, webinars) is deferred — no group payment splits, multi-party consent ceremonies, DHKE-combine recording, or group waitlists in this design.
+- Seams (land via TKT-157 before flow code): participants as a 1-N association (N=1 enforced), capacity on blocks defaulting 1, per-peer attendance/audit. No scalar assumptions in new queries.
+- Trigger: the first group-vertical ticket with a real motion, plus a `read.txt` scope-sentence amendment (multi-party rewrites the product definition and ships only deliberately).
+- Rejected: building group scheduling speculatively (concurrency-plus-money is the worst place for speculative complexity); scalar 1-1 schema with no seams (guarantees a rewrite later).
 
 ### Ruled outstanding (not applied here)
 
