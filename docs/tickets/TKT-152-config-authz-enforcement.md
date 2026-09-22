@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** backend, security
-- **Status:** draft
+- **Status:** open (handoff: TKT-145 done)
 - **Responsible agent:** backend-auth
 - **Created:** 2026-09-22
 - **Depends on:** TKT-145 (design: writer matrix + reason readers + allowlist, which needs TKT-142)

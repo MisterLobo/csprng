@@ -159,7 +159,7 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-149](TKT-149-availability-ddl-build.md)             | Availability DDL build (migration SQL + model sync)                         | feature  | database, backend                | draft       |
 | [TKT-150](TKT-150-audit-emitter-wiring.md)               | Audit emitter wiring (TKT-126 sink + tests)                                 | feature  | backend, security                | draft       |
 | [TKT-151](TKT-151-notification-transport-build.md)       | Notification transport build (sender + fail-closed + unlinkability)         | feature  | backend, security                | draft       |
-| [TKT-152](TKT-152-config-authz-enforcement.md)           | Config authZ enforcement (enforcement + negative tests)                     | feature  | backend, security                | draft       |
+| [TKT-152](TKT-152-config-authz-enforcement.md)           | Config authZ enforcement (enforcement + negative tests)                     | feature  | backend, security                | open        |
 | [TKT-153](TKT-153-query-hardening-build.md)              | Query hardening build (rate-limit + caps + export refusal)                  | feature  | backend, security                | draft       |
 | [TKT-154](TKT-154-pk-sweep-execution.md)                 | PK sweep execution (type changes + model≡SQL gate)                          | patch    | database, backend                | draft       |
 | [TKT-155](TKT-155-client-surface.md)                     | Client surface for the scheduling engine (parent)                           | feature  | frontend                         | draft       |
