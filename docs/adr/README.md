@@ -26,6 +26,9 @@ Tags use the shared area vocabulary (`backend`, `frontend`, `database`, `devops`
 | ADR-016 | Delegated authorization for background AI services outside authenticated contexts                                   | backend, security, ai             | draft    |
 | ADR-017 | Auth constructions — OPAQUE, JWT profile, passkeys, migration gates                                                 | security, crypto, backend         | draft    |
 | ADR-018 | Discovery search pipeline architecture (client-side AI, structured envelope, sequential stages, 5-second threshold) | architecture, docs, backend       | accepted |
+| ADR-019 | Server-side semantic retrieval (pgvector ANN, embedding model, index construction)                                  | architecture, backend, security   | accepted |
+| ADR-020 | Client-side STT as WASM parser input                                                                                | architecture, frontend, security  | draft    |
+| ADR-021 | Encrypted query text transport via ephemeral DHKE                                                                   | architecture, backend, security   | draft    |
 | ADR-022 | WebRTC SFU + signaling: mediasoup-rust, coturn, co-located WS, Temporal lifecycle                                   | architecture, backend, security   | draft    |
 | ADR-023 | Service-level Valkey caching layer                                                                                  | backend, database, infrastructure | draft    |
 | ADR-024 | Audit trail architecture — per-tenant storage with JetStream cross-tenant mirroring                                 | backend, security, architecture   | accepted |
