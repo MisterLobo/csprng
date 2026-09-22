@@ -1,0 +1,28 @@
+[
+  {
+    "id": "ovr_001",
+    "provider_id": "P1",
+    "start_date": "2026-10-05",
+    "end_date": "2026-10-09",
+    "start_local": null,
+    "end_local": null,
+    "timezone": "Asia/Singapore",
+    "is_blocking": true,
+    "slot": {
+      "date": "2026-10-06",
+      "start_local": "09:00",
+      "end_local": "17:00",
+      "available": true
+    }
+  },
+  {
+    "id": "blk_014",
+    "provider_id": "P1",
+    "day_of_week": 1,
+    "start_local": "09:00",
+    "end_local": "17:00",
+    "timezone": "Asia/Singapore",
+    "buffer_minutes": 10,
+    "is_active": true
+  }
+]

@@ -1,0 +1,11 @@
+{
+  "id": "ovr_001",
+  "provider_id": "P1",
+  "start_date": "2026-10-05",
+  "end_date": "2026-10-09",
+  "start_local": null,
+  "end_local": null,
+  "timezone": "Asia/Singapore",
+  "is_blocking": true,
+  "reason": "Annual leave — clinic closed for Deepavali week."
+}
