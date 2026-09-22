@@ -2,6 +2,10 @@
 
 > **Source of truth.** This document is the canonical migration policy for the CSPRNG platform. All agents must follow these rules. When practice diverges, update this doc first.
 
+## 0. Scope
+
+This policy binds every ticket that adds new tables or modifies existing schema: new tables, new columns, altered constraints/indexes/defaults, new RLS policies, seed/backfill writes that change stored shape. If a ticket's diff touches `apps/core/internal/models/`, `apps/core/migrations/`, or tenant-schema DDL in any form, the Go-first chain (§1) is mandatory and the ticket's ACs must cite it (TKT-149 is the reference example). Pure read/query tickets with no schema change are out of scope (they still follow the pgx + Bun split, §4).
+
 ## 1. Go-first migration policy
 
 All schema changes start as Go Bun model structs, never as raw SQL.
