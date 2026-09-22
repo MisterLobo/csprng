@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** database, backend, design
-- **Status:** open
+- **Status:** done (supervisor close-out 2026-09-23: 4/4 ACs checked with evidence, commit `324bf65`; timeout-default ruling explicitly carved out as pending business for TKT-149)
 - **Responsible agent:** database-lead
 - **Created:** 2026-09-22
 - **Linked sessions:** `docs/sessions/2026-09-22.md`
