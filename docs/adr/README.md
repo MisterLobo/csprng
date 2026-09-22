@@ -32,7 +32,7 @@ Tags use the shared area vocabulary (`backend`, `frontend`, `database`, `devops`
 | ADR-022 | WebRTC SFU + signaling: mediasoup-rust, coturn, co-located WS, Temporal lifecycle                                   | architecture, backend, security   | draft    |
 | ADR-023 | Service-level Valkey caching layer                                                                                  | backend, database, infrastructure | draft    |
 | ADR-024 | Audit trail architecture — per-tenant storage with JetStream cross-tenant mirroring                                 | backend, security, architecture   | accepted |
-| ADR-025 | Tenant-isolated identity — shared B1/B2 operators, per-tenant C-side, unlinkability                                 | architecture, security, backend   | draft    |
+| ADR-025 | Tenant-isolated identity — shared B1 vendor, per-tenant B2/C-side, unlinkability                                    | architecture, security, backend   | draft    |
 | ADR-026 | Recording key hierarchy — CRK, SRK, recDEK, DHKE, cross-device portability                                          | security, crypto, architecture    | draft    |
 
 Note (ADR-002 file): present as `ADR-002-temporal-workflows.md`; no missing-file gap.
