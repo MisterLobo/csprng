@@ -24,11 +24,11 @@ This ADR is consistent with ADR-001 (E2EE scope, L1–L4 hierarchy, non-unwrap r
 
 ### 1. Hybrid identity scope
 
-Shared identity is retained for B1 platform admins and B2 org staff. Cross-tenant operation (B1) and org-internal operation (B2) are their job functions; isolating operator logins per tenant would multiply credentials for zero threat-model gain. B2 staff joining a second org do so invite-only: the existing `AcceptInvitation` door binds the second-org membership to the shared B2 identity (decided 2026-09-22) — no per-org enrollment, no new credential.
+Shared identity is retained for B1 platform admins and ops only — cross-tenant operation is their job function, and isolating operator logins per tenant would multiply credentials for zero threat-model gain. B2 staff enroll per tenant like C-side, distinguished solely by door: invite-only (B1-issued), never self-serve registration. A B2 admin joining a second org accepts a second invite and enrolls a second tenant-scoped identity — the existing `AcceptInvitation` door branched by audience at accept time (decided 2026-09-22). No B2 identity is shared across tenants; the door, not the scope, is what differs from C-side.
 
 Per-tenant isolated identity applies to C-side marketplace participants (providers, consumers, independents). Each tenancy is a separate enrollment with its own identity row, its own credential, and its own `sub`. No `users` rows are shared across tenants for C-side participants.
 
-Reasoning: identity scope follows trust function. Operators administer across tenants (B1) or inside their org (B2), so sharing is their job requirement. Marketplace participants transact within tenants that distrust each other, so sharing is pure exposure: one compromised credential rules all tenancies, and the attach path — the only authentication ceremony under sharing — has no gate on the consumer self-serve door.
+Reasoning: identity scope follows trust function. Operators administer across tenants, so sharing is their job requirement; B2 admins are admitted per tenant by tenant authority (invite), so their scope follows the admitting tenant like C-side. Marketplace participants transact within tenants that distrust each other, so sharing is pure exposure: one compromised credential rules all tenancies, and the attach path — the only authentication ceremony under sharing — has no gate on the consumer self-serve door.
 
 ### 2. Observational unlinkability (C-side property)
 
@@ -44,14 +44,22 @@ Reasoning: the invitation primitive is an admin grant (someone with authority ad
 
 ### 4. Enrollment rule (consequence of the above)
 
-Registration succeeds in every tenant the participant joins. There is no cross-tenant "user already exists" state for C-side identity. Reuse of the same email across tenants yields distinct isolated identities, each with its own credential lifecycle (compromise, rotation, recovery in one tenant does not affect the other) and its own offboard/erasure (removing the participant from one tenant leaves the others intact). Login routes by audience to the correct regime (operator shared vs participant isolated) with no cross-regime confusion.
+Registration succeeds in every tenant the participant joins. There is no cross-tenant "user already exists" state for C-side identity. Reuse of the same email across tenants yields distinct isolated identities, each with its own credential lifecycle (compromise, rotation, recovery in one tenant does not affect the other) and its own offboard/erasure (removing the participant from one tenant leaves the others intact). Login routes by audience to the correct regime (operator shared vs participant isolated) with no cross-regime confusion. Password reuse across a human's tenancies remains their behavior, not structure: identical passwords weaken containment by choice, and the server cannot warn without building the shared-password oracle linkage forbids (UX nudge permitted, enforcement forbidden).
+
+### 5. Provisioning lifecycle (no identity migration)
+
+During the tenant journey the future B2 admin is email-only: an invitation row, no `users` row, no credential. Journey state must never require the invitee's identity to exist — it keys on the invitation/email or the journey credential (any `user_id NOT NULL` on journey-adjacent writes violates this rule). Provisioning creates the tenant with its identity tables; at accept time enrollment materializes identity directly in-regime (shared row for B1/ops where applicable, tenant row otherwise). No identity crosses the provisioning boundary because none exists before it — there is no migration step, no provisional identity to demolish, no shared remnant.
+
+### 6. Shared anchor doctrine
+
+`public.users` is a routing table for tenant-scoped identity, holding only `{email_lookup, encrypted_email}` — the columns TKT-128 already built, repurposed with a job description: route on blind-index exact-match (equality only, no plaintext), decrypt via L3 `pii-email` at the SMTP send call only (TKT-128 owns that call site, including invite sends from anchor rows), exact-match reads, no listing or enumeration surface, and it must never accrete profile/verifier/`sub` columns (enforced by a schema test that fails if the anchor gains one). Residuals, named: B1/operators with anchor access can map email→tenancies (trust assumption of the operator role, not a product-surface leak — unlinkability binds product surfaces and the holder's own observability).
 
 ## Alternatives Rejected
 
 | Alternative                                                         | Reason Rejected                                                                                                                                                                      |
 | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Share-everyone status quo (one identity row, N memberships for all) | Provides no per-tenant compromise containment, no per-tenant ceremony on the consumer door, and no unlinkability; leaves the consumer second-tenant join unrepresentable.            |
-| Isolate-everyone including B1/B2 operators                          | Multiplies operator logins per tenant for zero threat-model gain, since cross-tenant/org operation is the operator job function.                                                     |
+| Isolate B1/ops per tenant                                           | Multiplies operator logins per tenant for zero threat-model gain, since cross-tenant operation is the operator job function.                                                         |
 | Third-door authenticated self-join under shared identity            | Keeps the single shared credential so it cannot satisfy the containment and ceremony properties above, and repairs only the join cell while preserving the shared-identity exposure. |
 
 ## Consequences
@@ -63,15 +71,16 @@ What this decision requires (slices owned by implementation tickets after accept
 - TKT-102 cross-attach rule re-scoped: the deny no longer applies across tenants for C-side enrollment; each tenant enrolls independently.
 - TKT-125 client key material (CRK) resolved per (person, tenant) for C-side, consistent with ADR-001 layering and the non-unwrap rule.
 - TKT-051 second-tenant booking journey becomes representable via the registration door in each tenant.
-- Login audience routing: operator regime (shared) vs participant regime (isolated), with no cross-regime confusion.
+- Login audience routing: operator regime (shared), B2 invite-anchored regime, C-side channel regime — with no cross-regime confusion.
 - Per-tenant re-scoping of OPAQUE verifier records, blind-index records, and audit actor identity (all currently shared-identity-linked).
 - Migration of existing shared identity rows into per-(person, tenant) identities, including any existing multi-tenant memberships in dev/prod data.
+- `AcceptInvitation` branches by audience at accept time (shared-row creation only for B1/ops; tenant-row creation otherwise); journey code must never require the invitee's `users` row (email-only until accept).
 
 What is forbidden by this decision: reintroducing a cross-tenant "user already exists" denial for C-side enrollment; adding a consumer-invite step as a join workaround; reusing one credential or `sub` across C-side tenancies; any login, reset, error, email, or switcher surface that reveals cross-tenant linkage.
 
 ## Deferred / OPEN (not decided here)
 
-- Login disambiguation for reused emails across tenants (which tenancy a bare login lands in).
+- Login start points per audience: DECIDED 2026-09-22 — B2 login may start global (anchor-routed to tenant identities); C-side login starts at the tenant channel (email + tenant context, no global lookup).
 - N-credential UX: password management, per-tenant recovery kits, per-tenant reset burden vs containment gain.
 - Support and debugging correlator ruling: operating without a cross-tenant correlator, since reintroducing one reintroduces linkage.
 - Blind-index tag semantics under per-tenant scoping (per-tenant unique index move already aligns; confirmation owned by slices).
