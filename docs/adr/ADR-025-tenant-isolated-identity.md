@@ -24,7 +24,7 @@ This ADR is consistent with ADR-001 (E2EE scope, L1–L4 hierarchy, non-unwrap r
 
 ### 1. Hybrid identity scope
 
-Shared identity is retained for B1 platform admins and B2 org staff. Cross-tenant operation (B1) and org-internal operation (B2) are their job functions; isolating operator logins per tenant would multiply credentials for zero threat-model gain.
+Shared identity is retained for B1 platform admins and B2 org staff. Cross-tenant operation (B1) and org-internal operation (B2) are their job functions; isolating operator logins per tenant would multiply credentials for zero threat-model gain. B2 staff joining a second org do so invite-only: the existing `AcceptInvitation` door binds the second-org membership to the shared B2 identity (decided 2026-09-22) — no per-org enrollment, no new credential.
 
 Per-tenant isolated identity applies to C-side marketplace participants (providers, consumers, independents). Each tenancy is a separate enrollment with its own identity row, its own credential, and its own `sub`. No `users` rows are shared across tenants for C-side participants.
 
@@ -71,7 +71,6 @@ What is forbidden by this decision: reintroducing a cross-tenant "user already e
 
 ## Deferred / OPEN (not decided here)
 
-- B2 staff working across two orgs: shared org identity or per-org enrollment like C-side.
 - Login disambiguation for reused emails across tenants (which tenancy a bare login lands in).
 - N-credential UX: password management, per-tenant recovery kits, per-tenant reset burden vs containment gain.
 - Support and debugging correlator ruling: operating without a cross-tenant correlator, since reintroducing one reintroduces linkage.
