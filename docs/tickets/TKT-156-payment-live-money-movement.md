@@ -1,0 +1,63 @@
+# Ticket: Live money movement on Stripe (parent)
+
+- **Type:** feature
+- **Tags:** backend, security
+- **Status:** draft
+- **Responsible agent:** backend-lead
+- **Created:** 2026-09-23
+- **Depends on:** `docs/adr/ADR-008-payment-provider.md` (provider decision: Stripe-only)
+- **Linked sessions:** `docs/sessions/2026-09-23.md`
+
+## Goal
+
+Live money movement on Stripe with a safe stub-to-live path: deposits authorize/capture via `PaymentIntent` manual capture, refunds/disputes/payouts execute against Stripe testmode-then-live, and the deterministic dev-fake used during build is fully decommissioned before prod handles real funds. Done = all three phase children closed.
+
+## Background / context
+
+- Provider decision is settled: ADR-008 (Stripe ONLY; Paddle/Lightning/Kill Bill rejected). This group implements it.
+- Settlement expectations: `docs/architecture/marketplace-settlement-model.md` (manual-capture deposit at HELD, 48h post-COMPLETED payout hold, net settlement, per-tenant schemas).
+- Webhook/transition rules: ADR-007 §2.3 + 2026-09-22 audit appendix A1 (PaymentIntent events, verify-before-mutate, amount assertion), A6 + §6.2 (opaque idempotency keys, never PII).
+- Stub boundary being replaced: TKT-125 Phase 0 ships the booking state machine (PENDING → HELD → CONFIRMED) with a deposit-step stub — no real funds move. This group owns everything from that stub boundary outward.
+- Schema rule: any new tables (e.g. webhook event-dedup) honor `docs/architecture/migration-policy.md` Go-first chain (Bun model → register → `migrate diff` SQL → model + SQL in the same commit).
+
+## Scope
+
+- In scope:
+  - Phase map below (a → b → c, strictly sequenced).
+  - Contract-first integration: port, dev-fake, Stripe adapter, cutover.
+- Out of scope / non-goals:
+  - Subscription billing cycles, tax/FX rules (deferred per settlement-model §8; Stripe-dashboard-level only if trivially needed for provider onboarding).
+  - Booking-state-machine changes (ADR-007/TKT-125 own the machine; this group only drives its payment edges).
+  - Frontend checkout UX (separate surface work).
+
+## Plan
+
+1. **Phase a (TKT-156a)** — payment port + deterministic dev-fake; contract suite green against the fake; no live credentials anywhere.
+2. **Phase b (TKT-156b)** — Stripe adapter live behind the port; live-testmode creds in staging; webhook endpoint + dedup table; contract suite green against BOTH implementations.
+3. **Phase c (TKT-156c)** — cutover + decommission: secrets rotated in, stub deleted, prod refuses to boot without live config, first live transaction verified with rollback plan.
+4. Parent closes only when 156a + 156b + 156c are all `done` (decomposition rule).
+
+## Decision log (reasoning required)
+
+| Date       | Decision | Reasoning | Alternatives rejected (and why) |
+| ---------- | -------- | --------- | ------------------------------- |
+| 2026-09-23 | Port-before-adapter, three strict phases (a→b→c) | Booking flows must be buildable/testable with zero live credentials (PCI + leak risk); the contract suite is the only artifact both implementations share, so it gates every phase transition | Direct-to-Stripe build (rejected: live keys in dev, untestable timers, no rollback story) |
+| 2026-09-23 | Stripe-only inherits ADR-008; no provider abstraction for multi-provider futures | ADR-008 already rejected all alternatives; a generic multi-provider port invites speculative design | Provider-agnostic billing interface (rejected: speculative generality against a settled ADR) |
+| 2026-09-23 | Cutover must be announced, monitored, reversible — never silent | First-live-funds is the highest-blast-radius event in this group; silent flips hide failures until reconciliation | Silent config flip (rejected: undetectable partial failure, no rollback trigger) |
+
+## Acceptance criteria
+
+- [ ] TKT-156a `done` (port + dev-fake + contract suite, no live creds).
+- [ ] TKT-156b `done` (Stripe adapter live in staging-testmode, webhook dedup, contract suite green on both).
+- [ ] TKT-156c `done` (stub decommissioned, prod boot-gated, first live transaction verified + rollback exercised or documented).
+- [ ] No phase started before its predecessor's ACs were met (sequencing audit in child decision logs).
+
+## Verification
+
+<Ticket-group only: `git show --stat` of the draft commit; per-phase evidence lives in children.>
+
+## Risks / open questions
+
+- Stripe connected-account model per provider (Transfer vs Payout) — settlement-model §12 open item 1; must be resolved inside 156b, blocks payout wiring.
+- Batch settlement window + dispute-hold rule (§12 items 2, 6) — 156b scope; if unresolved, payouts ship held-by-default.
+- Test-clock availability in Stripe testmode determines how much timer-travel the contract suite can assert live vs fake-only.

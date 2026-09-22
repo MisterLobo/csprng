@@ -167,3 +167,7 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-155b](TKT-155b-consumer-booking-ux.md)              | Consumer booking UX (client surface 155b)                                   | feature  | frontend                         | draft       |
 | [TKT-155c](TKT-155c-client-contracts.md)                 | Client contracts — idempotency + timezone discipline (155c, shared)         | feature  | frontend, security               | draft       |
 | [TKT-155d](TKT-155d-notifications-e2e.md)                | Notifications display + booking e2e (client surface 155d)                   | feature  | frontend, testing                | draft       |
+| [TKT-156](TKT-156-payment-live-money-movement.md)        | Live money movement on Stripe (parent)                                      | feature  | backend, security                | draft       |
+| [TKT-156a](TKT-156a-payment-port-devfake.md)             | Payment port + deterministic dev-fake                                       | feature  | backend, security                | draft       |
+| [TKT-156b](TKT-156b-stripe-adapter-live.md)              | Stripe adapter live (testmode)                                              | feature  | backend, security                | draft       |
+| [TKT-156c](TKT-156c-cutover-decommission.md)             | Payments cutover + dev-fake decommission                                    | feature  | backend, devops                  | draft       |
