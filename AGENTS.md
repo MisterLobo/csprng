@@ -104,6 +104,7 @@ Otherwise, the Supervisor **delegates** to the appropriate specialized agent.
 ## Ticket-first workflow (all agents must follow)
 
 - **Ticket first:** before starting work, check `docs/tickets/` for an existing ticket. If the task is a new feature, long-running, needs more research, has broad scope, or is a patch / bug fix / documentation change, a ticket MUST exist first — create one from `docs/tickets/TEMPLATE.md` (filename: `TKT-NNN-<short-slug>.md`, NNN = zero-padded ticket number, e.g. `TKT-004-crypto-layers-doc.md`) if none does.
+- **Migration policy first:** before starting work on any ticket, read `docs/architecture/migration-policy.md`. If the ticket touches schema, models, or migrations, its Go-first rules are binding (Bun models → register in `PublicModels()`/`TenantModels()` → `migrate diff` SQL → model + SQL in the same commit; never hand-written SQL for dev; RLS policies in Go).
 - **Ticket quality:** tickets must be detailed. The responsible agent must record every material decision in the ticket's Decision log WITH the reasoning behind it — a decision without reasoning is incomplete.
 - **Exceptions (no ticket needed):** only when the user instructs the Supervisor directly to just do it, or the task is so trivial (single small edit, no research, no scope questions) that a ticket adds nothing.
 - **Ticket index ownership:** the PM agent owns `docs/tickets/README.md` — maintains accuracy, statuses, and sequencing. The index is updated whenever a ticket opens, changes status, or closes.

@@ -21,6 +21,7 @@ Core operating principles and forbidden rules for all agents.
 ### All Agents
 
 - Ticket-first: always check `docs/tickets/` before starting work
+- Migration policy: read `docs/architecture/migration-policy.md` before starting ticket work; Go-first (models → register → `migrate diff` → same commit), model≡SQL, never hand-written SQL
 - Record decisions with reasoning in ticket Decision log
 - Team lead owns ticket close — includes commit SHAs for reference
 - PM owns ticket index — maintains accuracy, statuses, sequencing
@@ -76,4 +77,4 @@ Core operating principles and forbidden rules for all agents.
 
 ---
 
-_Last updated: 2026-09-06_
+_Last updated: 2026-09-22_
