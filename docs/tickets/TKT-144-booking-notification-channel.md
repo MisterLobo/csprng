@@ -6,6 +6,8 @@
 - **Responsible agent:** backend-lead
 - **Created:** 2026-09-22
 - **Linked sessions:** `docs/sessions/2026-09-22.md`
+- **Depends on:** TKT-128 SMTP site (sanctioned sender interface pin)
+- **Build:** TKT-151-notification-transport-build (sender implementation, fail-closed behavior, unlinkability tests)
 
 ## Goal
 
@@ -26,8 +28,8 @@ pinning.
   - Transport pin: the one sanctioned sender implementation behind the TKT-099 interface; second SMTP site removed or routed through it.
   - Template allowlist: every booking template enumerated; no inline/custom templates at send time.
   - Per-tenant sender identity (name/address scoped to the owning tenant).
-  - Fail-closed semantics: send failure → logged + retried per policy, never a silent state change.
-  - Unlinkability tests: no cross-tenant leakage via sender, template, or message metadata.
+  - Fail-closed semantics: send failure → logged + retried per policy, never a silent state change (specified here; implemented in TKT-151).
+  - Unlinkability requirements: no cross-tenant leakage via sender, template, or message metadata (tests in TKT-151).
 - Out of scope / non-goals:
   - Reminder schedule values (TKT-103 / ADR-007 §8).
   - Real provider onboarding (copy/brand per tenant beyond sender identity).
@@ -36,8 +38,8 @@ pinning.
 
 1. Inventory all booking send sites (grep) incl. the flagged second SMTP site; route all through the pinned sender.
 2. Enumerate the template allowlist; move §3.5 inline strings into it.
-3. Implement per-tenant sender resolution + fail-closed error path.
-4. Write unlinkability tests (cross-tenant send attempt fails; metadata fixtures contain no foreign-tenant refs).
+3. Specify per-tenant sender resolution + fail-closed error path — implementation in TKT-151.
+4. Specify unlinkability requirements (cross-tenant send attempt fails; metadata fixtures contain no foreign-tenant refs) — tests in TKT-151.
 
 ## Decision log (reasoning required)
 
@@ -47,10 +49,8 @@ pinning.
 
 ## Acceptance criteria
 
-- [ ] Exactly one send path; grep shows no second SMTP site for booking mail.
-- [ ] Template allowlist enforced at send time (unknown template → refuse).
-- [ ] Per-tenant sender verified in tests; cross-tenant send test fails closed.
-- [ ] Unlinkability tests pass (no foreign-tenant data in message/metadata fixtures).
+- [ ] Transport pin + template allowlist + per-tenant sender rule + fail-closed semantics specified.
+- [ ] Sender implementation, fail-closed behavior, and unlinkability tests tracked in TKT-151 (no send-path code diff here).
 
 ## Verification
 

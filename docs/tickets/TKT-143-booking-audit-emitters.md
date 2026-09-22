@@ -6,6 +6,8 @@
 - **Responsible agent:** backend-lead
 - **Created:** 2026-09-22
 - **Linked sessions:** `docs/sessions/2026-09-22.md`
+- **Depends on:** TKT-126 Phase 2 (signing interface contract pin)
+- **Build:** TKT-150-audit-emitter-wiring (wiring to TKT-126 sink, tests)
 
 ## Goal
 
@@ -26,6 +28,7 @@ ADR-007 A3, TKT-143 owns this matrix.
   - Actor mapping: authenticated caller → audit actor id (tenant-local opaque ref, never global-sub join).
   - L2 signing via TKT-126; metadata allowlist (what may ride the event, PII-excluded).
   - `tid` rule: opaque `tid` in events, never tenant slug; no PII patterns.
+  - Build execution (emitter wiring, denial-emit path, tests) lives in TKT-150.
 - Out of scope / non-goals:
   - TKT-126 signing infrastructure itself (dependency, not duplicated here).
   - Notification side-effects (TKT-144).
@@ -34,8 +37,8 @@ ADR-007 A3, TKT-143 owns this matrix.
 
 1. Build the per-transition matrix against ADR-007 §2.3 (+ terminal states = no-emit rows, stated explicitly).
 2. Define actor mapping + metadata allowlist; get security review on the allowlist.
-3. Wire emitters behind the TKT-126 signing interface (stub until TKT-126 lands, with contract test).
-4. Add denial-emit path on every A3 authZ rejection.
+3. Specify emitter wiring contract behind the TKT-126 signing interface (stub until TKT-126 lands) — implementation in TKT-150.
+4. Specify denial-emit path on every A3 authZ rejection — implementation in TKT-150.
 
 ## Decision log (reasoning required)
 
@@ -46,9 +49,9 @@ ADR-007 A3, TKT-143 owns this matrix.
 ## Acceptance criteria
 
 - [ ] Matrix covers all §2.3 rows + denial case; terminal-state rows explicitly marked no-emit.
-- [ ] Actor mapping uses tenant-local `sub` only; no global-sub FK/join in emitter code.
+- [ ] Actor mapping uses tenant-local `sub` only; no global-sub FK/join in emitter spec.
 - [ ] Metadata allowlist reviewed; event fixtures contain no PII and use opaque `tid`.
-- [ ] Contract test against TKT-126 signing interface passes (stub or real).
+- [ ] Wiring + contract test tracked in TKT-150 (no emitter code diff here).
 
 ## Verification
 

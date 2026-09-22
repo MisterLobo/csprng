@@ -6,6 +6,8 @@
 - **Responsible agent:** backend-api
 - **Created:** 2026-09-22
 - **Linked sessions:** `docs/sessions/2026-09-22.md`
+- **Depends on:** TKT-142 (availability schema shape)
+- **Build:** TKT-153-query-hardening-build (rate limits, caps, authZ, export refusal + tests)
 
 ## Goal
 
@@ -25,8 +27,8 @@ Related: ADR-007 §1.2/§4, TKT-147 owns this hardening; TKT-142 owns the underl
   - Rate limit on availability queries (per caller + per provider target).
   - Pagination caps: server-enforced max window/page; the 30-day ceiling enforced server-side regardless of request params.
   - Caller authZ: consumers see only bookable slots; providers see their own schedules; platform role scoped.
-  - No bulk export: no parameter combination yields the full schedule database; export-shaped access explicitly refused.
-  - Tests: limit/pagination/authZ/export-refusal coverage.
+  - No bulk export: no parameter combination yields the full schedule database; export-shaped access explicitly refused (specified here; enforced in TKT-153).
+  - Test requirements: limit/pagination/authZ/export-refusal coverage (tests in TKT-153).
 - Out of scope / non-goals:
   - Slot-generation caching (Valkey row, ADR-007 Deferred).
   - Result ranking/relevance (search pipeline, TKT-106c).
@@ -34,9 +36,9 @@ Related: ADR-007 §1.2/§4, TKT-147 owns this hardening; TKT-142 owns the underl
 ## Plan
 
 1. Map the current query handler(s) and parameters; document the export-capable combinations.
-2. Add rate limiting + server-side pagination caps + caller authZ checks.
-3. Add explicit bulk-export refusal (request-shape guard, not just obscurity).
-4. Cover with tests incl. adversarial parameter combinations.
+2. Specify rate limiting + server-side pagination caps + caller authZ checks — implementation in TKT-153.
+3. Specify explicit bulk-export refusal (request-shape guard, not just obscurity) — implementation in TKT-153.
+4. Specify test coverage incl. adversarial parameter combinations — tests in TKT-153.
 
 ## Decision log (reasoning required)
 
@@ -46,10 +48,8 @@ Related: ADR-007 §1.2/§4, TKT-147 owns this hardening; TKT-142 owns the underl
 
 ## Acceptance criteria
 
-- [ ] Rate limit enforced and tested (caller + target dimensions).
-- [ ] Pagination caps server-enforced; 30-day ceiling holds against adversarial params.
-- [ ] AuthZ matrix tested (consumer/provider/platform views differ correctly).
-- [ ] Bulk-export-shaped request is refused, with a regression test.
+- [ ] Rate-limit, pagination-cap, authZ-matrix, and export-refusal rules specified (thresholds + shapes recorded).
+- [ ] Rate-limit enforcement, caps, authZ, and export-refusal tests tracked in TKT-153 (no handler code diff here).
 
 ## Verification
 

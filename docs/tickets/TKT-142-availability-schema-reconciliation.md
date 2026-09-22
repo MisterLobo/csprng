@@ -6,6 +6,7 @@
 - **Responsible agent:** database-lead
 - **Created:** 2026-09-22
 - **Linked sessions:** `docs/sessions/2026-09-22.md`
+- **Build:** TKT-149-availability-ddl-build (migration SQL, model sync, template entries)
 
 ## Goal
 
@@ -26,7 +27,7 @@ Related: ADR-007 A5, TKT-103 (policy values engine), TKT-106h (factory refresh n
 - In scope:
   - Three-way conformance matrix (ADR-007 §1 sketches vs §7 DDL vs 106h vs `provider_schedules`) with file:line evidence.
   - Chosen shape(s) + coexistence rule (what lives where, what is derived, what is forbidden to duplicate).
-  - Migration SQL (up/down) for absent tables/columns incl. `org_id` resolution.
+  - Migration requirements (tables/columns incl. `org_id` resolution) specified; SQL execution lives in TKT-149.
   - `model≡SQL` gate note (hand to TKT-148 for the sweep).
 - Out of scope / non-goals:
   - Engine behavior changes (conflict detection, timers — untouched).
@@ -36,7 +37,7 @@ Related: ADR-007 A5, TKT-103 (policy values engine), TKT-106h (factory refresh n
 
 1. Inventory the three shapes with file:line citations (ADR-007, 106h schema, `provider_schedules`).
 2. Decide: single shape vs blocks+overrides canonical with the others derived/forbidden; record why.
-3. Write migration SQL (up/down) per tenant-schema pattern (ADR-003).
+3. Specify migration requirements (tables/columns incl. `org_id` resolution) per tenant-schema pattern (ADR-003) — SQL execution in TKT-149.
 4. Record `model≡SQL` gate input for TKT-148; hand policy values to TKT-103.
 
 ## Decision log (reasoning required)
@@ -49,8 +50,8 @@ Related: ADR-007 A5, TKT-103 (policy values engine), TKT-106h (factory refresh n
 
 - [ ] Conformance matrix covers all three shapes with file:line refs.
 - [ ] One normative shape + coexistence rule recorded; `org_id` resolved consistent with A5.
-- [ ] Migration SQL (up/down) reviewed against ADR-003 tenant-schema pattern.
-- [ ] No engine behavior change (diff touches schema/migrations/docs only).
+- [ ] Migration requirements specified; SQL execution tracked in TKT-149.
+- [ ] No engine behavior change (design doc only; no schema/migration diff here).
 
 ## Verification
 

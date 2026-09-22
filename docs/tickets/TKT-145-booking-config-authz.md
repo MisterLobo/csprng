@@ -6,6 +6,8 @@
 - **Responsible agent:** backend-auth
 - **Created:** 2026-09-22
 - **Linked sessions:** `docs/sessions/2026-09-22.md`
+- **Depends on:** TKT-142 (availability schema shape)
+- **Build:** TKT-152-config-authz-enforcement (enforcement + negative tests)
 
 ## Goal
 
@@ -26,8 +28,8 @@ ADR-007 A3 (transition authZ pattern to mirror).
 - In scope:
   - Writer matrix: org admin vs provider vs platform for each config surface (timeouts, refund flags, policy JSONB, blocks, overrides, settings).
   - `reason` reader set + encoding rule (who may read; stored/returned encoding; never to consumers).
-  - Mass-assignment allowlist per settings object (writable keys enumerated; unknown keys rejected).
-  - Negative tests: cross-role write, consumer read of `reason`, privileged-key injection.
+  - Mass-assignment allowlist per settings object (writable keys enumerated; unknown keys rejected) (specified here; enforced in TKT-152).
+  - Negative-test requirements: cross-role write, consumer read of `reason`, privileged-key injection (tests in TKT-152).
 - Out of scope / non-goals:
   - Policy _values_ (TKT-103) and transition authZ itself (ADR-007 A3, enforced in engine work).
 
@@ -35,8 +37,8 @@ ADR-007 A3 (transition authZ pattern to mirror).
 
 1. Enumerate config surfaces from ADR-007 §§1, 2.4, 5.3, 7, 8.5; draft the writer matrix against ADR-004 roles.
 2. Define the `reason` reader set + encoding; add response-shape tests proving consumer exclusion.
-3. Implement per-object mass-assignment allowlists on settings/policy writes.
-4. Add negative tests for all three classes (role, reader, injection).
+3. Specify per-object mass-assignment allowlists on settings/policy writes — enforcement in TKT-152.
+4. Specify negative tests for all three classes (role, reader, injection) — tests in TKT-152.
 
 ## Decision log (reasoning required)
 
@@ -48,8 +50,8 @@ ADR-007 A3 (transition authZ pattern to mirror).
 
 - [ ] Writer matrix covers every config surface; each cell cites the ADR-004 role.
 - [ ] `reason` reader set defined; consumer-facing fixtures never contain it.
-- [ ] Mass-assignment allowlist enforced; unknown-key write → 4xx + denial audit.
-- [ ] Negative tests (role × reader × injection) pass.
+- [ ] Mass-assignment allowlist specified; unknown-key write → 4xx + denial audit (rule recorded here).
+- [ ] Enforcement + negative tests (role × reader × injection) tracked in TKT-152 (no authZ code diff here).
 
 ## Verification
 

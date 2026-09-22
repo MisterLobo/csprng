@@ -6,6 +6,7 @@
 - **Responsible agent:** database-lead
 - **Created:** 2026-09-22
 - **Linked sessions:** `docs/sessions/2026-09-22.md`
+- **Build:** TKT-154-pk-sweep-execution (type changes, template sync, model≡SQL gate)
 
 ## Goal
 
@@ -25,9 +26,9 @@ shape).
 
 - In scope:
   - Type inventory (PK/FK columns across booking/availability/schedule/template tables) + convergence rule (UUID vs TEXT per column class, with reasoning).
-  - `provider_schedules`/template sync to the rule.
+  - `provider_schedules`/template sync to the rule (specified here; applied in TKT-154).
   - TKT-106h factory refresh note (explicit checklist so factories match the converged types).
-  - `model≡SQL` gate: the check that fails CI (or review) on model/SQL type drift.
+  - `model≡SQL` gate: the check that fails CI (or review) on model/SQL type drift (defined here; wired in TKT-154).
 - Out of scope / non-goals:
   - Shape choice itself (TKT-142 decides; this ticket converges types within the chosen shape).
   - Data backfill execution if type changes require it (separate migration ticket if heavy).
@@ -35,8 +36,8 @@ shape).
 ## Plan
 
 1. Inventory PK/FK types with file:line; propose the convergence rule.
-2. Sync `provider_schedules`/template definitions; refresh-note the 106h factories.
-3. Define and wire the `model≡SQL` gate (or document the manual gate if tooling is premature).
+2. Specify `provider_schedules`/template sync; refresh-note the 106h factories — sync execution in TKT-154.
+3. Define the `model≡SQL` gate (automated check or explicit manual gate with owner) — wiring in TKT-154.
 4. Sequence after/in parallel with TKT-142; record the dependency explicitly.
 
 ## Decision log (reasoning required)
@@ -48,8 +49,8 @@ shape).
 ## Acceptance criteria
 
 - [ ] Convergence rule recorded with per-class reasoning; inventory shows zero violations post-sweep.
-- [ ] `provider_schedules`/template definitions synced; 106h factory refresh note filed against TKT-106h.
-- [ ] `model≡SQL` gate defined (automated check or explicit manual gate with owner).
+- [ ] `provider_schedules`/template sync specified; 106h factory refresh note filed against TKT-106h; sync execution tracked in TKT-154.
+- [ ] `model≡SQL` gate defined (automated check or explicit manual gate with owner); wiring tracked in TKT-154.
 - [ ] TKT-142 dependency recorded; no shape decision duplicated here.
 
 ## Verification
