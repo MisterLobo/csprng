@@ -16,10 +16,12 @@ Alice (one human) can join multiple tenants. Each tenancy is a separate enrollme
 
 The current model shares identity platform-wide (one `public.users` row, one credential, one `sub`, N membership rows — `membership.go:44-58`, `rbac-rls.md` §2.2, TKT-070 workspace switcher, TKT-052 same-user tests). Session analysis 2026-09-22 proved the consumer second-tenant join is not merely awkward but **unrepresentable**:
 
-| Join path                                                 | First tenant                   | Second tenant, same human                                                                                                                        |
-| --------------------------------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Registration form (self-serve)                            | ✅ enrollment triple (TKT-102) | ❌ cross-attach deny ("user already exists")                                                                                                     |
-| Invitation accept (`AcceptInvitation`, `bun_repo.go:619`) | ✅                             | ✅ only if an invite exists — consumer flows never issue invites (TKT-102: consumer path ignores tokens; invites are B2-admin-issued, org roles) |
+| Join path                                                 | First tenant                   | Second tenant, same human                                    |
+| --------------------------------------------------------- | ------------------------------ | ------------------------------------------------------------ |
+| Registration form (self-serve)                            | ✅ enrollment triple (TKT-102) | ❌ cross-attach deny ("user already exists")                 |
+| Invitation accept (`AcceptInvitation`, `bun_repo.go:619`) | ✅                             | ❌ by design for consumers — see invitation-scope rule below |
+
+Per user direction 2026-09-22, **invitations are designed for L2 and L3, and within L1 for org-managed providers only — never consumers/clients.** Consumer flows must never depend on an invite step (no product flow issues consumer invites; none may be added as a workaround for second-tenant join). The consumer's sole door is therefore the registration form, which the cross-attach deny currently bolts shut for the second tenant.
 
 Conjunction of three individually-sensible rules (cross-attach deny + invite-only org + self-serve consumer) seals the only consumer door. The consumer browsing across tenants is the core marketplace motion (TKT-051 client journey) — the flagship journey fails on the second attempt. Email-gated routing cannot fix it (login leads to no join path). Remaining options were a third door (authenticated self-join, keeps shared identity) or this ticket (per-tenant identity); user direction selected this ticket.
 
