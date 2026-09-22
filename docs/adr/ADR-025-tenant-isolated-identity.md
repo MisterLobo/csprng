@@ -96,8 +96,9 @@ What this decision requires (slices owned by implementation tickets after accept
 - Migration of existing shared identity rows into per-(person, tenant) identities, including any existing multi-tenant memberships in dev/prod data.
 - `public.opaque_records` demotes to operator verifiers only once tenant `ident` tables are populated and reads switched; legacy C-side rows are never read post-switch (dual-read forbidden — two authorities for one verifier is how the next auth bypass breeds).
 - `AcceptInvitation` branches by audience at accept time (shared-row creation only for B1/ops; tenant-row creation otherwise); journey code must never require the invitee's `users` row (email-only until accept).
+- Provisional entry ("enter now, join later", adopted 2026-09-23, journey mechanics in TKT-051): pre-enrollment browsing runs on TTL'd ephemeral sessions with a constructive read-only ceiling — no code path from a provisional session reaches booking, PII writes, or payment. No persistent row (users/anchor/membership, no OTP store beyond its TTL) is written before enrollment; abandonment evaporates. Per-vertical entry calibration (anonymous vs OTP-gated discovery; enrollment ceremony checklist) owned by TKT-103.
 
-What is forbidden by this decision: reintroducing a cross-tenant "user already exists" denial for C-side enrollment; adding a consumer-invite step as a join workaround; reusing one credential or `sub` across C-side tenancies; any login, reset, error, email, or switcher surface that reveals cross-tenant linkage.
+What is forbidden by this decision: reintroducing a cross-tenant "user already exists" denial for C-side enrollment; adding a consumer-invite step as a join workaround; reusing one credential or `sub` across C-side tenancies; any login, reset, error, email, or switcher surface that reveals cross-tenant linkage; provisional (pre-enrollment) sessions reaching booking, PII-write, or payment paths.
 
 ## Deferred / OPEN (not decided here)
 
