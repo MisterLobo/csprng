@@ -110,3 +110,32 @@ This note records how TKT-124 refined the L2 hierarchy without altering the acce
 
 Full lifecycle, ceremonies, and policy templates: `docs/architecture/key-hierarchy-lifecycle.md`
 (§1–§6, updated 2026-09-21).
+
+## Accepted delta — TKT-125 wrapped-at-client L1 escrow (2026-09-22, appendix; decision above unchanged)
+
+This note clarifies the escrow wording gap found in TKT-125 review without altering the accepted decision:
+
+- **Non-unwrap rule reaffirmed (unchanged).** The hard non-unwrap rule stands — the server NEVER
+  requests or performs unwrap of L1 key material; no server-side unwrap endpoint ever exists; wrap
+  happens client-side before storage; the server stores opaque blobs only.
+- **"Never escrowed" scoped.** The crypto-layers §3 L1 sentence "never escrowed server-side" is hereby
+  scoped to pure ephemeral media/session keys (ratcheted per epoch) — those are never escrowed,
+  wrapped or otherwise.
+- **Explicit exception: wrapped-at-client escrow only.** Permitted for (a) long-lived L1 material —
+  wrapped CRK (`users.wrapped_crk`), wrapped provider long-term privkey — and (b) ONE documented
+  recovery exception — per-booking wrapped ephemeral consumer privkey stored alongside the booking,
+  wrapped with the consumer long-term key, solely for consumer recovery (TKT-125 Flow 4). The server
+  holds ciphertext only. Bound stated explicitly: compromise of the wrapping (consumer long-term) key
+  exposes historic bookings — forward secrecy therefore holds against ephemeral-key compromise only
+  while `ciphertext_lt` is retained.
+- **Conditions on the exception.** Wrapping is committing AEAD with AAD binding
+  `kid`/`purpose`/`version`/`booking_id` (construction pinned later per crypto-layers §7 open
+  questions, same deferral rule as ADR-001 Deferred + ADR-017 properties-now/values-open pattern);
+  unwrap failures are generic (no oracle); no plaintext/AAD PII in envelope headers; retention/deletion
+  is owned by TKT-125 Phase 5 (destroy ephemeral on cancel/complete + `ciphertext_lt` retention bound).
+- **Rejected alternatives.** Plaintext escrow (rejected: server sees key material). No escrow at all
+  incl. wrapped (rejected: bricks Flow 4 recovery + provider device-loss path, contradicts TKT-125
+  recovery requirement). Server-side unwrap endpoint (rejected: violates non-unwrap rule, creates
+  standing decryption right).
+- **Still OPEN per crypto-layers §7 (out of this delta).** KDF/AEAD/nonce choices,
+  pubkey-authenticity construction, ratchet design.
