@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** database, backend, design
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** database-lead
 - **Created:** 2026-09-22
 - **Linked sessions:** `docs/sessions/2026-09-22.md`
