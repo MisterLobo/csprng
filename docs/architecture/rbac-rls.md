@@ -22,20 +22,24 @@ Both models work together: RBAC governs _actions_; RLS governs _data visibility_
 
 ### 2.1 Role Hierarchy
 
+Role taxonomy per ADR-025 §1 (B1 vendor / B2 tenant / C providers+consumers, per-tenant isolated except B1).
+
 ```
-B1 (Platform Owner)
+B1 (Platform Owner / Vendor — shared identity, cross-tenant operation)
 └── Platform Admin — manage tenants, view platform metrics, manage global settings
 
-B2 (Tenant Owner / Organization)
+B2 (Tenant / Customer business — admins enroll per tenant: first via B1 provisioning/sales invite, subsequent via tenant-admin invite)
 ├── Org Admin — manage org settings, users, billing
 ├── Org Member — use platform within org
 └── Org Viewer — read-only access
 
-C (Service Consumer / Provider)
+C (Providers + Consumers — per-tenant isolated identity)
 ├── Provider — offer services, manage availability, view bookings
 ├── Consumer — book services, manage own bookings
-└── Independent — self-onboarded, same as Provider but individual (no org)
+└── Independent — self-onboarded, same as Provider but individual (self-serve like consumers; org_id = provider:{id}; own ind_ schema)
 ```
+
+Org-member providers (tutoring schools, institutions) are C-side under Provider above — onboarded by their org via tenant/org-issued invites, never via B2 Org Member (per ADR-025 §1).
 
 ### 2.2 Per-Tenant Role Constraints
 
@@ -46,6 +50,8 @@ Roles are **scoped to a tenant** — a user can have different roles in differen
 | Alice | Org Admin | Provider (independent) |
 | Bob   | Provider  | Org Admin              |
 | Carol | Consumer  | Consumer               |
+
+> [C-side rows superseded by ADR-025 §1: no C-side identity is shared across tenants — each tenancy is a separate enrollment with its own identity row, credential, and `sub`. B1 operator sharing is unaffected.]
 
 ### 2.3 Keycloak Integration
 

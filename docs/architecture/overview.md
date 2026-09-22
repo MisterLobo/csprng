@@ -11,17 +11,17 @@ CSPRNG is a white-labeled, multi-tenant, privacy-first B2B2C platform for live 1
 
 ## 1. System context
 
-Actors (source `read.txt:9-11`):
+Actors (role taxonomy per ADR-025 §1; supersedes `read.txt:9-11` actor lines):
 
 ```text
-B1 = Platform owner/vendor
-B2 = Service Providers eg Tutors, Recruiters, Professional Coaches, Regulated Counselling
-C = Service Consumers eg Learners, Contractors, Clients
+B1 = Platform owner/vendor (staff operate cross-tenant; shared identity)
+B2 = Tenant (customer business owning the marketplace instance)
+C = Providers + Consumers, both per-tenant isolated identity
 ```
 
-B1 operates the white-labeled platform. B2 offers services across verticals such as tutoring, recruiting, professional coaching, and regulated counselling. C books and attends live 1-1 sessions with B2 providers.
+B1 operates the white-labeled platform. Each B2 tenant owns a marketplace instance; C-side providers offer services across verticals such as tutoring, recruiting, professional coaching, and regulated counselling. C-side consumers book and attend live 1-1 sessions with those providers.
 
-Each B1 tenant presents its own brand on shared privacy-first substrate. Per-vertical duties differ; per-vertical policy lives outside this doc.
+Each B2 tenant presents its own brand on shared privacy-first substrate. Per-vertical duties differ; per-vertical policy lives outside this doc.
 
 ## 2. Runtime responsibilities
 
@@ -75,11 +75,11 @@ Self-hosted OSS with local prod mirrors: topology, per-runtime OSS mapping, cont
 %%{init: {'theme': 'base', 'themeVariables': { 'primaryColor': '#e6f3ff', 'primaryBorderColor': '#004466', 'primaryTextColor': '#333333', 'lineColor': '#666666', 'secondaryColor': '#f0f8ff', 'tertiaryColor': '#ffffff'}}}%%
 flowchart TB
     subgraph SG_CLIENTS["Clients"]
-        B1(["B1 = Platform owner/vendor"])
-        B2(["B2 = Service Providers eg Tutors, Recruiters, Professional Coaches, Regulated Counselling"])
-        C(["C = Service Consumers eg Learners, Contractors, Clients"])
+        B1(["B1 = Platform owner/vendor (shared identity)"])
+        B2(["B2 = Tenant (customer business)"])
+        C(["C = Providers + Consumers (per-tenant isolated)"])
         DISC["Disclosure of session content only by the explicit consent of the authorized client; no platform, provider, or operations party holds a standing decryption right."]
-        C ---|E2EE media + doc bodies, L1| B2
+        C ---|E2EE media + doc bodies, L1 (consumer<->provider, both C-side)| C
     end
     subgraph SG_GW["Gateway tier"]
         GW_OPEN{"Gateway placement OPEN: edge vs NestJS (Deferred to ADR-001)"}
@@ -124,13 +124,12 @@ flowchart TB
     subgraph SG_OBS["Observability"]
         OTEL["OTel collector (kid + scope labels only)"]
     end
-    C -->|booking API over TLS| GW_OPEN
-    B2 -->|booking API over TLS| GW_OPEN
+    C -->|booking API over TLS (consumers + providers, both C-side)| GW_OPEN
+    %% B2 is the tenant scope, not an API caller (per ADR-025 sec 1)
     GW_OPEN -->|routed API over TLS| N
     N -->|envelopes + blind indexes, L2| G
     G -->|envelopes by kid, L2| PG
-    C -->|signaling over TLS| R
-    B2 -->|signaling over TLS| R
+    C -->|signaling over TLS (consumers + providers, both C-side)| R
     R -->|E2EE media relay, L1, never stored| LK
     G ---|service traffic only, no session keys, mTLS| NATS
     N ---|service traffic only, no session keys, mTLS| NATS

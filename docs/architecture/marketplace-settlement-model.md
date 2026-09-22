@@ -10,9 +10,9 @@
 
 The platform operates a **B2B2C two-sided marketplace** (`read.txt` §marketplace; `monetization.md` §1):
 
-- **B2 (Tenant)** — organization or platform operator that owns the marketplace instance. Configures pricing (session-fee range, booking-fee %, subscription tiers) within platform guardrails (`monetization.md` §5).
+- **B2 (Tenant)** — customer business (organization) that owns the marketplace instance (platform operator is B1; role taxonomy per ADR-025 §1). Configures pricing (session-fee range, booking-fee %, subscription tiers) within platform guardrails (`monetization.md` §5).
 - **C (Consumer / Customer)** — individual booking a session with a provider. Pays session fee + booking fee; may subscribe to premium consumer tier.
-- **P (Provider / Service Provider)** — individual or organization-employed service provider. Receives 100% of session fee (`monetization.md` §3.1); may subscribe to premium provider tier. Providers belong to a tenant/org (`ADR-011`) or onboard as independent (`TKT-050`).
+- **P (Provider / Service Provider)** — individual or organization-employed service provider. Receives 100% of session fee (`monetization.md` §3.1); may subscribe to premium provider tier. Providers belong to a tenant/org (`ADR-011`) or onboard as independent (`TKT-050`). Providers (P) here are C-side per ADR-025 §1 (org-member via tenant/org-issued invites; independent self-serve).
 
 This document defines how **settlement** — the complete lifecycle from customer charge through provider compensation — is designed, without changing accepted ADRs (`ADR-007`, `ADR-008`, `ADR-002`, `ADR-009`). It synthesizes existing decisions into a single reference for implementation.
 

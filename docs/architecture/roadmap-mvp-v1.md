@@ -4,11 +4,11 @@ Last updated: 2026-09-21
 
 ## Definitions
 
-**MVP** — smallest end-to-end working flow: a B1 tenant admin onboards a tenant (wizard → provisioned infra), a provider joins via invite, a client signs up and books a live 1-1 session, and the session actually connects. No nice-to-haves. If it can't do that loop, it's not viable.
+**MVP** — smallest end-to-end working flow: a B2 tenant admin onboards a tenant (first admin via B1 provisioning/sales invite per ADR-025 §1; wizard → provisioned infra), a provider joins via invite, a client signs up and books a live 1-1 session, and the session actually connects. No nice-to-haves. If it can't do that loop, it's not viable.
 
-**v1** — first real release: full auth (OPAQUE + passkeys), complete booking + discovery, live RTC sessions, search pipeline, audit trail, payments settlement, all four crypto layers operational, multi-tenancy fully enforced. What you'd put in front of a paying B1.
+**v1** — first real release: full auth (OPAQUE + passkeys), complete booking + discovery, live RTC sessions, search pipeline, audit trail, payments settlement, all four crypto layers operational, multi-tenancy fully enforced. What you'd put in front of a paying B2 tenant.
 
-Both apply to the white-labeled multi-tenant B2B2C platform described in [overview.md](./overview.md) — B1 operates, B2 provides, C consumes live 1-1 sessions.
+Both apply to the white-labeled multi-tenant B2B2C platform described in [overview.md](./overview.md) — B1 operates the platform, each B2 tenant owns its marketplace instance, C-side providers and consumers transact live 1-1 sessions (per ADR-025 §1).
 
 ---
 
@@ -74,7 +74,7 @@ These are not optional — they block the critical path or are required for secu
 
 ### What MVP is
 
-A single B1 tenant can go from zero to a working session:
+A single B2 tenant can go from zero to a working session:
 
 1. **Tenant admin signs up** (OPAQUE enrollment) and enters the 4-step org wizard:
    - T1: Org name, industry, timezone, currency, website + slug reservation

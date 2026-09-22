@@ -18,12 +18,12 @@ no key material. Open constructions are deferred, not decided.
 
 ## 0. Actors, runtimes, and ground rules
 
-Actors follow `read.txt`:
+Actors follow ADR-025 §1 (supersedes `read.txt` actor lines):
 
 ```text
-B1 = Platform owner/vendor
-B2 = Service Providers eg Tutors, Recruiters, Professional Coaches, Regulated Counselling
-C = Service Consumers eg Learners, Contractors, Clients
+B1 = Platform owner/vendor (staff operate cross-tenant; shared identity)
+B2 = Tenant (customer business owning the marketplace instance)
+C = Providers + Consumers, both per-tenant isolated identity
 ```
 
 Runtimes follow `read.txt`:

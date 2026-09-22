@@ -4,11 +4,11 @@
 %% Deferred to ADR-001: gateway placement (edge vs NestJS); journey, envelope-scope, and storage constructions.
 flowchart TB
     subgraph SG_CLIENTS["Clients"]
-        B1(["B1 = Platform owner/vendor"])
-        B2(["B2 = Service Providers eg Tutors, Recruiters, Professional Coaches, Regulated Counselling"])
-        C(["C = Service Consumers eg Learners, Contractors, Clients"])
+        B1(["B1 = Platform owner/vendor (shared identity)"])
+        B2(["B2 = Tenant (customer business)"])
+        C(["C = Providers + Consumers (per-tenant isolated)"])
         DISC["Disclosure of session content only by the explicit consent of the authorized client; no platform, provider, or operations party holds a standing decryption right."]
-        C ---|E2EE media + doc bodies, L1| B2
+        C ---|E2EE media + doc bodies, L1 (consumer<->provider, both C-side)| C
     end
     subgraph SG_GW["Gateway tier"]
         GW_OPEN{"Gateway placement OPEN: edge vs NestJS (Deferred to ADR-001)"}
@@ -53,13 +53,12 @@ flowchart TB
     subgraph SG_OBS["Observability"]
         OTEL["OTel collector (kid + scope labels only)"]
     end
-    C -->|booking API over TLS| GW_OPEN
-    B2 -->|booking API over TLS| GW_OPEN
+    C -->|booking API over TLS (consumers + providers, both C-side)| GW_OPEN
+    %% B2 is the tenant scope, not an API caller (per ADR-025 sec 1)
     GW_OPEN -->|routed API over TLS| N
     N -->|envelopes + blind indexes, L2| G
     G -->|envelopes by kid, L2| PG
-    C -->|signaling over TLS| R
-    B2 -->|signaling over TLS| R
+    C -->|signaling over TLS (consumers + providers, both C-side)| R
     R -->|E2EE media relay, L1, never stored| LK
     G ---|service traffic only, no session keys, mTLS| NATS
     N ---|service traffic only, no session keys, mTLS| NATS

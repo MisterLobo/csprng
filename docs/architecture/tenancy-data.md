@@ -34,10 +34,13 @@ kid = tenant/{tid}/org/{oid}/{purpose}/v{n}
 kid = tenant/t_9f3k/org/o_7q2m/booking/v3
 ```
 
-Actors per `read.txt`:
-B1 = Platform owner/vendor; B2 = Service Providers eg Tutors, Recruiters,
-Professional Coaches, Regulated Counselling; C = Service Consumers eg Learners,
-Contractors, Clients. Runtimes per `read.txt`: CS = C Sharp: Platform Ops;
+Actors (role taxonomy per ADR-025 §1):
+B1 = platform owner/vendor (staff operate cross-tenant; shared identity).
+B2 = the tenant (customer business); tenant admins enroll per tenant — first via B1 provisioning/sales invite, subsequent via tenant-admin invite (email-only until accept).
+C = providers + consumers, both per-tenant isolated identity.
+Providers split: org-member (tutoring schools, institutions — tenant/org-issued invites) vs independent/solo (self-serve like consumers; org*id = provider:{id}; own ind* schema).
+Invitations: L2/L3 + org-member providers (tenant/org-issued; first-B2-admin B1-issued); never consumers.
+Runtimes per `read.txt`: CS = C Sharp: Platform Ops;
 P = Python: Own AI authority, inference, intelligence, assistance;
 R = Rust: RT Control Plane; N = NestJS: API Gateway;
 G = Go: Owns data, authority, business logic, payments.

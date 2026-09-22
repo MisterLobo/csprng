@@ -15,11 +15,11 @@ All mechanisms live in `crypto-layers.md`; this doc links, never restates.
 
 ## 1. Actors and runtimes
 
-Actors follow `read.txt`:
+Actors follow ADR-025 §1 (supersedes `read.txt` actor lines):
 
-- B1 = Platform owner/vendor.
-- B2 = Service Providers eg Tutors, Recruiters, Professional Coaches, Regulated Counselling.
-- C = Service Consumers eg Learners, Contractors, Clients.
+- B1 = Platform owner/vendor (staff operate cross-tenant; shared identity).
+- B2 = Tenant (customer business owning the marketplace instance).
+- C = Providers + Consumers, both per-tenant isolated identity.
 
 Runtimes follow `read.txt`:
 

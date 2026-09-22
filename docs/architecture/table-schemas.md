@@ -54,7 +54,7 @@ These tables are not tenant-scoped. They are accessible to platform operators an
 
 ### `public.tenants`
 
-Platform-known tenants. Created by B1 platform admin or via self-service onboarding.
+Platform-known tenants. Created by B1 platform admin via provisioning (first B2 admin via B1 provisioning/sales invite per ADR-025 §1).
 
 | Column       | Type          | Notes                                 |
 | ------------ | ------------- | ------------------------------------- |

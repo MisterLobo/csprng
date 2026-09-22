@@ -23,7 +23,7 @@ N = NestJS: API Gateway
 G = Go: Owns data, authority, business logic, payments
 ```
 
-Actors: B1 platform owner/vendor, B2 service providers, C service consumers in white-labeled multi-tenant 1-1 sessions. Layers ([crypto-layers](./crypto-layers.md) §1): L1 client-side E2EE, L2 tenant/org keys, L3 platform keys, L4 TDE.
+Actors per ADR-025 §1: B1 platform owner/vendor, B2 tenant (customer business), C providers + consumers (per-tenant isolated) in white-labeled multi-tenant 1-1 sessions. Layers ([crypto-layers](./crypto-layers.md) §1): L1 client-side E2EE, L2 tenant/org keys, L3 platform keys, L4 TDE.
 
 Disclosure boundary: session content discloses only by per-artifact explicit consent of the authorized client; no standing decryption right, no break-glass. The P AI path pulls consented artifacts only.
 
