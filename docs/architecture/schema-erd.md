@@ -53,7 +53,7 @@ erDiagram
     }
     public_memberships {
         UUID user_id PK "composite PK"
-        UUID tenant_id PK_FK "composite PK"
+        UUID tenant_id PK, FK "composite PK"
         TEXT role PK "composite PK"
         TIMESTAMPTZ granted_at "NN"
         TEXT granted_by
