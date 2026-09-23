@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** backend, security, design
-- **Status:** in-progress (spec authorship; no code — enforcement in TKT-153)
+- **Status:** done (supervisor close-out 2026-09-24: 2/2 ACs checked, security endorse-with-follow-ups, follow-ups handed to TKT-153 in `adb685f`; thresholds + anonymous tier pending product input, values PROPOSED not final)
 - **Responsible agent:** backend-api
 - **Created:** 2026-09-22
 - **Linked sessions:** `docs/sessions/2026-09-22.md`
