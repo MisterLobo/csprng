@@ -1,0 +1,672 @@
+// Hermetic tests for the seed package: an in-memory fake implements the
+// Store seam, so no live Postgres is required. Follows the cmd/admin b1DB
+// fake idiom — stdlib testing, no external fixtures.
+
+package seed
+
+import (
+	"context"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/brianvoe/gofakeit/v7"
+	"github.com/google/uuid"
+
+	"github.com/csprng/core/internal/authz"
+	"github.com/csprng/core/internal/models"
+)
+
+// fakeStore records every Store call and holds rows in maps, keyed the way
+// the unique constraints key them (email, provider slug, idempotency key,
+// PK). Writes counts materialised rows for the dry-run-zero-writes test.
+type fakeStore struct {
+	tenantID         uuid.UUID
+	resolveErr       error
+	ensureCalls      int
+	cleanCalls       int
+	cleaned          bool
+	insertsPostClean int
+	writes           int64
+
+	users       map[string]models.User
+	memberships map[string]models.Membership
+	providers   map[string]models.Provider
+	consumers   map[uuid.UUID]models.Consumer
+	bookings    map[uuid.UUID]models.Booking
+	sessions    map[uuid.UUID]models.Session
+}
+
+func newFakeStore() *fakeStore {
+	return &fakeStore{
+		tenantID:    uuid.MustParse("11111111-1111-4111-8111-111111111111"),
+		users:       map[string]models.User{},
+		memberships: map[string]models.Membership{},
+		providers:   map[string]models.Provider{},
+		consumers:   map[uuid.UUID]models.Consumer{},
+		bookings:    map[uuid.UUID]models.Booking{},
+		sessions:    map[uuid.UUID]models.Session{},
+	}
+}
+
+func membershipKey(userID, tenantID uuid.UUID, role string) string {
+	return userID.String() + "/" + tenantID.String() + "/" + role
+}
+
+func (f *fakeStore) ResolveTenantID(_ context.Context, slug string) (uuid.UUID, error) {
+	if f.resolveErr != nil {
+		return uuid.Nil, f.resolveErr
+	}
+	if strings.TrimSpace(slug) == "" {
+		return uuid.Nil, context.DeadlineExceeded // unreachable via Run; defensive
+	}
+	return f.tenantID, nil
+}
+
+func (f *fakeStore) EnsureTenantSchema(_ context.Context, _ string) error {
+	f.ensureCalls++
+	return nil
+}
+
+func (f *fakeStore) noteInsert(n int) {
+	f.writes += int64(n)
+	if f.cleaned {
+		f.insertsPostClean += n
+	}
+}
+
+func (f *fakeStore) InsertUsers(_ context.Context, users []models.User) error {
+	for _, u := range users {
+		if u.Email == nil {
+			return errFake("user missing email")
+		}
+		if _, dup := f.users[*u.Email]; !dup {
+			f.users[*u.Email] = u
+		}
+	}
+	f.noteInsert(len(users))
+	return nil
+}
+
+func (f *fakeStore) InsertMemberships(_ context.Context, memberships []models.Membership) error {
+	for _, m := range memberships {
+		k := membershipKey(m.UserID, m.TenantID, m.Role)
+		if _, dup := f.memberships[k]; !dup {
+			f.memberships[k] = m
+		}
+	}
+	f.noteInsert(len(memberships))
+	return nil
+}
+
+func (f *fakeStore) InsertProviders(_ context.Context, providers []models.Provider) error {
+	for _, p := range providers {
+		if _, dup := f.providers[p.Slug]; !dup {
+			f.providers[p.Slug] = p
+		}
+	}
+	f.noteInsert(len(providers))
+	return nil
+}
+
+func (f *fakeStore) InsertConsumers(_ context.Context, consumers []models.Consumer) error {
+	for _, c := range consumers {
+		if _, dup := f.consumers[c.ID]; !dup {
+			f.consumers[c.ID] = c
+		}
+	}
+	f.noteInsert(len(consumers))
+	return nil
+}
+
+func (f *fakeStore) InsertBookings(_ context.Context, bookings []models.Booking) error {
+	for _, b := range bookings {
+		if _, dup := f.bookings[b.ID]; !dup {
+			f.bookings[b.ID] = b
+		}
+	}
+	f.noteInsert(len(bookings))
+	return nil
+}
+
+func (f *fakeStore) InsertSessions(_ context.Context, sessions []models.Session) error {
+	for _, s := range sessions {
+		if _, dup := f.sessions[s.ID]; !dup {
+			f.sessions[s.ID] = s
+		}
+	}
+	f.noteInsert(len(sessions))
+	return nil
+}
+
+func (f *fakeStore) CleanTenant(_ context.Context, _ string, _ uuid.UUID) error {
+	f.cleanCalls++
+	f.cleaned = true
+	f.providers = map[string]models.Provider{}
+	f.consumers = map[uuid.UUID]models.Consumer{}
+	f.bookings = map[uuid.UUID]models.Booking{}
+	f.sessions = map[uuid.UUID]models.Session{}
+	f.memberships = map[string]models.Membership{}
+	return nil
+}
+
+type fakeErr string
+
+func errFake(s string) error { return fakeErr(s) }
+
+func (e fakeErr) Error() string { return string(e) }
+
+// ---------------------------------------------------------------------------
+// Validation tables
+// ---------------------------------------------------------------------------
+
+func TestValidateOptions(t *testing.T) {
+	cases := []struct {
+		name    string
+		opts    Options
+		wantErr string
+	}{
+		{name: "ok", opts: Options{Slug: "acme", Count: 10}},
+		{name: "ok zero count is a no-op plan", opts: Options{Slug: "acme", Count: 0}},
+		{name: "missing slug", opts: Options{Count: 10}, wantErr: "--slug is required"},
+		{name: "blank slug", opts: Options{Slug: "  ", Count: 10}, wantErr: "--slug is required"},
+		{name: "negative count", opts: Options{Slug: "acme", Count: -1}, wantErr: "--count"},
+		{name: "uppercase slug", opts: Options{Slug: "ACME", Count: 1}, wantErr: "invalid --slug"},
+		{name: "leading hyphen", opts: Options{Slug: "-acme", Count: 1}, wantErr: "invalid --slug"},
+		{name: "trailing hyphen", opts: Options{Slug: "acme-", Count: 1}, wantErr: "invalid --slug"},
+		{name: "underscore", opts: Options{Slug: "ac_me", Count: 1}, wantErr: "invalid --slug"},
+		{name: "space", opts: Options{Slug: "ac me", Count: 1}, wantErr: "invalid --slug"},
+		{name: "too long", opts: Options{Slug: strings.Repeat("a", 65), Count: 1}, wantErr: "invalid --slug"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateOptions(tc.opts)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("ValidateOptions(%+v): %v", tc.opts, err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("ValidateOptions(%+v): want error containing %q, got nil", tc.opts, tc.wantErr)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("ValidateOptions(%+v) error %q does not contain %q", tc.opts, err.Error(), tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestRunRejectsNilStore(t *testing.T) {
+	if _, err := Run(context.Background(), nil, Options{Slug: "acme", Count: 1, Seed: 7}); err == nil {
+		t.Fatal("Run(nil store): want error, got nil")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Deterministic replay
+// ---------------------------------------------------------------------------
+
+func TestGeneratePlanDeterministicReplay(t *testing.T) {
+	tenantID := uuid.MustParse("22222222-2222-4222-8222-222222222222")
+	a, err := GeneratePlan("acme", tenantID, 10, 12345)
+	if err != nil {
+		t.Fatalf("GeneratePlan: %v", err)
+	}
+	b, err := GeneratePlan("acme", tenantID, 10, 12345)
+	if err != nil {
+		t.Fatalf("GeneratePlan: %v", err)
+	}
+	if !reflect.DeepEqual(a, b) {
+		t.Fatal("same seed produced different plans (replay broken)")
+	}
+	c, err := GeneratePlan("acme", tenantID, 10, 99999)
+	if err != nil {
+		t.Fatalf("GeneratePlan: %v", err)
+	}
+	if reflect.DeepEqual(a, c) {
+		t.Fatal("different seeds produced identical plans")
+	}
+}
+
+func TestGeneratePlanRejectsZeroTenant(t *testing.T) {
+	if _, err := GeneratePlan("acme", uuid.Nil, 1, 1); err == nil {
+		t.Fatal("zero tenant UUID: want error, got nil")
+	}
+}
+
+func TestGeneratePlanGraphWiring(t *testing.T) {
+	tenantID := uuid.MustParse("33333333-3333-4333-8333-333333333333")
+	plan, err := GeneratePlan("acme", tenantID, 5, 42)
+	if err != nil {
+		t.Fatalf("GeneratePlan: %v", err)
+	}
+	if len(plan.Users) != 5 || len(plan.Memberships) != 5 || len(plan.Providers) != 5 ||
+		len(plan.Consumers) != 5 || len(plan.Bookings) != 5 || len(plan.Sessions) != 5 {
+		t.Fatalf("plan has wrong row counts: %+v", plan)
+	}
+	// Every membership keys on the canonical tenant UUID.
+	for _, m := range plan.Memberships {
+		if m.TenantID != tenantID {
+			t.Fatalf("membership tenant %s != resolved %s", m.TenantID, tenantID)
+		}
+		if _, err := authz.ParseRole(m.Role); err != nil {
+			t.Fatalf("membership role %q invalid: %v", m.Role, err)
+		}
+	}
+	// Row 0 is the org admin so the seeded tenant is administrable.
+	if plan.Memberships[0].Role != string(authz.RoleOrgAdmin) {
+		t.Fatalf("row 0 role = %q, want org admin", plan.Memberships[0].Role)
+	}
+	// Booking ↔ session linkage is exact.
+	for i := range plan.Bookings {
+		b := plan.Bookings[i]
+		s := plan.Sessions[i]
+		if s.BookingID != b.ID {
+			t.Fatalf("row %d: session.booking_id %s != booking.id %s", i, s.BookingID, b.ID)
+		}
+		if b.SessionID != s.ID {
+			t.Fatalf("row %d: booking.session_id %s != session.id %s", i, b.SessionID, s.ID)
+		}
+		if b.ProviderID != plan.Providers[i].ID.String() {
+			t.Fatalf("row %d: booking provider ref does not match provider row", i)
+		}
+		if b.ConsumerID != plan.Consumers[i].ID.String() {
+			t.Fatalf("row %d: booking consumer ref does not match consumer row", i)
+		}
+		if s.ProviderID != b.ProviderID || s.ConsumerID != b.ConsumerID {
+			t.Fatalf("row %d: session refs diverge from booking refs", i)
+		}
+	}
+	// Uniqueness at scale: 500 rows, zero key collisions.
+	big, err := GeneratePlan("acme", tenantID, 500, 7)
+	if err != nil {
+		t.Fatalf("GeneratePlan(500): %v", err)
+	}
+	seen := map[string]struct{}{}
+	for _, u := range big.Users {
+		if u.Email == nil || *u.Email == "" {
+			t.Fatal("user missing email")
+		}
+		if _, dup := seen["e:"+*u.Email]; dup {
+			t.Fatalf("duplicate email %q", *u.Email)
+		}
+		seen["e:"+*u.Email] = struct{}{}
+	}
+	for _, p := range big.Providers {
+		if _, dup := seen["p:"+p.Slug]; dup {
+			t.Fatalf("duplicate provider slug %q", p.Slug)
+		}
+		seen["p:"+p.Slug] = struct{}{}
+	}
+	for _, b := range big.Bookings {
+		if b.IdempotencyKey == nil {
+			t.Fatal("booking missing idempotency key")
+		}
+		if _, dup := seen["k:"+*b.IdempotencyKey]; dup {
+			t.Fatalf("duplicate idempotency key %q", *b.IdempotencyKey)
+		}
+		seen["k:"+*b.IdempotencyKey] = struct{}{}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// PII hygiene + crypto shapes
+// ---------------------------------------------------------------------------
+
+func TestGeneratedPIIIsSynthetic(t *testing.T) {
+	tenantID := uuid.MustParse("44444444-4444-4444-8444-444444444444")
+	plan, err := GeneratePlan("acme", tenantID, 10, 11)
+	if err != nil {
+		t.Fatalf("GeneratePlan: %v", err)
+	}
+	for _, u := range plan.Users {
+		if u.Email == nil {
+			t.Fatal("user missing email")
+		}
+		if !strings.HasSuffix(*u.Email, "@"+SeedEmailDomain) {
+			t.Fatalf("email %q is not clearly synthetic", *u.Email)
+		}
+		if !strings.HasPrefix(*u.Email, SeedEmailPrefix+"acme-") {
+			t.Fatalf("email %q does not carry the slug-scoped seed prefix", *u.Email)
+		}
+		if u.EmailLookup != nil || len(u.EncryptedEmail) != 0 {
+			t.Fatal("seeder must never fabricate blind-index tags or ciphertext")
+		}
+	}
+	for _, p := range plan.Providers {
+		if len(p.Pubkey) != 32 || len(p.WrappedPrivkey) != 32 {
+			t.Fatalf("provider key material has wrong shape: %d/%d bytes", len(p.Pubkey), len(p.WrappedPrivkey))
+		}
+		var zero [32]byte
+		if string(p.Pubkey) == string(zero[:]) {
+			t.Fatal("provider pubkey is zero bytes")
+		}
+	}
+}
+
+func TestCustomLookupsDeterministic(t *testing.T) {
+	ensureSeedLookups()
+	if gofakeit.GetFuncLookup(LookupKeyBytes) == nil {
+		t.Fatalf("lookup %q not registered", LookupKeyBytes)
+	}
+	if gofakeit.GetFuncLookup(LookupUUID) == nil {
+		t.Fatalf("lookup %q not registered", LookupUUID)
+	}
+	f := gofakeit.New(99)
+	a, err := lookupKeyBytes(f, 99, "pubkey", 3)
+	if err != nil {
+		t.Fatalf("lookupKeyBytes: %v", err)
+	}
+	b, err := lookupKeyBytes(gofakeit.New(99), 99, "pubkey", 3)
+	if err != nil {
+		t.Fatalf("lookupKeyBytes: %v", err)
+	}
+	if !reflect.DeepEqual(a, b) {
+		t.Fatal("key-bytes lookup is not deterministic")
+	}
+	other, err := lookupKeyBytes(f, 99, "wrapped-privkey", 3)
+	if err != nil {
+		t.Fatalf("lookupKeyBytes: %v", err)
+	}
+	if reflect.DeepEqual(a, other) {
+		t.Fatal("key-bytes lookup does not separate kinds")
+	}
+	u1, err := lookupUUID(f, 99, "user", 0)
+	if err != nil {
+		t.Fatalf("lookupUUID: %v", err)
+	}
+	u2, err := lookupUUID(gofakeit.New(1), 99, "user", 0)
+	if err != nil {
+		t.Fatalf("lookupUUID: %v", err)
+	}
+	if u1 != u2 {
+		t.Fatal("uuid lookup is not deterministic")
+	}
+	if u1 == uuid.Nil {
+		t.Fatal("uuid lookup returned zero UUID")
+	}
+	if v := u1.Version(); v != 4 {
+		t.Fatalf("uuid version = %d, want 4", v)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Runner behaviour (fake-backed)
+// ---------------------------------------------------------------------------
+
+func TestRunWritesFullGraph(t *testing.T) {
+	f := newFakeStore()
+	sum, err := Run(context.Background(), f, Options{Slug: "acme", Count: 4, Seed: 1234})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if sum.Users != 4 || sum.Memberships != 4 || sum.Providers != 4 ||
+		sum.Consumers != 4 || sum.Bookings != 4 || sum.Sessions != 4 {
+		t.Fatalf("summary counts wrong: %s", sum)
+	}
+	if sum.Writes != 24 {
+		t.Fatalf("writes = %d, want 24", sum.Writes)
+	}
+	if sum.Seed != 1234 {
+		t.Fatalf("seed = %d, want effective 1234", sum.Seed)
+	}
+	if sum.TenantID != f.tenantID {
+		t.Fatalf("tenant %s != resolved %s", sum.TenantID, f.tenantID)
+	}
+	if f.ensureCalls != 1 {
+		t.Fatalf("EnsureTenantSchema calls = %d, want 1 (before writes)", f.ensureCalls)
+	}
+	if len(f.users) != 4 || len(f.memberships) != 4 || len(f.providers) != 4 ||
+		len(f.consumers) != 4 || len(f.bookings) != 4 || len(f.sessions) != 4 {
+		t.Fatal("fake did not receive the full graph")
+	}
+	// Replay through the runner is idempotent: same seed, no new rows.
+	before := len(f.users)
+	if _, err := Run(context.Background(), f, Options{Slug: "acme", Count: 4, Seed: 1234}); err != nil {
+		t.Fatalf("re-run: %v", err)
+	}
+	if len(f.users) != before {
+		t.Fatal("re-run with same seed duplicated rows (not idempotent)")
+	}
+}
+
+func TestRunDryRunZeroWrites(t *testing.T) {
+	f := newFakeStore()
+	sum, err := Run(context.Background(), f, Options{Slug: "acme", Count: 6, Seed: 55, DryRun: true})
+	if err != nil {
+		t.Fatalf("dry Run: %v", err)
+	}
+	if f.writes != 0 {
+		t.Fatalf("dry-run wrote %d rows, want 0", f.writes)
+	}
+	if sum.Writes != 0 {
+		t.Fatalf("dry-run summary writes = %d, want 0", sum.Writes)
+	}
+	if sum.Users != 6 || sum.Bookings != 6 || sum.Sessions != 6 {
+		t.Fatalf("dry-run summary must still carry the plan counts: %s", sum)
+	}
+	if !sum.DryRun {
+		t.Fatal("summary must echo dry_run=true")
+	}
+}
+
+func TestRunDryRunEnvHatch(t *testing.T) {
+	t.Setenv(EnvDryRun, "1")
+	f := newFakeStore()
+	sum, err := Run(context.Background(), f, Options{Slug: "acme", Count: 3, Seed: 9})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if f.writes != 0 || sum.Writes != 0 {
+		t.Fatal("CSPRNG_SEED_DRYRUN=1 must force zero writes")
+	}
+}
+
+func TestRunCleanBeforeWrites(t *testing.T) {
+	f := newFakeStore()
+	// Pre-seed stale rows, then clean-run: stale rows converge, clean ran first.
+	if _, err := Run(context.Background(), f, Options{Slug: "acme", Count: 2, Seed: 1}); err != nil {
+		t.Fatalf("pre-seed: %v", err)
+	}
+	f.cleaned = false
+	f.insertsPostClean = 0
+	sum, err := Run(context.Background(), f, Options{Slug: "acme", Count: 2, Seed: 1, Clean: true})
+	if err != nil {
+		t.Fatalf("clean Run: %v", err)
+	}
+	if f.cleanCalls != 1 {
+		t.Fatalf("clean calls = %d, want 1", f.cleanCalls)
+	}
+	if f.insertsPostClean != 12 {
+		t.Fatalf("inserts after clean = %d, want 12 (clean runs before writes)", f.insertsPostClean)
+	}
+	if !sum.Clean {
+		t.Fatal("summary must echo clean=true")
+	}
+}
+
+func TestRunCleanSkippedOnDryRun(t *testing.T) {
+	f := newFakeStore()
+	if _, err := Run(context.Background(), f, Options{Slug: "acme", Count: 2, Seed: 1, Clean: true, DryRun: true}); err != nil {
+		t.Fatalf("dry clean Run: %v", err)
+	}
+	if f.cleanCalls != 0 {
+		t.Fatal("dry-run must not clean (zero writes means zero deletes)")
+	}
+}
+
+func TestRunZeroCountNoOp(t *testing.T) {
+	f := newFakeStore()
+	sum, err := Run(context.Background(), f, Options{Slug: "acme", Count: 0, Seed: 5})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if sum.Writes != 0 || f.writes != 0 {
+		t.Fatal("count 0 must write nothing")
+	}
+}
+
+func TestRunPropagatesResolveError(t *testing.T) {
+	f := newFakeStore()
+	f.resolveErr = errFake("tenant gone")
+	if _, err := Run(context.Background(), f, Options{Slug: "acme", Count: 1, Seed: 5}); err == nil {
+		t.Fatal("resolve failure: want error, got nil")
+	}
+	if f.writes != 0 {
+		t.Fatal("failed resolve must write nothing")
+	}
+}
+
+func TestRunValidationBeforeIO(t *testing.T) {
+	f := newFakeStore()
+	if _, err := Run(context.Background(), f, Options{Slug: "ACME", Count: 1, Seed: 5}); err == nil {
+		t.Fatal("bad slug: want error, got nil")
+	}
+	if f.ensureCalls != 0 || f.writes != 0 {
+		t.Fatal("validation must precede all I/O")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// BunStore fail-fast guards (no live DB: every path must error, never panic)
+// ---------------------------------------------------------------------------
+
+func TestBunStoreNilGuards(t *testing.T) {
+	ctx := context.Background()
+	var nilStore *BunStore
+	if err := nilStore.Close(); err != nil {
+		t.Fatalf("Close on nil store: %v", err)
+	}
+	if err := (&BunStore{}).Close(); err != nil {
+		t.Fatalf("Close on empty store: %v", err)
+	}
+	if _, err := nilStore.ResolveTenantID(ctx, "acme"); err == nil {
+		t.Fatal("nil store resolve: want error, got nil")
+	}
+	if err := nilStore.EnsureTenantSchema(ctx, "acme"); err == nil {
+		t.Fatal("nil store ensure: want error, got nil")
+	}
+	if err := nilStore.InsertUsers(ctx, []models.User{{}}); err == nil {
+		t.Fatal("nil store insert users: want error, got nil")
+	}
+	if err := nilStore.InsertMemberships(ctx, []models.Membership{{}}); err == nil {
+		t.Fatal("nil store insert memberships: want error, got nil")
+	}
+	if err := nilStore.InsertProviders(ctx, []models.Provider{{}}); err == nil {
+		t.Fatal("nil store insert providers: want error, got nil")
+	}
+	if err := nilStore.InsertConsumers(ctx, []models.Consumer{{}}); err == nil {
+		t.Fatal("nil store insert consumers: want error, got nil")
+	}
+	if err := nilStore.InsertBookings(ctx, []models.Booking{{}}); err == nil {
+		t.Fatal("nil store insert bookings: want error, got nil")
+	}
+	if err := nilStore.InsertSessions(ctx, []models.Session{{}}); err == nil {
+		t.Fatal("nil store insert sessions: want error, got nil")
+	}
+	if err := nilStore.CleanTenant(ctx, "acme", uuid.New()); err == nil {
+		t.Fatal("nil store clean: want error, got nil")
+	}
+	// Empty slices are no-ops even against nil handles (insertSeedRows
+	// short-circuits before touching the driver): Run with count 0 must
+	// stay hermetic.
+	if err := insertSeedRows(ctx, nil, []models.User{}, "users"); err != nil {
+		t.Fatalf("empty insert on nil handle: %v", err)
+	}
+}
+
+func TestOpenStoreRejectsBadSlugWithoutIO(t *testing.T) {
+	if _, err := OpenStore(context.Background(), "postgres://localhost/db", "ACME"); err == nil {
+		t.Fatal("bad slug: want error, got nil")
+	} else if !strings.Contains(err.Error(), "invalid slug") {
+		t.Fatalf("bad slug error = %q, want slug validation", err)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Prod guard
+// ---------------------------------------------------------------------------
+
+func TestGuardDatabaseURL(t *testing.T) {
+	dev := []string{
+		"postgres://csprng:csprng@localhost:5432/csprng",
+		"postgres://csprng:csprng@localhost:5432/csprng?sslmode=require&standard_conforming_strings=on&client_encoding=UTF8",
+		"postgres://csprng:csprng@127.0.0.1:5432/csprng",
+		"postgres://csprng:csprng@[::1]:5432/csprng",
+		"postgresql://user:pw@localhost/otherdb",
+	}
+	for _, dsn := range dev {
+		if err := GuardDatabaseURL(dsn, false); err != nil {
+			t.Errorf("dev DSN %q refused: %v", dsn, err)
+		}
+	}
+	nonDev := []string{
+		"postgres://csprng:csprng@postgresql.csprng.svc:5432/csprng",
+		"postgres://csprng:secret@prod-db.internal:5432/csprng",
+		"postgres://csprng:csprng@10.0.0.5:5432/csprng",
+		"postgres://csprng:csprng@db.example.com:5432/csprng",
+		"not-a-dsn",
+		"",
+	}
+	for _, dsn := range nonDev {
+		if err := GuardDatabaseURL(dsn, false); err == nil {
+			t.Errorf("non-dev DSN %q allowed without override", dsn)
+		} else if !strings.Contains(err.Error(), "--allow-non-dev") {
+			t.Errorf("refusal for %q must name the override, got: %v", dsn, err)
+		}
+		// The explicit override always wins.
+		if err := GuardDatabaseURL(dsn, true); err != nil {
+			t.Errorf("override for %q refused: %v", dsn, err)
+		}
+	}
+}
+
+func TestGuardDeployEnv(t *testing.T) {
+	if err := GuardDeployEnv("production", false); err == nil {
+		t.Fatal("ENV=production allowed without override")
+	}
+	if err := GuardDeployEnv("production", true); err != nil {
+		t.Fatalf("override refused: %v", err)
+	}
+	for _, env := range []string{"development", "staging", "", "prod"} {
+		if err := GuardDeployEnv(env, false); err != nil {
+			t.Errorf("env %q refused: %v", env, err)
+		}
+	}
+}
+
+func TestEffectiveFlags(t *testing.T) {
+	if !EffectiveDryRun(true) || EffectiveDryRun(false) {
+		t.Fatal("EffectiveDryRun flag handling wrong")
+	}
+	t.Setenv(EnvDryRun, "1")
+	if !EffectiveDryRun(false) {
+		t.Fatal("CSPRNG_SEED_DRYRUN=1 must force dry-run")
+	}
+	if !EffectiveAllowNonDev(true) || EffectiveAllowNonDev(false) {
+		t.Fatal("EffectiveAllowNonDev flag handling wrong")
+	}
+	t.Setenv(EnvAllowNonDev, "1")
+	if !EffectiveAllowNonDev(false) {
+		t.Fatal("CSPRNG_ALLOW_SEED=1 must force allow")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Summary rendering
+// ---------------------------------------------------------------------------
+
+func TestSummaryStringStable(t *testing.T) {
+	tenantID := uuid.MustParse("55555555-5555-4555-8555-555555555555")
+	a := &Summary{Slug: "acme", Seed: 42, TenantID: tenantID, Count: 3, Users: 3, Memberships: 3, Providers: 3, Consumers: 3, Bookings: 3, Sessions: 3, Writes: 18}
+	b := &Summary{Slug: "acme", Seed: 42, TenantID: tenantID, Count: 3, Users: 3, Memberships: 3, Providers: 3, Consumers: 3, Bookings: 3, Sessions: 3, Writes: 18}
+	if a.String() != b.String() {
+		t.Fatal("summary rendering is not stable")
+	}
+	for _, want := range []string{"slug=acme", "seed=42", tenantID.String(), "writes=18"} {
+		if !strings.Contains(a.String(), want) {
+			t.Fatalf("summary missing %q: %s", want, a.String())
+		}
+	}
+}

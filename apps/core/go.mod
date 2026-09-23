@@ -3,6 +3,7 @@ module github.com/csprng/core
 go 1.26.0
 
 require (
+	github.com/brianvoe/gofakeit/v7 v7.17.1
 	github.com/gofiber/fiber/v3 v3.5.0
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/jackc/pgx/v5 v5.10.0
