@@ -51,6 +51,46 @@ ADV-1 precedence, ADV-3 sweep bound, ADV-5 empty-past, shape fixture).
 Threshold values stay PROPOSED-pending-product — do not retune silently;
 record any change in this ticket's decision log.
 
+### Security review follow-ups (endorse-with-follow-ups, 2026-09-23)
+
+Recorded by backend-api; TKT-147 stays sealed (closed record — nothing above
+rewritten). Each item is build work owned HERE:
+
+1. Re-verify TKT-147 §2 against ADR-023 at acceptance (fail-closed rule may move
+   while ADR-023 is draft); add a Valkey-eviction-rate metric on limiter counters
+   (LRU-reset approximation visibility, cf. TKT-147 §2 LRU note).
+2. Prove denial/hit audit emission under scraping is sampled/aggregated async,
+   never sync-per-hit (DoS-amplifier guard, cf. TKT-147 §5 residual risk) +
+   add a volume test: sustained at-limit hammering must not grow per-request
+   handler latency past the pinned budget (NT-Q16).
+3. File/confirm the `slot_duration_minutes` floor ticket (TKT-103-adjacent,
+   cf. TKT-147 §3 scale note); load-test L1 generation cost for 5-min-duration
+   providers and record the worst-case rows/sec before acceptance (NT-Q17).
+4. Extend NT-Q10: same-`kid` cross-org admin query → 403 + denial audit
+   (`providers.org_id` join proof, mirrors TKT-145 NT-R6) + consumer cross-`kid`
+   query → 403 + denial audit (NT-Q10b).
+5. Record the Sybil assumption explicitly in this ticket's decision log: L1/L2
+   bounds hold per-identity, not per-human; add authenticated-IP velocity signal
+   as a fraud-layer follow-up ticket (not a blocker here).
+6. New negatives: forged/tampered opaque cursor → 422 (or 403 — pin one, NT-Q18);
+   duplicate / case-variant / percent-encoded query keys (`cursor` vs `Cursor`
+   vs `%63ursor`) → `UNKNOWN_PARAM` (NT-Q19); body-carried query params on this
+   GET must be ignored-or-rejected — pin ONE behavior in code + test it (NT-Q20).
+7. Pin P5×P6 evaluation order (past-clamp before future-refuse, or refuse-first —
+   pin one, NT-Q21 covers both orders); pin `start_date` tz interpretation
+   (provider tz per TKT-147 P5 — assert with a tz-boundary fixture); pin the 429
+   `Retry-After` value source (window-reset vs fixed backoff — pin one) + assert
+   no-cache headers (`Cache-Control: no-store`) on all 429/422 (NT-Q22). Also pin
+   A3-vs-NT-D3 dual enforcement in one test: provider-other slot query → 200
+   bookable-only AND same caller's direct block/override row read → 403,
+   asserted together so the handler cannot conflate browsing with management
+   (NT-Q23).
+
+Citation-drift note (recorded here, NOT fixed in TKT-147 — sealed record):
+TKT-147 §2 cites `TKT-155b:28` for the day-view browsing pattern; the day view
+is actually `TKT-155b:26` (`:28` is hold-countdown copy). Reading `:26` instead
+changes nothing about the thresholds — noted so TKT-153 does not propagate it.
+
 ## Decision log (reasoning required)
 
 | Date       | Decision                               | Reasoning                                                               | Alternatives rejected (and why)                       |
