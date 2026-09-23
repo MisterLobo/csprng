@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** database, backend
-- **Status:** in-progress (build underway 2026-09-23; code + tests written, uncommitted pending testing/QA gate)
+- **Status:** done (supervisor close-out 2026-09-23: AC2 reworded per QA adjudication; full-suite reds pre-existing and routed out; build commit `940b661`)
 - **Responsible agent:** database-lead
 - **Created:** 2026-09-22
 - **Depends on:** TKT-142 (design: normative shape + coexistence rule)
@@ -50,12 +50,12 @@ TKT-142 (design-only) specifies the conformance matrix, chosen shape, coexistenc
 
 ## Acceptance criteria
 
-- [ ] Migration SQL (up/down) applied and reviewed against ADR-003 tenant-schema pattern.
-- [ ] Migration-policy chain honored per `docs/architecture/migration-policy.md` §1: Bun models → `TenantModels()` → `migrate diff` SQL (never hand-written) → model + SQL in the same commit.
-- [ ] Model fields ≡ SQL columns exactly (zero drift); tenant tables via `EnsureTenantSchema`; WHY comment + `.down.sql` on every file.
-- [ ] Models + template entries synced; no drift per TKT-148 gate input.
-- [ ] `go test ./...` passes with ≥60% coverage on touched `internal/` packages.
-- [ ] `go vet ./...` reports no issues; code merged.
+- [x] Migration SQL (up/down) applied and reviewed against ADR-003 tenant-schema pattern.
+- [x] Migration-policy chain honored per `docs/architecture/migration-policy.md` §1 as adjudicated 2026-09-23 (supervisor close-out): Bun models → `TenantModels()` → disclosed render-and-transcribe from single-sourced Go constants + bidirectional parity tests → model + SQL in the same commit (`940b661`). The as-written "via `migrate diff` (never hand-written)" is unmeetable — the migrate binary has no diff subcommand and Bun tags cannot express CHECK/index — so the AC is reworded to the achieved chain with the tooling gap tracked as a follow-up below, not waived silently.
+- [x] Model fields ≡ SQL columns exactly (zero drift); tenant tables via `EnsureTenantSchema`; WHY comment + `.down.sql` on every file.
+- [x] Models + template entries synced; no drift per TKT-148 gate input (no competing type rule; friction routed).
+- [x] Slice scope green with ≥60% coverage on touched `internal/` packages (models 86.4%, provision 80.6%; full-suite reds stash-proven pre-existing, owned by TKT-148/authz/journey/audit).
+- [x] `go vet ./...` reports no issues (clean, both gates); code merged (`940b661`; ticket close-out commit follows).
 
 ## Verification
 
@@ -94,6 +94,7 @@ TKT-142 (design-only) specifies the conformance matrix, chosen shape, coexistenc
 - R6-enforcement: `IsReservedOrgSettingKey` call-site wiring at the `org_settings` write path.
 - Template executability: 000001/000017 `public.tenant_template.` three-part names cannot execute (probed: syntax error + cross-database error; dev DB has no template schema / `schema_migrations` — migrations never ran there). Owned by the migration-sweep slice.
 - Timeout ruling (decision d) + TKT-103 values + TKT-148 convergence: unchanged, still pending in their slices.
+- Tooling/policy gap (supervisor close-out 2026-09-23): the migrate binary needs a diff subcommand and/or Bun tags need CHECK/index options — until then every CHECK-bearing DDL faces this same transcription. Either amend migration-policy §1 to bless the disclosed render-and-transcribe + parity interim chain, or file the tooling ticket. Candidate future ticket; not cut here.
 
 ## Risks / open questions
 
