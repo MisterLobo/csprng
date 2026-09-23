@@ -183,6 +183,10 @@ func TenantModels() []any {
 		(*ProviderSchedule)(nil),
 		(*AuditLog)(nil),
 		(*AuditLogOutbox)(nil),
+		(*AvailabilityBlock)(nil),
+		(*AvailabilityOverride)(nil),
+		(*ProviderSettings)(nil),
+		(*OrgBookingPolicies)(nil),
 	}
 }
 
@@ -335,6 +339,81 @@ func EnsureTenantSchema(ctx context.Context, db *bun.DB, tenantID string) error 
 				return fmt.Errorf("create table for %T in %q: %w", m, schema, err)
 			}
 		}
+		// Secondary shape Bun cannot render from struct tags (TKT-149):
+		// CHECK constraints and secondary indexes declared as Go
+		// constants in availability.go. Both statements are idempotent
+		// (constraint path probes pg_constraint first; CREATE INDEX uses
+		// IF NOT EXISTS), so re-runs are no-ops that preserve rows.
+		// Existing tables carry no extras, so their path is unchanged.
+		if err := ensureTenantChecks(ctx, tx, schema, quotedSchema); err != nil {
+			return err
+		}
+		if err := ensureTenantIndexes(ctx, tx, quotedSchema); err != nil {
+			return err
+		}
 		return nil
 	})
+}
+
+// tenantExtraChecks returns every CHECK constraint applied at runtime by
+// EnsureTenantSchema. Today this is exactly AvailabilityChecks (the only
+// tenant tables with tag-inexpressible constraints); the indirection
+// keeps EnsureTenantSchema generic as further tables gain extras.
+func tenantExtraChecks() []TableCheck {
+	return AvailabilityChecks
+}
+
+// tenantExtraIndexes returns every secondary index applied at runtime by
+// EnsureTenantSchema. Today this is exactly AvailabilityIndexes.
+func tenantExtraIndexes() []TableIndex {
+	return AvailabilityIndexes
+}
+
+// checkConstraintSQL renders the ALTER TABLE that enforces chk on the
+// schema-qualified table. chk.Expr is code-defined (never user input),
+// so interpolation is safe; identifiers ride quoteIdent.
+func checkConstraintSQL(quotedSchema string, chk TableCheck) string {
+	return "ALTER TABLE " + quotedSchema + "." + quoteIdent(chk.Table) +
+		" ADD CONSTRAINT " + quoteIdent(chk.Name) + " CHECK (" + chk.Expr + ")"
+}
+
+// createIndexSQL renders the idempotent CREATE INDEX for idx on the
+// schema-qualified table. The index name is unqualified so it lands in
+// the table's schema; idx.Columns is code-defined, identifiers quoted.
+func createIndexSQL(quotedSchema string, idx TableIndex) string {
+	return "CREATE INDEX IF NOT EXISTS " + quoteIdent(idx.Name) +
+		" ON " + quotedSchema + "." + quoteIdent(idx.Table) + " " + idx.Columns
+}
+
+// ensureTenantChecks adds every tenantExtraChecks() constraint missing
+// from the schema. Postgres has no ADD CONSTRAINT IF NOT EXISTS, so the
+// probe against pg_constraint is the idempotency mechanism; the whole
+// function runs inside EnsureTenantSchema's transaction.
+func ensureTenantChecks(ctx context.Context, tx bun.Tx, schema, quotedSchema string) error {
+	for _, chk := range tenantExtraChecks() {
+		var n int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT count(*) FROM pg_constraint WHERE conname = ? AND connamespace = to_regnamespace(?)`,
+			chk.Name, schema).Scan(&n); err != nil {
+			return fmt.Errorf("probe constraint %q in %q: %w", chk.Name, schema, err)
+		}
+		if n > 0 {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, checkConstraintSQL(quotedSchema, chk)); err != nil {
+			return fmt.Errorf("add constraint %q in %q: %w", chk.Name, schema, err)
+		}
+	}
+	return nil
+}
+
+// ensureTenantIndexes creates every tenantExtraIndexes() index missing
+// from the schema. CREATE INDEX IF NOT EXISTS is natively idempotent.
+func ensureTenantIndexes(ctx context.Context, tx bun.Tx, quotedSchema string) error {
+	for _, idx := range tenantExtraIndexes() {
+		if _, err := tx.ExecContext(ctx, createIndexSQL(quotedSchema, idx)); err != nil {
+			return fmt.Errorf("create index %q: %w", idx.Name, err)
+		}
+	}
+	return nil
 }

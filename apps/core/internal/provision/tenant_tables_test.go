@@ -214,6 +214,14 @@ func TestTenantModelsParityWithTenantTemplate(t *testing.T) {
 		},
 		"consumers":    {"id", "display_name", "status", "created_at", "updated_at"},
 		"org_settings": {"id", "org_id", "key", "value", "updated_at"},
+		// provider_schedules was missing from this map while registered
+		// in TenantModels (pre-existing gap surfaced by the TKT-149
+		// count assertion); listed here to close it.
+		"provider_schedules": {
+			"id", "provider_id", "name", "description", "is_default",
+			"weekly_schedule", "valid_from", "valid_until",
+			"created_at", "updated_at",
+		},
 		"audit_log": {
 			"id", "occurred_at", "version", "action", "actor_type", "actor_id",
 			"actor_ip_hash", "session_id", "resource_type", "resource_id",
@@ -223,6 +231,34 @@ func TestTenantModelsParityWithTenantTemplate(t *testing.T) {
 		"audit_log_outbox": {
 			"id", "audit_log_id", "tenant_id", "event_type", "payload",
 			"created_at", "processed", "processed_at", "attempts", "last_error",
+		},
+		// TKT-149: the availability slice adds four tables. Column lists
+		// mirror 000020_availability_ddl.up.sql; the Bun side is the
+		// structs in models/availability.go (FieldMap keys). CHECKs and
+		// secondary indexes are intentionally NOT asserted here — the Bun
+		// CreateTable path renders neither (see the comment above); they
+		// are pinned by models/availability_test.go (file parity) and
+		// models/availability_integration_test.go (live enforcement via
+		// EnsureTenantSchema extras).
+		"availability_blocks": {
+			"id", "provider_id", "name", "day_of_week", "start_local",
+			"end_local", "timezone", "buffer_minutes", "is_active",
+			"created_at", "updated_at",
+		},
+		"availability_overrides": {
+			"id", "provider_id", "start_date", "end_date", "start_local",
+			"end_local", "timezone", "is_blocking", "reason", "created_at",
+		},
+		"provider_settings": {
+			"provider_id", "slot_duration_minutes",
+			"booking_pending_timeout_minutes", "confirmation_timeout_hours",
+			"timezone", "created_at", "updated_at",
+		},
+		"org_booking_policies": {
+			"org_id", "consumer_cancel_refund_48h",
+			"consumer_cancel_refund_24h",
+			"consumer_cancel_no_refund_under_24h",
+			"no_show_grace_minutes", "created_at", "updated_at",
 		},
 	}
 
