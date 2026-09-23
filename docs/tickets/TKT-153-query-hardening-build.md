@@ -33,6 +33,24 @@ TKT-147 (design-only) specifies rate-limit dimensions, pagination caps incl. the
 2. Implement bulk-export refusal guard.
 3. Cover with tests incl. adversarial parameter combinations.
 
+## Handoff from TKT-147 (design 2026-09-23 — normative input, code lives here)
+
+Rule spec: `docs/tickets/TKT-147-availability-query-hardening.md` §§2–5
+(L1–L5 rate limits incl. fail-closed 429 `RATE_LIMIT_UNAVAILABLE`;
+P1–P6 pagination caps incl. 30-day ceiling; A1–A7 authZ matrix;
+E1–E6 export-refusal shapes + ADV-1–ADV-6 adversarial analysis).
+Enforcement points are NEW (no handler exists yet — §1 absence proof):
+create `internal/availability/query.go` (or equivalent), reuse
+`bookingconfig.ShapeFeedForConsumer` for reason-stripping, Valkey counters per
+ADR-023 key family. Required test list (executable, from TKT-147 §6):
+NT-Q1–Q5 (limits incl. L2 isolation + anon precedence), NT-Q6–Q9
+(caps incl. `WINDOW_TOO_WIDE`/`PAGE_TOO_LARGE`/`UNKNOWN_PARAM` +
+past-start clamp flag), NT-Q10 (matrix incl. provider-other bookable-only
+200 + zero-hit `reason|name|status` scan), NT-Q11–Q15 (fail-closed,
+ADV-1 precedence, ADV-3 sweep bound, ADV-5 empty-past, shape fixture).
+Threshold values stay PROPOSED-pending-product — do not retune silently;
+record any change in this ticket's decision log.
+
 ## Decision log (reasoning required)
 
 | Date       | Decision                               | Reasoning                                                               | Alternatives rejected (and why)                       |
