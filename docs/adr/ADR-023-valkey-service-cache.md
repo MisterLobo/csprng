@@ -1,6 +1,6 @@
 # ADR-023: Service-level Valkey caching layer
 
-- **Status:** draft
+- **Status:** accepted (2026-09-24 — unanimous Request-changes review resolved in `22e3532`, re-review ACCEPT-WITH-NOTES with notes applied in `dc5b428`; in-memory-cache rejection kept as ADR-023's own rationale per user direction)
 - **Tags:** backend, database, infrastructure
 - **Date:** 2026-09-22
 - **Revised:** 2026-09-23 — addresses unanimous Request-changes review (nine blocking fixes + non-blocking one-liners); direction unchanged
