@@ -145,3 +145,28 @@ SQL for dev; every migration carries WHY + `.down.sql` rollback. Per-tenant roll
   owner: architect + backend-lead.
 - TKT-106h is still draft — its `:59 org_id` line must be reconciled to the decision-(b) drop on handshake;
   sequence via TKT-148's factory refresh note, not by editing TKT-106h here.
+
+## Feature group / related tickets (addendum 2026-09-23, supervisor, user-directed — link map only, no content changes)
+
+Statuses live in `docs/tickets/README.md`; roles below are why each ticket relates to TKT-142.
+
+- **Design siblings (142 family — each specifies, its Build executes):**
+  - `TKT-143-booking-audit-emitters.md` — booking-lifecycle audit emitters → Build `TKT-150`.
+  - `TKT-144-booking-notification-channel.md` — notification channel → Build `TKT-151`.
+  - `TKT-145-booking-config-authz.md` — config authZ → Build `TKT-152`.
+  - `TKT-146-booking-retention-matrix.md` — retention matrix, design-only, no build (Phase-0).
+  - `TKT-147-availability-query-hardening.md` — query hardening → Build `TKT-153`.
+  - `TKT-148-pk-type-template-sweep.md` — PK-type + template sync (carries the 106h factory refresh note + this ticket's decision-(e) type deltas) → Build `TKT-154`.
+- **Build tickets:**
+  - `TKT-149-availability-ddl-build.md` — THIS ticket's build (R1–R8 SQL + model sync; gated on the timeout-default ruling for seeds beyond the §7 literal).
+  - `TKT-150-audit-emitter-wiring.md`, `TKT-151-notification-transport-build.md`, `TKT-152-config-authz-enforcement.md`, `TKT-153-query-hardening-build.md`, `TKT-154-pk-sweep-execution.md` — sibling builds (143/144/145/147/148).
+- **Upstream / inputs:**
+  - `ADR-007-booking-scheduling-engine.md` — parent architecture (§7 DDL normative per A5; this ticket reconciles its shapes).
+  - `TKT-106h-search-db-schema.md` — draft schema reshaped here (S3); handshake on `org_id` drop via TKT-148.
+  - `TKT-106c-availability-search-engine.md` — slot matching consumes these tables (slots derived at query time per decision (a)).
+  - `TKT-103-vertical-policy-approval.md` — values engine; writes through `org_booking_policies` (decision (f)).
+  - `TKT-125-l1-client-root-key-booking-pii.md` Phase 0 — scheduling-engine foundation is the prerequisite booking flow.
+- **Downstream / consumers:**
+  - `TKT-155-client-surface.md` (+ `155a–d`) — provider console / consumer UX consume engine + availability contracts.
+  - `TKT-157-multiparty-ready-schema-seams.md` — schema seams sequenced with TKT-149.
+  - `TKT-158-booking-reschedule.md` — reschedule, last engine phase (moves rows in these tables).
