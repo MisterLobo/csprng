@@ -2,7 +2,7 @@
 
 - **Type:** docs
 - **Tags:** database, docs
-- **Status:** in-progress
+- **Status:** done
 - **Responsible agent:** database-lead
 - **Created:** 2026-09-23
 - **Linked sessions:** `docs/sessions/2026-09-23.md`
@@ -48,10 +48,10 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 
 ## Acceptance criteria
 
-- [ ] ERD md file exists with ```mermaid erDiagram covering every table registered in PublicModels()/TenantModels() and migrations 000001–000019.
-- [ ] model≡SQL≡ERD cross-check recorded in ticket Verification.
-- [ ] Maintenance rule present in BOTH the ERD file and migration-policy.md.
-- [ ] Mermaid syntax reviewed (block opens/closes, relationship syntax valid).
+- [x] ERD md file exists with ```mermaid erDiagram covering every table registered in PublicModels()/TenantModels() and migrations 000001–000019.
+- [x] model≡SQL≡ERD cross-check recorded in ticket Verification.
+- [x] Maintenance rule present in BOTH the ERD file and migration-policy.md.
+- [x] Mermaid syntax reviewed (block opens/closes, relationship syntax valid).
 
 ## Verification
 
@@ -81,13 +81,6 @@ model≡SQL≡ERD spot-checks (2026-09-23, by database-doc):
   `erDiagram` keyword + `||--o{` / `||--||` relationship + quoted-label syntax
   reviewed. Per TKT-007 precedent there is no local render gate (mmdc
   unavailable) — syntax review only.
-
-## Acceptance criteria
-
-- [x] ERD md file exists with ```mermaid erDiagram covering every table registered in PublicModels()/TenantModels() and migrations 000001–000019.
-- [x] model≡SQL≡ERD cross-check recorded in ticket Verification.
-- [x] Maintenance rule present in BOTH the ERD file and migration-policy.md.
-- [x] Mermaid syntax reviewed (block opens/closes, relationship syntax valid).
 
 ## Risks / open questions
 

@@ -173,4 +173,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-156c](TKT-156c-cutover-decommission.md)             | Payments cutover + dev-fake decommission                                    | feature  | backend, devops                  | draft       |
 | [TKT-157](TKT-157-multiparty-ready-schema-seams.md)      | Multiparty-ready schema seams (participants, capacity, per-peer)            | feature  | database, backend                | draft       |
 | [TKT-158](TKT-158-booking-reschedule.md)                 | Booking reschedule (one-time atomic move, last engine phase)                | feature  | backend                          | draft       |
-| [TKT-159](TKT-159-db-schema-erd.md)                      | DB schema ERD (Mermaid) + maintenance rule                                  | docs     | database, docs                   | in-progress |
+| [TKT-159](TKT-159-db-schema-erd.md)                      | DB schema ERD (Mermaid) + maintenance rule                                  | docs     | database, docs                   | done        |
