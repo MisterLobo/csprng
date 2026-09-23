@@ -176,4 +176,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-159](TKT-159-db-schema-erd.md)                      | DB schema ERD (Mermaid) + maintenance rule                                  | docs     | database, docs                   | done        |
 | [TKT-160](TKT-160-db-seeder-cli.md)                      | DB seeder/faker CLI command                                                 | feature  | backend, dx                      | done        |
 | [TKT-161](TKT-161-relogin-after-expiry.md)               | Re-login fails for existing user after JWT expiry                           | bugfix   | backend, security                | in-progress |
-| [TKT-162](TKT-162-signal-setup-durability.md)            | Durable Signal OPAQUE ServerSetup (restart-safe re-login)                   | feature  | backend, security                | open        |
+| [TKT-162](TKT-162-signal-setup-durability.md)            | Durable Signal OPAQUE ServerSetup (restart-safe re-login)                   | feature  | backend, security                | in-progress |

@@ -28,6 +28,16 @@
 //! - the store is ephemeral and in-memory only. A persistent verifier store
 //!   is explicitly out of scope: ownership stays OPEN per ADR-017.
 //!
+//! TKT-162 Phase 1 (dev-only) edge: `CSPRNG_SIGNAL_OPAQUE_SETUP_FILE` names a
+//! file holding sealed serialized-setup bytes. When set, the store loads the
+//! setup from that file ([`VerifierStore::from_env_or_fresh`]) so restarts and
+//! second replicas agree; when unset, behavior is unchanged (fresh-ephemeral
+//! per boot). Unreadable/corrupt files fail closed (boot error, never silent
+//! fresh). Records stay Core-owned (A-narrow unchanged); pending logins stay
+//! ephemeral. Adopting the flag rotates the setup once more: pre-existing
+//! enrollments become unverifiable and require re-enrollment (no silent
+//! migration). No prod wiring, no KV, no ceremony — Phase 2 owns that.
+//!
 //! Trust boundary: this module mints nothing. On successful verification it
 //! returns the session key to the caller; short-lived assertions are issued
 //! by `crate::token`, and full claims (`sub` mapping, tenancy, roles) are
@@ -35,6 +45,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::path::{Path, PathBuf};
 
 #[cfg(test)]
 use argon2::{Algorithm, Argon2, ParamsBuilder, Version};
@@ -44,6 +55,7 @@ use opaque_ke::{
 };
 use rand::RngCore;
 use rand::rngs::OsRng;
+use tracing::{error, info};
 
 /// Argon2id memory cost (KiB) mirrored from the Serenity client default
 /// (`memory-constrained`: 2^16). Named here for compatibility; evaluated
@@ -134,11 +146,70 @@ const MAX_PENDING_LOGINS: usize = 1024;
 /// Shared with the RPC layer so pre-dial validation matches store bounds.
 pub(crate) const MAX_SUB_LEN: usize = 256;
 
+/// Env flag (TKT-162 Phase 1, dev-only): when set to a non-blank path, the
+/// store loads the OPAQUE `ServerSetup` from that file instead of minting a
+/// fresh-ephemeral one. Absent or blank = current behavior unchanged.
+pub const OPAQUE_SETUP_FILE_ENV: &str = "CSPRNG_SIGNAL_OPAQUE_SETUP_FILE";
+
+/// Which setup mode is active. This enum is the entire content of the boot
+/// log line: the mode name only, never the bytes, never the seed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetupMode {
+    /// Fresh random setup minted at boot (dev default; enrollments die on
+    /// restart and replicas disagree).
+    FreshEphemeral,
+    /// Setup loaded from `CSPRNG_SIGNAL_OPAQUE_SETUP_FILE` (dev durability;
+    /// restarts and replicas sharing the file agree).
+    FileLoaded,
+}
+
+impl fmt::Display for SetupMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SetupMode::FreshEphemeral => write!(f, "fresh-ephemeral"),
+            SetupMode::FileLoaded => write!(f, "file-loaded"),
+        }
+    }
+}
+
+/// Fail-closed setup-load failure (TKT-162 Phase 1).
+///
+/// Displays are static strings by construction: no seed bytes, no setup
+/// material, no file contents — only the failure kind. The caller logs the
+/// file path separately (paths are not secret; bytes are).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetupLoadError {
+    /// The setup file could not be read (missing, permissions, I/O).
+    Unreadable,
+    /// The bytes failed `ServerSetup::deserialize` (corrupt, truncated,
+    /// wrong length/suite).
+    Invalid,
+}
+
+impl fmt::Display for SetupLoadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SetupLoadError::Unreadable => write!(f, "opaque setup file unreadable"),
+            SetupLoadError::Invalid => write!(f, "opaque setup file invalid"),
+        }
+    }
+}
+
+impl std::error::Error for SetupLoadError {}
+
 /// Ephemeral in-memory OPAQUE verifier store (spike only).
 ///
 /// Holds the long-term server setup, enrolled records keyed by stable
-/// opaque `sub`, and one-shot pending login states. Nothing here is
-/// persisted; a durable store is out of scope (ownership OPEN per ADR-017).
+/// opaque `sub`, and one-shot pending login states. Records stay Core-owned
+/// (A-narrow): the local `records` map is the spike path only. The setup is
+/// fresh-ephemeral per boot unless the dev-only `CSPRNG_SIGNAL_OPAQUE_SETUP_FILE`
+/// flag loads it from a file (see [`VerifierStore::from_env_or_fresh`]); a
+/// durable records store remains out of scope (ownership OPEN per ADR-017).
+///
+/// Secret hygiene: this type exposes no `Debug` impl and no accessor over the
+/// setup/seed — only [`VerifierStore::export_setup`] serializes it, and only
+/// for dev provisioning into a 0600 file. Setup bytes must never reach logs,
+/// traces, or error strings.
 pub struct VerifierStore {
     setup: ServerSetup<SignalSuite>,
     records: HashMap<String, Vec<u8>>,
@@ -152,6 +223,79 @@ impl VerifierStore {
             setup: ServerSetup::<SignalSuite>::new(&mut OsRng),
             records: HashMap::new(),
             pending: HashMap::new(),
+        }
+    }
+
+    /// Serialize this store's setup for dev provisioning (TKT-162 Phase 1):
+    /// raw `ServerSetup::serialize` bytes to seal into the setup file (0600).
+    /// The return value is secret: write it to the file and drop it — never
+    /// log, trace, or error-format it.
+    pub fn export_setup(&self) -> Vec<u8> {
+        self.setup.serialize().to_vec()
+    }
+
+    /// Rebuild a store from serialized setup bytes (records/pending start
+    /// empty: records are Core-owned, pending logins are one-shot).
+    ///
+    /// Fail-closed: corrupt bytes return [`SetupLoadError::Invalid`], never a
+    /// silent fresh setup — a silent fresh setup would invalidate every
+    /// Core-held record while appearing healthy (the TKT-161 failure mode).
+    pub fn from_serialized(bytes: &[u8]) -> Result<Self, SetupLoadError> {
+        let setup = ServerSetup::<SignalSuite>::deserialize(bytes)
+            .map_err(|_| SetupLoadError::Invalid)?;
+        Ok(Self {
+            setup,
+            records: HashMap::new(),
+            pending: HashMap::new(),
+        })
+    }
+
+    /// Load a store from a setup file holding sealed serialized-setup bytes.
+    /// Unreadable ([`SetupLoadError::Unreadable`]) or corrupt
+    /// ([`SetupLoadError::Invalid`]) files return `Err`, never fresh.
+    pub fn load_from_file(path: &Path) -> Result<Self, SetupLoadError> {
+        let bytes = std::fs::read(path).map_err(|_| SetupLoadError::Unreadable)?;
+        Self::from_serialized(&bytes)
+    }
+
+    /// Boot constructor honoring the dev-only flag (TKT-162 Phase 1):
+    /// unset/blank `CSPRNG_SIGNAL_OPAQUE_SETUP_FILE` = fresh [`Self::new`];
+    /// set = [`Self::load_from_file`]. Emits the boot-mode log line (mode and
+    /// path only — never the bytes) and fails closed on unreadable/corrupt
+    /// files (error, never silent fresh).
+    pub fn from_env_or_fresh() -> Result<(Self, SetupMode), SetupLoadError> {
+        let path: Option<String> = std::env::var(OPAQUE_SETUP_FILE_ENV)
+            .ok()
+            .filter(|v| !v.trim().is_empty());
+        match path {
+            None => {
+                info!(
+                    mode = %SetupMode::FreshEphemeral,
+                    "opaque setup mode: fresh-ephemeral (dev default; enrollments invalidate on restart)"
+                );
+                Ok((Self::new(), SetupMode::FreshEphemeral))
+            }
+            Some(raw) => {
+                let path = PathBuf::from(&raw);
+                match Self::load_from_file(&path) {
+                    Ok(store) => {
+                        info!(
+                            mode = %SetupMode::FileLoaded,
+                            path = %path.display(),
+                            "opaque setup mode: file-loaded (dev durability; adopting a new file rotates the setup — re-enrollment required)"
+                        );
+                        Ok((store, SetupMode::FileLoaded))
+                    }
+                    Err(e) => {
+                        error!(
+                            path = %path.display(),
+                            error = %e,
+                            "opaque setup file failed to load; refusing fresh-ephemeral fallback"
+                        );
+                        Err(e)
+                    }
+                }
+            }
         }
     }
 
@@ -289,6 +433,11 @@ impl Default for VerifierStore {
 }
 
 #[cfg(test)]
+#[allow(clippy::ok_expect)]
+// ^ `.ok().expect(..)` (not `.expect(..)` on `Result`): `VerifierStore`
+// carries no `Debug` impl by design (secret hygiene — a derived `Debug`
+// could print OPRF seed material), so `Result` helpers requiring `T: Debug`
+// are unavailable and the `ok_expect` lint is a false positive here.
 mod tests {
     use super::*;
     use opaque_ke::{
@@ -350,6 +499,36 @@ mod tests {
             let start = ClientLogin::<SignalSuite>::start(&mut rng, credential)
                 .map_err(|_| AuthError::Failed)?;
             let (attempt, response_bytes) = store.login_start(sub, &start.message.serialize())?;
+            let finish = start
+                .state
+                .finish(
+                    &mut rng,
+                    credential,
+                    CredentialResponse::deserialize(&response_bytes)
+                        .map_err(|_| AuthError::Failed)?,
+                    ClientLoginFinishParameters::new(None, Identifiers::default(), Some(&self.ksf)),
+                )
+                .map_err(|_| AuthError::Failed)?;
+            let server_key = store.login_finish(&attempt, &finish.message.serialize())?;
+            Ok((server_key, finish.session_key.to_vec()))
+        }
+
+        /// Login against an explicitly-supplied (Core-shaped) record: the
+        /// A-narrow path where the record was fetched from Core
+        /// (`login_start_with_record`), not read from the local spike map.
+        /// Returns `(server_session_key, client_session_key)`.
+        fn login_with_record(
+            &self,
+            store: &mut VerifierStore,
+            sub: &str,
+            credential: &[u8],
+            record: &[u8],
+        ) -> Result<(Vec<u8>, Vec<u8>), AuthError> {
+            let mut rng = OsRng;
+            let start = ClientLogin::<SignalSuite>::start(&mut rng, credential)
+                .map_err(|_| AuthError::Failed)?;
+            let (attempt, response_bytes) =
+                store.login_start_with_record(sub, &start.message.serialize(), Some(record))?;
             let finish = start
                 .state
                 .finish(
@@ -599,5 +778,277 @@ mod tests {
                 }
             }
         }
+    }
+
+    // --- TKT-162 Phase 1 (dev-only durable setup) tests ---
+    // Deterministic test-only vectors below use throwaway credentials enrolled
+    // in-process; they are never prod-shaped material and never leave the
+    // test. Setup/file bytes are written to unique temp paths and removed.
+
+    static SETUP_FILE_COUNTER: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(0);
+
+    fn unique_setup_path(tag: &str) -> std::path::PathBuf {
+        let n = SETUP_FILE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        std::env::temp_dir().join(format!(
+            "csprng-opaque-setup-test-{}-{tag}-{n}.bin",
+            std::process::id()
+        ))
+    }
+
+    /// AC1 shape: serialize → fresh store → `login_start_with_record`
+    /// verifies against a Core-shaped record fixture (the record bytes as
+    /// Core would hold them in `public.opaque_records`).
+    #[test]
+    fn setup_serialize_fresh_store_verifies_core_shaped_record() {
+        let mut enroll_store = VerifierStore::new();
+        let client = TestClient::new();
+        let sub = "sub_phase1_core_shaped";
+        client
+            .register(&mut enroll_store, sub, b"phase1 credential")
+            .unwrap();
+        // Core-shaped fixture: record bytes exactly as Core would return them.
+        let record: Vec<u8> = enroll_store
+            .records
+            .get(sub)
+            .cloned()
+            .expect("enrolled record present");
+
+        // Restart: a fresh store rebuilt from the exported setup only.
+        let exported = enroll_store.export_setup();
+        assert!(!exported.is_empty());
+        // NOTE: `.ok().expect(..)` (not `.expect(..)`): `VerifierStore`
+        // carries no `Debug` impl by design (secret hygiene), so the
+        // `Result` helpers requiring `T: Debug` are unavailable here.
+        let mut restarted = VerifierStore::from_serialized(&exported)
+            .ok()
+            .expect("valid export reloads");
+        assert_eq!(
+            restarted.public_info(),
+            enroll_store.public_info(),
+            "reloaded setup is the same setup"
+        );
+
+        let (server_key, client_key) = client
+            .login_with_record(&mut restarted, sub, b"phase1 credential", &record)
+            .expect("restart-safe login verifies");
+        assert!(!server_key.is_empty());
+        assert_eq!(server_key, client_key);
+    }
+
+    /// AC2 seed: two stores loaded from the SAME file both verify one
+    /// enrollment (multi-instance agreement).
+    #[test]
+    fn two_stores_from_same_file_agree() {
+        let seed = VerifierStore::new();
+        let path = unique_setup_path("agree");
+        std::fs::write(&path, seed.export_setup()).expect("setup file writable");
+
+        let mut a = VerifierStore::load_from_file(&path)
+            .ok()
+            .expect("file loads");
+        let mut b = VerifierStore::load_from_file(&path)
+            .ok()
+            .expect("file loads twice");
+        assert_eq!(a.public_info(), b.public_info());
+
+        let client = TestClient::new();
+        client
+            .register(&mut a, "sub_multi", b"multi credential")
+            .unwrap();
+        // The record as Core would hold it after enrollment via `a`.
+        let record: Vec<u8> = a
+            .records
+            .get("sub_multi")
+            .cloned()
+            .expect("enrolled record present");
+        let (server_key, client_key) = client
+            .login_with_record(&mut b, "sub_multi", b"multi credential", &record)
+            .expect("second instance verifies the enrollment");
+        assert_eq!(server_key, client_key);
+
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// AC3 shape: a wrong/rotated setup fails closed with the generic denial
+    /// (no oracle — assert error SHAPE, not reason).
+    #[test]
+    fn rotated_setup_fails_closed_generically() {
+        let mut enrolled = VerifierStore::new();
+        let client = TestClient::new();
+        client
+            .register(&mut enrolled, "sub_rot", b"rot credential")
+            .unwrap();
+        let record: Vec<u8> = enrolled
+            .records
+            .get("sub_rot")
+            .cloned()
+            .expect("enrolled record present");
+
+        // Rotated setup: a different fresh setup that never saw the enrollment.
+        let mut rotated = VerifierStore::new();
+        assert_ne!(
+            rotated.public_info(),
+            enrolled.public_info(),
+            "test precondition: distinct setups"
+        );
+        let err = client
+            .login_with_record(&mut rotated, "sub_rot", b"rot credential", &record)
+            .expect_err("rotated setup must fail closed");
+        assert_eq!(err, AuthError::Failed);
+        assert_eq!(err.to_string(), "Authentication failed");
+        // No oracle: identical denial shape to the unknown-sub path.
+        assert_eq!(err.to_string(), AuthError::Failed.to_string());
+    }
+
+    /// Fail-closed file discipline: missing, garbage, truncated, and empty
+    /// inputs all error — never a silent fresh store.
+    ///
+    /// NOTE: `match` (not `unwrap_err`): `VerifierStore` carries no `Debug`
+    /// impl by design (secret hygiene), so `Result` helpers requiring
+    /// `T: Debug` are unavailable here.
+    #[test]
+    fn setup_file_errors_fail_closed_never_fresh() {
+        // Missing file.
+        let missing = unique_setup_path("missing-never-created");
+        match VerifierStore::load_from_file(&missing) {
+            Err(e) => assert_eq!(e, SetupLoadError::Unreadable),
+            Ok(_) => panic!("missing setup file must fail closed, never fresh"),
+        }
+
+        // Garbage bytes.
+        let garbage_path = unique_setup_path("garbage");
+        std::fs::write(&garbage_path, b"not a server setup").expect("garbage writable");
+        match VerifierStore::load_from_file(&garbage_path) {
+            Err(e) => assert_eq!(e, SetupLoadError::Invalid),
+            Ok(_) => panic!("garbage setup file must fail closed, never fresh"),
+        }
+        std::fs::remove_file(&garbage_path).ok();
+
+        // Truncated valid export and empty input.
+        let store = VerifierStore::new();
+        let mut truncated = store.export_setup();
+        truncated.truncate(truncated.len() / 2);
+        for bad in [truncated, Vec::new(), b"\x00\x01\x02".to_vec()] {
+            match VerifierStore::from_serialized(&bad) {
+                Err(e) => assert_eq!(e, SetupLoadError::Invalid),
+                Ok(_) => panic!("corrupt setup bytes must fail closed, never fresh"),
+            }
+        }
+    }
+
+    /// AC4-partial: setup/seed bytes appear in no error, mode, or denial
+    /// string. All user-visible setup strings are static literals; the test
+    /// pins that plus a window scan over the live setup material.
+    #[test]
+    fn setup_material_absent_from_errors_and_modes() {
+        let store = VerifierStore::new();
+        let material_hex = hex::encode(store.export_setup());
+        assert!(material_hex.len() >= 64, "setup material non-trivial");
+
+        // Static-literal pin: these strings are constants by construction.
+        assert_eq!(
+            SetupLoadError::Unreadable.to_string(),
+            "opaque setup file unreadable"
+        );
+        assert_eq!(
+            SetupLoadError::Invalid.to_string(),
+            "opaque setup file invalid"
+        );
+        assert_eq!(SetupMode::FreshEphemeral.to_string(), "fresh-ephemeral");
+        assert_eq!(SetupMode::FileLoaded.to_string(), "file-loaded");
+        assert_eq!(AuthError::Failed.to_string(), "Authentication failed");
+
+        // Window scan: no 16-hex-char run of live setup material appears in
+        // any user-visible setup string (proves the Displays carry no bytes
+        // even if the literals above ever change).
+        let surfaces = [
+            SetupLoadError::Unreadable.to_string(),
+            SetupLoadError::Invalid.to_string(),
+            SetupMode::FreshEphemeral.to_string(),
+            SetupMode::FileLoaded.to_string(),
+            AuthError::Failed.to_string(),
+        ];
+        assert!(!surfaces.iter().any(|s| s.contains(&material_hex)));
+        for window in material_hex.as_bytes().chunks(16) {
+            let needle = std::str::from_utf8(window).expect("hex is ascii");
+            assert!(
+                !surfaces.iter().any(|s| s.contains(needle)),
+                "setup material window leaks into a user-visible string"
+            );
+        }
+    }
+
+    /// Boot-flag discipline (single env-touching test — no other test reads
+    /// or writes `CSPRNG_SIGNAL_OPAQUE_SETUP_FILE`, so no inter-test race):
+    /// absent/blank flag = fresh-ephemeral; set flag = file-loaded; set-but-
+    /// broken = fail-closed error, never silent fresh.
+    #[test]
+    fn setup_env_flag_boot_discipline() {
+        let saved = std::env::var(OPAQUE_SETUP_FILE_ENV).ok();
+        let restore = |saved: &Option<String>| unsafe {
+            if let Some(v) = saved {
+                std::env::set_var(OPAQUE_SETUP_FILE_ENV, v);
+            } else {
+                std::env::remove_var(OPAQUE_SETUP_FILE_ENV);
+            }
+        };
+
+        // Absent flag: fresh-ephemeral, current behavior unchanged.
+        // (`.ok().expect(..)`: `VerifierStore` is not `Debug` by design —
+        // see the note on `setup_serialize_fresh_store_verifies_core_shaped_record`.)
+        unsafe {
+            std::env::remove_var(OPAQUE_SETUP_FILE_ENV);
+        }
+        let (_, mode) = VerifierStore::from_env_or_fresh()
+            .ok()
+            .expect("absent flag boots fresh");
+        assert_eq!(mode, SetupMode::FreshEphemeral);
+
+        // Blank flag: same as absent.
+        unsafe {
+            std::env::set_var(OPAQUE_SETUP_FILE_ENV, "   ");
+        }
+        let (_, mode) = VerifierStore::from_env_or_fresh()
+            .ok()
+            .expect("blank flag boots fresh");
+        assert_eq!(mode, SetupMode::FreshEphemeral);
+
+        // Set flag, valid file: file-loaded, and the loaded setup verifies.
+        let seed = VerifierStore::new();
+        let path = unique_setup_path("env");
+        std::fs::write(&path, seed.export_setup()).expect("setup file writable");
+        unsafe {
+            std::env::set_var(OPAQUE_SETUP_FILE_ENV, &path);
+        }
+        let (loaded, mode) = VerifierStore::from_env_or_fresh()
+            .ok()
+            .expect("valid file loads");
+        assert_eq!(mode, SetupMode::FileLoaded);
+        assert_eq!(loaded.public_info(), seed.public_info());
+
+        // Set flag, missing file: fail closed, never silent fresh.
+        unsafe {
+            std::env::set_var(OPAQUE_SETUP_FILE_ENV, unique_setup_path("env-missing"));
+        }
+        match VerifierStore::from_env_or_fresh() {
+            Err(e) => assert_eq!(e, SetupLoadError::Unreadable),
+            Ok(_) => panic!("missing setup file must fail closed, never fresh"),
+        }
+
+        // Set flag, corrupt file: fail closed, never silent fresh.
+        let corrupt_path = unique_setup_path("env-corrupt");
+        std::fs::write(&corrupt_path, b"corrupt setup bytes").expect("corrupt writable");
+        unsafe {
+            std::env::set_var(OPAQUE_SETUP_FILE_ENV, &corrupt_path);
+        }
+        match VerifierStore::from_env_or_fresh() {
+            Err(e) => assert_eq!(e, SetupLoadError::Invalid),
+            Ok(_) => panic!("corrupt setup file must fail closed, never fresh"),
+        }
+
+        std::fs::remove_file(&path).ok();
+        std::fs::remove_file(&corrupt_path).ok();
+        restore(&saved);
     }
 }

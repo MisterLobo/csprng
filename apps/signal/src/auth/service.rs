@@ -25,7 +25,9 @@ use tokio::sync::Mutex;
 use tonic::{Request, Response, Status};
 use tracing::{info, warn};
 
-use crate::auth::opaque::{AuthError, LoginAttemptId, SignalSuite, VerifierStore};
+use crate::auth::opaque::{
+    AuthError, LoginAttemptId, SetupLoadError, SignalSuite, VerifierStore,
+};
 use crate::auth::openbao::{ASSERTION_TRANSIT_MOUNT, OpenBaoReadClient};
 use crate::auth::records::CoreRecordClient;
 use crate::grpc::signal::{
@@ -96,9 +98,37 @@ impl OpaqueAuthService {
     /// fetch-once-then-hold): construction performs no I/O and mints no
     /// key, so a missing/unreachable OpenBao can never silently fall back
     /// to a per-boot key in the prod path.
+    ///
+    /// Fail-closed on setup misconfiguration (TKT-162 Phase 1): a set-but-
+    /// unreadable/corrupt `CSPRNG_SIGNAL_OPAQUE_SETUP_FILE` panics instead of
+    /// booting fresh-ephemeral — a silent fresh setup would invalidate every
+    /// Core-held record while appearing healthy (the TKT-161 failure mode).
+    /// Panic is the only option in this infallible initializer seam (the
+    /// gRPC task dies, so auth is unavailable rather than wrong); Phase 2
+    /// threads `Result` through the initializer. See [`Self::try_new`] for
+    /// the fallible, testable constructor.
     pub fn new() -> Self {
-        Self {
-            store: Arc::new(Mutex::new(VerifierStore::new())),
+        match Self::try_new() {
+            Ok(svc) => svc,
+            Err(e) => panic!(
+                "opaque setup misconfigured ({e}); refusing fresh-ephemeral fallback (TKT-162)"
+            ),
+        }
+    }
+
+    /// Fallible constructor (TKT-162 Phase 1): the verifier store honors
+    /// `CSPRNG_SIGNAL_OPAQUE_SETUP_FILE` (file-loaded) or mints fresh
+    /// (flag absent); the boot-mode log line fires inside
+    /// `VerifierStore::from_env_or_fresh`. All other wiring matches `new`.
+    pub fn try_new() -> Result<Self, SetupLoadError> {
+        // Wired to the real L3 assertion mechanism: attempt the live
+        // OpenBao Transit read (`signal-assertion`, `transit` mount,
+        // 32-byte HMAC) synchronously; fail-closed (None) when unavailable.
+        // The adapter's `ensure_issuer()` performs the async fetch at
+        // issuance time if the key is not held at construction.
+        let (store, _mode) = VerifierStore::from_env_or_fresh()?;
+        Ok(Self {
+            store: Arc::new(Mutex::new(store)),
             issuer: Arc::new(Mutex::new(None)),
             records: CoreRecordClient::from_env(),
             openbao: match OpenBaoReadClient::from_env_with_token() {
@@ -109,7 +139,7 @@ impl OpaqueAuthService {
                 }
             },
             login_subs: Arc::new(Mutex::new(HashMap::new())),
-        }
+        })
     }
 
     /// Test constructor: always local, never reads the environment.
