@@ -32,9 +32,12 @@
 //! file holding sealed serialized-setup bytes. When set, the store loads the
 //! setup from that file ([`VerifierStore::from_env_or_fresh`]) so restarts and
 //! second replicas agree; when unset, behavior is unchanged (fresh-ephemeral
-//! per boot). Unreadable/corrupt files fail closed (boot error, never silent
-//! fresh). Records stay Core-owned (A-narrow unchanged); pending logins stay
-//! ephemeral. Adopting the flag rotates the setup once more: pre-existing
+//! per boot). An absent file with an existing parent is the benign first
+//! boot: the setup is minted once, persisted `0600`, and loudly warned —
+//! never silent. A missing parent, an unreadable file, or corrupt bytes fail
+//! closed (boot error, never silent fresh). Records stay Core-owned (A-narrow
+//! unchanged); pending logins stay ephemeral. Adopting the flag — or deleting
+//! the file so it re-mints — rotates the setup once more: pre-existing
 //! enrollments become unverifiable and require re-enrollment (no silent
 //! migration). No prod wiring, no KV, no ceremony — Phase 2 owns that.
 //!
@@ -55,7 +58,7 @@ use opaque_ke::{
 };
 use rand::RngCore;
 use rand::rngs::OsRng;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 /// Argon2id memory cost (KiB) mirrored from the Serenity client default
 /// (`memory-constrained`: 2^16). Named here for compatibility; evaluated
@@ -253,16 +256,97 @@ impl VerifierStore {
     /// Load a store from a setup file holding sealed serialized-setup bytes.
     /// Unreadable ([`SetupLoadError::Unreadable`]) or corrupt
     /// ([`SetupLoadError::Invalid`]) files return `Err`, never fresh.
+    ///
+    /// Strict by design: this never mints. First-boot minting lives in the
+    /// flag branch of [`Self::from_env_or_fresh`] (absent file + existing
+    /// parent only), so every other caller gets fail-closed-or-loaded.
     pub fn load_from_file(path: &Path) -> Result<Self, SetupLoadError> {
         let bytes = std::fs::read(path).map_err(|_| SetupLoadError::Unreadable)?;
         Self::from_serialized(&bytes)
     }
 
+    /// Parent-dir gate for first-boot mint: the flag names a *file* inside an
+    /// existing dir. A missing parent is a misconfigured path → fail closed
+    /// (never `create_dir_all`: silently creating dirs would bless a typo
+    /// with a live secret file). Bare filenames resolve against the cwd,
+    /// which exists by definition.
+    fn parent_dir_exists(path: &Path) -> bool {
+        match path.parent() {
+            None => false,
+            Some(parent) if parent.as_os_str().is_empty() => true,
+            Some(parent) => parent.is_dir(),
+        }
+    }
+
+    /// Atomically persist setup bytes, never clobbering: `create_new` fails
+    /// when the file already exists (a first-boot racer won the mint) instead
+    /// of truncating it — no TOCTOU between existence check and write, so a
+    /// pre-existing file's bytes are never touched. `0600` follows
+    /// immediately (unix); a chmod failure removes the just-created file and
+    /// errors rather than leaving wider-perm secret bytes behind. Removal
+    /// runs ONLY on the path we created: `open` failures (already-exists,
+    /// denied, …) return early and leave whatever is there alone.
+    fn persist_setup_create_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)?;
+        let sealed = (|| {
+            file.write_all(bytes)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            }
+            Ok(())
+        })();
+        if sealed.is_err() {
+            // We created this file (`create_new` succeeded) but failed to
+            // fill or seal it: remove it rather than leaving partial or
+            // wider-perm secret bytes for the next boot to trust.
+            std::fs::remove_file(path).ok();
+        }
+        sealed
+    }
+
+    /// First-boot mint (TKT-162 refinement): flag set, file absent, parent
+    /// exists. Generates a fresh setup and persists it via
+    /// [`Self::persist_setup_create_new`]. Any persist failure — including a
+    /// raced-in file (`AlreadyExists`) — fails closed and loud, never silent
+    /// fresh, never clobbering: the operator reruns and loads the winner.
+    ///
+    /// Emits the LOUD one-time `warn!` (mode + path only, never bytes): this
+    /// line must appear exactly once ever — a repeat means the file was
+    /// deleted or replaced, i.e. a rotation, i.e. re-enrollment.
+    fn mint_once_to_file(path: &Path) -> Result<(Self, SetupMode), SetupLoadError> {
+        let store = Self::new();
+        if Self::persist_setup_create_new(path, &store.export_setup()).is_err() {
+            error!(
+                path = %path.display(),
+                error = %SetupLoadError::Unreadable,
+                "opaque setup first-boot mint failed; refusing fresh-ephemeral fallback"
+            );
+            return Err(SetupLoadError::Unreadable);
+        }
+        // Durable mode is active from here on: this process runs the persisted
+        // setup and every restart loads these same bytes.
+        warn!(
+            mode = %SetupMode::FileLoaded,
+            path = %path.display(),
+            "opaque setup FIRST-BOOT mint: no setup file found — generated a fresh setup and persisted it; enrollments from before this boot are invalid; this line should appear exactly once ever (a repeat means the file was deleted or replaced)"
+        );
+        Ok((store, SetupMode::FileLoaded))
+    }
+
     /// Boot constructor honoring the dev-only flag (TKT-162 Phase 1):
-    /// unset/blank `CSPRNG_SIGNAL_OPAQUE_SETUP_FILE` = fresh [`Self::new`];
-    /// set = [`Self::load_from_file`]. Emits the boot-mode log line (mode and
-    /// path only — never the bytes) and fails closed on unreadable/corrupt
-    /// files (error, never silent fresh).
+    /// unset/blank `CSPRNG_SIGNAL_OPAQUE_SETUP_FILE` = fresh [`Self::new`]
+    /// (unchanged); set = load, with one benign exception — an ABSENT file
+    /// whose parent dir exists is the first boot, so the setup is minted
+    /// once, persisted `0600`, and loudly warned ([`Self::mint_once_to_file`]).
+    /// A missing parent, an unreadable file, or corrupt bytes fail closed
+    /// (error, never silent fresh). Emits the boot-mode log line (mode and
+    /// path only — never the bytes).
     pub fn from_env_or_fresh() -> Result<(Self, SetupMode), SetupLoadError> {
         let path: Option<String> = std::env::var(OPAQUE_SETUP_FILE_ENV)
             .ok()
@@ -277,6 +361,15 @@ impl VerifierStore {
             }
             Some(raw) => {
                 let path = PathBuf::from(&raw);
+                // Absent file + existing parent = benign first boot → mint.
+                // Every other state (present, unreadable, corrupt, missing
+                // parent, dangling symlink, racy mid-boot appearance, …)
+                // takes the strict load path and fails closed.
+                let absent = std::fs::symlink_metadata(&path)
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+                if absent && Self::parent_dir_exists(&path) {
+                    return Self::mint_once_to_file(&path);
+                }
                 match Self::load_from_file(&path) {
                     Ok(store) => {
                         info!(
@@ -916,6 +1009,16 @@ mod tests {
             Ok(_) => panic!("missing setup file must fail closed, never fresh"),
         }
 
+        // Present-but-unreadable, hermetically (no chmod games): a directory
+        // at the path. `read` fails, so the strict loader fails closed.
+        let dir_path = unique_setup_path("is-a-directory");
+        std::fs::create_dir(&dir_path).expect("dir creatable");
+        match VerifierStore::load_from_file(&dir_path) {
+            Err(e) => assert_eq!(e, SetupLoadError::Unreadable),
+            Ok(_) => panic!("directory as setup file must fail closed, never fresh"),
+        }
+        std::fs::remove_dir(&dir_path).ok();
+
         // Garbage bytes.
         let garbage_path = unique_setup_path("garbage");
         std::fs::write(&garbage_path, b"not a server setup").expect("garbage writable");
@@ -935,6 +1038,46 @@ mod tests {
                 Ok(_) => panic!("corrupt setup bytes must fail closed, never fresh"),
             }
         }
+    }
+
+    /// `create_new` persistence never clobbers: the second create fails with
+    /// `AlreadyExists` and the pre-existing bytes are intact (not truncated).
+    /// This is the primitive behind first-boot mint — a raced-in winner's
+    /// file survives the loser, byte for byte.
+    #[test]
+    fn setup_create_new_never_clobbers() {
+        let path = unique_setup_path("noclobber");
+        let marker = b"pre-existing setup bytes - must survive intact";
+        VerifierStore::persist_setup_create_new(&path, marker).expect("first create succeeds");
+        assert_eq!(
+            std::fs::read(&path).expect("readable"),
+            marker,
+            "first create persists exactly"
+        );
+
+        let err = VerifierStore::persist_setup_create_new(&path, b"wholly different bytes........")
+            .expect_err("second create must fail, never clobber");
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(
+            std::fs::read(&path).expect("readable"),
+            marker,
+            "pre-existing bytes intact after refused create"
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&path)
+                    .expect("metadata readable")
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600,
+                "persisted setup file is owner-only"
+            );
+        }
+        std::fs::remove_file(&path).ok();
     }
 
     /// AC4-partial: setup/seed bytes appear in no error, mode, or denial
@@ -982,7 +1125,8 @@ mod tests {
     /// Boot-flag discipline (single env-touching test — no other test reads
     /// or writes `CSPRNG_SIGNAL_OPAQUE_SETUP_FILE`, so no inter-test race):
     /// absent/blank flag = fresh-ephemeral; set flag = file-loaded; set-but-
-    /// broken = fail-closed error, never silent fresh.
+    /// broken = fail-closed error, never silent fresh; absent file + existing
+    /// parent = first-boot mint (loud, once); missing parent = fail closed.
     #[test]
     fn setup_env_flag_boot_discipline() {
         let saved = std::env::var(OPAQUE_SETUP_FILE_ENV).ok();
@@ -1027,13 +1171,78 @@ mod tests {
         assert_eq!(mode, SetupMode::FileLoaded);
         assert_eq!(loaded.public_info(), seed.public_info());
 
-        // Set flag, missing file: fail closed, never silent fresh.
+        // Set flag, absent file + existing parent: benign first boot — mint
+        // once, persist, and agree on second load (same setup verifies).
+        let mint_dir = unique_setup_path("env-mint-dir");
+        std::fs::create_dir(&mint_dir).expect("mint parent creatable");
+        let mint_path = mint_dir.join("opaque-setup.bin");
+        assert!(
+            std::fs::symlink_metadata(&mint_path).is_err(),
+            "test precondition: setup file absent"
+        );
         unsafe {
-            std::env::set_var(OPAQUE_SETUP_FILE_ENV, unique_setup_path("env-missing"));
+            std::env::set_var(OPAQUE_SETUP_FILE_ENV, &mint_path);
+        }
+        let (mut minted, mode) = VerifierStore::from_env_or_fresh()
+            .ok()
+            .expect("first boot mints");
+        assert_eq!(mode, SetupMode::FileLoaded);
+        let persisted = std::fs::read(&mint_path).expect("minted file persisted");
+        assert_eq!(
+            persisted,
+            minted.export_setup(),
+            "disk holds exactly the minted setup"
+        );
+        // Enroll against the minted store, then verify via a second boot
+        // through the Core-shaped record path (restart simulation).
+        let client = TestClient::new();
+        client
+            .register(&mut minted, "sub_mint", b"mint credential")
+            .unwrap();
+        let record: Vec<u8> = minted
+            .records
+            .get("sub_mint")
+            .cloned()
+            .expect("enrolled record present");
+        let (mut reloaded, mode) = VerifierStore::from_env_or_fresh()
+            .ok()
+            .expect("second boot loads");
+        assert_eq!(mode, SetupMode::FileLoaded);
+        assert_eq!(
+            std::fs::read(&mint_path).expect("readable"),
+            persisted,
+            "second boot re-mints nothing"
+        );
+        assert_eq!(reloaded.public_info(), minted.public_info());
+        let (server_key, client_key) = client
+            .login_with_record(&mut reloaded, "sub_mint", b"mint credential", &record)
+            .expect("minted setup verifies after reload");
+        assert_eq!(server_key, client_key);
+        std::fs::remove_file(&mint_path).ok();
+        std::fs::remove_dir(&mint_dir).ok();
+
+        // Set flag, present-but-unreadable (directory at path): fail closed.
+        let dir_path = unique_setup_path("env-is-a-directory");
+        std::fs::create_dir(&dir_path).expect("dir creatable");
+        unsafe {
+            std::env::set_var(OPAQUE_SETUP_FILE_ENV, &dir_path);
         }
         match VerifierStore::from_env_or_fresh() {
             Err(e) => assert_eq!(e, SetupLoadError::Unreadable),
-            Ok(_) => panic!("missing setup file must fail closed, never fresh"),
+            Ok(_) => panic!("unreadable setup file must fail closed, never fresh"),
+        }
+        std::fs::remove_dir(&dir_path).ok();
+
+        // Set flag, missing parent dir: misconfigured path, fail closed
+        // (never create_dir_all — a typo must not bless a live secret file).
+        let missing_parent =
+            unique_setup_path("env-no-such-dir").join("opaque-setup.bin");
+        unsafe {
+            std::env::set_var(OPAQUE_SETUP_FILE_ENV, &missing_parent);
+        }
+        match VerifierStore::from_env_or_fresh() {
+            Err(e) => assert_eq!(e, SetupLoadError::Unreadable),
+            Ok(_) => panic!("missing parent dir must fail closed, never fresh"),
         }
 
         // Set flag, corrupt file: fail closed, never silent fresh.
