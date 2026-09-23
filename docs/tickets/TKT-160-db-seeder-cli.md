@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** backend, dx
-- **Status:** in-progress
+- **Status:** done
 - **Responsible agent:** backend-dev
 - **Created:** 2026-09-23
 - **Linked sessions:** `docs/sessions/2026-09-23.md`
@@ -62,14 +62,14 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 
 ## Acceptance criteria
 
-- [ ] `admin tenant seed --help` lists --slug/--count/--seed/--dry-run/--clean.
-- [ ] Same --seed ⇒ byte-identical plan/output (deterministic replay).
-- [ ] --dry-run writes zero rows (counted plan only).
-- [ ] All writes through Bun models/repos; zero hand-written DML.
-- [ ] Prod-guard: refuses non-dev DSN without explicit override.
-- [ ] Hermetic unit tests (fake seam, no DB) + tolerant smoke (help/validation, live-optional per house pattern); new-package coverage ≥60%.
-- [ ] go vet ./... clean.
-- [ ] Faker dep license registry row recorded (GREEN verdict + version + date + source URL).
+- [x] `admin tenant seed --help` lists --slug/--count/--seed/--dry-run/--clean.
+- [x] Same --seed ⇒ byte-identical plan/output (deterministic replay).
+- [x] --dry-run writes zero rows (counted plan only).
+- [x] All writes through Bun models/repos; zero hand-written DML.
+- [x] Prod-guard: refuses non-dev DSN without explicit override.
+- [x] Hermetic unit tests (fake seam, no DB) + tolerant smoke (help/validation, live-optional per house pattern); new-package coverage ≥60%.
+- [x] go vet ./... clean.
+- [x] Faker dep license registry row recorded (GREEN verdict + version + date + source URL).
 
 ## Verification
 
