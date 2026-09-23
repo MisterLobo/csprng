@@ -1,0 +1,349 @@
+# DB Schema ERD (current, Mermaid)
+
+- **Generated:** 2026-09-23
+- **Ground truth:** Bun structs in `apps/core/internal/models/*.go`
+  (`PublicModels()` / `TenantModels()` registration) intersected with
+  `CREATE TABLE` evidence in `apps/core/migrations/000001–000019` `*.up.sql`.
+  NOT `docs/architecture/table-schemas.md` prose (partly aspirational — see
+  Planned-tables note). Refs: TKT-159.
+- **Scope note:** per-tenant entities below live in each `tenant_{slug}`
+  schema (same `TenantModels()` set via `EnsureTenantSchema`; `ind_{provider_id}`
+  is a deployment note only). The `tenant_` entity prefix means
+  "in every tenant schema", not a schema literally named `tenant`.
+
+## Legend
+
+- Entity prefixes map to schemas: `public_*` → `public` schema,
+  `tenant_*` → each `tenant_{slug}` schema.
+- Attributes are written `TYPE name PK/FK`. `NN` = NOT NULL.
+- `erDiagram` relationship lines are uniform, so FK-enforced vs logical
+  links are distinguished **by label**:
+  - `"FK ..."` = real SQL foreign key (with the referential action).
+  - `"logical, no FK"` = application-maintained reference, no SQL constraint.
+- Fence convention follows existing docs (e.g. session-recording.md):
+  fenced ` ```mermaid ` blocks, one per schema group.
+
+## Public schema (`public`)
+
+```mermaid
+erDiagram
+    public_tenants {
+        UUID id PK
+        TEXT subdomain "UNIQUE NN"
+        TEXT slug "UNIQUE NN"
+        TEXT name "NN"
+        TEXT schema_name "NN"
+        TEXT status "NN, 7-value CHECK"
+        TEXT plan "NN"
+        TEXT industry
+        TEXT timezone
+        TEXT currency
+        TEXT website
+        TIMESTAMPTZ created_at "NN"
+        TIMESTAMPTZ updated_at "NN"
+        TIMESTAMPTZ deleted_at
+    }
+    public_users {
+        UUID id PK
+        TEXT email_lookup "NN, partial-unique"
+        BYTEA encrypted_email "NN"
+        TEXT display_name
+        TIMESTAMPTZ created_at "NN"
+        TIMESTAMPTZ updated_at "NN"
+    }
+    public_memberships {
+        UUID user_id PK "composite PK"
+        UUID tenant_id PK_FK "composite PK"
+        TEXT role PK "composite PK"
+        TIMESTAMPTZ granted_at "NN"
+        TEXT granted_by
+        TIMESTAMPTZ revoked_at
+        TEXT revoked_by
+    }
+    public_b1_admins {
+        UUID user_id PK
+        TIMESTAMPTZ granted_at "NN"
+        TEXT granted_by
+        TIMESTAMPTZ revoked_at
+        TEXT revoked_by
+    }
+    public_invitations {
+        UUID id PK
+        UUID tenant_id FK "NN"
+        TEXT email "NN, SMTP"
+        TEXT email_lookup "NN"
+        BYTEA encrypted_email "NN"
+        TEXT role "NN, CHECK"
+        TEXT token "UNIQUE NN"
+        TIMESTAMPTZ expires_at "NN"
+        TIMESTAMPTZ accepted_at
+        TEXT accepted_by
+        TEXT created_by
+        TIMESTAMPTZ created_at "NN"
+    }
+    public_opaque_records {
+        TEXT sub PK "1-256 CHECK"
+        UUID tenant_id FK "NULL=B1"
+        UUID user_id FK
+        BYTEA record "NN, 1-8192 CHECK"
+        TIMESTAMPTZ created_at "NN"
+        TIMESTAMPTZ updated_at "NN"
+    }
+    public_idempotency_records {
+        VARCHAR op PK "composite PK, NN"
+        VARCHAR key PK "composite PK, NN"
+        INTEGER status "NN"
+        BYTEA body "NN"
+        TIMESTAMPTZ created_at "NN"
+    }
+    public_bootstrap_sessions {
+        TEXT jti PK "NN"
+        TEXT sub "NN"
+        BYTEA encrypted_sub
+        TEXT sub_lookup "indexed"
+        TEXT bound_tenant
+        BOOL revoked "NN, DEFAULT false"
+        BIGINT expiry "NN"
+        TIMESTAMPTZ created_at "NN"
+    }
+    public_platform_audit_log {
+        UUID id PK
+        TIMESTAMPTZ occurred_at "NN"
+        TEXT version "NN"
+        TEXT action "NN"
+        TEXT actor_type "NN"
+        TEXT actor_id
+        TEXT actor_ip_hash
+        UUID session_id
+        TEXT resource_type "NN"
+        TEXT resource_id "NN"
+        TEXT outcome "NN"
+        TEXT failure_reason
+        TEXT envelope_hash
+        TEXT rubric_version
+        TEXT stage
+        JSONB metadata "NN"
+        TEXT signature "NN"
+        TEXT signer_kid "NN"
+        TEXT tenant_id "NULL=platform-wide"
+    }
+    public_platform_audit_log_outbox {
+        UUID id PK
+        UUID audit_log_id "NN UNIQUE"
+        TEXT tenant_id
+        TEXT event_type "NN"
+        JSONB payload "NN"
+        TIMESTAMPTZ created_at "NN"
+        BOOL processed "NN"
+        TIMESTAMPTZ processed_at
+        INT attempts "NN"
+        TEXT last_error
+    }
+    public_b1_audit_events {
+        UUID id PK
+        TEXT tenant_id "NN"
+        TIMESTAMPTZ occurred_at "NN"
+        TEXT action "NN"
+        TEXT actor_type "NN"
+        TEXT actor_id
+        TEXT resource_type "NN"
+        TEXT resource_id "NN"
+        TEXT outcome "NN"
+        TEXT signature "NN"
+        TEXT signer_kid "NN"
+        JSONB raw_data "NN"
+        TIMESTAMPTZ consumed_at "NN"
+        BIGINT jetstream_seq
+    }
+    public_schema_migrations {
+        BIGSERIAL id PK
+        TEXT name "NN UNIQUE"
+        BIGINT group_id "NN"
+        TIMESTAMPTZ migrated_at "NN"
+        TEXT comment "NN"
+    }
+
+    public_tenants ||--o{ public_memberships : "FK CASCADE"
+    public_tenants ||--o{ public_invitations : "FK CASCADE"
+    public_tenants ||--o{ public_opaque_records : "FK CASCADE, NULL=B1"
+    public_users ||--o{ public_opaque_records : "FK SET NULL"
+    public_users ||--o{ public_memberships : "logical, no FK"
+    public_platform_audit_log ||--|| public_platform_audit_log_outbox : "logical 1:1, UNIQUE, no FK"
+```
+
+Notes on the public group:
+
+- `public_tenants`: one row per tenant; `slug` derives the `tenant_{slug}`
+  schema name. `status` has a 7-value CHECK.
+- `public_users`: identity row; `email` column was DROPPED (000014) —
+  only `email_lookup` + `encrypted_email` remain (PII blind-index model).
+- `public_memberships`: GLOBAL composite PK
+  `(user_id, tenant_id, role)`; only `tenant_id → tenants.id` is a SQL FK
+  (CASCADE); `user_id → users` is deliberately logical (no FK).
+- `public_b1_admins`: break-glass admin grants; no FKs.
+- `public_invitations`: per-tenant partial-unique
+  `(tenant_id, email_lookup)`; `email` kept for SMTP.
+- `public_opaque_records`: GLOBAL, keyed by `sub`; `tenant_id NULL` = B1 record.
+- `public_idempotency_records` / `public_bootstrap_sessions`: real tables
+  with SQL but NOT in `PublicModels()` (registration gap — verify).
+- `public_platform_audit_log_outbox`: `audit_log_id` UNIQUE (1:1) but no SQL
+  FK to the log table — relay-polled outbox (ADR-009 pattern).
+- `public_b1_audit_events`: JetStream-fed, no FKs; standalone entity.
+- `public_schema_migrations`: Bun-owned infra table (no model). Included
+  because it is real DDL in 000001 present in every database — excluding it
+  would under-document the public schema; marked infra so nobody mistakes
+  it for a domain table.
+
+## Tenant schemas (`tenant_{slug}`)
+
+```mermaid
+erDiagram
+    tenant_bookings {
+        UUID id PK
+        TEXT org_id "NN"
+        TEXT provider_id "NN"
+        TEXT consumer_id "NN"
+        UUID session_id "NN"
+        TEXT status "NN"
+        TEXT idempotency_key "UNIQUE"
+        TIMESTAMPTZ slot_start "NN"
+        TIMESTAMPTZ slot_end "NN"
+        TIMESTAMPTZ confirmed_at
+        TIMESTAMPTZ cancelled_at
+        TEXT cancel_reason
+        TEXT created_by "NN"
+        TIMESTAMPTZ created_at "NN"
+    }
+    tenant_sessions {
+        UUID id PK
+        UUID booking_id "NN"
+        TEXT provider_id "NN"
+        TEXT consumer_id "NN"
+        TEXT status "NN"
+        TIMESTAMPTZ lobby_entered_at
+        TIMESTAMPTZ live_started_at
+        TIMESTAMPTZ ended_at
+        TEXT end_reason
+        TEXT consent_receipt
+        TIMESTAMPTZ created_at "NN"
+    }
+    tenant_providers {
+        UUID id PK
+        TEXT slug "UNIQUE NN"
+        TEXT org_id "NULL=independent"
+        TEXT display_name "NN"
+        TEXT status "NN"
+        TEXT kyc_status "NN, DEFAULT pending"
+        JSONB credentials "NN"
+        BYTEA pubkey "NN"
+        BYTEA wrapped_privkey "NN"
+        UUID default_schedule_id
+        TIMESTAMPTZ created_at "NN"
+        TIMESTAMPTZ updated_at "NN"
+    }
+    tenant_consumers {
+        UUID id PK
+        TEXT display_name "NN"
+        TEXT status "NN, DEFAULT active"
+        TIMESTAMPTZ created_at "NN"
+        TIMESTAMPTZ updated_at "NN"
+    }
+    tenant_org_settings {
+        UUID id PK
+        TEXT org_id "NN"
+        TEXT key "NN"
+        JSONB value "NN"
+        TIMESTAMPTZ updated_at "NN"
+    }
+    tenant_provider_schedules {
+        UUID id PK
+        UUID provider_id "NN"
+        TEXT name "NN, DEFAULT Default"
+        TEXT description "NN"
+        BOOL is_default "NN"
+        JSONB weekly_schedule "NN"
+        TIMESTAMPTZ valid_from "NN"
+        TIMESTAMPTZ valid_until
+        TIMESTAMPTZ created_at "NN"
+        TIMESTAMPTZ updated_at "NN"
+    }
+    tenant_audit_log {
+        UUID id PK
+        TIMESTAMPTZ occurred_at "NN"
+        TEXT version "NN"
+        TEXT action "NN"
+        TEXT actor_type "NN"
+        TEXT actor_id
+        TEXT actor_ip_hash
+        UUID session_id
+        TEXT resource_type "NN"
+        TEXT resource_id "NN"
+        TEXT outcome "NN"
+        TEXT failure_reason
+        TEXT envelope_hash
+        TEXT rubric_version
+        TEXT stage
+        JSONB metadata "NN"
+        TEXT signature "NN"
+        TEXT signer_kid "NN"
+    }
+    tenant_audit_log_outbox {
+        UUID id PK
+        UUID audit_log_id "NN UNIQUE"
+        TEXT tenant_id "NN, routing key"
+        TEXT event_type "NN"
+        JSONB payload "NN"
+        TIMESTAMPTZ created_at "NN"
+        BOOL processed "NN"
+        TIMESTAMPTZ processed_at
+        INT attempts "NN"
+        TEXT last_error
+    }
+
+    tenant_bookings ||--o{ tenant_sessions : "logical, no FK"
+    tenant_providers ||--o{ tenant_provider_schedules : "logical, no FK"
+    tenant_provider_schedules ||--o{ tenant_providers : "logical default_schedule_id, no FK"
+    tenant_audit_log ||--|| tenant_audit_log_outbox : "logical 1:1, UNIQUE, no FK"
+```
+
+Notes on the tenant group:
+
+- `tenant_audit_log` mirrors the platform shape MINUS `tenant_id`
+  (the schema is the boundary). `tenant_audit_log_outbox.tenant_id`
+  is the relay routing key (Go field `RoutingTenant`).
+- Booking `status` ∈ slot|hold|confirm|cancel|no-show;
+  session `status` ∈ lobby|live|ended.
+
+## Footnotes (ERD-relevant discrepancies — surface, don't fix)
+
+- **F1 — providers shape drift:** the diagram draws the MODEL shape
+  (`apps/core/internal/models/tenant.go` Provider), which is NEWER than the
+  `tenant_template` SQL in 000001. Model and template DDL disagree — verify
+  before relying on provider columns. (D-tag from TKT-159 inventory.)
+- **F2 — provider_schedules model-only:** `ProviderSchedule` is registered
+  in `TenantModels()` but has NO migration file (confirmed: no
+  `*provider_schedule*` migration exists); the table exists only via
+  `EnsureTenantSchema` autocreate. Any future hand-written backfill must go
+  through the Go-first chain.
+- **F3 — stale public audit copies:** 000015/000016 created
+  `public.audit_log` + `public.audit_log_outbox` as reference-only copies
+  with no DROP; they are NOT registered models and NOT runtime tables.
+  Excluded from the diagram — verify before dropping.
+
+## Planned tables (excluded — no model + no migration)
+
+Not runtime; excluded from the ERD by the inclusion test: `tenant_template.*`
+copies (reference only), `public.platform_config`, `public.keycloak_mappings`,
+`public.regions`, tenant slots/holds/payments/payouts/envelopes/
+provider*embeddings/otel_traces, `ag_catalog`. `ind*{provider_id}`is a
+deployment note (same`TenantModels()` set), not a separate shape.
+
+## Maintenance
+
+- **Rule:** update this file in the SAME commit as any model change
+  (`apps/core/internal/models/`) or migration change (`apps/core/migrations/`)
+  — enforced by the docs-sync bullet in `migration-policy.md` §1 Rules.
+- **Refresh source is always models + migrations** (registrations and
+  `*.up.sql`), never `table-schemas.md` prose.
+- **Reviewer check:** every schema ticket's diff must include the ERD diff;
+  a schema change with no ERD diff is incomplete.

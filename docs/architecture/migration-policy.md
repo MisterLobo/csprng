@@ -25,6 +25,7 @@ All schema changes start as Go Bun model structs, never as raw SQL.
 - **SQL migrations carry a `WHY` comment** explaining the production-only purpose of the migration.
 - **Every migration file has a matching `.down.sql` rollback.**
 - **Tenant tables are materialized via `EnsureTenantSchema`, never via iterating AutoMigrate across tenants.** AutoMigrate operates on one schema; per-tenant tables are created on demand.
+- **Schema changes refresh `docs/architecture/schema-erd.md` in the same commit** (models + migrations are the refresh source; reviewer checks the ERD diff).
 
 ## 2. Dev AutoMigrate
 
