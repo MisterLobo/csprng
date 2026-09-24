@@ -2,7 +2,7 @@
 
 - **Type:** patch
 - **Tags:** backend, security
-- **Status:** in-progress (build dispatched 2026-09-24; docs commit held per instruction)
+- **Status:** done (supervisor close-out 2026-09-24: 3/3 ACs checked with gate evidence — testing scoped PASS 100.0/88.8/82.5/84.3%, QA GREEN vet 0, sole red stash-proven pre-existing; code `c601336`; QA minor/info as recorded follow-ups)
 - **Responsible agent:** backend-dev
 - **Created:** 2026-09-24
 - **Related:** TKT-091/TKT-094 (probe owners — handshake required), TKT-163 (third copy in `internal/cache/config.go`), ADR-015 D4 (constraint: inputs only, transports stay raw)
@@ -47,7 +47,7 @@ Three copies of the same resolution logic exist: `provision.valkeyPassword`/`loa
 
 - [x] One helper owns password precedence + CA fail-closed loading; three call sites migrated with equivalence tests proving byte-identical behavior (incl. owner handshake recorded). (Evidence: `config/valkey.go` + 12-row table; per-site suites green post-migration; handshake row 2026-09-24. One known micro-delta: whitespace-padded `VALKEY_TLS_CA` now resolves in the cache path where the old copy errored — fix direction, QA minor, pinned as follow-up.)
 - [x] No probe path imports `internal/cache` or gains pooling/retry; D4 raw-probe posture unchanged (negative assertion: probe files import no client package). (Evidence: `TestProbePathsStayRawAndUnpooled` PASS; both raw dials untouched; ServerName split keeps verification transport-owned.)
-- [x] `go test` scoped suites green with ≥60% coverage on touched packages; `go vet` clean; code merged. (Evidence: config 100.0%, cache 88.8%, provision 82.5%, server 84.3% — all `TestValkey*` pass; `go vet` exit 0 on all four; gofmt clean on touched files. Sole red `TestHandleReadinessDegraded` (seaweedfs) stash-proven pre-existing twice, zero seaweedfs lines in diff. NOT merged — commit held per instruction.)
+- [x] `go test` scoped suites green with ≥60% coverage on touched packages; `go vet` clean; code merged. (Evidence: config 100.0%, cache 88.8%, provision 82.5%, server 84.3% — all `TestValkey*` pass; `go vet` exit 0 on all four; gofmt clean on touched files. Sole red `TestHandleReadinessDegraded` (seaweedfs) stash-proven pre-existing twice, zero seaweedfs lines in diff. Merged `c601336` (8 files, +434/−113), no push.)
 
 ## Verification
 

@@ -183,4 +183,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-166](TKT-166-valkey-client-license-spike.md)        | Valkey Go client selection (license-first spike, blocks TKT-163)            | research | research, backend                | done        |
 | [TKT-167](TKT-167-form-api-input-validation.md)          | Form and API input validation                                               | feature  | backend, frontend, security      | draft       |
 | [TKT-168](TKT-168-client-state-management.md)            | TanStack Query and Zustand client state management                          | feature  | frontend, security, architecture | draft       |
-| [TKT-169](TKT-169-valkey-env-helper.md)                  | Shared Valkey env/credential resolution helper                              | patch    | backend, security                | in-progress |
+| [TKT-169](TKT-169-valkey-env-helper.md)                  | Shared Valkey env/credential resolution helper                              | patch    | backend, security                | done        |
