@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** backend, security
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-api
 - **Created:** 2026-09-22
 - **Depends on:** TKT-147 (design: rate-limit + cap + authZ + export-refusal rules, which needs TKT-142)
@@ -93,9 +93,10 @@ changes nothing about the thresholds — noted so TKT-153 does not propagate it.
 
 ## Decision log (reasoning required)
 
-| Date       | Decision                               | Reasoning                                                               | Alternatives rejected (and why)                       |
-| ---------- | -------------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------- |
-| 2026-09-22 | Cut as build split from TKT-147 design | Server-side guards need code + adversarial tests gated on the rule spec | Client-only pagination (rejected: trivially bypassed) |
+| Date       | Decision                                    | Reasoning                                                                                                                                                                                                                                                                                                    | Alternatives rejected (and why)                                                                            |
+| ---------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| 2026-09-22 | Cut as build split from TKT-147 design      | Server-side guards need code + adversarial tests gated on the rule spec                                                                                                                                                                                                                                      | Client-only pagination (rejected: trivially bypassed)                                                      |
+| 2026-09-24 | Open on TKT-147 done (design→build handoff) | TKT-147 closed `done`; index handoff rule requires recorded `Build:`/`Depends` dependents to open with handoff verified — rule spec + NT-Q1–Q15 + follow-up NT-Q16–Q23/Q10b already handed into §§Handoff; review verdict ready-with-notes (safe to start, acceptance still gated on threshold/product pins) | Hold in draft (rejected: would leave the build closed while its design is done, stalling the engine phase) |
 
 ## Acceptance criteria
 
