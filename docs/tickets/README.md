@@ -184,3 +184,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-167](TKT-167-form-api-input-validation.md)          | Form and API input validation                                               | feature  | backend, frontend, security      | draft       |
 | [TKT-168](TKT-168-client-state-management.md)            | TanStack Query and Zustand client state management                          | feature  | frontend, security, architecture | draft       |
 | [TKT-169](TKT-169-valkey-env-helper.md)                  | Shared Valkey env/credential resolution helper                              | patch    | backend, security                | done        |
+| [TKT-170](TKT-170-adr022-socketio-amendment.md)          | ADR-022 amendment — socket.io signaling adoption                            | docs     | architecture, backend            | draft       |
