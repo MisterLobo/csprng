@@ -5,7 +5,7 @@ Tracking for `docs/tickets/`. Filename format: `TKT-NNN-<short-slug>.md` (NNN = 
 Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `architecture`, `backend`, `frontend`, `database`, `devops`, `security`, `crypto`, `research`, `process`, `docs`, `dx`, `vision`, `design` (`design` marks design-phase tickets; build tickets carry area tags only). Tickets carry them in a `- **Tags:**` header line; this table mirrors them.
 
 | Ticket                                                   | Title                                                                       | Type     | Tags                             | Status      |
-| -------------------------------------------------------- | --------------------------------------------------------------------------- | -------- | -------------------------------- | ----------- |
+| -------------------------------------------------------- | --------------------------------------------------------------------------- | -------- | -------------------------------- | ----------- | -------------------- |
 | [TKT-001](TKT-001-commit-lint-setup.md)                  | Setup git commit lints and message formatting                               | feature  | dx, process                      | done        |
 | [TKT-002](TKT-002-research-team.md)                      | Add research team + backend/frontend dev agents                             | feature  | process, research                | done        |
 | [TKT-003](TKT-003-read-txt-vision-principles.md)         | Update read.txt with agreed privacy principles                              | docs     | docs, vision, security           | done        |
@@ -177,7 +177,8 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-160](TKT-160-db-seeder-cli.md)                      | DB seeder/faker CLI command                                                 | feature  | backend, dx                      | done        |
 | [TKT-161](TKT-161-relogin-after-expiry.md)               | Re-login fails for existing user after JWT expiry                           | bugfix   | backend, security                | in-progress |
 | [TKT-162](TKT-162-signal-setup-durability.md)            | Durable Signal OPAQUE ServerSetup (restart-safe re-login)                   | feature  | backend, security                | in-progress |
-| [TKT-163](TKT-163-pooled-valkey-client.md)               | Pooled Valkey client (`internal/cache/`)                                    | feature  | backend                          | in-progress |
+| [TKT-163](TKT-163-pooled-valkey-client.md)               | Pooled Valkey client (`internal/cache/`)                                    | feature  | backend                          | done        |
 | [TKT-164](TKT-164-slot-duration-floor.md)                | `slot_duration_minutes` floor (5-min provider scale bound)                  | feature  | backend                          | draft       |
 | [TKT-165](TKT-165-fraud-ip-velocity.md)                  | Authenticated-IP velocity fraud signal (Sybil follow-up)                    | feature  | backend, security                | draft       |
 | [TKT-166](TKT-166-valkey-client-license-spike.md)        | Valkey Go client selection (license-first spike, blocks TKT-163)            | research | research, backend                | done        |
+| [TKT-167](TKT-167-form-api-input-validation.md)          | Form and API input validation                                               | feature  | backend, frontend, security      | draft       | </｜DSML｜parameter> |
