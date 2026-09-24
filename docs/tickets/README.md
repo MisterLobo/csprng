@@ -177,5 +177,7 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-160](TKT-160-db-seeder-cli.md)                      | DB seeder/faker CLI command                                                 | feature  | backend, dx                      | done        |
 | [TKT-161](TKT-161-relogin-after-expiry.md)               | Re-login fails for existing user after JWT expiry                           | bugfix   | backend, security                | in-progress |
 | [TKT-162](TKT-162-signal-setup-durability.md)            | Durable Signal OPAQUE ServerSetup (restart-safe re-login)                   | feature  | backend, security                | in-progress |
+| [TKT-163](TKT-163-pooled-valkey-client.md)               | Pooled Valkey client (`internal/cache/`)                                    | feature  | backend                          | in-progress |
 | [TKT-164](TKT-164-slot-duration-floor.md)                | `slot_duration_minutes` floor (5-min provider scale bound)                  | feature  | backend                          | draft       |
 | [TKT-165](TKT-165-fraud-ip-velocity.md)                  | Authenticated-IP velocity fraud signal (Sybil follow-up)                    | feature  | backend, security                | draft       |
+| [TKT-166](TKT-166-valkey-client-license-spike.md)        | Valkey Go client selection (license-first spike, blocks TKT-163)            | research | research, backend                | done        |
