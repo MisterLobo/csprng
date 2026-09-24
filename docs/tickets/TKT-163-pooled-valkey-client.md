@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** backend
-- **Status:** done (supervisor close-out 2026-09-24: 5/5 ACs checked with gate evidence — build `90278cd` + fix `4b5a5eb`; testing PASS 89.0%/84.6%; QA GREEN vet 0 + live GREEN 5/5; QA major resolved, minors/info as recorded follow-ups)
+- **Status:** done (supervisor close-out 2026-09-24: 5/5 ACs checked with gate evidence — build `90278cd` + fix `4b5a5eebb3bd7c4b0bdc5242c4cfd5482be1fcfa`; testing PASS 89.0%/84.6%; QA GREEN vet 0 + live GREEN 5/5; QA major resolved, minors/info as recorded follow-ups)
 - **Responsible agent:** backend-lead
 - **Created:** 2026-09-24
 - **Depends on:** ADR-023 (accepted 2026-09-24); TKT-166 (license-selection spike — no dependency lands before its registry row)
@@ -70,7 +70,7 @@ ADR-023 (`docs/adr/ADR-023-valkey-service-cache.md:124-126`) requires the first 
 - [x] Contract implemented: closed op-set, atomic INCR+TTL, typed errors with fail-closed propagation, verify-full TLS, prefix/TTL/delete-only discipline, PII-hash helper, credential hygiene, pool/lifecycle/`Deps` shape per Scope. (Evidence: `internal/cache/` + `internal/availability/counter.go` + interface-typed `Deps.Cache`; QA adversarial review GREEN — worst misclassification still denies; deviations: none material, judgment calls logged.)
 - [x] Negative-test matrix green (TLS, prefix, TTL, update-in-place, PII sweep, secret-in-logs) + live-Valkey gate green under the test contract below. (Matrix green — see Verification. Live gate GREEN 2026-09-24: 5/5 PASS incl. TTL-expiry reset + wrong-password auth-fail, no namespace leak. First run RED on TLS trust (missing CA in env — environment, not code); fixed with `VALKEY_TLS_CA` dev-CA path after served-leaf/file-leaf serial match ruled out rotation skew.)
 - [x] `Counter` port delivered to consumer path; TKT-153 acceptance link recorded (either start order). (Evidence: `internal/availability/counter.go` port + fake delivered, authorship-here/ownership-TKT-153 logged; TKT-153 conformance still owed by its builder.)
-- [x] `go test ./internal/cache/ -coverprofile` ≥60%; full-suite reds (if any) proven pre-existing via stash-proof (baseline reported red — count not recounted here, so the gate does not depend on it); `go vet ./...` clean; code merged. (Evidence: cache 89.0% post-fix (88.3% at build), availability 84.6%; full-suite 7 reds across authz/journey/models/server ALL proven pre-existing — server case revert-proven; `go vet ./...` exit 0; gofmt clean on slice paths. Merged `90278cd` (build, 22 files) + `4b5a5eb` (INCR fix, 3 files), no push.)
+- [x] `go test ./internal/cache/ -coverprofile` ≥60%; full-suite reds (if any) proven pre-existing via stash-proof (baseline reported red — count not recounted here, so the gate does not depend on it); `go vet ./...` clean; code merged. (Evidence: cache 89.0% post-fix (88.3% at build), availability 84.6%; full-suite 7 reds across authz/journey/models/server ALL proven pre-existing — server case revert-proven; `go vet ./...` exit 0; gofmt clean on slice paths. Merged `90278cd` (build, 22 files) + `4b5a5eebb3bd7c4b0bdc5242c4cfd5482be1fcfa` (INCR fix, 3 files), no push.)
 
 ## Test contract (normative)
 
@@ -85,11 +85,11 @@ ADR-023 (`docs/adr/ADR-023-valkey-service-cache.md:124-126`) requires the first 
 - backend-qa (gate 2026-09-24): GREEN, no blockers. `go vet ./...` exit 0; gofmt clean on slice (`middleware.go` drift confirmed pre-existing/untouched); adversarial review sound fail-closed throughout; sole new direct dep `valkey-go` v1.0.78, transitives standard.
 - backend-testing (live gate 2026-09-24, Valkey up): `CSPRNG_LIVE_VALKEY=1 VALKEY_TLS_CA=<repo>/infrastructure/certs/dev-ca.crt go test -tags livevalkey ./internal/cache/ -count=1 -v` → ok, 5/5 PASS (Ping, CounterRoundTrip, CounterTTLExpiry 1.32s, GetSetDel, WrongPasswordIsAuthFail with auth-fail kind on the dev-default path, no VALKEY_PASSWORD set), no namespace leak. First attempt RED (`tls-fail` ×5 — CA absent from env); serial-match check (served == file leaf) ruled out rotation skew before retry.
 - Fix re-gates (2026-09-24): backend-testing scoped PASS (cache 89.0%, availability 84.6%; 3 new regression tests pass by name); backend-qa GREEN — major resolved, no new findings above info.
-- Close-out commits: `90278cd` feat(core) build + `4b5a5eb` fix(core) INCR carve-out (code, backend-dev); docs close-out follows in ticket-scope commit (no push anywhere).
+- Close-out commits: `90278cd` feat(core) build + `4b5a5eebb3bd7c4b0bdc5242c4cfd5482be1fcfa` fix(core) INCR carve-out (code, backend-dev); docs close-out follows in ticket-scope commit (no push anywhere).
 
 ## Follow-ups (gating `done`)
 
-- [x] QA major RESOLVED (`4b5a5eb`): `Incr` now retries only proven-unexecuted failures (`maybePermanentIncr` + Lua-ordering rationale); ambiguous classes single-attempt + typed deny. Re-gates green (scoped PASS 89.0%, QA GREEN — no server-executed-mutation retry path remains; NOSCRIPT fallback inside one attempt).
+- [x] QA major RESOLVED (`4b5a5eebb3bd7c4b0bdc5242c4cfd5482be1fcfa`): `Incr` now retries only proven-unexecuted failures (`maybePermanentIncr` + Lua-ordering rationale); ambiguous classes single-attempt + typed deny. Re-gates green (scoped PASS 89.0%, QA GREEN — no server-executed-mutation retry path remains; NOSCRIPT fallback inside one attempt).
 - QA minors/info (open, non-blocking): `contract_test.go:62` guards miss novel unexported `conn.Do` call sites (consider `B().<Cmd>` allowlist); `client.go` `isNoScript` case-sensitivity (tighten); nil-check ordering; dev-default password copy drift risk; QA info: fallback-EVAL NOSCRIPT comment/code wording mismatch (safe direction, doc-only).
 - Live gate run (needs Valkey TLS 6380 + `CSPRNG_LIVE_VALKEY=1`): TTL-expiry reset, wrong-password auth-fail, exact namespace cleanup.
 - TKT-153 builder: conform to `availability.Counter` or record divergence in both logs. TKT-146 owner: R6 ("TBD" → TKT-163) + R7 ("DRAFT" → accepted) refresh.
