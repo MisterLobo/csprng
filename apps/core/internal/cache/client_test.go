@@ -281,6 +281,79 @@ func TestOpTimeout(t *testing.T) {
 	}
 }
 
+// TestIncrNoRetryOnAmbiguousFailure is the QA-major regression:
+// a hanging server (executed-or-not unknowable) must NOT retry the
+// non-idempotent INCR — exactly one attempt on the wire, typed
+// timeout, fail-closed deny. (GET keeps its retry budget;
+// TestOpTimeout pins that path.)
+func TestIncrNoRetryOnAmbiguousFailure(t *testing.T) {
+	f := newFakeValkey(t)
+	c := pipeClient(t, f, "", "", nil, nil)
+	f.hangEVAL = true
+	start := time.Now()
+	_, err := c.Incr(context.Background(), "{acme}:c", time.Minute)
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("hanging INCR: want timeout, got nil")
+	}
+	if KindOf(err) != KindTimeout {
+		t.Fatalf("hang kind = %s, want timeout (%v)", KindOf(err), err)
+	}
+	if n := len(f.ops("EVALSHA")); n != 1 {
+		t.Errorf("ambiguous INCR must send exactly 1 attempt, saw %d EVALSHAs", n)
+	}
+	if len(f.ops("EVAL")) != 0 {
+		t.Errorf("no fallback without a NOSCRIPT reply, saw %d EVALs", len(f.ops("EVAL")))
+	}
+	if elapsed > 1500*time.Millisecond {
+		t.Errorf("single-attempt timeout must fire fast: took %s", elapsed)
+	}
+}
+
+// TestIncrRetriesProvenUnexecuted proves the carve-out's retry
+// half: a server error reply (LOADING — script never ran) rides
+// the budget, succeeds, and counts exactly once server-side.
+func TestIncrRetriesProvenUnexecuted(t *testing.T) {
+	f := newFakeValkey(t)
+	f.failOnce = map[string]string{"EVALSHA": "-LOADING server is loading dataset in memory\r\n"}
+	c := pipeClient(t, f, "", "", nil, nil)
+	n, err := c.Incr(context.Background(), "{acme}:c", time.Minute)
+	if err != nil {
+		t.Fatalf("INCR after LOADING: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("INCR after LOADING = %d, want 1", n)
+	}
+	if got := len(f.ops("EVALSHA")); got != 2 {
+		t.Errorf("want 2 EVALSHA attempts (fail + retry), have %d", got)
+	}
+	f.mu.Lock()
+	count := len(f.counters)
+	var total int64
+	for _, e := range f.counters {
+		total += e.n
+	}
+	f.mu.Unlock()
+	if count != 1 || total != 1 {
+		t.Errorf("server executed %d increments across %d keys, want exactly 1 (no double-count)", total, count)
+	}
+}
+
+// TestIncrNoRetryOnPostExecutionParseFailure proves a garbled
+// success reply never recounts: one attempt, typed error, deny.
+func TestIncrNoRetryOnPostExecutionParseFailure(t *testing.T) {
+	f := newFakeValkey(t)
+	f.failOnce = map[string]string{"EVALSHA": "+OK\r\n"}
+	c := pipeClient(t, f, "", "", nil, nil)
+	_, err := c.Incr(context.Background(), "{acme}:c", time.Minute)
+	if err == nil {
+		t.Fatal("non-integer INCR reply: want error, got nil")
+	}
+	if n := len(f.ops("EVALSHA")); n != 1 {
+		t.Errorf("parse failure must not retry INCR, saw %d EVALSHAs", n)
+	}
+}
+
 // TestSecretNeverInErrors sweeps every failure mode with a canary
 // credential: auth-fail, timeout, validation, and dial errors must
 // never contain the secret.

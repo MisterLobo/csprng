@@ -54,6 +54,10 @@ type fakeValkey struct {
 	// hangGET makes GET block forever (server never replies) so the
 	// client-side op timeout can be proven without network.
 	hangGET bool
+	// hangEVAL hangs EVALSHA/EVAL the same way: models "server may
+	// have executed, reply lost" — the ambiguous class that must
+	// NOT retry a non-idempotent op (INCR carve-out regression).
+	hangEVAL bool
 	// failOnce maps UPPER(op) → raw reply for the NEXT such command
 	// only (consumed on use): scripted transient failures to prove
 	// the resilience retry (then success) on the wire.
@@ -189,12 +193,18 @@ func (f *fakeValkey) replyLocked(cmd []string) string {
 		}
 		return fmt.Sprintf(":%d\r\n", len(cmd)-1)
 	case "EVALSHA":
+		if f.hangEVAL {
+			return ""
+		}
 		if f.noscriptOnce {
 			f.noscriptOnce = false
 			return "-NOSCRIPT No matching script. Please use EVAL.\r\n"
 		}
 		return f.evalLocked(cmd, true)
 	case "EVAL":
+		if f.hangEVAL {
+			return ""
+		}
 		return f.evalLocked(cmd, false)
 	default:
 		return fmt.Sprintf("-ERR unknown command '%s'\r\n", cmd[0])

@@ -238,6 +238,13 @@ func (c *Client) Del(ctx context.Context, key string) error {
 // Incr atomically increments key, arming ttl on first creation via
 // Lua (EVALSHA with EVAL fallback inside one attempt — no
 // read-then-write race). Returns the post-increment count.
+//
+// Non-idempotency carve-out (QA-major follow-up): INCR retries
+// ONLY on failures proving the server never executed the script
+// (server error replies — see maybePermanentIncr). Transport
+// failures, timeouts, and parse anomalies stop after one attempt:
+// the reply may have been lost after execution, and a retry would
+// double-count. Fail-closed deny is preserved either way.
 func (c *Client) Incr(ctx context.Context, key string, ttl time.Duration) (int64, error) {
 	if err := checkPrefixed(c.slug, key); err != nil {
 		return 0, err
@@ -248,7 +255,7 @@ func (c *Client) Incr(ctx context.Context, key string, ttl time.Duration) (int64
 	}
 	arg := strconv.FormatInt(ms, 10)
 	var n int64
-	err = c.roundTrip(ctx, "INCR", func(actx context.Context) error {
+	err = c.roundTripMarked(ctx, "INCR", maybePermanentIncr, func(actx context.Context) error {
 		res := c.conn.Do(actx, c.conn.B().Evalsha().Sha1(incrSHA).Numkeys(1).Key(key).Arg(arg).Build())
 		if rerr := res.Error(); rerr != nil {
 			if !isNoScript(rerr) {
@@ -298,6 +305,14 @@ func (c *Client) Ping(ctx context.Context) error {
 // budget. Deterministic failures (AUTH/TLS/parse/validation) are
 // marked Permanent so they deny fast instead of burning the budget.
 func (c *Client) roundTrip(ctx context.Context, op string, issue func(context.Context) error) error {
+	return c.roundTripMarked(ctx, op, maybePermanent, issue)
+}
+
+// roundTripMarked is roundTrip with a per-op retry-control policy.
+// INCR passes maybePermanentIncr (non-idempotent carve-out); every
+// other op uses maybePermanent. The resilience.Do composition is
+// identical — only the stop/continue line moves.
+func (c *Client) roundTripMarked(ctx context.Context, op string, mark func(error) error, issue func(context.Context) error) error {
 	ctx, cancel := c.withBudget(ctx)
 	defer cancel()
 	_, err := resilience.Do(ctx, c.breaker, &c.retry, func() (struct{}, error) {
@@ -316,7 +331,7 @@ func (c *Client) roundTrip(ctx context.Context, op string, issue func(context.Co
 		err := issue(actx)
 		cancelAttempt()
 		if err != nil {
-			return struct{}{}, maybePermanent(err)
+			return struct{}{}, mark(err)
 		}
 		return struct{}{}, nil
 	})
@@ -364,6 +379,44 @@ func maybePermanent(err error) error {
 	default:
 		return err
 	}
+}
+
+// maybePermanentIncr is the INCR attempt-budget carve-out
+// (QA-major follow-up): INCR is non-idempotent, so only failures
+// proving the server never executed the script may ride the retry
+// budget — server error replies. Every other class stops after one
+// attempt and denies fail-closed:
+//
+//   - AUTH/TLS rejections stay Permanent (deterministic: fast deny,
+//     no budget burn — proven unexecuted, but never worth retrying).
+//   - Transport failures and timeouts are AMBIGUOUS (the reply may
+//     have been lost after execution) — retrying would
+//     double-count, so they stop.
+//   - Parse anomalies and Nil replies arrive post-execution (or
+//     without one, unprovable) — never recount.
+//
+// Lua-ordering rationale for the retryable class: the script's only
+// mutation (INCR) is its first command. A server -ERR means INCR
+// itself refused (wrong-type key — nothing ran) or the server
+// refused the script wholesale (LOADING/OOM/BUSY/NOSCRIPT-shape —
+// nothing ran). PEXPIRE with a client-validated positive ms cannot
+// fail on an existing key, so no realistic "mutated then errored"
+// shape exists. NOSCRIPT never reaches this function (fallback
+// inside the attempt); a NOSCRIPT on the fallback EVAL is a server
+// bug and is treated as ambiguous (stop).
+func maybePermanentIncr(err error) error {
+	if valkey.IsValkeyNil(err) {
+		return permanent(err)
+	}
+	if _, ok := valkey.IsValkeyErr(err); ok {
+		switch classify(nil, err) {
+		case KindAuth, KindTLS:
+			return permanent(err)
+		default:
+			return err // proven unexecuted: may retry within budget
+		}
+	}
+	return permanent(err) // transport/timeout/parse/unknown: ambiguous ⇒ single attempt
 }
 
 // isNoScript reports the NOSCRIPT reply that triggers the
