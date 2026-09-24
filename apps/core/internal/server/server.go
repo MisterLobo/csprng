@@ -17,6 +17,7 @@ import (
 
 	"github.com/csprng/core/internal/audit"
 	"github.com/csprng/core/internal/authz"
+	"github.com/csprng/core/internal/availability"
 	"github.com/csprng/core/internal/config"
 	"github.com/csprng/core/internal/db"
 	authv1 "github.com/csprng/core/internal/grpc/pb/csprng/auth/v1"
@@ -246,6 +247,20 @@ type Deps struct {
 	// exist. Nil disables platform audit logging for the journey
 	// service.
 	PlatformAudit audit.AuditLogger
+
+	// Cache, when non-nil, injects the pooled Valkey rate-limit
+	// counter backend (TKT-163: internal/cache adapter over the
+	// availability.Counter port). The field is interface-typed so
+	// tests inject availability.InMemoryCounter (or
+	// cache.DisabledCounter for explicit fail-closed) with no
+	// network, and the pool lifecycle (Close) is owned here at
+	// shutdown. Nil means unconfigured: every counter op is
+	// unavailable, so consumers MUST treat a nil Cache as an error
+	// source (deny downstream, never allow). RunWithDeps does not
+	// construct a live client on this path — construction (Dial)
+	// stays with the owning consumer slice (TKT-153) so boot never
+	// dials Valkey implicitly.
+	Cache availability.Counter
 }
 
 // Run starts the HTTP+gRPC server with production defaults.
@@ -821,6 +836,12 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	if serverDB != nil {
 		_ = serverDB.Close()
 		serverDB = nil
+	}
+	// TKT-163: the injected cache pool (if any) closes with the
+	// process-owned handles above. Best-effort teardown; Close
+	// errors are ignored (cache pool teardown at exit).
+	if deps.Cache != nil {
+		_ = deps.Cache.Close()
 	}
 	log.Info("servers stopped")
 }
