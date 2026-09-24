@@ -36,5 +36,8 @@
 // Pointer (out of scope, do not migrate): the ad-hoc stdlib TLS
 // probes at internal/provision/provisioner.go (provisionValkeyPrefix)
 // and internal/server/health.go (valkeyChecker) stay raw/unwrapped
-// per ADR-015 D4; probe migration belongs to TKT-091/094.
+// per ADR-015 D4; probe migration belongs to TKT-091/094. Credential
+// and trust *inputs* for all three consumers are unified in
+// internal/config (TKT-169: password precedence + CA fail-closed
+// loading); only the dials stay duplicated.
 package cache

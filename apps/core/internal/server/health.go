@@ -21,12 +21,10 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"fmt"
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -192,47 +190,13 @@ func ValkeyChecker(addr string) HealthChecker {
 // Name implements HealthChecker.
 func (c valkeyChecker) Name() string { return "valkey" }
 
-// valkeyPassword mirrors provision.valkeyPassword (TKT-091): explicit
-// VALKEY_PASSWORD wins (prod), then the password embedded in VALKEY_URL
-// (rediss://default:<pw>@host:port), then the dev-only default. Kept as
-// a duplicate — not shared — because the provision helpers are
-// unexported and exporting them would widen the provision API for a
-// single probe call site; the two copies are linked by this comment and
-// must stay in step (AUTH shape, precedence, dev default).
-func valkeyPassword() string {
-	if pw := strings.TrimSpace(os.Getenv("VALKEY_PASSWORD")); pw != "" {
-		return pw
-	}
-	if urlStr := strings.TrimSpace(os.Getenv("VALKEY_URL")); urlStr != "" {
-		if u, err := url.Parse(urlStr); err == nil && u.User != nil {
-			if pw, ok := u.User.Password(); ok && pw != "" {
-				return pw
-			}
-		}
-	}
-	return "valkey-dev-password"
-}
-
-// loadValkeyCACert mirrors provision.loadValkeyCACert fail-closed
-// semantics (TKT-091): unset/empty VALKEY_TLS_CA → nil pool (system
-// roots for prod); set-but-unreadable or invalid-PEM → actionable
-// error, never a silent plaintext/insecure fallback. Duplicated (not
-// shared) for the same reason as valkeyPassword above.
-func loadValkeyCACert() (*x509.CertPool, error) {
-	caPath := strings.TrimSpace(os.Getenv("VALKEY_TLS_CA"))
-	if caPath == "" {
-		return nil, nil
-	}
-	pem, err := os.ReadFile(caPath)
-	if err != nil {
-		return nil, fmt.Errorf("VALKEY_TLS_CA: read %s: %w", caPath, err)
-	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(pem) {
-		return nil, fmt.Errorf("VALKEY_TLS_CA: no valid certificates in %s", caPath)
-	}
-	return pool, nil
-}
+// Valkey credential + trust inputs resolve via the shared helper
+// (internal/config, TKT-169): config.ValkeyPassword (explicit
+// VALKEY_PASSWORD → URL-embedded → dev-default) and
+// config.LoadValkeyCACert (fail-closed: unset → system roots;
+// set-but-unreadable/invalid-PEM → error). The probe keeps its own
+// raw dial per ADR-015 D4 — only the inputs are shared, never the
+// transport (no internal/cache import on this path).
 
 // Check implements HealthChecker.
 //
@@ -243,7 +207,7 @@ func loadValkeyCACert() (*x509.CertPool, error) {
 // probe must prove the production path the provisioner uses, and a raw
 // RESP write at a TLS listener dies as EOF (the reported bug).
 func (c valkeyChecker) Check(ctx context.Context) error {
-	caPool, err := loadValkeyCACert()
+	caPool, err := config.LoadValkeyCACert()
 	if err != nil {
 		return fmt.Errorf("valkey: TLS CA (%w)", err)
 	}
@@ -275,7 +239,7 @@ func (c valkeyChecker) Check(ctx context.Context) error {
 	// AUTH with the explicit `default` user (*3 AUTH default <pw>),
 	// same shape as provisionValkeyPrefix — the single-arg *2 form
 	// must not drift from the provision path.
-	pw := valkeyPassword()
+	pw := config.ValkeyPassword()
 	if _, err := conn.Write([]byte(fmt.Sprintf("*3\r\n$4\r\nAUTH\r\n$7\r\ndefault\r\n$%d\r\n%s\r\n", len(pw), pw))); err != nil {
 		return fmt.Errorf("valkey: AUTH write: %w", err)
 	}

@@ -17,7 +17,6 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -668,47 +667,9 @@ func ensureLegacyTransitKey(client *http.Client, token, addr, slug, keyName, pay
 	return nil
 }
 
-// valkeyPassword extracts the password from VALKEY_PASSWORD (explicit,
-// preferred for prod) or from VALKEY_URL (rediss://default:<pw>@host:port);
-// falls back to the dev-only default when neither is set. The dev default
-// is acceptable only in dev (committed in manifests); prod must set one.
 // valkeyTLSInsecureSkipVerify is set by hermetic tests only (self-signed
 // fake TLS server). Production must never enable it.
 var valkeyTLSInsecureSkipVerify bool
-
-func valkeyPassword() string {
-	if pw := strings.TrimSpace(os.Getenv("VALKEY_PASSWORD")); pw != "" {
-		return pw
-	}
-	urlStr := strings.TrimSpace(os.Getenv("VALKEY_URL"))
-	if urlStr != "" {
-		if u, err := url.Parse(urlStr); err == nil && u.User != nil {
-			if pw, ok := u.User.Password(); ok && pw != "" {
-				return pw
-			}
-		}
-	}
-	return "valkey-dev-password"
-}
-
-// loadValkeyCACert mirrors config.OpenBaoHTTPClient fail-closed logic:
-// empty/missing VALKEY_TLS_CA → nil pool (system roots for prod); set
-// but unreadable path or invalid PEM → error, never silent fallback.
-func loadValkeyCACert() (*x509.CertPool, error) {
-	caPath := strings.TrimSpace(os.Getenv("VALKEY_TLS_CA"))
-	if caPath == "" {
-		return nil, nil
-	}
-	pem, err := os.ReadFile(caPath)
-	if err != nil {
-		return nil, fmt.Errorf("VALKEY_TLS_CA: read %s: %w", caPath, err)
-	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(pem) {
-		return nil, fmt.Errorf("VALKEY_TLS_CA: no valid certificates in %s", caPath)
-	}
-	return pool, nil
-}
 
 // provisionValkeyPrefix connects to Valkey over TLS (port 6380 per TKT-091),
 // sends RESP AUTH → PING → SET, and parses simple line responses (+OK / +PONG).
@@ -717,7 +678,12 @@ func loadValkeyCACert() (*x509.CertPool, error) {
 // not parsed. If future commands need full RESP support, adopt a real
 // RESP client (revisit license-first review at that time).
 func provisionValkeyPrefix(addr, slug string) error {
-	caPool, err := loadValkeyCACert()
+	// Credential + trust inputs resolve via the shared helper
+	// (internal/config, TKT-169): password precedence explicit →
+	// URL-embedded → dev-default, CA fail-closed (unset → system
+	// roots; set-but-bad → error). Transport stays raw/unpooled
+	// per ADR-015 D4 — only the inputs are shared.
+	caPool, err := config.LoadValkeyCACert()
 	if err != nil {
 		return fmt.Errorf("valkey tls ca: %w", err)
 	}
@@ -739,7 +705,7 @@ func provisionValkeyPrefix(addr, slug string) error {
 	writer := conn
 
 	// --- AUTH (first call only; idempotent re-run safe) ---
-	pw := valkeyPassword()
+	pw := config.ValkeyPassword()
 	authCmd := fmt.Sprintf("*3\r\n$4\r\nAUTH\r\n$7\r\ndefault\r\n$%d\r\n%s\r\n", len(pw), pw)
 	if _, err := writer.Write([]byte(authCmd)); err != nil {
 		return fmt.Errorf("valkey auth write: %w", err)

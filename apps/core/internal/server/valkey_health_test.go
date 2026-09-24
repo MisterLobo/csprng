@@ -355,9 +355,9 @@ func TestValkeyCheckerRequiresTLS(t *testing.T) {
 	require.Contains(t, err.Error(), "TLS dial")
 }
 
-// TestValkeyCheckerCAFailClosed pins loadValkeyCACert semantics at the
-// probe boundary: set-but-unreadable and set-but-invalid CA inputs are
-// actionable errors, never silent fallback.
+// TestValkeyCheckerCAFailClosed pins config.LoadValkeyCACert semantics
+// at the probe boundary: set-but-unreadable and set-but-invalid CA
+// inputs are actionable errors, never silent fallback.
 func TestValkeyCheckerCAFailClosed(t *testing.T) {
 	t.Setenv("VALKEY_PASSWORD", "whatever")
 	unsetEnv(t, "VALKEY_URL")

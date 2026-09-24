@@ -34,12 +34,13 @@ const (
 	// valkeyTLSPort is the only permitted port. No plaintext-6379
 	// fallback by design: the client must prove the production path.
 	valkeyTLSPort = "6380"
-	// devDefaultPassword mirrors provision.valkeyPassword /
-	// server.valkeyPassword (dev-only default, committed in
-	// manifests). It must never leave dev: absent-in-prod is a
-	// fail-closed startup error (see resolvePassword). Third copy —
-	// not shared — per the linkage rule in keys.go.
-	devDefaultPassword = "valkey-dev-password"
+	// devDefaultPassword is the dev-only fallback credential. Single
+	// owner is config.ValkeyDevDefaultPassword (TKT-169) — this alias
+	// keeps the construction contract byte-identical while the next
+	// rotation touches one implementation. It must never leave dev:
+	// absent-in-prod is a fail-closed startup error (see
+	// resolvePassword).
+	devDefaultPassword = config.ValkeyDevDefaultPassword
 )
 
 // Config is the env-driven Valkey client configuration. Load with
