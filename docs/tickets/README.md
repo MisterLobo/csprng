@@ -161,7 +161,7 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-151](TKT-151-notification-transport-build.md)       | Notification transport build (sender + fail-closed + unlinkability)            | feature  | backend, security                | draft       |
 | [TKT-152](TKT-152-config-authz-enforcement.md)           | Config authZ enforcement (enforcement + negative tests)                        | feature  | backend, security                | done        |
 | [TKT-153](TKT-153-query-hardening-build.md)              | Query hardening build (rate-limit + caps + export refusal)                     | feature  | backend, security                | in-progress |
-| [TKT-154](TKT-154-pk-sweep-execution.md)                 | PK sweep execution (type changes + model≡SQL gate)                             | patch    | database, backend                | in-progress |
+| [TKT-154](TKT-154-pk-sweep-execution.md)                 | PK sweep execution (type changes + model≡SQL gate)                             | patch    | database, backend                | done        |
 | [TKT-155](TKT-155-client-surface.md)                     | Client surface for the scheduling engine (parent)                              | feature  | frontend                         | draft       |
 | [TKT-155a](TKT-155a-provider-schedule-console.md)        | Provider schedule console (client surface 155a)                                | feature  | frontend                         | draft       |
 | [TKT-155b](TKT-155b-consumer-booking-ux.md)              | Consumer booking UX (client surface 155b)                                      | feature  | frontend                         | draft       |
