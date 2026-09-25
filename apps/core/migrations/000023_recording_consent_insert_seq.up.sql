@@ -1,0 +1,54 @@
+-- 000023_recording_consent_insert_seq — TKT-180 interim follow-up
+-- (security finding F1): give recording_artifacts a DB-owned, strictly
+-- increasing per-insert sequence so "latest prompt wins" is a TOTAL
+-- order instead of a created_at coin flip.
+--
+-- WHY: 000022 landed the interim consent contract, but the playback
+-- gate (internal/recordingconsent.AuthorizePlayback) ordered duplicate
+-- (session_id, participant_sub) rows by created_at alone.
+-- created_at defaults to now() — the TRANSACTION timestamp — so two
+-- prompts written in one transaction (a saga retry, a double prompt
+-- send) tie to the microsecond. Duplicate pairs are legal by design
+-- and CreatePrompt has no idempotency key, so the tie is reachable,
+-- not hypothetical. With ORDER BY created_at DESC the winner of a tied
+-- {granted, declined} pair is whatever the plan hands back first, and
+-- a granted row can be returned and playback ALLOWED — a fail-open on
+-- the one gate that decides whether a recording may be distributed.
+--
+-- WHAT THIS CHANGES: one additive column. consent_seq is BIGSERIAL,
+-- i.e. a table-owned sequence in this schema, so values are allocated
+-- per INSERT, strictly increase, never tie, and are immune to clock
+-- steps (unlike a clock_timestamp() default, which can tie at
+-- microsecond resolution and can move backwards). The column is NOT
+-- NULL and UNIQUE, so the database itself guarantees the total order
+-- the gate relies on. No row, status, deadline or CHECK is touched;
+-- consent_status's four-state CHECK and both secondary indexes are
+-- unchanged; and the 24h window, the DB-clock grant guard, and the
+-- CAS predicates are all Go-side and untouched by this file.
+--
+-- GO-FIRST CHAIN (migration-policy §1): the column list is transcribed
+-- from `NewCreateTable` output rendered against the Bun struct in
+-- apps/core/internal/models/recording_consent.go (RecordingArtifact),
+-- verified token-for-token (type, NOT NULL, UNIQUE) on 2026-09-26.
+-- The `migrate` binary has no `diff` subcommand (`go run ./cmd/migrate
+-- diff` => unknown command, recorded in TKT-154), so there is no
+-- machine-diff artifact; the render-and-transcribe step is recorded
+-- here instead (same disclosed chain as 000020/000021/000022). Bun
+-- renders the column as `"consent_seq" BIGSERIAL NOT NULL` followed by
+-- a table-level `UNIQUE ("consent_seq")`; the inline UNIQUE below is
+-- the same constraint (Postgres auto-names it
+-- recording_artifacts_consent_seq_key, exactly as Bun's does).
+--
+-- HISTORY: 000022 is NOT rewritten — it is applied history. This is a
+-- separate additive ALTER (down: drop the column, which drops the
+-- owned sequence with it).
+--
+-- Idempotency: ADD COLUMN IF NOT EXISTS (established 000002/000003/
+-- 000009 pattern).
+--
+-- Naming note: the template schema is addressed as bare `tenant_template`
+-- (not `public.tenant_template`) — the executable form per the 000020
+-- header (three-part names are rejected by Postgres).
+
+ALTER TABLE tenant_template.recording_artifacts
+    ADD COLUMN IF NOT EXISTS consent_seq BIGSERIAL NOT NULL UNIQUE;

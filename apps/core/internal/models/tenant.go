@@ -187,6 +187,7 @@ func TenantModels() []any {
 		(*AvailabilityOverride)(nil),
 		(*ProviderSettings)(nil),
 		(*OrgBookingPolicies)(nil),
+		(*RecordingArtifact)(nil),
 	}
 }
 
@@ -363,17 +364,19 @@ func EnsureTenantSchema(ctx context.Context, db *bun.DB, tenantID string) error 
 }
 
 // tenantExtraChecks returns every CHECK constraint applied at runtime by
-// EnsureTenantSchema. Today this is exactly AvailabilityChecks (the only
-// tenant tables with tag-inexpressible constraints); the indirection
-// keeps EnsureTenantSchema generic as further tables gain extras.
+// EnsureTenantSchema: the availability slice (the only tenant tables with
+// tag-inexpressible constraints before TKT-180) plus the TKT-180
+// recording consent_status CHECK. The indirection keeps
+// EnsureTenantSchema generic as further tables gain extras.
 func tenantExtraChecks() []TableCheck {
-	return AvailabilityChecks
+	return append(append([]TableCheck{}, AvailabilityChecks...), RecordingConsentChecks...)
 }
 
 // tenantExtraIndexes returns every secondary index applied at runtime by
-// EnsureTenantSchema. Today this is exactly AvailabilityIndexes.
+// EnsureTenantSchema: AvailabilityIndexes plus the TKT-180 recording
+// consent indexes (playback lookup + timeout sweep).
 func tenantExtraIndexes() []TableIndex {
-	return AvailabilityIndexes
+	return append(append([]TableIndex{}, AvailabilityIndexes...), RecordingConsentIndexes...)
 }
 
 // checkConstraintSQL renders the ALTER TABLE that enforces chk on the

@@ -182,7 +182,9 @@ func migrationTableBlock(up, table string) string {
 // chain in order. Historical 000001/000017 use the non-executable
 // public.tenant_template spelling; the catalog intentionally models their
 // declared intent, then 000020 and TKT-154's 000021 produce the effective
-// post-migration shape. The gate does not mutate applied migration history.
+// post-migration shape, 000022 adds the TKT-180 recording consent
+// contract, and 000023 adds its insert-order column (F1). The gate does
+// not mutate applied migration history.
 func effectiveTemplateCatalog(t *testing.T, tables ...string) ddlparity.Catalog {
 	t.Helper()
 	catalog := ddlparity.NewCatalog()
@@ -192,6 +194,8 @@ func effectiveTemplateCatalog(t *testing.T, tables ...string) ddlparity.Catalog 
 		"000017_audit_template.up.sql",
 		"000020_availability_ddl.up.sql",
 		"000021_entity_id_uuid_convergence.up.sql",
+		"000022_recording_consent.up.sql",
+		"000023_recording_consent_insert_seq.up.sql",
 	} {
 		contents, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
@@ -297,13 +301,15 @@ func TestExtraDDLRenderers(t *testing.T) {
 		t.Errorf("createIndexSQL = %q, want %q", got, want)
 	}
 	// Registry completeness: every check/index names a real tenant table
-	// from this slice, and names are unique (duplicate constraint names
-	// would break multi-tenant rollout).
+	// from this slice (availability + the TKT-180 recording consent
+	// contract), and names are unique (duplicate constraint names would
+	// break multi-tenant rollout).
 	seen := map[string]bool{}
 	tables := map[string]bool{}
 	for _, tc := range availabilityModels {
 		tables[tc.table] = true
 	}
+	tables["recording_artifacts"] = true
 	for _, chk := range tenantExtraChecks() {
 		if !tables[chk.Table] {
 			t.Errorf("check %q names unknown table %q", chk.Name, chk.Table)

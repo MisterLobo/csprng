@@ -216,6 +216,8 @@ func TestTenantModelsParityWithTenantTemplate(t *testing.T) {
 		"000017_audit_template.up.sql",
 		"000020_availability_ddl.up.sql",
 		"000021_entity_id_uuid_convergence.up.sql",
+		"000022_recording_consent.up.sql",
+		"000023_recording_consent_insert_seq.up.sql",
 	} {
 		contents, err := os.ReadFile(filepath.Join(migrationsDir, name))
 		if err != nil {
