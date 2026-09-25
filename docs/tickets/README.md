@@ -193,3 +193,5 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-176](TKT-176-core-test-baseline.md)                 | Clear the known-red Core test baseline (authz x3, journey, server)             | bugfix   | backend                          | done        |
 | [TKT-177](TKT-177-approval-mode-hold-timeout.md)         | Approval mode (global + per-block) + 2h hold timeout                           | feature  | backend, database                | draft       |
 | [TKT-178](TKT-178-adr025-revision-pass.md)               | ADR-025 revision pass (R1–R11 + B1/B2, one-by-one)                             | docs     | architecture, security           | done        |
+| [TKT-179](TKT-179-adr026-revision-pass.md)               | ADR-026 revision pass (§11 homes, one-by-one)                                  | docs     | architecture, security           | draft       |
+| [TKT-180](TKT-180-retention-lifecycle-owner.md)          | Recording retention/lifecycle owner (deleter, tombstone)                       | feature  | backend, database                | draft       |
