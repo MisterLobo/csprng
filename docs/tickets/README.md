@@ -195,3 +195,8 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-178](TKT-178-adr025-revision-pass.md)               | ADR-025 revision pass (R1–R11 + B1/B2, one-by-one)                             | docs     | architecture, security           | done        |
 | [TKT-179](TKT-179-adr026-revision-pass.md)               | ADR-026 revision pass (§11 homes, one-by-one)                                  | docs     | architecture, security           | in-progress |
 | [TKT-180](TKT-180-retention-lifecycle-owner.md)          | Recording retention/lifecycle owner (deleter, tombstone)                       | feature  | backend, database                | open        |
+| [TKT-181](TKT-181-recording-kdf-aead-finals.md)          | Recording KDF/AEAD finals                                                      | docs     | architecture, security           | draft       |
+| [TKT-182](TKT-182-recording-pairwise-mls.md)             | Recording pairwise-or-MLS follow-on                                            | docs     | architecture, security           | draft       |
+| [TKT-183](TKT-183-crk-rotation-ceremony.md)              | CRK rotation ceremony                                                          | feature  | backend, security                | draft       |
+| [TKT-184](TKT-184-recording-multiparty-consent.md)       | Recording multi-party consent semantics                                        | docs     | architecture, security           | draft       |
+| [TKT-185](TKT-185-recording-l1l2-optin-transcription.md) | Recording L1+L2 opt-in + transcription artifact                                | docs     | architecture, security           | draft       |
