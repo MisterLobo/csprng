@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"io"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/csprng/core/internal/authz"
+	"github.com/csprng/core/internal/availability"
 	"github.com/csprng/core/internal/config"
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
@@ -45,15 +47,46 @@ func TestHandleMetrics(t *testing.T) {
 	require.Contains(t, string(body), "csprng_core_up")
 }
 
+func TestHandleMetricsExposesAvailabilityCounterResets(t *testing.T) {
+	metrics := &availability.AsyncRateLimitMetrics{}
+	metrics.ObserveCounterReset()
+	app := fiber.New()
+	app.Get("/metrics", func(c fiber.Ctx) error { return handleMetricsWithAvailability(c, metrics) })
+	resp, err := app.Test(httptest.NewRequest("GET", "/metrics", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), availability.ValkeyEvictionRateMetricName) {
+		t.Fatalf("metrics body=%s, want availability counter-reset metric", body)
+	}
+}
+
 func TestHandleReadinessDegraded(t *testing.T) {
-	cfg := &config.Config{
-		DatabaseURL: "postgres://nonexistent:5432/db",
-		NATSURL:     "nats://nonexistent:4222",
-		OpenBaoAddr: "http://nonexistent:8200",
-		ValkeyAddr:  "nonexistent:6379",
+	// Hermetic (TKT-176 AC2): the probe set is injected, so this
+	// test performs no network I/O and passes regardless of which
+	// local listeners happen to be up. The previous version served
+	// handleReadiness(cfg) with "nonexistent" hosts but left
+	// TemporalAddr/SeaweedFSAddr empty, so those two probes fell
+	// back to the localhost defaults and reported ok wherever the
+	// dev stack (SeaweedFS :9333, Temporal :7233) was running —
+	// expected-fail received ok. The six names below match the
+	// DefaultCheckers production set in order (see
+	// TestDefaultCheckersNames).
+	checkers := []HealthChecker{
+		failChecker("postgres"),
+		failChecker("nats"),
+		failChecker("openbao"),
+		failChecker("valkey"),
+		failChecker("temporal"),
+		failChecker("seaweedfs"),
 	}
 	app := fiber.New()
-	app.Get("/readyz", handleReadiness(cfg))
+	app.Get("/readyz", handleReadinessWithCheckers(checkers))
 	resp, err := app.Test(httptest.NewRequest("GET", "/readyz", nil), fiber.TestConfig{
 		Timeout: 10 * time.Second,
 	})
@@ -68,6 +101,7 @@ func TestHandleReadinessDegraded(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "degraded", result.Status)
 	// All services should fail
+	require.Len(t, result.Services, len(checkers))
 	for name, probe := range result.Services {
 		require.Equal(t, "fail", probe.Status, "service %s should fail", name)
 	}
