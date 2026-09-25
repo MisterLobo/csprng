@@ -200,3 +200,5 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-183](TKT-183-crk-rotation-ceremony.md)              | CRK rotation ceremony                                                          | feature  | backend, security                | draft       |
 | [TKT-184](TKT-184-recording-multiparty-consent.md)       | Recording multi-party consent semantics                                        | docs     | architecture, security           | draft       |
 | [TKT-185](TKT-185-recording-l1l2-optin-transcription.md) | Recording L1+L2 opt-in + transcription artifact                                | docs     | architecture, security           | draft       |
+| [TKT-186](TKT-186-sign-kid-revocation-anchor-guard.md)   | `sign_kid` revocation + anchor schema-test guard                               | feature  | security, backend                | draft       |
+| [TKT-187](TKT-187-recording-crossdoc-optionb.md)         | Recording cross-doc contradictions + Option B decision                         | docs     | architecture, security, docs     | draft       |
