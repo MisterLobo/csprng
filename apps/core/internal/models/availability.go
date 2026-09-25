@@ -14,7 +14,9 @@ import (
 // → migration SQL → model + SQL in the same commit. The migration file
 // (apps/core/migrations/000020_availability_ddl.up.sql) was composed from
 // Bun-rendered CREATE TABLE output for these structs — never invented
-// column lists — plus the CHECK/index lines below, which Bun v1.2.18
+// column lists. TKT-154's 000021 migration then applies the closed UUID
+// entity-key correction to the effective template. The CHECK/index lines
+// below are those Bun v1.2.18
 // cannot express via struct tags (no `check:`/`index:` tag options exist
 // in schema/table.go; verified against the module source).
 //
@@ -30,8 +32,8 @@ import (
 //
 //   - No org_id column (TKT-142 decision b): org scope resolves by joining
 //     providers.org_id; the tenant schema is already the boundary.
-//   - provider_id is TEXT per ADR-007 §7 (TKT-142 R7); TKT-148 owns type
-//     convergence — this slice must not invent a competing rule.
+//   - provider_id is UUID under TKT-148's closed entity-key ruling, matching
+//     providers.id so provider-leading predicates and joins stay indexable.
 //   - Name is a display-only human label for the provider console
 //     (TKT-149 scope; e.g. "Monday AM"). It is provider-visible only,
 //     never consumer-facing and never a matching key: no index, no UNIQUE,
@@ -48,7 +50,7 @@ type AvailabilityBlock struct {
 	bun.BaseModel `bun:"table:availability_blocks"`
 
 	ID            uuid.UUID `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
-	ProviderID    string    `bun:"provider_id,notnull,type:text"`
+	ProviderID    uuid.UUID `bun:"provider_id,notnull,type:uuid"`
 	Name          string    `bun:"name,notnull,type:text"`
 	DayOfWeek     int16     `bun:"day_of_week,notnull"` // SMALLINT; CHECK 0–6 (Monday=0 … Sunday=6)
 	StartLocal    string    `bun:"start_local,notnull,type:time"`
@@ -72,7 +74,7 @@ type AvailabilityOverride struct {
 	bun.BaseModel `bun:"table:availability_overrides"`
 
 	ID         uuid.UUID `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
-	ProviderID string    `bun:"provider_id,notnull,type:text"`
+	ProviderID uuid.UUID `bun:"provider_id,notnull,type:uuid"`
 	StartDate  string    `bun:"start_date,notnull,type:date"`
 	EndDate    string    `bun:"end_date,notnull,type:date"`
 	StartLocal *string   `bun:"start_local,nullzero,type:time"`
@@ -93,7 +95,7 @@ type AvailabilityOverride struct {
 type ProviderSettings struct {
 	bun.BaseModel `bun:"table:provider_settings"`
 
-	ProviderID                   string    `bun:"provider_id,pk,type:text"`
+	ProviderID                   uuid.UUID `bun:"provider_id,pk,type:uuid"`
 	SlotDurationMinutes          int32     `bun:"slot_duration_minutes,notnull,default:60"`
 	BookingPendingTimeoutMinutes int32     `bun:"booking_pending_timeout_minutes,notnull,default:15"`
 	ConfirmationTimeoutHours     int32     `bun:"confirmation_timeout_hours,notnull,default:48"`

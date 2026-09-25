@@ -1,11 +1,12 @@
 # DB Schema ERD (current, Mermaid)
 
-- **Generated:** 2026-09-23
+- **Generated:** 2026-09-25
 - **Ground truth:** Bun structs in `apps/core/internal/models/*.go`
   (`PublicModels()` / `TenantModels()` registration) intersected with
-  `CREATE TABLE` evidence in `apps/core/migrations/000001–000020` `*.up.sql`.
+  effective `CREATE TABLE`/`ALTER TABLE` evidence in
+  `apps/core/migrations/000001–000021` `*.up.sql`.
   NOT `docs/architecture/table-schemas.md` prose (partly aspirational — see
-  Planned-tables note). Refs: TKT-159, TKT-149.
+  Planned-tables note). Refs: TKT-159, TKT-149, TKT-154.
 - **Scope note:** per-tenant entities below live in each `tenant_{slug}`
   schema (same `TenantModels()` set via `EnsureTenantSchema`; `ind_{provider_id}`
   is a deployment note only). The `tenant_` entity prefix means
@@ -201,8 +202,8 @@ erDiagram
     tenant_bookings {
         UUID id PK
         TEXT org_id "NN"
-        TEXT provider_id "NN"
-        TEXT consumer_id "NN"
+        UUID provider_id "NN"
+        UUID consumer_id "NN"
         UUID session_id "NN"
         TEXT status "NN"
         TEXT idempotency_key "UNIQUE"
@@ -217,8 +218,8 @@ erDiagram
     tenant_sessions {
         UUID id PK
         UUID booking_id "NN"
-        TEXT provider_id "NN"
-        TEXT consumer_id "NN"
+        UUID provider_id "NN"
+        UUID consumer_id "NN"
         TEXT status "NN"
         TIMESTAMPTZ lobby_entered_at
         TIMESTAMPTZ live_started_at
@@ -269,7 +270,7 @@ erDiagram
     }
     tenant_availability_blocks {
         UUID id PK
-        TEXT provider_id "NN"
+        UUID provider_id "NN"
         TEXT name "NN, 1-120 CHECK, display-only"
         SMALLINT day_of_week "NN, 0-6 CHECK"
         TIME start_local "NN"
@@ -282,7 +283,7 @@ erDiagram
     }
     tenant_availability_overrides {
         UUID id PK
-        TEXT provider_id "NN"
+        UUID provider_id "NN"
         DATE start_date "NN"
         DATE end_date "NN, >= start_date CHECK"
         TIME start_local "NULL=full-day"
@@ -293,7 +294,7 @@ erDiagram
         TIMESTAMPTZ created_at "NN"
     }
     tenant_provider_settings {
-        TEXT provider_id PK
+        UUID provider_id PK
         INT slot_duration_minutes "NN, DEFAULT 60"
         INT booking_pending_timeout_minutes "NN, DEFAULT 15 §7 literal"
         INT confirmation_timeout_hours "NN, DEFAULT 48"
@@ -343,12 +344,16 @@ erDiagram
         TEXT last_error
     }
 
-    tenant_bookings ||--o{ tenant_sessions : "logical, no FK"
-    tenant_providers ||--o{ tenant_provider_schedules : "logical, no FK"
-    tenant_provider_schedules ||--o{ tenant_providers : "logical default_schedule_id, no FK"
-    tenant_providers ||--o{ tenant_availability_blocks : "logical via provider_id TEXT, no FK"
-    tenant_providers ||--o{ tenant_availability_overrides : "logical via provider_id TEXT, no FK"
-    tenant_providers ||--|| tenant_provider_settings : "logical 1:1 via provider_id TEXT, no FK"
+    tenant_bookings ||--o{ tenant_sessions : "logical booking_id UUID, no FK"
+    tenant_providers ||--o{ tenant_bookings : "logical via provider_id UUID, no FK"
+    tenant_consumers ||--o{ tenant_bookings : "logical via consumer_id UUID, no FK"
+    tenant_providers ||--o{ tenant_sessions : "logical via provider_id UUID, no FK"
+    tenant_consumers ||--o{ tenant_sessions : "logical via consumer_id UUID, no FK"
+    tenant_providers ||--o{ tenant_provider_schedules : "logical via provider_id UUID, no FK"
+    tenant_provider_schedules ||--o{ tenant_providers : "logical default_schedule_id UUID, no FK"
+    tenant_providers ||--o{ tenant_availability_blocks : "logical via provider_id UUID, no FK"
+    tenant_providers ||--o{ tenant_availability_overrides : "logical via provider_id UUID, no FK"
+    tenant_providers ||--|| tenant_provider_settings : "logical 1:1 via provider_id UUID, no FK"
     tenant_audit_log ||--|| tenant_audit_log_outbox : "logical 1:1, UNIQUE, no FK"
 ```
 
@@ -359,34 +364,25 @@ Notes on the tenant group:
   is the relay routing key (Go field `RoutingTenant`).
 - Booking `status` ∈ slot|hold|confirm|cancel|no-show;
   session `status` ∈ lobby|live|ended.
-- Availability (TKT-149, models `availability.go`, migration 000020):
-  `availability_blocks` / `availability_overrides` carry NO `org_id`
-  (org scope joins via `providers.org_id`); `provider_id TEXT` per
-  ADR-007 §7 pending TKT-148 convergence. `availability_blocks.name`
-  is display-only (no index/UNIQUE, never a matching key).
-  `provider_settings.booking_pending_timeout_minutes DEFAULT 15` is
-  the §7 literal pending the timeout ruling — no other seeds.
-  CHECKs + secondary indexes live in the migration SQL AND are
-  applied at runtime by `EnsureTenantSchema` (Go constants
-  `AvailabilityChecks` / `AvailabilityIndexes` — Bun tags cannot
-  express them).
+- Availability (TKT-149 shape, TKT-154 entity-key convergence): `availability_blocks` /
+  `availability_overrides` carry NO `org_id` (org scope joins via
+  `providers.org_id`); every model-backed provider key is UUID, so
+  `p.id = ab.provider_id` / `ps.provider_id = p.id` remain native and
+  indexable. `availability_blocks.name` is display-only (no index/UNIQUE,
+  never a matching key). `provider_settings.booking_pending_timeout_minutes
+DEFAULT 15` is the §7 literal pending the timeout ruling — no other seeds.
+  CHECKs + secondary indexes live in the migration SQL AND are applied at
+  runtime by `EnsureTenantSchema` (Go constants `AvailabilityChecks` /
+  `AvailabilityIndexes` — Bun tags cannot express them).
 - `provider_schedules` coexists UNRETIRED (TKT-142 R5 contract
-  deferred — see F2): `providers.default_schedule_id` untouched.
+  deferred): 000021 adds the missing template table and
+  `providers.default_schedule_id`; neither is removed here.
 
-## Footnotes (ERD-relevant discrepancies — surface, don't fix)
+## Footnotes (ERD-relevant discrepancies)
 
-- **F1 — providers shape drift:** the diagram draws the MODEL shape
-  (`apps/core/internal/models/tenant.go` Provider), which is NEWER than the
-  `tenant_template` SQL in 000001. Model and template DDL disagree — verify
-  before relying on provider columns. (D-tag from TKT-159 inventory.)
-- **F2 — provider_schedules model-only + retirement deferred:**
-  `ProviderSchedule` is registered in `TenantModels()` but has NO
-  migration file (confirmed: no `*provider_schedule*` migration exists);
-  the table exists only via `EnsureTenantSchema` autocreate. TKT-142 R5
-  retires it via backfill-then-drop, but the TKT-149 slice defers the
-  contract (no normative weekly_schedule JSON spec + live-row risk —
-  see TKT-149 decision log); backfill + drop are a follow-up. Any future
-  hand-written backfill must go through the Go-first chain.
+- **F1/F2 resolved by TKT-154:** the effective template now includes all
+  Provider model columns and the coexistence `provider_schedules` table;
+  both parity tests compare the full effective shape bidirectionally.
 - **F3 — stale public audit copies:** 000015/000016 created
   `public.audit_log` + `public.audit_log_outbox` as reference-only copies
   with no DROP; they are NOT registered models and NOT runtime tables.

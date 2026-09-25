@@ -29,12 +29,13 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
-	"github.com/google/uuid"
 )
 
 // itestDBURL is the dev-DB DSN, hardcoded exactly like the existing
@@ -192,9 +193,13 @@ func TestEnsureTenantSchemaIdempotentAndConvergesEmptySchema(t *testing.T) {
 	}
 	assertTenantSchemaComplete(t, ctx, db, schema)
 
-	// Seed a row so the re-run proves data survival, not just DDL.
+	// Seed one canonical UUID provider so the re-run proves data survival,
+	// not just DDL. p_itest belongs in Slug, never in the UUID ID column.
+	providerID := uuid.New()
+	providerSlug := "p_itest-" + providerID.String()
 	if _, err := db.ExecContext(ctx,
-		`INSERT INTO `+quoteIdent(schema)+`.`+quoteIdent("providers")+` (id, display_name, status) VALUES ('p_itest', 'Itest', 'active')`); err != nil {
+		`INSERT INTO `+quoteIdent(schema)+`.`+quoteIdent("providers")+
+			` (id, slug, display_name, status) VALUES (?, ?, 'Itest', 'active')`, providerID, providerSlug); err != nil {
 		t.Fatalf("seed provider row: %v", err)
 	}
 
@@ -205,13 +210,343 @@ func TestEnsureTenantSchemaIdempotentAndConvergesEmptySchema(t *testing.T) {
 	assertTenantSchemaComplete(t, ctx, db, schema)
 	var n int
 	if err := db.QueryRowContext(ctx,
-		`SELECT count(*) FROM `+quoteIdent(schema)+`.`+quoteIdent("providers")+` WHERE id = 'p_itest'`).Scan(&n); err != nil {
+		`SELECT count(*) FROM `+quoteIdent(schema)+`.`+quoteIdent("providers")+` WHERE id = ?`, providerID).Scan(&n); err != nil {
 		t.Fatalf("count seeded row: %v", err)
 	}
 	if n != 1 {
 		t.Errorf("seeded row count = %d, want 1 — re-run was not a no-op", n)
 	}
 	assertPublicHasNoTenantTables(t, ctx, db)
+}
+
+// TestEnsureTenantSchemaConvergesLegacyTextEntityIDsLive proves the
+// per-tenant path handles a pre-existing TEXT/VARCHAR shape (the behavior
+// CREATE TABLE IF NOT EXISTS alone cannot provide), preserves valid UUID
+// values, reruns idempotently, and resolves the provider PK through its
+// native UUID index.
+func TestEnsureTenantSchemaConvergesLegacyTextEntityIDsLive(t *testing.T) {
+	ctx := context.Background()
+	db := openItestDB(t, ctx)
+	slug := randomScratchSlug(t)
+	schema, err := SchemaName(slug)
+	if err != nil {
+		t.Fatalf("SchemaName(%q): %v", slug, err)
+	}
+	dropScratchSchemaAfter(t, ctx, db, slug)
+	if _, err := db.ExecContext(ctx, "CREATE SCHEMA "+quoteIdent(schema)); err != nil {
+		t.Fatalf("create legacy scratch schema: %v", err)
+	}
+	qs := quoteIdent(schema)
+	legacyDDL := []string{
+		`CREATE TABLE ` + qs + `.providers (
+			id TEXT PRIMARY KEY,
+			default_schedule_id UUID
+		)`,
+		`CREATE TABLE ` + qs + `.consumers (id TEXT PRIMARY KEY)`,
+		`CREATE TABLE ` + qs + `.bookings (
+			id UUID PRIMARY KEY,
+			provider_id VARCHAR NOT NULL,
+			consumer_id VARCHAR NOT NULL
+		)`,
+		`CREATE TABLE ` + qs + `.sessions (
+			id UUID PRIMARY KEY,
+			booking_id UUID NOT NULL,
+			provider_id VARCHAR NOT NULL,
+			consumer_id VARCHAR NOT NULL
+		)`,
+		`CREATE TABLE ` + qs + `.provider_schedules (
+			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+			provider_id UUID NOT NULL,
+			name TEXT NOT NULL DEFAULT 'Default',
+			description TEXT NOT NULL DEFAULT '',
+			is_default BOOLEAN NOT NULL DEFAULT false,
+			weekly_schedule JSONB NOT NULL DEFAULT '[]',
+			valid_from TIMESTAMPTZ NOT NULL DEFAULT now(),
+			valid_until TIMESTAMPTZ,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+			updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+		)`,
+		`CREATE TABLE ` + qs + `.availability_blocks (
+			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+			provider_id TEXT NOT NULL,
+			name TEXT NOT NULL,
+			day_of_week SMALLINT NOT NULL,
+			start_local TIME NOT NULL,
+			end_local TIME NOT NULL,
+			timezone TEXT NOT NULL,
+			buffer_minutes INTEGER NOT NULL DEFAULT 0,
+			is_active BOOLEAN NOT NULL DEFAULT true,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+			updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+		)`,
+		`CREATE TABLE ` + qs + `.availability_overrides (
+			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+			provider_id TEXT NOT NULL,
+			start_date DATE NOT NULL,
+			end_date DATE NOT NULL,
+			start_local TIME,
+			end_local TIME,
+			timezone TEXT NOT NULL,
+			is_blocking BOOLEAN NOT NULL DEFAULT true,
+			reason TEXT,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+		)`,
+		`CREATE TABLE ` + qs + `.provider_settings (
+			provider_id TEXT PRIMARY KEY,
+			slot_duration_minutes INTEGER NOT NULL DEFAULT 60,
+			booking_pending_timeout_minutes INTEGER NOT NULL DEFAULT 15,
+			confirmation_timeout_hours INTEGER NOT NULL DEFAULT 48,
+			timezone TEXT NOT NULL,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+			updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+		)`,
+	}
+	for _, statement := range legacyDDL {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("create legacy table: %v", err)
+		}
+	}
+
+	providerID, consumerID, bookingID := uuid.New(), uuid.New(), uuid.New()
+	scheduleID := uuid.New()
+	if _, err := db.ExecContext(ctx, `INSERT INTO `+qs+`.providers (id) VALUES (?)`, providerID.String()); err != nil {
+		t.Fatalf("seed legacy provider: %v", err)
+	}
+	// Enough rows for PostgreSQL's primary-key equality planner to prefer the
+	// UUID B-tree without disabling sequential scans.
+	if _, err := db.ExecContext(ctx, `INSERT INTO `+qs+`.providers (id) SELECT gen_random_uuid()::text FROM generate_series(1, 1000)`); err != nil {
+		t.Fatalf("seed provider index population: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO `+qs+`.consumers (id) VALUES (?)`, consumerID.String()); err != nil {
+		t.Fatalf("seed legacy consumer: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO `+qs+`.bookings (id, provider_id, consumer_id) VALUES (?, ?, ?)`, bookingID, providerID.String(), consumerID.String()); err != nil {
+		t.Fatalf("seed legacy booking: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO `+qs+`.sessions (id, booking_id, provider_id, consumer_id) VALUES (?, ?, ?, ?)`, uuid.New(), bookingID, providerID.String(), consumerID.String()); err != nil {
+		t.Fatalf("seed legacy session: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO `+qs+`.provider_schedules (id, provider_id) VALUES (?, ?)`, scheduleID, providerID); err != nil {
+		t.Fatalf("seed legacy schedule: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE `+qs+`.providers SET default_schedule_id = ? WHERE id = ?`, scheduleID, providerID.String()); err != nil {
+		t.Fatalf("set legacy default schedule: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO `+qs+`.availability_blocks (provider_id, name, day_of_week, start_local, end_local, timezone) VALUES (?, 'Monday', 0, '09:00', '17:00', 'UTC')`, providerID.String()); err != nil {
+		t.Fatalf("seed legacy block: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO `+qs+`.availability_overrides (provider_id, start_date, end_date, timezone) VALUES (?, '2026-10-01', '2026-10-02', 'UTC')`, providerID.String()); err != nil {
+		t.Fatalf("seed legacy override: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO `+qs+`.provider_settings (provider_id, timezone) VALUES (?, 'UTC')`, providerID.String()); err != nil {
+		t.Fatalf("seed legacy settings: %v", err)
+	}
+
+	if err := EnsureTenantSchema(ctx, db, slug); err != nil {
+		t.Fatalf("converge legacy entity IDs: %v", err)
+	}
+	for _, conversion := range TenantEntityIDTypeConversions {
+		var dataType string
+		if err := db.QueryRowContext(ctx,
+			`SELECT data_type FROM information_schema.columns
+			 WHERE table_schema = ? AND table_name = ? AND column_name = ?`,
+			schema, conversion.Table, conversion.Column,
+		).Scan(&dataType); err != nil {
+			t.Fatalf("inspect converted %s.%s: %v", conversion.Table, conversion.Column, err)
+		}
+		if dataType != "uuid" {
+			t.Errorf("%s.%s type = %q, want uuid", conversion.Table, conversion.Column, dataType)
+		}
+	}
+	var roundTrip string
+	if err := db.QueryRowContext(ctx, `SELECT id::text FROM `+qs+`.providers WHERE id = ?`, providerID).Scan(&roundTrip); err != nil {
+		t.Fatalf("read UUID round-trip: %v", err)
+	}
+	if roundTrip != providerID.String() {
+		t.Errorf("provider round-trip = %q, want %q", roundTrip, providerID)
+	}
+
+	// A native UUID equality lookup must use the providers primary-key index;
+	// no p.id::text workaround is present in this migration-path proof.
+	rows, err := db.QueryContext(ctx, `EXPLAIN SELECT id FROM `+qs+`.providers WHERE id = '`+providerID.String()+`'`)
+	if err != nil {
+		t.Fatalf("EXPLAIN provider lookup: %v", err)
+	}
+	defer rows.Close()
+	var planLines []string
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatalf("scan EXPLAIN row: %v", err)
+		}
+		planLines = append(planLines, line)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate EXPLAIN rows: %v", err)
+	}
+	plan := strings.Join(planLines, " ")
+	usesIndex := strings.Contains(plan, "Index Scan") || strings.Contains(plan, "Index Only Scan")
+	if !usesIndex || !strings.Contains(plan, "providers_pkey") {
+		t.Fatalf("provider UUID lookup did not use providers_pkey: %s", plan)
+	}
+
+	if err := EnsureTenantSchema(ctx, db, slug); err != nil {
+		t.Fatalf("idempotent UUID convergence re-run: %v", err)
+	}
+	var count int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM `+qs+`.bookings WHERE provider_id = ? AND consumer_id = ?`, providerID, consumerID).Scan(&count); err != nil {
+		t.Fatalf("count converted booking: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("converted booking count = %d, want 1", count)
+	}
+}
+
+func TestEnsureTenantSchemaRejectsNonUUIDIdentityWithoutChanges(t *testing.T) {
+	ctx := context.Background()
+	db := openItestDB(t, ctx)
+	slug := randomScratchSlug(t)
+	schema, err := SchemaName(slug)
+	if err != nil {
+		t.Fatalf("SchemaName(%q): %v", slug, err)
+	}
+	dropScratchSchemaAfter(t, ctx, db, slug)
+	qs := quoteIdent(schema)
+	if _, err := db.ExecContext(ctx, `CREATE SCHEMA `+quoteIdent(schema)); err != nil {
+		t.Fatalf("create malformed-identity scratch schema: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `CREATE TABLE `+qs+`.providers (id TEXT PRIMARY KEY)`); err != nil {
+		t.Fatalf("create legacy provider table: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO `+qs+`.providers (id) VALUES ('p_legacy')`); err != nil {
+		t.Fatalf("insert malformed identity: %v", err)
+	}
+
+	err = EnsureTenantSchema(ctx, db, slug)
+	if err == nil {
+		t.Fatal("non-UUID identity was silently accepted")
+	}
+	for _, want := range []string{"providers.id has 1 non-UUID value", "reviewed identity-reconciliation/backfill ticket", "no rows changed"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("preflight error %q missing %q", err, want)
+		}
+	}
+	var dataType, value string
+	if err := db.QueryRowContext(ctx,
+		`SELECT data_type FROM information_schema.columns
+		 WHERE table_schema = ? AND table_name = 'providers' AND column_name = 'id'`, schema,
+	).Scan(&dataType); err != nil {
+		t.Fatalf("inspect rejected provider type: %v", err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT id FROM `+qs+`.providers WHERE id = 'p_legacy'`).Scan(&value); err != nil {
+		t.Fatalf("malformed row was changed or removed: %v", err)
+	}
+	if dataType != "text" || value != "p_legacy" {
+		t.Fatalf("post-reject shape = (%s, %q), want (text, p_legacy)", dataType, value)
+	}
+}
+
+func TestEnsureTenantSchemaRejectsOrphanAndCrossProviderSchedule(t *testing.T) {
+	t.Run("orphan", func(t *testing.T) {
+		ctx := context.Background()
+		db := openItestDB(t, ctx)
+		slug := randomScratchSlug(t)
+		schema, err := SchemaName(slug)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dropScratchSchemaAfter(t, ctx, db, slug)
+		qs := quoteIdent(schema)
+		for _, statement := range []string{
+			`CREATE SCHEMA ` + quoteIdent(schema),
+			`CREATE TABLE ` + qs + `.providers (id TEXT PRIMARY KEY)`,
+			`CREATE TABLE ` + qs + `.provider_settings (provider_id TEXT PRIMARY KEY, timezone TEXT NOT NULL)`,
+		} {
+			if _, err := db.ExecContext(ctx, statement); err != nil {
+				t.Fatal(err)
+			}
+		}
+		orphanID := uuid.New()
+		if _, err := db.ExecContext(ctx, `INSERT INTO `+qs+`.provider_settings (provider_id, timezone) VALUES (?, 'UTC')`, orphanID.String()); err != nil {
+			t.Fatal(err)
+		}
+		err = EnsureTenantSchema(ctx, db, slug)
+		if err == nil || !strings.Contains(err.Error(), "provider_settings.provider_id has 1 orphan") {
+			t.Fatalf("orphan preflight error = %v", err)
+		}
+	})
+
+	t.Run("cross-provider default schedule", func(t *testing.T) {
+		ctx := context.Background()
+		db := openItestDB(t, ctx)
+		slug := randomScratchSlug(t)
+		schema, err := SchemaName(slug)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dropScratchSchemaAfter(t, ctx, db, slug)
+		qs := quoteIdent(schema)
+		for _, statement := range []string{
+			`CREATE SCHEMA ` + quoteIdent(schema),
+			`CREATE TABLE ` + qs + `.providers (id TEXT PRIMARY KEY, default_schedule_id UUID)`,
+			`CREATE TABLE ` + qs + `.provider_schedules (id UUID PRIMARY KEY, provider_id UUID NOT NULL)`,
+		} {
+			if _, err := db.ExecContext(ctx, statement); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ownerID, otherID, scheduleID := uuid.New(), uuid.New(), uuid.New()
+		if _, err := db.ExecContext(ctx, `INSERT INTO `+qs+`.providers (id) VALUES (?), (?)`, ownerID.String(), otherID.String()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(ctx, `INSERT INTO `+qs+`.provider_schedules (id, provider_id) VALUES (?, ?)`, scheduleID, ownerID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(ctx, `UPDATE `+qs+`.providers SET default_schedule_id = ? WHERE id = ?`, scheduleID, otherID.String()); err != nil {
+			t.Fatal(err)
+		}
+		err = EnsureTenantSchema(ctx, db, slug)
+		if err == nil || !strings.Contains(err.Error(), "providers.default_schedule_id has 1 cross-provider schedule reference") {
+			t.Fatalf("schedule ownership preflight error = %v", err)
+		}
+	})
+}
+
+func TestEnsureTenantSchemaRejectsDuplicateCanonicalSettingsIdentity(t *testing.T) {
+	ctx := context.Background()
+	db := openItestDB(t, ctx)
+	slug := randomScratchSlug(t)
+	schema, err := SchemaName(slug)
+	if err != nil {
+		t.Fatalf("SchemaName(%q): %v", slug, err)
+	}
+	dropScratchSchemaAfter(t, ctx, db, slug)
+	qs := quoteIdent(schema)
+	if _, err := db.ExecContext(ctx, `CREATE SCHEMA `+quoteIdent(schema)); err != nil {
+		t.Fatalf("create duplicate-identity scratch schema: %v", err)
+	}
+	for _, statement := range []string{
+		`CREATE TABLE ` + qs + `.providers (id TEXT PRIMARY KEY)`,
+		`CREATE TABLE ` + qs + `.provider_settings (provider_id TEXT PRIMARY KEY, timezone TEXT NOT NULL)`,
+	} {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("create duplicate fixture table: %v", err)
+		}
+	}
+	providerID := uuid.New()
+	if _, err := db.ExecContext(ctx, `INSERT INTO `+qs+`.providers (id) VALUES (?)`, providerID.String()); err != nil {
+		t.Fatal(err)
+	}
+	for _, spelling := range []string{providerID.String(), strings.ToUpper(providerID.String())} {
+		if _, err := db.ExecContext(ctx, `INSERT INTO `+qs+`.provider_settings (provider_id, timezone) VALUES (?, 'UTC')`, spelling); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	err = EnsureTenantSchema(ctx, db, slug)
+	if err == nil || !strings.Contains(err.Error(), "provider_settings.provider_id has 1 duplicate UUID group") {
+		t.Fatalf("duplicate canonical UUID error = %v", err)
+	}
 }
 
 // TestNewTenantDBRuntimeScoping pins that INSERT/SELECT through the
@@ -315,7 +650,7 @@ func TestNewTenantDBRuntimeScoping(t *testing.T) {
 	// Tenant side holds exactly the one row.
 	var tenantN int
 	if err := admin.QueryRowContext(ctx,
-		`SELECT count(*) FROM `+quoteIdent(schema)+`.`+quoteIdent("providers")+` WHERE id = 'p_scope'`).Scan(&tenantN); err != nil {
+		`SELECT count(*) FROM `+quoteIdent(schema)+`.`+quoteIdent("providers")+` WHERE id = ?`, prov.ID).Scan(&tenantN); err != nil {
 		t.Fatalf("count tenant providers row: %v", err)
 	}
 	if tenantN != 1 {

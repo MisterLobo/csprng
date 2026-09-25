@@ -9,9 +9,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/csprng/core/internal/testutil/ddlparity"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
 
@@ -177,17 +180,18 @@ func TestEnsureTenantTablesConnectFailure(t *testing.T) {
 	}
 }
 
-// TestTenantModelsParityWithTenantTemplate asserts — without a database
-// — that every Bun tenant model renders DDL for the table and columns
-// the 000001 migration's tenant_template defines. Column lists mirror
-// migrations/000001_init.up.sql:87-170; if either side gains a column,
-// this test fails until the ticket's parity section reconciles it.
-// Secondary indexes are intentionally NOT asserted: the Bun path
-// creates none (reported TKT-090 drift, follow-up), so asserting them
-// here would fail by design.
+// TestTenantModelsParityWithTenantTemplate is the all-tenant half of the
+// sole TKT-154 model≡SQL gate. It applies the reviewed migration chain in
+// order and compares every TenantModels() table bidirectionally against the
+// effective post-migration template: table/column presence, normalized base
+// type, nullability, default, PK membership, and SQL-declared FKs.
+//
+// The reviewed template has no REFERENCES clauses for the TKT-148 logical FK
+// inventory; those references remain logical (not synthetic test constraints).
+// CHECKs and secondary indexes remain the two TKT-149 mechanisms because Bun
+// v1.2.18 cannot render either from struct tags.
 func TestTenantModelsParityWithTenantTemplate(t *testing.T) {
-	// Deliberately unreachable DSN; we never Ping, so no connection is
-	// established — bun only renders SQL from the dialect.
+	// Deliberately unreachable DSN; no Ping means no network I/O.
 	sqldb, err := sql.Open("pgx", "postgres://invalid:invalid@127.0.0.1:1/invalid?sslmode=disable")
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
@@ -196,107 +200,69 @@ func TestTenantModelsParityWithTenantTemplate(t *testing.T) {
 	db := bun.NewDB(sqldb, pgdialect.New())
 	defer db.Close()
 
-	want := map[string][]string{
-		"bookings": {
-			"id", "org_id", "provider_id", "consumer_id", "session_id",
-			"status", "idempotency_key", "slot_start", "slot_end",
-			"confirmed_at", "cancelled_at", "cancel_reason",
-			"created_by", "created_at",
-		},
-		"sessions": {
-			"id", "booking_id", "provider_id", "consumer_id", "status",
-			"lobby_entered_at", "live_started_at", "ended_at",
-			"end_reason", "consent_receipt", "created_at",
-		},
-		"providers": {
-			"id", "org_id", "display_name", "status",
-			"kyc_status", "credentials", "created_at", "updated_at",
-		},
-		"consumers":    {"id", "display_name", "status", "created_at", "updated_at"},
-		"org_settings": {"id", "org_id", "key", "value", "updated_at"},
-		// provider_schedules was missing from this map while registered
-		// in TenantModels (pre-existing gap surfaced by the TKT-149
-		// count assertion); listed here to close it.
-		"provider_schedules": {
-			"id", "provider_id", "name", "description", "is_default",
-			"weekly_schedule", "valid_from", "valid_until",
-			"created_at", "updated_at",
-		},
-		"audit_log": {
-			"id", "occurred_at", "version", "action", "actor_type", "actor_id",
-			"actor_ip_hash", "session_id", "resource_type", "resource_id",
-			"outcome", "failure_reason", "envelope_hash", "rubric_version", "stage",
-			"metadata", "signature", "signer_kid",
-		},
-		"audit_log_outbox": {
-			"id", "audit_log_id", "tenant_id", "event_type", "payload",
-			"created_at", "processed", "processed_at", "attempts", "last_error",
-		},
-		// TKT-149: the availability slice adds four tables. Column lists
-		// mirror 000020_availability_ddl.up.sql; the Bun side is the
-		// structs in models/availability.go (FieldMap keys). CHECKs and
-		// secondary indexes are intentionally NOT asserted here — the Bun
-		// CreateTable path renders neither (see the comment above); they
-		// are pinned by models/availability_test.go (file parity) and
-		// models/availability_integration_test.go (live enforcement via
-		// EnsureTenantSchema extras).
-		"availability_blocks": {
-			"id", "provider_id", "name", "day_of_week", "start_local",
-			"end_local", "timezone", "buffer_minutes", "is_active",
-			"created_at", "updated_at",
-		},
-		"availability_overrides": {
-			"id", "provider_id", "start_date", "end_date", "start_local",
-			"end_local", "timezone", "is_blocking", "reason", "created_at",
-		},
-		"provider_settings": {
-			"provider_id", "slot_duration_minutes",
-			"booking_pending_timeout_minutes", "confirmation_timeout_hours",
-			"timezone", "created_at", "updated_at",
-		},
-		"org_booking_policies": {
-			"org_id", "consumer_cancel_refund_48h",
-			"consumer_cancel_refund_24h",
-			"consumer_cancel_no_refund_under_24h",
-			"no_show_grace_minutes", "created_at", "updated_at",
-		},
+	modelCatalog := ddlparity.NewCatalog()
+	for _, model := range models.TenantModels() {
+		table, columns, err := ddlparity.FromBun(db, model)
+		if err != nil {
+			t.Fatalf("model catalog for %T: %v", model, err)
+		}
+		modelCatalog.Tables[table] = columns
 	}
 
-	models := models.TenantModels()
-	if len(models) != len(want) {
-		t.Fatalf("TenantModels() has %d models, want %d parity entries", len(models), len(want))
-	}
-	seen := map[string]bool{}
-	for _, m := range models {
-		buf, err := db.NewCreateTable().Model(m).AppendQuery(db.QueryGen(), nil)
+	sqlCatalog := ddlparity.NewCatalog()
+	migrationsDir := filepath.Join("..", "..", "migrations")
+	for _, name := range []string{
+		"000001_init.up.sql",
+		"000017_audit_template.up.sql",
+		"000020_availability_ddl.up.sql",
+		"000021_entity_id_uuid_convergence.up.sql",
+	} {
+		contents, err := os.ReadFile(filepath.Join(migrationsDir, name))
 		if err != nil {
-			t.Fatalf("CreateTable %T: %v", m, err)
+			t.Fatalf("read %s: %v", name, err)
 		}
-		sql := string(buf)
-		matched := ""
-		for table, cols := range want {
-			if seen[table] {
-				continue
-			}
-			if strings.Contains(sql, `"`+table+`"`) {
-				matched = table
-				for _, col := range cols {
-					if !strings.Contains(sql, `"`+col+`"`) {
-						t.Errorf("CREATE TABLE %s missing column %q — got:\n%s", table, col, sql)
-					}
-				}
-				break
-			}
-		}
-		if matched == "" {
-			t.Errorf("model %T renders unknown table — got:\n%s", m, sql)
-		} else {
-			seen[matched] = true
+		if err := sqlCatalog.Apply(string(contents)); err != nil {
+			t.Fatalf("apply %s to effective tenant template: %v", name, err)
 		}
 	}
-	for table := range want {
-		if !seen[table] {
-			t.Errorf("no TenantModels() entry renders table %q", table)
+	for _, difference := range ddlparity.Compare(modelCatalog, sqlCatalog) {
+		t.Error(difference)
+	}
+
+	// The generated conversion inventory has a lossless reverse statement in
+	// the paired down migration. This pins both WHY comments and every
+	// table/column direction without adding a third parity test.
+	upBytes, err := os.ReadFile(filepath.Join(migrationsDir, "000021_entity_id_uuid_convergence.up.sql"))
+	if err != nil {
+		t.Fatalf("read 000021 up: %v", err)
+	}
+	downBytes, err := os.ReadFile(filepath.Join(migrationsDir, "000021_entity_id_uuid_convergence.down.sql"))
+	if err != nil {
+		t.Fatalf("read 000021 down: %v", err)
+	}
+	up := normalizeSQLWhitespace(string(upBytes))
+	down := normalizeSQLWhitespace(string(downBytes))
+	if !strings.Contains(up, "WHY:") || !strings.Contains(down, "WHY:") {
+		t.Fatal("000021 up/down must both carry WHY comments")
+	}
+	for _, conversion := range models.TenantEntityIDTypeConversions {
+		upWant := "ALTER TABLE tenant_template." + conversion.Table + " ALTER COLUMN " + conversion.Column + " TYPE UUID USING " + conversion.Column + "::uuid;"
+		downWant := "ALTER TABLE tenant_template." + conversion.Table + " ALTER COLUMN " + conversion.Column + " TYPE TEXT USING " + conversion.Column + "::text;"
+		if !strings.Contains(up, upWant) {
+			t.Errorf("000021 up missing generated conversion %q", upWant)
+		}
+		if !strings.Contains(down, downWant) {
+			t.Errorf("000021 down missing reverse conversion %q", downWant)
 		}
 	}
+	if !strings.Contains(up, "CREATE TABLE IF NOT EXISTS tenant_template.provider_schedules") {
+		t.Error("000021 up missing coexistence provider_schedules table")
+	}
+	if !strings.Contains(down, "DROP TABLE IF EXISTS tenant_template.provider_schedules") {
+		t.Error("000021 down missing provider_schedules rollback")
+	}
+}
+
+func normalizeSQLWhitespace(value string) string {
+	return strings.Join(strings.Fields(value), " ")
 }

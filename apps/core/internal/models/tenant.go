@@ -50,7 +50,8 @@ import (
 
 // Booking is tenant.bookings.
 //
-// ID and SessionID are uuid.UUID; the bun tag keeps `type:uuid` because
+// ID, ProviderID, ConsumerID, and SessionID are uuid.UUID under TKT-148;
+// the bun tags keep `type:uuid` because
 // bun's DiscoverSQLType does NOT recognise google/uuid's UUID type and
 // would otherwise encode it as VARCHAR. See TKT-026 decision log for
 // the rationale.
@@ -58,38 +59,38 @@ type Booking struct {
 	bun.BaseModel `bun:"table:bookings"`
 
 	ID             uuid.UUID  `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
-	OrgID          string     `bun:"org_id,notnull"`
-	ProviderID     string     `bun:"provider_id,notnull"`
-	ConsumerID     string     `bun:"consumer_id,notnull"`
+	OrgID          string     `bun:"org_id,notnull,type:text"`
+	ProviderID     uuid.UUID  `bun:"provider_id,notnull,type:uuid"`
+	ConsumerID     uuid.UUID  `bun:"consumer_id,notnull,type:uuid"`
 	SessionID      uuid.UUID  `bun:"session_id,notnull,type:uuid"`
-	Status         string     `bun:"status,notnull"` // slot|hold|confirm|cancel|no-show
-	IdempotencyKey *string    `bun:"idempotency_key,unique"`
+	Status         string     `bun:"status,notnull,type:text"` // slot|hold|confirm|cancel|no-show
+	IdempotencyKey *string    `bun:"idempotency_key,unique,type:text"`
 	SlotStart      time.Time  `bun:"slot_start,notnull"`
 	SlotEnd        time.Time  `bun:"slot_end,notnull"`
 	ConfirmedAt    *time.Time `bun:"confirmed_at,nullzero"`
 	CancelledAt    *time.Time `bun:"cancelled_at,nullzero"`
-	CancelReason   *string    `bun:"cancel_reason,nullzero"`
-	CreatedBy      string     `bun:"created_by,notnull"`
+	CancelReason   *string    `bun:"cancel_reason,nullzero,type:text"`
+	CreatedBy      string     `bun:"created_by,notnull,type:text"`
 	CreatedAt      time.Time  `bun:"created_at,notnull,default:now()"`
 }
 
 // Session is tenant.sessions.
 //
-// ID and BookingID are uuid.UUID; the bun tag keeps `type:uuid` for the
-// same reason as Booking (see TKT-026 decision log).
+// ID, BookingID, ProviderID, and ConsumerID are uuid.UUID under TKT-148;
+// bun's explicit type:uuid tags keep the rendered PostgreSQL type stable.
 type Session struct {
 	bun.BaseModel `bun:"table:sessions"`
 
 	ID             uuid.UUID  `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
 	BookingID      uuid.UUID  `bun:"booking_id,notnull,type:uuid"`
-	ProviderID     string     `bun:"provider_id,notnull"`
-	ConsumerID     string     `bun:"consumer_id,notnull"`
-	Status         string     `bun:"status,notnull"` // lobby|live|ended
+	ProviderID     uuid.UUID  `bun:"provider_id,notnull,type:uuid"`
+	ConsumerID     uuid.UUID  `bun:"consumer_id,notnull,type:uuid"`
+	Status         string     `bun:"status,notnull,type:text"` // lobby|live|ended
 	LobbyEnteredAt *time.Time `bun:"lobby_entered_at,nullzero"`
 	LiveStartedAt  *time.Time `bun:"live_started_at,nullzero"`
 	EndedAt        *time.Time `bun:"ended_at,nullzero"`
-	EndReason      *string    `bun:"end_reason,nullzero"` // completed|cancelled|no-show|timeout
-	ConsentReceipt *string    `bun:"consent_receipt,nullzero"`
+	EndReason      *string    `bun:"end_reason,nullzero,type:text"` // completed|cancelled|no-show|timeout
+	ConsentReceipt *string    `bun:"consent_receipt,nullzero,type:text"`
 	CreatedAt      time.Time  `bun:"created_at,notnull,default:now()"`
 }
 
@@ -109,11 +110,11 @@ type Provider struct {
 	bun.BaseModel `bun:"table:providers"`
 
 	ID              uuid.UUID  `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
-	Slug            string     `bun:"slug,unique,notnull"`
-	OrgID           *string    `bun:"org_id,nullzero"` // NULL for independent providers
-	DisplayName     string     `bun:"display_name,notnull"`
-	Status          string     `bun:"status,notnull"` // active|inactive|suspended
-	KYCStatus       string     `bun:"kyc_status,notnull,default:'pending'"`
+	Slug            string     `bun:"slug,unique,notnull,type:text"`
+	OrgID           *string    `bun:"org_id,nullzero,type:text"` // NULL for independent providers
+	DisplayName     string     `bun:"display_name,notnull,type:text"`
+	Status          string     `bun:"status,notnull,type:text"` // active|inactive|suspended
+	KYCStatus       string     `bun:"kyc_status,notnull,default:'pending',type:text"`
 	Credentials     []byte     `bun:"credentials,notnull,default:'[]',type:jsonb"`
 	Pubkey          []byte     `bun:"pubkey,notnull,default:'[]'"`
 	WrappedPrivkey  []byte     `bun:"wrapped_privkey,notnull,default:'[]'"`
@@ -129,8 +130,8 @@ type Consumer struct {
 	bun.BaseModel `bun:"table:consumers"`
 
 	ID          uuid.UUID `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
-	DisplayName string    `bun:"display_name,notnull"`
-	Status      string    `bun:"status,notnull,default:'active'"`
+	DisplayName string    `bun:"display_name,notnull,type:text"`
+	Status      string    `bun:"status,notnull,default:'active',type:text"`
 	CreatedAt   time.Time `bun:"created_at,notnull,default:now()"`
 	UpdatedAt   time.Time `bun:"updated_at,notnull,default:now()"`
 }
@@ -143,8 +144,8 @@ type ProviderSchedule struct {
 
 	ID          uuid.UUID `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
 	ProviderID  uuid.UUID `bun:"provider_id,notnull,type:uuid"`
-	Name        string    `bun:"name,notnull,default:'Default'"`
-	Description string    `bun:"description,notnull,default:''"`
+	Name        string    `bun:"name,notnull,default:'Default',type:text"`
+	Description string    `bun:"description,notnull,default:'',type:text"`
 	IsDefault   bool      `bun:"is_default,notnull,default:false"`
 	// Weekly schedule: 7 slots (Mon-Sun), each containing available time ranges
 	// Stored as JSONB: [{"day":0,"slots":[{"start":"09:00","end":"17:00"}]}, ...]
@@ -157,16 +158,15 @@ type ProviderSchedule struct {
 
 // OrgSetting is tenant.org_settings.
 //
-// ID is uuid.UUID (server-generated). Key/OrgID remain TEXT: the spec
-// keys org_settings by (org_id, key) and the application supplies both,
-// not the database. The bun tag keeps `type:uuid` for the same reason
-// as Booking (see TKT-026 decision log).
+// ID is uuid.UUID (server-generated). Key/OrgID remain TEXT natural keys:
+// the spec keys org_settings by (org_id, key), and no canonical org UUID
+// entity exists. Their explicit type:text tags preserve exact SQL parity.
 type OrgSetting struct {
 	bun.BaseModel `bun:"table:org_settings"`
 
 	ID        uuid.UUID `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
-	OrgID     string    `bun:"org_id,notnull"`
-	Key       string    `bun:"key,notnull"`
+	OrgID     string    `bun:"org_id,notnull,type:text"`
+	Key       string    `bun:"key,notnull,type:text"`
 	Value     []byte    `bun:"value,notnull,type:jsonb"`
 	UpdatedAt time.Time `bun:"updated_at,notnull,default:now()"`
 }
@@ -339,12 +339,19 @@ func EnsureTenantSchema(ctx context.Context, db *bun.DB, tenantID string) error 
 				return fmt.Errorf("create table for %T in %q: %w", m, schema, err)
 			}
 		}
+		// CREATE TABLE IF NOT EXISTS creates the converged shape for a new
+		// tenant but cannot retype an existing TEXT column. TKT-154 therefore
+		// runs a fail-closed, per-tenant preflight and conversion for exactly
+		// the schema named by this call; it never iterates all tenants and
+		// never invokes AutoMigrate across schemas.
+		if err := ensureTenantEntityIDTypes(ctx, tx, schema, quotedSchema); err != nil {
+			return err
+		}
 		// Secondary shape Bun cannot render from struct tags (TKT-149):
 		// CHECK constraints and secondary indexes declared as Go
 		// constants in availability.go. Both statements are idempotent
 		// (constraint path probes pg_constraint first; CREATE INDEX uses
 		// IF NOT EXISTS), so re-runs are no-ops that preserve rows.
-		// Existing tables carry no extras, so their path is unchanged.
 		if err := ensureTenantChecks(ctx, tx, schema, quotedSchema); err != nil {
 			return err
 		}

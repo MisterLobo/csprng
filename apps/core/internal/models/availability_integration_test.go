@@ -12,6 +12,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 )
 
 // availabilityConstraintNames mirrors AvailabilityChecks (table → names)
@@ -52,6 +54,19 @@ func TestAvailabilityChecksAndIndexesEnforcedLive(t *testing.T) {
 		t.Fatalf("EnsureTenantSchema(%q): %v", slug, err)
 	}
 	qs := quoteIdent(schema)
+	providerID := uuid.New()
+	provider := &Provider{
+		ID:          providerID,
+		Slug:        "itest-" + providerID.String(),
+		DisplayName: "Availability Fixture",
+		Status:      "active",
+		KYCStatus:   "pending",
+		Credentials: []byte(`[]`),
+	}
+	qualifiedProviders := quoteIdent(schema) + "." + quoteIdent("providers")
+	if _, err := db.NewInsert().Model(provider).ModelTableExpr(qualifiedProviders).Exec(ctx); err != nil {
+		t.Fatalf("insert UUID provider fixture: %v", err)
+	}
 
 	// (a) Every declared CHECK exists in pg_constraint.
 	for table, names := range availabilityConstraintNames {
@@ -87,22 +102,22 @@ func TestAvailabilityChecksAndIndexesEnforcedLive(t *testing.T) {
 		name string
 		sql  string
 	}{
-		{"end<=start", `INSERT INTO ` + qs + `.availability_blocks (provider_id, name, day_of_week, start_local, end_local, timezone) VALUES ('p1', 'AM', 1, '17:00', '09:00', 'UTC')`},
-		{"end==start", `INSERT INTO ` + qs + `.availability_blocks (provider_id, name, day_of_week, start_local, end_local, timezone) VALUES ('p1', 'AM', 1, '09:00', '09:00', 'UTC')`},
-		{"buffer<0", `INSERT INTO ` + qs + `.availability_blocks (provider_id, name, day_of_week, start_local, end_local, timezone, buffer_minutes) VALUES ('p1', 'AM', 1, '09:00', '10:00', 'UTC', -1)`},
-		{"name empty", `INSERT INTO ` + qs + `.availability_blocks (provider_id, name, day_of_week, start_local, end_local, timezone) VALUES ('p1', '', 1, '09:00', '10:00', 'UTC')`},
-		{"name >120", `INSERT INTO ` + qs + `.availability_blocks (provider_id, name, day_of_week, start_local, end_local, timezone) VALUES ('p1', '` + strings.Repeat("n", 121) + `', 1, '09:00', '10:00', 'UTC')`},
-		{"day_of_week 7", `INSERT INTO ` + qs + `.availability_blocks (provider_id, name, day_of_week, start_local, end_local, timezone) VALUES ('p1', 'AM', 7, '09:00', '10:00', 'UTC')`},
+		{"end<=start", `INSERT INTO ` + qs + `.availability_blocks (provider_id, name, day_of_week, start_local, end_local, timezone) VALUES (?, 'AM', 1, '17:00', '09:00', 'UTC')`},
+		{"end==start", `INSERT INTO ` + qs + `.availability_blocks (provider_id, name, day_of_week, start_local, end_local, timezone) VALUES (?, 'AM', 1, '09:00', '09:00', 'UTC')`},
+		{"buffer<0", `INSERT INTO ` + qs + `.availability_blocks (provider_id, name, day_of_week, start_local, end_local, timezone, buffer_minutes) VALUES (?, 'AM', 1, '09:00', '10:00', 'UTC', -1)`},
+		{"name empty", `INSERT INTO ` + qs + `.availability_blocks (provider_id, name, day_of_week, start_local, end_local, timezone) VALUES (?, '', 1, '09:00', '10:00', 'UTC')`},
+		{"name >120", `INSERT INTO ` + qs + `.availability_blocks (provider_id, name, day_of_week, start_local, end_local, timezone) VALUES (?, '` + strings.Repeat("n", 121) + `', 1, '09:00', '10:00', 'UTC')`},
+		{"day_of_week 7", `INSERT INTO ` + qs + `.availability_blocks (provider_id, name, day_of_week, start_local, end_local, timezone) VALUES (?, 'AM', 7, '09:00', '10:00', 'UTC')`},
 	}
 	for _, tc := range badBlocks {
-		if _, err := db.ExecContext(ctx, tc.sql); err == nil {
+		if _, err := db.ExecContext(ctx, tc.sql, providerID); err == nil {
 			t.Errorf("blocks negative case %q: INSERT succeeded, want CHECK violation", tc.name)
 		} else if !strings.Contains(err.Error(), "violates check constraint") {
 			t.Errorf("blocks negative case %q: error %q does not mention check-constraint violation", tc.name, err)
 		}
 	}
 	if _, err := db.ExecContext(ctx,
-		`INSERT INTO `+qs+`.availability_overrides (provider_id, start_date, end_date, timezone) VALUES ('p1', '2026-10-02', '2026-10-01', 'UTC')`); err == nil {
+		`INSERT INTO `+qs+`.availability_overrides (provider_id, start_date, end_date, timezone) VALUES (?, '2026-10-02', '2026-10-01', 'UTC')`, providerID); err == nil {
 		t.Errorf("overrides negative case end<start: INSERT succeeded, want CHECK violation")
 	} else if !strings.Contains(err.Error(), "violates check constraint") {
 		t.Errorf("overrides negative case: error %q does not mention check-constraint violation", err)
@@ -111,19 +126,19 @@ func TestAvailabilityChecksAndIndexesEnforcedLive(t *testing.T) {
 	// (d) Valid rows succeed (defaults fire), including a full-day
 	// override with NULL times and a 120-char name (boundary).
 	if _, err := db.ExecContext(ctx,
-		`INSERT INTO `+qs+`.availability_blocks (provider_id, name, day_of_week, start_local, end_local, timezone) VALUES ('p1', 'Monday AM', 0, '09:00', '12:00', 'UTC')`); err != nil {
+		`INSERT INTO `+qs+`.availability_blocks (provider_id, name, day_of_week, start_local, end_local, timezone) VALUES (?, 'Monday AM', 0, '09:00', '12:00', 'UTC')`, providerID); err != nil {
 		t.Fatalf("valid block insert: %v", err)
 	}
 	if _, err := db.ExecContext(ctx,
-		`INSERT INTO `+qs+`.availability_blocks (provider_id, name, day_of_week, start_local, end_local, timezone) VALUES ('p1', '`+strings.Repeat("n", 120)+`', 0, '09:00', '12:00', 'UTC')`); err != nil {
+		`INSERT INTO `+qs+`.availability_blocks (provider_id, name, day_of_week, start_local, end_local, timezone) VALUES (?, '`+strings.Repeat("n", 120)+`', 0, '09:00', '12:00', 'UTC')`, providerID); err != nil {
 		t.Fatalf("120-char name insert: %v", err)
 	}
 	if _, err := db.ExecContext(ctx,
-		`INSERT INTO `+qs+`.availability_overrides (provider_id, start_date, end_date, timezone) VALUES ('p1', '2026-10-01', '2026-10-02', 'UTC')`); err != nil {
+		`INSERT INTO `+qs+`.availability_overrides (provider_id, start_date, end_date, timezone) VALUES (?, '2026-10-01', '2026-10-02', 'UTC')`, providerID); err != nil {
 		t.Fatalf("full-day override insert: %v", err)
 	}
 	if _, err := db.ExecContext(ctx,
-		`INSERT INTO `+qs+`.provider_settings (provider_id, timezone) VALUES ('p1', 'UTC')`); err != nil {
+		`INSERT INTO `+qs+`.provider_settings (provider_id, timezone) VALUES (?, 'UTC')`, providerID); err != nil {
 		t.Fatalf("provider_settings insert: %v", err)
 	}
 	if _, err := db.ExecContext(ctx,
@@ -133,7 +148,7 @@ func TestAvailabilityChecksAndIndexesEnforcedLive(t *testing.T) {
 	// §7-literal defaults are what the row carries.
 	var pending, confirm, slot, grace int
 	if err := db.QueryRowContext(ctx,
-		`SELECT slot_duration_minutes, booking_pending_timeout_minutes, confirmation_timeout_hours FROM `+qs+`.provider_settings WHERE provider_id = 'p1'`).Scan(&slot, &pending, &confirm); err != nil {
+		`SELECT slot_duration_minutes, booking_pending_timeout_minutes, confirmation_timeout_hours FROM `+qs+`.provider_settings WHERE provider_id = ?`, providerID).Scan(&slot, &pending, &confirm); err != nil {
 		t.Fatalf("read provider_settings defaults: %v", err)
 	}
 	if slot != 60 || pending != 15 || confirm != 48 {

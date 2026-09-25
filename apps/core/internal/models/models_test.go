@@ -223,23 +223,33 @@ type uuidColumnCase struct {
 	goName string // Go field name (e.g. "ID", "SessionID")
 }
 
-// uuidColumnCases lists every model field that the spec / migration
-// defines as a postgres UUID column. Each case MUST resolve to
-// field.UserSQLType == "uuid" — any drift here means the model and
-// the migration will disagree, which silently corrupts the schema.
-//
-// Provider.ID and Consumer.ID are intentionally absent: they are
-// TEXT PKs (slug-shaped, see tenancy-data.md §2 and the comments on
-// the Provider / Consumer struct types). Keeping them out of this
-// list encodes the architectural decision that "ID" is NOT a synonym
-// for "uuid.UUID"; the type is decided by the table-schemas.md spec
-// per-table.
+// uuidColumnCases lists every model-backed entity key that TKT-148's
+// closed ruling defines as PostgreSQL UUID. Natural org/routing/polymorphic
+// keys remain TEXT and are covered by the full model≡SQL gate instead.
 var uuidColumnCases = []uuidColumnCase{
 	{(*Booking)(nil), "id", "ID"},
+	{(*Booking)(nil), "provider_id", "ProviderID"},
+	{(*Booking)(nil), "consumer_id", "ConsumerID"},
 	{(*Booking)(nil), "session_id", "SessionID"},
 	{(*Session)(nil), "id", "ID"},
 	{(*Session)(nil), "booking_id", "BookingID"},
+	{(*Session)(nil), "provider_id", "ProviderID"},
+	{(*Session)(nil), "consumer_id", "ConsumerID"},
+	{(*Provider)(nil), "id", "ID"},
+	{(*Provider)(nil), "default_schedule_id", "DefaultSchedule"},
+	{(*Consumer)(nil), "id", "ID"},
+	{(*ProviderSchedule)(nil), "id", "ID"},
+	{(*ProviderSchedule)(nil), "provider_id", "ProviderID"},
 	{(*OrgSetting)(nil), "id", "ID"},
+	{(*AuditLog)(nil), "id", "ID"},
+	{(*AuditLog)(nil), "session_id", "SessionID"},
+	{(*AuditLogOutbox)(nil), "id", "ID"},
+	{(*AuditLogOutbox)(nil), "audit_log_id", "AuditLogID"},
+	{(*AvailabilityBlock)(nil), "id", "ID"},
+	{(*AvailabilityBlock)(nil), "provider_id", "ProviderID"},
+	{(*AvailabilityOverride)(nil), "id", "ID"},
+	{(*AvailabilityOverride)(nil), "provider_id", "ProviderID"},
+	{(*ProviderSettings)(nil), "provider_id", "ProviderID"},
 	{(*Tenant)(nil), "id", "ID"},
 }
 
@@ -350,22 +360,20 @@ func TestUUIDFieldsRoundTrip(t *testing.T) {
 			// walk the bytes directly).
 			modelVal := reflect.New(table.Type).Elem()
 			fv := modelVal.FieldByName(tc.goName)
-			uid, ok := fv.Interface().(uuid.UUID)
-			if !ok {
-				t.Fatalf("field %s.%s is not uuid.UUID (got %T) — slice header was probably wrong",
-					typeNameOf(tc.model), tc.goName, fv.Interface())
-			}
-			zeroUUID := uuid.UUID{}
-			for _, b := range uid {
-				if b != 0 {
-					t.Errorf("zero-value %s.%s has non-zero bytes: %s",
-						typeNameOf(tc.model), tc.goName, uid)
-					break
+			if fv.Kind() == reflect.Ptr {
+				if !fv.IsNil() {
+					t.Errorf("zero-value %s.%s = %v, want nil UUID pointer", typeNameOf(tc.model), tc.goName, fv.Interface())
 				}
-			}
-			if uid != zeroUUID {
-				t.Errorf("zero-value %s.%s is not the canonical nil UUID: %s",
-					typeNameOf(tc.model), tc.goName, uid)
+			} else {
+				uid, ok := fv.Interface().(uuid.UUID)
+				if !ok {
+					t.Fatalf("field %s.%s is not uuid.UUID (got %T) — slice header was probably wrong",
+						typeNameOf(tc.model), tc.goName, fv.Interface())
+				}
+				if uid != uuid.Nil {
+					t.Errorf("zero-value %s.%s is not the canonical nil UUID: %s",
+						typeNameOf(tc.model), tc.goName, uid)
+				}
 			}
 
 			// (b) Non-zero round-trip. Set a known UUID, write it via
@@ -375,7 +383,13 @@ func TestUUIDFieldsRoundTrip(t *testing.T) {
 			// single quotes by pgdialect), so we strip the quotes
 			// before scanning back via google/uuid's Scanner.
 			want := uuid.New()
-			fv.Set(reflect.ValueOf(want))
+			if fv.Kind() == reflect.Ptr {
+				pointer := reflect.New(fv.Type().Elem())
+				pointer.Elem().Set(reflect.ValueOf(want))
+				fv.Set(pointer)
+			} else {
+				fv.Set(reflect.ValueOf(want))
+			}
 
 			gen := db.QueryGen()
 			buf := field.AppendValue(gen, nil, modelVal)

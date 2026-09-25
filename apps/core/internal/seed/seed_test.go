@@ -268,10 +268,10 @@ func TestGeneratePlanGraphWiring(t *testing.T) {
 		if b.SessionID != s.ID {
 			t.Fatalf("row %d: booking.session_id %s != session.id %s", i, b.SessionID, s.ID)
 		}
-		if b.ProviderID != plan.Providers[i].ID.String() {
+		if b.ProviderID != plan.Providers[i].ID {
 			t.Fatalf("row %d: booking provider ref does not match provider row", i)
 		}
-		if b.ConsumerID != plan.Consumers[i].ID.String() {
+		if b.ConsumerID != plan.Consumers[i].ID {
 			t.Fatalf("row %d: booking consumer ref does not match consumer row", i)
 		}
 		if s.ProviderID != b.ProviderID || s.ConsumerID != b.ConsumerID {

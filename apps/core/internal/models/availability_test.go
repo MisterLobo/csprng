@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/csprng/core/internal/testutil/ddlparity"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
 )
@@ -88,9 +89,9 @@ func TestAvailabilityNoOrgIDColumn(t *testing.T) {
 	}
 }
 
-// TestAvailabilityColumnTypes pins the ADR-007 §7 DDL types in the
-// Bun-rendered output: TEXT (not Bun's default VARCHAR), TIME/DATE
-// literals for wall-clock columns, SMALLINT/INTEGER numerics. The
+// TestAvailabilityColumnTypes pins the TKT-148-converged DDL types in
+// Bun-rendered output: UUID provider keys, explicit TEXT natural
+// labels/timezones, TIME/DATE literals, and SMALLINT/INTEGER numerics. The
 // migration SQL was transcribed from this same rendering, so this test
 // guards the transcription source.
 func TestAvailabilityColumnTypes(t *testing.T) {
@@ -100,18 +101,19 @@ func TestAvailabilityColumnTypes(t *testing.T) {
 		column string
 		want   string // fragment of the rendered column definition
 	}{
-		{(*AvailabilityBlock)(nil), "provider_id", `"provider_id" TEXT NOT NULL`},
+		{(*AvailabilityBlock)(nil), "provider_id", `"provider_id" UUID NOT NULL`},
 		{(*AvailabilityBlock)(nil), "name", `"name" TEXT NOT NULL`},
 		{(*AvailabilityBlock)(nil), "day_of_week", `"day_of_week" SMALLINT NOT NULL`},
 		{(*AvailabilityBlock)(nil), "start_local", `"start_local" TIME NOT NULL`},
 		{(*AvailabilityBlock)(nil), "end_local", `"end_local" TIME NOT NULL`},
 		{(*AvailabilityBlock)(nil), "buffer_minutes", `"buffer_minutes" INTEGER NOT NULL DEFAULT 0`},
 		{(*AvailabilityBlock)(nil), "is_active", `"is_active" BOOLEAN NOT NULL DEFAULT true`},
+		{(*AvailabilityOverride)(nil), "provider_id", `"provider_id" UUID NOT NULL`},
 		{(*AvailabilityOverride)(nil), "start_date", `"start_date" DATE NOT NULL`},
 		{(*AvailabilityOverride)(nil), "end_date", `"end_date" DATE NOT NULL`},
 		{(*AvailabilityOverride)(nil), "start_local", `"start_local" TIME`},
 		{(*AvailabilityOverride)(nil), "is_blocking", `"is_blocking" BOOLEAN NOT NULL DEFAULT true`},
-		{(*ProviderSettings)(nil), "provider_id", `"provider_id" TEXT NOT NULL`},
+		{(*ProviderSettings)(nil), "provider_id", `"provider_id" UUID NOT NULL`},
 		{(*ProviderSettings)(nil), "slot_duration_minutes", `INTEGER NOT NULL DEFAULT 60`},
 		{(*ProviderSettings)(nil), "booking_pending_timeout_minutes", `INTEGER NOT NULL DEFAULT 15`},
 		{(*ProviderSettings)(nil), "confirmation_timeout_hours", `INTEGER NOT NULL DEFAULT 48`},
@@ -133,7 +135,8 @@ func TestAvailabilityColumnTypes(t *testing.T) {
 			t.Errorf("%T DDL missing %q — got:\n%s", tc.model, tc.want, ddl)
 		}
 	}
-	// provider_settings / org_booking_policies PKs are TEXT (not UUID).
+	// provider_settings uses the UUID provider PK; org_booking_policies
+	// retains its TEXT natural org key.
 	for _, m := range []any{(*ProviderSettings)(nil), (*OrgBookingPolicies)(nil)} {
 		ddl := rendered[m]
 		if !strings.Contains(ddl, "PRIMARY KEY") {
@@ -175,68 +178,54 @@ func migrationTableBlock(up, table string) string {
 	return rest[:j]
 }
 
-// migrationBlockColumns returns the column names defined in a CREATE
-// TABLE block: first token of each line that is not a CONSTRAINT /
-// PRIMARY KEY / comment line, lower-cased, unquoted.
-func migrationBlockColumns(block string) []string {
-	var cols []string
-	for _, line := range strings.Split(block, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "--") {
-			continue
+// effectiveTemplateCatalog applies the reviewed tenant-template migration
+// chain in order. Historical 000001/000017 use the non-executable
+// public.tenant_template spelling; the catalog intentionally models their
+// declared intent, then 000020 and TKT-154's 000021 produce the effective
+// post-migration shape. The gate does not mutate applied migration history.
+func effectiveTemplateCatalog(t *testing.T, tables ...string) ddlparity.Catalog {
+	t.Helper()
+	catalog := ddlparity.NewCatalog()
+	dir := filepath.Join("..", "..", "migrations")
+	for _, name := range []string{
+		"000001_init.up.sql",
+		"000017_audit_template.up.sql",
+		"000020_availability_ddl.up.sql",
+		"000021_entity_id_uuid_convergence.up.sql",
+	} {
+		contents, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
 		}
-		upper := strings.ToUpper(trimmed)
-		if strings.HasPrefix(upper, "CONSTRAINT") || strings.HasPrefix(upper, "PRIMARY KEY") {
-			continue
+		if err := catalog.Apply(string(contents)); err != nil {
+			t.Fatalf("apply %s to effective template catalog: %v", name, err)
 		}
-		fields := strings.Fields(trimmed)
-		if len(fields) == 0 {
-			continue
-		}
-		cols = append(cols, strings.ToLower(strings.Trim(fields[0], `",`)))
 	}
-	return cols
+	return catalog.Select(tables...)
 }
 
-// TestAvailabilityModelSQLParity is the TKT-149 model≡SQL gate input:
-// every Bun FieldMap column for the four models must appear in the
-// matching 000020 CREATE TABLE block and vice versa — zero drift in
-// either direction.
+// TestAvailabilityModelSQLParity is the availability half of the sole
+// TKT-154 model≡SQL gate. It compares the four Bun models with the effective
+// post-migration template in both directions, including normalized type,
+// nullability, default, PK membership, and declared FKs.
 func TestAvailabilityModelSQLParity(t *testing.T) {
 	db := openRenderDB(t)
-	up, _ := readAvailabilityMigration(t)
+	tables := make([]string, 0, len(availabilityModels))
+	modelCatalog := ddlparity.NewCatalog()
 	for _, tc := range availabilityModels {
-		t.Run(tc.table, func(t *testing.T) {
-			block := migrationTableBlock(up, tc.table)
-			if block == "" {
-				t.Fatalf("000020 up.sql has no CREATE TABLE for %s", tc.table)
-			}
-			sqlCols := migrationBlockColumns(block)
-			sqlSet := map[string]bool{}
-			for _, c := range sqlCols {
-				sqlSet[c] = true
-			}
-			table := db.Table(indirectTypeOf(tc.model))
-			if table == nil {
-				t.Fatalf("Bun did not register %T", tc.model)
-			}
-			for col := range table.FieldMap {
-				if !sqlSet[col] {
-					t.Errorf("model column %s.%s missing from 000020 %s block (have %v)",
-						tc.table, col, tc.table, sqlCols)
-				}
-			}
-			modelSet := map[string]bool{}
-			for col := range table.FieldMap {
-				modelSet[col] = true
-			}
-			for _, c := range sqlCols {
-				if !modelSet[c] {
-					t.Errorf("migration column %s.%s has no Bun model field (model fields: %s)",
-						tc.table, c, fieldMapKeys(table))
-				}
-			}
-		})
+		table, columns, err := ddlparity.FromBun(db, tc.model)
+		if err != nil {
+			t.Fatalf("model catalog for %T: %v", tc.model, err)
+		}
+		if table != tc.table {
+			t.Fatalf("model %T renders table %q, want %q", tc.model, table, tc.table)
+		}
+		modelCatalog.Tables[table] = columns
+		tables = append(tables, table)
+	}
+	sqlCatalog := effectiveTemplateCatalog(t, tables...)
+	for _, difference := range ddlparity.Compare(modelCatalog, sqlCatalog) {
+		t.Error(difference)
 	}
 }
 

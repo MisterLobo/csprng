@@ -427,8 +427,6 @@ func GeneratePlan(slug string, tenantID uuid.UUID, count int, seedVal int64) (*P
 			UpdatedAt:   ts,
 		})
 
-		providerRef := providerID.String()
-		consumerRef := consumerID.String()
 		slotStart := seedBaseTime.Add(time.Duration(i) * 2 * time.Hour)
 		slotEnd := slotStart.Add(time.Hour)
 		idem := IdempotencyKeyForIndex(slug, i)
@@ -436,8 +434,8 @@ func GeneratePlan(slug string, tenantID uuid.UUID, count int, seedVal int64) (*P
 		booking := models.Booking{
 			ID:             bookingID,
 			OrgID:          SeedEmailPrefix + slug,
-			ProviderID:     providerRef,
-			ConsumerID:     consumerRef,
+			ProviderID:     providerID,
+			ConsumerID:     consumerID,
 			SessionID:      sessionID,
 			Status:         bookingStatus,
 			IdempotencyKey: &idem,
@@ -457,8 +455,8 @@ func GeneratePlan(slug string, tenantID uuid.UUID, count int, seedVal int64) (*P
 		session := models.Session{
 			ID:             sessionID,
 			BookingID:      bookingID,
-			ProviderID:     providerRef,
-			ConsumerID:     consumerRef,
+			ProviderID:     providerID,
+			ConsumerID:     consumerID,
 			Status:         sessionStatus,
 			ConsentReceipt: &receipt,
 			CreatedAt:      ts,
