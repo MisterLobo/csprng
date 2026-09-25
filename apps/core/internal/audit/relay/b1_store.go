@@ -17,10 +17,10 @@ import (
 // queries use the JetStream-backed store instead of breaking into tenant
 // schemas. This avoids the dual-control ceremony for routine reads.
 type B1AuditStore struct {
-	db        *sql.DB
-	js        nats.JetStreamContext
-	consumer  *nats.Subscription
-	stream    string
+	db       *sql.DB
+	js       nats.JetStreamContext
+	consumer *nats.Subscription
+	stream   string
 }
 
 // rawB1Event is an intermediate type for parsing JetStream messages.

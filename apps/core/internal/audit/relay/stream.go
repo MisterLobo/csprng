@@ -25,16 +25,16 @@ func StreamConfig(name string, maxAge time.Duration) *nats.StreamConfig {
 		maxAge = 7 * 24 * time.Hour // 7 days default
 	}
 	return &nats.StreamConfig{
-		Name:      name,
-		Subjects:  StreamSubjects,
-		Storage:   nats.FileStorage,    // durable, survives restarts
-		Retention: nats.LimitsPolicy,   // enforce max age + size
-		MaxAge:    maxAge,              // auto-purge after retention period
-		MaxBytes:  5 * 1024 * 1024 * 1024, // 5GB max stream size
-		MaxMsgSize: 8 * 1024 * 1024,   // 8MB max per message
-		Discard:   nats.DiscardOld,     // drop oldest when full
-		Duplicates: 2 * time.Minute,    // dedup window (ADR-009)
-		Replicas:  1,                   // single replica for dev; 3 for prod
+		Name:       name,
+		Subjects:   StreamSubjects,
+		Storage:    nats.FileStorage,       // durable, survives restarts
+		Retention:  nats.LimitsPolicy,      // enforce max age + size
+		MaxAge:     maxAge,                 // auto-purge after retention period
+		MaxBytes:   5 * 1024 * 1024 * 1024, // 5GB max stream size
+		MaxMsgSize: 8 * 1024 * 1024,        // 8MB max per message
+		Discard:    nats.DiscardOld,        // drop oldest when full
+		Duplicates: 2 * time.Minute,        // dedup window (ADR-009)
+		Replicas:   1,                      // single replica for dev; 3 for prod
 	}
 }
 
@@ -71,8 +71,8 @@ func ConsumerConfig(stream, name string) *nats.ConsumerConfig {
 		Durable:       name,
 		Description:   "B1 audit store consumer",
 		AckPolicy:     nats.AckExplicitPolicy,
-		MaxDeliver:    3,               // retry failed messages 3 times
-		AckWait:       30 * time.Second, // wait for ack before redelivery
+		MaxDeliver:    3,                     // retry failed messages 3 times
+		AckWait:       30 * time.Second,      // wait for ack before redelivery
 		DeliverPolicy: nats.DeliverAllPolicy, // catch up from beginning
 		ReplayPolicy:  nats.ReplayInstantPolicy,
 	}

@@ -121,18 +121,18 @@ func TestCanonicalFormOmitsNonDeterministicFields(t *testing.T) {
 	now := time.Now()
 
 	rec := AuditRecord{
-		ID:            id,
-		OccurredAt:    now,
-		Signature:     "vault:ed25519:abc123",
-		SignerKID:     "acme/audit-signing/v1",
-		Version:       "1",
-		Action:        "test_action",
-		ActorType:     "system",
-		ActorID:       &actorID,
-		ResourceType:  "test",
-		ResourceID:    "t_1",
-		Outcome:       "success",
-		Metadata:      json.RawMessage(`{}`),
+		ID:           id,
+		OccurredAt:   now,
+		Signature:    "vault:ed25519:abc123",
+		SignerKID:    "acme/audit-signing/v1",
+		Version:      "1",
+		Action:       "test_action",
+		ActorType:    "system",
+		ActorID:      &actorID,
+		ResourceType: "test",
+		ResourceID:   "t_1",
+		Outcome:      "success",
+		Metadata:     json.RawMessage(`{}`),
 	}
 
 	canon, err := rec.canonicalForm()

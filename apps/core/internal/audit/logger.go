@@ -59,7 +59,7 @@ const (
 type Actor struct {
 	Type    ActorType
 	ID      string
-	IP      string // stored as actor_ip_hash (SHA-256 + salt), never raw IP
+	IP      string    // stored as actor_ip_hash (SHA-256 + salt), never raw IP
 	Session uuid.UUID // optional session correlation
 }
 
@@ -106,13 +106,13 @@ func (r AuditRecord) canonicalForm() ([]byte, error) {
 	// All nullable fields use the same "omitempty" rule: if nil or empty,
 	// they are emitted as null (per the audit-trails.md §3 example).
 	m := map[string]interface{}{
-		"version":        r.Version,
-		"action":         r.Action,
-		"actor_type":     r.ActorType,
-		"resource_type":  r.ResourceType,
-		"resource_id":    r.ResourceID,
-		"outcome":        r.Outcome,
-		"metadata":       json.RawMessage(`{}`),
+		"version":       r.Version,
+		"action":        r.Action,
+		"actor_type":    r.ActorType,
+		"resource_type": r.ResourceType,
+		"resource_id":   r.ResourceID,
+		"outcome":       r.Outcome,
+		"metadata":      json.RawMessage(`{}`),
 	}
 
 	// Nullable string fields: always present in canonical form (may be null).
@@ -247,6 +247,16 @@ type AuditLogger interface {
 	Verify(ctx context.Context, id uuid.UUID) (bool, error)
 }
 
+// transitSigner is the minimal OpenBao Transit surface used by SQLAuditLogger
+// (sign + verify of the canonical audit form). Production passes
+// *openbao.TransitClient; tests inject a deterministic fake. Keeping this
+// seam as an interface lets the Transit contract be tested without live
+// OpenBao infrastructure.
+type transitSigner interface {
+	SignAuditRecord(slug string, input []byte) (signature string, kid string, err error)
+	VerifyAuditSignature(slug string, input []byte, signature string) (bool, error)
+}
+
 // SQLAuditLogger is the production AuditLogger backed by a *sql.DB and
 // an openbao.TransitClient. All writes run in a single transaction;
 // the outbox row is guaranteed to exist iff the audit_log row exists.
@@ -256,9 +266,9 @@ type AuditLogger interface {
 // the tenant schema via search_path. Per Option C, audit tables live in
 // tenant_{slug}, not public.
 type SQLAuditLogger struct {
-	db     *sql.DB
-	transit *openbao.TransitClient
-	slug   string // tenant slug (transit mount)
+	db      *sql.DB
+	transit transitSigner
+	slug    string // tenant slug (transit mount)
 }
 
 // NewSQLAuditLogger builds a SQLAuditLogger. db must be a non-nil *sql.DB.

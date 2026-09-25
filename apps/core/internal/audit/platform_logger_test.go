@@ -84,14 +84,14 @@ func TestPlatformAuditLogRecordCanonicalForm(t *testing.T) {
 	actorID := "platform_admin_1"
 
 	rec := AuditRecord{
-		Version:       "1",
-		Action:        "tenant.provisioning_started",
-		ActorType:     "user",
-		ActorID:       &actorID,
-		ResourceType:  "tenant",
-		ResourceID:    "tenant_acme",
-		Outcome:       "success",
-		Metadata:      json.RawMessage(`{"slug":"acme","tenant_id":"acme"}`),
+		Version:      "1",
+		Action:       "tenant.provisioning_started",
+		ActorType:    "user",
+		ActorID:      &actorID,
+		ResourceType: "tenant",
+		ResourceID:   "tenant_acme",
+		Outcome:      "success",
+		Metadata:     json.RawMessage(`{"slug":"acme","tenant_id":"acme"}`),
 	}
 
 	canon, err := rec.canonicalForm()

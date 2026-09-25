@@ -16,10 +16,10 @@ import (
 // acknowledgment. It implements the transactional outbox pattern (ADR-009)
 // for the platform-level audit table.
 type PlatformRelay struct {
-	nats     NATSClient
-	querier  PlatformOutboxQuerier
-	batch    int
-	delay    time.Duration
+	nats    NATSClient
+	querier PlatformOutboxQuerier
+	batch   int
+	delay   time.Duration
 }
 
 // NewPlatformAuditRelay creates a PlatformRelay that polls

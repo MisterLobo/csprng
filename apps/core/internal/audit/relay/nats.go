@@ -37,7 +37,7 @@ func NewNATSClient(url string, opts ...nats.Option) (NATSClient, error) {
 
 	// Default options: reconnect with backoff, notify on disconnect.
 	natsOpts := []nats.Option{
-		nats.MaxReconnects(-1),             // infinite reconnects
+		nats.MaxReconnects(-1),              // infinite reconnects
 		nats.ReconnectWait(2 * time.Second), // wait between reconnects
 		nats.DisconnectErrHandler(func(c *nats.Conn, err error) {
 			// Logger injected at higher level; we log via the process logger.

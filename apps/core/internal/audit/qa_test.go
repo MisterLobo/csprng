@@ -217,14 +217,21 @@ func TestTamperDetection_ModifiedSignature(t *testing.T) {
 	canon, _ := rec.canonicalForm()
 	sig, _ := signer.Sign(canon)
 
-	// Tamper with the signature itself (flip last character).
-	if len(sig) > 0 {
-		tamperedSig := sig[:len(sig)-1]
-		if sig[len(sig)-1] == 'A' {
-			tamperedSig += "B"
-		} else {
-			tamperedSig += "A"
+	// Tamper with the signature itself (flip the last TWO hex nibbles to a
+	// guaranteed-different value each). Flipping a single nibble to a fixed
+	// value is a ~1/16 no-op when the nibble already equals it
+	// (hex.EncodeToString emits lowercase, so the old A/B toggle always
+	// wrote "A" and was a no-op for nibble 0xA).
+	if len(sig) > 1 {
+		raw := []byte(sig)
+		for _, i := range []int{len(raw) - 1, len(raw) - 2} {
+			if raw[i] == '0' {
+				raw[i] = '1'
+			} else {
+				raw[i] = '0'
+			}
 		}
+		tamperedSig := string(raw)
 
 		valid, _ := VerifySignature(kp.PublicKeyBytes(), canon, tamperedSig)
 		if valid {
