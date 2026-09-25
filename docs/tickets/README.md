@@ -148,7 +148,7 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-138](TKT-138-transit-assertion-key.md)              | Core-owned Transit assertion key; Signal fetches on demand                     | feature  | backend, security                | in-progress |
 | [TKT-139](TKT-139-switch-plaintext-legacy.md)            | Switch plaintext legacy fields to blind indexes                                | patch    | backend, security                | open        |
 | [TKT-140](TKT-140-resilience-all-runtimes.md)            | Resilience layer — all runtimes                                                | feature  | backend, devops, architecture    | draft       |
-| [TKT-141](TKT-141-tenant-isolated-identity.md)           | Tenant-isolated identity — enroll per tenant, no shared users                  | feature  | architecture, security, backend  | draft       |
+| [TKT-141](TKT-141-tenant-isolated-identity.md)           | Tenant-isolated identity — enroll per tenant, no shared users                  | feature  | architecture, security, backend  | open        |
 | [TKT-142](TKT-142-availability-schema-reconciliation.md) | Availability schema reconciliation (blocks vs JSONB vs overrides)              | feature  | database, backend, design        | done        |
 | [TKT-143](TKT-143-booking-audit-emitters.md)             | Booking-lifecycle audit emitters (per-transition matrix + denial audits)       | feature  | backend, security, design        | in-progress |
 | [TKT-144](TKT-144-booking-notification-channel.md)       | Booking notification channel (transport pin + template allowlist)              | feature  | backend, security, design        | draft       |
@@ -192,4 +192,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-175](TKT-175-model-sql-gate-conformance.md)         | `model≡SQL` gate conformance — live catalog + type-rule allowlist              | feature  | database, backend                | draft       |
 | [TKT-176](TKT-176-core-test-baseline.md)                 | Clear the known-red Core test baseline (authz x3, journey, server)             | bugfix   | backend                          | done        |
 | [TKT-177](TKT-177-approval-mode-hold-timeout.md)         | Approval mode (global + per-block) + 2h hold timeout                           | feature  | backend, database                | draft       |
-| [TKT-178](TKT-178-adr025-revision-pass.md)               | ADR-025 revision pass (R1–R11 + B1/B2, one-by-one)                             | docs     | architecture, security           | draft       |
+| [TKT-178](TKT-178-adr025-revision-pass.md)               | ADR-025 revision pass (R1–R11 + B1/B2, one-by-one)                             | docs     | architecture, security           | done        |
