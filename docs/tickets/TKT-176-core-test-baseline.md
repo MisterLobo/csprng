@@ -67,7 +67,7 @@ Because `core:test` is `nx:noop` (TKT-172) these never fail a build; because age
 
 ## Verification
 
-Evidence date: 2026-09-25. Commits: `96e288c fix(models)`, `5c9f04c fix(authz)`, `aa058fd fix(server)` (no push).
+Evidence date: 2026-09-25. Code commits: `96e288c fix(models)`, `5c9f04c fix(authz)`, `aa058fd fix(server)`; docs: `0aa06fc docs(tickets)` (ticket close), `8db4b22 docs(tickets)` (index `done`), `c2cf418 docs(sessions)` (session record). No push.
 
 - `go test ./... -count=1` (workdir `apps/core`) → EXIT 0, zero `--- FAIL`, 18s; all 19 test packages `ok` (server 14.2s/10.8s across runs).
 - `go test ./internal/server/ -run 'TestHandleReadiness' -count=3 -v` → 12/12 PASS, Degraded 0.00s each.
