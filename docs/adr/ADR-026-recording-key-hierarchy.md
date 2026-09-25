@@ -158,12 +158,12 @@ What is forbidden:
 
 ## 11. Deferred / OPEN
 
-- KDF/AEAD final primitive selection beyond the §6 baselines (per crypto-layers §7 open questions; ADR-017 properties-now/values-open pattern).
-- Pairwise-or-MLS group follow-on with the §8 required properties stated.
-- CRK rotation ceremony (on auth-method change or compromise) + per-tenant re-enrollment interaction (verifiers never ported, ADR-025 §5).
-- Ephemeral destruction timing within the §4 retention bounds (escrow-retained vs session-end-destroyed).
-- Retention/deletion owner ticket (lifecycle deleter, tombstone, reconciler, `consent_status` writer/`CHECK`/transitions, Go-first migration compliance).
-- Multi-party consent semantics; L1+L2 escrow opt-in; transcription as separate artifact.
+- KDF/AEAD final primitive selection beyond the §6 baselines (per crypto-layers §7 open questions; ADR-017 properties-now/values-open pattern). → NEW: TKT-181 recording KDF/AEAD finals (proposed owner security) — homes the §7 values-open finals TKT-004 (done) cannot own.
+- Pairwise-or-MLS group follow-on with the §8 required properties stated. → NEW: TKT-182 recording pairwise-or-MLS follow-on (proposed owner architect) — states the §8 properties before any construction ships; TKT-157 explicitly excludes group behavior/DHKE-combine so it cannot home this.
+- CRK rotation ceremony (on auth-method change or compromise) + per-tenant re-enrollment interaction (verifiers never ported, ADR-025 §5). → NEW: TKT-183 CRK rotation ceremony (proposed owner backend-lead) — interacts with TKT-141 per-tenant re-enrollment: rotation re-wraps within the tenancy only, verifiers never ported across tenants (ADR-025 §5).
+- Ephemeral destruction timing within the §4 retention bounds (escrow-retained vs session-end-destroyed). → TKT-180 (backend-lead pro tem) — ephemeral when-to-destroy is the deleter's timing rule within the §4 bounds; TKT-146 explicitly excludes recording retention so it cannot home this.
+- Retention/deletion owner ticket (lifecycle deleter, tombstone, reconciler, `consent_status` writer/`CHECK`/transitions, Go-first migration compliance). → TKT-180 (backend-lead pro tem) — mandated home; interim first (24h default-deny live before full lifecycle) per TKT-180 plan.
+- Multi-party consent semantics; L1+L2 escrow opt-in; transcription as separate artifact. → NEW: TKT-184 recording multi-party consent semantics (proposed owner architect) + NEW: TKT-185 recording L1+L2 opt-in + transcription artifact (proposed owner architect, split at cut if heavy) — TKT-157 excludes multi-party consent/group behavior, TKT-180 excludes transcription, TKT-124 (done) cannot own a new L2-copy ceremony.
 
 ## References
 
