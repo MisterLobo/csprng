@@ -192,3 +192,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-175](TKT-175-model-sql-gate-conformance.md)         | `model≡SQL` gate conformance — live catalog + type-rule allowlist              | feature  | database, backend                | draft       |
 | [TKT-176](TKT-176-core-test-baseline.md)                 | Clear the known-red Core test baseline (authz x3, journey, server)             | bugfix   | backend                          | done        |
 | [TKT-177](TKT-177-approval-mode-hold-timeout.md)         | Approval mode (global + per-block) + 2h hold timeout                           | feature  | backend, database                | draft       |
+| [TKT-178](TKT-178-adr025-revision-pass.md)               | ADR-025 revision pass (R1–R11 + B1/B2, one-by-one)                             | docs     | architecture, security           | draft       |
