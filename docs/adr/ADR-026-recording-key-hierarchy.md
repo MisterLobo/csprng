@@ -1,6 +1,6 @@
 # ADR-026: Recording Key Hierarchy (CRK + SRK + recDEK)
 
-- **Status:** draft (acceptance is the user's call — this revision addresses the 2026-09-22 REVISE-AND-RESUBMIT review; it does not self-accept)
+- **Status:** accepted (2026-09-26; §11 homed per TKT-179, security sign-off, user acceptance; frozen `35f995b1` pre-acceptance, see TKT-179 for accepted-blobs record)
 - **Tags:** security, crypto, architecture
 - **Date:** 2026-09-22 (revised 2026-09-22 per review)
 - **Linked ticket:** `docs/tickets/TKT-125-l1-client-root-key-booking-pii.md` (requires this ADR reviewed + acceptance before implementation starts; TKT-125 itself is untracked and author-owned — read-only here, its `:90` `public.users.wrapped_crk` fix is flagged as follow-up, not edited)
