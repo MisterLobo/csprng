@@ -2,7 +2,7 @@
 
 - **Type:** docs
 - **Tags:** architecture, security
-- **Status:** draft
+- **Status:** in-progress (revision work started 2026-09-26; owner architect, acceptor security)
 - **Responsible agent:** architect (revision owner); acceptor: security
 - **Created:** 2026-09-26
 - **Linked sessions:** `docs/sessions/2026-09-26.md`
