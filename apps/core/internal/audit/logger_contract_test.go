@@ -31,6 +31,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	_ "github.com/uptrace/bun/driver/pgdriver"
 
 	"github.com/csprng/core/internal/openbao"
@@ -690,8 +692,14 @@ func TestContract_VerifyRejectsWrongKey(t *testing.T) {
 //
 // Live prerequisites:
 //   - OpenBao reachable at OPENBAO_ADDR with token OPENBAO_TOKEN
-//   - Tenant DB DSN in TEST_AUDIT_DB_DSN (tenant-scoped, search_path set so
-//     unqualified audit_log / audit_log_outbox resolve to tenant_{slug})
+//   - OPENBAO_CACERT optionally carries the dev CA bundle path
+//     (e.g. infrastructure/certs/dev-ca.crt); when set it is passed as
+//     CACertPath, when empty/missing the system pool is used
+//   - Tenant DB DSN in TEST_AUDIT_DB_DSN (pgx-parseable URL or kv, WITHOUT
+//     its own search_path param: the handle below sets RuntimeParams
+//     search_path to tenant_{slug} — which overrides any DSN-carried
+//     search_path — so unqualified audit_log / audit_log_outbox resolve
+//     to the tenant schema)
 //   - Tenant slug in TEST_AUDIT_SLUG
 func TestLiveTransitAuditRoundTrip(t *testing.T) {
 	if testing.Short() {
@@ -709,7 +717,7 @@ func TestLiveTransitAuditRoundTrip(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	tc, err := openbao.NewTransitClient(openbao.TransitClientConfig{Addr: addr, Token: token})
+	tc, err := openbao.NewTransitClient(openbao.TransitClientConfig{Addr: addr, Token: token, CACertPath: os.Getenv("OPENBAO_CACERT")})
 	if err != nil {
 		t.Fatalf("NewTransitClient: %v", err)
 	}
@@ -717,10 +725,21 @@ func TestLiveTransitAuditRoundTrip(t *testing.T) {
 		t.Fatalf("EnsureAuditSigningKey(%q): %v", slug, err)
 	}
 
-	db, err := sql.Open("pg", dsn)
+	// Tenant-scoped handle per the NewTenantDB precedent
+	// (apps/core/internal/models/tenant.go): pgx stdlib with search_path
+	// as a startup RuntimeParam — unlike search_path tricks, it cannot
+	// be silently dropped. DSN must be pgx-parseable (URL or kv) and
+	// must NOT carry its own search_path param (RuntimeParams overrides
+	// it); the schema derives from the TEST_AUDIT_SLUG read above.
+	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
-		t.Fatalf("sql.Open tenant DB: %v", err)
+		t.Fatalf("pgx.ParseConfig tenant DB DSN: %v", err)
 	}
+	if cfg.RuntimeParams == nil {
+		cfg.RuntimeParams = make(map[string]string)
+	}
+	cfg.RuntimeParams["search_path"] = "tenant_" + slug
+	db := sql.OpenDB(stdlib.GetConnector(*cfg))
 	defer db.Close()
 	if err := db.PingContext(ctx); err != nil {
 		t.Fatalf("ping tenant DB: %v", err)
