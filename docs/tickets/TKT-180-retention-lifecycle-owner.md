@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** backend, database
-- **Status:** open (owner pro tem backend-lead; first decision row confirms or replaces)
+- **Status:** open (owner pro tem backend-lead; interim landed 2026-09-26; first build row confirms or replaces)
 - **Responsible agent:** backend-lead (owner pro tem — confirm at first row)
 - **Created:** 2026-09-26
 - **Linked sessions:** `docs/sessions/2026-09-26.md`
@@ -45,18 +45,26 @@ ADR-001 accepted exception (c) (per-booking wrapped ephemeral consumer privkey e
 
 ## Acceptance criteria
 
-- [ ] Interim live: 24h default-deny enforced (timeout → declined, withdrawn → playback blocked) with test proof.
+- [x] Interim live: 24h default-deny enforced (timeout → declined, withdrawn → playback blocked) with test proof. Interim landed `ddd498f`; enforcement is at storage + verdict layer — no distribution path exists yet, so no playback can be wrongly allowed _or_ correctly blocked (named condition K2, not a fail-open).
 - [ ] Deleter live: envelope + escrow deletion + tombstone, idempotent, reconciler sweeping.
-- [ ] `consent_status` writer + `CHECK` + transitions live with migration compliance (model ≡ SQL, same commit).
+- [x] `consent_status` writer + `CHECK` + transitions live with migration compliance (model ≡ SQL, same commit). Model registered in `TenantModels()` + `tenantExtraChecks/Indexes`; `000022` (+ additive `000023` for `consent_seq`).
 - [ ] Backup bound stated (deletion ≠ backup erasure; retention + access control recorded).
-- [ ] `go test ./...` green, `go vet` clean, internal coverage ≥60% on touched packages.
+- [x] `go test ./...` green, `go vet` clean, internal coverage ≥60% on touched packages. (touched: recordingconsent 87.7%, models 82.7%, provision 82.6%; vet exit 0.)
 
 ## Verification
 
-Not yet run (draft; no code).
+Evidence date: 2026-09-26, commit `ddd498f` (interim slice).
+
+- Default-deny matrix proven: unknown/empty/misquoted/expired/declined/withdrawn/no-row/transport-error/parse-error/corrupt-status all deny; granted+fresh allows; 24h boundary at nanosecond resolution plus an at-the-DB-clock-instant fixture and a 1h-aged case.
+- Fail-closed everywhere: nil DB, zero identity, zero prompt time, zero `now`, granted-without-timestamp, CAS-lost update, CHECK violation. Time is DB-clock inside the predicate; a hermetic pin forbids any caller timestamp or `now()` arithmetic.
+- **F1 fail-open found by security and fixed:** `created_at` is the transaction timestamp, so same-transaction prompt pairs tied and a `granted` could win by plan luck. Now ordered on a `BIGSERIAL consent_seq` (strictly increasing per insert, `NOT NULL UNIQUE`), with a fail-closed `denied:ambiguous-order` backstop if the two newest rows still tie. Live regression `TestLiveTiedCreatedAtResolvesToDeterministicLatest`; ambiguity backstop proven by dropping UNIQUE on a scratch schema.
+- **K6 mutation floor closed:** the old 1s-aged fixture let sub-second guard widenings escape; the hermetic pins now forbid any interval/arithmetic on `now()`, and the dev reproduced the old escape and its new catch via `go test -overlay`.
+- Live tests run against real Postgres (fail loudly, no skip). Migration `000023` executed up/down verbatim in a transaction then rolled back; `000022` byte-untouched.
+- Named conditions (security): K1 tiebreaker (done), K2 wire `AuthorizePlayback` into the distribution path when one exists — the gate that makes "withdrawn blocks playback" real, K3 prompt producer + scheduled `SweepExpired`, K4 cross-tenant negative test, K5 audit events for grant/decline/withdraw/expire, K6 mutation floor (done), K7 ERD/`table-schemas.md` refresh + `migrate diff` gap recorded in migration-policy. F3: the interim occupies the `recording_artifacts` name with a consent-only shape, so artifact-dimension columns (and per-track consent) need an additive migration later.
 
 ## Risks / open questions
 
-- Owner TBD — backend-lead suggested; confirm at open.
+- Owner still pro tem — confirm at first build row.
 - Playback gating contract must reference `consent_status` semantics exactly once (avoid dual authorities).
 - SeaweedFS object deletion vs envelope deletion ordering (ADR-010 linkage) needs a stated rule before build.
+- `EnsureTenantSchema` has no additive-column path: a tenant schema created before `000023` fails closed (deny + error) on the gate once wired — currently harmless (no non-test callers, no production rows).
