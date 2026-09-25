@@ -190,5 +190,5 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-173](TKT-173-tenant-migration-rollout.md)           | Tenant enumeration + staged type-migration rollout (blocks TKT-154)            | feature  | database, devops                 | draft       |
 | [TKT-174](TKT-174-migration-runner-safety.md)            | Migration runner safety — mark-on-success, rewrite budgeting, executable chain | bugfix   | devops, database                 | draft       |
 | [TKT-175](TKT-175-model-sql-gate-conformance.md)         | `model≡SQL` gate conformance — live catalog + type-rule allowlist              | feature  | database, backend                | draft       |
-| [TKT-176](TKT-176-core-test-baseline.md)                 | Clear the known-red Core test baseline (authz x3, journey, server)             | bugfix   | backend                          | draft       |
+| [TKT-176](TKT-176-core-test-baseline.md)                 | Clear the known-red Core test baseline (authz x3, journey, server)             | bugfix   | backend                          | done        |
 | [TKT-177](TKT-177-approval-mode-hold-timeout.md)         | Approval mode (global + per-block) + 2h hold timeout                           | feature  | backend, database                | draft       |
