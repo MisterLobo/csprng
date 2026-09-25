@@ -54,7 +54,9 @@ TKT-148 (design-only, patch) specifies the type inventory, convergence rule, `pr
 
 ## Verification
 
-Evidence date: 2026-09-25. Close evidence (merge commit `05d20b0`, 16 files):
+Evidence date: 2026-09-25. Close evidence (code `05d20b0`, 16 files):
+
+Commits (no push): `05d20b0 feat(database)` (code slice) → `fdbdd87 docs(tickets)` (ticket close) → `e170af4 docs(tickets)` (index `done`) → `75d449c docs(sessions)` (session record).
 
 - Pre-merge re-verification (independent testing agent, workdir `apps/core`): 4 touched pkgs ok; both parity tests PASS; idempotence + runtime-scoping PASS; `go vet ./...` exit 0; `gofmt -l` + `git diff --check` on slice clean; `go build ./...` exit 0.
 - Coverage (supervisor re-run): models 82.7%, provision 82.6%, seed 79.0%, ddlparity 74.7% — all ≥60%.
