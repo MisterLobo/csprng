@@ -2,7 +2,7 @@
 
 - **Type:** docs
 - **Tags:** architecture, security
-- **Status:** in-progress (revision work started 2026-09-26; owner architect, acceptor security)
+- **Status:** done (7/7 boxes evidenced 2026-09-26; ADR-026 accepted, blobs `35f995b1` frozen / `065467af` accepted)
 - **Responsible agent:** architect (revision owner); acceptor: security
 - **Created:** 2026-09-26
 - **Linked sessions:** `docs/sessions/2026-09-26.md`
@@ -37,6 +37,7 @@ A prior review closed the 5 crypto blockers (recDEK HKDF verified against RFC 58
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | 2026-09-26 | Cut as one checklist ticket, items closable one-by-one                                                                         | Same shape as TKT-178: one ADR, one acceptor, one freeze — splitting multiplies ceremony without parallelism                                                                                                                          | Phase children per item (rejected: single acceptance gate, no parallel owners)                                                    |
 | 2026-09-26 | Homing accepted (6/6 homes + 5 NEW stubs); promotion left to user call                                                         | Architect homed every item (2 existing, 5 NEW verified free); security verified each home against the cited ticket's own text with dated sign-off, zero defects. Acceptance itself was never delegated — status line says user's call | Advancing to accepted on subagent sign-off (rejected: the ADR reserves acceptance to the user; homing is not acceptance)          |
+| 2026-09-26 | User accepted ADR-026; TKT-179 done (7/7)                                                                                      | Freeze held (hash matched pre-acceptance); promotion executed as flip → re-hash → record → mirror in one supervised pass. Unblocks TKT-125 Phase 1+ gate and TKT-180 interim meaning                                                  | Partial acceptance or conditional close (rejected: all boxes evidenced, no residual conditions)                                   |
 | 2026-09-26 | Frozen at blob `35f995b1` (full `35f995b1d6d87a39fc95929fe5c280132c09066a`); worktree verified clean, awaiting user acceptance | Freeze binds the pending acceptance to exact bytes — any further edit re-hashes and re-records, never silently. Status stays `draft`, promotion box stays open until the user calls it                                                | Recording acceptance on the supervisor's authority (rejected: reserved to the user; freeze is mechanical, acceptance is judgment) |
 
 ## Acceptance criteria
@@ -47,7 +48,7 @@ A prior review closed the 5 crypto blockers (recDEK HKDF verified against RFC 58
 - [x] §11 destruction timing carries a ticket number + owner within §4 retention bounds. → TKT-180 (deleter scope), TKT-146 exclusion verified, accepted 2026-09-26.
 - [x] §11 retention/deletion owner points at TKT-180 (exists, interim recorded) — not a dangling pointer. Mandate ADR-001:169-170 honored, accepted 2026-09-26.
 - [x] §11 multi-party semantics + L1+L2 opt-in + transcription artifact carry ticket numbers + owners. → TKT-184 + TKT-185 (architect); TKT-157/180/124 rejections verified, accepted 2026-09-26.
-- [ ] Promotion complete: frozen blob re-pinned, `pending` → `in-review` → `accepted`, hash + acceptor + date recorded, indexes mirrored. (Acceptance is the user's call — untouched.)
+- [x] Promotion complete: frozen `35f995b1` (verified clean pre-hash) → user accepted 2026-09-26 → accepted blob `065467af` (full `065467af6206a20f651b8e76e1bb84fe73f062ec`); acceptor security (homing sign-off) + user acceptance; indexes mirrored.
 
 ## Verification
 
