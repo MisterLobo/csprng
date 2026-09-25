@@ -33,23 +33,24 @@ A prior review closed the 5 crypto blockers (recDEK HKDF verified against RFC 58
 
 ## Decision log (reasoning required)
 
-| Date       | Decision                                               | Reasoning                                                                                                    | Alternatives rejected (and why)                                                |
-| ---------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
-| 2026-09-26 | Cut as one checklist ticket, items closable one-by-one | Same shape as TKT-178: one ADR, one acceptor, one freeze — splitting multiplies ceremony without parallelism | Phase children per item (rejected: single acceptance gate, no parallel owners) |
+| Date       | Decision                                                               | Reasoning                                                                                                                                                                                                                             | Alternatives rejected (and why)                                                                                          |
+| ---------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| 2026-09-26 | Cut as one checklist ticket, items closable one-by-one                 | Same shape as TKT-178: one ADR, one acceptor, one freeze — splitting multiplies ceremony without parallelism                                                                                                                          | Phase children per item (rejected: single acceptance gate, no parallel owners)                                           |
+| 2026-09-26 | Homing accepted (6/6 homes + 5 NEW stubs); promotion left to user call | Architect homed every item (2 existing, 5 NEW verified free); security verified each home against the cited ticket's own text with dated sign-off, zero defects. Acceptance itself was never delegated — status line says user's call | Advancing to accepted on subagent sign-off (rejected: the ADR reserves acceptance to the user; homing is not acceptance) |
 
 ## Acceptance criteria
 
-- [ ] §11 KDF/AEAD finals carry a ticket number + owner (crypto-layers §7 values-open pattern cited).
-- [ ] §11 pairwise-or-MLS follow-on carries a ticket number + owner with §8 properties referenced.
-- [ ] §11 rotation ceremony carries a ticket number + owner (auth-change/compromise + per-tenant re-enrollment interaction).
-- [ ] §11 destruction timing carries a ticket number + owner within §4 retention bounds.
-- [ ] §11 retention/deletion owner points at TKT-180 (exists, interim recorded) — not a dangling pointer.
-- [ ] §11 multi-party semantics + L1+L2 opt-in + transcription artifact carry ticket numbers + owners.
-- [ ] Promotion complete: frozen blob re-pinned, `pending` → `in-review` → `accepted`, hash + acceptor + date recorded, indexes mirrored.
+- [x] §11 KDF/AEAD finals carry a ticket number + owner (crypto-layers §7 values-open pattern cited). → TKT-181 (security), accepted 2026-09-26.
+- [x] §11 pairwise-or-MLS follow-on carries a ticket number + owner with §8 properties referenced. → TKT-182 (architect), TKT-157 exclusion verified, accepted 2026-09-26.
+- [x] §11 rotation ceremony carries a ticket number + owner (auth-change/compromise + per-tenant re-enrollment interaction). → TKT-183 (backend-lead pro tem), verifiers-never-ported noted, accepted 2026-09-26.
+- [x] §11 destruction timing carries a ticket number + owner within §4 retention bounds. → TKT-180 (deleter scope), TKT-146 exclusion verified, accepted 2026-09-26.
+- [x] §11 retention/deletion owner points at TKT-180 (exists, interim recorded) — not a dangling pointer. Mandate ADR-001:169-170 honored, accepted 2026-09-26.
+- [x] §11 multi-party semantics + L1+L2 opt-in + transcription artifact carry ticket numbers + owners. → TKT-184 + TKT-185 (architect); TKT-157/180/124 rejections verified, accepted 2026-09-26.
+- [ ] Promotion complete: frozen blob re-pinned, `pending` → `in-review` → `accepted`, hash + acceptor + date recorded, indexes mirrored. (Acceptance is the user's call — untouched.)
 
 ## Verification
 
-Not yet run (draft; no edits).
+Evidence date: 2026-09-26. Architect homed all 6 in ADR-026 §11 (one home per bullet, exclusions cited); security verified every home against the cited ticket's own text (ACCEPT, zero defects) with dated sign-off in session. `git diff --check` clean.
 
 ## Risks / open questions
 
