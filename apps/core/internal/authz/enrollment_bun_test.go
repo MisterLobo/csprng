@@ -35,8 +35,10 @@ func TestBunEnrollmentConstructorsPanicOnNil(t *testing.T) {
 	}
 }
 
-// The user lookup folds both sides (NormalizeEmail parity) against
-// public.users; the insert carries the normalized email with a
+// The user lookup matches byte-exact on the email_lookup blind
+// index (NormalizeEmail fold + TKT-127 Transit HMAC tag computed
+// caller-side; the plaintext users.email column was dropped in
+// 000014); the insert carries the lookup tag with a
 // conflict-tolerant upsert; the tenant resolution gates slug AND the
 // frozen 'active' status in one predicate (no-oracle at the SQL
 // layer).
@@ -50,7 +52,7 @@ func TestBunEnrollmentSQLShapes(t *testing.T) {
 		return strings.ToLower(string(buf))
 	}
 	userLookup := render(selectUserByFoldedEmailSQL, "alice@example.com")
-	for _, want := range []string{"select", "from public.users", "lower(email)", "lower("} {
+	for _, want := range []string{"select", "from public.users", "email_lookup"} {
 		if !strings.Contains(userLookup, want) {
 			t.Errorf("user lookup SQL missing %q:\n%s", want, userLookup)
 		}

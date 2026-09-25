@@ -387,8 +387,8 @@ func TestRecordingRepoForwardsEmailLookup(t *testing.T) {
 }
 
 // TestBunLookupUserIDByEmailSQL asserts the production query shape:
-// public.users, LOWER-folded comparison (NormalizeEmail parity),
-// id projection.
+// public.users, byte-exact email_lookup match (NormalizeEmail fold +
+// TKT-127 Transit HMAC tag computed caller-side), id projection.
 func TestBunLookupUserIDByEmailSQL(t *testing.T) {
 	repo := NewBunMembershipRepository(newFakeBunDB(t))
 	buf, err := repo.DB.NewRaw(selectUserIDByEmailSQL, "alice@example.com").AppendQuery(repo.DB.QueryGen(), nil)
@@ -397,7 +397,7 @@ func TestBunLookupUserIDByEmailSQL(t *testing.T) {
 	}
 	got := string(buf)
 	lowered := strings.ToLower(got)
-	for _, want := range []string{"select", "id", "from public.users", "lower(email)", "lower("} {
+	for _, want := range []string{"select", "id", "from public.users", "email_lookup"} {
 		if !strings.Contains(lowered, want) {
 			t.Errorf("LookupUserIDByEmail SQL missing %q — got:\n%s", want, got)
 		}

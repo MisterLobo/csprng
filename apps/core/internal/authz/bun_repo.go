@@ -154,16 +154,17 @@ LIMIT 1
 
 	// selectUserIDByEmailSQL is the TKT-100 email→UUID bridge:
 	// web forms identify by email while tokens/memberships are
-	// UUID-keyed. The comparison folds both sides with LOWER so
-	// legacy mixed-case users rows resolve under the same
-	// NormalizeEmail rule the InMemory impl keys on
-	// (case-sensitive `=` would flap per typed case). LOWER(NULL)
-	// never matches, so NULL-email rows are excluded by
-	// construction. Multiple rows for one folded email is corrupt
+	// UUID-keyed. The caller folds the email with NormalizeEmail
+	// and (when wired) converts it to the TKT-127 Transit HMAC tag
+	// via BlindIndex, so the comparison is byte-exact on
+	// email_lookup (HMAC tags are deterministic — no fold needed,
+	// and folding a tag would be wrong; the plaintext users.email
+	// column was dropped in 000014). NULL tags never match by
+	// construction. Multiple rows for one tag is corrupt
 	// data — the method fails closed on it (never served, never
 	// guessed). Column target is 000003_rbac_membership.up.sql's
-	// public.users; only id is read (the DTO scan fills just the
-	// ID field).
+	// public.users plus 000009's email_lookup; only id is read
+	// (the DTO scan fills just the ID field).
 	selectUserIDByEmailSQL = `
 SELECT id
 FROM public.users
@@ -184,9 +185,9 @@ WHERE email_lookup = ?
 `
 
 	insertInvitationSQL = `
-INSERT INTO public.invitations (id, tenant_id, email_lookup, encrypted_email, role, token, expires_at, accepted_at, accepted_by, created_by, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)
-RETURNING id, tenant_id, email_lookup, encrypted_email, role, token, expires_at, accepted_at, accepted_by, created_by, created_at
+INSERT INTO public.invitations (id, tenant_id, email, email_lookup, encrypted_email, role, token, expires_at, accepted_at, accepted_by, created_by, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)
+RETURNING id, tenant_id, email, email_lookup, encrypted_email, role, token, expires_at, accepted_at, accepted_by, created_by, created_at
 `
 
 	// AcceptInvitation runs inside a single tx. The token lookup,
@@ -199,7 +200,7 @@ RETURNING id, tenant_id, email_lookup, encrypted_email, role, token, expires_at,
 	// re-grant semantics so an invite-accept after a prior
 	// revocation clears the revocation cleanly.
 	acceptInvitationSelectSQL = `
-SELECT id, tenant_id, email_lookup, encrypted_email, role, token, expires_at, accepted_at, accepted_by, created_by, created_at
+SELECT id, tenant_id, email, email_lookup, encrypted_email, role, token, expires_at, accepted_at, accepted_by, created_by, created_at
 FROM public.invitations
 WHERE token = ?
 FOR UPDATE
@@ -347,10 +348,11 @@ func (r *BunMembershipRepository) IsB1Admin(ctx context.Context, userID uuid.UUI
 }
 
 // LookupUserIDByEmail resolves a human-presented email to the
-// platform user UUID (TKT-100). The comparison folds both sides
-// with LOWER — the SQL expression of the NormalizeEmail rule — so
-// legacy mixed-case users rows resolve instead of flapping per
-// typed case.
+// platform user UUID (TKT-100). The email is folded with
+// NormalizeEmail and (when a BlindIndex is wired) converted to
+// the TKT-127 Transit HMAC tag, so the lookup is byte-exact on
+// email_lookup — the SQL expression of the NormalizeEmail rule
+// now that the plaintext users.email column is gone (000014).
 //
 // Hexagonal boundary: Bun scans into models.User DTO rows (only
 // id is selected; the remaining DTO fields stay zero) and the
@@ -590,7 +592,7 @@ func (r *BunMembershipRepository) CreateInvitation(ctx context.Context, inv Invi
 	if err := db.RunInTxWithRLS(ctx, r.DB, nil, func(ctx context.Context, tx bun.Tx) error {
 		return tx.NewRaw(
 			insertInvitationSQL,
-			dto.ID, dto.TenantID, dto.EmailLookup, dto.EncryptedEmail, dto.Role, dto.Token, dto.ExpiresAt, dto.CreatedBy, dto.CreatedAt,
+			dto.ID, dto.TenantID, dto.Email, dto.EmailLookup, dto.EncryptedEmail, dto.Role, dto.Token, dto.ExpiresAt, dto.CreatedBy, dto.CreatedAt,
 		).Scan(ctx, &outRow)
 	}); err != nil {
 		return inv, fmt.Errorf("authz: create invitation: %w", err)

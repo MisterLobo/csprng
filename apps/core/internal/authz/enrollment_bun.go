@@ -38,10 +38,11 @@ import (
 // place.
 const (
 	// selectUserByFoldedEmailSQL is the enrollment read: exactly one
-	// row per folded email. LOWER on both sides is the SQL expression
-	// of NormalizeEmail (mirrors selectUserIDByEmailSQL); LOWER(NULL)
-	// never matches, so NULL-email rows are excluded by
-	// construction.
+	// row per folded email. The caller folds with NormalizeEmail
+	// and (when wired) converts to the TKT-127 Transit HMAC tag,
+	// so the comparison is byte-exact on email_lookup
+	// (mirrors selectUserIDByEmailSQL); NULL tags never match, so
+	// tag-less rows are excluded by construction.
 	selectUserByFoldedEmailSQL = `
 SELECT id, email_lookup, encrypted_email, display_name, created_at, updated_at
 FROM public.users
@@ -156,7 +157,7 @@ func (d *BunUserDirectory) GetOrCreateUser(ctx context.Context, email string) (U
 		if d.BlindIndex != nil {
 			t, err := d.BlindIndex.BlindIndexEmailLookup(ctx, email)
 			if err != nil {
-			return nil, fmt.Errorf("authz: blind index lookup: %w", err)
+				return nil, fmt.Errorf("authz: blind index lookup: %w", err)
 			}
 			tag = t
 		}
