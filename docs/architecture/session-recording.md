@@ -16,7 +16,7 @@
 
 ## 1. Purpose
 
-Enable **consent-gated recording and playback** of live sessions while preserving the platform's L1 E2EE guarantee: the server never holds plaintext media, L1 session keys, or plaintext recording DEKs.
+Enable **consent-gated recording and playback** of live sessions while preserving scoped recording and SFU/Gateway guarantees: the SFU and Gateway hold no L1 content-frame keys and receive no plaintext media, while the recording service path stores only recording ciphertext, IV, metadata, and wrapped-key blobs—not plaintext recording DEKs. Per ADR-022 D4, Temporal's trusted key-management activities may derive and hold L1 key material long enough to distribute encrypted copies; that custody is outside the SFU/Gateway guarantee.
 
 The design supports a **two-tier model**:
 
@@ -25,7 +25,7 @@ The design supports a **two-tier model**:
 | **Option A (non-premium)** | Host-only       | Host records; participants request copies from host | Host-mediated re-encryption + sharing |
 | **Option B (premium)**     | Per-client      | Each participant records their own POV              | Deterministic DEK playback            |
 
-Both tiers preserve the same security invariant: the server never sees plaintext media or plaintext recording DEKs.
+Both tiers preserve the same scoped invariant: the SFU/Gateway media path receives no plaintext media, and the recording service path receives no plaintext recording DEKs.
 
 ---
 
@@ -33,7 +33,7 @@ Both tiers preserve the same security invariant: the server never sees plaintext
 
 From `security.md` §5 (disclosure rule): session content discloses only by explicit per-artifact client-endpoint consent. No standing decryption right. No break-glass.
 
-From `webrtc-sfu.md` §6.1: the SFU operates on RTP headers only. SRTP payload is double-encrypted (L1 E2EE inside SRTP). The SFU cannot decrypt media.
+From `webrtc-sfu.md` §6.1 and ADR-022 D4: on the wire, the RTP payload is double-encrypted—L1 Insertable Streams ciphertext carried inside DTLS-SRTP. After the SFU terminates DTLS-SRTP, it sees RTP headers, the cleartext KID carried with the inner payload, and the inner L1 ciphertext—never plaintext frame content—and holds transport keying/state but no L1 content-frame keys. The signaling control plane holds the TURN L3 platform key. Per ADR-022 D4, Temporal's trusted key-management activities may derive and hold L1 key material long enough to distribute encrypted copies; that custody is outside the SFU-scoped guarantee.
 
 From `temporal-workflows.md` §1.8: the "Session Recording Disclosure" saga already exists — session ends → prompt for consent → process recording → delete raw media if declined. This doc extends that saga with the actual capture, encryption, storage, and playback mechanics.
 
@@ -263,7 +263,7 @@ PUT https://seaweedfs/csprng-artifacts/{tenant_id}/{artifact_id}
 Body: [IV: 12 bytes][ciphertext + GCM tag]
 
 // Send ONLY IV to server (over mTLS)
-// Server NEVER sees recDEK, eph_priv, SRK, CRK, or plaintext — only IV + metadata
+// Recording service path NEVER receives plaintext recDEK, eph_priv, SRK, CRK, or media — only ciphertext, IV, and metadata
 POST /api/v1/recordings/{artifact_id}/iv
 Body: { "iv": base64(IV) }
 ```
@@ -280,19 +280,21 @@ Body: { "iv": base64(IV) }
 
 With the CRK/SRK/KEK hierarchy, both Option A and Option B use the same recDEK. The participant can derive recDEK independently — no host re-encryption needed. Consent is distribution gating, not cryptographic: access control is enforced at the server level (pre-signed URLs, share approval, playback authorization — consent check), not the encryption level. A key holder can re-derive recDEK; the server governs who receives URLs and wrapped rows. (Multi-party group semantics OPEN per ADR-026 §8.)
 
+Browser-facing recording-control notifications and approvals below are Socket.IO events. Clients supply the join ticket in Socket.IO `auth`; ADR-022 D2 is normative for transport, authentication, reconnection, and delivery.
+
 ```text
 1. Participant sends share request (signed with their eph key)
    POST /api/v1/recordings/{artifact_id}/share-request
    Body: { "requester_participant_id": "p_abc", "signature": "..." }
 
 2. Server validates signature (verifies requester identity)
-   Server notifies host via WS: { "type": "recordingShareRequested", "requester": "p_abc" }
+   Server notifies host via Socket.IO: { "type": "recordingShareRequested", "requester": "p_abc" }
 
-3. Host approves request (WS event: recordingShareApproved)
+3. Host approves request (Socket.IO event: recordingShareApproved)
    Server marks artifact consent_status = granted for this participant
 
 4. Server notifies participant: recording available
-   WS: { "type": "recordingShareApproved", "artifact_id": "..." }
+   Socket.IO: { "type": "recordingShareApproved", "artifact_id": "..." }
 
 5. Participant downloads their wrapped eph_priv from server
    Participant derives user_KEK = HKDF(SRK, "csprng-user-kek-v1" || user_id)
@@ -400,7 +402,7 @@ granted → withdrawn → (artifact marked withdrawn, playback blocked)
 **Option A (non-premium) — participant views recording**:
 
 ```text
-1. Participant receives approval notification (WS: recordingShareApproved)
+1. Participant receives approval notification (Socket.IO: recordingShareApproved)
    GET /api/v1/recordings/{artifact_id}/playback
 
 2. Server checks authorization (tenant-scoped)
@@ -409,7 +411,7 @@ granted → withdrawn → (artifact marked withdrawn, playback blocked)
    - Consent status = granted (not withdrawn)
 
 3. Server returns IV + pre-signed URL
-   - Server does NOT have recDEK or eph_priv (cannot decrypt)
+   - Recording service path does NOT have recDEK or eph_priv (cannot decrypt)
    - Server returns the stored IV + metadata as-is
 
 4. Participant downloads their wrapped eph_priv from server
@@ -442,7 +444,7 @@ granted → withdrawn → (artifact marked withdrawn, playback blocked)
    - Consent status = granted (not withdrawn)
 
 3. Server returns IV + pre-signed URL
-   - Server does NOT have recDEK or eph_priv (cannot decrypt)
+   - Recording service path does NOT have recDEK or eph_priv (cannot decrypt)
    - Server returns the stored IV + metadata as-is
    - Server issues pre-signed URL for SeaweedFS
      - Valet Key pattern (design-patterns.md §1.5)
@@ -466,7 +468,7 @@ granted → withdrawn → (artifact marked withdrawn, playback blocked)
    video.src = URL.createObjectURL(decrypted_blob)
 ```
 
-**Why the server never decrypts**: the server holds only ciphertext + IV + wrapped keys. recDEK is derived on-the-fly via DHKE (which requires eph_priv, never sent to server). This preserves the L1 E2EE guarantee end-to-end.
+**Why the recording service path never decrypts**: it handles only recording ciphertext, IV, metadata, and wrapped keys. Participants derive recDEK on demand via DHKE, which requires eph_priv; plaintext eph_priv is never sent to that service path. This preserves the scoped L1 E2EE guarantee for recording artifacts.
 
 ### 5.7 Temporal recording saga
 
@@ -476,7 +478,7 @@ Extends the existing "Session Recording Disclosure" saga (`temporal-workflows.md
 
 ```text
 SessionEnded
-  → Send consent prompt to host (WS event: recordingConsentRequired)
+  → Send consent prompt to host (Socket.IO event: recordingConsentRequired)
   → Wait for host response (timeout: 24h)
   → If host grants:
     → Wait for upload completion (artifact.uploaded event)
@@ -496,7 +498,7 @@ SessionEnded
 ```text
 SessionEnded
   → For each participant:
-    → Send consent prompt (WS event: recordingConsentRequired)
+    → Send consent prompt (Socket.IO event: recordingConsentRequired)
     → Wait for response (timeout: 24h)
     → If granted:
       → Wait for upload completion (artifact.uploaded event)
@@ -524,7 +526,7 @@ SessionEnded
 ```mermaid
 sequenceDiagram
     participant P as Participant (browser)
-    participant S as Signal Runtime (WS)
+    participant S as Signal Runtime (Socket.IO)
     participant T as Temporal
     participant G as Core (Go)
     participant H as Host Client (browser)
@@ -549,9 +551,9 @@ sequenceDiagram
     Note over P,H: Participant requests copy (consent check)
     P->>G: POST /recordings/{id}/share-request<br/>(signed with eph key)
     G->>G: verify signature, validate tenant
-    G->>H: WS: {type: "recordingShareRequested", requester: "p_abc"}
+    G->>H: Socket.IO: {type: "recordingShareRequested", requester: "p_abc"}
     H->>G: {type: "recordingShareApproved"}
-    G->>P: WS: {type: "recordingShareApproved", artifact_id}
+    G->>P: Socket.IO: {type: "recordingShareApproved", artifact_id}
 
     Note over P,Sea: Participant derives recDEK via DHKE and downloads
     P->>P: recDEK = DHKE(eph_priv, other_eph_pub)
@@ -565,7 +567,7 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     participant C as Client (browser)
-    participant S as Signal Runtime (WS)
+    participant S as Signal Runtime (Socket.IO)
     participant T as Temporal
     participant G as Core (Go)
     participant Sea as SeaweedFS
@@ -828,7 +830,7 @@ No new dependencies required.
 
 3. **Transcription**: If a participant consents to recording, should the platform offer AI transcription (via P runtime)? The transcript is derived from the recording (which the client holds). The client could send the recording to P for transcription under a consent gate. **Recommendation**: follow-up ticket. Transcription is a separate artifact with its own consent.
 
-4. **Real-time recording indicator**: Should participants be notified that recording is in progress? **Recommendation**: yes. WS event `recordingStarted` / `recordingStopped` fanned out to all peers. UI shows a recording indicator. This is a UX requirement, not a security requirement (the server can't prevent client-side screen capture).
+4. **Real-time recording indicator**: Should participants be notified that recording is in progress? **Recommendation**: yes. Socket.IO event `recordingStarted` / `recordingStopped` fanned out to all peers. UI shows a recording indicator. This is a UX requirement, not a security requirement (the server can't prevent client-side screen capture).
 
 ---
 

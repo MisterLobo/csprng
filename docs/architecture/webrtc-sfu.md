@@ -1,14 +1,14 @@
 # WebRTC SFU + Signaling Architecture
 
 > **Runtime**: R (Rust) — real-time control plane.
-> **Crossrefs**: `crypto-layers.md` (L1 E2EE), `operations.md` (deployment view, `clients -> R signaling -> MediaSoup SFU + coturn`), `overview.md` (system diagram), `security.md` (trust boundaries, AI carve-out), `auth.md` (OPAQUE-first, session tokens).
+> **Crossrefs**: `crypto-layers.md` (L1 E2EE), `operations.md` (deployment view, `clients -> R signaling -> MediaSoup SFU + coturn`), `overview.md` (system diagram), `security.md` (trust boundaries, AI carve-out), `auth.md` (OPAQUE-first, join-ticket issuance).
 > **Media stack**: mediasoup-rust (SFU) + coturn (TURN). No Node.js.
 
 ## Audience
 
 - **architect**: approves boundary and layering decisions.
 - **backend-lead (Rust)**: owns the SFU + signaling implementation shape.
-- **backend-dev (Rust)**: builds against mediasoup-rust, WebSocket, and axum surfaces.
+- **backend-dev (Rust)**: builds against mediasoup-rust, Socket.IO/axum, and signaling surfaces.
 - **security**: reviews E2EE guarantees and TURN credential handling.
 - **devops-deploy**: packages and deploys coturn + SFU containers.
 
@@ -21,10 +21,10 @@ Deliver live 1-1 (and small-group) WebRTC sessions with:
 - Server-side selective forwarding (SFU) so each client sends once and receives N streams.
 - L1 client-side E2EE: media and confidential doc bodies leave the client encrypted, the SFU relays ciphertext, the platform never holds plaintext.
 - Multi-tenant isolation: sessions are scoped to `(b1_tenant, org_id, provider_id, consumer_id, session_id)`; cross-tenant media paths are structurally impossible.
-- Co-located signaling: WebSocket runs on the same Rust runtime as the SFU so offer/answer/ICE exchange is sub-millisecond locally.
+- Co-located signaling: Socket.IO runs on the same Rust runtime as the SFU so offer/answer/ICE exchange is sub-millisecond locally.
 - Horizontal scaling via pipe-to-router across workers and SFU instances.
 
-The design is architecture-level: it pins boundaries, contracts, layering, and the server-side non-guarantee. Construction choices (exact codec ladder, SFrame vs insertable-streams for E2EE, simulcast vs SVC) stay open for the E2EE/key-hierarchy ADR (ADR-001).
+The design is architecture-level: it pins boundaries, contracts, layering, and the server-side non-guarantee. ADR-022 selects Insertable Streams for the MVP and defers SFrame migration; exact codec ladder and simulcast vs SVC remain implementation choices.
 
 ---
 
@@ -33,11 +33,11 @@ The design is architecture-level: it pins boundaries, contracts, layering, and t
 From `overview.md` §2: **R = Rust: RT Control Plane**. The signal runtime already owns relation-graph enrichment and OPAQUE PAKE serving. This doc adds the WebRTC plane to the same runtime:
 
 ```text
-clients -> R signaling -> SFU (mediasoup-rust) -> media relay (DTLS-SRTP, opaque to server)
+clients -> R signaling -> SFU (mediasoup-rust) -> media relay (DTLS-SRTP; headers/KID visible, L1 frame content opaque)
 clients -> R signaling -> coturn (TURN) for NAT traversal
 ```
 
-The SFU is a media relay, not a participant. It routes RTP packets by `producer.id` → `consumer.id` mappings inside a Room. It never decrypts, never transcodes (only simulcast/SVC layer selection), and never stores media.
+The SFU is a media relay, not a participant. It routes RTP packets by `producer.id` → `consumer.id` mappings inside a Room. It holds no L1 content-frame key and never receives plaintext frame content; it does not transcode (only simulcast/SVC layer selection) or store media.
 
 Temporal owns the **lifecycle** of a session (pre/setup → active → post/teardown) per `temporal-workflows.md` §1.6. The SFU owns the **media path** of an active session. These are separate concerns: Temporal signals the SFU (via gRPC or events) to create/destroy rooms; the SFU runs the real-time media plane.
 
@@ -53,12 +53,12 @@ flowchart TB
     end
 
     subgraph GW["Gateway (NestJS)"]
-        GW_WS["WebSocket proxy / TLS termination"]
+        GW_WS["Socket.IO proxy / TLS termination"]
     end
 
     subgraph RTC["Signal Runtime (Rust)"]
-        subgraph SIG["Signaling (axum WebSocket)"]
-            WS_H["ws::WebSocket upgrade per session"]
+        subgraph SIG["Signaling (socketioxide / axum)"]
+            WS_H["Socket.IO endpoint (polling + WebSocket upgrade)"]
         end
         subgraph SFU["SFU (mediasoup-rust)"]
             WORKER["mediasoup Worker (C++ subprocess)"]
@@ -76,8 +76,8 @@ flowchart TB
         TEMPORAL["Temporal (lifecycle saga)"]
     end
 
-    C_Consumer -->|"WSS /offer/answer/ICE"| GW_WS
-    C_Provider -->|"WSS /offer/answer/ICE"| GW_WS
+    C_Consumer -->|"Socket.IO signaling (polling → WS upgrade)"| GW_WS
+    C_Provider -->|"Socket.IO signaling (polling → WS upgrade)"| GW_WS
     GW_WS -->|"forward (mTLS mesh)"| WS_H
     WS_H <-->|"createRouter / createTransport / produce / consume"| SFU
     C_Consumer -->|"DTLS-SRTP (encrypted)"| SFU
@@ -122,66 +122,39 @@ Key abstractions (mediasoup model):
 
 **mediasoup-rust specifics**:
 
-- Version: latest `mediasoup` crate (4.x as of 2026). Verify exact version at implementation time — the crate tracks mediasoup C++ releases closely.
+- Version: pin `mediasoup` to `=0.27.0`; crates.io currently reports `0.28.1`, so re-verify the `0.28.x` line at implementation time. The crate tracks mediasoup C++ releases closely.
 - Workers are spawned via `async-await` on `WorkerSettings`. Each worker runs an event loop on a dedicated `tokio` task.
 - Routers are created per room with `RtpCodecCapabilities` describing supported codecs and RTCP feedback.
 - Transports are created on demand per peer via `router.create_webrtc_transport()`.
 
-### 4.2 Signaling Server — WebSocket
+### 4.2 Signaling Server — Socket.IO
 
-The signaling plane exchanges SDP offers/answers and ICE candidates between peers. It is **not** the media path — all bytes after the DTLS handshake flow peer→SFU→peer as SRTP.
+The signaling plane exchanges SDP offers/answers and ICE candidates between peers. It is **not** the media path — all bytes after the DTLS handshake flow peer→SFU→peer as SRTP. This section is a concise mirror of the normative contract in `ADR-022` D2; the ADR governs ticket issuance, auth validation, affinity, adapter behavior, and failure semantics.
 
-**Transport**: WebSocket (RFC 6455), served by axum's `ws` upgrade on the signal runtime's HTTP stack.
+**Transport and endpoint:** Socket.IO protocol v5 over Engine.IO v4, served by `socketioxide` on the signal runtime's axum HTTP stack. Engine.IO starts with HTTP long-polling and upgrades to WebSocket where available:
 
-**Endpoint**: `wss://signal.<tenant>.csprng.example/ws?room=<room_id>&token=<jwt>`.
-
-- The `token` is a short-lived Core JWT (OPAQUE-derived) validated on upgrade by the same middleware the rest of the signal runtime uses. No anonymous WS upgrades.
-- `room_id` is opaque (`r_` prefix + random), not human-readable.
-- Gateway (NestJS) proxies the WS with TLS termination and mTLS to the signal runtime.
-
-**Framing**: JSON messages over WS text frames. Protobuf is an alternative but JSON is simpler for SDP blobs and ICE candidates. (Protobuf framing is a follow-up optimization, not required for v1.)
-
-```json
-// Client → Server
-{ "type": "join", "room_id": "r_9f3k", "rtp_capabilities": { ... } }
-
-// Server → Client
-{ "type": "joined", "peer_id": "p_7q2m", "router_rtp_capabilities": { ... } }
-
-// Client → Server
-{ "type": "createTransport", "direction": "send" }
-
-// Server → Client
-{ "type": "transportCreated", "id": "t_abc", "ice_parameters": {...}, "ice_candidates": [...], "dtls_parameters": {...} }
-
-// Client → Server
-{ "type": "connectTransport", "id": "t_abc", "dtls_parameters": {...} }
-
-// Client → Server
-{ "type": "produce", "transport_id": "t_abc", "kind": "video", "rtp_parameters": {...} }
-
-// Server → Client
-{ "type": "produced", "producer_id": "pr_xyz" }
-
-// Client → Server
-{ "type": "consume", "producer_id": "pr_xyz", "rtp_capabilities": {...} }
-
-// Server → Client
-{ "type": "consumed", "consumer_id": "co_def", "producer_id": "pr_xyz", "kind": "video", "rtp_parameters": {...} }
+```text
+wss://signal.<tenant>.csprng.example/socket.io/
 ```
 
-**ICE trickle**: clients send `ice_candidate` messages as they discover candidates; server forwards them to the transport. Full-trickle supported by mediasoup.
+No credential or identity claim is placed in any URL. Engine.IO's `EIO`, `transport`, and `sid` parameters are protocol/session metadata, not credentials; there is no `room` or `token` query parameter.
 
-**Peer presence / room state**: ephemeral, stored in Valkey (TTL = room lifetime + grace). Maps `room_id → { peer_ids, producer_ids }`. On reconnect, client can re-join and resume.
+**Auth:** the client opens the namespace with `io({ auth: { ticket } })` (or the `auth`-as-function form that fetches a fresh ticket on reconnect). The ticket travels in the CONNECT packet body, never the URL; it is single-use, short-lived, and bound to `(tenant, room, peer)`. The server consumes and validates it before any room join. Reconnects fetch a fresh ticket. `Origin` is allowlisted fail-closed. The web app's long-lived session cookie stays at the app layer and is never the signaling credential.
 
-**Reconnection**: WS drop is detected via `ping/pong` frames. Client reconnects with the same JWT; server restores transport/producer/consumer state if the room still exists (Valkey TTL). Peer absence is signaled via `peerClosed` events.
+**Framing and delivery:** SDP blobs, ICE candidates, and lifecycle state ride in JSON Socket.IO event payloads. Offer/answer and state-changing joins use ack-with-timeout and idempotent retries. Protobuf framing is an additive follow-up, not a v1 requirement.
+
+**Room state and isolation:** socket.io rooms are a routing convenience only. The server-authoritative room→router map remains the isolation boundary; every publish/consume request is authorized against that map, and no socket.io room membership grants media access by itself. Room metadata is ephemeral in Valkey (TTL = room lifetime + grace).
+
+**Sticky sessions:** because polling is enabled, ingress cookie affinity is mandatory (`nginx.ingress.kubernetes.io/affinity: cookie` or the chosen ingress equivalent), not IP-hash. All Engine.IO `GET`/`POST` requests for a session must reach its originating pod. A pod reschedule loses per-pod Engine.IO state; the client reconnects, obtains a fresh ticket, rejoins through the room→router map, and re-negotiates. The full HPA/drain and multi-pod behavior is normative in ADR-022 D2.
+
+**ICE trickle and reconnect:** clients emit `ice_candidate` events as candidates are discovered; the server forwards them to the mediasoup transport. On reconnect, the client uses a fresh ticket and ack-based offer/answer convergence rather than reusing a Core JWT or restoring a raw-WS session. Peer absence is signaled with `peerClosed` events.
 
 ### 4.3 TURN Server — coturn
 
 **coturn** is the OSS TURN/STUN server (BSD-3-Clause, OSS-friendly per license-policy.md).
 
 - Deployed as a separate k8s Deployment with a `LoadBalancer` or `NodePort` service.
-- **Authentication**: shared-secret long-term credential (RFC 5389/6062), minted per-session by the SFU at room creation. The secret is derived from the room JWT's `jti` + a platform TURN key (L3, SOPS/age). This prevents TURN abuse (open relay) while keeping auth stateless.
+- **Authentication**: time-limited coturn TURN REST credentials (RFC 5389/6062), minted per session by the signal runtime from the room lifecycle JWT's `jti` and a platform TURN key (L3, SOPS/age). This credential is distinct from the Socket.IO join ticket; no signaling credential appears in a URL. This prevents TURN abuse (open relay) while keeping auth stateless.
 - **Bandwidth enforcement**: coturn `max-bps` per allocation prevents a single peer from saturating the relay.
 - **TLS/DTLS**: TURN over TLS (port 5349) and DTLS for TURN-DTLS fallback.
 
@@ -191,17 +164,17 @@ The SFU tells clients which TURN server to use (and with what credentials) in th
 
 Lives in `apps/web/src/lib/rtc/`. Wraps the browser `RTCPeerConnection` API with:
 
-- **OPAQUE-derived session**: client already holds the Core JWT from login; passes it as the WS token.
-- **E2EE on top of SRTP**: uses WebRTC Insertable Streams (`EncodedFrame`) to encrypt/decrypt frames before they enter/leave SRTP. The encryption key is derived from the L1 session key (established out-of-band during the pre-session Temporal workflow). The SFU relays encrypted frames without ever seeing plaintext — true L1 E2EE.
+- **OPAQUE-derived session**: the web app obtains a short-lived, single-use join ticket and passes it to Socket.IO in the `auth` handshake; the long-lived Core JWT stays in the app layer.
+- **E2EE on top of SRTP**: uses WebRTC Insertable Streams (`EncodedFrame`) to encrypt/decrypt frames before they enter/leave SRTP. The encryption key is derived from the L1 session key (established out-of-band during the pre-session Temporal workflow). The SFU terminates DTLS-SRTP and can see RTP headers and the cleartext KID, but it holds no L1 content-frame key and never receives plaintext frame content — true L1 E2EE within the scoped boundary.
 - **Simulcast encoding**: three spatial layers for video; SFU selects per-consumer.
 - **ICE + TURN**: gathers host/srflx/relay candidates; uses server-provided TURN credentials.
 - **Data channel**: SCTP data channel for non-media payloads (doc body E2EE, presence ping, consent signals).
 
 **Why Insertable Streams over SFrame**:
 
-- Insertable Streams are browser-native (Chrome, Firefox, Safari since 2023) — no server involvement.
-- SFrame (WebRTC-SFRE) is the IETF standard for true E2EE at the frame layer; it requires SFU awareness (SFU needs to know frame metadata to forward correctly). Insertable Streams are simpler to reason about for the MVP (server is fully opaque), and can migrate to SFrame later without changing the SFU contract.
-- Either way, the server holds zero plaintext media.
+- Insertable Streams are browser-native (Chrome, Firefox, Safari since 2023) — no server involvement for the MVP.
+- SFrame (RFC 9605) is the IETF standard for frame-level E2EE. Migration MAY add SFU-side metadata parsing, but preserves the zero-L1-content-key / no-plaintext-frame-content boundary; it is not a claim of literal RTP-header-only operation.
+- ADR-022 D4 is normative for the boundary and migration. Temporal's trusted key-management activities explicitly hold and distribute L1 key material; the SFU and Gateway do not.
 
 ---
 
@@ -211,7 +184,7 @@ Lives in `apps/web/src/lib/rtc/`. Wraps the browser `RTCPeerConnection` API with
 sequenceDiagram
     participant C as Client (browser)
     participant G as Gateway (NestJS)
-    participant S as Signal Runtime (WS + SFU)
+    participant S as Signal Runtime (Socket.IO + SFU)
     participant T as Temporal
     participant V as Valkey
 
@@ -221,10 +194,10 @@ sequenceDiagram
     S->>V: SET room_state {router_id, peers:[]}
     T->>C: room_ready (via booking confirm)
 
-    Note over C,S: WebSocket connect + auth
-    C->>G: wss://signal/ws?room=r_9f3k&token=jwt
-    G->>S: forward (mTLS)
-    S->>S: validate JWT (sub, tenant, exp, kid)
+    Note over C,S: Socket.IO connect + ticket auth
+    C->>G: Socket.IO /socket.io/ (polling, then WS upgrade)
+    G->>S: CONNECT auth { ticket }
+    S->>S: validate/consume ticket (tenant, room, peer, TTL, jti)
     S-->>C: {type: "joined", peer_id, router_rtp_capabilities}
 
     Note over C,S: Transport setup (send + recv)
@@ -247,10 +220,10 @@ sequenceDiagram
 
     Note over C,S: Media flows peer→SFU→peer as SRTP
     C->>S: DTLS-SRTP (encrypted frames)
-    S->>C: DTLS-SRTP (relay, opaque)
+    S->>C: DTLS-SRTP (relay; headers/KID visible, frame content opaque)
 
     Note over C,S: Disconnect
-    C->>S: WS close
+    C->>S: Socket.IO close
     S->>V: update peer list; TTL reap if empty
 ```
 
@@ -266,13 +239,7 @@ SFU → [RTP header rewrite / simulcast select / SSRC remap] → [SRTP re-wrap] 
 Provider → [SRTP unwrap] → [E2EE decrypt] → [Decode]
 ```
 
-The SFU **never decrypts SRTP**. It operates on:
-
-- RTP headers (SSRC, sequence number, timestamp, payload type).
-- Transport-wide CC feedback (RTCP).
-- NACK/PLI for retransmission / keyframe requests.
-
-This is the critical property that enables L1 E2EE: the SFU is a dumb router from the content layer's perspective.
+The SFU terminates DTLS-SRTP and therefore holds transport keying/state. It sees and rewrites RTP headers, transport-wide CC feedback (RTCP), and NACK/PLI metadata; the L1-encrypted payload's KID is cleartext and visible. It holds **zero L1 content-frame keys** and never receives plaintext frame content. This scoped boundary enables L1 E2EE: the SFU is not an E2EE endpoint, but it is not literally opaque to transport or frame metadata.
 
 ### 6.2 Simulcast
 
@@ -312,12 +279,12 @@ Room creation is gated by the Temporal session-lifecycle workflow, which resolve
 ### 7.2 Isolation guarantees
 
 - **Router per room**: no media cross-talk between rooms by construction. A consumer in Room A cannot receive a producer from Room B because the consume request is scoped to `router_id`.
-- **JWT tenant scoping**: WS token is validated against the Core JWT issuer allowlist and tenant claim. A token from Tenant A cannot join a room created for Tenant B (token's `tenant_id` must match the room's metadata).
+- **Join-ticket tenant scoping**: the Socket.IO `auth.ticket` is validated against its issuer, tenant, room, peer, audience, expiry, and unique `jti` claims before the socket joins. A ticket from Tenant A cannot join a room created for Tenant B; the server-authoritative room→router map is checked for every publish/consume.
 - **TURN credential scoping**: per-session TURN secret; one session's credentials cannot be reused for another.
 
 ### 7.3 Resource enforcement
 
-- **Per-room peer cap**: configurable (default 8 for small-group; 1-1 is 2). Rejected via `roomFull` WS error.
+- **Per-room peer cap**: configurable (default 8 for small-group; 1-1 is 2). Rejected via a Socket.IO `roomFull` event/`connect_error`.
 - **Per-peer producer cap**: default 1 audio + 1 video + 1 data. Prevents abuse.
 - **Bitrate caps**: enforced at `Consumer` level (`maxBitrate`) and TURN allocation (`max-bps`).
 
@@ -329,15 +296,16 @@ Room creation is gated by the Temporal session-lifecycle workflow, which resolve
 
 The platform holds **zero plaintext media or doc bodies** during an active session. This is enforced by:
 
-1. **Insertable Streams / SFrame on the client**: frames are encrypted before SRTP, decrypted after SRTP.
-2. **SFU operates on RTP headers only**: no SRTP decrypt, no frame parse.
-3. **No server-side recording**: recording is an opt-in, per-artifact, client-endpoint action per `security.md` §5. The server never holds a decrypt key.
+1. **Insertable Streams on the client**: frames are encrypted before SRTP and decrypted after SRTP. A future SFrame migration may add SFU-side metadata parsing without changing this content boundary.
+2. **Scoped SFU boundary**: the SFU terminates DTLS-SRTP, sees RTP headers and the cleartext KID, and holds transport keying/state, but it holds zero L1 content-frame keys and never receives plaintext frame content.
+3. **Explicit Temporal custody**: Temporal's trusted key-management activities derive and hold L1 key material long enough to distribute encrypted copies; the SFU and Gateway hold none. This is not a whole-platform key-blindness claim.
+4. **No SFU/Gateway-side recording**: recording is an opt-in, per-artifact, client-endpoint action per `security.md` §5. The SFU and Gateway hold no L1 content-frame key; per ADR-022 D4, Temporal's trusted key-management activities may derive and hold L1 key material long enough to distribute encrypted copies.
 
-The SFU is explicitly **not** an E2EE endpoint. It relays opaque bytes.
+The SFU is explicitly **not** an E2EE endpoint, and the SFrame migration preserves the zero-L1-content-key / no-plaintext-frame-content boundary rather than literal RTP-header-only operation.
 
 ### 8.2 Transport security
 
-- **WebSocket**: `wss://` with TLS 1.3 terminated at the Gateway; mTLS between Gateway and signal runtime on the mesh.
+- **Socket.IO signaling**: the `wss://` endpoint uses TLS 1.3 and may terminate at the Gateway; mTLS between Gateway and signal runtime on the mesh. Engine.IO polling remains available behind the same trust boundary.
 - **ICE/DTLS**: DTLS 1.2+ for SRTP key exchange between client and SFU (standard WebRTC). The SFU's DTLS certificate is ephemeral per transport; no long-term signing key needed.
 - **TURN**: TURN-over-TLS for relay; shared-secret auth (not long-term credentials exposed to clients).
 
@@ -348,12 +316,13 @@ The SFU is explicitly **not** an E2EE endpoint. It relays opaque bytes.
 - `total-quota` per realm.
 - Rate limit TURN `allocate` at the coturn level (reject beyond N allocations per second per realm).
 
-### 8.4 Auth on the WS surface
+### 8.4 Auth on the Socket.IO surface
 
-- Core JWT required on WS upgrade (validated by the same middleware the signal runtime uses for gRPC).
-- `sub`, `tenant_id`, `exp`, `kid`, `aud` all checked.
-- Reused refresh-denied or revocation-denied → WS upgrade refused.
-- WS frames are not re-authenticated per message; the transport is bound to the peer at upgrade time.
+- A short-lived, single-use join ticket is required in the Socket.IO `auth` payload and is consumed before room join.
+- The ticket's `tenant`, `room`, `peer`, `aud`, `exp`, and unique `jti` claims are checked locally against the bounded verifier cache.
+- A replayed, expired, wrong-tenant/room/peer, or denied ticket produces `connect_error`; no room join or Router handle is created.
+- Reconnect fetches a fresh ticket. The long-lived Core JWT remains in the web app layer, and no credential appears in any URL.
+- Socket.IO events are not re-authenticated per message; the admitted socket is bound to the validated peer and room. Rolling re-issue and revocation bounds are normative in ADR-022 D2.
 
 ### 8.5 Logging discipline
 
@@ -377,25 +346,25 @@ Never log: SDP blobs, ICE candidate IPs, RTP/RTCP contents, SRTP keys, DTLS fing
 
 ### 9.1 Metrics (Prometheus, scraped by OTel collector)
 
-| Metric                          | Type    | Labels                              |
-| ------------------------------- | ------- | ----------------------------------- |
-| `sfu_rooms_active`              | Gauge   | tenant_id (opaque), org_id (opaque) |
-| `sfu_peers_connected`           | Gauge   | room_id                             |
-| `sfu_transports_total`          | Counter | kind (send/recv)                    |
-| `sfu_producers_total`           | Counter | kind (audio/video/data)             |
-| `sfu_consumers_total`           | Counter | kind (audio/video/data), paused     |
-| `sfu_bitrate_out_bytes`         | Counter | room_id, kind, layer                |
-| `sfu_rtp_packets_dropped_total` | Counter | room_id, reason (nack/pli/cc)       |
-| `sfu_ws_connections_active`     | Gauge   | —                                   |
-| `sfu_ws_frames_total`           | Counter | direction, type                     |
-| `sfu_worker_cpu_ratio`          | Gauge   | worker_id                           |
-| `sfu_ice_state_change_total`    | Counter | state (checking/connected/failed)   |
+| Metric                             | Type    | Labels                              |
+| ---------------------------------- | ------- | ----------------------------------- |
+| `sfu_rooms_active`                 | Gauge   | tenant_id (opaque), org_id (opaque) |
+| `sfu_peers_connected`              | Gauge   | room_id                             |
+| `sfu_transports_total`             | Counter | kind (send/recv)                    |
+| `sfu_producers_total`              | Counter | kind (audio/video/data)             |
+| `sfu_consumers_total`              | Counter | kind (audio/video/data), paused     |
+| `sfu_bitrate_out_bytes`            | Counter | room_id, kind, layer                |
+| `sfu_rtp_packets_dropped_total`    | Counter | room_id, reason (nack/pli/cc)       |
+| `sfu_signaling_connections_active` | Gauge   | —                                   |
+| `sfu_signaling_events_total`       | Counter | direction, type                     |
+| `sfu_worker_cpu_ratio`             | Gauge   | worker_id                           |
+| `sfu_ice_state_change_total`       | Counter | state (checking/connected/failed)   |
 
 All labels use opaque IDs. No human-readable names, no PII.
 
 ### 9.2 Traces
 
-- WS session trace: spans for join, transport create, produce, consume, disconnect.
+- Socket.IO/Engine.IO session trace: spans for join, transport create, produce, consume, disconnect.
 - Media relay trace: spans per room for bitrate/layer decisions.
 - Correlate with Temporal session-lifecycle spans via the `session_id` baggage key.
 
@@ -410,7 +379,7 @@ Structured JSON (env filter: `LOG_FORMAT=json`). Fields: `kid`, `room_id`, `peer
 ```mermaid
 flowchart TB
     subgraph SIG_POD["Signal Pod (Rust)"]
-        AXUM["axum HTTP (WS + health)"]
+        AXUM["axum HTTP (Socket.IO + health)"]
         MEDIASOUP["mediasoup Workers (N per core)"]
         GRPC["gRPC (lifecycle events)"]
     end
@@ -460,24 +429,24 @@ flowchart TB
 
 The dev topology (§10) runs single-replica signal + NodePort coturn. The following items gate prod readiness — they are **not** MVP blockers but must be landed before any production traffic touches the RTC plane.
 
-| #   | Hardening item                                                                                                                | Why it matters                                                                                                          | Verification                                                                                                                                             |
-| --- | ----------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| H1  | **Signal replicas ≥ 2** + pod anti-affinity (`topologyKey: kubernetes.io/hostname`)                                           | Single-node failure must not drop all active sessions. Anti-affinity spreads replicas across nodes.                     | `kubectl -n csprng get pods -o wide` → signal pods on distinct nodes; delete one pod → sessions on the other survive (WS reconnect restores transports). |
-| H2  | **HPA on `sfu_peers_connected`** (target 80% of per-pod capacity)                                                             | Peer count growth must auto-scale before the SFU drops consumers.                                                       | Scale test: ramp peers to threshold → new pod joins; ramp down → pod terminates.                                                                         |
-| H3  | **coturn replicas ≥ 2** + `LoadBalancer` (cloud) or `DaemonSet` (bare metal)                                                  | TURN is bandwidth-bound; single relay saturates and NAT traversal breaks for new peers.                                 | `kubectl -n csprng get pods -l app=turn` → ≥ 2 ready; `turnutils_uclient` against the LB returns allocations on distinct backends.                       |
-| H4  | **PodDisruptionBudget** for signal (`minAvailable: 1`) and turn (`minAvailable: 1`)                                           | Voluntary disruptions (node drain, rolling update) must not drop all replicas simultaneously.                           | `kubectl -n csprng get pdb` → both PDBs exist; `kubectl drain <node>` → disruptions rejected if `minAvailable` violated.                                 |
-| H5  | **Resource limits** on signal pods (CPU request = N workers × 1 core; memory = 200 MB + 50 MB/100 peers)                      | Worker CPU spikes (simulcast encode on the SFU for future features) must not starve other pods on the node.             | Load test → pod CPU stays under limit; OOM killer never fires.                                                                                           |
-| H6  | **TURN `total-quota` per realm** + `max-bps` per allocation                                                                   | Prevents a single session from saturating the relay (abuse / misbehaving client).                                       | `turnutils_uclient` with quota exceeded → `403 Allocation quota reached`.                                                                                |
-| H7  | **coturn TLS cert rotation** (cert-manager, 90-day cadence)                                                                   | Stale TURN-over-TLS certs break NAT traversal silently.                                                                 | `openssl s_client -connect turn:5349` → cert chain valid; cert-manager `CertificateReady=True`.                                                          |
-| H8  | **Signal DTLS cert pinning** (ephemeral per-transport, rotated on transport create)                                           | Long-lived DTLS certs enable fingerprint tracking across sessions.                                                      | Capture DTLS handshake → cert differs across transport creates; cert validity = transport lifetime.                                                      |
-| H9  | **mTLS on all gRPC legs** (Temporal ↔ SFU, SFU ↔ Gateway if ever added)                                                     | Plaintext gRPC exposes room lifecycle metadata (room_id, peer_id, tenant_id).                                           | `tcpdump -i any port 50051` → TLS handshake visible; plaintext gRPC messages absent.                                                                     |
-| H10 | **OTEL metric cardinality guard** (drop `room_id` from high-card cardinality labels; keep only opaque `tenant_id` / `org_id`) | Prometheus series explosion when rooms churn (each room is a new label value).                                          | `curl /metrics                                                                                                                                           | wc -l` stays bounded under room churn load test. |
-| H11 | **Liveness probe → `/healthz` (worker alive), readiness → `/readyz` (worker + Valkey)**                                       | kubelet must restart a dead worker; the SFU must not receive traffic during warm-up (before Valkey cache is reachable). | Kill a worker process → pod restarts; block Valkey → `/readyz` 503, traffic drains.                                                                      |
-| H12 | **Graceful shutdown** (WS `ping/pong` → client reconnect; `DestroyRoom` on SIGTERM)                                           | Rolling updates must not orphan rooms or drop active sessions mid-flight.                                               | Rolling update → sessions reconnect to surviving pods; no `room_left` without `peerClosed` event.                                                        |
+| #   | Hardening item                                                                                                                | Why it matters                                                                                                          | Verification                                                                                                                                                     |
+| --- | ----------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| H1  | **Signal replicas ≥ 2** + pod anti-affinity (`topologyKey: kubernetes.io/hostname`)                                           | Single-node failure must not drop all active sessions. Anti-affinity spreads replicas across nodes.                     | `kubectl -n csprng get pods -o wide` → signal pods on distinct nodes; delete one pod → Socket.IO clients reconnect and re-negotiate through the room→router map. |
+| H2  | **HPA on `sfu_peers_connected`** (target 80% of per-pod capacity)                                                             | Peer count growth must auto-scale before the SFU drops consumers.                                                       | Scale test: ramp peers to threshold → new pod joins; ramp down → pod terminates.                                                                                 |
+| H3  | **coturn replicas ≥ 2** + `LoadBalancer` (cloud) or `DaemonSet` (bare metal)                                                  | TURN is bandwidth-bound; single relay saturates and NAT traversal breaks for new peers.                                 | `kubectl -n csprng get pods -l app=turn` → ≥ 2 ready; `turnutils_uclient` against the LB returns allocations on distinct backends.                               |
+| H4  | **PodDisruptionBudget** for signal (`minAvailable: 1`) and turn (`minAvailable: 1`)                                           | Voluntary disruptions (node drain, rolling update) must not drop all replicas simultaneously.                           | `kubectl -n csprng get pdb` → both PDBs exist; `kubectl drain <node>` → disruptions rejected if `minAvailable` violated.                                         |
+| H5  | **Resource limits** on signal pods (CPU request = N workers × 1 core; memory = 200 MB + 50 MB/100 peers)                      | Worker CPU spikes (simulcast encode on the SFU for future features) must not starve other pods on the node.             | Load test → pod CPU stays under limit; OOM killer never fires.                                                                                                   |
+| H6  | **TURN `total-quota` per realm** + `max-bps` per allocation                                                                   | Prevents a single session from saturating the relay (abuse / misbehaving client).                                       | `turnutils_uclient` with quota exceeded → `403 Allocation quota reached`.                                                                                        |
+| H7  | **coturn TLS cert rotation** (cert-manager, 90-day cadence)                                                                   | Stale TURN-over-TLS certs break NAT traversal silently.                                                                 | `openssl s_client -connect turn:5349` → cert chain valid; cert-manager `CertificateReady=True`.                                                                  |
+| H8  | **Signal DTLS cert pinning** (ephemeral per-transport, rotated on transport create)                                           | Long-lived DTLS certs enable fingerprint tracking across sessions.                                                      | Capture DTLS handshake → cert differs across transport creates; cert validity = transport lifetime.                                                              |
+| H9  | **mTLS on all gRPC legs** (Temporal ↔ SFU, SFU ↔ Gateway if ever added)                                                     | Plaintext gRPC exposes room lifecycle metadata (room_id, peer_id, tenant_id).                                           | `tcpdump -i any port 50051` → TLS handshake visible; plaintext gRPC messages absent.                                                                             |
+| H10 | **OTEL metric cardinality guard** (drop `room_id` from high-card cardinality labels; keep only opaque `tenant_id` / `org_id`) | Prometheus series explosion when rooms churn (each room is a new label value).                                          | `curl /metrics \| wc -l` stays bounded under room churn load test.                                                                                               |
+| H11 | **Liveness probe → `/healthz` (worker alive), readiness → `/readyz` (worker + Valkey)**                                       | kubelet must restart a dead worker; the SFU must not receive traffic during warm-up (before Valkey cache is reachable). | Kill a worker process → pod restarts; block Valkey → `/readyz` 503, traffic drains.                                                                              |
+| H12 | **Graceful shutdown** (Socket.IO/Engine.IO heartbeat → client reconnect; `DestroyRoom` on SIGTERM)                            | Rolling updates must not orphan rooms or drop active sessions mid-flight.                                               | Rolling update → sessions reconnect to surviving pods; no `room_left` without `peerClosed` event.                                                                |
 
 ## 11. Proto contracts
 
-New proto file: `proto/csprng/rtc/v1/rtc.proto`. Follows the TKT-058 shared-proto pipeline (single source in `proto/`, per-runtime codegen, stubs gitignored).
+Proto file: `proto/csprng/rtc/v1/rtc.proto` — note it already exists as an unvalidated pre-acceptance artifact (committed in `216d5e2` alongside draft ADR-022, not yet reconciled against the accepted contract, and no `buf` CI gate is wired). See ADR-022 D7's status note. Follows the TKT-058 shared-proto pipeline (single source in `proto/`, per-runtime codegen, stubs gitignored).
 
 ```protobuf
 syntax = "proto3";
@@ -550,7 +519,7 @@ service Rtc {
 }
 ```
 
-The WS signaling messages (offer/answer/ICE) are **not** proto-encoded over the wire — they are JSON over WS. The proto above is for control-plane RPCs only (Temporal ↔ SFU). If protobuf-framed WS is desired later, an additive `proto/csprng/rtc/v1/signaling.proto` can be added without breaking the JSON path.
+The Socket.IO signaling messages (offer/answer/ICE) are **not** proto-encoded over the wire — they are JSON event payloads. The proto above is for control-plane RPCs only (Temporal ↔ SFU). If protobuf-framed signaling is desired later, an additive `proto/csprng/rtc/v1/signaling.proto` can be added without breaking the JSON path; ADR-022 D2/D7 is normative.
 
 ---
 
@@ -576,7 +545,7 @@ These are rough estimates. Benchmark at implementation time with mediasoup `work
 
 - Consumer `maxBitrate` + `priority` (low/medium/high) — SFU drops lowest-priority streams first under congestion.
 - Client-side bandwidth estimation (Transport-CC) reduces encoding bitrate before the SFU drops.
-- WS `ping/pong` — if the WS transport stalls, the client tears down and reconnects rather than letting the SFU buffer unboundedly.
+- Socket.IO/Engine.IO heartbeat — if the signaling transport stalls, the client tears down and reconnects rather than letting the SFU buffer unboundedly.
 
 ---
 
@@ -584,25 +553,25 @@ These are rough estimates. Benchmark at implementation time with mediasoup `work
 
 ### 13.1 Server-side (Rust runtime — signal binary)
 
-| Component          | Package                          | Version                      | License                | Purpose                                                                                          | Notes                                                                      |
-| ------------------ | -------------------------------- | ---------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
-| SFU core           | `mediasoup` (crate)              | 0.27.0 (Aug 2026)            | ISC (C++) / MIT (Rust) | Rust wrapper around mediasoup C++; `Worker`, `Router`, `WebRtcTransport`, `Producer`, `Consumer` | Latest stable crate. C++ lib tracks crate — verify at implementation time. |
-| Async runtime      | `tokio`                          | 1.53.1 (Jul 2026)            | MIT                    | Multi-threaded async runtime; `spawn`, `sync`, `net`, `time`, `signal`                           | Already in signal `Cargo.toml`.                                            |
-| HTTP framework     | `axum`                           | 0.8.9 (Apr 2026)             | MIT                    | HTTP router + WS upgrade (`axum::extract::ws`); serves WS signaling endpoint                     | Already in signal `Cargo.toml`.                                            |
-| WebSocket protocol | `tokio-tungstenite`              | 0.30 (latest)                | MIT                    | RFC 6455 WS framing; `WebSocketStream`, split send/receive                                       | Transitive dep of axum. Pin for explicit control.                          |
-| gRPC server        | `tonic`                          | 0.14                         | MIT                    | `Rtc` gRPC service (CreateRoom, DestroyRoom, RoomStatus, HealthCheck)                            | Already in signal `Cargo.toml`.                                            |
-| gRPC codec         | `prost`                          | 0.14                         | MIT                    | Proto serialization for tonic; codegen via `tonic-prost-build`                                   | Already in signal `Cargo.toml`.                                            |
-| Serialization      | `serde` + `serde_json`           | 1.0.220 / 1.0.151 (Jul 2026) | MIT / Apache-2.0       | JSON framing for WS signaling messages                                                           | Already in signal `Cargo.toml`.                                            |
-| Logging            | `tracing` + `tracing-subscriber` | 0.1.x / 0.3.x                | MIT                    | Structured logging with `kid` + scope labels; `LOG_FORMAT=json`                                  | Already in signal `Cargo.toml`.                                            |
-| TLS                | `rustls`                         | 0.23.38                      | MIT / Apache-2.0 / ISC | mTLS for gRPC; rustls ring provider                                                              | Already in signal `Cargo.toml`.                                            |
-| mTLS service auth  | `openbao`                        | =2.1.8                       | MPL-2.0                | Read Transit assertion key (TKT-133); readonly client                                            | Already in signal `Cargo.toml`.                                            |
-| HMAC (TURN creds)  | `hmac` + `sha2`                  | 0.12 / 0.10                  | MIT / Apache-2.0       | HMAC-SHA256 for per-session TURN credential derivation                                           | Already in signal `Cargo.toml`.                                            |
-| Key zeroization    | `zeroize`                        | 1.x                          | MIT / Apache-2.0       | Secure memory wiping for TURN secrets, DTLS keys                                                 | Already in signal `Cargo.toml`.                                            |
-| Base64 (Transit)   | `base64`                         | 0.22                         | MIT / Apache-2.0       | STANDARD engine for Transit HMAC input encoding                                                  | Already in signal `Cargo.toml`.                                            |
-| NATS               | `async-nats`                     | 0.50.0                       | MIT                    | JetStream events for room lifecycle (Temporal ↔ SFU)                                            | Already in signal `Cargo.toml`.                                            |
-| Resilience         | `tower-resilience`               | 0.13                         | MIT                    | Circuit breaker, bulkhead, retry for gRPC calls                                                  | Already in signal `Cargo.toml`.                                            |
-| Health probes      | `tonic-health`                   | 0.14                         | MIT                    | gRPC health check on `:50051`                                                                    | Already in signal `Cargo.toml`.                                            |
-| Proto lint/build   | `buf` (CLI)                      | latest                       | Apache-2.0             | `buf build && buf lint proto/` for CI breaking-change gate                                       | TKT-058 pipeline.                                                          |
+| Component          | Package                          | Version                      | License                | Purpose                                                                                          | Notes                                                                                                                                                                                                                           |
+| ------------------ | -------------------------------- | ---------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SFU core           | `mediasoup` (crate)              | `=0.27.0` (pin)              | ISC                    | Rust wrapper around mediasoup C++; `Worker`, `Router`, `WebRtcTransport`, `Producer`, `Consumer` | Pinned `=0.27.0`; crates.io metadata/README reports ISC (`https://crates.io/api/v1/crates/mediasoup/0.27.0`); current is `0.28.1`; re-verify the `0.28.x` line at implementation (`https://crates.io/api/v1/crates/mediasoup`). |
+| Async runtime      | `tokio`                          | 1.53.1 (Jul 2026)            | MIT                    | Multi-threaded async runtime; `spawn`, `sync`, `net`, `time`, `signal`                           | Already in signal `Cargo.toml`.                                                                                                                                                                                                 |
+| HTTP framework     | `axum`                           | 0.8.9 (Apr 2026)             | MIT                    | HTTP router; serves the Socket.IO endpoint via `socketioxide`                                    | Already in signal `Cargo.toml`; Socket.IO uses polling and WebSocket upgrade.                                                                                                                                                   |
+| WebSocket protocol | `tokio-tungstenite`              | 0.30 (latest)                | MIT                    | RFC 6455 WS framing; `WebSocketStream`, split send/receive                                       | Transitive dep of axum. Pin for explicit control.                                                                                                                                                                               |
+| gRPC server        | `tonic`                          | 0.14                         | MIT                    | `Rtc` gRPC service (CreateRoom, DestroyRoom, RoomStatus, HealthCheck)                            | Already in signal `Cargo.toml`.                                                                                                                                                                                                 |
+| gRPC codec         | `prost`                          | 0.14                         | MIT                    | Proto serialization for tonic; codegen via `tonic-prost-build`                                   | Already in signal `Cargo.toml`.                                                                                                                                                                                                 |
+| Serialization      | `serde` + `serde_json`           | 1.0.220 / 1.0.151 (Jul 2026) | MIT / Apache-2.0       | JSON event payloads for Socket.IO signaling                                                      | Already in signal `Cargo.toml`.                                                                                                                                                                                                 |
+| Logging            | `tracing` + `tracing-subscriber` | 0.1.x / 0.3.x                | MIT                    | Structured logging with `kid` + scope labels; `LOG_FORMAT=json`                                  | Already in signal `Cargo.toml`.                                                                                                                                                                                                 |
+| TLS                | `rustls`                         | 0.23.38                      | MIT / Apache-2.0 / ISC | mTLS for gRPC; rustls ring provider                                                              | Already in signal `Cargo.toml`.                                                                                                                                                                                                 |
+| mTLS service auth  | `openbao`                        | =2.1.8                       | MIT OR Apache-2.0      | Read Transit assertion key (TKT-133); readonly client                                            | Already in signal `Cargo.toml`; manifest license is `MIT OR Apache-2.0`.                                                                                                                                                        |
+| HMAC (TURN creds)  | `hmac` + `sha2`                  | 0.12 / 0.10                  | MIT / Apache-2.0       | HMAC-SHA256 for per-session TURN credential derivation                                           | Already in signal `Cargo.toml`.                                                                                                                                                                                                 |
+| Key zeroization    | `zeroize`                        | 1.x                          | MIT / Apache-2.0       | Secure memory wiping for TURN secrets, DTLS keys                                                 | Already in signal `Cargo.toml`.                                                                                                                                                                                                 |
+| Base64 (Transit)   | `base64`                         | 0.22                         | MIT / Apache-2.0       | STANDARD engine for Transit HMAC input encoding                                                  | Already in signal `Cargo.toml`.                                                                                                                                                                                                 |
+| NATS               | `async-nats`                     | 0.50.0                       | MIT                    | JetStream events for room lifecycle (Temporal ↔ SFU)                                            | Already in signal `Cargo.toml`.                                                                                                                                                                                                 |
+| Resilience         | `tower-resilience`               | 0.13                         | MIT                    | Circuit breaker, bulkhead, retry for gRPC calls                                                  | Already in signal `Cargo.toml`.                                                                                                                                                                                                 |
+| Health probes      | `tonic-health`                   | 0.14                         | MIT                    | gRPC health check on `:50051`                                                                    | Already in signal `Cargo.toml`.                                                                                                                                                                                                 |
+| Proto lint/build   | `buf` (CLI)                      | latest                       | Apache-2.0             | `buf build && buf lint proto/` for CI breaking-change gate                                       | TKT-058 pipeline.                                                                                                                                                                                                               |
 
 ### 13.2 SFU media codecs (bundled with mediasoup C++)
 
@@ -614,25 +583,25 @@ These are rough estimates. Benchmark at implementation time with mediasoup `work
 
 ### 13.3 Client-side (Web / TypeScript)
 
-| Component          | Package                               | Version           | License          | Purpose                                        | Notes                                             |
-| ------------------ | ------------------------------------- | ----------------- | ---------------- | ---------------------------------------------- | ------------------------------------------------- |
-| SFU client SDK     | `mediasoup-client`                    | 3.21.0 (Jul 2026) | ISC              | `Device`, `Transport`, `Producer`, `Consumer`  | Matches server 3.x protocol.                      |
-| WebRTC API         | `RTCPeerConnection`                   | browser-native    | — (W3C)          | ICE, DTLS-SRTP, SCTP data channels             | Chrome, Firefox, Safari since 2023.               |
-| E2EE (MVP)         | `Insertable Streams` (`EncodedFrame`) | browser-native    | — (W3C)          | Frame encrypt/decrypt before SRTP              | No SFU awareness needed. Server opaque.           |
-| E2EE (future)      | `SFrame` (RFC 9429)                   | browser-native    | — (IETF)         | Standardized frame E2EE; requires SFU metadata | Migration from Insertable Streams.                |
-| Web Crypto API     | `crypto.subtle`                       | browser-native    | — (W3C)          | Key derivation (HKDF, ECDH), AES-GCM           | Used for L1 session key derivation.               |
-| Build tooling      | `vite` / `webpack`                    | latest            | MIT              | Bundler for `apps/web`                         | Already in web `package.json`.                    |
-| WASM E2EE (future) | `sframe` (Rust crate)                 | 1.1.0 (Jan 2026)  | MIT / Apache-2.0 | Rust SFrame impl (RFC 9605); compiles to WASM  | Feature: `ring` for Wasm32, `openssl` for native. |
+| Component          | Package                               | Version           | License          | Purpose                                                                                                                                        | Notes                                                            |
+| ------------------ | ------------------------------------- | ----------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| SFU client SDK     | `mediasoup-client`                    | 3.21.0 (Jul 2026) | ISC              | `Device`, `Transport`, `Producer`, `Consumer`                                                                                                  | Matches server 3.x protocol.                                     |
+| WebRTC API         | `RTCPeerConnection`                   | browser-native    | — (W3C)          | ICE, DTLS-SRTP, SCTP data channels                                                                                                             | Chrome, Firefox, Safari since 2023.                              |
+| E2EE (MVP)         | `Insertable Streams` (`EncodedFrame`) | browser-native    | — (W3C)          | Frame encrypt/decrypt before SRTP                                                                                                              | No SFU metadata awareness for MVP; frame content remains opaque. |
+| E2EE (future)      | `SFrame` (RFC 9605)                   | browser-native    | — (IETF)         | Standardized frame E2EE; migration may add SFU metadata parsing while preserving the zero-L1-content-key / no-plaintext-frame-content boundary | Migration from Insertable Streams; ADR-022 D4 is normative.      |
+| Web Crypto API     | `crypto.subtle`                       | browser-native    | — (W3C)          | Key derivation (HKDF, ECDH), AES-GCM                                                                                                           | Used for L1 session key derivation.                              |
+| Build tooling      | `vite` / `webpack`                    | latest            | MIT              | Bundler for `apps/web`                                                                                                                         | Already in web `package.json`.                                   |
+| WASM E2EE (future) | `sframe` (Rust crate)                 | 1.1.0 (Jan 2026)  | MIT / Apache-2.0 | Rust SFrame impl (RFC 9605); compiles to WASM                                                                                                  | Feature: `ring` for Wasm32, `openssl` for native.                |
 
 ### 13.4 Infrastructure (containers)
 
-| Component        | Image / Chart                                 | Version             | License                | Purpose                                  | Notes                                              |
-| ---------------- | --------------------------------------------- | ------------------- | ---------------------- | ---------------------------------------- | -------------------------------------------------- |
-| TURN server      | `coturn/coturn`                               | `4.18.0` / `latest` | BSD-3-Clause           | TURN/STUN relay; per-session HMAC auth   | Separate Deployment; `LoadBalancer` or `NodePort`. |
-| SFU workload     | signal runtime binary                         | built from source   | —                      | mediasoup workers + axum WS + tonic gRPC | Co-located in signal pod.                          |
-| Runtime base     | `debian:bookworm` / `rust:1.85-slim-bookworm` | latest              | (OS)                   | Build + runtime base image               | `rust:1.85` matches MSRV for axum 0.8.             |
-| Protocol codegen | `buf` (CLI)                                   | latest              | Apache-2.0             | `buf generate` for Go + Rust + TS stubs  | TKT-058 pipeline; stubs gitignored.                |
-| Renovate         | `renovate`                                    | latest              | AGPL-3.0 (self-hosted) | Monitors crate/npm/container versions    | AGPL waiver recorded for self-hosted tooling.      |
+| Component        | Image / Chart                                                 | Version                                      | License                | Purpose                                    | Notes                                                                                                                                                                                                            |
+| ---------------- | ------------------------------------------------------------- | -------------------------------------------- | ---------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| TURN server      | `coturn/coturn:4.18.0-r0`                                     | `4.18.0-r0`                                  | BSD-3-Clause           | TURN/STUN relay; per-session HMAC auth     | Separate Deployment; `LoadBalancer` or `NodePort`; digest is recorded by `G-COTURN-IMAGE`.                                                                                                                       |
+| SFU workload     | signal runtime binary                                         | built from source                            | —                      | mediasoup workers + Socket.IO + tonic gRPC | Co-located in signal pod.                                                                                                                                                                                        |
+| Runtime base     | `rust:1.81-alpine` (current builder); `alpine:3.20` (runtime) | `1.81-alpine` current; `≥1.94` Alpine target | (OS)                   | Build + runtime base image                 | Truth: `infrastructure/dockerfiles/signal.Dockerfile:2,20,28`. axum 0.8.9 MSRV is 1.80; ADR-022 `socketioxide` sets the `≥1.94` toolchain floor. `G-SIGNAL-BASE-IMAGE` (devops-deploy) owns the Dockerfile bump. |
+| Protocol codegen | `buf` (CLI)                                                   | latest                                       | Apache-2.0             | `buf generate` for Go + Rust + TS stubs    | TKT-058 pipeline; stubs gitignored.                                                                                                                                                                              |
+| Renovate         | `renovate`                                                    | latest                                       | AGPL-3.0 (self-hosted) | Monitors crate/npm/container versions      | **Waiver pending.** Registry status is `waiver-needed`; no approval is recorded.                                                                                                                                 |
 
 ### 13.5 Version pinning policy
 
@@ -645,23 +614,23 @@ These are rough estimates. Benchmark at implementation time with mediasoup `work
 
 ## 14. Risks & mitigations
 
-| Risk                                           | Mitigation                                                                                                                                                        |
-| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| mediasoup-rust version drift with C++ releases | Pin crate version in `Cargo.toml`; vendor the lockfile; CI builds against pinned version.                                                                         |
-| Insertable Streams browser support             | Detect support at runtime; degrade gracefully (SRTP-only without E2EE) only if the client can't support it — and flag the session as non-E2EE in the audit trail. |
-| TURN credential leak                           | Per-session HMAC-derived secret, TTL = room lifetime; rotate platform TURN key (L3) on compromise.                                                                |
-| SFU worker crash                               | Supervisor spawns new worker; existing rooms are lost, but WS peers can reconnect and re-create transports (Valkey TTL holds room metadata).                      |
-| Cross-pod relay latency                        | Keep rooms single-pod until proven otherwise; `pipeToRouter` is the escape hatch.                                                                                 |
-| DTLS/SRTP fingerprinting for tracking          | Ephemeral DTLS cert per transport; no long-term identity in the cert.                                                                                             |
+| Risk                                           | Mitigation                                                                                                                                                            |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| mediasoup-rust version drift with C++ releases | Pin crate version in `Cargo.toml`; vendor the lockfile; CI builds against pinned version.                                                                             |
+| Insertable Streams browser support             | Detect support at runtime; degrade gracefully (SRTP-only without E2EE) only if the client can't support it — and flag the session as non-E2EE in the audit trail.     |
+| TURN credential leak                           | Per-session HMAC-derived secret, TTL = room lifetime; rotate platform TURN key (L3) on compromise.                                                                    |
+| SFU worker crash                               | Supervisor spawns new worker; existing rooms are lost, but Socket.IO clients reconnect with a fresh ticket and re-create transports (Valkey TTL holds room metadata). |
+| Cross-pod relay latency                        | Keep rooms single-pod until proven otherwise; `pipeToRouter` is the escape hatch.                                                                                     |
+| DTLS/SRTP fingerprinting for tracking          | Ephemeral DTLS cert per transport; no long-term identity in the cert.                                                                                                 |
 
 ---
 
 ## 15. Open questions (for ADR-001 / follow-up)
 
-1. **E2EE construction**: Insertable Streams (MVP, simpler) vs SFrame (IETF-standard, requires SFU frame metadata awareness). Resolved as Insertable Streams for MVP in ADR-022 D4; SFrame migration is deferred.
+1. **E2EE construction**: Insertable Streams (MVP, simpler) vs SFrame (RFC 9605, migration may add SFU-side metadata parsing). Resolved as Insertable Streams for MVP in ADR-022 D4; the SFrame migration preserves the zero-L1-content-key / no-plaintext-frame-content boundary, not literal RTP-header-only operation.
 2. **Simulcast vs SVC**: VP8 simulcast is well-supported; VP9/AV1 SVC is more efficient but less client support. Pick per-codec in implementation.
 3. **Data channel relay**: should the SFU parse data channel frames for consent signals, or stay opaque? Recommend opaque (consistency with media) and let the client layer parse.
-4. **Recording**: if a client opts in, how is the recording captured? Options: client-side (endpoint records, discloses via L2 envelope) vs SFU-side (SFU decrypts — breaks E2EE). Recommend client-side only; this is an ADR-001 / consent-flow question.
+4. **Recording**: client-side capture (endpoint records decrypted frames, encrypts under per-recording DEK, uploads ciphertext to SeaweedFS). Architecture documented in `session-recording.md`. The SFU cannot record — it has no L1 content-frame key, although it sees RTP headers and the cleartext KID inside the terminated DTLS-SRTP payload.
 5. **Large-group rooms (>8 peers)**: out of MVP scope. Architecture supports it via `pipeToRouter`, but UX, billing, and recording consent need separate design.
 
 ---
@@ -670,9 +639,9 @@ These are rough estimates. Benchmark at implementation time with mediasoup `work
 
 | Doc                          | Owns                                                                          |
 | ---------------------------- | ----------------------------------------------------------------------------- |
-| This file (`webrtc-sfu.md`)  | SFU + signaling architecture, WS contracts, proto, deployment.                |
+| This file (`webrtc-sfu.md`)  | SFU + signaling architecture, Socket.IO contracts, proto, deployment.         |
 | `crypto-layers.md` §1        | L1 E2EE guarantee and non-unwrap rule.                                        |
-| `auth.md`                    | OPAQUE-first auth and JWT profile (token used on WS upgrade).                 |
+| `auth.md`                    | OPAQUE-first auth and ticket issuance; no signaling credential in URLs.       |
 | `security.md`                | Trust boundaries and disclosure rule.                                         |
 | `temporal-workflows.md` §1.6 | Pre/post-session lifecycle (room create/destroy trigger).                     |
 | `operations.md` §2           | Runtime deployment view (`clients -> R signaling -> MediaSoup SFU + coturn`). |
@@ -680,4 +649,4 @@ These are rough estimates. Benchmark at implementation time with mediasoup `work
 
 ---
 
-_Last updated: 2026-09-21_
+_Last updated: 2026-09-25 (TKT-170 final acceptance-review corrections: Socket.IO/ticket-auth mirror, D4 scope, and dependency facts)_

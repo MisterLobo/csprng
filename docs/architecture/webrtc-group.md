@@ -1,7 +1,7 @@
 # Group / Multi-Party Live Sessions Architecture
 
 > **Runtime**: R (Rust) — real-time control plane (extends `webrtc-sfu.md`).
-> **Crossrefs**: `webrtc-sfu.md` (1-1 / small-group SFU + signaling), `crypto-layers.md` (L1 E2EE), `temporal-workflows.md` (§1.6 live session lifecycle), `security.md` (§5 disclosure, §7 AI carve-out).
+> **Crossrefs**: `webrtc-sfu.md` (1-1 / small-group SFU + Socket.IO signaling), `docs/adr/ADR-022-webrtc-sfu-signaling.md` (normative D2/D4), `crypto-layers.md` (L1 E2EE), `temporal-workflows.md` (§1.6 live session lifecycle), `security.md` (§5 disclosure, §7 AI carve-out).
 > **Media stack**: mediasoup-rust (SFU) + coturn (TURN). No Node.js.
 
 ## Audience
@@ -141,7 +141,7 @@ For medium-group and large-group, the SFU uses **Active Speaker Detection** to s
 **mediasoup built-in**: `AudioLevelObserver` monitors audio RTP energy per `Producer`. The SFU notifies the client when a peer becomes the active speaker.
 
 ```json
-// Server → Client (WS event)
+// Server → Client (Socket.IO event)
 { "type": "activeSpeaker", "peer_id": "p_7q2m", "producer_id": "pr_xyz", "volume": -12 }
 
 // Client → Server (subscribe to new speaker)
@@ -190,7 +190,7 @@ When downlink bandwidth is constrained, the SFU drops lowest-priority consumers 
 
 In a group room, every peer event is fanned out to all other peers:
 
-| Event          | WS message                                                     | Fan-out scope                  |
+| Event          | Socket.IO event                                                | Fan-out scope                  |
 | -------------- | -------------------------------------------------------------- | ------------------------------ |
 | Peer joined    | `{ "type": "peerJoined", "peer_id", "rtp_capabilities" }`      | All existing peers             |
 | Peer left      | `{ "type": "peerLeft", "peer_id" }`                            | All remaining peers            |
@@ -200,11 +200,11 @@ In a group room, every peer event is fanned out to all other peers:
 | Room closed    | `{ "type": "roomClosed", "reason" }`                           | All peers                      |
 | Key ratchet    | `{ "type": "roomKeyRatchet", "epoch", "reason" }`              | All remaining peers            |
 
-**Fan-out is broadcast**: the WS handler iterates all peer connections in the room and sends the event. For 500 peers, a `peerJoined` event triggers 499 outbound WS messages (one per existing peer).
+**Fan-out is broadcast**: the Socket.IO handler iterates all peer connections in the room and sends the event. For 500 peers, a `peerJoined` event triggers 499 outbound Socket.IO messages (one per existing peer).
 
-**Optimization**: fan-out is async (tokio::spawn per message), not blocking. WS backpressure is handled by tokio-tungstenite's internal buffer.
+**Optimization**: fan-out is async (tokio::spawn per message), not blocking. Socket.IO/Engine.IO backpressure and adapter fan-out follow ADR-022 D2.
 
-### 5.2 New WS messages for group mode
+### 5.2 New Socket.IO messages for group mode
 
 ```json
 // Client → Server: request to promote to publisher (webinar → panelist)
@@ -270,7 +270,7 @@ room_state (key: room:{room_id}) → {
   "pipe_router_ids": [],            // non-empty for large-group
   "peers": {
     "p_7q2m": {
-      "sub_id": "u_tenant_admin",   // from JWT
+      "sub_id": "u_tenant_admin",   // from join-ticket claims
       "role": "publisher",           // publisher | audience
       "joined_at": "2026-09-21T10:00:00Z",
       "producers": ["pr_xyz"],
@@ -289,15 +289,17 @@ room_state (key: room:{room_id}) → {
 
 ## 6. E2EE for multi-party
 
-### 6.1 Server-side non-guarantee (unchanged)
+### 6.1 SFU boundary and Temporal key position
 
-The SFU holds **zero L1 key material**. It relays SRTP ciphertext and operates on RTP headers only (`webrtc-sfu.md` §6.1). This section specifies **how clients achieve L1 E2EE** despite the SFU being a multi-party relay.
+The zero-key guarantee is **SFU-scoped**, not a claim that every server component is key-blind. The SFU holds **zero L1 content-frame keys**: after mandatory DTLS-SRTP termination, relayed frame content remains L1 Insertable-Streams ciphertext, so the SFU never receives plaintext frame content. It necessarily sees RTP headers and the inner relayed payload (including the cleartext KID), and it holds DTLS-SRTP/ICE transport keying/state; the signaling control plane holds the TURN L3 platform key. None of those transport/platform capabilities decrypts L1 content frames.
+
+Temporal is deliberately outside that zero-key set. Its trusted pre-session and ratchet key-management activities derive and hold `session_seed`, `K_room`, `K_peer`, and ratchet key material long enough to distribute per-peer encrypted copies. The SFU and Gateway hold none of those L1 content-frame keys. This is the Temporal position required by the group key flow below; ADR-022 D4's zero-key guarantee applies specifically to the SFU.
 
 ### 6.2 Key hierarchy
 
 ```
 L2 tenant key (OpenBao Transit, per-tenant)
-  └─ L1 session seed (derived per session via HKDF)
+  └─ L1 session seed (derived per session via the tenant-scoped HMAC boundary)
        └─ K_room (room key, per-session)
             └─ K_peer[X] (per-peer key, per-session, ratcheted per epoch)
 ```
@@ -305,15 +307,15 @@ L2 tenant key (OpenBao Transit, per-tenant)
 **Derivation chain:**
 
 ```text
-// Step 1: Temporal pre-session workflow derives the L1 session seed
-// Input: tenant L2 Transit key (never leaves Transit), session_id, tenant_id
+// Step 1: Temporal's trusted key-management activity obtains the L1 session seed.
+// The HMAC executes inside the tenant-scoped derivation boundary; raw L2 never leaves Transit.
 session_seed = HMAC-SHA256(
   key = tenant_L2_Transit_key,
   input = "csprng-l1-session-v1" || tenant_id || session_id
 )
 
-// Step 2: Each client derives K_room from the session seed
-// Input: session_seed (distributed to each peer via OPAQUE-derived channel)
+// Step 2: Temporal and each client independently derive K_room from the session seed.
+// The activity holds session_seed; clients receive only their per-peer encrypted session_seed copy.
 K_room = HKDF-SHA256(
   ikm = session_seed,
   salt = room_id,
@@ -321,8 +323,8 @@ K_room = HKDF-SHA256(
   length = 32 bytes
 )
 
-// Step 3: Each peer derives their own per-peer key
-// Input: K_room, peer_id (opaque, known to all peers in room)
+// Step 3: Each peer derives their own per-peer key.
+// Temporal's key-management activity derives the same keys to encrypt distribution copies.
 K_peer[X] = HKDF-SHA256(
   ikm = K_room,
   salt = epoch_bytes,       // 8-byte big-endian epoch counter
@@ -333,22 +335,24 @@ K_peer[X] = HKDF-SHA256(
 
 **Key hierarchy properties:**
 
-- The L2 tenant key never leaves OpenBao Transit (ADR-001 non-unwrap rule).
-- The session seed is **never sent to the SFU** — it's distributed to each peer via the Temporal pre-session workflow, encrypted under each peer's OPAQUE-derived L1 session key.
-- Each peer can derive `K_peer[X]` for any other peer (they know all `peer_id`s via WS `peerJoined` events).
-- The SFU has no path to derive any of these keys.
+- The raw L2 tenant key never leaves OpenBao Transit (ADR-001 non-unwrap rule); the derivation boundary returns only the L1 session seed.
+- Temporal's trusted key-management activities receive and hold `session_seed`, `K_room`, `K_peer`, and ratchet key material. This is explicit and is **not** covered by the SFU-only zero-content-key guarantee.
+- The session seed is **never sent to the SFU** — on Temporal's behalf, the signaling plane distributes an encrypted copy to each peer under that peer's OPAQUE-derived L1 session key.
+- Each peer can derive `K_peer[X]` for any other peer (they know all `peer_id`s via Socket.IO `peerJoined` events).
+- The SFU and Gateway have no path to the L2 key or any L1 content-frame key.
 
 ### 6.3 Key distribution
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
-│ Temporal Pre-Session Workflow (per participant)                  │
+│ Temporal Pre-Session Key-Management Activity (per participant)   │
 │                                                                  │
-│  1. Derives session_seed from L2 Transit key                     │
+│  1. Obtains and holds session_seed from the tenant derivation    │
+│     boundary                                                     │
 │  2. For each peer X in the session:                              │
 │     a. Encrypts session_seed under peer X's L1 session key       │
-│        (OPAQUE-derived, per-peer, already in client JWT)         │
-│     b. Sends to peer X via WS `roomReady` event:                 │
+│        (OPAQUE-derived, per-peer, in the peer's L1 session)      │
+│     b. Signaling plane sends it via Socket.IO `roomReady`:         │
 │        {                                                         │
 │          "type": "roomReady",                                    │
 │          "room_id": "r_9f3k",                                    │
@@ -364,8 +368,8 @@ K_peer[X] = HKDF-SHA256(
 **Why this is secure:**
 
 - The `session_seed_enc` is encrypted under each peer's **individual** L1 session key (derived from their OPAQUE login). An attacker who compromises one peer's L1 key gets only their own copy of `session_seed`, not others'.
-- The SFU relays the WS message but cannot decrypt `session_seed_enc` (it's encrypted under a key the SFU doesn't have).
-- The Temporal workflow encrypts a **different ciphertext** for each peer (same plaintext, different key).
+- The SFU relays the Socket.IO message but cannot decrypt `session_seed_enc` (it's encrypted under a key the SFU doesn't have).
+- Temporal's key-management activity encrypts a **different ciphertext** for each peer (same plaintext, different key).
 
 ### 6.4 Frame-level encryption (Insertable Streams)
 
@@ -409,11 +413,11 @@ Raw frame (I420/RGB)
   → [Render]
 ```
 
-**Why the SFU is fully opaque:**
+**SFU decryption boundary:**
 
-- The SFU sees only SRTP-encrypted RTP packets. The SRTP payload is **double-encrypted**: AES-GCM (L1 E2EE) inside SRTP (DTLS).
-- The SFU rewrites RTP headers (SSRC, seq, timestamp) for relay — it never reads or modifies the SRTP payload.
-- The KID (8 bytes, cleartext) is inside the SRTP payload, not in RTP headers. The SFU cannot read it.
+- The SFU necessarily sees and rewrites RTP headers and terminates DTLS-SRTP; treating transport packets as permanently opaque to the SFU is incorrect.
+- Inside the terminated SRTP payload, the encoded frame remains AES-GCM L1 ciphertext. The 8-byte KID is cleartext within that payload and is therefore visible to the SFU; the current relay need not parse it, but visibility is not confidentiality.
+- Without any L1 content-frame key, the SFU cannot turn the L1 ciphertext into plaintext encoded-frame content. It never receives plaintext frame content.
 
 ### 6.5 Group key ratchet (forward secrecy)
 
@@ -453,11 +457,11 @@ epoch_new = epoch_current + 1
 **Key distribution on ratchet:**
 
 ```text
-SFU detects peer join/leave (WS event or Transport close)
+SFU detects peer join/leave (Socket.IO event or Transport close)
   → SFU emits `peerJoined` / `peerLeft` event to all peers (existing fan-out)
-  → Temporal workflow triggers `RatchetRoomKey` activity
-  → Temporal computes K_room_new for each remaining peer
-  → Temporal sends `roomKeyRatchet` WS event to each peer:
+  → Temporal workflow records the event and triggers `RatchetRoomKey`
+  → Temporal's key-management activity derives and holds K_room_new
+  → The signaling plane sends `roomKeyRatchet` to each peer:
     {
       "type": "roomKeyRatchet",
       "room_id": "r_9f3k",
@@ -476,8 +480,8 @@ SFU detects peer join/leave (WS event or Transport close)
 **Grace period for in-flight frames:**
 
 - On peer join: the new peer receives K_room at the **new** epoch. Old frames (encrypted at old epochs) are not decryptable by the new peer.
-- For 30 seconds after a ratchet, the SFU continues to relay frames at **both** old and new epochs (identified by KID epoch field). Peers decrypt with the epoch-appropriate key.
-- After the grace period, the SFU drops old-epoch frames (peers ACK that they've switched).
+- For 30 seconds after a ratchet, the SFU relays both old- and new-epoch traffic without parsing the KID; clients read the cleartext KID after transport termination and accept both epochs with the epoch-appropriate key.
+- After the grace period, clients reject old-epoch frames after ACKing the switch. The SFU remains unaware of frame content and KID semantics.
 
 ### 6.6 Frame counter and replay protection
 
@@ -531,14 +535,14 @@ The SFU relays data channel bytes verbatim (SCTP passthrough). It does not parse
 
 ### 6.9 SFrame migration (future)
 
-SFrame (RFC 9429) is the IETF standard for group E2EE. The Insertable Streams design migrates to SFrame without changing the SFU:
+SFrame (RFC 9605) is the IETF standard for group E2EE. The Insertable Streams design can migrate to SFrame; that migration MAY add SFU-side metadata parsing, but preserves the zero-L1-content-key / no-plaintext-frame-content boundary, not literal RTP-header-only operation:
 
 ```text
 Insertable Streams (MVP):    SFrame (future):
 [KID: 8 bytes]              [KID: variable][CTR: variable][ciphertext]
 [IV prefix: 4 bytes]        (IV derived from CTR)
 [ciphertext + GCM tag]
-                             SFU reads KID + CTR (cleartext) for routing
+                             SFU MAY parse KID + CTR (cleartext) for routing
 ```
 
 **Why SFrame is better for groups:**
@@ -567,7 +571,7 @@ interface E2EEState {
 class GroupE2EE {
   private state: E2EEState;
 
-  // Called on roomReady WS event
+  // Called on roomReady Socket.IO event
   async initialize(sessionSeed: Uint8Array, roomId: string, peerIds: string[]): Promise<void> {
     this.state.roomKey = await deriveRoomKey(sessionSeed, roomId);
     this.state.epoch = 0;
@@ -576,7 +580,7 @@ class GroupE2EE {
     }
   }
 
-  // Called on roomKeyRatchet WS event
+  // Called on roomKeyRatchet Socket.IO event
   async ratchet(newEpoch: number, reason: string, affectedPeerId?: string): Promise<void> {
     this.state.keyRatchetInProgress = true;
     const newRoomKey = await deriveRatchetedRoomKey(this.state.roomKey, newEpoch, reason, affectedPeerId);
@@ -627,15 +631,15 @@ class GroupE2EE {
 
 ### 6.11 Security properties (group E2EE)
 
-| Property                 | Guarantee                                                                                                                                                         |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Confidentiality**      | Media and data channels are encrypted with per-peer AES-256-GCM keys derived from a room key that never leaves client devices. The SFU sees only SRTP ciphertext. |
-| **Forward secrecy**      | On peer leave or 5-minute tick, the room key ratchets forward. Old key material is zeroized. Frames encrypted with old keys become undecryptable.                 |
-| **Backward secrecy**     | On peer join, the room key ratchets forward. The new peer receives the new key but cannot derive the old key (ratchet is one-way via HKDF).                       |
-| **Integrity**            | AES-256-GCM provides authenticated encryption. Tampered frames fail GCM verification and are dropped.                                                             |
-| **Replay protection**    | Per-frame counter tracked per sender. Frames with counter ≤ max_seen are rejected.                                                                                |
-| **No server key access** | The SFU, Temporal, and Gateway have zero L1 key material. Key derivation happens client-side only.                                                                |
-| **No break-glass**       | No platform key can decrypt L1 session content (ADR-001 non-unwrap rule). Explicit consent is required for any server-side recording.                             |
+| Property                      | Guarantee                                                                                                                                                                                                                                                                                                                                                               |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Confidentiality**           | Media and data channels use per-peer AES-256-GCM keys derived from `K_room`. Temporal's key-management activity derives and holds that key, but neither the SFU nor Gateway holds an L1 content-frame key; after DTLS-SRTP termination the SFU sees the cleartext KID and L1 ciphertext, never plaintext frame content.                                                 |
+| **Forward secrecy**           | On peer leave or 5-minute tick, the room key ratchets forward. Old key material is zeroized. Frames encrypted with old keys become undecryptable.                                                                                                                                                                                                                       |
+| **Backward secrecy**          | On peer join, the room key ratchets forward. The new peer receives the new key but cannot derive the old key (ratchet is one-way via HKDF).                                                                                                                                                                                                                             |
+| **Integrity**                 | AES-256-GCM provides authenticated encryption. Tampered frames fail GCM verification and are dropped.                                                                                                                                                                                                                                                                   |
+| **Replay protection**         | Per-frame counter tracked per sender. Frames with counter ≤ max_seen are rejected.                                                                                                                                                                                                                                                                                      |
+| **No SFU content-key access** | The SFU and Gateway hold zero L1 content-frame keys. Temporal's trusted key-management activities do derive and hold `session_seed`, `K_room`, `K_peer`, and ratchet keys; ADR-022 D4's zero-key guarantee is SFU-scoped, not a Temporal claim. SFU DTLS-SRTP/ICE transport keying and the TURN L3 platform key are separate capabilities and do not decrypt L1 frames. |
+| **No break-glass**            | L3/L4 platform keys cannot derive or decrypt L1 content. Temporal's L1 custody is restricted to the defined key-management/distribution activities, is not a general break-glass right, and server-side recording remains forbidden.                                                                                                                                    |
 
 ### 6.12 Recording consent (multi-party)
 
@@ -656,7 +660,7 @@ The 1-1 session lifecycle (`temporal-workflows.md` §1.6) extends to groups:
 ### 7.1 Pre-session
 
 1. `CreateGroupRoom` — Temporal creates the room (Router, sub-Routers if needed) via `Rtc.CreateRoom`.
-2. **Key distribution** — Temporal pre-session workflow derives `K_room` and distributes `K_peer_X` to each peer out-of-band (via WS `roomReady` event, encrypted under each peer's L1 session key).
+2. **Key distribution** — Temporal's trusted pre-session key-management activity derives and holds `K_room` / `K_peer_X`; the signaling plane sends each peer its encrypted `session_seed` copy in the Socket.IO `roomReady` event, under that peer's L1 session key.
 3. **TURN credential mint** — per-session HMAC credentials for all peers (single set, since all peers are in the same room).
 
 ### 7.2 Active session
@@ -821,7 +825,7 @@ For large-group with `pipeTransport`:
 | Periodic   | Ratchet forward every 5 minutes: `K_room' = HKDF(K_room, "tick" \| epoch)`. Limits exposure window.                                                           |
 | Room close | Destroy all keys (`zeroize`).                                                                                                                                 |
 
-**Key distribution**: `K_room` is distributed to each peer via the Temporal pre-session workflow, encrypted under the peer's L1 session key (OPAQUE-derived). The SFU never sees `K_room`.
+**Key distribution**: Temporal's trusted key-management activity derives and holds `K_room`; the signaling plane distributes each peer's encrypted `session_seed` copy, from which that peer independently derives `K_room`. The SFU and Gateway never receive `K_room` or its descendants.
 
 ### 10.2 Webinar mode — audience isolation
 
@@ -980,7 +984,7 @@ For webinar with >500 audience members, the SFU fan-out can saturate pod egress.
 | Doc                           | Owns                                                                                                     |
 | ----------------------------- | -------------------------------------------------------------------------------------------------------- |
 | This file (`webrtc-group.md`) | Group / multi-party session modes, pipe-to-router topology, group E2EE, Temporal group lifecycle, proto. |
-| `webrtc-sfu.md`               | 1-1 / small-group SFU + signaling, WS contracts, proto, deployment (shared foundation).                  |
+| `webrtc-sfu.md`               | 1-1 / small-group SFU + Socket.IO signaling, proto, deployment (shared foundation).                      |
 | `crypto-layers.md` §1         | L1 E2EE guarantee and non-unwrap rule.                                                                   |
 | `temporal-workflows.md` §1.6  | Pre/post-session lifecycle (extended for groups).                                                        |
 | `security.md`                 | Trust boundaries and disclosure rule.                                                                    |
@@ -988,4 +992,4 @@ For webinar with >500 audience members, the SFU fan-out can saturate pod egress.
 
 ---
 
-_Last updated: 2026-09-21_
+_Last updated: 2026-09-25 (TKT-170 final acceptance-review corrections: SFrame RFC and Socket.IO/D4 mirror alignment)_
