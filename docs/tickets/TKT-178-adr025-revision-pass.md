@@ -2,7 +2,7 @@
 
 - **Type:** docs
 - **Tags:** architecture, security
-- **Status:** draft
+- **Status:** done (13/13 boxes evidenced 2026-09-25; ADR-025 accepted, hash `9ee96577`)
 - **Responsible agent:** architect (revision owner); acceptor: security
 - **Created:** 2026-09-25
 - **Linked sessions:** `docs/sessions/2026-09-25.md`
@@ -41,23 +41,23 @@ Supervisor review 2026-09-25 (`docs/sessions/2026-09-25.md`, `## 2026-09-25T23:1
 
 ## Acceptance criteria
 
-- [ ] R1 — TKT-141 supersession row appended (B2 per-tenant, names what it replaces) + one ADR §1 sentence noting the `a386f54` reversal.
-- [ ] R2 — `memberships`/`invitations` decided NEW (B1 grants stay public) or moved out of the birth inventory to Deferred with owner + expiry.
-- [ ] R3 — B1 first-admin pre-provisioning invite home stated (platform-global pending location, consumed at accept, never a `users` row, outside anchor schema-test).
-- [ ] R4 — "No migration" scoped to greenfield journey + brownfield split given owner (backend-lead slice) + ADR-017 §7 fresh-`sub` citation.
-- [ ] R5 — Provisional entry in Decision §7 or Deferred-OPEN with DRI/acceptor; ephemeral store class defined; anonymous-vs-OTP precedence vs TKT-051 reconciled; ceiling negative-test hook added; TKT-141 reasoning row appended.
-- [ ] R6 — ADR:105 moved to Decision §4; Deferred heading holds OPEN items only.
-- [ ] R7 — A-narrow reconciliation sentence (centralized resolution under tenant-local `sub`s; tenancy server-derived, never client-presented).
-- [ ] R8 — Membership-link OPEN item carries acceptance constraints (§2 unlinkability, no shared credential/`sub`, generic errors).
-- [ ] R9 — Crypto ownership named: security DRI + acceptor + evidence for OPAQUE re-scoping and blind-index tag confirmation.
-- [ ] R10 — Correlator promoted to normative rule or OPEN-with-owner-and-expiry (leaning retired).
-- [ ] B1 — Explicit audit-actor paragraph (tenant-local ref only; never read/join `public.users`/global `sub`; opaque `tid`; `signer_kid` routing-only; TKT-150 negatives required).
-- [ ] B2 — Correlator principle ruled in-ADR (no persisted/logged cross-tenant correlator; per-tenant + dual-control + self-logged support); tooling only deferred. (May close jointly with R10; record both boxes with the shared evidence.)
-- [ ] Promotion complete: frozen blob re-pinned at TKT-141:9, `pending` → `in-review` → `accepted`, hash recorded at TKT-141:65, indexes mirrored.
+- [x] R1 — TKT-141 supersession row appended (B2 per-tenant, names what it replaces) + one ADR §1 sentence noting the `a386f54` reversal.
+- [x] R2 — `memberships`/`invitations` decided NEW (B1 grants stay public) or moved out of the birth inventory to Deferred with owner + expiry.
+- [x] R3 — B1 first-admin pre-provisioning invite home stated (platform-global pending location, consumed at accept, never a `users` row, outside anchor schema-test).
+- [x] R4 — "No migration" scoped to greenfield journey + brownfield split given owner (backend-lead slice) + ADR-017 §7 fresh-`sub` citation.
+- [x] R5 — Provisional entry in Decision §7 or Deferred-OPEN with DRI/acceptor; ephemeral store class defined; anonymous-vs-OTP precedence vs TKT-051 reconciled; ceiling negative-test hook added; TKT-141 reasoning row appended.
+- [x] R6 — ADR:105 moved to Decision §4; Deferred heading holds OPEN items only.
+- [x] R7 — A-narrow reconciliation sentence (centralized resolution under tenant-local `sub`s; tenancy server-derived, never client-presented).
+- [x] R8 — Membership-link OPEN item carries acceptance constraints (§2 unlinkability, no shared credential/`sub`, generic errors).
+- [x] R9 — Crypto ownership named: security DRI + acceptor + evidence for OPAQUE re-scoping and blind-index tag confirmation.
+- [x] R10 — Correlator promoted to normative rule or OPEN-with-owner-and-expiry (leaning retired).
+- [x] B1 — Explicit audit-actor paragraph (tenant-local ref only; never read/join `public.users`/global `sub`; opaque `tid`; `signer_kid` routing-only; TKT-150 negatives required).
+- [x] B2 — Correlator principle ruled in-ADR (no persisted/logged cross-tenant correlator; per-tenant + dual-control + self-logged support); tooling only deferred. (May close jointly with R10; record both boxes with the shared evidence.)
+- [x] Promotion complete: frozen blob re-pinned at TKT-141:9, `pending` → `in-review` → `accepted`, hash recorded at TKT-141:65, indexes mirrored.
 
 ## Verification
 
-Not yet run (draft; no edits).
+Evidence date: 2026-09-25. Architect hunks verified per-box by security acceptor against primary text with line cites (verdict ACCEPT, no REJECT defects; sign-off statement in session `## 2026-09-25T23:15:14+08:00` thread). Promotion: frozen blob `9ee9657787bd6dc9b0cd0b7a61311194c5b99586`, re-pinned at TKT-141:9, ADR `draft`→`accepted`, hash at TKT-141:65 (AC1 checked), indexes mirrored. `git diff --check` clean on all touched files.
 
 ## Risks / open questions
 
