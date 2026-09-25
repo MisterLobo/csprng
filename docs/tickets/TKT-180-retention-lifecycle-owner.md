@@ -2,8 +2,8 @@
 
 - **Type:** feature
 - **Tags:** backend, database
-- **Status:** draft
-- **Responsible agent:** backend-lead (owner TBD at open)
+- **Status:** open (owner pro tem backend-lead; first decision row confirms or replaces)
+- **Responsible agent:** backend-lead (owner pro tem — confirm at first row)
 - **Created:** 2026-09-26
 - **Linked sessions:** `docs/sessions/2026-09-26.md`
 - **Required by:** ADR-001 exception (c) conditions (ADR-001:169-170) and ADR-026 §11 retention item — ADR-026 acceptance is conditional on this ticket existing with its interim recorded
@@ -38,9 +38,10 @@ ADR-001 accepted exception (c) (per-booking wrapped ephemeral consumer privkey e
 
 ## Decision log (reasoning required)
 
-| Date       | Decision                                                          | Reasoning                                                                                                                               | Alternatives rejected (and why)                                                                                               |
-| ---------- | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| 2026-09-26 | Cut as the ADR-001(c) condition ticket; interim first, full after | Acceptance of ADR-026 is gated on existence + interim, not on full build — interim unblocks the ADR while the deleter is built properly | Block ADR-026 on full lifecycle build (rejected: serialises acceptance behind the largest slice; interim bounds the risk now) |
+| Date       | Decision                                                                     | Reasoning                                                                                                                               | Alternatives rejected (and why)                                                                                               |
+| ---------- | ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| 2026-09-26 | Cut as the ADR-001(c) condition ticket; interim first, full after            | Acceptance of ADR-026 is gated on existence + interim, not on full build — interim unblocks the ADR while the deleter is built properly | Block ADR-026 on full lifecycle build (rejected: serialises acceptance behind the largest slice; interim bounds the risk now) |
+| 2026-09-26 | Open with backend-lead owner pro tem (user); confirm-or-replace at first row | Ticket needs an owner to start but naming one is itself the open-gate decision — pro tem unblocks with an explicit confirmation hook    | Leave draft until a permanent owner volunteers (rejected: ownerlessness is exactly what this ticket was cut to end)           |
 
 ## Acceptance criteria
 
