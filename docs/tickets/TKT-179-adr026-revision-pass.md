@@ -1,0 +1,57 @@
+# Ticket: ADR-026 revision pass (§11 items, one-by-one)
+
+- **Type:** docs
+- **Tags:** architecture, security
+- **Status:** draft
+- **Responsible agent:** architect (revision owner); acceptor: security
+- **Created:** 2026-09-26
+- **Linked sessions:** `docs/sessions/2026-09-26.md`
+- **ADR:** `docs/adr/ADR-026-recording-key-hierarchy.md` (draft; prior REVISE-AND-RESUBMIT closed the 5 crypto blockers)
+- **Related:** ADR-001 (E2EE scope + exception (c) conditions), TKT-125 (booking DHKE instance; blocked pre-Phase-1 on this acceptance), TKT-180 (retention/lifecycle owner — condition of exception (c))
+
+## Goal
+
+ADR-026 advances `draft` → `accepted` with every §11 deferred item carrying a ticket number and owner, so nothing deferred dies silently — one item at a time, each with its own evidence.
+
+## Background / context
+
+A prior review closed the 5 crypto blockers (recDEK HKDF verified against RFC 5869 §3.3, AAD transplant closure, bounded-FS wording, consent-as-distribution-gating, 1-1 scope with `DHKE-Combine` forbidden). What remains is tracking shell: all 6 §11 items name zero ticket numbers, and acceptance is the user's call. Pattern mirrors TKT-178 (ADR-025 pass, 13 boxes, `done`).
+
+## Scope
+
+- In scope: the checklist below (6 §11 homes + promotion). Each item closes independently with quoted evidence.
+- Out of scope / non-goals:
+  - Re-litigating closed crypto (HKDF, AAD, FS bound, consent gating, 1-1 scope).
+  - Retention/lifecycle build itself (TKT-180 owns it; this ticket only requires its existence + interim).
+  - Implementation slices (stay HELD until acceptance).
+
+## Plan
+
+1. architect: give every §11 item a ticket number + owner (existing or newly cut), recorded in-text.
+2. Freeze + re-pin + `pending` → `in-review` → `accepted` with hash recorded (TKT-178 precedent).
+3. security: dated sign-off with reasoning; acceptor per plan.
+
+## Decision log (reasoning required)
+
+| Date       | Decision                                               | Reasoning                                                                                                    | Alternatives rejected (and why)                                                |
+| ---------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| 2026-09-26 | Cut as one checklist ticket, items closable one-by-one | Same shape as TKT-178: one ADR, one acceptor, one freeze — splitting multiplies ceremony without parallelism | Phase children per item (rejected: single acceptance gate, no parallel owners) |
+
+## Acceptance criteria
+
+- [ ] §11 KDF/AEAD finals carry a ticket number + owner (crypto-layers §7 values-open pattern cited).
+- [ ] §11 pairwise-or-MLS follow-on carries a ticket number + owner with §8 properties referenced.
+- [ ] §11 rotation ceremony carries a ticket number + owner (auth-change/compromise + per-tenant re-enrollment interaction).
+- [ ] §11 destruction timing carries a ticket number + owner within §4 retention bounds.
+- [ ] §11 retention/deletion owner points at TKT-180 (exists, interim recorded) — not a dangling pointer.
+- [ ] §11 multi-party semantics + L1+L2 opt-in + transcription artifact carry ticket numbers + owners.
+- [ ] Promotion complete: frozen blob re-pinned, `pending` → `in-review` → `accepted`, hash + acceptor + date recorded, indexes mirrored.
+
+## Verification
+
+Not yet run (draft; no edits).
+
+## Risks / open questions
+
+- `verify` carries from prior review: acceptor quorum, blind-index tag proof, shared-row scan — if still open, they ride as residuals, not blockers, unless security rules otherwise.
+- Reviewers may add findings in `in-review`; new rows append here, never rewrite closed boxes without supersession note.
