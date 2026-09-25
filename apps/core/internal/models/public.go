@@ -95,6 +95,7 @@ func PublicModels() []any {
 		(*OpaqueRecord)(nil),
 		(*PlatformAuditLog)(nil),
 		(*B1AuditEvent)(nil),
+		(*IdempotencyRecordBun)(nil), // TKT-084 model, TKT-176 registration: AutoMigrate must create public.idempotency_records.
 	}
 }
 

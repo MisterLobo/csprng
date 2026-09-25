@@ -85,7 +85,22 @@ func TestBunAdapterIntegration(t *testing.T) {
 		t.Errorf("ListByTenant result: %v", invList)
 	}
 
-	// 5. Idempotency store basic
+	// 5. Idempotency store basic (self-sufficient: ensure the table
+	// exists per 000007 shape instead of assuming dev-DB state —
+	// TKT-176: AutoMigrate-managed DBs never created it).
+	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS public.idempotency_records (
+  op VARCHAR(255) NOT NULL,
+  key VARCHAR(255) NOT NULL,
+  status INTEGER NOT NULL,
+  body BYTEA NOT NULL,
+  created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (op, key)
+)`); err != nil {
+		t.Fatalf("ensure public.idempotency_records: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_idempotency_op_key ON public.idempotency_records(op, key)`); err != nil {
+		t.Fatalf("ensure idx_idempotency_op_key: %v", err)
+	}
 	rec := &IdempotentRecord{
 		Op: "create_tenant", Key: "test-key-" + testTenantID.String()[:8],
 		Status: 201, Body: []byte(`{"id":"test"}`),
