@@ -169,50 +169,61 @@ func TestB1AdminMappingRoundTrip(t *testing.T) {
 // TestUserMappingRoundTrip pins the nullable-string convention:
 // nil DTO pointers map to "" in the domain (consumers never
 // nil-check) and "" maps back to nil (nullzero columns never
-// store empty strings).
+// store empty strings). Slice 0 anchor reconciliation (TKT-141):
+// the anchor holds routing + SMTP keying only, so Email and
+// DisplayName have no column in either direction — a populated
+// domain Email is dropped by userFromDomain (the Bun write path
+// never routes through it; S2 re-scopes enrollment/login).
 func TestUserMappingRoundTrip(t *testing.T) {
 	// Nil-pointer DTO → empty-string domain.
 	bare := models.User{ID: uuid.New()}
 	got := userToDomain(bare)
-	if got.Email != "" || got.DisplayName != "" {
-		t.Errorf("nil pointers: got email=%q display=%q, want both empty", got.Email, got.DisplayName)
+	if got.EmailLookup != "" || got.EncryptedEmail != "" {
+		t.Errorf("nil pointers: got lookup=%q enc=%q, want both empty", got.EmailLookup, got.EncryptedEmail)
 	}
 
 	// Empty-string domain → nil-pointer DTO.
 	back := userFromDomain(User{ID: bare.ID})
-	if back.Email != nil || back.DisplayName != nil {
+	if back.EmailLookup != nil || len(back.EncryptedEmail) != 0 {
 		t.Errorf("empty strings: want nil pointers, got %+v", back)
 	}
 
-	// Populated values survive both directions.
-	email := "alice@example.com"
-	name := "Alice"
+	// Populated anchor columns survive both directions.
+	lookup := "tag-alice"
+	cipher := "ct-alice"
 	full := models.User{
-		ID:          uuid.New(),
-		Email:       &email,
-		DisplayName: &name,
-		CreatedAt:   time.Now().UTC().Truncate(time.Microsecond),
-		UpdatedAt:   time.Now().UTC().Truncate(time.Microsecond),
+		ID:             uuid.New(),
+		EmailLookup:    &lookup,
+		EncryptedEmail: []byte(cipher),
+		CreatedAt:      time.Now().UTC().Truncate(time.Microsecond),
+		UpdatedAt:      time.Now().UTC().Truncate(time.Microsecond),
 	}
 	want := User{
-		ID:          full.ID,
-		Email:       email,
-		DisplayName: name,
-		CreatedAt:   full.CreatedAt,
-		UpdatedAt:   full.UpdatedAt,
+		ID:             full.ID,
+		EmailLookup:    lookup,
+		EncryptedEmail: cipher,
+		CreatedAt:      full.CreatedAt,
+		UpdatedAt:      full.UpdatedAt,
 	}
 	if got := userToDomain(full); !reflect.DeepEqual(got, want) {
 		t.Errorf("userToDomain mismatch:\n got %+v\nwant %+v", got, want)
 	}
 	dto := userFromDomain(want)
-	if dto.Email == nil || *dto.Email != email {
-		t.Errorf("userFromDomain email = %v, want %q", dto.Email, email)
+	if dto.EmailLookup == nil || *dto.EmailLookup != lookup {
+		t.Errorf("userFromDomain lookup = %v, want %q", dto.EmailLookup, lookup)
 	}
-	if dto.DisplayName == nil || *dto.DisplayName != name {
-		t.Errorf("userFromDomain display = %v, want %q", dto.DisplayName, name)
+	if string(dto.EncryptedEmail) != cipher {
+		t.Errorf("userFromDomain enc = %q, want %q", dto.EncryptedEmail, cipher)
 	}
 	if dto2, err := roundTripUser(want); err != nil || !reflect.DeepEqual(dto2, want) {
 		t.Errorf("user round-trip mismatch: got %+v err=%v, want %+v", dto2, err, want)
+	}
+
+	// Anchor drop pin: a domain Email has no column — it is
+	// dropped, never persisted (S2 owns the re-scope).
+	dropped := userFromDomain(User{ID: uuid.New(), Email: "alice@example.com"})
+	if userToDomain(dropped).Email != "" {
+		t.Errorf("domain email must not survive the anchor mapping, got %+v", dropped)
 	}
 }
 

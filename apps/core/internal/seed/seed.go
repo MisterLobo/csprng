@@ -23,6 +23,9 @@
 //   - users.email_lookup HMAC tags or users.encrypted_email ciphertext
 //     (Transit-derived; left NULL so the backfill converges them, and
 //     NULL tags never match per the blind-index read path),
+//   - users.email plaintext or users.display_name (Slice 0 anchor
+//     reconciliation, TKT-141: the anchor holds routing + SMTP
+//     keying only; profile names live tenant-side),
 //   - membership granted_by actors (NULL bootstrap-style, mirroring the
 //     bootstrap precedent — a dev seeder claims no granter).
 package seed
@@ -385,15 +388,20 @@ func GeneratePlan(slug string, tenantID uuid.UUID, count int, seedVal int64) (*P
 			return nil, fmt.Errorf("seed: generated unknown role %q: %w", role, err)
 		}
 
-		email := EmailForIndex(slug, i)
-		display := f.FirstName() + " " + f.LastName()
+		// Slice 0 anchor reconciliation (TKT-141): the plan no
+		// longer carries email/display_name onto models.User —
+		// the anchor holds routing + SMTP keying only, and the
+		// sealer-derived columns (email_lookup, encrypted_email)
+		// stay NULL for the backfill to converge, per the
+		// package doc. The synthetic email scheme
+		// (EmailForIndex) is retained for operator tooling and
+		// future lanes; it simply has no anchor column to land
+		// on in this slice.
 		ts := seedBaseTime.Add(time.Duration(i) * time.Minute)
 		user := models.User{
-			ID:          userID,
-			Email:       &email,
-			DisplayName: &display,
-			CreatedAt:   ts,
-			UpdatedAt:   ts,
+			ID:        userID,
+			CreatedAt: ts,
+			UpdatedAt: ts,
 		}
 		plan.Users = append(plan.Users, user)
 		plan.Memberships = append(plan.Memberships, models.Membership{

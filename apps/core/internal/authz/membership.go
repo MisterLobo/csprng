@@ -64,12 +64,18 @@ import (
 // the row exists so membership FKs and audit logging have a
 // stable home. Phase 2 (Keycloak) will populate this row on first
 // login.
+// Slice 0 anchor reconciliation (TKT-141): DisplayName was removed
+// here, not remapped. There is no tenant profile table yet (S1
+// builds it), so remapping would point at a home that does not
+// exist; and the anchor guard forbids profile columns on
+// public.users, so DisplayName has no read source left. Keeping a
+// permanently-empty field would lie to consumers — deletion is the
+// honest shape until S1 lands the tenant-side home.
 type User struct {
 	ID             uuid.UUID
 	Email          string
 	EmailLookup    string // TKT-127 blind index tag (HMAC of the folded email); "" pre-dual-write
 	EncryptedEmail string // TKT-128 L3 AES-GCM ciphertext; "" pre-dual-write
-	DisplayName    string
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 }

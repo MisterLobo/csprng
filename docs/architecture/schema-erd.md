@@ -48,7 +48,6 @@ erDiagram
         UUID id PK
         TEXT email_lookup "NN, partial-unique"
         BYTEA encrypted_email "NN"
-        TEXT display_name
         TIMESTAMPTZ created_at "NN"
         TIMESTAMPTZ updated_at "NN"
     }

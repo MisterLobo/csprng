@@ -44,7 +44,7 @@ const (
 	// (mirrors selectUserIDByEmailSQL); NULL tags never match, so
 	// tag-less rows are excluded by construction.
 	selectUserByFoldedEmailSQL = `
-SELECT id, email_lookup, encrypted_email, display_name, created_at, updated_at
+SELECT id, email_lookup, encrypted_email, created_at, updated_at
 FROM public.users
 WHERE email_lookup = ?
 `

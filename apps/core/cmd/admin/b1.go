@@ -14,8 +14,11 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
+	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/config"
+	"github.com/csprng/core/internal/openbao"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -37,9 +40,11 @@ func newB1Cmd() *cobra.Command {
 		Short: "Grant B1 platform admin to a user",
 		Long: `Grant B1 platform admin to a user (operator-only, DB-direct).
 
-Upserts public.users on the email UNIQUE index (re-running with the same
-email returns the existing row — idempotent, never duplicates) and inserts
-or revives the public.b1_admins row:
+Seals the --email through the TKT-127 blind index (folded, then
+HMAC tag) and the TKT-128 L3 ciphertext, then upserts public.users
+on the email_lookup UNIQUE index (re-running with the same email
+returns the existing row — idempotent, never duplicates) and
+inserts or revives the public.b1_admins row:
 
   created        no b1_admins row existed — a fresh grant was inserted
   already-active an active (non-revoked) row already exists — no-op success
@@ -60,10 +65,9 @@ Examples:
   admin b1 grant --email alice@example.com --granted-by <root-user-id>`,
 		Run: runAdminB1Grant,
 	}
-	grantCmd.Flags().String("email", "", "User email (upsert key on the users email UNIQUE index)")
+	grantCmd.Flags().String("email", "", "User email (folded, then sealed to the users email_lookup blind index)")
 	grantCmd.Flags().String("user-id", "", "User id for the users insert when the email is new (UUID; rejected if the email already belongs to a different id)")
 	grantCmd.Flags().String("granted-by", "", "Granter user id (UUID of an active b1 admin; omit only for the root bootstrap on an empty table)")
-	grantCmd.Flags().String("display-name", "", "Display name for the users insert when the email is new (ignored when the user already exists)")
 	b1Cmd.AddCommand(grantCmd)
 	return b1Cmd
 }
@@ -72,7 +76,23 @@ func runAdminB1Grant(cmd *cobra.Command, args []string) {
 	email, _ := cmd.Flags().GetString("email")
 	userID, _ := cmd.Flags().GetString("user-id")
 	grantedBy, _ := cmd.Flags().GetString("granted-by")
-	displayName, _ := cmd.Flags().GetString("display-name")
+
+	// Slice 0 anchor reconciliation (TKT-141): public.users holds no
+	// plaintext email (000014 dropped it), so the grant seals the
+	// email to its blind-index tag + L3 ciphertext before touching
+	// the DB. An operator tool fails LOUD here (exit before dial),
+	// never soft-warns like the server's dual-write posture — a
+	// half-sealed grant must not exist.
+	blind, err := openbao.NewBlindIndexService()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "b1 grant: blind-index service unavailable: %v\n", err)
+		os.Exit(1)
+	}
+	enc, err := newB1EmailEncryptor()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "b1 grant: email encryptor unavailable: %v\n", err)
+		os.Exit(1)
+	}
 
 	ctx := context.Background()
 	url := config.GetEnv("DATABASE_URL", "postgres://csprng:csprng@postgresql.csprng.svc:5432/csprng")
@@ -85,11 +105,10 @@ func runAdminB1Grant(cmd *cobra.Command, args []string) {
 	defer conn.Close(ctx)
 
 	res, err := grantB1Admin(ctx, conn, b1GrantOptions{
-		Email:       email,
-		UserID:      userID,
-		GrantedBy:   grantedBy,
-		DisplayName: displayName,
-	})
+		Email:     email,
+		UserID:    userID,
+		GrantedBy: grantedBy,
+	}, blind, enc)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "b1 grant failed: %v\n", err)
 		os.Exit(1)
@@ -116,14 +135,20 @@ type b1DB interface {
 
 // Query shapes, shared between grantB1Admin and the test fake so the fake
 // dispatches on exact constants rather than brittle string matching.
+//
+// Slice 0 anchor reconciliation (TKT-141): the stale `SELECT
+// id::text, email ... WHERE email = $1` read a column 000014
+// dropped, and the insert wrote `email` + `display_name` columns
+// that no longer exist. Both now go through the sealed anchor
+// (email_lookup tag + encrypted_email ciphertext).
 const (
-	b1QUserByEmail = `SELECT id::text, email FROM public.users WHERE email = $1`
-	b1QUserInsert  = `INSERT INTO public.users (id, email, display_name) VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3) RETURNING id::text`
-	b1QAdminCount  = `SELECT COUNT(*) FROM public.b1_admins`
-	b1QAdminByUser = `SELECT granted_by::text, revoked_at FROM public.b1_admins WHERE user_id = $1::uuid`
-	b1QGranterLive = `SELECT 1 FROM public.b1_admins WHERE user_id = $1::uuid AND revoked_at IS NULL`
-	b1QAdminInsert = `INSERT INTO public.b1_admins (user_id, granted_at, granted_by) VALUES ($1::uuid, NOW(), $2::uuid)`
-	b1QAdminRevive = `UPDATE public.b1_admins SET revoked_at = NULL, revoked_by = NULL, granted_by = $2::uuid, granted_at = NOW() WHERE user_id = $1::uuid`
+	b1QUserByLookup = `SELECT id::text FROM public.users WHERE email_lookup = $1`
+	b1QUserInsert   = `INSERT INTO public.users (id, email_lookup, encrypted_email) VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3) RETURNING id::text`
+	b1QAdminCount   = `SELECT COUNT(*) FROM public.b1_admins`
+	b1QAdminByUser  = `SELECT granted_by::text, revoked_at FROM public.b1_admins WHERE user_id = $1::uuid`
+	b1QGranterLive  = `SELECT 1 FROM public.b1_admins WHERE user_id = $1::uuid AND revoked_at IS NULL`
+	b1QAdminInsert  = `INSERT INTO public.b1_admins (user_id, granted_at, granted_by) VALUES ($1::uuid, NOW(), $2::uuid)`
+	b1QAdminRevive  = `UPDATE public.b1_admins SET revoked_at = NULL, revoked_by = NULL, granted_by = $2::uuid, granted_at = NOW() WHERE user_id = $1::uuid`
 )
 
 // Grant statuses printed by the CLI.
@@ -133,13 +158,14 @@ const (
 	b1StatusRevived       = "revived"
 )
 
-// b1GrantOptions carries the --email/--user-id/--granted-by/--display-name
-// flag values into grantB1Admin.
+// b1GrantOptions carries the --email/--user-id/--granted-by flag
+// values into grantB1Admin. Slice 0 (TKT-141) dropped
+// --display-name: profile names live tenant-side, never on the
+// shared anchor.
 type b1GrantOptions struct {
-	Email       string
-	UserID      string
-	GrantedBy   string
-	DisplayName string
+	Email     string
+	UserID    string
+	GrantedBy string
 }
 
 // b1GrantResult is what the CLI prints: the granted user id, the granter
@@ -150,16 +176,56 @@ type b1GrantResult struct {
 	Status    string
 }
 
-// grantB1Admin upserts the users row on email and creates (or revives) the
-// b1_admins grant, enforcing the single-root policy. It never prints and
-// never touches credentials — there are none on this path.
-func grantB1Admin(ctx context.Context, db b1DB, opts b1GrantOptions) (b1GrantResult, error) {
-	email := strings.TrimSpace(opts.Email)
+// b1TransitEncryptor adapts the OpenBao Transit client to the
+// authz.EmailEncryptor seam (server/enrollment_wiring.go's impl is
+// unexported there, so the operator CLI carries its own thin
+// adapter over the same client).
+type b1TransitEncryptor struct {
+	client *openbao.TransitClient
+}
+
+// EncryptEmail seals the folded email to L3 AES-GCM ciphertext via
+// the pii-email Transit key.
+func (e *b1TransitEncryptor) EncryptEmail(_ context.Context, email string) (string, error) {
+	if e == nil || e.client == nil {
+		return "", fmt.Errorf("b1 grant: email encryptor has no Transit client")
+	}
+	return e.client.EncryptEmail([]byte(email))
+}
+
+// newB1EmailEncryptor builds the production L3 email encryptor from
+// the standard OpenBao env (same posture as the server wiring).
+// Unlike the server's soft-warn fallback, construction failure is a
+// hard error: the grant cannot seal its users row without it, and
+// an operator tool must refuse rather than write a tagless row.
+func newB1EmailEncryptor() (authz.EmailEncryptor, error) {
+	cfg := openbao.TransitClientConfig{
+		Addr:       strings.TrimSpace(config.GetEnv("OPENBAO_ADDR", "")),
+		Token:      strings.TrimSpace(config.GetEnv("OPENBAO_TOKEN", "")),
+		CACertPath: strings.TrimSpace(config.GetEnv("OPENBAO_CACERT", "")),
+		Timeout:    10 * time.Second,
+	}
+	client, err := openbao.NewTransitClient(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("build Transit client: %w", err)
+	}
+	return &b1TransitEncryptor{client: client}, nil
+}
+
+// grantB1Admin seals the --email to its anchor form (folded, then
+// blind-index tag + L3 ciphertext), upserts the users row on the
+// email_lookup UNIQUE index, and creates (or revives) the
+// b1_admins grant, enforcing the single-root policy. It never
+// prints and never touches credentials — there are none on this
+// path. A nil blind/enc fails closed before any query: post-000014
+// the users row cannot be keyed or written without its seal.
+func grantB1Admin(ctx context.Context, db b1DB, opts b1GrantOptions, blind authz.BlindIndexer, enc authz.EmailEncryptor) (b1GrantResult, error) {
+	email := authz.NormalizeEmail(opts.Email)
 	if email == "" {
 		return b1GrantResult{}, fmt.Errorf("b1 grant: --email is required")
 	}
 	if !strings.Contains(email, "@") {
-		return b1GrantResult{}, fmt.Errorf("b1 grant: invalid --email %q: must contain \"@\"", email)
+		return b1GrantResult{}, fmt.Errorf("b1 grant: invalid --email %q: must contain \"@\"", opts.Email)
 	}
 
 	userID := strings.TrimSpace(opts.UserID)
@@ -179,12 +245,27 @@ func grantB1Admin(ctx context.Context, db b1DB, opts b1GrantOptions) (b1GrantRes
 		grantedBy = gid.String()
 	}
 
-	// 1. Resolve the user: existing email wins; --user-id is only the id
-	// for the insert when the email is new. A clash between the existing
-	// row id and the passed id errors loudly — never silently merges.
+	// 1. Seal the email, then resolve the user: an existing sealed
+	// row wins; --user-id is only the id for the insert when the
+	// email is new. A clash between the existing row id and the
+	// passed id errors loudly — never silently merges.
+	//
+	// Fold-then-seal (not raw): the production read path folds
+	// before tagging, so the grant converges on the same row
+	// enrollment wrote. Pre-000014 rows keyed by raw-case email
+	// are plaintext history, not lookup keys.
+	if blind == nil || enc == nil {
+		return b1GrantResult{}, fmt.Errorf("b1 grant: blind-index sealer unavailable (refusing tagless users write)")
+	}
+	tag, err := blind.BlindIndexEmailLookup(ctx, email)
+	if err != nil {
+		return b1GrantResult{}, fmt.Errorf("b1 grant: seal email to blind index: %w", err)
+	}
+	if tag == "" {
+		return b1GrantResult{}, fmt.Errorf("b1 grant: blind index returned an empty tag (fail-closed)")
+	}
 	var resolvedID string
-	var existingEmail string
-	err := db.QueryRow(ctx, b1QUserByEmail, email).Scan(&resolvedID, &existingEmail)
+	err = db.QueryRow(ctx, b1QUserByLookup, tag).Scan(&resolvedID)
 	switch {
 	case err == nil:
 		if userID != "" && !strings.EqualFold(resolvedID, userID) {
@@ -194,15 +275,18 @@ func grantB1Admin(ctx context.Context, db b1DB, opts b1GrantOptions) (b1GrantRes
 			)
 		}
 	case errors.Is(err, pgx.ErrNoRows):
+		ciphertext, err := enc.EncryptEmail(ctx, email)
+		if err != nil {
+			return b1GrantResult{}, fmt.Errorf("b1 grant: seal email to ciphertext: %w", err)
+		}
+		if ciphertext == "" {
+			return b1GrantResult{}, fmt.Errorf("b1 grant: encryptor returned empty ciphertext (fail-closed)")
+		}
 		var idArg any
 		if userID != "" {
 			idArg = userID
 		}
-		var nameArg any
-		if strings.TrimSpace(opts.DisplayName) != "" {
-			nameArg = strings.TrimSpace(opts.DisplayName)
-		}
-		if err := db.QueryRow(ctx, b1QUserInsert, idArg, email, nameArg).Scan(&resolvedID); err != nil {
+		if err := db.QueryRow(ctx, b1QUserInsert, idArg, tag, ciphertext).Scan(&resolvedID); err != nil {
 			return b1GrantResult{}, fmt.Errorf("b1 grant: insert user %q: %w", email, err)
 		}
 	default:

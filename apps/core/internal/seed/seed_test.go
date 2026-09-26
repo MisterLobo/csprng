@@ -77,11 +77,11 @@ func (f *fakeStore) noteInsert(n int) {
 
 func (f *fakeStore) InsertUsers(_ context.Context, users []models.User) error {
 	for _, u := range users {
-		if u.Email == nil {
-			return errFake("user missing email")
+		if u.ID == uuid.Nil {
+			return errFake("user missing id")
 		}
-		if _, dup := f.users[*u.Email]; !dup {
-			f.users[*u.Email] = u
+		if _, dup := f.users[u.ID.String()]; !dup {
+			f.users[u.ID.String()] = u
 		}
 	}
 	f.noteInsert(len(users))
@@ -285,13 +285,13 @@ func TestGeneratePlanGraphWiring(t *testing.T) {
 	}
 	seen := map[string]struct{}{}
 	for _, u := range big.Users {
-		if u.Email == nil || *u.Email == "" {
-			t.Fatal("user missing email")
+		if u.ID == uuid.Nil {
+			t.Fatal("user missing id")
 		}
-		if _, dup := seen["e:"+*u.Email]; dup {
-			t.Fatalf("duplicate email %q", *u.Email)
+		if _, dup := seen["u:"+u.ID.String()]; dup {
+			t.Fatalf("duplicate user id %q", u.ID)
 		}
-		seen["e:"+*u.Email] = struct{}{}
+		seen["u:"+u.ID.String()] = struct{}{}
 	}
 	for _, p := range big.Providers {
 		if _, dup := seen["p:"+p.Slug]; dup {
@@ -321,14 +321,8 @@ func TestGeneratedPIIIsSynthetic(t *testing.T) {
 		t.Fatalf("GeneratePlan: %v", err)
 	}
 	for _, u := range plan.Users {
-		if u.Email == nil {
-			t.Fatal("user missing email")
-		}
-		if !strings.HasSuffix(*u.Email, "@"+SeedEmailDomain) {
-			t.Fatalf("email %q is not clearly synthetic", *u.Email)
-		}
-		if !strings.HasPrefix(*u.Email, SeedEmailPrefix+"acme-") {
-			t.Fatalf("email %q does not carry the slug-scoped seed prefix", *u.Email)
+		if u.ID == uuid.Nil {
+			t.Fatal("user missing id")
 		}
 		if u.EmailLookup != nil || len(u.EncryptedEmail) != 0 {
 			t.Fatal("seeder must never fabricate blind-index tags or ciphertext")

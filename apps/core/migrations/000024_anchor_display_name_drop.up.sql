@@ -1,0 +1,35 @@
+-- 000024_anchor_display_name_drop — TKT-141 Slice 0 anchor reconciliation.
+--
+-- WHY: the shared anchor (public.users) holds routing + SMTP keying
+-- ONLY. The `display_name` profile column (born 000003, never
+-- dropped) is guard-forbidden on the anchor — profile names live
+-- tenant-side (S1 builds those tables). Dropping it here closes the
+-- profile-accretion hole the anchor guard (models/anchor_test.go,
+-- same commit) now pins. The plaintext `email` column is NOT
+-- resurrected: 000014 dropped it and the Bun model no longer
+-- declares it (the machine diff below contains no ADD COLUMN email
+-- — verified, not assumed).
+--
+-- GENERATION (migration-policy §1 Go-first chain): transcribed from
+-- Bun AutoMigrator output rendered against the Slice-0
+-- models.User struct (id, email_lookup, encrypted_email,
+-- created_at, updated_at) on 2026-09-26. The `migrate` binary has
+-- no `diff` subcommand, so the diff ran via AutoMigrator against a
+-- scratch database carrying the pre-Slice-0 users shape
+-- (post-000014 + display_name, no email column) with ONLY
+-- (*models.User)(nil) registered — isolating the users diff from
+-- every other public model. Machine output (verbatim):
+--   up:   ALTER TABLE "public"."users" DROP COLUMN "display_name";
+--   down: ALTER TABLE "public"."users" ADD COLUMN "display_name" text;
+-- OMITTED from the machine output: an accompanying ALTER COLUMN
+-- email_lookup SET DATA TYPE varchar line — a TEXT↔varchar
+-- rendering artifact of the pre-existing model/SQL drift (model
+-- renders varchar, 000009 wrote TEXT), NOT a Slice-0 semantic.
+-- Transcribing it would enshrine drift-churn in a versioned file.
+--
+-- Idempotency: DROP COLUMN IF EXISTS.
+-- Rollback restores SHAPE only (nullable TEXT per 000003);
+-- dropped display names are unrecoverable (profile data was never
+-- authoritative on the anchor).
+
+ALTER TABLE public.users DROP COLUMN IF EXISTS display_name;

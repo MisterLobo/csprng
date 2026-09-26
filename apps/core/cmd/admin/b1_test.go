@@ -14,14 +14,41 @@ import (
 	"testing"
 	"time"
 
+	"github.com/csprng/core/internal/authz"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+// stubB1Sealer is the hermetic stand-in for the production
+// Transit-backed seal (BlindIndexService + L3 encryptor): the tag
+// is a deterministic function of the FOLDED email, mirroring the
+// fold-then-seal contract grantB1Admin enforces.
+type stubB1Sealer struct {
+	tagErr error
+	encErr error
+}
+
+func stubB1Tag(email string) string { return "tag:" + authz.NormalizeEmail(email) }
+func stubB1Ct(email string) string  { return "ct:" + authz.NormalizeEmail(email) }
+
+func (s stubB1Sealer) BlindIndexEmailLookup(_ context.Context, email string) (string, error) {
+	if s.tagErr != nil {
+		return "", s.tagErr
+	}
+	return stubB1Tag(email), nil
+}
+
+func (s stubB1Sealer) EncryptEmail(_ context.Context, email string) (string, error) {
+	if s.encErr != nil {
+		return "", s.encErr
+	}
+	return stubB1Ct(email), nil
+}
+
 type fakeB1User struct {
-	id          string
-	email       string
-	displayName string
+	id    string
+	email string
+	tag   string
 }
 
 type fakeB1Admin struct {
@@ -30,23 +57,23 @@ type fakeB1Admin struct {
 }
 
 type fakeB1DB struct {
-	usersByEmail map[string]*fakeB1User
-	usersByID    map[string]*fakeB1User
-	admins       map[string]*fakeB1Admin
-	nextID       int
+	usersByTag map[string]*fakeB1User
+	usersByID  map[string]*fakeB1User
+	admins     map[string]*fakeB1Admin
+	nextID     int
 }
 
 func newFakeB1DB() *fakeB1DB {
 	return &fakeB1DB{
-		usersByEmail: map[string]*fakeB1User{},
-		usersByID:    map[string]*fakeB1User{},
-		admins:       map[string]*fakeB1Admin{},
+		usersByTag: map[string]*fakeB1User{},
+		usersByID:  map[string]*fakeB1User{},
+		admins:     map[string]*fakeB1Admin{},
 	}
 }
 
 func (f *fakeB1DB) seedAdmin(userID, email, grantedBy string, revoked bool) {
-	u := &fakeB1User{id: userID, email: email}
-	f.usersByEmail[email] = u
+	u := &fakeB1User{id: userID, email: email, tag: stubB1Tag(email)}
+	f.usersByTag[u.tag] = u
 	f.usersByID[userID] = u
 	f.admins[userID] = &fakeB1Admin{grantedBy: grantedBy, revoked: revoked}
 }
@@ -63,15 +90,14 @@ func noRows() pgx.Row {
 
 func (f *fakeB1DB) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
 	switch sql {
-	case b1QUserByEmail:
-		email := args[0].(string)
-		u, ok := f.usersByEmail[email]
+	case b1QUserByLookup:
+		tag := args[0].(string)
+		u, ok := f.usersByTag[tag]
 		if !ok {
 			return noRows()
 		}
 		return fakeRow{scan: func(dest ...any) error {
 			*(dest[0].(*string)) = u.id
-			*(dest[1].(*string)) = u.email
 			return nil
 		}}
 	case b1QUserInsert:
@@ -82,18 +108,19 @@ func (f *fakeB1DB) QueryRow(_ context.Context, sql string, args ...any) pgx.Row 
 			f.nextID++
 			id = fmt.Sprintf("00000000-0000-4000-8000-%012d", f.nextID)
 		}
-		email := args[1].(string)
-		if _, dup := f.usersByEmail[email]; dup {
+		tag := args[1].(string)
+		if _, dup := f.usersByTag[tag]; dup {
 			return fakeRow{scan: func(dest ...any) error {
-				return fmt.Errorf(`duplicate key value violates unique constraint "users_email_uidx"`)
+				return fmt.Errorf(`duplicate key value violates unique constraint "users_email_lookup_uidx"`)
 			}}
 		}
-		var name string
-		if args[2] != nil {
-			name = args[2].(string)
+		if args[2] == nil || args[2].(string) == "" {
+			return fakeRow{scan: func(dest ...any) error {
+				return fmt.Errorf(`null value in column "encrypted_email" violates not-null constraint`)
+			}}
 		}
-		u := &fakeB1User{id: id, email: email, displayName: name}
-		f.usersByEmail[email] = u
+		u := &fakeB1User{id: id, tag: tag}
+		f.usersByTag[tag] = u
 		f.usersByID[id] = u
 		return fakeRow{scan: func(dest ...any) error {
 			*(dest[0].(*string)) = id
@@ -163,12 +190,36 @@ func (f *fakeB1DB) Exec(_ context.Context, sql string, args ...any) (pgconn.Comm
 	return pgconn.CommandTag{}, fmt.Errorf("fakeB1DB: unexpected exec %q", sql)
 }
 
-func grantOpts(email, userID, grantedBy, displayName string) b1GrantOptions {
-	return b1GrantOptions{Email: email, UserID: userID, GrantedBy: grantedBy, DisplayName: displayName}
+func grantOpts(email, userID, grantedBy string) b1GrantOptions {
+	return b1GrantOptions{Email: email, UserID: userID, GrantedBy: grantedBy}
 }
 
-func mustContain(t *testing.T, err error, want string) {
+func grantWithStub(t *testing.T, db *fakeB1DB, opts b1GrantOptions) (b1GrantResult, error) {
 	t.Helper()
+	return grantB1Admin(context.Background(), db, opts, stubB1Sealer{}, stubB1Sealer{})
+}
+
+// filterEnv drops entries with any of the given prefixes (used to
+// force the sealer gate in binary-level tests regardless of the
+// developer's ambient OpenBao env).
+func filterEnv(env []string, prefixes ...string) []string {
+	out := env[:0]
+	for _, kv := range env {
+		drop := false
+		for _, p := range prefixes {
+			if strings.HasPrefix(kv, p) {
+				drop = true
+				break
+			}
+		}
+		if !drop {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+func mustContain(t *testing.T, err error, want string) {	t.Helper()
 	if err == nil {
 		t.Fatalf("expected error containing %q, got nil", want)
 	}
@@ -179,7 +230,7 @@ func mustContain(t *testing.T, err error, want string) {
 
 func TestB1GrantRootOnEmptyTable(t *testing.T) {
 	db := newFakeB1DB()
-	res, err := grantB1Admin(context.Background(), db, grantOpts("root@example.com", "", "", "Root"))
+	res, err := grantWithStub(t, db, grantOpts("root@example.com", "", ""))
 	if err != nil {
 		t.Fatalf("root grant: %v", err)
 	}
@@ -200,20 +251,20 @@ func TestB1GrantRootOnEmptyTable(t *testing.T) {
 
 func TestB1GrantSecondNullRefused(t *testing.T) {
 	db := newFakeB1DB()
-	if _, err := grantB1Admin(context.Background(), db, grantOpts("root@example.com", "", "", "")); err != nil {
+	if _, err := grantWithStub(t, db, grantOpts("root@example.com", "", "")); err != nil {
 		t.Fatalf("root grant: %v", err)
 	}
-	_, err := grantB1Admin(context.Background(), db, grantOpts("second@example.com", "", "", ""))
+	_, err := grantWithStub(t, db, grantOpts("second@example.com", "", ""))
 	mustContain(t, err, "second root")
 }
 
 func TestB1GrantUnknownGranterRefused(t *testing.T) {
 	db := newFakeB1DB()
-	if _, err := grantB1Admin(context.Background(), db, grantOpts("root@example.com", "", "", "")); err != nil {
+	if _, err := grantWithStub(t, db, grantOpts("root@example.com", "", "")); err != nil {
 		t.Fatalf("root grant: %v", err)
 	}
-	_, err := grantB1Admin(context.Background(), db,
-		grantOpts("alice@example.com", "", "11111111-1111-4111-8111-111111111111", ""))
+	_, err := grantWithStub(t, db,
+		grantOpts("alice@example.com", "", "11111111-1111-4111-8111-111111111111"))
 	mustContain(t, err, "not an active b1 admin")
 }
 
@@ -221,7 +272,7 @@ func TestB1GrantRevokedGranterRefused(t *testing.T) {
 	db := newFakeB1DB()
 	rootID := "11111111-1111-4111-8111-111111111111"
 	db.seedAdmin(rootID, "root@example.com", "", true) // revoked root
-	_, err := grantB1Admin(context.Background(), db, grantOpts("alice@example.com", "", rootID, ""))
+	_, err := grantWithStub(t, db, grantOpts("alice@example.com", "", rootID))
 	mustContain(t, err, "not an active b1 admin")
 }
 
@@ -230,27 +281,26 @@ func TestB1GrantSelfGrantRefused(t *testing.T) {
 	rootID := "11111111-1111-4111-8111-111111111111"
 	aliceID := "22222222-2222-4222-8222-222222222222"
 	db.seedAdmin(rootID, "root@example.com", "", false)
-	db.usersByEmail["alice@example.com"] = &fakeB1User{id: aliceID, email: "alice@example.com"}
-	db.usersByID[aliceID] = db.usersByEmail["alice@example.com"]
-	_, err := grantB1Admin(context.Background(), db, grantOpts("alice@example.com", "", aliceID, ""))
+	db.usersByTag[stubB1Tag("alice@example.com")] = &fakeB1User{id: aliceID, email: "alice@example.com", tag: stubB1Tag("alice@example.com")}
+	db.usersByID[aliceID] = db.usersByTag[stubB1Tag("alice@example.com")]
+	_, err := grantWithStub(t, db, grantOpts("alice@example.com", "", aliceID))
 	mustContain(t, err, "self-grant")
 }
 
 func TestB1GrantIdempotentRegrant(t *testing.T) {
 	db := newFakeB1DB()
-	ctx := context.Background()
-	root, err := grantB1Admin(ctx, db, grantOpts("root@example.com", "", "", ""))
+	root, err := grantWithStub(t, db, grantOpts("root@example.com", "", ""))
 	if err != nil {
 		t.Fatalf("root grant: %v", err)
 	}
-	alice, err := grantB1Admin(ctx, db, grantOpts("alice@example.com", "", root.UserID, "Alice"))
+	alice, err := grantWithStub(t, db, grantOpts("alice@example.com", "", root.UserID))
 	if err != nil {
 		t.Fatalf("grant alice: %v", err)
 	}
 	if alice.Status != b1StatusCreated {
 		t.Fatalf("first grant status = %q, want created", alice.Status)
 	}
-	again, err := grantB1Admin(ctx, db, grantOpts("alice@example.com", "", root.UserID, ""))
+	again, err := grantWithStub(t, db, grantOpts("alice@example.com", "", root.UserID))
 	if err != nil {
 		t.Fatalf("re-grant: %v", err)
 	}
@@ -260,30 +310,29 @@ func TestB1GrantIdempotentRegrant(t *testing.T) {
 	if again.UserID != alice.UserID {
 		t.Errorf("re-grant user_id = %q, want %q", again.UserID, alice.UserID)
 	}
-	if len(db.usersByEmail) != 2 {
-		t.Errorf("users = %d, want 2 (no duplicate on re-run)", len(db.usersByEmail))
+	if len(db.usersByTag) != 2 {
+		t.Errorf("users = %d, want 2 (no duplicate on re-run)", len(db.usersByTag))
 	}
 }
 
 func TestB1GrantRevivedFromRevoked(t *testing.T) {
 	db := newFakeB1DB()
-	ctx := context.Background()
-	root, err := grantB1Admin(ctx, db, grantOpts("root@example.com", "", "", ""))
+	root, err := grantWithStub(t, db, grantOpts("root@example.com", "", ""))
 	if err != nil {
 		t.Fatalf("root grant: %v", err)
 	}
-	second, err := grantB1Admin(ctx, db, grantOpts("second@example.com", "", root.UserID, ""))
+	second, err := grantWithStub(t, db, grantOpts("second@example.com", "", root.UserID))
 	if err != nil {
 		t.Fatalf("grant second: %v", err)
 	}
 	// Revoke out of band (revocation is direct SQL by design).
 	db.admins[second.UserID].revoked = true
 
-	alice, err := grantB1Admin(ctx, db, grantOpts("alice@example.com", "", root.UserID, ""))
+	alice, err := grantWithStub(t, db, grantOpts("alice@example.com", "", root.UserID))
 	if err != nil {
 		t.Fatalf("grant alice: %v", err)
 	}
-	revived, err := grantB1Admin(ctx, db, grantOpts("second@example.com", "", alice.UserID, ""))
+	revived, err := grantWithStub(t, db, grantOpts("second@example.com", "", alice.UserID))
 	if err != nil {
 		t.Fatalf("revive: %v", err)
 	}
@@ -300,28 +349,69 @@ func TestB1GrantRevivedFromRevoked(t *testing.T) {
 
 func TestB1GrantEmailConflictLoudError(t *testing.T) {
 	db := newFakeB1DB()
-	ctx := context.Background()
-	if _, err := grantB1Admin(ctx, db, grantOpts("root@example.com", "", "", "")); err != nil {
+	if _, err := grantWithStub(t, db, grantOpts("root@example.com", "", "")); err != nil {
 		t.Fatalf("root grant: %v", err)
 	}
-	_, err := grantB1Admin(ctx, db, grantOpts(
-		"root@example.com", "33333333-3333-4333-8333-333333333333", "11111111-1111-4111-8111-111111111111", ""))
+	_, err := grantWithStub(t, db, grantOpts(
+		"root@example.com", "33333333-3333-4333-8333-333333333333", "11111111-1111-4111-8111-111111111111"))
 	mustContain(t, err, "already belongs to user")
+}
+
+// TestB1GrantFoldedEmailConverges pins fold-then-seal: mixed-case
+// input seals to the same email_lookup tag as the folded form, so
+// the second grant converges on the existing row (already-active),
+// matching the production read path that folds before tagging.
+func TestB1GrantFoldedEmailConverges(t *testing.T) {
+	db := newFakeB1DB()
+	root, err := grantWithStub(t, db, grantOpts("root@example.com", "", ""))
+	if err != nil {
+		t.Fatalf("root grant: %v", err)
+	}
+	first, err := grantWithStub(t, db, grantOpts("Alice@Example.com", "", root.UserID))
+	if err != nil {
+		t.Fatalf("first grant: %v", err)
+	}
+	if first.Status != b1StatusCreated {
+		t.Fatalf("first status = %q, want created", first.Status)
+	}
+	second, err := grantB1Admin(context.Background(), db,
+		grantOpts("alice@example.com", "", root.UserID), stubB1Sealer{}, stubB1Sealer{})
+	if err != nil {
+		t.Fatalf("folded re-grant: %v", err)
+	}
+	if second.Status != b1StatusAlreadyActive {
+		t.Errorf("folded re-grant status = %q, want already-active", second.Status)
+	}
+	if second.UserID != first.UserID {
+		t.Errorf("folded re-grant user_id = %q, want %q", second.UserID, first.UserID)
+	}
+}
+
+// TestB1GrantNilSealerRefused pins the fail-closed rule: without a
+// blind-index sealer the grant refuses before any query —
+// post-000014 a tagless users write is impossible, so the tool
+// must not attempt one.
+func TestB1GrantNilSealerRefused(t *testing.T) {
+	db := newFakeB1DB()
+	_, err := grantB1Admin(context.Background(), db, grantOpts("root@example.com", "", ""), nil, nil)
+	mustContain(t, err, "sealer unavailable")
+	if len(db.usersByTag) != 0 {
+		t.Errorf("refused grant wrote %d users row(s)", len(db.usersByTag))
+	}
 }
 
 func TestB1GrantValidation(t *testing.T) {
 	db := newFakeB1DB()
-	ctx := context.Background()
-	if _, err := grantB1Admin(ctx, db, grantOpts("", "", "", "")); err == nil {
+	if _, err := grantWithStub(t, db, grantOpts("", "", "")); err == nil {
 		t.Error("empty email should fail")
 	}
-	if _, err := grantB1Admin(ctx, db, grantOpts("not-an-email", "", "", "")); err == nil {
+	if _, err := grantWithStub(t, db, grantOpts("not-an-email", "", "")); err == nil {
 		t.Error("malformed email should fail")
 	}
-	if _, err := grantB1Admin(ctx, db, grantOpts("a@example.com", "not-a-uuid", "", "")); err == nil {
+	if _, err := grantWithStub(t, db, grantOpts("a@example.com", "not-a-uuid", "")); err == nil {
 		t.Error("malformed --user-id should fail")
 	}
-	if _, err := grantB1Admin(ctx, db, grantOpts("a@example.com", "", "not-a-uuid", "")); err == nil {
+	if _, err := grantWithStub(t, db, grantOpts("a@example.com", "", "not-a-uuid")); err == nil {
 		t.Error("malformed --granted-by should fail")
 	}
 }
@@ -339,18 +429,24 @@ func TestB1GrantHelpDocumentsPolicy(t *testing.T) {
 	}
 }
 
-// TestB1GrantConnectFailure covers the thin CLI adapter's DB-dial failure
-// path through the built binary (buildAdminBinary idiom): with an
-// unroutable DATABASE_URL the command must fail loudly before any query.
-func TestB1GrantConnectFailure(t *testing.T) {
+// TestB1GrantSealerGateBeforeDial covers the thin CLI adapter's
+// startup order through the built binary (buildAdminBinary idiom):
+// the blind-index sealer gates BEFORE the DB dial (Slice 0 anchor
+// reconciliation, TKT-141 — NewBlindIndexService dials OpenBao at
+// construction, so without OPENBAO_ADDR the command must fail
+// loudly before any query or any dial). With an unroutable
+// DATABASE_URL AND no OpenBao env, the sealer gate fires first.
+func TestB1GrantSealerGateBeforeDial(t *testing.T) {
 	bin := buildAdminBinary(t)
 	cmd := exec.Command(bin, "b1", "grant", "--email", "root@example.com")
-	cmd.Env = append(os.Environ(), "DATABASE_URL=postgres://csprng:csprng@127.0.0.1:1/csprng?connect_timeout=2")
+	env := append(os.Environ(), "DATABASE_URL=postgres://csprng:csprng@127.0.0.1:1/csprng?connect_timeout=2")
+	env = filterEnv(env, "OPENBAO_ADDR=", "OPENBAO_TOKEN=")
+	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	if err == nil {
-		t.Fatal("expected non-zero exit without a database")
+		t.Fatal("expected non-zero exit without a sealer")
 	}
-	if !strings.Contains(string(out), "failed to connect") {
-		t.Errorf("output missing connect failure:\n%s", out)
+	if !strings.Contains(string(out), "blind-index service unavailable") {
+		t.Errorf("output missing sealer gate failure:\n%s", out)
 	}
 }

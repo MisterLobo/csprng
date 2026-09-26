@@ -175,21 +175,21 @@ func b1AdminFromDomain(a B1Admin) models.B1Admin {
 }
 
 // userToDomain converts a models.User DTO row into the domain
-// User. The DTO carries nullable Email / DisplayName (a Phase 1
-// core-minted user may not yet have either; see
-// models/membership.go); the domain uses plain strings with nil
-// mapping to "" so domain consumers never nil-check. EmailLookup
-// (TKT-127 blind index tag) follows the same nil-to-"" rule.
+// User. Slice 0 anchor reconciliation (TKT-141): the anchor row
+// carries routing + SMTP keying only (id, email_lookup,
+// encrypted_email) — there is no email or display_name column to
+// read, so Email always arrives as "" (DisplayName is gone from
+// the domain entirely). EmailLookup
+// (TKT-127 blind index tag) follows the nil-to-"" rule.
 // EncryptedEmail (TKT-128 L3 ciphertext, DTO []byte via nullzero)
 // follows the same nil/empty-to-"" rule.
+//
+// The domain User keeps its Email field (in-memory seams and the
+// enrollment unit key on it) — the Bun read path simply cannot
+// populate it until S2 re-scopes enrollment/login-tenancy. Callers
+// must take the email from the request, never from a Bun-read User.
 func userToDomain(u models.User) User {
-	var email, displayName, lookup, enc string
-	if u.Email != nil {
-		email = *u.Email
-	}
-	if u.DisplayName != nil {
-		displayName = *u.DisplayName
-	}
+	var lookup, enc string
 	if u.EmailLookup != nil {
 		lookup = *u.EmailLookup
 	}
@@ -198,10 +198,8 @@ func userToDomain(u models.User) User {
 	}
 	return User{
 		ID:             u.ID,
-		Email:          email,
 		EmailLookup:    lookup,
 		EncryptedEmail: enc,
-		DisplayName:    displayName,
 		CreatedAt:      u.CreatedAt,
 		UpdatedAt:      u.UpdatedAt,
 	}
@@ -210,15 +208,12 @@ func userToDomain(u models.User) User {
 // userFromDomain converts a domain User into its persistence
 // DTO. Empty strings map back to nil so the DTO round-trips
 // through the DTO's nullzero columns without writing empty
-// strings into nullable columns.
+// strings into nullable columns. Slice 0 (TKT-141): Email and the
+// removed DisplayName have no anchor column — they are dropped on
+// the floor here, never persisted. The Bun write path (raw SQL in
+// enrollment_bun.go) never routes through this function.
 func userFromDomain(u User) models.User {
-	var email, displayName, lookup *string
-	if u.Email != "" {
-		email = &u.Email
-	}
-	if u.DisplayName != "" {
-		displayName = &u.DisplayName
-	}
+	var lookup *string
 	if u.EmailLookup != "" {
 		lookup = &u.EmailLookup
 	}
@@ -228,10 +223,8 @@ func userFromDomain(u User) models.User {
 	}
 	return models.User{
 		ID:             u.ID,
-		Email:          email,
 		EmailLookup:    lookup,
 		EncryptedEmail: enc,
-		DisplayName:    displayName,
 		CreatedAt:      u.CreatedAt,
 		UpdatedAt:      u.UpdatedAt,
 	}

@@ -33,9 +33,6 @@ import (
 //     (the migration's TEXT + CHECK constraint is the
 //     enforcer); the domain uses typed authz.Role validated at
 //     the mapping boundary (fail-closed ErrInvalidRole).
-//   - User.Email / User.DisplayName are nullable (*string,
-//     nullzero) here; the domain uses plain strings with nil
-//     mapping to "" so domain consumers never nil-check.
 //   - The table row is named Membership here vs
 //     TenantMembership in the domain (the domain name says
 //     what the row MEANS; the DTO name says what table it
@@ -78,27 +75,26 @@ import (
 // DiscoverSQLType does NOT recognise google/uuid's UUID type and
 // would otherwise encode it as VARCHAR. See TKT-026 decision log.
 //
-// Email is intentionally nullable in v1: a Phase 1 core-minted user
-// may not yet have an email (the OPAQUE-first profile in
-// docs/architecture/auth.md does not require it). The TKT-049
-// invite flow uses email to deliver invite tokens; the eventual
-// NOT NULL is owned by a separate follow-up migration.
-//
-// DisplayName is intentionally nullable for the same reason: a
-// freshly-created user row may not yet carry a name.
-//
 // EmailLookup is the TKT-127 blind index (HMAC-SHA256 of the folded
 // email via OpenBao Transit, 000009): nullable so pre-dual-write
 // rows stay valid; the phase-4 login path matches on it instead of
 // the plaintext email.
+//
+// Slice 0 anchor reconciliation (TKT-141): the anchor row carries
+// routing + SMTP keying ONLY (id, email_lookup, encrypted_email).
+// The plaintext `email` column was dropped by 000014 but the Bun
+// model kept declaring it — dev AutoMigrate would have resurrected
+// plaintext PII. The `display_name` profile column (born 000003,
+// never dropped) is removed here with its 000024 migration in the
+// same commit: profile names live tenant-side (S1 builds those
+// tables), never on the shared anchor (guard-forbidden per the
+// anchor accretion rule — see anchor_test.go).
 type User struct {
 	bun.BaseModel `bun:"table:public.users"`
 
 	ID             uuid.UUID `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
-	Email          *string   `bun:"email,unique,nullzero"`
 	EmailLookup    *string   `bun:"email_lookup,nullzero"`
 	EncryptedEmail []byte    `bun:"encrypted_email,nullzero"`
-	DisplayName    *string   `bun:"display_name,nullzero"`
 	CreatedAt      time.Time `bun:"created_at,notnull,default:now()"`
 	UpdatedAt      time.Time `bun:"updated_at,notnull,default:now()"`
 }
