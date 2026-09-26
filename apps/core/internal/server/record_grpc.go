@@ -84,6 +84,14 @@ type RecordService struct {
 	// inside ResolveRecord (UNAVAILABLE, never defaulted).
 	Repo authz.MembershipRepository
 
+	// Tenants resolves the TKT-191 tenant channel a read presents
+	// (opaque `tenant_id` → the directory row's slug + schema). Same
+	// optional-capability shape as AuthGRPCServer.Tenants: never
+	// consulted for a channel-less request (so every existing read is
+	// unchanged and pays nothing), and fail-closed for a presented one
+	// (generic `invalid request`, never a cross-regime fallback).
+	Tenants authz.TenantDirectory
+
 	// GlobalLimiter caps the whole surface (flood guard); nil
 	// disables. SubLimiter caps per-sub fingerprint (targeted
 	// hammering guard); nil disables. Non-nil with max<=0 denies
@@ -214,7 +222,23 @@ func (r *RecordGRPCServer) GetRecord(ctx context.Context, req *signalv1.GetRecor
 		return nil, recordRateDenied
 	}
 
-	res, err := authz.ResolveRecord(ctx, sub, svc.Store, svc.Repo)
+	// TKT-191: the tenant channel, resolved from the request's presented
+	// `tenant_id` and handed to authz.WithTenantChannel before any store
+	// touch. Empty field → context untouched, zero directory calls, the
+	// pre-TKT-191 read byte for byte. Unresolvable → the generic
+	// `invalid request` an unjustifiable `sub` already gets (so a probe
+	// cannot separate "bad tenant id" from "bad sub", and cannot learn
+	// whether a tenant exists), and never a fall-back to the shared
+	// store for a request that named a tenant. S3b (TKT-192) owns the
+	// channel-scoped read; the record this branch can serve is
+	// unchanged, so a channeled read finds nothing until it does.
+	chCtx, chErr := resolveRequestChannel(ctx, svc.Tenants, req.GetTenantId())
+	if chErr != nil {
+		logChannelDenied("record grpc getrecord", req.GetTenantId())
+		return nil, recordInvalidRequest
+	}
+
+	res, err := authz.ResolveRecord(chCtx, sub, svc.Store, svc.Repo)
 	if err != nil {
 		authLogInfo("err", zap.String("error", err.Error()))
 		authLogWarn("record grpc getrecord: store unavailable",

@@ -77,6 +77,38 @@ message ExchangeAssertionRequest {
   // Reserved: future OPAQUE PAKE record material (bytes-native; unused in
   // Phase 1 — present so the shape needs no field-type change later).
   bytes pake_record = 3;
+
+  // TKT-191 (TKT-141 S3a): the tenant channel this request was presented
+  // through, as the OPAQUE tenant id (`tenants.id`, canonical UUID string —
+  // the same vocabulary `ExchangeAssertionResponse.tenant_id` uses).
+  //
+  // TRUST LEVEL: UNTRUSTED ROUTING INPUT, NEVER AN AUTHORITY. It names
+  // WHICH tenant the caller says it is on; it does not say what may be read.
+  // Three deliberate exclusions, each a security decision:
+  //
+  //   - The tenant SCHEMA is never carried. The schema IS the isolation
+  //     boundary (architecture.md:93) and it is SERVER-derived: Core
+  //     resolves the id through the tenant directory and takes the
+  //     directory row's own `schema_name`, cross-checked against the
+  //     naming rule with a deny on any disagreement (TKT-141 F3). A
+  //     client-supplied schema would let the caller name the boundary.
+  //   - The tenant SLUG is never carried. It is client-presentable, and
+  //     F3 already proved a slug-derived boundary is unchecked.
+  //   - No role, grant or tenancy ANSWER is carried. Tenancy and roles are
+  //     still derived server-side at mint time (Repair R3), exactly as
+  //     when this field is empty.
+  //
+  // ABSENT / EMPTY IS THE CHANNEL-LESS REGIME, resolved server-side
+  // exactly as before this field existed: B1/operator (one shared login)
+  // and the legacy single-scope rows, with NO new denial, NO new oracle
+  // and NO change to any response shape. An older peer simply omits it.
+  // A present-but-unresolvable value fails CLOSED and indistinguishably
+  // (the surface's single generic denial — never "unknown tenant"), so
+  // the field cannot become a tenant-existence oracle.
+  //
+  // TKT-141 S3b owns what a channeled request may read; this field only
+  // makes the channel presentable at all.
+  string tenant_id = 4;
 }
 
 message ExchangeAssertionResponse {

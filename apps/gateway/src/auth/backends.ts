@@ -110,8 +110,19 @@ export interface SignalAuthBackend {
 
 /** Core `AuthService` seam (exchange only; Core owns mint/rotation/revoke). */
 export interface CoreAuthBackend {
+  /** TKT-191: `tenantId` is the opaque tenant id of the channel the
+   *  request was presented through — UNTRUSTED ROUTING INPUT that names
+   *  WHICH tenant, never WHAT schema (Core resolves it through the tenant
+   *  directory and cross-checks the row's own `schema_name`, TKT-141 F3).
+   *  Omitting it is the channel-less regime and is byte-identical to the
+   *  pre-TKT-191 request: B1/operator and the legacy single-scope rows
+   *  resolve server-side exactly as before, no new denial and no new
+   *  oracle. It stays optional here because the gateway's tenant
+   *  resolution (TKT-129 Gateway B) is another lane's in-flight work —
+   *  populating it from a value this file does not resolve is that
+   *  lane's change, not this one's. */
   exchangeAssertion(
-    input: { assertion: Buffer },
+    input: { assertion: Buffer; tenantId?: string },
     ctx: BackendCallContext,
   ): Promise<CoreToken>;
   /** Core RevokeToken: mark a presented JWT as revoked in the Core denylist.
@@ -365,7 +376,7 @@ export class CoreAuthGrpcBackend
   }
 
   async exchangeAssertion(
-    input: { assertion: Buffer },
+    input: { assertion: Buffer; tenantId?: string },
     ctx: BackendCallContext,
   ): Promise<CoreToken> {
     try {
@@ -376,6 +387,11 @@ export class CoreAuthGrpcBackend
               assertion: toProtoBytes(input.assertion),
               pakeProof: toProtoBytes(Buffer.alloc(0)),
               pakeRecord: toProtoBytes(Buffer.alloc(0)),
+              // TKT-191: absent stays absent on the wire (proto3 default
+              // ""), which is the channel-less regime Core already serves
+              // — an empty string here is not a request to "clear" a
+              // channel, it is the pre-TKT-191 request, byte for byte.
+              tenantId: input.tenantId ?? '',
             },
             metadataFor(ctx),
           )

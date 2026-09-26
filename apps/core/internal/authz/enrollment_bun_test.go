@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 )
 
 // Production adapter gates (TKT-102): SQL shape + hermetic miss paths
@@ -17,6 +19,13 @@ import (
 func TestBunEnrollmentDirectoryConformance(t *testing.T) {
 	var _ UserDirectory = (*BunUserDirectory)(nil)
 	var _ TenantDirectory = (*BunTenantDirectory)(nil)
+	// TKT-191: the production directory must be able to OPEN an
+	// id-keyed channel. The interface is optional by design (a
+	// directory without it fails closed), so this conformance line —
+	// not the type system — is what keeps the production build from
+	// silently denying every channeled login.
+	var _ TenantIDDirectory = (*BunTenantDirectory)(nil)
+	var _ TenantIDDirectory = (*InMemoryTenantDirectory)(nil)
 }
 
 func TestBunEnrollmentConstructorsPanicOnNil(t *testing.T) {
@@ -86,6 +95,20 @@ func TestBunEnrollmentSQLShapes(t *testing.T) {
 	if enrollmentActiveTenantStatus != "active" {
 		t.Errorf("active-status literal %q drifted from the frozen journey vocabulary", enrollmentActiveTenantStatus)
 	}
+	// TKT-191: the id-keyed channel door runs the SAME resolution keyed
+	// on the primary key — same projection, same frozen 'active' gate in
+	// the predicate (so unknown and inactive stay indistinguishable, i.e.
+	// presenting a tenant id is not a tenant-existence oracle), and named
+	// columns like every other statement here.
+	tenantResolveByID := render(selectActiveTenantByIDSQL, "00000000-0000-0000-0000-000000000000")
+	for _, want := range []string{"select", "from public.tenants", "where id =", "'active'", "schema_name", "slug"} {
+		if !strings.Contains(tenantResolveByID, want) {
+			t.Errorf("tenant-by-id resolve SQL missing %q:\n%s", want, tenantResolveByID)
+		}
+	}
+	if strings.Contains(tenantResolveByID, "select *") {
+		t.Errorf("tenant-by-id resolve SQL must not use SELECT *:\n%s", tenantResolveByID)
+	}
 }
 
 // Hermetic miss paths on the fake driver (empty rows): unknown slug
@@ -104,6 +127,19 @@ func TestBunTenantDirectoryMissDenies(t *testing.T) {
 	broken := &BunTenantDirectory{DB: nil}
 	if _, err := broken.ResolveTenant(ctx, "acme"); errors.Is(err, ErrEnrollmentDenied) || err == nil {
 		t.Errorf("nil DB: want fail-closed non-denial, got %v", err)
+	}
+	// TKT-191, id-keyed door: the same three fail-closed shapes, and the
+	// same "unknown and inactive are indistinguishable" property (the
+	// predicate cannot tell them apart, so neither can a caller holding
+	// a tenant id).
+	if _, err := d.ResolveTenantByID(ctx, uuid.New()); !errors.Is(err, ErrEnrollmentDenied) {
+		t.Errorf("by id miss: want denied, got %v", err)
+	}
+	if _, err := d.ResolveTenantByID(ctx, uuid.Nil); !errors.Is(err, ErrEnrollmentDenied) {
+		t.Errorf("by id nil uuid: want denied without a query, got %v", err)
+	}
+	if _, err := broken.ResolveTenantByID(ctx, uuid.New()); errors.Is(err, ErrEnrollmentDenied) || err == nil {
+		t.Errorf("by id nil DB: want fail-closed non-denial, got %v", err)
 	}
 }
 

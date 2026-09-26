@@ -40,6 +40,15 @@ type AuthGRPCServer struct {
 	// validate configs, membership repo, denylist, jti tracker).
 	// Required — a nil service fails every call.
 	Svc *AuthService
+
+	// Tenants resolves the TKT-191 tenant channel a request presents
+	// (opaque `tenant_id` → the directory row's slug + schema). Optional
+	// capability, and its absence is safe in one direction only: a
+	// request that presents NO channel never consults it, so every
+	// existing flow is unchanged, while a request that DOES present one
+	// fails closed rather than proceeding in the shared regime.
+	// Nil is the shape before the gateway starts sending the field.
+	Tenants authz.TenantDirectory
 }
 
 // grpcAuthDenied is the single generic denial for every invalid
@@ -66,6 +75,19 @@ var grpcAuthDenied = status.Error(codes.Unauthenticated, "invalid or expired tok
 // idempotent by design since the guard calls it on every hit).
 // Every denial on either path carries the same generic
 // UNAUTHENTICATED body (no enumeration).
+//
+// TKT-191: the request may carry the tenant channel it was presented
+// through (opaque `tenant_id`). It is resolved HERE, once, immediately
+// before the mint — after assertion validation and the single-use jti
+// check, so an unauthenticated caller cannot make Core spend a directory
+// query, and after the TKT-113 guard echo, which verifies an
+// already-minted Core JWT and reads no tenant table at all (a channeled
+// browser-guard hit therefore still echoes, which is what the dashboard
+// guard needs). An absent channel is the channel-less regime and takes
+// the pre-TKT-191 path unchanged; a present-but-unresolvable one is
+// denied with the same generic body as a bad assertion, so the field can
+// never become a tenant-existence oracle. S3b (TKT-192) owns what a
+// channeled request may read.
 func (a *AuthGRPCServer) ExchangeAssertion(ctx context.Context, req *authv1.ExchangeAssertionRequest) (*authv1.ExchangeAssertionResponse, error) {
 	if a == nil || a.Svc == nil {
 		return nil, status.Error(codes.Unavailable, "internal error")
@@ -103,7 +125,20 @@ func (a *AuthGRPCServer) ExchangeAssertion(ctx context.Context, req *authv1.Exch
 		}
 	}
 
-	token, claims, err := authz.MintForAssertion(ctx, assertion, a.Svc.Mint, a.Svc.Repo)
+	// TKT-191: the tenant channel, resolved from the request's presented
+	// `tenant_id` and handed to authz.WithTenantChannel — the single
+	// point where the regime for this request is decided. Empty field →
+	// context returned untouched (today's behavior, no directory call).
+	// Unresolvable → the ONE generic denial below, identical to a bad
+	// assertion: no oracle, no "unknown tenant", no fallback to the
+	// shared regime (ADR-025:111).
+	chCtx, chErr := resolveRequestChannel(ctx, a.Tenants, req.GetTenantId())
+	if chErr != nil {
+		logChannelDenied("auth grpc exchange", req.GetTenantId())
+		return nil, grpcAuthDenied
+	}
+
+	token, claims, err := authz.MintForAssertion(chCtx, assertion, a.Svc.Mint, a.Svc.Repo)
 	if err != nil {
 		authLogWarn("auth grpc exchange: denied",
 			zap.String("fingerprint", authz.TokenFingerprint(string(raw))))

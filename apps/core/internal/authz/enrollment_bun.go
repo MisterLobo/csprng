@@ -78,10 +78,28 @@ ON CONFLICT DO NOTHING
 	// of re-deriving the schema from the client-presented slug and
 	// never reading the indexed column (000001_init.up.sql:32,41).
 	// Columns are named explicitly (house rule: never SELECT *).
+	//
+	// TKT-191 adds `slug` to the projection: the id-keyed channel door
+	// (ResolveTenantChannelByID) needs the ROW's own slug to build a
+	// channel and to run the same F3 cross-check, and reporting it from
+	// this query keeps one projection for both doors.
 	selectActiveTenantBySlugSQL = `
-SELECT id, schema_name
+SELECT id, slug, schema_name
 FROM public.tenants
 WHERE slug = ? AND status = 'active'
+`
+
+	// selectActiveTenantByIDSQL is the TKT-191 id-keyed twin: the wire
+	// channel names a tenant by its opaque id, so the same one-predicate
+	// no-oracle resolution runs keyed on `id` (the primary key) instead
+	// of the slug. Same projection, same frozen 'active' gate, same
+	// "unknown and inactive are indistinguishable" property — a client
+	// holding an id learns nothing about tenants it does not hold.
+	// Columns stay named (house rule: never SELECT *).
+	selectActiveTenantByIDSQL = `
+SELECT id, slug, schema_name
+FROM public.tenants
+WHERE id = ? AND status = 'active'
 `
 
 	// updateUserLookupSQL is the TKT-127 dual-write tag fill:
@@ -291,6 +309,13 @@ func NewBunTenantDirectory(db *bun.DB) *BunTenantDirectory {
 // Compile-time conformance.
 var _ TenantDirectory = (*BunTenantDirectory)(nil)
 
+// Compile-time conformance: the id-keyed channel door (TKT-191) is
+// OPEN on the production directory, so a request that presents a tenant
+// channel can be resolved. The optional interface means a build that
+// lacks it fails closed at runtime instead of silently serving the
+// shared regime.
+var _ TenantIDDirectory = (*BunTenantDirectory)(nil)
+
 // ResolveTenant implements TenantDirectory. Zero rows (unknown slug
 // or non-active status — the SQL predicate does not distinguish)
 // collapse onto ErrEnrollmentDenied with the single generic message:
@@ -330,8 +355,60 @@ func (d *BunTenantDirectory) ResolveTenant(ctx context.Context, slug string) (Te
 		if rows[0].ID == uuid.Nil {
 			return TenantResolution{}, fmt.Errorf("authz: tenant row has nil id")
 		}
-		return TenantResolution{ID: rows[0].ID, SchemaName: rows[0].SchemaName}, nil
+		return TenantResolution{ID: rows[0].ID, SchemaName: rows[0].SchemaName, Slug: rows[0].Slug}, nil
 	default:
 		return TenantResolution{}, fmt.Errorf("authz: multiple tenants share one slug")
+	}
+}
+
+// ResolveTenantByID implements the optional TenantIDDirectory seam
+// (TKT-191). The id-keyed twin of ResolveTenant, and deliberately the
+// same shape of resolution rather than a second policy:
+//
+//   - the frozen 'active' gate lives in the query, so unknown and
+//     inactive collapse onto the single ErrEnrollmentDenied message —
+//     presenting an id is not a tenant-existence oracle;
+//   - the row's own slug AND schema_name are reported verbatim, which is
+//     what makes ResolveTenantChannelByID's F3 cross-check meaningful;
+//   - a nil uuid denies before any query (an absent channel never
+//     reaches here, and uuid.Nil is never a tenant);
+//   - a nil handle or a genuine failure fails closed non-Denied.
+//
+// The multi-row arm is unreachable (id is the primary key) and fails
+// closed loud, same as the slug arm.
+func (d *BunTenantDirectory) ResolveTenantByID(ctx context.Context, id uuid.UUID) (TenantResolution, error) {
+	if d == nil || d.DB == nil {
+		return TenantResolution{}, fmt.Errorf("authz: BunTenantDirectory has no *bun.DB")
+	}
+	if id == uuid.Nil {
+		return TenantResolution{}, ErrEnrollmentDenied
+	}
+	rows, err := recordRetry(ctx, func() ([]models.Tenant, error) {
+		var out []models.Tenant
+		if err := d.DB.NewRaw(selectActiveTenantByIDSQL, id).Scan(ctx, &out); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, nil
+			}
+			return nil, fmt.Errorf("authz: resolve tenant by id: %w", err)
+		}
+		return out, nil
+	})
+	if err != nil {
+		return TenantResolution{}, err
+	}
+	switch len(rows) {
+	case 0:
+		return TenantResolution{}, ErrEnrollmentDenied
+	case 1:
+		if rows[0].ID == uuid.Nil || rows[0].ID != id {
+			// The row that came back is not the row that was asked for:
+			// a directory that cannot honour its own key contract is a
+			// misconfiguration, and a channel built on it would address
+			// a tenant the caller never named.
+			return TenantResolution{}, fmt.Errorf("authz: tenant row does not match the requested id")
+		}
+		return TenantResolution{ID: rows[0].ID, SchemaName: rows[0].SchemaName, Slug: rows[0].Slug}, nil
+	default:
+		return TenantResolution{}, fmt.Errorf("authz: multiple tenants share one id")
 	}
 }

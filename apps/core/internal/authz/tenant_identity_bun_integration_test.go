@@ -885,3 +885,99 @@ func TestEnsureTenantIdentityTxRefusesAB1RoleAtTheWriterLive(t *testing.T) {
 		t.Errorf("ident rows = %d, want 1", n)
 	}
 }
+
+// TestResolveTenantChannelByIDLive is the TKT-191 LIVE pin for the
+// id-keyed channel door: the transport carries the tenant id, so this is
+// the seam the whole wire contract rests on, and F1's lesson is that a
+// hermetic fake cannot prove what the PRODUCTION adapter reports.
+//
+// Three properties, none of which the fake could establish:
+//  1. the adapter reports the ROW's own slug AND schema_name (a seam
+//     that recomputed either would make F3's cross-check vacuously
+//     true in production, which is the exact failure the F3 pin exists
+//     to prevent);
+//  2. the id door and the slug door produce the SAME channel for the
+//     same row — one rule, two doors;
+//  3. the no-oracle property holds in SQL: an unknown id and an
+//     inactive row collapse onto ONE generic denial, so presenting a
+//     tenant id cannot enumerate tenants.
+//
+// It also re-proves F3 on the id door: a hand-edited `schema_name` stops
+// the channel as a configuration fault, never as an auth denial.
+func TestResolveTenantChannelByIDLive(t *testing.T) {
+	ctx := context.Background()
+	s := openScratchTenantDB(t)
+	tenant := newScratchTenant(t, s, "tkt191id-"+randomHex(t, 4))
+	dir := NewBunTenantDirectory(s.Platform)
+	tid := tenant.Channel.TenantID
+
+	// (1) + (2) the healthy row.
+	row, err := dir.ResolveTenantByID(ctx, tid)
+	if err != nil {
+		t.Fatalf("ResolveTenantByID on a healthy row: %v", err)
+	}
+	if row.ID != tid || row.Slug != tenant.Channel.Slug || row.SchemaName != ChannelSchemaName(tenant.Channel.Slug) {
+		t.Fatalf("id-keyed row = %+v, want the row's own id/slug/schema", row)
+	}
+	byID, err := ResolveTenantChannelByID(ctx, dir, tid)
+	if err != nil {
+		t.Fatalf("a healthy row must resolve a channel by id: %v", err)
+	}
+	bySlug, err := ResolveTenantChannel(ctx, dir, tenant.Channel.Slug)
+	if err != nil {
+		t.Fatalf("a healthy row must resolve a channel by slug: %v", err)
+	}
+	if byID != bySlug {
+		t.Fatalf("id-keyed channel %+v != slug-keyed channel %+v", byID, bySlug)
+	}
+
+	// (3) unknown and inactive are ONE denial.
+	if _, err := dir.ResolveTenantByID(ctx, uuid.New()); !errors.Is(err, ErrEnrollmentDenied) {
+		t.Fatalf("unknown id: want the generic denial, got %v", err)
+	}
+	if _, err := s.Platform.NewUpdate().
+		Model((*models.Tenant)(nil)).
+		Set("status = ?", "suspended").
+		Where("id = ?", tid).
+		Exec(ctx); err != nil {
+		t.Fatalf("suspend the tenant row: %v", err)
+	}
+	if _, err := dir.ResolveTenantByID(ctx, tid); !errors.Is(err, ErrEnrollmentDenied) {
+		t.Fatalf("inactive row: want the same generic denial, got %v", err)
+	}
+	if _, err := s.Platform.NewUpdate().
+		Model((*models.Tenant)(nil)).
+		Set("status = ?", "active").
+		Where("id = ?", tid).
+		Exec(ctx); err != nil {
+		t.Fatalf("re-activate the tenant row: %v", err)
+	}
+
+	// F3 on the id door: diverge the row exactly as a hand edit or a
+	// legacy row would, and require the same configuration-fault refusal
+	// the slug door gives.
+	const divergent = "tenant_tkt191id_wrong"
+	if _, err := s.Platform.NewUpdate().
+		Model((*models.Tenant)(nil)).
+		Set("schema_name = ?", divergent).
+		Where("id = ?", tid).
+		Exec(ctx); err != nil {
+		t.Fatalf("diverge the tenant row's schema_name: %v", err)
+	}
+	divergentRow, err := dir.ResolveTenantByID(ctx, tid)
+	if err != nil {
+		t.Fatalf("ResolveTenantByID after the divergence: %v", err)
+	}
+	if divergentRow.SchemaName != divergent {
+		t.Fatalf("the adapter recomputed the schema instead of reporting the row: got %q, want %q", divergentRow.SchemaName, divergent)
+	}
+	_, err = ResolveTenantChannelByID(ctx, dir, tid)
+	switch {
+	case err == nil:
+		t.Fatal("a divergent schema_name must NOT resolve a channel by id")
+	case !errors.Is(err, ErrEnrollmentUnavailable):
+		t.Fatalf("want ErrEnrollmentUnavailable (config fault), got %v", err)
+	case errors.Is(err, ErrEnrollmentDenied):
+		t.Fatal("a divergent row must not read as an auth denial on the id door either")
+	}
+}

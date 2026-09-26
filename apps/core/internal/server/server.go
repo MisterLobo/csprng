@@ -725,7 +725,12 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// above backs it so the exchanger, the revoker, and the JWT
 	// middleware consult one denylist instance. Phase 3 owns the
 	// Gateway dial of this endpoint; Web never dials Core directly.
-	authv1.RegisterAuthServiceServer(grpcServer, &AuthGRPCServer{Svc: authSvc})
+	// TKT-191: the same directory the RLS interceptor above resolves
+	// with now backs the IDENTITY channel: a request that presents an
+	// opaque `tenant_id` is resolved through it to the row's own slug +
+	// schema (F3 cross-check). Nil (no DB handle) leaves every
+	// channel-less flow untouched and fails a channeled one closed.
+	authv1.RegisterAuthServiceServer(grpcServer, &AuthGRPCServer{Svc: authSvc, Tenants: tenantDir})
 
 	// TKT-070 A-narrow: OpaqueRecordService
 	// (csprng.signal.v1) on :50051, mesh-internal only (same
@@ -743,7 +748,11 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// record-only write. deps.Enrollment overrides the production
 	// wiring hermetically (Seam 1); nil builds Bun directories over
 	// the shared pool with the CSPRNG_DEFAULT_APP_SLUG default.
+	// TKT-191: same directory, same rule, on the record read — the two
+	// identity surfaces share one channel resolution (see
+	// tenant_channel_wire.go).
 	recordSvc := newRecordService(repo, recordStore)
+	recordSvc.Tenants = tenantDir
 	if recordSvc.AllowPlaintext {
 		log.Warn("server: CSPRNG_RECORD_ALLOW_PLAINTEXT=1 — record peer check permits plaintext (INTERIM dev-only, never in production)")
 	}

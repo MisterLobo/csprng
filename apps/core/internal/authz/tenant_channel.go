@@ -253,10 +253,78 @@ func ResolveTenantChannel(ctx context.Context, tenants TenantDirectory, slug str
 
 // independentScopeSchemaPrefix marks the synthetic Independent scope
 // schema (`ind_{provider_id}`, rbac-rls.md §3.4). It is the same
-// prefix the IndependentScope descriptor builds (enrollment.go), and
-// it is matched HERE rather than re-derived per call so the two agree
+// prefix the IndependentScope descriptor builds (enrollment.go), and it
+// is matched HERE rather than re-derived per call so the two agree
 // on one constant.
 const independentScopeSchemaPrefix = "ind_"
+
+// ResolveTenantChannelByID is the TKT-191 id-keyed door: the wire
+// channel (an opaque `tenants.id`) → a server-resolved TenantChannel.
+//
+// WHY THE ID, NOT THE SLUG. The transport carries the tenant id because
+// the id is what the caller legitimately holds once a slug has been
+// resolved, and because a slug is a client-presentable routing string
+// whose use as a boundary F3 already proved unchecked. It is NOT the
+// slug re-derivable into an answer either: the channel's Schema and Slug
+// here are the DIRECTORY ROW's own values, so nothing on the returned
+// channel is influenced by the request beyond WHICH row is opened — and
+// the row still has to be active and still has to agree with the naming
+// rule.
+//
+// SAME RULE, NOT A SECOND RULE. This mirrors ResolveTenantChannel step
+// for step — the optional TenantIDDirectory seam, the generic denial, the
+// F3 cross-check, the fail-closed misconfiguration error — so a channel
+// that arrives by id and one that arrives by slug are the same channel
+// by construction. Both are validated by the same predicate; a future
+// rule that applies to one door and not the other is a bug this shape
+// makes hard to write.
+//
+// A nil directory, a directory without the id-keyed capability, an
+// unknown or inactive id, a malformed id, and a row whose schema
+// disagrees with the naming rule all resolve to an error and NEVER to a
+// zero channel: the caller must fail closed rather than proceed
+// channel-less, because proceeding channel-less for a request that
+// PRESENTED a channel is the cross-regime fallback ADR-025:111 bans (it
+// would serve the request from the other regime's store).
+func ResolveTenantChannelByID(ctx context.Context, tenants TenantDirectory, id uuid.UUID) (TenantChannel, error) {
+	if id == uuid.Nil {
+		// The absent-channel case never reaches the door (the caller
+		// keeps the channel-less regime instead of calling this), so a
+		// nil id here is a wiring bug, not a routing hint. Deny
+		// generically rather than return a zero channel that a caller
+		// might mistake for "no channel presented".
+		return TenantChannel{}, ErrEnrollmentDenied
+	}
+	byID, ok := tenants.(TenantIDDirectory)
+	if !ok || byID == nil {
+		return TenantChannel{}, fmt.Errorf("%w: tenant directory cannot resolve a tenant id", ErrEnrollmentUnavailable)
+	}
+	row, err := byID.ResolveTenantByID(ctx, id)
+	if err != nil {
+		if errors.Is(err, ErrEnrollmentDenied) {
+			return TenantChannel{}, ErrEnrollmentDenied
+		}
+		return TenantChannel{}, fmt.Errorf("%w: %v", ErrEnrollmentUnavailable, err)
+	}
+	if row.ID != id {
+		// Defence in depth against a seam that answers a different row:
+		// a channel whose TenantID is not the one asked for would
+		// authenticate in a tenant the request never named.
+		return TenantChannel{}, fmt.Errorf("%w: tenant row does not match the requested id", ErrEnrollmentUnavailable)
+	}
+	// F3, the same assertion the slug door runs — see
+	// ResolveTenantChannel for why the ROW's schema is the authority and
+	// a disagreement is a configuration fault, not a user verdict. Here
+	// both sides come from the row: the slug the row stores and the
+	// schema the row stores, so a hand-edited schema_name is caught here
+	// exactly as it is on the slug door.
+	if want := ChannelSchemaName(row.Slug); row.SchemaName != want {
+		return TenantChannel{}, fmt.Errorf(
+			"%w: tenant row schema does not match the channel naming rule (row %q, rule %q)",
+			ErrEnrollmentUnavailable, row.SchemaName, want)
+	}
+	return TenantChannel{Slug: row.Slug, TenantID: row.ID, Schema: row.SchemaName}, nil
+}
 
 // ChannelSchemaName returns the tenant schema a channel slug
 // addresses: `tenant_{slug}` for a tenant channel, and the slug itself

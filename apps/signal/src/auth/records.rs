@@ -72,6 +72,23 @@ impl CoreRecordClient {
         let response = client
             .get_record(GetRecordRequest {
                 sub: sub.to_string(),
+                // TKT-191: the tenant channel the read was presented
+                // through (opaque tenant id). Sent EMPTY here, which is
+                // the channel-less regime and is byte-identical to every
+                // pre-TKT-191 request: the B1/operator shared login and
+                // the legacy single-scope rows resolve server-side exactly
+                // as before. This call site has NO resolved channel in
+                // scope — Signal's `start_login` is keyed by `sub` alone,
+                // and the tenant context the gateway resolves
+                // (TKT-129) has not been threaded into the OPAQUE RPCs —
+                // so the honest shape is the channel-less one rather than
+                // a guess. Core resolves a PRESENTED id through the
+                // tenant directory and fails a present-but-unresolvable
+                // one closed, so when the channel does arrive here it
+                // cannot name a schema. Follow-up for the S3b/S5 lanes:
+                // thread the channel into this call once Signal's entry
+                // carries one.
+                tenant_id: String::new(),
             })
             .await
             .map_err(|_| unavailable())?

@@ -359,15 +359,31 @@ func withAudit(s signalv1.OpaqueRecordServiceServer, audit audit.AuditLogger) si
 // UNAVAILABLE (loud): the flag declares reads must not touch plaintext, so
 // silently serving plaintext would defeat the cutover and mask the outage —
 // the operator reverts by unsetting the flag (no redeploy).
+//
+// TKT-191: a request that presents a TENANT CHANNEL never takes the
+// blind-index path. That path is the shared regime's — email_lookup →
+// user → memberships → the GLOBAL `public.opaque_records` row — and a
+// channeled request must read the channel's own tables (or, until S3b
+// lands the channel-scoped read, nothing at all). Delegating is the
+// fail-closed direction: inner.GetRecord applies the channel, so the
+// request lands in the channel regime with no fallback in either
+// direction. Routing it here instead would make the transport's first
+// expressible channel readable THROUGH the other regime's store — the
+// dual-authority / cross-regime class ADR-025:111 bans, and reachable
+// the moment a peer starts sending the field. The arm itself is NOT
+// retired here: a channel-LESS request still takes it exactly as before,
+// which is S3c's (TKT-193) read-switch retirement to change.
 func (s *EnrollmentRecordServer) GetRecord(ctx context.Context, req *signalv1.GetRecordRequest) (*signalv1.GetRecordResponse, error) {
 	if s == nil || s.inner == nil {
 		return nil, recordUnavailable
 	}
 	sub := ""
+	channeled := false
 	if req != nil {
 		sub = req.GetSub()
+		channeled = strings.TrimSpace(req.GetTenantId()) != ""
 	}
-	if s.enroll == nil || !authz.PIIReadSwitchOn() || !authz.EmailShapedSub(sub) {
+	if s.enroll == nil || !authz.PIIReadSwitchOn() || !authz.EmailShapedSub(sub) || channeled {
 		return s.inner.GetRecord(ctx, req)
 	}
 	if s.enroll.BlindIndex == nil {

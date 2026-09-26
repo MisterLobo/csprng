@@ -115,8 +115,11 @@ message FinishLoginResponse {
 //
 // Core-backlog: Core implements this service. Signal generates only the
 // client stub to dial it; no server implementation exists in this repo and
-// none may be added here. The request carries `sub` ONLY — never tenancy
-// (Repair R3 derives it server-side at Core mint time).
+// none may be added here. Tenancy is never READ from the request (Repair R3
+// derives it server-side at Core mint time); the read's one exception is
+// the TKT-191 `tenant_id` CHANNEL, which is an untrusted routing hint the
+// server resolves and verifies against the tenant directory before it can
+// affect anything — never a tenancy answer, and never a schema.
 //
 // Contract: unknown `sub` returns `found = false` (never NOT_FOUND) so the
 // Signal caller can take its constant-time dummy-record path and unknown /
@@ -135,6 +138,33 @@ service OpaqueRecordService {
 message GetRecordRequest {
   // Stable opaque identifier — the ONLY request input.
   string sub = 1;
+
+  // TKT-191 (TKT-141 S3a): the tenant channel this read was presented
+  // through, as the OPAQUE tenant id (`tenants.id`, canonical UUID
+  // string). Same field, same rules and same trust level as
+  // `auth.v1.ExchangeAssertionRequest.tenant_id` — read that comment for
+  // the full statement; the short form:
+  //
+  //   - UNTRUSTED ROUTING INPUT. It names which tenant, never what may
+  //     be read. The schema is SERVER-derived from the directory row
+  //     (`schema_name`, cross-checked, deny on mismatch — TKT-141 F3) and
+  //     the slug is never carried; roles/tenancy are still derived
+  //     server-side (Repair R3).
+  //   - ABSENT / EMPTY is the channel-less regime, byte-identical to the
+  //     pre-field behaviour: B1/operator and the legacy single-scope
+  //     rows resolve exactly as they did, and a `sub` with no channel
+  //     still fails closed on a fresh C-side tenant-local `sub`. An older
+  //     peer simply omits it.
+  //   - Present-but-unresolvable fails CLOSED with the same generic
+  //     `invalid request` an unjustifiable `sub` gets — never a
+  //     distinguishable "unknown tenant", and never `found = true` for a
+  //     row in another regime's store.
+  //
+  // TKT-141 S3b owns the channel-scoped verifier READ; this field only
+  // makes the channel presentable at all. The WRITE surface
+  // (`PutRecordRequest`) deliberately gains no channel: it is the shared
+  // regime's writer, and S3b's demotion decides its future shape.
+  string tenant_id = 2;
 }
 
 message GetRecordResponse {

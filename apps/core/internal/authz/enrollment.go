@@ -370,6 +370,12 @@ type TenantResolution struct {
 	// compares it against the naming rule and denies on any
 	// disagreement, including absence.
 	SchemaName string
+	// Slug is the row's OWN slug, verbatim (TKT-191). The slug-keyed
+	// resolver does not read it — it already holds the routing hint and
+	// cross-checks the schema against it — but the ID-keyed half of the
+	// seam needs the row's slug to build a channel, and it must be the
+	// row's value rather than anything a client presented.
+	Slug string
 }
 
 // TenantDirectory is the entry-channel slug seam: app slug (client
@@ -391,6 +397,31 @@ type TenantDirectory interface {
 	// is only meaningful if the directory reports the row, not a
 	// recomputation of it (TKT-141 F3).
 	ResolveTenant(ctx context.Context, slug string) (TenantResolution, error)
+}
+
+// TenantIDDirectory is the ID-keyed half of the entry-channel seam:
+// `tenants.id` → the resolved row, with the SAME no-oracle contract as
+// TenantDirectory (unknown and inactive collapse onto the single generic
+// ErrEnrollmentDenied, so presenting an id cannot enumerate tenants).
+//
+// It is an OPTIONAL capability, not a second method on TenantDirectory
+// (the pii.go optional-capability pattern), for two reasons. Widening
+// TenantDirectory would couple every existing directory implementation —
+// and every test fake — to a door the slug-keyed enrollment paths never
+// open. And a missing capability must fail CLOSED (ErrEnrollmentUnavailable,
+// "this build cannot open an id-keyed channel") rather than fall back to
+// the shared regime, which is the cross-regime fallback ADR-025:111 bans.
+//
+// TKT-191: this is what lets the transport carry a channel. The wire field
+// is the opaque tenant id; the row behind it — slug and schema_name
+// together — is what the channel is built from, so a client can name WHICH
+// tenant and never WHAT schema.
+type TenantIDDirectory interface {
+	// ResolveTenantByID maps a tenant id to its active tenant row.
+	// Implementations MUST report the row's own slug and schema_name
+	// (same rule as ResolveTenant), and MUST gate on the frozen 'active'
+	// status in the same query.
+	ResolveTenantByID(ctx context.Context, id uuid.UUID) (TenantResolution, error)
 }
 
 // InviteDirectory is the invite-capability seam: token → entitlement.
@@ -623,7 +654,33 @@ func (d *InMemoryTenantDirectory) ResolveTenant(_ context.Context, slug string) 
 	if !ok || !d.active[slug] {
 		return TenantResolution{}, ErrEnrollmentDenied
 	}
-	return TenantResolution{ID: id, SchemaName: d.schemas[slug]}, nil
+	return TenantResolution{ID: id, SchemaName: d.schemas[slug], Slug: slug}, nil
+}
+
+// ResolveTenantByID implements the optional TenantIDDirectory seam
+// (TKT-191). Same no-oracle contract as ResolveTenant: an unknown id and
+// an inactive row collapse onto the single generic denial, and the
+// reported slug + schema are the ROW's own seeded values — the id-keyed
+// resolver's F3 cross-check is only meaningful if the fake reports the
+// row, exactly as the slug-keyed one.
+func (d *InMemoryTenantDirectory) ResolveTenantByID(_ context.Context, id uuid.UUID) (TenantResolution, error) {
+	if d == nil {
+		return TenantResolution{}, fmt.Errorf("%w: no tenant directory", ErrEnrollmentUnavailable)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.failAll != nil {
+		return TenantResolution{}, d.failAll
+	}
+	if id == uuid.Nil {
+		return TenantResolution{}, ErrEnrollmentDenied
+	}
+	for slug, rowID := range d.ids {
+		if rowID == id && d.active[slug] {
+			return TenantResolution{ID: rowID, SchemaName: d.schemas[slug], Slug: slug}, nil
+		}
+	}
+	return TenantResolution{}, ErrEnrollmentDenied
 }
 
 // InMemoryInviteDirectory is the hermetic InviteDirectory: token →
