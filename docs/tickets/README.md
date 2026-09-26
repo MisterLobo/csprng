@@ -204,3 +204,7 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-187](TKT-187-recording-crossdoc-optionb.md)         | Recording cross-doc contradictions + Option B decision                         | docs     | architecture, security, docs     | draft       |
 | [TKT-188](TKT-188-booking-crud-saga.md)                  | Booking CRUD + Temporal saga (plaintext Phase-0 flow)                          | feature  | backend                          | draft       |
 | [TKT-190](TKT-190-restore-bootstrap-sessions.md)         | Restore `public.bootstrap_sessions` (model registration + uncommitted 000008)  | bugfix   | database, backend, security      | done        |
+| [TKT-191](TKT-191-tenant-channel-wire-field.md)          | Tenant channel on the wire (S3a — proto field, codegen, wiring)                | feature  | backend, architecture, security  | draft       |
+| [TKT-192](TKT-192-channel-scoped-verifier-read.md)       | Channel-scoped verifier read + legacy demotion (S3b)                           | feature  | security, database, backend      | draft       |
+| [TKT-193](TKT-193-s3-enforcement-gates-b1-guard.md)      | S3 enforcement gates + the B1-arm guard (S3c)                                  | feature  | backend, security, testing       | draft       |
+| [TKT-194](TKT-194-rls-tenant-isolation-red.md)           | Restore RLS tenant isolation on the three protected tables                     | bugfix   | database, backend, security      | draft       |
