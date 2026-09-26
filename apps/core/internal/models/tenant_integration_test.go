@@ -44,7 +44,7 @@ const itestDBURL = "postgres://csprng:csprng@localhost:5432/csprng?sslmode=requi
 
 // itestTenantTables is the full set TenantModels() must materialize per
 // tenant schema (order matches TenantModels for diagnosability).
-var itestTenantTables = []string{"bookings", "sessions", "providers", "provider_schedules", "consumers", "org_settings", "audit_log", "audit_log_outbox", "availability_blocks", "availability_overrides", "provider_settings", "org_booking_policies", "recording_artifacts"}
+var itestTenantTables = []string{"bookings", "sessions", "providers", "provider_schedules", "consumers", "org_settings", "audit_log", "audit_log_outbox", "availability_blocks", "availability_overrides", "provider_settings", "org_booking_policies", "recording_artifacts", "users", "ident", "memberships", "invitations"}
 
 // openItestDB opens the admin (unscoped) Bun handle and fails LOUDLY
 // when the dev DB is unreachable — never Skip.
@@ -113,8 +113,8 @@ func listTables(t *testing.T, ctx context.Context, db *bun.DB, schema string) ma
 	return got
 }
 
-// assertTenantSchemaComplete fails unless schema holds exactly the five
-// tenant tables (no more, no fewer).
+// assertTenantSchemaComplete fails unless schema holds exactly the
+// itestTenantTables set (no more, no fewer).
 func assertTenantSchemaComplete(t *testing.T, ctx context.Context, db *bun.DB, schema string) {
 	t.Helper()
 	got := listTables(t, ctx, db, schema)
@@ -128,6 +128,17 @@ func assertTenantSchemaComplete(t *testing.T, ctx context.Context, db *bun.DB, s
 	}
 }
 
+// sharedPublicTableNames are tenant-table names that LEGITIMATELY exist
+// in public (TKT-141 Slice 1): the shared email anchor (public.users),
+// B1/operator grants (public.memberships), and platform-global invites
+// (public.invitations). The leak check below skips them — a leaked
+// unqualified CREATE TABLE IF NOT EXISTS for one of these names is a
+// structural no-op against the existing shared table, and the shared
+// shapes are pinned elsewhere (the anchor guard for users,
+// PublicModels registration + migrations for memberships/invitations).
+// Every other tenant-table name must stay out of public.
+var sharedPublicTableNames = map[string]bool{"users": true, "memberships": true, "invitations": true}
+
 // assertPublicHasNoTenantTables fails if ANY tenant table name resolves
 // in public — the exact regression of the dead-hook incident (DDL ran
 // under default search_path, so tables silently landed in public).
@@ -135,6 +146,9 @@ func assertPublicHasNoTenantTables(t *testing.T, ctx context.Context, db *bun.DB
 	t.Helper()
 	got := listTables(t, ctx, db, "public")
 	for _, name := range itestTenantTables {
+		if sharedPublicTableNames[name] {
+			continue
+		}
 		if got[name] {
 			t.Errorf("public.%s exists — tenant DDL leaked out of its schema (have %v)", name, got)
 		}

@@ -1,10 +1,10 @@
 # DB Schema ERD (current, Mermaid)
 
-- **Generated:** 2026-09-25
+- **Generated:** 2026-09-26
 - **Ground truth:** Bun structs in `apps/core/internal/models/*.go`
   (`PublicModels()` / `TenantModels()` registration) intersected with
   effective `CREATE TABLE`/`ALTER TABLE` evidence in
-  `apps/core/migrations/000001–000021` `*.up.sql`.
+  `apps/core/migrations/000001–000025` `*.up.sql`.
   NOT `docs/architecture/table-schemas.md` prose (partly aspirational — see
   Planned-tables note). Refs: TKT-159, TKT-149, TKT-154.
 - **Scope note:** per-tenant entities below live in each `tenant_{slug}`
@@ -354,6 +354,44 @@ erDiagram
     tenant_providers ||--o{ tenant_availability_overrides : "logical via provider_id UUID, no FK"
     tenant_providers ||--|| tenant_provider_settings : "logical 1:1 via provider_id UUID, no FK"
     tenant_audit_log ||--|| tenant_audit_log_outbox : "logical 1:1, UNIQUE, no FK"
+    tenant_users {
+        UUID id PK
+        TEXT display_name "NN"
+        BYTEA wrapped_crk "NULL=enrolled-unwrapped"
+        TIMESTAMPTZ created_at "NN"
+        TIMESTAMPTZ updated_at "NN"
+    }
+    tenant_ident {
+        TEXT sub PK "per-tenant fresh"
+        UUID user_id "NN UNIQUE, logical"
+        BYTEA record "NN"
+        TIMESTAMPTZ created_at "NN"
+        TIMESTAMPTZ updated_at "NN"
+    }
+    tenant_memberships {
+        UUID user_id PK "composite PK, logical"
+        TEXT role PK "composite PK"
+        TIMESTAMPTZ granted_at "NN"
+        UUID granted_by
+        TIMESTAMPTZ revoked_at
+        UUID revoked_by
+    }
+    tenant_invitations {
+        UUID id PK
+        TEXT email "NN, SMTP"
+        TEXT email_lookup "UNIQUE, NULLs distinct"
+        BYTEA encrypted_email
+        TEXT role "NN"
+        TEXT token "UNIQUE NN"
+        TIMESTAMPTZ expires_at "NN"
+        TIMESTAMPTZ accepted_at
+        UUID accepted_by
+        UUID created_by
+        TIMESTAMPTZ created_at "NN"
+    }
+    tenant_users ||--o{ tenant_ident : "logical via user_id UUID UNIQUE, no FK"
+    tenant_users ||--o{ tenant_memberships : "logical via user_id UUID, no FK"
+    tenant_users ||--o{ tenant_invitations : "logical via accepted_by/created_by UUID, no FK"
 ```
 
 Notes on the tenant group:
@@ -376,6 +414,20 @@ DEFAULT 15` is the §7 literal pending the timeout ruling — no other seeds.
 - `provider_schedules` coexists UNRETIRED (TKT-142 R5 contract
   deferred): 000021 adds the missing template table and
   `providers.default_schedule_id`; neither is removed here.
+- `tenant_users` / `tenant_ident` / `tenant_memberships` /
+  `tenant_invitations` (TKT-141 Slice 1, ADR-025 §§5–6): per-tenant
+  isolated identity — one enrollment row, one verifier row, one grant
+  set per tenancy. No `tenant_id` column on any of them (the schema
+  is the boundary; `models_test.go:72` enforces it) and no SQL FKs
+  (all relations logical, matching every other tenant-table
+  relation). `ident` PK is (`sub`) in-schema — the ADR-025:67
+  composite (tenant, login-identifier) holds with the tenant half
+  supplied by the schema. `users.wrapped_crk` NULL =
+  enrolled-but-not-yet-wrapped (TKT-125 Phase-1 home). `invitations`
+  `UNIQUE(email_lookup)` with NULLs distinct is the in-schema
+  equivalent of the 000013 per-tenant partial-unique precedent.
+  `public.memberships` keeps B1/operator grants; `public.users`
+  stays the routing-only anchor (no join column exists by design).
 
 ## Footnotes (ERD-relevant discrepancies)
 

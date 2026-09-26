@@ -101,7 +101,7 @@ func TestQualifiedTenantTableNames(t *testing.T) {
 	db := bun.NewDB(sqldb, pgdialect.New())
 	defer db.Close()
 
-	names := []string{"bookings", "sessions", "providers", "consumers", "org_settings", "provider_schedules", "audit_log", "audit_log_outbox", "availability_blocks", "availability_overrides", "provider_settings", "org_booking_policies", "recording_artifacts"}
+	names := []string{"bookings", "sessions", "providers", "consumers", "org_settings", "provider_schedules", "audit_log", "audit_log_outbox", "availability_blocks", "availability_overrides", "provider_settings", "org_booking_policies", "recording_artifacts", "users", "ident", "memberships", "invitations"}
 	models := TenantModels()
 	if len(models) != len(names) {
 		t.Fatalf("TenantModels() has %d entries, want %d", len(models), len(names))
@@ -250,6 +250,10 @@ var uuidColumnCases = []uuidColumnCase{
 	{(*AvailabilityOverride)(nil), "id", "ID"},
 	{(*AvailabilityOverride)(nil), "provider_id", "ProviderID"},
 	{(*ProviderSettings)(nil), "provider_id", "ProviderID"},
+	{(*TenantUser)(nil), "id", "ID"},
+	{(*TenantIdent)(nil), "user_id", "UserID"},
+	{(*TenantMembership)(nil), "user_id", "UserID"},
+	{(*TenantInvitation)(nil), "id", "ID"},
 	{(*Tenant)(nil), "id", "ID"},
 }
 

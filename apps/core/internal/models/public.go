@@ -85,6 +85,14 @@ type Tenant struct {
 // model (OpaqueRecord) is global for the same reason: records are
 // cross-tenant-addressed by `sub` (see opaque_record.go and the
 // TKT-070 Decision log).
+//
+// TKT-141 Slice 1 note (ADR-025, no behavior change): C-side and B2
+// role grants move to tenant_{id}.memberships (tenant_identity.go);
+// public.memberships retains B1/operator grants only, and the tenant
+// ident/invitations tables replace tenant reliance on
+// public.opaque_records / public.invitations for those populations.
+// The paragraphs above describe the pre-ADR-025 regime for the
+// retained shared tables, not a claim that all grants stay global.
 func PublicModels() []any {
 	return []any{
 		(*Tenant)(nil),

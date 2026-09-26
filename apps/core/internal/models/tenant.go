@@ -173,6 +173,11 @@ type OrgSetting struct {
 
 // TenantModels returns every tenant-scoped model. These models carry no
 // schema name; the schema is assigned per request (see NewTenantDB).
+// Identity tables (TenantUser, TenantIdent, TenantMembership,
+// TenantInvitation — TKT-141 Slice 1, ADR-025 §§5–6) ride the same
+// birth path: EnsureTenantSchema iterates this list, so provisioned
+// tenants are born WITH identity tables; the tenant_template migration
+// carries the matching template copies.
 func TenantModels() []any {
 	return []any{
 		(*Booking)(nil),
@@ -188,6 +193,10 @@ func TenantModels() []any {
 		(*ProviderSettings)(nil),
 		(*OrgBookingPolicies)(nil),
 		(*RecordingArtifact)(nil),
+		(*TenantUser)(nil),
+		(*TenantIdent)(nil),
+		(*TenantMembership)(nil),
+		(*TenantInvitation)(nil),
 	}
 }
 

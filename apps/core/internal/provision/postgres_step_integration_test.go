@@ -30,7 +30,16 @@ import (
 
 const stepItestDBURL = "postgres://csprng:csprng@localhost:5432/csprng?sslmode=require"
 
-var stepItestTenantTables = []string{"bookings", "sessions", "providers", "provider_schedules", "consumers", "org_settings", "audit_log", "audit_log_outbox", "availability_blocks", "availability_overrides", "provider_settings", "org_booking_policies", "recording_artifacts"}
+var stepItestTenantTables = []string{"bookings", "sessions", "providers", "provider_schedules", "consumers", "org_settings", "audit_log", "audit_log_outbox", "availability_blocks", "availability_overrides", "provider_settings", "org_booking_policies", "recording_artifacts", "users", "ident", "memberships", "invitations"}
+
+// stepSharedPublicTableNames mirrors the models-suite exclusion (TKT-141
+// Slice 1): public.users / public.memberships / public.invitations are
+// the pre-existing shared tables (anchor + B1/operator grants +
+// platform-global invites), not step-DDL leaks. A leaked unqualified
+// CREATE TABLE IF NOT EXISTS for one of these names is a structural
+// no-op; the shared shapes are pinned by the anchor guard and the
+// PublicModels registration.
+var stepSharedPublicTableNames = map[string]bool{"users": true, "memberships": true, "invitations": true}
 
 // stepScratchSlug mints `itest-<8 hex>` (hyphenated, like the models
 // suite): hyphens are legal per ValidateSlug and the step must handle
@@ -72,8 +81,9 @@ func stepListTables(t *testing.T, ctx context.Context, conn *pgx.Conn, schema st
 
 // TestProvisionPostgresSchemaCreatesTablesLive runs the REAL shared step
 // (the func both CLI Provision and journey RunStep dispatch through) for
-// a scratch slug and pins: schema tenant_<scratch> holds all five tables,
-// public holds none of them, and a re-run converges idempotently.
+// a scratch slug and pins: schema tenant_<scratch> holds the full
+// stepItestTenantTables set, public holds none of them, and a re-run
+// converges idempotently.
 func TestProvisionPostgresSchemaCreatesTablesLive(t *testing.T) {
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, stepItestDBURL)
@@ -113,6 +123,9 @@ func TestProvisionPostgresSchemaCreatesTablesLive(t *testing.T) {
 	}
 	pub := stepListTables(t, ctx, conn, "public")
 	for _, name := range stepItestTenantTables {
+		if stepSharedPublicTableNames[name] {
+			continue
+		}
 		if pub[name] {
 			t.Errorf("public.%s exists — step DDL leaked out of its schema", name)
 		}
