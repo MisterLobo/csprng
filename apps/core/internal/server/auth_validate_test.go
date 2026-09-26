@@ -120,7 +120,24 @@ func TestExchangeAssertionEchoDeniesGeneric(t *testing.T) {
 	bootstrapToken, _, err := authz.MintBootstrapCredential(user.String(), svc.Bootstrap)
 	require.NoError(t, err)
 
-	tampered := string(fresh)[:len(string(fresh))-1] + "X"
+	// Tamper DETERMINISTICALLY, in the middle of the token. The previous
+	// form (`last char -> "X"`) was a no-op about one run in sixteen and
+	// made this test intermittently red: the final base64url character of
+	// a 43-character signature carries only 4 significant bits (the other
+	// 2 are padding), so `4`, `5`, `6` and `7` all decode to the SAME 32
+	// signature bytes — a probe over the alphabet measured exactly 4 of 64
+	// single-character mutations still verifying, and a hardcoded "X"
+	// hits one of them whenever the minted token ends in `4567`. A middle
+	// character always contributes 6 significant bits, and the
+	// replacement below is guaranteed to differ from the original, so the
+	// case is now a real tamper on every run.
+	mid := len(fresh) / 2
+	replacement := byte('a')
+	if fresh[mid] == replacement {
+		replacement = 'b'
+	}
+	tampered := string(fresh[:mid]) + string(replacement) + string(fresh[mid+1:])
+	require.NotEqual(t, string(fresh), tampered, "the tamper must actually change the token")
 
 	cases := []struct {
 		name      string
