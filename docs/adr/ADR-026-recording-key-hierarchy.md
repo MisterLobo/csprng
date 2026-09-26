@@ -165,7 +165,7 @@ Cite `docs/architecture/crypto-layers.md` §3 purpose split: `booking` is the L2
 
 What this decision requires:
 
-- Per-(person,tenant) CRK generation at enrollment (after OPAQUE/PassKey), wrapped directly with KEK*identity, stored at `tenant*{id}.users.wrapped_crk`.
+- Per-(person,tenant) CRK generation at enrollment (after OPAQUE/PassKey), wrapped directly with KEK_identity, stored at `tenant_{id}.users.wrapped_crk`.
 - Per-session SRK (random) + per-participant `wrapped_srk_p` fan-out; per-participant X25519 ephemeral + signed `eph_pub`; per-participant `wrapped_eph_priv_p`; recDEK via DH+HKDF (§6) never stored; server never sees plaintext CRK, SRK, `eph_priv`, or recDEK.
 - Ciphertext to SeaweedFS + `object_ref`; metadata/IV/wrapped rows to tenant tables (§5); committing-AEAD + AAD + generic-failure + no-PII-header discipline (§6); consent-gated distribution (§8); 24h default-deny interim + retention-owner follow-up (§4).
 - ADR-001 exception-(c) appendix (separate commit) as the escrow permission; `session-recording.md` contradiction fixes in the same round (separate commit).
