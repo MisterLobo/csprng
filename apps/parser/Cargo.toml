@@ -15,8 +15,20 @@ crate-type = ["cdylib", "rlib"]
 # The quantized-Qwen3 LLM path (candle generate loop + weight fetch) is opt-in
 # behind `llm` (default OFF): `cargo build -p parser --features llm`.
 # CUDA is OPTIONAL and implies `llm` (native only; wasm is always CPU).
-default = []
+#
+# Option A (TKT-125 L1 client-crypto slice, 2026-09-26): client-side WASM
+# crypto lives in THIS crate behind `crypto`, so the crypto WASM build ships
+# zero parser code. `default = ["parser"]` preserves the exact pre-existing
+# default build (deterministic parser pipeline, no llm); the crypto-only
+# build is `wasm-pack build apps/parser --target web --no-default-features
+# --features crypto` (separate `--out-dir`, see TKT-125).
+default = ["parser"]
+# All existing parser code (deterministic + parser modules and their
+# serde/serde_json/tracing/tsify deps). Enabled by default; the crypto-only
+# build disables it, so parser code AND its deps leave the crypto bundle.
+parser = ["dep:serde", "dep:serde_json", "dep:tracing", "dep:tsify"]
 llm = [
+  "parser",
   "dep:candle-core",
   "dep:candle-transformers",
   "dep:candle-wasm-chat-template",
@@ -28,13 +40,36 @@ llm = [
   "dep:web-sys",
 ]
 cuda = ["llm", "candle-core/cuda"]
+# L1 client crypto (TKT-125 Phases 1-4): `ring` (CSPRNG + HKDF-SHA256 +
+# AES-256-GCM) + `x25519-dalek` (stored-key RFC 7748 X25519 — ring exposes
+# X25519 only via an ephemeral-only API with no private-key import, so the
+# stored-key DH that Flows 2-4 need cannot be built on ring alone; see
+# `src/crypto.rs` + the TKT-125 decision row. No novel constructions: standard
+# primitives only, values pinned by TKT-181).
+# License: ring Apache-2.0 AND ISC, x25519-dalek BSD-3-Clause — both GREEN,
+# no waiver (TKT-125 license row, 2026-09-26).
+crypto = ["dep:ring", "dep:x25519-dalek"]
 
 [dependencies]
 wasm-bindgen = "0.2"
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-tracing = "0.1"
-tsify = "0.5.8"
+# Parser-only deps (gated behind `parser` so the crypto-only build excludes
+# them entirely; enabled by default so default builds are unchanged):
+serde = { version = "1.0", features = ["derive"], optional = true }
+serde_json = { version = "1.0", optional = true }
+tracing = { version = "0.1", optional = true }
+tsify = { version = "0.5.8", optional = true }
+# L1 client crypto (gated behind `crypto`; absent from parser builds):
+# - ring defaults (alloc + dev_urandom_fallback) PLUS
+#   `wasm32_unknown_unknown_js`: on wasm32-unknown-unknown ring's SystemRandom
+#   is routed through JS crypto (`getrandom/js`); without it the crypto WASM
+#   build has no working CSPRNG. The feature is cfg-inert on native targets.
+# - x25519-dalek =2.0.1 defaults (alloc + precomputed-tables + zeroize) PLUS
+#   `static_secrets` (StaticSecret/PublicKey/DH API for stored keys).
+#   `getrandom` is deliberately NOT enabled: ring's SystemRandom is the sole
+#   CSPRNG (single-RNG discipline); x25519-dalek never generates randomness
+#   here (keys come from `crypto_random_32` + `StaticSecret::from`).
+ring = { version = "0.17", optional = true, features = ["wasm32_unknown_unknown_js"] }
+x25519-dalek = { version = "=2.0.1", optional = true, features = ["static_secrets"] }
 
 # WASM-compatible LLM stack (TKT-106a LLM-parser slice, 2026-09-17; gated
 # behind `llm` by the deterministic-default slice, 2026-09-18): these crates

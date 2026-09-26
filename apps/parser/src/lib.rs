@@ -17,6 +17,14 @@
 //!   `cargo build -p parser --features llm`.
 //! * `cuda` — implies `llm` plus `candle-core/cuda` (native only; wasm is
 //!   always CPU). Requires a CUDA toolkit.
+//! * `parser` — all pre-existing parser code ([`deterministic`] +
+//!   [`parser`]). ON by default (`default = ["parser"]`), so default builds
+//!   are byte-identical in behavior to before; OFF in the crypto-only build
+//!   (`--no-default-features --features crypto`).
+//! * `crypto` — L1 client crypto for TKT-125 Phases 1–4 ([`crypto`]):
+//!   CSPRNG random-32B, stored-key X25519 (keygen/DH), HKDF-SHA256 → 32B,
+//!   AES-256-GCM seal/open. Compiles WITHOUT any parser code (see the
+//!   exclusion proof in TKT-125).
 //!
 //! MiniLM-cosine honesty: the deterministic rule tables cover every TS field
 //! with a flat regex/table extractor (time, timezone incl. `CET`, date-time
@@ -29,6 +37,7 @@
 //! `0.65` cosine threshold and the TKT-106i benchmark must be recalibrated,
 //! never reused.
 
+#[cfg(any(feature = "parser", feature = "crypto"))]
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -42,5 +51,11 @@ macro_rules! console_log {
     ($($t:tt)*) => ($crate::log(&format_args!($($t)*).to_string()))
 }
 
+#[cfg(feature = "parser")]
 pub mod deterministic;
+#[cfg(feature = "parser")]
 pub mod parser;
+/// L1 client crypto (TKT-125, `crypto` feature only). See the module docs for
+/// the ring-vs-x25519-dalek split and the TKT-181 pins.
+#[cfg(feature = "crypto")]
+pub mod crypto;
