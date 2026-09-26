@@ -203,6 +203,7 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-186](TKT-186-sign-kid-revocation-anchor-guard.md)   | `sign_kid` revocation + anchor schema-test guard                               | feature  | security, backend                | draft       |
 | [TKT-187](TKT-187-recording-crossdoc-optionb.md)         | Recording cross-doc contradictions + Option B decision                         | docs     | architecture, security, docs     | draft       |
 | [TKT-188](TKT-188-booking-crud-saga.md)                  | Booking CRUD + Temporal saga (plaintext Phase-0 flow)                          | feature  | backend                          | draft       |
+| [TKT-189](TKT-189-account-device-continuity.md)          | Account & device continuity (any-device login, device mgmt, E2EE portability)  | research | auth, security, architecture     | draft       |
 | [TKT-190](TKT-190-restore-bootstrap-sessions.md)         | Restore `public.bootstrap_sessions` (model registration + uncommitted 000008)  | bugfix   | database, backend, security      | done        |
 | [TKT-191](TKT-191-tenant-channel-wire-field.md)          | Tenant channel on the wire (S3a — proto field, codegen, wiring)                | feature  | backend, architecture, security  | draft       |
 | [TKT-192](TKT-192-channel-scoped-verifier-read.md)       | Channel-scoped verifier read + legacy demotion (S3b)                           | feature  | security, database, backend      | draft       |
