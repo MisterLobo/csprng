@@ -1,6 +1,6 @@
 # ADR-026: Recording Key Hierarchy (CRK + SRK + recDEK)
 
-- **Status:** pending (2026-09-26; revision per TKT-179 — 6 §11 homes + 7 pass-2 blockers closed in-text at a972c80, `sign_kid` homed to TKT-186; freeze blob recorded in the TKT-179 decision log; acceptance is the user's call)
+- **Status:** in-review (2026-09-26; formal in-review pass per TKT-179 — frozen content unchanged from pending blob `2956c1c4`; new blob recorded in the TKT-179 decision log; acceptance is the user's call)
 - **Tags:** security, crypto, architecture
 - **Date:** 2026-09-22 (revised 2026-09-22 per review)
 - **Linked ticket:** `docs/tickets/TKT-125-l1-client-root-key-booking-pii.md` (requires this ADR reviewed + acceptance before implementation starts; TKT-125 itself is tracked (`60989d8`) — read-only here, its `:92` `public.users.wrapped_crk` fix is flagged as follow-up, not edited)
