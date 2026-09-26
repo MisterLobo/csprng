@@ -343,7 +343,8 @@ writer served a tenant-local sub` and the hermetic test with a record row
     as closed.** The reason rule is implementable at the same line with no new
     query (`deriveTenancyForUID` already distinguishes B1 from
     membership-less) and is compatible with the committed gate as an additional
-    deny — see the 2026-09-27 F2 decision row for the open owner decision. - **F2 — CLOSED (`a61e1b5`), superseding the item above
+    deny — see the 2026-09-27 F2 decision row for the open owner decision.
+    - **F2 — CLOSED (`a61e1b5`), superseding the item above
     (append-only; that item is left exactly as written):** the
     tenancy-REASON rule is built, tested and committed — `tenant_id IS
 NULL` now requires a positively-established B1 tenancy
