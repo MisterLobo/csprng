@@ -33,6 +33,6 @@ Tags use the shared area vocabulary (`backend`, `frontend`, `database`, `devops`
 | [ADR-023](ADR-023-valkey-service-cache.md)        | Service-level Valkey caching layer                                                                                  | backend, database, infrastructure | accepted |
 | [ADR-024](ADR-024-audit-trail-architecture.md)    | Audit trail architecture — per-tenant storage with JetStream cross-tenant mirroring                                 | backend, security, architecture   | accepted |
 | [ADR-025](ADR-025-tenant-isolated-identity.md)    | Tenant-isolated identity — shared B1 vendor, per-tenant B2/C-side, unlinkability                                    | architecture, security, backend   | accepted |
-| [ADR-026](ADR-026-recording-key-hierarchy.md)     | Recording key hierarchy — CRK, SRK, recDEK, DHKE, cross-device portability                                          | security, crypto, architecture    | in-review |
+| [ADR-026](ADR-026-recording-key-hierarchy.md)     | Recording key hierarchy — CRK, SRK, recDEK, DHKE, cross-device portability                                          | security, crypto, architecture    | accepted |
 
 Note (ADR-002 file): present as `ADR-002-temporal-workflows.md`; no missing-file gap.
