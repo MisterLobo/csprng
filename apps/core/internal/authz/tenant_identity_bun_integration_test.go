@@ -612,3 +612,106 @@ func TestAcceptInviteUnitLive(t *testing.T) {
 		t.Errorf("TenantA's own identity must resolve at TenantA's door: %v", err)
 	}
 }
+
+// TestResolveTenantChannelDeniesDivergentRowLive is the TKT-141 F3 pin
+// against REAL SQL: the isolation boundary is the schema, so a directory
+// row whose stored `schema_name` disagrees with the naming rule must
+// stop the ceremony — not silently redirect identities, grants and
+// verifiers into the wrong schema.
+//
+// Before F3, `ResolveTenantChannel` built the schema from the
+// client-presented slug and never read `public.tenants.schema_name` —
+// stored and indexed since 000001_init.up.sql:32,41. The two agreed by
+// construction, so a divergence (hand edit, legacy row, provisioning
+// bug, slug reassigned after a tenant deletion) had no failing
+// assertion anywhere.
+//
+// The hermetic twin lives in tenant_identity_test.go
+// (TestResolveTenantChannelDeniesSchemaMismatch); this file proves the
+// PRODUCTION adapter really reports the row's own value, which is the
+// premise the comparison rests on — a seam that recomputed the slug
+// would make the cross-check vacuously true in production.
+func TestResolveTenantChannelDeniesDivergentRowLive(t *testing.T) {
+	ctx := context.Background()
+	s := openScratchTenantDB(t)
+	tenant := newScratchTenant(t, s, "tkt141f3-"+randomHex(t, 4))
+	dir := NewBunTenantDirectory(s.Platform)
+
+	// Control: the healthy row resolves, and the ADAPTER reports the
+	// row's stored schema (not a recomputation).
+	// The adapter takes the slug as given (trimming is the RESOLVER's job);
+	// the healthy control therefore calls it with the bare slug.
+	row, err := dir.ResolveTenant(ctx, tenant.Channel.Slug)
+	if err != nil {
+		t.Fatalf("ResolveTenant on a healthy row: %v", err)
+	}
+	if row.ID != tenant.Channel.TenantID || row.SchemaName != ChannelSchemaName(tenant.Channel.Slug) {
+		t.Fatalf("directory row = %+v, want id=%s schema=%s", row, tenant.Channel.TenantID, ChannelSchemaName(tenant.Channel.Slug))
+	}
+	if ch, err := ResolveTenantChannel(ctx, dir, tenant.Channel.Slug); err != nil {
+		t.Fatalf("a healthy row must resolve a channel: %v", err)
+	} else if ch.Schema != ChannelSchemaName(tenant.Channel.Slug) {
+		t.Fatalf("channel schema = %q, want the row's", ch.Schema)
+	}
+
+	// Diverge the row, exactly as a hand edit or a legacy row would. The
+	// real tenant_{slug} schema still exists, so nothing but the cross-check
+	// stands between this state and a write into the wrong schema.
+	const divergent = "tenant_tkt141f3_wrong"
+	if _, err := s.Platform.NewUpdate().
+		Model((*models.Tenant)(nil)).
+		Set("schema_name = ?", divergent).
+		Where("id = ?", tenant.Channel.TenantID).
+		Exec(ctx); err != nil {
+		t.Fatalf("diverge the tenant row's schema_name: %v", err)
+	}
+
+	// The seam now reports the divergence verbatim.
+	divergentRow, err := dir.ResolveTenant(ctx, tenant.Channel.Slug)
+	if err != nil {
+		t.Fatalf("ResolveTenant after the divergence: %v", err)
+	}
+	if divergentRow.SchemaName != divergent {
+		t.Fatalf("the adapter recomputed the schema instead of reporting the row: got %q, want %q", divergentRow.SchemaName, divergent)
+	}
+
+	// The channel refuses, as a configuration fault — not an auth denial.
+	_, err = ResolveTenantChannel(ctx, dir, tenant.Channel.Slug)
+	switch {
+	case err == nil:
+		t.Fatal("a divergent schema_name must NOT resolve a channel")
+	case !errors.Is(err, ErrEnrollmentUnavailable):
+		t.Fatalf("want ErrEnrollmentUnavailable (config fault), got %v", err)
+	case errors.Is(err, ErrEnrollmentDenied):
+		t.Fatal("a divergent row must not read as an auth denial")
+	}
+
+	// The consequence, end to end: the ceremony fails closed and writes
+	// nothing, so no identity lands in the wrong schema.
+	deps := EnrollmentDeps{
+		Users:       NewBunUserDirectory(s.Platform),
+		Tenants:     dir,
+		TenantIdent: tenant.Store,
+		Pending:     tenant.Store,
+		Now:         func() time.Time { return itestNow },
+	}
+	email := "f3-" + randomHex(t, 2) + "@example.com"
+	if _, err := Enroll(ctx, deps, EnrollmentRequest{
+		Email:    email,
+		Audience: AudienceConsumer,
+		AppSlug:  tenant.Channel.Slug,
+		Record:   testRecordBytes("divergent-row"),
+	}); !errors.Is(err, ErrEnrollmentUnavailable) {
+		t.Fatalf("enrollment against a divergent row: want Unavailable, got %v", err)
+	}
+	if n := tenantIdentCount(t, tenant.DB); n != 0 {
+		t.Errorf("ident rows = %d, want 0 — a refused channel must materialize nothing", n)
+	}
+	var anchors int
+	if err := s.Platform.NewRaw(`SELECT count(*) FROM users`).Scan(ctx, &anchors); err != nil {
+		t.Fatalf("count anchor rows: %v", err)
+	}
+	if anchors != 0 {
+		t.Errorf("anchor rows = %d, want 0 — a refused channel must not even reach the anchor write", anchors)
+	}
+}

@@ -69,6 +69,20 @@ func TestBunEnrollmentSQLShapes(t *testing.T) {
 			t.Errorf("tenant resolve SQL missing %q:\n%s", want, tenantResolve)
 		}
 	}
+	// TKT-141 F3: the resolution must READ the row's stored schema_name.
+	// The cross-check in ResolveTenantChannel is only meaningful if the
+	// seam reports the row instead of a recomputation of the slug, so the
+	// column is part of the contract now — this assertion is what makes a
+	// future "optimisation" that drops it fail here instead of silently
+	// disabling the isolation assertion in production.
+	if !strings.Contains(tenantResolve, "schema_name") {
+		t.Errorf("tenant resolve SQL must select the row's schema_name (TKT-141 F3):\n%s", tenantResolve)
+	}
+	// Never SELECT * (house rule): the columns stay named, so adding a
+	// column to public.tenants cannot silently widen this read.
+	if strings.Contains(tenantResolve, "select *") {
+		t.Errorf("tenant resolve SQL must not use SELECT *:\n%s", tenantResolve)
+	}
 	if enrollmentActiveTenantStatus != "active" {
 		t.Errorf("active-status literal %q drifted from the frozen journey vocabulary", enrollmentActiveTenantStatus)
 	}

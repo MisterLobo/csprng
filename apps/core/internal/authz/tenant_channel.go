@@ -94,6 +94,12 @@ import (
 // slug: the naming rule lives in exactly two places (models.SchemaName
 // and the Independent scope descriptor) and this type must not become
 // a third.
+//
+// For a TENANT channel the value is the directory row's own
+// `schema_name`, not a recomputation (TKT-141 F3):
+// ResolveTenantChannel cross-checks the row against the naming rule
+// and denies on any disagreement, so a channel's Schema is the one
+// place the two are proven equal.
 type TenantChannel struct {
 	// Slug is the validated routing hint. For a tenant channel it is
 	// the tenant slug; for an Independent enrollment it is the
@@ -172,9 +178,10 @@ var ErrNoTenantChannel = errors.New("authz: request carries no tenant channel")
 // the login door).
 //
 // The returned channel's TenantID is the resolved id; its Schema is
-// derived from the validated slug shape only after resolution proved
-// the slug servable, so an attacker-chosen slug can never name a
-// schema that resolution did not prove exists.
+// the DIRECTORY ROW's own `schema_name`, cross-checked against the
+// naming rule before the channel exists (TKT-141 F3 — see below), so
+// an attacker-chosen slug can never name a schema that resolution did
+// not prove exists.
 //
 // A nil directory fails closed as ErrEnrollmentUnavailable (a missing
 // seam is a misconfiguration, never "unknown tenant").
@@ -193,17 +200,55 @@ func ResolveTenantChannel(ctx context.Context, tenants TenantDirectory, slug str
 		// from existence.
 		return TenantChannel{}, err
 	}
-	tid, err := tenants.ResolveTenant(ctx, trimmed)
+	row, err := tenants.ResolveTenant(ctx, trimmed)
 	if err != nil {
 		if errors.Is(err, ErrEnrollmentDenied) {
 			return TenantChannel{}, ErrEnrollmentDenied
 		}
 		return TenantChannel{}, fmt.Errorf("%w: %v", ErrEnrollmentUnavailable, err)
 	}
-	if tid == uuid.Nil {
+	if row.ID == uuid.Nil {
 		return TenantChannel{}, ErrEnrollmentDenied
 	}
-	return TenantChannel{Slug: trimmed, TenantID: tid, Schema: ChannelSchemaName(trimmed)}, nil
+	// TKT-141 F3 — DENY ON MISMATCH, never trust the row's silence and
+	// never trust the recomputed name over it. The schema IS the
+	// isolation boundary (architecture.md:93), and this function used
+	// to build it from the client-presented slug alone, while
+	// public.tenants.schema_name — stored AND indexed
+	// (000001_init.up.sql:32,41) — was never read by anything. The two
+	// agreed by construction (one shared helper, pinned by
+	// TestChannelSchemaNameMatchesModels), so a divergence had no
+	// failing assertion anywhere: a hand-edited row, a legacy row, a
+	// provisioning bug, or a slug reassigned after a tenant deletion
+	// would write identities, grants and verifiers into the WRONG
+	// schema while every authorization answer still read the right one.
+	//
+	// Comparing is one string equality away from structural, and the
+	// error is ErrEnrollmentUnavailable — an operator/configuration
+	// fault, not a user auth decision. It must NOT read as "not
+	// allowed": a wrong-schema channel is a config fault to repair, and
+	// collapsing it onto ErrEnrollmentDenied would tell a legitimate
+	// tenant admin she may not enroll while the real cause sits in the
+	// directory. It is equally not an outage of the directory, hence
+	// not ErrTenancyUnavailable: resolution itself succeeded.
+	//
+	// The SYNTHETIC Independent scope is deliberately out of scope here.
+	// Its schema (`ind_{provider_id}`, independentScopeSchemaPrefix) is
+	// derived from a provider id and has NO directory row at all, and
+	// that path never reaches this function: Enroll builds the
+	// Independent channel from the scope descriptor itself, and
+	// validateEnrollmentSlug above rejects "_" — so an `ind_…` slug can
+	// never arrive as a tenant slug. The assertion is therefore about
+	// the tenant-channel case only, and independent providers are
+	// unaffected (TestResolveTenantChannelRejectsIndependentScopeSlug pins
+	// the shape rejection; the Independent enrollment path keeps its own
+	// pins).
+	if want := ChannelSchemaName(trimmed); row.SchemaName != want {
+		return TenantChannel{}, fmt.Errorf(
+			"%w: tenant row schema does not match the channel naming rule (row %q, rule %q)",
+			ErrEnrollmentUnavailable, row.SchemaName, want)
+	}
+	return TenantChannel{Slug: trimmed, TenantID: row.ID, Schema: row.SchemaName}, nil
 }
 
 // independentScopeSchemaPrefix marks the synthetic Independent scope

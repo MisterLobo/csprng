@@ -126,6 +126,95 @@ func TestResolveTenantChannel(t *testing.T) {
 	}
 }
 
+// TestResolveTenantChannelDeniesSchemaMismatch is the TKT-141 F3 pin: the
+// isolation boundary is the SCHEMA, so a directory row whose stored
+// `schema_name` disagrees with the naming rule must not produce a
+// channel. Before F3 the resolver built the schema from the
+// client-presented slug and never read the indexed column, so a
+// hand-edited row, a legacy row, a provisioning bug or a slug
+// reassigned after a tenant deletion would write identities, grants and
+// verifiers into the WRONG schema with no failing assertion anywhere.
+//
+// The denial is ErrEnrollmentUnavailable, NOT ErrEnrollmentDenied: a
+// divergent row is an operator/configuration fault to repair, and
+// telling a legitimate tenant admin she may not enroll would point the
+// investigation at the wrong place (and would vary with directory
+// state, which is the shape of oracle the no-oracle rule forbids).
+//
+// Hermetic by construction: the divergence is a property of ONE row, so
+// no second tenant is needed to make the wrongness observable.
+func TestResolveTenantChannelDeniesSchemaMismatch(t *testing.T) {
+	ctx := context.Background()
+	dir := NewInMemoryTenantDirectory()
+
+	// Control: a healthy row resolves, and its channel carries the row's
+	// schema (not a recomputed copy that merely happens to match).
+	healthy := uuid.New()
+	dir.SeedTenantRow("acme", healthy, true, ChannelSchemaName("acme"))
+	ch, err := ResolveTenantChannel(ctx, dir, "acme")
+	if err != nil {
+		t.Fatalf("a row that agrees with the naming rule must resolve: %v", err)
+	}
+	if ch.TenantID != healthy || ch.Schema != "tenant_acme" {
+		t.Fatalf("channel = %+v, want tid=%s schema=tenant_acme", ch, healthy)
+	}
+
+	// The four divergence shapes F3 names, each on its own row: another
+	// tenant's schema, a stale/legacy name, an EMPTY column, and a
+	// hand-edited name that merely looks plausible.
+	for name, divergent := range map[string]string{
+		"another tenant's schema": "tenant_other",
+		"legacy name":             "acme",
+		"empty schema_name":       "",
+		"plausible but wrong":     "tenant_acme_prod",
+	} {
+		slug := "divergent-" + name[:1]
+		dir.SeedTenantRow(slug, uuid.New(), true, divergent)
+		_, err := ResolveTenantChannel(ctx, dir, slug)
+		switch {
+		case err == nil:
+			t.Errorf("%s (row %q): a divergent schema_name must NOT resolve a channel", name, divergent)
+		case !errors.Is(err, ErrEnrollmentUnavailable):
+			t.Errorf("%s (row %q): want ErrEnrollmentUnavailable (config fault), got %v", name, divergent, err)
+		case errors.Is(err, ErrEnrollmentDenied):
+			t.Errorf("%s (row %q): must not read as an auth denial", name, divergent)
+		}
+	}
+
+	// Denial must be uniform across the divergence set: a probe that could
+	// tell "wrong schema" from "unknown tenant" would leak directory
+	// state. (Unknown/inactive keep their own generic denial — that is
+	// the pre-existing, separately pinned rule.)
+	_, errUnknown := ResolveTenantChannel(ctx, dir, "no-such-app")
+	if !errors.Is(errUnknown, ErrEnrollmentDenied) {
+		t.Errorf("unknown slug: want the generic denial, got %v", errUnknown)
+	}
+}
+
+// TestResolveTenantChannelRejectsIndependentScopeSlug pins WHY the F3
+// assertion is scoped to the tenant-channel case: the synthetic
+// Independent scope builds a different schema (`ind_{provider_id}`)
+// from a provider id and has no directory row at all. It must therefore
+// never reach the schema cross-check — and it cannot, because the slug
+// validator rejects "_" (pinned in TestResolveTenantChannel's shape
+// list). Enroll builds the Independent channel from the scope descriptor
+// itself, so independent providers are untouched by F3.
+func TestResolveTenantChannelRejectsIndependentScopeSlug(t *testing.T) {
+	ctx := context.Background()
+	dir := NewInMemoryTenantDirectory()
+	// Seed the synthetic scope name as if it were a tenant row: even then
+	// it must be refused at the SHAPE gate, before any schema comparison.
+	dir.SeedTenantRow("ind_p_abc", uuid.New(), true, "ind_p_abc")
+	if _, err := ResolveTenantChannel(ctx, dir, "ind_p_abc"); !errors.Is(err, ErrEnrollmentInvalid) {
+		t.Errorf("an ind_ scope name must never resolve as a tenant slug, got %v", err)
+	}
+	// And the naming rule still maps the scope name to itself, so the
+	// Independent path keeps building the schema it always did.
+	if got := ChannelSchemaName("ind_p_abc"); got != "ind_p_abc" {
+		t.Errorf("ind_ scope schema mangled: %q", got)
+	}
+}
+
 // ---------------------------------------------------------------------
 // Identity-id derivation + fresh login identifiers
 // ---------------------------------------------------------------------

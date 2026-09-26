@@ -64,14 +64,22 @@ ON CONFLICT DO NOTHING
 `
 
 	// selectActiveTenantBySlugSQL is the entry-channel resolution:
-	// slug (client routing hint) → id, gated on the frozen 'active'
-	// status (journey contracts_draft StatusActive + 000006
+	// slug (client routing hint) → the row, gated on the frozen
+	// 'active' status (journey contracts_draft StatusActive + 000006
 	// tenants_status_journey_chk). Existence and servability resolve
 	// in ONE predicate so unknown and inactive are indistinguishable
 	// downstream — the no-oracle rule holds at the SQL layer, not
 	// just in Go.
+	//
+	// `schema_name` is selected because the isolation boundary IS the
+	// schema (architecture.md:93) and TKT-141 F3 makes the row the
+	// authority for it: ResolveTenantChannel cross-checks the returned
+	// value against the naming rule and denies on disagreement, instead
+	// of re-deriving the schema from the client-presented slug and
+	// never reading the indexed column (000001_init.up.sql:32,41).
+	// Columns are named explicitly (house rule: never SELECT *).
 	selectActiveTenantBySlugSQL = `
-SELECT id
+SELECT id, schema_name
 FROM public.tenants
 WHERE slug = ? AND status = 'active'
 `
@@ -290,12 +298,17 @@ var _ TenantDirectory = (*BunTenantDirectory)(nil)
 // corrupt data (slug UNIQUE should make it unreachable) and fails
 // closed loud. A nil handle fails closed non-Denied (never "unknown
 // tenant" on outage).
-func (d *BunTenantDirectory) ResolveTenant(ctx context.Context, slug string) (uuid.UUID, error) {
+//
+// The returned SchemaName is the ROW's stored value, read in the same
+// query as the id — not a value recomputed from the slug. That is the
+// whole point of TKT-141 F3: the resolver's cross-check is only
+// meaningful if this seam reports the row.
+func (d *BunTenantDirectory) ResolveTenant(ctx context.Context, slug string) (TenantResolution, error) {
 	if d == nil || d.DB == nil {
-		return uuid.Nil, fmt.Errorf("authz: BunTenantDirectory has no *bun.DB")
+		return TenantResolution{}, fmt.Errorf("authz: BunTenantDirectory has no *bun.DB")
 	}
 	if slug == "" {
-		return uuid.Nil, ErrEnrollmentDenied
+		return TenantResolution{}, ErrEnrollmentDenied
 	}
 	rows, err := recordRetry(ctx, func() ([]models.Tenant, error) {
 		var out []models.Tenant
@@ -308,17 +321,17 @@ func (d *BunTenantDirectory) ResolveTenant(ctx context.Context, slug string) (uu
 		return out, nil
 	})
 	if err != nil {
-		return uuid.Nil, err
+		return TenantResolution{}, err
 	}
 	switch len(rows) {
 	case 0:
-		return uuid.Nil, ErrEnrollmentDenied
+		return TenantResolution{}, ErrEnrollmentDenied
 	case 1:
 		if rows[0].ID == uuid.Nil {
-			return uuid.Nil, fmt.Errorf("authz: tenant row has nil id")
+			return TenantResolution{}, fmt.Errorf("authz: tenant row has nil id")
 		}
-		return rows[0].ID, nil
+		return TenantResolution{ID: rows[0].ID, SchemaName: rows[0].SchemaName}, nil
 	default:
-		return uuid.Nil, fmt.Errorf("authz: multiple tenants share one slug")
+		return TenantResolution{}, fmt.Errorf("authz: multiple tenants share one slug")
 	}
 }

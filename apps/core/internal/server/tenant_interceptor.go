@@ -32,14 +32,18 @@ func NewTenantContextInterceptor(tenantDir authz.TenantDirectory) grpc.UnaryServ
 				zap.String("slug", slug))
 			return handler(ctx, req)
 		}
-		tenantID, err := tenantDir.ResolveTenant(ctx, slug)
+		// TKT-141 F3: the row (id + the schema it claims) comes back
+		// together; this interceptor needs only the id. The schema half
+		// exists for ResolveTenantChannel's cross-check, not for callers
+		// that never address a schema.
+		row, err := tenantDir.ResolveTenant(ctx, slug)
 		if err != nil {
 			authLogWarn("tenant interceptor: failed to resolve CSPRNG_DEFAULT_APP_SLUG",
 				zap.String("slug", slug),
 				zap.Error(err))
 			return handler(ctx, req)
 		}
-		ctx = db.WithTenantContext(ctx, tenantID, false)
+		ctx = db.WithTenantContext(ctx, row.ID, false)
 		return handler(ctx, req)
 	}
 }

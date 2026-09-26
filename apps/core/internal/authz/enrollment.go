@@ -349,19 +349,48 @@ type UserDirectory interface {
 	GetOrCreateUser(ctx context.Context, email string) (user User, created bool, err error)
 }
 
+// TenantResolution is ONE resolved directory row: the server-side
+// tenant id AND the schema the row itself claims.
+//
+// Both halves are returned together on purpose (TKT-141 F3). The id is
+// what a session is minted from; `schema_name` is what the row says
+// its identity tables live in. The tenant isolation boundary is the
+// SCHEMA (architecture.md:93), so a resolution that carries only the
+// id forces every consumer to re-derive the schema from the
+// client-presented slug — and never to notice that the stored row
+// disagrees. `public.tenants.schema_name` is stored and indexed
+// (000001_init.up.sql:32,41) precisely so the directory can be the
+// authority; carrying it here is what lets ResolveTenantChannel
+// cross-check instead of trust.
+type TenantResolution struct {
+	// ID is public.tenants.id for a tenant channel.
+	ID uuid.UUID
+	// SchemaName is the row's OWN schema_name, verbatim — never
+	// recomputed. Empty is allowed here and only here: the resolver
+	// compares it against the naming rule and denies on any
+	// disagreement, including absence.
+	SchemaName string
+}
+
 // TenantDirectory is the entry-channel slug seam: app slug (client
-// routing hint) → tid (server authority). Existence AND active status
-// are checked together so unknown and inactive slugs deny
-// indistinguishably — NO tenant-enumeration oracle. UUIDs never cross
-// the boundary in either direction: input is a slug string, output a
-// server-side UUID.
+// routing hint) → the resolved row (tid + schema). Existence AND
+// active status are checked together so unknown and inactive slugs
+// deny indistinguishably — NO tenant-enumeration oracle. UUIDs never
+// cross the boundary in either direction: input is a slug string,
+// output a server-side UUID plus the row's own schema name.
 type TenantDirectory interface {
-	// ResolveTenant maps slug to its active tenant id. Unknown slug,
+	// ResolveTenant maps slug to its active tenant row. Unknown slug,
 	// inactive (non-'active') status, and lookup failures that mean
 	// "no such servable tenant" ALL surface as ErrEnrollmentDenied
 	// with one message. Genuine outages surface as a non-Denied
 	// error (fail-closed, never "unknown tenant").
-	ResolveTenant(ctx context.Context, slug string) (uuid.UUID, error)
+	//
+	// Implementations MUST return the row's stored `schema_name` in
+	// TenantResolution.SchemaName, not a value derived from the slug:
+	// the cross-check against the naming rule is the caller's, and it
+	// is only meaningful if the directory reports the row, not a
+	// recomputation of it (TKT-141 F3).
+	ResolveTenant(ctx context.Context, slug string) (TenantResolution, error)
 }
 
 // InviteDirectory is the invite-capability seam: token → entitlement.
@@ -522,29 +551,52 @@ func (d *InMemoryUserDirectory) Count() int {
 }
 
 // InMemoryTenantDirectory is the hermetic TenantDirectory: slug →
-// {id, active}. Resolve denies unknown and inactive identically.
+// {id, schema, active}. Resolve denies unknown and inactive
+// identically.
 type InMemoryTenantDirectory struct {
 	mu      sync.Mutex
 	ids     map[string]uuid.UUID
+	schemas map[string]string // the schema the ROW claims (TKT-141 F3)
 	active  map[string]bool
 	failAll error // when non-nil, every call fails closed with it
 }
 
 // NewInMemoryTenantDirectory returns an empty directory.
 func NewInMemoryTenantDirectory() *InMemoryTenantDirectory {
-	return &InMemoryTenantDirectory{ids: make(map[string]uuid.UUID), active: make(map[string]bool)}
+	return &InMemoryTenantDirectory{
+		ids:     make(map[string]uuid.UUID),
+		schemas: make(map[string]string),
+		active:  make(map[string]bool),
+	}
 }
 
 // SeedTenant registers slug → id with its active flag (active means
-// servable: status 'active' in production terms).
+// servable: status 'active' in production terms) and the schema the
+// naming rule gives that slug, so the fake agrees with a healthy
+// production row by default.
+//
+// That agreement is a DEFAULT, not a tautology: SeedTenantRow is how
+// a test states a row that DISAGREES with the rule (TKT-141 F3) — the
+// only way the resolver's cross-check can be falsified hermetically.
 func (d *InMemoryTenantDirectory) SeedTenant(slug string, id uuid.UUID, active bool) {
+	d.SeedTenantRow(slug, id, active, ChannelSchemaName(slug))
+}
+
+// SeedTenantRow registers slug → the row exactly as stored, including
+// the schema the row CLAIMS (test helper). A `schemaName` that
+// disagrees with ChannelSchemaName(slug) is the F3 divergence: a
+// hand-edited row, a legacy row, a provisioning bug, or a slug
+// reassigned after a tenant deletion.
+func (d *InMemoryTenantDirectory) SeedTenantRow(slug string, id uuid.UUID, active bool, schemaName string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.ids == nil {
 		d.ids = make(map[string]uuid.UUID)
+		d.schemas = make(map[string]string)
 		d.active = make(map[string]bool)
 	}
 	d.ids[slug] = id
+	d.schemas[slug] = schemaName
 	d.active[slug] = active
 }
 
@@ -556,21 +608,22 @@ func (d *InMemoryTenantDirectory) FailAll(err error) {
 }
 
 // ResolveTenant implements TenantDirectory. Unknown and inactive
-// collapse onto the single generic denial.
-func (d *InMemoryTenantDirectory) ResolveTenant(_ context.Context, slug string) (uuid.UUID, error) {
+// collapse onto the single generic denial; the returned SchemaName is
+// the seeded row's own value, never a recomputation.
+func (d *InMemoryTenantDirectory) ResolveTenant(_ context.Context, slug string) (TenantResolution, error) {
 	if d == nil {
-		return uuid.Nil, fmt.Errorf("%w: no tenant directory", ErrEnrollmentUnavailable)
+		return TenantResolution{}, fmt.Errorf("%w: no tenant directory", ErrEnrollmentUnavailable)
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.failAll != nil {
-		return uuid.Nil, d.failAll
+		return TenantResolution{}, d.failAll
 	}
 	id, ok := d.ids[slug]
 	if !ok || !d.active[slug] {
-		return uuid.Nil, ErrEnrollmentDenied
+		return TenantResolution{}, ErrEnrollmentDenied
 	}
-	return id, nil
+	return TenantResolution{ID: id, SchemaName: d.schemas[slug]}, nil
 }
 
 // InMemoryInviteDirectory is the hermetic InviteDirectory: token →
