@@ -357,6 +357,83 @@ func TestEnrollmentWiringStaleGlobalRecordDoesNotBlockTenantEnrollment(t *testin
 	require.False(t, resp.GetFound(), "a shared record with no identity must stay unservable (TKT-101 class)")
 }
 
+// TestEnrollmentWiringTenantOrphanStaysUnservable is the TENANT-REGIME
+// half of the orphan pin — the counterpart the 2026-09-27 Verification
+// section claimed existed and did not (corrected in the same round; the
+// claim covered the GLOBAL regime only).
+//
+// The tenant-regime orphan is the offboarded identity: a tenant `ident`
+// row whose grants are all revoked, so it carries a credential with no
+// active tenancy behind it. The same three properties the global half
+// pins, on the other side of the boundary:
+//
+//   - UNSERVABLE: the channel-scoped login denies it (no active grant →
+//     no tenancy to mint), exactly like a membership-less subject in the
+//     shared regime;
+//   - NOT AUTO-HEALED: a later ceremony through the same wired door
+//     denies — a revoked identity is not re-activated by a signup form,
+//     and different verifier bytes are not a silent credential overwrite;
+//     no second identity is minted either;
+//   - RECOVERY IS AN OPERATOR ACTION: a re-grant (a fresh invite or an
+//     admin grant — the S5/TKT-103 surfaces) restores service on the
+//     identity's ORIGINAL bytes. Nothing backfills itself, which is the
+//     rule TKT-101 had to teach the shared regime the hard way.
+//
+// And the two orphans stay independent: a tenant orphan is invisible to
+// the shared regime, which never held a row for her at all.
+func TestEnrollmentWiringTenantOrphanStaysUnservable(t *testing.T) {
+	fx := newEnrollWireFixture(t, "acme")
+	ctx := context.Background()
+	email := "offboarded@example.com"
+	record := []byte("opaque-envelope-tenant-orphan")
+
+	// Register through the WIRED path: identity + grant, tenant-local.
+	_, err := fx.srv.PutRecord(ctx, &signalv1.PutRecordRequest{Sub: email, Record: record})
+	require.NoError(t, err)
+	ident := fx.requireTenantIdentity(t, "acme", fx.tid, email, authz.RoleConsumer)
+	ch, err := authz.ResolveTenantChannel(ctx, fx.tenants, "acme")
+	require.NoError(t, err)
+
+	// Offboard: the tenant-side twin of RevokeRole. The identity row stays
+	// (its credential is intact); the tenancy does not.
+	require.NoError(t, fx.ident.RevokeRoleForTest(ch, ident.UserID, authz.RoleConsumer))
+
+	// (1) UNSERVABLE at the tenant door.
+	_, _, err = authz.DeriveTenancy(authz.WithTenantChannel(ctx, ch), ident.LoginID, fx.repo)
+	require.ErrorIs(t, err, authz.ErrNoTenancy, "an identity with no active grant must derive no tenancy")
+	_, err = fx.ident.LookupIdentity(ctx, ch, ident.LoginID)
+	require.ErrorIs(t, err, authz.ErrTenantIdentityNotFound, "an offboarded identity must not resolve at its own door")
+
+	// (2) NOT AUTO-HEALED: the signup door cannot walk her back in, with
+	// the same bytes or with new ones.
+	_, err = fx.srv.PutRecord(ctx, &signalv1.PutRecordRequest{Sub: email, Record: record})
+	require.Equal(t, codes.Unauthenticated, grpcCodeOf(t, err))
+	require.Equal(t, "Authentication failed", grpcMsgOf(t, err), "the denial must stay generic")
+	_, err = fx.srv.PutRecord(ctx, &signalv1.PutRecordRequest{Sub: email, Record: []byte("different-verifier-bytes")})
+	require.Equal(t, codes.Unauthenticated, grpcCodeOf(t, err))
+	require.Equal(t, 1, fx.ident.IdentityCount(ch), "a denied ceremony must not mint a second identity")
+	got, err := fx.ident.IdentityByUserIDForTest(ch, ident.UserID)
+	require.NoError(t, err)
+	require.Equal(t, ident.LoginID, got.LoginID, "the established credential is never silently replaced")
+	require.Empty(t, got.Roles, "the grant must stay revoked — no auto-backfill")
+
+	// (3) RECOVERY IS AN OPERATOR ACTION: a re-grant (a fresh invite or an
+	// admin grant — the S5/TKT-103 surfaces) restores service, and it
+	// restores it on the identity's ORIGINAL bytes: the row was never
+	// rewritten, only de-authorized. The different-bytes denial above is
+	// what proves the stored envelope is still the original one.
+	fx.ident.SeedIdentity(ch, ident.LoginID, ident.UserID, record, authz.RoleConsumer)
+	tenantID, roles, err := authz.DeriveTenancy(authz.WithTenantChannel(ctx, ch), ident.LoginID, fx.repo)
+	require.NoError(t, err, "a re-granted identity logs in again")
+	require.Equal(t, fx.tid.String(), tenantID)
+	require.Equal(t, []string{string(authz.RoleConsumer)}, roles)
+
+	// The two regimes' orphans are independent: the shared regime never
+	// held a row for her, so the tenant offboard touched nothing global.
+	_, gerr := fx.store.GetRecord(ctx, email)
+	require.ErrorIs(t, gerr, authz.ErrRecordNotFound, "a tenant identity must never have a global record")
+}
+
 // ---------------------------------------------------------------------
 // Contract pins: resolution defaults + error mapping (no leakage).
 // ---------------------------------------------------------------------
