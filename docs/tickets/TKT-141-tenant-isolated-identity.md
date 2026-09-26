@@ -55,7 +55,7 @@ Conjunction of three individually-sensible rules (cross-attach deny + invite-onl
 - **S4 — Audit-actor proof (after TKT-150 un-HOLD).** Tenant-local actor discipline + TKT-150 negatives per ADR-025:89.
 - **S5 — Brownfield migration.** Split procedure per S0 inventory (fresh `sub`s, verifier re-registration campaign, no data move).
 - **S6 — Per-ticket rewrites, in order:** TKT-052 isolation tests (in-progress, right after S2) → TKT-070 switcher (reopen; backend semantics + frontend UI) → TKT-125 CRK terminology (draft, small) → TKT-051 second-tenant journey (draft, last; blocked on TKT-050 regardless).
-- **Reopen positions:** TKT-102 rewrite _is_ S2 (record reopen before code); TKT-070 rewrite needs reopen + its `done`-vs-`in-progress` status contradiction cleaned first; TKT-052/TKT-051/TKT-125 need no reopen (live or draft).
+- **Reopen positions:** TKT-102 rewrite _is_ S2 (reopen recorded 2026-09-26 — its cross-attach "user already exists" deny at `enrollment.go:810-812` is the rule isolation reverses; its other ACs stay checked); TKT-070 switcher needs a reopen recorded at S6 (backend semantics + frontend UI) — **no status contradiction to clean**: the `in-progress` mention at `:10` is a dated 2026-09-10 repair note (true then, before the 2026-09-14 completion), not a live claim, so it stays as history; TKT-052/TKT-051/TKT-125 need no reopen (live or draft).
 
 ## Decision log (reasoning required)
 
@@ -127,4 +127,4 @@ Draft — no gates run. Gates (`go test ./...`, `go vet`, coverage) run at imple
 - TKT-103 approval/vertical-policy interplay per tenant
 - TKT-050 provider journey must branch by kind (org-member invite-accept vs solo self-serve)
 - LIVE FOOTGUN (promotion-prep 2026-09-26): the Bun `User` model still carries `Email` although 000014 dropped the column — dev AutoMigrate resurrects dropped plaintext PII. Do not run dev AutoMigrate against the stale model; Slice 0 removes it. Owner lane backend-lead, DRI security.
-- TKT-070 status contradicts itself (`done` header vs `in-progress` line 10) — clean before recording its reopen.
+- TKT-070 status read once more: `done` header with an `in-progress` mention at `:10` is a dated 2026-09-10 repair note, NOT a live contradiction — do not "clean it up" (that would rewrite history; immutability rule). No action needed; its reopen is recorded at S6.
