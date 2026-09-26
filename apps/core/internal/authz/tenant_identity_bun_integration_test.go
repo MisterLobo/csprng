@@ -715,3 +715,173 @@ func TestResolveTenantChannelDeniesDivergentRowLive(t *testing.T) {
 		t.Errorf("anchor rows = %d, want 0 — a refused channel must not even reach the anchor write", anchors)
 	}
 }
+
+// tenantRowCount counts one tenant-scoped table (test assertion helper).
+func tenantRowCount(t *testing.T, h *bun.DB, table string) int {
+	t.Helper()
+	var n int
+	if err := h.NewRaw(`SELECT count(*) FROM `+table).Scan(context.Background(), &n); err != nil {
+		t.Fatalf("count %s: %v", table, err)
+	}
+	return n
+}
+
+// TestAcceptTenantInvitationIgnoresForgedRoleFromAValidInviteLive is the
+// DISCRIMINATING forged-role pin (TKT-141 gate review, pin 1).
+//
+// The pin that existed before this one used an UNKNOWN token: the
+// accept branch denied on the invitation lookup before any role was
+// read or bound, so it proved nothing about role authority — a store
+// mutation that HONOURED the caller's role would leave that test green,
+// and would mint a B1 platform membership inside a tenant schema.
+//
+// This one presents a VALID invite row holding `c.provider` and a
+// ceremony carrying `b1.platform_admin`, then reads the STORED grant
+// back off disk. The role is bound from the row, so the accept must
+// SUCCEED and the grant on disk must be `c.provider` — the assertion
+// fails for exactly the mutation the old test could not see.
+func TestAcceptTenantInvitationIgnoresForgedRoleFromAValidInviteLive(t *testing.T) {
+	ctx := context.Background()
+	s := openScratchTenantDB(t)
+	tenant := newScratchTenant(t, s, "tkt141pin-"+randomHex(t, 4))
+
+	// Two valid, unexpired invite rows, each naming a role, plus a
+	// ceremony that LIES about it. The first case is the B1 platform
+	// role the pin was specified against; the second is an IN-MATRIX
+	// role the row does not grant, because a mutation that honours the
+	// caller can be written to filter B1 and pass the first case while
+	// still handing out a seat the issuer never approved.
+	cases := []struct {
+		name    string
+		rowRole Role
+		forged  Role
+		email   string
+		token   string
+	}{
+		{"b1 platform role", RoleProvider, RoleB1PlatformAdmin, "forger-" + randomHex(t, 2) + "@example.com", "tok-valid-provider"},
+		{"in-matrix but ungranted", RoleConsumer, RoleOrgAdmin, "forger-" + randomHex(t, 2) + "@example.com", "tok-valid-consumer"},
+	}
+	for i, tc := range cases {
+		// A perfectly valid, unexpired invite: the row is the authority.
+		seedInvitation(t, tenant.DB, tenant.Channel, tc.email, string(tc.rowRole), tc.token, itestNow.Add(time.Hour))
+
+		ceremony := roleFreeCeremony(t, tenant.Channel, uuid.New(), tc.email, testRecordBytes("forged-role"))
+		ceremony.Role = tc.forged // the caller lies
+
+		ident, err := tenant.Store.AcceptTenantInvitation(ctx, tenant.Channel, tc.token, ceremony, itestNow)
+		if err != nil {
+			t.Fatalf("%s: a valid invite must still accept (the row is the authority): %v", tc.name, err)
+		}
+
+		// The STORED answer, read off disk — never what the ceremony carried.
+		if got := tenantRoles(t, tenant.DB, ident.UserID); len(got) != 1 || got[0] != string(tc.rowRole) {
+			t.Errorf("%s: stored grants = %v, want exactly [%s] (the invite row's role, not the caller's)", tc.name, got, tc.rowRole)
+		}
+		// The store's own report is a re-read of the stored answer, so it
+		// must agree; a divergence would mean the report is built from the
+		// request rather than the table.
+		if len(ident.Roles) != 1 || ident.Roles[0] != tc.rowRole {
+			t.Errorf("%s: reported roles = %v, want [%s]", tc.name, ident.Roles, tc.rowRole)
+		}
+		// No B1 role anywhere in this tenant, under any spelling.
+		for _, role := range tenantRoles(t, tenant.DB, ident.UserID) {
+			if Role(role).IsB1Platform() {
+				t.Fatalf("%s: a tenant ceremony stored a B1 role: %q", tc.name, role)
+			}
+		}
+		// Exactly one grant per accepted invite, never two: honouring the
+		// caller would leave a second, unapproved row behind.
+		if n := tenantRowCount(t, tenant.DB, "memberships"); n != i+1 {
+			t.Errorf("%s: membership rows = %d, want %d (one per accepted invite)", tc.name, n, i+1)
+		}
+		if n := tenantRowCount(t, tenant.DB, "ident"); n != i+1 {
+			t.Errorf("%s: ident rows = %d, want %d (one identity per accepted invite)", tc.name, n, i+1)
+		}
+	}
+}
+
+// TestEnsureTenantIdentityTxRefusesAB1RoleAtTheWriterLive is pin 2: the
+// writer gate itself, asserted at the writer.
+//
+// `ensureTenantIdentityTx` is the only code that turns a Role into a
+// stored `memberships` row, and it re-asserts the role gate because the
+// accept branches bind the role from a row before reaching it. That
+// control was asserted in PROSE only. This test drives the writer
+// DIRECTLY — no invite, no accept branch, no row to bind from — with a
+// fully valid ceremony whose only defect is `b1.platform_admin`, and
+// requires the refusal AT THE WRITER, with nothing written.
+//
+// It is the last thing between a forged role and a real B1 membership
+// row inside a tenant schema: if a future refactor ever reaches the
+// writer with an unvalidated role, this fails while the accept-path
+// tests still pass (they bind from rows, so they cannot see it).
+//
+// The control at the end is the anti-vacuity half: the SAME writer, the
+// same ceremony, with an in-matrix role, must write exactly one
+// `c.provider` grant — so a green "it always refuses" result is
+// impossible.
+func TestEnsureTenantIdentityTxRefusesAB1RoleAtTheWriterLive(t *testing.T) {
+	ctx := context.Background()
+	s := openScratchTenantDB(t)
+	tenant := newScratchTenant(t, s, "tkt141pin-"+randomHex(t, 4))
+	email := "writer-" + randomHex(t, 2) + "@example.com"
+
+	// Every other field valid: channel resolved, derived identity id,
+	// fresh login id, verifier envelope. Only the role is the attack.
+	forged := roleFreeCeremony(t, tenant.Channel, uuid.New(), email, testRecordBytes("writer-gate"))
+	forged.Role = RoleB1PlatformAdmin
+
+	var writeErr error
+	if err := tenant.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		_, _, writeErr = ensureTenantIdentityTx(ctx, tx, forged, itestNow)
+		return nil
+	}); err != nil {
+		t.Fatalf("writer transaction: %v", err)
+	}
+	if !errors.Is(writeErr, ErrInvalidRole) {
+		t.Fatalf("a B1 role must be refused AT THE WRITER, got %v", writeErr)
+	}
+	// Nothing was materialized: the refusal precedes every insert, so no
+	// users / ident / memberships row exists for the attack.
+	for _, table := range []string{"users", "ident", "memberships"} {
+		if n := tenantRowCount(t, tenant.DB, table); n != 0 {
+			t.Errorf("%s rows = %d, want 0 — a refused ceremony wrote anyway", table, n)
+		}
+	}
+
+	// An unknown role token is refused the same way: the gate is a
+	// whitelist, so a caller cannot smuggle a role through a value the
+	// matrix does not contain either.
+	unknown := roleFreeCeremony(t, tenant.Channel, uuid.New(), email, testRecordBytes("writer-gate-unknown"))
+	unknown.Role = Role("no.such.role")
+	writeErr = nil
+	if err := tenant.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		_, _, writeErr = ensureTenantIdentityTx(ctx, tx, unknown, itestNow)
+		return nil
+	}); err != nil {
+		t.Fatalf("writer transaction: %v", err)
+	}
+	if !errors.Is(writeErr, ErrInvalidRole) {
+		t.Errorf("an unknown role must be refused at the writer, got %v", writeErr)
+	}
+
+	// Control: the same writer with an in-matrix role writes exactly one
+	// grant, and it is that role. Without this, "the writer always
+	// refuses" would satisfy every assertion above.
+	legit := roleFreeCeremony(t, tenant.Channel, uuid.New(), email, testRecordBytes("writer-gate-legit"))
+	legit.Role = RoleProvider
+	var ident TenantIdentity
+	if err := tenant.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		var err error
+		ident, _, err = ensureTenantIdentityTx(ctx, tx, legit, itestNow)
+		return err
+	}); err != nil {
+		t.Fatalf("an in-matrix role must be written by the writer: %v", err)
+	}
+	if got := tenantRoles(t, tenant.DB, ident.UserID); len(got) != 1 || got[0] != string(RoleProvider) {
+		t.Errorf("stored grants = %v, want exactly [%s]", got, RoleProvider)
+	}
+	if n := tenantRowCount(t, tenant.DB, "ident"); n != 1 {
+		t.Errorf("ident rows = %d, want 1", n)
+	}
+}
