@@ -2,7 +2,7 @@
 
 - **Type:** docs
 - **Tags:** architecture, security
-- **Status:** in-progress (owner security outright — confirmed first row 2026-09-26; acceptor architect)
+- **Status:** done (4/4 ACs with evidence; owner security, acceptor architect; pins live via ADR-026 appendix, blob `3045c2e`)
 - **Responsible agent:** security (owner outright — first-row confirmed 2026-09-26); acceptor: architect (owner reviewing itself is not permitted; mirrors TKT-179 owner-architect/acceptor-security)
 - **Created:** 2026-09-26
 - **Linked sessions:** `docs/sessions/2026-09-26.md`
