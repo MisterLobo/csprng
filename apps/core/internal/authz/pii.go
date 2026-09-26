@@ -208,7 +208,7 @@ func ResolveRecordBlindIndex(ctx context.Context, sub string, indexer BlindIndex
 		return nil, fmt.Errorf("%w: %v", ErrRecordStoreUnavailable, tenErr)
 	}
 
-	isB1 := tenOK && tenantID == "" && isB1Roles(roles)
+	isB1 := tenOK && tenantID == "" && IsB1TenancyReason(roles)
 
 	var (
 		found  bool

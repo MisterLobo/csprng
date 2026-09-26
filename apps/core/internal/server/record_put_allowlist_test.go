@@ -1,7 +1,18 @@
 package server
 
 // TKT-141 F2: the shared `PutRecord` writer is gated by a POSITIVE
-// ALLOWLIST, at BOTH surfaces a client can reach.
+// ALLOWLIST, at BOTH surfaces a client can reach — and, since the reason
+// rule landed, by a POSITIVE TENANCY REASON on top of it.
+//
+// LAYER ORDER: ruling 4 of 4 (security DRI) requires the reason rule —
+// `tenant_id IS NULL` requires a positively-established B1 tenancy, and a
+// bare `authz.ErrNoTenancy` is a REFUSAL — and the supervisor's
+// adjudication keeps the sub-shape allowlist as defence in depth. So this
+// file pins BOTH: the allowlist tests (the tenant-local sub, and the shared
+// vocabulary it admits) are unchanged and still hold; the reason-rule tests
+// (TestPutRecordRefusesSubWithNoPositiveB1Reason, and the operator-anchored
+// positive control in TestPutRecordAllowlistKeepsTheSharedVocabulary) are
+// the F2 acceptance bar.
 //
 // WHY THIS FILE IS ITS OWN EVIDENCE
 //
@@ -123,14 +134,24 @@ func TestPutRecordAllowlistKeepsTheSharedVocabulary(t *testing.T) {
 	ctx := context.Background()
 
 	// (1) B1/UUID: the legacy delegation is preserved byte-for-byte — the
-	// shared write still happens, still tenant-less with no memberships.
-	uuidSub := uuid.New().String()
+	// shared write still happens, still tenant-less — but only for a
+	// POSITIVELY ESTABLISHED operator. TKT-141 F2 (the reason rule,
+	// ruling 4 of 4): an empty tenant must be EARNED by an active
+	// `b1_admins` row (authz.DeriveTenancy → deriveTenancyForUID), never
+	// inferred from a subject that merely has no memberships. This case
+	// was previously a bare `uuid.New()`; the membership-less UUID is a
+	// refusal now and is pinned in
+	// TestPutRecordRefusesSubWithNoPositiveB1Reason.
+	operator := uuid.New()
+	fx.repo.SeedB1Admin(authz.B1Admin{UserID: operator})
+	uuidSub := operator.String()
 	_, err := fx.srv.PutRecord(ctx, &signalv1.PutRecordRequest{Sub: uuidSub, Record: []byte("legacy-uuid-envelope")})
-	require.NoError(t, err, "a B1/UUID sub must still take the legacy write")
+	require.NoError(t, err, "a positively-established B1 operator must still take the legacy write")
 	rec, gerr := fx.store.GetRecord(ctx, uuidSub)
 	require.NoError(t, gerr)
 	require.Equal(t, []byte("legacy-uuid-envelope"), rec.Record)
 	require.Nil(t, rec.TenantID, "the legacy path keeps its DeriveTenancy binding")
+	require.Nil(t, rec.UserID, "clause (e): the tenant-less write must not populate user_id")
 
 	// (2) Email-shaped: still routed to Enroll (anchor row + tenant
 	// identity), and still writes NO global record — the S2 isolation
@@ -152,6 +173,85 @@ func TestPutRecordAllowlistKeepsTheSharedVocabulary(t *testing.T) {
 			require.Equal(t, codes.InvalidArgument, grpcCodeOf(t, err), "%s: sub %d bytes", name, len(sub))
 		}
 	}
+}
+
+// TestPutRecordRefusesSubWithNoPositiveB1Reason is the REASON RULE's own
+// pin (TKT-141 F2, ruling 4 of 4), and it is the test that the sub-SHAPE
+// allowlist could never have been.
+//
+// The pre-fix arm read the ABSENCE of a tenancy error as "therefore B1,
+// write tenant-less". But authz.ErrNoTenancy means "no memberships at all"
+// (or "ambiguous multi-scope") — two different facts, neither of them B1 —
+// so that arm stored a tenant-less row for any sub without a membership, and
+// a tenant-less row is a global authority for whatever sub presents it.
+//
+// Three subjects, each a fact the old arm silently treated as operator:
+//
+//   - a canonical UUID with no `b1_admins` row and no memberships: the exact
+//     sub this file's positive control used to present;
+//   - an EMAIL-SHAPED sub with no anchor row — a pre-split C-side
+//     identifier, and the shape ruling 4 of 4 names as the second thing the
+//     allowlist admits. Asserted at the gRPC surface only, because the
+//     enrollment wrapper ROUTES email subs to Enroll by design (pinned in
+//     TestPutRecordAllowlistKeepsTheSharedVocabulary case 2), so the
+//     reason rule has nothing left to refuse there;
+//   - plain garbage, as the byte-equality control.
+//
+// A positively-established operator is the control in the sibling test: this
+// one is only meaningful because a real `b1_admins` row still writes.
+func TestPutRecordRefusesSubWithNoPositiveB1Reason(t *testing.T) {
+	fx := newEnrollWireFixture(t, "acme")
+	ctx := context.Background()
+	surfaces := bothPutRecordSurfaces(fx)
+
+	// Premise, asserted: the shape gate ADMITS both of these, so the refusal
+	// below is the reason rule's work and not the allowlist's. This is the
+	// disagreement between the two layers made executable.
+	membershipLessUUID := uuid.New().String()
+	emailShaped := "f2-membership-less@example.com"
+	require.True(t, authz.SharedRegimeSubAllowlisted(membershipLessUUID),
+		"a canonical UUID is on the allowlist — the reason rule is the only gate that can refuse it")
+	require.True(t, authz.SharedRegimeSubAllowlisted(emailShaped),
+		"an email-shaped sub is on the allowlist too — the ruling's second shape, and the reason rule is the only gate that can refuse it")
+
+	for name, srv := range surfaces {
+		t.Run(name, func(t *testing.T) {
+			garbage := "not-a-justifiable-subject"
+			_, errSub := srv.PutRecord(ctx, &signalv1.PutRecordRequest{Sub: membershipLessUUID, Record: []byte("must-not-be-stored")})
+			_, errGarbage := srv.PutRecord(ctx, &signalv1.PutRecordRequest{Sub: garbage, Record: []byte("garbage-envelope")})
+			require.Error(t, errSub, "a membership-less UUID has no positive B1 reason, so the tenant-less write is refused")
+			require.Error(t, errGarbage)
+
+			// The pre-existing generic invalid-request shape, byte-equal to
+			// garbage's denial: a subject that exists but holds no tenancy
+			// must be indistinguishable from one that does not exist, or the
+			// refusal becomes a subject-existence oracle.
+			require.Equal(t, codes.InvalidArgument, grpcCodeOf(t, errSub))
+			require.Equal(t, "invalid request", grpcMsgOf(t, errSub))
+			require.Equal(t, errGarbage.Error(), errSub.Error(),
+				"the denial must be byte-equal to the denial for a sub that is not a subject at all")
+
+			// No store write: the refusal precedes PutRecord, so no
+			// tenant-less row — the global authority — exists for this sub.
+			_, gerr := fx.store.GetRecord(ctx, membershipLessUUID)
+			require.ErrorIs(t, gerr, authz.ErrRecordNotFound,
+				"a refused subject must leave no row in the shared table")
+		})
+	}
+
+	t.Run("email-shaped at the gRPC surface", func(t *testing.T) {
+		_, err := surfaces["grpc"].PutRecord(ctx, &signalv1.PutRecordRequest{Sub: emailShaped, Record: []byte("must-not-be-stored")})
+		require.Error(t, err, "an email-shaped sub with no anchor row resolves no tenancy, so it is not an operator")
+		require.Equal(t, codes.InvalidArgument, grpcCodeOf(t, err))
+		_, gerr := fx.store.GetRecord(ctx, authz.NormalizeEmail(emailShaped))
+		require.ErrorIs(t, gerr, authz.ErrRecordNotFound, "no tenant-less row for a pre-split C-side identifier")
+	})
+
+	// The refusals created nothing else either: the enrollment wrapper's
+	// routing decision did not fall into the enrollment branch for a
+	// rejected non-email sub, so no tenant identity and no anchor row.
+	require.Equal(t, 0, fx.ident.IdentityCount(mustChannel(t, fx, "acme")))
+	require.Equal(t, 0, fx.users.Count())
 }
 
 // mustChannel resolves a tenant channel or fails the test.

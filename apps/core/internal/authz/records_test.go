@@ -145,6 +145,99 @@ func TestResolveRecordB1ServesWithoutTenant(t *testing.T) {
 	}
 }
 
+func TestResolveRecordNonB1NeverServesTheTenantLessRow(t *testing.T) {
+	// TKT-141 F2, ruling 3 of 4 gate (b) — the READ half of the scoping
+	// invariant, asserted on the path that exists today (no read switch, no
+	// S3 wiring): a `tenant_id IS NULL` row is the OPERATOR shape, so a
+	// subject that is not positively established as B1 must never be served
+	// one. Ruling 1 of 4 clause (a) makes that the ONLY servable shape, and
+	// this is the negative that keeps it one — a silent widening of the
+	// resolve gate would otherwise re-serve it to any C-side subject.
+	//
+	// The three subjects a tenant-less row is presented to:
+	//   - a member of exactly one tenant (the C-side/B2 case: a real
+	//     tenancy, so the empty tenant is a MISSING reason, not an operator);
+	//   - a subject with no membership at all (the pre-split / offboarded
+	//     case, i.e. the F2 write class read back);
+	//   - a subject with an AMBIGUOUS multi-scope identity (the other fact
+	//     ErrNoTenancy stands for — the collapse ruling 4 of 4 rejected).
+	//
+	// The B1 control is the anti-vacuity half and is the pre-existing
+	// TestResolveRecordB1ServesWithoutTenant above: the same row IS served
+	// to a positively-established operator, so these negatives are the gate
+	// narrowing, not the gate being off.
+	ctx := context.Background()
+	tenant := uuid.New()
+	tenantLess := []byte("tenant-less-record-bytes")
+
+	cases := []struct {
+		name string
+		seed func(*InMemoryMembershipRepository, uuid.UUID)
+	}{
+		{
+			// The C-side/B2 case: a real tenancy, so the empty tenant is a
+			// MISSING reason rather than an operator grant.
+			name: "single-scope member",
+			seed: func(r *InMemoryMembershipRepository, subject uuid.UUID) {
+				mustAssign(t, r, subject, tenant, RoleOrgAdmin)
+			},
+		},
+		{
+			// The pre-split / offboarded case — the very fact F2's write
+			// arm used to read as "B1", read back.
+			name: "membership-less subject",
+			seed: func(*InMemoryMembershipRepository, uuid.UUID) {},
+		},
+		{
+			// The other fact ErrNoTenancy stands for: an ambiguous
+			// multi-scope shared identity (ruling 4 of 4's collapse).
+			name: "ambiguous multi-scope subject",
+			seed: func(r *InMemoryMembershipRepository, subject uuid.UUID) {
+				mustAssign(t, r, subject, tenant, RoleOrgAdmin)
+				mustAssign(t, r, subject, uuid.New(), RoleOrgAdmin)
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			subject := uuid.New()
+			repo := NewInMemoryMembershipRepository()
+			tc.seed(repo, subject)
+			store := NewInMemoryOpaqueRecordStore()
+			if err := store.PutRecord(ctx, OpaqueRecord{Sub: subject.String(), TenantID: nil, Record: tenantLess}); err != nil {
+				t.Fatalf("PutRecord: %v", err)
+			}
+			res, err := ResolveRecord(ctx, subject.String(), store, repo)
+			if err != nil {
+				t.Fatalf("ResolveRecord: %v", err)
+			}
+			if res.Found {
+				t.Fatalf("Found=true: a non-B1 subject was served the tenant-less row (%d bytes)", len(res.Record))
+			}
+			if res.Outcome != RecordNotFound {
+				t.Errorf("Outcome=%q, want %q (the dummy path)", res.Outcome, RecordNotFound)
+			}
+			if len(res.Record) != 0 {
+				t.Errorf("the refusal leaked %d record bytes", len(res.Record))
+			}
+			if res.IsB1 {
+				t.Error("IsB1=true for a subject with no positive B1 reason")
+			}
+			if res.Tenant != "" {
+				t.Errorf("Tenant=%q, want empty on the dummy path", res.Tenant)
+			}
+		})
+	}
+}
+
+// mustAssign seeds one active membership or fails the test.
+func mustAssign(t *testing.T, r *InMemoryMembershipRepository, user, tenant uuid.UUID, role Role) {
+	t.Helper()
+	if err := r.AssignRole(context.Background(), user, tenant, role); err != nil {
+		t.Fatalf("AssignRole: %v", err)
+	}
+}
+
 func TestResolveRecordNonUUIDSubDummy(t *testing.T) {
 	// Well-formed but non-UUID sub ("alice"): DeriveTenancy
 	// denies → dummy path, NO error (indistinguishable from

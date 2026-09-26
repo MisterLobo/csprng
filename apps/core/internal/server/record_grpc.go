@@ -270,18 +270,28 @@ func (r *RecordGRPCServer) PutRecord(ctx context.Context, req *signalv1.PutRecor
 	// load-bearing layer — Signal dials THIS method, so gating only the
 	// same-process enrollment wrapper would be bypassable.
 	//
-	// Why an allowlist: below, ErrNoTenancy is read as "B1 /
-	// tenant-less record" and the verifier is written to the SHARED
-	// public.opaque_records. That inference is only sound for a sub the
-	// shared regime can justify (email-shaped, or a canonical UUID); a
-	// tenant-local 43-char base64url sub resolves no shared membership,
-	// so it would land a tenant-less row — a SECOND AUTHORITY for a
-	// credential tenant.ident already owns (ADR-025:111). Rejecting
-	// every other shape fails that closed, identically to any other
-	// rejected sub, with the same public shape error: no new oracle, no
-	// tenancy-state disclosure. See authz.SharedRegimeSubAllowlisted for
-	// why tenant-local subs cannot be detected here instead (they are
-	// unprobeable without the channel, which is S3's).
+	// LAYER ORDER (fixed by the supervisor's adjudication of the
+	// CONFLICTED F2 row): the TENANCY-REASON rule at the derivation
+	// below is the primary fix — ruling 4 of 4 — and this allowlist is
+	// retained as DEFENCE IN DEPTH, not as the acceptance bar. Both ship.
+	// What that means for the reasoning below: the allowlist is no longer
+	// what saves a tenant-local sub (the reason rule refuses every
+	// membership-less sub whatever its shape, and a tenant-local sub is
+	// by definition membership-less in the shared regime). It is kept
+	// because it fails CLOSER — before the store, the limiters and the
+	// derivation — and because it is independent of the reason: a future
+	// derivation that returned a positive tenancy for a sub shape the
+	// shared regime should never serve would still be stopped here. The
+	// original defect it was written for remains real: without the
+	// derivation arm's discipline, a tenant-local 43-char base64url sub
+	// resolves no shared membership and would land a tenant-less row — a
+	// SECOND AUTHORITY for a credential tenant.ident already owns
+	// (ADR-025:111). Rejecting every other shape fails that closed,
+	// identically to any other rejected sub, with the same public shape
+	// error: no new oracle, no tenancy-state disclosure. See
+	// authz.SharedRegimeSubAllowlisted for why tenant-local subs cannot be
+	// detected here instead (they are unprobeable without the channel,
+	// which is S3's).
 	if !authz.SharedRegimeSubAllowlisted(sub) {
 		authLogWarn("record grpc putrecord: sub not in the shared-regime allowlist",
 			zap.String("sub_fingerprint", fp),
@@ -312,10 +322,67 @@ func (r *RecordGRPCServer) PutRecord(ctx context.Context, req *signalv1.PutRecor
 	rec := authz.OpaqueRecord{
 		Sub:    sub,
 		Record: req.GetRecord(),
+		// TKT-141 F2, ruling (1 of 4) clause (e): UserID is left nil and
+		// this surface has no way to set it — the derivation below returns
+		// a tenancy, never a user id. The clause is load-bearing rather
+		// than cosmetic: a row that is tenant-less AND carries a
+		// `user_id` is the shape the operator read arm
+		// (authz/pii.go, the `tenant_id IS NULL` loop) serves, so writing
+		// one would make a tenant_id IS NULL row reachable by anchor-id
+		// authority and turn the demotion into a lie. Stated as an
+		// invariant at the only construction site that can write this
+		// table from a request:
+		//
+		//	tenant_id IS NULL  ⟹  operator positively established at
+		//	                      write time, and user_id IS NULL.
+		//
+		// RESIDUAL, named rather than claimed fixed: the Bun upsert
+		// COALESCEs a re-enrollment onto the STORED user_id
+		// (bun_records.go), so this write cannot set the column but a
+		// re-enrollment over a LEGACY row also cannot clear it. Erasing
+		// the legacy population is the demotion migration's census +
+		// UPDATE (ruling 3 of 4, gate (c)) — S3, not this site.
 	}
 	// Derive tenant via membership lookup (same path as GetRecord).
-	tenantID, _, tenErr := authz.DeriveTenancy(ctx, sub, svc.Repo)
+	//
+	// TKT-141 F2, RULING (4 of 4) — THE REASON RULE, and the F2
+	// acceptance bar. The arm this replaces read the ABSENCE of an error
+	// as "therefore B1, write tenant-less", but authz.ErrNoTenancy is
+	// returned for two different facts (authz/subject.go:101,105,110,115
+	// and mint.go:590,606): a subject with NO memberships at all, and an
+	// ambiguous multi-scope shared identity. Both are "no tenancy", and
+	// NEITHER is "B1" — so the collapse let any membership-less sub be
+	// stored tenant-less, and a tenant-less row is a global authority for
+	// whatever sub presents it: F2's exact class, reached through this
+	// arm rather than through a tenant-local sub.
+	//
+	// The discriminator is the REASON, and it is already computed on the
+	// line below: deriveTenancyForUID returns ("", {b1.platform_admin},
+	// nil) if and only if repo.IsB1Admin says this subject holds an
+	// active `b1_admins` row, and an error otherwise (mint.go:565-580).
+	// So the correct fix costs no new query and cannot be bypassed by
+	// inventing a sub shape — a shape is a heuristic the discriminator
+	// makes unnecessary. A bare ErrNoTenancy is a REFUSAL: the same
+	// generic invalid-request error an unjustifiable sub already gets, so
+	// the denial adds no oracle and discloses no tenancy state.
+	tenantID, roles, tenErr := authz.DeriveTenancy(ctx, sub, svc.Repo)
 	switch {
+	case tenErr == nil && tenantID == "":
+		// Tenant-less is a CONCLUSION now, never a fallback. Assert the
+		// reason instead of inferring it from the empty string: the only
+		// derivation that can produce an empty tenant with a nil error is
+		// the positive B1 branch, so anything else here is a contract
+		// violation and fails closed (defence in depth — if a future
+		// branch returns ("", roles, nil) for a non-B1 reason, this
+		// refuses rather than writing a second authority).
+		if !authz.IsB1TenancyReason(roles) {
+			authLogWarn("record grpc putrecord: tenant-less write without a positive B1 reason",
+				zap.String("sub_fingerprint", fp),
+				zap.String("outcome", "invalid"))
+			return nil, recordInvalidRequest
+		}
+		// Positive B1: rec.TenantID stays nil (the operator shape) and
+		// rec.UserID stays nil (clause (e), above).
 	case tenErr == nil:
 		uid, parseErr := uuid.Parse(tenantID)
 		if parseErr != nil {
@@ -326,7 +393,19 @@ func (r *RecordGRPCServer) PutRecord(ctx context.Context, req *signalv1.PutRecor
 		}
 		rec.TenantID = &uid
 	case errors.Is(tenErr, authz.ErrNoTenancy):
-		// B1 / tenant-less record: tenant remains nil.
+		// No tenancy — and NOT the operator shape. The pre-F2 arm let
+		// this fall through to a tenant-less write; the ruling makes it a
+		// refusal. Distinct from the `default` arm on purpose: the
+		// derivation SUCCEEDED in answering, and the answer is "this
+		// subject has no tenancy", so the truthful public shape is the
+		// pre-existing invalid-request denial (the same one the sub-shape
+		// gate returns) rather than an unavailable, which would mislabel
+		// a settled answer as a transient outage. No store touch happens
+		// on either path: the refusal precedes PutRecord below.
+		authLogWarn("record grpc putrecord: refusing a tenant-less write for a subject with no tenancy",
+			zap.String("sub_fingerprint", fp),
+			zap.String("outcome", "invalid"))
+		return nil, recordInvalidRequest
 	default:
 		authLogWarn("record grpc putrecord: tenancy derivation unavailable",
 			zap.String("sub_fingerprint", fp),

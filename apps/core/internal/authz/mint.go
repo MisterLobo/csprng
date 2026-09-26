@@ -618,6 +618,34 @@ func deriveTenancyForUID(ctx context.Context, uid uuid.UUID, repo MembershipRepo
 	return chosen, out, nil
 }
 
+// IsB1TenancyReason reports whether a DeriveTenancy result carries
+// the POSITIVE B1 reason: exactly the platform-admin singleton and
+// nothing else.
+//
+// It exists because `tenantID == ""` is a SHAPE, and the shape is
+// not the reason. deriveTenancyForUID (above) returns an empty tenant
+// with a nil error in exactly one case — an active `b1_admins` row
+// (repo.IsB1Admin) — and it says so by returning the role
+// `b1.platform_admin`. Every other outcome is either a non-empty
+// tenant (a real membership) or an error (no membership, ambiguous
+// multi-scope, unknown subject, channel miss). So the empty tenant is
+// a CONCLUSION the caller may verify, never a fallback to assume.
+//
+// TKT-141 F2 (ruling 4 of 4): the shared `PutRecord` writer used to
+// read the error's ABSENCE as "therefore B1", which silently admitted
+// a bare ErrNoTenancy — "this subject has no memberships" — as the
+// operator shape and wrote the verifier tenant-less. That inference
+// is now made explicitly, here, by the same predicate the two READ
+// gates already use (records.go, pii.go), so the write gate cannot
+// accept a tenancy the read gate would call non-B1, or vice versa.
+// That agreement is the point: one definition, three call sites.
+func IsB1TenancyReason(roles []string) bool {
+	if len(roles) != 1 {
+		return false
+	}
+	return Role(roles[0]).IsB1Platform()
+}
+
 // ExchangeAssertion runs the full Core exchange: validate the Signal
 // assertion, derive tenancy server-side at exchange time (the
 // enablement/membership half of the auth.md §1 revocation MUST), and

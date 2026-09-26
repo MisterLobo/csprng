@@ -282,10 +282,21 @@ func TestEnrollmentWiringIndependentBranch(t *testing.T) {
 
 // Non-email subs (UUID/B1) delegate to the legacy write byte-for-byte: the
 // membership-first flows never route through Enroll.
+//
+// TKT-141 F2 (the reason rule, ruling 4 of 4): the subject is a POSITIVELY
+// ESTABLISHED operator — a real `b1_admins` row, which is the only fact
+// that makes authz.DeriveTenancy report an empty tenant with a nil error.
+// A bare membership-less UUID is NOT an operator and is now a refusal; that
+// case is pinned in record_put_allowlist_test.go
+// (TestPutRecordRefusesSubWithNoPositiveB1Reason), so this test keeps its
+// original intent — the B1 delegation itself — instead of asserting the
+// membership-less case that the ruling removed.
 func TestEnrollmentWiringNonEmailDelegatesLegacy(t *testing.T) {
 	fx := newEnrollWireFixture(t, "acme")
 	ctx := context.Background()
-	sub := uuid.New().String()
+	operator := uuid.New()
+	fx.repo.SeedB1Admin(authz.B1Admin{UserID: operator})
+	sub := operator.String()
 	record := []byte("legacy-bytes-uuid")
 
 	_, err := fx.srv.PutRecord(ctx, &signalv1.PutRecordRequest{Sub: sub, Record: record})
@@ -294,7 +305,8 @@ func TestEnrollmentWiringNonEmailDelegatesLegacy(t *testing.T) {
 	got, err := fx.store.GetRecord(ctx, sub)
 	require.NoError(t, err)
 	require.Equal(t, record, got.Record)
-	require.Nil(t, got.TenantID, "legacy path keeps its DeriveTenancy binding (nil here: no memberships)")
+	require.Nil(t, got.TenantID, "legacy path keeps its DeriveTenancy binding (nil here: the operator is POSITIVELY established, not merely membership-less)")
+	require.Nil(t, got.UserID, "clause (e): the tenant-less write must not populate user_id")
 	if _, ok := fx.users.Find(sub); ok {
 		t.Fatal("legacy delegation must not create a users row")
 	}

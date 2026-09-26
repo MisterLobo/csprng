@@ -324,7 +324,7 @@ func ResolveRecord(ctx context.Context, sub string, store OpaqueRecordStore, rep
 		return nil, fmt.Errorf("%w: %v", ErrRecordStoreUnavailable, tenErr)
 	}
 
-	isB1 := tenOK && tenantID == "" && isB1Roles(roles)
+	isB1 := tenOK && tenantID == "" && IsB1TenancyReason(roles)
 
 	found := false
 	tenant := ""
@@ -378,13 +378,11 @@ func lookupKey(sub string) string {
 	return sub
 }
 
-// isB1Roles reports whether roles is exactly the B1 platform
-// singleton DeriveTenancy mints for platform admins (no tenant).
-// It mirrors the b1Only shape check in MintCoreJWT so the resolve
-// gate and the mint gate agree on what "B1" means.
-func isB1Roles(roles []string) bool {
-	if len(roles) != 1 {
-		return false
-	}
-	return Role(roles[0]).IsB1Platform()
-}
+// NOTE: the "is this a B1 tenancy?" predicate used to live here as
+// the unexported isB1Roles. TKT-141 F2 (ruling 4 of 4) promoted it
+// to the exported IsB1TenancyReason in authz/mint.go, because the
+// WRITE gate in internal/server/record_grpc.go now has to ask the
+// same question of the same derivation result — and one definition
+// is what keeps "what counts as positively-established B1" from
+// drifting between the two read gates (records.go, pii.go) and the
+// write gate.

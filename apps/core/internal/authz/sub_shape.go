@@ -1,20 +1,34 @@
 package authz
 
 // TKT-141 F2 (2026-09-27): the SHARED (legacy) record authority runs
-// on a POSITIVE ALLOWLIST of sub shapes.
+// on a POSITIVE ALLOWLIST of sub shapes. SUPERSEDED AS THE F2
+// ACCEPTANCE BAR, RETAINED AS DEFENCE IN DEPTH — read this header
+// with that in mind.
 //
-// THE DEFECT THIS FILE CLOSES
+// LAYER ORDER (supervisor's adjudication of the CONFLICTED F2 row,
+// which is not a rewrite of it): the PRIMARY F2 fix is the
+// TENANCY-REASON rule in internal/server/record_grpc.go — a
+// `tenant_id IS NULL` write requires a POSITIVELY established B1
+// tenancy, and a bare ErrNoTenancy is a refusal (ruling 4 of 4,
+// security DRI). This allowlist is the second layer and is kept: it
+// fails closer (before the store, the limiters and the derivation),
+// and it holds even if a future derivation handed a tenant-local sub
+// a positive tenancy, which no sub-shape rule can prevent and no
+// reason rule is asked to.
 //
-// `RecordGRPCServer.PutRecord` (record_grpc.go) treats
+// THE DEFECT THIS FILE WAS WRITTEN AGAINST (history, now closed at
+// the reason layer too)
+//
+// `RecordGRPCServer.PutRecord` (record_grpc.go) USED TO treat
 // `authz.ErrNoTenancy` from the membership derivation as "this
-// identity has no tenant — a B1 platform record", leaves `TenantID`
-// nil, and writes the verifier into the SHARED `public.opaque_records`
+// identity has no tenant — a B1 platform record", left `TenantID`
+// nil, and wrote the verifier into the SHARED `public.opaque_records`
 // table. Under ADR-025 that inference is only sound for subs the
 // shared regime can justify, and a tenant-local `sub` is not one: it
 // is 43 base64url characters, it has no `@`, it is not a UUID, and it
 // lives in `tenant_{slug}.ident`, NOT in `public.memberships`. So the
-// membership lookup misses, `ErrNoTenancy` is returned, and the C-side
-// verifier becomes a SECOND AUTHORITY for a credential the tenant
+// membership lookup missed, `ErrNoTenancy` was returned, and the C-side
+// verifier became a SECOND AUTHORITY for a credential the tenant
 // table already owns — the dual-authority class ADR-025:111 bans
 // ("how the next auth bypass breeds").
 //
@@ -98,10 +112,13 @@ func EmailShapedSub(sub string) bool {
 // authority may act on sub at all: an email-shaped identity or a
 // canonical UUID, within MaxSubLen.
 //
-// It is the F2 fix's single rule. Both PutRecord surfaces call it —
+// It was the F2 fix's single rule while the write arm still inferred
+// B1 from an error's absence; the reason rule in
+// internal/server/record_grpc.go is now the primary gate, and this is
+// the second layer (see the file header). Both call sites are kept:
 // the gRPC server Signal dials directly (the load-bearing layer, since
 // gating only the same-process wrapper would be bypassable) and the
-// enrollment wrapper's routing decision — so the shared writer cannot
+// enrollment wrapper's routing decision, so the shared writer cannot
 // be reached with a sub this package cannot justify.
 //
 // False is a REJECTION, never a hint: callers deny with their existing

@@ -45,6 +45,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/db"
@@ -52,6 +53,7 @@ import (
 	"github.com/csprng/core/internal/models"
 	"github.com/google/uuid"
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/stretchr/testify/require"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
 	"google.golang.org/grpc/codes"
@@ -137,9 +139,17 @@ func openAllowlistScratchDB(t *testing.T) *allowlistScratchDB {
 }
 
 // TestPutRecordTenantLocalSubLeavesTheSharedTableUnchanged is the F2 live
-// pin: after a real S2-style enrollment, presenting the tenant-local sub
-// to PutRecord must not add a row to `public.opaque_records` — while a
-// canonical-UUID sub, through the same surfaces and the same store, must.
+// pin: after a real S2-style enrollment, presenting the tenant-local sub to
+// PutRecord must not add a row to `public.opaque_records` — while a
+// positively-established B1 operator, through the same surfaces and the same
+// store, must.
+//
+// TKT-141 F2, both layers, measured on the real table: the tenant-local sub
+// (43-char base64url, refused by the ALLOWLIST) and a membership-less
+// canonical UUID (allowlisted, refused by the REASON rule, ruling 4 of 4) both
+// leave the count where it was, and each is also checked by name; the B1
+// operator is backed by a real `b1_admins` row, because an empty tenant must
+// be earned rather than assumed.
 func TestPutRecordTenantLocalSubLeavesTheSharedTableUnchanged(t *testing.T) {
 	ctx := context.Background()
 	s := openAllowlistScratchDB(t)
@@ -225,23 +235,48 @@ func TestPutRecordTenantLocalSubLeavesTheSharedTableUnchanged(t *testing.T) {
 		t.Errorf("public.opaque_records rows = %d, want %d — a tenant-local sub became a second authority", after, before)
 	}
 
+	// ---- The membership-less canonical UUID: the reason rule, live. ----
+	// This is the sub the hermetic positive control used to present, and the
+	// one ruling 4 of 4 makes a REFUSAL: a canonical UUID is on the
+	// shared-regime allowlist, so the shape gate admits it, yet it holds no
+	// `b1_admins` row and no membership, so the derivation returns a bare
+	// ErrNoTenancy. Pre-fix, that landed a tenant-less row here — a global
+	// authority for the sub, measured on the real table below.
+	membershipLess := uuid.New().String()
+	require.True(t, authz.SharedRegimeSubAllowlisted(membershipLess),
+		"premise: the shape gate admits this sub, so the refusal is the reason rule's")
+	for name, surface := range allowlistPutSurfaces(inner, srv) {
+		if _, err := surface.PutRecord(ctx, &signalv1.PutRecordRequest{Sub: membershipLess, Record: []byte("must-not-be-stored")}); err == nil {
+			t.Fatalf("%s: the shared writer served a subject with no positive B1 reason", name)
+		}
+	}
+	if got := allowlistRecordCount(t, platform); got != before {
+		t.Errorf("public.opaque_records rows = %d, want %d — a membership-less UUID became a tenant-less global authority", got, before)
+	}
+
 	// ---- The anti-vacuity control: the count CAN move. ----
-	// A canonical-UUID sub is the shape the shared regime legitimately
-	// serves, so it must be written by the same surfaces. Without this the
-	// "unchanged" assertion above could pass on a store that is simply not
-	// writing anything.
-	uuidSub := uuid.New().String()
+	// A POSITIVELY ESTABLISHED B1 operator is the shape the shared regime
+	// legitimately serves: a real `b1_admins` row, which is the only reason
+	// authz.DeriveTenancy reports an empty tenant (mint.go: deriveTenancyForUID).
+	// Without this the "unchanged" assertions above could pass on a store that
+	// is simply not writing anything.
+	operator := uuid.New()
+	if _, err := platform.NewInsert().Model(&models.B1Admin{UserID: operator, GrantedAt: time.Now()}).Exec(ctx); err != nil {
+		t.Fatalf("seed the b1_admins row the control depends on: %v", err)
+	}
+	uuidSub := operator.String()
 	if _, err := srv.PutRecord(ctx, &signalv1.PutRecordRequest{Sub: uuidSub, Record: []byte("shared-envelope-live")}); err != nil {
-		t.Fatalf("canonical-UUID sub must still be written by the shared path: %v", err)
+		t.Fatalf("a positively-established B1 operator must still be written by the shared path: %v", err)
 	}
 	if got := allowlistRecordCount(t, platform); got != before+1 {
 		t.Errorf("public.opaque_records rows = %d, want %d — the shared path is inert, so the F2 assertion above proves nothing", got, before+1)
 	}
 	var stored struct {
 		TenantID *uuid.UUID `bun:"tenant_id"`
+		UserID   *uuid.UUID `bun:"user_id"`
 		Record   []byte     `bun:"record"`
 	}
-	if err := platform.NewRaw(`SELECT tenant_id, record FROM public.opaque_records WHERE sub = ?`, uuidSub).Scan(ctx, &stored); err != nil {
+	if err := platform.NewRaw(`SELECT tenant_id, user_id, record FROM public.opaque_records WHERE sub = ?`, uuidSub).Scan(ctx, &stored); err != nil {
 		t.Fatalf("read the shared record back: %v", err)
 	}
 	if string(stored.Record) != "shared-envelope-live" {
@@ -250,11 +285,19 @@ func TestPutRecordTenantLocalSubLeavesTheSharedTableUnchanged(t *testing.T) {
 	if stored.TenantID != nil {
 		t.Errorf("tenant_id = %s, want NULL (the shared/B1 binding)", stored.TenantID)
 	}
-	// And the tenant-local sub still has no row — asserted by NAME, not only
-	// by count, so a future re-keying cannot hide behind the total.
-	var present string
-	if err := platform.NewRaw(`SELECT sub FROM public.opaque_records WHERE sub = ?`, tenantLocal).Scan(ctx, &present); err == nil {
-		t.Error("a row exists for the tenant-local sub in the shared table")
+	// Clause (e), asserted on the real row: a tenant-less write must not
+	// populate user_id, or the row becomes reachable by the operator read
+	// arm's anchor-id key and the demotion is a lie.
+	if stored.UserID != nil {
+		t.Errorf("user_id = %s, want NULL — the tenant-less write populated user_id (ruling 1 of 4, clause (e))", stored.UserID)
+	}
+	// And the membership-less UUID still has no row — asserted by NAME, not
+	// only by count, so a future re-keying cannot hide behind the total.
+	for _, absent := range []string{tenantLocal, membershipLess} {
+		var present string
+		if err := platform.NewRaw(`SELECT sub FROM public.opaque_records WHERE sub = ?`, absent).Scan(ctx, &present); err == nil {
+			t.Errorf("a row exists for %q in the shared table (%d bytes)", present, len(absent))
+		}
 	}
 }
 
