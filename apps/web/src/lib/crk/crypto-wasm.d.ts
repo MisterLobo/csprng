@@ -1,0 +1,49 @@
+/**
+ * Ambient types for `@csprng/crypto-wasm` (TKT-125 Phase 1 frontend-dev slice).
+ *
+ * The bundler resolves this specifier via the `apps/web` `next.config.js`
+ * alias to the gitignored crypto-only wasm-pack output
+ * `apps/parser/pkg-crypto/parser.js` (rebuild with
+ * `wasm-pack build apps/parser --target web --no-default-features
+ * --features crypto` into a scratch `pkg/`, then move it to `pkg-crypto/` —
+ * wasm-pack 0.14 `--out-dir` is broken on stable, so the out-dir step is a
+ * file move; see the TKT-125 loader/coexistence decision row). When
+ * `pkg-crypto/` exists, its own `parser.d.ts` provides the authoritative
+ * types at bundle time; this declaration is what `tsc` uses (the alias keeps
+ * `tsc` from pulling `pkg-crypto/*.js` under the `src` rootDir).
+ *
+ * It mirrors the six `crypto_*` fns from `apps/parser/src/crypto.rs` only:
+ * CSPRNG random-32B, stored-key X25519 (pub-from-priv + agree), HKDF-SHA256
+ * → 32B, AES-256-GCM seal/open. `Uint8Array` in/out on every boundary.
+ * There are no parser (`Model`) exits here — parser and crypto pkgs coexist
+ * via separate out-dirs, never shared files.
+ */
+declare module '@csprng/crypto-wasm' {
+  const init: (moduleOrPath?: unknown) => Promise<unknown>;
+  export default init;
+  export function crypto_random_32(): Uint8Array;
+  export function crypto_x25519_public_from_private(
+    privkey: Uint8Array,
+  ): Uint8Array;
+  export function crypto_x25519_agree(
+    my_privkey: Uint8Array,
+    peer_pubkey: Uint8Array,
+  ): Uint8Array;
+  export function crypto_hkdf_sha256(
+    salt: Uint8Array,
+    ikm: Uint8Array,
+    info: Uint8Array,
+  ): Uint8Array;
+  export function crypto_aead_seal(
+    key: Uint8Array,
+    nonce: Uint8Array,
+    plaintext: Uint8Array,
+    aad: Uint8Array,
+  ): Uint8Array;
+  export function crypto_aead_open(
+    key: Uint8Array,
+    nonce: Uint8Array,
+    ciphertext_and_tag: Uint8Array,
+    aad: Uint8Array,
+  ): Uint8Array;
+}

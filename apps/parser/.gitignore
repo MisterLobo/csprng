@@ -1,4 +1,12 @@
 target/
 pkg/
+# TKT-125 Phase 1: crypto-only wasm-pack outputs (separate out-dirs so the
+# parser and crypto pkgs coexist — same crate name, never shared files).
+# Rebuild: web → `wasm-pack build --target web --no-default-features
+# --features crypto` into scratch `pkg/`, then move to `pkg-crypto/`;
+# node (Jest vectors) → same with `--target nodejs`, move to
+# `pkg-crypto-node/`. wasm-pack 0.14 `--out-dir` is broken on stable.
+pkg-crypto/
+pkg-crypto-node/
 include/
 .fastembed_cache/

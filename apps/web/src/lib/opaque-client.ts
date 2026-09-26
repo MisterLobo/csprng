@@ -119,3 +119,18 @@ export function finishOpaqueRegistration(
 
 /** Re-export `server` namespace for server-side OPAQUE operations if needed. */
 export { server };
+
+/**
+ * Extract the OPAQUE export key from a finished registration (TKT-125
+ * Phase 1 hook input). Validates shape only — never logs or echoes the
+ * key (it is the root of the client key hierarchy). Throws a generic
+ * error when absent so the ceremony defers without touching the
+ * already-succeeded enrollment.
+ */
+export function extractEnrollmentExportKey(finishResult: unknown): string {
+  const exportKey = (finishResult as { exportKey?: unknown } | null)?.exportKey;
+  if (typeof exportKey !== 'string' || exportKey.length === 0) {
+    throw new Error('Secure key setup deferred.');
+  }
+  return exportKey;
+}
