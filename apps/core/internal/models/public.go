@@ -104,6 +104,17 @@ func PublicModels() []any {
 		(*PlatformAuditLog)(nil),
 		(*B1AuditEvent)(nil),
 		(*IdempotencyRecordBun)(nil), // TKT-084 model, TKT-176 registration: AutoMigrate must create public.idempotency_records.
+		// TKT-080 model, TKT-190 registration: AutoMigrate must create
+		// public.bootstrap_sessions. The model landed without this entry
+		// (`git log -S'BootstrapRecordBun' public.go` is empty — never
+		// registered, not removed), so no git-derived DB ever had the
+		// table. lookup() in authz/bootstrap.go is deliberately
+		// fail-open, so a missing table is indistinguishable from a
+		// healthy one: no error, no metric, no log line. Three of the
+		// table's four roles are deny-paths — revocation, jti->sub mint
+		// binding, and one-credential-one-tenant binding — and all
+		// three were silently unenforced.
+		(*BootstrapRecordBun)(nil),
 		// TKT-141 Slice 2 (ADR-025:51): platform-global, email-only
 		// pending row for a B1 first-admin pre-provisioning invite —
 		// consumed and destroyed at accept, never a users row. Public

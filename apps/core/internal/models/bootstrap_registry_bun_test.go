@@ -118,3 +118,25 @@ func TestBootstrapRecordBunJTIUniquenessSingleSource(t *testing.T) {
 		t.Errorf("CREATE TABLE SQL carries a redundant UNIQUE token (phantom AutoMigrate diff source; TKT-086) — got:\n%s", ddl)
 	}
 }
+
+// TestPublicModelsIncludesBootstrapRecord is a structural guard: the
+// bootstrap-record model must show up in PublicModels() so AutoMigrate
+// against the public default schema creates public.bootstrap_sessions
+// in the same AutoMigrate call. If a future change to PublicModels()
+// accidentally drops it, this test fails loudly (TKT-190; the TKT-080
+// model landed without registration, so AutoMigrate-managed DBs never
+// created the table). The sibling test above cannot catch that — it
+// registers the model locally, so it passes while the production list
+// stays empty.
+//
+// This is the twin of TestPublicModelsIncludesIdempotency (TKT-176,
+// commit 96e288c) — same defect, same shape, different table.
+func TestPublicModelsIncludesBootstrapRecord(t *testing.T) {
+	publicSet := make(map[string]bool)
+	for _, m := range PublicModels() {
+		publicSet[typeNameOf(m)] = true
+	}
+	if !publicSet["BootstrapRecordBun"] {
+		t.Errorf("PublicModels() missing %q — AutoMigrate would skip the table", "BootstrapRecordBun")
+	}
+}
