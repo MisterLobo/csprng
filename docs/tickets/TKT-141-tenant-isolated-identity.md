@@ -285,8 +285,13 @@ writer served a tenant-local sub` and the hermetic test with a record row
   `csprng_tkt141*` database survived. The only dev-DB access was READ-ONLY
   (`SELECT` shape tallies) while sizing the F2 allowlist; what it turned up is
   recorded as follow-up 16 and in Risks.
-- **Not evidenced here:** full-suite + coverage (testing agent's gate), and the
-  F2 close itself — see the CONFLICTED F2 row.
+- **Not evidenced here:** full-suite + coverage (testing agent's gate).
+  ~~and the F2 close itself — see the CONFLICTED F2 row.~~ **CORRECTION
+  2026-09-27 (gate re-run, appended not edited):** F2 is CLOSED — the CONFLICTED
+  row it pointed at was superseded by the reason-rule row (`a61e1b5` /
+  `309880d`), independently gate-verified GREEN with 4/4 discriminating
+  mutations. A reader of this section alone previously concluded F2 was open; it
+  is not. Remaining unevidenced: full-suite + coverage only.
 
 ## S2 follow-ups (recorded, not silently dropped)
 
@@ -338,20 +343,19 @@ writer served a tenant-local sub` and the hermetic test with a record row
     as closed.** The reason rule is implementable at the same line with no new
     query (`deriveTenancyForUID` already distinguishes B1 from
     membership-less) and is compatible with the committed gate as an additional
-    deny — see the 2026-09-27 F2 decision row for the open owner decision.
-    - **F2 — CLOSED (`a61e1b5`), superseding the item above
-      (append-only; that item is left exactly as written):** the
-      tenancy-REASON rule is built, tested and committed — `tenant_id IS
+    deny — see the 2026-09-27 F2 decision row for the open owner decision. - **F2 — CLOSED (`a61e1b5`), superseding the item above
+    (append-only; that item is left exactly as written):** the
+    tenancy-REASON rule is built, tested and committed — `tenant_id IS
 NULL` now requires a positively-established B1 tenancy
-      (`authz.IsB1TenancyReason` over `DeriveTenancy`'s own result, no
-      new query), a bare `ErrNoTenancy` is a refusal before any store
-      touch, and the tenant-less write leaves `user_id` NULL (clause
-      (e)). The email-shaped membership-less sub this item predicted
-      would still take the tenant-less arm is refused and pinned,
-      hermetically and live. The sub-shape allowlist stays as the layer
-      that fails closer. The three S3 gate items are named in the
-      2026-09-27 `F2 — CLOSED` decision row; none of them is F2, so S3
-      may proceed.
+    (`authz.IsB1TenancyReason` over `DeriveTenancy`'s own result, no
+    new query), a bare `ErrNoTenancy` is a refusal before any store
+    touch, and the tenant-less write leaves `user_id` NULL (clause
+    (e)). The email-shaped membership-less sub this item predicted
+    would still take the tenant-less arm is refused and pinned,
+    hermetically and live. The sub-shape allowlist stays as the layer
+    that fails closer. The three S3 gate items are named in the
+    2026-09-27 `F2 — CLOSED` decision row; none of them is F2, so S3
+    may proceed.
 12. **F3 — CLOSED (`0d43cb3`, nothing deferred):** the isolation boundary is
     read from the directory row and CROSS-CHECKED, denying on mismatch. The
     directory seam returns the row's own `schema_name` (selected in the same
@@ -423,3 +427,5 @@ NULL` now requires a positively-established B1 tenancy
 - **Shared-table sub vocabulary in dev data (2026-09-27, follow-up 16):** 14 of 53 dev `public.opaque_records` rows are keyed `vault:v1:<base64>` (OpenBao ciphertext) with a `tenant_id` that no longer exists; no current code path mints that shape and the rows are already unservable by sub, but the F2 allowlist now rejects a NEW write under one. S5's brownfield procedure owns those rows; nothing to repair mechanically.
 - LIVE FOOTGUN (promotion-prep 2026-09-26): the Bun `User` model still carries `Email` although 000014 dropped the column — dev AutoMigrate resurrects dropped plaintext PII. Do not run dev AutoMigrate against the stale model; Slice 0 removes it. Owner lane backend-lead, DRI security.
 - TKT-070 status read once more: `done` header with an `in-progress` mention at `:10` is a dated 2026-09-10 repair note, NOT a live contradiction — do not "clean it up" (that would rewrite history; immutability rule). No action needed; its reopen is recorded at S6.
+- **MEDIUM, pre-existing, S3-blocking (found by the 2026-09-27 hardening gate):** `records.go:332-333`'s B1 arm is MORE PERMISSIVE than `pii.go:220-231` — `records.go` does `if isB1 { found = true }` and serves whatever row the sub maps to, INCLUDING a tenant-bound row, whereas `pii.go` explicitly skips tenant-bound rows for a B1 subject. Byte-identical at the pre-slice base, so not introduced here, and bounded today because B1 is the cross-tenant operator role by this ticket's own Goal. But the security ruling's invariant (a) makes `tenant_id IS NULL` "the only servable shape post-demotion", and `records.go` does not enforce that half. Fix at/before S3: add the `rec.TenantID != nil { continue }` guard to `records.go` to match `pii.go`. Owner: backend-dev + security (with the S3 demotion).
+- **Gate hygiene note (2026-09-27):** the hardening slice's pins are the SOLE controls in the repo for their properties — mutation (ii) showed `internal/authz` has exactly one failing test when the writer role gate is removed (the pin), with all six accept-path tests green. Do not treat the accept-path suite as coverage for the writer gate.
