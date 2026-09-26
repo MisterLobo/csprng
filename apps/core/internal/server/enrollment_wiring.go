@@ -237,7 +237,10 @@ func (w *EnrollmentWiring) resolveEnrollmentRequest(ctx context.Context, sub str
 	if w == nil {
 		return authz.EnrollmentRequest{}, false
 	}
-	if !strings.Contains(sub, "@") {
+	// TKT-141 F2: the email-shape discriminator is authz.EmailShapedSub, the
+	// same predicate the allowlist gate above admits on — the two can never
+	// disagree about which subs are email identities.
+	if !authz.EmailShapedSub(sub) {
 		return authz.EnrollmentRequest{}, false
 	}
 	var md metadata.MD
@@ -364,7 +367,7 @@ func (s *EnrollmentRecordServer) GetRecord(ctx context.Context, req *signalv1.Ge
 	if req != nil {
 		sub = req.GetSub()
 	}
-	if s.enroll == nil || !authz.PIIReadSwitchOn() || !strings.Contains(sub, "@") {
+	if s.enroll == nil || !authz.PIIReadSwitchOn() || !authz.EmailShapedSub(sub) {
 		return s.inner.GetRecord(ctx, req)
 	}
 	if s.enroll.BlindIndex == nil {
@@ -458,10 +461,17 @@ func (s *EnrollmentRecordServer) PutRecord(ctx context.Context, req *signalv1.Pu
 	if req != nil {
 		sub, record = req.GetSub(), req.GetRecord()
 	}
-	// Public-shape gate, mirrored from RecordGRPCServer.PutRecord (same rule,
-	// same string — the shape is public knowledge, no oracle either way).
-	if sub == "" || len(sub) > authz.MaxSubLen {
-		authLogWarn("enrollment putrecord: invalid sub",
+	// Public-shape gate, mirroring RecordGRPCServer.PutRecord's rule (same
+	// function, so the two cannot drift; the shape is public knowledge, no
+	// oracle either way). TKT-141 F2: the rule is a POSITIVE ALLOWLIST —
+	// email-shaped or canonical UUID, the two shapes the shared record
+	// authority can justify. A tenant-local 43-char base64url sub is neither,
+	// and letting one through would have `s.inner.PutRecord` treat its
+	// ErrNoTenancy as "B1 / tenant-less" and write the verifier into the
+	// shared public.opaque_records (a second authority for a credential
+	// tenant.ident owns — ADR-025:111). Fail closed, one generic error.
+	if !authz.SharedRegimeSubAllowlisted(sub) {
+		authLogWarn("enrollment putrecord: sub not in the shared-regime allowlist",
 			zap.String("outcome", "invalid"))
 		return nil, recordInvalidRequest
 	}
@@ -470,7 +480,20 @@ func (s *EnrollmentRecordServer) PutRecord(ctx context.Context, req *signalv1.Pu
 	}
 	ereq, ok := s.enroll.resolveEnrollmentRequest(ctx, sub, record)
 	if !ok {
-		// Non-email identity (UUID/B1): legacy tenancy path, untouched.
+		// Non-email identity (UUID/B1): legacy tenancy path, untouched. The
+		// allowlist gate above already rejected every shape the shared
+		// writer cannot justify, so the only subs that can arrive here are
+		// the canonical-UUID ones. This re-assertion is the statement of
+		// that invariant AT THE DELEGATION: the legacy path is the one that
+		// can write the shared table, and it must never be reached with a
+		// sub this package cannot justify — independently of how the gate
+		// above evolves.
+		if !authz.SharedRegimeSubAllowlisted(sub) {
+			authLogWarn("enrollment putrecord: refusing legacy delegation for a sub outside the allowlist",
+				zap.String("sub_fingerprint", authz.TokenFingerprint(sub)),
+				zap.String("outcome", "invalid"))
+			return nil, recordInvalidRequest
+		}
 		return s.inner.PutRecord(ctx, req)
 	}
 	if ereq.Audience == authz.AudienceConsumer && strings.TrimSpace(ereq.AppSlug) == "" {

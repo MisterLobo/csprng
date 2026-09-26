@@ -33,9 +33,11 @@ import (
 //   - OK + found=false → unknown sub, no tenancy, tenant mismatch,
 //     or non-UUID sub — INDISTINGUISHABLE (never NOT_FOUND, so the
 //     Signal caller keeps its constant-time dummy-record path).
-//   - INVALID_ARGUMENT "invalid request" → malformed sub only
-//     (empty/overlong; the shape is public, no oracle). Same
-//     string the exchange path uses for empty material.
+//   - INVALID_ARGUMENT "invalid request" → a sub outside the
+//     shared-regime allowlist (empty, overlong, or a shape the
+//     shared writer cannot justify — TKT-141 F2; the shape is
+//     public, no oracle). Same string the exchange path uses for
+//     empty material.
 //   - UNAUTHENTICATED / RESOURCE_EXHAUSTED / UNAVAILABLE, all with
 //     the single generic body "Authentication failed" → peer
 //     denial, rate limit, store outage. A probe learns nothing
@@ -264,8 +266,25 @@ func (r *RecordGRPCServer) PutRecord(ctx context.Context, req *signalv1.PutRecor
 		sub = req.GetSub()
 	}
 	fp := authz.TokenFingerprint(sub)
-	if sub == "" || len(sub) > authz.MaxSubLen {
-		authLogWarn("record grpc putrecord: invalid sub",
+	// TKT-141 F2: POSITIVE ALLOWLIST, not a bounds check. This is the
+	// load-bearing layer — Signal dials THIS method, so gating only the
+	// same-process enrollment wrapper would be bypassable.
+	//
+	// Why an allowlist: below, ErrNoTenancy is read as "B1 /
+	// tenant-less record" and the verifier is written to the SHARED
+	// public.opaque_records. That inference is only sound for a sub the
+	// shared regime can justify (email-shaped, or a canonical UUID); a
+	// tenant-local 43-char base64url sub resolves no shared membership,
+	// so it would land a tenant-less row — a SECOND AUTHORITY for a
+	// credential tenant.ident already owns (ADR-025:111). Rejecting
+	// every other shape fails that closed, identically to any other
+	// rejected sub, with the same public shape error: no new oracle, no
+	// tenancy-state disclosure. See authz.SharedRegimeSubAllowlisted for
+	// why tenant-local subs cannot be detected here instead (they are
+	// unprobeable without the channel, which is S3's).
+	if !authz.SharedRegimeSubAllowlisted(sub) {
+		authLogWarn("record grpc putrecord: sub not in the shared-regime allowlist",
+			zap.String("sub_fingerprint", fp),
 			zap.String("outcome", "invalid"))
 		return nil, recordInvalidRequest
 	}
