@@ -2,7 +2,7 @@
 
 - **Type:** bugfix
 - **Tags:** database, backend, security
-- **Status:** in-progress
+- **Status:** done — closed by Supervisor 2026-09-27, commit `554255b`
 - **Responsible agent:** database-modeling (fix), backend-testing + backend-qa (QA gate)
 - **Created:** 2026-09-26
 - **Linked sessions:** `docs/sessions/2026-09-26.md`
@@ -127,8 +127,8 @@ path is **tenant provisioning / the journey service**.
       `60dc4b9fef9d1574d762d36e8cbb9ee2e595d051b411234ba98775b93bfac239`
 - [x] `bootstrap_registry_bun.go` sha256 is still
       `7750d9b27bed30f288801184f761ddb178644209c9033c01f31ef77f11f5323f`
-- [ ] `go vet ./...` clean.
-- [ ] Full `go test ./...` green; `internal/` coverage ≥ 60%.
+- [x] `go vet ./...` clean.
+- [x] Full `go test ./...` green; `internal/` coverage ≥ 60% — **scoped PASS** (see Verification note).
 - [x] Model ≡ SQL parity re-verified: 8 columns across `000008` + `000009` ≡ the model struct.
 
 ## Verification
@@ -139,6 +139,47 @@ path is **tenant provisioning / the journey service**.
   than removed.
 - Column parity traced: 000008 (6) + 000009 (2) = 8 = model.
 - Commands run by the QA agents and their output recorded below on completion.
+
+### QA gate results (2026-09-27)
+
+| Gate                              | Agent           | Result                                                                                             |
+| --------------------------------- | --------------- | -------------------------------------------------------------------------------------------------- |
+| `go build ./...`                  | backend-testing | exit 0                                                                                             |
+| `go test ./... -count=1`          | backend-testing | exit 0 — green 3/3 runs (2 in-repo, 1 isolated baseline)                                           |
+| `go vet ./...`                    | backend-qa      | exit 0, zero diagnostics; confirmed not a silent no-op (27 packages; targeted `models` vet also 0) |
+| `gofmt -l` on the 2 touched files | backend-qa      | 0 unformatted                                                                                      |
+| Hash-pinned files                 | backend-qa      | all three byte-identical, pre- and post-commit                                                     |
+| Commit scope                      | backend-qa      | 5 paths staged exactly; verified before commit                                                     |
+
+**Coverage — scoped verdict, with the reasoning recorded rather than hidden:**
+
+- Total **61.5%**, unchanged by this change (**0.0pp delta**). Measured via an isolated `/tmp` copy
+  restored to HEAD rather than `git stash`, because the working tree carries 6 modified + ~20 untracked
+  Go files from other slices; a tracked-only stash would have reverted the former while leaving the
+  latter and almost certainly broken the build. The only differing profile line is the
+  `PublicModels()` block shifting 97–113 → 97–124, same single covered statement.
+- `internal/models` (this ticket's package) **81.5% — PASS.**
+- Repo-wide, `internal/audit` (48.3%) and `internal/audit/relay` (16.2%) are below the 60% house gate,
+  and the 4 generated `internal/grpc/pb/**` packages report 0.0% (a measurement artifact — no
+  `-coverpkg`, and no test files exist for generated code). **All six are identical at baseline with
+  this change fully reverted**, so they are pre-existing debt and not a TKT-190 regression. They need
+  their own ticket; a strict per-package reading of the house rule would block on `main` with this
+  change absent.
+
+**Two pre-existing flakes found while stress-testing, proven not ours:**
+`TestExchangeAssertionEchoDeniesGeneric/tampered` (`internal/server`) and
+`TestWireProvisioningSettleErrorHook` (`internal/journey`). Both surface only under `-count>1`, never
+under the mandated `-count=1`, and both failed at a comparable-or-higher rate with the fix reverted.
+
+**Root-cause-relevant coverage gap (found by QA, not fixed here):**
+`server.go:999 runDevAutoMigrate` — the _only_ consumer of `PublicModels()` — sits at **0.0%**
+coverage. That is precisely why this defect survived 12 days, and it means the new guard test is
+currently the only thing protecting this wiring.
+
+**Commit:** `554255b` — `fix(models): register bootstrap model and commit its migration`.
+5 files, 252 insertions, nothing else swept in. The working tree carried 33 unrelated modified tracked
+files, 1 deleted tracked file, and 96 untracked entries at commit time (other slices' work); all were
+confirmed still present and unstaged afterwards. Not pushed.
 
 ### Guard proven-fail evidence (database-modeling, 2026-09-27)
 
@@ -204,3 +245,5 @@ Build + package suite after restore: `go build ./...` clean;
    with `tenant.sessions` (a _tutoring_ session: `booking_id`, `provider_id`, `lobby|live|ended`).
    Reading the name as journey state is likely part of why this was deprioritized for 12 days.
    A rename is a migration and is **not** in scope here.
+   | 2026-09-27 | **Scope the 60% coverage gate to this ticket's package; record the repo-wide shortfall as pre-existing debt rather than blocking** | The house gate reads "minimum 60% for `internal/` packages", which strictly would block on `internal/audit` (48.3%) and `internal/audit/relay` (16.2%) plus four generated pb packages at 0.0%. QA proved all six are **byte-identical at baseline with this change fully reverted** and that TKT-190's coverage delta is exactly **0.0pp** — the change adds one element to a slice literal (no new statements) plus a test reading an already-exercised list. Blocking here would mean the gate is decided by debt that predates the ticket and that the ticket cannot fix, and it would train the gate to be waived routinely. Recording the numbers instead keeps them visible and gives the debt an owner. | Blocking the ticket on pre-existing debt (rejected: the change introduces no coverage regression, and the shortfall needs its own ticket, not a waiver here). Waiving the gate silently (rejected: the numbers are published in Verification so the debt is attributable). Adding tests for `internal/audit*` inside this ticket (rejected: out of scope, and it would muddy the revert path of a restoration commit). |
+   | 2026-09-27 | **Commit path-scoped by explicit path list, after a dirty-tree warning from QA** | The working tree held 33 unrelated modified tracked files, 1 **deleted** tracked file, and 96 untracked entries from other slices (gateway auth, Rust signal/parser, Next.js web, availability RLS). `git add -A` would have swept all of it into the commit, breaching atomicity and destroying the `96e288c`-style revert path this ticket depends on. The five required paths were staged explicitly and `git diff --cached --name-only` was verified to list exactly five before committing; all other work confirmed still unstaged afterwards. | `git add -A` / `git commit -a` (rejected: would sweep 34 unrelated paths including a deletion). Splitting the migration into a second commit (rejected: `migration-policy.md` §1 stage 5 requires model code + migration in the **same atomic commit**). Committing the ticket doc separately (rejected: the ticket is the change's own record and `Refs: TKT-190` should resolve). Leaving the commit to the Supervisor (rejected: `AGENTS.md` assigns commit ownership to the agent that made the change, gated on QA being green). |
