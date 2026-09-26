@@ -3,6 +3,7 @@ package authz
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -27,11 +28,20 @@ import (
 //  2. FAIL CLOSED. A store that is not wired, or a tenant handle that
 //     cannot be opened, denies LOUD (ErrTenancyUnavailable) instead of
 //     reading something else.
+//  3. THE ROLE AUTHORITY. An invite-accept ceremony carries NO role —
+//     it is bound from the invite row inside the store — so the accept
+//     branches must not run the self-serve role gate, while the
+//     self-serve gate itself must stay intact (F1, fixed 2026-09-27:
+//     both accept branches denied every legitimate invite with
+//     ErrInvalidRole, and the in-memory fake stayed green because it
+//     binds the row's role before validating).
 //
-// Full round-trips need live Postgres; the hermetic semantics are
-// pinned by tenant_identity_test.go against the in-memory store, which
-// satisfies the same interfaces (the conformance vars below fail the
-// build on drift).
+// Full round-trips need live Postgres: tenant_identity_bun_integration_test.go
+// runs both accept branches against a scratch UTF8 database, because the
+// hermetic fakes are exactly what hid F1. The hermetic semantics are
+// otherwise pinned by tenant_identity_test.go against the in-memory
+// store, which satisfies the same interfaces (the conformance vars
+// below fail the build on drift).
 
 func TestBunTenantIdentityStoreConformance(t *testing.T) {
 	var _ TenantIdentityStore = (*BunTenantIdentityStore)(nil)
@@ -276,5 +286,101 @@ func TestBunPendingAdminInviteShapeGates(t *testing.T) {
 	}
 	if _, err := unwired.PeekPendingAdminInvite(ctx, "t"); !errors.Is(err, ErrTenancyUnavailable) {
 		t.Errorf("unwired peek: want Unavailable, got %v", err)
+	}
+}
+
+// TestBunTenantAcceptBranchesDoNotValidateTheRequestRole is the F1
+// regression pin (TKT-141 S2 fix round, 2026-09-27).
+//
+// The defect: `validateTenantCeremony` ran FIRST in both accept
+// branches and rejected `!req.Role.IsValid()` — but an invite-accept
+// ceremony has NO role by design (prepTenantCeremony sets none, and
+// Enroll's org-provider branch leaves the role variable zero) because
+// the role is bound from the invite ROW inside the store. Production
+// therefore denied every org-member-provider and every invite accept
+// with ErrInvalidRole -> ErrEnrollmentDenied -> Unauthenticated, while
+// the in-memory fake stayed green (it binds the row's role before it
+// validates). The org-member door of ADR-025 §3 was dead.
+//
+// The pin is on the ORDER, which is what a role-free ceremony can
+// observe: the accept branches must get as far as the invite lookup, so
+// a miss surfaces as the typed invitation error and never as a role
+// error. The fake driver returns an empty result set, so "reached the
+// lookup" is observable without a database.
+func TestBunTenantAcceptBranchesDoNotValidateTheRequestRole(t *testing.T) {
+	ctx := context.Background()
+	ch := TenantChannel{Slug: "acme", TenantID: uuid.New(), Schema: ChannelSchemaName("acme")}
+	// The ceremony exactly as the accept paths assemble it: derived
+	// id, fresh login id, verifier bytes, bound email, NO role.
+	roleFree := func() TenantEnrollment {
+		return TenantEnrollment{
+			Channel: ch, UserID: uuid.New(), LoginID: "sub-1",
+			Record: []byte("record"), BoundEmail: "a@example.com",
+		}
+	}
+	// A FRESH handle per open: withTenantHandle owns the handle it
+	// opens and closes it when the operation returns.
+	store := NewBunTenantIdentityStore(newFakeBunDB(t), func(string) (*bun.DB, error) {
+		return newFakeBunDB(t), nil
+	})
+
+	if _, err := store.AcceptTenantInvitation(ctx, ch, "tok", roleFree(), time.Time{}); !errors.Is(err, ErrInvitationNotFound) {
+		t.Errorf("tenant-bound accept of a role-free ceremony: want the invitation miss (role bound from the row), got %v", err)
+	}
+	if _, err := store.AcceptPendingAdminInvite(ctx, ch, "tok", roleFree(), time.Time{}); !errors.Is(err, ErrInvitationNotFound) {
+		t.Errorf("B1 first-admin accept of a role-free ceremony: want the invitation miss, got %v", err)
+	}
+
+	// The fix must NOT have weakened the self-serve gate: a role-free
+	// ceremony through EnsureIdentity still denies on the role, and a
+	// B1 role still never rides a tenant ceremony.
+	if _, _, err := store.EnsureIdentity(ctx, roleFree()); !errors.Is(err, ErrInvalidRole) {
+		t.Errorf("self-serve ceremony with no role: want ErrInvalidRole, got %v", err)
+	}
+	b1 := roleFree()
+	b1.Role = RoleB1PlatformAdmin
+	if _, _, err := store.EnsureIdentity(ctx, b1); !errors.Is(err, ErrInvalidRole) {
+		t.Errorf("self-serve ceremony with a B1 role: want ErrInvalidRole, got %v", err)
+	}
+	// The accept branches keep their shape gate (a malformed ceremony
+	// is a request error, not an invitation one).
+	noRecord := roleFree()
+	noRecord.Record = nil
+	if _, err := store.AcceptTenantInvitation(ctx, ch, "tok", noRecord, time.Time{}); !errors.Is(err, ErrEnrollmentInvalid) {
+		t.Errorf("role-free accept with no verifier envelope: want Invalid, got %v", err)
+	}
+}
+
+// TestBunTenantStoreCannotReachTheSharedWriters is the F12 gate: a
+// channeled path must have no way to invoke the shared-regime writers.
+//
+// The tenant ceremony writes grants with its OWN insert
+// (insertTenantMembershipSQL) inside the tenant schema, and it must
+// never reach AssignRole (public.memberships) or AcceptInvitation
+// (public.invitations): either would put a channeled write in the
+// shared regime, which is both the cross-regime confusion ADR-025:108
+// forbids and a second authority for one grant. The gate is
+// STRUCTURAL — the adapter neither implements those seams nor holds a
+// field that could — so a future "just call the repo" convenience
+// cannot be added without failing this test.
+func TestBunTenantStoreCannotReachTheSharedWriters(t *testing.T) {
+	store := NewBunTenantIdentityStore(newFakeBunDB(t), func(string) (*bun.DB, error) {
+		return newFakeBunDB(t), nil
+	})
+	var asAny any = store
+	if _, ok := asAny.(MembershipRepository); ok {
+		t.Error("BunTenantIdentityStore must not implement MembershipRepository: a channeled path must not reach AssignRole/RevokeRole")
+	}
+	if _, ok := asAny.(InviteDirectory); ok {
+		t.Error("BunTenantIdentityStore must not implement InviteDirectory: a channeled path must not reach the shared ConsumeInvite")
+	}
+	membershipRepo := reflect.TypeOf((*MembershipRepository)(nil)).Elem()
+	inviteDir := reflect.TypeOf((*InviteDirectory)(nil)).Elem()
+	st := reflect.TypeOf(*store)
+	for i := 0; i < st.NumField(); i++ {
+		f := st.Field(i)
+		if f.Type == membershipRepo || f.Type == inviteDir {
+			t.Errorf("field %s.%s holds a shared-regime writer: a channeled path must have no way to call it", st.Name(), f.Name)
+		}
 	}
 }

@@ -244,9 +244,15 @@ func AcceptInvite(ctx context.Context, deps EnrollmentDeps, req InviteAcceptRequ
 //
 // Sharing this is the point: an invited tenant admin and a self-served
 // consumer must produce the same KIND of identity (ADR-025:51's
-// "enrollment materializes identity directly in-regime"). Role is left
-// to the caller — a server constant on the self-serve paths, the invite
-// row's role on the accept paths, never a client value.
+// "enrollment materializes identity directly in-regime").
+//
+// Role is left EMPTY here, and that is load-bearing on the accept
+// paths: the role belongs to the invite row, and the store binds it
+// inside its accept transaction (AcceptTenantInvitation /
+// AcceptPendingAdminInvite) after validating that row. The self-serve
+// paths set a server constant on the ceremony afterwards instead.
+// Nobody sets it from a request — a client-supplied role is the
+// failure this split exists to prevent.
 func prepTenantCeremony(ch TenantChannel, anchorID uuid.UUID, email string, record []byte, displayName string) (TenantEnrollment, error) {
 	tenantUserID, err := DeriveTenantUserID(anchorID, ch)
 	if err != nil {

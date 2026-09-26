@@ -1,0 +1,614 @@
+package authz
+
+// TKT-141 Slice 2, F1 fix round (2026-09-27): the tenant identity
+// store's ACCEPT branches executed against a REAL database.
+//
+// WHY THIS FILE EXISTS
+//
+// F1 was a production-only denial that the whole hermetic suite missed:
+// both accept branches validated the ceremony's role BEFORE the invite
+// row was read, but an invite-accept ceremony has no role (it is bound
+// from the row inside the store), so every org-member-provider
+// enrollment and every invite accept denied with ErrInvalidRole ->
+// ErrEnrollmentDenied -> Unauthenticated. The in-memory fake stayed
+// green because it binds the row's role before it validates, and the
+// Bun tests only ever drove hand-built ceremonies with a role already
+// set. A fake cannot see "which gate ran first"; a real database can.
+// This file is the structural answer: at least one accept path now runs
+// end to end against real SQL.
+//
+// CONTRACT (identical to internal/models/tenant_integration_test.go and
+// internal/provision/postgres_step_integration_test.go): these tests
+// REQUIRE a local Postgres at localhost:5432 and FAIL EXPLICITLY when
+// it is unreachable — no t.Skip. A silently skipped live test is how the
+// F1 class survives.
+//
+// ISOLATION: every test gets its OWN scratch DATABASE, created from
+// template0 with ENCODING 'UTF8' and dropped in t.Cleanup. The dev
+// database is never a target — not a schema, not a row. UTF8 is not
+// cosmetic: this server's template databases are SQL_ASCII, which the
+// pgx driver refuses, so a scratch UTF8 database is the only way to
+// execute real statements here (the TKT-141 S1 migration-verification
+// precedent).
+//
+// SCHEMA: the tenant tables are born by the REAL birth path
+// (models.EnsureTenantSchema over the same models the migrations were
+// rendered from — no hand-written tenant DDL), the anchor and tenant
+// directory tables by their own Bun models (Go-first), and
+// public.pending_admin_invites by reading migrations/000026_*.up.sql off
+// disk, so this file never carries a second copy of a versioned
+// migration.
+//
+// No t.Parallel in this package: the schema-level asserts read the same
+// tables the ceremony writes.
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/csprng/core/internal/models"
+	"github.com/google/uuid"
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/uptrace/bun"
+	"github.com/uptrace/bun/dialect/pgdialect"
+)
+
+// itestAdminDSN is the local server's maintenance database. Hardcoded
+// exactly like the models/provision suites — no env indirection, no
+// fallback, so a missing database is a loud failure rather than a skip.
+const itestAdminDSN = "postgres://csprng:csprng@localhost:5432/postgres?sslmode=disable"
+
+// itestNow is the frozen clock every ceremony in this file runs on: the
+// accept branches take `now` as a parameter, and a frozen value keeps
+// the expiry boundary deterministic instead of clock-dependent.
+var itestNow = time.Date(2026, time.September, 27, 12, 0, 0, 0, time.UTC)
+
+// scratchTenantDB is one test's private database: a platform handle
+// (public.* — the anchor, the tenant directory and the pending-invite
+// table) plus the tenant-scoped opener the store needs.
+type scratchTenantDB struct {
+	Platform *bun.DB
+	DSN      string
+	OpenTena func(schema string) (*bun.DB, error)
+}
+
+// openScratchTenantDB creates a private UTF8 database, materializes the
+// public tables the accept path touches, and returns the handles. The
+// database is dropped in t.Cleanup (after the handles close, via LIFO).
+func openScratchTenantDB(t *testing.T) *scratchTenantDB {
+	t.Helper()
+	ctx := context.Background()
+
+	sqldb, err := sql.Open("pgx", itestAdminDSN)
+	if err != nil {
+		t.Fatalf("open admin DB: %v", err)
+	}
+	admin := bun.NewDB(sqldb, pgdialect.New())
+	// Registered FIRST so it runs LAST: the drop below must happen while
+	// the admin handle is still open, and the scratch handle must be
+	// closed before the drop.
+	t.Cleanup(func() { _ = admin.Close() })
+	if err := admin.PingContext(ctx); err != nil {
+		t.Fatalf("ping admin DB (%s): %v — start Postgres (Tilt `postgres` 5432 forward) and re-run", itestAdminDSN, err)
+	}
+
+	name := "csprng_tkt141_" + randomHex(t, 4)
+	// SQL_ASCII templates are refused by the driver, hence template0 +
+	// an explicit UTF8 encoding (the S1 verification precedent).
+	if _, err := admin.ExecContext(ctx, fmt.Sprintf(`CREATE DATABASE %q TEMPLATE template0 ENCODING 'UTF8'`, name)); err != nil {
+		t.Fatalf("create scratch database %q: %v", name, err)
+	}
+	t.Cleanup(func() {
+		//nolint:errcheck // best-effort teardown; a failure here must not mask the test's own result
+		_, _ = admin.Exec(`DROP DATABASE IF EXISTS ` + fmt.Sprintf("%q", name) + ` WITH (FORCE)`)
+	})
+
+	dsn := "postgres://csprng:csprng@localhost:5432/" + name + "?sslmode=disable"
+	scratch := openBunHandle(t, dsn)
+
+	// The anchor and the tenant directory: created from their own Bun
+	// models (Go-first — the models are the source of truth the
+	// migrations were rendered from, so this file holds no DDL copy).
+	for _, m := range []any{(*models.User)(nil), (*models.Tenant)(nil)} {
+		if _, err := scratch.NewCreateTable().Model(m).IfNotExists().Exec(ctx); err != nil {
+			t.Fatalf("create %T in the scratch DB: %v", m, err)
+		}
+	}
+	// The platform-global pending-invite table: read from the migration
+	// itself so the test cannot drift from 000026.
+	applyMigration(t, scratch, "../../migrations/000026_pending_admin_invites.up.sql")
+
+	return &scratchTenantDB{
+		Platform: scratch,
+		DSN:      dsn,
+		OpenTena: func(schema string) (*bun.DB, error) { return models.NewSchemaScopedDB(dsn, schema) },
+	}
+}
+
+// openBunHandle opens a Bun handle on dsn and closes it at test end.
+func openBunHandle(t *testing.T, dsn string) *bun.DB {
+	t.Helper()
+	sqldb, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open %s: %v", dsn, err)
+	}
+	db := bun.NewDB(sqldb, pgdialect.New())
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.PingContext(context.Background()); err != nil {
+		t.Fatalf("ping %s: %v", dsn, err)
+	}
+	return db
+}
+
+// applyMigration executes a versioned migration file verbatim.
+func applyMigration(t *testing.T, db *bun.DB, path string) {
+	t.Helper()
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read migration %s: %v", path, err)
+	}
+	if _, err := db.ExecContext(context.Background(), string(body)); err != nil {
+		t.Fatalf("apply migration %s: %v", path, err)
+	}
+}
+
+func randomHex(t *testing.T, n int) string {
+	t.Helper()
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatalf("rand.Read: %v", err)
+	}
+	return hex.EncodeToString(b)
+}
+
+// scratchTenant is one tenant born through the real birth path, plus
+// the channel a caller would present for it.
+type scratchTenant struct {
+	Channel TenantChannel
+	Store   *BunTenantIdentityStore
+	DB      *bun.DB // tenant-scoped handle (the ceremony opens and closes
+	// its own; this one is for seeding and asserting)
+}
+
+// newScratchTenant registers a tenant row in the public directory, born
+// its tenant schema through models.EnsureTenantSchema (the real
+// materialization path — registration alone births the tables, the S1
+// inventory row), and returns the store wired against it.
+func newScratchTenant(t *testing.T, s *scratchTenantDB, slug string) scratchTenant {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := s.Platform.NewInsert().Model(&models.Tenant{
+		ID: uuid.New(), Subdomain: slug, Slug: slug, Name: "Scratch " + slug,
+		SchemaName: ChannelSchemaName(slug), Status: "active",
+	}).Exec(ctx); err != nil {
+		t.Fatalf("seed tenant %q: %v", slug, err)
+	}
+	if err := models.EnsureTenantSchema(ctx, s.Platform, slug); err != nil {
+		t.Fatalf("EnsureTenantSchema(%q): %v", slug, err)
+	}
+	handle, err := s.OpenTena(ChannelSchemaName(slug))
+	if err != nil {
+		t.Fatalf("open tenant handle for %q: %v", slug, err)
+	}
+	t.Cleanup(func() { _ = handle.Close() })
+	var seeded models.Tenant
+	if err := s.Platform.NewSelect().
+		Model(&seeded).
+		Where("slug = ?", slug).
+		Scan(ctx); err != nil {
+		t.Fatalf("resolve tenant %q: %v", slug, err)
+	}
+	store := NewBunTenantIdentityStore(s.Platform, s.OpenTena)
+	store.Now = func() time.Time { return itestNow }
+	return scratchTenant{
+		Channel: TenantChannel{Slug: slug, TenantID: seeded.ID, Schema: seeded.SchemaName},
+		Store:   store,
+		DB:      handle,
+	}
+}
+
+// seedInvitation writes a tenant-bound invite row directly (the row is
+// what the accept branch validates; the issuance door for a TENANT
+// invite is the tenant admin's own surface, not this file's subject).
+func seedInvitation(t *testing.T, h *bun.DB, ch TenantChannel, email, role, token string, expires time.Time) {
+	t.Helper()
+	if _, err := h.NewInsert().Model(&models.TenantInvitation{
+		ID: uuid.New(), Email: email, Role: role, Token: token, ExpiresAt: expires,
+	}).Exec(context.Background()); err != nil {
+		t.Fatalf("seed tenant invitation %q: %v", token, err)
+	}
+}
+
+// roleFreeCeremony is the ceremony the accept paths actually assemble:
+// a derived id, a fresh login id, the verifier envelope, the bound
+// email — and NO role, because the invite row is the only authority for
+// it. A role here would be a caller-supplied authority, which is
+// exactly what F1 must not be "fixed" by.
+func roleFreeCeremony(t *testing.T, ch TenantChannel, anchorID uuid.UUID, email string, record []byte) TenantEnrollment {
+	t.Helper()
+	c, err := prepTenantCeremony(ch, anchorID, email, record, "Invitee")
+	if err != nil {
+		t.Fatalf("prepTenantCeremony: %v", err)
+	}
+	if c.Role != "" {
+		t.Fatalf("the accept ceremony must carry no role, got %q", c.Role)
+	}
+	return c
+}
+
+// tenantRoles reads the identity's stored grants straight from
+// `memberships` — the stored answer is the authority, so the assertion
+// never trusts what the store returned in its return value.
+func tenantRoles(t *testing.T, h *bun.DB, userID uuid.UUID) []string {
+	t.Helper()
+	var roles []string
+	if err := h.NewRaw(`SELECT role FROM memberships WHERE user_id = ? AND revoked_at IS NULL ORDER BY role`, userID).
+		Scan(context.Background(), &roles); err != nil {
+		t.Fatalf("read stored grants for %s: %v", userID, err)
+	}
+	return roles
+}
+
+func tenantLoginID(t *testing.T, h *bun.DB, userID uuid.UUID) string {
+	t.Helper()
+	var sub string
+	if err := h.NewRaw(`SELECT sub FROM ident WHERE user_id = ?`, userID).Scan(context.Background(), &sub); err != nil {
+		t.Fatalf("read tenant ident for %s: %v", userID, err)
+	}
+	return sub
+}
+
+// TestBunTenantAcceptTenantInvitationLive runs the TENANT-BOUND accept
+// branch end to end against real SQL with the ceremony the caller
+// actually produces: no role.
+//
+// It is the F1 pin. Before the fix this call returned ErrInvalidRole on
+// a perfectly valid invite (the branch validated the request's role
+// before reading the row), and the test would have failed at the first
+// assertion instead of in production.
+func TestBunTenantAcceptTenantInvitationLive(t *testing.T) {
+	ctx := context.Background()
+	s := openScratchTenantDB(t)
+	tenant := newScratchTenant(t, s, "tkt141s2-"+randomHex(t, 4))
+
+	email := "invitee-" + randomHex(t, 2) + "@example.com"
+	const token = "tok-tenant-bound"
+	// The row says provider; the REQUEST carries no role at all.
+	seedInvitation(t, tenant.DB, tenant.Channel, email, string(RoleProvider), token, itestNow.Add(time.Hour))
+
+	anchorID := uuid.New()
+	ceremony := roleFreeCeremony(t, tenant.Channel, anchorID, email, testRecordBytes("tenant-bound"))
+
+	ident, err := tenant.Store.AcceptTenantInvitation(ctx, tenant.Channel, token, ceremony, itestNow)
+	if err != nil {
+		t.Fatalf("AcceptTenantInvitation (role-free ceremony): %v", err)
+	}
+
+	// The identity is the DERIVED tenant-local one — never the anchor id.
+	wantUser, err := DeriveTenantUserID(anchorID, tenant.Channel)
+	if err != nil {
+		t.Fatalf("DeriveTenantUserID: %v", err)
+	}
+	if ident.UserID != wantUser {
+		t.Errorf("identity id = %s, want the derived %s", ident.UserID, wantUser)
+	}
+	if ident.TenantID != tenant.Channel.TenantID {
+		t.Errorf("identity tenant = %s, want %s", ident.TenantID, tenant.Channel.TenantID)
+	}
+	// The role is the ROW's, and it is what was actually stored.
+	if got := tenantRoles(t, tenant.DB, ident.UserID); len(got) != 1 || got[0] != string(RoleProvider) {
+		t.Errorf("stored grants = %v, want exactly [%s] (the invite row's role)", got, RoleProvider)
+	}
+	// The verifier landed in THIS tenant's `ident`, with the ceremony's
+	// fresh login id and bytes — and nowhere else.
+	if sub := tenantLoginID(t, tenant.DB, ident.UserID); sub != ceremony.LoginID {
+		t.Errorf("stored tenant sub = %q, want the ceremony's %q", sub, ceremony.LoginID)
+	}
+	var storedRecord []byte
+	if err := tenant.DB.NewRaw(`SELECT record FROM ident WHERE user_id = ?`, ident.UserID).Scan(ctx, &storedRecord); err != nil {
+		t.Fatalf("read stored verifier: %v", err)
+	}
+	if string(storedRecord) != string(ceremony.Record) {
+		t.Error("stored verifier envelope is not the ceremony's bytes")
+	}
+	// The capability is consumed: accepted_at + accepted_by.
+	var acceptedAt *time.Time
+	var acceptedBy *uuid.UUID
+	if err := tenant.DB.NewRaw(`SELECT accepted_at, accepted_by FROM invitations WHERE token = ?`, token).
+		Scan(ctx, &acceptedAt, &acceptedBy); err != nil {
+		t.Fatalf("read invitation after accept: %v", err)
+	}
+	if acceptedAt == nil {
+		t.Error("the invite was not marked accepted: the capability stays spendable")
+	}
+	if acceptedBy == nil || *acceptedBy != ident.UserID {
+		t.Errorf("accepted_by = %v, want the materialized identity %s", acceptedBy, ident.UserID)
+	}
+
+	// A second spend of the same capability is refused, and it does not
+	// fork a second identity.
+	replay := roleFreeCeremony(t, tenant.Channel, anchorID, email, testRecordBytes("different-bytes"))
+	if _, err := tenant.Store.AcceptTenantInvitation(ctx, tenant.Channel, token, replay, itestNow); err == nil {
+		t.Error("a replayed accept must deny")
+	}
+
+	// A CALLER-SUPPLIED role is ignored: the row stays the authority.
+	// (This is the half of the F1 fix that must not regress — a fix
+	// that let the caller pass a role would pass the assertion above and
+	// reintroduce client-supplied roles.)
+	forged := roleFreeCeremony(t, tenant.Channel, uuid.New(), email, testRecordBytes("forged"))
+	forged.Role = RoleB1PlatformAdmin
+	if _, err := tenant.Store.AcceptTenantInvitation(ctx, tenant.Channel, "tok-unknown", forged, itestNow); !errors.Is(err, ErrInvitationNotFound) {
+		t.Errorf("a forged-role ceremony against an unknown token: want the invitation miss, got %v", err)
+	}
+
+	// A B1 role in the ROW never mints a B1 identity through a tenant
+	// invite, and nothing is materialized for it.
+	b1Token := "tok-b1-role"
+	seedInvitation(t, tenant.DB, tenant.Channel, email, string(RoleB1PlatformAdmin), b1Token, itestNow.Add(time.Hour))
+	if _, err := tenant.Store.AcceptTenantInvitation(ctx, tenant.Channel, b1Token, roleFreeCeremony(t, tenant.Channel, uuid.New(), email, testRecordBytes("b1")), itestNow); !errors.Is(err, ErrInvitationNotFound) {
+		t.Errorf("a B1 role on a tenant invite: want the invitation miss, got %v", err)
+	}
+	if got := tenantIdentCount(t, tenant.DB); got != 1 {
+		t.Errorf("ident rows = %d, want 1 — a denied accept materialized nothing", got)
+	}
+
+	// A wrong bound email denies indistinguishably and consumes nothing.
+	wrongEmailToken := "tok-wrong-email"
+	seedInvitation(t, tenant.DB, tenant.Channel, email, string(RoleConsumer), wrongEmailToken, itestNow.Add(time.Hour))
+	other := "someone-else-" + randomHex(t, 2) + "@example.com"
+	if _, err := tenant.Store.AcceptTenantInvitation(ctx, tenant.Channel, wrongEmailToken, roleFreeCeremony(t, tenant.Channel, uuid.New(), other, testRecordBytes("x")), itestNow); !errors.Is(err, ErrInvitationNotFound) {
+		t.Errorf("wrong bound email: want the invitation miss, got %v", err)
+	}
+	var accepted *time.Time
+	if err := tenant.DB.NewRaw(`SELECT accepted_at FROM invitations WHERE token = ?`, wrongEmailToken).Scan(ctx, &accepted); err != nil {
+		t.Fatalf("read invitation after a denied accept: %v", err)
+	}
+	if accepted != nil {
+		t.Error("a denied accept consumed the capability")
+	}
+
+	// A stale invite denies, is NOT destroyed, and materializes nothing.
+	expiredToken := "tok-expired"
+	seedInvitation(t, tenant.DB, tenant.Channel, email, string(RoleConsumer), expiredToken, itestNow.Add(-time.Hour))
+	if _, err := tenant.Store.AcceptTenantInvitation(ctx, tenant.Channel, expiredToken, roleFreeCeremony(t, tenant.Channel, uuid.New(), email, testRecordBytes("x")), itestNow); !errors.Is(err, ErrInvitationExpired) {
+		t.Errorf("expired invite: want ErrInvitationExpired, got %v", err)
+	}
+}
+
+func tenantIdentCount(t *testing.T, h *bun.DB) int {
+	t.Helper()
+	var n int
+	if err := h.NewRaw(`SELECT count(*) FROM ident`).Scan(context.Background(), &n); err != nil {
+		t.Fatalf("count ident rows: %v", err)
+	}
+	return n
+}
+
+// TestBunTenantAcceptPendingAdminInviteLive runs the B1 FIRST-ADMIN
+// accept branch end to end: the row is created through the real
+// issuance door (CreatePendingAdminInvite), the ceremony carries NO
+// role, and the row must be DESTROYED in the same transaction that
+// materializes the tenant-scoped identity (ADR-025:51).
+//
+// This is the branch whose production denial also predated the fix —
+// and the one that must never mint a shared B2 row.
+func TestBunTenantAcceptPendingAdminInviteLive(t *testing.T) {
+	ctx := context.Background()
+	s := openScratchTenantDB(t)
+	tenant := newScratchTenant(t, s, "tkt141s2-"+randomHex(t, 4))
+
+	email := "founder-" + randomHex(t, 2) + "@example.com"
+	const token = "tok-b1-first-admin"
+	inv, err := tenant.Store.CreatePendingAdminInvite(ctx, PendingAdminInvite{
+		TenantSlug: tenant.Channel.Slug,
+		Email:      email,
+		Role:       RoleOrgAdmin,
+		Token:      token,
+		ExpiresAt:  itestNow.Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("CreatePendingAdminInvite: %v", err)
+	}
+	if inv.Role != RoleOrgAdmin {
+		t.Fatalf("pending row role = %q, want %q", inv.Role, RoleOrgAdmin)
+	}
+
+	anchorID := uuid.New()
+	ceremony := roleFreeCeremony(t, tenant.Channel, anchorID, email, testRecordBytes("b1-first-admin"))
+
+	ident, err := tenant.Store.AcceptPendingAdminInvite(ctx, tenant.Channel, token, ceremony, itestNow)
+	if err != nil {
+		t.Fatalf("AcceptPendingAdminInvite (role-free ceremony): %v", err)
+	}
+	wantUser, err := DeriveTenantUserID(anchorID, tenant.Channel)
+	if err != nil {
+		t.Fatalf("DeriveTenantUserID: %v", err)
+	}
+	if ident.UserID != wantUser {
+		t.Errorf("identity id = %s, want the derived %s", ident.UserID, wantUser)
+	}
+	// The B2 admin's identity is TENANT-scoped, and its role is the
+	// pending row's.
+	if got := tenantRoles(t, tenant.DB, ident.UserID); len(got) != 1 || got[0] != string(RoleOrgAdmin) {
+		t.Errorf("stored grants = %v, want exactly [%s] (the pending row's role)", got, RoleOrgAdmin)
+	}
+	// NO shared B2 row: public.memberships is not written by this path.
+	var sharedGrants int
+	if err := s.Platform.NewRaw(`SELECT count(*) FROM public.memberships`).Scan(ctx, &sharedGrants); err != nil {
+		// public.memberships is not created in this scratch DB (nothing
+		// in the accept path may need it) — its absence IS the proof.
+		if !strings.Contains(err.Error(), "does not exist") {
+			t.Fatalf("probe public.memberships: %v", err)
+		}
+	} else if sharedGrants != 0 {
+		t.Errorf("public.memberships rows = %d, want 0 — a B2 admin must never get a shared identity", sharedGrants)
+	}
+	// CONSUME AND DESTROY: the capability is gone, and a retry says so.
+	if _, err := tenant.Store.PeekPendingAdminInvite(ctx, token); !errors.Is(err, ErrInvitationNotFound) {
+		t.Errorf("pending row survived the accept: %v", err)
+	}
+	if _, err := tenant.Store.AcceptPendingAdminInvite(ctx, tenant.Channel, token, ceremony, itestNow); !errors.Is(err, ErrInvitationNotFound) {
+		t.Errorf("replayed B1 accept: want the invitation miss, got %v", err)
+	}
+	// The identity survives the destroy: identity-then-consume inside one
+	// transaction, so the seat exists and the capability does not.
+	if got := tenantIdentCount(t, tenant.DB); got != 1 {
+		t.Errorf("ident rows = %d, want 1", got)
+	}
+
+	// A pending row addressed to ANOTHER tenant is not this channel's
+	// invite, even when the token and email match.
+	otherToken := "tok-other-tenant"
+	if _, err := tenant.Store.CreatePendingAdminInvite(ctx, PendingAdminInvite{
+		TenantSlug: "somewhere-else",
+		Email:      email,
+		Role:       RoleOrgAdmin,
+		Token:      otherToken,
+		ExpiresAt:  itestNow.Add(time.Hour),
+	}); err != nil {
+		t.Fatalf("CreatePendingAdminInvite(other): %v", err)
+	}
+	if _, err := tenant.Store.AcceptPendingAdminInvite(ctx, tenant.Channel, otherToken, roleFreeCeremony(t, tenant.Channel, uuid.New(), email, testRecordBytes("x")), itestNow); !errors.Is(err, ErrInvitationNotFound) {
+		t.Errorf("a pending row addressed elsewhere: want the invitation miss, got %v", err)
+	}
+	// ...and it is still there: a wrong-channel attempt consumes nothing.
+	if _, err := tenant.Store.PeekPendingAdminInvite(ctx, otherToken); err != nil {
+		t.Errorf("a wrong-channel accept destroyed the row: %v", err)
+	}
+}
+
+// TestAcceptInviteUnitLive drives the ACCEPT UNIT against the real
+// adapters — BunUserDirectory (anchor), BunTenantDirectory (channel
+// resolution), BunTenantIdentityStore (both accept branches) — the
+// wiring server.Run builds. It is the end-to-end proof that F1's
+// production path works, and the live half of the per-tenant isolation
+// property: the same human accepted in two tenants lands ONE anchor row
+// and TWO independent tenant identities, with distinct sub, verifier
+// and grants, and no shared membership anywhere.
+func TestAcceptInviteUnitLive(t *testing.T) {
+	ctx := context.Background()
+	s := openScratchTenantDB(t)
+	acme := newScratchTenant(t, s, "tkt141a-"+randomHex(t, 4))
+	globex := newScratchTenant(t, s, "tkt141b-"+randomHex(t, 4))
+
+	deps := EnrollmentDeps{
+		Users:       NewBunUserDirectory(s.Platform),
+		Tenants:     NewBunTenantDirectory(s.Platform),
+		TenantIdent: acme.Store,
+		Pending:     acme.Store,
+		Now:         func() time.Time { return itestNow },
+	}
+	email := "alice-" + randomHex(t, 2) + "@example.com"
+
+	// ---- Audience 1: the tenant's own invite, channel presented. ----
+	seedInvitation(t, acme.DB, acme.Channel, email, string(RoleConsumer), "tok-acme", itestNow.Add(time.Hour))
+	first, err := AcceptInvite(ctx, deps, InviteAcceptRequest{
+		Channel: &acme.Channel,
+		Token:   "tok-acme",
+		Email:   email,
+		Record:  testRecordBytes("acme-envelope"),
+	})
+	if err != nil {
+		t.Fatalf("AcceptInvite (tenant-bound, channel presented): %v", err)
+	}
+	if first.Audience != InviteAudienceTenantBound {
+		t.Errorf("audience = %q, want %q", first.Audience, InviteAudienceTenantBound)
+	}
+	if first.Channel.Schema != acme.Channel.Schema {
+		t.Errorf("materialized into %q, want %q", first.Channel.Schema, acme.Channel.Schema)
+	}
+	if first.Identity.UserID == uuid.Nil || first.Identity.LoginID == "" {
+		t.Fatalf("no identity materialized: %+v", first.Identity)
+	}
+	// The anchor row exists (routing + SMTP) and is NOT the identity.
+	if first.AnchorID == first.Identity.UserID {
+		t.Error("the anchor row id must not double as the tenant identity id")
+	}
+
+	// ---- Audience 2: the B1 first-admin invite, NO channel presented. ----
+	// The picker is the entry; the pending row addresses the tenant.
+	founderEmail := "founder-" + randomHex(t, 2) + "@example.com"
+	if _, err := acme.Store.CreatePendingAdminInvite(ctx, PendingAdminInvite{
+		TenantSlug: globex.Channel.Slug,
+		Email:      founderEmail,
+		Role:       RoleOrgAdmin,
+		Token:      "tok-b1",
+		ExpiresAt:  itestNow.Add(time.Hour),
+	}); err != nil {
+		t.Fatalf("CreatePendingAdminInvite: %v", err)
+	}
+	second, err := AcceptInvite(ctx, deps, InviteAcceptRequest{
+		Token:  "tok-b1",
+		Email:  founderEmail,
+		Record: testRecordBytes("globex-envelope"),
+	})
+	if err != nil {
+		t.Fatalf("AcceptInvite (B1 first-admin, no channel): %v", err)
+	}
+	if second.Audience != InviteAudienceB1FirstAdmin {
+		t.Errorf("audience = %q, want %q", second.Audience, InviteAudienceB1FirstAdmin)
+	}
+	if second.Channel.Schema != globex.Channel.Schema {
+		t.Errorf("materialized into %q, want the pending row's tenant %q", second.Channel.Schema, globex.Channel.Schema)
+	}
+	if got := tenantRoles(t, globex.DB, second.Identity.UserID); len(got) != 1 || got[0] != string(RoleOrgAdmin) {
+		t.Errorf("globex stored grants = %v, want exactly [%s]", got, RoleOrgAdmin)
+	}
+
+	// ---- The same human in a second tenant: no cross-attach deny. ----
+	thirdEmail := email // the SAME human as the first accept
+	seedInvitation(t, globex.DB, globex.Channel, thirdEmail, string(RoleProvider), "tok-globex-consumer", itestNow.Add(time.Hour))
+	third, err := AcceptInvite(ctx, deps, InviteAcceptRequest{
+		Channel: &globex.Channel,
+		Token:   "tok-globex-consumer",
+		Email:   thirdEmail,
+		Record:  testRecordBytes("globex-envelope-2"),
+	})
+	if err != nil {
+		t.Fatalf("AcceptInvite (same email, second tenant): %v", err)
+	}
+	// One anchor row, two independent identities.
+	var anchors int
+	if err := s.Platform.NewRaw(`SELECT count(*) FROM public.users`).Scan(ctx, &anchors); err != nil {
+		t.Fatalf("count anchor rows: %v", err)
+	}
+	if anchors != 2 {
+		t.Errorf("anchor rows = %d, want 2 (one per distinct human, converged across her two tenancies)", anchors)
+	}
+	if first.AnchorID != third.AnchorID {
+		t.Error("the same email must converge on ONE anchor row across tenants")
+	}
+	if first.Identity.UserID == third.Identity.UserID {
+		t.Error("the same human must hold a DISTINCT tenant identity per tenant")
+	}
+	if first.Identity.LoginID == third.Identity.LoginID {
+		t.Error("the same human must present a DISTINCT tenant sub per tenant")
+	}
+	if got := tenantRoles(t, acme.DB, first.Identity.UserID); len(got) != 1 || got[0] != string(RoleConsumer) {
+		t.Errorf("acme grants = %v, want exactly [%s]", got, RoleConsumer)
+	}
+	if got := tenantRoles(t, globex.DB, third.Identity.UserID); len(got) != 1 || got[0] != string(RoleProvider) {
+		t.Errorf("globex grants = %v, want exactly [%s]", got, RoleProvider)
+	}
+	// Each tenant's verifier is readable ONLY through its own channel —
+	// the isolation property, live.
+	if _, err := acme.Store.LookupIdentity(ctx, acme.Channel, third.Identity.LoginID); !errors.Is(err, ErrTenantIdentityNotFound) {
+		t.Errorf("a TenantB login identifier must not resolve at TenantA's door, got %v", err)
+	}
+	if _, err := globex.Store.LookupIdentity(ctx, globex.Channel, first.Identity.LoginID); !errors.Is(err, ErrTenantIdentityNotFound) {
+		t.Errorf("a TenantA login identifier must not resolve at TenantB's door, got %v", err)
+	}
+	// ...and each resolves at its own.
+	if _, err := acme.Store.LookupIdentity(ctx, acme.Channel, first.Identity.LoginID); err != nil {
+		t.Errorf("TenantA's own identity must resolve at TenantA's door: %v", err)
+	}
+}

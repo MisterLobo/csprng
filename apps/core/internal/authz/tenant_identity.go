@@ -338,9 +338,23 @@ func NewTenantLoginID() (string, error) {
 // ids — the isolation property. The derivation is one-way (v5 UUID) and
 // STORES NOTHING: no tenant table ever holds the anchor id, so the
 // anchor↔tenant link S1 refused to create stays absent. The anchor row
-// id is the anchor's per-email key (public.users.id), which is already
-// the anchor's own identifier and never crosses into a tenant schema
-// except as this one-way input.
+// id is the anchor's own per-email key (public.users.id), which is
+// already the anchor's identifier and never crosses into a tenant
+// schema except as this one-way input.
+//
+// RESIDUAL, stated so nobody reads more into it than it says (TKT-141
+// F4, recorded in the ticket's §6 residual list): "stored nowhere" is
+// not "unlinkable". A v5 derivation is a pure function of a FROZEN,
+// PUBLIC namespace and (anchor row id, channel scope key), so anyone who
+// holds an anchor row id and knows a tenant slug can recompute that
+// tenant's user id — the anchor↔tenant mapping is COMPUTABLE, not
+// merely unstored. What the derivation buys is that the mapping is not
+// stored, not indexed, and not queryable anywhere (no join column, no
+// backfill, no operator read path), and what protects it is the trust
+// assumption that the anchor and the tenant directory are not both
+// readable by one untrusted party. Changing the derivation to break
+// that recomputability would fork every existing tenant identity, so it
+// is a recorded residual for the security owner, not a S2 change.
 //
 // anchorID must be non-nil and the channel must be resolved; both are
 // caller obligations and both are fail-closed here.

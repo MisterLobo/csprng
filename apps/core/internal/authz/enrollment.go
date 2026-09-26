@@ -1018,6 +1018,13 @@ func Enroll(ctx context.Context, deps EnrollmentDeps, req EnrollmentRequest) (*E
 		// The org path is a TENANT channel too: the invite lives in
 		// that tenant's `invitations` table and the role comes from
 		// that row, so the channel must resolve before the consume.
+		//
+		// `role` STAYS ZERO on this branch, deliberately. The ceremony
+		// below is handed to AcceptTenantInvitation, which binds the
+		// invite row's role inside its own transaction — the row is the
+		// only authority for it. Assigning a role here would be a
+		// server guess at an authority the store owns, and a caller
+		// who passed one would reintroduce client-supplied roles.
 		resolved, err := ResolveTenantChannel(ctx, deps.Tenants, req.AppSlug)
 		if err != nil {
 			return nil, err

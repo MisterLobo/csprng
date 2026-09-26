@@ -314,8 +314,15 @@ func (s *BunTenantIdentityStore) EnsureIdentity(ctx context.Context, req TenantE
 
 // AcceptTenantInvitation implements TenantIdentityStore: the
 // tenant-bound accept branch (ADR-025:112), one transaction.
+//
+// The gate here is the ROLE-FREE shape only. The role is the invite
+// ROW's: it is read FOR UPDATE, validated (in-matrix, never B1) and
+// bound onto the ceremony below, so a caller cannot supply one and a
+// malformed request cannot deny an otherwise valid invite. The bound
+// role is re-asserted by the ceremony core before the grant is
+// written.
 func (s *BunTenantIdentityStore) AcceptTenantInvitation(ctx context.Context, ch TenantChannel, token string, req TenantEnrollment, now time.Time) (TenantIdentity, error) {
-	if err := validateTenantCeremony(req); err != nil {
+	if err := validateTenantCeremonyShape(req); err != nil {
 		return TenantIdentity{}, err
 	}
 	if strings.TrimSpace(token) == "" {
@@ -375,8 +382,14 @@ func (s *BunTenantIdentityStore) AcceptTenantInvitation(ctx context.Context, ch 
 // first-admin branch (ADR-025:51) — materialize the tenant-scoped
 // identity and DESTROY the platform-global pending row in ONE
 // transaction.
+//
+// The gate is the ROLE-FREE shape only, for the same reason as the
+// tenant-bound branch: the role belongs to the pending row, and it is
+// validated and bound from that row (in-matrix, never B1) inside this
+// transaction. The ceremony core re-asserts the bound role before the
+// grant is written.
 func (s *BunTenantIdentityStore) AcceptPendingAdminInvite(ctx context.Context, ch TenantChannel, token string, req TenantEnrollment, now time.Time) (TenantIdentity, error) {
-	if err := validateTenantCeremony(req); err != nil {
+	if err := validateTenantCeremonyShape(req); err != nil {
 		return TenantIdentity{}, err
 	}
 	if strings.TrimSpace(token) == "" {
@@ -497,13 +510,37 @@ func (s *BunTenantIdentityStore) CreatePendingAdminInvite(ctx context.Context, i
 	return pendingInviteToDomain(out), nil
 }
 
-// validateTenantCeremony is the ceremony's shape gate, shared by both
-// the self-serve and accept paths: a resolved channel, a derived
-// identity id, a fresh login identifier, a verifier envelope inside the
-// storage bound, and a non-B1 role. A B1 or unknown role is refused
-// here (defense in depth: B1/ops identity never comes through a tenant
-// ceremony).
+// validateTenantCeremony is the SELF-SERVE ceremony's gate: the
+// role-free shape (validateTenantCeremonyShape) plus the role, which
+// on this path is a server constant chosen by the audience branch
+// (RoleConsumer / RoleIndependent).
 func validateTenantCeremony(req TenantEnrollment) error {
+	if err := validateTenantCeremonyShape(req); err != nil {
+		return err
+	}
+	return validateTenantRole(req.Role)
+}
+
+// validateTenantCeremonyShape is the ROLE-FREE half of the ceremony
+// gate: a resolved channel, a derived identity id, a fresh login
+// identifier, and a verifier envelope inside the storage bound.
+//
+// The split is load-bearing, and it exists because of the role's
+// authority, not its shape. On the invite-accept paths the role is not
+// in the request AT ALL: it is bound from the invite ROW inside the
+// accept transaction, because the row is the only authority for it
+// (TKT-102's "roles never from the client"). A role check on the
+// request therefore denies every legitimate accept — the accept paths
+// ran this gate with `req.Role == ""` and returned ErrInvalidRole
+// before the row was ever read, which made both accept branches dead
+// in production while the hermetic in-memory fake stayed green (the
+// fake binds the row's role BEFORE it validates, so it never saw the
+// defect). The fix is the split, never a caller-supplied role.
+//
+// The role gate still holds for every entry point, because
+// ensureTenantIdentityTx re-asserts it at the only place a role
+// becomes a stored grant (see validateTenantRole).
+func validateTenantCeremonyShape(req TenantEnrollment) error {
 	if req.Channel.IsZero() {
 		return ErrNoTenantChannel
 	}
@@ -513,8 +550,26 @@ func validateTenantCeremony(req TenantEnrollment) error {
 	if len(req.Record) == 0 || len(req.Record) > MaxOpaqueRecordBytes {
 		return fmt.Errorf("%w: tenant ceremony needs a verifier envelope", ErrEnrollmentInvalid)
 	}
-	if !req.Role.IsValid() || req.Role.IsB1Platform() {
-		return fmt.Errorf("%w: %q", ErrInvalidRole, string(req.Role))
+	return nil
+}
+
+// validateTenantRole is the SINGLE role gate: a role must be in the
+// matrix and must never be a B1 platform role (B1/ops identity is
+// provisioned by the B1 lane, never through a tenant ceremony).
+//
+// It is called from two places on purpose, so the check cannot be
+// routed around by choosing a different entry point:
+//
+//   - validateTenantCeremony, the self-serve pre-check (fails fast,
+//     before a tenant handle is even opened), and
+//   - ensureTenantIdentityTx, the ceremony core, which every accept
+//     path reaches AFTER binding the role from the invite row. The
+//     core is the authority: it is the only code that turns a Role
+//     into a `memberships` row, so whatever bound the role — a server
+//     constant or a stored row — is validated here.
+func validateTenantRole(role Role) error {
+	if !role.IsValid() || role.IsB1Platform() {
+		return fmt.Errorf("%w: %q", ErrInvalidRole, string(role))
 	}
 	return nil
 }
@@ -531,7 +586,16 @@ func validateTenantCeremony(req TenantEnrollment) error {
 //     class, not a silent overwrite).
 //  3. Fresh materialization, ordered users → ident → memberships, so
 //     the row every other row references exists first.
+//
+// The role gate lives HERE as well as in the self-serve pre-check: this
+// function is the only code that turns a Role into a `memberships`
+// row, so it is the authority that "no grant is ever written from an
+// unvalidated role" holds for. The accept branches reach it with the
+// role they bound from the invite row, never with a caller's.
 func ensureTenantIdentityTx(ctx context.Context, tx bun.Tx, req TenantEnrollment, now time.Time) (TenantIdentity, bool, error) {
+	if err := validateTenantRole(req.Role); err != nil {
+		return TenantIdentity{}, false, err
+	}
 	var bySub models.TenantIdent
 	err := tx.NewRaw(selectTenantIdentBySubSQL, req.LoginID).Scan(ctx, &bySub)
 	switch {
