@@ -13,6 +13,12 @@ import (
 
 // ---------------------------------------------------------------------
 // Harness: all seams in-memory, fixed clock.
+//
+// TKT-141 S2: the shared stores (anchor directory, membership repo,
+// global record store) AND the tenant store are wired together — the
+// tenant store is also the repository's optional TenantIdentityStore
+// capability, which is what the channeled login path resolves through.
+// One store, both regimes, no cross-wiring.
 // ---------------------------------------------------------------------
 
 type enrollHarness struct {
@@ -22,13 +28,13 @@ type enrollHarness struct {
 	repo    *InMemoryMembershipRepository
 	store   *InMemoryOpaqueRecordStore
 	tenants *InMemoryTenantDirectory
-	invites *InMemoryInviteDirectory
+	ident   *InMemoryTenantIdentityStore
 	idem    *InMemoryEnrollmentIdempotency
 	deps    EnrollmentDeps
 }
 
 func newEnrollHarness() *enrollHarness {
-	now := time.Date(2026, time.September, 15, 12, 0, 0, 0, time.UTC)
+	now := time.Date(2026, time.September, 27, 12, 0, 0, 0, time.UTC)
 	h := &enrollHarness{
 		ctx:     context.Background(),
 		now:     now,
@@ -36,89 +42,118 @@ func newEnrollHarness() *enrollHarness {
 		repo:    NewInMemoryMembershipRepository(),
 		store:   NewInMemoryOpaqueRecordStore(),
 		tenants: NewInMemoryTenantDirectory(),
-		invites: NewInMemoryInviteDirectory(),
+		ident:   NewInMemoryTenantIdentityStore(),
 		idem:    NewInMemoryEnrollmentIdempotency(),
 	}
 	h.dir.Now = func() time.Time { return h.now }
+	h.ident.now = func() time.Time { return h.now }
+	h.repo.TenantIdent = h.ident
 	h.deps = EnrollmentDeps{
 		Users:       h.dir,
 		Members:     h.repo,
 		Records:     h.store,
 		Tenants:     h.tenants,
-		Invites:     h.invites,
+		TenantIdent: h.ident,
+		Pending:     h.ident,
 		Idempotency: h.idem,
 		Now:         func() time.Time { return h.now },
 	}
 	return h
 }
 
-// seedTenant registers an active slug → tid.
-func (h *enrollHarness) seedTenant(slug string) uuid.UUID {
+// seedTenant registers an active slug → tid and returns the resolved
+// channel for it (slug + tid + schema), which is what every door in
+// S2 addresses.
+func (h *enrollHarness) seedTenant(slug string) (uuid.UUID, TenantChannel) {
 	tid := uuid.New()
 	h.tenants.SeedTenant(slug, tid, true)
-	return tid
+	return tid, TenantChannel{Slug: slug, TenantID: tid, Schema: ChannelSchemaName(slug)}
 }
 
-// seedInvite registers a tenant-attach invite and returns its token.
-// Invites are B2-admin-issued and always tenant-attaching — the
-// only invite shape enrollment resolves.
-func (h *enrollHarness) seedInvite(tid uuid.UUID, role Role, email string, ttl time.Duration) string {
+// seedTenantInvite registers a TENANT-BOUND invite row in ch's tenant
+// (ADR-025:69) and returns its token. Tenant invites are the only
+// invite shape the C-side ceremony consumes: they are email-only
+// pre-identity rows, and the role comes from the row.
+func (h *enrollHarness) seedTenantInvite(ch TenantChannel, role Role, email string, ttl time.Duration) string {
 	token := "test-token-" + uuid.NewString()
-	h.invites.SeedInvite(token, InviteEntitlement{
-		TenantID: tid,
-		Role:     role,
-		Email:    email,
-	}, h.now.Add(ttl))
+	h.ident.SeedTenantInvitation(ch, token, TenantInvitationRow{
+		Role:      role,
+		Email:     email,
+		ExpiresAt: h.now.Add(ttl),
+	})
 	return token
 }
 
-// bindRepoUser mirrors the new user row into the membership repo's
-// email index so DeriveTenancy/ResolveRecord (the login path) can
-// resolve it. Production needs no such step: the Bun directory and
-// the Bun repository read the same public.users table — the two
-// indexes converge on one row.
-func (h *enrollHarness) bindRepoUser(t *testing.T, uid uuid.UUID, email string) {
-	t.Helper()
-	h.repo.SeedUser(User{ID: uid, Email: email})
+// channelCtx returns ctx carrying ch — the channeled (C-side / B2)
+// regime. Anything without it is the shared regime.
+func (h *enrollHarness) channelCtx(ch TenantChannel) context.Context {
+	return WithTenantChannel(h.ctx, ch)
 }
 
 func testRecordBytes(tag string) []byte {
 	return []byte("opaque-envelope-fixture-" + tag)
 }
 
-// requireTriple asserts the full triple: users row (directory),
-// active membership (repository), and servable record (resolve path).
-func (h *enrollHarness) requireTriple(t *testing.T, out *EnrollmentOutcome, record []byte) {
+// requireTenantTriple asserts the per-tenant identity triple this slice
+// exists to produce: the tenant's own identity rows resolve for the
+// tenant-local login identifier, with the audience's role, and the
+// CHANNEL-SCOPED login path derives exactly that tenancy.
+//
+// It deliberately does NOT look at the global record store: the tenant
+// ceremony writes no `public.opaque_records` row (a shared verifier is
+// the thing ADR-025 forbids), and the channel-scoped VERIFIER READ is
+// S3's. What must be servable here is the identity + roles, which is
+// what a session is minted from.
+func (h *enrollHarness) requireTenantTriple(t *testing.T, out *EnrollmentOutcome, ch TenantChannel) {
 	t.Helper()
+	// The anchor row (routing + SMTP) exists and carries the normalized
+	// email — it is the shared key, NOT the identity.
 	if _, ok := h.dir.Find(out.Email); !ok {
-		t.Fatalf("users row missing for %q", out.Email)
+		t.Fatalf("anchor row missing for %q", out.Email)
 	}
-	if _, err := h.repo.GetMembership(h.ctx, out.UserID, out.TenantID, out.Role); err != nil {
-		t.Fatalf("membership (%s, %s) missing: %v", out.TenantID, out.Role, err)
+	// Exactly one identity in this tenant.
+	if got := h.ident.IdentityCount(ch); got != 1 {
+		t.Fatalf("tenant %s identity count = %d, want 1", ch.Schema, got)
 	}
-	h.bindRepoUser(t, out.UserID, out.Email)
-	res, err := ResolveRecord(h.ctx, out.Email, h.store, h.repo)
+	// It resolves tenant-locally with the recorded role.
+	ident, err := h.ident.LookupIdentity(h.ctx, ch, out.LoginID)
 	if err != nil {
-		t.Fatalf("ResolveRecord: %v", err)
+		t.Fatalf("LookupIdentity(%s, %s): %v", ch.Schema, out.LoginID, err)
 	}
-	if !res.Found || res.Outcome != RecordFound {
-		t.Fatalf("record not servable: Found=%v Outcome=%q", res.Found, res.Outcome)
+	if ident.UserID != out.TenantUserID {
+		t.Errorf("identity user id = %s, want %s", ident.UserID, out.TenantUserID)
 	}
-	if string(res.Record) != string(record) {
-		t.Fatalf("record bytes mismatch")
+	if !ident.HasRole(out.Role) {
+		t.Errorf("identity roles %v, want %q", ident.Roles, out.Role)
 	}
-	if res.Tenant != out.TenantID.String() {
-		t.Fatalf("record tenant %q, want %q", res.Tenant, out.TenantID)
+	if ident.TenantID != ch.TenantID {
+		t.Errorf("identity tenant = %s, want %s", ident.TenantID, ch.TenantID)
+	}
+	// Login through the channel derives exactly this tenancy (what the
+	// minter puts in the token).
+	tenantID, roles, err := DeriveTenancy(h.channelCtx(ch), out.LoginID, h.repo)
+	if err != nil {
+		t.Fatalf("DeriveTenancy(channel %s): %v", ch.Schema, err)
+	}
+	if tenantID != ch.TenantID.String() || len(roles) != 1 || roles[0] != string(out.Role) {
+		t.Errorf("tenancy=(%q,%v), want (%q,[%s])", tenantID, roles, ch.TenantID, out.Role)
+	}
+	// No global verifier record was written for this C-side identity:
+	// the tenant `ident` row is the only authority (dual authority is
+	// banned, ADR-025:111).
+	if _, err := h.store.GetRecord(h.ctx, out.Email); !errors.Is(err, ErrRecordNotFound) {
+		t.Errorf("global record written for a C-side identity: %v", err)
 	}
 }
 
 // ---------------------------------------------------------------------
-// AC: consumer signup via app slug yields triple; login succeeds after.
+// AC: consumer signup via app slug yields the tenant triple; login
+// succeeds after, through the channel.
 // ---------------------------------------------------------------------
 
 func TestEnrollConsumerHappyPath(t *testing.T) {
 	h := newEnrollHarness()
-	tid := h.seedTenant("acme")
+	tid, ch := h.seedTenant("acme")
 
 	record := testRecordBytes("consumer")
 	out, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
@@ -145,23 +180,23 @@ func TestEnrollConsumerHappyPath(t *testing.T) {
 	if out.Independent != nil {
 		t.Errorf("consumer outcome carries an independent scope")
 	}
-	h.requireTriple(t, out, record)
-
-	// Login succeeds immediately after: tenancy derives the resolved
-	// tid with the consumer role (what the minter will put in the
-	// token), and the record serves under it.
-	h.bindRepoUser(t, out.UserID, out.Email)
-	tenantID, roles, err := DeriveTenancy(h.ctx, out.Email, h.repo)
-	if err != nil {
-		t.Fatalf("DeriveTenancy: %v", err)
+	if out.Channel != ch {
+		t.Errorf("Channel=%+v, want the resolved %+v", out.Channel, ch)
 	}
-	if tenantID != tid.String() || len(roles) != 1 || roles[0] != string(RoleConsumer) {
-		t.Errorf("tenancy=(%q,%v), want (%q,[c.consumer])", tenantID, roles, tid)
+	// The identity is the TENANT's user row, not the anchor row: a
+	// shared identity value would relink the tenancies.
+	if out.TenantUserID == uuid.Nil || out.TenantUserID == out.UserID {
+		t.Errorf("TenantUserID=%s must be a tenant-local id distinct from the anchor id %s", out.TenantUserID, out.UserID)
 	}
+	if out.LoginID == "" || strings.Contains(out.LoginID, "@") {
+		t.Errorf("LoginID=%q, want a fresh opaque tenant-local identifier", out.LoginID)
+	}
+	h.requireTenantTriple(t, out, ch)
 }
 
 // ---------------------------------------------------------------------
-// AC: independent signup yields ind_ scope + individual shape + record.
+// AC: independent signup yields ind_ scope + individual shape, and the
+// ind_ scope IS its tenant channel.
 // ---------------------------------------------------------------------
 
 func TestEnrollIndependentSelfServe(t *testing.T) {
@@ -195,32 +230,28 @@ func TestEnrollIndependentSelfServe(t *testing.T) {
 	if sc.SubscriptionKind != IndependentSubscriptionIndividual {
 		t.Errorf("SubscriptionKind=%q, want individual", sc.SubscriptionKind)
 	}
-	h.requireTriple(t, out, record)
-
-	// Servable under the scope: DeriveTenancy picks the single
-	// membership deterministically (lexicographic pick over one row).
-	h.bindRepoUser(t, out.UserID, out.Email)
-	tenantID, roles, err := DeriveTenancy(h.ctx, out.Email, h.repo)
-	if err != nil {
-		t.Fatalf("DeriveTenancy: %v", err)
+	// The synthetic scope IS the channel: its schema is the ind_ one.
+	ch := TenantChannel{Slug: sc.SchemaName, TenantID: sc.ScopeID, Schema: sc.SchemaName}
+	if out.Channel != ch {
+		t.Errorf("Channel=%+v, want the ind_ scope %+v", out.Channel, ch)
 	}
-	if tenantID != sc.ScopeID.String() || len(roles) != 1 || roles[0] != string(RoleIndependent) {
-		t.Errorf("tenancy=(%q,%v), want scope + [c.independent]", tenantID, roles)
-	}
+	h.requireTenantTriple(t, out, ch)
 }
 
-// Independent scopes are deterministic per user (retry converges) and
-// disjoint per user (no shared scope).
-func TestIndependentScopeDeterministicPerUser(t *testing.T) {
+// Independent scopes are deterministic per human (retry converges) and
+// disjoint per human (no shared scope). TKT-141 S2: the derivation is
+// keyed on the ANCHOR row id (the shared identity no longer exists for
+// C-side), so the per-human guarantee is unchanged.
+func TestIndependentScopeDeterministicPerHuman(t *testing.T) {
 	a, b := uuid.New(), uuid.New()
-	if got := scopeForUser(a); got != scopeForUser(a) {
+	if got := scopeForAnchor(a); got != scopeForAnchor(a) {
 		t.Errorf("scope not deterministic: %+v", got)
 	}
-	if scopeForUser(a).ScopeID == scopeForUser(b).ScopeID {
-		t.Errorf("two users share one scope id")
+	if scopeForAnchor(a).ScopeID == scopeForAnchor(b).ScopeID {
+		t.Errorf("two humans share one scope id")
 	}
-	if scopeForUser(a).ProviderID == scopeForUser(b).ProviderID {
-		t.Errorf("two users share one provider id")
+	if scopeForAnchor(a).ProviderID == scopeForAnchor(b).ProviderID {
+		t.Errorf("two humans share one provider id")
 	}
 }
 
@@ -230,8 +261,8 @@ func TestIndependentScopeDeterministicPerUser(t *testing.T) {
 // tenant-attach use).
 func TestEnrollIndependentIgnoresToken(t *testing.T) {
 	h := newEnrollHarness()
-	tid := h.seedTenant("acme")
-	token := h.seedInvite(tid, RoleProvider, "provider@example.com", 24*time.Hour)
+	_, ch := h.seedTenant("acme")
+	token := h.seedTenantInvite(ch, RoleProvider, "provider@example.com", 24*time.Hour)
 
 	record := testRecordBytes("ind-ignores-token")
 	out, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
@@ -246,29 +277,34 @@ func TestEnrollIndependentIgnoresToken(t *testing.T) {
 	if out.Role != RoleIndependent || out.Independent == nil {
 		t.Fatalf("bad independent outcome: %+v", out)
 	}
-	h.requireTriple(t, out, record)
+	h.requireTenantTriple(t, out, TenantChannel{Slug: out.Independent.SchemaName, TenantID: out.TenantID, Schema: out.Independent.SchemaName})
 
 	// Capability unburned: its bound owner can still consume it on
 	// the org path.
-	if _, ok := h.invites.ConsumedBy(token); ok {
-		t.Errorf("independent path consumed the invite token")
+	row, err := h.ident.LookupTenantInvitation(h.ctx, ch, token)
+	if err != nil {
+		t.Fatalf("invite row vanished: %v", err)
+	}
+	if row.IsAccepted() {
+		t.Errorf("independent path consumed the tenant invite token")
 	}
 	orgOut, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
 		Email:       "provider@example.com",
 		Audience:    AudienceOrgProvider,
+		AppSlug:     "acme",
 		InviteToken: token,
 		Record:      testRecordBytes("ind-token-reuse"),
 	})
 	if err != nil {
 		t.Fatalf("token reuse on org path: %v", err)
 	}
-	if orgOut.TenantID != tid || orgOut.Role != RoleProvider {
+	if orgOut.TenantID != ch.TenantID || orgOut.Role != RoleProvider {
 		t.Errorf("reused token misbound: %+v", orgOut)
 	}
 }
 
-// Self-serve scopes are per-user, never shared: the scope derives
-// from the enrolled user's id (not a constant), so two Independents
+// Self-serve scopes are per-human, never shared: the scope derives
+// from the human's anchor row id (not a constant), so two Independents
 // land in disjoint scopes.
 func TestEnrollIndependentScopesDisjointPerUser(t *testing.T) {
 	h := newEnrollHarness()
@@ -305,73 +341,85 @@ func TestEnrollIndependentScopesDisjointPerUser(t *testing.T) {
 
 func TestEnrollOrgProviderNoTokenAttachesNowhere(t *testing.T) {
 	h := newEnrollHarness()
-	h.seedTenant("acme")
+	_, ch := h.seedTenant("acme")
 
 	_, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
 		Email:    "provider@example.com",
 		Audience: AudienceOrgProvider,
+		AppSlug:  "acme",
 		Record:   testRecordBytes("org-none"),
 	})
 	if !errors.Is(err, ErrEnrollmentDenied) {
 		t.Fatalf("want denied, got %v", err)
 	}
-	// Nothing written: no users row (pre-token denial precedes user
-	// creation), no memberships, no record.
+	// Nothing written: the pre-token denial precedes even the anchor
+	// write, and no tenant identity exists.
 	if h.dir.Count() != 0 {
-		t.Errorf("users rows written on denied enrollment")
+		t.Errorf("anchor rows written on denied enrollment")
 	}
-	if _, err := h.store.GetRecord(h.ctx, "provider@example.com"); !errors.Is(err, ErrRecordNotFound) {
-		t.Errorf("record written on denied enrollment: %v", err)
+	if got := h.ident.IdentityCount(ch); got != 0 {
+		t.Errorf("tenant identity written on denied enrollment: %d", got)
 	}
 }
 
 func TestEnrollOrgProviderValidToken(t *testing.T) {
 	h := newEnrollHarness()
-	tid := h.seedTenant("acme")
-	token := h.seedInvite(tid, RoleProvider, "provider@example.com", 24*time.Hour)
+	_, ch := h.seedTenant("acme")
+	token := h.seedTenantInvite(ch, RoleProvider, "provider@example.com", 24*time.Hour)
 
 	record := testRecordBytes("org-valid")
 	out, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
 		Email:       "Provider@Example.com",
 		Audience:    AudienceOrgProvider,
+		AppSlug:     "acme",
 		InviteToken: token,
 		Record:      record,
 	})
 	if err != nil {
 		t.Fatalf("Enroll: %v", err)
 	}
-	// Role is the SERVER-STORED invite role, and the email is the
-	// normalized fold — neither came from the client as authority.
+	// Role is the SERVER-STORED tenant invite row's role, and the email
+	// is the normalized fold — neither came from the client as
+	// authority.
 	if out.Role != RoleProvider {
 		t.Errorf("Role=%q, want the invite row's c.provider", out.Role)
 	}
-	if out.Email != "provider@example.com" || out.TenantID != tid {
+	if out.Email != "provider@example.com" || out.TenantID != ch.TenantID {
 		t.Errorf("bad outcome binding: %+v", out)
 	}
-	h.requireTriple(t, out, record)
+	h.requireTenantTriple(t, out, ch)
 
-	if by, ok := h.invites.ConsumedBy(token); !ok || by == nil || *by != out.UserID {
-		t.Errorf("token not consumed by the enrollee")
+	// The capability is consumed: the tenant invite row is marked
+	// accepted by the new tenant identity.
+	row, err := h.ident.LookupTenantInvitation(h.ctx, ch, token)
+	if err != nil {
+		t.Fatalf("invite row vanished: %v", err)
+	}
+	if !row.IsAccepted() {
+		t.Fatalf("tenant invite not consumed")
+	}
+	if row.AcceptedBy == nil || *row.AcceptedBy != out.TenantUserID {
+		t.Errorf("accepted_by = %v, want the tenant identity %s", row.AcceptedBy, out.TenantUserID)
 	}
 }
 
 func TestEnrollOrgProviderBadTokensDenied(t *testing.T) {
 	h := newEnrollHarness()
-	tid := h.seedTenant("acme")
-	valid := h.seedInvite(tid, RoleProvider, "bound@example.com", 24*time.Hour)
-	expired := h.seedInvite(tid, RoleProvider, "old@example.com", -time.Hour)
-	b1token := h.seedInvite(tid, RoleB1PlatformAdmin, "root@example.com", 24*time.Hour)
-	badRole := "test-bad-role-" + uuid.NewString()
-	h.invites.SeedInvite(badRole, InviteEntitlement{
-		TenantID: tid,
-		Role:     Role("no.such.role"),
-		Email:    "weird@example.com",
-	}, h.now.Add(24*time.Hour))
-	consumed := h.seedInvite(tid, RoleProvider, "first@example.com", 24*time.Hour)
+	_, ch := h.seedTenant("acme")
+	valid := h.seedTenantInvite(ch, RoleProvider, "bound@example.com", 24*time.Hour)
+	expired := h.seedTenantInvite(ch, RoleProvider, "old@example.com", -time.Hour)
+	b1token := h.seedTenantInvite(ch, RoleB1PlatformAdmin, "root@example.com", 24*time.Hour)
+	badRoleToken := "test-bad-role-" + uuid.NewString()
+	h.ident.SeedTenantInvitation(ch, badRoleToken, TenantInvitationRow{
+		Role:      Role("no.such.role"),
+		Email:     "weird@example.com",
+		ExpiresAt: h.now.Add(24 * time.Hour),
+	})
+	consumed := h.seedTenantInvite(ch, RoleProvider, "first@example.com", 24*time.Hour)
 
 	// Burn `consumed` with its rightful owner first.
 	if _, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
-		Email: "first@example.com", Audience: AudienceOrgProvider,
+		Email: "first@example.com", Audience: AudienceOrgProvider, AppSlug: "acme",
 		InviteToken: consumed, Record: testRecordBytes("first"),
 	}); err != nil {
 		t.Fatalf("setup enroll: %v", err)
@@ -379,45 +427,63 @@ func TestEnrollOrgProviderBadTokensDenied(t *testing.T) {
 
 	cases := map[string]EnrollmentRequest{
 		"unknown token": {
-			Email: "x1@example.com", Audience: AudienceOrgProvider,
+			Email: "x1@example.com", Audience: AudienceOrgProvider, AppSlug: "acme",
 			InviteToken: "no-such-token", Record: testRecordBytes("x1"),
 		},
 		"expired token": {
-			Email: "old@example.com", Audience: AudienceOrgProvider,
+			Email: "old@example.com", Audience: AudienceOrgProvider, AppSlug: "acme",
 			InviteToken: expired, Record: testRecordBytes("old"),
 		},
 		"consumed by other": {
-			Email: "second@example.com", Audience: AudienceOrgProvider,
+			Email: "second@example.com", Audience: AudienceOrgProvider, AppSlug: "acme",
 			InviteToken: consumed, Record: testRecordBytes("second"),
 		},
 		"email mismatch": {
-			Email: "intruder@example.com", Audience: AudienceOrgProvider,
+			Email: "intruder@example.com", Audience: AudienceOrgProvider, AppSlug: "acme",
 			InviteToken: valid, Record: testRecordBytes("intruder"),
 		},
 		"b1 role smuggled via invite": {
-			Email: "root@example.com", Audience: AudienceOrgProvider,
+			Email: "root@example.com", Audience: AudienceOrgProvider, AppSlug: "acme",
 			InviteToken: b1token, Record: testRecordBytes("root"),
 		},
 		"unknown role in invite": {
-			Email: "weird@example.com", Audience: AudienceOrgProvider,
-			InviteToken: badRole, Record: testRecordBytes("weird"),
+			Email: "weird@example.com", Audience: AudienceOrgProvider, AppSlug: "acme",
+			InviteToken: badRoleToken, Record: testRecordBytes("weird"),
+		},
+		"tenant invite presented in the wrong tenant": {
+			Email: "bound@example.com", Audience: AudienceOrgProvider, AppSlug: "other-co",
+			InviteToken: valid, Record: testRecordBytes("misplaced"),
 		},
 	}
+	otherTID, otherCh := h.seedTenant("other-co")
+	_ = otherTID
+
+	denials := map[string]error{}
 	for name, req := range cases {
-		if _, err := Enroll(h.ctx, h.deps, req); !errors.Is(err, ErrEnrollmentDenied) {
+		_, err := Enroll(h.ctx, h.deps, req)
+		if !errors.Is(err, ErrEnrollmentDenied) {
 			t.Errorf("%s: want denied, got %v", name, err)
 		}
-		// Denied attempts attach NOWHERE: no membership, no record.
-		// (The inert user row may exist — identity without
-		// membership/record denies at login by default.)
-		if u, ok := h.dir.Find(req.Email); ok {
-			if ms, _ := h.repo.GetMemberships(h.ctx, u.ID); len(ms) != 0 {
-				t.Errorf("%s: membership written on denial", name)
-			}
-		}
-		if _, err := h.store.GetRecord(h.ctx, NormalizeEmail(req.Email)); !errors.Is(err, ErrRecordNotFound) {
-			t.Errorf("%s: record written on denial", name)
-		}
+		denials[name] = err
+	}
+	// The wrong-tenant case must deny IDENTICALLY to the unknown-token
+	// case: a token that exists in another tenant is not observable
+	// from here (that difference would be a cross-tenant oracle).
+	if denials["tenant invite presented in the wrong tenant"].Error() != denials["unknown token"].Error() {
+		t.Errorf("wrong-tenant denial differs from unknown-token denial: %q vs %q (cross-tenant oracle)",
+			denials["tenant invite presented in the wrong tenant"], denials["unknown token"])
+	}
+
+	// Denied attempts attach NOWHERE: the anchor row may exist (it is
+	// the shared routing key, keyed by email, and carries no identity),
+	// but no new tenant identity appears anywhere. `acme` holds exactly
+	// the one identity its legitimately burned `consumed` invite
+	// created; `other-co` holds none.
+	if got, want := h.ident.IdentityCount(ch), 1; got != want {
+		t.Errorf("acme identity count = %d, want %d (only the burned invite)", got, want)
+	}
+	if got := h.ident.IdentityCount(otherCh); got != 0 {
+		t.Errorf("other-co identity count = %d, want 0 (denied submissions wrote nothing)", got)
 	}
 }
 
@@ -427,7 +493,7 @@ func TestEnrollOrgProviderBadTokensDenied(t *testing.T) {
 
 func TestEnrollUnknownVsInactiveSlugIndistinguishable(t *testing.T) {
 	h := newEnrollHarness()
-	activeTID := h.seedTenant("acme")
+	activeTID, _ := h.seedTenant("acme")
 	suspendedTID := uuid.New()
 	h.tenants.SeedTenant("suspended-co", suspendedTID, false)
 
@@ -445,9 +511,9 @@ func TestEnrollUnknownVsInactiveSlugIndistinguishable(t *testing.T) {
 	if errUnknown.Error() != errInactive.Error() {
 		t.Errorf("denial strings differ: %q vs %q (oracle)", errUnknown, errInactive)
 	}
-	// Consumer denials precede user creation: nothing written.
+	// Channel denials precede every write — including the anchor row.
 	if h.dir.Count() != 0 {
-		t.Errorf("users rows written on slug denial")
+		t.Errorf("anchor rows written on slug denial")
 	}
 
 	// Sanity: the active slug still enrolls (same harness).
@@ -465,12 +531,21 @@ func TestEnrollUnknownVsInactiveSlugIndistinguishable(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------
-// AC: enrollment/login key parity, mixed-case round-trip.
+// AC: enrollment/login key parity — normalization on BOTH sides.
+//
+// TKT-141 S2 changed what the login key IS: the tenant channel presents
+// the tenant-local `sub` (a fresh opaque value, byte-exact, never
+// folded), while the ANCHOR and the tenant invite row still key on the
+// email. So parity is asserted where the email is still the key: the
+// anchor row is the same for every case/whitespace variant of the same
+// address, which means the DERIVED tenant identity is the same identity
+// (no second account from a re-typed address), and the tenant invite's
+// bound address compares case-insensitively.
 // ---------------------------------------------------------------------
 
 func TestEnrollLoginKeyParityMixedCase(t *testing.T) {
 	h := newEnrollHarness()
-	h.seedTenant("acme")
+	_, ch := h.seedTenant("acme")
 
 	record := testRecordBytes("mixed")
 	out, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
@@ -483,27 +558,56 @@ func TestEnrollLoginKeyParityMixedCase(t *testing.T) {
 		t.Fatalf("Enroll: %v", err)
 	}
 	if out.Email != "alice@example.com" {
-		t.Fatalf("stored email %q, want normalized fold", out.Email)
+		t.Fatalf("anchor email %q, want normalized fold", out.Email)
 	}
-	h.requireTriple(t, out, record)
+	h.requireTenantTriple(t, out, ch)
 
-	// Every case/whitespace variant of the login sub serves the same
-	// record: the fold agrees on both sides.
-	h.bindRepoUser(t, out.UserID, out.Email)
-	for _, sub := range []string{
-		"alice@example.com",
-		"ALICE@EXAMPLE.COM",
-		" alice@example.com ",
-		"Alice@Example.Com",
-	} {
-		res, err := ResolveRecord(h.ctx, sub, h.store, h.repo)
-		if err != nil {
-			t.Fatalf("ResolveRecord(%q): %v", sub, err)
-		}
-		if !res.Found || string(res.Record) != string(record) {
-			t.Errorf("ResolveRecord(%q): Found=%v, want the enrolled record", sub, res.Found)
-		}
+	// Every case/whitespace variant of the same address converges on
+	// the SAME anchor row and therefore the SAME tenant identity: the
+	// fold agrees on both sides, so a re-typed address cannot fork a
+	// second account in the same tenant.
+	again, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
+		Email:    "ALICE@EXAMPLE.COM",
+		Audience: AudienceConsumer,
+		AppSlug:  "acme",
+		Record:   record,
+	})
+	if err != nil {
+		t.Fatalf("case-variant Enroll: %v", err)
 	}
+	if again.TenantUserID != out.TenantUserID || again.LoginID != out.LoginID {
+		t.Errorf("case variant forked a second identity: %s/%s vs %s/%s",
+			again.TenantUserID, again.LoginID, out.TenantUserID, out.LoginID)
+	}
+	if h.dir.Count() != 1 {
+		t.Errorf("anchor rows = %d, want 1 (the fold converged)", h.dir.Count())
+	}
+	if got := h.ident.IdentityCount(ch); got != 1 {
+		t.Errorf("tenant identity count = %d, want 1", got)
+	}
+}
+
+// The tenant invite's bound address compares case-insensitively: a
+// mixed-case submission of the same address accepts.
+func TestEnrollTenantInviteEmailCaseInsensitive(t *testing.T) {
+	h := newEnrollHarness()
+	_, ch := h.seedTenant("acme")
+	token := h.seedTenantInvite(ch, RoleOrgAdmin, "Admin@Example.com", 24*time.Hour)
+
+	out, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
+		Email:       "  admin@example.com ",
+		Audience:    AudienceOrgProvider,
+		AppSlug:     "acme",
+		InviteToken: token,
+		Record:      testRecordBytes("case"),
+	})
+	if err != nil {
+		t.Fatalf("mixed-case invite accept: %v", err)
+	}
+	if out.Role != RoleOrgAdmin {
+		t.Errorf("Role=%q, want the invite row's b2.org_admin", out.Role)
+	}
+	h.requireTenantTriple(t, out, ch)
 }
 
 // lookupKey pins the discriminator: @-folds, everything else exact.
@@ -553,7 +657,7 @@ func TestResolveRecordAtFreeSubStaysByteExact(t *testing.T) {
 
 func TestEnrollReplaySameBytesSucceeds(t *testing.T) {
 	h := newEnrollHarness()
-	h.seedTenant("acme")
+	_, ch := h.seedTenant("acme")
 	req := EnrollmentRequest{
 		Email: "again@example.com", Audience: AudienceConsumer,
 		AppSlug: "acme", Record: testRecordBytes("again"),
@@ -569,13 +673,23 @@ func TestEnrollReplaySameBytesSucceeds(t *testing.T) {
 	if second.Created {
 		t.Errorf("replay reports Created=true")
 	}
+	// The replay converges onto the SAME tenant identity — including
+	// its login identifier, even though this attempt minted a fresh
+	// one (one identity, one credential per tenant).
+	if second.TenantUserID != first.TenantUserID || second.LoginID != first.LoginID {
+		t.Errorf("replay forked the tenant identity: %s/%s vs %s/%s",
+			second.TenantUserID, second.LoginID, first.TenantUserID, first.LoginID)
+	}
 	if second.UserID != first.UserID || second.TenantID != first.TenantID || second.Role != first.Role {
 		t.Errorf("replay outcome diverges: %+v vs %+v", second, first)
 	}
 	if h.dir.Count() != 1 {
-		t.Errorf("replay duplicated the users row")
+		t.Errorf("replay duplicated the anchor row")
 	}
-	h.requireTriple(t, second, req.Record)
+	if got := h.ident.IdentityCount(ch); got != 1 {
+		t.Errorf("replay duplicated the tenant identity: %d", got)
+	}
+	h.requireTenantTriple(t, second, ch)
 }
 
 func TestEnrollIdempotencyKeyDoubleSubmit(t *testing.T) {
@@ -599,49 +713,55 @@ func TestEnrollIdempotencyKeyDoubleSubmit(t *testing.T) {
 	}
 }
 
-// Partial failure (record write lost) resumes on retry: identity +
-// membership await the credential, and no orphan credential exists
-// meanwhile (the TKT-101 class stays unrepresentable).
-type failOnceRecordStore struct {
-	inner OpaqueRecordStore
+// Partial ceremony failure resumes on retry, and leaves NO orphan
+// credential while it is down: the tenant ceremony is one store call
+// (one transaction in the Bun adapter), so a failure writes nothing
+// tenant-side — the TKT-101 orphan class stays unrepresentable.
+type failOnceTenantStore struct {
+	inner TenantIdentityStore
 	fail  bool
 }
 
-func (s *failOnceRecordStore) GetRecord(ctx context.Context, sub string) (OpaqueRecord, error) {
-	return s.inner.GetRecord(ctx, sub)
+func (s *failOnceTenantStore) LookupIdentity(ctx context.Context, ch TenantChannel, loginID string) (TenantIdentity, error) {
+	return s.inner.LookupIdentity(ctx, ch, loginID)
 }
 
-func (s *failOnceRecordStore) PutRecord(ctx context.Context, rec OpaqueRecord) error {
+func (s *failOnceTenantStore) EnsureIdentity(ctx context.Context, req TenantEnrollment) (TenantIdentity, bool, error) {
 	if s.fail {
-		return errors.New("simulated record outage")
+		return TenantIdentity{}, false, errors.New("simulated tenant ceremony outage")
 	}
-	return s.inner.PutRecord(ctx, rec)
+	return s.inner.EnsureIdentity(ctx, req)
+}
+
+func (s *failOnceTenantStore) AcceptTenantInvitation(ctx context.Context, ch TenantChannel, token string, req TenantEnrollment, now time.Time) (TenantIdentity, error) {
+	return s.inner.AcceptTenantInvitation(ctx, ch, token, req, now)
+}
+
+func (s *failOnceTenantStore) AcceptPendingAdminInvite(ctx context.Context, ch TenantChannel, token string, req TenantEnrollment, now time.Time) (TenantIdentity, error) {
+	return s.inner.AcceptPendingAdminInvite(ctx, ch, token, req, now)
 }
 
 func TestEnrollPartialFailureResumes(t *testing.T) {
 	h := newEnrollHarness()
-	h.seedTenant("acme")
-	flaky := &failOnceRecordStore{inner: h.store, fail: true}
-	h.deps.Records = flaky
+	_, ch := h.seedTenant("acme")
+	flaky := &failOnceTenantStore{inner: h.ident, fail: true}
+	h.deps.TenantIdent = flaky
 
 	req := EnrollmentRequest{
 		Email: "partial@example.com", Audience: AudienceConsumer,
 		AppSlug: "acme", Record: testRecordBytes("partial"),
 	}
 	if _, err := Enroll(h.ctx, h.deps, req); !errors.Is(err, ErrEnrollmentUnavailable) {
-		t.Fatalf("want unavailable on record outage, got %v", err)
+		t.Fatalf("want unavailable on ceremony outage, got %v", err)
 	}
-	// Meanwhile: identity + membership exist, credential does not —
-	// login denies (no orphan credential), retry heals.
-	u, ok := h.dir.Find("partial@example.com")
-	if !ok {
-		t.Fatalf("users row missing after partial")
+	// Meanwhile: the anchor row exists (routing + SMTP), and NO tenant
+	// identity exists — so login through the channel denies, and no
+	// credential is stranded. Retry heals.
+	if _, ok := h.dir.Find("partial@example.com"); !ok {
+		t.Fatalf("anchor row missing after partial")
 	}
-	if _, err := h.repo.GetMembership(h.ctx, u.ID, mustTenant(h, "acme"), RoleConsumer); err != nil {
-		t.Fatalf("membership missing after partial: %v", err)
-	}
-	if _, err := h.store.GetRecord(h.ctx, "partial@example.com"); !errors.Is(err, ErrRecordNotFound) {
-		t.Fatalf("record should be absent after partial: %v", err)
+	if got := h.ident.IdentityCount(ch); got != 0 {
+		t.Fatalf("identity rows written despite the failed ceremony: %d", got)
 	}
 
 	flaky.fail = false
@@ -649,68 +769,111 @@ func TestEnrollPartialFailureResumes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resume Enroll: %v", err)
 	}
-	if out.Created {
-		t.Errorf("resume reports Created=true for a pre-existing user")
+	// The retry reuses the anchor row the failed attempt created (one
+	// row per email, no duplication) and creates the tenant identity the
+	// outage had prevented.
+	if h.dir.Count() != 1 {
+		t.Errorf("anchor rows after resume = %d, want 1", h.dir.Count())
 	}
-	h.requireTriple(t, out, req.Record)
+	if !out.Created {
+		t.Errorf("resume must report the created tenant identity (Created=true)")
+	}
+	h.requireTenantTriple(t, out, ch)
 }
 
-func mustTenant(h *enrollHarness, slug string) uuid.UUID {
-	tid, err := h.tenants.ResolveTenant(h.ctx, slug)
-	if err != nil {
-		panic(err)
-	}
-	return tid
-}
-
-// Established triples resist clobber: same email + different bytes
-// denies and the original record survives.
+// Established tenant identities resist clobber: same email + same
+// tenant + different bytes denies and the original credential survives.
 func TestEnrollClobberAttemptDenied(t *testing.T) {
 	h := newEnrollHarness()
-	h.seedTenant("acme")
+	_, ch := h.seedTenant("acme")
 	original := testRecordBytes("original")
-	if _, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
+	first, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
 		Email: "victim@example.com", Audience: AudienceConsumer,
 		AppSlug: "acme", Record: original,
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("setup enroll: %v", err)
 	}
-	_, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
+	_, err = Enroll(h.ctx, h.deps, EnrollmentRequest{
 		Email: "victim@example.com", Audience: AudienceConsumer,
 		AppSlug: "acme", Record: testRecordBytes("forged"),
 	})
 	if !errors.Is(err, ErrEnrollmentDenied) {
 		t.Fatalf("clobber: want denied, got %v", err)
 	}
-	got, err := h.store.GetRecord(h.ctx, "victim@example.com")
-	if err != nil || string(got.Record) != string(original) {
-		t.Errorf("original record disturbed: %v", err)
+	ident, err := h.ident.LookupIdentity(h.ctx, ch, first.LoginID)
+	if err != nil {
+		t.Fatalf("original identity vanished: %v", err)
+	}
+	if ident.LoginID != first.LoginID {
+		t.Errorf("login identifier disturbed by the clobber attempt: %q", ident.LoginID)
+	}
+	if got := h.ident.IdentityCount(ch); got != 1 {
+		t.Errorf("clobber attempt created a second identity: %d", got)
 	}
 }
 
-// Established identities cannot be cross-attached into another scope
-// by re-enrolling the email.
-func TestEnrollCrossTenantAttachDenied(t *testing.T) {
+// TKT-141 S2 AC2 — THE CROSS-ATTACH DENY, INVERTED.
+//
+// The rule TKT-102 was reopened for: the same email enrolling in a
+// second tenant is an ordinary SUCCESS with a DISTINCT identity,
+// credential, login identifier and anchor-derived user id. The old
+// denial ("user already exists") is gone, and nothing replaces it as an
+// oracle: the shared ANCHOR row is reused silently (it is keyed by
+// email and carries no identity), so there is no "already anchored"
+// signal either.
+func TestEnrollSameEmailSecondTenantSucceedsIsolated(t *testing.T) {
 	h := newEnrollHarness()
-	tidA := h.seedTenant("tenant-a")
-	h.seedTenant("tenant-b")
-	if _, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
-		Email: "member@example.com", Audience: AudienceConsumer,
-		AppSlug: "tenant-a", Record: testRecordBytes("member"),
-	}); err != nil {
-		t.Fatalf("setup enroll: %v", err)
-	}
-	_, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
-		Email: "member@example.com", Audience: AudienceConsumer,
-		AppSlug: "tenant-b", Record: testRecordBytes("member"),
+	_, chA := h.seedTenant("tenant-a")
+	_, chB := h.seedTenant("tenant-b")
+	const email = "member@example.com"
+
+	a, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
+		Email: email, Audience: AudienceConsumer,
+		AppSlug: "tenant-a", Record: testRecordBytes("a"),
 	})
-	if !errors.Is(err, ErrEnrollmentDenied) {
-		t.Fatalf("cross-attach: want denied, got %v", err)
+	if err != nil {
+		t.Fatalf("TenantA enroll: %v", err)
 	}
-	u, _ := h.dir.Find("member@example.com")
-	ms, err := h.repo.GetMemberships(h.ctx, u.ID)
-	if err != nil || len(ms) != 1 || ms[0].TenantID != tidA {
-		t.Errorf("memberships disturbed: %+v %v", ms, err)
+	b, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
+		Email: email, Audience: AudienceConsumer,
+		AppSlug: "tenant-b", Record: testRecordBytes("b"),
+	})
+	if err != nil {
+		t.Fatalf("TenantB enroll: %v (cross-attach deny must be gone)", err)
+	}
+
+	// Distinct identities, credentials and login identifiers.
+	if a.TenantUserID == b.TenantUserID {
+		t.Errorf("both tenants share one tenant user id %s", a.TenantUserID)
+	}
+	if a.LoginID == b.LoginID {
+		t.Errorf("both tenants share one login identifier %s", a.LoginID)
+	}
+	if a.TenantID == b.TenantID || b.Channel != chB {
+		t.Errorf("second enroll landed in the wrong tenant: %+v", b.Channel)
+	}
+	// The ANCHOR row is shared (one row per email — routing + SMTP) and
+	// carries no tenancy: exactly one, and no membership anywhere.
+	if h.dir.Count() != 1 {
+		t.Errorf("anchor rows = %d, want 1 (the fold converged, no denial)", h.dir.Count())
+	}
+	u, _ := h.dir.Find(email)
+	if ms, _ := h.repo.GetMemberships(h.ctx, u.ID); len(ms) != 0 {
+		t.Errorf("shared membership rows written for C-side identities: %+v", ms)
+	}
+	// One identity per tenant, each servable only in its own channel.
+	for _, tc := range []struct {
+		ch   TenantChannel
+		out  *EnrollmentOutcome
+		role Role
+	}{{chA, a, RoleConsumer}, {chB, b, RoleConsumer}} {
+		h.requireTenantTriple(t, tc.out, tc.ch)
+	}
+	// Each tenant holds EXACTLY one identity: TenantA's enrollment did
+	// not touch TenantB's rows and vice versa.
+	if h.ident.IdentityCount(chA) != 1 || h.ident.IdentityCount(chB) != 1 {
+		t.Errorf("identity counts: A=%d B=%d, want 1/1", h.ident.IdentityCount(chA), h.ident.IdentityCount(chB))
 	}
 }
 
@@ -718,8 +881,8 @@ func TestEnrollCrossTenantAttachDenied(t *testing.T) {
 // the token stays valid for its real use.
 func TestEnrollConsumerIgnoresToken(t *testing.T) {
 	h := newEnrollHarness()
-	tid := h.seedTenant("acme")
-	token := h.seedInvite(tid, RoleProvider, "provider2@example.com", 24*time.Hour)
+	_, ch := h.seedTenant("acme")
+	token := h.seedTenantInvite(ch, RoleProvider, "provider2@example.com", 24*time.Hour)
 
 	out, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
 		Email: "consumer2@example.com", Audience: AudienceConsumer,
@@ -728,11 +891,15 @@ func TestEnrollConsumerIgnoresToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Enroll: %v", err)
 	}
-	if out.Role != RoleConsumer || out.TenantID != tid {
+	if out.Role != RoleConsumer || out.TenantID != ch.TenantID {
 		t.Errorf("consumer outcome diverted by token: %+v", out)
 	}
-	if _, ok := h.invites.ConsumedBy(token); ok {
-		t.Errorf("consumer path consumed the invite token")
+	row, err := h.ident.LookupTenantInvitation(h.ctx, ch, token)
+	if err != nil {
+		t.Fatalf("invite row vanished: %v", err)
+	}
+	if row.IsAccepted() {
+		t.Errorf("consumer path consumed the tenant invite token")
 	}
 }
 
@@ -927,14 +1094,16 @@ func TestValidateEnrollmentEmailTable(t *testing.T) {
 	}
 }
 
-// Revoked-then-re-enroll currently resumes (KNOWN residual, reasoned
-// in Enroll's doc comment): GetMembership collapses revoked→
-// not-found by TKT-052's anti-oracle design, so the unit cannot tell
-// revocation from absence. Pinned so the behavior change lands
-// deliberately with TKT-103's status model — not by accident.
-func TestEnrollRevokedReadsAsInertKnownResidual(t *testing.T) {
+// TKT-141 S2 CLOSES the old "revoked reads as inert → self-service
+// re-enrollment re-activates the membership" residual (Enroll's doc
+// comment carried it as a known gap): the tenant ceremony converges
+// onto the ESTABLISHED identity without re-granting, so an offboarded
+// human is denied on re-enrollment instead of being silently restored.
+// Re-entry is an admin grant or a fresh invite (TKT-103's status model
+// / S5's campaign own those). Pinned so the change is deliberate.
+func TestEnrollRevokedTenantGrantStaysRevoked(t *testing.T) {
 	h := newEnrollHarness()
-	h.seedTenant("acme")
+	_, ch := h.seedTenant("acme")
 	req := EnrollmentRequest{
 		Email: "revoked@example.com", Audience: AudienceConsumer,
 		AppSlug: "acme", Record: testRecordBytes("revoked"),
@@ -943,15 +1112,18 @@ func TestEnrollRevokedReadsAsInertKnownResidual(t *testing.T) {
 	if err != nil {
 		t.Fatalf("setup enroll: %v", err)
 	}
-	if err := h.repo.RevokeRole(h.ctx, out.UserID, out.TenantID, RoleConsumer); err != nil {
-		t.Fatalf("RevokeRole: %v", err)
+	// Offboard: revoke the tenant grant (the tenant-side twin of
+	// RevokeRole).
+	if err := h.ident.RevokeRoleForTest(ch, out.TenantUserID, RoleConsumer); err != nil {
+		t.Fatalf("revoke: %v", err)
 	}
-	resumed, err := Enroll(h.ctx, h.deps, req)
-	if err != nil {
-		t.Fatalf("re-enroll after revoke: %v (residual documents resume)", err)
+	// Re-enrollment with the same credential is denied generically…
+	if _, err := Enroll(h.ctx, h.deps, req); !errors.Is(err, ErrEnrollmentDenied) {
+		t.Fatalf("re-enroll after offboard: want denied, got %v", err)
 	}
-	if _, err := h.repo.GetMembership(h.ctx, out.UserID, out.TenantID, RoleConsumer); err != nil {
-		t.Errorf("membership not re-activated: %v", err)
+	// …and the grant stays revoked. Login through the channel denies
+	// too (an identity with no active role has no tenancy to mint).
+	if _, _, err := DeriveTenancy(h.channelCtx(ch), out.LoginID, h.repo); !errors.Is(err, ErrNoTenancy) {
+		t.Errorf("offboarded identity still derives a tenancy: %v", err)
 	}
-	_ = resumed
 }

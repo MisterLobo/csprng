@@ -10,6 +10,16 @@ package server
 // BunMembershipRepository read the same public.users row, so no mirror step exists
 // in prod. The mirror is asserted, never hidden — each test seeds exactly the
 // enrolled (uid, email) pair.
+//
+// TKT-141 S2 RE-SCOPE: register now materializes the identity in the TENANT's own
+// tables (tenant.users / tenant.ident / tenant.memberships) and writes NO global
+// membership or `public.opaque_records` row — that is the isolation property
+// (ADR-025:105/:115), and a global verifier for a C-side identity would be the
+// shared `sub` the ADR forbids. So "the triple" below means: the anchor row
+// (routing + SMTP) plus the tenant-scoped identity that the channel-scoped login
+// derives. The handler-level login proof uses the channel path; the legacy
+// global-record read path is still pinned separately for the regime that owns it
+// (TestEnrollmentWiringNonEmailDelegatesLegacy, and the PII read-switch file).
 
 import (
 	"context"
@@ -34,6 +44,7 @@ type enrollWireFixture struct {
 	users   *authz.InMemoryUserDirectory
 	tenants *authz.InMemoryTenantDirectory
 	repo    *authz.InMemoryMembershipRepository
+	ident   *authz.InMemoryTenantIdentityStore
 	store   *authz.InMemoryOpaqueRecordStore
 	slug    string
 	tid     uuid.UUID
@@ -47,12 +58,16 @@ func newEnrollWireFixture(t *testing.T, defaultSlug string) *enrollWireFixture {
 	store := authz.NewInMemoryOpaqueRecordStore()
 	tid := uuid.New()
 	tenants.SeedTenant(defaultSlug, tid, true)
+	ident := authz.NewInMemoryTenantIdentityStore()
+	repo.TenantIdent = ident
 	deps := authz.EnrollmentDeps{
-		Users:   users,
-		Members: repo,
-		Records: store,
-		Tenants: tenants,
-		Invites: authz.NewInMemoryInviteDirectory(),
+		Users:       users,
+		Members:     repo,
+		Records:     store,
+		Tenants:     tenants,
+		TenantIdent: ident,
+		Pending:     ident,
+		Invites:     authz.NewInMemoryInviteDirectory(),
 	}
 	inner := &RecordGRPCServer{Svc: &RecordService{
 		Store:         store,
@@ -65,6 +80,7 @@ func newEnrollWireFixture(t *testing.T, defaultSlug string) *enrollWireFixture {
 		users:   users,
 		tenants: tenants,
 		repo:    repo,
+		ident:   ident,
 		store:   store,
 		slug:    defaultSlug,
 		tid:     tid,
@@ -102,6 +118,49 @@ func (fx *enrollWireFixture) bindRepoUser(t *testing.T, email string) uuid.UUID 
 	return u.ID
 }
 
+// requireTenantIdentity asserts the S2 triple for a registered email: the
+// anchor row exists, the tenant holds exactly ONE identity for the human, and
+// the CHANNEL-SCOPED login derives that tenancy with the right role — the
+// login proof a fresh C-side signup gets (TKT-141 S2: the global-record read
+// is the shared regime's, not this one's).
+func (fx *enrollWireFixture) requireTenantIdentity(t *testing.T, slug string, tid uuid.UUID, email string, wantRole authz.Role) authz.TenantIdentity {
+	t.Helper()
+	ctx := context.Background()
+	ch, err := authz.ResolveTenantChannel(ctx, fx.tenants, slug)
+	require.NoError(t, err)
+	_, ok := fx.users.Find(email)
+	require.True(t, ok, "anchor row must exist for %q", email)
+	require.Equal(t, 1, fx.ident.IdentityCount(ch), "tenant %s must hold exactly one identity for %q", ch.Schema, email)
+
+	// The identity is tenant-local: the channel-scoped login resolves it.
+	loginID := fx.identityLoginIDFor(t, ch, email)
+	tenantID, roles, err := authz.DeriveTenancy(authz.WithTenantChannel(ctx, ch), loginID, fx.repo)
+	require.NoError(t, err, "channel-scoped login must succeed right after register")
+	require.Equal(t, tid.String(), tenantID, "login must derive the registered tenant")
+	require.Equal(t, []string{string(wantRole)}, roles)
+	ident, err := fx.ident.LookupIdentity(ctx, ch, loginID)
+	require.NoError(t, err)
+	return ident
+}
+
+// identityLoginIDFor returns the tenant-local login identifier the ceremony
+// recorded for email in ch. The tenant store has NO email index BY DESIGN
+// (S1's pin: no email_lookup on tenant tables, so no cross-tenant correlator at
+// rest), so the test re-derives the identity id the same way the ceremony does
+// — from the anchor row id plus the channel — and reads the identity by that
+// id. The helper therefore proves the derivation too: if the ceremony ever
+// keyed its identity on anything else, this lookup misses.
+func (fx *enrollWireFixture) identityLoginIDFor(t *testing.T, ch authz.TenantChannel, email string) string {
+	t.Helper()
+	u, ok := fx.users.Find(email)
+	require.True(t, ok, "anchor row must exist for %q", email)
+	uid, err := authz.DeriveTenantUserID(u.ID, ch)
+	require.NoError(t, err)
+	ident, err := fx.ident.IdentityByUserIDForTest(ch, uid)
+	require.NoError(t, err, "tenant %s holds no identity for the derived id of %q", ch.Schema, email)
+	return ident.LoginID
+}
+
 // ---------------------------------------------------------------------
 // AC1+AC2: register writes the triple through Enroll; login serves after.
 // ---------------------------------------------------------------------
@@ -116,21 +175,27 @@ func TestEnrollmentWiringRegisterLoginProof(t *testing.T) {
 	_, err := fx.srv.PutRecord(ctx, &signalv1.PutRecordRequest{Sub: email, Record: record})
 	require.NoError(t, err)
 
-	// Triple assertions: users row + membership + bound record.
+	// Triple assertions (TKT-141 S2): the anchor row carries the normalized
+	// email, and the TENANT holds the identity + c.consumer grant.
 	u, ok := fx.users.Find(email)
-	require.True(t, ok, "users row missing")
+	require.True(t, ok, "anchor row missing")
 	require.Equal(t, "customer@example.com", u.Email, "row carries the normalized email")
-	m, err := fx.repo.GetMembership(ctx, u.ID, fx.tid, authz.RoleConsumer)
-	require.NoError(t, err, "c.consumer membership missing in the resolved tid")
-	require.True(t, m.IsActive())
+	ident := fx.requireTenantIdentity(t, "acme", fx.tid, email, authz.RoleConsumer)
+	require.Equal(t, authz.RoleConsumer, ident.Roles[0])
 
-	// Login through the WIRED path: GetRecord serves the bound record.
-	uid := fx.bindRepoUser(t, email)
-	_ = uid
-	resp, err := fx.srv.GetRecord(ctx, &signalv1.GetRecordRequest{Sub: email})
+	// Login immediately after, through the tenant channel: the identity and
+	// its role are derivable. (The verifier bytes are served by the
+	// channel-scoped read S3 owns; this slice proves tenancy + roles.)
+	require.NotEmpty(t, ident.LoginID, "tenant identity must carry a login identifier")
+	require.NotEqual(t, u.ID, ident.UserID, "tenant identity must not reuse the anchor id")
+
+	// No shared membership or global verifier row was written for a C-side
+	// identity: the tenant tables are the only authority.
+	ms, err := fx.repo.GetMemberships(ctx, u.ID)
 	require.NoError(t, err)
-	require.True(t, resp.GetFound(), "fresh signup must be servable immediately after register")
-	require.Equal(t, record, resp.GetRecord())
+	require.Empty(t, ms, "C-side enrollment must not write shared membership rows")
+	_, gerr := fx.store.GetRecord(ctx, email)
+	require.ErrorIs(t, gerr, authz.ErrRecordNotFound, "C-side enrollment must not write a global record")
 }
 
 // Metadata slug overrides the server default (per-request entry channel for the
@@ -144,12 +209,14 @@ func TestEnrollmentWiringMetadataSlugWins(t *testing.T) {
 
 	_, err := fx.srv.PutRecord(ctx, &signalv1.PutRecordRequest{Sub: "shopper@example.com", Record: []byte("env-bytes")})
 	require.NoError(t, err)
-	u, ok := fx.users.Find("shopper@example.com")
+	_, ok := fx.users.Find("shopper@example.com")
 	require.True(t, ok)
-	_, err = fx.repo.GetMembership(ctx, u.ID, other, authz.RoleConsumer)
-	require.NoError(t, err, "membership must land in the metadata-resolved tenant, not the default")
-	_, err = fx.repo.GetMembership(ctx, u.ID, fx.tid, authz.RoleConsumer)
-	require.Error(t, err, "default tenant must NOT gain a membership")
+	// The identity lands in the METADATA-resolved tenant…
+	fx.requireTenantIdentity(t, "other-app", other, "shopper@example.com", authz.RoleConsumer)
+	// …and the default tenant gains nothing.
+	defCh, err := authz.ResolveTenantChannel(ctx, fx.tenants, fx.slug)
+	require.NoError(t, err)
+	require.Equal(t, 0, fx.ident.IdentityCount(defCh), "default tenant must NOT gain an identity")
 }
 
 // Unknown slug denies generically and writes NOTHING (no oracle, no orphan).
@@ -165,10 +232,21 @@ func TestEnrollmentWiringUnknownSlugDeniedWritesNothing(t *testing.T) {
 	require.NotContains(t, grpcMsgOf(t, err), "no-such-app")
 
 	if _, ok := fx.users.Find(email); ok {
-		t.Fatal("denied enrollment must not create a users row")
+		t.Fatal("denied enrollment must not create an anchor row")
 	}
 	if _, gerr := fx.store.GetRecord(ctx, email); !errors.Is(gerr, authz.ErrRecordNotFound) {
 		t.Fatalf("denied enrollment must not write a record (got %v)", gerr)
+	}
+	// And no tenant identity anywhere: the unknown slug never reached a
+	// ceremony.
+	for _, slug := range []string{"acme", "no-such-app"} {
+		if _, err := authz.ResolveTenantChannel(ctx, fx.tenants, slug); err != nil {
+			continue // the unknown slug has no channel by definition
+		}
+		ch, _ := authz.ResolveTenantChannel(ctx, fx.tenants, slug)
+		if n := fx.ident.IdentityCount(ch); n != 0 {
+			t.Fatalf("denied enrollment wrote %d identities into %s", n, ch.Schema)
+		}
 	}
 }
 
@@ -185,15 +263,21 @@ func TestEnrollmentWiringIndependentBranch(t *testing.T) {
 	require.True(t, ok)
 	ms, err := fx.repo.GetMemberships(ctx, u.ID)
 	require.NoError(t, err)
-	require.Len(t, ms, 1, "exactly one membership")
-	require.Equal(t, authz.RoleIndependent, ms[0].Role)
-	require.True(t, ms[0].IsActive())
+	require.Empty(t, ms, "independent enrollment must not write a shared membership row")
 
-	fx.bindRepoUser(t, email)
-	resp, err := fx.srv.GetRecord(ctx, &signalv1.GetRecordRequest{Sub: email})
+	// The ind_ scope IS the tenant channel: the identity lands there and
+	// logs in immediately through it.
+	scopeID := authz.IndependentScopeIDForTest(u.ID)
+	indSchema := "ind_" + authz.IndependentProviderIDForTest(u.ID)
+	ch := authz.TenantChannel{Slug: indSchema, TenantID: scopeID, Schema: indSchema}
+	loginID := fx.identityLoginIDFor(t, ch, email)
+	ident, err := fx.ident.LookupIdentity(ctx, ch, loginID)
+	require.NoError(t, err, "independent signup must log in immediately after")
+	require.Equal(t, authz.RoleIndependent, ident.Roles[0])
+	tenantID, roles, err := authz.DeriveTenancy(authz.WithTenantChannel(ctx, ch), loginID, fx.repo)
 	require.NoError(t, err)
-	require.True(t, resp.GetFound(), "independent signup must log in immediately after")
-	require.Equal(t, record, resp.GetRecord())
+	require.Equal(t, scopeID.String(), tenantID)
+	require.Equal(t, []string{string(authz.RoleIndependent)}, roles)
 }
 
 // Non-email subs (UUID/B1) delegate to the legacy write byte-for-byte: the
@@ -229,38 +313,48 @@ func TestWithEnrollmentNilKeepsLegacy(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------
-// Orphan model pin: a stale nil-tenant record with no identity denies
-// re-enrollment (the unit's membership-blind clobber guard), so recovery is
-// operator-DELETE + re-register — never auto-backfill. Both halves pinned.
+// Orphan model pin, RE-SCOPED by TKT-141 S2.
+//
+// The TKT-101 orphan was a stale GLOBAL record with no identity, which
+// the shared store's clobber guard made un-re-enrollable (recovery =
+// operator DELETE). Per-tenant identity removes that collision from the
+// C-side path: a stale global row belongs to the SHARED regime, and the
+// tenant ceremony never reads it, so re-registration succeeds and the
+// stale row is not a C-side orphan at all.
+//
+// Both halves stay pinned:
+//   - the C-side ceremony IGNORES the stale global row (the isolation
+//     property: one store cannot block the other);
+//   - the shared regime's orphan still denies (no identity → no tenancy)
+//     and still needs operator DELETE, never auto-backfill.
 // ---------------------------------------------------------------------
 
-func TestEnrollmentWiringOrphanNeedsOperatorDelete(t *testing.T) {
+func TestEnrollmentWiringStaleGlobalRecordDoesNotBlockTenantEnrollment(t *testing.T) {
 	fx := newEnrollWireFixture(t, "acme")
 	ctx := context.Background()
 	email := "orphan@example.com"
 	stale := []byte("stale-nil-tenant-bytes")
 
-	// The TKT-101 shape: legacy write landed a record, identity never created.
+	// The TKT-101 shape: a legacy shared-regime write landed a record, no
+	// identity behind it.
 	require.NoError(t, fx.store.PutRecord(ctx, authz.OpaqueRecord{Sub: email, Record: stale}))
 
-	// Same email re-registers with fresh OPAQUE bytes → denied (bytes differ).
+	// Same email registers through the C-side door: SUCCESS, with its own
+	// tenant identity. The stale shared row neither blocks it nor is
+	// consulted (it carries no tenant identity, by definition).
 	_, err := fx.srv.PutRecord(ctx, &signalv1.PutRecordRequest{Sub: email, Record: []byte("fresh-bytes-different")})
-	require.Equal(t, codes.Unauthenticated, grpcCodeOf(t, err), "stale-record re-enroll must deny, not clobber")
+	require.NoError(t, err, "a stale SHARED row must not block a per-tenant enrollment")
+	fx.requireTenantIdentity(t, "acme", fx.tid, email, authz.RoleConsumer)
 
-	// Post-DELETE world (operator removed the stale row at the user's request):
-	// the same email enrolls into the full triple. Modeled on a clean store with
-	// identical wiring — DELETE removes only the stale row, nothing else.
-	fx2 := newEnrollWireFixture(t, "acme")
-	_, err = fx2.srv.PutRecord(ctx, &signalv1.PutRecordRequest{Sub: email, Record: []byte("fresh-bytes-different")})
-	require.NoError(t, err, "post-delete re-enrollment must succeed")
-	u, ok := fx2.users.Find(email)
+	// The shared regime still treats that row as an orphan: no identity →
+	// no tenancy → the shared read denies. Recovery there is operator
+	// DELETE, never auto-backfill.
+	u, ok := fx.users.Find(email)
 	require.True(t, ok)
-	_, err = fx2.repo.GetMembership(ctx, u.ID, fx2.tid, authz.RoleConsumer)
+	fx.repo.SeedUser(authz.User{ID: u.ID, Email: email})
+	resp, err := fx.srv.GetRecord(ctx, &signalv1.GetRecordRequest{Sub: email})
 	require.NoError(t, err)
-	fx2.bindRepoUser(t, email)
-	resp, err := fx2.srv.GetRecord(ctx, &signalv1.GetRecordRequest{Sub: email})
-	require.NoError(t, err)
-	require.True(t, resp.GetFound(), "re-enrolled orphan must log in")
+	require.False(t, resp.GetFound(), "a shared record with no identity must stay unservable (TKT-101 class)")
 }
 
 // ---------------------------------------------------------------------

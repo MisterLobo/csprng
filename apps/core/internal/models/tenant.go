@@ -292,7 +292,30 @@ func NewTenantDB(dsn, tenantID string) (*bun.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid tenant id %q: %w", tenantID, err)
 	}
+	return NewSchemaScopedDB(dsn, schema)
+}
 
+// NewSchemaScopedDB returns a *bun.DB whose every connection carries
+// `search_path` set to the GIVEN schema name, verbatim.
+//
+// It is the raw form of NewTenantDB, for the one caller that already
+// holds a resolved schema name instead of a tenant id: the
+// tenant-channel identity store (TKT-141 S2), whose channels address
+// `tenant_{slug}` for a tenant and `ind_{provider_id}` for the
+// synthetic Independent scope. Re-deriving a schema name from a
+// channel's tenant id would be wrong for the `ind_` case (its schema
+// is not `tenant_{its-id}`), so the schema travels resolved.
+//
+// The same contract as NewTenantDB applies verbatim: lazy handle, caller
+// MUST Close it, never share one handle's pool across schemas, AutoMigrate
+// is not installed. The schema is passed as a startup-message runtime
+// parameter, so a hostile value cannot inject SQL — but callers should
+// still pass only schemas they resolved themselves (the identity store
+// takes them from a resolved TenantChannel, never from a request).
+func NewSchemaScopedDB(dsn, schema string) (*bun.DB, error) {
+	if schema == "" {
+		return nil, fmt.Errorf("schema name is empty")
+	}
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("parse dsn: %w", err)
@@ -301,9 +324,8 @@ func NewTenantDB(dsn, tenantID string) (*bun.DB, error) {
 		cfg.RuntimeParams = make(map[string]string)
 	}
 	// Startup-message parameter: Postgres applies it to every new
-	// connection as session state (no SQL parsing involved, so the
+	// connection as session state (no SQL parsing involved, so a
 	// hyphen in slug-shaped schemas is literal, not an operator).
-	// Validated above: `tenant_` + [a-z0-9-] interior hyphens only.
 	cfg.RuntimeParams["search_path"] = schema
 
 	sqldb := sql.OpenDB(stdlib.GetConnector(*cfg))

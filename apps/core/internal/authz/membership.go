@@ -375,6 +375,49 @@ type InMemoryMembershipRepository struct {
 	// UNIQUE-on-token constraint in the migration maps to
 	// "exactly one invitation per token" in the in-memory form.
 	invitations map[string]Invitation
+
+	// TenantIdent is the OPTIONAL tenant-channel identity capability
+	// (TKT-141 S2). The channeled exchange path type-asserts the
+	// repository to TenantIdentityStore, so the in-memory repository
+	// carries the seam by delegation and tests wire the same store the
+	// enrollment ceremony writes. A nil delegate fails the channel path
+	// CLOSED (ErrTenancyUnavailable) — never a fallback to the shared
+	// rows above, which is the disclosure + dual-authority class
+	// ADR-025:111/:35 forbid.
+	TenantIdent TenantIdentityStore
+}
+
+// LookupIdentity delegates the tenant-channel identity lookup (TKT-141
+// S2). See the TenantIdent field comment for the no-fallback rule.
+func (r *InMemoryMembershipRepository) LookupIdentity(ctx context.Context, ch TenantChannel, loginID string) (TenantIdentity, error) {
+	if r == nil || r.TenantIdent == nil {
+		return TenantIdentity{}, fmt.Errorf("%w: repository has no tenant identity store", ErrTenancyUnavailable)
+	}
+	return r.TenantIdent.LookupIdentity(ctx, ch, loginID)
+}
+
+// EnsureIdentity delegates the tenant ceremony.
+func (r *InMemoryMembershipRepository) EnsureIdentity(ctx context.Context, req TenantEnrollment) (TenantIdentity, bool, error) {
+	if r == nil || r.TenantIdent == nil {
+		return TenantIdentity{}, false, fmt.Errorf("%w: repository has no tenant identity store", ErrTenancyUnavailable)
+	}
+	return r.TenantIdent.EnsureIdentity(ctx, req)
+}
+
+// AcceptTenantInvitation delegates the tenant-bound accept branch.
+func (r *InMemoryMembershipRepository) AcceptTenantInvitation(ctx context.Context, ch TenantChannel, token string, req TenantEnrollment, now time.Time) (TenantIdentity, error) {
+	if r == nil || r.TenantIdent == nil {
+		return TenantIdentity{}, fmt.Errorf("%w: repository has no tenant identity store", ErrTenancyUnavailable)
+	}
+	return r.TenantIdent.AcceptTenantInvitation(ctx, ch, token, req, now)
+}
+
+// AcceptPendingAdminInvite delegates the B1 first-admin accept branch.
+func (r *InMemoryMembershipRepository) AcceptPendingAdminInvite(ctx context.Context, ch TenantChannel, token string, req TenantEnrollment, now time.Time) (TenantIdentity, error) {
+	if r == nil || r.TenantIdent == nil {
+		return TenantIdentity{}, fmt.Errorf("%w: repository has no tenant identity store", ErrTenancyUnavailable)
+	}
+	return r.TenantIdent.AcceptPendingAdminInvite(ctx, ch, token, req, now)
 }
 
 // membershipKey is the composite (user, tenant, role) used to

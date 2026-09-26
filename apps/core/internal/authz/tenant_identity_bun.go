@@ -1,0 +1,663 @@
+package authz
+
+import (
+	"context"
+	"crypto/subtle"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/uptrace/bun"
+
+	"github.com/csprng/core/internal/models"
+)
+
+// Production Bun adapter for the tenant-scoped identity seams
+// (TKT-141 Slice 2, ADR-025 §§4–6).
+//
+// SCOPE DISCIPLINE
+//
+// Every identity statement runs on a TENANT-SCOPED handle (a
+// models.NewTenantDB pool whose connections carry
+// `search_path = tenant_{slug}`), so the tenant tables are addressed
+// UNQUALIFIED and the handle is the only thing that decides which
+// tenant a statement can touch. The one exception is the
+// platform-global pending-invite table, which is addressed explicitly
+// as `public.pending_admin_invites` — deliberately, because that table
+// is platform-global by construction (ADR-025:51) and must be
+// unambiguous on a handle whose search_path points at a tenant.
+//
+// This adapter holds NO shared/public identity handle on purpose: the
+// shared regime (B1/ops + the legacy rows S5 splits) is served by
+// BunMembershipRepository through the MembershipRepository contract, and
+// giving this store a public handle would make a cross-regime fallback
+// possible — the dual-authority + disclosure class ADR-025:111/:35
+// forbids. The only public surface here is the pending-invite table,
+// which holds no identity, no credential and no `sub`.
+//
+// TRANSACTIONS
+//
+// The ceremony and both accept branches run inside ONE transaction on
+// the tenant handle (users → ident → memberships, plus the invite
+// consume/destroy). Because the pending table is addressed
+// schema-qualified, the B1 first-admin branch destroys its global row
+// in the same transaction that materializes the tenant identity — the
+// crash-safety property ADR-025:51 asks for (commit together or roll
+// both back).
+//
+// HANDLE LIFECYCLE
+//
+// A tenant handle is opened per operation and closed when the operation
+// finishes: models.NewTenantDB OWNS its pool, and pooling one handle
+// per live tenant forever would be an unbounded resource leak with no
+// eviction story. The cost is one pool per ceremony/exchange. Swapping
+// in a bounded, tenant-keyed handle cache is a recorded follow-up
+// (measure first: the per-connection startup is the expensive part, and
+// the pool is created lazily).
+//
+// NO RLS WRAPPER: tenant tables carry no RLS policies — the schema IS
+// the boundary (architecture.md:93, ADR-004:26) — so these statements
+// run on a plain transaction, not db.RunInTxWithRLS.
+
+// TenantDBOpener opens a *bun.DB scoped to one tenant schema. The
+// production implementation wraps models.NewTenantDB(dsn, slug); the
+// tests inject a fake-driver opener. Implementations MUST return a
+// handle whose connections carry the tenant's search_path — that handle
+// is the isolation boundary for every unqualified statement below.
+type TenantDBOpener func(schema string) (*bun.DB, error)
+
+// SQL fragments. Package-level constants so the tests can diff them
+// against the 000025 tenant_template shape and against the models
+// (the repo convention from bun_repo.go and enrollment_bun.go).
+//
+// Every identity statement names a TENANT table (users, ident,
+// memberships, invitations) — the schema comes from the handle. The
+// pending-invite statements name `public.pending_admin_invites`
+// explicitly, because that table is platform-global and must not be
+// mistaken for a tenant table by a future reader.
+const (
+	// selectTenantIdentBySubSQL resolves a presented tenant-local
+	// login identifier. Byte-exact: a tenant-local `sub` is a fresh
+	// opaque value with no "@" in it, so no email fold can reach it
+	// (and none should — the email lives on the anchor, not here).
+	selectTenantIdentBySubSQL = `
+SELECT sub, user_id, record, created_at, updated_at
+FROM ident
+WHERE sub = ?
+`
+
+	// selectTenantIdentByUserSQL finds the identity a derived user id
+	// already owns. This is the convergence read: a re-run ceremony in
+	// the same tenant lands here (ident.user_id is UNIQUE, so one
+	// identity can hold exactly one credential).
+	selectTenantIdentByUserSQL = `
+SELECT sub, user_id, record, created_at, updated_at
+FROM ident
+WHERE user_id = ?
+`
+
+	insertTenantUserSQL = `
+INSERT INTO users (id, display_name, created_at, updated_at)
+VALUES (?, ?, NOW(), NOW())
+ON CONFLICT (id) DO NOTHING
+`
+
+	// insertTenantIdentSQL carries the verifier envelope for THIS
+	// tenant only. ON CONFLICT (sub) DO NOTHING keeps a concurrent
+	// ceremony idempotent; the caller re-reads on conflict (the
+	// ensureIdentityTx ordering reads before it writes).
+	insertTenantIdentSQL = `
+INSERT INTO ident (sub, user_id, record, created_at, updated_at)
+VALUES (?, ?, ?, NOW(), NOW())
+ON CONFLICT (sub) DO NOTHING
+`
+
+	// insertTenantMembershipSQL mirrors AssignRole's re-grant
+	// semantics (a re-grant after a revocation clears revoked_at)
+	// so an offboard/onboard cycle behaves identically tenant-side.
+	insertTenantMembershipSQL = `
+INSERT INTO memberships (user_id, role, granted_at, revoked_at, revoked_by)
+VALUES (?, ?, NOW(), NULL, NULL)
+ON CONFLICT (user_id, role) DO UPDATE
+    SET revoked_at = NULL, revoked_by = NULL
+`
+
+	// selectTenantRolesSQL reads the identity's ACTIVE grants. Revoked
+	// rows are invisible at the application boundary (the same rule
+	// the shared path applies), and ORDER BY role makes the role list
+	// deterministic without a sort in Go.
+	selectTenantRolesSQL = `
+SELECT user_id, role, granted_at, granted_by, revoked_at, revoked_by
+FROM memberships
+WHERE user_id = ? AND revoked_at IS NULL
+ORDER BY role
+`
+
+	// selectTenantInvitationSQL is the tenant-bound accept lookup.
+	// FOR UPDATE serializes concurrent acceptors behind the row lock,
+	// so the capability cannot be spent twice (the shared path's
+	// §3.6 analogue).
+	selectTenantInvitationSQL = `
+SELECT id, email, email_lookup, encrypted_email, role, token, expires_at, accepted_at, accepted_by, created_by, created_at
+FROM invitations
+WHERE token = ?
+FOR UPDATE
+`
+
+	markTenantInvitationSQL = `
+UPDATE invitations
+SET accepted_at = NOW(), accepted_by = ?
+WHERE id = ?
+`
+
+	// selectPendingAdminInviteSQL peeks the platform-global pending row
+	// (no lock: the peek only learns which tenant the token addresses
+	// and authorizes nothing).
+	selectPendingAdminInviteSQL = `
+SELECT id, tenant_slug, email, email_lookup, encrypted_email, role, token, expires_at, created_by, created_at
+FROM public.pending_admin_invites
+WHERE token = ?
+`
+
+	// selectPendingAdminInviteForUpdateSQL is the authoritative read
+	// inside the accept transaction.
+	selectPendingAdminInviteForUpdateSQL = `
+SELECT id, tenant_slug, email, email_lookup, encrypted_email, role, token, expires_at, created_by, created_at
+FROM public.pending_admin_invites
+WHERE token = ?
+FOR UPDATE
+`
+
+	// insertPendingAdminInviteSQL is the B1 provisioning/sales door.
+	// It writes an EMAIL-ONLY row: no user id, no credential, no `sub`
+	// (ADR-025:51 forbids materializing identity at issuance).
+	insertPendingAdminInviteSQL = `
+INSERT INTO public.pending_admin_invites (id, tenant_slug, email, email_lookup, encrypted_email, role, token, expires_at, created_by, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
+RETURNING id, tenant_slug, email, email_lookup, encrypted_email, role, token, expires_at, created_by, created_at
+`
+
+	// deletePendingAdminInviteSQL is the CONSUME-AND-DESTROY step. The
+	// id + token predicate makes it idempotent-by-target: a retry after
+	// a successful destroy matches zero rows, which the caller treats
+	// as "already consumed" rather than as an error.
+	deletePendingAdminInviteSQL = `
+DELETE FROM public.pending_admin_invites
+WHERE id = ? AND token = ?
+`
+)
+
+// BunTenantIdentityStore is the production TenantIdentityStore +
+// PendingAdminInviteStore.
+//
+// DB is the platform handle used ONLY for the pending-invite table;
+// OpenTenant produces the tenant-scoped handles every identity
+// statement runs on. A nil DB or a nil opener fails closed
+// (ErrTenancyUnavailable) — never a silent denial.
+type BunTenantIdentityStore struct {
+	DB         *bun.DB
+	OpenTenant TenantDBOpener
+	Now        func() time.Time
+}
+
+// NewBunTenantIdentityStore wires the store. db is the platform handle
+// (pending invites only) and openTenant produces tenant handles; both
+// are required, so a misconfigured Run() fails at startup rather than
+// at the first accept.
+func NewBunTenantIdentityStore(db *bun.DB, openTenant TenantDBOpener) *BunTenantIdentityStore {
+	if db == nil {
+		panic("authz: NewBunTenantIdentityStore requires a non-nil *bun.DB")
+	}
+	if openTenant == nil {
+		panic("authz: NewBunTenantIdentityStore requires a non-nil TenantDBOpener")
+	}
+	return &BunTenantIdentityStore{DB: db, OpenTenant: openTenant}
+}
+
+// Compile-time conformance: the Bun store satisfies both S2 seams. A
+// signature drift on either interface fails the build here.
+var (
+	_ TenantIdentityStore     = (*BunTenantIdentityStore)(nil)
+	_ PendingAdminInviteStore = (*BunTenantIdentityStore)(nil)
+)
+
+func (s *BunTenantIdentityStore) clock() time.Time {
+	if s != nil && s.Now != nil {
+		return s.Now()
+	}
+	return time.Now().UTC()
+}
+
+// withTenantHandle runs fn against a fresh tenant-scoped handle for
+// ch's schema, closing the handle afterwards. It fails closed before
+// touching the opener when the store or the channel is unusable.
+func (s *BunTenantIdentityStore) withTenantHandle(ctx context.Context, ch TenantChannel, fn func(handle *bun.DB) error) error {
+	if s == nil || s.OpenTenant == nil {
+		return fmt.Errorf("%w: tenant identity store is not wired", ErrTenancyUnavailable)
+	}
+	if ch.IsZero() {
+		return ErrNoTenantChannel
+	}
+	handle, err := s.OpenTenant(ch.Schema)
+	if err != nil {
+		return fmt.Errorf("%w: open tenant handle: %v", ErrTenancyUnavailable, err)
+	}
+	if handle == nil {
+		return fmt.Errorf("%w: open tenant handle returned nil", ErrTenancyUnavailable)
+	}
+	defer func() { _ = handle.Close() }()
+	return fn(handle)
+}
+
+// LookupIdentity implements TenantIdentityStore: the presented
+// tenant-local identifier resolves to an identity AND its active roles,
+// inside one tenant only.
+func (s *BunTenantIdentityStore) LookupIdentity(ctx context.Context, ch TenantChannel, loginID string) (TenantIdentity, error) {
+	if loginID == "" {
+		return TenantIdentity{}, ErrTenantIdentityNotFound
+	}
+	var out TenantIdentity
+	err := s.withTenantHandle(ctx, ch, func(handle *bun.DB) error {
+		var row models.TenantIdent
+		if err := handle.NewRaw(selectTenantIdentBySubSQL, loginID).Scan(ctx, &row); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrTenantIdentityNotFound
+			}
+			return fmt.Errorf("%w: tenant ident lookup: %v", ErrTenancyUnavailable, err)
+		}
+		roles, err := tenantActiveRoles(ctx, handle, row.UserID)
+		if err != nil {
+			return err
+		}
+		if len(roles) == 0 {
+			// Known identifier, no active grant: no tenancy to mint
+			// (the membership-less rule, tenant-side).
+			return ErrTenantIdentityNotFound
+		}
+		out = TenantIdentity{UserID: row.UserID, LoginID: row.Sub, TenantID: ch.TenantID, Roles: roles}
+		return nil
+	})
+	if err != nil {
+		return TenantIdentity{}, err
+	}
+	return out, nil
+}
+
+// EnsureIdentity implements TenantIdentityStore: the idempotent
+// per-tenant ceremony, in one transaction.
+func (s *BunTenantIdentityStore) EnsureIdentity(ctx context.Context, req TenantEnrollment) (TenantIdentity, bool, error) {
+	if err := validateTenantCeremony(req); err != nil {
+		return TenantIdentity{}, false, err
+	}
+	var (
+		out     TenantIdentity
+		created bool
+	)
+	err := s.withTenantHandle(ctx, req.Channel, func(handle *bun.DB) error {
+		return handle.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+			ident, made, err := ensureTenantIdentityTx(ctx, tx, req, s.clock())
+			if err != nil {
+				return err
+			}
+			out, created = ident, made
+			return nil
+		})
+	})
+	if err != nil {
+		return TenantIdentity{}, false, err
+	}
+	return out, created, nil
+}
+
+// AcceptTenantInvitation implements TenantIdentityStore: the
+// tenant-bound accept branch (ADR-025:112), one transaction.
+func (s *BunTenantIdentityStore) AcceptTenantInvitation(ctx context.Context, ch TenantChannel, token string, req TenantEnrollment, now time.Time) (TenantIdentity, error) {
+	if err := validateTenantCeremony(req); err != nil {
+		return TenantIdentity{}, err
+	}
+	if strings.TrimSpace(token) == "" {
+		return TenantIdentity{}, ErrInvitationNotFound
+	}
+	var out TenantIdentity
+	err := s.withTenantHandle(ctx, ch, func(handle *bun.DB) error {
+		return handle.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+			var row models.TenantInvitation
+			if err := tx.NewRaw(selectTenantInvitationSQL, token).Scan(ctx, &row); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return ErrInvitationNotFound
+				}
+				return fmt.Errorf("%w: tenant invitation lookup: %v", ErrTenancyUnavailable, err)
+			}
+			if row.AcceptedAt != nil {
+				return ErrInvitationAlreadyAccepted
+			}
+			if !now.Before(row.ExpiresAt) {
+				return ErrInvitationExpired
+			}
+			// The invite row's bound email is the authority: the
+			// ceremony must be running for THAT address (ADR-025 §3
+			// issuer rule; the same binding the TKT-102 path enforced).
+			if !strings.EqualFold(strings.TrimSpace(row.Email), req.BoundEmail) {
+				return ErrInvitationNotFound
+			}
+			inviteRole := Role(row.Role)
+			if !inviteRole.IsValid() || inviteRole.IsB1Platform() {
+				// A tenant invite must never mint a B1 role: operator
+				// identity is provisioned by the B1 lane.
+				return ErrInvitationNotFound
+			}
+			// The role comes from the ROW, never the request.
+			req.Role = inviteRole
+			ident, _, err := ensureTenantIdentityTx(ctx, tx, req, now)
+			if err != nil {
+				return err
+			}
+			// Identity-then-consume: a crash before the commit rolls
+			// both back, so a retry resumes from an unconsumed invite
+			// instead of forking a second identity.
+			if _, err := tx.NewRaw(markTenantInvitationSQL, ident.UserID, row.ID).Exec(ctx); err != nil {
+				return fmt.Errorf("%w: mark tenant invitation accepted: %v", ErrTenancyUnavailable, err)
+			}
+			out = ident
+			return nil
+		})
+	})
+	if err != nil {
+		return TenantIdentity{}, err
+	}
+	return out, nil
+}
+
+// AcceptPendingAdminInvite implements TenantIdentityStore: the B1
+// first-admin branch (ADR-025:51) — materialize the tenant-scoped
+// identity and DESTROY the platform-global pending row in ONE
+// transaction.
+func (s *BunTenantIdentityStore) AcceptPendingAdminInvite(ctx context.Context, ch TenantChannel, token string, req TenantEnrollment, now time.Time) (TenantIdentity, error) {
+	if err := validateTenantCeremony(req); err != nil {
+		return TenantIdentity{}, err
+	}
+	if strings.TrimSpace(token) == "" {
+		return TenantIdentity{}, ErrInvitationNotFound
+	}
+	if s == nil || s.DB == nil {
+		return TenantIdentity{}, fmt.Errorf("%w: pending-invite store has no platform handle", ErrTenancyUnavailable)
+	}
+	var out TenantIdentity
+	// The transaction runs on the TENANT handle: the pending table is
+	// addressed schema-qualified, so one connection sees both sides and
+	// the identity + the destroy commit together.
+	err := s.withTenantHandle(ctx, ch, func(handle *bun.DB) error {
+		return handle.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+			var row models.PendingAdminInvite
+			if err := tx.NewRaw(selectPendingAdminInviteForUpdateSQL, token).Scan(ctx, &row); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return ErrInvitationNotFound
+				}
+				return fmt.Errorf("%w: pending invite lookup: %v", ErrTenancyUnavailable, err)
+			}
+			if !now.Before(row.ExpiresAt) {
+				return ErrInvitationExpired
+			}
+			if !strings.EqualFold(strings.TrimSpace(row.Email), req.BoundEmail) {
+				return ErrInvitationNotFound
+			}
+			// The addressed tenant IS the invite's tenant: a channel
+			// that resolved elsewhere is not the invitee's tenant.
+			if row.TenantSlug != ch.Slug {
+				return ErrInvitationNotFound
+			}
+			pendingRole := Role(row.Role)
+			if !pendingRole.IsValid() || pendingRole.IsB1Platform() {
+				return ErrInvitationNotFound
+			}
+			req.Role = pendingRole
+			ident, _, err := ensureTenantIdentityTx(ctx, tx, req, now)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.NewRaw(deletePendingAdminInviteSQL, row.ID, token).Exec(ctx); err != nil {
+				return fmt.Errorf("%w: destroy pending invite: %v", ErrTenancyUnavailable, err)
+			}
+			out = ident
+			return nil
+		})
+	})
+	if err != nil {
+		return TenantIdentity{}, err
+	}
+	return out, nil
+}
+
+// PeekPendingAdminInvite implements PendingAdminInviteStore: reads the
+// platform-global row to learn the tenant it addresses. It authorizes
+// nothing — the accept transaction re-reads FOR UPDATE.
+func (s *BunTenantIdentityStore) PeekPendingAdminInvite(ctx context.Context, token string) (PendingAdminInvite, error) {
+	if s == nil || s.DB == nil {
+		return PendingAdminInvite{}, fmt.Errorf("%w: pending-invite store is not wired", ErrTenancyUnavailable)
+	}
+	if strings.TrimSpace(token) == "" {
+		return PendingAdminInvite{}, ErrInvitationNotFound
+	}
+	var row models.PendingAdminInvite
+	if err := s.DB.NewRaw(selectPendingAdminInviteSQL, token).Scan(ctx, &row); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return PendingAdminInvite{}, ErrInvitationNotFound
+		}
+		return PendingAdminInvite{}, fmt.Errorf("%w: pending invite peek: %v", ErrTenancyUnavailable, err)
+	}
+	return pendingInviteToDomain(row), nil
+}
+
+// CreatePendingAdminInvite implements PendingAdminInviteStore: the B1
+// provisioning/sales issuance door. It writes an email-only row — no
+// user id, no credential, no `sub` (ADR-025:51).
+func (s *BunTenantIdentityStore) CreatePendingAdminInvite(ctx context.Context, inv PendingAdminInvite) (PendingAdminInvite, error) {
+	if s == nil || s.DB == nil {
+		return PendingAdminInvite{}, fmt.Errorf("%w: pending-invite store is not wired", ErrTenancyUnavailable)
+	}
+	if inv.Email == "" || inv.Token == "" || inv.TenantSlug == "" {
+		return PendingAdminInvite{}, fmt.Errorf("%w: pending invite needs a tenant slug, bound email and token", ErrEnrollmentInvalid)
+	}
+	if !Role(inv.Role).IsValid() || Role(inv.Role).IsB1Platform() {
+		// The row addresses a TENANT admin seat, never a B1 platform
+		// role — operator identity is provisioned by the B1 lane.
+		return PendingAdminInvite{}, fmt.Errorf("%w: %q", ErrInvalidRole, string(inv.Role))
+	}
+	inv.Email = NormalizeEmail(inv.Email)
+	if inv.ID == uuid.Nil {
+		inv.ID = uuid.New()
+	}
+	if inv.ExpiresAt.IsZero() {
+		inv.ExpiresAt = s.clock().Add(pendingInviteTTL)
+	}
+	row := models.PendingAdminInvite{
+		ID:             inv.ID,
+		TenantSlug:     inv.TenantSlug,
+		Email:          inv.Email,
+		EncryptedEmail: []byte(inv.EncryptedEmail),
+		Role:           string(inv.Role),
+		Token:          inv.Token,
+		ExpiresAt:      inv.ExpiresAt,
+		CreatedBy:      inv.CreatedBy,
+	}
+	if inv.EmailLookup != "" {
+		tag := inv.EmailLookup
+		row.EmailLookup = &tag
+	}
+	var out models.PendingAdminInvite
+	if err := s.DB.NewRaw(
+		insertPendingAdminInviteSQL,
+		row.ID, row.TenantSlug, row.Email, row.EmailLookup, row.EncryptedEmail, row.Role, row.Token, row.ExpiresAt, row.CreatedBy,
+	).Scan(ctx, &out); err != nil {
+		return PendingAdminInvite{}, fmt.Errorf("%w: create pending invite: %v", ErrTenancyUnavailable, err)
+	}
+	return pendingInviteToDomain(out), nil
+}
+
+// validateTenantCeremony is the ceremony's shape gate, shared by both
+// the self-serve and accept paths: a resolved channel, a derived
+// identity id, a fresh login identifier, a verifier envelope inside the
+// storage bound, and a non-B1 role. A B1 or unknown role is refused
+// here (defense in depth: B1/ops identity never comes through a tenant
+// ceremony).
+func validateTenantCeremony(req TenantEnrollment) error {
+	if req.Channel.IsZero() {
+		return ErrNoTenantChannel
+	}
+	if req.UserID == uuid.Nil || req.LoginID == "" {
+		return fmt.Errorf("%w: tenant ceremony needs a derived identity id and a login id", ErrEnrollmentInvalid)
+	}
+	if len(req.Record) == 0 || len(req.Record) > MaxOpaqueRecordBytes {
+		return fmt.Errorf("%w: tenant ceremony needs a verifier envelope", ErrEnrollmentInvalid)
+	}
+	if !req.Role.IsValid() || req.Role.IsB1Platform() {
+		return fmt.Errorf("%w: %q", ErrInvalidRole, string(req.Role))
+	}
+	return nil
+}
+
+// ensureTenantIdentityTx is the ceremony core inside a caller's
+// transaction. The read-before-write order is what makes it idempotent
+// and clobber-safe:
+//
+//  1. `ident` by login id: equal verifier bytes → replay; different →
+//     deny (one identity, one credential).
+//  2. `ident` by derived user id: the re-run-ceremony case. Equal
+//     bytes → resume onto the established identity (its login id is
+//     kept); different → deny (a credential change is the clobber
+//     class, not a silent overwrite).
+//  3. Fresh materialization, ordered users → ident → memberships, so
+//     the row every other row references exists first.
+func ensureTenantIdentityTx(ctx context.Context, tx bun.Tx, req TenantEnrollment, now time.Time) (TenantIdentity, bool, error) {
+	var bySub models.TenantIdent
+	err := tx.NewRaw(selectTenantIdentBySubSQL, req.LoginID).Scan(ctx, &bySub)
+	switch {
+	case err == nil:
+		if subtle.ConstantTimeCompare(bySub.Record, req.Record) != 1 {
+			return TenantIdentity{}, false, ErrEnrollmentDenied
+		}
+		roles, rerr := tenantActiveRoles(ctx, tx, bySub.UserID)
+		if rerr != nil {
+			return TenantIdentity{}, false, rerr
+		}
+		return TenantIdentity{UserID: bySub.UserID, LoginID: bySub.Sub, TenantID: req.Channel.TenantID, Roles: roles}, false, nil
+	case errors.Is(err, sql.ErrNoRows):
+		// Fall through to the convergence read.
+	default:
+		return TenantIdentity{}, false, fmt.Errorf("%w: tenant ident lookup: %v", ErrTenancyUnavailable, err)
+	}
+
+	var byUser models.TenantIdent
+	err = tx.NewRaw(selectTenantIdentByUserSQL, req.UserID).Scan(ctx, &byUser)
+	switch {
+	case err == nil:
+		if subtle.ConstantTimeCompare(byUser.Record, req.Record) != 1 {
+			return TenantIdentity{}, false, ErrEnrollmentDenied
+		}
+		roles, rerr := tenantActiveRoles(ctx, tx, byUser.UserID)
+		if rerr != nil {
+			return TenantIdentity{}, false, rerr
+		}
+		return TenantIdentity{UserID: byUser.UserID, LoginID: byUser.Sub, TenantID: req.Channel.TenantID, Roles: roles}, false, nil
+	case errors.Is(err, sql.ErrNoRows):
+		// Fresh identity — fall through to the writes.
+	default:
+		return TenantIdentity{}, false, fmt.Errorf("%w: tenant ident convergence lookup: %v", ErrTenancyUnavailable, err)
+	}
+
+	displayName := req.DisplayName
+	if displayName == "" {
+		// A tenant user row's display_name is NOT NULL, and the
+		// enrollment request carries no name field (the name arrives
+		// with the profile surface, TKT-103). A placeholder keeps the
+		// ceremony honest about not knowing it yet; the profile write
+		// later replaces it. It is NOT a lie about identity: no
+		// authorization or audit decision reads display_name.
+		displayName = "pending"
+	}
+	if _, err := tx.NewRaw(insertTenantUserSQL, req.UserID, displayName).Exec(ctx); err != nil {
+		return TenantIdentity{}, false, fmt.Errorf("%w: insert tenant user: %v", ErrTenancyUnavailable, err)
+	}
+	if _, err := tx.NewRaw(insertTenantIdentSQL, req.LoginID, req.UserID, req.Record).Exec(ctx); err != nil {
+		return TenantIdentity{}, false, fmt.Errorf("%w: insert tenant ident: %v", ErrTenancyUnavailable, err)
+	}
+	if _, err := tx.NewRaw(insertTenantMembershipSQL, req.UserID, string(req.Role)).Exec(ctx); err != nil {
+		return TenantIdentity{}, false, fmt.Errorf("%w: insert tenant membership: %v", ErrTenancyUnavailable, err)
+	}
+	_ = now
+	// Re-read the grants so the caller reports the STORED role set (the
+	// stored answer is the authority — TKT-102's "roles never from the
+	// client", enforced by reading it back).
+	roles, err := tenantActiveRoles(ctx, tx, req.UserID)
+	if err != nil {
+		return TenantIdentity{}, false, err
+	}
+	return TenantIdentity{
+		UserID:   req.UserID,
+		LoginID:  req.LoginID,
+		TenantID: req.Channel.TenantID,
+		Roles:    roles,
+	}, true, nil
+}
+
+// rawQuerier is the slice of Bun's surface the tenant ceremony needs:
+// NewRaw on either a handle or a transaction. Declared locally so the
+// ceremony core serves both without depending on a Bun interface that
+// is not a superset of both.
+type rawQuerier interface {
+	NewRaw(query string, args ...any) *bun.RawQuery
+}
+
+// tenantActiveRoles reads an identity's ACTIVE grants, sorted by role
+// (deterministic without a Go sort). Revoked rows are invisible, the
+// same rule the shared path applies.
+func tenantActiveRoles(ctx context.Context, q rawQuerier, userID uuid.UUID) ([]Role, error) {
+	var rows []models.TenantMembership
+	if err := q.NewRaw(selectTenantRolesSQL, userID).Scan(ctx, &rows); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("%w: tenant roles lookup: %v", ErrTenancyUnavailable, err)
+	}
+	out := make([]Role, 0, len(rows))
+	for _, r := range rows {
+		if r.RevokedAt != nil {
+			continue
+		}
+		role := Role(r.Role)
+		if !role.IsValid() {
+			// A role outside the matrix is corrupt data, never served
+			// and never guessed (the same fail-closed rule the shared
+			// mapping applies).
+			return nil, fmt.Errorf("%w: %q", ErrInvalidRole, r.Role)
+		}
+		out = append(out, role)
+	}
+	return out, nil
+}
+
+// pendingInviteToDomain converts the model row to the domain shape
+// (the TKT-053 hexagonal boundary: every ORM scan target is a models
+// DTO, and only this mapper touches domain structs).
+func pendingInviteToDomain(row models.PendingAdminInvite) PendingAdminInvite {
+	out := PendingAdminInvite{
+		ID:         row.ID,
+		TenantSlug: row.TenantSlug,
+		Email:      row.Email,
+		Role:       Role(row.Role),
+		Token:      row.Token,
+		ExpiresAt:  row.ExpiresAt,
+		CreatedBy:  row.CreatedBy,
+		CreatedAt:  row.CreatedAt,
+	}
+	if row.EmailLookup != nil {
+		out.EmailLookup = *row.EmailLookup
+	}
+	if len(row.EncryptedEmail) > 0 {
+		out.EncryptedEmail = string(row.EncryptedEmail)
+	}
+	return out
+}

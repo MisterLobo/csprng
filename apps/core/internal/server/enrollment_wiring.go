@@ -28,6 +28,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -35,6 +36,7 @@ import (
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/config"
 	signalv1 "github.com/csprng/core/internal/grpc/pb/csprng/signal/v1"
+	"github.com/csprng/core/internal/models"
 	"github.com/csprng/core/internal/openbao"
 	"github.com/uptrace/bun"
 	"go.uber.org/zap"
@@ -148,8 +150,31 @@ func newEnrollmentWiring(db *bun.DB, store authz.OpaqueRecordStore, repo authz.M
 	usersDir.BlindIndex = blind
 	usersDir.Encryptor = encrypt
 
+	// TKT-141 S2: the per-tenant identity ceremony. Registration now
+	// materializes the identity in the TENANT's own tables
+	// (tenant.users / tenant.ident / tenant.memberships), so the
+	// consumer path fails closed without this store — a missing seam
+	// must never silently fall back to the shared model isolation
+	// removes.
+	var tenantIdent *authz.BunTenantIdentityStore
+	tenantIdent, tenantErr := newTenantIdentityStore(db)
+	if tenantErr != nil {
+		tenantIdent = nil
+		log.Warn("server: tenant identity store unavailable; enrollment will fail closed UNAVAILABLE",
+			zap.Error(tenantErr))
+	}
 	if bunRepo, ok := repo.(*authz.BunMembershipRepository); ok {
 		bunRepo.BlindIndex = blind
+		// The channel-scoped exchange path (mint.go's
+		// deriveTenancyInChannel) resolves the tenant capability off
+		// the SAME repository object the auth service holds, so setting
+		// it here covers the exchange as well as enrollment. Recorded
+		// follow-up: construct the capability at repository
+		// construction (server.go) instead of mutating the field from
+		// the enrollment wiring.
+		if tenantIdent != nil {
+			bunRepo.TenantIdent = tenantIdent
+		}
 	}
 
 	return &EnrollmentWiring{
@@ -158,7 +183,13 @@ func newEnrollmentWiring(db *bun.DB, store authz.OpaqueRecordStore, repo authz.M
 			Members: repo,
 			Records: store,
 			Tenants: authz.NewBunTenantDirectory(db),
-			// Invite seam as-is (TKT-103 owns production wiring).
+			// Tenant-bound invites + the platform-global pending
+			// first-admin invite both live behind the tenant identity
+			// store (ADR-025:51, :69, :112).
+			TenantIdent: tenantIdent,
+			Pending:     tenantIdent,
+			// Invite seam as-is (TKT-103 owns production wiring for
+			// the legacy global invites).
 			Invites: authz.NewInMemoryInviteDirectory(),
 			// StatusHook nil selects ActiveMembershipHook; Idempotency nil
 			// keeps natural replay (PutRecord carries no idempotency key on
@@ -170,6 +201,32 @@ func newEnrollmentWiring(db *bun.DB, store authz.OpaqueRecordStore, repo authz.M
 		BlindIndex:     blind,
 		Audit:          nil, // set by caller (RunWithDeps) via withEnrollment
 	}
+}
+
+// newTenantIdentityStore builds the production tenant-scoped identity
+// store over the shared platform handle plus a tenant-handle OPENER.
+//
+// Why the opener is needed at all: a tenant-scoped handle must be born
+// with the tenant's `search_path` (models.NewSchemaScopedDB), because a
+// shared pool cannot carry per-tenant session state (see NewTenantDB's
+// doc). Bun exposes no DSN accessor on a handle, so the DSN is read
+// from the same environment the server config reads it from
+// (config.LoadConfig) rather than threaded through RunWithDeps — whose
+// call site is inside another slice's uncommitted hunk, and the
+// dirty-workspace rule forbids staging it here. Recorded follow-up:
+// pass cfg.DatabaseURL in explicitly when that hunk is committed.
+//
+// A missing/empty DSN fails LOUD (the enrollment path then fails closed
+// UNAVAILABLE, never as a denial): a registration surface that cannot
+// reach its tenant must not look like a rejected user.
+func newTenantIdentityStore(db *bun.DB) (*authz.BunTenantIdentityStore, error) {
+	dsn := config.LoadConfig().DatabaseURL
+	if strings.TrimSpace(dsn) == "" {
+		return nil, fmt.Errorf("server: DATABASE_URL is not set; tenant identity store cannot open tenant handles")
+	}
+	return authz.NewBunTenantIdentityStore(db, func(schema string) (*bun.DB, error) {
+		return models.NewSchemaScopedDB(dsn, schema)
+	}), nil
 }
 
 // resolveEnrollmentRequest maps a PutRecord call onto the unit's contract.

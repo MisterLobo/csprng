@@ -264,28 +264,65 @@ func MintSignalEnvelope(p SignalEnvelopeParams) ([]byte, error) {
 }
 
 // MintForAssertion runs the shared exchange tail for a validated
-// assertion of EITHER form: resolve the subject to the platform
-// UUID (TKT-100 — email identities map through the users table,
-// UUID subjects pass through), server-side tenancy derivation
+// assertion of EITHER form: server-side tenancy derivation
 // (Repair R3 — the exchange-time enablement half of the auth.md §1
 // revocation MUST), Core JWT mint, and mint re-validation before
 // return. Both envelope paths converge here so there is one mint
-// discipline, not two. The minted token always carries the resolved
-// UUID sub — never a raw email — so downstream membership lookups
-// and tenant gates see one subject shape.
+// discipline, not two.
+//
+// TKT-141 S2 — the subject shape follows the REGIME (see
+// DeriveTenancy):
+//
+//   - Channel present (C-side / B2 tenant channel): the subject is the
+//     tenant-local login identifier and resolves INSIDE that tenant;
+//     the minted token carries the tenant-local identity id as its
+//     `sub` (never the anchor row id, which is shared across the same
+//     human's tenancies), the channel's tenant id, and the tenant's
+//     roles.
+//   - Channel absent (B1/ops + legacy single-scope rows): the TKT-100
+//     subject rule applies unchanged — email identities map through the
+//     shared users table, UUID subjects pass through — and the minted
+//     token carries the resolved platform UUID, so downstream
+//     membership lookups and tenant gates see one subject shape.
+//
+// The two regimes mint DIFFERENT sub values on purpose: reusing the
+// anchor/platform id as a C-side session subject is the shared-session
+// model ADR-025:104 removes.
 func MintForAssertion(ctx context.Context, a *Assertion, mint MintConfig, repo MembershipRepository) (string, *Claims, error) {
 	if a == nil {
 		return "", nil, ErrInvalidAssertion
 	}
-	uid, err := resolveSubjectUID(ctx, a.Subject, repo)
-	if err != nil {
-		return "", nil, err
+	var (
+		tenantID string
+		roles    []string
+		sub      string
+	)
+	if ch, ok := TenantChannelFrom(ctx); ok {
+		var err error
+		tenantID, roles, err = deriveTenancyInChannel(ctx, a.Subject, ch, repo)
+		if err != nil {
+			return "", nil, err
+		}
+		ident, identErr := repo.(TenantIdentityStore).LookupIdentity(ctx, ch, a.Subject)
+		if identErr != nil {
+			// Unreachable in practice (the derivation above resolved
+			// the same identifier); fail closed rather than mint a
+			// token whose subject we could not re-read.
+			return "", nil, fmt.Errorf("%w: %v", ErrTenancyUnavailable, identErr)
+		}
+		sub = ident.UserID.String()
+	} else {
+		uid, err := resolveSubjectUID(ctx, a.Subject, repo)
+		if err != nil {
+			return "", nil, err
+		}
+		tenantID, roles, err = deriveTenancyForUID(ctx, uid, repo)
+		if err != nil {
+			return "", nil, err
+		}
+		sub = uid.String()
 	}
-	tenantID, roles, err := deriveTenancyForUID(ctx, uid, repo)
-	if err != nil {
-		return "", nil, err
-	}
-	raw, err := MintCoreJWT(uid.String(), tenantID, roles, mint)
+	raw, err := MintCoreJWT(sub, tenantID, roles, mint)
 	if err != nil {
 		return "", nil, err
 	}

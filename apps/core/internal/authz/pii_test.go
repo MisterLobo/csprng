@@ -1,13 +1,30 @@
 package authz
 
-// TKT-127 phase 3/4 hermetic proof: enrollment dual-write populates the
-// blind-index tags (fail-closed on HMAC error), and the phase-4 read switch
-// resolves through them without touching plaintext email.
+// TKT-127 phase 3/4 hermetic proof: enrollment dual-writes the blind
+// index tag onto the ANCHOR row (fail-closed on HMAC error), and the
+// phase-4 read switch resolves through tags without touching plaintext
+// email.
 //
-// Harness reuse: newEnrollHarness / seedTenant / bindRepoUser /
-// testRecordBytes live in enrollment_test.go (same package); the
-// failingRecordStore double in records_test.go stands in for a store
-// WITHOUT the UserIDRecordStore capability.
+// TKT-141 S2 RE-SCOPE (recorded in the ticket's decision log): the
+// C-side enrollment ceremony no longer writes `public.opaque_records`
+// at all — a shared verifier keyed by the email/tag is the shared `sub`
+// ADR-025:115 forbids, and writing both stores would be the
+// dual-authority class :111 bans. The C-side verifier now lives in
+// `tenant.ident`, and reading it through the tenant channel is S3
+// (security DRI). So in this file:
+//
+//   - the enrollment-coupled assertions are the ANCHOR's tag/ciphertext
+//     dual-write (still this unit's job — the anchor owns blind-index
+//     routing, ADR-025 §6), plus the guarantee that NO global verifier
+//     is written for a C-side identity;
+//   - the phase-4 READ tests are driven by the shared regime that still
+//     owns `opaque_records` (B1/ops + the legacy single-scope rows S5
+//     splits), seeded directly by seedSharedRegimeBlindTriple.
+//
+// Harness reuse: newEnrollHarness / seedTenant / testRecordBytes live
+// in enrollment_test.go (same package); the failingRecordStore double
+// in records_test.go stands in for a store WITHOUT the
+// UserIDRecordStore capability.
 
 import (
 	"context"
@@ -125,7 +142,7 @@ func strVal(s *string) string {
 
 func TestEnrollDualWritePopulatesTags(t *testing.T) {
 	h := newEnrollHarness()
-	tid := h.seedTenant("acme")
+	tid, ch := h.seedTenant("acme")
 	h.deps.BlindIndex = &fakeBlindIndexer{}
 
 	email := "Customer@Example.com" // mixed case: fold parity pin
@@ -143,10 +160,11 @@ func TestEnrollDualWritePopulatesTags(t *testing.T) {
 		t.Fatalf("tenant %v, want %v", out.TenantID, tid)
 	}
 
-	// users row: plaintext preserved (source of truth) + tag filled.
+	// ANCHOR row: the routing key (ADR-025 §6) — the tag is filled
+	// here, because the anchor owns blind-index routing.
 	u, ok := h.dir.Find(email)
 	if !ok {
-		t.Fatal("users row missing")
+		t.Fatal("anchor row missing")
 	}
 	if u.Email != NormalizeEmail(email) {
 		t.Errorf("plaintext email %q, want folded %q", u.Email, NormalizeEmail(email))
@@ -155,39 +173,27 @@ func TestEnrollDualWritePopulatesTags(t *testing.T) {
 		t.Errorf("email_lookup %q, want %q", u.EmailLookup, fakeTag(email))
 	}
 
-	// opaque record: HMAC tag as sub (TKT-127) + user_id bound.
-	rec, err := h.store.GetRecord(h.ctx, fakeTag(email))
-	if err != nil {
-		t.Fatalf("GetRecord: %v", err)
-	}
-	if rec.Sub != fakeTag(email) {
-		t.Errorf("record sub %q, want HMAC tag %q", rec.Sub, fakeTag(email))
-	}
-	if rec.UserID == nil || *rec.UserID != out.UserID {
-		t.Errorf("record user_id %v, want %v", rec.UserID, out.UserID)
-	}
-	if rec.TenantID == nil || *rec.TenantID != tid {
-		t.Errorf("record tenant %v, want %v", rec.TenantID, tid)
+	// NO tenant table carries the tag: the S1 pin holds (a per-tenant
+	// copy of one HMAC would be a cross-tenant correlator at rest),
+	// and the tag never lands anywhere but the anchor.
+	if got := h.ident.IdentityCount(ch); got != 1 {
+		t.Fatalf("tenant identity count = %d, want 1", got)
 	}
 
-	// The triple stays servable via the blind-index path (TKT-127:
-	// opaque_records.sub is the blinded index; resolution computes
-	// tag → user_id → records, never reading plaintext from the store).
-	h.bindRepoUser(t, out.UserID, out.Email)
-	h.repo.SeedUserLookup(out.UserID, fakeTag(email))
-	res, err := ResolveRecordBlindIndex(h.ctx, NormalizeEmail(email), h.deps.BlindIndex, h.store, h.repo)
-	if err != nil {
-		t.Fatalf("ResolveRecordBlindIndex: %v", err)
+	// NO global verifier row for a C-side identity — the tenant
+	// `ident` row is the only authority (dual authority is banned).
+	if _, err := h.store.GetRecord(h.ctx, fakeTag(email)); !errors.Is(err, ErrRecordNotFound) {
+		t.Errorf("global record written for a C-side identity: %v", err)
 	}
-	if !res.Found || string(res.Record) != string(record) {
-		t.Errorf("blind-index triple not servable: Found=%v", res.Found)
+	if _, err := h.store.GetRecord(h.ctx, NormalizeEmail(email)); !errors.Is(err, ErrRecordNotFound) {
+		t.Errorf("global record written for a C-side identity: %v", err)
 	}
 }
 
 func TestEnrollLegacyNilIndexerOmitsTags(t *testing.T) {
 	h := newEnrollHarness()
-	h.seedTenant("acme")
-	// No BlindIndex: legacy plaintext-only rows, byte-identical.
+	_, _ = h.seedTenant("acme")
+	// No BlindIndex: legacy plaintext-only anchor rows, byte-identical.
 	out, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
 		Email:    "legacy@example.com",
 		Audience: AudienceConsumer,
@@ -199,69 +205,66 @@ func TestEnrollLegacyNilIndexerOmitsTags(t *testing.T) {
 	}
 	u, ok := h.dir.Find(out.Email)
 	if !ok {
-		t.Fatal("users row missing")
+		t.Fatal("anchor row missing")
 	}
 	if u.EmailLookup != "" {
 		t.Errorf("legacy row must carry no tag, got %q", u.EmailLookup)
 	}
-	rec, err := h.store.GetRecord(h.ctx, out.Email)
-	if err != nil {
-		t.Fatalf("GetRecord: %v", err)
-	}
-	if rec.UserID != nil {
-		t.Errorf("legacy record must carry no user_id, got %v", rec.UserID)
+	if _, err := h.store.GetRecord(h.ctx, out.Email); !errors.Is(err, ErrRecordNotFound) {
+		t.Errorf("no global record may exist for a C-side identity, got %v", err)
 	}
 }
 
 func TestEnrollBlindIndexFailureAbortsEnrollment(t *testing.T) {
 	h := newEnrollHarness()
-	h.seedTenant("acme")
+	_, ch := h.seedTenant("acme")
 	h.deps.BlindIndex = &fakeBlindIndexer{err: errors.New("transit down")}
 
 	email := "abort@example.com"
-	first := testRecordBytes("first")
 	_, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
 		Email:    email,
 		Audience: AudienceConsumer,
 		AppSlug:  "acme",
-		Record:   first,
+		Record:   testRecordBytes("first"),
 	})
 	if !errors.Is(err, ErrEnrollmentUnavailable) {
 		t.Fatalf("HMAC failure: want ErrEnrollmentUnavailable, got %v", err)
 	}
-	// Nothing written: no users row, no record.
+	// Nothing written: no anchor row, no tenant identity.
 	if _, ok := h.dir.Find(email); ok {
-		t.Fatal("HMAC failure must not create a users row")
+		t.Fatal("HMAC failure must not create an anchor row")
 	}
-	if _, gerr := h.store.GetRecord(h.ctx, NormalizeEmail(email)); !errors.Is(gerr, ErrRecordNotFound) {
-		t.Fatalf("HMAC failure must not write a record (got %v)", gerr)
+	if got := h.ident.IdentityCount(ch); got != 0 {
+		t.Fatalf("HMAC failure must not materialize a tenant identity, got %d", got)
 	}
-	// Proof of no partial triple: the same email enrolls cleanly
-	// afterwards with DIFFERENT bytes. Had the first attempt
-	// landed a record, this would deny as a clobber attempt.
+	// Proof of no partial write: the same email enrolls cleanly
+	// afterwards (had anything landed, the resumed ceremony would have
+	// to reconcile with it).
 	h.deps.BlindIndex = &fakeBlindIndexer{}
-	second := testRecordBytes("second-different")
-	_, err = Enroll(h.ctx, h.deps, EnrollmentRequest{
+	out, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
 		Email:    email,
 		Audience: AudienceConsumer,
 		AppSlug:  "acme",
-		Record:   second,
+		Record:   testRecordBytes("second-different"),
 	})
 	if err != nil {
 		t.Fatalf("post-abort enroll must succeed, got %v", err)
 	}
-	rec, err := h.store.GetRecord(h.ctx, fakeTag(email))
-	if err != nil {
-		t.Fatalf("GetRecord: %v", err)
+	if got := h.ident.IdentityCount(ch); got != 1 {
+		t.Errorf("post-abort identity count = %d, want 1", got)
 	}
-	if string(rec.Record) != string(second) {
-		t.Errorf("record bytes mismatch after post-abort enroll")
+	ident, lerr := h.ident.LookupIdentity(h.ctx, ch, out.LoginID)
+	if lerr != nil {
+		t.Fatalf("post-abort identity unreadable: %v", lerr)
+	}
+	if string(ident.Roles[0]) != string(RoleConsumer) {
+		t.Errorf("post-abort roles = %v, want [c.consumer]", ident.Roles)
 	}
 }
 
 func TestEnrollDualWriteMissingWriterFailsClosed(t *testing.T) {
 	h := newEnrollHarness()
-	h.seedTenant("acme")
+	_, ch := h.seedTenant("acme")
 	h.deps.Users = &noTagUserDir{inner: h.dir}
 	h.deps.BlindIndex = &fakeBlindIndexer{}
 
@@ -274,12 +277,12 @@ func TestEnrollDualWriteMissingWriterFailsClosed(t *testing.T) {
 	if !errors.Is(err, ErrEnrollmentUnavailable) {
 		t.Fatalf("missing writer: want ErrEnrollmentUnavailable, got %v", err)
 	}
-	// The record write comes AFTER the tag fill, so no record may
-	// exist (loud partial: user row exists — creation precedes the
-	// fill — but no membership/record; retry with a capable
+	// The tag fill precedes the ceremony, so no tenant identity may
+	// exist (loud partial: the anchor row exists — creation precedes
+	// the fill — but no identity/verifier; retry with a capable
 	// directory heals it).
-	if _, gerr := h.store.GetRecord(h.ctx, "nowriter@example.com"); !errors.Is(gerr, ErrRecordNotFound) {
-		t.Fatalf("missing writer must not write a record (got %v)", gerr)
+	if got := h.ident.IdentityCount(ch); got != 0 {
+		t.Errorf("missing writer must not materialize a tenant identity, got %d", got)
 	}
 }
 
@@ -287,31 +290,50 @@ func TestEnrollDualWriteMissingWriterFailsClosed(t *testing.T) {
 // Switched resolve path
 // ---------------------------------------------------------------------
 
-// seedBlindTriple enrolls via dual-write and mirrors the tag into
-// the repo lookup index (hermetic stand-in for the production
-// email_lookup column, which the same dual-write fills).
-func seedBlindTriple(t *testing.T, h *enrollHarness, email string, record []byte) (*EnrollmentOutcome, string) {
+// seedSharedRegimeBlindTriple stands up the population the phase-4
+// blind-index read switch serves after TKT-141 S2: a SHARED identity
+// (B1/ops, or a legacy single-scope row that S5 splits) whose verifier
+// lives in `public.opaque_records` keyed by the blind-index tag.
+//
+// It writes the rows directly — anchor row, global record, membership —
+// because the C-side enrollment unit no longer writes a global verifier.
+// That write is now the tenant ceremony's `ident` row, and the
+// channel-scoped READ of it belongs to S3 (ADR-025:109/:111), so the
+// phase-4 read tests stay pinned on the regime that still owns the
+// global store instead of being deleted.
+func seedSharedRegimeBlindTriple(t *testing.T, h *enrollHarness, email string, record []byte) (userID uuid.UUID, tenantID uuid.UUID, tag string) {
 	t.Helper()
-	h.deps.BlindIndex = &fakeBlindIndexer{}
-	out, err := Enroll(h.ctx, h.deps, EnrollmentRequest{
-		Email:    email,
-		Audience: AudienceConsumer,
-		AppSlug:  "acme",
-		Record:   record,
-	})
+	ctx := h.ctx
+	user, _, err := h.dir.GetOrCreateUser(ctx, NormalizeEmail(email))
 	if err != nil {
-		t.Fatalf("Enroll: %v", err)
+		t.Fatalf("anchor row: %v", err)
 	}
-	h.repo.SeedUserLookup(out.UserID, fakeTag(email))
-	return out, fakeTag(email)
+	tag = fakeTag(email)
+	if err := h.dir.SetEmailLookup(ctx, user.ID, tag); err != nil {
+		t.Fatalf("tag fill: %v", err)
+	}
+	// The shared-regime membership: exactly ONE active scope, which is
+	// what the channel-less derivation serves (a multi-scope shared
+	// identity denies — no pick, TKT-141 S2).
+	tenantID = uuid.New()
+	if err := h.repo.AssignRole(ctx, user.ID, tenantID, RoleConsumer); err != nil {
+		t.Fatalf("AssignRole: %v", err)
+	}
+	h.repo.SeedUser(User{ID: user.ID, Email: NormalizeEmail(email)})
+	h.repo.SeedUserLookup(user.ID, tag)
+	uidCopy := user.ID
+	if err := h.store.PutRecord(ctx, OpaqueRecord{Sub: tag, TenantID: &tenantID, UserID: &uidCopy, Record: record}); err != nil {
+		t.Fatalf("PutRecord: %v", err)
+	}
+	return user.ID, tenantID, tag
 }
 
 func TestResolveRecordBlindIndexHappyPath(t *testing.T) {
 	h := newEnrollHarness()
-	h.seedTenant("acme")
+	_, _ = h.seedTenant("acme")
 	email := "login@example.com"
 	record := testRecordBytes("login")
-	out, _ := seedBlindTriple(t, h, email, record)
+	_, tid, _ := seedSharedRegimeBlindTriple(t, h, email, record)
 
 	// Wrap the repo so ANY plaintext-email read fails the test:
 	// the switched path must match without reading PII.
@@ -326,8 +348,8 @@ func TestResolveRecordBlindIndexHappyPath(t *testing.T) {
 	if string(res.Record) != string(record) {
 		t.Errorf("record bytes mismatch")
 	}
-	if res.Tenant != out.TenantID.String() {
-		t.Errorf("tenant %q, want %q", res.Tenant, out.TenantID)
+	if res.Tenant != tid.String() {
+		t.Errorf("tenant %q, want %q", res.Tenant, tid)
 	}
 	// Mixed-case login resolves identically (fold parity).
 	res2, err := ResolveRecordBlindIndex(h.ctx, "LOGIN@example.com", &fakeBlindIndexer{}, h.store, repo)
@@ -338,22 +360,19 @@ func TestResolveRecordBlindIndexHappyPath(t *testing.T) {
 
 func TestResolveRecordBlindIndexMissIndistinguishable(t *testing.T) {
 	h := newEnrollHarness()
-	h.seedTenant("acme")
-	seedBlindTriple(t, h, "real@example.com", testRecordBytes("r"))
+	_, _ = h.seedTenant("acme")
+	seedSharedRegimeBlindTriple(t, h, "real@example.com", testRecordBytes("r"))
 
-	// A second harness holds a dual-written RECORD (with user_id)
-	// but NO lookup seed — the tag resolves to nobody. Both cases
-	// must read byte-identically (found=false, nil bytes).
+	// A second harness holds a global RECORD keyed by a tag (with
+	// user_id) but NO lookup seed — the tag resolves to nobody. Both
+	// cases must read byte-identically (found=false, nil bytes).
 	h2 := newEnrollHarness()
-	h2.seedTenant("acme")
-	h2.deps.BlindIndex = &fakeBlindIndexer{}
-	if _, err := Enroll(h2.ctx, h2.deps, EnrollmentRequest{
-		Email:    "orphan-tag@example.com",
-		Audience: AudienceConsumer,
-		AppSlug:  "acme",
-		Record:   testRecordBytes("r"),
-	}); err != nil {
-		t.Fatalf("Enroll: %v", err)
+	_, _ = h2.seedTenant("acme")
+	orphanTag := "test-hmac:orphan-tag@example.com"
+	orphanUID := uuid.New()
+	orphanTID := uuid.New()
+	if err := h2.store.PutRecord(h2.ctx, OpaqueRecord{Sub: orphanTag, TenantID: &orphanTID, UserID: &orphanUID, Record: testRecordBytes("r")}); err != nil {
+		t.Fatalf("PutRecord: %v", err)
 	}
 
 	cases := []struct {
@@ -402,8 +421,8 @@ func TestResolveRecordBlindIndexNonEmailDelegatesLegacy(t *testing.T) {
 
 func TestResolveRecordBlindIndexFailClosed(t *testing.T) {
 	h := newEnrollHarness()
-	h.seedTenant("acme")
-	seedBlindTriple(t, h, "ok@example.com", testRecordBytes("r"))
+	_, _ = h.seedTenant("acme")
+	seedSharedRegimeBlindTriple(t, h, "ok@example.com", testRecordBytes("r"))
 
 	t.Run("nil indexer", func(t *testing.T) {
 		_, err := ResolveRecordBlindIndex(h.ctx, "ok@example.com", nil, h.store, h.repo)
@@ -446,13 +465,12 @@ func TestResolveRecordBlindIndexFailClosed(t *testing.T) {
 
 func TestResolveRecordBlindIndexAmbiguousTag(t *testing.T) {
 	h := newEnrollHarness()
-	h.seedTenant("acme")
-	out, tag := seedBlindTriple(t, h, "one@example.com", testRecordBytes("r"))
+	_, _ = h.seedTenant("acme")
+	_, _, tag := seedSharedRegimeBlindTriple(t, h, "one@example.com", testRecordBytes("r"))
 	// A second user claims the same tag: corrupt data.
 	other := uuid.New()
 	h.repo.SeedUser(User{ID: other, Email: "two@example.com"})
 	h.repo.SeedUserLookup(other, tag)
-	_ = out
 
 	_, err := ResolveRecordBlindIndex(h.ctx, "one@example.com", &fakeBlindIndexer{}, h.store, h.repo)
 	if !errors.Is(err, ErrRecordStoreUnavailable) {

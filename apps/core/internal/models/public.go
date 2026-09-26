@@ -104,6 +104,12 @@ func PublicModels() []any {
 		(*PlatformAuditLog)(nil),
 		(*B1AuditEvent)(nil),
 		(*IdempotencyRecordBun)(nil), // TKT-084 model, TKT-176 registration: AutoMigrate must create public.idempotency_records.
+		// TKT-141 Slice 2 (ADR-025:51): platform-global, email-only
+		// pending row for a B1 first-admin pre-provisioning invite —
+		// consumed and destroyed at accept, never a users row. Public
+		// because no tenant exists when B1 issues it, and it cannot
+		// live in public.invitations (tenant_id NOT NULL there).
+		(*PendingAdminInvite)(nil),
 	}
 }
 

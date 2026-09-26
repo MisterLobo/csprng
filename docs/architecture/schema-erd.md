@@ -1,10 +1,10 @@
 # DB Schema ERD (current, Mermaid)
 
-- **Generated:** 2026-09-26
+- **Generated:** 2026-09-27
 - **Ground truth:** Bun structs in `apps/core/internal/models/*.go`
   (`PublicModels()` / `TenantModels()` registration) intersected with
   effective `CREATE TABLE`/`ALTER TABLE` evidence in
-  `apps/core/migrations/000001–000025` `*.up.sql`.
+  `apps/core/migrations/000001–000026` `*.up.sql`.
   NOT `docs/architecture/table-schemas.md` prose (partly aspirational — see
   Planned-tables note). Refs: TKT-159, TKT-149, TKT-154.
 - **Scope note:** per-tenant entities below live in each `tenant_{slug}`
@@ -79,6 +79,18 @@ erDiagram
         TIMESTAMPTZ accepted_at
         TEXT accepted_by
         TEXT created_by
+        TIMESTAMPTZ created_at "NN"
+    }
+    public_pending_admin_invites {
+        UUID id PK
+        TEXT tenant_slug "NN, addressed-to-tenant"
+        TEXT email "NN, SMTP"
+        TEXT email_lookup "UNIQUE, NULLs distinct"
+        BYTEA encrypted_email
+        TEXT role "NN"
+        TEXT token "UNIQUE NN"
+        TIMESTAMPTZ expires_at "NN"
+        UUID created_by
         TIMESTAMPTZ created_at "NN"
     }
     public_opaque_records {
@@ -168,6 +180,7 @@ erDiagram
     public_tenants ||--o{ public_opaque_records : "FK CASCADE, NULL=B1"
     public_users ||--o{ public_opaque_records : "FK SET NULL"
     public_users ||--o{ public_memberships : "logical, no FK"
+    public_tenants ||--o{ public_pending_admin_invites : "logical via tenant_slug (no FK, tenant may not exist yet)"
     public_platform_audit_log ||--|| public_platform_audit_log_outbox : "logical 1:1, UNIQUE, no FK"
 ```
 
@@ -183,6 +196,17 @@ Notes on the public group:
 - `public_b1_admins`: break-glass admin grants; no FKs.
 - `public_invitations`: per-tenant partial-unique
   `(tenant_id, email_lookup)`; `email` kept for SMTP.
+- `public_pending_admin_invites` (TKT-141 S2, ADR-025:51/:69/:112):
+  platform-global, email-ONLY pending row for a B1 first-admin
+  pre-provisioning invite. It cannot live in a tenant schema (no tenant
+  exists when B1 issues it) nor in `public.invitations` (`tenant_id` is
+  NOT NULL there, 000003:277) — which is why ADR-025 §5 puts it in its
+  own location. `tenant_slug` NAMES the tenant it addresses (logical, no
+  FK: the row may precede the tenant). No `user_id`, no `sub`, no
+  credential, and NO `accepted_at`/`accepted_by`: the row is consumed AND
+  destroyed at accept (a consumed-state column would have nothing to
+  track). Platform-wide, so no `tenant_id` → deliberately absent from
+  `db.ProtectedTables()` (no RLS; see that function's documented rule).
 - `public_opaque_records`: GLOBAL, keyed by `sub`; `tenant_id NULL` = B1 record.
 - `public_idempotency_records` / `public_bootstrap_sessions`: real tables
   with SQL but NOT in `PublicModels()` (registration gap — verify).

@@ -46,15 +46,24 @@ type tkt161Clock struct {
 func (c *tkt161Clock) Now() time.Time { return c.now }
 
 // tkt161EnrollConsumer enrolls email through the real enrollment unit on
-// the consumer path (slug → tid, c.consumer membership, email-keyed
-// OPAQUE record). It returns the tenant the unit resolved.
-func tkt161EnrollConsumer(t *testing.T, ctx context.Context, users *InMemoryUserDirectory, members *InMemoryMembershipRepository, records *InMemoryOpaqueRecordStore, tenants *InMemoryTenantDirectory, email string, record []byte) uuid.UUID {
+// the consumer path (slug → channel, tenant-scoped identity, c.consumer
+// grant) and returns the resolved channel plus the tenant-local login
+// identifier the client would present.
+//
+// TKT-141 S2: the exchange is a TENANT-CHANNEL request for a C-side
+// identity (ADR-025:47), so the presented subject is the tenant-local
+// `sub` inside a channel-carrying context, and the tenant store is the
+// repository's channel capability. The test's SUBJECT — "re-login after
+// the access TTL must succeed" — is unchanged; only the regime it
+// exercises moved with the identity model.
+func tkt161EnrollConsumer(t *testing.T, ctx context.Context, users *InMemoryUserDirectory, members *InMemoryMembershipRepository, tenants *InMemoryTenantDirectory, tenantID uuid.UUID, email string, record []byte) (TenantChannel, string) {
 	t.Helper()
 	out, err := Enroll(ctx, EnrollmentDeps{
-		Users:   users,
-		Members: members,
-		Records: records,
-		Tenants: tenants,
+		Users:       users,
+		Members:     members,
+		Tenants:     tenants,
+		TenantIdent: members.TenantIdent,
+		Pending:     nil,
 	}, EnrollmentRequest{
 		Email:    email,
 		Audience: AudienceConsumer,
@@ -64,18 +73,19 @@ func tkt161EnrollConsumer(t *testing.T, ctx context.Context, users *InMemoryUser
 	if err != nil {
 		t.Fatalf("Enroll(%q): %v", email, err)
 	}
-	// Bridge the two hermetic fakes: Enroll writes the user row through
-	// the UserDirectory, while the exchange resolves email→UUID through
-	// the MembershipRepository. Production Bun impls converge on the one
-	// public.users table; here the repo's email index is seeded with the
-	// enrolled ID to mirror that shared-table reality.
-	members.SeedUser(User{ID: out.UserID, Email: email})
-	return out.TenantID
+	if out.TenantID != tenantID {
+		t.Fatalf("Enroll(%q): tenant %s, want %s", email, out.TenantID, tenantID)
+	}
+	return out.Channel, out.LoginID
 }
 
 // tkt161Login runs one login through the handler-ordered exchange steps:
 // validate the fresh Signal assertion, consume its jti once, derive
 // tenancy server-side, and mint. It returns the minted token.
+//
+// ctx carries the tenant channel (TKT-141 S2), so the exchange runs the
+// C-side regime: the presented sub is the tenant-local login
+// identifier and the minted claims carry the tenant + its roles.
 func tkt161Login(t *testing.T, ctx context.Context, ex ExchangeConfig, mint MintConfig, seen *SeenJTIs, repo MembershipRepository, sub string, now time.Time) string {
 	t.Helper()
 	raw, err := MintSignalEnvelope(SignalEnvelopeParams{
@@ -112,10 +122,11 @@ func TestReloginAfterExpirySucceeds(t *testing.T) {
 
 	users := NewInMemoryUserDirectory()
 	members := NewInMemoryMembershipRepository()
-	records := NewInMemoryOpaqueRecordStore()
 	tenants := NewInMemoryTenantDirectory()
+	members.TenantIdent = NewInMemoryTenantIdentityStore()
 	tenantID := uuid.New()
 	tenants.SeedTenant("acme", tenantID, true)
+	channel := WithTenantChannel(ctx, TenantChannel{Slug: "acme", TenantID: tenantID, Schema: ChannelSchemaName("acme")})
 
 	ex := envelopeTestConfig()
 	ex.Now = clock.Now
@@ -140,8 +151,11 @@ func TestReloginAfterExpirySucceeds(t *testing.T) {
 
 	// 1. Existing user enrolls (consumer path) and logs in at t0.
 	const email = "relogin@example.com"
-	tkt161EnrollConsumer(t, ctx, users, members, records, tenants, email, []byte("opaque-record-bytes-tkt161"))
-	token1 := tkt161Login(t, ctx, ex, mint, seen, members, email, clock.now)
+	enrolledCh, loginID := tkt161EnrollConsumer(t, channel, users, members, tenants, tenantID, email, []byte("opaque-record-bytes-tkt161"))
+	if enrolledCh.TenantID != tenantID {
+		t.Fatalf("enroll channel tenant %s, want %s", enrolledCh.TenantID, tenantID)
+	}
+	token1 := tkt161Login(t, channel, ex, mint, seen, members, loginID, clock.now)
 	if _, err := ValidateClaims(token1, validate); err != nil {
 		t.Fatalf("login 1 token does not validate at t0: %v", err)
 	}
@@ -158,28 +172,26 @@ func TestReloginAfterExpirySucceeds(t *testing.T) {
 
 	// 3. THE REPORTED FAILURE: the same existing user logs in again with
 	// a fresh assertion after expiry. Must mint.
-	token2 := tkt161Login(t, ctx, ex, mint, seen, members, email, clock.now)
+	token2 := tkt161Login(t, channel, ex, mint, seen, members, loginID, clock.now)
 	if _, err := ValidateClaims(token2, validate); err != nil {
 		t.Fatalf("login 2 token does not validate at t1: %v", err)
 	}
 
 	// 4. New-user control at the same instant: enroll + login must mint.
-	tokenNew := tkt161Login(t, ctx, ex, mint, seen, members, func() string {
-		const newEmail = "brandnew@example.com"
-		tkt161EnrollConsumer(t, ctx, users, members, records, tenants, newEmail, []byte("opaque-record-bytes-tkt161-new"))
-		return newEmail
-	}(), clock.now)
+	const newEmail = "brandnew@example.com"
+	_, newLoginID := tkt161EnrollConsumer(t, channel, users, members, tenants, tenantID, newEmail, []byte("opaque-record-bytes-tkt161-new"))
+	tokenNew := tkt161Login(t, channel, ex, mint, seen, members, newLoginID, clock.now)
 	if _, err := ValidateClaims(tokenNew, validate); err != nil {
 		t.Fatalf("new-user control token does not validate at t1: %v", err)
 	}
 
-	// 5. Record still resolves for the existing user after expiry (the
-	// Signal-side fetch equivalent: sub→tenant→record time-invariant).
-	res, err := ResolveRecord(ctx, email, records, members)
+	// 5. The existing identity still resolves through the channel after
+	// expiry (the sub→tenant→identity fetch, time-invariant).
+	tenantID2, roles2, err := DeriveTenancy(channel, loginID, members)
 	if err != nil {
-		t.Fatalf("ResolveRecord after expiry: %v", err)
+		t.Fatalf("DeriveTenancy after expiry: %v", err)
 	}
-	if !res.Found {
-		t.Fatalf("ResolveRecord after expiry: found=false for the existing user")
+	if tenantID2 != tenantID.String() || len(roles2) != 1 || roles2[0] != string(RoleConsumer) {
+		t.Errorf("tenancy after expiry = (%q,%v), want (%q,[c.consumer])", tenantID2, roles2, tenantID)
 	}
 }

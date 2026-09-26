@@ -16,6 +16,16 @@ package server
 // change — pre-existing breakage owned by another slice, NOT fixed
 // here). This file's fixtures pass the gate so the PII paths are
 // actually exercised.
+//
+// TKT-141 S2 RE-SCOPE: the C-side register path now materializes the
+// identity in the TENANT's tables and writes NO `public.opaque_records`
+// row (a shared verifier is the shared `sub` ADR-025:115 forbids), so
+// these tests — which pin the phase-4 READ switch over the global store
+// — seed the population that still owns it: the shared regime (B1/ops
+// and the legacy single-scope rows S5 splits). The register step is
+// still exercised, and still asserts the dual-write property the
+// enrollment owns (the ANCHOR's email_lookup). The channel-scoped read
+// of the tenant `ident` verifier is S3 (security DRI).
 
 import (
 	"context"
@@ -74,13 +84,16 @@ func newPIIWireFixture(t *testing.T, defaultSlug string, blind authz.BlindIndexe
 	store := &blindOnlyStore{InMemoryOpaqueRecordStore: inner}
 	tid := uuid.New()
 	tenants.SeedTenant(defaultSlug, tid, true)
+	ident := authz.NewInMemoryTenantIdentityStore()
+	repo.TenantIdent = ident
 	deps := authz.EnrollmentDeps{
-		Users:      users,
-		Members:    repo,
-		Records:    inner,
-		Tenants:    tenants,
-		Invites:    authz.NewInMemoryInviteDirectory(),
-		BlindIndex: blind,
+		Users:       users,
+		Members:     repo,
+		Records:     inner,
+		Tenants:     tenants,
+		TenantIdent: ident,
+		Pending:     ident,
+		BlindIndex:  blind,
 	}
 	innerSvc := &RecordGRPCServer{Svc: &RecordService{
 		Store:         store,
@@ -100,20 +113,32 @@ func newPIIWireFixture(t *testing.T, defaultSlug string, blind authz.BlindIndexe
 	}
 }
 
-// enrollAndMirror registers email through the wired PutRecord and
-// mirrors the tag into the repo lookup index (hermetic stand-in
-// for the production email_lookup column the dual-write fills).
+// enrollAndMirror registers email through the wired PutRecord (which
+// materializes the TENANT identity and fills the anchor's email_lookup),
+// then stands up the shared-regime rows the phase-4 read switch serves:
+// the global verifier keyed by the tag plus the single active scope, and
+// the repo's lookup/email indexes (hermetic stand-ins for the
+// production email_lookup column the dual-write fills and the one
+// public.users row the two fakes share).
 func (fx *piiWireFixture) enrollAndMirror(t *testing.T, email string, record []byte) uuid.UUID {
 	t.Helper()
 	_, err := fx.srv.PutRecord(context.Background(), &signalv1.PutRecordRequest{Sub: email, Record: record})
 	require.NoError(t, err)
 	u, ok := fx.users.Find(email)
-	require.True(t, ok, "users row must exist")
+	require.True(t, ok, "anchor row must exist")
 	tag, err := fx.blind.BlindIndexEmailLookup(context.Background(), authz.NormalizeEmail(email))
 	require.NoError(t, err)
 	require.Equal(t, u.EmailLookup, tag, "dual-write must fill email_lookup")
 	fx.repo.SeedUser(authz.User{ID: u.ID, Email: u.Email})
 	fx.repo.SeedUserLookup(u.ID, tag)
+	// Shared-regime rows (B1/ops + legacy single-scope): one active
+	// scope, which is what the channel-less derivation serves.
+	require.NoError(t, fx.repo.AssignRole(context.Background(), u.ID, fx.tid, authz.RoleConsumer))
+	uid := u.ID
+	require.NoError(t, fx.store.InMemoryOpaqueRecordStore.PutRecord(
+		context.Background(),
+		authz.OpaqueRecord{Sub: tag, TenantID: &fx.tid, UserID: &uid, Record: record},
+	))
 	return u.ID
 }
 

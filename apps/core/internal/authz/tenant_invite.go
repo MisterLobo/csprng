@@ -1,0 +1,275 @@
+package authz
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// Invite-accept audience branch (TKT-141 Slice 2, ADR-025:51, :112).
+//
+// ADR-025:112 requires AcceptInvitation to branch by audience at
+// accept time, and ADR-025:51 fixes what each branch means:
+//
+//   - TENANT-BOUND invites (a tenant's own admin issuing the next
+//     admin's seat, or an org issuing its providers' seats) live in
+//     `tenant_{slug}.invitations` (ADR-025:69) and materialize a
+//     TENANT-scoped identity in that tenant.
+//   - The B1 FIRST-ADMIN invite is issued by B1 provisioning/sales
+//     BEFORE the tenant exists, so no `tenant_{id}` table can hold it:
+//     it lives in a platform-global pending location keyed on email,
+//     is consumed AND DESTROYED at accept, and never materializes a
+//     `users` row by itself. Its recipient is a B2 tenant admin, who
+//     enrolls PER TENANT (the 2026-09-25 supersession), so accept
+//     materializes a TENANT identity in the addressed tenant — not a
+//     shared row. "Shared-row creation only for B1/ops" (ADR-025:112)
+//     is satisfied by the B1/ops bootstrap lane (b1_bootstrap.go and
+//     the `admin b1 grant` CLI), which is NOT routed through this
+//     path: an operator is provisioned by B1, not by a tenant invite.
+//
+// WHY THE BRANCH IS DECIDED BY WHERE THE TOKEN IS FOUND
+//
+// The two populations are disjoint, the token is a crypto-random
+// unguessable capability, and the entry layer may or may not have
+// resolved a channel (a B2 admin arriving from an invite email has no
+// channel yet — that is the pick-tenant step). So the branch asks the
+// stores rather than the caller: the tenant-bound branch is tried when
+// a channel is present, then the B1 pending branch, and the outcome of
+// the branch that HIT is returned. Both misses collapse onto one
+// generic denial, so a probe cannot learn which table held the token,
+// whether it existed, or whether it was expired.
+//
+// Rejected: deciding the audience from a caller-supplied enum (the
+// caller would have to know a fact the server owns, and a wrong guess
+// is a cross-population read); probing the pending table FIRST for
+// every token (it would put a platform-global read in front of every
+// tenant-channel accept, which is the regime blur this model forbids).
+
+// InviteAudience names which branch of the accept path ran. It is a
+// server-resolved fact, recorded for audit/wiring — never a client
+// input, and never echoed as an authority.
+type InviteAudience string
+
+const (
+	// InviteAudienceTenantBound is the tenant-bound branch: the invite
+	// lived in one tenant's `invitations` table.
+	InviteAudienceTenantBound InviteAudience = "tenant_bound"
+	// InviteAudienceB1FirstAdmin is the B1-issued pending branch: the
+	// invite lived platform-global and was consumed-and-destroyed.
+	InviteAudienceB1FirstAdmin InviteAudience = "b1_first_admin"
+)
+
+// InviteAcceptRequest is one accept attempt.
+//
+// Channel is OPTIONAL: when the entry layer already resolved the
+// tenant the human is entering (a B2 admin who picked their tenant, an
+// org provider who followed their tenant's invite link), the
+// tenant-bound branch runs against it. When it is absent — or when the
+// token is not in that tenant — the B1 pending branch resolves the
+// channel from the row the token addresses.
+//
+// Record is the ceremony's tenant-local OPAQUE envelope. Accept is where
+// a tenant identity is MATERIALIZED (ADR-025:51: "at accept time
+// enrollment materializes identity directly in-regime"), so the
+// credential is an input, not something the invite grants.
+type InviteAcceptRequest struct {
+	// Channel is the server-resolved tenant channel, if the entry
+	// layer had one.
+	Channel *TenantChannel
+	// Token is the bearer capability (untrusted input; validated by
+	// the store).
+	Token string
+	// Email is the human-presented address; normalized here and
+	// checked against the invite row's bound address.
+	Email string
+	// Record is the tenant-local OPAQUE envelope for THIS tenant.
+	Record []byte
+	// DisplayName is the tenant-side profile name.
+	DisplayName string
+}
+
+// InviteAcceptResult is the completed accept: which branch ran, the
+// channel it materialized into, and the tenant identity it created (or
+// converged onto).
+type InviteAcceptResult struct {
+	Identity TenantIdentity
+	Audience InviteAudience
+	Channel  TenantChannel
+	// AnchorID is the anchor row id (routing + SMTP). It is NOT the
+	// identity — the same human's anchor id is shared across their
+	// tenancies, which is why the outcome carries Identity.UserID as
+	// well.
+	AnchorID uuid.UUID
+}
+
+// AcceptInvite consumes an invite token in the correct regime and
+// materializes the invitee's tenant-scoped identity.
+//
+// Order is load-bearing and matches the ceremony's:
+//  1. Validate public shape (token, email, record bytes) before any
+//     store touch.
+//  2. Anchor row for the bound email (routing + SMTP; idempotent). The
+//     anchor is keyed by email, so the same human accepting in a second
+//     tenant converges on ONE anchor row with no denial — the
+//     cross-attach deny is gone (ADR-025:105) and nothing replaces it
+//     as an oracle.
+//  3. Resolve the channel: the caller's if present, else the tenant
+//     slug the pending row addresses (resolved through the SAME
+//     TenantDirectory rule every other door uses, so unknown and
+//     inactive slugs deny indistinguishably).
+//  4. Derive the tenant-local identity id + mint a FRESH tenant-local
+//     login identifier (DeriveTenantUserID / NewTenantLoginID) — the
+//     same per-tenant ceremony the self-serve path runs, so an invited
+//     admin and a self-served consumer are the same kind of identity.
+//  5. Run the branch. Any denial collapses onto the single generic
+//     denial via mapTenantCeremonyError, and NOTHING is left behind: the
+//     tenant-bound branch materializes only after the invite validates,
+//     and the pending branch's destroy is part of the same transaction
+//     as its materialization.
+func AcceptInvite(ctx context.Context, deps EnrollmentDeps, req InviteAcceptRequest) (*InviteAcceptResult, error) {
+	now := deps.clock()
+
+	token := strings.TrimSpace(req.Token)
+	email := NormalizeEmail(req.Email)
+	if token == "" {
+		return nil, ErrEnrollmentDenied
+	}
+	if err := validateEnrollmentEmail(email); err != nil {
+		return nil, err
+	}
+	if len(req.Record) == 0 || len(req.Record) > MaxOpaqueRecordBytes {
+		return nil, ErrEnrollmentInvalid
+	}
+	if deps.Users == nil || deps.TenantIdent == nil {
+		return nil, fmt.Errorf("%w: missing invite-accept stores", ErrEnrollmentUnavailable)
+	}
+	if deps.Pending == nil {
+		// The B1 branch's peek is required to decide the branch when
+		// no channel is presented. Fail closed rather than silently
+		// serving only the tenant-bound branch (which would make a
+		// B1 first-admin seat unreachable and hide the misconfig).
+		return nil, fmt.Errorf("%w: missing pending-invite store", ErrEnrollmentUnavailable)
+	}
+
+	// ---- 2. Anchor row (routing + SMTP, not identity). ----
+	anchor, _, err := deps.Users.GetOrCreateUser(ctx, email)
+	if err != nil {
+		return nil, mapEnrollmentStoreError(err)
+	}
+
+	// ---- 3/5a. TENANT-BOUND branch (channel presented). ----
+	// A miss here is NOT a denial: the token may be a B1 pending
+	// invite, which is exactly the case the B2 global start exists
+	// for (ADR-025:47/:67).
+	if req.Channel != nil && !req.Channel.IsZero() {
+		ch := *req.Channel
+		ceremony, cerr := prepTenantCeremony(ch, anchor.ID, email, req.Record, req.DisplayName)
+		if cerr != nil {
+			return nil, cerr
+		}
+		ident, aerr := deps.TenantIdent.AcceptTenantInvitation(ctx, ch, token, ceremony, now)
+		switch {
+		case aerr == nil:
+			if _, err := requireActiveIdentity(ident); err != nil {
+				return nil, err
+			}
+			return &InviteAcceptResult{
+				Identity: ident,
+				Audience: InviteAudienceTenantBound,
+				Channel:  ch,
+				AnchorID: anchor.ID,
+			}, nil
+		case errors.Is(aerr, ErrInvitationNotFound):
+			// Fall through to the B1 branch.
+		default:
+			// A hit with a real failure (expired, already accepted,
+			// email mismatch, invalid role, storage error) is a
+			// denial/outage — it is never papered over by trying the
+			// other population.
+			return nil, mapTenantCeremonyError(aerr)
+		}
+	}
+
+	// ---- 3/5b. B1 FIRST-ADMIN branch. ----
+	// Peek only to learn WHICH tenant the token addresses, so the
+	// channel can be resolved before the authoritative transaction
+	// (which re-reads the row FOR UPDATE and re-validates).
+	pending, perr := deps.Pending.PeekPendingAdminInvite(ctx, token)
+	if perr != nil {
+		if errors.Is(perr, ErrInvitationNotFound) {
+			// Both populations missed: one generic denial. A probe
+			// learns nothing about which table was consulted.
+			return nil, ErrEnrollmentDenied
+		}
+		return nil, mapTenantCeremonyError(perr)
+	}
+	ch, cerr := ResolveTenantChannel(ctx, deps.Tenants, pending.TenantSlug)
+	if cerr != nil {
+		// The addressed tenant is unknown or not servable. Deny
+		// generically — the same denial an unknown token produces —
+		// and reveal nothing about the pending row's contents.
+		return nil, ErrEnrollmentDenied
+	}
+	ceremony, cerr := prepTenantCeremony(ch, anchor.ID, email, req.Record, req.DisplayName)
+	if cerr != nil {
+		return nil, cerr
+	}
+	ident, aerr := deps.TenantIdent.AcceptPendingAdminInvite(ctx, ch, token, ceremony, now)
+	if aerr != nil {
+		return nil, mapTenantCeremonyError(aerr)
+	}
+	if _, err := requireActiveIdentity(ident); err != nil {
+		// The pending row is already destroyed by the branch, so this
+		// is a terminal deny — the seat must be re-issued by B1. That
+		// is the honest outcome: a consumed-and-destroyed capability
+		// cannot be "un-consumed" here without a second B1 issuance.
+		return nil, err
+	}
+	return &InviteAcceptResult{
+		Identity: ident,
+		Audience: InviteAudienceB1FirstAdmin,
+		Channel:  ch,
+		AnchorID: anchor.ID,
+	}, nil
+}
+
+// prepTenantCeremony assembles the per-tenant ceremony input shared by
+// the self-serve and invite-accept paths: the DERIVED tenant-local
+// identity id, a FRESH login identifier, and the in-flight email
+// binding.
+//
+// Sharing this is the point: an invited tenant admin and a self-served
+// consumer must produce the same KIND of identity (ADR-025:51's
+// "enrollment materializes identity directly in-regime"). Role is left
+// to the caller — a server constant on the self-serve paths, the invite
+// row's role on the accept paths, never a client value.
+func prepTenantCeremony(ch TenantChannel, anchorID uuid.UUID, email string, record []byte, displayName string) (TenantEnrollment, error) {
+	tenantUserID, err := DeriveTenantUserID(anchorID, ch)
+	if err != nil {
+		return TenantEnrollment{}, err
+	}
+	loginID, err := NewTenantLoginID()
+	if err != nil {
+		return TenantEnrollment{}, fmt.Errorf("%w: mint tenant login id: %v", ErrEnrollmentUnavailable, err)
+	}
+	return TenantEnrollment{
+		Channel:     ch,
+		UserID:      tenantUserID,
+		LoginID:     loginID,
+		Record:      append([]byte(nil), record...),
+		DisplayName: displayName,
+		BoundEmail:  email,
+	}, nil
+}
+
+// pendingInviteTTL is the default lifetime of a B1-issued pending
+// first-admin invite. It exists so the issuance door has a sensible
+// default rather than an unbounded capability: a first-admin seat that
+// nobody claims in a month should not stay open forever. The value
+// mirrors the journey invite lifetime convention; a caller may set its
+// own ExpiresAt.
+const pendingInviteTTL = 7 * 24 * time.Hour

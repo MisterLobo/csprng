@@ -3,7 +3,6 @@ package authz
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -14,75 +13,111 @@ import (
 	"github.com/google/uuid"
 )
 
-// Enrollment completion (TKT-102): every signup path atomically yields
-// users row + membership/role + OPAQUE record, scoped to a
-// server-resolved tenant (or a new `ind_` scope for Independents).
+// Enrollment completion (TKT-102; behavior switched to per-tenant
+// identity by TKT-141 Slice 2 / ADR-025): every signup path yields a
+// tenant-scoped identity + membership/role + OPAQUE verifier, inside
+// the server-resolved tenant channel (or the Independent's own `ind_`
+// scope).
 //
-// Background: TKT-101 proved the orphan class — a self-enrolled customer
-// carried a nil-tenant OPAQUE record plus zero users/membership rows, so
-// every login denied at the tenant gate before any verifier check. The
-// root cause was structural: OPAQUE enroll was the ONLY write, and no
-// unit ever created the identity. This file is that unit: resolution
-// precedes credential (the scope determines keys, roles, and gating),
-// and the triple is written through idempotent steps so crash-retry
-// resumes instead of forking.
+// Background: TKT-101 proved the orphan class — a self-enrolled
+// customer carried a nil-tenant OPAQUE record plus zero users/membership
+// rows, so every login denied at the tenant gate before any verifier
+// check. The root cause was structural: OPAQUE enroll was the ONLY
+// write, and no unit ever created the identity. This file is that unit:
+// resolution precedes credential (the scope determines keys, roles, and
+// gating), and the triple is written through idempotent steps so
+// crash-retry resumes instead of forking.
 //
-// Audience table (session-agreed, enforced here):
+// TKT-141 S2 — WHAT CHANGED, AND WHY (the full reasoning is in the
+// ticket's Decision log, 2026-09-27 rows):
+//
+//  1. The cross-attach deny is GONE. The same email enrolling in a
+//     second tenant is an ordinary success with a DISTINCT identity,
+//     credential, `sub` and user id (ADR-025:105, :115 — "no
+//     cross-tenant 'user already exists' denial for C-side enrollment").
+//     This is the rule TKT-102 was reopened for. What survives is the
+//     per-TENANT guard: one identity in one tenant has one credential,
+//     so re-presenting different verifier bytes for an established
+//     tenant identity is still a clobber denial (see
+//     TenantIdentityStore.EnsureIdentity).
+//  2. The triple is written TENANT-SIDE (tenant.users / tenant.ident /
+//     tenant.memberships, the Slice 1 tables), not into public. The
+//     C-side path therefore no longer writes `public.opaque_records`:
+//     a global record keyed by the email/tag would be the shared `sub`
+//     ADR-025 forbids, and writing both stores would be the
+//     dual-authority class :111 bans. `deps.Records` / `deps.Members`
+//     are NOT consulted on this path any more (the shared regime keeps
+//     them for B1/ops + the legacy rows S5 splits).
+//  3. The ANCHOR write stays (public.users `email_lookup` /
+//     `encrypted_email`) because the anchor is the routing + SMTP key
+//     (ADR-025 §6). It is keyed by email, so the same human's second
+//     tenant converges on ONE anchor row with no denial — which is what
+//     makes the removed cross-attach deny a non-event instead of a new
+//     "already anchored" oracle. The anchor row is no longer the
+//     identity: see EnrollmentOutcome.TenantUserID.
+//  4. Every audience resolves a TenantChannel first (consumer: app
+//     slug; org_provider: app slug + invite token; independent: the
+//     deterministic `ind_` scope). Tenancy is always server-derived
+//     and server-resolved; UUIDs never cross the client boundary.
+//
+// Audience table (TKT-102, still enforced):
 //   - consumer     → `c.consumer` membership in the app-slug-resolved tid.
 //   - independent  → new `ind_` scope + `c.independent` membership +
 //     individual-subscription shape (per
 //     docs/architecture/independent-provider-model.md).
 //   - org_provider → invite token only (TKT-044/050 invite-only stands);
-//     without a valid token the submission attaches nowhere.
+//     without a valid token the submission attaches nowhere. The token
+//     is a TENANT invitation (ADR-025:69) consumed through
+//     TenantIdentityStore.AcceptTenantInvitation.
 //
 // Boundary rules (structural, pinned by test):
 //   - Roles never come from the client: EnrollmentRequest carries no
 //     role field, and every role in the outcome is a server constant
-//     (RoleConsumer / RoleIndependent) or the server-stored invite
-//     row's role. A reflect test pins the absence of role/tenant
+//     (RoleConsumer / RoleIndependent) or the server-stored tenant
+//     invite row's role. A reflect test pins the absence of role/tenant
 //     fields on the request struct.
 //   - Slug outside / tid inside: the client sends an app slug; the
 //     server resolves slug→tid; UUIDs never cross the boundary. The
 //     outcome's TenantID is server-side only (audit/wiring), never a
 //     client input.
 //   - No enumeration: unknown slug, inactive slug, unknown/expired/
-//     consumed/mismatched invite, existing-email conflicts, and
+//     consumed/mismatched invite, credential-bytes conflicts, and
 //     clobber attempts ALL collapse onto ErrEnrollmentDenied with a
-//     single message — a probe learns nothing beyond "denied".
+//     single message — a probe learns nothing beyond "denied", and in
+//     particular nothing about the subject's OTHER tenants
+//     (ADR-025:35 unlinkability).
 //
-// Normalization (closes the TKT-100 enrollment residual): the unit
-// stores NormalizeEmail(email) (TrimSpace+ToLower) as BOTH the users-row
-// email AND the OPAQUE record sub, and ResolveRecord folds
-// email-shaped ("@"-containing) subs identically at lookup — so
-// enrollment and login keys agree case-insensitively and the
-// mixed-case fork cannot occur for rows written through this unit.
+// Normalization (TKT-102's rule, unchanged): the unit stores
+// NormalizeEmail(email) (TrimSpace+ToLower) as the anchor's lookup key
+// input and as the invite-row binding value. The tenant-local
+// identifier is a FRESH random value per ceremony (NewTenantLoginID),
+// so the email fold never applies to it and the TKT-100 email-shaped
+// fold in the record path cannot reach a tenant identity.
 //
-// Transactionality (ticket Risk decision): the three rows all live in
-// `public` on one Postgres, so a single DB transaction is available in
-// production — but this hermetic unit does NOT assume one. Instead every
-// step is idempotent (GetOrCreateUser on the folded email, AssignRole
-// upsert, PutRecord upsert, ConsumeInvite idempotent per token+user),
-// ordered user→membership→record, so a crash-retry resumes to the same
-// triple instead of needing a compensating saga. The production
-// tx-bundle is recorded follow-up wiring; the seam shapes here already
-// fit inside one tx (all calls take ctx, no ambient state).
-// Rejected: compensating saga (rejected: all three rows share one DB —
-// a saga pays coordination cost for a failure mode a single tx plus
-// idempotent retry already covers).
+// Transactionality: the tenant ceremony is ONE store call
+// (EnsureIdentity / AcceptTenantInvitation) whose implementation owns
+// its transaction (the Bun adapter runs users → ident → memberships in
+// one tx; see tenant_identity_bun.go). The anchor write is a separate
+// step because it targets a different schema and is idempotent on its
+// own (routing + SMTP, not identity). Rejected: a compensating saga
+// (all rows share one Postgres, so idempotent retry covers the failure
+// mode a single tx plus retry already handles).
 //
 // Out of scope (explicitly NOT here): vertical policy engine, approval
 // workflow, admin-console inbox (TKT-103 — this file exposes only the
 // MembershipStatusHook seam); backfilling TKT-101's orphan rows
-// (separate one-off re-enrollment, never auto-backfill); real
-// SMTP/vendor email (no ownership proof — see residual below); the
-// production tenants-anchor row for `ind_` scopes (recorded follow-up).
+// (separate one-off re-enrollment, never auto-backfill); the
+// channel-scoped VERIFIER READ and the `public.opaque_records`
+// demotion (S3, security DRI — ADR-025:109, :111); per-tenant
+// password rotation/recovery (ADR-025:119, Deferred); real
+// SMTP/vendor email delivery.
 //
 // Residual — no email-ownership proof: enrollment does not prove the
 // presenter controls the email (no verification loop until TKT-099).
-// The unit therefore guards ESTABLISHED triples (user+membership+record
-// all present) against clobber/cross-attach, while a never-active email
-// is first-claim. Invite-email binding constrains the provider paths;
-// the consumer path stays self-serve per the audience table.
+// The unit therefore guards ESTABLISHED identities per tenant against
+// credential clobber, while a first ceremony in a tenant is first-claim.
+// Invite-email binding constrains the provider paths; the consumer
+// path stays self-serve per the audience table.
 
 // Enrollment errors. Handlers map these onto the enrollment surface;
 // the messages are deliberately generic — they carry no email, slug,
@@ -91,9 +126,12 @@ import (
 var (
 	// ErrEnrollmentDenied is the single generic denial every deny
 	// path collapses onto (unknown/inactive slug, missing/invalid
-	// invite, email conflict, clobber attempt, cross-tenant attach).
+	// invite, credential-bytes conflict, clobber attempt).
 	// A probe learns nothing beyond "denied" (no tenant or token
-	// oracle).
+	// oracle) — and, since S2, nothing about the subject's OTHER
+	// tenancies either: the same email in another tenant is an
+	// ordinary success, so no deny here can mean "you exist
+	// elsewhere" (ADR-025:35).
 	ErrEnrollmentDenied = errors.New("authz: enrollment denied")
 
 	// ErrEnrollmentInvalid marks public-shape violations (malformed
@@ -184,7 +222,7 @@ type InviteEntitlement struct {
 // id, same envelope shape as an org without a second key hierarchy.
 type IndependentScope struct {
 	// ProviderID is the server-minted opaque provider id (p_…).
-	// Deterministic per user (see scopeForUser) so retries and
+	// Deterministic per human (see scopeForAnchor) so retries and
 	// replays converge instead of minting parallel scopes.
 	ProviderID string
 	// ScopeID is the membership/record TenantID: a v5 UUID over the
@@ -211,24 +249,47 @@ const IndependentSubscriptionIndividual = "individual"
 // names.
 const independentScopeNamespace = "csprng-independent-scope:"
 
-// scopeForUser derives the deterministic Independent scope for uid:
-// provider id from the sha256 of the namespaced uid (12 base64url
-// chars, opaque), scope id as v5 over the same namespace, schema
-// ind_<providerID>. Determinism is load-bearing: a retry after a
-// partial failure must re-derive the SAME scope, not mint a second
-// one. Constraint (recorded): one user owns one independent scope;
-// a human with two independent practices uses two logins (two
-// emails) until multi-practice lands (future, not this slice).
-func scopeForUser(uid uuid.UUID) IndependentScope {
-	sum := sha256.Sum256([]byte(independentScopeNamespace + uid.String()))
+// scopeForAnchor derives the deterministic Independent scope for one
+// human: provider id from the sha256 of the namespaced ANCHOR row id
+// (12 base64url chars, opaque), scope id as v5 over the same
+// namespace, schema ind_<providerID>.
+//
+// TKT-141 S2: the input used to be the shared identity id; the shared
+// identity is gone for C-side, so the ceremony keys on the ANCHOR row
+// id instead — the pre-existing per-email key that predates every
+// identity model and is exactly as stable. Determinism is
+// load-bearing for the same reason as before: a retry after a partial
+// failure must re-derive the SAME scope, not mint a second one (the
+// orphan class TKT-101 closed). The scope is a function of the human
+// and nothing else, so it carries no cross-tenant signal.
+//
+// Constraint (unchanged, still recorded): one human owns one
+// independent scope; a human with two independent practices uses two
+// logins (two emails) until multi-practice lands (future).
+func scopeForAnchor(anchorID uuid.UUID) IndependentScope {
+	sum := sha256.Sum256([]byte(independentScopeNamespace + anchorID.String()))
 	providerID := "p_" + base64.RawURLEncoding.EncodeToString(sum[:9])
-	scopeID := uuid.NewSHA1(uuid.NameSpaceOID, []byte(independentScopeNamespace+uid.String()))
+	scopeID := uuid.NewSHA1(uuid.NameSpaceOID, []byte(independentScopeNamespace+anchorID.String()))
 	return IndependentScope{
 		ProviderID:       providerID,
 		ScopeID:          scopeID,
 		SchemaName:       "ind_" + providerID,
 		SubscriptionKind: IndependentSubscriptionIndividual,
 	}
+}
+
+// IndependentScopeIDForTest returns the deterministic Independent
+// scope id for an ANCHOR row id (TEST HELPER, so a server-layer test can
+// address the `ind_` channel a ceremony derived without duplicating the
+// derivation).
+func IndependentScopeIDForTest(anchorID uuid.UUID) uuid.UUID {
+	return scopeForAnchor(anchorID).ScopeID
+}
+
+// IndependentProviderIDForTest returns the `p_…` provider id for an
+// ANCHOR row id (TEST HELPER; see IndependentScopeIDForTest).
+func IndependentProviderIDForTest(anchorID uuid.UUID) string {
+	return scopeForAnchor(anchorID).ProviderID
 }
 
 // MembershipInitialState is the TKT-103 approval seam: the policy
@@ -652,7 +713,9 @@ type EnrollmentRequest struct {
 	// accepted the submission), never a client field value.
 	Audience EnrollmentAudience
 	// AppSlug is the client routing hint (slug outside); the server
-	// resolves it to a tid (tid inside). Consumer path only.
+	// resolves it to a tid and a tenant schema (tid inside). Consumer
+	// and org-provider paths; the Independent path derives its own
+	// synthetic `ind_` scope instead.
 	AppSlug string
 	// InviteToken is the bearer capability. Provider paths consume
 	// it; the consumer path ignores it (never burns a capability on
@@ -669,9 +732,35 @@ type EnrollmentRequest struct {
 // TenantID/Scope are server-side wiring/audit values — the client
 // receives only what the handler layer projects (never the UUID,
 // per slug-outside/tid-inside).
+//
+// TKT-141 S2 SPLIT: the anchor key and the identity are now different
+// things and this type says so.
+//
+//   - UserID is the ANCHOR row id (public.users) — the routing + SMTP
+//     key (ADR-025 §6). It is per EMAIL, so it is identical across the
+//     same human's tenancies and MUST NOT be used as a session
+//     identity: doing so is the shared-identity bug this model
+//     removes.
+//   - TenantUserID is the TENANT-LOCAL identity id
+//     (`tenant.users.id`) — the thing a session is minted from, and
+//     distinct per tenant by construction (DeriveTenantUserID).
+//   - LoginID is the fresh per-tenant `sub` (`tenant.ident.sub`)
+//     presented on this tenant's door. It is the tenant's login
+//     identifier and is never shared across tenants.
 type EnrollmentOutcome struct {
-	UserID           uuid.UUID
-	Email            string // normalized
+	// UserID is the anchor row id — routing + SMTP, not identity.
+	UserID uuid.UUID
+	// TenantUserID is the tenant-local identity id for Channel's
+	// tenant. Distinct from UserID and distinct across tenants.
+	TenantUserID uuid.UUID
+	// LoginID is the fresh tenant-local login identifier (the
+	// per-tenant `sub`).
+	LoginID string
+	// Channel is the server-resolved tenant channel the identity was
+	// materialized in. The caller (audit/wiring) may read it; it is
+	// never echoed to the client as an authority.
+	Channel          TenantChannel
+	Email            string // normalized (the anchor key, never tenant-side)
 	TenantID         uuid.UUID
 	Role             Role
 	MembershipStatus string // MembershipStatusActive (visibility hook TKT-103 reads)
@@ -702,18 +791,43 @@ func (o *EnrollmentOutcome) copy() *EnrollmentOutcome {
 // the pre-phase-3 behavior, byte-identical); non-nil enables it
 // (tags computed via Transit BEFORE any write, fail-closed on
 // HMAC error — never a row without its tag).
+//
+// TKT-141 S2 SEAM ROLES:
+//
+//   - TenantIdent is REQUIRED on every C-side path: it owns the
+//     tenant ceremony (users + ident + memberships) and the
+//     tenant-bound invite accept. Nil fails closed.
+//   - Tenants resolves the channel (slug → tid + schema); the
+//     consumer and org-provider paths require it.
+//   - Invites (the GLOBAL InviteDirectory) is NOT consulted on the
+//     C-side path any more: tenant-bound invites live in
+//     `tenant.invitations` (ADR-025:69) and are consumed through
+//     TenantIdent. The field stays because the shared/legacy wiring
+//     (B1/ops + the rows S5 splits) still owns that store and TKT-103
+//     owns its production adapter; leaving it out of the struct would
+//     force a signature change on wiring this slice does not own.
+//   - Members / Records are NOT consulted on the C-side path any more
+//     (the tenant store owns both, and a global verifier record for a
+//     C-side identity is the shared `sub` ADR-025:115 forbids). They
+//     are retained for the shared regime and may be nil here.
 type EnrollmentDeps struct {
 	Users       UserDirectory
 	Members     MembershipRepository
 	Records     OpaqueRecordStore
 	Tenants     TenantDirectory
 	Invites     InviteDirectory
-	StatusHook  MembershipStatusHook
-	Idempotency EnrollmentIdempotency
-	Now         func() time.Time
-	BlindIndex        BlindIndexer
+	TenantIdent TenantIdentityStore
+	// Pending is the platform-global pending-invite store for the B1
+	// first-admin accept branch (ADR-025:51). Required by AcceptInvite
+	// (it decides the branch when no channel is presented); the
+	// self-serve Enroll path does not read it.
+	Pending         PendingAdminInviteStore
+	StatusHook      MembershipStatusHook
+	Idempotency     EnrollmentIdempotency
+	Now             func() time.Time
+	BlindIndex      BlindIndexer
 	EncryptedWriter EncryptedEmailWriter // TKT-128: L3 AES-GCM ciphertext dual-write
-	Encryptor      EmailEncryptor      // TKT-128: L3 AES-GCM encryption (SMTP-boundary-only)
+	Encryptor       EmailEncryptor       // TKT-128: L3 AES-GCM encryption (SMTP-boundary-only)
 }
 
 func (d EnrollmentDeps) clock() time.Time {
@@ -776,50 +890,54 @@ func validateEnrollmentSlug(slug string) error {
 // enrollmentIdemOp is the idempotency namespace for keyed replays.
 const enrollmentIdemOp = "enrollment"
 
-// Enroll completes one enrollment: resolve entry channel → consult
-// the approval seam → write users row + membership + OPAQUE record.
+// Enroll completes one enrollment: resolve the entry channel → consult
+// the approval seam → materialize the TENANT-scoped identity triple.
 //
 // Step order is load-bearing:
 //  1. Validate shape (audience, email, record bytes) — public-shape
 //     rejections (ErrEnrollmentInvalid) before any store touch.
 //  2. Keyed replay: a stored success for the idempotency key
 //     re-serves the identical outcome (double-submit safe).
-//  3. Resolve the entry channel (slug→tid existence+active; invite
-//     token→entitlement). Denials here write nothing on the consumer
-//     path (slug resolves before user creation); the org and
-//     independent paths create the inert user row first (the consume
-//     needs a uid; the independent scope derives from it) — inert
-//     rows carry no membership/record and deny at login.
+//  3. Resolve the entry channel. The consumer and org-provider paths
+//     resolve the channel FIRST (slug→tid + schema), so an
+//     unknown/inactive slug denies having written nothing at all. The
+//     Independent path needs its ANCHOR row first (its synthetic
+//     `ind_` scope derives from the anchor id) and resolves its own
+//     channel from that scope.
 //  4. Approval seam: non-active initial states fail closed with
 //     ErrEnrollmentPendingApproval (nothing further written).
-//  5. User row (idempotent GetOrCreateUser on the folded email).
-//  6. Membership reconciliation (idempotent AssignRole; replay and
-//     resume rules below).
-//  7. OPAQUE record (upsert keyed by the normalized email, bound to
-//     the resolved tid — NEVER nil-tenant: the TKT-101 closure).
+//  5. Anchor row (idempotent GetOrCreateUser on the folded email) plus
+//     the TKT-127 tag / TKT-128 ciphertext fills. The anchor is the
+//     routing + SMTP key (ADR-025 §6) — NOT the identity.
+//  6. Derive the tenant-local identity id from (anchor id, channel) and
+//     mint a FRESH tenant-local login identifier.
+//  7. Materialize the tenant ceremony: users + ident + memberships, in
+//     that order, inside TenantIdentityStore (one transaction in the
+//     Bun adapter). The org-provider path runs the tenant-bound INVITE
+//     ACCEPT instead (validate + materialize + consume in one step),
+//     which is also where its role comes from.
 //
-// Replay/resume rules for a pre-existing email (no clobber, no
-// cross-attach, resumable partials):
-//   - Active membership (tid, role) present: replay iff the stored
-//     record bytes equal the presented ones (constant-time compare);
-//     differ → ErrEnrollmentDenied (clobber attempt); absent →
-//     PutRecord resumes the partial.
-//   - No active membership anywhere (inert row from a denied/partial
-//     attempt): proceed as fresh (heals inert rows; legitimate
-//     token-retry path).
-//   - Active memberships elsewhere (established identity): deny —
-//     new attachments arrive via invite-accept flows, never by
-//     re-enrolling the email into another scope.
+// Replay/resume rules (TKT-141 S2 — per TENANT, not per email):
+//   - Established identity in THIS tenant, presented verifier bytes
+//     equal: replay success (the same envelope resumes).
+//   - Established identity in THIS tenant, different bytes: deny
+//     (credential clobber — one identity, one credential).
+//   - Re-run ceremony for the same human in this tenant (a fresh login
+//     identifier, same derived id): equal bytes resume onto the
+//     established identity; different bytes deny, because per-tenant
+//     rotation/recovery is a separate surface (ADR-025:119) and must
+//     not arrive as a silent overwrite of a live credential.
+//   - The same email in ANOTHER tenant: an ordinary fresh success with
+//     a distinct identity. There is no cross-attach deny and no
+//     "established memberships elsewhere" heuristic — that rule
+//     (enrollment.go's old step 6) is exactly what ADR-025:105/:115
+//     reverses and TKT-102 was reopened for.
 //
-// Known residual (reasoned, not fixable here): a revoked-then-
-// re-enrolling email reads as inert (GetMembership collapses
-// revoked→not-found by TKT-052's anti-oracle design), so self-service
-// re-enrollment can re-activate a revoked membership via AssignRole's
-// re-grant rule. Distinguishing revoked from absent through the
-// current MembershipRepository contract would punch a hole in the
-// no-enumeration collapse — so the distinction must arrive via
-// TKT-103's status model, not here. The clobber guard still holds:
-// only the same email's own credential resumes.
+// Known residual (unchanged by S2): enrollment does not prove email
+// ownership (no verification loop until TKT-099), so within a tenant
+// the first ceremony is first-claim. The revoked-vs-absent distinction
+// and per-tenant offboard/erasure (AC5) arrive with TKT-103's status
+// model and S5's re-registration campaign, not here.
 func Enroll(ctx context.Context, deps EnrollmentDeps, req EnrollmentRequest) (*EnrollmentOutcome, error) {
 	now := deps.clock()
 
@@ -833,7 +951,7 @@ func Enroll(ctx context.Context, deps EnrollmentDeps, req EnrollmentRequest) (*E
 	if len(req.Record) == 0 || len(req.Record) > MaxOpaqueRecordBytes {
 		return nil, ErrEnrollmentInvalid
 	}
-	if deps.Users == nil || deps.Members == nil || deps.Records == nil {
+	if deps.Users == nil || deps.TenantIdent == nil {
 		return nil, fmt.Errorf("%w: missing enrollment stores", ErrEnrollmentUnavailable)
 	}
 
@@ -850,15 +968,15 @@ func Enroll(ctx context.Context, deps EnrollmentDeps, req EnrollmentRequest) (*E
 	// ---- TKT-127 dual-write pre-computation. ----
 	// When a BlindIndexer is wired, the HMAC tag is computed FIRST
 	// — before ANY store write — so a Transit failure aborts with
-	// ErrEnrollmentUnavailable while the triple is still untouched
-	// (never a row without its tag: the fail-closed rule). The tag
-	// is threaded into the user fill (step 5b) and the record
-	// write (step 7) below. Plaintext stays the source of truth:
-	// every read below still keys on the normalized email, and a
-	// nil BlindIndex skips tagging entirely (legacy rows,
-	// byte-identical). The input is the already-normalized email —
-	// the same NormalizeEmail fold the backfill CLI uses — so
-	// enrollment tags, backfill tags, and login tags agree.
+	// ErrEnrollmentUnavailable while nothing is written (never a row
+	// without its tag: the fail-closed rule). The tag fills the
+	// ANCHOR row's `email_lookup` (step 5b) — post-ADR-025 the anchor
+	// owns blind-index routing, and NO tenant table carries a tag (a
+	// per-tenant copy of the same HMAC would plant one value in N
+	// schemas: a cross-tenant correlator at rest, ADR-025 §8). The
+	// input is the already-normalized email — the same NormalizeEmail
+	// fold the backfill CLI uses — so enrollment tags, backfill tags,
+	// and login tags agree.
 	var blindTag string
 	if deps.BlindIndex != nil {
 		tag, err := deps.BlindIndex.BlindIndexEmailLookup(ctx, email)
@@ -873,30 +991,20 @@ func Enroll(ctx context.Context, deps EnrollmentDeps, req EnrollmentRequest) (*E
 
 	// ---- 3. Resolve the entry channel. ----
 	var (
-		tid  uuid.UUID
+		ch   TenantChannel
 		role Role
 		ind  *IndependentScope
 		uid  uuid.UUID
 		user *User
 	)
-	needUserFirst := false
+	needAnchorFirst := false
 	switch req.Audience {
 	case AudienceConsumer:
-		slug := strings.TrimSpace(req.AppSlug)
-		if err := validateEnrollmentSlug(slug); err != nil {
+		resolved, err := ResolveTenantChannel(ctx, deps.Tenants, req.AppSlug)
+		if err != nil {
 			return nil, err
 		}
-		if deps.Tenants == nil {
-			return nil, fmt.Errorf("%w: missing tenant directory", ErrEnrollmentUnavailable)
-		}
-		resolved, err := deps.Tenants.ResolveTenant(ctx, slug)
-		if err != nil {
-			if errors.Is(err, ErrEnrollmentDenied) {
-				return nil, ErrEnrollmentDenied
-			}
-			return nil, fmt.Errorf("%w: %v", ErrEnrollmentUnavailable, err)
-		}
-		tid, role = resolved, RoleConsumer
+		ch, role = resolved, RoleConsumer
 		// A token on the consumer path is IGNORED, never consumed:
 		// burning a capability on the wrong path would destroy its
 		// real use. The token stays valid for the provider path.
@@ -907,69 +1015,57 @@ func Enroll(ctx context.Context, deps EnrollmentDeps, req EnrollmentRequest) (*E
 		if strings.TrimSpace(req.InviteToken) == "" {
 			return nil, ErrEnrollmentDenied
 		}
-		needUserFirst = true
+		// The org path is a TENANT channel too: the invite lives in
+		// that tenant's `invitations` table and the role comes from
+		// that row, so the channel must resolve before the consume.
+		resolved, err := ResolveTenantChannel(ctx, deps.Tenants, req.AppSlug)
+		if err != nil {
+			return nil, err
+		}
+		ch = resolved
 	case AudienceIndependent:
 		// Self-serve only: a token presented on this path is
 		// IGNORED, never consumed (same wrong-path rule as the
 		// consumer path — the capability stays valid for its real
-		// tenant-attach use). The user row is still needed first:
-		// the deterministic per-user scope derives from the uid,
-		// so it must exist before scope derivation below.
-		needUserFirst = true
+		// tenant-attach use). The ANCHOR row is still needed first:
+		// the deterministic per-human scope derives from the anchor
+		// id, so it must exist before scope derivation below.
+		needAnchorFirst = true
 	}
-	// Provider paths need the uid before consuming the token (org)
-	// or deriving the deterministic scope (independent).
-	if needUserFirst {
+	if needAnchorFirst {
 		u, _, err := deps.Users.GetOrCreateUser(ctx, email)
 		if err != nil {
 			return nil, mapEnrollmentStoreError(err)
 		}
 		uid, user = u.ID, &u
-	}
-
-	switch req.Audience {
-	case AudienceOrgProvider:
-		if deps.Invites == nil {
-			return nil, fmt.Errorf("%w: missing invite directory", ErrEnrollmentUnavailable)
-		}
-		ent, err := deps.Invites.ConsumeInvite(ctx, req.InviteToken, email, uid, now)
-		if err != nil {
-			if errors.Is(err, ErrEnrollmentDenied) {
-				return nil, ErrEnrollmentDenied
-			}
-			return nil, fmt.Errorf("%w: %v", ErrEnrollmentUnavailable, err)
-		}
-		if ent.TenantID == uuid.Nil {
-			return nil, ErrEnrollmentDenied
-		}
-		if !ent.Role.IsValid() || ent.Role.IsB1Platform() {
-			// Defense in depth: invite rows must never mint B1 or
-			// unknown roles through enrollment (issuance allowlists
-			// exclude them; the unit re-checks at the attach point).
-			return nil, ErrEnrollmentDenied
-		}
-		tid, role = ent.TenantID, ent.Role
-	case AudienceIndependent:
-		// Self-serve only: the deterministic per-user scope below.
 		// Regulated vs unregulated is vertical policy (TKT-103) —
-		// enrollment lands every Independent in the same `ind_`
-		// scope discipline.
-		sc := scopeForUser(uid)
+		// enrollment lands every Independent in the same `ind_` scope
+		// discipline. The scope IS this path's tenant channel: its
+		// schema is `ind_<providerID>` (rbac-rls.md §3.4).
+		sc := scopeForAnchor(uid)
 		ind = &sc
-		tid, role = sc.ScopeID, RoleIndependent
+		ch = TenantChannel{Slug: sc.SchemaName, TenantID: sc.ScopeID, Schema: sc.SchemaName}
+		role = RoleIndependent
 	}
 
 	// ---- 4. Approval seam (TKT-103 hook; active-only today). ----
-	st, err := deps.hook().InitialState(ctx, tid, role)
-	if err != nil {
-		return nil, fmt.Errorf("%w: status hook: %v", ErrEnrollmentUnavailable, err)
-	}
-	if !st.Active {
-		return nil, ErrEnrollmentPendingApproval
+	// The org path's role is unknown until its invite row is read, so
+	// the seam is consulted here for the consumer and independent
+	// paths; the accept (step 7) re-checks the same hook for the org
+	// path with the invite's role — the only place that path learns
+	// it.
+	if req.Audience != AudienceOrgProvider {
+		st, err := deps.hook().InitialState(ctx, ch.TenantID, role)
+		if err != nil {
+			return nil, fmt.Errorf("%w: status hook: %v", ErrEnrollmentUnavailable, err)
+		}
+		if !st.Active {
+			return nil, ErrEnrollmentPendingApproval
+		}
 	}
 
-	// ---- 5. User row (consumer path creates here — after channel
-	// resolution, so unknown-slug denials write nothing). ----
+	// ---- 5. Anchor row (consumer/org paths create here — AFTER
+	// channel resolution, so unknown-slug denials write nothing). ----
 	created := false
 	if user == nil {
 		u, wasCreated, err := deps.Users.GetOrCreateUser(ctx, email)
@@ -979,15 +1075,14 @@ func Enroll(ctx context.Context, deps EnrollmentDeps, req EnrollmentRequest) (*E
 		uid, user, created = u.ID, &u, wasCreated
 	}
 
-	// ---- 5b. TKT-127 dual-write tag fill. ----
-	// Single convergence point for both creation branches above:
-	// the users row exists here (fresh or resumed), so the tag
-	// fill is idempotent — a crash between creation and fill
-	// heals on retry (existing row → fill), or via the
-	// idempotent backfill CLI. A missing UserLookupWriter
-	// capability or a fill error fails closed Unavailable (loud):
-	// dual-write is all-or-nothing per enrollment, never a
-	// silent plaintext-only row while the flag is on.
+	// ---- 5b. TKT-127 dual-write tag fill (ANCHOR only). ----
+	// Single convergence point for both creation branches above: the
+	// anchor row exists here (fresh or resumed), so the tag fill is
+	// idempotent — a crash between creation and fill heals on retry
+	// (existing row → fill), or via the idempotent backfill CLI. A
+	// missing UserLookupWriter capability or a fill error fails closed
+	// Unavailable (loud): the anchor is the routing key, and a routing
+	// key without its tag is a row nobody can look up.
 	if blindTag != "" {
 		writer, ok := deps.Users.(UserLookupWriter)
 		if !ok {
@@ -1026,80 +1121,136 @@ func Enroll(ctx context.Context, deps EnrollmentDeps, req EnrollmentRequest) (*E
 		}
 	}
 
-	// ---- 6. Membership reconciliation. ----
-	if _, err := deps.Members.GetMembership(ctx, uid, tid, role); err != nil {
-		if !errors.Is(err, ErrMembershipNotFound) {
-			return nil, fmt.Errorf("%w: %v", ErrEnrollmentUnavailable, err)
-		}
-		// No active (tid, role) row: fresh attach or inert heal —
-		// but never a new attachment for an established identity.
-		ms, err := deps.Members.GetMemberships(ctx, uid)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrEnrollmentUnavailable, err)
-		}
-		established := false
-		for _, m := range ms {
-			if m.IsActive() {
-				established = true
-				break
-			}
-		}
-		if established {
-			return nil, ErrEnrollmentDenied
-		}
-		if err := deps.Members.AssignRole(ctx, uid, tid, role); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrEnrollmentUnavailable, err)
-		}
+	// ---- 6/7. The tenant ceremony. ----
+	// The tenant-local id is DERIVED from (anchor id, channel) so a
+	// retry converges and one human holds exactly one identity per
+	// tenant; the login identifier is FRESH per ceremony so two
+	// tenancies of the same human share nothing at all (ADR-025:29,
+	// :67 — verifier rows are populated only by fresh per-tenant
+	// ceremonies).
+	tenantUserID, err := DeriveTenantUserID(uid, ch)
+	if err != nil {
+		return nil, err
 	}
-	// else: active row present — replay/resume; the record step decides.
+	loginID, err := NewTenantLoginID()
+	if err != nil {
+		return nil, fmt.Errorf("%w: mint tenant login id: %v", ErrEnrollmentUnavailable, err)
+	}
+	ceremony := TenantEnrollment{
+		Channel:    ch,
+		UserID:     tenantUserID,
+		LoginID:    loginID,
+		Role:       role,
+		Record:     append([]byte(nil), req.Record...),
+		BoundEmail: email,
+	}
 
-	// ---- 7. OPAQUE record, keyed by the HMAC blind index (TKT-127
-	// architecture: opaque_records.sub holds the blinded index, not
-	// plaintext email) and bound to the resolved tid — never nil-tenant
-	// (the TKT-101 closure: every servable record carries the scope
-	// login will gate on). ----
-	sub := email
-	if blindTag != "" {
-		sub = blindTag
+	var (
+		ident  TenantIdentity
+		madeIt bool
+	)
+	if req.Audience == AudienceOrgProvider {
+		// The tenant-bound INVITE ACCEPT is the org path's ceremony:
+		// it validates the token in this tenant's invitations table,
+		// takes the role from that row (never from the request), and
+		// consumes the capability — one store call, one transaction
+		// (ADR-025:112; TKT-050 invite-only).
+		ident, err = deps.TenantIdent.AcceptTenantInvitation(ctx, ch, strings.TrimSpace(req.InviteToken), ceremony, now)
+		if err != nil {
+			return nil, mapTenantCeremonyError(err)
+		}
+	} else {
+		st, hookErr := deps.hook().InitialState(ctx, ch.TenantID, role)
+		if hookErr != nil {
+			return nil, fmt.Errorf("%w: status hook: %v", ErrEnrollmentUnavailable, hookErr)
+		}
+		if !st.Active {
+			return nil, ErrEnrollmentPendingApproval
+		}
+		ident, madeIt, err = deps.TenantIdent.EnsureIdentity(ctx, ceremony)
+		if err != nil {
+			return nil, mapTenantCeremonyError(err)
+		}
 	}
-	existing, err := deps.Records.GetRecord(ctx, sub)
-	switch {
-	case err == nil:
-		if subtle.ConstantTimeCompare(existing.Record, req.Record) != 1 {
-			// Established triple, different bytes: clobber attempt
-			// (or a forked envelope) — deny, keep the original.
-			return nil, ErrEnrollmentDenied
-		}
-	case errors.Is(err, ErrRecordNotFound):
-		rec := OpaqueRecord{Sub: sub, TenantID: &tid, Record: append([]byte(nil), req.Record...)}
-		if blindTag != "" {
-			// TKT-127 dual-write: bind the login-time resolution
-			// FK at write time. The uid is already in hand —
-			// no extra lookup, no extra failure mode beyond the
-			// record write itself.
-			uidCopy := uid
-			rec.UserID = &uidCopy
-		}
-		if err := deps.Records.PutRecord(ctx, rec); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrEnrollmentUnavailable, err)
-		}
-	default:
-		return nil, fmt.Errorf("%w: %v", ErrEnrollmentUnavailable, err)
+
+	// A ceremony that produced no ACTIVE grant did not enroll anyone.
+	// This is where the old "revoked reads as inert → self-service
+	// re-enrollment re-activates the membership" residual DIES: the
+	// ceremony converges onto the established identity without
+	// re-granting, so an offboarded human cannot walk back in through
+	// the signup form. Re-entry is an admin grant or a fresh invite
+	// (TKT-103's status model / S5's re-registration campaign own
+	// those). The denial is the generic one, so it reveals nothing
+	// about whether an identity exists.
+	activeRole, roleErr := requireActiveIdentity(ident)
+	if roleErr != nil {
+		return nil, roleErr
 	}
 
 	out := &EnrollmentOutcome{
 		UserID:           uid,
+		TenantUserID:     ident.UserID,
+		LoginID:          ident.LoginID,
+		Channel:          ch,
 		Email:            email,
-		TenantID:         tid,
-		Role:             role,
+		TenantID:         ch.TenantID,
+		Role:             activeRole,
 		MembershipStatus: MembershipStatusActive,
 		Independent:      ind,
-		Created:          created,
+		Created:          madeIt || created,
 	}
 	if req.IdempotencyKey != "" && deps.Idempotency != nil {
 		_ = deps.Idempotency.Save(ctx, enrollmentIdemOp, req.IdempotencyKey, out)
 	}
 	return out, nil
+}
+
+// requireActiveIdentity is the "did this ceremony enroll anyone?"
+// gate, and it is also where the outcome's role comes from: the STORED
+// role, never the request's expectation (TKT-102's "roles never from the
+// client" rule, now enforced by reading the stored answer back).
+//
+// An identity with no active grant denies generically. That covers the
+// offboarded case (revoked membership → converged ceremony with no
+// grant → deny, so a signup form cannot undo an offboard) and a store
+// that recorded no role at all (a misconfiguration, surfaced as a
+// denial rather than an outcome that claims authority nobody granted).
+func requireActiveIdentity(ident TenantIdentity) (Role, error) {
+	if len(ident.Roles) == 0 {
+		return "", ErrEnrollmentDenied
+	}
+	return ident.Roles[0], nil
+}
+
+// mapTenantCeremonyError maps the tenant ceremony's failures onto the
+// unit's vocabulary: a denial stays the single generic denial (so an
+// invite failure, a credential conflict and an established identity in
+// another tenant are indistinguishable on the wire); a REQUEST
+// violation stays invalid; everything else — including a lookup
+// failure — is an outage (fail-closed, never a denial). Mirrors
+// mapEnrollmentStoreError for the anchor directory.
+func mapTenantCeremonyError(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, ErrEnrollmentDenied):
+		return ErrEnrollmentDenied
+	case errors.Is(err, ErrEnrollmentInvalid):
+		return err
+	case errors.Is(err, ErrNoTenantChannel):
+		return fmt.Errorf("%w: %v", ErrEnrollmentUnavailable, err)
+	case errors.Is(err, ErrInvitationNotFound),
+		errors.Is(err, ErrInvitationExpired),
+		errors.Is(err, ErrInvitationAlreadyAccepted),
+		errors.Is(err, ErrInvalidRole):
+		// Every invite-shape failure collapses onto the one generic
+		// denial: a probe must not learn whether a token exists, was
+		// expired, or was already spent (TKT-102's no-enumeration rule,
+		// unchanged by the move to tenant tables).
+		return ErrEnrollmentDenied
+	default:
+		return fmt.Errorf("%w: %v", ErrEnrollmentUnavailable, err)
+	}
 }
 
 // mapEnrollmentStoreError maps UserDirectory failures onto the unit's

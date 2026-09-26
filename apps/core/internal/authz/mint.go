@@ -444,28 +444,57 @@ var (
 )
 
 // DeriveTenancy derives (tenant_id, roles) server-side from the
-// validated assertion sub plus a membership lookup (Repair R3). It
-// takes ONLY the sub — there is no tenant/roles input to copy from,
-// which is what makes "NEVER copied from the assertion" structural
-// rather than conventional.
+// validated subject plus a membership lookup, under the regime the
+// request actually carries.
 //
-// Subject shape (TKT-100): the sub is EITHER a platform UUID
-// (parsed directly) OR an email identity (resolved to the platform
+// TWO REGIMES, DISPATCHED BY THE RESOLVED CHANNEL (TKT-141 S2,
+// ADR-025:47/:108). The channel arrives on the context (see
+// tenant_channel.go), resolved by the entry layer from the client's
+// routing hint BEFORE this call, so tenancy is never client-presented:
+//
+//   - CHANNEL PRESENT → the C-side / B2 tenant-channel regime. The
+//     presented subject is the tenant-LOCAL login identifier, and the
+//     answer comes from that tenant's `ident` + `memberships` tables
+//     through the TenantIdentityStore capability. No global table is
+//     read, and there is no fallback if the tenant does not know the
+//     identifier: a miss is ErrNoTenancy, indistinguishable from a
+//     wrong credential (ADR-025:35). This is what makes TenantA's door
+//     reveal nothing about TenantB.
+//   - CHANNEL ABSENT → the shared regime: B1/ops (shared identity by
+//     directive, mints no tenant) and the legacy single-scope rows S5
+//     splits. This is the BARE-LOGIN LANDING decided 2026-09-27: a
+//     channel-less credential never authenticates a tenancy by
+//     inference. The human lands on the channel picker; only a resolved
+//     channel reaches the C-side path.
+//
+// The lexicographically-smallest-tenant pick is GONE (it lived at the
+// old mint.go:508-520). A pick is only meaningful when one identity
+// holds N memberships — the shared model ADR-025 reverses — and under
+// per-tenant identity a C-side human can never accumulate a second
+// membership (her second tenancy is a separate identity in a separate
+// schema), so the multi-scope case can only be a legacy shared row.
+// Serving one of its scopes would re-create the shared cross-tenant
+// session ADR-025:104 rejects; and the deny must be UNIFORM, because a
+// deny/succeed differential keyed on "this subject holds ≥2 tenancies"
+// is itself the linkage signal. Exactly one active membership still
+// serves that scope: one membership cannot span tenants, and a
+// per-tenant enrollment never adds a membership to the shared row, so
+// the deny cannot flip when the same human joins a second tenant.
+//
+// Subject shape (TKT-100, shared regime): the sub is EITHER a platform
+// UUID (parsed directly) OR an email identity (resolved to the platform
 // UUID through MembershipRepository.LookupUserIDByEmail under the
-// NormalizeEmail rule). Unknown emails deny with ErrNoTenancy —
-// the dummy path, indistinguishable from an unknown UUID subject.
-// The minted token always carries the resolved UUID, never the raw
-// email (see MintForAssertion).
-//
-// Rules: B1 platform admins (via IsB1Admin) mint with no tenant_id
-// and the single B1 role. Otherwise the active memberships select
-// the tenant deterministically (lexicographically smallest tenant
-// UUID) with its roles sorted; no memberships (or a lookup error)
-// denies. A nil repository denies — the exchange endpoint requires a
-// repo by construction.
+// NormalizeEmail rule). Unknown emails deny with ErrNoTenancy — the
+// dummy path, indistinguishable from an unknown UUID subject. The minted
+// token always carries the resolved UUID, never the raw email (see
+// MintForAssertion). On the channel path the sub is byte-exact: a
+// tenant-local identifier carries no "@", so no email fold can reach it.
 func DeriveTenancy(ctx context.Context, sub string, repo MembershipRepository) (string, []string, error) {
 	if sub == "" {
 		return "", nil, fmt.Errorf("%w: missing sub", ErrNoTenancy)
+	}
+	if ch, ok := TenantChannelFrom(ctx); ok {
+		return deriveTenancyInChannel(ctx, sub, ch, repo)
 	}
 	uid, err := resolveSubjectUID(ctx, sub, repo)
 	if err != nil {
@@ -474,11 +503,65 @@ func DeriveTenancy(ctx context.Context, sub string, repo MembershipRepository) (
 	return deriveTenancyForUID(ctx, uid, repo)
 }
 
-// deriveTenancyForUID is the UUID-keyed tenancy core shared by
-// DeriveTenancy (sub in) and MintForAssertion (resolved UID in
-// hand): B1 check, membership read, deterministic tenant pick. It
-// takes a UUID so the email→UUID resolution happens exactly once
-// per exchange, not once per layer.
+// deriveTenancyInChannel is the C-side / B2 tenant-channel core: the
+// presented tenant-local identifier resolves to an identity AND its
+// roles inside ONE tenant, using that tenant's tables only.
+//
+// The store is a narrow OPTIONAL capability (the pii.go pattern), not
+// a widened MembershipRepository: widening the shared read contract
+// would couple every future repository implementation to tenant
+// identity. A repository without the capability fails closed
+// (ErrTenancyUnavailable) — it never falls back to the shared path,
+// because a channel miss that consults shared rows answers "does this
+// human exist elsewhere", and two stores holding one identity is the
+// dual-authority class ADR-025:111 bans.
+func deriveTenancyInChannel(ctx context.Context, sub string, ch TenantChannel, repo MembershipRepository) (string, []string, error) {
+	store, ok := repo.(TenantIdentityStore)
+	if !ok || store == nil {
+		return "", nil, fmt.Errorf("%w: repository lacks tenant-channel identity lookup", ErrTenancyUnavailable)
+	}
+	if len(sub) > MaxSubLen {
+		// Shape is public knowledge (mirrors ResolveRecord's step 1),
+		// so rejecting it leaks nothing.
+		return "", nil, fmt.Errorf("%w: sub is too long", ErrNoTenancy)
+	}
+	ident, err := store.LookupIdentity(ctx, ch, sub)
+	switch {
+	case err == nil:
+		// Resolved inside this tenant — continue below.
+	case errors.Is(err, ErrTenantIdentityNotFound):
+		// Unknown HERE. The dummy path: the denial is the same shape
+		// as an unknown subject, a wrong credential, or an identity
+		// that lives in another tenant, so TenantA's door discloses
+		// nothing about TenantB.
+		return "", nil, fmt.Errorf("%w: no tenant identity in channel", ErrNoTenancy)
+	case errors.Is(err, ErrNoTenantChannel):
+		return "", nil, fmt.Errorf("%w: %v", ErrTenancyUnavailable, err)
+	default:
+		return "", nil, fmt.Errorf("%w: %v", ErrTenancyUnavailable, err)
+	}
+	if len(ident.Roles) == 0 {
+		// An identity with no active grant has no tenancy to mint —
+		// the shared-regime rule for a membership-less subject.
+		return "", nil, fmt.Errorf("%w: tenant identity carries no active role", ErrNoTenancy)
+	}
+	return ch.TenantID.String(), ident.SortedRoleStrings(), nil
+}
+
+// deriveTenancyForUID is the UUID-keyed SHARED-regime tenancy core
+// (channel-less requests: B1/ops + the legacy single-scope rows S5
+// splits): B1 check, membership read, and the ambiguity deny. It takes
+// a UUID so the email→UUID resolution happens exactly once per
+// exchange, not once per layer.
+//
+// NO PICK. Zero active memberships denies; exactly one serves that
+// scope; two or more denies with the SAME generic error (see
+// DeriveTenancy's reasoning — a pick would re-create the shared
+// cross-tenant session, and a count-dependent outcome would be the
+// linkage signal).
+//
+// A nil repository denies — the exchange endpoint requires a repo by
+// construction.
 func deriveTenancyForUID(ctx context.Context, uid uuid.UUID, repo MembershipRepository) (string, []string, error) {
 	if repo == nil {
 		return "", nil, ErrTenancyUnavailable
@@ -502,16 +585,31 @@ func deriveTenancyForUID(ctx context.Context, uid uuid.UUID, repo MembershipRepo
 		t := m.TenantID.String()
 		byTenant[t] = append(byTenant[t], m.Role)
 	}
-	if len(byTenant) == 0 {
+	switch len(byTenant) {
+	case 0:
+		return "", nil, ErrNoTenancy
+	case 1:
+		// The single scope: no choice is being made, so nothing about
+		// any other tenancy is disclosed.
+	default:
+		// Ambiguous shared identity: deny, and with the SAME message a
+		// membership-less subject gets. The message is deliberately not
+		// more specific: a handler that branched on (or logged with) a
+		// count-dependent string would turn the denial into the
+		// "this subject holds ≥2 tenancies" signal ADR-025:35 forbids.
+		// Operators recover the cause from the store; the audience gets
+		// one indistinguishable denial.
+		//
+		// The legacy multi-scope population is split per (person,
+		// tenant) by S5 (fresh `sub`s, re-registration campaign — never
+		// a data move), and the TKT-070 switcher is rewritten in S6.
 		return "", nil, ErrNoTenancy
 	}
-	tenants := make([]string, 0, len(byTenant))
-	for t := range byTenant {
-		tenants = append(tenants, t)
+	chosen := ""
+	roles := []Role(nil)
+	for t, rs := range byTenant {
+		chosen, roles = t, rs
 	}
-	sort.Strings(tenants)
-	chosen := tenants[0]
-	roles := byTenant[chosen]
 	sort.Slice(roles, func(i, j int) bool { return roles[i] < roles[j] })
 	out := make([]string, len(roles))
 	for i, r := range roles {

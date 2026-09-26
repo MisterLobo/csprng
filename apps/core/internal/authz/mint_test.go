@@ -390,9 +390,24 @@ func TestDeriveTenancyB1HasNoTenant(t *testing.T) {
 	}
 }
 
-// TestDeriveTenancyDeterministicAcrossTenants pins the multi-tenant
-// rule: the lexicographically smallest tenant wins, roles sorted.
-func TestDeriveTenancyDeterministicAcrossTenants(t *testing.T) {
+// TestDeriveTenancySharedIdentityAmbiguityDenies is TKT-141 S2's
+// REWRITTEN determinism test. It replaces the old
+// "lexicographically smallest tenant wins" pin, because that rule
+// authenticated a tenancy with NO tenant context — the shared-session
+// model ADR-025:104 removes. The new contract, asserted here:
+//
+//   - a shared identity spanning TWO or more scopes denies (no pick, and
+//     no tenancy named in the error);
+//   - the denial is the SAME shape as a membership-less subject's, so a
+//     probe cannot tell "spans several" from "has none" — a
+//     count-dependent outcome would itself be the linkage signal
+//     ADR-025:35 forbids;
+//   - the single-scope case still serves (a legacy/B1 row, and what
+//     S5's split leaves behind): one membership cannot span tenants.
+//
+// The channeled counterpart lives in
+// TestDeriveTenancyInChannelResolvesThatTenantOnly.
+func TestDeriveTenancySharedIdentityAmbiguityDenies(t *testing.T) {
 	ctx := context.Background()
 	user := uuid.New()
 	tenantA := uuid.New()
@@ -400,20 +415,135 @@ func TestDeriveTenancyDeterministicAcrossTenants(t *testing.T) {
 	if tenantB.String() < tenantA.String() {
 		tenantA, tenantB = tenantB, tenantA
 	}
-	repo := NewInMemoryMembershipRepository()
-	seedMembership(t, repo, user, tenantB, RoleConsumer)
-	seedMembership(t, repo, user, tenantA, RoleOrgAdmin)
+	multi := NewInMemoryMembershipRepository()
+	seedMembership(t, multi, user, tenantB, RoleConsumer)
+	seedMembership(t, multi, user, tenantA, RoleOrgAdmin)
 
-	tenant, roles, err := DeriveTenancy(ctx, user.String(), repo)
+	tenant, roles, err := DeriveTenancy(ctx, user.String(), multi)
+	if !errors.Is(err, ErrNoTenancy) {
+		t.Fatalf("multi-scope shared identity: want ErrNoTenancy, got tenant=%q roles=%v err=%v", tenant, roles, err)
+	}
+	if tenant != "" || roles != nil {
+		t.Errorf("denial leaked a tenancy: tenant=%q roles=%v", tenant, roles)
+	}
+	if strings.Contains(err.Error(), tenantA.String()) || strings.Contains(err.Error(), tenantB.String()) {
+		t.Errorf("denial names a tenant: %q", err)
+	}
+
+	// Indistinguishable from a subject with no memberships at all.
+	single := NewInMemoryMembershipRepository()
+	_, _, noMemberErr := DeriveTenancy(ctx, user.String(), single)
+	if noMemberErr == nil || noMemberErr.Error() != err.Error() {
+		t.Errorf("multi-scope denial differs from no-membership denial: %q vs %q", err, noMemberErr)
+	}
+
+	// Single scope still serves — the ambiguity rule is about CHOICE,
+	// not about the legacy population S5 splits.
+	one := NewInMemoryMembershipRepository()
+	seedMembership(t, one, user, tenantA, RoleOrgAdmin)
+	seedMembership(t, one, user, tenantA, RoleProvider)
+	gotTenant, gotRoles, err := DeriveTenancy(ctx, user.String(), one)
 	if err != nil {
-		t.Fatalf("DeriveTenancy: %v", err)
+		t.Fatalf("single-scope shared identity: %v", err)
 	}
-	if tenant != tenantA.String() {
-		t.Errorf("tenant_id = %q, want smallest %q", tenant, tenantA.String())
+	if gotTenant != tenantA.String() {
+		t.Errorf("tenant_id = %q, want the only scope %q", gotTenant, tenantA)
 	}
-	if len(roles) != 1 || roles[0] != string(RoleOrgAdmin) {
-		t.Errorf("roles = %v, want OrgAdmin only (tenant A scope)", roles)
+	if len(gotRoles) != 2 || gotRoles[0] != string(RoleOrgAdmin) || gotRoles[1] != string(RoleProvider) {
+		t.Errorf("roles = %v, want the scope's roles sorted", gotRoles)
 	}
+}
+
+// TestDeriveTenancyInChannelResolvesThatTenantOnly is the C-side / B2
+// tenant-channel counterpart (ADR-025:47/:108). It pins:
+//   - the channel resolves the tenancy from the TENANT tables;
+//   - the same human's identifier in ANOTHER tenant is unknown there
+//     (ErrNoTenancy, indistinguishable from a wrong credential) —
+//     TenantA's door reveals nothing about TenantB;
+//   - no channel at all denies, even for a subject that exists in two
+//     tenants: a bare global login is a routing step, never an
+//     authentication step (the 2026-09-27 bare-login decision).
+func TestDeriveTenancyInChannelResolvesThatTenantOnly(t *testing.T) {
+	ctx := context.Background()
+	repo := NewInMemoryMembershipRepository()
+	store := NewInMemoryTenantIdentityStore()
+	repo.TenantIdent = store
+
+	tenantA := uuid.New()
+	tenantB := uuid.New()
+	chA := TenantChannel{Slug: "tenant-a", TenantID: tenantA, Schema: ChannelSchemaName("tenant-a")}
+	chB := TenantChannel{Slug: "tenant-b", TenantID: tenantB, Schema: ChannelSchemaName("tenant-b")}
+
+	// The same human, two tenants, two distinct identifiers.
+	aliceA := NewTenantLoginIDMust(t)
+	aliceB := NewTenantLoginIDMust(t)
+	store.SeedIdentity(chA, aliceA, uuid.New(), []byte("record-a"), RoleConsumer)
+	store.SeedIdentity(chB, aliceB, uuid.New(), []byte("record-b"), RoleConsumer)
+
+	// TenantA's door serves TenantA.
+	gotTenant, gotRoles, err := DeriveTenancy(WithTenantChannel(ctx, chA), aliceA, repo)
+	if err != nil {
+		t.Fatalf("channel A derive: %v", err)
+	}
+	if gotTenant != tenantA.String() || len(gotRoles) != 1 || gotRoles[0] != string(RoleConsumer) {
+		t.Errorf("channel A = (%q,%v), want (%q,[c.consumer])", gotTenant, gotRoles, tenantA)
+	}
+
+	// TenantB's door does NOT know TenantA's identifier, and the denial
+	// says nothing about TenantB either.
+	_, _, errAinB := DeriveTenancy(WithTenantChannel(ctx, chB), aliceA, repo)
+	if !errors.Is(errAinB, ErrNoTenancy) {
+		t.Fatalf("TenantA identifier at TenantB's door: want ErrNoTenancy, got %v", errAinB)
+	}
+	if strings.Contains(errAinB.Error(), tenantB.String()) || strings.Contains(errAinB.Error(), tenantA.String()) {
+		t.Errorf("cross-tenant denial names a tenant: %q", errAinB)
+	}
+	// …and it is byte-identical to the denial for an identifier nobody
+	// has ever heard of (no "exists elsewhere" signal).
+	_, _, errGhost := DeriveTenancy(WithTenantChannel(ctx, chB), "never-issued-identifier", repo)
+	if errGhost == nil || errGhost.Error() != errAinB.Error() {
+		t.Errorf("cross-tenant denial differs from unknown-identifier denial: %q vs %q", errAinB, errGhost)
+	}
+
+	// Bare global login: no channel, both tenants known to the human →
+	// deny. The human lands on the channel picker instead.
+	//
+	// The comparison is at the SENTINEL level (the repo's no-oracle
+	// contract — see TestUnknownEmailDenialIndistinguishable), not on
+	// the message: the existing TKT-100 email-vs-UUID subject branches
+	// carry different log-side detail, and what must not vary is the
+	// TYPE and the minted outcome.
+	bareTenant, bareRoles, errBare := DeriveTenancy(ctx, aliceA, repo)
+	if !errors.Is(errBare, ErrNoTenancy) || errors.Is(errBare, ErrTenancyUnavailable) {
+		t.Errorf("bare global login must deny generically, got tenant=%q roles=%v err=%v", bareTenant, bareRoles, errBare)
+	}
+	if bareTenant != "" || bareRoles != nil {
+		t.Errorf("bare login minted something: tenant=%q roles=%v", bareTenant, bareRoles)
+	}
+	_, _, errBareShared := DeriveTenancy(ctx, uuid.New().String(), repo)
+	for name, err := range map[string]error{"two-tenant-subject": errBare, "unknown-subject": errBareShared} {
+		if !errors.Is(err, ErrNoTenancy) {
+			t.Errorf("%s: want ErrNoTenancy, got %v", name, err)
+		}
+		if errors.Is(err, ErrTenancyUnavailable) || errors.Is(err, ErrInvalidAssertion) {
+			t.Errorf("%s: denial must not read as outage/malformed, got %v", name, err)
+		}
+		if err.Error() == "" {
+			t.Errorf("%s: denial must carry a log-side message", name)
+		}
+	}
+}
+
+// NewTenantLoginIDMust is the test helper for a fresh tenant-local login
+// identifier (the production entry point returns an error instead of
+// panicking).
+func NewTenantLoginIDMust(t *testing.T) string {
+	t.Helper()
+	id, err := NewTenantLoginID()
+	if err != nil {
+		t.Fatalf("NewTenantLoginID: %v", err)
+	}
+	return id
 }
 
 // TestDeriveTenancyDenies covers every deny path: nil repo, unknown

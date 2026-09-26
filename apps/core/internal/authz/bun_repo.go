@@ -80,6 +80,22 @@ import (
 type BunMembershipRepository struct {
 	DB         *bun.DB
 	BlindIndex BlindIndexer
+	// TenantIdent is the OPTIONAL tenant-channel identity capability
+	// (TKT-141 S2). The channeled exchange path (mint.go's
+	// deriveTenancyInChannel) type-asserts the repository to
+	// TenantIdentityStore, so the production repository implements that
+	// seam by delegation and the wiring sets this field. A nil delegate
+	// fails the channel path CLOSED (ErrTenancyUnavailable) — it never
+	// falls back to the shared path, because a channel miss that
+	// consults shared rows answers "does this human exist elsewhere"
+	// and two stores holding one identity is the dual-authority class
+	// ADR-025:111 bans.
+	//
+	// The shared methods below are untouched: they serve the B1/ops +
+	// legacy single-scope regime (ADR-025:112's "shared-row creation
+	// only for B1/ops"), which is a DIFFERENT regime from the
+	// tenant-channel one, not a fallback for it.
+	TenantIdent TenantIdentityStore
 }
 
 // NewBunMembershipRepository returns a repository that runs its
@@ -99,6 +115,47 @@ func NewBunMembershipRepository(db *bun.DB) *BunMembershipRepository {
 // interface will fail the build here, not at runtime in the
 // first handler that consumes the repo.
 var _ MembershipRepository = (*BunMembershipRepository)(nil)
+
+// Compile-time conformance: the repository also carries the optional
+// tenant-channel identity capability (TKT-141 S2), so the exchange path
+// holds ONE repo object across both regimes.
+var _ TenantIdentityStore = (*BunMembershipRepository)(nil)
+
+// LookupIdentity delegates the tenant-channel identity lookup to the
+// injected tenant store. A nil delegate fails closed (loud), mirroring
+// the pii.go capability precedent: a missing capability is
+// misconfiguration, never a reason to fall back to the shared store.
+func (r *BunMembershipRepository) LookupIdentity(ctx context.Context, ch TenantChannel, loginID string) (TenantIdentity, error) {
+	if r == nil || r.TenantIdent == nil {
+		return TenantIdentity{}, fmt.Errorf("%w: repository has no tenant identity store", ErrTenancyUnavailable)
+	}
+	return r.TenantIdent.LookupIdentity(ctx, ch, loginID)
+}
+
+// EnsureIdentity delegates the tenant ceremony (see
+// TenantIdentityStore.EnsureIdentity).
+func (r *BunMembershipRepository) EnsureIdentity(ctx context.Context, req TenantEnrollment) (TenantIdentity, bool, error) {
+	if r == nil || r.TenantIdent == nil {
+		return TenantIdentity{}, false, fmt.Errorf("%w: repository has no tenant identity store", ErrTenancyUnavailable)
+	}
+	return r.TenantIdent.EnsureIdentity(ctx, req)
+}
+
+// AcceptTenantInvitation delegates the tenant-bound accept branch.
+func (r *BunMembershipRepository) AcceptTenantInvitation(ctx context.Context, ch TenantChannel, token string, req TenantEnrollment, now time.Time) (TenantIdentity, error) {
+	if r == nil || r.TenantIdent == nil {
+		return TenantIdentity{}, fmt.Errorf("%w: repository has no tenant identity store", ErrTenancyUnavailable)
+	}
+	return r.TenantIdent.AcceptTenantInvitation(ctx, ch, token, req, now)
+}
+
+// AcceptPendingAdminInvite delegates the B1 first-admin accept branch.
+func (r *BunMembershipRepository) AcceptPendingAdminInvite(ctx context.Context, ch TenantChannel, token string, req TenantEnrollment, now time.Time) (TenantIdentity, error) {
+	if r == nil || r.TenantIdent == nil {
+		return TenantIdentity{}, fmt.Errorf("%w: repository has no tenant identity store", ErrTenancyUnavailable)
+	}
+	return r.TenantIdent.AcceptPendingAdminInvite(ctx, ch, token, req, now)
+}
 
 // SQL fragments. These are intentionally package-level constants
 // rather than method-local strings so the tests can diff them
@@ -618,6 +675,20 @@ func (r *BunMembershipRepository) CreateInvitation(ctx context.Context, inv Invi
 // and surfaces ErrInvitationAlreadyAccepted (the membership
 // row is NOT created twice — the SELECT FOR UPDATE row lock
 // means a concurrent accept is serialised).
+//
+// TKT-141 S2 — THIS IS THE SHARED-REGIME BRANCH ONLY. Per ADR-025:112
+// ("shared-row creation only for B1/ops"), this method is the
+// audience branch for invitations that DO create shared identity rows:
+// the B1/ops door (B1 bootstrap and the `admin b1 grant` CLI mint
+// shared identities) plus the legacy public.invitations rows S5
+// splits. It is NOT the path for C-side or B2 tenant identities:
+// those go through the tenant-bound / B1-pending branches on
+// TenantIdentityStore (tenant_identity_bun.go) driven by AcceptInvite,
+// which write tenant.users / tenant.ident / tenant.memberships and
+// never a shared membership. Routing a tenant invite through this
+// method would create a shared grant — the exact cross-tenant
+// correlatable row ADR-025:29/:105 removes — so the two are kept
+// separate instead of being distinguished by a flag.
 func (r *BunMembershipRepository) AcceptInvitation(ctx context.Context, token string, acceptingUserID uuid.UUID) (TenantMembership, error) {
 	if r == nil || r.DB == nil {
 		return TenantMembership{}, fmt.Errorf("authz: BunMembershipRepository has no *bun.DB")
