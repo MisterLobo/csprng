@@ -5,7 +5,7 @@
 - **Status:** in-progress
 - **Responsible agent:** security (DRI, acceptor)
 - **Contributors:** backend-dev (gates + the guard fix); backend-qa (static analysis per the QA gate); backend-testing (executes AND records the mutation checks + the part-1 gate run — dev writes pins, testing runs, no self-verification; SHA-recording owner, confirming to TKT-192's owner)
-- **Part-1 status:** not-landed — ticket-level Status stays ≤ in-progress until part 2 lands; do NOT mark done before S3b lands.
+- **Part-1 status:** landed `f4375e4` + 2026-09-27 — ticket-level Status stays ≤ in-progress until part 2 lands; do NOT mark done before S3b lands.
 - **Created:** 2026-09-27
 - **Linked sessions:** `docs/sessions/2026-09-27.md`
 - **Refs:** TKT-141 (Slice S3c — decomposed from TKT-141's S3 on 2026-09-27). It executes the
@@ -166,11 +166,11 @@ Ticket-level `done` requires all 12 AC boxes; part-1 completion = five part-1 bo
 
 ### Part 1 — the guards (MUST land before S3b's demotion)
 
-- [ ] `TestBunTenantStoreCannotReachTheSharedWriters` (extended) asserts by reflection that `*BunTenantIdentityStore` implements neither `OpaqueRecordStore` nor `UserIDRecordStore` and holds no field of either type; each pin names the seam it wraps; the F12 field loop checks `f.Type.Implements(iface)` alongside type equality (still unit-scope), so mutation-checked — adding a field of either type (including a concrete-typed field) or a method of either type to the tenant store fails this test.
-- [ ] `records.go`'s B1 arm gates the B1 serve on `rec.TenantID == nil` (exact edit `if isB1 {` → `if isB1 && rec.TenantID == nil {` at `records.go:332-333`), matching `pii.go:220-231`; the existing B1 nil-tenant serve is unchanged and re-pinned.
-- [ ] Mutation check recorded in Verification as a per-pin mutation table (mutation applied → expected failing test → rest-green log): removing the new guard fails the new pin while the rest (`go test ./internal/authz/ -count=1`) stays green.
-- [ ] Part-1 gate: `gofmt -l` clean on every touched file; `go vet ./internal/authz/...` clean (touched packages); `go test ./internal/authz/ -count=1` green; `internal/authz` package-total coverage ≥60% and not lower than the 77.8% package total the pre-S3 hardening round left (not an `./internal/...` aggregate — `internal/server` is infeasible while its build fails). Full `go vet ./...` pristine is deferred until TKT-195 B1 is green — this gates measurement, not ordering vs S3b. The part-1 commit SHA is recorded in TKT-192's Verification (it is that ticket's precondition).
-- [ ] No read/demotion, erasure or census change is in the part-1 diff: `git diff` shows no `public.opaque_records` write path altered (the guard narrows the B1 branch; it does not add or remove one).
+- [x] `TestBunTenantStoreCannotReachTheSharedWriters` (extended) asserts by reflection that `*BunTenantIdentityStore` implements neither `OpaqueRecordStore` nor `UserIDRecordStore` and holds no field of either type; each pin names the seam it wraps; the F12 field loop checks `f.Type.Implements(iface)` alongside type equality (still unit-scope), so mutation-checked — adding a field of either type (including a concrete-typed field) or a method of either type to the tenant store fails this test.
+- [x] `records.go`'s B1 arm gates the B1 serve on `rec.TenantID == nil` (exact edit `if isB1 {` → `if isB1 && rec.TenantID == nil {` at `records.go:332-333`), matching `pii.go:220-231`; the existing B1 nil-tenant serve is unchanged and re-pinned.
+- [x] Mutation check recorded in Verification as a per-pin mutation table (mutation applied → expected failing test → rest-green log): removing the new guard fails the new pin while the rest (`go test ./internal/authz/ -count=1`) stays green.
+- [x] Part-1 gate: `gofmt -l` clean on every touched file; `go vet ./internal/authz/...` clean (touched packages); `go test ./internal/authz/ -count=1` green; `internal/authz` package-total coverage ≥60% and not lower than the 77.8% package total the pre-S3 hardening round left (not an `./internal/...` aggregate — `internal/server` is infeasible while its build fails). Full `go vet ./...` pristine is deferred until TKT-195 B1 is green — this gates measurement, not ordering vs S3b. The part-1 commit SHA is recorded in TKT-192's Verification (it is that ticket's precondition).
+- [x] No read/demotion, erasure or census change is in the part-1 diff: `git diff` shows no `public.opaque_records` write path altered (the guard narrows the B1 branch; it does not add or remove one).
 
 ### Part 2 — the regime negatives (lands with or immediately after S3b)
 
@@ -184,8 +184,18 @@ Ticket-level `done` requires all 12 AC boxes; part-1 completion = five part-1 bo
 
 ## Verification
 
-<Not started — this ticket is `open`. The mutation checks above are the bar; their evidence
-goes here when run.>
+Part-1 landed 2026-09-27. Code commit `f4375e4` (`fix(authz): gate B1 serve on nil-tenant
+rows + extend F12 to record stores`, exactly 3 files: `records.go`, `records_test.go`,
+`tenant_identity_bun_test.go`); ticket commit `a3818a3`. Gate (backend-testing, from
+`apps/core`): `gofmt -l` empty; `go test ./internal/authz/ -count=1` green — 318 PASS /
+0 FAIL / 0 SKIP; `internal/authz` package total 78.1% (≥60% floor, ≥77.8% no-regression
+floor); scoped `go vet ./internal/authz/...` exit 0 (backend-qa, independently re-verified).
+Mutation table (each applied → tested → reverted, tree restored): guard reverted → only
+`TestResolveRecordB1NeverServesTenantBoundRow` fails (317 rest green); `GetRecord`+`PutRecord`
+added to tenant store → only F12 fails (method arm); concrete `RecStore *BunOpaqueRecordRepository`
+field added → only F12 fails (`Implements` arm, both seams fire). Security DRI: ACCEPT
+conditional on the atomic 3-file landing (only that set covered). Part-2 evidence goes here
+when run — part-2 NOT started (needs S3b landed).
 
 ## Risks / open questions
 
