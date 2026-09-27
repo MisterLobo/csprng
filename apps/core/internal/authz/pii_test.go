@@ -329,11 +329,21 @@ func seedSharedRegimeBlindTriple(t *testing.T, h *enrollHarness, email string, r
 }
 
 func TestResolveRecordBlindIndexHappyPath(t *testing.T) {
+	// AC-172/AC-174, blind-index arm (switch ON): demotion serve-shape.
+	// A non-B1 subject resolving through the blind index to a
+	// TENANT-MATCHED shared row is served found=false
+	// indistinguishably — the C-side/B2 arm is retired (deleted), so
+	// the switched path serves the operator row only.
+	//
+	// (Pre-demotion this test pinned the non-B1 switched serve; the
+	// demotion re-points it to the dummy shape. The anti-vacuity
+	// control — B1 still served on this arm — is
+	// TestResolveRecordBlindIndexB1ServesNilTenantRow below.)
 	h := newEnrollHarness()
 	_, _ = h.seedTenant("acme")
 	email := "login@example.com"
 	record := testRecordBytes("login")
-	_, tid, _ := seedSharedRegimeBlindTriple(t, h, email, record)
+	_, _, _ = seedSharedRegimeBlindTriple(t, h, email, record)
 
 	// Wrap the repo so ANY plaintext-email read fails the test:
 	// the switched path must match without reading PII.
@@ -342,19 +352,52 @@ func TestResolveRecordBlindIndexHappyPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveRecordBlindIndex: %v", err)
 	}
-	if !res.Found || res.Outcome != RecordFound {
-		t.Fatalf("switched resolve not servable: Found=%v Outcome=%q", res.Found, res.Outcome)
+	if res.Found || res.Outcome != RecordNotFound || res.IsB1 || res.Tenant != "" || res.Record != nil {
+		t.Errorf("demoted switched resolve: want dummy shape, got Found=%v Outcome=%q IsB1=%v Tenant=%q Record=%x",
+			res.Found, res.Outcome, res.IsB1, res.Tenant, res.Record)
+	}
+	// Mixed-case login resolves identically (fold parity on the miss).
+	res2, err := ResolveRecordBlindIndex(h.ctx, "LOGIN@example.com", &fakeBlindIndexer{}, h.store, repo)
+	if err != nil {
+		t.Fatalf("ResolveRecordBlindIndex mixed-case: %v", err)
+	}
+	if res2.Found || res2.Outcome != RecordNotFound {
+		t.Errorf("mixed-case demoted login must miss: Found=%v Outcome=%q", res2.Found, res2.Outcome)
+	}
+}
+
+func TestResolveRecordBlindIndexB1ServesNilTenantRow(t *testing.T) {
+	// AC-172/AC-174, blind-index arm (switch ON): the B1 nil-tenant
+	// positive control. The operator arm is RETAINED — a B1 subject
+	// still serves its `tenant_id IS NULL` row through the blind
+	// index — so a green "always refuses" suite is impossible.
+	h := newEnrollHarness()
+	_, _ = h.seedTenant("acme")
+	uid := uuid.New()
+	email := "operator@example.com"
+	tag := fakeTag(email)
+	h.repo.SeedB1Admin(B1Admin{UserID: uid})
+	h.repo.SeedUser(User{ID: uid, Email: NormalizeEmail(email)})
+	h.repo.SeedUserLookup(uid, tag)
+	record := testRecordBytes("b1-blind")
+	uidCopy := uid
+	if err := h.store.PutRecord(h.ctx, OpaqueRecord{Sub: tag, TenantID: nil, UserID: &uidCopy, Record: record}); err != nil {
+		t.Fatalf("PutRecord: %v", err)
+	}
+
+	repo := &noPlaintextRepo{InMemoryMembershipRepository: h.repo, t: t}
+	res, err := ResolveRecordBlindIndex(h.ctx, email, &fakeBlindIndexer{}, h.store, repo)
+	if err != nil {
+		t.Fatalf("ResolveRecordBlindIndex: %v", err)
+	}
+	if !res.Found || res.Outcome != RecordFound || !res.IsB1 {
+		t.Fatalf("B1 switched resolve not servable: Found=%v Outcome=%q IsB1=%v", res.Found, res.Outcome, res.IsB1)
 	}
 	if string(res.Record) != string(record) {
 		t.Errorf("record bytes mismatch")
 	}
-	if res.Tenant != tid.String() {
-		t.Errorf("tenant %q, want %q", res.Tenant, tid)
-	}
-	// Mixed-case login resolves identically (fold parity).
-	res2, err := ResolveRecordBlindIndex(h.ctx, "LOGIN@example.com", &fakeBlindIndexer{}, h.store, repo)
-	if err != nil || !res2.Found {
-		t.Errorf("mixed-case switched login must serve: %v Found=%v", err, res2.Found)
+	if res.Tenant != "" {
+		t.Errorf("B1 Tenant=%q, want empty", res.Tenant)
 	}
 }
 

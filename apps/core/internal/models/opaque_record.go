@@ -54,6 +54,10 @@ import (
 //     switch resolves HMAC(email) → user_id → memberships → tenant
 //     without touching plaintext email, querying this column instead
 //     of sub.
+//     DEMOTION (TKT-141 S3b, rulings 1–3): `public.opaque_records` serves operator/B1 verifiers only; C-side reads `tenant_{id}.ident`.
+//     A `tenant_id IS NOT NULL` row is a legacy
+//     frozen row — no writer, no reader, `user_id IS NULL` after the
+//     demotion erasure — and no channeled request reads this table.
 //   - record     : BYTEA NOT NULL — the opaque OPAQUE record bytes.
 //     Opaque to Core: Core stores + serves, never interprets PAKE
 //     interiors (no parsing, no logging, no field ever read).

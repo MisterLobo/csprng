@@ -121,6 +121,12 @@ var _ MembershipRepository = (*BunMembershipRepository)(nil)
 // holds ONE repo object across both regimes.
 var _ TenantIdentityStore = (*BunMembershipRepository)(nil)
 
+// Compile-time conformance: the repository also carries the S3b
+// channel-scoped verifier-read capability, so the resolve path holds
+// ONE repo object across both regimes (same delegation shape as
+// TenantIdentityStore above).
+var _ TenantVerifierReader = (*BunMembershipRepository)(nil)
+
 // LookupIdentity delegates the tenant-channel identity lookup to the
 // injected tenant store. A nil delegate fails closed (loud), mirroring
 // the pii.go capability precedent: a missing capability is
@@ -155,6 +161,22 @@ func (r *BunMembershipRepository) AcceptPendingAdminInvite(ctx context.Context, 
 		return TenantIdentity{}, fmt.Errorf("%w: repository has no tenant identity store", ErrTenancyUnavailable)
 	}
 	return r.TenantIdent.AcceptPendingAdminInvite(ctx, ch, token, req, now)
+}
+
+// GetTenantVerifier delegates the channel-scoped verifier read
+// (TKT-141 S3b) to the injected tenant store. A nil delegate fails
+// closed (loud) — see the TenantIdent field comment for the
+// no-fallback rule, which applies unchanged: the channeled read must
+// never consult the shared rows above.
+func (r *BunMembershipRepository) GetTenantVerifier(ctx context.Context, ch TenantChannel, loginID string) ([]byte, error) {
+	if r == nil || r.TenantIdent == nil {
+		return nil, fmt.Errorf("%w: repository has no tenant verifier store", ErrTenancyUnavailable)
+	}
+	reader, ok := r.TenantIdent.(TenantVerifierReader)
+	if !ok || reader == nil {
+		return nil, fmt.Errorf("%w: tenant identity store lacks the verifier read", ErrTenancyUnavailable)
+	}
+	return reader.GetTenantVerifier(ctx, ch, loginID)
 }
 
 // SQL fragments. These are intentionally package-level constants

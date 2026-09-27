@@ -261,6 +261,16 @@ type RecordResolution struct {
 //
 // Steps (every well-formed request runs ALL of them, so
 // known/unknown-sub timing matches by construction):
+//  0. Channel branch (TKT-141 S3b): a resolved TenantChannel on ctx
+//     short-circuits everything below. The verifier comes from the
+//     channel's OWN tenant `ident` table through the narrow optional
+//     TenantVerifierReader capability (keyed by that tenant's own
+//     sub, fresh ceremonies only), and tenancy comes from
+//     DeriveTenancy's channel path. The shared OpaqueRecordStore is
+//     NEVER touched on this branch — not consulted, not fallen back
+//     to, not even required non-nil — and the legacy path below holds
+//     no tenant-store reference, so no request reads both stores
+//     (dual-read forbidden, ADR-025:111).
 //  1. Shape-check sub (empty/overlong → ErrInvalidSub, fail-fast:
 //     the shape is public, no oracle).
 //  2. store.GetRecord(lookupKey) — may miss (ErrRecordNotFound).
@@ -280,9 +290,13 @@ type RecordResolution struct {
 //     email subs resolve via the users-table lookup
 //     (NormalizeEmail rule); unknown emails deny here, which is
 //     what makes them indistinguishable from unknown.
-//  4. Tenant gate: B1 serves regardless of the row's tenant
-//     column; non-B1 requires row.tenant_id == derived tenant
-//     (stale record after tenant migration fails closed).
+//  4. Tenant gate (DEMOTED, TKT-141 S3b, rulings 1–2):
+//     `public.opaque_records` serves operator/B1 verifiers only.
+//     ONLY the B1 nil-tenant row is servable from this table
+//     (isB1 positively established AND rec.TenantID == nil — the
+//     part-1 guard); a non-B1 subject is NEVER served here, even for
+//     a tenant-matched row — C-side reads `tenant_{id}.ident` (step
+//     0). Stale or tenant-bound rows fail closed to found=false.
 //
 // found=true iff the row exists AND tenancy resolves AND the
 // tenant gate passes. Store/repo FAILURES (not misses) return
@@ -299,6 +313,9 @@ func ResolveRecord(ctx context.Context, sub string, store OpaqueRecordStore, rep
 	start := time.Now()
 	if sub == "" || len(sub) > MaxSubLen {
 		return nil, ErrInvalidSub
+	}
+	if ch, ok := TenantChannelFrom(ctx); ok {
+		return resolveRecordInChannel(ctx, start, ch, sub, repo)
 	}
 	if store == nil {
 		return nil, ErrRecordStoreUnavailable
@@ -331,9 +348,6 @@ func ResolveRecord(ctx context.Context, sub string, store OpaqueRecordStore, rep
 	if recHit && tenOK {
 		if isB1 && rec.TenantID == nil {
 			found = true
-		} else if rec.TenantID != nil && rec.TenantID.String() == tenantID {
-			found = true
-			tenant = tenantID
 		}
 	}
 
@@ -361,6 +375,83 @@ func ResolveRecord(ctx context.Context, sub string, store OpaqueRecordStore, rep
 	if found {
 		out.Outcome = RecordFound
 		out.Record = append([]byte(nil), rec.Record...)
+	}
+	return out, nil
+}
+
+// resolveRecordInChannel is the S3b channel-scoped verifier read: the
+// presented tenant-local login identifier resolves to its verifier
+// bytes from the channel's OWN tenant `ident` table, served iff the
+// same identifier carries a live tenancy in that channel.
+//
+// BOTH lookups always execute (verifier read, then DeriveTenancy's
+// channel path), so a verifier without a grant and an unknown
+// identifier cost the same sequence and collapse onto the same dummy
+// shape (found=false, no bytes, no tenant, F2 oracle-uniformity). A
+// repository without the TenantVerifierReader capability, a store
+// failure, or a tenancy-lookup failure returns
+// ErrRecordStoreUnavailable — an outage or a wiring bug must fail
+// closed as UNAVAILABLE, never masquerade as unknown-sub and never
+// fall back to the shared table (a channel miss that consults shared
+// rows answers "does this human exist elsewhere" — ADR-025:35 — and
+// two stores holding one verifier is the dual authority ADR-025:111
+// bans).
+//
+// The channeled tenancy is never B1: B1/operator requests carry no
+// channel, and the tenant ceremonies refuse B1 roles — so IsB1 is
+// always false here, and the served tenant is always the channel's.
+func resolveRecordInChannel(ctx context.Context, start time.Time, ch TenantChannel, sub string, repo MembershipRepository) (*RecordResolution, error) {
+	reader, ok := repo.(TenantVerifierReader)
+	if !ok || reader == nil {
+		return nil, fmt.Errorf("%w: repository lacks the tenant verifier read", ErrRecordStoreUnavailable)
+	}
+	verifier, verifierErr := reader.GetTenantVerifier(ctx, ch, sub)
+	if verifierErr != nil && !errors.Is(verifierErr, ErrTenantIdentityNotFound) {
+		return nil, fmt.Errorf("%w: %v", ErrRecordStoreUnavailable, verifierErr)
+	}
+	verifierHit := verifierErr == nil
+
+	tenantID, _, tenErr := DeriveTenancy(ctx, sub, repo)
+	tenOK := false
+	switch {
+	case tenErr == nil:
+		tenOK = true
+	case errors.Is(tenErr, ErrNoTenancy):
+		// Unknown HERE (including a verifier orphaned from its grant
+		// — a port, a re-wrap, a revoked identity): the dummy path,
+		// indistinguishable from an unknown subject.
+	case errors.Is(tenErr, ErrTenancyUnavailable):
+		return nil, fmt.Errorf("%w: %v", ErrRecordStoreUnavailable, tenErr)
+	default:
+		return nil, fmt.Errorf("%w: %v", ErrRecordStoreUnavailable, tenErr)
+	}
+
+	found := verifierHit && tenOK
+	if !verifierHit {
+		// Dummy path: the same constant-time cost discipline as the
+		// legacy miss, so unknown-identifier timing tracks the serve
+		// path by construction (the compare is against itself —
+		// cost, not a decision).
+		dummy := make([]byte, DummyRecordLen)
+		for i := range dummy {
+			dummy[i] = byte(i * 31)
+		}
+		if subtle.ConstantTimeCompare(dummy, dummy) != 1 {
+			return nil, fmt.Errorf("%w: dummy compare failed", ErrRecordStoreUnavailable)
+		}
+	}
+
+	out := &RecordResolution{
+		Tenant:  "",
+		IsB1:    false,
+		Found:   found,
+		Outcome: RecordNotFound,
+		Elapsed: time.Since(start),
+	}
+	if found {
+		out.Outcome = RecordFound
+		out.Tenant = tenantID
+		out.Record = append([]byte(nil), verifier...)
 	}
 	return out, nil
 }

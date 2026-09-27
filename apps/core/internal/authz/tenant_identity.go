@@ -212,6 +212,41 @@ type TenantIdentityStore interface {
 	AcceptPendingAdminInvite(ctx context.Context, ch TenantChannel, token string, req TenantEnrollment, now time.Time) (TenantIdentity, error)
 }
 
+// TenantVerifierReader is the channel-scoped OPAQUE verifier-read seam
+// (TKT-141 S3b, security DRI rulings 1 of 4 clause (d) + ADR-025:67/:111).
+//
+// A channeled request resolves its verifier from its OWN tenant's
+// `ident` table, keyed by that tenant's own `sub` (the fresh
+// per-ceremony login identifier), for fresh-ceremony rows only. The
+// seam is READ-ONLY and NARROW: one optional method on the tenant
+// store, following the pii.go capability precedent
+// (UserIDRecordStore / BlindIndexUserResolver) — a repository without
+// the capability fails the channeled read LOUD
+// (ErrTenancyUnavailable), never by falling back to the shared
+// `public.opaque_records` table, and a channeled read never touches
+// OpaqueRecordStore in either direction (dual-read forbidden).
+//
+// Freshness is structural, not asserted here: the only writers of
+// tenant `ident` are the ceremonies (EnsureIdentity + the two accept
+// branches), and ADR-025:67 forbids porting, re-wrapping or
+// re-indexing a verifier server-side. A row that arrives without a
+// ceremony-minted grant (a port, a re-wrap, an orphan) carries bytes
+// but no tenancy, so the resolve layer refuses it at the tenancy gate
+// (the TKT-101 orphan rule — orphans re-enroll, never backfill).
+//
+// Misses are ErrTenantIdentityNotFound (callers collapse them onto
+// the dummy path, indistinguishable from an unknown subject); every
+// other error is a storage failure and must fail closed as
+// unavailable, never as a denial. Returned bytes are a copy —
+// callers must never retain or mutate the store's credential-adjacent
+// bytes across the boundary.
+type TenantVerifierReader interface {
+	// GetTenantVerifier returns a copy of the verifier bytes stored
+	// for loginID inside the channel's tenant, or
+	// ErrTenantIdentityNotFound when this tenant holds no such row.
+	GetTenantVerifier(ctx context.Context, ch TenantChannel, loginID string) ([]byte, error)
+}
+
 // TenantInvitationRow is the tenant-scoped invitation row
 // (`tenant.invitations`, ADR-025:69): the email-only pre-identity
 // capability a tenant's own admin issues to the next tenant admin or
@@ -506,6 +541,7 @@ func (s *InMemoryTenantIdentityStore) PendingCount() int {
 // byte-exact on the tenant-local login identifier and confined to the
 // channel's bucket.
 func (s *InMemoryTenantIdentityStore) LookupIdentity(_ context.Context, ch TenantChannel, loginID string) (TenantIdentity, error) {
+
 	if s == nil {
 		return TenantIdentity{}, fmt.Errorf("%w: no tenant identity store", ErrTenancyUnavailable)
 	}
@@ -535,6 +571,36 @@ func (s *InMemoryTenantIdentityStore) LookupIdentity(_ context.Context, ch Tenan
 	out := ident
 	out.Roles = append([]Role(nil), roles...)
 	return out, nil
+}
+
+// GetTenantVerifier implements TenantVerifierReader: the verifier
+// bytes for loginID inside the channel's bucket, copied across the
+// boundary. Byte-exact, channel-confined, grant-agnostic by design:
+// whether the bytes are SERVABLE is the resolve layer's tenancy gate,
+// not this read (a ported row with no ceremony-minted grant is refused
+// there — the TKT-101 orphan rule — so this seam needs no provenance
+// predicate of its own).
+func (s *InMemoryTenantIdentityStore) GetTenantVerifier(_ context.Context, ch TenantChannel, loginID string) ([]byte, error) {
+	if s == nil {
+		return nil, fmt.Errorf("%w: no tenant identity store", ErrTenancyUnavailable)
+	}
+	if ch.IsZero() {
+		return nil, ErrNoTenantChannel
+	}
+	if loginID == "" {
+		return nil, ErrTenantIdentityNotFound
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, ok := s.bySchema[ch.ScopeKey()]
+	if !ok {
+		return nil, ErrTenantIdentityNotFound
+	}
+	rec, ok := b.records[loginID]
+	if !ok {
+		return nil, ErrTenantIdentityNotFound
+	}
+	return append([]byte(nil), rec...), nil
 }
 
 // EnsureIdentity implements TenantIdentityStore: the idempotent
@@ -871,8 +937,10 @@ func (s *InMemoryTenantIdentityStore) CreatePendingAdminInvite(_ context.Context
 	return inv, nil
 }
 
-// Compile-time conformance: the hermetic store satisfies both S2 seams.
+// Compile-time conformance: the hermetic store satisfies both S2 seams
+// plus the S3b channel-scoped verifier-read seam.
 var (
 	_ TenantIdentityStore     = (*InMemoryTenantIdentityStore)(nil)
 	_ PendingAdminInviteStore = (*InMemoryTenantIdentityStore)(nil)
+	_ TenantVerifierReader    = (*InMemoryTenantIdentityStore)(nil)
 )

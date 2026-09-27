@@ -420,6 +420,25 @@ func (r *InMemoryMembershipRepository) AcceptPendingAdminInvite(ctx context.Cont
 	return r.TenantIdent.AcceptPendingAdminInvite(ctx, ch, token, req, now)
 }
 
+// GetTenantVerifier delegates the channel-scoped verifier read
+// (TKT-141 S3b) to the injected tenant store. A nil delegate fails
+// closed (loud), mirroring the TenantIdentityStore precedent above: a
+// missing capability is misconfiguration, never a reason to fall back
+// to the shared store. The delegate is reached through the narrow
+// TenantVerifierReader assertion (the pii.go optional-capability
+// pattern) so a future TenantIdentityStore implementation without the
+// read seam fails here rather than serving the wrong regime.
+func (r *InMemoryMembershipRepository) GetTenantVerifier(ctx context.Context, ch TenantChannel, loginID string) ([]byte, error) {
+	if r == nil || r.TenantIdent == nil {
+		return nil, fmt.Errorf("%w: repository has no tenant verifier store", ErrTenancyUnavailable)
+	}
+	reader, ok := r.TenantIdent.(TenantVerifierReader)
+	if !ok || reader == nil {
+		return nil, fmt.Errorf("%w: tenant identity store lacks the verifier read", ErrTenancyUnavailable)
+	}
+	return reader.GetTenantVerifier(ctx, ch, loginID)
+}
+
 // membershipKey is the composite (user, tenant, role) used to
 // index memberships in the in-memory repo. Stringified via
 // fmt.Sprintf so the map is a normal Go map (uuid.UUID alone

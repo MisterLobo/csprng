@@ -39,27 +39,13 @@ func seedRecordRepo(t *testing.T) (*InMemoryOpaqueRecordStore, *InMemoryMembersh
 
 // ---------------------------------------------------------------------
 // ResolveRecord: found / dummy / fail-closed
-// ---------------------------------------------------------------------
-
-func TestResolveRecordFound(t *testing.T) {
-	store, repo, sub, tenant, record := seedRecordRepo(t)
-	res, err := ResolveRecord(context.Background(), sub, store, repo)
-	if err != nil {
-		t.Fatalf("ResolveRecord: %v", err)
-	}
-	if !res.Found || res.Outcome != RecordFound {
-		t.Errorf("Found=%v Outcome=%q, want true/found", res.Found, res.Outcome)
-	}
-	if string(res.Record) != string(record) {
-		t.Errorf("record bytes mismatch")
-	}
-	if res.Tenant != tenant.String() {
-		t.Errorf("Tenant=%q, want %q (repo-derived)", res.Tenant, tenant)
-	}
-	if res.IsB1 {
-		t.Errorf("IsB1=true for a tenant-scoped record")
-	}
-}
+//
+// NOTE (TKT-141 S3b demotion): the pre-demotion non-B1 tenant-matched
+// serve lived here as TestResolveRecordFound. It is re-pointed as
+// TestResolveRecordDemotedNonB1TenantMatchedDummy in
+// channel_verifier_read_test.go (found=false — `public.opaque_records`
+// serves operator/B1 verifiers only); the B1 positive control below
+// stays as the anti-vacuity half.
 
 func TestResolveRecordUnknownSubDummy(t *testing.T) {
 	store, repo, _, _, _ := seedRecordRepo(t)
@@ -332,6 +318,23 @@ func (f *failingRecordStore) PutRecord(_ context.Context, _ OpaqueRecord) error 
 // No-enumeration timing equality (A-narrow evidence)
 // ---------------------------------------------------------------------
 
+// seedB1ServedRepo seeds the post-demotion servable shape: a B1
+// platform admin whose nil-tenant (operator) row resolves Found — the
+// only shape ResolveRecord still serves from the shared table
+// (TKT-141 S3b demotion).
+func seedB1ServedRepo(t *testing.T) (*InMemoryOpaqueRecordStore, *InMemoryMembershipRepository, string) {
+	t.Helper()
+	ctx := context.Background()
+	user := uuid.New()
+	repo := NewInMemoryMembershipRepository()
+	repo.SeedB1Admin(B1Admin{UserID: user})
+	store := NewInMemoryOpaqueRecordStore()
+	if err := store.PutRecord(ctx, OpaqueRecord{Sub: user.String(), TenantID: nil, Record: []byte("b1-record-bytes-fixture")}); err != nil {
+		t.Fatalf("PutRecord: %v", err)
+	}
+	return store, repo, user.String()
+}
+
 // TestResolveRecordNoEnumerationTiming asserts the unknown-sub
 // path costs ≈ the known-sub path: both run store.Get +
 // DeriveTenancy, and the miss runs the constant-time dummy
@@ -341,8 +344,11 @@ func (f *failingRecordStore) PutRecord(_ context.Context, _ OpaqueRecord) error 
 // structural argument (identical lookup sequence) carries the
 // discipline claim. Production measurement on live Postgres is a
 // follow-up (see TKT-070 Decision log).
+//
+// S3b note: the known-sub half is the B1 operator row — the only
+// shape still servable from the shared table post-demotion.
 func TestResolveRecordNoEnumerationTiming(t *testing.T) {
-	store, repo, sub, _, _ := seedRecordRepo(t)
+	store, repo, sub := seedB1ServedRepo(t)
 	unknown := uuid.New().String()
 	ctx := context.Background()
 	const runs = 50
@@ -389,8 +395,10 @@ func TestResolveRecordNoEnumerationTiming(t *testing.T) {
 // the Core-side resolve is orders of magnitude inside any sane
 // login budget (seconds), with production measurement on live
 // Postgres as follow-up.
+//
+// S3b note: measured on the B1 operator row (the servable shape).
 func TestResolveRecordLatencyBudget(t *testing.T) {
-	store, repo, sub, _, _ := seedRecordRepo(t)
+	store, repo, sub := seedB1ServedRepo(t)
 	ctx := context.Background()
 	const runs = 200
 	var total time.Duration

@@ -222,6 +222,7 @@ func NewBunTenantIdentityStore(db *bun.DB, openTenant TenantDBOpener) *BunTenant
 var (
 	_ TenantIdentityStore     = (*BunTenantIdentityStore)(nil)
 	_ PendingAdminInviteStore = (*BunTenantIdentityStore)(nil)
+	_ TenantVerifierReader    = (*BunTenantIdentityStore)(nil)
 )
 
 func (s *BunTenantIdentityStore) clock() time.Time {
@@ -250,6 +251,36 @@ func (s *BunTenantIdentityStore) withTenantHandle(ctx context.Context, ch Tenant
 	}
 	defer func() { _ = handle.Close() }()
 	return fn(handle)
+}
+
+// GetTenantVerifier implements TenantVerifierReader: the verifier
+// bytes for loginID inside the channel's tenant `ident` table, read
+// through withTenantHandle on ch.Schema (so the schema IS the
+// boundary — no tenant_id predicate, no shared table), copied across
+// the boundary. Byte-exact: a tenant-local `sub` carries no "@", so
+// no email fold applies. A miss is ErrTenantIdentityNotFound (the
+// resolve layer's dummy path); any other failure is
+// ErrTenancyUnavailable (fail closed, never a denial).
+func (s *BunTenantIdentityStore) GetTenantVerifier(ctx context.Context, ch TenantChannel, loginID string) ([]byte, error) {
+	if loginID == "" {
+		return nil, ErrTenantIdentityNotFound
+	}
+	var record []byte
+	err := s.withTenantHandle(ctx, ch, func(handle *bun.DB) error {
+		var row models.TenantIdent
+		if err := handle.NewRaw(selectTenantIdentBySubSQL, loginID).Scan(ctx, &row); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrTenantIdentityNotFound
+			}
+			return fmt.Errorf("%w: tenant verifier lookup: %v", ErrTenancyUnavailable, err)
+		}
+		record = append([]byte(nil), row.Record...)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return record, nil
 }
 
 // LookupIdentity implements TenantIdentityStore: the presented

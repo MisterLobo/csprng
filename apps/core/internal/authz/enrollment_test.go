@@ -629,6 +629,14 @@ func TestLookupKeyDiscriminator(t *testing.T) {
 
 // @-free opaque subs keep byte-exact lookup (zero behavior change for
 // non-email identifier shapes).
+//
+// S3b note: post-demotion a non-B1 subject is never served from the
+// shared table, so both cases below resolve found=false — the exact
+// case by the demotion, the folded case by the key miss. The
+// byte-exactness property itself is pinned by TestLookupKeyDiscriminator
+// (the pure discriminator); what this test retains is that the two
+// shapes stay DISTINGUISHABLE ONLY by key (both dummy-shaped, neither
+// an error, neither served).
 func TestResolveRecordAtFreeSubStaysByteExact(t *testing.T) {
 	ctx := context.Background()
 	uid := uuid.New()
@@ -643,8 +651,8 @@ func TestResolveRecordAtFreeSubStaysByteExact(t *testing.T) {
 	if err := store.PutRecord(ctx, OpaqueRecord{Sub: "CamelCaseNoAt", TenantID: &tenant, Record: record}); err != nil {
 		t.Fatalf("PutRecord: %v", err)
 	}
-	if res, err := ResolveRecord(ctx, "CamelCaseNoAt", store, repo); err != nil || !res.Found {
-		t.Errorf("exact-case @-free lookup: Found=%v err=%v, want found", res.Found, err)
+	if res, err := ResolveRecord(ctx, "CamelCaseNoAt", store, repo); err != nil || res.Found {
+		t.Errorf("exact-case @-free lookup post-demotion: Found=%v err=%v, want dummy", res.Found, err)
 	}
 	if res, err := ResolveRecord(ctx, "camelcasenoat", store, repo); err != nil || res.Found {
 		t.Errorf("folded @-free lookup: Found=%v err=%v, want dummy", res.Found, err)

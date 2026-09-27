@@ -104,12 +104,17 @@ type BlindIndexUserResolver interface {
 	LookupUserIDByBlindIndex(ctx context.Context, tag string) (uuid.UUID, error)
 }
 
-// UserIDRecordStore serves verifier records by the TKT-127
-// user_id FK instead of by sub. Returns every row bound to uid
+// UserIDRecordStore serves OPERATOR verifier records by the TKT-127
+// user_id FK instead of by sub. Operator scope (TKT-141 S3b demotion): `public.opaque_records` serves operator/B1 verifiers only; C-side reads `tenant_{id}.ident`.
+// Returns every row bound to uid
 // (one user may hold records in several scopes — consumer plus
 // independent); the resolve gate picks the tenant-matching one.
 // Empty slice on miss (callers take the dummy path); any error
 // is a storage failure (fail-closed, never "unknown user").
+//
+// SCOPE: the C-side/B2 arm that consumed these rows is RETIRED (the
+// non-B1 serve below is deleted) — the remaining consumer is the B1
+// operator arm, which serves the tenant-less row only.
 type UserIDRecordStore interface {
 	GetRecordsByUserID(ctx context.Context, uid uuid.UUID) ([]OpaqueRecord, error)
 }
@@ -134,13 +139,15 @@ type UserIDRecordStore interface {
 //     error → Unavailable.
 //  6. Tenancy derives from uid directly (the same deterministic
 //     deriveTenancyForUID the legacy path uses post-resolution —
-//     one tenant pick, B1 check included), and the tenant gate
-//     mirrors legacy exactly: B1 serves the tenant-less row;
-//     non-B1 requires row.tenant_id == derived tenant (stale
-//     record after tenant migration fails closed to found=false).
+//     one tenant pick, B1 check included), and the tenant gate is
+//     the DEMOTED one (TKT-141 S3b): B1 serves the tenant-less row;
+//     non-B1 is never served from this table (the C-side/B2 arm is
+//     retired — C-side reads `tenant_{id}.ident`), so a tenant-bound
+//     row fails closed to found=false even on a tenant match.
 //
 // found=true iff the tag resolves AND tenancy resolves AND the
-// gate passes. Timing discipline mirrors legacy: the miss path
+// gate passes — which, post-demotion, only a B1 subject can satisfy
+// on this path. Timing discipline mirrors legacy: the miss path
 // runs the same constant-time dummy compare over DummyRecordLen
 // bytes.
 //
@@ -229,12 +236,13 @@ func ResolveRecordBlindIndex(ctx context.Context, sub string, indexer BlindIndex
 				served = rec.Record
 				break
 			}
-			if rec.TenantID != nil && rec.TenantID.String() == tenantID {
-				found = true
-				tenant = tenantID
-				served = rec.Record
-				break
-			}
+			// DEMOTED (TKT-141 S3b, rulings 1–2): the C-side/B2 arm
+			// is RETIRED — deleted, not left unreachable. A non-B1
+			// subject is never served from this table, even for a
+			// tenant-matched row: `public.opaque_records` serves
+			// operator/B1 verifiers only; C-side reads
+			// `tenant_{id}.ident` (ResolveRecord's channel branch).
+			// Falling through serves the dummy path below.
 		}
 	}
 

@@ -293,25 +293,27 @@ func TestResolveRecordUnknownEmailMatchesUnknownUUID(t *testing.T) {
 }
 
 // TestResolveRecordEmailSubFound proves the record boundary serves
-// the email-keyed record once the identity resolves: the login
-// read path works end-to-end (record fetch + exchange) for
-// form-identified users.
+// found=false for the email-keyed SHARED row once the identity
+// resolves: post-demotion (TKT-141 S3b) a non-B1 subject is never
+// served from `public.opaque_records` — the C-side read is the
+// channel-scoped tenant-`ident` path (see
+// channel_verifier_read_test.go), and the email-keyed shared row is a
+// legacy frozen row, not an authority.
+//
+// (Pre-demotion this test pinned the email-keyed serve; the demotion
+// re-points it to the dummy shape. The servable-shape control is
+// TestResolveRecordB1ServesWithoutTenant in records_test.go.)
 func TestResolveRecordEmailSubFound(t *testing.T) {
 	ctx := context.Background()
-	store, repo, _, tenant, record := seedEmailIdentity(t, "alice@example.com", RoleOrgAdmin)
+	store, repo, _, _, _ := seedEmailIdentity(t, "alice@example.com", RoleOrgAdmin)
 
 	res, err := ResolveRecord(ctx, "alice@example.com", store, repo)
 	if err != nil {
 		t.Fatalf("ResolveRecord: %v", err)
 	}
-	if !res.Found || res.Outcome != RecordFound {
-		t.Errorf("Found=%v Outcome=%q, want true/found", res.Found, res.Outcome)
-	}
-	if string(res.Record) != string(record) {
-		t.Errorf("record bytes mismatch")
-	}
-	if res.Tenant != tenant.String() {
-		t.Errorf("Tenant=%q, want repo-derived %q", res.Tenant, tenant)
+	if res.Found || res.Outcome != RecordNotFound || res.IsB1 || res.Tenant != "" || len(res.Record) != 0 {
+		t.Errorf("want dummy shape (false/not-found/empty), got Found=%v Outcome=%q IsB1=%v Tenant=%q bytes=%d",
+			res.Found, res.Outcome, res.IsB1, res.Tenant, len(res.Record))
 	}
 }
 
