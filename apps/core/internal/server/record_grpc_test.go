@@ -50,6 +50,50 @@ type recordFixture struct {
 	record []byte
 }
 
+// testOperatorRecordFixture is the OPERATOR population: the one shape
+// `public.opaque_records` still serves after the TKT-141 S3b demotion
+// (TKT-192:184) — a positively-established B1 subject holding its
+// `tenant_id IS NULL` verifier row. It is the anti-vacuity POSITIVE
+// every demotion negative in this package is paired with: a suite that
+// only proved "the C-side population is refused" would pass just as
+// happily against a server that served nobody.
+//
+// `tenant` is uuid.Nil on purpose: an operator has no tenancy at all, so
+// the audit label for its serve is `b1` (record_grpc.go), never a tenant
+// id — TestGetRecordAuditFields asserts exactly that.
+func testOperatorRecordFixture(t *testing.T) *recordFixture {
+	t.Helper()
+	ctx := context.Background()
+	operator := uuid.New()
+	repo := authz.NewInMemoryMembershipRepository()
+	repo.SeedB1Admin(authz.B1Admin{UserID: operator})
+	inner := authz.NewInMemoryOpaqueRecordStore()
+	record := []byte("operator-verifier-" + operator.String()[:8])
+	require.NoError(t, inner.PutRecord(ctx, authz.OpaqueRecord{Sub: operator.String(), TenantID: nil, Record: record}))
+	store := &countingRecordStore{InMemoryOpaqueRecordStore: inner}
+	svc := &RecordService{
+		Store:          store,
+		Repo:           repo,
+		GlobalLimiter:  nil,
+		SubLimiter:     nil,
+		PeerAllowlist:  []string{"signal"},
+		AllowPlaintext: false,
+		PeerIdentity:   func(context.Context) string { return "signal" },
+	}
+	return &recordFixture{
+		srv: &RecordGRPCServer{Svc: svc}, store: store, repo: repo,
+		user: operator, tenant: uuid.Nil, record: record,
+	}
+}
+
+// testRecordFixture is the DEMOTED C-side population: a subject with a
+// real tenancy holding a TENANT-BOUND row in the shared table. Since
+// S3b that row is not servable on the channel-less shared path (the
+// C-side/B2 arm of both read arms is retired), so a `found=true` against
+// this fixture would assert the retired behavior. Tests that need a
+// serve use testOperatorRecordFixture; tests that assert refusal,
+// denial, shape or cost keep this one, and it is the population the
+// demotion pins are written against.
 func testRecordFixture(t *testing.T) *recordFixture {
 	t.Helper()
 	ctx := context.Background()
@@ -113,11 +157,22 @@ func fieldString(f zapcore.Field) string {
 // GetRecord: found / dummy / malformed
 // ---------------------------------------------------------------------
 
-func TestGetRecordFound(t *testing.T) {
-	fx := testRecordFixture(t)
+// TestGetRecordFoundServesB1Operator is the surface's POSITIVE control.
+//
+// Re-pinned at the TKT-141 S3b landing (TKT-192). The pre-demotion
+// version served a C-side subject (a tenant member holding a TENANT-BOUND
+// shared row) and asserted `found=true` — which is exactly the behavior
+// the demotion retired, so the assertion could not survive verbatim. The
+// claim it made ("a resolvable record IS served, byte-exact") survives on
+// the one population the shared table still serves: `public.opaque_records`
+// serves operator/B1 verifiers only, so a positively-established operator
+// and its `tenant_id IS NULL` row is the found-path. Renamed, never
+// deleted — the found-pin is still a found-pin.
+func TestGetRecordFoundServesB1Operator(t *testing.T) {
+	fx := testOperatorRecordFixture(t)
 	resp, err := fx.srv.GetRecord(context.Background(), &signalv1.GetRecordRequest{Sub: fx.user.String()})
 	require.NoError(t, err)
-	require.True(t, resp.GetFound())
+	require.True(t, resp.GetFound(), "the operator's tenant-less verifier is still served from the shared table")
 	require.Equal(t, fx.record, resp.GetRecord())
 }
 
@@ -165,13 +220,19 @@ func TestGetRecordPlaintextHatch(t *testing.T) {
 	_, err := fx.srv.GetRecord(context.Background(), &signalv1.GetRecordRequest{Sub: fx.user.String()})
 	require.Equal(t, codes.Unauthenticated, grpcCode(err))
 
-	// Explicit hatch: allowed (dev-only interim).
-	fx2 := testRecordFixture(t)
+	// Explicit hatch: allowed (dev-only interim). Re-pinned at the S3b
+	// landing onto the operator population: "allowed" is only honestly
+	// demonstrated by a request that actually SERVES bytes, and the
+	// pre-demotion fixture's C-side subject is no longer servable from
+	// the shared table at all — so a found=true there would be asserting
+	// the retired arm, not the hatch.
+	fx2 := testOperatorRecordFixture(t)
 	fx2.srv.Svc.PeerIdentity = func(context.Context) string { return "" }
 	fx2.srv.Svc.AllowPlaintext = true
 	resp, err := fx2.srv.GetRecord(context.Background(), &signalv1.GetRecordRequest{Sub: fx2.user.String()})
 	require.NoError(t, err)
-	require.True(t, resp.GetFound())
+	require.True(t, resp.GetFound(), "the dev-only hatch serves the operator's verifier")
+	require.Equal(t, fx2.record, resp.GetRecord(), "…byte-exact, so the hatch is not serving a dummy")
 }
 
 // ---------------------------------------------------------------------
@@ -235,28 +296,72 @@ func TestGetRecordNoCacheHitsStoreEveryCall(t *testing.T) {
 // Audit log shape (fingerprint + tenant + outcome + latency; never bytes)
 // ---------------------------------------------------------------------
 
+// TestGetRecordAuditFields pins the audit shape on BOTH halves of the
+// post-S3b contract, because the demotion changed which of them reports a
+// serve (TKT-192). Before S3b a C-side subject on a tenant-bound row was
+// the `outcome=found` example and carried the derived tenant id; that
+// population is now the refusal, so the two halves are asserted
+// separately rather than one of them being quietly dropped.
 func TestGetRecordAuditFields(t *testing.T) {
-	fx := testRecordFixture(t)
-	logged := observeLogs(t)
-	_, err := fx.srv.GetRecord(context.Background(), &signalv1.GetRecordRequest{Sub: fx.user.String()})
-	require.NoError(t, err)
-	require.Equal(t, 1, logged.Len())
+	// Serve half, on the population the shared table still serves: an
+	// operator. Its tenancy is tenant-LESS by definition, so the audit's
+	// tenant field carries the `b1` label (record_grpc.go:250-256) —
+	// asserted literally so the label can never decay to an empty string
+	// or be mistaken for a tenant id.
+	t.Run("operator serve", func(t *testing.T) {
+		fx := testOperatorRecordFixture(t)
+		logged := observeLogs(t)
+		resp, err := fx.srv.GetRecord(context.Background(), &signalv1.GetRecordRequest{Sub: fx.user.String()})
+		require.NoError(t, err)
+		require.True(t, resp.GetFound(), "the operator is the audit serve half (the positive control)")
+		require.Equal(t, 1, logged.Len())
 
-	entry := logged.All()[0]
-	fields := map[string]zapcore.Field{}
-	for _, f := range entry.Context {
-		fields[f.Key] = f
-	}
-	require.Equal(t, authz.TokenFingerprint(fx.user.String()), fields["sub_fingerprint"].String, "audit carries the sub fingerprint, never the raw sub")
-	require.Equal(t, fx.tenant.String(), fields["tenant"].String, "audit carries the derived tenant")
-	require.Equal(t, "found", fields["outcome"].String)
-	require.Contains(t, fields, "latency_ms", "audit carries the serve latency")
-	require.Equal(t, zapcore.Int64Type, fields["latency_ms"].Type)
+		entry := logged.All()[0]
+		fields := map[string]zapcore.Field{}
+		for _, f := range entry.Context {
+			fields[f.Key] = f
+		}
+		require.Equal(t, authz.TokenFingerprint(fx.user.String()), fields["sub_fingerprint"].String, "audit carries the sub fingerprint, never the raw sub")
+		require.Equal(t, "b1", fields["tenant"].String, "a tenant-less operator serve is labeled b1, never a tenant id")
+		require.Equal(t, "found", fields["outcome"].String)
+		require.Contains(t, fields, "latency_ms", "audit carries the serve latency")
+		require.Equal(t, zapcore.Int64Type, fields["latency_ms"].Type)
 
-	for _, v := range fieldValues(logged) {
-		require.NotContains(t, v, fx.user.String(), "raw sub must never appear in audit fields")
-		require.NotContains(t, v, string(fx.record), "record bytes must never appear in audit fields")
-	}
+		for _, v := range fieldValues(logged) {
+			require.NotContains(t, v, fx.user.String(), "raw sub must never appear in audit fields")
+			require.NotContains(t, v, string(fx.record), "record bytes must never appear in audit fields")
+		}
+	})
+
+	// Demotion half: a C-side subject whose tenant-bound row exists in
+	// the shared table. The audit must record the refusal, and it must
+	// disclose no tenancy — the derived tenant is not surfaced, so this
+	// line is byte-identical to the unknown-sub line below it. That is
+	// the demotion's F2 half: the refusal is indistinguishable in the
+	// telemetry too, not only on the wire.
+	t.Run("demoted C-side read", func(t *testing.T) {
+		fx := testRecordFixture(t)
+		logged := observeLogs(t)
+		resp, err := fx.srv.GetRecord(context.Background(), &signalv1.GetRecordRequest{Sub: fx.user.String()})
+		require.NoError(t, err)
+		require.False(t, resp.GetFound(), "a tenant-bound C-side row is no longer served (S3b demotion)")
+		require.Equal(t, 1, logged.Len())
+
+		fields := map[string]zapcore.Field{}
+		for _, f := range logged.All()[0].Context {
+			fields[f.Key] = f
+		}
+		require.Equal(t, authz.TokenFingerprint(fx.user.String()), fields["sub_fingerprint"].String, "the refusal is still fingerprinted, not anonymous")
+		require.Equal(t, "unknown", fields["tenant"].String, "a demoted C-side read discloses no tenancy, even though one was derived")
+		require.Equal(t, "not-found", fields["outcome"].String)
+		require.Contains(t, fields, "latency_ms", "audit carries the refusal latency too")
+
+		for _, v := range fieldValues(logged) {
+			require.NotContains(t, v, fx.user.String(), "raw sub must never appear in audit fields")
+			require.NotContains(t, v, string(fx.record), "record bytes must never appear in audit fields")
+			require.NotContains(t, v, fx.tenant.String(), "a demoted read must not log the tenant it resolved")
+		}
+	})
 }
 
 func TestGetRecordAuditDummyFields(t *testing.T) {
@@ -280,8 +385,14 @@ func TestGetRecordAuditDummyFields(t *testing.T) {
 // No-enumeration equality at the transport boundary
 // ---------------------------------------------------------------------
 
+// TestGetRecordNoEnumerationEquality compares a SERVE against a MISS, so
+// the population it serves has to be the one the shared table still
+// serves. Re-pinned at the S3b landing onto the operator: pinning it to
+// the demoted C-side subject would have compared the dummy path against
+// the dummy path and measured nothing at all — the vacuous "it always
+// refuses" shape the ticket calls worthless.
 func TestGetRecordNoEnumerationEquality(t *testing.T) {
-	fx := testRecordFixture(t)
+	fx := testOperatorRecordFixture(t)
 	ctx := context.Background()
 	unknown := uuid.New().String()
 	const runs = 30
@@ -292,6 +403,7 @@ func TestGetRecordNoEnumerationEquality(t *testing.T) {
 		knownTotal += time.Since(start)
 		require.NoError(t, err)
 		require.True(t, known.GetFound())
+		require.Equal(t, fx.record, known.GetRecord(), "the known side must be a real serve, not a second dummy")
 
 		start = time.Now()
 		dummy, err := fx.srv.GetRecord(ctx, &signalv1.GetRecordRequest{Sub: unknown})

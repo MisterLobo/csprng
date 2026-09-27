@@ -388,9 +388,34 @@ func TestExchangeAssertionChannelLessIsUnchanged(t *testing.T) {
 		"a channel-less request must not consult the tenant directory at all (no new query, no new failure mode)")
 }
 
-// TestGetRecordChannelLessIsUnchanged is the same equivalence test for
-// the record read, with the record bytes included so "found the same
-// record" is asserted and not merely "did not error".
+// TestGetRecordChannelLessIsUnchanged is the TKT-191 acceptance pin for
+// the record read: an absent/empty/whitespace channel is the CHANNEL-LESS
+// regime, and all three shapes answer identically for every population.
+//
+// SUPERSEDED IN PART — TKT-141 S3b (TKT-192), read this before trusting
+// the name. TKT-191's claim was "the channel-less regime behaves EXACTLY
+// as today". "Today" legitimately moved when `public.opaque_records` was
+// demoted to operator verifiers: the legacy single-scope B2 subject (a
+// tenant member on a TENANT-BOUND row) is no longer served there, so
+// "unchanged" cannot be asserted for the C-side population. What this
+// test asserts now:
+//
+//   - UNCHANGED, and still the load-bearing part: the three channel-less
+//     shapes (absent / empty / whitespace) are byte-identical per
+//     population, and ZERO directory calls are made for any of them.
+//   - UNCHANGED: the operator/B1 population is still served its
+//     tenant-less verifier — the positive control, so the C-side refusal
+//     below is the demotion and not a dead surface.
+//   - UNCHANGED: the multi-scope, unknown, membership-less, empty-sub and
+//     overlong-sub outcomes.
+//   - SUPERSEDED: the C-side/B2 serve. Its post-demotion truth is stated
+//     as a first-class claim in
+//     TestChannelLessCSideIsIndistinguishableFromUnknown, and the
+//     operator-unchanged half is re-pinned here. The supersession is
+//     recorded in TKT-192's report; it does not extend to any other
+//     population or to the exchange surface
+//     (TestExchangeAssertionChannelLessIsUnchanged, which is untouched:
+//     the demotion moved record READS, not tenancy derivation).
 func TestGetRecordChannelLessIsUnchanged(t *testing.T) {
 	fx := newWireFixture(t)
 
@@ -400,9 +425,9 @@ func TestGetRecordChannelLessIsUnchanged(t *testing.T) {
 		want recordOutcome
 	}{
 		{
-			name: "legacy single-scope B2 (email sub) is served",
+			name: "legacy single-scope B2 (email sub) is DEMOTED to the dummy path (S3b)",
 			sub:  fx.b2Email,
-			want: recordOutcome{code: codes.OK, found: true, record: []byte("b2-legacy-record")},
+			want: recordOutcome{code: codes.OK, found: false},
 		},
 		{
 			name: "B1/ops is served the tenant-less verifier",
@@ -449,6 +474,77 @@ func TestGetRecordChannelLessIsUnchanged(t *testing.T) {
 
 	require.Zero(t, fx.dir.calls,
 		"a channel-less read must not consult the tenant directory at all")
+}
+
+// TestChannelLessCSideIsIndistinguishableFromUnknown is the
+// post-demotion truth that supersedes the C-side half of TKT-191's
+// equivalence claim (see TestGetRecordChannelLessIsUnchanged): a
+// channel-less C-side read is now an INDISTINGUISHABLE not-found —
+// field-for-field identical to a sub nobody has, in all three
+// channel-less shapes, with the same empty body and no directory call.
+//
+// Two things keep this from being a vacuous "it always refuses":
+//
+//  1. The B2 row demonstrably EXISTS in the shared table (asserted
+//     directly through the store), so the refusal is the gate and not a
+//     missing fixture; and
+//  2. the same fixture still SERVES the operator's tenant-less verifier,
+//     byte-exact, in the same three shapes — the population the demotion
+//     retained. A surface that served nobody would fail here.
+func TestChannelLessCSideIsIndistinguishableFromUnknown(t *testing.T) {
+	fx := newWireFixture(t)
+	ctx := context.Background()
+
+	// (1) The row is there, with the exact bytes the pre-demotion
+	// contract used to serve. Nothing is missing: the gate is what
+	// refuses.
+	row, err := fx.store.GetRecord(ctx, authz.NormalizeEmail(fx.b2Email))
+	require.NoError(t, err, "the legacy single-scope row must still exist in the shared table")
+	require.Equal(t, []byte("b2-legacy-record"), row.Record)
+	require.NotNil(t, row.TenantID, "it is a TENANT-BOUND row — the exact shape the demotion retired")
+
+	unknown := fx.getRecord(t, &signalv1.GetRecordRequest{Sub: "nobody@example.com"})
+	// The three channel-less shapes. "absent" and "empty" are the same
+	// proto3 value (a scalar string has no presence — pinned by
+	// TestWireChannelAbsentIsThePreTKT191Encoding) but they are
+	// exercised as separate request shapes anyway, because that is what
+	// TKT-191's contract is about: every way a peer can decline to set
+	// the field.
+	shapes := []struct {
+		name string
+		req  func(sub string) *signalv1.GetRecordRequest
+	}{
+		{"field absent", func(sub string) *signalv1.GetRecordRequest { return &signalv1.GetRecordRequest{Sub: sub} }},
+		{"field empty", func(sub string) *signalv1.GetRecordRequest { return &signalv1.GetRecordRequest{Sub: sub, TenantId: ""} }},
+		{"field whitespace", func(sub string) *signalv1.GetRecordRequest {
+			return &signalv1.GetRecordRequest{Sub: sub, TenantId: "\t\n"}
+		}},
+	}
+	for _, shape := range shapes {
+		t.Run(shape.name, func(t *testing.T) {
+			demoted := fx.getRecord(t, shape.req(fx.b2Email))
+			requireRecordOutcome(t, demoted, recordOutcome{code: codes.OK, found: false},
+				"the demoted C-side read is the dummy path, with no bytes at all")
+			require.Empty(t, demoted.record, "the demotion leaks no record bytes")
+			// …and byte-identical to a subject nobody has. F2
+			// oracle-uniformity: the demotion must not become an
+			// existence oracle for the shared table.
+			requireRecordOutcome(t, demoted, unknown, "demoted C-side vs unknown sub")
+		})
+	}
+
+	// (2) The retained population, on the same fixture, in the same
+	// shapes: the operator IS served, byte-exact.
+	for _, shape := range shapes {
+		t.Run("operator control/"+shape.name, func(t *testing.T) {
+			requireRecordOutcome(t,
+				fx.getRecord(t, shape.req(fx.operator.String())),
+				recordOutcome{code: codes.OK, found: true, record: []byte("operator-verifier")},
+				"the operator's tenant-less verifier is unchanged by S3b")
+		})
+	}
+
+	require.Zero(t, fx.dir.calls, "still no directory work: neither population consults the tenant directory")
 }
 
 // TestChannelLessOutcomeIsIndependentOfTheWiring is the control half of
@@ -616,30 +712,66 @@ func TestCrossTenantChannelIsNotACrossTenantLogin(t *testing.T) {
 
 // TestChanneledRequestIsANewRegimeNotAnEquivalence is the honesty pin
 // that keeps this ticket's claim honest. A request that DOES present a
-// resolvable channel is a NEW regime: a legacy shared-regime subject
-// presented with a channel is NOT served the shared answer, because a
-// channeled request reads tenant tables only and that subject's verifier
-// is not tenant-side yet (S5's split is what makes it servable). That is
-// recorded here as a new outcome and is deliberately NOT counted as
-// "no behavior change": the no-behavior-change claim covers CHANNEL-LESS
-// requests only, which is every request shape that existed before
-// TKT-191, and no pre-TKT-191 caller can set the field.
+// resolvable channel is a NEW regime, and the two populations now show
+// it in both directions:
+//
+//   - the fresh C-side tenant-local identity is served the verifier from
+//     its OWN tenant's `ident` when the channel is presented, and is
+//     served nothing when it is not (S3b's channel-scoped read). Same
+//     request bytes either side; the channel alone flips the outcome,
+//     and the bytes come from a different table.
+//   - a legacy shared-regime subject presented with a channel is NOT
+//     served the shared answer, because a channeled request reads
+//     tenant tables only.
+//
+// RE-PINNED at the S3b landing: the pre-demotion version demonstrated
+// the first half with the legacy single-scope B2 subject (served
+// channel-less, not served channeled). S3b demoted that population, so
+// it is now not served either way and the contrast has moved to the
+// population the channel exists for — where the contrast is STRONGER,
+// because one side of it is a real serve rather than two refusals.
+// The B1/operator half is untouched: the operator's request carries no
+// channel by contract (one shared login), and presenting one does not
+// widen it.
+//
+// None of this is counted as "no behavior change": the no-behavior-
+// change claim covers CHANNEL-LESS requests only, which is every request
+// shape that existed before TKT-191, and no pre-TKT-191 caller can set
+// the field.
 func TestChanneledRequestIsANewRegimeNotAnEquivalence(t *testing.T) {
 	fx := newWireFixture(t)
 
-	// Legacy single-scope B2: served channel-less, not served channeled.
-	require.True(t, fx.getRecord(t, &signalv1.GetRecordRequest{Sub: fx.b2Email}).found)
+	// The fresh C-side identity: denied channel-less, SERVED channeled,
+	// out of the tenant's own `ident`. This is the feature, and it is
+	// only expressible because the transport can carry the channel.
+	channelLess := fx.getRecord(t, &signalv1.GetRecordRequest{Sub: fx.cSideLogin})
+	require.False(t, channelLess.found, "a fresh C-side identity has no channel-less door")
+	channeled := fx.getRecord(t, &signalv1.GetRecordRequest{Sub: fx.cSideLogin, TenantId: fx.ch.TenantID.String()})
+	require.Equal(t, codes.OK, channeled.code)
+	require.True(t, channeled.found, "with the channel it is served, from the tenant's own verifier")
+	require.Equal(t, []byte("cside-tenant-verifier"), channeled.record)
+
+	// Legacy single-scope B2: refused channel-less (the S3b demotion)
+	// and refused channeled (a channeled request never reads the shared
+	// regime). Two refusals, but for two different and separately
+	// asserted reasons — the demotion gate and the cross-regime rule.
+	require.False(t, fx.getRecord(t, &signalv1.GetRecordRequest{Sub: fx.b2Email}).found,
+		"the demoted C-side row is not served channel-less")
 	denied := fx.getRecord(t, &signalv1.GetRecordRequest{Sub: fx.b2Email, TenantId: fx.ch.TenantID.String()})
 	require.Equal(t, codes.OK, denied.code)
 	require.False(t, denied.found, "a channeled read must not serve the shared regime's row")
 
 	// B1/ops: the operator's request carries no channel by contract
-	// (one shared login), and presenting one does not widen it.
+	// (one shared login), and presenting one does not widen it. This is
+	// the retained population — the positive control for every refusal
+	// above.
 	require.True(t, fx.getRecord(t, &signalv1.GetRecordRequest{Sub: fx.operator.String()}).found)
+	require.Equal(t, []byte("operator-verifier"),
+		fx.getRecord(t, &signalv1.GetRecordRequest{Sub: fx.operator.String()}).record)
 	require.False(t, fx.getRecord(t, &signalv1.GetRecordRequest{Sub: fx.operator.String(), TenantId: fx.ch.TenantID.String()}).found)
 
 	// ...and the fresh C-side identity is the population that only
-	// exists BECAUSE of the channel.
+	// exists BECAUSE of the channel, on the exchange surface too.
 	require.False(t, fx.getRecord(t, &signalv1.GetRecordRequest{Sub: fx.cSideLogin}).found)
 	require.Equal(t, codes.Unauthenticated, fx.exchange(t, &authv1.ExchangeAssertionRequest{
 		Assertion: assertionFor(t, fx.cSideLogin),
@@ -647,29 +779,44 @@ func TestChanneledRequestIsANewRegimeNotAnEquivalence(t *testing.T) {
 }
 
 // TestChanneledRequestNeverTakesTheBlindIndexPath is the TKT-191 guard on
-// the SECOND read path. `EnrollmentRecordServer.GetRecord` routes an
-// email-shaped sub through the blind index (email_lookup → user →
-// memberships → the global `public.opaque_records` row) whenever the read
-// switch is ON, and that path is the SHARED regime's: it does not know
-// about channels at all.
+// the SECOND read path, kept alive and STRENGTHENED at the S3b landing.
+// `EnrollmentRecordServer.GetRecord` routes an email-shaped sub through
+// the blind index (email_lookup → user → memberships → the global
+// `public.opaque_records` row) whenever the read switch is ON, and that
+// path is the SHARED regime's: it does not know about channels at all.
 //
 // The transport is what makes the question live — before the field, no
 // request could express a channel, so the arm was unreachable with one.
 // With the field on the wire, a channeled request must land in the
-// channel regime and nowhere else, so the wrapper delegates instead: the
-// same fixture serves the record channel-less (switch ON, blind index
-// path) and does NOT serve it channeled (channel applied, tenant tables
-// only, no tenant-side verifier exists yet → the dummy path).
+// channel regime and nowhere else, so the wrapper delegates instead.
 //
-// The arm is not retired: a channel-LESS switched read is unchanged, which
-// is the point — this is a fail-closed routing guard, and the read-switch
-// retirement remains S3c's (TKT-193).
+// MEASURED, not inferred. The fixture's store counts the user_id seam
+// (`GetRecordsByUserID` — the blind-index read of the shared table), so:
+//
+//   - the channel-less control must MOVE that counter (it really is
+//     reading through the blind index, and it is served real bytes from
+//     the operator's `tenant_id IS NULL` row), and
+//   - the channeled request must NOT move it (the blind-index arm was
+//     never entered), while the tenant `ident` seam DID serve the
+//     request.
+//
+// The arm is not retired: a channel-LESS switched read is unchanged for
+// the population the shared table still serves, which is the point —
+// this is a fail-closed routing guard.
+//
+// RE-PINNED at the S3b landing: the pre-demotion control used the
+// legacy single-scope B2 subject, whose serve from the shared table the
+// demotion retired. The control now uses the operator population, so
+// "the blind-index path works" is still proven by a real serve (and a
+// counter that moved) rather than by a refusal that would have passed
+// against a dead arm.
 func TestChanneledRequestNeverTakesTheBlindIndexPath(t *testing.T) {
 	t.Setenv(authz.PIIReadSwitchEnv, "1")
 	fx := newPIIWireFixture(t, "acme", &stubBlindIndexer{})
-	email := "channeled-blind@example.com"
-	record := []byte("opaque-envelope-channeled")
-	fx.enrollAndMirror(t, email, record)
+	// The operator population — the one the shared table still serves.
+	email := "operator-channeled-blind@example.com"
+	record := []byte("opaque-envelope-operator-channeled")
+	fx.seedOperatorEmail(t, email, record)
 	dir := &countingDirectory{inner: fx.tenants}
 	fx.srv.inner.Svc.Tenants = dir
 	row, err := authz.ResolveTenantChannel(context.Background(), fx.tenants, "acme")
@@ -677,16 +824,22 @@ func TestChanneledRequestNeverTakesTheBlindIndexPath(t *testing.T) {
 
 	// Control: the channel-less switched read is served through the
 	// blind index, exactly as before TKT-191.
+	before := fx.store.byUserIDCalls.Load()
 	served, err := fx.srv.GetRecord(context.Background(), &signalv1.GetRecordRequest{Sub: email})
 	require.NoError(t, err)
 	require.True(t, served.GetFound(), "a channel-less switched read must still take the blind-index path")
 	require.Equal(t, record, served.GetRecord())
+	require.Equal(t, before+1, fx.store.byUserIDCalls.Load(),
+		"…and it really did read the shared table through the user_id seam")
 	require.Zero(t, dir.calls, "…and it resolves no channel, because it presents none")
 
 	// The same request WITH the channel does not reach that path: it is
-	// answered in the channel regime, which has no tenant-side verifier
-	// for this legacy shared identity yet (S3b's read), so it is the
-	// indistinguishable dummy — never the shared row.
+	// answered in the channel regime, which holds no tenant-side
+	// verifier for this shared identity (its verifier is in
+	// `public.opaque_records`, not in the tenant's `ident`), so it is
+	// the indistinguishable dummy — never the shared row, and never
+	// through the blind index.
+	atChannel := fx.store.byUserIDCalls.Load()
 	notServed, err := fx.srv.GetRecord(context.Background(), &signalv1.GetRecordRequest{
 		Sub:      email,
 		TenantId: row.TenantID.String(),
@@ -695,6 +848,8 @@ func TestChanneledRequestNeverTakesTheBlindIndexPath(t *testing.T) {
 	require.False(t, notServed.GetFound(),
 		"a channeled request must never be served the shared regime's row through the blind index")
 	require.Nil(t, notServed.GetRecord())
+	require.Equal(t, atChannel, fx.store.byUserIDCalls.Load(),
+		"a channeled request must not enter the blind-index arm at all — no user_id seam call")
 	require.Equal(t, 1, dir.calls, "the channeled request resolved its channel exactly once")
 }
 

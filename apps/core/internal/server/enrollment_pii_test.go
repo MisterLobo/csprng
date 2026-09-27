@@ -30,6 +30,7 @@ package server
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 
 	"github.com/csprng/core/internal/authz"
@@ -55,13 +56,39 @@ func (s *stubBlindIndexer) BlindIndexEmailLookup(_ context.Context, email string
 // blindOnlyStore serves the user_id path but NOT the sub path: the
 // switched GetRecord must succeed through it while the legacy path
 // misses — the differential pin that each flag state reads through
-// its own seam.
+// its own seam. It also COUNTS the user_id seam
+// (authz.UserIDRecordStore.GetRecordsByUserID — the blind-index read of
+// `public.opaque_records`), so "a channeled request never took the
+// blind-index path" is a measurement rather than an inference from the
+// answer it produced.
 type blindOnlyStore struct {
 	*authz.InMemoryOpaqueRecordStore
+	byUserIDCalls atomic.Int64
 }
 
 func (s *blindOnlyStore) GetRecord(_ context.Context, _ string) (authz.OpaqueRecord, error) {
 	return authz.OpaqueRecord{}, authz.ErrRecordNotFound
+}
+
+func (s *blindOnlyStore) GetRecordsByUserID(ctx context.Context, uid uuid.UUID) ([]authz.OpaqueRecord, error) {
+	s.byUserIDCalls.Add(1)
+	return s.InMemoryOpaqueRecordStore.GetRecordsByUserID(ctx, uid)
+}
+
+// noPlaintextEmailRepo fails the test on ANY plaintext-email read. The
+// switched read path is declared to resolve a login without touching
+// PII (email_lookup → user_id → memberships → record), so the fixture
+// that pins it must make a plaintext read loud rather than merely
+// unlikely.
+type noPlaintextEmailRepo struct {
+	*authz.InMemoryMembershipRepository
+	t *testing.T
+}
+
+func (r *noPlaintextEmailRepo) LookupUserIDByEmail(_ context.Context, _ string) (uuid.UUID, error) {
+	r.t.Helper()
+	r.t.Error("the switched read resolved a login by plaintext email — the blind-index path was bypassed")
+	return uuid.Nil, errors.New("plaintext email read on the switched path")
 }
 
 type piiWireFixture struct {
@@ -142,26 +169,168 @@ func (fx *piiWireFixture) enrollAndMirror(t *testing.T, email string, record []b
 	return u.ID
 }
 
-// AC: switch ON serves the login through the blind index even
-// though the legacy sub-read is broken (blindOnlyStore) — the
-// read went via user_id, never via sub/plaintext email.
+// seedOperatorEmail stands up the population the shared table still
+// serves after the TKT-141 S3b demotion: a positively-established B1
+// operator reached by an EMAIL-shaped login, holding the
+// `tenant_id IS NULL` verifier row that the switched path resolves
+// through `user_id`. (Operators normally log in by UUID; the
+// email-shaped operator is the switched path's own population — it is
+// the only sub shape `ResolveRecordBlindIndex` will route through the
+// blind index at all.)
+func (fx *piiWireFixture) seedOperatorEmail(t *testing.T, email string, record []byte) uuid.UUID {
+	t.Helper()
+	uid := uuid.New()
+	tag, err := fx.blind.BlindIndexEmailLookup(context.Background(), authz.NormalizeEmail(email))
+	require.NoError(t, err)
+	fx.repo.SeedB1Admin(authz.B1Admin{UserID: uid})
+	fx.repo.SeedUser(authz.User{ID: uid, Email: authz.NormalizeEmail(email)})
+	fx.repo.SeedUserLookup(uid, tag)
+	require.NoError(t, fx.store.InMemoryOpaqueRecordStore.PutRecord(
+		context.Background(),
+		authz.OpaqueRecord{Sub: tag, TenantID: nil, UserID: &uid, Record: record},
+	))
+	return uid
+}
+
+// AC (TKT-192:184, demotion + the blind-index arm's positive control):
+// with the switch ON the login is served through the blind index —
+// user_id, never sub and never plaintext email — for the ONE population
+// `public.opaque_records` still serves.
+//
+// RE-PINNED at the S3b landing. The pre-demotion version enrolled a
+// C-side subject and asserted its TENANT-BOUND row came back: that serve
+// was the C-side/B2 arm the demotion deleted, so the assertion could not
+// survive verbatim. Everything that made the test worth having survives
+// on the operator population, because the differential is unchanged and
+// is what the test is actually about:
+//   - blindOnlyStore.GetRecord ALWAYS misses, so the bytes below could
+//     only have arrived through GetRecordsByUserID (the user_id seam);
+//   - the repo is wrapped so a plaintext-email read fails the test;
+//   - byUserIDCalls is measured, so the user_id seam is proven taken.
 func TestPIIGetRecordSwitchedServesViaLookup(t *testing.T) {
 	t.Setenv(authz.PIIReadSwitchEnv, "1")
 	fx := newPIIWireFixture(t, "acme", &stubBlindIndexer{})
 	email := "switched@example.com"
 	record := []byte("opaque-envelope-switched")
-	fx.enrollAndMirror(t, email, record)
+	fx.seedOperatorEmail(t, email, record)
+	fx.srv.inner.Svc.Repo = &noPlaintextEmailRepo{InMemoryMembershipRepository: fx.repo, t: t}
 
 	resp, err := fx.srv.GetRecord(context.Background(), &signalv1.GetRecordRequest{Sub: email})
 	require.NoError(t, err)
-	require.True(t, resp.GetFound(), "switched login must serve the dual-written triple")
+	require.True(t, resp.GetFound(), "switched login must serve the operator's tenant-less verifier")
 	require.Equal(t, record, resp.GetRecord())
+	require.Equal(t, int64(1), fx.store.byUserIDCalls.Load(),
+		"the serve came through the user_id seam exactly once (blindOnlyStore cannot serve it by sub)")
+}
+
+// TestPIIGetRecordSwitchedRefusesDemotedCSide is the demotion's
+// negative on the switched (switch ON) arm, with the operator control
+// inline so the refusal cannot be vacuous: BOTH identities sit on the
+// same fixture, with rows that exist and are resolvable, and only the
+// operator's is served.
+func TestPIIGetRecordSwitchedRefusesDemotedCSide(t *testing.T) {
+	t.Setenv(authz.PIIReadSwitchEnv, "1")
+	fx := newPIIWireFixture(t, "acme", &stubBlindIndexer{})
+
+	// Demoted population: a C-side subject (a real tenancy) whose
+	// TENANT-BOUND row is in the shared table, reachable through the
+	// blind index exactly as before S3b.
+	cSideEmail := "cside-switched@example.com"
+	cSideRecord := []byte("opaque-envelope-cside-switched")
+	fx.enrollAndMirror(t, cSideEmail, cSideRecord)
+	// POSITIVE CONTROL, same fixture, same switch, same seam: the
+	// operator's tenant-less row IS served. If this ever stops being
+	// true the refusal below stops meaning anything.
+	operatorEmail := "operator-switched@example.com"
+	operatorRecord := []byte("opaque-envelope-operator-switched")
+	fx.seedOperatorEmail(t, operatorEmail, operatorRecord)
+
+	refused, err := fx.srv.GetRecord(context.Background(), &signalv1.GetRecordRequest{Sub: cSideEmail})
+	require.NoError(t, err)
+	require.False(t, refused.GetFound(),
+		"a non-B1 subject is never served from public.opaque_records, even on a tenant match (S3b demotion)")
+	require.Nil(t, refused.GetRecord(), "the refusal carries no bytes")
+	require.Positive(t, fx.store.byUserIDCalls.Load(),
+		"the demoted read DID reach the user_id seam — the row was found and then gated, not missed")
+
+	served, err := fx.srv.GetRecord(context.Background(), &signalv1.GetRecordRequest{Sub: operatorEmail})
+	require.NoError(t, err)
+	require.True(t, served.GetFound(), "control: the operator is still served from the same seam")
+	require.Equal(t, operatorRecord, served.GetRecord())
+}
+
+// AC (TKT-192:184 + AC:186's switch selector): the C-side/B2 arm is
+// retired in BOTH flag states, and the operator arm is retained in both.
+// The fixture serves the sub seam (the raw store) so a refusal can only
+// be the demotion gate — the row is present, the key matches, the
+// derivation succeeds — and the operator is served in the same state
+// with the same table, which is what makes each refusal mean something.
+func TestPIIGetRecordCSideIsServedFromNeitherFlagState(t *testing.T) {
+	for _, state := range []struct {
+		name  string
+		value string
+		key   string
+	}{
+		{"switch OFF (legacy plaintext-by-sub read)", "", "off"},
+		{"switch ON (blind-index read)", "1", "on"},
+	} {
+		t.Run(state.name, func(t *testing.T) {
+			t.Setenv(authz.PIIReadSwitchEnv, state.value)
+			fx := newPIIWireFixture(t, "acme", &stubBlindIndexer{})
+			// Serve the sub seam, so the legacy arm is genuinely able
+			// to return the C-side row and only the gate refuses it.
+			fx.srv.inner.Svc.Store = fx.store.InMemoryOpaqueRecordStore
+			ctx := context.Background()
+
+			cSideEmail := "cside-" + state.key + "@example.com"
+			cSideRecord := []byte("opaque-envelope-cside-" + state.key)
+			fx.enrollAndMirror(t, cSideEmail, cSideRecord)
+			// The legacy single-scope shape: the same TENANT-BOUND row
+			// keyed by the normalized login, which is what the switch
+			// OFF arm reads by.
+			require.NoError(t, fx.store.InMemoryOpaqueRecordStore.PutRecord(ctx, authz.OpaqueRecord{
+				Sub: authz.NormalizeEmail(cSideEmail), TenantID: &fx.tid, Record: cSideRecord,
+			}))
+
+			operatorEmail := "operator-" + state.key + "@example.com"
+			operatorRecord := []byte("opaque-envelope-operator-" + state.key)
+			uid := fx.seedOperatorEmail(t, operatorEmail, operatorRecord)
+			// The same operator row keyed by the login as well, so the
+			// switch OFF arm can reach it too: the operator is served
+			// through EITHER seam, in EITHER state.
+			require.NoError(t, fx.store.InMemoryOpaqueRecordStore.PutRecord(ctx, authz.OpaqueRecord{
+				Sub: authz.NormalizeEmail(operatorEmail), TenantID: nil, UserID: &uid, Record: operatorRecord,
+			}))
+
+			// The row is there: read it straight off the store, so the
+			// refusals below cannot be blamed on a missing fixture.
+			row, err := fx.store.InMemoryOpaqueRecordStore.GetRecord(ctx, authz.NormalizeEmail(cSideEmail))
+			require.NoError(t, err, "the C-side row must exist in the shared table for this pin to mean anything")
+			require.Equal(t, cSideRecord, row.Record)
+
+			refused, err := fx.srv.GetRecord(ctx, &signalv1.GetRecordRequest{Sub: cSideEmail})
+			require.NoError(t, err)
+			require.False(t, refused.GetFound(),
+				"no C-side population is served from public.opaque_records, in either flag state")
+			require.Nil(t, refused.GetRecord())
+
+			served, err := fx.srv.GetRecord(ctx, &signalv1.GetRecordRequest{Sub: operatorEmail})
+			require.NoError(t, err)
+			require.True(t, served.GetFound(), "control: the operator arm is retained in this flag state")
+			require.Equal(t, operatorRecord, served.GetRecord())
+		})
+	}
 }
 
 // AC: switch OFF keeps the legacy path byte-identical — same
 // fixture, same rows, but the sub-read misses (blindOnlyStore) so
 // found=false. The differential (OFF=miss, ON=serve) pins that the
 // flag selects the seam, with no dual-read comparison anywhere.
+//
+// The control is inside this test, on the SAME identity and the SAME
+// row: flipping the switch is the only change, and the read then serves
+// it through the user_id seam. So the refusal above is about the seam,
+// not about a row that was never there.
 func TestPIIGetRecordSwitchOffLegacyPath(t *testing.T) {
 	t.Setenv(authz.PIIReadSwitchEnv, "")
 	fx := newPIIWireFixture(t, "acme", &stubBlindIndexer{})
@@ -173,6 +342,21 @@ func TestPIIGetRecordSwitchOffLegacyPath(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, resp.GetFound(), "legacy path reads by sub, which the blind-only store lacks")
 	require.Nil(t, resp.GetRecord())
+	require.Zero(t, fx.store.byUserIDCalls.Load(), "…and never touches the user_id seam while the switch is off")
+
+	// CONTROL: the operator's row — present, resolvable, B1 — is served
+	// the instant the switch selects the user_id seam instead. Same
+	// fixture, same store, same row: only the flag moved.
+	operatorEmail := "legacyread-operator@example.com"
+	operatorRecord := []byte("opaque-envelope-legacyread-operator")
+	fx.seedOperatorEmail(t, operatorEmail, operatorRecord)
+	t.Setenv(authz.PIIReadSwitchEnv, "1")
+	served, err := fx.srv.GetRecord(context.Background(), &signalv1.GetRecordRequest{Sub: operatorEmail})
+	require.NoError(t, err)
+	require.True(t, served.GetFound(),
+		"control: the identical identity IS served when the read runs on the user_id seam — the OFF refusal was the seam, not the data")
+	require.Equal(t, operatorRecord, served.GetRecord())
+	require.Equal(t, int64(1), fx.store.byUserIDCalls.Load())
 }
 
 // AC: flag set but Transit capability missing fails closed LOUD
