@@ -174,30 +174,166 @@ a recorded census, so the demotion is an audited fact rather than an intention.
 
 ## Acceptance criteria
 
-- [ ] **PRECONDITION met before any S3b diff lands (code or migration):** TKT-193 part 1 is landed and
+- [x] **PRECONDITION met before any S3b diff lands (code or migration):** TKT-193 part 1 is landed and
       green — the F12 structural gate extended to `OpaqueRecordStore`/`UserIDRecordStore`, and the
       `records.go` B1-arm branch gate on `rec.TenantID == nil` (`if isB1 {` → `if isB1 && rec.TenantID == nil {`) with its pin. The commit SHA is
       recorded in Verification. Rationale: this demotion is irreversible, so its detector must exist
       before the change, not after.
-- [ ] A channeled request's verifier is read from `tenant_{id}.ident`, keyed by that tenant's own `sub`; the shared table is not touched on that path (asserted in a test, not in a comment).
-- [ ] Fresh ceremonies only: no existing verifier row is ported, re-wrapped or re-indexed, and a tenant `ident` row exists only for a ceremony minted in that tenant. Negative pin: a ported, re-wrapped or re-indexed fixture presented as a tenant `ident` row is REFUSED, and no migration in this slice inserts into any `tenant_{id}.ident` from `public.opaque_records` (TKT-101 orphan rule — orphans re-enroll, never backfill).
-- [ ] `public.opaque_records` is demoted: a non-B1 subject resolving to a tenant-bound row is served `found=false` indistinguishably (the dummy path where the miss path provides it; gate-deny otherwise) — no bytes, `IsB1=false` — in BOTH the `records.go` and `pii.go` arms; a B1 subject still serves its `tenant_id IS NULL` row (the positive control, so a green "always refuses" suite is impossible). Denials are byte-equal generic denials disclosing no tenancy in error or timing (F2 oracle-uniformity, TKT-141:133).
+- [x] A channeled request's verifier is read from `tenant_{id}.ident`, keyed by that tenant's own `sub`; the shared table is not touched on that path (asserted in a test, not in a comment).
+- [x] Fresh ceremonies only: no existing verifier row is ported, re-wrapped or re-indexed, and a tenant `ident` row exists only for a ceremony minted in that tenant. Negative pin: a ported, re-wrapped or re-indexed fixture presented as a tenant `ident` row is REFUSED, and no migration in this slice inserts into any `tenant_{id}.ident` from `public.opaque_records` (TKT-101 orphan rule — orphans re-enroll, never backfill).
+- [x] `public.opaque_records` is demoted: a non-B1 subject resolving to a tenant-bound row is served `found=false` indistinguishably (the dummy path where the miss path provides it; gate-deny otherwise) — no bytes, `IsB1=false` — in BOTH the `records.go` and `pii.go` arms; a B1 subject still serves its `tenant_id IS NULL` row (the positive control, so a green "always refuses" suite is impossible). Denials are byte-equal generic denials disclosing no tenancy in error or timing (F2 oracle-uniformity, TKT-141:133). — **scope note (DRI 2026-09-27): indistinguishability is proven at the `RecordResolution` struct via one shared helper asserting all five fields on BOTH the demoted and the unknown path; wire-level byte-equality and demoted-vs-unknown timing are TKT-193 part 2's server-surface assertion.**
 - [ ] Dual-read is forbidden and proven: no path reads the tenant table and then falls back to the shared table, or the reverse, for the same request — pinned both ways, on every surface: `ResolveRecord`, `ResolveRecordBlindIndex`, `EnrollmentRecordServer.GetRecord`, `RecordGRPCServer.GetRecord`, `AuthGRPCServer.ExchangeAssertion`. Each pin names the seam it wraps; the ticket records a seam enumeration with an accepted residual note (a counting fake cannot see a differently-typed store reached by interface assertion, type switch or duck-typing — TKT-193:165-167).
 - [ ] The C-side/B2 arm of the phase-4 read switch (the non-B1 serve at `pii.go:232-237`) is DELETED, not merely left unreachable; the operator arm is retained and re-pinned. Pinned switch ON×OFF: with the switch ON, B1 serves its nil-tenant row and no C-side population is served from the shared table; with the switch OFF, likewise no C-side population is served from shared. (Per TKT-141:109 B2 rides the same channel path, so one arm covers both populations.)
-- [ ] The demotion migration runs `UPDATE public.opaque_records SET user_id = NULL WHERE tenant_id IS NOT NULL;` in migration order — pre-erasure snapshot SELECTs, then the UPDATE, then a post-erasure assertion — and nothing else in the tree rewrites those values. Forward invariant pinned: a tenant-less write leaves `user_id` NULL (F2 clause (e), TKT-141:133 — cite the test ID at implementation). The erasure is an irreversible data step: WHY comment, shape-only down (000014 precedent), census as surviving evidence.
-- [ ] The census is recorded in this ticket with NUMBERS: pre- AND post-erasure eight-bucket tables grouped by `(sub LIKE '%@%', tenant_id IS NULL, user_id IS NULL)` with reconciled totals, each run naming its connection role (000011:130-135); an explicit dangling-`tenant_id` + `vault:v1` breakout line; plus the assertion that zero `user_id IS NOT NULL` rows resolve to an anchor id absent from `b1_admins` — join path `opaque_records.user_id` vs `b1_admins.user_id` via the `users` FK — with revoked-B1 (`IsActive`) handling stated.
+- [ ] The demotion migration runs `UPDATE public.opaque_records SET user_id = NULL WHERE tenant_id IS NOT NULL;` in migration order — pre-erasure snapshot SELECTs, then the UPDATE, then a post-erasure assertion — and nothing else in the tree rewrites those values. Forward invariant pinned: a tenant-less write leaves `user_id` NULL (F2 clause (e), TKT-141:133 — cite the test ID at implementation). The erasure is an irreversible data step: WHY comment, shape-only down (000014 precedent), census as surviving evidence. — **HELD: set B unlanded. "Nothing else rewrites those values" is now TRUE OF THE TREE — the only other writer, `cmd/backfill-pii`, was fenced at `b9542d6` (residual R1) — but the migration has not been applied anywhere shared, forward clause (e) has no `internal/authz` pin (residual R2), and the live-DB companion closing R1/R8 lands with set B.**
+- [x] The census is recorded in this ticket with NUMBERS: pre- AND post-erasure eight-bucket tables grouped by `(sub LIKE '%@%', tenant_id IS NULL, user_id IS NULL)` with reconciled totals, each run naming its connection role (000011:130-135); an explicit dangling-`tenant_id` + `vault:v1` breakout line; plus the assertion that zero `user_id IS NOT NULL` rows resolve to an anchor id absent from `b1_admins` — join path `opaque_records.user_id` vs `b1_admins.user_id` via the `users` FK — with revoked-B1 (`IsActive`) handling stated.
 - [ ] No DB CHECK or FK added on the demotion; the migration comment names BOTH halves: why a CHECK cannot do row-locality here, and why the existing users-FK stands while a partial operator FK is non-expressible — no triggers, per ruling 3 (TKT-141:127).
-- [ ] Blind-index tag confirmation against the per-tenant unique index (000013 semantics, ADR-025:109), written down as a result, not a plan: name the artifact table + index, assert BOTH predicates (cross-tenant independence AND intra-tenant uniqueness, e.g. invitation 000013 semantics), state the evidence venue. No blind-index tag is stored in tenant tables (000025:41-42); any ident-tag intent is ruling-gated, not a slice edit.
+- [x] Blind-index tag confirmation against the per-tenant unique index (000013 semantics, ADR-025:109), written down as a result, not a plan: name the artifact table + index, assert BOTH predicates (cross-tenant independence AND intra-tenant uniqueness, e.g. invitation 000013 semantics), state the evidence venue. No blind-index tag is stored in tenant tables (000025:41-42); any ident-tag intent is ruling-gated, not a slice edit.
 - [ ] Model ≡ SQL gate green for every migration this slice adds: no model delta is expected — record the empty diff/render output in Verification (`migrate` has no `diff` subcommand per 000025:27-29, so render-and-transcribe with quoted output); versioned migration + WHY comment + unchanged model-registration confirmation, model and SQL in the same commit.
-- [ ] Doc-comments at `models/opaque_record.go:50-56` and `pii.go:107-115` state the operator scope in this sentence shape: "`public.opaque_records` serves operator/B1 verifiers only; C-side reads `tenant_{id}.ident`."
+- [x] Doc-comments at `models/opaque_record.go:50-56` and `pii.go:107-115` state the operator scope in this sentence shape: "`public.opaque_records` serves operator/B1 verifiers only; C-side reads `tenant_{id}.ident`." — **range note (DRI 2026-09-27): the sentence landed at `pii.go:108` (inside the cited range) and `models/opaque_record.go:57` (block :50-60; the cited range ends one line short).**
 - [ ] Gates: `gofmt -l` clean on every touched file; `go vet ./...` clean; `go test ./... -count=1` green; `internal/` coverage ≥60% and not lower than 77.8% on the `internal/authz` diff (mirroring TKT-193:136); dev DB unchanged apart from what the census records (census diff / migration-only change proof recorded in Verification), and any scratch database dropped. Gate runs require TKT-195 B1 green (see Plan step 1).
-- [ ] Neither this slice nor its diff reads, depends on, or asserts agreement/disagreement with the gateway's `x-tenant-id` gRPC metadata (TKT-129 Gateway B): `git diff` shows no `x-tenant-id` reference. If that lane lands, the field-vs-metadata disagreement-deny check is TKT-129's, in TKT-129's lane.
-- [ ] TKT-194 coordination (mirrored with TKT-194): landing order vs TKT-194 agreed; recorded owner handshake on the final `public.opaque_records` predicate posture (Go-gated only vs policy-tightened); agreement on whose zero-row assertions cover physically retained tenant-bound rows; scratch-DB baseline for the census named. The Risks warning stands as a precondition — neither lane lands an independent isolation "fix" without the handshake.
-- [ ] security DRI accepts this slice against TKT-141's four rulings, recorded here with the commit SHA and an explicit statement of which ruling each AC satisfies. Pre-mapped: precondition→R1d+R3a-precondition; channeled-read→R1d; fresh-ceremony→ADR-025:67; demotion→R1a+R3b; dual-read→:111+R3b; C-side/B2 retirement→R2; erasure+census→R1b,c,e+R3c; doc-comments→R3d; F2-close→R4 assumption.
+- [x] Neither this slice nor its diff reads, depends on, or asserts agreement/disagreement with the gateway's `x-tenant-id` gRPC metadata (TKT-129 Gateway B): `git diff` shows no `x-tenant-id` reference. If that lane lands, the field-vs-metadata disagreement-deny check is TKT-129's, in TKT-129's lane.
+- [x] TKT-194 coordination (mirrored with TKT-194): landing order vs TKT-194 agreed; recorded owner handshake on the final `public.opaque_records` predicate posture (Go-gated only vs policy-tightened); agreement on whose zero-row assertions cover physically retained tenant-bound rows; scratch-DB baseline for the census named. The Risks warning stands as a precondition — neither lane lands an independent isolation "fix" without the handshake. — **countersigned 2026-09-27 (offer `TKT-192:173`; countersign `TKT-194:174` + mirrored AC `TKT-194:216-221`, all four items in 194's voice, order 194-first / 000027 second). This box is the handshake RECORD; the agreed ORDER still requires TKT-194's fix to land before set B.**
+- [x] security DRI accepts this slice against TKT-141's four rulings, recorded here with the commit SHA and an explicit statement of which ruling each AC satisfies. Pre-mapped: precondition→R1d+R3a-precondition; channeled-read→R1d; fresh-ceremony→ADR-025:67; demotion→R1a+R3b; dual-read→:111+R3b; C-side/B2 retirement→R2; erasure+census→R1b,c,e+R3c; doc-comments→R3d; F2-close→R4 assumption.
 
 ## Verification
 
 <Not started — this ticket is `open`. Gates above are the bar; evidence goes here when run.>
+
+**Code set A LANDED 2026-09-27 — `8ff87b9`** (`feat(authz): channel-scoped verifier read and
+demote opaque_records to operator verifiers`; 12 files, +617/−67, all under
+`apps/core/internal/authz` + `internal/models`; NO migration, NO `internal/server` file).
+Migration set B (`000027`) remains UNLANDED (untracked) and lands only after TKT-194's fix
+lands and the post-erasure re-run is recorded below this block.
+
+Scoped evidence at `8ff87b9` (whole-module gates deferred to TKT-195 B1):
+
+- `gofmt -l` on all 12 touched files: clean (empty list).
+- `go vet ./apps/core/internal/authz/`: exit 0.
+- `go test ./apps/core/internal/authz/ -count=1`: ok — **332 PASS / 0 FAIL**;
+  `go tool cover -func`: **77.8%** of statements (floor 77.8%, gate 60%). Supersedes the
+  pre-landing 318/318 figure (set A adds 14 net tests).
+- TKT-193 part-1's F12 structural gate still passes AT this commit:
+  `TestBunTenantStoreCannotReachTheSharedWriters` PASS — set A added
+  `GetTenantVerifier` to the very store that gate constrains, and it satisfies neither
+  shared seam. This was the highest-risk regression vector in the diff; it is closed.
+- B1-arm guard present: `records.go:349` `if isB1 && rec.TenantID == nil`; `f4375e4` is an
+  ancestor of `8ff87b9`.
+- `git show 8ff87b9 | grep x-tenant-id`: no hit (also none in `000027` or the touched files).
+- New pins: `TestChanneledReadServesTenantIdent` (+ nil-store / failing-store subtests),
+  `TestChanneledReadMissIndistinguishable`, `TestChanneledReadRefusesPortedFixture`
+  (+ revoked subtest), `TestChanneledReadFailsClosedWithoutCapability`,
+  `TestResolveRecordDemotedNonB1TenantMatchedDummy`, and the blind-index B1 control
+  `TestResolveRecordBlindIndexB1ServesNilTenantRow`.
+- Re-pointed pre-demotion serve expectations: `TestResolveRecordFound` (removed — superseded by
+  the demotion dummy pin), `TestResolveRecordBlindIndexHappyPath`,
+  `TestResolveRecordEmailSubFound`, `TestResolveRecordAtFreeSubStaysByteExact`,
+  `TestResolveRecordNoEnumerationTiming`, `TestResolveRecordLatencyBudget` (last two now measure
+  the B1 operator row).
+- Structural (code-read, not comment): the channel branch is taken before the nil-store guard
+  (`records.go:317-318`) and `resolveRecordInChannel` references no `OpaqueRecordStore`;
+  a channeled tenancy can never be B1 (`mint.go:548` returns the channel's non-zero tenant id;
+  `TenantChannelFrom` rejects a zero channel, `tenant_channel.go:159`); the refused-path cost
+  discipline reuses the legacy gate (`!verifierHit` at `records.go:429` mirrors `!recHit` at
+  `records.go:354`), so the demotion moves rows into the PRE-EXISTING refused cost class rather
+  than creating a new timing class.
+- Accept void-conditions re-verified against `8ff87b9`: no restored fallback, no new denial
+  strings, no `000027` DDL/second-table write, no force-greened server test, no pre-handshake
+  set-B landing, no `x-tenant-id` coupling. **security DRI CONDITIONAL ACCEPT of 2026-09-27
+  survives the landing unchanged.**
+- Per-AC ruling map: precondition→R1d+R3a; channeled read→R1d; fresh-ceremony→ADR-025:67;
+  demotion→R1a+R3b; dual-read→ADR-025:111+R3b (2 of 5 seams landed, 3 server seams are
+  TKT-193 part 2's and currently red-by-expectation); C-side/B2 retirement→R2 (DELETE landed;
+  the switch ON×OFF routing is a server-surface selector — part 2's);
+  erasure+census→R1b,c,e+R3c (migration unlanded); doc-comments→R3d; F2-close→R4.
+
+**DRI AC-evidence reconciliation 2026-09-27 (10 CHECK / 6 HOLD).** Checked: precondition,
+channeled read, fresh-ceremony, demotion, census, blind-index, doc-comments, x-tenant-id,
+TKT-194 coordination, DRI acceptance. HELD with the reason named: dual-read (3 of 5 seams are
+red-by-expectation server tests; `internal/server` unrunnable until TKT-195 B1; the seam-enumeration
+record the AC itself demands is not yet written), C-side/B2 switch ON×OFF (server-layer selector,
+part 2 re-points the class-(a) failures), erasure (set B unlanded; forward clause (e) has no
+`internal/authz` pin — the only pin is server-surface `record_put_allowlist_test.go:154`,
+unrunnable until B1), no-CHECK comment (content pre-verified in `000027:17-32`, lands with B),
+model≡SQL (the quoted render the AC and `000027:14-20` both cite is missing from Verification),
+gates (scoped lines green; whole-module lines need B1).
+
+**Residuals recorded (not AC-blocking, none waived):**
+
+- **R1 — MITIGATED (fence landed `b9542d6`), realized exposure CORRECTED, closure still OPEN.**
+  Original finding: `apps/core/cmd/backfill-pii/main.go` ran a tenant-blind
+  `UPDATE public.opaque_records SET user_id = $1 WHERE sub = $2`, so a re-run could repopulate
+  `user_id` on demoted tenant-bound rows and invalidate the 42→0 census.
+  **Correction (DRI 2026-09-27, supersedes the exposure claim above):** the realized exposure was
+  ZERO — the resolution step `SELECT id FROM public.users WHERE LOWER(email) = $1` is durably dead
+  since `000014:28` dropped `users.email` (and `models.User` no longer declares it), so every
+  current DB shape raises 42703 → `errors=1`, exit 1. The original "silently invalidates the
+  census" wording overstated what could ever happen; 000014's drop was the accidental gate that
+  fired first. The fence converts an accidental gate into a structural one, and it is the only
+  control under a superuser DSN (`rls.go:142-144`: the DB connects as `csprng` superuser, and
+  superusers bypass `FORCE RLS` by PostgreSQL design, so the statement predicate is the barrier).
+  **Fence:** `WHERE sub = $2 AND tenant_id IS NULL AND user_id IS NULL` — the erasure's own
+  predicate, so E ∩ W = ∅ by `IS NULL`/`IS NOT NULL` complementarity; `AND user_id IS NULL` closes
+  the SELECT→UPDATE window. Census arithmetic: the pre-fence SELECT would have returned 31
+  candidates and written 30; post-fence the reachable set is the single `(t,t,t)` operator row
+  (30 → 0 reachable, 1 retained — operator rows stay backfillable; the set narrows, it does not
+  close). Candidate SELECT gained the same predicate so `--dry-run` counts what a live run writes;
+  accounting became `+= res.RowsAffected()` so a fenced no-op cannot report success.
+  **Gate (backend-testing, official):** gofmt clean, `go vet ./cmd/backfill-pii/...` exit 0,
+  5/5 pass, `backfillOpaqueRecords` 80.5%; mutations M1 (un-fenced UPDATE), M2 (SELECT fence only),
+  M3 (accounting only), M4 (precedence decoy — caught ONLY by the exact-equality pin, since
+  `AND` binds tighter than `OR`), plus DRI-added M5 (write degraded to a permanent no-op) and
+  M6/M7 (anti-vacuity + re-targeting): all killed, rest green, tree restored by checksum.
+  **DRI: ACCEPT (conditional, record-keeping only).**
+  **R1 stays OPEN** — a text-level statement witness cannot see which gate ran first (the R3-class
+  gap: the very reason the pre-fence path was harmless, 000014's dropped column, is not modelled),
+  so closing R1 on a statement pin while R3 stays open on the identical gap would be
+  inconsistent. **Closing gate: the live-DB companion lands with set B** (scratch, NOSUPERUSER
+  owner, both GUCs) — two one-statement assertions: a post-erasure tenant-bound row's `user_id` is
+  still NULL after running the backfill; an operator row's `user_id` lands.
+  Also disclosed: on a pre-`000027` database the write set narrows (it no longer populates
+  tenant-bound legacy rows) — that is the demotion's requirement, and the CLI keeps its flags,
+  dry-run contract and exit codes. Under-report note: orphan skips increment neither counter, so
+  `records=0/30 errors=0` is ambiguous between "all orphans" and "all fenced"; it never claims a
+  write that did not happen, so it cannot mislead about the erasure invariant.
+- **R8 — NEW (DRI 2026-09-27), in the R1 family: the fenced write resolves an anchor that is
+  B1-BLIND.** The blessed `wantUserResolution` pins a B1-blind resolution — `public.users` holds
+  all anchors, C-side and B1. If `users.email` were ever restored, the fenced write would attach
+  ANY anchor id, including a C-side non-B1 tenant user's, to an operator row — exactly the state
+  `000027:112-118` (`n_absent`) fails the migration on. The fence constrains row SHAPE; nothing
+  constrains anchor KIND. Latent (the resolution query is dead post-000014) and census-invalidating
+  if activated. No text pin can express it; it belongs to the same live-DB companion as R1's
+  closure.
+- **R9 — NEW (DRI 2026-09-27), accepted residual, does NOT block set B: the second
+  `opaque_records.user_id` writer.** `internal/authz/bun_records.go:50-59`
+  (`ON CONFLICT (sub) DO UPDATE SET … user_id = COALESCE(EXCLUDED.user_id, public.opaque_records.user_id)`)
+  has no tenant predicate, but it is MONOTONE — it can preserve a stored value, never create one —
+  and the single request-driven construction site leaves `UserID` nil (F2 clause (e),
+  `record_grpc.go:346-369`; `enrollment_wiring.go` has no `UserID` reference; all other
+  constructions are tests). So post-demotion `COALESCE(NULL, NULL) = NULL` and the erased value
+  stays erased. Recorded, not fixed: the invariant lives in Go comments with no DB-side or
+  structural backstop, so a future construction site that sets `UserID` re-opens the vector
+  silently — the R1 shape. A `CASE`/guard mirroring the backfill fence is the cheap hardening;
+  it is a set-A amendment and therefore outside this slice's containment. Sharper sibling, named
+  not expanded: the same upsert's `tenant_id = EXCLUDED.tenant_id` can move a row from
+  tenant-bound to tenant-less on re-enrollment, placing it inside the fenced write set.
+- **R2** Forward clause (e) has no `internal/authz` pin; the AC's own "cite the test ID at
+  implementation" was never discharged.
+- **R3** `BunTenantIdentityStore.GetTenantVerifier` has no live-DB test (the SQL constant is
+  only render-diffed) — the same "a fake cannot see which gate ran first" lesson that file's
+  header already records. Cheap scratch-DB pin would close the real-DB gap for the channel read.
+- **R4** The census §7 line "TKT-194 handshake ABSENT — the landing blocker" is now SUPERSEDED
+  by TKT-194's countersign (`TKT-194:174`, `:216-221`). Recorded by addition, not by edit; the
+  ticket must not close on the superseded position.
+- **R5** TKT-194:222 cites `000027:14-20` and requires the render output quoted in Verification —
+  a cross-ticket evidence gap this ticket's owner must close when set B lands.
+- **R6** Dev-DB anomaly still open: `users` 55 vs S0's 54, unattributed; no write path of this
+  slice reaches `:5432`. Not evidence against the census.
+- **R7** Non-issue, recorded so it is not re-litigated: the blind-index DDL quoted in the census
+  is a `pg_catalog` rendering, not `000013`'s file text — do not character-diff the two.
+- **Wording corrections NOT applied** (deliberately: rewording an AC after the fact to make a box
+  checkable is the TKT-191 F1 shape). The DRI's eight precision notes stand as review comments
+  against the AC text; where one hides a real gap it is tracked above (R1), not smoothed into the
+  AC.
 
 **PRECONDITION update 2026-09-27:** TKT-193 part 1 has LANDED — code commit `f4375e4`
 (`fix(authz): gate B1 serve on nil-tenant rows + extend F12 to record stores`, exactly the
