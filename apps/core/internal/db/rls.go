@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
@@ -144,4 +146,313 @@ func ProtectedTables() []string {
 		"public.invitations",
 		"public.opaque_records",
 	}
+}
+
+// ---------------------------------------------------------------------
+// TKT-194 — RLS venue guard (fail-loud on the isolation path)
+// ---------------------------------------------------------------------
+//
+// VENUE, not predicate. PostgreSQL evaluates an RLS policy for the
+// connecting role only when ALL of the following hold:
+//
+//	(a) the table has relrowsecurity = true, AND
+//	(b) the connecting role is NOT rolsuper,
+//	(c) the connecting role does NOT carry rolbypassrls, AND
+//	(d) the connecting role is not the table owner, OR the table also
+//	    has relforcerowsecurity = true (FORCE).
+//
+// A guard that inspects only relforcerowsecurity cannot distinguish
+// "RLS is enforced" from "RLS is inert on this connection". On a
+// rolsuper/rolbypassrls venue the policy is never evaluated at all, so
+// a cross-tenant read is reported as a policy violation when there was
+// no predicate failure to report — a guard that reports an isolation
+// violation when there is none, while being structurally unable to
+// detect a real one. TKT-195 B4:124 routes the fix here.
+//
+// CheckRLSVenue measures all four conditions and FAILS LOUD: it returns
+// ErrRLSVenueUnqualified rather than degrading to a skip. There is
+// deliberately no skip branch in this file. Whether a *test venue*
+// downgrades that refusal to a skip is the call site's decision, and the
+// call site is ensureForceRLS in rls_integration_test.go — the helper
+// that gates the RLS integration suite. That delegation, and the
+// skip-vs-refuse default it will use, are TKT-195 B4's to make; until it
+// is made, that helper still checks relforcerowsecurity only and still
+// t.Skipf's, so the rolbypassrls hole it carries is closed by neither
+// this comment nor this guard.
+//
+// NO PRODUCTION CALLER TODAY. CheckRLSVenue and CheckRLSVenueFor are
+// exported but unwired: nothing on the serving path calls them, so this
+// change is additive surface and alters no runtime behaviour. Runtime
+// wiring is DELIBERATELY DEFERRED OUT OF TKT-194 by the security DRI and
+// belongs to a TKT-129 follow-up, as a boot-time gate keyed on the DSN
+// host (per-venue, not per-process) — explicitly NOT inside
+// RunInTxWithRLS, which has 14+ production callers and would put a
+// per-transaction check on the hot path of every RLS read. Nothing here
+// is wired, and nothing here should be wired without that follow-up.
+
+// ErrRLSVenueUnqualified is returned by CheckRLSVenue when the
+// connecting role is one for which PostgreSQL does not actually enforce
+// RLS on the protected tables. Callers errors.Is to distinguish it from
+// a transport/connection error.
+//
+// A qualified-venue error is not a warning: isolation was NOT proven,
+// because the policy was never evaluated. Per TKT-195 B4:124 the
+// isolation path must refuse to run rather than skip.
+var ErrRLSVenueUnqualified = errors.New("db: connecting role is not qualified for RLS isolation")
+
+// RLSVenueQuerier is the minimal query surface CheckRLSVenue needs.
+// Both *bun.DB and *sql.DB satisfy it, so the guard is usable from
+// production wiring and from a database/sql/driver witness in tests
+// without a live PostgreSQL.
+type RLSVenueQuerier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// RLSVenue is the measured enforcement posture of the connecting role
+// against the protected tables.
+//
+// Every field is a *measured catalog value*, never an assumption: a
+// venue that cannot be measured is not a qualified venue. The four
+// disqualifying slices correspond to conditions (a)-(d) above.
+type RLSVenue struct {
+	// Role is the connecting role (pg_roles.rolname for current_user).
+	Role string
+	// Superuser is pg_roles.rolsuper — condition (b).
+	Superuser bool
+	// BypassRLS is pg_roles.rolbypassrls — condition (c).
+	BypassRLS bool
+	// NoRLS lists protected tables with relrowsecurity = false.
+	NoRLS []string
+	// NotForced lists protected tables with relforcerowsecurity =
+	// false, i.e. owned by the connecting role without FORCE.
+	NotForced []string
+	// NotOwned lists protected tables whose owner is not the
+	// connecting role, so FORCE does not even apply to this role.
+	NotOwned []string
+	// Missing lists protected tables absent from the catalog. A
+	// missing table cannot carry isolation evidence either.
+	Missing []string
+}
+
+// Qualified reports whether RLS is actually enforced for the connecting
+// role on every requested table. This is the single source of truth for
+// "isolation was measured", and it is the negation of all five
+// disqualifiers — not of relforcerowsecurity alone.
+func (v RLSVenue) Qualified() bool {
+	return len(v.NoRLS) == 0 &&
+		len(v.NotForced) == 0 &&
+		len(v.NotOwned) == 0 &&
+		len(v.Missing) == 0 &&
+		!v.Superuser &&
+		!v.BypassRLS
+}
+
+// Reasons returns the ordered, human-readable list of every
+// disqualifier, each naming the offending role or table. It is empty
+// exactly when Qualified reports true. The ordering is fixed
+// (role attributes, then per-table conditions in the order the tables
+// were requested) so the output is stable and diffable.
+func (v RLSVenue) Reasons() []string {
+	var out []string
+	if v.Superuser {
+		out = append(out, fmt.Sprintf("role %q has rolsuper = t (bypasses RLS by PostgreSQL design)", v.Role))
+	}
+	if v.BypassRLS {
+		out = append(out, fmt.Sprintf("role %q has rolbypassrls = t (RLS is never evaluated for this role)", v.Role))
+	}
+	for _, t := range v.Missing {
+		out = append(out, fmt.Sprintf("table %s does not exist in the catalog", t))
+	}
+	for _, t := range v.NoRLS {
+		out = append(out, fmt.Sprintf("table %s has relrowsecurity = f (no policy is applied)", t))
+	}
+	for _, t := range v.NotForced {
+		out = append(out, fmt.Sprintf("table %s has relforcerowsecurity = f and is owned by role %q (FORCE not in force)", t, v.Role))
+	}
+	for _, t := range v.NotOwned {
+		out = append(out, fmt.Sprintf("table %s is owned by another role, so relforcerowsecurity does not apply to role %q", t, v.Role))
+	}
+	return out
+}
+
+// CheckRLSVenue measures the enforcement posture of the connecting role
+// against db.ProtectedTables() and FAILS LOUD on the isolation path.
+//
+// It returns a populated RLSVenue for inspection and, when the venue is
+// not qualified, an error wrapping ErrRLSVenueUnqualified whose message
+// names the role and the offending tables — so a caller printing the
+// error has the evidence, and never has to consult a second source.
+//
+// A transport error is returned as-is (not wrapped in
+// ErrRLSVenueUnqualified): an unreachable database is not a qualified
+// venue either, but it is a different diagnosis and must not be
+// conflated with a bypass role.
+func CheckRLSVenue(ctx context.Context, db RLSVenueQuerier) (RLSVenue, error) {
+	return CheckRLSVenueFor(ctx, db, ProtectedTables())
+}
+
+// CheckRLSVenueFor is CheckRLSVenue against an explicit table list. The
+// list must be schema-qualified bare identifiers ("public.memberships");
+// anything else is rejected rather than interpolated, so a table name can
+// never become SQL.
+func CheckRLSVenueFor(ctx context.Context, db RLSVenueQuerier, tables []string) (RLSVenue, error) {
+	if db == nil {
+		return RLSVenue{}, fmt.Errorf("db: CheckRLSVenue has no queryable handle")
+	}
+	if len(tables) == 0 {
+		return RLSVenue{}, fmt.Errorf("db: CheckRLSVenue needs at least one protected table")
+	}
+
+	// Validate + normalize every table reference before it reaches SQL.
+	// ProtectedTables() is an in-code literal today, but the guard is
+	// the thing that decides whether isolation was measured, so it does
+	// not take a bare interpolated identifier on trust.
+	schema, bare := "public", make([]string, 0, len(tables))
+	for _, t := range tables {
+		sch, rel, err := parseRLSTableRef(t)
+		if err != nil {
+			return RLSVenue{}, err
+		}
+		schema = sch
+		bare = append(bare, rel)
+	}
+
+	// One round trip: the role's attributes (one row, current_user)
+	// CROSS JOINed with each protected table's catalog state. Selecting
+	// the four conditions explicitly is deliberate — a column that is
+	// not in the SELECT list cannot be evaluated, so the SQL is itself
+	// the record of what was checked.
+	quoted := make([]string, len(bare))
+	for i, rel := range bare {
+		quoted[i] = "'" + rel + "'" // parseRLSTableRef whitelists the charset
+	}
+	stmt := fmt.Sprintf(`SELECT r.rolname, r.rolsuper, r.rolbypassrls, c.relname, c.relrowsecurity, c.relforcerowsecurity, pg_get_userbyid(c.relowner)
+FROM pg_roles r
+CROSS JOIN pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE r.rolname = current_user AND n.nspname = '%s' AND c.relname IN (%s)
+ORDER BY c.relname`, schema, strings.Join(quoted, ", "))
+
+	rows, err := db.QueryContext(ctx, stmt)
+	if err != nil {
+		return RLSVenue{}, fmt.Errorf("db: probe RLS venue: %w", err)
+	}
+	defer rows.Close()
+
+	var (
+		venue  RLSVenue
+		seen   = make(map[string]bool, len(bare))
+		sawRol bool
+	)
+	for rows.Next() {
+		var (
+			role, relname, owner string
+			isSuper, bypass      bool
+			rlsEnabled, forced   bool
+		)
+		if err := rows.Scan(&role, &isSuper, &bypass, &relname, &rlsEnabled, &forced, &owner); err != nil {
+			return RLSVenue{}, fmt.Errorf("db: scan RLS venue row for %s: %w", relname, err)
+		}
+		sawRol = true
+		venue.Role = role
+		venue.Superuser = venue.Superuser || isSuper
+		venue.BypassRLS = venue.BypassRLS || bypass
+		seen[relname] = true
+		// Conditions (a) and (d). Ownership is compared against the
+		// connecting role: FORCE is what makes an owner subject to the
+		// policy, so a non-owner without FORCE, or an owner without
+		// FORCE, both disqualify the venue.
+		if !rlsEnabled {
+			venue.NoRLS = append(venue.NoRLS, relname)
+			continue
+		}
+		if owner == role {
+			if !forced {
+				venue.NotForced = append(venue.NotForced, relname)
+			}
+			continue
+		}
+		venue.NotOwned = append(venue.NotOwned, relname)
+	}
+	if err := rows.Err(); err != nil {
+		return RLSVenue{}, fmt.Errorf("db: read RLS venue rows: %w", err)
+	}
+	if !sawRol {
+		// current_user has no pg_roles row: the posture is unmeasurable,
+		// which is not the same as qualified.
+		return RLSVenue{}, fmt.Errorf("db: probe RLS venue: no pg_roles row for current_user")
+	}
+
+	// Re-order into the caller's table order so output is stable, and
+	// name tables that were never returned at all.
+	for i, rel := range bare {
+		if !seen[rel] {
+			venue.Missing = append(venue.Missing, tables[i])
+		}
+	}
+	venue.NoRLS = orderByRequest(venue.NoRLS, bare)
+	venue.NotForced = orderByRequest(venue.NotForced, bare)
+	venue.NotOwned = orderByRequest(venue.NotOwned, bare)
+
+	if !venue.Qualified() {
+		return venue, fmt.Errorf("%w: role=%q: %s",
+			ErrRLSVenueUnqualified, venue.Role, strings.Join(venue.Reasons(), "; "))
+	}
+	return venue, nil
+}
+
+// orderByRequest sorts a measured subset back into the order the tables
+// were requested, so two runs of the same venue produce byte-identical
+// error messages (the SQL orders by relname; the caller asked in
+// ProtectedTables() order).
+func orderByRequest(got, want []string) []string {
+	if len(got) == 0 {
+		return got
+	}
+	pos := make(map[string]int, len(want))
+	for i, w := range want {
+		pos[w] = i
+	}
+	out := append([]string(nil), got...)
+	sort.SliceStable(out, func(i, j int) bool { return pos[out[i]] < pos[out[j]] })
+	return out
+}
+
+// parseRLSTableRef accepts exactly "schema.table" where both halves are
+// lowercase bare SQL identifiers. The whitelist is what makes the
+// interpolation in CheckRLSVenueFor safe, and it rejects the shapes
+// that would make the guard itself an injection point.
+func parseRLSTableRef(ref string) (schema, table string, err error) {
+	parts := strings.Split(ref, ".")
+	if len(parts) != 2 {
+		return "", "", fmt.Errorf("db: CheckRLSVenue: table %q must be schema-qualified as \"schema.table\"", ref)
+	}
+	for _, p := range parts {
+		if !isBareSQLIdent(p) {
+			return "", "", fmt.Errorf("db: CheckRLSVenue: table %q has an invalid identifier component %q", ref, p)
+		}
+	}
+	return parts[0], parts[1], nil
+}
+
+// isBareSQLIdent reports whether s is a lowercase bare SQL identifier:
+// a letter or underscore followed by letters, digits or underscores.
+// No quoting, no whitespace, no punctuation, no uppercase folding.
+func isBareSQLIdent(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z', c == '_':
+		case c >= '0' && c <= '9':
+			if i == 0 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
