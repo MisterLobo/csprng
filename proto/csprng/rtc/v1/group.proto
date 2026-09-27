@@ -2,6 +2,14 @@ syntax = "proto3";
 
 package csprng.rtc.v1;
 
+// GroupRoomStatus (below) takes RoomStatusRequest, which is declared in
+// rtc.proto. Same package is not enough for protobuf: the reference needs an
+// explicit import. Without it every runtime's `buf generate` aborts at :85
+// with "cannot find `RoomStatusRequest` in this scope" — because all five
+// per-runtime buf.gen.yaml configs ingest this whole directory, so one
+// unimportable symbol in one file broke codegen for every runtime at once.
+import "csprng/rtc/v1/rtc.proto";
+
 // Group session RPCs (Temporal ↔ SFU).
 // Extends the 1-1 Rtc service with multi-party room management.
 
