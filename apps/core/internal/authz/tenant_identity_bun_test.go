@@ -374,13 +374,28 @@ func TestBunTenantStoreCannotReachTheSharedWriters(t *testing.T) {
 	if _, ok := asAny.(InviteDirectory); ok {
 		t.Error("BunTenantIdentityStore must not implement InviteDirectory: a channeled path must not reach the shared ConsumeInvite")
 	}
+	if _, ok := asAny.(OpaqueRecordStore); ok {
+		t.Error("BunTenantIdentityStore must not implement OpaqueRecordStore: a channeled path must not reach public.opaque_records")
+	}
+	if _, ok := asAny.(UserIDRecordStore); ok {
+		t.Error("BunTenantIdentityStore must not implement UserIDRecordStore: a channeled path must not reach public.opaque_records by user_id")
+	}
 	membershipRepo := reflect.TypeOf((*MembershipRepository)(nil)).Elem()
 	inviteDir := reflect.TypeOf((*InviteDirectory)(nil)).Elem()
+	opaqueStore := reflect.TypeOf((*OpaqueRecordStore)(nil)).Elem()
+	userIDStore := reflect.TypeOf((*UserIDRecordStore)(nil)).Elem()
+	seams := []reflect.Type{membershipRepo, inviteDir, opaqueStore, userIDStore}
 	st := reflect.TypeOf(*store)
 	for i := 0; i < st.NumField(); i++ {
 		f := st.Field(i)
-		if f.Type == membershipRepo || f.Type == inviteDir {
-			t.Errorf("field %s.%s holds a shared-regime writer: a channeled path must have no way to call it", st.Name(), f.Name)
+		for _, seam := range seams {
+			// Equality catches an interface-typed field; Implements
+			// catches a concrete-typed field (e.g.
+			// *BunOpaqueRecordRepository) whose type satisfies the
+			// seam without naming it.
+			if f.Type == seam || f.Type.Implements(seam) {
+				t.Errorf("field %s.%s holds shared-regime seam %s: a channeled path must have no way to call it", st.Name(), f.Name, seam.Name())
+			}
 		}
 	}
 }

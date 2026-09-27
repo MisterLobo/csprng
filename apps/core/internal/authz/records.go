@@ -329,7 +329,7 @@ func ResolveRecord(ctx context.Context, sub string, store OpaqueRecordStore, rep
 	found := false
 	tenant := ""
 	if recHit && tenOK {
-		if isB1 {
+		if isB1 && rec.TenantID == nil {
 			found = true
 		} else if rec.TenantID != nil && rec.TenantID.String() == tenantID {
 			found = true

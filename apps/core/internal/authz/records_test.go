@@ -145,6 +145,42 @@ func TestResolveRecordB1ServesWithoutTenant(t *testing.T) {
 	}
 }
 
+func TestResolveRecordB1NeverServesTenantBoundRow(t *testing.T) {
+	// TKT-193 part 1 (MEDIUM pre-existing fix): records.go's B1 arm now
+	// gates the serve on rec.TenantID == nil, matching pii.go:220-231 —
+	// a B1 subject is served its tenant-less row only, never a
+	// tenant-bound one. The nil-tenant serve half is re-pinned by the
+	// pre-existing TestResolveRecordB1ServesWithoutTenant above (the
+	// operator arm is retained per ruling 2); this is the narrowing
+	// half. Removing the guard must fail this test while the rest of
+	// the package stays green.
+	ctx := context.Background()
+	user := uuid.New()
+	tenant := uuid.New()
+	repo := NewInMemoryMembershipRepository()
+	repo.SeedB1Admin(B1Admin{UserID: user})
+	store := NewInMemoryOpaqueRecordStore()
+	if err := store.PutRecord(ctx, OpaqueRecord{Sub: user.String(), TenantID: &tenant, Record: []byte("tenant-bound-record")}); err != nil {
+		t.Fatalf("PutRecord: %v", err)
+	}
+	res, err := ResolveRecord(ctx, user.String(), store, repo)
+	if err != nil {
+		t.Fatalf("ResolveRecord: %v", err)
+	}
+	if res.Found {
+		t.Fatalf("Found=true: a B1 subject was served a tenant-bound row (%d bytes)", len(res.Record))
+	}
+	if res.Outcome != RecordNotFound {
+		t.Errorf("Outcome=%q, want %q (the dummy path)", res.Outcome, RecordNotFound)
+	}
+	if len(res.Record) != 0 {
+		t.Errorf("the refusal leaked %d record bytes", len(res.Record))
+	}
+	if res.Tenant != "" {
+		t.Errorf("Tenant=%q, want empty on the dummy path", res.Tenant)
+	}
+}
+
 func TestResolveRecordNonB1NeverServesTheTenantLessRow(t *testing.T) {
 	// TKT-141 F2, ruling 3 of 4 gate (b) — the READ half of the scoping
 	// invariant, asserted on the path that exists today (no read switch, no
