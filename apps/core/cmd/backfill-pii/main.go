@@ -2,17 +2,20 @@
 // and user_id columns from existing plaintext data.
 //
 // Usage:
-//   go run ./cmd/backfill-pii -database-url postgres://...
-//   CSPRNG_BACKFILL_DRYRUN=1 go run ./cmd/backfill-pii ...
+//
+//	go run ./cmd/backfill-pii -database-url postgres://...
+//	CSPRNG_BACKFILL_DRYRUN=1 go run ./cmd/backfill-pii ...
 //
 // The backfill:
-//   1. Computes HMAC(email) for every row in public.users that has
-//      a non-null email but null email_lookup.
-//   2. Updates email_lookup with the HMAC tag (computed via OpenBao
-//      Transit — pepper never leaves Transit).
-//   3. For public.invitations: same HMAC backfill for email_lookup.
-//   4. For public.opaque_records: resolves email-shaped subs to
-//      public.users.id via LOWER(email) lookup, populates user_id.
+//  1. Computes HMAC(email) for every row in public.users that has
+//     a non-null email but null email_lookup.
+//  2. Updates email_lookup with the HMAC tag (computed via OpenBao
+//     Transit — pepper never leaves Transit).
+//  3. For public.invitations: same HMAC backfill for email_lookup.
+//  4. For public.opaque_records: resolves email-shaped subs to
+//     public.users.id via LOWER(email) lookup, populates user_id on
+//     operator (tenant-less) rows only — see the TKT-192 demotion
+//     fence on backfillOpaqueRecords.
 //
 // Dry-run mode (CSPRNG_BACKFILL_DRYRUN=1) counts rows that would be
 // updated without writing anything.
@@ -204,8 +207,8 @@ func backfillInvitations(ctx context.Context, db *sql.DB, blindIndex *openbao.Bl
 	return rows.Err()
 }
 
-// backfillOpaqueRecords populates user_id for email-shaped subs by
-// resolving them to public.users.id via LOWER(email) lookup.
+// backfillEncryptedEmail populates encrypted_email (TKT-128 L3
+// AES-GCM) for users and invitations; idempotent by construction.
 func backfillEncryptedEmail(ctx context.Context, db *sql.DB, dryRun bool, stats *backfillStats) error {
 	cfg := openbao.TransitClientConfig{
 		Addr:       os.Getenv("OPENBAO_ADDR"),
@@ -280,10 +283,48 @@ func backfillEncryptedEmail(ctx context.Context, db *sql.DB, dryRun bool, stats 
 	return nil
 }
 
+// backfillOpaqueRecords populates user_id for email-shaped subs by
+// resolving them to public.users.id via LOWER(email) lookup.
+//
+// TKT-192 (S3b) DEMOTION FENCE — ruling 1c + the 42→0 census. The
+// demotion migration 000027_opaque_records_demotion_erasure erased
+// user_id on every tenant-bound row
+// (`UPDATE ... SET user_id = NULL WHERE tenant_id IS NOT NULL`) and its
+// own post-erasure assertion holds that shape: a tenant-bound row must
+// carry a NULL user_id, or the "operator verifiers only" claim is a lie
+// (ADR-025:67 — a C-side identity stays reachable by anchor-keyed read).
+// The pre-fence `WHERE sub = $2` was TENANT-BLIND: it matched rows by
+// sub alone, so a re-run of this CLI re-populated exactly the population
+// the migration had just erased, silently invalidating the erasure, the
+// census and AC-187's "nothing else in the tree rewrites those values".
+//
+// The fence is the SAME predicate as the erasure, which is what makes a
+// re-run a provable no-op on the erased population: the erased rows are
+// by definition `tenant_id IS NOT NULL`, and the guarded statement
+// cannot match them. Only the operator (tenant-less) shape — the one
+// population the demotion left writable, and the one the census retains
+// its user_id on — can be populated here.
+//
+// Scope change, stated rather than hidden: on a PRE-000027 database this
+// statement no longer populates the tenant-bound legacy rows it was
+// originally written for. That is the demotion's requirement, not a
+// preference, and it is not a new operating mode — the CLI keeps its
+// flags, its dry-run contract and its exit codes, and only the write set
+// narrows, to the rows 000027 forbids. (The resolution step is itself
+// already inert on any post-000014 schema, where public.users.email was
+// dropped; the fence is what keeps the write from becoming live again if
+// that column is ever restored.)
+//
+// The predicate is carried in BOTH statements deliberately. In the
+// UPDATE it is the load-bearing fence: it holds for any caller and
+// closes the SELECT→UPDATE window in which a concurrent writer could
+// make the scanned row ineligible. In the SELECT it keeps --dry-run's
+// count equal to what a live run would actually write, so the summary
+// line cannot advertise a backfill the fence then declines to perform.
 func backfillOpaqueRecords(ctx context.Context, db *sql.DB, dryRun bool, stats *backfillStats) error {
 	rows, err := db.QueryContext(ctx, `
 		SELECT sub FROM public.opaque_records
-		WHERE user_id IS NULL AND sub LIKE '%@%'
+		WHERE tenant_id IS NULL AND user_id IS NULL AND sub LIKE '%@%'
 	`)
 	if err != nil {
 		return fmt.Errorf("query opaque_records: %w", err)
@@ -321,13 +362,29 @@ func backfillOpaqueRecords(ctx context.Context, db *sql.DB, dryRun bool, stats *
 			continue
 		}
 
-		_, err = db.ExecContext(ctx, `
-			UPDATE public.opaque_records SET user_id = $1 WHERE sub = $2
+		// The fence above is load-bearing HERE, not only in the SELECT
+		// above: without it this statement re-populates the demoted
+		// tenant-bound rows. `user_id IS NULL` rides along so the write
+		// can only ever land in a NULL slot, never clobber an existing
+		// anchor link.
+		res, err := db.ExecContext(ctx, `
+			UPDATE public.opaque_records SET user_id = $1
+			WHERE sub = $2 AND tenant_id IS NULL AND user_id IS NULL
 		`, userID.String, sub)
 		if err != nil {
 			return fmt.Errorf("update opaque_record %s: %w", sub, err)
 		}
-		stats.RecordsUpdated++
+		// Count what LANDED, not what was attempted. With the fence in
+		// place a guarded no-op is a legal outcome (a demoted row reached
+		// the resolution step before the write's predicate rejected it),
+		// and an unconditional increment would report it as an updated
+		// row — the exact "a backfill took effect when it did not" claim
+		// the fence exists to prevent.
+		affected, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("rows affected for opaque_record %s: %w", sub, err)
+		}
+		stats.RecordsUpdated += affected
 	}
 	return rows.Err()
 }
