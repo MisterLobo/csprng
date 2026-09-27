@@ -206,7 +206,7 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-189](TKT-189-account-device-continuity.md)          | Account & device continuity (any-device login, device mgmt, E2EE portability)  | research | auth, security, architecture     | draft       |
 | [TKT-190](TKT-190-restore-bootstrap-sessions.md)         | Restore `public.bootstrap_sessions` (model registration + uncommitted 000008)  | bugfix   | database, backend, security      | done        |
 | [TKT-191](TKT-191-tenant-channel-wire-field.md)          | Tenant channel on the wire (S3a — proto field, codegen, wiring)                | feature  | backend, architecture, security  | in-progress |
-| [TKT-192](TKT-192-channel-scoped-verifier-read.md)       | Channel-scoped verifier read + legacy demotion (S3b)                           | feature  | security, database, backend      | draft       |
-| [TKT-193](TKT-193-s3-enforcement-gates-b1-guard.md)      | S3 enforcement gates + the B1-arm guard (S3c)                                  | feature  | backend, security, testing       | draft       |
+| [TKT-192](TKT-192-channel-scoped-verifier-read.md)       | Channel-scoped verifier read + legacy demotion (S3b)                           | feature  | security, database, backend      | in-progress |
+| [TKT-193](TKT-193-s3-enforcement-gates-b1-guard.md)      | S3 enforcement gates + the B1-arm guard (S3c)                                  | feature  | backend, security, testing       | in-progress |
 | [TKT-194](TKT-194-rls-tenant-isolation-red.md)           | Restore RLS tenant isolation on the three protected tables                     | bugfix   | database, backend, security      | draft       |
 | [TKT-195](TKT-195-head-does-not-build.md)                | HEAD does not build — committed code references uncommitted code               | bugfix   | devops, backend, process         | open        |
