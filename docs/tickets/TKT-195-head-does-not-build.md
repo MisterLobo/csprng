@@ -2,7 +2,7 @@
 
 - **Type:** bugfix
 - **Tags:** devops, backend, process
-- **Status:** open
+- **Status:** in-progress
 - **Responsible agent:** backend-lead (coordination; owns the pristine-gate mechanism and the re-gate of TKT-191). Per-breakage owners are named in the table below and each repair is routed to them — this ticket does not patch another lane's files.
 - **Created:** 2026-09-27
 - **Linked sessions:** `docs/sessions/2026-09-27.md`
@@ -116,6 +116,8 @@ The responsible agent must record every material decision here WITH its reasonin
 | 2026-09-27 | **B2 and B5 are written as "confirm the owner's fix landed", not as work to do.**                                                                                                   | Both are dirty in the working tree right now and both already have an identifiable owner mid-fix: B2's `pub mod openbao;` is present in the tree with a TKT-133 doc comment, and B5's four files are all dirty. Racing either would duplicate a line and risk capturing another lane's in-flight commit. The value this ticket adds for B2/B5 is _noticing_ them and confirming the landed state.                                                                                                                                                                                                                                                                                                            | **Add the one-line `pub mod openbao;` here** (rejected: it duplicates TKT-133's in-flight fix, and whoever commits it would capture the whole dirty `service.rs` with it). **Fix `revokeToken` here** (rejected: all four affected gateway files are another lane's; same capture risk, and TKT-191's own decision log records choosing _not_ to edit these exact files for the same reason). **Close B2/B5 as wontfix** (rejected: both are real HEAD breakages; a pristine HEAD must compile).                                                                                                                                                                                                                                                                                                                                                              |
 | 2026-09-27 | **The pristine-re-gate method and its HEAD commit are recorded in Verification so the finding is reproducible, and the "already-green" record is annotated rather than rewritten.** | The measurement is the ticket's main evidence. Without the exact command and the exact `HEAD` it was taken at, the next agent cannot distinguish "fixed" from "was never broken", and the contaminated greens in TKT-141/TKT-191 would stand unqualified in the permanent record. Annotating forward is the append-only rule; rewriting those tickets is not this ticket's call (and two live lanes are editing them right now).                                                                                                                                                                                                                                                                             | **Editing TKT-141/TKT-191 to correct their green claims** (rejected: both files are being actively appended to by a concurrent lane, and the session-log/decision-log rule is append-only — the correction belongs to those tickets' owners). **Recording the re-gate without the commit SHA** (rejected: unverifiable, and unverifiable gate claims are what got us here).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
+| 2026-09-28 | **B1 park (backend-dev): removed `TestHandleMetricsExposesAvailabilityCounterResets` from committed `handlers_test.go` (+ its now-unused `availability`/`strings` imports); the untracked availability package is untouched and still TKT-153's to land.** | `git grep -n "internal/availability" HEAD -- apps/core/internal/server/` shows two committed referrers: `server.go:20` uses `availability.Counter`, defined in HEAD-tracked `availability/counter.go`, so it compiles; only `handlers_test.go` pulls the missing symbols, and `git grep` for `AsyncRateLimitMetrics` / `handleMetricsWithAvailability` / `ValkeyEvictionRateMetricName` matches that one test file only — so deleting the single test (+ 2 orphaned imports) is the minimal complete park, and `server.go` / `handlers.go` needed no change (both are also dirty in another lane's tree, so touching them would have collided). Deletion over comment-out because `aa058fd` in history preserves the body exactly; a `NOTE (TKT-195 B1)` comment at the removal site names the restore condition (re-add the test + the import when the TKT-153 package lands), making the park visibly reversible. Verified in-tree: `go build ./...` exit 0, `go vet ./internal/server/` exit 0, `go test ./internal/server/ -count=1` 284 PASS / 0 FAIL, `gofmt -l` empty; pristine-HEAD spot check finds no remaining code references to the three untracked-only symbols. | **Commit the untracked availability package here** (rejected: it is TKT-153's in-flight work — staging it would capture another lane's half-finished state to fake a green). **Comment-out the test instead of deleting** (rejected: rots; history preserves the body exactly). **Also edit `server.go` / `handlers.go`** (rejected: both dirty in another lane, and HEAD `server.go` compiles as-is against tracked `counter.go`). |
+
 ## Acceptance criteria
 
 - [ ] **B1** — `go vet ./...` exits 0 and `go test ./... -count=1` runs, in a pristine `git worktree` of HEAD. The availability lane's decision (commit the package, or revert/park `handlers_test.go`) is recorded in TKT-153 and reflected at HEAD; `git grep -c "AsyncRateLimitMetrics" HEAD -- apps/core` matches a definition as well as the reference.
@@ -153,6 +155,10 @@ git worktree remove "$tmp"
 
 **Not verified by this ticket (open evidence gaps, see below):** the actual failure _output_ of the re-gate was not re-run here — the breakage set is accepted from the testing agent's report and corroborated by the source-level inspection above; the `rolsuper = t, rolbypassrls = t` role attributes were read from the report and from `docs/architecture/audit-trails.md`'s `BYPASSRLS` role references, **not** by querying the live dev database; and no build/test command was executed against a pristine tree in this session.
 
+**B1 park verification (2026-09-28, backend-dev, HEAD = `c32d5e6`; the B1 AC box above is NOT checked — that is the ticket owner's call):** in-tree (`apps/core`) `go build ./...` exit 0, `go vet ./internal/server/` exit 0, `go test ./internal/server/ -count=1` → `ok … 11.3s`, 284 `--- PASS` / 0 `--- FAIL` (verbose count), `gofmt -l` on the touched file empty; `git status` shows the only staged-or-modified committed file from this slice is `apps/core/internal/server/handlers_test.go` (unstaged `M`; nothing staged, nothing committed, all `availability/*` + `availability_wiring.go` left `??`). Pristine-HEAD spot check (throwaway detached worktree, removed afterwards): with the parked file copied in, `grep -rn` for the three untracked-only symbols across pristine `apps/core/` matches only the NOTE comment — no code dangles. Caveat: a full pristine `go build`/`go vet` at this HEAD still fails on missing generated `internal/grpc/pb/...` packages (the codegen gap carried by TKT-191 follow-up 4, not B1 and not touched here), which aborts package loading before any B1 symptom could print — so B1's pristine-green AC additionally depends on that follow-up landing.
+
+**B1 park independent verification (2026-09-29, backend-testing, HEAD = `c32d5e6`, working tree — no AC box checked):** from `apps/core`: (1) `gofmt -l internal/server/` → **FAIL** — lists `internal/server/middleware.go` (comment-indentation drift at ~:25-27 plus missing trailing newline at :380) and `internal/server/middleware_test.go` (missing trailing newline at :789); both files are unmodified in the working tree (`git diff --name-only` empty for both), i.e. pre-existing HEAD state, not the parked slice — the parked `handlers_test.go` itself is gofmt-clean; per instructions no fix applied. (2) `go vet ./internal/server/` → exit 0. (3) `go test ./internal/server/ -count=1` → `ok … 11.2s`, 284 `--- PASS` / 0 `--- FAIL`, exit 0; coverage run (`-coverprofile=/tmp/opencode/b1-park-coverage.out`, removed afterwards) → package total **81.6% of statements** (informational; the ≥60% bar applies at ticket level). Park confirmed: no `^func TestHandleMetricsExposesAvailabilityCounterResets` in `handlers_test.go` (only the `NOTE (TKT-195 B1)` restore-condition comment at :48). (4) Scope hygiene → `git diff --cached --name-only` empty (nothing staged); no new untracked files from this run (repo-root `./coverage.out` is pre-existing 2026-09-21 and git-ignored).
+
 ## Risks / open questions
 
 - **Capturing another lane's in-flight work is the live hazard.** The workspace has active sessions with uncommitted changes in the exact files this ticket must repair: `apps/signal/src/auth/{mod,service}.rs` (B2), `apps/parser/{Cargo.toml,src/crypto.rs,examples/}` (B3), `apps/gateway/src/{auth/auth.service.ts,auth/auth.controller.ts,auth/auth.controller.spec.ts,main.ts}` (B5), plus the untracked `apps/core/internal/availability/audit.go` and `apps/core/internal/server/availability_wiring.go` (B1). At the time of writing, `git status --porcelain` shows **~33 modified and ~96 untracked entries** from other sessions. **That constraint is the reason this ticket routes rather than patches** — a well-intentioned "quick fix" here would stage another lane's half-finished work into whatever commit lands it. `git add -A` is never the answer; stage the two owned paths only. Every repair must arrive in its owner's own commit.
@@ -161,3 +167,96 @@ git worktree remove "$tmp"
 - **The contaminated record stands.** TKT-141 and TKT-191 both carry green gate claims that are not reproducible pristine. This ticket does not rewrite them (both are being appended to by a live lane, and decision logs are append-only). Until their owners annotate them, anyone reading those records will draw a wrong conclusion — the correction is owed, and it is owed by those tickets' owners.
 - **Open question for the user / devops:** should a CI job exist at all? TKT-191 follow-up 4 records no `.github/workflows`, `nx:noop` build targets, and a fresh checkout that cannot build Core or the gateway without a hand-run codegen step. A worktree gate catches a break _at commit time_; only CI catches one on someone else's machine. This ticket installs the former and records a decision on the latter — it does not build the latter.
 - **Open question:** does the pristine gate belong in the pre-commit hook, in a documented runbook command, or in CI only? The worktree mechanism is too slow for every commit, and the repo has no CI to move it to. A documented command plus CI (when it exists) is the recommendation; the choice is the devops lead's.
+
+## Sign-off request — B4's test-file ownership adopted by TKT-194 (recorded 2026-09-28)
+
+> Append-only, recorded 2026-09-28 by database-lead (TKT-194's DRI), from a **read-only**
+> pass. **This is a REQUEST for countersign, not a claim that TKT-195's owner has signed
+> anything.** No status is changed, no AC is checked, and nothing here is evidence that B4
+> is landed. TKT-194's own record of the same facts — the decision row, the per-hunk
+> provenance table, the pre-adoption blob SHA, the binding close condition — lives in
+> TKT-194 and is the authoritative copy; this section exists so the lane being asked to
+> sign does not have to open the other ticket to learn what it is signing.
+
+### What TKT-194 has taken
+
+- **`apps/core/internal/db/rls_integration_test.go` is now TKT-194's to land**, carrying
+  **TKT-195 B4's uncommitted diff** — all **8** hunks, **+106 / −6**, working-tree blob
+  `511093a7883cd3f62ec3c34593f705a068d8bd03` at capture (`HEAD` = `b92c862`). The hunks are
+  the DSN switch to `csprngtest` (`:37`), the `applyRLSSchemaMigrations` call (`:56`) and
+  body (`:420-494`), the three `t.Skipf` arms (`:78` / `:90` / `:100`) with the hardcoded
+  `csprngtest_app` string (`:99`), and the file-header CONTRACT switch (`:6-8`). The landing
+  will be TKT-194's own commit, so it carries **`Refs: TKT-194`** — this ticket's `Refs:`
+  will **not** appear on it, which is exactly why the provenance is recorded per hunk in
+  TKT-194.
+- **Authority:** the user, 2026-09-28, verbatim — **"194 takes the test file."** This is the
+  second file to be resolved this way; `apps/core/internal/db/rls.go` was the first and was
+  already landed by TKT-194 at `b92c862` in two hunks. It is a deliberate adoption of the
+  security DRI's recorded fallback (whose own recommendation was that B4's owner
+  revise-and-land), **not** a silent drift, and the DRI's conditions attached to it are
+  recorded as mandatory in TKT-194.
+- **It does not transfer B4's AC, this ticket's AC, or any other lane's authority.** B4 is
+  tracked here; its outcome is tracked here.
+
+### What TKT-195's owner is asked to confirm
+
+1. **Countersign this adoption** in this section — a dated line naming who signed and what
+   they confirmed — so the record shows the transfer was agreed by the lane giving it up,
+   and not merely announced by the lane taking it.
+2. **Confirm that B4 is to be satisfied by TKT-194's closure edit, not by B4's own
+   diff.** This ticket's record already states why that is the right call and it is worth
+   restating here rather than leaving implicit: the B4 AC at :124 requires the superuser
+   guard gap to be resolved by **refusing to run** (not skipping) when the connection role
+   has `rolsuper` / `rolbypassrls`, and requires `ensureForceRLS` to check **role
+   attributes** rather than only `relforcerowsecurity`. **B4's uncommitted diff, as
+   measured, does neither** — it adds a `rolsuper` check and a table-ownership check while
+   **omitting `rolbypassrls` entirely**, and it adds two further `t.Skipf` arms on the
+   isolation path, so landing it as it stands would leave the AC's requirement unmet and
+   would make the suite read green without having measured. TKT-194's recorded closure
+   shape (delete the three skip arms and the `csprngtest_app` string; delegate to
+   `CheckRLSVenue`; `ErrRLSVenueUnqualified` → `t.Fatalf` unless a **named** opt-in env is
+   set; **any other error → `t.Fatalf`, never skip**) is what actually satisfies B4, so
+   B4 should be closed on that edit, under `Refs: TKT-194`.
+3. **Note the consequence for this ticket's own gate.** B4 will be landed by another ticket
+   under another `Refs:`, and this ticket's B4 AC is satisfied by confirming that commit
+   landed — the same shape as the B2 and B5 ACs above. Whoever re-gates the pristine
+   worktree will not find B4 in TKT-194's commits by accident; the pointer belongs in this
+   ticket, which is why it is here.
+
+### The B4 `// Note (TKT-129)` finding — stays on this ticket's record
+
+`rls_integration_test.go`'s sibling `apps/core/internal/db/rls.go:143-146` carries a 4-line
+`// Note (TKT-129)` hunk (B4's uncommitted work, `@@ -142,0 +143,4 @@`, +4/−0) asserting:
+
+> _"PostgreSQL (live dev DB `localhost:5432`, Tilt `postgres` 5432 forward — same DB used
+> by tests) connects as `csprng` superuser; superusers bypass `FORCE RLS` by PostgreSQL
+> design. **Isolation is verified in production (non-superuser app role).**"_
+
+- The final claim is **unverified**, and **false as a general statement for the dev/test
+  venue**: re-measured read-only on 2026-09-28 against
+  `postgres://csprng:csprng-dev@localhost:5432/csprngtest`, `current_user` = `csprng` with
+  **`rolsuper = t`** and **`rolbypassrls = t`**, while all three protected tables report
+  `relrowsecurity = t / relforcerowsecurity = t`, owner `csprng` — FORCE is fully in place
+  and RLS is **still inert** on that connection.
+- Isolation is proven on the record **only** on a chain-built scratch database with a
+  NOSUPERUSER, non-`BYPASSRLS` owner role, dropped afterwards. There is **no repo evidence
+  of a production non-superuser verification**, so the comment asserts an assurance nobody
+  has produced.
+- It was **deliberately excluded** from `b92c862` and remains **unstaged in the working
+  tree** (TKT-194 rows (l), §14 F-1).
+- **New obligation, created by the ownership decisions:** because the hunk sits in `rls.go`
+  — the file already assigned to TKT-194 — it is now **in TKT-194's landing set**, so
+  **TKT-194's owner must correct it or drop it as part of that file's landing.** The
+  correction is recorded in **TKT-194** (row (l), §14 F-1, §15.4), not here, because TKT-194
+  lands the file it lives in. This section keeps the finding visible to the owner of the
+  work that wrote it.
+
+### Risk this creates for this ticket
+
+- **B4's provenance now lives in a file this ticket does not own.** The hunk-level audit
+  trail for B4's test-file work is in TKT-194's decision log, and the landing commit will
+  say `Refs: TKT-194`. A reader of this ticket alone will see B4 satisfied by a commit that
+  names another ticket. That is the correct outcome of the user's decision and the correct
+  outcome of the DRI's fallback, and the mitigation is exactly the per-hunk table — but the
+  mitigation only works if the countersign above exists, which is why it is requested here
+  rather than assumed.
