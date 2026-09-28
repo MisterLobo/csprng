@@ -65,7 +65,7 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 Research-only: no `go vet` / test gate (no code changed; migration-policy §1 chain not triggered — pure-read ticket). Verified 2026-09-29 by primary-source links in all three slice rows + this synthesis row. All 5 ACs met; closed `done` by Supervisor (team-lead close: ACs verified against slice evidence, no code commits required, ticket-file commit SHA below).
 
 - Revisit triggers (any adoption needs a follow-up build ticket with QA gate + license registry row): (1) pgvector HNSW p99 >300 ms sustained or recall@N below bar after `m`/`ef_*` tuning on real-user-shaped data; (2) re-index/visibility-lag exceeds SLO with Qdrant quantization evidenced to fix; (3) AGE cannot express a required traversal or R p99 >200 ms sustained with Cypher-gap list showing Neo4j closes it; (4) mirror-proven overlays + backup/PITR + TLS + purge + GREEN/waived licenses before cutover; (5) Neo4j license re-verified GREEN or EE waiver recorded — binding, no manifests before this. TKT-106i real-dataset track gates any adoption.
-- Commit: ticket file committed atomically as `docs(tickets): ... Refs: TKT-198` (SHA recorded here on landing); README index row + session-log section land in the same commit only if separable — else follow-up sweep (tree carries 150+ unrelated dirty entries at close).
+- Commit: ticket file committed atomically as `docs(tickets): ... Refs: TKT-198` (SHA `ffe1fc0`; prettier hook reformatted only); README index row + session-log section left uncommitted — README hunk shared with pending 196/197 rows, session file untracked (150+ unrelated dirty entries at close, never batched).
 
 ## Risks / open questions
 
