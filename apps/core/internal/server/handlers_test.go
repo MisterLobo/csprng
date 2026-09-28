@@ -4,12 +4,10 @@ import (
 	"encoding/json"
 	"io"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/csprng/core/internal/authz"
-	"github.com/csprng/core/internal/availability"
 	"github.com/csprng/core/internal/config"
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
@@ -47,24 +45,14 @@ func TestHandleMetrics(t *testing.T) {
 	require.Contains(t, string(body), "csprng_core_up")
 }
 
-func TestHandleMetricsExposesAvailabilityCounterResets(t *testing.T) {
-	metrics := &availability.AsyncRateLimitMetrics{}
-	metrics.ObserveCounterReset()
-	app := fiber.New()
-	app.Get("/metrics", func(c fiber.Ctx) error { return handleMetricsWithAvailability(c, metrics) })
-	resp, err := app.Test(httptest.NewRequest("GET", "/metrics", nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, err := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(body), availability.ValkeyEvictionRateMetricName) {
-		t.Fatalf("metrics body=%s, want availability counter-reset metric", body)
-	}
-}
+// NOTE (TKT-195 B1, parked): TestHandleMetricsExposesAvailabilityCounterResets
+// was removed here because it references availability.AsyncRateLimitMetrics,
+// handleMetricsWithAvailability, and availability.ValkeyEvictionRateMetricName,
+// which exist only in untracked files (apps/core/internal/availability/*.go,
+// apps/core/internal/server/availability_wiring.go — TKT-153 lane's in-flight
+// work), so the package does not build at HEAD. The test body is preserved in
+// git history (aa058fd and parents). RESTORE CONDITION: re-add the test (and
+// the availability import) when the TKT-153 availability package lands.
 
 func TestHandleReadinessDegraded(t *testing.T) {
 	// Hermetic (TKT-176 AC2): the probe set is injected, so this
