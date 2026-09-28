@@ -289,3 +289,37 @@ All **11** of this ticket's own tests pass pristine. So the ticket's own code is
 - ADR-025:119 (N-credential UX, fresh device → tenant-local `sub`) is untouched: a channel on
   the wire makes the tenant-local `sub` presentable, it does not make a fresh device able to
   obtain one.
+
+## Sign-off request — codegen AC ruling (recorded 2026-09-29)
+
+> Append-only, recorded 2026-09-29 by the Supervisor while executing the 191/192/193/195
+> critical path ("proceed", same session). **This is a REQUEST for a ruling, not a ruling,
+> and not a claim that anything is decided.** No status is changed, no AC is checked, and
+> nothing here redefines the unsatisfiable box — the codegen AC stays unchecked until its
+> owner rules.
+
+### What needs the owner's ruling
+
+The codegen AC ("regenerated **and committed** for every affected runtime") is unsatisfiable
+as written: all three outputs are gitignored per-runtime-local by TKT-058, so there is nothing
+to commit (decision row 2026-09-27, deliberately left unchecked). What WAS done instead is fully
+evidenced in Verification §5 + the pristine re-gate block: regenerated through each runtime's
+normal path (Core `make proto` with `--path`, Signal `build.rs` via `cargo check`, gateway
+`npm run proto:generate`), each runtime compiled, descriptor-level contract review
+(`TestWireChannelFieldIsAdditive`), no generated file hand-edited. No future build fixes this —
+the box cannot go green by waiting on TKT-195 or any lane. Only a ruling closes it.
+
+### Options for the owner (backend-lead, pro tem per header)
+
+- **(a) Amend the AC to match TKT-058 reality** — "regenerated through each runtime's normal
+  path + compiled + descriptor-level contract review; nothing generated committed per TKT-058" —
+  and check it on the existing evidence (Verification §5 + re-gate contract-review PASS).
+- **(b) Waive/defer with a named home** — leave the box unchecked and move the commit-the-generated
+  question to follow-ups 3+4 (whole-module `buf generate` + codegen-in-CI) with an explicit waiver
+  row, so the ticket can close without pretending the box passed.
+- **(c) Keep as-is** — the box stays unchecked and this ticket stays open; state so here, so the
+  stall is a decision, not drift.
+
+Countersign requested: a dated line below naming who ruled and which option (or a fourth shape
+with its reasoning) — the F1 rule applies: a green box on a redefined gate is only valid if the
+redefinition is recorded here first.
