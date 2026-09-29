@@ -45,6 +45,12 @@ a channel. Ref codes need all four (leaked poster, per-campaign tracking).
 | `is_active`                         | Kill switch for leaked codes                                      |
 | `created_at`                        | Audit                                                             |
 
+Uniqueness is per tenant (the code namespace); ownership is per
+provider. Two providers in Tenant A hold DIFFERENT codes — nothing
+is shared between them. Likewise the same person providing in
+tenants A and B holds one code in each, and neither code resolves
+in the other tenant (§5 uniform 404).
+
 Rejected: reusing `providers.slug` (stable, unfeatures — rotation and caps
 impossible without forking an identifier clients already bookmark).
 
