@@ -28,6 +28,23 @@ Seam test: the invite-accept boundary. Everything before accept (provision, invi
 
 Session posture: separate origins, separate auth state, separate sessions. Operator auth integrates once (operator IdP/allowlist per deployment); participant auth untouched. `apps/ops` (C# gRPC) remains the API backplane for both; this ADR decides surfaces, not services — no ops-service change.
 
+## Edge topology (recorded 2026-09-30, supervisor)
+
+Admin traffic sits BESIDE the gateway, not behind it — this is the
+existing topology, not a change: `apps/ops` listens separately (HTTP
+`:8082`, gRPC `:50054`), the gateway carries no ops routes, and infra
+deploys ops as its own workload. Routing operator traffic through the
+public front door would reintroduce regime mixing one layer down (a
+second auth regime plus B1 tenant-scope exemptions inside tenant-channel
+middleware) and couple gateway compromise to operator capability.
+
+Constraint: services stay separate (own listeners, credentials, network
+policy, audit). A shared edge is permitted ONLY as host-based routing
+(`admin.host → ops`, `app.host → gateway`) with no service coupling
+behind it. The admin path replicates minimally what the gateway provides
+for public traffic: TLS, operator auth, allowlisting. The gateway MUST
+NOT gain operator routes.
+
 ## Consequences
 
 ### Positive
