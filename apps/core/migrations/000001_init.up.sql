@@ -11,7 +11,7 @@
 --      columns mirror its Migration struct (id, name, group_id,
 --      migrated_at). We pre-create it here so status/down commands
 --      work even before Bun has had a chance to lazy-create it.
---   3. public.tenant_template schema — a template schema that mirrors
+--   3. tenant_template schema — a template schema that mirrors
 --      the per-tenant shape. New tenant schemas (tenant_{tid}) are
 --      created via EnsureTenantSchema (see internal/models/tenant.go),
 --      which issues the same DDL against the chosen schema. The
@@ -77,17 +77,17 @@ CREATE UNIQUE INDEX IF NOT EXISTS schema_migrations_name_idx
 -- against the public default schema has a complete picture of what the
 -- per-tenant reality looks like.
 --
--- The application code does NOT read or write to public.tenant_template
+-- The application code does NOT read or write to tenant_template
 -- at runtime; only EnsureTenantSchema touches it (and only as a source
 -- of shape — it actually executes CREATE TABLE IF NOT EXISTS against
 -- the chosen tenant schema directly).
 --
 -- Column sets follow docs/architecture/table-schemas.md.
 
-CREATE SCHEMA IF NOT EXISTS public.tenant_template;
+CREATE SCHEMA IF NOT EXISTS tenant_template;
 
 -- Bookings -------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS public.tenant_template.bookings (
+CREATE TABLE IF NOT EXISTS tenant_template.bookings (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     org_id          TEXT NOT NULL,
     provider_id     TEXT NOT NULL,
@@ -105,14 +105,14 @@ CREATE TABLE IF NOT EXISTS public.tenant_template.bookings (
 );
 
 CREATE INDEX IF NOT EXISTS bookings_provider_slot_idx
-    ON public.tenant_template.bookings (provider_id, slot_start);
+    ON tenant_template.bookings (provider_id, slot_start);
 CREATE INDEX IF NOT EXISTS bookings_consumer_idx
-    ON public.tenant_template.bookings (consumer_id);
+    ON tenant_template.bookings (consumer_id);
 CREATE INDEX IF NOT EXISTS bookings_org_status_idx
-    ON public.tenant_template.bookings (org_id, status);
+    ON tenant_template.bookings (org_id, status);
 
 -- Sessions -------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS public.tenant_template.sessions (
+CREATE TABLE IF NOT EXISTS tenant_template.sessions (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     booking_id      UUID NOT NULL,
     provider_id     TEXT NOT NULL,
@@ -127,14 +127,14 @@ CREATE TABLE IF NOT EXISTS public.tenant_template.sessions (
 );
 
 CREATE INDEX IF NOT EXISTS sessions_booking_idx
-    ON public.tenant_template.sessions (booking_id);
+    ON tenant_template.sessions (booking_id);
 CREATE INDEX IF NOT EXISTS sessions_provider_idx
-    ON public.tenant_template.sessions (provider_id);
+    ON tenant_template.sessions (provider_id);
 CREATE INDEX IF NOT EXISTS sessions_consumer_idx
-    ON public.tenant_template.sessions (consumer_id);
+    ON tenant_template.sessions (consumer_id);
 
 -- Providers ------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS public.tenant_template.providers (
+CREATE TABLE IF NOT EXISTS tenant_template.providers (
     id            TEXT PRIMARY KEY,
     org_id        TEXT,
     display_name  TEXT NOT NULL,
@@ -146,10 +146,10 @@ CREATE TABLE IF NOT EXISTS public.tenant_template.providers (
 );
 
 CREATE INDEX IF NOT EXISTS providers_org_idx
-    ON public.tenant_template.providers (org_id);
+    ON tenant_template.providers (org_id);
 
 -- Consumers ------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS public.tenant_template.consumers (
+CREATE TABLE IF NOT EXISTS tenant_template.consumers (
     id            TEXT PRIMARY KEY,
     display_name  TEXT NOT NULL,
     status        TEXT NOT NULL DEFAULT 'active',
@@ -158,7 +158,7 @@ CREATE TABLE IF NOT EXISTS public.tenant_template.consumers (
 );
 
 -- Org settings ---------------------------------------------------------
-CREATE TABLE IF NOT EXISTS public.tenant_template.org_settings (
+CREATE TABLE IF NOT EXISTS tenant_template.org_settings (
     id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     org_id      TEXT NOT NULL,
     key         TEXT NOT NULL,
@@ -167,4 +167,4 @@ CREATE TABLE IF NOT EXISTS public.tenant_template.org_settings (
 );
 
 CREATE INDEX IF NOT EXISTS org_settings_org_idx
-    ON public.tenant_template.org_settings (org_id);
+    ON tenant_template.org_settings (org_id);

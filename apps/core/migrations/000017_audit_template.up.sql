@@ -1,5 +1,5 @@
 -- 000017_audit_template — TKT-126 Phase 1: add audit_log and
--- audit_log_outbox tables to public.tenant_template for dev psql
+-- audit_log_outbox tables to tenant_template for dev psql
 -- inspection.
 --
 -- Context: tenant_template (in public) is a reference schema that mirrors
@@ -20,7 +20,7 @@
 -- 1. audit_log table
 -----------------------------------------------------------------------
 
-CREATE TABLE IF NOT EXISTS public.tenant_template.audit_log (
+CREATE TABLE IF NOT EXISTS tenant_template.audit_log (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     occurred_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     version         TEXT NOT NULL DEFAULT '1',
@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS public.tenant_template.audit_log (
 -- 2. audit_log_outbox table (transactional outbox)
 -----------------------------------------------------------------------
 
-CREATE TABLE IF NOT EXISTS public.tenant_template.audit_log_outbox (
+CREATE TABLE IF NOT EXISTS tenant_template.audit_log_outbox (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     audit_log_id    UUID NOT NULL,
     tenant_id       TEXT NOT NULL,
@@ -67,17 +67,17 @@ CREATE TABLE IF NOT EXISTS public.tenant_template.audit_log_outbox (
 
 -- Audit log indexes
 CREATE INDEX IF NOT EXISTS audit_log_occurred_at_idx
-    ON public.tenant_template.audit_log (occurred_at DESC);
+    ON tenant_template.audit_log (occurred_at DESC);
 CREATE INDEX IF NOT EXISTS audit_log_actor_occurred_at_idx
-    ON public.tenant_template.audit_log (actor_id, occurred_at DESC);
+    ON tenant_template.audit_log (actor_id, occurred_at DESC);
 CREATE INDEX IF NOT EXISTS audit_log_resource_idx
-    ON public.tenant_template.audit_log (resource_type, resource_id);
+    ON tenant_template.audit_log (resource_type, resource_id);
 CREATE INDEX IF NOT EXISTS audit_log_action_occurred_at_idx
-    ON public.tenant_template.audit_log (action, occurred_at DESC);
+    ON tenant_template.audit_log (action, occurred_at DESC);
 
 -- Outbox indexes
 CREATE INDEX IF NOT EXISTS audit_log_outbox_pending_idx
-    ON public.tenant_template.audit_log_outbox (created_at)
+    ON tenant_template.audit_log_outbox (created_at)
     WHERE processed = false;
 CREATE INDEX IF NOT EXISTS audit_log_outbox_tenant_idx
-    ON public.tenant_template.audit_log_outbox (tenant_id, created_at DESC);
+    ON tenant_template.audit_log_outbox (tenant_id, created_at DESC);
