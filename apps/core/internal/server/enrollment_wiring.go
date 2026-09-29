@@ -65,6 +65,67 @@ func enrollmentDefaultSlug() string {
 	return strings.TrimSpace(config.GetEnv("CSPRNG_DEFAULT_APP_SLUG", ""))
 }
 
+// isProductionEnv reports whether this process targets production, using
+// the repo's established convention (`cache.resolveEnv`): CSPRNG_ENV wins,
+// then ENV, defaulting to development. Defaulting to development is what
+// makes the dev guard below the SAFE direction — an unset ENV in a real
+// production deployment would be a separate misconfiguration, and one that
+// this function deliberately does not try to guess at.
+func isProductionEnv() bool {
+	env := strings.TrimSpace(config.GetEnv("CSPRNG_ENV", ""))
+	if env == "" {
+		env = config.GetEnv("ENV", "development")
+	}
+	return strings.EqualFold(env, "production")
+}
+
+// resolveAppSlug decides which tenant slug a request resolves against, and
+// is the ONE place that rule lives. Three doors depend on it and must
+// agree — the `putrecord` ceremony, the login verifier read, and the JWT
+// mint — because a read that resolves a different tenant than the write
+// is precisely the miss this whole change exists to kill.
+//
+// PRECEDENCE: `CSPRNG_DEFAULT_APP_SLUG` WINS when set. This is the
+// opposite of the original order (metadata first, env as fallback) and the
+// reversal is deliberate: a server-side constant must not be steerable by
+// a peer. When the operator has told the process which tenant it serves,
+// a `x-app-slug` header from a client is not a more specific instruction —
+// it is untrusted input, and honouring it would let any caller choose the
+// tenant its enrollment lands in. The env is the operator's decision; the
+// header is the caller's.
+//
+// DEVELOPMENT ONLY: the constant is a single-app deployment convenience,
+// and in production it is a misconfiguration that FAILS CLOSED. A
+// production deployment is multi-tenant, so a process-wide default slug
+// would be a claim that the whole fleet serves one tenant — and silently
+// serving it would route real users' credentials into the wrong place
+// while looking like a working deployment. Failing closed surfaces the
+// misconfiguration at the door instead. Production must thread
+// `x-app-slug` (the TKT-191/TKT-129 transport work) and leave this unset.
+//
+// A malformed/unknown slug in either position is the caller's problem and
+// is resolved (or denied) by ResolveTenantChannel downstream — this
+// function only decides WHICH slug, never whether it exists.
+func resolveAppSlug(metaSlug, defaultSlug string) (string, error) {
+	defaultSlug = strings.TrimSpace(defaultSlug)
+	metaSlug = strings.TrimSpace(metaSlug)
+
+	if defaultSlug != "" {
+		if isProductionEnv() {
+			return "", fmt.Errorf(
+				"%w: CSPRNG_DEFAULT_APP_SLUG=%q is set in production; it is a single-app development convenience and is refused here rather than silently routing credentials into one tenant. Unset it and thread x-app-slug per request",
+				errAppSlugNotAllowedInProduction, defaultSlug)
+		}
+		return defaultSlug, nil
+	}
+	return metaSlug, nil
+}
+
+// errAppSlugNotAllowedInProduction marks the production refusal so callers
+// can distinguish "you configured this wrongly" (an operator-actionable
+// outage) from "no tenant was named" (a shape the TKT-102 contract denies).
+var errAppSlugNotAllowedInProduction = errors.New("CSPRNG_DEFAULT_APP_SLUG is not permitted in production")
+
 // EnrollmentWiring is the production Enroll dependency set: Bun-backed identity
 // seams over the server DB handle plus the default entry channel. The invite seam
 // is the in-memory directory AS-IS on purpose — TKT-103 owns the Bun invite wiring
@@ -233,15 +294,15 @@ func newTenantIdentityStore(db *bun.DB) (*authz.BunTenantIdentityStore, error) {
 // ok=false means "not an enrollable identity" (non-email sub): the caller must
 // delegate to the legacy path, never deny — UUID/B1 flows predate enrollment and
 // their tenancy binding is owned by DeriveTenancy, not by this slice.
-func (w *EnrollmentWiring) resolveEnrollmentRequest(ctx context.Context, sub string, record []byte) (authz.EnrollmentRequest, bool) {
+func (w *EnrollmentWiring) resolveEnrollmentRequest(ctx context.Context, sub string, record []byte) (authz.EnrollmentRequest, bool, error) {
 	if w == nil {
-		return authz.EnrollmentRequest{}, false
+		return authz.EnrollmentRequest{}, false, nil
 	}
 	// TKT-141 F2: the email-shape discriminator is authz.EmailShapedSub, the
 	// same predicate the allowlist gate above admits on — the two can never
 	// disagree about which subs are email identities.
 	if !authz.EmailShapedSub(sub) {
-		return authz.EnrollmentRequest{}, false
+		return authz.EnrollmentRequest{}, false, nil
 	}
 	var md metadata.MD
 	if incoming, ok := metadata.FromIncomingContext(ctx); ok {
@@ -263,9 +324,21 @@ func (w *EnrollmentWiring) resolveEnrollmentRequest(ctx context.Context, sub str
 		// can never reroute an enrollment into another audience's branch.
 		aud = authz.AudienceConsumer
 	}
-	slug := first(enrollMetaSlug)
-	if slug == "" {
-		slug = w.DefaultAppSlug
+	// TKT-202 + operator directive: the server-side default WINS over
+	// `x-app-slug`, and is refused outright in production. One rule, three
+	// doors (this ceremony, the login read, the JWT mint) — see
+	// resolveAppSlug for why precedence is reversed from the original
+	// metadata-first order.
+	//
+	// The production refusal PROPAGATES rather than degrading to ok=false.
+	// ok=false means "not an enrollable identity", and the caller answers
+	// that by delegating to the legacy path — which would write a shared
+	// `public.opaque_records` row for a C-side email, i.e. exactly the
+	// second authority ADR-025:111 bans. A misconfiguration must not be
+	// able to reach the legacy writer.
+	slug, slugErr := resolveAppSlug(first(enrollMetaSlug), w.DefaultAppSlug)
+	if slugErr != nil {
+		return authz.EnrollmentRequest{}, false, slugErr
 	}
 	return authz.EnrollmentRequest{
 		Email:          sub, // Enroll applies NormalizeEmail; raw form is correct here.
@@ -274,7 +347,7 @@ func (w *EnrollmentWiring) resolveEnrollmentRequest(ctx context.Context, sub str
 		InviteToken:    first(enrollMetaInvite),
 		Record:         record,
 		IdempotencyKey: first(enrollMetaIdemKey),
-	}, true
+	}, true, nil
 }
 
 // enrollmentGRPCError maps the unit's vocabulary onto the record surface without
@@ -603,7 +676,19 @@ func (s *EnrollmentRecordServer) PutRecord(ctx context.Context, req *signalv1.Pu
 	if s.enroll == nil {
 		return s.inner.PutRecord(ctx, req)
 	}
-	ereq, ok := s.enroll.resolveEnrollmentRequest(ctx, sub, record)
+	ereq, ok, reqErr := s.enroll.resolveEnrollmentRequest(ctx, sub, record)
+	if reqErr != nil {
+		// The production refusal (or any slug-resolution fault) is an
+		// operator misconfiguration, so it is UNAVAILABLE — loud and
+		// operator-actionable — and never a client-shape denial that
+		// invites an endless retry. Critically it does NOT fall through to
+		// the legacy path below.
+		authLogWarn("enrollment putrecord: tenant slug could not be resolved (CSPRNG_DEFAULT_APP_SLUG set in production?)",
+			zap.String("sub_fingerprint", authz.TokenFingerprint(sub)),
+			zap.String("outcome", "unavailable"),
+			zap.Error(reqErr))
+		return nil, recordUnavailable
+	}
 	if !ok {
 		// Non-email identity (UUID/B1): legacy tenancy path, untouched. The
 		// allowlist gate above already rejected every shape the shared

@@ -160,9 +160,19 @@ func resolveRequestChannelOrDefault(ctx context.Context, tenants authz.TenantDir
 	if authz.CanonicalUUIDSub(sub) {
 		return channelResolution{ctx: ctx, channeled: false, derived: false}, nil
 	}
-
-	slug := strings.TrimSpace(defaultSlug)
 	emailShaped := authz.EmailShapedSub(sub)
+
+	slug, slugErr := resolveAppSlug("", strings.TrimSpace(defaultSlug))
+	if slugErr != nil {
+		// The production refusal. Loud, and deliberately NOT the
+		// "leave it channel-less" branch below: there, no slug is an
+		// honest absence, whereas here it is an operator who set a
+		// development convenience in production. Silently ignoring it
+		// would leave a real deployment believing a fleet-wide tenant
+		// constant is in force when it is not, which is the failure this
+		// guard exists to prevent.
+		return channelResolution{}, errChannelUnusable
+	}
 	if slug == "" {
 		if emailShaped {
 			// Ambiguous, and nothing to derive from: leave it to the

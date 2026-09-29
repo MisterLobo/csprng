@@ -201,7 +201,19 @@ func TestEnrollmentWiringRegisterLoginProof(t *testing.T) {
 // Metadata slug overrides the server default (per-request entry channel for the
 // gateway to forward; the follow-up that threads x-app-slug through gateway/Signal
 // plugs in here with no Core change).
-func TestEnrollmentWiringMetadataSlugWins(t *testing.T) {
+// TestEnrollmentWiringDefaultSlugBeatsMetadata pins the REVERSED
+// precedence (operator directive, 2026-09-30). It replaces
+// TestEnrollmentWiringMetadataSlugWins, which pinned the original
+// metadata-first order.
+//
+// The reversal is the point, not an incidental flip: a server-side
+// constant must not be steerable by a peer. Once the operator has said
+// which tenant this process serves, an `x-app-slug` header is untrusted
+// input rather than a more specific instruction — honouring it would let
+// any caller choose which tenant its enrollment lands in, while the login
+// read and the JWT mint both resolve against the env. That mismatch is
+// the miss this whole change exists to kill.
+func TestEnrollmentWiringDefaultSlugBeatsMetadata(t *testing.T) {
 	fx := newEnrollWireFixture(t, "acme")
 	other := uuid.New()
 	fx.tenants.SeedTenant("other-app", other, true)
@@ -211,17 +223,109 @@ func TestEnrollmentWiringMetadataSlugWins(t *testing.T) {
 	require.NoError(t, err)
 	_, ok := fx.users.Find("shopper@example.com")
 	require.True(t, ok)
-	// The identity lands in the METADATA-resolved tenant…
-	fx.requireTenantIdentity(t, "other-app", other, "shopper@example.com", authz.RoleConsumer)
-	// …and the default tenant gains nothing.
-	defCh, err := authz.ResolveTenantChannel(ctx, fx.tenants, fx.slug)
+	// The identity lands in the ENV-resolved tenant, ignoring the header…
+	fx.requireTenantIdentity(t, "acme", fx.tid, "shopper@example.com", authz.RoleConsumer)
+	// …and the header's tenant gains nothing.
+	otherCh, err := authz.ResolveTenantChannel(ctx, fx.tenants, "other-app")
 	require.NoError(t, err)
-	require.Equal(t, 0, fx.ident.IdentityCount(defCh), "default tenant must NOT gain an identity")
+	require.Equal(t, 0, fx.ident.IdentityCount(otherCh),
+		"a peer-supplied x-app-slug must not be able to steer the ceremony into its own tenant")
+}
+
+// TestEnrollmentWiringDefaultSlugRefusedInProduction pins the dev-only
+// guard. A production deployment is multi-tenant, so a process-wide
+// default slug is a claim that the whole fleet serves one tenant; serving
+// it would route real credentials into the wrong place while looking like
+// a working deployment.
+func TestEnrollmentWiringDefaultSlugRefusedInProduction(t *testing.T) {
+	t.Setenv("ENV", "production")
+	t.Setenv("CSPRNG_ENV", "")
+	fx := newEnrollWireFixture(t, "acme")
+	other := uuid.New()
+	fx.tenants.SeedTenant("other-app", other, true)
+
+	// Through the door: UNAVAILABLE, loud, and it must NOT reach the
+	// legacy shared writer either.
+	_, err := fx.srv.PutRecord(context.Background(), &signalv1.PutRecordRequest{
+		Sub: "prod@example.com", Record: []byte("must-not-be-written"),
+	})
+	require.Error(t, err)
+	require.Equal(t, codes.Unavailable, grpcCodeOf(t, err),
+		"a production default slug is an operator misconfiguration, so it is UNAVAILABLE, not a client denial")
+	require.Equal(t, 0, fx.ident.IdentityCount(mustResolve(t, fx, "acme")),
+		"nothing is materialized")
+	require.Equal(t, 0, fx.ident.IdentityCount(mustResolve(t, fx, "other-app")),
+		"nothing is materialized in the header's tenant either")
+
+	// And through the channel derivation the read and mint legs share.
+	_, chErr := resolveRequestChannelOrDefault(context.Background(), fx.tenants, "", "prod@example.com", "acme")
+	require.Error(t, chErr, "the read/mint legs must refuse a production default slug too, not silently ignore it")
+}
+
+// mustResolve is a small test helper for channel lookup by slug.
+func mustResolve(t *testing.T, fx *enrollWireFixture, slug string) authz.TenantChannel {
+	t.Helper()
+	ch, err := authz.ResolveTenantChannel(context.Background(), fx.tenants, slug)
+	require.NoError(t, err)
+	return ch
+}
+
+// TestResolveAppSlugPrecedenceAndGuard unit-pins the single rule the three
+// doors share, including the case the integration test above cannot reach:
+// CSPRNG_ENV taking precedence over ENV.
+func TestResolveAppSlugPrecedenceAndGuard(t *testing.T) {
+	t.Run("default beats metadata in development", func(t *testing.T) {
+		t.Setenv("ENV", "development")
+		got, err := resolveAppSlug("from-header", "from-env")
+		require.NoError(t, err)
+		require.Equal(t, "from-env", got, "the operator's constant is not steerable by a peer")
+	})
+
+	t.Run("metadata is used when no default is set", func(t *testing.T) {
+		t.Setenv("ENV", "development")
+		got, err := resolveAppSlug("from-header", "")
+		require.NoError(t, err)
+		require.Equal(t, "from-header", got)
+	})
+
+	t.Run("refused in production via ENV", func(t *testing.T) {
+		t.Setenv("ENV", "production")
+		t.Setenv("CSPRNG_ENV", "")
+		_, err := resolveAppSlug("from-header", "from-env")
+		require.ErrorIs(t, err, errAppSlugNotAllowedInProduction)
+	})
+
+	t.Run("refused in production via CSPRNG_ENV", func(t *testing.T) {
+		t.Setenv("ENV", "development")
+		t.Setenv("CSPRNG_ENV", "production")
+		_, err := resolveAppSlug("from-header", "from-env")
+		require.ErrorIs(t, err, errAppSlugNotAllowedInProduction,
+			"CSPRNG_ENV wins over ENV, matching cache.resolveEnv")
+	})
+
+	t.Run("production with no default is allowed - threading is the prod path", func(t *testing.T) {
+		t.Setenv("ENV", "production")
+		t.Setenv("CSPRNG_ENV", "")
+		got, err := resolveAppSlug("from-header", "")
+		require.NoError(t, err)
+		require.Equal(t, "from-header", got, "production threads x-app-slug per request")
+	})
 }
 
 // Unknown slug denies generically and writes NOTHING (no oracle, no orphan).
 func TestEnrollmentWiringUnknownSlugDeniedWritesNothing(t *testing.T) {
 	fx := newEnrollWireFixture(t, "acme")
+	// The default slug is CLEARED so the header is authoritative again.
+	// Since the precedence reversal (operator directive, 2026-09-30) a set
+	// `CSPRNG_DEFAULT_APP_SLUG` wins over `x-app-slug`, so with the
+	// fixture's default in place this test could no longer produce an
+	// unknown slug at all — the header would simply be ignored and the
+	// enrollment would succeed against "acme". Clearing it isolates the
+	// case this pin is actually about: a NAMED slug that does not resolve
+	// must deny generically and write nothing. The production path (no
+	// default, threaded per request) is exactly this configuration, so the
+	// pin still guards the shape production will actually run.
+	fx.srv.enroll.DefaultAppSlug = ""
 	ctx := enrollMetaCtx("x-app-slug", "no-such-app")
 	email := "probe@example.com"
 
@@ -453,28 +557,33 @@ func TestEnrollmentWiringTenantOrphanStaysUnservable(t *testing.T) {
 func TestEnrollmentWiringResolutionDefaults(t *testing.T) {
 	w := &EnrollmentWiring{DefaultAppSlug: "acme"}
 
-	req, ok := w.resolveEnrollmentRequest(context.Background(), "a@example.com", []byte("r"))
+	req, ok, err := w.resolveEnrollmentRequest(context.Background(), "a@example.com", []byte("r"))
+	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, authz.AudienceConsumer, req.Audience, "empty audience defaults to consumer")
 	require.Equal(t, "acme", req.AppSlug)
 
-	req, ok = w.resolveEnrollmentRequest(enrollMetaCtx("x-enroll-audience", "nonsense"), "a@example.com", []byte("r"))
+	req, ok, err = w.resolveEnrollmentRequest(enrollMetaCtx("x-enroll-audience", "nonsense"), "a@example.com", []byte("r"))
+	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, authz.AudienceConsumer, req.Audience, "unknown audience falls back to consumer, never errors into another branch")
 
-	req, ok = w.resolveEnrollmentRequest(
+	req, ok, err = w.resolveEnrollmentRequest(
 		enrollMetaCtx("x-enroll-audience", "org_provider", "x-invite-token", "tok-1", "x-idempotency-key", "k-1"),
 		"a@example.com", []byte("r"))
+	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, authz.AudienceOrgProvider, req.Audience)
 	require.Equal(t, "tok-1", req.InviteToken)
 	require.Equal(t, "k-1", req.IdempotencyKey)
 
-	_, ok = w.resolveEnrollmentRequest(context.Background(), uuid.New().String(), []byte("r"))
+	_, ok, err = w.resolveEnrollmentRequest(context.Background(), uuid.New().String(), []byte("r"))
+	require.NoError(t, err)
 	require.False(t, ok, "UUID subs must not route to Enroll")
 
 	var nilW *EnrollmentWiring
-	_, ok = nilW.resolveEnrollmentRequest(context.Background(), "a@example.com", []byte("r"))
+	_, ok, err = nilW.resolveEnrollmentRequest(context.Background(), "a@example.com", []byte("r"))
+	require.NoError(t, err)
 	require.False(t, ok)
 }
 

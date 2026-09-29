@@ -287,35 +287,35 @@ func TestGetRecordPresentedChannelStillWins(t *testing.T) {
 	otherTid := uuid.New()
 	fx.tenants.SeedTenant(otherSlug, otherTid, true)
 
-	// The identity is enrolled in "other", not in the default slug.
+	// The identity is enrolled in "other", NOT in the default slug.
+	//
+	// It is seeded directly rather than enrolled through the door, because
+	// since the precedence reversal a peer can no longer steer the ceremony:
+	// `CSPRNG_DEFAULT_APP_SLUG` wins, so an `x-app-slug` header no longer
+	// chooses the tenant. That is correct behaviour, but it means the
+	// cross-tenant population this test needs has to be established
+	// through the store. The invariant under test is untouched — it is
+	// about which channel a READ resolves, not about how the identity got
+	// there.
 	const email = "outsider@example.com"
 	verifier := []byte("other-tenant-verifier")
-	_, err := fx.srv.PutRecord(enrollMetaCtx("x-app-slug", otherSlug),
-		&signalv1.PutRecordRequest{Sub: email, Record: verifier})
-	require.NoError(t, err)
-
 	otherCh, err := authz.ResolveTenantChannel(ctx, fx.tenants, otherSlug)
 	require.NoError(t, err)
-	u, ok := fx.users.Find(email)
-	require.True(t, ok)
-	uid, err := authz.DeriveTenantUserID(u.ID, otherCh)
-	require.NoError(t, err)
-	ident, err := fx.ident.IdentityByUserIDForTest(otherCh, uid)
-	require.NoError(t, err)
+	fx.ident.SeedIdentity(otherCh, "ZZotherTenantLoginIDZZ", uuid.New(), verifier, authz.RoleConsumer)
 
 	// A channel-LESS read derives "acme" — so it must NOT find the
 	// identity that lives in "other". If derivation were an override,
 	// or if the channel were ignored, this would serve the bytes.
-	resp, err := fx.srv.GetRecord(ctx, &signalv1.GetRecordRequest{Sub: ident.LoginID})
+	resp, err := fx.srv.GetRecord(ctx, &signalv1.GetRecordRequest{Sub: "ZZotherTenantLoginIDZZ"})
 	require.NoError(t, err)
 	require.Empty(t, resp.GetRecord(),
-		"the derived channel is acme; an identity enrolled in another tenant must not be served")
+		"the derived channel is acme; an identity in another tenant must not be served")
 
 	// The same identity, presented with ITS OWN channel, is served —
 	// proving the miss above was the channel, not a broken read.
 	chCtx := authz.WithTenantChannel(ctx, otherCh)
 	served, err := fx.srv.inner.GetRecord(chCtx,
-		&signalv1.GetRecordRequest{Sub: ident.LoginID})
+		&signalv1.GetRecordRequest{Sub: "ZZotherTenantLoginIDZZ"})
 	require.NoError(t, err)
 	require.Equal(t, verifier, served.GetRecord(),
 		"the identity's own channel must serve it — the miss above was channel selection")
