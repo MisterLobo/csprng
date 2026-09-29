@@ -329,11 +329,11 @@ func TestRLSMembershipsTenantIsolation(t *testing.T) {
 	// RLS-protected (ProtectedTables, rls.go:133-153), so the unscoped
 	// handle IS the scope of the row.
 	_, err := db.ExecContext(ctx,
-		`INSERT INTO public.users (id, email, created_at, updated_at)
-		 VALUES (?, ?, NOW(), NOW()),
-		        (?, ?, NOW(), NOW())
+		`INSERT INTO public.users (id, email_lookup, encrypted_email, created_at, updated_at)
+		 VALUES (?, ?, ?, NOW(), NOW()),
+		        (?, ?, ?, NOW(), NOW())
 		 ON CONFLICT (id) DO NOTHING`,
-		userA, subA, userB, subB)
+		userA, subA, []byte(subA), userB, subB, []byte(subB))
 	if err != nil {
 		t.Fatalf("seed users: %v", err)
 	}
@@ -551,9 +551,10 @@ func TestRLSOpaqueRecordsTenantIsolationAndB1Exemption(t *testing.T) {
 
 	// Seed users. public.users is not RLS-protected, so the unscoped handle
 	// is the scope of the row.
+	b1Email := "rls-b1-" + slug + "@example.com"
 	_, err := db.ExecContext(ctx,
-		`INSERT INTO public.users (id, email, created_at, updated_at) VALUES (?, ?, NOW(), NOW())`,
-		b1Admin, "rls-b1-"+slug+"@example.com")
+		`INSERT INTO public.users (id, email_lookup, encrypted_email, created_at, updated_at) VALUES (?, ?, ?, NOW(), NOW())`,
+		b1Admin, b1Email, []byte(b1Email))
 	if err != nil {
 		t.Fatalf("seed b1 admin user: %v", err)
 	}
@@ -724,16 +725,17 @@ func applyRLSSchemaMigrations(t *testing.T, db *bun.DB, ctx context.Context) {
 		`CREATE INDEX IF NOT EXISTS invitations_tenant_idx ON public.invitations (tenant_id)`,
 		`CREATE TABLE IF NOT EXISTS public.opaque_records (
 			sub TEXT PRIMARY KEY, tenant_id UUID, record BYTEA,
-			user_id UUID, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`,
+			user_id UUID, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`,
 		`CREATE TABLE IF NOT EXISTS public.users (
 			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-			email TEXT, display_name TEXT,
+			email_lookup TEXT NOT NULL,
+			encrypted_email BYTEA NOT NULL,
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`,
 		`CREATE TABLE IF NOT EXISTS public.b1_admins (
 			user_id UUID PRIMARY KEY, granted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 			granted_by UUID, revoked_at TIMESTAMPTZ, revoked_by UUID)`,
-		`CREATE UNIQUE INDEX IF NOT EXISTS users_email_uidx ON public.users (email) WHERE email IS NOT NULL`,
 	} {
 		_, err := db.ExecContext(ctx, sqlStmt)
 		if err != nil {
