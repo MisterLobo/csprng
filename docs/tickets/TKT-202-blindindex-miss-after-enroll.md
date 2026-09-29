@@ -25,11 +25,14 @@ fingerprint `6735f25d…`):
 2. `enrollment putrecord` → `enrolled`, tenant `bd2e8624-…`, role `c.consumer`
 3. `enrollment getrecord (blind index)` → `not-found`, tenant unknown (13ms)
 
-Live symptom (the shape to kill): `putrecord enrolled` followed by TWO
-succeeding `getrecord` calls for the same fingerprint — both currently
-`not-found` (59ms, 13ms). Lines 1–2 in presentation order read as healthy
-check-then-register, but the live order under investigation is
-enrolled-then-missed-twice.
+Live symptom (the shape to kill), in live order:
+
+1. `enrollment putrecord` → `enrolled`, tenant `bd2e8624-…`, role `c.consumer`
+2. `enrollment getrecord (blind index)` → `not-found`, tenant unknown
+3. `enrollment getrecord (blind index)` → `not-found`, tenant unknown
+   (same fingerprint `6735f25d…` throughout; observed latencies 59ms, 13ms
+   across the two misses — per-miss attribution by timestamp, not assumed)
+
 ASSUMPTION (discharge before close): both misses postdate the enrolled
 line — needs the three log timestamps + request IDs. If either miss
 predates it, the symptom shape changes and this ticket re-states it
