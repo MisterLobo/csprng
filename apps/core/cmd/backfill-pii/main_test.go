@@ -103,9 +103,19 @@ func (c *witnessConn) Prepare(query string) (driver.Stmt, error) {
 	return &witnessPrepared{conn: c, query: query}, nil
 }
 func (c *witnessConn) Close() error { return nil }
-func (c *witnessConn) Begin() (driver.Tx, error) {
-	return nil, fmt.Errorf("witness: unexpected transaction")
-}
+
+// Begin answers a real transaction. TKT-196 moved the opaque_records
+// statements into scoped transactions (the RLS session variables are
+// transaction-local), so the harness must support BEGIN/COMMIT for the
+// pinned statements to be emitted at all. A no-op tx is sufficient and
+// keeps the harness a witness: it records statements, it does not model
+// isolation.
+func (c *witnessConn) Begin() (driver.Tx, error) { return witnessTx{}, nil }
+
+type witnessTx struct{}
+
+func (witnessTx) Commit() error   { return nil }
+func (witnessTx) Rollback() error { return nil }
 
 // witnessPrepared satisfies the prepared path too, so the harness does not
 // depend on database/sql choosing the Execer/Queryer fast path.
@@ -171,10 +181,17 @@ func (c *witnessConn) handle(query string, args []driver.Value) (driver.Result, 
 	return nil, rows, nil
 }
 
-// resultFor answers the write. rowsFor answers the two SELECTs.
+// resultFor answers the write and the scope statement. rowsFor answers
+// the two SELECTs.
 func (c *witnessConn) resultFor(query string) (driver.Result, error) {
-	if strings.HasPrefix(normalized(query), "UPDATE public.opaque_records") {
+	switch n := normalized(query); {
+	case strings.HasPrefix(n, "UPDATE public.opaque_records"):
 		return witnessResult{affected: c.f.affected}, nil
+	case strings.HasPrefix(n, scopeStatementPrefix):
+		// The RLS session posture: a statement with no result set the
+		// caller reads. It is acknowledged so a change to its TEXT still
+		// shows up in the recorded statements the new pin below asserts.
+		return witnessResult{}, nil
 	}
 	return nil, fmt.Errorf("witness: not an exec: %s", normalized(query))
 }
@@ -228,6 +245,11 @@ func (r *witnessRows) Next(dest []driver.Value) error {
 	return nil
 }
 
+// scopeStatementPrefix is the head of the RLS session-posture statement
+// main.go opens every scoped transaction with. Stated here, in the test,
+// so the pin below is independent of the production text.
+const scopeStatementPrefix = `SELECT set_config('app.current_tenant'`
+
 // The statements backfillOpaqueRecords must emit. Written out here, in
 // the test, so the pin states the required SQL independently of the
 // production source: a weakening of either statement in main.go fails
@@ -242,6 +264,11 @@ const (
 	// wantUserIDWrite: THE PIN. `AND tenant_id IS NULL` is the fence.
 	// Its absence is TKT-192 residual R1 — a tenant-blind write that
 	// re-populates the demoted rows migration 000027 erased.
+	//
+	// TKT-196 changed the TRANSACTION this statement is issued in and
+	// not one character of its text: the three constants above are
+	// unchanged from the TKT-192 landing, and the exact-equality
+	// assertions on them are unchanged too.
 	wantUserIDWrite = `UPDATE public.opaque_records SET user_id = $1 WHERE sub = $2 AND tenant_id IS NULL AND user_id IS NULL`
 )
 
@@ -279,7 +306,20 @@ func TestBackfillOpaqueRecordsCannotWriteUserIDOntoDemotedTenantBoundRows(t *tes
 		t.Fatalf("backfillOpaqueRecords: %v", err)
 	}
 
-	selects, resolutions, writes := splitWitnessStatements(t, f.statements())
+	selects, resolutions, writes, scopes := splitWitnessStatements(t, f.statements())
+
+	// TKT-196: both opaque_records statements are issued inside a scoped
+	// transaction, so the session posture is set once for the candidate
+	// SELECT and once for the single write. Asserted as a COUNT and not
+	// merely as "the harness tolerated it", because the failure this
+	// guards is precisely a statement that keeps working while its scope
+	// disappears — on the enforced venue that is a 42704, and on a
+	// bypassed one it is a silent regression of the scope this ticket is
+	// adding.
+	if len(scopes) != len(writes)+1 {
+		t.Errorf("RLS scope statements = %d, want %d (one per scoped transaction: the candidate SELECT plus one per write)",
+			len(scopes), len(writes)+1)
+	}
 
 	// The fence, named as the defect it closes.
 	for _, s := range writes {
@@ -337,6 +377,84 @@ func TestBackfillOpaqueRecordsCannotWriteUserIDOntoDemotedTenantBoundRows(t *tes
 	}
 }
 
+// TestBackfillOpaqueRecordsRunsInsideAnRLSScope pins the TKT-196 scope.
+//
+// TKT-192's fence pins the DATA statements. This pins the session
+// posture those statements are issued under, because on an enforced
+// venue that posture is the difference between the fence running and the
+// function aborting: the policies call current_setting WITHOUT
+// missing_ok (000011_rls_enforcement.up.sql:62,:95,:134), so an unset
+// GUC is a 42704, not a filter. Measured on the dev venue as
+// csprng_rls_test: the unscoped candidate SELECT aborts even though its
+// result set is empty.
+//
+// Three properties, each falsifiable on its own:
+//
+//	B1 is the right scope, not a permissive one. The candidate SELECT
+//	must run with the B1 arm active, because the rows it selects are the
+//	tenant-less operator rows. A tenant scope would hide them and the
+//	backfill would report records=0/0 as a success.
+//
+//	Both GUCs are set, every time. Setting only app.is_b1_admin is the
+//	shape the migration chain's 000014 bug took, and it still 42704s:
+//	the opaque_records policy's tenant arm reads app.current_tenant
+//	without missing_ok, and the planner does not short-circuit it.
+//
+//	The scope is TRANSACTION-LOCAL. The `true` third argument is what
+//	makes the setting revert on COMMIT, so a pooled connection cannot
+//	carry this scope into an unrelated statement. A session-scoped
+//	third argument (false) would leak a B1 scope onto whatever
+//	connection database/sql handed out next.
+func TestBackfillOpaqueRecordsRunsInsideAnRLSScope(t *testing.T) {
+	f := &witnessFixture{
+		subs:     []string{operatorSub, legacySub},
+		resolve:  map[string]string{operatorSub: operatorID, legacySub: "22222222-2222-4222-8222-222222222222"},
+		affected: 1,
+	}
+	db := newWitnessDB(t, f)
+
+	stats := &backfillStats{}
+	if err := backfillOpaqueRecords(context.Background(), db, false, stats); err != nil {
+		t.Fatalf("backfillOpaqueRecords: %v", err)
+	}
+	_, _, writes, scopes := splitWitnessStatements(t, f.statements())
+	if len(writes) == 0 {
+		t.Fatal("no write issued: the scope pin needs the write attempted, not skipped")
+	}
+	// One scoped transaction for the candidate SELECT plus one per write.
+	if len(scopes) != len(writes)+1 {
+		t.Fatalf("scope statements = %d, want %d", len(scopes), len(writes)+1)
+	}
+	for i, s := range scopes {
+		got := normalized(s.query)
+		if !strings.HasPrefix(got, scopeStatementPrefix) {
+			t.Fatalf("scope %d is not the session-posture statement: %s", i, got)
+		}
+		// Both GUCs, in the order SetRLSInTx emits them.
+		if !strings.Contains(got, `set_config('app.current_tenant'`) || !strings.Contains(got, `set_config('app.is_b1_admin'`) {
+			t.Errorf("scope %d sets only some of the GUCs: %s", i, got)
+		}
+		// Transaction-local, not session-scoped: a pooled connection must
+		// not carry this scope past COMMIT.
+		if strings.Contains(got, ", false)") {
+			t.Errorf("scope %d is session-scoped (third argument false): the setting would outlive the transaction: %s", i, got)
+		}
+		if len(s.args) != 2 {
+			t.Fatalf("scope %d: args = %v, want 2 (tenant, b1)", i, s.args)
+		}
+		// B1 = the platform scope, and it is stated as a VALUE rather
+		// than interpolated, so it cannot become SQL.
+		tenant, _ := s.args[0].(string)
+		b1, _ := s.args[1].(string)
+		if b1 != "true" {
+			t.Errorf("scope %d: app.is_b1_admin = %q, want \"true\": the candidate SELECT reads the tenant-less operator rows, which a tenant scope cannot see", i, b1)
+		}
+		if tenant != "00000000-0000-0000-0000-000000000000" {
+			t.Errorf("scope %d: app.current_tenant = %q, want the zero UUID (the B1 arm makes it unreachable, and it keeps the ::UUID cast valid if it is ever reached)", i, tenant)
+		}
+	}
+}
+
 // TestBackfillOpaqueRecordsReportsOnlyWhatLanded pins the accounting
 // half of the fence. With the guard in place a no-op write is a legal
 // outcome — the row passed the candidate SELECT and the resolution step
@@ -366,7 +484,7 @@ func TestBackfillOpaqueRecordsReportsOnlyWhatLanded(t *testing.T) {
 			if err := backfillOpaqueRecords(context.Background(), db, false, stats); err != nil {
 				t.Fatalf("backfillOpaqueRecords: %v", err)
 			}
-			if _, _, writes := splitWitnessStatements(t, f.statements()); len(writes) == 0 {
+			if _, _, writes, _ := splitWitnessStatements(t, f.statements()); len(writes) == 0 {
 				t.Fatal("no write issued: the accounting test needs the write attempted, not skipped")
 			}
 			if stats.RecordsScanned != 1 {
@@ -395,7 +513,7 @@ func TestBackfillOpaqueRecordsDryRunWritesNothing(t *testing.T) {
 	if err := backfillOpaqueRecords(context.Background(), db, true, stats); err != nil {
 		t.Fatalf("backfillOpaqueRecords(dry-run): %v", err)
 	}
-	selects, _, writes := splitWitnessStatements(t, f.statements())
+	selects, _, writes, _ := splitWitnessStatements(t, f.statements())
 	if len(writes) != 0 {
 		t.Errorf("dry-run issued %d write statement(s): --dry-run must not write", len(writes))
 	}
@@ -413,7 +531,13 @@ func TestBackfillOpaqueRecordsDryRunWritesNothing(t *testing.T) {
 // expect. Every assertion in this file reads the emitted SQL through
 // this function, so an empty or unexpected recording cannot produce a
 // vacuous pass.
-func splitWitnessStatements(t *testing.T, stmts []witnessStmt) (selects, resolutions, writes []witnessStmt) {
+//
+// `scopes` is the TKT-196 RLS-session-posture bucket: the set_config
+// statement that opens each scoped transaction. It is separated from
+// the three data buckets rather than dropped, so a statement that stops
+// being scoped is visible here as `scopes` going to zero — the harness
+// never silently ignores a statement.
+func splitWitnessStatements(t *testing.T, stmts []witnessStmt) (selects, resolutions, writes, scopes []witnessStmt) {
 	t.Helper()
 	for _, s := range stmts {
 		switch n := normalized(s.query); {
@@ -423,6 +547,8 @@ func splitWitnessStatements(t *testing.T, stmts []witnessStmt) (selects, resolut
 			selects = append(selects, s)
 		case strings.HasPrefix(n, "SELECT id FROM public.users"):
 			resolutions = append(resolutions, s)
+		case strings.HasPrefix(n, scopeStatementPrefix):
+			scopes = append(scopes, s)
 		default:
 			t.Fatalf("unexpected statement for this harness: %s", n)
 		}
@@ -430,5 +556,5 @@ func splitWitnessStatements(t *testing.T, stmts []witnessStmt) (selects, resolut
 	if len(selects) != 1 {
 		t.Fatalf("candidate SELECT count = %d, want exactly 1", len(selects))
 	}
-	return selects, resolutions, writes
+	return selects, resolutions, writes, scopes
 }
