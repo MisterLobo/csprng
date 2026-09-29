@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import { Controller, INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { status } from '@grpc/grpc-js';
@@ -22,6 +23,7 @@ import {
   gatewayGrpcClientOptions,
   gatewayGrpcServerOptions,
 } from './grpc-options';
+import { toRpcException } from './grpc-server';
 import { GrpcModule } from './grpc.module';
 
 /** Bind an ephemeral port, close it, and hand the number back. */
@@ -156,6 +158,43 @@ async function closeTestClients(moduleRef: TestingModule): Promise<void> {
 }
 
 describe('gRPC server (health + Signal proxy)', () => {
+  /**
+   * The class-identity invariant behind code preservation, pinned directly so
+   * a regression is named rather than surfacing as a mystery `UNKNOWN` on the
+   * wire. `BaseRpcExceptionFilter.catch` keeps a rejection's canonical code
+   * only when it passes `exception instanceof RpcException` against the
+   * `@nestjs/microservices` that `@nestjs/core` itself resolved. An isolated
+   * package-manager store may nest a second instantiation under `@nestjs/core`
+   * (it is an optional peer), in which case the gateway's statically imported
+   * class is a different object and the gate fails closed.
+   *
+   * This resolves the class the same way the framework does, independently of
+   * the production code path, so it fails if either side drifts. It is not a
+   * lock-in on the workaround: in a deduplicated tree both resolutions are the
+   * same module and this still passes.
+   */
+  it('toRpcException builds the exception class the installed filter gates on', () => {
+    const coreEntry = createRequire(__filename).resolve(
+      '@nestjs/core/package.json',
+    );
+    const { RpcException: FilterRpcException } = createRequire(coreEntry)(
+      '@nestjs/microservices',
+    ) as { RpcException: new (e: unknown) => Error };
+
+    const translated = toRpcException({
+      code: status.UNAVAILABLE,
+      message: 'backend down',
+    });
+
+    expect(translated).toBeInstanceOf(FilterRpcException);
+    // And the payload the filter re-throws is the one grpc-js reads the code
+    // from, so the translation is not lost between filter and wire.
+    expect(
+      (translated as unknown as { getError(): { code: number } }).getError()
+        .code,
+    ).toBe(status.UNAVAILABLE);
+  });
+
   it('Health/Check returns SERVING', async () => {
     const gatewayPort = await freePort();
     const gateway = await startGateway(

@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import { Controller } from '@nestjs/common';
 import { status } from '@grpc/grpc-js';
 import { RpcException } from '@nestjs/microservices';
@@ -55,14 +56,60 @@ export class HealthGrpcController implements HealthController {
   }
 }
 
+/**
+ * The `RpcException` class that the *installed* microservice exception filter
+ * gates on, resolved through `@nestjs/core` exactly the way the framework
+ * resolves it (`@nestjs/core` loads it via `loadPackage`, i.e. a `require`
+ * from its own directory).
+ *
+ * Reasoning: `BaseRpcExceptionFilter.catch` decides whether a rejection keeps
+ * its canonical code with `exception instanceof RpcException`. `@nestjs/core`
+ * declares `@nestjs/microservices` as an *optional peer*, so a package manager
+ * using an isolated store (bun's `.bun` layout does) may materialise one
+ * instantiation for the workspace's direct dependency and a second one nested
+ * under `@nestjs/core`. Same version, different module objects. The gate then
+ * fails closed: the filter takes its `handleUnknownError` branch, and every
+ * backend-down reaches the caller as `UNKNOWN` (2) with the literal details
+ * `"Internal server error"` — the backend's real code and message are both
+ * discarded, and the caller's retry policy sees a non-retriable code where the
+ * contract is retriable `UNAVAILABLE` (14). Measured on this tree: the
+ * backend-down pin received 2.
+ *
+ * Resolving through the same directory `@nestjs/core` resolves from makes the
+ * identity hold in a deduplicated tree (both sides are one module) *and* in a
+ * duplicated one. If that resolution ever fails, fall back to the statically
+ * imported class: that is the previous behaviour, and it is still correct
+ * whenever the tree holds a single instantiation.
+ */
+function resolveFilterRpcException(): typeof RpcException {
+  try {
+    const coreEntry = createRequire(__filename).resolve(
+      '@nestjs/core/package.json',
+    );
+    const required = createRequire(coreEntry)('@nestjs/microservices') as {
+      RpcException?: typeof RpcException;
+    };
+    return typeof required.RpcException === 'function'
+      ? required.RpcException
+      : RpcException;
+  } catch {
+    return RpcException;
+  }
+}
+
+const FilterRpcException = resolveFilterRpcException();
+
 /** Translate a proxy failure to the wire error the gRPC server forwards.
- * The proxy rejects with a `ServiceError` (code-preserving mapping); the
- * controller must surface it as `RpcException`, because the NestJS `RpcProxy`
- * maps any other rejection to `UNKNOWN` (verified against
- * `@nestjs/microservices` 11.0.0 `rpc-proxy.js` /
- * `base-rpc-exception-filter.js` + grpc-js `serverErrorToStatus`). Unknown
- * shapes fall back to `INTERNAL`, mirroring the old raw-server `toCallback`
- * rebuild. */
+ *  The proxy rejects with a `ServiceError` (code-preserving mapping); the
+ *  controller must surface it as an `RpcException`, because the NestJS `RpcProxy`
+ *  maps any other rejection to `UNKNOWN` (verified against
+ *  `@nestjs/microservices` 11.0.0 `rpc-proxy.js` /
+ *  `base-rpc-exception-filter.js` + grpc-js `serverErrorToStatus`). Unknown
+ *  shapes fall back to `INTERNAL`, mirroring the old raw-server `toCallback`
+ *  rebuild. The instance is built from `FilterRpcException`, not from the
+ *  statically imported `RpcException`, so the filter's `instanceof` gate holds
+ *  even when the install tree holds more than one copy of
+ *  `@nestjs/microservices` — see `resolveFilterRpcException`. */
 export function toRpcException(err: unknown): RpcException {
   if (
     err !== null &&
@@ -75,7 +122,7 @@ export function toRpcException(err: unknown): RpcException {
       'details' in err && typeof err.details === 'string'
         ? err.details
         : message;
-    return new RpcException({
+    return new FilterRpcException({
       code: err.code,
       details,
       message,
@@ -83,7 +130,7 @@ export function toRpcException(err: unknown): RpcException {
     });
   }
   const message = err instanceof Error ? err.message : 'unknown error';
-  return new RpcException({
+  return new FilterRpcException({
     code: status.INTERNAL,
     details: message,
     message,
