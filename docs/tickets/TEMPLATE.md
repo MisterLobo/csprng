@@ -76,6 +76,20 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | ------------ | -------- | --------- | ------------------------------- |
 | <YYYY-MM-DD> | ...      | ...       | ...                             |
 
+<!-- DOC-AGENT RULE (user directive 2026-09-30, binding):
+  A team doc agent touching another lane's ticket own is a GUEST in that
+  file. It MUST ensure the owning agent's ticket structure is not broken:
+  (1) verify decision-log table integrity BEFORE and AFTER every edit —
+  contiguous pipe-prefixed rows, uniform cell counts, no blank-line
+  splits, no reflowed/reworded/reordered rows; (2) additive-only — file
+  the requested record, never repair, reformat, or "clean up" existing
+  rows (table-split repairs belong to the owning lane); (3) narrow scope
+  — only the requested change, one ticket per edit, never batch across
+  tickets; (4) never run formatters over ticket files (prettierignored
+  per d1117fc — a reflowed table is a broken table). A doc edit that
+  breaks the table is worse than no edit: revert it and report.
+-->
+
 ## Acceptance criteria
 
 <!-- AC STANDARD (2xx+; user directive 2026-09-30, binding on new tickets):
