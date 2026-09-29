@@ -259,3 +259,91 @@ git worktree remove "$tmp"
   outcome of the DRI's fallback, and the mitigation is exactly the per-hunk table — but the
   mitigation only works if the countersign above exists, which is why it is requested here
   rather than assumed.
+
+## 2026-09-29 — B1–B5 coordinated landing, supervisor synthesis (append-only; no prior row edited)
+
+Status stays `in-progress`. B1 verified parked, B2/B3/B5 landed by their slices, B4
+still with TKT-194, gate-mechanism/workspace/TKT-191-handoff ACs still open (codegen
+gap TKT-191 follow-up 4 blocks any pristine `internal/server` green). No AC box is
+checked by this section; boxes are checked only when their pristine proof exists.
+
+### Landings (each slice committed its own scope atomically, never pushed)
+
+- **B1 — already at HEAD via `349ef9c`** (`fix(server): park availability-metrics
+test until TKT-153 lands`, `Refs: TKT-195`, ancestor of HEAD). Re-verified
+  2026-09-29 by backend-testing (read-only): `git grep` at HEAD
+  (`039df19`, re-confirmed at `e21ae89`) matches only the `NOTE (TKT-195 B1)`
+  comment (`handlers_test.go:49–50`); `^func TestHandleMetricsExposesAvailabilityCounterResets`
+  absent; `server.go` compiles against HEAD-tracked `availability/counter.go`.
+  Pristine worktree `go vet ./internal/server/`, `go test ./internal/server/`,
+  `go vet ./...` all exit 1 with ONLY `internal/grpc/pb/...` package-load errors
+  (6/6 lines; 0 lines mention any B1 symbol; `pb/` is gitignored generated code
+  absent pristine) — so the remaining red is the TKT-191-follow-up-4 codegen gap,
+  not B1. Decision: keep the park deletion, change nothing — restoring now would
+  re-break `internal/server` (TKT-153 package still `??`); committing the
+  untracked package would capture another lane's in-flight work; editing
+  `server.go`/`handlers.go` would collide with another lane for zero gain.
+- **B2 — landed `55e2c7a`** (`fix(signal): declare openbao auth module`,
+  `Refs: TKT-195`; 1 file: `apps/signal/src/auth/mod.rs` +3). `git log --all -S
+'pub mod openbao'` was empty before, so TKT-133 had not landed it — no
+  duplication; TKT-133 stays open on its policy AC. `cargo check --all-targets`
+  from `apps/signal` exits 0. `service.rs`/`token.rs`/`initialize_grpc_server.rs`
+  left dirty for their lanes. Decision: land the one-line declaration here under
+  `Refs: TKT-195` rather than wait — the routing rule guards against duplicating
+  a landed fix, not against landing an unlanded one-line declaration no ref
+  carries; `Refs: TKT-133` rejected (no handoff confirmation, ACs open); staging
+  `service.rs` rejected (dirty, owned elsewhere).
+- **B3 — landed `e21ae89`** (`fix(parser): drop smollm2_extract example target
+with no tracked source`, `Refs: TKT-195`; 1 file: `apps/parser/Cargo.toml`
+  −6 lines). Chose (a) drop-target over (b) commit-`examples/` because the
+  untracked `smollm2_extract.rs` header declares itself a "temporary validation
+  binary, not committed" and reads gitignored `include/` model bytes — it could
+  never resolve pristine. Also reverted the worktree `default = ["crypto"]` flip
+  to HEAD's `["parser"]` so the commit carries only the target removal.
+  `cargo metadata --no-deps` exit 0 in-tree and in a detached pristine worktree
+  of the new HEAD; `cargo check -p parser --offline` exit 0. `src/crypto.rs`
+  left dirty for the crypto/TKT-125 lane.
+- **B5 — landed `1deb36f`** (`fix(gateway): repair revokeToken typecheck
+defects`, `Refs: TKT-195`; 1 file: `apps/gateway/src/auth/auth.service.ts`
+  +3/−1: `extractBearerToken` import, `const started = Date.now();`,
+  `authorization?: string`). Controller needed no edit (`extractBearerToken`
+  takes `string | undefined`). Working-tree enroll/base64url/spec/`main.ts`
+  hunks deliberately excluded — provably other lanes' (TKT-161/TKT-129
+  comments), with a debug `console.error` leftover and zero enroll spec
+  coverage. Tree `tsc -p tsconfig.app.json --noEmit` exit 0; pristine worktree
+  negative control reproduces exactly the 4 B5 errors, positive control clears
+  all 4 (remaining errors environmental: symlinked-deps resolution + absent
+  generated `../proto/*`, i.e. the follow-up-4 gap). ESLint exit 0; jest
+  22 pass / 4 fail, all 4 TKT-161's base64-vs-base64url migration, untouched.
+- **B4 — NOT landed; stays with TKT-194 (open).** database-qa read-only audit
+  2026-09-29 (HEAD `039df19`): TKT-194 status open, partial landing `b92c862`
+  (guard+pin, `rls.go`) is an ancestor of HEAD; zero landed commits on
+  `rls_integration_test.go` (top still `3f16538`); HEAD blob `b1cf9a0…` =
+  pre-adoption anchor, working-tree blob `b87d0633…` = §16.1 Group-A state.
+  HEAD still seeds dropped `email` (`:130`/`:244`, 0 `encrypted_email`),
+  `ensureForceRLS` still `relforcerowsecurity`-only with `Skipf`. Working tree
+  carries TKT-194's closure shape point-for-point (§12/row (i)) but its
+  seed/helper half (F1–F4) is open behind TKT-197/TKT-174. Decision: B4 closes
+  on TKT-194's edit (`Refs: TKT-194`), not on B4's raw 8-hunk diff (which omits
+  `rolbypassrls` and adds skips) — countersigned below; B4 AC stays unchecked
+  until TKT-194's full landing with its §15.3 skip-free tests-ran proof.
+
+### B4 countersign (supervisor, on the database-qa audit above)
+
+Countersigned 2026-09-29: (1) adoption confirmed — `rls_integration_test.go`
+is TKT-194's to land; (2) B4 closes on TKT-194's closure edit (`Refs:
+TKT-194`), not on B4's raw diff; (3) B4 AC stays unchecked (HEAD still stale,
+WT seed half open). Pointer for the re-gate: look for B4 in TKT-194's commits,
+not in TKT-195's.
+
+### Still open (not this session)
+
+- **Gate mechanism AC** — no documented pristine-gate command was installed;
+  needs a follow-up (devops lead owns: pre-commit hook vs runbook vs CI-only).
+- **Workspace-green AC** — blocked on the codegen follow-up (TKT-191 f/u 4):
+  no `.github/workflows`, `nx:noop` builds, gitignored `pb/`/`proto/*`
+  codegen absent pristine.
+- **TKT-191 handoff** — TKT-191's Gates AC re-measurement is TKT-191's owner
+  call; this section is the measurement input, not the check.
+- **CI question** — recorded as open (see Risks); decision belongs with
+  TKT-191 follow-up 4, linked not duplicated.
