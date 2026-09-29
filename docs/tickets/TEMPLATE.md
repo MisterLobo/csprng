@@ -25,6 +25,13 @@
     phase-sized — its deliverable is the document/decision itself, and
     splitting it further is bureaucracy, not decomposition. The close
     bar is the accepted artifact, not children closed.
+  - TRACKING (user directive 2026-09-30): the parent keeps a subticket
+    table — child, status, landing commit SHAs — so reverting is easy
+    and safe (reverse-chronological `git revert` per atomic commit).
+    Each child landing appends its SHA to the parent map in the same
+    pass that files its close evidence; a revert cites the SHA and the
+    reason in the same row. No SHA, no traceability; no traceability,
+    no close.
 -->
 
 ## Goal
