@@ -18,20 +18,14 @@ reintroducing a shared write.
 
 ## Background / context
 
-Live symptom (dev venue, tenant `ggez`, three server log lines, sub
-fingerprint `6735f25d…`):
-
-1. `enrollment getrecord (blind index)` → `not-found`, tenant unknown (59ms)
-2. `enrollment putrecord` → `enrolled`, tenant `bd2e8624-…`, role `c.consumer`
-3. `enrollment getrecord (blind index)` → `not-found`, tenant unknown (13ms)
-
-Live symptom (the shape to kill), in live order:
+Live symptom (dev venue, tenant `ggez`, sub fingerprint `6735f25d…`),
+in live order — the shape to kill:
 
 1. `enrollment putrecord` → `enrolled`, tenant `bd2e8624-…`, role `c.consumer`
 2. `enrollment getrecord (blind index)` → `not-found`, tenant unknown
 3. `enrollment getrecord (blind index)` → `not-found`, tenant unknown
-   (same fingerprint `6735f25d…` throughout; observed latencies 59ms, 13ms
-   across the two misses — per-miss attribution by timestamp, not assumed)
+   (observed latencies 59ms, 13ms across the two misses — per-miss
+   attribution by timestamp, not assumed)
 
 ASSUMPTION (discharge before close): both misses postdate the enrolled
 line — needs the three log timestamps + request IDs. If either miss
