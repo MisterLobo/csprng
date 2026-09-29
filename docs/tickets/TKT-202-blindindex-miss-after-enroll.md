@@ -32,6 +32,14 @@ three log timestamps + request IDs. If line 3 predates line 2, close this
 ticket as unproven (healthy enrollment, login failure unnamed) rather
 than fixing.
 
+Expected sequence (the bar the fix must meet): `putrecord enrolled` THEN
+TWO succeeding channel-scoped `getrecord found` for the same fingerprint
+with byte-identical verifier bytes. One hit is insufficient — repeat reads
+prove the write is durable (committed and visible to the read path), not
+first-read luck (uncommitted-read-your-writes, cache warmth, same-tx
+visibility). The channel-less blind-index read for the same non-B1 sub
+must stay `found=false`/dummy throughout (demotion holds).
+
 Tenant `ggez` is real; identity rows exist in tenant-scoped users + public
 anchor. Enrollment resolution (`AppSlug ggez` → tenant UUID) works. The
 `"tenant": "unknown"` label on a miss is the empty-tenant rendering
@@ -101,7 +109,7 @@ mTLS peer rule, orthogonal to the PII switch).
 
 ## Acceptance criteria
 
-- [ ] **Channel-scoped getrecord finds what putrecord enrolled.** Hermetic test: enroll one email-sub consumer → `putrecord enrolled` AND channel-scoped `getrecord found` with byte-identical verifier for that fingerprint; channel-less blind-index `getrecord` for the same non-B1 sub stays `found=false`/dummy. Pass bar: `go test ./internal/authz/ -run 'TestEnrolledConsumerChannelScopedGetRecordFinds' -count=1` → PASS (test name illustrative — actual ID recorded in Verification).
+- [ ] **Channel-scoped getrecord finds what putrecord enrolled — TWICE.** Hermetic test: enroll one email-sub consumer → `putrecord enrolled` AND channel-scoped `getrecord found` with byte-identical verifier for that fingerprint, then a SECOND identical `getrecord found` (repeat reads prove durability, not first-read luck — e.g. uncommitted-read-your-writes vs committed); channel-less blind-index `getrecord` for the same non-B1 sub stays `found=false`/dummy. Pass bar: `go test ./internal/authz/ -run 'TestEnrolledConsumerChannelScopedGetRecordFinds' -count=1` → PASS (test name illustrative — actual ID recorded in Verification).
 - [ ] **No shared write reintroduced.** Pass bar: `rg 'deps\.Records|deps\.Members|OpaqueRecordStore\.PutRecord' apps/core/internal/authz/enrollment.go` → zero hits (exit 1), pasted.
 - [ ] **B1 arm intact + demotion pins green.** Pass bar: existing `regime_negative_pin_test.go` suite + B1 getrecord pins → all PASS, pasted; pre-demotion-restore mutation → FAIL (proves the gate, not the test).
 - [ ] **Order assumption discharged.** Pass bar: the three log timestamps + request IDs pasted in Verification showing miss AFTER enrolled (or this ticket closed as unproven).
