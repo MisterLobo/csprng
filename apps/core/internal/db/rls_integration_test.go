@@ -31,6 +31,18 @@ package db
 // user rows anywhere. It is measured, not name-matched, and it is the
 // only thing standing between this harness and a developer database.
 //
+// AND THE BUILT VENUE IS THEN CERTIFIED AGAINST THE CHAIN THIS TREE
+// ACTUALLY SHIPS (rlsVenueShape, assertVenueShape). A migrator returning
+// nil is not evidence, because it records a migration applied BEFORE it
+// runs one, so "built" and "finished" are different claims. The
+// postcondition re-reads the catalog and compares it against the facts
+// the tests depend on — and it is TREE-RELATIVE: those facts are resolved
+// against the chain DISCOVERED IN apps/core/migrations, so a fact owed to a
+// migration this tree does not carry is not asserted, and a fact owed to
+// one it does carry is asserted even if that migration turned out to do
+// nothing. Nothing in that reads the ledger. See rlsVenueShape for the
+// declared-dependency list and its maintenance obligation.
+//
 // Isolation: every test mints randomized UUIDs for tenant IDs and
 // runs inside explicit RLS transactions; the seeds and the cleanups are
 // issued inside the tenant scope of the row they write/delete, and
@@ -1359,10 +1371,184 @@ const poisonLatched = `  this venue is PARTIAL: a previous run failed applying t
   the remedy is to DROP the database and create a new one:
     DROP DATABASE <the database in the DSN above>;`
 
+// rlsShapeFact is ONE declared dependency: a fact about the catalog that the
+// three isolation tests' seeds and assertions actually rely on, together with
+// the chain member that OWNS the effect it measures.
+//
+// A named type rather than the anonymous struct this was, because the third
+// field is a CONTRACT and a contract reads better next to a type than next to
+// a literal.
+type rlsShapeFact struct {
+	label string
+	expr  string
+
+	// owedTo is EMPTY, or the chain NUMBER of a migration that is not in
+	// every tree. When it is set, this fact is measured ONLY IF that
+	// migration is among the chain the harness DISCOVERED on disk
+	// (resolveRLSShape); when it is empty the fact is measured on EVERY
+	// tree, unconditionally.
+	//
+	// EMPTY IS THE STRONGER POSITION, and it is what the seven
+	// committed-owner facts below use. A fact whose owner is in `HEAD` is
+	// in force on every tree anyone can clone, so conditioning it would add
+	// a way to switch a hard fence off — edit one string in this file — for
+	// no benefit at all: the condition could only ever be FALSE, and when it
+	// is false the venue is half-built, which is precisely what the fact
+	// exists to refuse. Gate the EXCEPTION, not the rule.
+	owedTo string
+}
+
+// rlsShapePlan is rlsVenueShape resolved against ONE discovered chain: the
+// facts this tree is held to, the facts it is not, and the chain itself.
+//
+// It exists as a value rather than being recomputed inside the check so that
+// the accounting is the SAME accounting the check reports — the count in the
+// refusal and the count in the announcement cannot disagree, because there is
+// only one of them.
+type rlsShapePlan struct {
+	// inForce is what assertVenueShape measures, in declaration order.
+	inForce []rlsShapeFact
+
+	// gated is what this tree is NOT held to, because the migration that
+	// owes the fact is not in the chain it discovered. NEVER silently
+	// dropped: every run announces it (announceRLSShapeGate) and every
+	// refusal reports it (rlsShapePlan.gateNote).
+	gated []rlsShapeFact
+
+	// chain is the discovered chain's migration NUMBERS in chain order, e.g.
+	// "000014". Printed whenever anything is gated, so a gate key that
+	// matches no file in the directory — a rename, a renumber, a typo —
+	// shows up as an absence a reader can see rather than as five quietly
+	// unmeasured facts: the numbers are the chain's own order, so a gap in
+	// the sequence is the gap in the sequence.
+	chain []string
+}
+
+// resolveRLSShape splits the declared list into the facts this tree can be
+// held to and the facts it cannot, and carries the discovered chain with it.
+//
+// The gate keys on the migration NUMBER, which is what bun's filename regexp
+// captured as Migration.Name (`^(\d{1,14})_([0-9a-z_\-]+)\.`,
+// migrate/migrations.go:166-176; Migration.Comment is the slug). The number is
+// the migration's identity in the chain ORDER, and a slug is a description
+// that carries no identity: renaming a description must not switch a fence
+// off, and renumbering a migration is a migration-history change that
+// docs/architecture/migration-policy.md does not permit anyway.
+func resolveRLSShape(chain migrate.MigrationSlice) rlsShapePlan {
+	present := make(map[string]bool, len(chain))
+	plan := rlsShapePlan{chain: make([]string, 0, len(chain))}
+	for _, m := range chain {
+		present[m.Name] = true
+		plan.chain = append(plan.chain, m.Name)
+	}
+	for _, f := range rlsVenueShape {
+		if f.owedTo != "" && !present[f.owedTo] {
+			plan.gated = append(plan.gated, f)
+			continue
+		}
+		plan.inForce = append(plan.inForce, f)
+	}
+	return plan
+}
+
+// gateNote is the accounting for the facts this tree is NOT held to: which
+// migration is missing, which facts it would have owed, and the chain that
+// was discovered instead. Empty when nothing was gated, so the 27-file tree's
+// refusal is unchanged apart from the counts it now measures.
+//
+// It is one block used in BOTH places that must report it — the per-test
+// announcement and the refusal — so the two can never quote different
+// numbers.
+func (p rlsShapePlan) gateNote() string {
+	if len(p.gated) == 0 {
+		return ""
+	}
+	owners := make([]string, 0, len(p.gated))
+	seen := make(map[string]bool, len(p.gated))
+	labels := make([]string, 0, len(p.gated))
+	for _, f := range p.gated {
+		if !seen[f.owedTo] {
+			seen[f.owedTo] = true
+			owners = append(owners, f.owedTo)
+		}
+		labels = append(labels, f.label)
+	}
+	return fmt.Sprintf(`
+  the %d fact(s) NOT measured, because the chain this run discovered does not
+  contain %s:
+    - %s
+  the %d migrations discovered instead: %s`, len(p.gated), strings.Join(owners, ", "),
+		strings.Join(labels, "\n    - "), len(p.chain), strings.Join(p.chain, " "))
+}
+
+// announceRLSShapeGate is the TREE-RELATIVE half of the postcondition, and it
+// is deliberately LOUD: a fact that goes unmeasured on some trees is only
+// honest if every run says so, in the run's own output, with the chain that
+// caused it.
+//
+// It is called from the same place, per test, as the check itself, and for
+// the same reason the check is not memoised: a present-tense measurement whose
+// accounting is announced once per PROCESS is a present-tense measurement
+// that can be stale by test 4. The announcement repeats on tests 2..N and
+// that is the point — the check re-reads on every one of them, so its
+// accounting does too.
+func announceRLSShapeGate(t *testing.T, plan rlsShapePlan) {
+	t.Helper()
+	if len(plan.gated) == 0 {
+		return
+	}
+	t.Logf("venue shape is TREE-RELATIVE: %d of the %d declared facts are in force on this chain, and %d are not.%s",
+		len(plan.inForce), len(plan.inForce)+len(plan.gated), len(plan.gated), plan.gateNote())
+}
+
 // rlsVenueShape is the CATALOG-SHAPE POSTCONDITION: the objects the three
 // isolation tests and their seeds actually read, each paired with the
 // migration that creates it. Every expression must be TRUE at the end of a
 // clean chain and FALSE when that migration has not run.
+//
+// IT IS A DECLARED DEPENDENCY LIST, and every fact in it is now TREE-AWARE:
+// what is measured is the schema the chain DISCOVERED ON DISK actually
+// produced, not a hardcoded expectation that one particular file ran. The
+// twelve entries below therefore split, and the split is the whole fix:
+//
+//   - SEVEN facts whose owner is in `HEAD` (000003, 000005, 000021, 000024)
+//     are measured UNCONDITIONALLY, on every tree. Their owner is in every
+//     tree anyone can clone, so conditioning them would buy nothing and cost
+//     a fence.
+//   - FIVE facts whose owner is `000014_pii_column_cleanup` are UNTRACKED —
+//     TKT-128's file, Step 5 not started, not in `git ls-tree HEAD
+//     apps/core/migrations` — so they carry `owedTo: "000014"` and are
+//     measured only when the discovered chain contains it.
+//
+// The previous version asserted all twelve unconditionally, so the lane could
+// not pass on a fresh `git clone` — a pristine tree has 26 migrations, and 5
+// of the 12 facts were false on a correctly built venue. That is the same
+// defect this file already fixed once, one layer down: a postcondition that
+// certifies a state it ASSUMES (that 000014 ran) instead of one it measured.
+//
+// WHY A GATED FACT GOING VACUOUS IS SAFE HERE — the property that protects a
+// half-built venue. The in-force set on a tree without 000014 still BRACKETS
+// the chain: facts owed by 000003 and 000005 (both before 000014) and by
+// 000021 and 000024 (both after it) are all unconditional, so a venue that
+// stopped anywhere at or before 000024 is still refused — by
+// `users.display_name is GONE` and `tenant_template.providers.id is uuid`
+// from 000025 on, and by the constraint facts from 000006 back. The only
+// gap the in-force set admits is a venue that stopped at 000025, 000026 or
+// 000027, and those three leave no catalog trace the tests read: 000025 and
+// 000026 create `tenant_template.memberships`, `tenant_template.invitations`
+// and `public.pending_admin_invites` — none of them a table or column a seed
+// or assertion here touches — and 000027 is the data-only erasure, whose gap
+// is the one already recorded as covered by the latch rather than by shape
+// (§19.12's "no catalog evidence closes this"). A venue there is not a false
+// green; it is the documented limit, unchanged by this fix.
+//
+// WHY NOT DERIVE THE EXPECTATIONS FROM THE CHAIN INSTEAD. That is the other
+// honest-looking option and it is worse: it means writing a SQL DDL parser
+// inside a test file, and a parser that meets a statement it does not
+// recognise yields NO expectation — which is the very vacuity this change
+// exists to remove, arrived at by a longer road. The chain is used here as a
+// PRECONDITION on which facts are in force, never as an oracle for what they
+// should be. The facts stay hand-written, short, and checkable by eye.
 //
 // WHY THIS IS INDEPENDENT OF THE LEDGER, precisely. A ledger row is a
 // migrator's record of INTENT — written before the migration executes, so
@@ -1371,7 +1557,9 @@ const poisonLatched = `  this venue is PARTIAL: a previous run failed applying t
 // EFFECT of the migration on the catalog. Those are different facts about
 // the world, produced by a different component, and a component that has
 // failed or never run cannot forge them. This is not "a differently-shaped
-// version of the same trust" — there is no ledger read anywhere in it.
+// version of the same trust" — there is no ledger read anywhere in it, and
+// the tree-awareness above does not introduce one: it reads the migration
+// DIRECTORY (os.DirFS, the same input Migrate reads), not the ledger.
 //
 // SCOPE, and where its limits are. These are the facts the assertions
 // DEPEND ON, not a re-derivation of the whole chain: the seeds insert into
@@ -1393,64 +1581,79 @@ const poisonLatched = `  this venue is PARTIAL: a previous run failed applying t
 // drifted from the chain — is what this list replaces, and a list is only
 // better than a paraphrase if it is honestly declared to be a dependency
 // list.
-var rlsVenueShape = []struct {
-	label string
-	expr  string
-}{
+//
+// AND NOW THAT THE FACTS ARE TREE-AWARE, that obligation has three more
+// clauses, all of them mechanical:
+//
+//  1. A fact owed to a migration that is NOT in `HEAD` must carry `owedTo`
+//     naming that migration's NUMBER. A fact whose owner is committed must
+//     NOT carry one.
+//  2. A migration that RENAMES or RENUMBERS carries its `owedTo` update in
+//     the same commit. A stale key is not a silent skip — every run prints
+//     the discovered chain next to any gated fact, so a key that matches
+//     nothing is visible in the output — but it is a fence that has been
+//     switched off, and the run's own announcement is the only thing that
+//     says so.
+//  3. When `000014_pii_column_cleanup` lands (TKT-128 Step 5), DELETE the
+//     five `owedTo` fields with it. The gate is not wrong once the file is
+//     committed, but an unconditional fact is the stronger position and the
+//     reason for the gate — that the owner is in every tree — stops being
+//     true. Removing it is a one-line-per-fact change in the landing commit.
+var rlsVenueShape = []rlsShapeFact{
 	{
-		"public.memberships has memberships_role_chk (000003:146) — the seed's 'b2.org_admin' literal is only accepted by this CHECK",
-		`EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'memberships_role_chk')`,
+		label: "public.memberships has memberships_role_chk (000003:146) — the seed's 'b2.org_admin' literal is only accepted by this CHECK",
+		expr:  `EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'memberships_role_chk')`,
 	},
 	{
-		"public.memberships has memberships_tenant_id_fk (000003:205) — the tenant rows the seed creates exist to satisfy it",
-		`EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'memberships_tenant_id_fk')`,
+		label: "public.memberships has memberships_tenant_id_fk (000003:205) — the tenant rows the seed creates exist to satisfy it",
+		expr:  `EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'memberships_tenant_id_fk')`,
 	},
 	{
-		"public.invitations has invitations_tenant_id_fk (000003:325)",
-		`EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'invitations_tenant_id_fk')`,
+		label: "public.invitations has invitations_tenant_id_fk (000003:325)",
+		expr:  `EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'invitations_tenant_id_fk')`,
 	},
 	{
-		"public.opaque_records has opaque_records_tenant_id_fk (000005:112)",
-		`EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'opaque_records_tenant_id_fk')`,
+		label: "public.opaque_records has opaque_records_tenant_id_fk (000005:112)",
+		expr:  `EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'opaque_records_tenant_id_fk')`,
 	},
 	{
-		"public.users.email is GONE (000014:28 dropped it) — a venue still carrying it has not run 000014",
-		`NOT EXISTS (SELECT 1 FROM information_schema.columns
-		  WHERE table_schema='public' AND table_name='users' AND column_name='email')`,
+		label:  "public.users.email is GONE (000014:28 dropped it) — a venue still carrying it has not run 000014",
+		expr:   `NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='users' AND column_name='email')`,
+		owedTo: "000014",
 	},
 	{
-		"public.users.display_name is GONE (000024:35 dropped it)",
-		`NOT EXISTS (SELECT 1 FROM information_schema.columns
+		label: "public.users.display_name is GONE (000024:35 dropped it)",
+		expr: `NOT EXISTS (SELECT 1 FROM information_schema.columns
 		  WHERE table_schema='public' AND table_name='users' AND column_name='display_name')`,
 	},
 	{
-		"public.users.email_lookup is NOT NULL (000014:41) — the blind-index pair the users seed supplies",
-		`EXISTS (SELECT 1 FROM information_schema.columns
-		  WHERE table_schema='public' AND table_name='users' AND column_name='email_lookup' AND is_nullable='NO')`,
+		label:  "public.users.email_lookup is NOT NULL (000014:41) — the blind-index pair the users seed supplies",
+		expr:   `EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='users' AND column_name='email_lookup' AND is_nullable='NO')`,
+		owedTo: "000014",
 	},
 	{
-		"public.users.encrypted_email is NOT NULL (000014:52)",
-		`EXISTS (SELECT 1 FROM information_schema.columns
-		  WHERE table_schema='public' AND table_name='users' AND column_name='encrypted_email' AND is_nullable='NO')`,
+		label:  "public.users.encrypted_email is NOT NULL (000014:52)",
+		expr:   `EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='users' AND column_name='encrypted_email' AND is_nullable='NO')`,
+		owedTo: "000014",
 	},
 	{
-		"public.invitations.email_lookup is NOT NULL (000014:63) — the invitation seed supplies it and would fail 23502 without it",
-		`EXISTS (SELECT 1 FROM information_schema.columns
-		  WHERE table_schema='public' AND table_name='invitations' AND column_name='email_lookup' AND is_nullable='NO')`,
+		label:  "public.invitations.email_lookup is NOT NULL (000014:63) — the invitation seed supplies it and would fail 23502 without it",
+		expr:   `EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='invitations' AND column_name='email_lookup' AND is_nullable='NO')`,
+		owedTo: "000014",
 	},
 	{
-		"public.invitations.encrypted_email is NOT NULL (000014:74)",
-		`EXISTS (SELECT 1 FROM information_schema.columns
-		  WHERE table_schema='public' AND table_name='invitations' AND column_name='encrypted_email' AND is_nullable='NO')`,
+		label:  "public.invitations.encrypted_email is NOT NULL (000014:74)",
+		expr:   `EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='invitations' AND column_name='encrypted_email' AND is_nullable='NO')`,
+		owedTo: "000014",
 	},
 	{
-		"public.opaque_records has updated_at (000005:61) — the opaque seed writes it, and its absence was F1",
-		`EXISTS (SELECT 1 FROM information_schema.columns
+		label: "public.opaque_records has updated_at (000005:61) — the opaque seed writes it, and its absence was F1",
+		expr: `EXISTS (SELECT 1 FROM information_schema.columns
 		  WHERE table_schema='public' AND table_name='opaque_records' AND column_name='updated_at')`,
 	},
 	{
-		"tenant_template.providers.id is uuid (000021:54-55) — a late-chain sentinel, so a gap in the 000021 type rewrites is caught too",
-		`EXISTS (SELECT 1 FROM information_schema.columns
+		label: "tenant_template.providers.id is uuid (000021:54-55) — a late-chain sentinel, so a gap in the 000021 type rewrites is caught too",
+		expr: `EXISTS (SELECT 1 FROM information_schema.columns
 		  WHERE table_schema='tenant_template' AND table_name='providers' AND column_name='id' AND data_type='uuid')`,
 	},
 }
@@ -1459,23 +1662,51 @@ var rlsVenueShape = []struct {
 // assertions rely on that is FALSE, all of them at once (naming only the
 // first failure would send an operator round this loop once per attempt).
 //
+// The plan is TREE-RELATIVE, and the denominator it reports is the number of
+// facts IN FORCE on the chain this run discovered — 12 where `000014` is in
+// the migrations directory, 7 on a tree without it. The count is measured
+// (len(plan.inForce)), not written down, because the defect this closes was
+// a denominator that was written down and did not match the tree.
+//
 // It is NOT memoised, deliberately and against the grain of the census
 // memo above. The census answers a question about the database as it was
 // before this run touched it, so caching it is right; this answers a
 // question about the database as it is NOW, and the whole point is that a
 // later process — or a later test in this one — must re-read it. A memo
 // here is precisely the in-process escape this closes.
-func assertVenueShape(ctx context.Context, db *bun.DB) error {
-	selects := make([]string, len(rlsVenueShape))
+func assertVenueShape(ctx context.Context, db *bun.DB, plan rlsShapePlan) error {
+	// A list that resolved to NOTHING would build `SELECT ` — a syntax
+	// error reported as "cannot read the venue's catalog shape", which is
+	// both wrong and unreadable. It is unreachable while the seven
+	// committed-owner facts are unconditional, and it is refused anyway
+	// rather than left to fail as noise: a postcondition with no facts in
+	// force has measured nothing, and the honest answer to that is a
+	// refusal, not a query error.
+	if len(plan.inForce) == 0 {
+		return fmt.Errorf(`the catalog-shape postcondition resolved to NO facts in force, and measured nothing.
+  all %d declared facts are gated on migrations this chain does not contain, so
+  there is nothing to check the venue against — which is a defect in the
+  declared list, not a property of this venue.
+    - %s
+  the %d migrations discovered instead: %s`, len(plan.gated),
+			strings.Join(func() []string {
+				labels := make([]string, 0, len(plan.gated))
+				for _, f := range plan.gated {
+					labels = append(labels, f.label+" (owed to "+f.owedTo+")")
+				}
+				return labels
+			}(), "\n    - "), len(plan.chain), strings.Join(plan.chain, " "))
+	}
+	selects := make([]string, len(plan.inForce))
 	// absent[i] is read from a concrete []bool, not recovered by a type
 	// assertion out of []any. An assertion that could fail would fail
 	// SILENTLY here — the loop would append nothing and this would return
 	// nil, i.e. a shape check that stops checking and reads as a pass
 	// without ever having looked. A postcondition that can green itself by
 	// a wrong type is the same defect this whole check exists to close.
-	absent := make([]bool, len(rlsVenueShape))
-	dest := make([]any, len(rlsVenueShape))
-	for i, req := range rlsVenueShape {
+	absent := make([]bool, len(plan.inForce))
+	dest := make([]any, len(plan.inForce))
+	for i, req := range plan.inForce {
 		selects[i] = "NOT (" + req.expr + ") AS missing_" + fmt.Sprint(i)
 		dest[i] = &absent[i]
 	}
@@ -1488,7 +1719,7 @@ func assertVenueShape(ctx context.Context, db *bun.DB) error {
 	var missing []string
 	for i, isAbsent := range absent {
 		if isAbsent {
-			missing = append(missing, rlsVenueShape[i].label)
+			missing = append(missing, plan.inForce[i].label)
 		}
 	}
 	if len(missing) == 0 {
@@ -1496,15 +1727,16 @@ func assertVenueShape(ctx context.Context, db *bun.DB) error {
 	}
 	return fmt.Errorf(`the migration chain reported success but the CATALOG does not carry the schema the tests read.
   %d of %d measured shape facts are false:
-    - %s
+    - %s%s
   these are read from pg_constraint / information_schema.columns — the
   EFFECT of the migrations, not the ledger's record of intent. Bun marks a
   migration applied BEFORE running it, so a chain that died at migration N
-  leaves a ledger claiming N succeeded; a ledger that says 27/27 therefore
+  leaves a ledger claiming N succeeded; a ledger that says %d/%d therefore
   proves nothing about what exists. Something built this database to less
-  than the committed chain (a failed run, a hand-built schema, or a
-  production "core migrate up" that stopped part way). Rebuild it:
-    DROP DATABASE <the database in the DSN above>;`, len(missing), len(rlsVenueShape), strings.Join(missing, "\n    - "))
+  than the %d-migration chain this run discovered (a failed run, a hand-built
+  schema, or a production "core migrate up" that stopped part way). Rebuild
+  it:
+    DROP DATABASE <the database in the DSN above>;`, len(missing), len(plan.inForce), strings.Join(missing, "\n    - "), plan.gateNote(), len(plan.chain), len(plan.chain), len(plan.chain))
 }
 
 // applyRLSSchemaMigrations builds the venue: it applies the whole committed
@@ -1655,7 +1887,7 @@ func applyRLSSchemaMigrations(t *testing.T, ctx context.Context, venueDSN string
 %s`, abs, err, latchNote)
 	}
 	if n := len(group.Migrations); n > 0 {
-		t.Logf("applied %d migration(s) from the committed chain (%s ... %s)", n, ms.Sorted()[0].Name, ms.Sorted()[n-1].Name)
+		t.Logf("applied %d migration(s) from the chain discovered in %s (%s ... %s)", n, rlsMigrationsDir, ms.Sorted()[0].Name, ms.Sorted()[n-1].Name)
 	}
 
 	// POSTCONDITION 1 of 2 — the LEDGER, which is necessary and not
@@ -1689,14 +1921,27 @@ func applyRLSSchemaMigrations(t *testing.T, ctx context.Context, venueDSN string
 	// certifies. Postcondition 1 asks the migrator whether it thinks it is
 	// finished; postcondition 2 asks PostgreSQL whether the objects the
 	// assertions read are actually there. On a venue whose ledger was
-	// poisoned by an earlier failed run, 27/27 is exactly what a broken
-	// venue reports, and this is the check that refuses it.
+	// poisoned by an earlier failed run, a full ledger is exactly what a
+	// broken venue reports, and this is the check that refuses it.
+	//
+	// TREE-RELATIVE, and resolved from the DISCOVERY above rather than from
+	// anything the list assumes: `ms.Sorted()` is what bun is about to be
+	// asked to apply, so a fact whose owning migration is not in it is not
+	// measured, and a fact whose owner IS in it is measured even if the
+	// migration then does nothing — which is what makes this a fence and
+	// not an escape hatch. A `000014` that has been neutered to a no-op is
+	// still DISCOVERED, so its five facts are still in force and a venue
+	// carrying users.email is still refused.
 	//
 	// NOT memoised, and that is the in-process half of the Defect-1
 	// closure: the census memo above caches a pre-run fact, this re-reads
 	// a present-tense fact, and a present-tense fact that is cached is a
-	// present-tense fact a poisoned venue gets to assert.
-	if err := assertVenueShape(ctx, chainDB); err != nil {
+	// present-tense fact a poisoned venue gets to assert. The gate
+	// announcement is per-test for the same reason — the check and its
+	// accounting are the same lifetime.
+	shape := resolveRLSShape(ms.Sorted())
+	announceRLSShapeGate(t, shape)
+	if err := assertVenueShape(ctx, chainDB, shape); err != nil {
 		t.Fatalf("%v", err)
 	}
 }
