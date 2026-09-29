@@ -37,6 +37,19 @@
 - Out of scope / non-goals:
   - ...
 
+<!-- PREREQUISITES (user directive 2026-09-30, binding on new tickets):
+  If the work requires LIVE INFRA (database, cluster, ports, credentials,
+  server binaries, port-forwards, Tilt/K8s context), the ticket MUST carry
+  either a `## Prerequisites` section or a prereq subticket (e.g.
+  `TKT-2XX0-provision`), stating: WHAT infra (exact hosts/ports/roles),
+  HOW to reach it (command or context), WHO provisions it (owner lane),
+  and the STOP LINE — what the lane does if unreachable (record the
+  missing path and stop; never improvise access, never touch shared
+  venues as fallback). Venue is asserted before use, never assumed.
+  A ticket whose proof needs infra it does not provision gets the
+  prereq subticket first; implementation slices never provision inline.
+-->
+
 ## Plan
 
 1. ...
