@@ -39,6 +39,23 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 
 ## Acceptance criteria
 
+<!-- AC STANDARD (2xx+; user directive 2026-09-30, binding on new tickets):
+  1. Direct to the point: each AC names ONE checkable outcome, no compound
+     conditions. If an AC needs "and", split it.
+  2. Runnable + agent-verifiable: every AC carries its own pass bar — the
+     exact command (or probe) and the expected output/exit code — so any
+     agent can run it and paste the result. No AC may require a manual
+     check by the user, an eyeball test, or "confirm in the UI by hand".
+  3. No recursive ticket dependencies: an AC must never be satisfiable only
+     by opening another ticket. Cross-ticket coordination goes in Scope/
+     Risks as a named handoff with an owner, never inside an AC box.
+     (Pre-2xx tickets with chained ACs are grandfathered, not rewritten.)
+  4. Decomposition: a big feature ticket MUST be broken into scoped
+     dependent tickets first (parent keeps goal + map; children carry
+     simple runnable ACs per rules 1–3), each independently landable and
+     gateable. One ticket = one lane, one close bar.
+-->
+
 - [ ] ...
 - [ ] ...
 
