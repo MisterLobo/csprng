@@ -48,6 +48,32 @@ a channel. Ref codes need all four (leaked poster, per-campaign tracking).
 Rejected: reusing `providers.slug` (stable, unfeatures — rotation and caps
 impossible without forking an identifier clients already bookmark).
 
+### Why per tenant, not per provider
+
+A provider working in N tenants holds N codes — one per tenancy. This is
+deliberate, for three converging reasons:
+
+1. **The code resolves into a booking context, and that context is
+   tenant-scoped.** Schedule, services, saga state, PII rules, and the
+   tenant channel itself all live in exactly one `tenant_{slug}`. A
+   provider-global code would land nowhere bookable — it would need a
+   "which tenant?" disambiguation step, which is discovery friction
+   wearing a different name and defeats the feature's purpose.
+2. **Provider identity is already per tenant** (ADR-025 §1, §4):
+   per-(person,tenant) enrollments, no shared rows. A cross-tenant code
+   would imply a cross-tenant provider subject that the identity model
+   deliberately does not have.
+3. **Global lookup is forbidden for C-side entry** (ADR-025 §4): C-side
+   enters via the tenant channel, never a global resolve. A provider-wide
+   code would need exactly such a lookup — and would additionally leak
+   which tenants the provider serves (presence oracle across tenancies).
+
+The consumer mental model ("my tutor's code") is served by channel, not
+by code scope: the tutor shares the code minted in the tenant the
+consumer books in. Multi-tenancy cost (N codes to manage) is mitigated
+in Flow C, where the console groups all of a provider's codes — grouped
+display, never a merged code.
+
 ### 3.2 Code shape
 
 - Alphabet: unambiguous Crockford-style base32 (no `0/O`, `1/I/L`), human-readable over phone.
