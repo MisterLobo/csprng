@@ -1,6 +1,12 @@
 # SMART Booking — Architecture & Spec (design only)
 
 - **Date:** 2026-09-30
+- **Purpose:** define direct consumer→provider booking via ref codes —
+  what it is, how it resolves, and what security posture it must hold —
+  so a future build lane can implement without re-deciding the shape.
+- **Audience:** product/design (funnel + UX), the booking-saga and
+  provider-console build lanes (entry contract they must honor),
+  security reviewers (uniform-404, limiter, tenant-scoping claims).
 - **Scope:** consumer discovery → booking, accelerated via ref codes
 
 ## 1. Concept
