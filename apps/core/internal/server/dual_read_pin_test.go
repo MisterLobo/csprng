@@ -376,11 +376,17 @@ func newDualReadFixture(t *testing.T) *dualReadFixture {
 	// shared table's `user_id` door. Decoy 3: the tenant table holds
 	// THAT login too, so a shared→tenant escalation has something to
 	// find and would serve the wrong bytes.
+	//
+	// Loaded as demotion-era DATA, not written: since TKT-192's forward
+	// invariant (F2 clause (e)) a tenant-less row carrying a `user_id`
+	// is not a forward-writeable shape, and the switched arm resolves
+	// by `user_id` — so a compliant row cannot express this fixture's
+	// subject. These are the operator rows 000027 deliberately retains.
 	fx.operatorTag = "test-hmac:" + authz.NormalizeEmail(fx.operatorEmail)
 	uid := wire.operator
 	wire.repo.SeedUser(authz.User{ID: uid, Email: authz.NormalizeEmail(fx.operatorEmail)})
 	wire.repo.SeedUserLookup(uid, fx.operatorTag)
-	require.NoError(t, shared.PutRecord(ctx, authz.OpaqueRecord{
+	require.NoError(t, shared.SeedDemotedLegacyRecord(authz.OpaqueRecord{
 		Sub: fx.operatorTag, TenantID: nil, UserID: &uid, Record: fx.operatorBytes,
 	}))
 	ident.SeedIdentity(wire.ch, fx.operatorEmail, uid, dualReadTenantDecoy, authz.RoleConsumer)

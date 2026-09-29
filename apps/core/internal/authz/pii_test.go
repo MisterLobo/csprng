@@ -371,6 +371,23 @@ func TestResolveRecordBlindIndexB1ServesNilTenantRow(t *testing.T) {
 	// positive control. The operator arm is RETAINED — a B1 subject
 	// still serves its `tenant_id IS NULL` row through the blind
 	// index — so a green "always refuses" suite is impossible.
+	//
+	// FIXTURE PROVENANCE (TKT-192 AC :190's forward invariant, F2
+	// clause (e)): the row below is loaded as DEMOTION-ERA DATA, not
+	// written. It used to go through PutRecord, which asserted the
+	// opposite of the invariant — a forward write of a tenant-less row
+	// carrying a `user_id`, the exact shape 000027 exists to erase.
+	// A compliant forward write cannot express this test's subject at
+	// all: the switched arm resolves rows by `GetRecordsByUserID`, so a
+	// `user_id`-NULL row is unreachable on this seam by construction.
+	// That is F2's accepted consequence, not a defect — F2 weighed
+	// "set user_id on the operator write BECAUSE the operator arm reads
+	// by it" and rejected it. So what this test now covers is the
+	// honest one: the retained operator arm over the pre-demotion
+	// population the erasure deliberately leaves in place (the census
+	// records those operator `user_id` values as retained). The gate
+	// that forbids producing the shape forward is pinned separately in
+	// TestPutRecordRefusesTenantlessRecordCarryingUserID.
 	h := newEnrollHarness()
 	_, _ = h.seedTenant("acme")
 	uid := uuid.New()
@@ -381,8 +398,8 @@ func TestResolveRecordBlindIndexB1ServesNilTenantRow(t *testing.T) {
 	h.repo.SeedUserLookup(uid, tag)
 	record := testRecordBytes("b1-blind")
 	uidCopy := uid
-	if err := h.store.PutRecord(h.ctx, OpaqueRecord{Sub: tag, TenantID: nil, UserID: &uidCopy, Record: record}); err != nil {
-		t.Fatalf("PutRecord: %v", err)
+	if err := h.store.SeedDemotedLegacyRecord(OpaqueRecord{Sub: tag, TenantID: nil, UserID: &uidCopy, Record: record}); err != nil {
+		t.Fatalf("SeedDemotedLegacyRecord: %v", err)
 	}
 
 	repo := &noPlaintextRepo{InMemoryMembershipRepository: h.repo, t: t}

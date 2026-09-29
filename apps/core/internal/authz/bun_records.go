@@ -40,6 +40,15 @@ import (
 // NULL out a backfilled or dual-written user_id. Dual-write rows
 // always carry it, so convergence is monotonic: once set, only an
 // explicit re-enrollment with a new uid moves it.
+//
+// TKT-141 S3b adds the other half of that monotonicity as a
+// PRECONDITION rather than to the SQL: since the demotion, a
+// tenant-less write can no longer carry a `user_id` at all
+// (PutRecord's gate below, F2 clause (e)), so the COALESCE's stored
+// side can only ever hold a PRE-demotion value — which is precisely
+// the population 000027 erases on the tenant-bound rows and
+// deliberately retains on the operator rows. The SQL itself is
+// unchanged and the residual is named in PutRecord's doc.
 const (
 	selectOpaqueRecordSQL = `
 SELECT sub, tenant_id, user_id, record, created_at, updated_at
@@ -149,6 +158,37 @@ func (r *BunOpaqueRecordRepository) GetRecord(ctx context.Context, sub string) (
 // empty record bytes are rejected before the DB is touched (the
 // SQL CHECKs would reject them; failing fast keeps the two impls
 // agreeing without a round trip).
+//
+// THE WRITE GATE for the TKT-141 S3b demotion's forward invariant (F2
+// clause (e), TKT-141:133): a record with no tenant that also names a
+// `user_id` is refused HERE, before any SQL. This is the load-bearing
+// placement — the callers currently leave `UserID` nil by construction
+// (server/record_grpc.go states the invariant at the only
+// request-driven construction site, and server/enrollment_wiring.go
+// never mentions the field), but caller discipline is not a gate: a
+// future construction site that sets the field would otherwise write
+// the shape the demotion exists to erase, silently, and only a
+// re-enumeration would notice. One check at the seam every write
+// crosses turns that into a loud failure in every test that writes
+// the shape.
+//
+// By ruling this cannot be a DB constraint, and the migration says so
+// in both halves: a CHECK cannot see `b1_admins` (so "`tenant_id IS
+// NULL` ⇒ operator" is a predicate a legacy row cannot satisfy without
+// lying about its tenant, which would force the erasure to rewrite the
+// tenant column — a data move ADR-025:67 forbids), the existing
+// users-FK cannot be narrowed to the operator case declaratively (a
+// partial operator FK needs a join plus a `revoked_at IS NULL`
+// predicate `REFERENCES` cannot encode), and triggers are forbidden by
+// ruling 3 (TKT-141:127). So the enforcement is this gate plus
+// 000027's post-erasure assertion.
+//
+// NAMED RESIDUAL, not claimed fixed: the upsert below COALESCEs the
+// column, so it is monotone — a re-enrollment can PRESERVE a stored
+// `user_id` but can never create one. A compliant write over a
+// pre-demotion row therefore cannot clear that row's legacy value.
+// Erasing the legacy population is 000027's job (TKT-141 ruling 3,
+// gate (c)), not this site's, and the SQL is left alone.
 func (r *BunOpaqueRecordRepository) PutRecord(ctx context.Context, rec OpaqueRecord) error {
 	if r == nil || r.DB == nil {
 		return ErrRecordStoreUnavailable
@@ -158,6 +198,9 @@ func (r *BunOpaqueRecordRepository) PutRecord(ctx context.Context, rec OpaqueRec
 	}
 	if len(rec.Record) == 0 {
 		return fmt.Errorf("%w: empty record bytes", ErrInvalidSub)
+	}
+	if tenantlessWithUserID(rec) {
+		return ErrTenantlessRecordCarriesUserID
 	}
 	dto := recordFromDomain(rec)
 	// TKT-129: the upsert touches public.opaque_records

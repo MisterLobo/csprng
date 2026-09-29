@@ -177,6 +177,15 @@ func (fx *piiWireFixture) enrollAndMirror(t *testing.T, email string, record []b
 // email-shaped operator is the switched path's own population — it is
 // the only sub shape `ResolveRecordBlindIndex` will route through the
 // blind index at all.)
+//
+// FIXTURE PROVENANCE: the row is loaded as demotion-era DATA
+// (SeedDemotedLegacyRecord), not written through PutRecord. Since
+// TKT-192's forward invariant (F2 clause (e), AC :190) a tenant-less
+// write carrying a `user_id` is refused at the store, and the switched
+// arm reads by `user_id` — so no compliant forward write can produce
+// this fixture's subject. It is the operator population 000027
+// deliberately retains (census: operator `user_id` values kept), and
+// it is what the retained operator arm has to keep serving.
 func (fx *piiWireFixture) seedOperatorEmail(t *testing.T, email string, record []byte) uuid.UUID {
 	t.Helper()
 	uid := uuid.New()
@@ -185,8 +194,7 @@ func (fx *piiWireFixture) seedOperatorEmail(t *testing.T, email string, record [
 	fx.repo.SeedB1Admin(authz.B1Admin{UserID: uid})
 	fx.repo.SeedUser(authz.User{ID: uid, Email: authz.NormalizeEmail(email)})
 	fx.repo.SeedUserLookup(uid, tag)
-	require.NoError(t, fx.store.InMemoryOpaqueRecordStore.PutRecord(
-		context.Background(),
+	require.NoError(t, fx.store.InMemoryOpaqueRecordStore.SeedDemotedLegacyRecord(
 		authz.OpaqueRecord{Sub: tag, TenantID: nil, UserID: &uid, Record: record},
 	))
 	return uid
@@ -297,8 +305,10 @@ func TestPIIGetRecordCSideIsServedFromNeitherFlagState(t *testing.T) {
 			uid := fx.seedOperatorEmail(t, operatorEmail, operatorRecord)
 			// The same operator row keyed by the login as well, so the
 			// switch OFF arm can reach it too: the operator is served
-			// through EITHER seam, in EITHER state.
-			require.NoError(t, fx.store.InMemoryOpaqueRecordStore.PutRecord(ctx, authz.OpaqueRecord{
+			// through EITHER seam, in EITHER state. Second demotion-era
+			// row (see seedOperatorEmail): a tenant-less row with a
+			// `user_id` is legacy data, never a forward write.
+			require.NoError(t, fx.store.InMemoryOpaqueRecordStore.SeedDemotedLegacyRecord(authz.OpaqueRecord{
 				Sub: authz.NormalizeEmail(operatorEmail), TenantID: nil, UserID: &uid, Record: operatorRecord,
 			}))
 

@@ -64,7 +64,50 @@ var (
 	// found=false — an outage must not masquerade as
 	// "unknown user".
 	ErrRecordStoreUnavailable = errors.New("authz: record store unavailable")
+
+	// ErrTenantlessRecordCarriesUserID is returned by every
+	// OpaqueRecordStore.PutRecord for the one shape the TKT-141 S3b
+	// demotion forbids a FORWARD write from carrying: a record with
+	// NO tenant that nonetheless names a `user_id`.
+	//
+	// Why it is a refusal and not a normalization: silently dropping
+	// the `user_id` would turn a caller bug into a stored row whose
+	// content nobody chose, and the point of the invariant is that the
+	// write SITE fails, not that the store launders the input.
+	//
+	// This is F2 clause (e) (TKT-141:133), stated as an invariant at
+	// the store seam because the seam is the single choke point every
+	// production write of `public.opaque_records` crosses
+	// (server/record_grpc.go and server/enrollment_wiring.go both reach
+	// it through OpaqueRecordStore.PutRecord). It is a GO gate by
+	// ruling: no CHECK or FK can express it (000027's header, both
+	// halves — a CHECK cannot see `b1_admins`, a partial operator FK is
+	// non-expressible, triggers are forbidden by ruling 3), so this
+	// function plus the post-erasure assertion are the enforcement.
+	ErrTenantlessRecordCarriesUserID = errors.New("authz: tenant-less verifier record must not carry a user_id")
 )
+
+// tenantlessWithUserID reports the demotion-forbidden record shape:
+// `tenant_id IS NULL` AND `user_id IS NOT NULL`.
+//
+// F2 clause (e) (TKT-141:133). A row carrying BOTH is reachable by
+// anchor-id authority — the operator read arm serves exactly it
+// (authz/pii.go's tenant-less loop over `GetRecordsByUserID`) — so a
+// forward write of one would make a `tenant_id IS NULL` row servable by
+// something other than the operator's own sub, and the demotion would
+// become a lie. The DRI considered and REJECTED the alternative of
+// setting `user_id` on the operator write because the operator arm
+// reads by it; the accepted consequence is that the switched arm's
+// tenant-less serve is LEGACY data from here on (the census records
+// the operator `user_id` values 000027 deliberately retains), not
+// anything a forward write can produce.
+//
+// One definition, two call sites (the same discipline as
+// `IsB1TenancyReason`): both PutRecord implementations ask this
+// question, so the production repo and the test double cannot drift.
+func tenantlessWithUserID(rec OpaqueRecord) bool {
+	return rec.TenantID == nil && rec.UserID != nil
+}
 
 // OpaqueRecord is the domain verifier record: the stable opaque
 // `sub`, the enrollment tenant (nil = B1 platform / tenant-less
@@ -78,6 +121,12 @@ var (
 // HMAC(email) → user_id → memberships → tenant through it without
 // touching plaintext email. Plaintext sub remains the source of
 // truth until the phase-5 cleanup.
+//
+// Since the TKT-141 S3b demotion a nil TenantID with a non-nil UserID
+// is not a representable forward write at all — OpaqueRecordStore's
+// PutRecord refuses it (ErrTenantlessRecordCarriesUserID, F2 clause
+// (e)). The shape still exists as LEGACY data, which is why the
+// store interface carries it and the read arm must keep serving it.
 type OpaqueRecord struct {
 	Sub       string
 	TenantID  *uuid.UUID
@@ -106,6 +155,13 @@ type OpaqueRecordStore interface {
 	// PutRecord upserts the record for sub (re-enrollment
 	// overwrites). Overwrites are intentional: enrollment is
 	// idempotent per sub, and the latest upload wins.
+	//
+	// CONTRACT (TKT-141 S3b, F2 clause (e)): a record with a nil
+	// TenantID and a non-nil UserID is refused with
+	// ErrTenantlessRecordCarriesUserID. Every implementation must
+	// enforce it, and must do so BEFORE touching storage — a
+	// per-implementation gate is what makes the invariant structural
+	// rather than a property of one caller's discipline.
 	PutRecord(ctx context.Context, rec OpaqueRecord) error
 }
 
@@ -157,8 +213,38 @@ func (s *InMemoryOpaqueRecordStore) GetRecord(_ context.Context, sub string) (Op
 
 // PutRecord upserts a copy of rec. Empty sub or empty record bytes
 // are rejected fail-closed (the SQL CHECKs would reject them; the
-// double mirrors the constraint so the two impls agree).
+// double mirrors the constraint so the two impls agree), and the
+// demotion's forward invariant is enforced here exactly as the
+// production repo enforces it (see put).
 func (s *InMemoryOpaqueRecordStore) PutRecord(_ context.Context, rec OpaqueRecord) error {
+	return s.put(rec, false)
+}
+
+// SeedDemotedLegacyRecord loads a row that PREDATES the TKT-141 S3b
+// demotion, bypassing the forward-invariant gate in put.
+//
+// It exists because such rows are REAL and the read arm still has to
+// serve them: 000027's erasure targets `tenant_id IS NOT NULL`, so the
+// operator rows of a tenant-less `user_id` shape survive it by design
+// (the census records them — "operator `user_id` retained"), and they
+// are what the phase-4 switched arm's B1 serve reads. Seeding them
+// through PutRecord would be a lie about their provenance: no forward
+// write can produce that shape any more, which is the whole point of
+// the gate.
+//
+// TEST-DOUBLE SURFACE ONLY, and deliberately asymmetric:
+// BunOpaqueRecordRepository has NO equivalent method, so production
+// cannot manufacture a demotion-era row through Go. It sits beside
+// SeedUser / SeedB1Admin / SeedIdentity on the other in-memory doubles
+// for the same reason — a fixture loader, not a production door.
+func (s *InMemoryOpaqueRecordStore) SeedDemotedLegacyRecord(rec OpaqueRecord) error {
+	return s.put(rec, true)
+}
+
+// put is the shared body of PutRecord and SeedDemotedLegacyRecord.
+// legacy=true is the ONE bypass of the clause-(e) gate and exists only
+// for the named loader above; a forward write never sets it.
+func (s *InMemoryOpaqueRecordStore) put(rec OpaqueRecord, legacy bool) error {
 	if s == nil {
 		return ErrRecordStoreUnavailable
 	}
@@ -167,6 +253,9 @@ func (s *InMemoryOpaqueRecordStore) PutRecord(_ context.Context, rec OpaqueRecor
 	}
 	if len(rec.Record) == 0 {
 		return fmt.Errorf("%w: empty record bytes", ErrInvalidSub)
+	}
+	if !legacy && tenantlessWithUserID(rec) {
+		return ErrTenantlessRecordCarriesUserID
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
