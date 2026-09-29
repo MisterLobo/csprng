@@ -4,3 +4,20 @@
 /.nx/cache
 /.nx/workspace-data
 package-lock.json
+
+# Decision logs and session logs are APPEND-ONLY RECORDS, and prettier is a
+# rewrite, not an append. Measured on docs/tickets/TKT-172-*.md: a plain
+# `prettier` pass changed 55 lines with no semantic intent, specifically
+#   - re-padded every row of the decision-log table, INCLUDING the
+#     pre-existing 2026-09-25 row, which rewrites a record the
+#     append-only rule says must never be rewritten;
+#   - turned `*mechanism*` into `_mechanism_`, changing how the sentence
+#     renders, inside an existing record;
+#   - reflowed hand-wrapped continuation lines, so diffs against the
+#     original intent stop being readable.
+# The pre-commit hook runs `prettier --write` on staged *.md (lint-staged
+# config in .lintstagedrc), so without these entries a ticket cannot be
+# committed without being reformatted. Prior damage from the same cause:
+# 039df19, 1930d94, c32d5e6.
+/docs/tickets/
+/docs/sessions/
