@@ -25,12 +25,15 @@ fingerprint `6735f25d…`):
 2. `enrollment putrecord` → `enrolled`, tenant `bd2e8624-…`, role `c.consumer`
 3. `enrollment getrecord (blind index)` → `not-found`, tenant unknown (13ms)
 
-Lines 1–2 are healthy check-then-register. Line 3 — taken in presentation
-order — is the defect: a read-after-write miss for an identical sub.
-ASSUMPTION (discharge before close): line 3 postdates line 2 — needs the
-three log timestamps + request IDs. If line 3 predates line 2, close this
-ticket as unproven (healthy enrollment, login failure unnamed) rather
-than fixing.
+Live symptom (the shape to kill): `putrecord enrolled` followed by TWO
+succeeding `getrecord` calls for the same fingerprint — both currently
+`not-found` (59ms, 13ms). Lines 1–2 in presentation order read as healthy
+check-then-register, but the live order under investigation is
+enrolled-then-missed-twice.
+ASSUMPTION (discharge before close): both misses postdate the enrolled
+line — needs the three log timestamps + request IDs. If either miss
+predates it, the symptom shape changes and this ticket re-states it
+rather than fixing on assumption.
 
 Expected sequence (the bar the fix must meet): `putrecord enrolled` THEN
 TWO succeeding channel-scoped `getrecord found` for the same fingerprint
