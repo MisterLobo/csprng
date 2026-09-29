@@ -395,6 +395,8 @@ func (s *EnrollmentRecordServer) GetRecord(ctx context.Context, req *signalv1.Ge
 		sub = req.GetSub()
 		channeled = strings.TrimSpace(req.GetTenantId()) != ""
 	}
+	start := time.Now()
+	svc := s.inner.Svc
 	// SUB-SHAPE CLASSIFICATION, and it is load-bearing rather than
 	// cosmetic. Three shapes reach this door and only ONE of them can be
 	// told apart from the others BEFORE the read happens:
@@ -431,31 +433,13 @@ func (s *EnrollmentRecordServer) GetRecord(ctx context.Context, req *signalv1.Ge
 		// gateway sends `tenantId ?? ''` and Signal sends an explicit
 		// empty `tenant_id` — so it would fall through to the channel-LESS
 		// path and read the SHARED table, which post-demotion holds B1
-		// rows only and therefore cannot hold this verifier. The defect is
-		// channel DELIVERY, not the store layer: the channel-scoped reader
-		// is landed and correct.
+		// rows only and cannot hold this verifier. The defect is channel
+		// DELIVERY, not the store layer: the channel-scoped reader is
+		// landed and correct.
 		//
-		// Derive the channel server-side through the SAME resolution
-		// putrecord used (`ResolveTenantChannel` over the one
-		// TenantDirectory seam, identical to enrollment.go:1113), so read
-		// and write agree by construction rather than by two code paths
-		// that happen to agree today. A client-PRESENTED channel still
-		// wins and still short-circuits above — this is a fallback for the
-		// channel-less case only, never an override.
-		//
-		// Fail closed, never guess across tenants: an unset or
-		// unresolvable slug is a deployment misconfiguration (single-app
-		// deployments take the slug from CSPRNG_DEFAULT_APP_SLUG — see
-		// `enrollmentDefaultSlug`), and choosing a tenant the request did
-		// not name is the cross-tenant class ADR-025:111 bans. Loud
-		// UNAVAILABLE is the honest answer and matches the PutRecord
-		// no-slug precedent below (`:515-523`) — never a silent fall-through
-		// to the shared store.
-		//
-		// This makes the channel guard STRUCTURAL for the tenant-local
-		// shape instead of caller discipline, which discharges the
-		// residual recorded at regime_negative_pin_test.go:1108-1118
-		// ("a convention is not a gate").
+		// A tenant-local sub can only be C-side, so there is no other
+		// regime it could belong to and an unresolvable slug is a hard
+		// fail-closed rather than a fall-through.
 		ch, chErr := authz.ResolveTenantChannel(ctx, s.enroll.Deps.Tenants, s.enroll.DefaultAppSlug)
 		if chErr != nil {
 			authLogWarn("enrollment getrecord: no derivable tenant channel (CSPRNG_DEFAULT_APP_SLUG unset or unresolvable) — failing closed",
@@ -465,6 +449,47 @@ func (s *EnrollmentRecordServer) GetRecord(ctx context.Context, req *signalv1.Ge
 			return nil, recordUnavailable
 		}
 		return s.inner.GetRecord(authz.WithTenantChannel(ctx, ch), req)
+	}
+	if emailShaped {
+		// TKT-202: an EMAIL is the C-side start point (ADR-025:47), and
+		// it is ambiguous before the read — it may be a C-side identity or
+		// a B1 operator. So the email is resolved in the tenant FIRST, and
+		// only a miss falls through to the operator arm below.
+		//
+		// The fall-through is safe precisely because the channel here is
+		// DERIVED, never presented: a peer that named its own tenant gets
+		// no such second chance (that is `TestChanneledRequestNeverTakes
+		// TheBlindIndexPath`). And the two arms serve disjoint
+		// populations — a C-side verifier exists only in
+		// `tenant_{slug}.ident`, a B1 one only as a `tenant_id IS NULL`
+		// row — so at most one can produce a serve, and neither can
+		// become a second authority for a credential.
+		//
+		// No slug configured means no channel to resolve in, and the
+		// email goes straight to the operator arm: that is the state
+		// today, and it is what keeps a B1 login working when the
+		// deployment has no single-app slug.
+		if ch, chErr := authz.ResolveTenantChannel(ctx, s.enroll.Deps.Tenants, s.enroll.DefaultAppSlug); chErr == nil {
+			res, resErr := authz.ResolveRecordEmailInChannel(ctx, ch, sub, s.enroll.BlindIndex, svc.Repo)
+			if resErr != nil {
+				authLogWarn("enrollment getrecord (channel): tenant resolution unavailable",
+					zap.String("sub_fingerprint", authz.TokenFingerprint(sub)),
+					zap.String("outcome", "unavailable"),
+					zap.Error(resErr))
+				return nil, recordUnavailable
+			}
+			if res.Found {
+				authLogInfo("enrollment getrecord (channel)",
+					zap.String("sub_fingerprint", authz.TokenFingerprint(sub)),
+					zap.String("tenant", res.Tenant),
+					zap.String("outcome", string(res.Outcome)),
+					zap.Int64("latency_ms", time.Since(start).Milliseconds()))
+				return &signalv1.GetRecordResponse{Record: res.Record, Found: res.Found}, nil
+			}
+			// Not a C-side identity in this tenant — fall through to the
+			// operator arm, which positively establishes B1 and serves
+			// only a tenant-less row.
+		}
 	}
 	return s.getRecordBlindIndex(ctx, sub)
 }

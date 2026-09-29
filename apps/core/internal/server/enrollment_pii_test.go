@@ -107,6 +107,11 @@ func newPIIWireFixture(t *testing.T, defaultSlug string, blind authz.BlindIndexe
 	users := authz.NewInMemoryUserDirectory()
 	tenants := authz.NewInMemoryTenantDirectory()
 	repo := authz.NewInMemoryMembershipRepository()
+	// TKT-202: a C-side login starts from an EMAIL, and resolving one to a
+	// tenant identity needs the HMAC capability. Wired on the REPO (not just
+	// on Deps) because the channeled read and the channeled mint both reach
+	// it as a repository capability.
+	repo.BlindIndex = blind
 	inner := authz.NewInMemoryOpaqueRecordStore()
 	store := &blindOnlyStore{InMemoryOpaqueRecordStore: inner}
 	tid := uuid.New()
@@ -253,15 +258,31 @@ func TestPIIGetRecordSwitchedRefusesDemotedCSide(t *testing.T) {
 	operatorRecord := []byte("opaque-envelope-operator-switched")
 	fx.seedOperatorEmail(t, operatorEmail, operatorRecord)
 
-	refused, err := fx.srv.GetRecord(context.Background(), &signalv1.GetRecordRequest{Sub: cSideEmail})
+	// TKT-202 SUPERSESSION. The assertion used to be `Found == false`,
+	// which was a PROXY for "this verifier is not served from
+	// public.opaque_records". The proxy is now wrong and the invariant is
+	// not: a C-side login starts from an EMAIL, and the server now
+	// resolves that email to the tenant's own `ident` row — so the
+	// subject IS served, from `tenant_acme.ident`, and the shared table is
+	// never consulted at all.
+	//
+	// So the demotion is now pinned by its SOURCE rather than by a
+	// refusal, which is strictly more informative: the old pin could only
+	// say "the row was found and then gated", while this one proves the
+	// shared store is not read for a C-side subject even when a
+	// resolvable tenant-bound row sits in it. The operator control below
+	// is retained unchanged, so the pair still shows the two populations
+	// diverging.
+	sharedBefore := fx.store.byUserIDCalls.Load()
+	served, err := fx.srv.GetRecord(context.Background(), &signalv1.GetRecordRequest{Sub: cSideEmail})
 	require.NoError(t, err)
-	require.False(t, refused.GetFound(),
-		"a non-B1 subject is never served from public.opaque_records, even on a tenant match (S3b demotion)")
-	require.Nil(t, refused.GetRecord(), "the refusal carries no bytes")
-	require.Positive(t, fx.store.byUserIDCalls.Load(),
-		"the demoted read DID reach the user_id seam — the row was found and then gated, not missed")
+	require.True(t, served.GetFound(),
+		"a C-side email resolves in its tenant (TKT-202); the demotion is about the SOURCE, not about refusing")
+	require.Equal(t, cSideRecord, served.GetRecord(), "the verifier served is the tenant's own bytes")
+	require.Equal(t, sharedBefore, fx.store.byUserIDCalls.Load(),
+		"the C-side serve came from tenant_{slug}.ident — public.opaque_records' user_id door was never opened, so the S3b demotion still holds")
 
-	served, err := fx.srv.GetRecord(context.Background(), &signalv1.GetRecordRequest{Sub: operatorEmail})
+	served, err = fx.srv.GetRecord(context.Background(), &signalv1.GetRecordRequest{Sub: operatorEmail})
 	require.NoError(t, err)
 	require.True(t, served.GetFound(), "control: the operator is still served from the same seam")
 	require.Equal(t, operatorRecord, served.GetRecord())
@@ -318,11 +339,35 @@ func TestPIIGetRecordCSideIsServedFromNeitherFlagState(t *testing.T) {
 			require.NoError(t, err, "the C-side row must exist in the shared table for this pin to mean anything")
 			require.Equal(t, cSideRecord, row.Record)
 
-			refused, err := fx.srv.GetRecord(ctx, &signalv1.GetRecordRequest{Sub: cSideEmail})
+			// TKT-202 SUPERSESSION, and it is STATE-DEPENDENT, which is the
+			// honest shape. With the read switch ON, a C-side email is
+			// resolved in its tenant and served from `tenant_{slug}.ident`
+			// — the shared table is never opened (asserted below by the
+			// user_id seam counter). With the switch OFF the wrapper takes
+			// the legacy plaintext path, which has no tenant resolution at
+			// all, so the C-side subject is still refused.
+			//
+			// That asymmetry is the design, not a gap: resolving an email
+			// to a tenant identity REQUIRES the blind index, so the C-side
+			// door only opens once the PII cutover is complete. The
+			// invariant both states share — and the one this test exists to
+			// protect — is that `public.opaque_records` never serves a
+			// C-side verifier in EITHER state, which is now asserted by
+			// source rather than by a blanket refusal.
+			sharedBefore := fx.store.byUserIDCalls.Load()
+			got, err := fx.srv.GetRecord(ctx, &signalv1.GetRecordRequest{Sub: cSideEmail})
 			require.NoError(t, err)
-			require.False(t, refused.GetFound(),
-				"no C-side population is served from public.opaque_records, in either flag state")
-			require.Nil(t, refused.GetRecord())
+			if state.value == "1" {
+				require.True(t, got.GetFound(),
+					"switch ON: a C-side email resolves in its tenant (TKT-202)")
+				require.Equal(t, cSideRecord, got.GetRecord())
+			} else {
+				require.False(t, got.GetFound(),
+					"switch OFF: the legacy arm has no tenant resolution, so the C-side subject is still refused")
+				require.Nil(t, got.GetRecord())
+			}
+			require.Equal(t, sharedBefore, fx.store.byUserIDCalls.Load(),
+				"in EITHER state the C-side verifier is not served from public.opaque_records — the S3b demotion holds")
 
 			served, err := fx.srv.GetRecord(ctx, &signalv1.GetRecordRequest{Sub: operatorEmail})
 			require.NoError(t, err)

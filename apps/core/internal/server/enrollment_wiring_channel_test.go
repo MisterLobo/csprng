@@ -34,6 +34,7 @@ import (
 	"testing"
 
 	"github.com/csprng/core/internal/authz"
+	authv1 "github.com/csprng/core/internal/grpc/pb/csprng/auth/v1"
 	signalv1 "github.com/csprng/core/internal/grpc/pb/csprng/signal/v1"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -69,6 +70,13 @@ func newChannelWireFixture(t *testing.T, defaultSlug string, seedTenant bool) *c
 	ident := authz.NewInMemoryTenantIdentityStore()
 	repo.TenantIdent = ident
 	blind := &stubBlindIndexer{}
+	// TKT-202: a C-side login starts from an EMAIL, and resolving one to
+	// a tenant identity needs the HMAC capability. Wired on the REPO as
+	// well as on Deps, because the channeled read and the channeled mint
+	// both reach it as a repository capability — a repo without it treats
+	// an email subject as a WIRING fault and fails loud, which is the
+	// intended discipline but is not what these tests are measuring.
+	repo.BlindIndex = blind
 	deps := authz.EnrollmentDeps{
 		Users:       users,
 		Members:     repo,
@@ -98,6 +106,30 @@ func newChannelWireFixture(t *testing.T, defaultSlug string, seedTenant bool) *c
 		slug:    defaultSlug,
 		tid:     tid,
 	}
+}
+
+// seedOperatorEmail stands up the population the shared table still serves
+// after the TKT-192 S3b demotion: a positively-established B1 operator
+// reached by an EMAIL-shaped login, holding a tenant-less verifier.
+//
+// It exists here, rather than being reused from the pii fixture, because
+// this file's fixture is a different type — and because the assertion in
+// TestEnrolledCsideEmailLogsInEndToEnd depends on the operator being
+// reachable through the SAME email-keyed door the C-side subject now
+// uses. If the two populations could not be told apart at the door, the
+// C-side fix would be a shared-store read in disguise.
+func (fx *channelWireFixture) seedOperatorEmail(t *testing.T, email string, record []byte) uuid.UUID {
+	t.Helper()
+	uid := uuid.New()
+	tag, err := fx.srv.enroll.BlindIndex.BlindIndexEmailLookup(context.Background(), authz.NormalizeEmail(email))
+	require.NoError(t, err)
+	fx.repo.SeedB1Admin(authz.B1Admin{UserID: uid})
+	fx.repo.SeedUser(authz.User{ID: uid, Email: authz.NormalizeEmail(email)})
+	fx.repo.SeedUserLookup(uid, tag)
+	require.NoError(t, fx.store.InMemoryOpaqueRecordStore.SeedDemotedLegacyRecord(
+		authz.OpaqueRecord{Sub: tag, TenantID: nil, UserID: &uid, Record: record},
+	))
+	return uid
 }
 
 // loginIDFor reads back the tenant-local login identifier the ceremony
@@ -287,4 +319,102 @@ func TestGetRecordPresentedChannelStillWins(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, verifier, served.GetRecord(),
 		"the identity's own channel must serve it — the miss above was channel selection")
+}
+
+// TestEnrolledCsideEmailLogsInEndToEnd is the REGRESSION FOR THE REPORTED
+// BUG, on both legs of the chain that a browser actually walks:
+//
+//	POST /enroll  →  Core PutRecord(email, verifier)
+//	POST /login   →  Signal GetRecord(email)        [leg 1: the verifier]
+//	              →  Signal ExchangeAssertion(email) [leg 2: the JWT]
+//
+// Both legs are asserted, because fixing only the first leaves a login
+// that fetches the credential correctly and is then denied at the mint —
+// which is the state TKT-202's first slice left behind.
+//
+// What makes this the test the earlier hermetic proof was not: it uses
+// the CLIENT-OBTAINABLE inputs only. The ceremony mints a 43-char
+// tenant-local login identifier that is never delivered to anyone
+// (`PutRecordResponse` is an empty message), so any proof that reaches
+// for that value — as the store-read helper does — proves the store can
+// be read, not that a user can log in. A browser holds an email. So does
+// this test.
+//
+// The presenter is the real one: `tenant_id` empty on both calls, exactly
+// as the gateway (`tenantId ?? ''`) and Signal (`String::new()`) send it.
+func TestEnrolledCsideEmailLogsInEndToEnd(t *testing.T) {
+	t.Setenv(authz.PIIReadSwitchEnv, "1")
+	fx := newChannelWireFixture(t, "acme", true)
+	ctx := context.Background()
+
+	const email = "newcomer@example.com"
+	verifier := []byte("opaque-envelope-from-a-real-ceremony")
+
+	// ---- Enroll, through the wired PutRecord. ----
+	_, err := fx.srv.PutRecord(ctx, &signalv1.PutRecordRequest{Sub: email, Record: verifier})
+	require.NoError(t, err, "enrollment must succeed")
+
+	// The anchor the email resolution routes through: this is the
+	// dual-write the ceremony already performs (email_lookup), and the
+	// repository's blind-index index is the hermetic stand-in for the
+	// production public.users.email_lookup column.
+	u, ok := fx.users.Find(email)
+	require.True(t, ok, "the ceremony must leave the anchor row for routing")
+	fx.repo.SeedUser(authz.User{ID: u.ID, Email: u.Email})
+	fx.repo.SeedUserLookup(u.ID, "test-hmac:"+authz.NormalizeEmail(email))
+
+	// ---- Leg 1: the verifier read, no channel presented. ----
+	read, err := fx.srv.GetRecord(ctx, &signalv1.GetRecordRequest{Sub: email})
+	require.NoError(t, err, "leg 1 must not error")
+	require.True(t, read.GetFound(),
+		"leg 1: a just-enrolled C-side EMAIL must be findable with no channel presented — this is the reported bug")
+	require.Equal(t, verifier, read.GetRecord(), "leg 1 must return the ceremony's own verifier bytes")
+
+	// ---- Leg 2: the JWT mint, no channel presented. ----
+	// Without this the fix is half a fix: the credential resolves and the
+	// token is still denied, which is indistinguishable to the user from
+	// the original failure.
+	authSvc, _ := testAuthService()
+	authSvc.Repo = fx.repo
+	authSrv := &AuthGRPCServer{Svc: authSvc, Tenants: fx.tenants, DefaultAppSlug: "acme"}
+
+	minted, err := authSrv.ExchangeAssertion(ctx, &authv1.ExchangeAssertionRequest{
+		Assertion: assertionFor(t, email),
+	})
+	require.NoError(t, err,
+		"leg 2: the exchange must mint for an enrolled C-side email with no channel presented")
+	require.Equal(t, fx.tid.String(), minted.GetTenantId(),
+		"leg 2 must mint for the tenant the ceremony enrolled into")
+	require.Equal(t, []string{string(authz.RoleConsumer)}, minted.GetRoles())
+	require.NotEmpty(t, minted.GetToken())
+
+	// ---- The negative that keeps the positives honest. ----
+	// An identity that never enrolled in this tenant must still miss on
+	// BOTH legs, indistinguishably from a wrong password. Without this,
+	// "serves the enrolled email" could be satisfied by a door that serves
+	// everything.
+	outsider, err := fx.srv.GetRecord(ctx, &signalv1.GetRecordRequest{Sub: "stranger@example.com"})
+	require.NoError(t, err)
+	require.False(t, outsider.GetFound(), "an unenrolled email must miss on leg 1")
+	require.Empty(t, outsider.GetRecord())
+
+	_, err = authSrv.ExchangeAssertion(ctx, &authv1.ExchangeAssertionRequest{
+		Assertion: assertionFor(t, "stranger@example.com"),
+	})
+	require.Error(t, err, "an unenrolled email must be denied on leg 2")
+	require.Equal(t, codes.Unauthenticated, grpcCodeOf(t, err),
+		"leg 2's denial must be the generic one — not Unavailable, which would read as an outage")
+
+	// ---- And a B1 operator is unaffected: still served, still shared. ----
+	require.Equal(t, "acme", fx.srv.enroll.DefaultAppSlug)
+	opEmail := "ops@example.com"
+	opRecord := []byte("operator-verifier")
+	opUID := fx.seedOperatorEmail(t, opEmail, opRecord)
+	opServed, err := fx.srv.GetRecord(ctx, &signalv1.GetRecordRequest{Sub: opEmail})
+	require.NoError(t, err)
+	require.True(t, opServed.GetFound(), "the operator population must keep working through the shared arm")
+	require.Equal(t, opRecord, opServed.GetRecord())
+	require.Positive(t, fx.store.byUserIDCalls.Load(),
+		"the operator IS served from the shared table — proving the C-side path above did not come from there")
+	_ = opUID
 }

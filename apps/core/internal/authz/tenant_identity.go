@@ -157,6 +157,24 @@ type TenantIdentityStore interface {
 	// boundary from an unknown subject.
 	LookupIdentity(ctx context.Context, ch TenantChannel, loginID string) (TenantIdentity, error)
 
+	// LookupIdentityByUserID resolves the identity a DERIVED user id
+	// already owns inside one tenant — the same read as LookupIdentity,
+	// entered by `ident.user_id` instead of `ident.sub`.
+	//
+	// It exists because a C-side login starts from an EMAIL
+	// (ADR-025:47), and the tenant store holds no email column by design
+	// (no cross-tenant correlator at rest, TKT-141 S1). The email
+	// therefore reaches the tenant through the anchor plus the one-way
+	// derivation — `BlindIndexEmailLookup` → `public.users.id` →
+	// `DeriveTenantUserID` — and arrives here as a user id. See
+	// TenantIdentityForEmailInChannel.
+	//
+	// The tenancy gate is identical to LookupIdentity's: an `ident` row
+	// whose `memberships` grant is gone resolves to
+	// ErrTenantIdentityNotFound, so a revoked identity is
+	// indistinguishable from an unknown one.
+	LookupIdentityByUserID(ctx context.Context, ch TenantChannel, userID uuid.UUID) (TenantIdentity, error)
+
 	// EnsureIdentity materializes the tenant triple (users + ident +
 	// memberships) idempotently and returns the identity plus whether
 	// this call created it. Convergence rules:
@@ -571,6 +589,44 @@ func (s *InMemoryTenantIdentityStore) LookupIdentity(_ context.Context, ch Tenan
 	out := ident
 	out.Roles = append([]Role(nil), roles...)
 	return out, nil
+}
+
+// LookupIdentityByUserID implements TenantIdentityStore: the same read as
+// LookupIdentity, entered by the derived user id rather than the login
+// identifier. `ident.user_id` is UNIQUE per tenant, so exactly one
+// identity can answer, and the tenancy gate is byte-identical to
+// LookupIdentity's — an identity with no active grant is
+// ErrTenantIdentityNotFound, indistinguishable from an unknown one.
+func (s *InMemoryTenantIdentityStore) LookupIdentityByUserID(_ context.Context, ch TenantChannel, userID uuid.UUID) (TenantIdentity, error) {
+	if s == nil {
+		return TenantIdentity{}, fmt.Errorf("%w: no tenant identity store", ErrTenancyUnavailable)
+	}
+	if ch.IsZero() {
+		return TenantIdentity{}, ErrNoTenantChannel
+	}
+	if userID == uuid.Nil {
+		return TenantIdentity{}, ErrTenantIdentityNotFound
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, ok := s.bySchema[ch.ScopeKey()]
+	if !ok {
+		return TenantIdentity{}, ErrTenantIdentityNotFound
+	}
+	loginID, ok := b.byUserID[userID]
+	if !ok {
+		return TenantIdentity{}, ErrTenantIdentityNotFound
+	}
+	roles := b.roles[userID]
+	if len(roles) == 0 {
+		return TenantIdentity{}, ErrTenantIdentityNotFound
+	}
+	return TenantIdentity{
+		UserID:   userID,
+		LoginID:  loginID,
+		TenantID: ch.TenantID,
+		Roles:    append([]Role(nil), roles...),
+	}, nil
 }
 
 // GetTenantVerifier implements TenantVerifierReader: the verifier

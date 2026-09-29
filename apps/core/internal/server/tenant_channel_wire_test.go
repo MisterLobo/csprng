@@ -92,6 +92,11 @@ func newWireFixture(t *testing.T) *wireFixture {
 	t.Helper()
 	ctx := context.Background()
 	repo := authz.NewInMemoryMembershipRepository()
+	// TKT-202: see enrollment_pii_test.go — a C-side login starts from an
+	// email, so the channeled read and mint need the HMAC capability on the
+	// repository. Without it an email subject on a channeled path is a
+	// WIRING fault and fails loud, which is the intended discipline.
+	repo.BlindIndex = &stubBlindIndexer{}
 	ident := authz.NewInMemoryTenantIdentityStore()
 	repo.TenantIdent = ident
 	store := &countingRecordStore{InMemoryOpaqueRecordStore: authz.NewInMemoryOpaqueRecordStore()}

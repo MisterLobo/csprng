@@ -317,6 +317,45 @@ func (s *BunTenantIdentityStore) LookupIdentity(ctx context.Context, ch TenantCh
 	return out, nil
 }
 
+// LookupIdentityByUserID implements TenantIdentityStore: LookupIdentity
+// entered by the derived user id instead of the presented login
+// identifier. It is the landing step of the email start point — the
+// anchor resolves to a `public.users.id`, `DeriveTenantUserID` turns that
+// into this tenant's user id, and this read finds the identity it owns.
+//
+// Same handle discipline as LookupIdentity: read through withTenantHandle
+// on ch.Schema, so the schema IS the boundary and no tenant_id predicate
+// is needed or wanted. The tenancy gate is the same — `tenantActiveRoles`
+// on the resolved user, and no active grant is ErrTenantIdentityNotFound.
+func (s *BunTenantIdentityStore) LookupIdentityByUserID(ctx context.Context, ch TenantChannel, userID uuid.UUID) (TenantIdentity, error) {
+	if userID == uuid.Nil {
+		return TenantIdentity{}, ErrTenantIdentityNotFound
+	}
+	var out TenantIdentity
+	err := s.withTenantHandle(ctx, ch, func(handle *bun.DB) error {
+		var row models.TenantIdent
+		if err := handle.NewRaw(selectTenantIdentByUserSQL, userID).Scan(ctx, &row); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrTenantIdentityNotFound
+			}
+			return fmt.Errorf("%w: tenant ident lookup by user: %v", ErrTenancyUnavailable, err)
+		}
+		roles, err := tenantActiveRoles(ctx, handle, row.UserID)
+		if err != nil {
+			return err
+		}
+		if len(roles) == 0 {
+			return ErrTenantIdentityNotFound
+		}
+		out = TenantIdentity{UserID: row.UserID, LoginID: row.Sub, TenantID: ch.TenantID, Roles: roles}
+		return nil
+	})
+	if err != nil {
+		return TenantIdentity{}, err
+	}
+	return out, nil
+}
+
 // EnsureIdentity implements TenantIdentityStore: the idempotent
 // per-tenant ceremony, in one transaction.
 func (s *BunTenantIdentityStore) EnsureIdentity(ctx context.Context, req TenantEnrollment) (TenantIdentity, bool, error) {

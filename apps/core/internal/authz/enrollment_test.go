@@ -48,6 +48,12 @@ func newEnrollHarness() *enrollHarness {
 	h.dir.Now = func() time.Time { return h.now }
 	h.ident.now = func() time.Time { return h.now }
 	h.repo.TenantIdent = h.ident
+	// TKT-202: the harness repo carries the HMAC capability, because a
+	// C-side login starts from an EMAIL and resolving one needs it. With
+	// it wired, the "email-shaped sub on the channel path" miss pin
+	// exercises a real resolution that misses indistinguishably, rather
+	// than a lookup that could never have matched.
+	h.repo.BlindIndex = &fakeBlindIndexer{}
 	h.deps = EnrollmentDeps{
 		Users:       h.dir,
 		Members:     h.repo,
@@ -739,6 +745,10 @@ func (s *failOnceTenantStore) EnsureIdentity(ctx context.Context, req TenantEnro
 		return TenantIdentity{}, false, errors.New("simulated tenant ceremony outage")
 	}
 	return s.inner.EnsureIdentity(ctx, req)
+}
+
+func (s *failOnceTenantStore) LookupIdentityByUserID(ctx context.Context, ch TenantChannel, userID uuid.UUID) (TenantIdentity, error) {
+	return s.inner.LookupIdentityByUserID(ctx, ch, userID)
 }
 
 func (s *failOnceTenantStore) AcceptTenantInvitation(ctx context.Context, ch TenantChannel, token string, req TenantEnrollment, now time.Time) (TenantIdentity, error) {

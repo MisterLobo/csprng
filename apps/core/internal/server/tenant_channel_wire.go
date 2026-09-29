@@ -93,6 +93,101 @@ func resolveRequestChannel(ctx context.Context, tenants authz.TenantDirectory, r
 }
 
 // logChannelDenied warns about a presented-but-unusable channel.
+
+// channelResolution is the outcome of deciding a request's regime: the
+// context to use, whether a channel is in it, and — the reason this is a
+// struct rather than a bare context — WHETHER the channel was PRESENTED
+// by the peer or DERIVED by the server.
+//
+// The distinction is load-bearing. A presented channel is authoritative:
+// the peer named that tenant, so a miss inside it is final and must never
+// reach the shared store (ADR-025:111). A derived channel is a fallback
+// for a request that named nothing, and a miss there may legitimately mean
+// "this subject is not a C-side identity at all" — a B1 operator, whose
+// verifier lives in the shared table by design. Only a DERIVED miss may
+// fall through to the operator arm; collapsing the two cases is what would
+// turn a channeled read into a cross-regime one.
+type channelResolution struct {
+	ctx       context.Context
+	channeled bool
+	derived   bool
+}
+
+// resolveRequestChannelOrDefault decides the regime for a request that may
+// arrive with or without a channel.
+//
+// A PRESENTED `tenant_id` is resolved exactly as before, through
+// resolveRequestChannel — same rules, same generic denial, same
+// fail-closed behaviour. Nothing about the existing channeled contract
+// changes.
+//
+// A channel-LESS request gets a DERIVED channel only when its sub is a
+// C-side shape, and only for a single-app deployment that configured a
+// default slug. Per sub shape:
+//
+//   - CANONICAL UUID — never derived. This is the shared regime's operator
+//     subject (B1/ops): anchor-keyed by design, legitimately channel-less.
+//     Giving one a tenant channel would be the cross-regime confusion
+//     ADR-025:111 bans.
+//   - TENANT-LOCAL identifier (neither email-shaped nor a UUID) — always
+//     derived, and a failure to derive is a hard error. Such a sub can
+//     only be C-side, so there is no other regime it could belong to and
+//     quietly serving it channel-less would be the shared-store read the
+//     demotion retired.
+//   - EMAIL — derived when a default slug is configured, and otherwise
+//     LEFT CHANNEL-LESS. An email is ambiguous before the read: it may be
+//     a C-side identity or a B1 operator, and telling them apart is the
+//     blind-index arm's job. With no slug to derive from, staying
+//     channel-less is what keeps a B1 operator loginable; a C-side email
+//     simply misses, exactly as it does today.
+//
+// The slug source is CSPRNG_DEFAULT_APP_SLUG, which for a single-app
+// deployment is the only tenant the server can know pre-auth — a client
+// has no session and (in dev, on localhost) no subdomain to offer. See
+// `enrollmentDefaultSlug`.
+func resolveRequestChannelOrDefault(ctx context.Context, tenants authz.TenantDirectory, rawTenantID, sub, defaultSlug string) (channelResolution, error) {
+	// A presented channel is authoritative and short-circuits every
+	// derivation rule below.
+	if strings.TrimSpace(rawTenantID) != "" {
+		chCtx, err := resolveRequestChannel(ctx, tenants, rawTenantID)
+		if err != nil {
+			return channelResolution{}, err
+		}
+		return channelResolution{ctx: chCtx, channeled: true, derived: false}, nil
+	}
+
+	// Operator subject: shared regime, no channel. Never derived.
+	if authz.CanonicalUUIDSub(sub) {
+		return channelResolution{ctx: ctx, channeled: false, derived: false}, nil
+	}
+
+	slug := strings.TrimSpace(defaultSlug)
+	emailShaped := authz.EmailShapedSub(sub)
+	if slug == "" {
+		if emailShaped {
+			// Ambiguous, and nothing to derive from: leave it to the
+			// shared regime's operator arm rather than failing a B1
+			// login closed.
+			return channelResolution{ctx: ctx, channeled: false, derived: false}, nil
+		}
+		// A tenant-local sub with no derivable channel cannot be served
+		// by any regime. Fail closed, loudly — a silent channel-less read
+		// would look like a wrong password to the person trying to log in.
+		return channelResolution{}, errChannelUnusable
+	}
+
+	ch, err := authz.ResolveTenantChannel(ctx, tenants, slug)
+	if err != nil {
+		if emailShaped {
+			// Same reasoning as the empty-slug case: the ambiguity is
+			// irreducible pre-read, so an unresolvable slug must not deny
+			// a possibly-valid operator login.
+			return channelResolution{ctx: ctx, channeled: false, derived: false}, nil
+		}
+		return channelResolution{}, errChannelUnusable
+	}
+	return channelResolution{ctx: authz.WithTenantChannel(ctx, ch), channeled: true, derived: true}, nil
+}
 //
 // The presented id is logged (it is a routing hint the caller already
 // holds, not credential material — the same thing the tenant interceptor

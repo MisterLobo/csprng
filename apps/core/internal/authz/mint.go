@@ -515,37 +515,104 @@ func DeriveTenancy(ctx context.Context, sub string, repo MembershipRepository) (
 // because a channel miss that consults shared rows answers "does this
 // human exist elsewhere", and two stores holding one identity is the
 // dual-authority class ADR-025:111 bans.
-func deriveTenancyInChannel(ctx context.Context, sub string, ch TenantChannel, repo MembershipRepository) (string, []string, error) {
-	store, ok := repo.(TenantIdentityStore)
-	if !ok || store == nil {
-		return "", nil, fmt.Errorf("%w: repository lacks tenant-channel identity lookup", ErrTenancyUnavailable)
-	}
-	if len(sub) > MaxSubLen {
-		// Shape is public knowledge (mirrors ResolveRecord's step 1),
-		// so rejecting it leaks nothing.
-		return "", nil, fmt.Errorf("%w: sub is too long", ErrNoTenancy)
-	}
-	ident, err := store.LookupIdentity(ctx, ch, sub)
-	switch {
-	case err == nil:
-		// Resolved inside this tenant — continue below.
-	case errors.Is(err, ErrTenantIdentityNotFound):
-		// Unknown HERE. The dummy path: the denial is the same shape
-		// as an unknown subject, a wrong credential, or an identity
-		// that lives in another tenant, so TenantA's door discloses
-		// nothing about TenantB.
-		return "", nil, fmt.Errorf("%w: no tenant identity in channel", ErrNoTenancy)
-	case errors.Is(err, ErrNoTenantChannel):
-		return "", nil, fmt.Errorf("%w: %v", ErrTenancyUnavailable, err)
-	default:
-		return "", nil, fmt.Errorf("%w: %v", ErrTenancyUnavailable, err)
-	}
+// deriveTenancyFor applies the shared-regime membership-less rule to an
+// ALREADY-resolved tenant identity. Split out of deriveTenancyInChannel
+// so `MintForAssertion` can reuse the single identity resolution without
+// re-reading it (TKT-202) while keeping the tenancy decision in exactly
+// one place.
+func deriveTenancyFor(ident TenantIdentity) (string, []string, error) {
 	if len(ident.Roles) == 0 {
 		// An identity with no active grant has no tenancy to mint —
 		// the shared-regime rule for a membership-less subject.
 		return "", nil, fmt.Errorf("%w: tenant identity carries no active role", ErrNoTenancy)
 	}
-	return ch.TenantID.String(), ident.SortedRoleStrings(), nil
+	return ident.TenantID.String(), ident.SortedRoleStrings(), nil
+}
+
+func deriveTenancyInChannel(ctx context.Context, sub string, ch TenantChannel, repo MembershipRepository) (string, []string, error) {
+	ident, err := TenantIdentityInChannel(ctx, ch, sub, repo)
+	if err != nil {
+		return "", nil, err
+	}
+	return deriveTenancyFor(ident)
+}
+
+// TenantIdentityInChannel resolves the presented subject to its
+// tenant-local identity inside ONE channel, in whichever form it
+// arrived: a tenant-local login identifier, or an EMAIL (TKT-202 — the
+// C-side start point per ADR-025:47, which the tenant store cannot key
+// on directly because it holds no email column by design).
+//
+// It is exported because TWO callers need the same resolution and must
+// not implement it twice: `deriveTenancyInChannel` for the tenancy, and
+// `MintForAssertion` for the subject it stamps into the token. When those
+// were separate reads, an email subject resolved for tenancy and then
+// failed the second read — a mint that could never succeed for exactly
+// the population this change exists to serve. One resolution, one answer.
+func TenantIdentityInChannel(ctx context.Context, ch TenantChannel, sub string, repo MembershipRepository) (TenantIdentity, error) {
+	store, ok := repo.(TenantIdentityStore)
+	if !ok || store == nil {
+		return TenantIdentity{}, fmt.Errorf("%w: repository lacks tenant-channel identity lookup", ErrTenancyUnavailable)
+	}
+	if len(sub) > MaxSubLen {
+		// Shape is public knowledge (mirrors ResolveRecord's step 1),
+		// so rejecting it leaks nothing.
+		return TenantIdentity{}, fmt.Errorf("%w: sub is too long", ErrNoTenancy)
+	}
+	// An email cannot be the `ident.sub` this store keys on, so it takes
+	// the anchor + derivation route. The indexer comes off the repository
+	// as a narrow capability (BlindIndexProvider) rather than through the
+	// signature, so every existing caller is untouched; a repository
+	// without it fails CLOSED, never degrading to a plaintext lookup.
+	if EmailShapedSub(sub) {
+		indexer := blindIndexerFrom(repo)
+		if indexer == nil {
+			return TenantIdentity{}, fmt.Errorf("%w: repository lacks a blind index capability for email tenancy", ErrTenancyUnavailable)
+		}
+		ident, err := TenantIdentityForEmailInChannel(ctx, ch, sub, indexer, repo)
+		if err != nil {
+			switch {
+			case errors.Is(err, ErrTenantIdentityNotFound):
+				// Unknown in this tenant — the same denial an unknown
+				// login identifier gets, so this door discloses nothing
+				// about any other tenant.
+				return TenantIdentity{}, fmt.Errorf("%w: no tenant identity in channel", ErrNoTenancy)
+			case errors.Is(err, ErrNoTenantChannel):
+				return TenantIdentity{}, fmt.Errorf("%w: %v", ErrTenancyUnavailable, err)
+			default:
+				return TenantIdentity{}, fmt.Errorf("%w: %v", ErrTenancyUnavailable, err)
+			}
+		}
+		return ident, nil
+	}
+
+	ident, err := store.LookupIdentity(ctx, ch, sub)
+	switch {
+	case err == nil:
+		// Resolved inside this tenant.
+		return ident, nil
+	case errors.Is(err, ErrTenantIdentityNotFound):
+		// Unknown HERE. The denial is the same shape as an unknown
+		// subject, a wrong credential, or an identity that lives in
+		// another tenant, so TenantA's door discloses nothing about
+		// TenantB.
+		return TenantIdentity{}, fmt.Errorf("%w: no tenant identity in channel", ErrNoTenancy)
+	case errors.Is(err, ErrNoTenantChannel):
+		return TenantIdentity{}, fmt.Errorf("%w: %v", ErrTenancyUnavailable, err)
+	default:
+		return TenantIdentity{}, fmt.Errorf("%w: %v", ErrTenancyUnavailable, err)
+	}
+}
+
+// blindIndexerFrom pulls the repository's HMAC capability, if it has one.
+// A repository that does not is not an error here — the caller decides
+// whether it needed one.
+func blindIndexerFrom(repo MembershipRepository) BlindIndexer {
+	p, ok := repo.(BlindIndexProvider)
+	if !ok {
+		return nil
+	}
+	return p.BlindIndexer()
 }
 
 // deriveTenancyForUID is the UUID-keyed SHARED-regime tenancy core

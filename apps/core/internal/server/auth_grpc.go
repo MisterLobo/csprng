@@ -49,6 +49,17 @@ type AuthGRPCServer struct {
 	// fails closed rather than proceeding in the shared regime.
 	// Nil is the shape before the gateway starts sending the field.
 	Tenants authz.TenantDirectory
+
+	// DefaultAppSlug is the single-app deployment's own tenant slug
+	// (TKT-202). It is the server's ONLY pre-auth knowledge of which
+	// tenant it serves: a client has no session, and in dev on
+	// `localhost` it has no subdomain either, so an envelope must carry
+	// the slug. Used ONLY to derive a channel for a channel-LESS C-side
+	// request — a presented `tenant_id` still wins, and a B1/operator
+	// subject (a canonical UUID) is never given a channel. Empty means no
+	// derivation is possible, and C-side logins then fail exactly as they
+	// do today rather than being served a guessed tenant.
+	DefaultAppSlug string
 }
 
 // grpcAuthDenied is the single generic denial for every invalid
@@ -132,13 +143,21 @@ func (a *AuthGRPCServer) ExchangeAssertion(ctx context.Context, req *authv1.Exch
 	// Unresolvable → the ONE generic denial below, identical to a bad
 	// assertion: no oracle, no "unknown tenant", no fallback to the
 	// shared regime (ADR-025:111).
-	chCtx, chErr := resolveRequestChannel(ctx, a.Tenants, req.GetTenantId())
+	//
+	// TKT-202: this now runs AFTER validation, because the sub-shape rule
+	// needs the assertion's SUBJECT — a C-side login presents an email,
+	// and deciding "is this a C-side subject or a B1 operator" is
+	// impossible from the opaque assertion bytes. A channel-LESS C-side
+	// request derives its channel from the single-app default slug, so
+	// this leg reaches the same tenant tables the read leg does; without
+	// it the mint reads `public.memberships`, which holds no C-side row.
+	res, chErr := resolveRequestChannelOrDefault(ctx, a.Tenants, req.GetTenantId(), assertion.Subject, a.DefaultAppSlug)
 	if chErr != nil {
 		logChannelDenied("auth grpc exchange", req.GetTenantId())
 		return nil, grpcAuthDenied
 	}
 
-	token, claims, err := authz.MintForAssertion(chCtx, assertion, a.Svc.Mint, a.Svc.Repo)
+	token, claims, err := authz.MintForAssertion(res.ctx, assertion, a.Svc.Mint, a.Svc.Repo)
 	if err != nil {
 		authLogWarn("auth grpc exchange: denied",
 			zap.String("fingerprint", authz.TokenFingerprint(string(raw))))

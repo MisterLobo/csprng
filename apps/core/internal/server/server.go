@@ -730,7 +730,11 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// opaque `tenant_id` is resolved through it to the row's own slug +
 	// schema (F3 cross-check). Nil (no DB handle) leaves every
 	// channel-less flow untouched and fails a channeled one closed.
-	authv1.RegisterAuthServiceServer(grpcServer, &AuthGRPCServer{Svc: authSvc, Tenants: tenantDir})
+	// TKT-202: DefaultAppSlug is the same single-app slug the enrollment
+	// wiring resolves `putrecord` with, so a channel-LESS C-side login
+	// derives the SAME tenant the write used — read and write agree by
+	// construction rather than by two configurations happening to match.
+	authv1.RegisterAuthServiceServer(grpcServer, &AuthGRPCServer{Svc: authSvc, Tenants: tenantDir, DefaultAppSlug: enrollmentDefaultSlug()})
 
 	// TKT-070 A-narrow: OpaqueRecordService
 	// (csprng.signal.v1) on :50051, mesh-internal only (same

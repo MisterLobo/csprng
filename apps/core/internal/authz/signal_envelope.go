@@ -299,16 +299,19 @@ func MintForAssertion(ctx context.Context, a *Assertion, mint MintConfig, repo M
 	)
 	if ch, ok := TenantChannelFrom(ctx); ok {
 		var err error
-		tenantID, roles, err = deriveTenancyInChannel(ctx, a.Subject, ch, repo)
+		// TKT-202: ONE resolution serves both the tenancy and the
+		// subject. These were two reads, the second keyed on
+		// `a.Subject` — which is an EMAIL for a C-side login, and the
+		// tenant store keys on the login identifier, so the second read
+		// missed for exactly the population this path exists to serve.
+		// TenantIdentityInChannel handles both shapes.
+		ident, identErr := TenantIdentityInChannel(ctx, ch, a.Subject, repo)
+		if identErr != nil {
+			return "", nil, identErr
+		}
+		tenantID, roles, err = deriveTenancyFor(ident)
 		if err != nil {
 			return "", nil, err
-		}
-		ident, identErr := repo.(TenantIdentityStore).LookupIdentity(ctx, ch, a.Subject)
-		if identErr != nil {
-			// Unreachable in practice (the derivation above resolved
-			// the same identifier); fail closed rather than mint a
-			// token whose subject we could not re-read.
-			return "", nil, fmt.Errorf("%w: %v", ErrTenancyUnavailable, identErr)
 		}
 		sub = ident.UserID.String()
 	} else {

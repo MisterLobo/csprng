@@ -381,10 +381,42 @@ type InMemoryMembershipRepository struct {
 	// repository to TenantIdentityStore, so the in-memory repository
 	// carries the seam by delegation and tests wire the same store the
 	// enrollment ceremony writes. A nil delegate fails the channel path
-	// CLOSED (ErrTenancyUnavailable) — never a fallback to the shared
+	// CLOSED (ErrTenancyUnavailable) — never a fall-back to the shared
 	// rows above, which is the disclosure + dual-authority class
 	// ADR-025:111/:35 forbid.
 	TenantIdent TenantIdentityStore
+
+	// BlindIndex is the hermetic stand-in for the production Transit
+	// capability the email start point needs (TKT-202). A field, not a
+	// constructor argument, so this repository and
+	// BunMembershipRepository present the identical BlindIndexProvider
+	// surface and no call site has to know which it holds. Nil means
+	// "cannot HMAC": the email start point then fails CLOSED rather than
+	// degrading to a plaintext email lookup, which would defeat the
+	// cutover CSPRNG_PII_READ_SWITCH declares.
+	BlindIndex BlindIndexer
+}
+
+// LookupIdentityByUserID delegates the email-start-point identity read
+// to the injected tenant store (TKT-202), mirroring GetTenantVerifier
+// above including its no-fallback rule. Tests wire the same store the
+// ceremony writes, so the delegation is exercised for real rather than
+// stubbed.
+func (r *InMemoryMembershipRepository) LookupIdentityByUserID(ctx context.Context, ch TenantChannel, userID uuid.UUID) (TenantIdentity, error) {
+	if r == nil || r.TenantIdent == nil {
+		return TenantIdentity{}, fmt.Errorf("%w: repository has no tenant identity store", ErrTenancyUnavailable)
+	}
+	return r.TenantIdent.LookupIdentityByUserID(ctx, ch, userID)
+}
+
+// BlindIndexer implements BlindIndexProvider. Nil is returned as nil
+// rather than as a stub, so a caller that forgets to wire the capability
+// fails closed instead of resolving nothing and looking like a miss.
+func (r *InMemoryMembershipRepository) BlindIndexer() BlindIndexer {
+	if r == nil {
+		return nil
+	}
+	return r.BlindIndex
 }
 
 // LookupIdentity delegates the tenant-channel identity lookup (TKT-141

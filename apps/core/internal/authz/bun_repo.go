@@ -179,6 +179,29 @@ func (r *BunMembershipRepository) GetTenantVerifier(ctx context.Context, ch Tena
 	return reader.GetTenantVerifier(ctx, ch, loginID)
 }
 
+// LookupIdentityByUserID delegates the email-start-point identity read
+// to the injected tenant store (TKT-202). Same no-fallback rule as
+// GetTenantVerifier above: a nil delegate fails closed, and the
+// resolution never consults the shared rows — the anchor is used for
+// routing only, the identity itself comes from the channel.
+func (r *BunMembershipRepository) LookupIdentityByUserID(ctx context.Context, ch TenantChannel, userID uuid.UUID) (TenantIdentity, error) {
+	if r == nil || r.TenantIdent == nil {
+		return TenantIdentity{}, fmt.Errorf("%w: repository has no tenant identity store", ErrTenancyUnavailable)
+	}
+	return r.TenantIdent.LookupIdentityByUserID(ctx, ch, userID)
+}
+
+// BlindIndexer implements BlindIndexProvider: the HMAC capability the
+// email start point needs to turn a presented email into an anchor tag.
+// A nil capability is returned as nil (not a stub) so the caller fails
+// CLOSED rather than silently resolving nothing.
+func (r *BunMembershipRepository) BlindIndexer() BlindIndexer {
+	if r == nil {
+		return nil
+	}
+	return r.BlindIndex
+}
+
 // SQL fragments. These are intentionally package-level constants
 // rather than method-local strings so the tests can diff them
 // against the migration file character-for-character and so a
