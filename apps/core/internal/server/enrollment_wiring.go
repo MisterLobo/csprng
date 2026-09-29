@@ -370,9 +370,21 @@ func withAudit(s signalv1.OpaqueRecordServiceServer, audit audit.AuditLogger) si
 // direction. Routing it here instead would make the transport's first
 // expressible channel readable THROUGH the other regime's store — the
 // dual-authority / cross-regime class ADR-025:111 bans, and reachable
-// the moment a peer starts sending the field. The arm itself is NOT
-// retired here: a channel-LESS request still takes it exactly as before,
-// which is S3c's (TKT-193) read-switch retirement to change.
+// the moment a peer starts sending the field.
+//
+// TKT-202: a TENANT-LOCAL sub that presents NO channel no longer falls to
+// the legacy channel-less path either. Peers send `tenant_id` empty (the
+// gateway has no tenant to name pre-auth and sends `tenantId ?? ''`;
+// Signal sends an explicit empty string), so the tenant-local read had no
+// way to reach the channel-scoped verifier that holds its credential. It
+// now DERIVES its channel server-side from the same tenant resolution
+// putrecord used, so it lands in the channel regime by construction.
+//
+// The derivation is deliberately NOT extended to EMAIL-shaped subs. An
+// email cannot be classified as C-side or B1 before the read — resolving
+// which is precisely what the blind-index arm does — and that arm is the
+// only thing serving a B1 operator's shared row. See the sub-shape
+// classification in the body.
 func (s *EnrollmentRecordServer) GetRecord(ctx context.Context, req *signalv1.GetRecordRequest) (*signalv1.GetRecordResponse, error) {
 	if s == nil || s.inner == nil {
 		return nil, recordUnavailable
@@ -383,7 +395,29 @@ func (s *EnrollmentRecordServer) GetRecord(ctx context.Context, req *signalv1.Ge
 		sub = req.GetSub()
 		channeled = strings.TrimSpace(req.GetTenantId()) != ""
 	}
-	if s.enroll == nil || !authz.PIIReadSwitchOn() || !authz.EmailShapedSub(sub) || channeled {
+	// SUB-SHAPE CLASSIFICATION, and it is load-bearing rather than
+	// cosmetic. Three shapes reach this door and only ONE of them can be
+	// told apart from the others BEFORE the read happens:
+	//
+	//   - EMAIL-shaped. Ambiguous by construction: a C-side identity and a
+	//     B1/operator account are both reached by an email, and it is the
+	//     blind-index arm that resolves the anchor and only then decides
+	//     which. So emails STAY on that arm — it is how a positively
+	//     established B1 subject's `tenant_id IS NULL` row is served
+	//     (TKT-192 S3b), and rerouting them would strand every operator
+	//     login. `TestChanneledRequestNeverTakesTheBlindIndexPath` pins
+	//     that population and must keep passing.
+	//   - CANONICAL UUID. The shared regime's operator subject shape:
+	//     anchor-keyed, legitimately channel-less, never given a tenant
+	//     channel.
+	//   - NEITHER. A tenant-local login identifier — 43 base64url
+	//     characters, no "@", not a UUID, stored in `tenant_{slug}.ident`.
+	//     This is the only shape the channeled read can be entered for
+	//     without guessing, and it is exactly the shape that shape exists
+	//     to serve.
+	emailShaped := authz.EmailShapedSub(sub)
+	tenantLocal := !emailShaped && !authz.CanonicalUUIDSub(sub)
+	if s.enroll == nil || !authz.PIIReadSwitchOn() || (!emailShaped && !tenantLocal) || channeled {
 		return s.inner.GetRecord(ctx, req)
 	}
 	if s.enroll.BlindIndex == nil {
@@ -391,6 +425,46 @@ func (s *EnrollmentRecordServer) GetRecord(ctx context.Context, req *signalv1.Ge
 			zap.String("sub_fingerprint", authz.TokenFingerprint(sub)),
 			zap.String("outcome", "unavailable"))
 		return nil, recordUnavailable
+	}
+	if tenantLocal {
+		// TKT-202: a tenant-local login read arrives with NO channel — the
+		// gateway sends `tenantId ?? ''` and Signal sends an explicit
+		// empty `tenant_id` — so it would fall through to the channel-LESS
+		// path and read the SHARED table, which post-demotion holds B1
+		// rows only and therefore cannot hold this verifier. The defect is
+		// channel DELIVERY, not the store layer: the channel-scoped reader
+		// is landed and correct.
+		//
+		// Derive the channel server-side through the SAME resolution
+		// putrecord used (`ResolveTenantChannel` over the one
+		// TenantDirectory seam, identical to enrollment.go:1113), so read
+		// and write agree by construction rather than by two code paths
+		// that happen to agree today. A client-PRESENTED channel still
+		// wins and still short-circuits above — this is a fallback for the
+		// channel-less case only, never an override.
+		//
+		// Fail closed, never guess across tenants: an unset or
+		// unresolvable slug is a deployment misconfiguration (single-app
+		// deployments take the slug from CSPRNG_DEFAULT_APP_SLUG — see
+		// `enrollmentDefaultSlug`), and choosing a tenant the request did
+		// not name is the cross-tenant class ADR-025:111 bans. Loud
+		// UNAVAILABLE is the honest answer and matches the PutRecord
+		// no-slug precedent below (`:515-523`) — never a silent fall-through
+		// to the shared store.
+		//
+		// This makes the channel guard STRUCTURAL for the tenant-local
+		// shape instead of caller discipline, which discharges the
+		// residual recorded at regime_negative_pin_test.go:1108-1118
+		// ("a convention is not a gate").
+		ch, chErr := authz.ResolveTenantChannel(ctx, s.enroll.Deps.Tenants, s.enroll.DefaultAppSlug)
+		if chErr != nil {
+			authLogWarn("enrollment getrecord: no derivable tenant channel (CSPRNG_DEFAULT_APP_SLUG unset or unresolvable) — failing closed",
+				zap.String("sub_fingerprint", authz.TokenFingerprint(sub)),
+				zap.String("outcome", "unavailable"),
+				zap.Error(chErr))
+			return nil, recordUnavailable
+		}
+		return s.inner.GetRecord(authz.WithTenantChannel(ctx, ch), req)
 	}
 	return s.getRecordBlindIndex(ctx, sub)
 }
@@ -403,6 +477,16 @@ func (s *EnrollmentRecordServer) GetRecord(ctx context.Context, req *signalv1.Ge
 // must follow — same follow-up convention as the PutRecord mirror
 // above). Audit shape matches the legacy path (fingerprint + tenant +
 // outcome + latency; record bytes never logged).
+//
+// STILL REACHABLE, and that is deliberate. TKT-202 routes the TENANT-LOCAL
+// sub shape away from this arm (it derives a channel instead), but an
+// EMAIL-shaped sub stays here: a C-side identity and a B1 operator are
+// both reached by an email, and this arm is what resolves the anchor and
+// then decides which — it is how a positively-established B1 subject's
+// `tenant_id IS NULL` row is served after the TKT-192 S3b demotion.
+// Narrowing this arm to tenant-local subs only is what keeps B1 operator
+// login working; `TestChanneledRequestNeverTakesTheBlindIndexPath` is the
+// pin that proves it.
 func (s *EnrollmentRecordServer) getRecordBlindIndex(ctx context.Context, sub string) (*signalv1.GetRecordResponse, error) {
 	start := time.Now()
 	svc := s.inner.Svc

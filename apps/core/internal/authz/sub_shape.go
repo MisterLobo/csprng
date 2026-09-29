@@ -148,6 +148,24 @@ func SharedRegimeSubAllowlisted(sub string) bool {
 // no client produces. The canonical form is additionally the one
 // `uuid.Parse`-keyed storage and every membership row are written in,
 // so the rule and the stored vocabulary agree.
+// CanonicalUUIDSub is the exported form of isCanonicalUUIDSub, for
+// callers OUTSIDE this package that must make the SAME
+// operator-vs-tenant-scoped distinction at a door (TKT-202: the
+// enrollment GetRecord wrapper decides whether a channel-less read is a
+// B1/operator subject — anchor-keyed and legitimately channel-less — or
+// a C-side subject that needs a channel).
+//
+// It is exported rather than reimplemented at the call site precisely so
+// the canonical-form rule stays in ONE place: `uuid.Parse` alone also
+// accepts the 32-character unhyphenated form, the brace-wrapped form and
+// the `urn:uuid:` form, none of which any Core code path mints, so a
+// caller that reached for uuid.Parse directly would silently widen the
+// operator set and misroute those subs. Exported for that reason, not as
+// a general-purpose UUID test.
+func CanonicalUUIDSub(sub string) bool {
+	return isCanonicalUUIDSub(sub)
+}
+
 func isCanonicalUUIDSub(sub string) bool {
 	uid, err := uuid.Parse(sub)
 	if err != nil {
