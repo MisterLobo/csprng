@@ -8,6 +8,20 @@
 - **Created:** <YYYY-MM-DD>
 - **Linked sessions:** `docs/sessions/<YYYY-MM-DD>.md`
 
+<!-- TICKET STRUCTURE (user directive 2026-09-30, binding on new tickets):
+  - Child tickets carry the parent number + letter suffix:
+    TKT-106a, TKT-106b, TKT-106c…; file `TKT-106a-<short-slug>.md`.
+    (TKT-141's next-free-number children 191/192/193 are grandfathered;
+    that naming decision is SUPERSEDED for future tickets, not rewritten.)
+  - New features split into TWO child axes: (1) PHASE children — design,
+    build, research/doc, etc. (e.g. TKT-2XXa-design, TKT-2XXb-build,
+    TKT-2XXc-research); (2) SCOPED children — one lane / one close bar
+    each, with simple runnable ACs per the AC standard below.
+    Parent keeps goal + phase/scope map; children link parent.
+  - One ticket = one lane, one close bar. A child that needs a second
+    lane is two children.
+-->
+
 ## Goal
 
 <One paragraph: what will be true when this ticket is done.>
