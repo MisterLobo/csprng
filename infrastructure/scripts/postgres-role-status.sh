@@ -65,13 +65,29 @@ else
 fi
 
 # 2. App role attributes — asserted only if the role exists (pre-swap: absent).
-ROLE_ATTRS="$( "${PSQL[@]}" -c "select rolsuper||'/'||rolbypassrls||'/'||rolcreatedb||'/'||rolcanlogin from pg_roles where rolname = '$APP_ROLE'" 2>/dev/null || true )"
-if [ -z "$ROLE_ATTRS" ]; then
+#
+# The VERDICT is computed in SQL and returns a SINGLE boolean column, so
+# psql renders it `t`/`f` — the same shape check 1 compares against. The
+# earlier form concatenated the four attributes with `||` and compared the
+# result to the literal `f/f/t/t`. That could never match: `boolean || text`
+# casts each boolean to its FULL text form, so the concatenation yields
+# `false/false/true/true`, and the check reported DRIFT on a correctly
+# provisioned role. `f/f/t/t` is psql's rendering of a lone boolean COLUMN,
+# not of a concatenated expression — which is why check 1, selecting one
+# bare boolean, was always right. A permanently-red control is not a
+# control: it trains every reader to ignore the red, which is the exact
+# ground the "no superuser exists" rule was rejected on.
+#
+# Display is a separate query in psql's own table format, so the operator
+# sees the attributes without this script re-deriving a rendering.
+ROLE_DRIFT="$( "${PSQL[@]}" -c "select rolsuper or rolbypassrls or not rolcreatedb or not rolcanlogin from pg_roles where rolname = '$APP_ROLE'" 2>/dev/null || true )"
+if [ -z "$ROLE_DRIFT" ]; then
   echo "app role $APP_ROLE: NOT PROVISIONED (pre-swap expected; setup-local.sh step 6b / Plan 6 window provisions it)"
 else
-  echo "app role $APP_ROLE: attrs rolsuper/rolbypassrls/rolcreatedb/rolcanlogin = $ROLE_ATTRS"
-  if [ "$ROLE_ATTRS" != "f/f/t/t" ]; then
-    echo "DRIFT: app role $APP_ROLE attrs '$ROLE_ATTRS', want 'f/f/t/t' (NOSUPERUSER NOBYPASSRLS CREATEDB LOGIN)" >&2
+  echo "app role $APP_ROLE attributes (rolsuper/rolbypassrls/rolcreatedb/rolcanlogin):"
+  "${PSQL[@]/-tAX/}" -c "select rolsuper, rolbypassrls, rolcreatedb, rolcanlogin from pg_roles where rolname = '$APP_ROLE'" 2>/dev/null || true
+  if [ "$ROLE_DRIFT" = "t" ]; then
+    echo "DRIFT: app role $APP_ROLE is not NOSUPERUSER NOBYPASSRLS CREATEDB LOGIN" >&2
     FAIL=1
   fi
 fi
