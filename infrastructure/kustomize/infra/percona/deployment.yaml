@@ -96,6 +96,18 @@ spec:
               mountPath: /var/lib/postgresql/data
             - name: postgres-tls-copy
               mountPath: /tls-copy
+            # TKT-196 L1 durability: mount the committed app-role declaration
+            # as an initdb script. subPath (not a whole-directory mount) so
+            # the image's own /docker-entrypoint-initdb.d is shadowed-over,
+            # not replaced. *.sql (not *.sh): the entrypoint runs .sql via
+            # `psql -v ON_ERROR_STOP=1` (fail-loud); a non-executable .sh
+            # would be sourced, not executed. Fires only on empty PGDATA,
+            # atomically with initdb — the exact re-apply that otherwise
+            # silently re-creates a superuser-only cluster.
+            - name: postgres-role-init
+              mountPath: /docker-entrypoint-initdb.d/10-app-role.sql
+              subPath: role-init.sql
+              readOnly: true
       volumes:
         - name: postgres-data
           persistentVolumeClaim:
@@ -105,3 +117,6 @@ spec:
             secretName: postgres-tls
         - name: postgres-tls-copy
           emptyDir: {}
+        - name: postgres-role-init
+          configMap:
+            name: postgres-role-init

@@ -21,6 +21,16 @@ resources:
   - pgadmin/deployment.yaml
   - temporal/
 
+# TKT-196 L1 durability: the dev app-role declaration SQL is a single source
+# (`percona/role-init.sql`), packed into a ConfigMap here so the postgres
+# container can mount it by subPath into /docker-entrypoint-initdb.d/.
+# kustomize's nameReference transformer rewrites the volume's configMap name
+# to the generated (hashed) name; the subPath key is unaffected by hashing.
+configMapGenerator:
+  - name: postgres-role-init
+    files:
+      - percona/role-init.sql
+
 # TKT-040: `labels` with includeSelectors:false (NOT commonLabels) — the
 # environment marker stays on pods/services for consistency but is kept OUT
 # of Deployment/StatefulSet selectors, so `kubectl apply -k` ADOPTS the

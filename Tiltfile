@@ -61,6 +61,14 @@ k8s_resource(
 # bounded poll (~10 min) is the gate (exec needs container Running, not Ready).
 local_resource('openbao-token', cmd='./infrastructure/scripts/fetch-openbao-token.sh', labels=['infra'])
 
+# TKT-196 ops drift layer: read-only role/owner posture check (SELECT only,
+# never prints secrets). resource_deps on postgres is safe here — unlike
+# openbao-token there is no seal-gated deadlock (postgres Ready follows pod
+# Running). One-shot at Tilt up / script change: red UI on drift, not a poll.
+# The app boot check (CheckRLSVenue, TKT-194's lane) remains the primary
+# per-boot detector; this is the operator-visible one.
+local_resource('postgres-role-status', cmd='./infrastructure/scripts/postgres-role-status.sh', labels=['infra'], resource_deps=['postgres'])
+
 k8s_resource(
     workload='valkey',
     port_forwards=['6379', '6380'],

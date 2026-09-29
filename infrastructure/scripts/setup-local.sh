@@ -212,6 +212,32 @@ MTLS="$MTLS" bash "${SCRIPT_DIR}/generate-certs.sh" ${MTLS:+"--mtls"}
 echo "[6/9] Applying infra overlay..."
 kubectl apply -k infrastructure/kustomize/overlays/infra --force
 
+# Step 6b: Re-assert the dev app role (TKT-196 durability L2).
+# L1 (the ConfigMap-mounted init script) fires only on empty PGDATA, so it
+# covers the from-scratch re-apply but never re-asserts on a live cluster and
+# cannot correct drift. This step runs the SAME idempotent SQL
+# (infrastructure/kustomize/infra/percona/role-init.sql — the single source)
+# against the live postgres Deployment: first point where it exists is here,
+# right after step 6 applied the overlay. Cluster-scoped role declaration
+# ONLY — no REASSIGN OWNED (Temporal DBs may not exist yet; ownership moves
+# belong to the Plan 6 swap window), no state change beyond ensuring the role
+# exists with its declared attributes. PGPASSWORD is dev-only parity with the
+# committed dev manifests (never printed); `env` keeps it out of argv.
+echo "[6b/9] Re-asserting dev app role (TKT-196 L2)..."
+kubectl rollout status deploy/postgres -n csprng --timeout=300s
+READY_TRIES=0
+until kubectl exec -n csprng deploy/postgres -- pg_isready -h localhost -U csprng >/dev/null 2>&1; do
+  READY_TRIES=$((READY_TRIES + 1))
+  if [ "$READY_TRIES" -ge 60 ]; then
+    echo "Error: postgres did not become ready within 300s; inspect: kubectl logs -n csprng -l app=postgres" >&2
+    exit 1
+  fi
+  sleep 5
+done
+ROLE_INIT_SQL="$(cd "$SCRIPT_DIR/../kustomize/infra/percona" && pwd)/role-init.sql"
+kubectl exec -i -n csprng deploy/postgres -- env PGPASSWORD=csprng-dev psql -h localhost -U csprng -d csprng -v ON_ERROR_STOP=1 -f /dev/stdin < "$ROLE_INIT_SQL"
+echo "Dev app role re-asserted from $ROLE_INIT_SQL."
+
 # Step 7: Observability stack (loki, tempo, mimir, grafana) — only if requested.
 if [ "$OBSERVABILITY" = "true" ]; then
   echo "[7/9] Applying observability stack..."
