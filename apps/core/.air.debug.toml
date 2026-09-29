@@ -7,9 +7,22 @@
 root = "."
 tmp_dir = "tmp"
 
-# Remove to not load any files whatsoever
-# Non-existing files are safely ignored
-env_files = []
+# Load apps/core/.env into the process environment.
+#
+# This was `env_files = []` — the air template default, never configured —
+# so the locally-run Core inherited NONE of the service's configuration:
+# no CSPRNG_DEFAULT_APP_SLUG (so no tenant could be resolved and every
+# C-side ceremony and login failed closed), no CSPRNG_PII_READ_SWITCH (so
+# the blind-index read path was off), and no OPENBAO_TOKEN (so the Transit
+# capability never constructed and the dual-write silently stayed off).
+# The k8s manifests supply only PORT, so there is no other source for these
+# in a local run either.
+#
+# A missing value here is a MISCONFIGURATION that must not fail quietly, and
+# several of these already fail closed by design — but the blind indexer is
+# the exception: `newBlindIndexer` returns nil plus a warn, so the
+# capability is simply absent and the read path looks configured but is not.
+env_files = [".env"]
 
 [build]
 # Array of commands to run before each build
