@@ -50,7 +50,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -442,16 +441,58 @@ func TestBunTenantAcceptPendingAdminInviteLive(t *testing.T) {
 		t.Errorf("stored grants = %v, want exactly [%s] (the pending row's role)", got, RoleOrgAdmin)
 	}
 	// NO shared B2 row: public.memberships is not written by this path.
-	var sharedGrants int
-	if err := s.Platform.NewRaw(`SELECT count(*) FROM public.memberships`).Scan(ctx, &sharedGrants); err != nil {
-		// public.memberships is not created in this scratch DB (nothing
-		// in the accept path may need it) — its absence IS the proof.
-		if !strings.Contains(err.Error(), "does not exist") {
-			t.Fatalf("probe public.memberships: %v", err)
-		}
-	} else if sharedGrants != 0 {
-		t.Errorf("public.memberships rows = %d, want 0 — a B2 admin must never get a shared identity", sharedGrants)
-	}
+	//
+	// TKT-196 — RE-EXPRESSED as the closed-world census the security DRI
+	// ruled on 2026-09-28 (AC 4's accepted-refusal set, resolved in
+	// favour of re-expression). The invariant is unchanged and
+	// un-narrowed: "this accept path wrote no shared grant row in ANY
+	// tenant". The instrument is a per-tenant enumeration, because the
+	// single unscoped count this used to be cannot express a cross-tenant
+	// contract on a venue that evaluates the policy:
+	//
+	//   - a B1 count (uuid.Nil, true) is VACUOUS. public.memberships'
+	//     policy never reads app.is_b1_admin, so it counts 0 whatever the
+	//     table holds — measured on the dev venue as csprng_rls_test at
+	//     0 against 53 rows. A `!= 0` assertion there is unsatisfiable:
+	//     a control that reports a state it never exercised.
+	//   - a single tenant scope is worse than vacuous: it cannot see
+	//     another tenant's rows, so it would pass on the defect it exists
+	//     to catch.
+	//
+	// The census is exact rather than a narrowing BECAUSE this fixture's
+	// world is closed, and the pin makes that a measured property instead
+	// of an assumption: the enumerated set must be exactly the fixture's
+	// one tenant, and the union over the enumerated tenants of {rows for
+	// this identity in tenant T} is every row for it, since tenant_id is
+	// NOT NULL and every value names a real tenant. censusSharedMemberships
+	// pins the set, runs the key-only count per tenant through the
+	// production instrument (coredb.RunInTxWithRLS), and carries a
+	// same-scope positive control so a 0 means "this identity has no
+	// grant" rather than "this scope saw nothing".
+	//
+	// The instrument's own proofs — the positive control, the measured
+	// completeness premise, the B1 arm's vacuity, and the census's
+	// ability to report a non-zero at all — are in
+	// TestSharedMembershipCensusIsClosedWorldAndNonVacuous, on a
+	// scratch database that does have the table. What is proved HERE, in
+	// this accept test, is the property this test is about: the B1
+	// first-admin accept mints a tenant-scoped identity and no shared
+	// grant row.
+	//
+	// REACHABILITY, restated because it decides what this assertion
+	// proves: openScratchTenantDB creates public.users and
+	// public.tenants from their models and applies only 000026, so
+	// public.memberships is not created in THIS scratch database. The
+	// census therefore takes its "table does not exist" branch, which
+	// assertCensusClean labels as a proof for THAT path only: no row could
+	// name this identity in any enumerated tenant, because the table was
+	// never created. That is a weaker statement than a policy
+	// measurement, and it is labelled as such rather than read as one —
+	// the point at which this harness would need the census fixture is
+	// recorded here so the next change to openScratchTenantDB does not
+	// silently convert it into a vacuous green.
+	census := censusSharedMemberships(t, ctx, s.Platform, []uuid.UUID{tenant.Channel.TenantID}, ident.UserID, uuid.Nil)
+	assertCensusClean(t, census, ident.UserID)
 	// CONSUME AND DESTROY: the capability is gone, and a retry says so.
 	if _, err := tenant.Store.PeekPendingAdminInvite(ctx, token); !errors.Is(err, ErrInvitationNotFound) {
 		t.Errorf("pending row survived the accept: %v", err)
