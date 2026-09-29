@@ -120,6 +120,14 @@ func migrationsDir(cmd *cobra.Command) string {
 // with the table name overridden to schema_migrations. The Migrator is
 // returned to the CLI command, which then calls Migrate / Rollback /
 // MigrationsWithStatus on it.
+//
+// WithMarkAppliedOnSuccess(true) (TKT-174) makes the Migrator record a
+// migration as applied only AFTER its Up statements succeed (and, on
+// Rollback, drop the ledger row only after Down succeeds). The Bun
+// default (false) marks applied BEFORE Up runs
+// (migrator.go:211-233 in Bun v1.2.18), so a failing data conversion
+// would leave a false "applied" ledger row that blocks every retry.
+// See docs/tickets/TKT-174-migration-runner-safety.md.
 func newMigrator(ctx context.Context, dir string) (*migrate.Migrator, *bun.DB, error) {
 	cfg := config.LoadConfig()
 	db, err := openDB(ctx, cfg.DatabaseURL)
@@ -134,6 +142,7 @@ func newMigrator(ctx context.Context, dir string) (*migrate.Migrator, *bun.DB, e
 	m := migrate.NewMigrator(db, ms,
 		migrate.WithTableName(migrationsTable),
 		migrate.WithLocksTableName(migrationsTable+"_locks"),
+		migrate.WithMarkAppliedOnSuccess(true),
 	)
 	if err := m.Init(ctx); err != nil {
 		_ = db.Close()
