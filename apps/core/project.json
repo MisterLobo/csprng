@@ -14,8 +14,12 @@
       "cache": true
     },
     "test": {
-      "executor": "nx:noop",
-      "cache": true
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "bash scripts/test.sh",
+        "cwd": "{projectRoot}"
+      }
     },
     "provision-slug": {
       "executor": "nx:run-commands",
