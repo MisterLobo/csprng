@@ -20,6 +20,11 @@
     Parent keeps goal + phase/scope map; children link parent.
   - One ticket = one lane, one close bar. A child that needs a second
     lane is two children.
+  - EXCEPTION (user directive 2026-09-30): design-only / spec-only
+    tickets do NOT need subtickets. A design or spec ticket is already
+    phase-sized — its deliverable is the document/decision itself, and
+    splitting it further is bureaucracy, not decomposition. The close
+    bar is the accepted artifact, not children closed.
 -->
 
 ## Goal
