@@ -55,6 +55,33 @@ impossible without forking an identifier clients already bookmark).
 - Format on the wire: `XXXX-XXXX` display grouping; stored and compared canonical (uppercased, dashes stripped).
 - Deep link: `https://<app>/r/XXXXXXXX` + QR encoding of the same URL.
 
+### 3.3 Generation rules (who makes the code)
+
+- **The system generates every code VALUE** (CSPRNG, server-side, at mint
+  time). No human-chosen codes, ever. Rationale: human-chosen values are
+  enumerable (`TUTORJOE`), squattable, and colliding — they convert the
+  40-bit uniform-404 posture of §5 into a dictionary attack. Memorability
+  is a non-goal: codes travel by link/QR/tap 99% of the time, and the
+  display grouping covers the dictated remainder.
+- **The provider controls the code LIFECYCLE, not the value.** Via the
+  provider console (Flow C lane): mint per campaign (choosing service,
+  expiry, caps, channel label), kill leaked codes, view counts. Minting
+  is rate-limited per provider (code farming = namespace pollution +
+  support load; exact quota a product call at build time).
+- **Only verified providers mint.** Minting requires an active provider
+  record in the tenant — no code without a resolvable target, so dead
+  codes cannot accumulate.
+- **Consumers NEVER mint provider codes.** A consumer cannot create a
+  booking path to a provider; they can only redeem. (Consumer-to-consumer
+  referral — "invite a friend, both get X" — is a SECOND code type:
+  system-minted on consumer request, single-use, attributed to the
+  referrer. Out of scope for this design; noted so the table is not
+  mistaken for it. If built, it lives in a separate table or a
+  `kind` column decided then — not now.)
+- **No vanity/reserved words in v1.** Predictable carve-outs reintroduce
+  squatting disputes and an approval queue. Revisit only with measured
+  demand and an explicit reservation policy.
+
 ## 4. Flows
 
 ### Flow A — Resolve (code → booking context)
