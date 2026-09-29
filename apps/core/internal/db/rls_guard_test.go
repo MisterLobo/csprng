@@ -7,10 +7,11 @@ package db
 // connection". On a rolsuper / rolbypassrls venue PostgreSQL never
 // evaluates a policy, so a cross-tenant read is reported as a policy
 // violation when no policy was consulted. Each pin below fails if any
-// ONE of the four RLS-disabling conditions stops being checked, and
-// each also fails if the corresponding catalog column stops being
-// selected — so the SQL is part of the contract, not an implementation
-// detail.
+// ONE of the SIX RLS-disabling conditions Qualified() negates
+// (NoRLS, NotForced, NotOwned, Missing, Superuser, BypassRLS) stops
+// being checked, and each also fails if the corresponding catalog column
+// stops being selected — so the SQL is part of the contract, not an
+// implementation detail.
 //
 // NO LIVE DATABASE. The guard is driven through a
 // database/sql/driver witness opened with sql.OpenDB + a

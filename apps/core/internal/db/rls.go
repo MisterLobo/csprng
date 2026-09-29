@@ -140,6 +140,17 @@ var ErrNoRLSTenantContext = errors.New("db: no RLS tenant context in ctx")
 // Platform-wide tables (public.users, public.b1_admins,
 // public.tenants) are deliberately absent: they carry no tenant_id
 // and are governed by other access controls.
+// Note (TKT-129): PostgreSQL (live dev DB `localhost:5432`, Tilt `postgres`
+// 5432 forward — same DB used by tests) connects as `csprng`, which carries
+// BOTH `rolsuper = t` AND `rolbypassrls = t`. `FORCE ROW LEVEL SECURITY`
+// is fully in force on all three tables there, and RLS is still INERT for
+// that role, because PostgreSQL never evaluates a policy for a
+// superuser/`BYPASSRLS` role (measured 2026-09-28, TKT-194 §11.5). A green
+// result from that connection is therefore NOT isolation evidence. The only
+// isolation proof this repo holds is on a chain-built scratch database with
+// a NOSUPERUSER, non-`BYPASSRLS` owner role; there is no evidence here of a
+// production non-superuser verification. CheckRLSVenue below measures the
+// posture instead of asserting it.
 func ProtectedTables() []string {
 	return []string{
 		"public.memberships",
@@ -169,16 +180,14 @@ func ProtectedTables() []string {
 // violation when there is none, while being structurally unable to
 // detect a real one. TKT-195 B4:124 routes the fix here.
 //
-// CheckRLSVenue measures all four conditions and FAILS LOUD: it returns
+// CheckRLSVenue measures all SIX disqualifiers and FAILS LOUD: it returns
 // ErrRLSVenueUnqualified rather than degrading to a skip. There is
 // deliberately no skip branch in this file. Whether a *test venue*
 // downgrades that refusal to a skip is the call site's decision, and the
 // call site is ensureForceRLS in rls_integration_test.go — the helper
 // that gates the RLS integration suite. That delegation, and the
-// skip-vs-refuse default it will use, are TKT-195 B4's to make; until it
-// is made, that helper still checks relforcerowsecurity only and still
-// t.Skipf's, so the rolbypassrls hole it carries is closed by neither
-// this comment nor this guard.
+// skip-vs-refuse default it uses, are named in that helper: refusal is the
+// default and the only skip is a named opt-in.
 //
 // NO PRODUCTION CALLER TODAY. CheckRLSVenue and CheckRLSVenueFor are
 // exported but unwired: nothing on the serving path calls them, so this
@@ -212,8 +221,11 @@ type RLSVenueQuerier interface {
 // against the protected tables.
 //
 // Every field is a *measured catalog value*, never an assumption: a
-// venue that cannot be measured is not a qualified venue. The four
-// disqualifying slices correspond to conditions (a)-(d) above.
+// venue that cannot be measured is not a qualified venue. The six
+// disqualifiers Qualified() negates are the two role attributes
+// (conditions (b) and (c) above) plus the four per-table slices — RLS
+// absent (a), RLS present but not FORCEd on an owned table (d), owned by
+// another role (d), and absent from the catalog altogether.
 type RLSVenue struct {
 	// Role is the connecting role (pg_roles.rolname for current_user).
 	Role string
@@ -236,8 +248,9 @@ type RLSVenue struct {
 
 // Qualified reports whether RLS is actually enforced for the connecting
 // role on every requested table. This is the single source of truth for
-// "isolation was measured", and it is the negation of all five
-// disqualifiers — not of relforcerowsecurity alone.
+// "isolation was measured", and it is the negation of all SIX
+// disqualifiers — NoRLS, NotForced, NotOwned, Missing, Superuser and
+// BypassRLS — not of relforcerowsecurity alone.
 func (v RLSVenue) Qualified() bool {
 	return len(v.NoRLS) == 0 &&
 		len(v.NotForced) == 0 &&
