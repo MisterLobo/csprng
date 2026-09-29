@@ -70,6 +70,30 @@ A decision without reasoning is incomplete — explain the why, not just the wha
      gateable. One ticket = one lane, one close bar.
 -->
 
+<!-- SUBTICKET EXECUTION (user directive 2026-09-30, binding on new tickets):
+  1. Test ownership: if the work adds a test suite, a SUBTICKET owns
+     running it (venue, command, pasted output) and its run serves as
+     the parent's QA evidence. Execution subticket, acceptance parent:
+     the subticket produces the run; the PARENT DRI checks the box.
+     One file never plays and referees.
+  2. Parent close = children closed + ONE parent-owned end-to-end AC.
+     Children-closed boxes make the close mechanical; the parent proof
+     (composed behavior on a real venue) is what stops N green parts
+     from passing as a working whole.
+  3. Order constrains START, never CLOSE. Subtickets run in letter
+     order; each closes on its own ACs alone. Forward order only —
+     no backward gates (a later ticket must never hold an earlier
+     one's close hostage), no close conditioned on another ticket's
+     future state.
+  4. Handoff is a line, not an implication. The closing lane appends
+     one handoff line to the parent map (next ticket, entry state,
+     pointer to close evidence) in the same commit as its last
+     checked box. No line, no close.
+  5. Parallel by default. Sequential only where the plan states the
+     dependency (irreversible steps, detector-before-change). Letters
+     encode order; the plan says which adjacencies are gates.
+-->
+
 - [ ] ...
 - [ ] ...
 
