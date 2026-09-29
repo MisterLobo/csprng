@@ -43,6 +43,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -276,11 +277,13 @@ func TestPutRecordTenantLocalSubLeavesTheSharedTableUnchanged(t *testing.T) {
 		UserID   *uuid.UUID `bun:"user_id"`
 		Record   []byte     `bun:"record"`
 	}
-	if err := platform.NewRaw(`SELECT tenant_id, user_id, record FROM public.opaque_records WHERE sub = ?`, uuidSub).Scan(ctx, &stored); err != nil {
+	if err := db.RunInTxWithRLS(allowlistB1Scope(ctx), platform, nil, func(ctx context.Context, tx bun.Tx) error {
+		return tx.NewRaw(`SELECT tenant_id, user_id, record FROM public.opaque_records WHERE sub = ?`, uuidSub).Scan(ctx, &stored)
+	}); err != nil {
 		t.Fatalf("read the shared record back: %v", err)
 	}
 	if string(stored.Record) != "shared-envelope-live" {
-		t.Errorf("stored record bytes = %q, want the presented envelope", stored.Record)
+		t.Errorf("stored record bytes = %q, want the presented envelope", string(stored.Record))
 	}
 	if stored.TenantID != nil {
 		t.Errorf("tenant_id = %s, want NULL (the shared/B1 binding)", stored.TenantID)
@@ -293,19 +296,71 @@ func TestPutRecordTenantLocalSubLeavesTheSharedTableUnchanged(t *testing.T) {
 	}
 	// And the membership-less UUID still has no row — asserted by NAME, not
 	// only by count, so a future re-keying cannot hide behind the total.
+	//
+	// TKT-196: the absence is read as a MISS, and only a miss. Treating
+	// every error as "no row" would let an RLS refusal (42704 on an
+	// unset GUC) read as proof that the row is absent — the same
+	// "a control reporting a state it never exercised" shape the count
+	// assertions above are built to exclude. sql.ErrNoRows is the only
+	// error that means "absent"; anything else is the probe failing and
+	// says nothing about the table.
 	for _, absent := range []string{tenantLocal, membershipLess} {
 		var present string
-		if err := platform.NewRaw(`SELECT sub FROM public.opaque_records WHERE sub = ?`, absent).Scan(ctx, &present); err == nil {
+		readErr := db.RunInTxWithRLS(allowlistB1Scope(ctx), platform, nil, func(ctx context.Context, tx bun.Tx) error {
+			return tx.NewRaw(`SELECT sub FROM public.opaque_records WHERE sub = ?`, absent).Scan(ctx, &present)
+		})
+		switch {
+		case readErr == nil:
 			t.Errorf("a row exists for %q in the shared table (%d bytes)", present, len(absent))
+		case !errors.Is(readErr, sql.ErrNoRows):
+			t.Fatalf("probe for %q failed for a reason other than absence (%v): the absence assertion below proves nothing", absent, readErr)
 		}
 	}
 }
 
+// allowlistB1Scope is the RLS scope the shared-table reads in this file
+// need (TKT-196).
+//
+// These are PLATFORM reads: the assertions are about rows the shared
+// regime writes with tenant_id IS NULL, and about subs that must have NO
+// row anywhere in the table. A tenant scope cannot express either — a
+// tenant scope sees NULL-tenant rows (the policy's `tenant_id IS NULL`
+// arm) but would hide any row a bug attached to a real tenant, which is
+// exactly the "a future re-keying cannot hide behind the total" property
+// the count assertions exist to protect.
+//
+// B1 is a REAL scope on this table, not a vacuous one:
+// public.opaque_records is the one protected table whose policy carries a
+// B1 arm — `current_setting('app.is_b1_admin', true) = 'true' OR ...`
+// (000011_rls_enforcement.up.sql:134) — so B1 is evaluated as
+// "every row visible". Measured on the dev venue as csprng_rls_test:
+// B1 sees 53 of 53 rows, so a B1-scoped absence assertion still means
+// absence. This is the same scope shape migration
+// 000027_opaque_records_demotion_erasure.up.sql:55-56 sets for its own
+// census statements.
+//
+// uuid.Nil is the tenant half and is never reached while the B1 flag is
+// set; it is present because both GUCs are what the policy's other arms
+// read, and a Nil tenant is the value that keeps the statement valid
+// rather than erroring if the policy is ever re-read without the flag.
+// (It is NOT interchangeable with the memberships shape — see
+// TestBunTenantAcceptPendingAdminInviteLive's note in
+// internal/authz, where B1 is vacuous because that policy has no B1 arm.)
+func allowlistB1Scope(ctx context.Context) context.Context {
+	return db.WithTenantContext(ctx, uuid.Nil, true)
+}
+
 // allowlistRecordCount counts the shared verifier table.
-func allowlistRecordCount(t *testing.T, db *bun.DB) int {
+//
+// The parameter is named platform (not db) so the internal/db package is
+// reachable in the body: the count is a B1-scoped read, so it needs the
+// RLS contract, and a parameter named db would shadow it.
+func allowlistRecordCount(t *testing.T, platform *bun.DB) int {
 	t.Helper()
 	var n int
-	if err := db.NewRaw(`SELECT count(*) FROM public.opaque_records`).Scan(context.Background(), &n); err != nil {
+	if err := db.RunInTxWithRLS(allowlistB1Scope(context.Background()), platform, nil, func(ctx context.Context, tx bun.Tx) error {
+		return tx.NewRaw(`SELECT count(*) FROM public.opaque_records`).Scan(ctx, &n)
+	}); err != nil {
 		t.Fatalf("count public.opaque_records: %v", err)
 	}
 	return n
