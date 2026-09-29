@@ -66,7 +66,17 @@ func TestBunAdapterIntegration(t *testing.T) {
 
 	// 4. Invitation store basic (public.invitations is RLS-protected —
 	// carry a tenant scope so the fail-closed guard passes).
-	rlsCtx := coredb.WithTenantContext(ctx, uuid.New(), false)
+	//
+	// TKT-196: the scope must be the SAME tenant the row names. It was
+	// uuid.New() — a fresh random tenant unrelated to testTenantID —
+	// while the inserted Invitation carries TenantID = testTenantID, so
+	// on an RLS-enforced venue the INSERT is refused by the policy
+	// (42501 new row violates row-level security policy) and the
+	// ListByTenant below reads 0. Only the superuser bypass kept the
+	// mismatch from ever being evaluated, which is why this sat latent.
+	// The context now claims the tenant the row belongs to: the test is
+	// about the adapter's round-trip, not about a cross-tenant write.
+	rlsCtx := coredb.WithTenantContext(ctx, testTenantID, false)
 	inv := &Invitation{
 		ID: uuid.New().String(), TenantID: testTenantID.String(),
 		Email: "test@integ.app", Role: "Provider",
