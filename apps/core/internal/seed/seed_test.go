@@ -6,6 +6,7 @@ package seed
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/csprng/core/internal/authz"
+	coredb "github.com/csprng/core/internal/db"
 	"github.com/csprng/core/internal/models"
 )
 
@@ -28,6 +30,10 @@ type fakeStore struct {
 	cleaned          bool
 	insertsPostClean int
 	writes           int64
+	// membershipTenant is the RLS scope the membership write arrived
+	// under, recorded so a test can assert the seeder's resolved tenant
+	// reached the store.
+	membershipTenant uuid.UUID
 
 	users       map[string]models.User
 	memberships map[string]models.Membership
@@ -88,7 +94,18 @@ func (f *fakeStore) InsertUsers(_ context.Context, users []models.User) error {
 	return nil
 }
 
-func (f *fakeStore) InsertMemberships(_ context.Context, memberships []models.Membership) error {
+func (f *fakeStore) InsertMemberships(ctx context.Context, tenantID uuid.UUID, memberships []models.Membership) error {
+	// The RLS scope the write is issued under is the seeder's claim about
+	// which tenant it is writing; recording it lets the caller assert the
+	// resolved tenant reached the store rather than a nil or a fresh UUID.
+	scoped, ok := coredb.TenantIDFromContext(ctx)
+	if !ok {
+		return errFake("membership insert arrived with no RLS tenant context")
+	}
+	if scoped != tenantID {
+		return errFake("membership insert scope does not match the claimed tenant")
+	}
+	f.membershipTenant = tenantID
 	for _, m := range memberships {
 		k := membershipKey(m.UserID, m.TenantID, m.Role)
 		if _, dup := f.memberships[k]; !dup {
@@ -411,6 +428,14 @@ func TestRunWritesFullGraph(t *testing.T) {
 	if f.ensureCalls != 1 {
 		t.Fatalf("EnsureTenantSchema calls = %d, want 1 (before writes)", f.ensureCalls)
 	}
+	// The RLS scope the membership write was issued under is the
+	// seeder's RESOLVED canonical tenant — the UUID the write's policy
+	// will be evaluated against. A nil or freshly-minted value here would
+	// be a Silent-0 on an enforced venue (the policy matches no row) or a
+	// 42501, and neither is visible from the row counts above.
+	if f.membershipTenant != f.tenantID {
+		t.Fatalf("membership write scope = %s, want the resolved tenant %s", f.membershipTenant, f.tenantID)
+	}
 	if len(f.users) != 4 || len(f.memberships) != 4 || len(f.providers) != 4 ||
 		len(f.consumers) != 4 || len(f.bookings) != 4 || len(f.sessions) != 4 {
 		t.Fatal("fake did not receive the full graph")
@@ -544,7 +569,7 @@ func TestBunStoreNilGuards(t *testing.T) {
 	if err := nilStore.InsertUsers(ctx, []models.User{{}}); err == nil {
 		t.Fatal("nil store insert users: want error, got nil")
 	}
-	if err := nilStore.InsertMemberships(ctx, []models.Membership{{}}); err == nil {
+	if err := nilStore.InsertMemberships(ctx, uuid.New(), []models.Membership{{}}); err == nil {
 		t.Fatal("nil store insert memberships: want error, got nil")
 	}
 	if err := nilStore.InsertProviders(ctx, []models.Provider{{}}); err == nil {
@@ -565,8 +590,75 @@ func TestBunStoreNilGuards(t *testing.T) {
 	// Empty slices are no-ops even against nil handles (insertSeedRows
 	// short-circuits before touching the driver): Run with count 0 must
 	// stay hermetic.
-	if err := insertSeedRows(ctx, nil, []models.User{}, "users"); err != nil {
+	if err := insertSeedRows(ctx, nil, []models.User{}, "users", uuid.Nil); err != nil {
 		t.Fatalf("empty insert on nil handle: %v", err)
+	}
+}
+
+// TestSeedWritesRefuseAnUnscopedOrMismatchedTenant pins the two
+// pre-flight refusals that stand between "the seeder resolved a tenant"
+// and "the statement the policy evaluates". Both exist because the
+// failure they catch is INVISIBLE from the write's own result on an
+// enforced venue:
+//
+//   - no scope on ctx → RunInTxWithRLS refuses with
+//     ErrNoRLSTenantContext, instead of the write proceeding and the
+//     policy aborting 42704 (or, on a bypassed venue, landing);
+//   - a scope that disagrees with the claimed tenant → the policy filters
+//     against a tenant the rows do not name, so an INSERT is refused
+//     (42501) and a DELETE is a SILENT ZERO that still reports success.
+//
+// Each case runs against a nil handle on purpose: the refusals are
+// properties of the CALL, so they must fire before any connection is
+// touched, and a test that needed a live database could not tell a
+// refusal from a connection error.
+func TestSeedWritesRefuseAnUnscopedOrMismatchedTenant(t *testing.T) {
+	ctx := context.Background()
+	tenant := uuid.MustParse("11111111-1111-4111-8111-111111111111")
+	other := uuid.MustParse("22222222-2222-4222-8222-222222222222")
+	rows := []models.Membership{{UserID: tenant, TenantID: tenant, Role: "OrgAdmin"}}
+
+	err := insertSeedRows(ctx, nil, rows, "memberships", tenant)
+	if !errors.Is(err, coredb.ErrNoRLSTenantContext) {
+		t.Errorf("unscoped membership write: err = %v, want ErrNoRLSTenantContext", err)
+	}
+
+	err = insertSeedRows(coredb.WithTenantContext(ctx, other, false), nil, rows, "memberships", tenant)
+	if err == nil {
+		t.Fatal("membership write whose ctx scope is another tenant: want error, got nil")
+	}
+	if !strings.Contains(err.Error(), "claims tenant") {
+		t.Errorf("scope-mismatch error = %q, want it to name the disagreement", err)
+	}
+
+	// The same disagreement at the BunStore boundary, per row: a grant
+	// row naming another tenant is refused by name rather than by the
+	// policy, so the refusal does not depend on the venue.
+	err = (&BunStore{}).InsertMemberships(coredb.WithTenantContext(ctx, tenant, false), tenant,
+		[]models.Membership{{UserID: tenant, TenantID: other, Role: "OrgAdmin"}})
+	if err == nil {
+		t.Fatal("membership row for another tenant: want error, got nil")
+	}
+	if !strings.Contains(err.Error(), "names tenant") {
+		t.Errorf("row-scope error = %q, want it to name the row's own tenant", err)
+	}
+}
+
+// TestCleanTenantRefusesAZeroTenantScope is the Silent-0 pin.
+//
+// CleanTenant's memberships DELETE filters on tenant_id AND is filtered
+// by a policy that reads the same GUC, so a zero scope makes the
+// statement match nothing and STILL SUCCEED — a --clean run that reaped
+// nothing and reported clean. uuid.Nil is the value SetRLSInTx accepts as
+// a legal fail-closed scope, so the seeder has to refuse it by name
+// rather than inherit it as a valid input.
+func TestCleanTenantRefusesAZeroTenantScope(t *testing.T) {
+	err := (&BunStore{}).CleanTenant(context.Background(), "acme", uuid.Nil)
+	if err == nil {
+		t.Fatal("CleanTenant with a zero tenant scope: want error, got nil")
+	}
+	if !strings.Contains(err.Error(), "zero tenant scope") {
+		t.Errorf("zero-scope error = %q, want it to name the zero scope", err)
 	}
 }
 

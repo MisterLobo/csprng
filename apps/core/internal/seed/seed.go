@@ -44,6 +44,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/csprng/core/internal/authz"
+	coredb "github.com/csprng/core/internal/db"
 	"github.com/csprng/core/internal/models"
 	"github.com/csprng/core/internal/provision"
 )
@@ -231,11 +232,18 @@ func Run(ctx context.Context, s Store, o Options) (*Summary, error) {
 		}
 	}
 	// Dependency order: identities, then grants, then tenant rows.
-	if err := s.InsertUsers(ctx, plan.Users); err != nil {
+	//
+	// The write phase runs under a tenant scope carrying the canonical
+	// UUID resolved above. Only the membership write consumes it (the
+	// other tables carry no RLS policy), but the scope is established
+	// once, here, so the RLS contract has a single owner in this slice
+	// and the store cannot be handed a tenant the seeder never resolved.
+	writeCtx := coredb.WithTenantContext(ctx, tenantID, false)
+	if err := s.InsertUsers(writeCtx, plan.Users); err != nil {
 		return nil, err
 	}
 	sum.Writes += int64(len(plan.Users))
-	if err := s.InsertMemberships(ctx, plan.Memberships); err != nil {
+	if err := s.InsertMemberships(writeCtx, tenantID, plan.Memberships); err != nil {
 		return nil, err
 	}
 	sum.Writes += int64(len(plan.Memberships))
