@@ -18,6 +18,7 @@ import {
   type SignalAuthBackend,
 } from './backends';
 import type { CallerContext } from '../tenant-journey/jwt-hook';
+import { extractBearerToken } from '../tenant-journey/jwt-hook';
 import { toAuthEnvelope } from './dto';
 
 /**
@@ -332,9 +333,10 @@ export class AuthProxyService {
   async revokeToken(
     body: { token: string },
     requestId: string,
-    authorization: string,
+    authorization?: string,
   ): Promise<{ revoked: boolean }> {
     const ctx = authContext(requestId, extractBearerToken(authorization));
+    const started = Date.now();
     if (!this.core) {
       this.unavailable(
         'revoke_token',
