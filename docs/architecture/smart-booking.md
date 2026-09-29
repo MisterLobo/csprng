@@ -1,6 +1,5 @@
 # SMART Booking — Architecture & Spec (design only)
 
-- **Status:** design draft (no implementation, no ticket, no ADR — spec only)
 - **Date:** 2026-09-30
 - **Scope:** consumer discovery → booking, accelerated via ref codes
 
