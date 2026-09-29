@@ -244,6 +244,23 @@ type RLSVenue struct {
 	// Missing lists protected tables absent from the catalog. A
 	// missing table cannot carry isolation evidence either.
 	Missing []string
+	// Owners maps every protected table the caller actually asked
+	// about — keyed by the schema-qualified reference the caller used,
+	// e.g. "public.memberships" — to its MEASURED
+	// pg_get_userbyid(c.relowner). A table absent from the catalog has
+	// no entry, because there is no owner to measure.
+	//
+	// WHY IT IS RETAINED (TKT-194 AC :230). Ownership is the condition
+	// that decides whether FORCE applies to this role at all, and the
+	// AC requires a refusal to be printed with the offending rolname AND
+	// the tableowner of public.memberships. Retaining the value here is
+	// what lets the call site print it: the ownership verdict (NotOwned /
+	// NotForced) is a bucket name, and a reader who has to go re-derive
+	// the owner to provision the venue has been handed a nuisance rather
+	// than evidence. Nothing in Qualified() or Reasons() consumes it, so
+	// this is evidence only — the six disqualifiers and their verdicts are
+	// unchanged by its presence.
+	Owners map[string]string
 }
 
 // Qualified reports whether RLS is actually enforced for the connecting
@@ -356,6 +373,10 @@ ORDER BY c.relname`, schema, strings.Join(quoted, ", "))
 		venue  RLSVenue
 		seen   = make(map[string]bool, len(bare))
 		sawRol bool
+		// owners is keyed by the bare relation name as the catalog
+		// reports it; it is re-keyed onto the caller's own references
+		// below, so a caller never has to reconstruct the schema prefix.
+		owners = make(map[string]string, len(bare))
 	)
 	for rows.Next() {
 		var (
@@ -371,6 +392,7 @@ ORDER BY c.relname`, schema, strings.Join(quoted, ", "))
 		venue.Superuser = venue.Superuser || isSuper
 		venue.BypassRLS = venue.BypassRLS || bypass
 		seen[relname] = true
+		owners[relname] = owner
 		// Conditions (a) and (d). Ownership is compared against the
 		// connecting role: FORCE is what makes an owner subject to the
 		// policy, so a non-owner without FORCE, or an owner without
@@ -398,9 +420,14 @@ ORDER BY c.relname`, schema, strings.Join(quoted, ", "))
 
 	// Re-order into the caller's table order so output is stable, and
 	// name tables that were never returned at all.
+	venue.Owners = make(map[string]string, len(tables))
 	for i, rel := range bare {
 		if !seen[rel] {
 			venue.Missing = append(venue.Missing, tables[i])
+			continue
+		}
+		if owner, ok := owners[rel]; ok {
+			venue.Owners[tables[i]] = owner
 		}
 	}
 	venue.NoRLS = orderByRequest(venue.NoRLS, bare)

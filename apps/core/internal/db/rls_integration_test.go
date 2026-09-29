@@ -3,13 +3,33 @@ package db
 // TKT-129: REAL-database integration tests pinning RLS policy enforcement
 // on the three global tables (memberships, invitations, opaque_records).
 //
-// CONTRACT: these integration tests use a SEPARATE test DB
-// (`postgres://localhost:5432/csprngtest` — not the live dev `csprng`).
-// FAIL EXPLICITLY when unreachable, and FAIL — never skip — when the
-// connection is a venue on which RLS is inert (ensureForceRLS). The one
-// skip this file can still emit is a NAMED opt-in
+// CONTRACT: these integration tests use a DEDICATED test DB the developer
+// names and arms (`CSPRNG_RLS_TEST_DATABASE_URL` +
+// `CSPRNG_RLS_ALLOW_CUSTOM_DATABASE_URL=1`). There is NO default: the
+// chain below is destructive, and the hardcoded shared-dev default it used
+// to carry let a QA run rewrite a database nobody pointed it at. FAIL
+// EXPLICITLY when unreachable, and FAIL — never skip — when the connection
+// is a venue on which RLS is inert (ensureForceRLS). The one skip this
+// file can still emit is a NAMED opt-in
 // (`CSPRNG_ALLOW_RLS_UNQUALIFIED_VENUE=1`), it prints byte-identical
 // content to the failure it stands in for, and it is never a pass.
+//
+// VENUE IS BUILT, NOT ASSUMED (TKT-194 F1-F4). The lane applies the
+// COMMITTED migration chain — every *.up.sql in apps/core/migrations, in
+// order, through the same bun/migrate wiring cmd/migrate uses — so the
+// schema under test is the schema the repo actually ships rather than a
+// hand-written paraphrase of it. The chain is applied on a SEPARATE
+// handle whose DSN presets app.current_tenant and app.is_b1_admin,
+// because 000014 issues a DELETE against FORCE-RLS-protected
+// opaque_records and aborts with 42704 without them.
+//
+// THE CHAIN IS DESTRUCTIVE, SO THE VENUE IS GATED FIRST. 000014 deletes
+// rows and drops columns; 000027 erases opaque_records.user_id with no
+// rollback. Applying the chain to a database that already holds data
+// would destroy that data, so a measured DEDICATED-VENUE PRECONDITION
+// runs before a single statement of the chain: the target must hold no
+// user rows anywhere. It is measured, not name-matched, and it is the
+// only thing standing between this harness and a developer database.
 //
 // Isolation: every test mints randomized UUIDs for tenant IDs and
 // runs inside explicit RLS transactions; the seeds and the cleanups are
@@ -27,42 +47,220 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
+	"github.com/uptrace/bun/migrate"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
-// rlsItestDBURL is the dev-DB DSN, hardcoded exactly like the existing
-// adapter integration precedent — no env indirection, no fallback.
-const rlsItestDBURL = "postgres://csprng:csprng-dev@localhost:5432/csprngtest?sslmode=require"
+// rlsItestDBURL is GONE (TKT-194 fix round, Defect 2), and it is removed
+// rather than repointed. It used to be the DEFAULT venue DSN —
+// postgres://csprng:csprng-dev@localhost:5432/csprngtest — a SHARED
+// development database. The empty-row census below passes on an empty
+// database, so "safe" and "shared" were indistinguishable to it: a QA run
+// with no env override connected to that default and applied all 27
+// migrations to it (5 -> 16 public tables, a new tenant_template schema,
+// users.email and users.display_name dropped). No data was lost — the
+// database was empty — and the live dev `csprng` was untouched, but the
+// failure mode is the point and it is SILENT: the run rewrote a shared
+// database and printed only a rolsuper guard refusal, which says nothing
+// about the schema it had just installed.
+//
+// A hardcoded default is the wrong shape for a destructive chain whatever
+// it is pointed at, so the armed DSN pair below is now the ONLY route in.
+// A default `go test ./internal/db/` cannot modify a database the
+// developer did not name, because there is no name to default to.
+
+// envRLSTestDatabaseURL carries the DSN PAYLOAD for a qualified venue;
+// envAllowCustomDatabaseURL arms it. Two variables, both CSPRNG_-prefixed
+// and both in the house pattern of internal/seed.EnvAllowNonDev
+// (`CSPRNG_ALLOW_SEED=1`, seed.go:52-64): a payload plus a `"1"`-armed
+// allow, where only the exact value "1" arms anything.
+//
+// WHY BOTH ARE NOW MANDATORY (TKT-194 fix round, Defect 2). The pair used
+// to override a hardcoded default, so "no env" was a fully functional
+// destructive path aimed at a shared database. It is now the ONLY path: a
+// payload that is not named, and an arm that is not "1", are each a
+// refusal before a single statement runs.
+//
+// Note what this does NOT make the pair. It is not a detection switch and
+// not a qualification switch: it supplies an ADDRESS plus the operator's
+// explicit consent to be destructive at that address. It cannot make a
+// venue qualified, cannot skip anything, and cannot weaken the refusal
+// below. The venue is still measured by ensureForceRLS -> CheckRLSVenue
+// AFTER the chain has been applied, so pointing this lane at a superuser
+// venue still refuses with the identical message it refuses with today.
+const (
+	envRLSTestDatabaseURL     = "CSPRNG_RLS_TEST_DATABASE_URL"
+	envAllowCustomDatabaseURL = "CSPRNG_RLS_ALLOW_CUSTOM_DATABASE_URL"
+)
+
+// rlsVenueDSN resolves the DSN this lane runs against. There is exactly one
+// route: a DSN the operator NAMED and ARMED. Every other shape refuses,
+// before a single statement runs.
+//
+// The three refusals, and why each exists:
+//
+//  1. No payload at all — the bare `go test ./internal/db/` case. This is
+//     the Defect-2 hazard in its purest form: it used to connect to a
+//     shared dev database and apply a destructive chain. It now stops
+//     before touching anything, and prints the provisioning it needs.
+//  2. Payload set, arm not "1" — the operator said "run me here" and did
+//     not finish the sentence. Answering by running somewhere else is the
+//     hazard the variable exists to remove, so it is a failure; and since
+//     there is no default any more, there is nowhere else to run.
+//  3. Payload that is not a postgres URL with a host and a database name —
+//     rlsChainDSN has to parse it to attach the GUC parameters, and a
+//     silently-misparsed libpq keyword/value string would point the chain
+//     at the wrong host.
+func rlsVenueDSN(t *testing.T) string {
+	t.Helper()
+	raw, set := os.LookupEnv(envRLSTestDatabaseURL)
+	if !set {
+		t.Fatalf(`no RLS venue named — refusing to run, and NOTHING was applied.
+  The committed chain is DESTRUCTIVE — at least six irreversible steps, the
+  largest being 000021's nine whole-table ALTER COLUMN ... TYPE UUID USING
+  rewrites on tenant_template.* — so this lane has no default database: the
+  default it used to have pointed at a SHARED dev database, and a QA run
+  rewrote that one silently, which is why the default is gone.
+  Name a dedicated scratch database you are willing to have the chain
+  applied to, provision a NOSUPERUSER, non-BYPASSRLS owner role for it, and
+  arm the pair:
+    CREATE ROLE csprngtest_app LOGIN NOSUPERUSER NOBYPASSRLS;
+    CREATE DATABASE csprngtest OWNER csprngtest_app;
+    %s=postgres://csprngtest_app@127.0.0.1:5432/csprngtest?sslmode=disable %s=1
+  the database you name is DESTROYED, not inspected: %s must be a scratch
+  database, never a working one.`, envRLSTestDatabaseURL, envAllowCustomDatabaseURL, envRLSTestDatabaseURL)
+	}
+	if os.Getenv(envAllowCustomDatabaseURL) != "1" {
+		t.Fatalf(`%s is set but %s is not "1" — refusing to run.
+  the DSN you asked for: %s
+  the chain would be applied to it DESTRUCTIVELY, so the arm is an explicit
+  consent, not a formality.
+  silently running somewhere else is the same failure mode wearing a
+  different hat, and there is no fall-back target to run somewhere else ON
+  any more. Set %s=1 to proceed.`, envRLSTestDatabaseURL, envAllowCustomDatabaseURL, redactDSN(raw), envAllowCustomDatabaseURL)
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatalf("%s is not a parseable URL: %v (it must be a postgres URL, e.g. postgres://user@host:5432/db?sslmode=disable)", envRLSTestDatabaseURL, err)
+	}
+	if u.Scheme != "postgres" && u.Scheme != "postgresql" {
+		t.Fatalf("%s has scheme %q — a postgres URL is required (the GUC parameters below are attached to a URL, and a libpq keyword/value string cannot carry them)", envRLSTestDatabaseURL, u.Scheme)
+	}
+	if u.Host == "" || strings.Trim(u.Path, "/") == "" {
+		t.Fatalf("%s has no host and/or no database name: %s", envRLSTestDatabaseURL, redactDSN(raw))
+	}
+	return raw
+}
+
+// redactDSN strips the password from a DSN before it reaches a message.
+// A failure message is something people paste into a ticket, and the
+// point of the diagnostic is the host and database, never the secret.
+func redactDSN(dsn string) string {
+	u, err := url.Parse(dsn)
+	if err != nil {
+		return dsn
+	}
+	if u.User != nil {
+		if _, hasPassword := u.User.Password(); hasPassword {
+			u.User = url.UserPassword(u.User.Username(), "REDACTED")
+		}
+	}
+	return u.String()
+}
+
+// The two RLS GUCs the chain is applied under.
+//
+//   - app.current_tenant is uuid.Nil: a syntactically valid UUID that
+//     matches no tenant row, so it can never accidentally widen a scope.
+//   - app.is_b1_admin is true, so the census below and 000027's erasure
+//     see the whole table rather than one tenant's slice of it. It is
+//     safe to run the chain under it ONLY because the dedicated-venue
+//     precondition has already proven the database holds no rows; on a
+//     database with data, "true" would mean "erase all of it", which is
+//     precisely what the precondition exists to prevent.
+const (
+	rlsChainTenant  = "00000000-0000-0000-0000-000000000000"
+	rlsChainB1Admin = "true"
+)
+
+// rlsChainDSN returns venueDSN with both RLS GUCs preset as connection
+// parameters.
+//
+// ROUTE, and why (TKT-194 F3): the DSN query string. NOT `PGOPTIONS`.
+// pgdriver — the driver cmd/migrate registers as "pg" — has no
+// PGOPTIONS support at all (zero references in pgdriver@v1.2.18); it
+// parses a fixed set of known query parameters and hands the REST to
+// WithConnParams, which issues `SET <name> TO <value>` on every pooled
+// connection as the driver initialises it (pgdriver/driver.go:139-155).
+// PGOPTIONS is a *libpq* variable that pgx understands (pgconn maps it
+// to the "options" setting, pgconn/config.go:602), so it would work for
+// the pgx driver this file registers and would do nothing at all for the
+// production runner. Putting the GUCs in the query string is the one
+// route that survives either driver.
+//
+// For the pgx driver used here the parameters are not a post-connect SET
+// but STARTUP-packet runtime parameters (pgconn/config.go:434-437 routes
+// every unrecognised query parameter into RuntimeParams), so they are in
+// force on a connection before its first statement runs. rlsChainDSN does
+// not rely on that: 000014:23 aborts with 42704 if the GUCs are missing,
+// so a broken route fails the chain loudly instead of quietly erasing
+// nothing.
+func rlsChainDSN(t *testing.T, venueDSN string) string {
+	t.Helper()
+	u, err := url.Parse(venueDSN)
+	if err != nil {
+		t.Fatalf("resolve the venue DSN into a URL: %v (venue DSN: %s)", err, redactDSN(venueDSN))
+	}
+	q := u.Query()
+	q.Set("app.current_tenant", rlsChainTenant)
+	q.Set("app.is_b1_admin", rlsChainB1Admin)
+	u.RawQuery = q.Encode()
+	return u.String()
+}
 
 // openRLSTestDB opens the admin (unscoped) Bun handle and fails LOUDLY
-// when the dev DB is unreachable — never Skip.
+// when the test DB is unreachable — never Skip.
+//
+// The handle this returns carries NO GUC parameters. That is deliberate:
+// TestRLSSessionVariablesSetBeforeFn asserts that app.current_tenant is
+// empty again after a committed transaction, and a connection-scoped
+// preset on the test handle would make that assertion unfalsifiable. The
+// chain therefore runs on its own handle, opened and closed inside
+// applyRLSSchemaMigrations.
 func openRLSTestDB(t *testing.T, ctx context.Context) *bun.DB {
 	t.Helper()
-	sqldb, err := sql.Open("pgx", rlsItestDBURL)
+	dsn := rlsVenueDSN(t)
+	sqldb, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open test DB: %v", err)
 	}
 	db := bun.NewDB(sqldb, pgdialect.New())
 	t.Cleanup(func() { _ = db.Close() })
 	if err := db.PingContext(ctx); err != nil {
-		t.Fatalf("ping separate test DB (%s): %v — start it (Tilt `postgres` 5432 forward with `csprngtest` or `CREATE DATABASE csprngtest`) and re-run", rlsItestDBURL, err)
+		t.Fatalf("ping the named RLS test DB (%s): %v — provision it and re-run (the remediation block below has the CREATE ROLE / CREATE DATABASE pair, and the pair of env vars that name it)", redactDSN(dsn), err)
 	}
 
-	// RLS isolation tests require FORCE ROW LEVEL SECURITY (migration 000012_rls_force_rls).
-	// Without it, the table owner bypasses RLS and tests fail spuriously.
-	// Separate test DB (`csprngtest`) requires base schema + RLS migrations.
-	applyRLSSchemaMigrations(t, db, ctx)
+	// Build the venue: the committed chain, on a database the developer
+	// named and armed, with the two GUCs preset (F1-F4). Anything that
+	// goes wrong here is fatal and loud — there is no swallow and no skip
+	// in this helper.
+	applyRLSSchemaMigrations(t, ctx, dsn)
 
-	// Apply migration if missing and fail loudly if the schema is wrong.
-	ensureForceRLS(t, db, ctx)
+	// Now that the schema exists to be measured, check the posture the
+	// chain actually produced and refuse if RLS would be inert here.
+	ensureForceRLS(t, db, ctx, dsn)
 
 	return db
 }
@@ -106,7 +304,7 @@ const envAllowUnqualifiedVenue = "CSPRNG_ALLOW_RLS_UNQUALIFIED_VENUE"
 // guard measures rolname, rolsuper, rolbypassrls, relrowsecurity,
 // relforcerowsecurity and the table owner, so no hardcoded role string
 // can masquerade as a guard decision.
-func ensureForceRLS(t *testing.T, db *bun.DB, ctx context.Context) {
+func ensureForceRLS(t *testing.T, db *bun.DB, ctx context.Context, venueDSN string) {
 	t.Helper()
 	venue, err := CheckRLSVenue(ctx, db)
 	if err == nil {
@@ -115,7 +313,7 @@ func ensureForceRLS(t *testing.T, db *bun.DB, ctx context.Context) {
 	if !errors.Is(err, ErrRLSVenueUnqualified) {
 		// Shape 3: not a verdict about the venue at all, so there is
 		// nothing to argue about either.
-		t.Fatalf("cannot measure the RLS venue: %v\n%s", err, rlsVenueRemediation())
+		t.Fatalf("cannot measure the RLS venue: %v\n%s", err, rlsVenueRemediation(venueDSN))
 	}
 
 	reasons := venue.Reasons()
@@ -125,9 +323,10 @@ func ensureForceRLS(t *testing.T, db *bun.DB, ctx context.Context) {
 	msg := fmt.Sprintf(`RLS venue is not qualified for tenant isolation — refusing to run.
   guard error:  %v
   measured role: %q (rolsuper = %t, rolbypassrls = %t)
+  tableowner of public.memberships: %s
   measured reasons:
     - %s
-%s`, err, venue.Role, venue.Superuser, venue.BypassRLS, strings.Join(reasons, "\n    - "), rlsVenueRemediation())
+%s`, err, venue.Role, venue.Superuser, venue.BypassRLS, membershipsOwner(venue), strings.Join(reasons, "\n    - "), rlsVenueRemediation(venueDSN))
 
 	if os.Getenv(envAllowUnqualifiedVenue) == "1" {
 		// The AC's narrowed fallback: identical content, so the skip is
@@ -137,10 +336,28 @@ func ensureForceRLS(t *testing.T, db *bun.DB, ctx context.Context) {
 	t.Fatalf("%s", msg)
 }
 
+// membershipsOwner renders the MEASURED owner of public.memberships for the
+// refusal / skip message, which TKT-194's AC :230 requires be printed
+// alongside the offending rolname ("printed with the offending `rolname`
+// and the `tableowner` of `public.memberships`").
+//
+// The value is measured, not assumed: CheckRLSVenue already selects
+// pg_get_userbyid(c.relowner) for every protected table (the column its
+// ownership CONDITION rests on), and RLSVenue.Owners carries it. A table
+// that is absent from the catalog has no owner at all, and the message says
+// so rather than printing an empty string that reads like an unnamed role.
+func membershipsOwner(venue RLSVenue) string {
+	if owner, ok := venue.Owners[rlsTableMemberships]; ok && owner != "" {
+		return fmt.Sprintf("%q", owner)
+	}
+	return "(no row in the catalog — public.memberships does not exist here)"
+}
+
 // rlsVenueRemediation is the shared tail of the refusal and the skip: the
-// role a qualified venue needs, the DSN the lane runs on, and the one
-// opt-in that downgrades this to a skip. Printed by BOTH branches.
-func rlsVenueRemediation() string {
+// role a qualified venue needs, the DSN the lane actually ran on (which
+// may be a named override, not a default constant), and the one opt-in
+// that downgrades this to a skip. Printed by BOTH branches.
+func rlsVenueRemediation(venueDSN string) string {
 	return fmt.Sprintf(`  remediation:
     provision a LOGIN role that is NOSUPERUSER, NOBYPASSRLS and OWNS
     public.memberships / public.invitations / public.opaque_records with
@@ -148,12 +365,13 @@ func rlsVenueRemediation() string {
     chain as that role, and point this lane at it:
       CREATE ROLE csprngtest_app LOGIN NOSUPERUSER NOBYPASSRLS;
       CREATE DATABASE csprngtest OWNER csprngtest_app;
+      %s=%s %s=1
     current DSN: %s
     a stock superuser dev connection can never be a qualified venue:
     PostgreSQL never evaluates a policy for rolsuper / rolbypassrls, so a
     green run there is NO evidence of isolation. To run the rest of the
     package anyway, set %s=1 — that records an unresolved venue, it is
-    not a pass.`, rlsItestDBURL, envAllowUnqualifiedVenue)
+    not a pass.`, envRLSTestDatabaseURL, "postgres://<user>@<host>:5432/<db>?sslmode=disable", envAllowCustomDatabaseURL, redactDSN(venueDSN), envAllowUnqualifiedVenue)
 }
 
 // rlsTableName returns the table name for the RLS-protected table.
@@ -263,6 +481,55 @@ func cleanupUnscoped(t *testing.T, db *bun.DB, label, stmt string, args ...any) 
 	}
 }
 
+// seedTenantRows creates the public.tenants rows the three protected
+// tables' tenant_id foreign keys demand, and removes them afterwards.
+//
+// Why this exists at all: the committed chain adds
+// memberships_tenant_id_fk / invitations_tenant_id_fk /
+// opaque_records_tenant_id_fk, each REFERENCES tenants(id) ON DELETE
+// CASCADE and each NOT DEFERRABLE. The hand-written schema the tests used
+// to run against had no such FK, so no tenant row was ever needed and none
+// was ever created — every seed below would now fail with 23503 against a
+// venue built by the chain. There is no way to write the seeds around this
+// short of not inserting into protected tables at all.
+//
+// SCOPE: public.tenants is deliberately absent from ProtectedTables
+// (rls.go:133-153) — it carries no tenant_id of its own — so the unscoped
+// handle IS the scope of the row, exactly as for public.users and
+// public.b1_admins. The cleanup is a real DELETE that reports its errors,
+// not a silent one: these rows are what the protected-table rows hang
+// from, and a tenant row that outlived its test would be a row no later
+// run could account for.
+//
+// Call it BEFORE seeding the protected tables. t.Cleanup is LIFO, so the
+// tenant rows are removed LAST — after the tests' own tenant-scoped
+// DELETEs have run. That ordering is the point: the cascade is a backstop
+// for a failed assertion, never the mechanism, because the whole reason
+// the explicit cleanups exist is that a cleanup which cannot see its own
+// rows is a silent no-op (F5).
+func seedTenantRows(t *testing.T, db *bun.DB, tenantIDs ...uuid.UUID) {
+	t.Helper()
+	slug := hexSlug(t)
+	for _, id := range tenantIDs {
+		// `slug` is NOT NULL, UNIQUE and constrained to
+		// ^[a-z][a-z0-9-]{0,61}[a-z0-9]$|^[a-z]$ (000006), so it has to
+		// start with a letter and be unique per row; the per-tenant
+		// suffix is what makes the second tenant's slug distinct.
+		rowSlug := "rls-" + slug + "-" + id.String()[:8]
+		_, err := db.ExecContext(context.Background(),
+			`INSERT INTO public.tenants (id, subdomain, name, schema_name, slug) VALUES (?, ?, ?, ?, ?)`,
+			id, rowSlug+".example.test", "rls-test-"+id.String()[:8], "tenant_"+slug+"_"+id.String()[:8], rowSlug)
+		if err != nil {
+			t.Fatalf("seed tenant %s: %v", id, err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, id := range tenantIDs {
+			cleanupUnscoped(t, db, "tenants/"+id.String(), `DELETE FROM public.tenants WHERE id = ?`, id)
+		}
+	})
+}
+
 // ---------------------------------------------------------------------
 // Cross-tenant isolation: memberships
 // ---------------------------------------------------------------------
@@ -302,6 +569,10 @@ func TestRLSMembershipsTenantIsolation(t *testing.T) {
 	// match — which is why it is pinned rather than assumed.
 	b1Actor := uuid.New()
 
+	// The tenant rows the memberships tenant_id FK demands. Before the
+	// chain, this schema had no such FK and no test created one.
+	seedTenantRows(t, db, tenantA, tenantB)
+
 	// The CLOSED WORLD this test creates, pinned as a literal rather than
 	// inferred: exactly two membership rows, one per seeded user_id. Every
 	// per-scope enumeration is checked against it, so a negative can never
@@ -312,7 +583,15 @@ func TestRLSMembershipsTenantIsolation(t *testing.T) {
 	// issued INSIDE the tenant context it claims (F8) — the same wrapper
 	// production uses, so the seed is a legal write on a venue where RLS is
 	// enforced instead of a 42704 the assertions never survive.
-	const membershipInsert = `INSERT INTO public.memberships (user_id, tenant_id, role, granted_at, granted_by, revoked_at, revoked_by) VALUES (?, ?, 'org_admin', NOW(), NULL, NULL, NULL)`
+	//
+	// The role is a PREFIXED one ('b2.org_admin', not 'org_admin'): the
+	// chain's memberships_role_chk is a CHECK over the seven namespaced
+	// strings from internal/authz/matrix.go on a plain `text` column
+	// (000003:146-157) — not an enum type — so an unprefixed literal fails
+	// with 23514. The old hand-written schema had no CHECK at all, which is
+	// why the bare 'org_admin' used to be accepted and then stopped being a
+	// thing production accepts either.
+	const membershipInsert = `INSERT INTO public.memberships (user_id, tenant_id, role, granted_at, granted_by, revoked_at, revoked_by) VALUES (?, ?, 'b2.org_admin', NOW(), NULL, NULL, NULL)`
 	if err := execInScope(ctx, db, tenantA, false, membershipInsert, userA, tenantA); err != nil {
 		t.Fatalf("seed memberships in tenant %s scope: %v", tenantA, err)
 	}
@@ -440,15 +719,29 @@ func TestRLSInvitationsTenantIsolation(t *testing.T) {
 	// per seeded email, pinned rather than inferred.
 	const seededInvitations = 2
 
+	// The tenant rows the invitations tenant_id FK demands — see
+	// seedTenantRows. Called before the invitation seeds so its cleanup
+	// runs after them.
+	seedTenantRows(t, db, tenantA, tenantB)
+
 	// Seed invitations, one row per tenant, each write issued INSIDE the
 	// tenant context it claims (F8): an unscoped INSERT against a protected
 	// table raises 42704 on an enforced venue.
-	const invitationInsert = `INSERT INTO public.invitations (id, tenant_id, email, role, token, expires_at, created_by, created_at)
-		 VALUES (?, ?, ?, 'org_admin', ?, NOW() + INTERVAL '1 day', NULL, NOW())`
-	if err := execInScope(ctx, db, tenantA, false, invitationInsert, uuid.New(), tenantA, emailA, "token-a-"+slug); err != nil {
+	//
+	// email_lookup and encrypted_email are supplied because the chain sets
+	// both NOT NULL (000014:63 and 000014:74) — the blind-index pair the
+	// hand-written schema never had. NOTE this is tree-dependent: on a tree
+	// WITHOUT 000014 (HEAD's 26 tracked files plus 000014 untracked, see
+	// the ticket's §16.14 note) both columns are nullable and supplying
+	// them is merely redundant, not required. Supplying them is correct for
+	// both trees. The same applies to the role, which must be a prefixed
+	// name for invitations_role_chk (000003:300-311).
+	const invitationInsert = `INSERT INTO public.invitations (id, tenant_id, email, email_lookup, encrypted_email, role, token, expires_at, created_by, created_at)
+		 VALUES (?, ?, ?, ?, ?, 'b2.org_admin', ?, NOW() + INTERVAL '1 day', NULL, NOW())`
+	if err := execInScope(ctx, db, tenantA, false, invitationInsert, uuid.New(), tenantA, emailA, emailA, []byte(emailA), "token-a-"+slug); err != nil {
 		t.Fatalf("seed invitations in tenant %s scope: %v", tenantA, err)
 	}
-	if err := execInScope(ctx, db, tenantB, false, invitationInsert, uuid.New(), tenantB, emailB, "token-b-"+slug); err != nil {
+	if err := execInScope(ctx, db, tenantB, false, invitationInsert, uuid.New(), tenantB, emailB, emailB, []byte(emailB), "token-b-"+slug); err != nil {
 		t.Fatalf("seed invitations in tenant %s scope: %v", tenantB, err)
 	}
 	t.Cleanup(func() {
@@ -578,6 +871,13 @@ func TestRLSOpaqueRecordsTenantIsolationAndB1Exemption(t *testing.T) {
 	// is legal in tenant A's scope precisely because 000011:133 makes
 	// `tenant_id IS NULL` visible to every tenant, so the seed and the
 	// cleanup below run in a scope that can actually see that row.
+	//
+	// The two tenant-bound rows need the public.tenants rows their
+	// opaque_records_tenant_id_fk demands (ON DELETE CASCADE,
+	// NOT DEFERRABLE). The NULL-tenant row does not and never did — a NULL
+	// foreign key satisfies the constraint — which is why only the two
+	// tenant ids go to seedTenantRows.
+	seedTenantRows(t, db, tenantA, tenantB)
 	const opaqueInsert = `INSERT INTO public.opaque_records (sub, tenant_id, record, created_at, updated_at) VALUES (?, ?, ?, NOW(), NOW())`
 	if err := execInScope(ctx, db, tenantA, false, opaqueInsert, subA, tenantA, []byte("record-a")); err != nil {
 		t.Fatalf("seed opaque_records in tenant %s scope: %v", tenantA, err)
@@ -696,78 +996,707 @@ func TestRLSSessionVariablesSetBeforeFn(t *testing.T) {
 	}
 }
 
-// applyRLSSchemaMigrations applies migrations 000011 and 000012 to the
-// separate test DB (`csprngtest`) so isolation tests have the schema.
-func applyRLSSchemaMigrations(t *testing.T, db *bun.DB, ctx context.Context) {
+// ---------------------------------------------------------------------------
+// Venue construction: the committed migration chain, on a dedicated database
+// ---------------------------------------------------------------------------
+//
+// F1-F4. The previous helper hand-wrote a paraphrase of the base schema,
+// applied 000011 + 000012 by reading the files with os.ReadFile, and treated
+// any 42501 ownership error as "table exists, fine". Three defects followed
+// from that:
+//
+//	1. The schema under test was not the schema the repo ships. The
+//	   paraphrase had no CHECK constraints, no tenant FKs, no NOT NULL and
+//	   no blind indexes, so the seeds exercised constraints that production
+//	   does not have and missed constraints it does.
+//	2. Only two of the twenty-seven files were applied, so the venue's
+//	   RLS posture was 000011+000012 as applied to a foreign schema rather
+//	   than the chain's end state.
+//	3. The 42501 swallow made a divergence a silent no-op: an ownership
+//	   error read as success, so a chain that had NOT been applied looked
+//	   identical to one that had. That is how "the harness mutates the
+//	   database and then refuses" stayed invisible for as long as it did.
+//
+// The replacement applies the whole committed chain, in order, through the
+// same bun/migrate wiring cmd/migrate/migrate.go:74-141 uses, and fails
+// loudly on anything that is not a clean apply. There is no swallow and no
+// skip in this helper: a venue that cannot be built is a failure, and the
+// venue guard below is what turns an unqualified build into a refusal.
+
+const (
+	// rlsMigrationsDir is apps/core/migrations, relative to this package's
+	// directory — which `go test` makes the process working directory, so
+	// the path is anchored, not relative to wherever the developer ran the
+	// command from.
+	rlsMigrationsDir = "../../migrations"
+
+	// rlsChainMigrationsTable is the SAME ledger table the production
+	// runner uses (cmd/migrate/migrate.go:45). Reusing it is what makes
+	// the venue carry a real ledger rather than a parallel bookkeeping
+	// table that nothing else can read.
+	rlsChainMigrationsTable = "schema_migrations"
+
+	// rlsPoisonTable is the VENUE-POISON LATCH (TKT-194 fix round,
+	// Defect 1). It is a relation the MIGRATOR DOES NOT OWN: nothing in
+	// apps/core/migrations creates it, reads it or writes it, and the
+	// production runner cannot clear it by applying more migrations. Only
+	// this harness writes it, and only on a chain FAILURE.
+	//
+	// WHY A LATCH AND NOT A BETTER POSTCONDITION. Bun records a migration
+	// in schema_migrations BEFORE executing it (migrate/migrator.go; the
+	// markAppliedOnSuccess branch is opt-in and this call site does not
+	// set it), so a chain that dies at migration N leaves a ledger that
+	// claims N succeeded, forever. Any postcondition that consults the
+	// ledger is therefore reading the very thing carrying the lie — which
+	// is why the previous postcondition (Unapplied() empty AND
+	// ledgerRows == discovered == ledgerDistinct) certified a venue with
+	// a real gap in it. A latch in a relation the migrator does not own
+	// is not a differently-shaped version of that trust: the ledger
+	// cannot be used to clear it, and the production runner cannot either.
+	//
+	// SINGLETON BY CONSTRUCTION: `id boolean PRIMARY KEY DEFAULT true
+	// CHECK (id)` admits at most one row, so the table is a flag with a
+	// payload rather than a log. A log would be nicer to read and worse as
+	// a control: a log whose rows a reader can decide are stale is a log
+	// that can be argued with, and this latch must not be arguable.
+	rlsPoisonTable = "csprng_rls_venue_poison"
+)
+
+// chainLedgerTables are the relations this HARNESS owns, and therefore the
+// ONE thing the census below must ignore: the chain writes the first two,
+// and this harness writes the third on a failure. A venue the harness has
+// already built necessarily has rows in the first two, and a venue a
+// previous run poisoned necessarily has one row in the third, so counting
+// any of them would make the precondition refuse on exactly the venues it
+// exists to bless. The latch has its OWN precondition — checked first, and
+// out of band — so ignoring it here does not lose the signal.
+var chainLedgerTables = map[string]bool{
+	"public." + rlsChainMigrationsTable:            true,
+	"public." + rlsChainMigrationsTable + "_locks": true,
+	"public." + rlsPoisonTable:                     true,
+}
+
+// The census runs ONCE per process, not once per test. It answers "did this
+// database already hold data before this run touched it?", and that is a
+// question about the database, not about the test that happens to be first.
+// Re-running it per test would instead re-ask the question after each
+// test's own seeds and cleanups, so a single leaked row would cascade into
+// an unrelated venue failure and hide the leak that actually needs fixing.
+var (
+	chainVenueCensusOnce sync.Once
+	chainVenueCensusErr  error
+)
+
+func censusDedicatedChainVenue(ctx context.Context, db *bun.DB) error {
+	chainVenueCensusOnce.Do(func() { chainVenueCensusErr = censusNonEmptyTables(ctx, db) })
+	return chainVenueCensusErr
+}
+
+// censusCatalogSQL enumerates every ordinary table in the target database
+// outside PostgreSQL's own schemas. It is deliberately catalog-driven
+// rather than a hand-written table list: a list would have to be
+// re-derived every time a migration is added, and a list that fell behind
+// would be a guard that silently stopped protecting anything.
+const censusCatalogSQL = `SELECT n.nspname, c.relname
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE c.relkind IN ('r', 'p')
+  AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+  AND n.nspname NOT LIKE 'pg_toast%'
+  AND n.nspname NOT LIKE 'pg_temp_%'
+ORDER BY n.nspname, c.relname`
+
+// censusNonEmptyTables fails when the target database holds ANY user row.
+//
+// It has to, because the chain is destructive and the destructiveness is
+// not hypothetical. SIX of its steps cannot be rolled back (TKT-194 fix
+// round, Defect 4 — the earlier count of four omitted the two largest):
+//
+//	000004:84   UPDATE public.tenants ... rewrites EVERY tenants row
+//	000014:23   DELETE FROM public.opaque_records WHERE user_id IS NULL ...
+//	000014:28   ALTER TABLE public.users DROP COLUMN IF EXISTS email
+//	000021:44-88  NINE ALTER COLUMN ... TYPE UUID USING <col>::uuid
+//	              whole-table rewrites across tenant_template.*, whose own
+//	              migration comment (:30-33) says to take/restore-test a
+//	              backup and run the per-tenant preflight for each
+//	              non-empty tenant before running it
+//	000024:35   ALTER TABLE public.users DROP COLUMN IF EXISTS display_name
+//	000027:86   UPDATE public.opaque_records SET user_id = NULL ...
+//
+// so "apply the chain" to a database with data in it is not a schema
+// operation, it is data loss with a schema change attached. A developer
+// database has data in it by definition, which is exactly why "which DSN
+// did we get handed" is the wrong question to gate on — the previous
+// helper had no answer to that at all, and would have run 000027's
+// erasure against whatever it was pointed at.
+//
+// AND WHY THIS IS NOT THE DESTRUCTIVENESS GATE ANY MORE. A census over
+// "is it empty" is the wrong instrument for "is it mine": an EMPTY SHARED
+// database passes it, which is precisely how a QA run with no env override
+// rewrote a shared dev `csprngtest` (5 -> 16 public tables, users.email and
+// users.display_name dropped) while this precondition reported nothing at
+// all. The gate for that question is now upstream and structural — there
+// is no default venue, so a bare `go test` has nothing to point at (see
+// rlsVenueDSN). This census remains the SECOND gate, and its job is
+// narrower and still real: catching an operator who armed the override and
+// named a database that HOLDS DATA.
+//
+// SCOPE — why this census can actually see what the chain destroys. Every
+// destructive target is either not RLS-protected (users, tenants) or
+// carries a B1 bypass arm (opaque_records, 000011:130-135), so this
+// connection — which runs with app.is_b1_admin = true — sees all of their
+// rows. The two protected tables WITHOUT a B1 arm (memberships,
+// invitations) are not destructive targets anywhere in the chain, so there
+// is nothing behind them to miss. KNOWN LIMIT, stated rather than papered
+// over: a FUTURE destructive migration against memberships or invitations
+// would be invisible to this census, because no single tenant scope can
+// enumerate those tables. That migration would have to widen the census,
+// and migration-policy.md is where that obligation has to live.
+//
+// WHAT THIS DOES NOT PROTECT AGAINST: a concurrent writer that inserts
+// between the census and the chain (the window is milliseconds and the
+// lane is the only client in practice, but it is not zero); a destructive
+// step against an object outside the catalog enumeration above, such as a
+// database-level setting or a role grant; and schema-only damage to a
+// live database that happens to be empty at census time. It is a data
+// gate, not a sandbox.
+func censusNonEmptyTables(ctx context.Context, db *bun.DB) error {
+	rows, err := db.QueryContext(ctx, censusCatalogSQL)
+	if err != nil {
+		return fmt.Errorf("enumerate the target database's user tables: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	type relation struct{ schema, table string }
+	var rels []relation
+	for rows.Next() {
+		var r relation
+		if err := rows.Scan(&r.schema, &r.table); err != nil {
+			return fmt.Errorf("scan a catalog relation name: %w", err)
+		}
+		rels = append(rels, r)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read the target database's user tables: %w", err)
+	}
+
+	var nonEmpty []string
+	for _, r := range rels {
+		if chainLedgerTables[r.schema+"."+r.table] {
+			continue
+		}
+		// quoteIdent is the package's own double-quote quoting
+		// (setters.go:20). The only inputs are names just read out of
+		// pg_namespace / pg_class, and the embedded-quote doubling is what
+		// stops a catalog name from terminating the identifier.
+		stmt := `SELECT EXISTS (SELECT 1 FROM ` + quoteIdent(r.schema) + `.` + quoteIdent(r.table) + `)`
+		var any bool
+		if err := db.NewRaw(stmt).Scan(ctx, &any); err != nil {
+			return fmt.Errorf("census %s.%s: %w", r.schema, r.table, err)
+		}
+		if any {
+			nonEmpty = append(nonEmpty, r.schema+"."+r.table)
+		}
+	}
+
+	if len(nonEmpty) > 0 {
+		return fmt.Errorf(`dedicated-venue precondition FAILED: the target database already holds data, and the committed chain is destructive.
+  SIX of its steps are irreversible, and this list is the whole of them:
+    1. 000004:84   rewrite EVERY public.tenants row (UPDATE ... SET slug)
+    2. 000014:23   DELETE rows from public.opaque_records
+    3. 000014:28   DROP COLUMN public.users.email
+    4. 000021:44-88  NINE whole-table ALTER COLUMN ... TYPE UUID USING
+       <col>::uuid rewrites across tenant_template.* — 000021's own
+       comment (:30-33) says to take/restore-test a backup and run its
+       per-tenant preflight for each NON-EMPTY tenant first
+    5. 000024:35   DROP COLUMN public.users.display_name
+    6. 000027:86   NULL every public.opaque_records.user_id (the erasure)
+  non-empty user tables (%d of %d census rows checked, harness-owned relations excluded):
+    - %s
+  this looks like a working database. Point %s at a dedicated scratch
+  database that owns nothing, e.g.:
+    CREATE ROLE csprngtest_app LOGIN NOSUPERUSER NOBYPASSRLS;
+    CREATE DATABASE csprngtest OWNER csprngtest_app;
+  Nothing was applied.`, len(nonEmpty), len(rels), strings.Join(nonEmpty, "\n    - "), envRLSTestDatabaseURL)
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------------
+// Defect 1 — a 27/27 ledger must not certify a chain that never finished
+// ---------------------------------------------------------------------
+//
+// THE DEFECT, in the harness's own words. Bun's Migrator records a
+// migration in schema_migrations BEFORE executing it, so a chain that dies
+// at migration N leaves a ledger claiming N succeeded. The previous
+// postcondition — Migrate returned nil AND Unapplied() empty AND
+// ledgerRows == discovered == ledgerDistinct — therefore PASSES on a venue
+// with a real gap in it, and the isolation tests then run against a schema
+// missing production constraints. Two escapes follow, and both have to be
+// closed:
+//
+//	IN-PROCESS: the census memo returns its cached pass, tests 2..N re-enter
+//	            the helper, the ledger says N is applied, the chain resumes
+//	            past it.
+//	CROSS-PROCESS: a later `go test` starts clean and inherits the poisoned
+//	            ledger from the database.
+//
+// Two mechanisms, because they close different escapes, and NEITHER reads
+// the ledger:
+//
+//  1. rlsVenuePoison — a DURABLE LATCH in a relation the migrator does not
+//     own, written on a chain failure and read as a precondition before
+//     any DDL. It closes both escapes for ANY failure, including a
+//     data-only migration whose effect leaves no catalog trace.
+//  2. rlsVenueShape — a POSTCONDITION ON THE SHAPE the assertions rely on.
+//     It closes what the latch cannot see: a venue made partial by
+//     something OTHER than this harness's own failed run — the production
+//     `core migrate up` run by a developer against the same database, a
+//     hand-built schema, a chain another tool applied and stopped. The
+//     latch is provenance ("this harness failed here"); the shape check is
+//     evidence ("the objects the tests read are actually in the catalog").
+
+// rlsVenuePoison is the recorded latch row, or the zero value when the
+// venue carries no latch.
+type rlsVenuePoison struct {
+	FailedAt  time.Time
+	Migration string
+	Err       string
+	ChainDir  string
+	Latched   bool
+}
+
+// readVenuePoison returns the venue's poison latch, if it has one.
+//
+// The table is PROBED with to_regclass before it is read, rather than read
+// behind a `WHERE to_regclass(...) IS NOT NULL` guard, because a predicate
+// does not stop the planner from resolving the relation in the FROM clause:
+// a venue that has never failed has no such table, and the guarded form
+// turns the happy path into a 42P01 to swallow. Probing costs one extra
+// round trip on a venue that is by definition not doing anything, and it
+// costs no DDL — the latch must be cheap and quiet on the happy path or
+// the gate stops being one.
+func readVenuePoison(ctx context.Context, db *bun.DB) (rlsVenuePoison, error) {
+	var p rlsVenuePoison
+	var exists bool
+	if err := db.NewRaw(`SELECT to_regclass('public.`+rlsPoisonTable+`') IS NOT NULL`).Scan(ctx, &exists); err != nil {
+		return p, fmt.Errorf("probe for the venue-poison latch: %w", err)
+	}
+	if !exists {
+		return p, nil
+	}
+	var failedAt time.Time
+	err := db.NewRaw(`SELECT failed_at, migration, err, chain_dir FROM public.`+quoteIdent(rlsPoisonTable)+` WHERE id`).
+		Scan(ctx, &failedAt, &p.Migration, &p.Err, &p.ChainDir)
+	if errors.Is(err, sql.ErrNoRows) {
+		// The table exists but the flag was never set: not poisoned.
+		return p, nil
+	}
+	if err != nil {
+		return p, fmt.Errorf("read the venue-poison latch: %w", err)
+	}
+	p.FailedAt, p.Latched = failedAt, true
+	return p, nil
+}
+
+// recordVenuePoison writes the latch on a FRESH connection, because the
+// connection that just failed the chain is not a safe place to issue DDL
+// from: the migrator may have left it inside an aborted transaction, and a
+// latch written on a connection whose state is unknown is a latch that
+// might not be there. The venueDSN is the plain (GUC-free) DSN, so this
+// writes outside any tenant scope.
+//
+// The DDL is idempotent and single-row by construction (`id boolean PRIMARY
+// KEY DEFAULT true CHECK (id)`), so a second failure UPDATES the same row
+// rather than erroring on the primary key. Recording is BEST EFFORT and the
+// caller is told whether it worked: a venue whose role cannot CREATE would
+// otherwise turn a chain failure into a confusing DDL error, and silently
+// not recording would be the swallow this file exists to remove. The
+// failure mode of not recording is stated in the message the caller prints.
+func recordVenuePoison(ctx context.Context, venueDSN string, migration, chainDir string, cause error) error {
+	sqldb, err := sql.Open("pgx", venueDSN)
+	if err != nil {
+		return fmt.Errorf("open a connection to record the poison latch: %w", err)
+	}
+	defer func() { _ = sqldb.Close() }()
+	db := bun.NewDB(sqldb, pgdialect.New())
+	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS public.`+quoteIdent(rlsPoisonTable)+` (
+	id        boolean PRIMARY KEY DEFAULT true CHECK (id),
+	failed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+	migration TEXT NOT NULL,
+	err       TEXT NOT NULL,
+	chain_dir TEXT NOT NULL
+)`); err != nil {
+		return fmt.Errorf("create the poison latch table: %w", err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO public.`+quoteIdent(rlsPoisonTable)+` (id, migration, err, chain_dir)
+VALUES (true, ?, ?, ?)
+ON CONFLICT (id) DO UPDATE SET failed_at = now(), migration = EXCLUDED.migration, err = EXCLUDED.err, chain_dir = EXCLUDED.chain_dir`,
+		migration, cause.Error(), chainDir); err != nil {
+		return fmt.Errorf("write the poison latch row: %w", err)
+	}
+	return nil
+}
+
+// poisonLatchWritten is the tail of the run that JUST failed. It says what
+// has been done rather than what a previous run left, because at the moment
+// it prints the latch is a fact about the database and the remedy is
+// unchanged: neither is advisory.
+const poisonLatchWritten = `  recorded: this run has written a poison latch to public.%s, and the next
+  run — in this process or a fresh one — will refuse on it BEFORE applying
+  anything. The remedy is to DROP the database and create a new one:
+    DROP DATABASE <the database in the DSN above>;`
+
+// poisonLatched is what every LATER run gets, whether it is test 2 in the
+// same process or the next `go test` invocation. It is the same advice as
+// before, but the refusal is now mechanical rather than something the
+// reader has to remember.
+const poisonLatched = `  this venue is PARTIAL: a previous run failed applying the committed
+  chain and left a poison latch in public.%s. The latch lives in a relation
+  the migration runner does not own, so neither more migrations nor a
+  ledger re-read can clear it, and it is checked BEFORE any statement runs —
+  so this refusal cannot be reasoned away by "just run it again".
+  the remedy is to DROP the database and create a new one:
+    DROP DATABASE <the database in the DSN above>;`
+
+// rlsVenueShape is the CATALOG-SHAPE POSTCONDITION: the objects the three
+// isolation tests and their seeds actually read, each paired with the
+// migration that creates it. Every expression must be TRUE at the end of a
+// clean chain and FALSE when that migration has not run.
+//
+// WHY THIS IS INDEPENDENT OF THE LEDGER, precisely. A ledger row is a
+// migrator's record of INTENT — written before the migration executes, so
+// it cannot distinguish "ran" from "was about to run". Every expression
+// below reads pg_constraint / information_schema.columns instead: the
+// EFFECT of the migration on the catalog. Those are different facts about
+// the world, produced by a different component, and a component that has
+// failed or never run cannot forge them. This is not "a differently-shaped
+// version of the same trust" — there is no ledger read anywhere in it.
+//
+// SCOPE, and where its limits are. These are the facts the assertions
+// DEPEND ON, not a re-derivation of the whole chain: the seeds insert into
+// these columns and the assertions count rows filtered by these keys, so a
+// missing one either fails the seed loudly (42703/23502) or lets a
+// negative pass for the wrong reason. The RLS posture itself is NOT here —
+// it is measured separately and already is, by ensureForceRLS ->
+// CheckRLSVenue (relrowsecurity + relforcerowsecurity on all three tables),
+// which covers 000011 and 000012. And this cannot see a DATA-ONLY
+// migration's effect (000027's erasure leaves no catalog trace); that gap
+// is covered by the latch, which records the FAILURE of any migration
+// whether its effect is schema or data. Neither mechanism alone is
+// sufficient; together they are.
+//
+// MAINTENANCE OBLIGATION: a new migration that adds a column, constraint or
+// table this file's seeds or assertions rely on owes a line here, and a new
+// destructive migration owes a line in censusNonEmptyTables' list. The
+// previous defect of the same family — a hand-written DDL paraphrase that
+// drifted from the chain — is what this list replaces, and a list is only
+// better than a paraphrase if it is honestly declared to be a dependency
+// list.
+var rlsVenueShape = []struct {
+	label string
+	expr  string
+}{
+	{
+		"public.memberships has memberships_role_chk (000003:146) — the seed's 'b2.org_admin' literal is only accepted by this CHECK",
+		`EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'memberships_role_chk')`,
+	},
+	{
+		"public.memberships has memberships_tenant_id_fk (000003:205) — the tenant rows the seed creates exist to satisfy it",
+		`EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'memberships_tenant_id_fk')`,
+	},
+	{
+		"public.invitations has invitations_tenant_id_fk (000003:325)",
+		`EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'invitations_tenant_id_fk')`,
+	},
+	{
+		"public.opaque_records has opaque_records_tenant_id_fk (000005:112)",
+		`EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'opaque_records_tenant_id_fk')`,
+	},
+	{
+		"public.users.email is GONE (000014:28 dropped it) — a venue still carrying it has not run 000014",
+		`NOT EXISTS (SELECT 1 FROM information_schema.columns
+		  WHERE table_schema='public' AND table_name='users' AND column_name='email')`,
+	},
+	{
+		"public.users.display_name is GONE (000024:35 dropped it)",
+		`NOT EXISTS (SELECT 1 FROM information_schema.columns
+		  WHERE table_schema='public' AND table_name='users' AND column_name='display_name')`,
+	},
+	{
+		"public.users.email_lookup is NOT NULL (000014:41) — the blind-index pair the users seed supplies",
+		`EXISTS (SELECT 1 FROM information_schema.columns
+		  WHERE table_schema='public' AND table_name='users' AND column_name='email_lookup' AND is_nullable='NO')`,
+	},
+	{
+		"public.users.encrypted_email is NOT NULL (000014:52)",
+		`EXISTS (SELECT 1 FROM information_schema.columns
+		  WHERE table_schema='public' AND table_name='users' AND column_name='encrypted_email' AND is_nullable='NO')`,
+	},
+	{
+		"public.invitations.email_lookup is NOT NULL (000014:63) — the invitation seed supplies it and would fail 23502 without it",
+		`EXISTS (SELECT 1 FROM information_schema.columns
+		  WHERE table_schema='public' AND table_name='invitations' AND column_name='email_lookup' AND is_nullable='NO')`,
+	},
+	{
+		"public.invitations.encrypted_email is NOT NULL (000014:74)",
+		`EXISTS (SELECT 1 FROM information_schema.columns
+		  WHERE table_schema='public' AND table_name='invitations' AND column_name='encrypted_email' AND is_nullable='NO')`,
+	},
+	{
+		"public.opaque_records has updated_at (000005:61) — the opaque seed writes it, and its absence was F1",
+		`EXISTS (SELECT 1 FROM information_schema.columns
+		  WHERE table_schema='public' AND table_name='opaque_records' AND column_name='updated_at')`,
+	},
+	{
+		"tenant_template.providers.id is uuid (000021:54-55) — a late-chain sentinel, so a gap in the 000021 type rewrites is caught too",
+		`EXISTS (SELECT 1 FROM information_schema.columns
+		  WHERE table_schema='tenant_template' AND table_name='providers' AND column_name='id' AND data_type='uuid')`,
+	},
+}
+
+// assertVenueShape reads the catalog and reports every shape fact the
+// assertions rely on that is FALSE, all of them at once (naming only the
+// first failure would send an operator round this loop once per attempt).
+//
+// It is NOT memoised, deliberately and against the grain of the census
+// memo above. The census answers a question about the database as it was
+// before this run touched it, so caching it is right; this answers a
+// question about the database as it is NOW, and the whole point is that a
+// later process — or a later test in this one — must re-read it. A memo
+// here is precisely the in-process escape this closes.
+func assertVenueShape(ctx context.Context, db *bun.DB) error {
+	selects := make([]string, len(rlsVenueShape))
+	// absent[i] is read from a concrete []bool, not recovered by a type
+	// assertion out of []any. An assertion that could fail would fail
+	// SILENTLY here — the loop would append nothing and this would return
+	// nil, i.e. a shape check that stops checking and reads as a pass
+	// without ever having looked. A postcondition that can green itself by
+	// a wrong type is the same defect this whole check exists to close.
+	absent := make([]bool, len(rlsVenueShape))
+	dest := make([]any, len(rlsVenueShape))
+	for i, req := range rlsVenueShape {
+		selects[i] = "NOT (" + req.expr + ") AS missing_" + fmt.Sprint(i)
+		dest[i] = &absent[i]
+	}
+	stmt := `SELECT ` + strings.Join(selects, ", ")
+	if err := db.NewRaw(stmt).Scan(ctx, dest...); err != nil {
+		return fmt.Errorf("read the venue's catalog shape: %w", err)
+	}
+	// Each expression is `NOT (… )`, so a TRUE here means the shape fact
+	// is ABSENT.
+	var missing []string
+	for i, isAbsent := range absent {
+		if isAbsent {
+			missing = append(missing, rlsVenueShape[i].label)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return fmt.Errorf(`the migration chain reported success but the CATALOG does not carry the schema the tests read.
+  %d of %d measured shape facts are false:
+    - %s
+  these are read from pg_constraint / information_schema.columns — the
+  EFFECT of the migrations, not the ledger's record of intent. Bun marks a
+  migration applied BEFORE running it, so a chain that died at migration N
+  leaves a ledger claiming N succeeded; a ledger that says 27/27 therefore
+  proves nothing about what exists. Something built this database to less
+  than the committed chain (a failed run, a hand-built schema, or a
+  production "core migrate up" that stopped part way). Rebuild it:
+    DROP DATABASE <the database in the DSN above>;`, len(missing), len(rlsVenueShape), strings.Join(missing, "\n    - "))
+}
+
+// applyRLSSchemaMigrations builds the venue: it applies the whole committed
+// chain, in order, through the production bun/migrate wiring.
+//
+// Failure handling is loud by construction, and MECHANICAL rather than
+// advisory. Bun's Migrator records a migration in the ledger BEFORE running
+// it (migrate/migrator.go, the `markAppliedOnSuccess` branch is opt-in and
+// this call site does not set it), so a chain that stops half way leaves a
+// ledger claiming the failed migration succeeded. This helper therefore
+// does not retry, does not reset the ledger and does not pretend a partial
+// venue is usable; on a failure it WRITES A POISON LATCH (see
+// rlsVenuePoison) so that the next run — in this process or a fresh one —
+// refuses before it applies anything, and on success it checks the catalog
+// SHAPE (see rlsVenueShape) so that a venue somebody else left partial is
+// caught even if this harness never failed on it.
+func applyRLSSchemaMigrations(t *testing.T, ctx context.Context, venueDSN string) {
 	t.Helper()
-	// Separate test DB (`csprngtest`) applies RLS migrations only; base
-	// schema must be initialized separately (e.g., `createdb` + base
-	// migrations) before isolation tests run. The DB is separate from
-	// the live dev DB (`csprng`).
-	// RLS migrations only (separate test DB `csprngtest`); base schema
-	// (memberships, invitations, opaque_records, users, tenants,
-	// b1_admins) is created manually below so isolation tests work
-	// without depending on the live dev DB (`csprng`).
-	for _, sqlStmt := range []string{
-		`CREATE TABLE IF NOT EXISTS public.memberships (
-			user_id UUID NOT NULL, tenant_id UUID NOT NULL, role TEXT NOT NULL,
-			granted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), granted_by UUID,
-			revoked_at TIMESTAMPTZ, revoked_by UUID,
-			PRIMARY KEY (user_id, tenant_id, role))`,
-		`CREATE INDEX IF NOT EXISTS memberships_user_idx ON public.memberships (user_id)`,
-		`CREATE INDEX IF NOT EXISTS memberships_tenant_role_idx ON public.memberships (tenant_id, role)`,
-		`CREATE TABLE IF NOT EXISTS public.invitations (
-			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-			tenant_id UUID NOT NULL, email TEXT NOT NULL,
-			role TEXT NOT NULL, token TEXT NOT NULL UNIQUE,
-			expires_at TIMESTAMPTZ NOT NULL, created_by UUID,
-			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`,
-		`CREATE INDEX IF NOT EXISTS invitations_tenant_idx ON public.invitations (tenant_id)`,
-		`CREATE TABLE IF NOT EXISTS public.opaque_records (
-			sub TEXT PRIMARY KEY, tenant_id UUID, record BYTEA,
-			user_id UUID, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`,
-		`CREATE TABLE IF NOT EXISTS public.users (
-			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-			email_lookup TEXT NOT NULL,
-			encrypted_email BYTEA NOT NULL,
-			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`,
-		`CREATE TABLE IF NOT EXISTS public.b1_admins (
-			user_id UUID PRIMARY KEY, granted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-			granted_by UUID, revoked_at TIMESTAMPTZ, revoked_by UUID)`,
-	} {
-		_, err := db.ExecContext(ctx, sqlStmt)
-		if err != nil {
-			// Separate test DB (`csprngtest`) may contain tables owned by
-			// the live DB superuser (`csprng`); ownership errors (`42501`)
-			// are treated as no-ops (table exists with correct schema) rather
-			// than fatal failures — the isolation skip handles the superuser
-			// bypass evidence separately.
-			if !strings.Contains(err.Error(), "must be owner of table") && !strings.Contains(err.Error(), "42501") {
-				t.Fatalf("create base schema table: %v (sql: %s)", err, sqlStmt)
-			}
-		}
+
+	// The chain runs on its own handle, opened from the GUC-carrying DSN,
+	// so the handle this file's assertions run on keeps its post-commit
+	// GUC-reversion properties intact.
+	chainDSN := rlsChainDSN(t, venueDSN)
+	sqldb, err := sql.Open("pgx", chainDSN)
+	if err != nil {
+		t.Fatalf("open the chain connection: %v", err)
 	}
-	// Apply RLS migrations to separate test DB.
-	migrations := []string{
-		"../../migrations/000011_rls_enforcement.up.sql",
-		"../../migrations/000012_rls_force_rls.up.sql",
+	defer func() { _ = sqldb.Close() }()
+	chainDB := bun.NewDB(sqldb, pgdialect.New())
+	if err := chainDB.PingContext(ctx); err != nil {
+		t.Fatalf("ping the chain connection (%s): %v", redactDSN(chainDSN), err)
 	}
-	for _, path := range migrations {
-		sqlBytes, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("read migration %s: %v", path, err)
+
+	// VENUE-POISON PRECONDITION — first, before the census, before any DDL
+	// and before any data step, and NOT memoised. This is the cross-process
+	// half of the Defect-1 closure: a venue a previous run poisoned fails
+	// here, and it fails here on every subsequent test and every subsequent
+	// process, because the signal lives in the database rather than in the
+	// ledger or in this process's memory.
+	poison, err := readVenuePoison(ctx, chainDB)
+	if err != nil {
+		t.Fatalf("cannot measure whether this venue was previously poisoned: %v", err)
+	}
+	if poison.Latched {
+		t.Fatalf(`refusing to run against a POISONED venue, and nothing was applied.
+  the latch says: migration %q failed at %s with: %s
+  chain directory at the time: %s
+%s`, poison.Migration, poison.FailedAt.UTC().Format(time.RFC3339), poison.Err, poison.ChainDir,
+			fmt.Sprintf(poisonLatched, rlsPoisonTable))
+	}
+
+	// The GUC route is observable, not assumed. This checks the ROUTE
+	// (the parameters reached a connection) rather than proving the
+	// invariant for every pooled connection — but the invariant does not
+	// rest on this check: 000014:23 aborts with 42704 when the GUCs are
+	// missing, so a route that silently stopped working fails the chain
+	// instead of quietly applying it wrong.
+	var gotTenant, gotB1 string
+	if err := chainDB.NewRaw(`SELECT coalesce(current_setting('app.current_tenant', true), ''), coalesce(current_setting('app.is_b1_admin', true), '')`).
+		Scan(ctx, &gotTenant, &gotB1); err != nil {
+		t.Fatalf("read the preset RLS GUCs back from the chain connection: %v", err)
+	}
+	if gotTenant != rlsChainTenant || gotB1 != rlsChainB1Admin {
+		t.Fatalf(`the chain connection does not carry the preset RLS GUCs.
+  app.current_tenant = %q, want %q
+  app.is_b1_admin    = %q, want %q
+  DSN used: %s
+  the chain DELETEs from FORCE-RLS-protected public.opaque_records (000014:23)
+  and would abort with 42704 without them.`, gotTenant, rlsChainTenant, gotB1, rlsChainB1Admin, redactDSN(chainDSN))
+	}
+
+	// DEDICATED-VENUE PRECONDITION — before any DDL, before any data step.
+	if err := censusDedicatedChainVenue(ctx, chainDB); err != nil {
+		t.Fatalf("%v", err)
+	}
+
+	// The committed chain, in order, through the production wiring.
+	abs, err := filepath.Abs(rlsMigrationsDir)
+	if err != nil {
+		t.Fatalf("resolve the migrations directory %q: %v", rlsMigrationsDir, err)
+	}
+	if info, err := os.Stat(abs); err != nil || !info.IsDir() {
+		t.Fatalf("migrations directory %s (%s) is not readable as a directory: %v — this helper applies the COMMITTED chain, so a missing directory is a failure and never a reason to fall back to a hand-written schema", rlsMigrationsDir, abs, err)
+	}
+	ms := migrate.NewMigrations(migrate.WithMigrationsDirectory(abs))
+	if err := ms.Discover(os.DirFS(abs)); err != nil {
+		t.Fatalf("discover the committed chain in %s: %v", abs, err)
+	}
+	discovered := len(ms.Sorted())
+	if discovered == 0 {
+		t.Fatalf("the committed chain in %s is EMPTY — an empty chain would leave the venue with no tables at all, and the venue guard would then refuse on a missing-table measurement that has nothing to do with RLS", abs)
+	}
+
+	m := migrate.NewMigrator(chainDB, ms,
+		migrate.WithTableName(rlsChainMigrationsTable),
+		migrate.WithLocksTableName(rlsChainMigrationsTable+"_locks"),
+	)
+	if err := m.Init(ctx); err != nil {
+		t.Fatalf("init the migration ledger: %v", err)
+	}
+
+	group, err := m.Migrate(ctx)
+	if err != nil {
+		// No swallow, no 42501 allowance: a chain that does not apply
+		// cleanly is a failure with a name on it, and Bun already prefixes
+		// the error with the migration that failed.
+		//
+		// The latch. This is the point where the venue becomes unusable,
+		// and the whole of the Defect-1 fix is that this is now recorded
+		// SOMEWHERE THE MIGRATOR DOES NOT OWN, so that the next run — in
+		// this process (tests 2..N) or a brand-new one — refuses before it
+		// applies anything. Bun's own error text is accurate and is kept:
+		// the failure names the migration and says the venue is partial.
+		// What was missing was the mechanism that makes the advice
+		// binding, and this is it.
+		//
+		// group.Migrations is set to migrations[:i+1] BEFORE the migration
+		// runs (migrator.go:221), so on a failure its last element IS the
+		// migration that died. If the failure came earlier (validate,
+		// MarkApplied) the group is shorter, and the name is reported as
+		// unknown rather than guessed at.
+		failedName := "(unnamed — the failure preceded the migration itself)"
+		if n := len(group.Migrations); n > 0 {
+			failedName = group.Migrations[n-1].Name
 		}
-		_, err = db.ExecContext(ctx, string(sqlBytes))
-		if err != nil {
-			// Separate test DB (`csprngtest`) may have tables owned by
-			// live DB superuser (`csprng`); ownership errors (`42501`)
-			// are treated as no-ops (table exists, RLS policies apply
-			// in production with non-superuser role).
-			if !strings.Contains(err.Error(), "must be owner of relation") && !strings.Contains(err.Error(), "42501") {
-				t.Fatalf("apply migration %s: %v", path, err)
-			}
+		latched := recordVenuePoison(ctx, venueDSN, failedName, abs, err) == nil
+		latchNote := fmt.Sprintf(poisonLatchWritten, rlsPoisonTable)
+		if !latched {
+			// Stated rather than swallowed: if the latch could not be
+			// written, the only thing still stopping the next run is this
+			// message, and the reader is entitled to know that.
+			latchNote = fmt.Sprintf(`  the poison latch could NOT be written (see the error above), so nothing mechanical
+  will stop a later run from resuming past %q on this venue's poisoned
+  ledger. Treat the advisory as the only guard: DROP this database before
+  running anything else against it.`, failedName)
 		}
+		t.Fatalf(`apply the committed migration chain from %s: %v
+
+  this venue is now PARTIAL and must not be re-run or reused. Bun records a
+  migration in the ledger BEFORE executing it, so the ledger already claims
+  the migration above succeeded; a second run would report a clean apply of
+  everything after it and leave the gap permanently unapplied. The remedy is
+  to DROP this database and create a new one:
+    DROP DATABASE <the database in the DSN above>;
+  A 42501 here means this handle is not the owner of the objects the chain
+  touches — provision the venue so the connecting role OWNS the database,
+  the way the remediation block in the refusal message says.
+%s`, abs, err, latchNote)
+	}
+	if n := len(group.Migrations); n > 0 {
+		t.Logf("applied %d migration(s) from the committed chain (%s ... %s)", n, ms.Sorted()[0].Name, ms.Sorted()[n-1].Name)
+	}
+
+	// POSTCONDITION 1 of 2 — the LEDGER, which is necessary and not
+	// sufficient. "Nothing pending" alone would NOT prove the chain
+	// applied: because Bun marks a migration applied before running it, a
+	// failed migration reads as applied forever. The pair — Migrate
+	// returned nil AND the ledger holds one distinct row per discovered
+	// file — proves the migrator is DONE. It proves nothing about what
+	// exists, which is what postcondition 2 is for.
+	status, err := m.MigrationsWithStatus(ctx)
+	if err != nil {
+		t.Fatalf("read the migration ledger after applying the chain: %v", err)
+	}
+	if pending := status.Unapplied(); len(pending) > 0 {
+		names := make([]string, 0, len(pending))
+		for _, p := range pending {
+			names = append(names, p.Name)
+		}
+		t.Fatalf("the migration chain reported success but %d migration(s) are still pending: %s", len(pending), strings.Join(names, ", "))
+	}
+	var ledgerRows, ledgerDistinct int
+	if err := chainDB.NewRaw(`SELECT count(*), count(DISTINCT name) FROM public.`+quoteIdent(rlsChainMigrationsTable)).
+		Scan(ctx, &ledgerRows, &ledgerDistinct); err != nil {
+		t.Fatalf("count the migration ledger: %v", err)
+	}
+	if ledgerRows != discovered || ledgerDistinct != discovered {
+		t.Fatalf("migration ledger holds %d rows / %d distinct names but the chain directory has %d *.up.sql files — the venue does not carry the committed chain and nothing below it can be read as isolation evidence", ledgerRows, ledgerDistinct, discovered)
+	}
+
+	// POSTCONDITION 2 of 2 — the CATALOG SHAPE, which is the one that
+	// certifies. Postcondition 1 asks the migrator whether it thinks it is
+	// finished; postcondition 2 asks PostgreSQL whether the objects the
+	// assertions read are actually there. On a venue whose ledger was
+	// poisoned by an earlier failed run, 27/27 is exactly what a broken
+	// venue reports, and this is the check that refuses it.
+	//
+	// NOT memoised, and that is the in-process half of the Defect-1
+	// closure: the census memo above caches a pre-run fact, this re-reads
+	// a present-tense fact, and a present-tense fact that is cached is a
+	// present-tense fact a poisoned venue gets to assert.
+	if err := assertVenueShape(ctx, chainDB); err != nil {
+		t.Fatalf("%v", err)
 	}
 }
