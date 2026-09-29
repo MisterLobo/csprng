@@ -1,12 +1,24 @@
-# SMART Booking — Architecture & Spec (design only)
+# SMART booking architecture
 
-- **Date:** 2026-09-30
-- **Purpose:** define direct consumer→provider booking via ref codes —
-  what it is, how it resolves, and what security posture it must hold —
-  so a future build lane can implement without re-deciding the shape.
-- **Audience:** product/design (funnel + UX), the booking-saga and
-  provider-console build lanes (entry contract they must honor),
-  security reviewers (uniform-404, limiter, tenant-scoping claims).
+## Purpose
+
+This doc defines direct consumer→provider booking via ref codes — what
+it is, how a code resolves into a booking context, and what security
+posture the flow must hold — so a future build lane implements without
+re-deciding the shape. It builds on (not repeats) the ADR-007 booking
+engine, the availability query service, and the TKT-125 PII rules. It
+is design-only: no implementation, no schemas-as-final.
+
+## Audience
+
+- **architect**: owns the entry-contract invariant (resolve-then-saga,
+  no new booking logic) and routes the build to tickets.
+- **security**: reviews the uniform-404 posture, limiter wiring, tenant
+  scoping, and audit shape.
+- **backend-lead**: enforces the resolve endpoint contract, saga reuse,
+  and audit-log shape on every server-side step.
+- **frontend-lead**: owns the resolve UX (type/link/QR) and the
+  pre-scoped slot-picker entry.
 - **Scope:** consumer discovery → booking, accelerated via ref codes
 
 ## 1. Concept
