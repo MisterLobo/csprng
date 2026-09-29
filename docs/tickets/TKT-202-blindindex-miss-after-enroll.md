@@ -131,10 +131,14 @@ rewritten accordingly; the trace's write-side and read-side findings stand.
 | 2026-09-30 | **The derivation is scoped to the TENANT-LOCAL sub shape ONLY (neither email-shaped nor canonical UUID). The first implementation gated on `!EmailShapedSub` and was REJECTED BY AN EXISTING PIN mid-implementation.** | Three shapes reach this door and only one is classifiable BEFORE the read: an email (ambiguous — a C-side identity and a B1 operator are both reached by an email, and resolving which is exactly what the blind-index arm does), a canonical UUID (the shared regime's operator subject, anchor-keyed, legitimately channel-less), and neither (a 43-char base64url tenant-local login identifier). Deriving for emails **strands every B1 operator login**: `TestChanneledRequestNeverTakesTheBlindIndexPath` failed on the first attempt with *"a channel-less switched read must still take the blind-index path"*, because that arm is the ONLY thing serving a B1 subject's shared `tenant_id IS NULL` row after the S3b demotion. A pin earning its keep by failing is the system working, not the fix being almost right — and the alternative (amending the pin) would have deleted the guard that keeps operators loginable. The narrowed gate also keeps `getRecordBlindIndex` live, so no shared-regime arm is orphaned. | **Deriving for email-shaped subs** (rejected: measured — it broke the B1 operator population, and no ordering of the fix avoids that, because the ambiguity is irreducible pre-read). **Amending `TestChanneledRequestNeverTakesTheBlindIndexPath` to accept the new routing** (rejected: that pin is the sole guard that B1 email login keeps working; amending the test to fit the code here is the "gate rewritten to pass" class this repo's AC discipline exists to prevent). **Deriving for canonical UUIDs** (rejected: they are the shared regime's operator shape, anchor-keyed by design — giving one a tenant channel would be the cross-regime confusion ADR-025:111 bans). **Reaching for `uuid.Parse` in the wrapper to detect the UUID shape** (rejected: it also accepts the 32-char unhyphenated, brace-wrapped and `urn:uuid:` forms that no Core path mints, which would silently widen the operator set — hence `CanonicalUUIDSub` is exported from `sub_shape.go` so the canonical-form rule stays in one place). |
 | 2026-09-30 | **AC 2's paste-bar is IMPRECISE and is CORRECTED; the AC is checked on the corrected bar, with the original's verbatim failure recorded.** | The bar demands `rg 'deps\.Records\|deps\.Members\|OpaqueRecordStore\.PutRecord' enrollment.go` exit 1, but it exits 0: its single hit is the doc comment at `enrollment.go:48` (`dual-authority class :111 bans. \`deps.Records\` / \`deps.Members\``). The invariant the bar is protecting — that the C-side ceremony consults no shared write dependency — **does hold**: a comment-stripped re-run exits 1 with zero code hits, and the dual-read pin suite is green. Both results are pasted in Verification. The bar is wrong, not the code, and it is recorded that way rather than quietly reinterpreted: a pass bar that reads red while its invariant holds trains a reviewer to ignore the red, which is the same defect the sibling drift detector had. | **Checking AC 2 on the original bar's exit code** (rejected: exit 0 would assert a shared write was reintroduced, which is false — the honest report is "the bar is imprecise", not "the invariant holds"). **Silently reinterpreting the bar as comment-stripped** (rejected by this ticket's own precedent: the 2026-09-28 AC-8 row requires old and new text to be quoted so a gate change is auditable). **Leaving AC 2 unchecked over a defective bar** (rejected: the invariant is genuinely proven by a second, sound measurement; refusing to check it would overstate the defect). |
 | 2026-09-30 | **This ticket is NOT the fix for the reported login failure, and the ticket now says so in Risks rather than letting a green AC imply otherwise.** | Found while implementing, and it outranks this ticket's scope: the ceremony mints a fresh 43-char login identifier (`enrollment.go:1252`) and this ticket makes the read able to serve it — but `PutRecordResponse` is `message PutRecordResponse {}` (zero fields, `opaque.proto:182`), so the value **cannot leave Core even in principle**, and the web client presents an email, a different key space. Measured live: `tenant_ggez.ident` has one row (`sub=OYW2NcKSoQmra0Q5jGuQDaAPjUKe3HEg456FksJSLj8`), `public.opaque_records` is **0 rows**, and `public.memberships` is **0 rows** — the latter being what the JWT-mint leg (`auth_grpc.go:135`, still channel-less) reads. So this slice is correct and necessary, and the reported symptom persists without a CONTRACT change (proto + Signal + gateway + web) plus the mint-leg derivation. Recorded as a blocking follow-up instead of being absorbed here: absorbing a cross-service protocol change into a bugfix scoped to one wrapper would give one ticket two surfaces, two review paths, and the "two owners for one landed file" capture class the 2026-09-30 rescope row above was written to avoid. | **Absorbing the loginID delivery contract into this ticket** (rejected: cross-service proto+Signal+gateway+web in a one-wrapper bugfix; also needs the security DRI, since it changes what a credential's public identifier is). **Extending the derivation to the `ExchangeAssertion` mint leg here** (rejected as scope: the same helper would fix it, but `auth_grpc.go` is a different call site in a different lane, and taking it unilaterally is the same two-owners defect). **Closing this ticket as "fixed"** (rejected: AC 4 is undischarged, no venue proof was run, and the symptom is not demonstrably gone — closing would launder a hermetic green into a user-facing claim). |
+| 2026-09-30 | **RESCOPE, SECOND PASS — the blocker recorded above is DISCHARGED and the delivery it called for is REJECTED. The fix is server-side email→tenant resolution, not handing the tenant-local identifier to the browser.** | The earlier row assumed the login identifier had to cross the wire because nothing could map an email to it. It can, and ADR-025 says it should: `:47` fixes the C-side start point as *"email + tenant context, no global lookup"*, so the client presenting an email is the DESIGN, not a defect. The OPAQUE ceremony is what makes server-side re-keying legitimate rather than a break — the KSF is password-only on both sides, so `sub` was only ever a record-lookup key and was never bound into the credential. The resolution is therefore email --HMAC--> anchor `public.users.id` --`DeriveTenantUserID`--> tenant user id --> `tenant_{slug}.ident`: the anchor is read for ROUTING only, the verifier comes from the tenant's own table, the stored anchor↔tenant link still does not exist, and "no global lookup" holds because the verifier is never fetched globally. Confirmed against live data: `DeriveTenantUserID` over the five live `public.users` rows yields exactly one hit on the stored `tenant_ggez.ident.user_id` (`132cf9a6-…`, from anchor `5e538235-…`). | **Adding a field to `PutRecordResponse` and delivering the tenant-local identifier** (rejected: contradicts ADR-025:47's stated start point, puts a credential-shaped per-tenant secret on the wire and in browser storage, and needs the security DRI — all to solve a problem the server solves alone). **Storing an email→tenant map to bridge the gap** (rejected: that is exactly the cross-tenant correlator TKT-141 S1 refuses and ADR-025:75 forbids on the anchor). **Plaintext-email lookup instead of the blind index** (rejected: defeats the `CSPRNG_PII_READ_SWITCH` cutover; the HMAC is the whole point of the anchor's `email_lookup`). |
+| 2026-09-30 | **BOTH legs are now in scope, because fixing only the first produces a login that fetches the credential correctly and is then denied at the mint — indistinguishable from the original failure.** | Leg 2 (`ExchangeAssertion`) never carried a channel, so `DeriveTenancy` fell to `deriveTenancyForUID` and read `public.memberships`, which holds no C-side row (0 rows on the live venue). It now derives the same channel from the same single-app slug the enrollment wiring resolves `putrecord` with, so read and write agree by construction rather than by two configurations happening to coincide. This forced the resolution to move AFTER assertion validation, because the sub-shape rule needs the assertion's SUBJECT and an envelope cannot be classified from its bytes. Doing so exposed a latent bug: `MintForAssertion` resolved the identity TWICE, the second read keyed on the subject — so an email subject resolved for tenancy and then failed the re-read, meaning the mint could never have succeeded for this population even with a channel. One resolution now serves both. | **Leaving leg 2 to the gateway/Signal lanes** (rejected: those lanes deliver the transport; they cannot fix the server reading the wrong table, and the defect is Core-internal). **Threading a channel from the client for leg 2 instead of deriving it** (rejected: same pre-auth ambiguity as leg 1 — a client has no tenant to name — so it would fail identically). |
+| 2026-09-30 | **The email falls through to the operator arm ONLY on a DERIVED-channel miss, never on a presented one — and that asymmetry is the reason the demotion pins still hold.** | An email is ambiguous before the read: C-side identity or B1 operator. So it resolves in the tenant first, and a miss falls through to the blind-index arm, which positively establishes B1 and serves only a `tenant_id IS NULL` row. The two arms serve disjoint populations, so at most one can produce a serve and neither can become a second authority for a credential. The fall-through is confined to the DERIVED case because a peer that named its own tenant is authoritative and its miss is final — which is what `TestChanneledRequestNeverTakesTheBlindIndexPath` pins, and it still passes unmodified. | **Never falling through** (rejected: strands every B1/operator email login, since an operator has no tenant identity and would be refused — the exact regression the first implementation attempt caused). **Falling through on a presented-channel miss too** (rejected: that makes a channeled read consult shared rows, which is both the cross-regime confusion and the dual-authority class ADR-025:111/:35 ban). |
+| 2026-09-30 | **Two S3b demotion pins are SUPERSEDED, not retired: `Found == false` for a C-side email is replaced by an assertion on the SOURCE.** | Both pins asserted a C-side email is not found, which was a PROXY for "this verifier is not served from `public.opaque_records`". Post-fix the subject IS served — from `tenant_{slug}.ident` — so the proxy is false while the invariant is intact. Replaced with the stronger form: the serve succeeds AND the shared table's `user_id` seam counter is asserted UNCHANGED across it. The old pin could only show the shared row was found and then gated; the new one shows the shared store is never opened for a C-side subject even with a resolvable tenant-bound row sitting in it. The operator control in both pins is retained, so the two populations still demonstrably diverge. | **Deleting the two pins** (rejected: they are the demotion's only guard; removing them because they went red is how a demotion silently reverses). **Weakening them to "bytes may differ"** (rejected: byte-identity cannot discriminate the source here — the fixture writes the same bytes to both tables — so a bytes-based check would pass while the shared table served the request). **Keeping `Found == false` and calling the fix a regression** (rejected: the whole point of TKT-202 is that a C-side login now succeeds from its own tenant; the refusal was the bug). |
 
 ## Acceptance criteria
 
-- [x] **Server-derived channel makes login-time getrecord find what putrecord enrolled — TWICE.** Hermetic test: enroll one email-sub consumer → `putrecord enrolled`, then login-path `getrecord` (no channel presented, server derives from `AppSlug`) returns `found` with byte-identical verifier, then a SECOND identical `found` (durability, not first-read luck); channel-less blind-index for the same non-B1 sub stays `found=false`/dummy; ambiguous-derivation case fails closed (proven by a two-tenant fixture where the slug is unset). Pass bar: `go test ./internal/authz/ -run 'TestEnrolledConsumerServerDerivedChannelGetRecordFinds' -count=1` → PASS (test name illustrative — actual ID recorded in Verification). **Landed as `TestGetRecordServerDerivedChannelFindsEnrolledVerifier` + 4 siblings in `apps/core/internal/server/enrollment_wiring_channel_test.go`; see Verification for the amendment narrowing this AC to the tenant-local sub shape.**
+- [x] **An enrolled C-side EMAIL logs in end to end — verifier read AND JWT mint, with no channel presented on either call.** Server-side resolution (email → HMAC → anchor → `DeriveTenantUserID` → `tenant_{slug}.ident`), so no protocol or client change. The client presents only what it can obtain: an email, and `tenant_id` empty as the gateway and Signal actually send it. Durability asserted by reading the verifier twice; the shared store's `user_id` seam asserted unopened across both reads; an unenrolled email asserted to miss on BOTH legs; a B1 operator asserted still served from the shared arm. Pass bar: `go test ./internal/server/ -run TestEnrolledCsideEmailLogsInEndToEnd -count=1` → PASS. **Superseded wording (the box was previously scoped to a server-derived channel on the read leg only):** Hermetic test: enroll one email-sub consumer → `putrecord enrolled`, then login-path `getrecord` (no channel presented, server derives from `AppSlug`) returns `found` with byte-identical verifier, then a SECOND identical `found` (durability, not first-read luck); channel-less blind-index for the same non-B1 sub stays `found=false`/dummy; ambiguous-derivation case fails closed (proven by a two-tenant fixture where the slug is unset). Pass bar: `go test ./internal/authz/ -run 'TestEnrolledConsumerServerDerivedChannelGetRecordFinds' -count=1` → PASS (test name illustrative — actual ID recorded in Verification). **Landed as `TestGetRecordServerDerivedChannelFindsEnrolledVerifier` + 4 siblings in `apps/core/internal/server/enrollment_wiring_channel_test.go`; see Verification for the amendment narrowing this AC to the tenant-local sub shape.**
 - [x] **No shared write reintroduced.** Pass bar: `rg 'deps\.Records|deps\.Members|OpaqueRecordStore\.PutRecord' apps/core/internal/authz/enrollment.go` → zero hits (exit 1), pasted. **The paste-bar as written is IMPRECISE and its result is recorded verbatim in Verification: it exits 0, because its one hit is the doc comment at `enrollment.go:48`, not a code reference. The invariant itself holds — see the comment-stripped re-run in Verification. Bar corrected in the 2026-09-30 decision row; the AC is checked on the corrected bar, not the original one.**
 - [x] **B1 arm intact + demotion pins green.** Pass bar: existing `regime_negative_pin_test.go` suite + B1 getrecord pins → all PASS, pasted; pre-demotion-restore mutation → FAIL (proves the gate, not the test).
 - [ ] **Order assumption discharged.** Pass bar: the three log timestamps + request IDs pasted in Verification showing miss AFTER enrolled (or this ticket closed as unproven). **NOT MET — no log access this pass; the box stays unchecked and no AC above is allowed to stand as venue evidence because of it.**
@@ -142,10 +146,89 @@ rewritten accordingly; the trace's write-side and read-side findings stand.
 
 ## Verification
 
-Executed 2026-09-30, hermetic (every seam in-memory), Go 1.x toolchain,
-`apps/core` module. **No live-venue login proof was run** — see the
-follow-up below, which is why this ticket does NOT claim the reported
-symptom is fixed end to end.
+Two passes on 2026-09-30. **Pass 1** (commit `b7961f4`) landed the
+channel derivation for the tenant-local sub shape and is superseded on the
+read path by pass 2. **Pass 2** (commit `922c54b`) is the fix that makes
+the reported login work; everything below is pass 2 unless marked.
+
+**AC 1 — the reported flow, end to end, with client-obtainable inputs only:**
+
+```
+--- PASS: TestEnrolledCsideEmailLogsInEndToEnd (0.00s)
+--- PASS: TestGetRecordServerDerivedChannelFindsEnrolledVerifier (0.00s)
+--- PASS: TestGetRecordServerDerivedChannelNeverFailsOpenOnEmailSub (0.00s)
+--- PASS: TestGetRecordEmailShapedSubStaysOnTheBlindIndexArm (0.00s)
+--- PASS: TestGetRecordServerDerivedChannelFailsClosedWithoutSlug (0.00s)
+    --- PASS: .../slug_unset (0.00s)
+    --- PASS: .../slug_resolves_to_no_tenant (0.00s)
+--- PASS: TestGetRecordPresentedChannelStillWins (0.00s)
+```
+
+`TestEnrolledCsideEmailLogsInEndToEnd` walks the browser's own path:
+`PutRecord(email, verifier)` → `GetRecord(email)` served with
+byte-identical bytes → `ExchangeAssertion(email)` minting for
+`bd2e8624-…`-style tenant with role `c.consumer`. It then asserts the
+negatives that keep the positives honest: an unenrolled email misses on
+BOTH legs, and the second leg's denial is `Unauthenticated` (the generic
+one) rather than `Unavailable`, which would read as an outage.
+
+Deliberately NOT used in that test: the tenant-local login identifier.
+The store-read helper reaches for it, which proves the store is readable;
+it does not prove a person can log in. A browser holds an email, so the
+test holds an email.
+
+**LIVE VENUE — the resolution was checked against the real dev data.**
+`DeriveTenantUserID` was run over all five live `public.users` rows
+against the live `ggez` channel, and compared to the `user_id` the real
+ceremony wrote:
+
+```
+live stored tenant user_id = 132cf9a6-6062-5046-bda1-a4c1e5269411
+  anchor 5e538235-000b-4f69-945a-a4da99e7fcea -> 132cf9a6-6062-5046-bda1-a4c1e5269411  match=true
+  (the other four anchors -> non-matching ids)
+MATCH — the live enrolled identity IS reachable via anchor+derivation
+```
+
+Exactly one anchor derives it, and that anchor carries a populated
+`email_lookup`, with `tenant_ggez.memberships` holding the active
+`c.consumer` grant. So on the dev venue, typing that email now resolves to
+the tenant that holds the verifier. (Run as a temporary in-package test so
+the unexported namespace constant was the real one; the file was deleted
+after the run and is not part of the commit.)
+
+**AC 2 — invariant holds; the ticket's original bar is imprecise.** Verbatim:
+
+```
+$ rg 'deps\.Records|deps\.Members|OpaqueRecordStore\.PutRecord' apps/core/internal/authz/enrollment.go
+48://     dual-authority class :111 bans. `deps.Records` / `deps.Members`
+rg exit=0        <-- the original AC demanded exit 1
+
+$ sed 's://.*::' apps/core/internal/authz/enrollment.go | rg -n 'deps\.Records|deps\.Members|OpaqueRecordStore\.PutRecord'
+code-only rg exit=1   <-- zero CODE hits; invariant holds
+```
+
+**AC 3 — pins green, including the two demotion pins this pass
+superseded (asserted by source now, not by refusal) and the presented-
+channel pin that had to survive untouched:**
+
+```
+--- PASS: TestChanneledRequestNeverTakesTheBlindIndexPath (0.00s)
+--- PASS: TestPIIGetRecordSwitchedRefusesDemotedCSide (0.00s)
+--- PASS: TestPIIGetRecordCSideIsServedFromNeitherFlagState (0.00s)
+--- PASS: TestGetRecordChannelLessIsUnchanged (0.00s)
+--- PASS: TestChanneledReadMissIndistinguishable (0.00s)
+ok  github.com/csprng/core/internal/authz
+```
+
+**Gates:** `go build ./...` clean, `go vet ./...` clean. `go test ./...`
+is green in every package except `internal/db`, whose four RLS tests fail
+on `CSPRNG_RLS_TEST_DATABASE_URL` being unset (they refuse rather than
+skip, by design). **Confirmed pre-existing** by stashing this pass's
+changes and re-running: byte-identical failure list on a clean baseline.
+
+**Not proven here:** a live browser login through gateway → Signal → Core.
+See Risks — the two proofs above (real data, real flow) have not been
+joined by a live run.
 
 **AC 1 — landed, 5/5 new tests PASS:**
 
@@ -204,4 +287,5 @@ a clean baseline.**
 - Pepper/key mismatch is log-indistinguishable from scope miss; guarded by the anchor-exists fact, dischargeable by direct `LookupUserIDByBlindIndex(tag)` SELECT (read-only) if doubt returns.
 - TKT-192 DRI may rule "absorb into S3b" — then THIS ticket closes as duplicate-by-absorption with the SHA pointer, not as fixed here. That is a legitimate close path, recorded not assumed.
 - Live-venue login proof needs a provisioned tenant + network path (prereq, undeclared until a lane schedules it); hermetic proof gates the code, venue proof gates the symptom.
-- **BLOCKING FOLLOW-UP, found while implementing (2026-09-30) — this ticket does NOT make login work end to end, and must not be reported as if it does.** The ceremony mints a fresh 43-char tenant-local login identifier (`enrollment.go:1252` → `tenant_{slug}.ident.sub`) and the login read is now able to serve it — but nothing ever hands that value to the client. `PutRecordResponse` is `message PutRecordResponse {}` (`proto/csprng/signal/v1/opaque.proto:182`), zero fields, so the value cannot leave Core even in principle; the web client presents an email instead, which is a different key space. Measured on the live dev venue: `tenant_ggez.ident` holds one row, `sub=OYW2NcKSoQmra0Q5jGuQDaAPjUKe3HEg456FksJSLj8`, while `public.opaque_records` is **0 rows**. So delivery is a CONTRACT change (proto field + Signal + gateway + web), owned by no lane, and it is the real root blocker. Until it lands, this ticket's fix is correct and necessary but the reported symptom persists. The second leg — the JWT mint on `ExchangeAssertion` (`auth_grpc.go:135`) — is likewise still channel-less and reads `public.memberships`, which is **0 rows** on the same venue; the same derivation would fix it, but that call site is outside this ticket's stated scope and is recorded as follow-up rather than taken unilaterally.
+- **SUPERSEDED 2026-09-30 (second pass) — the "blocking follow-up" recorded above is DISCHARGED, and by the opposite decision to the one it assumed.** It assumed the login identifier had to be delivered to the client, making this a cross-service protocol change. That is **rejected**: ADR-025:47 states the C-side login start point as *"email + tenant context, no global lookup"*, so the client is *supposed* to present an email. The resolution belongs on the server, and the OPAQUE ceremony makes it legitimate — the KSF is password-only on both sides (`startOpaqueLogin(password)`), so `sub` was always just a record-lookup key and never an input bound into the credential. `PutRecordResponse` stays empty; no proto, Signal, gateway or web change. See the 2026-09-30 rows below and commit `922c54b`.
+- **STILL OPEN, and outside this ticket:** no end-to-end proof through the real gateway → Signal → Core gRPC path. The live derivation check (Verification) proves the *resolution* against real data, and the hermetic test proves the *flow*, but the two have not been joined by a live run. A browser login against the dev venue is the remaining proof, and it needs the running services plus an `OPENBAO_TOKEN` — which also depends on the in-flight `apps/signal/src/token.rs` edit, where `from_signal_assertion()` currently returns `None` unconditionally (another lane's uncommitted work, not this ticket's to absorb).
