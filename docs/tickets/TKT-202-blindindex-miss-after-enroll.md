@@ -11,10 +11,12 @@
 ## Goal
 
 A consumer enrolled via `putrecord` (tenant `bd2e8624`, role `c.consumer`) is
-findable by the blind-index `getrecord` for the same sub fingerprint — today
-it dummy-misses (`not-found`, `tenant unknown`), so OPAQUE login cannot
-continue and login fails generically. Fix the read/write scope split without
-reintroducing a shared write.
+findable by a login-time `getrecord` for the same sub fingerprint. The
+channel-scoped reader EXISTS (landed `8ff87b9`, TKT-192 set A) — but the
+login flow takes the channel-less blind-index arm (no channel presented),
+which post-demotion serves B1 only, so the read dummy-misses. Close the
+delivery gap — get a channel to the read (client threading or server-side
+derivation fallback) — without reintroducing a shared write.
 
 ## Background / context
 
@@ -69,19 +71,35 @@ landed. Sub-form/pepper mismatch REJECTED as primary (both sides pin
 INTERIM-vs-Transit confusion REJECTED (INTERIM at `wiring.go:423` is the
 mTLS peer rule, orthogonal to the PII switch).
 
+CORRECTION 2026-09-30 (supersedes the DIVERGENCE paragraph's "has not
+landed" by addition — that paragraph stands as the trace's record): the
+channel-scoped reader HAS landed (`8ff87b9`, TKT-192 set A —
+`GetTenantVerifier(ctx, ch, loginID)` on Bun + in-memory repos,
+`ResolveRecord` branching on `TenantChannelFrom` first, zero shared-store
+contact on the channeled path, 246-line test). The miss happens because
+the login flow never presents a channel (gateway `tenantId ?? ''`, Signal
+explicit empty), so execution takes the channel-less blind-index arm —
+which is CORRECT to dummy-miss post-demotion. The defect is at the call
+site (no channel delivered), not in the store layer. Fix surface below
+rewritten accordingly; the trace's write-side and read-side findings stand.
+
 ## Scope
 
 - In scope:
-  - Channel-scoped C-side verifier read in authz core (`records.go` +
-    Bun `TenantVerifierReader`; tenancy via the channel path, never the
-    shared store on this branch).
-  - Retire-or-gate the shared blind-index arm for non-B1
-    (`pii.go:218-251`); B1/operator arm (`:227-237`) intact.
+  - Server-side channel-derivation fallback for the enrollment `GetRecord`
+    path: when the request carries no channel, derive it from the
+    server-known `AppSlug` (enrollment already resolves `ggez` → tenant
+    UUID at putrecord time) and take the channeled read — never the
+    shared store. (If derivation is ever ambiguous: fail closed, never
+    guess across tenants.)
   - Hermetic regression test: enroll → `putrecord enrolled` AND
-    channel-scoped `getrecord found` with identical bytes; channel-less
-    blind-index stays dummy (demotion pin).
+    login-path `getrecord found` TWICE with identical bytes (repeat
+    reads prove durability); channel-less blind-index stays dummy
+    (demotion pin).
   - Mutation guards per ACs below.
 - Out of scope / non-goals (handoffs with owners, never ACs):
+  - The channel-scoped reader itself — DONE, TKT-192 `8ff87b9` (credited,
+    not re-done).
   - Gateway `tenantId`/metadata threading → gateway lane (TKT-129 lane).
   - Signal `records.rs` channel seam → Signal lane (TKT-191:317).
   - RLS policies → TKT-129 (untouched). Migrations/models → none.
@@ -89,12 +107,15 @@ mTLS peer rule, orthogonal to the PII switch).
 
 ## Plan
 
-1. (Authz core) Land the channel-scoped C-side verifier read per the
-   `records.go:471-489` design; never touch the shared store on this branch.
-2. (Authz core) Retire or fail-closed-gate the shared blind-index arm for
-   non-B1; keep the B1 arm byte-identical in behavior.
+1. (Authz core) Derive the channel server-side on the enrollment
+   `GetRecord` path when the request carries none (from server-known
+   `AppSlug`, the same resolution putrecord uses); take the channeled
+   `GetTenantVerifier` read. Ambiguity fails closed, never
+   cross-tenant. Never touch the shared store on this branch.
+2. (Authz core) Keep the demoted blind-index arm as-is (B1-only is
+   correct); NO shared fallback for non-B1, NO shared write.
 3. (Handoff) Gateway + Signal thread the channel login needs (their lanes,
-   their commits; core change is step 1 only).
+   their commits; makes the fallback redundant over time, never blocked on).
 4. (Prove) Hermetic regression + mutation guards per ACs (stub
    `BlindIndexer`, `CSPRNG_PII_READ_SWITCH=1`; model on
    `enrollment_pii_test.go` + `regime_negative_pin_test.go:797/799`).
@@ -106,10 +127,11 @@ mTLS peer rule, orthogonal to the PII switch).
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-09-30 | Blind-index getrecord miss after c.consumer enroll is the S3b scope split, not a tag/sub-form bug: Enroll writes the verifier tenant-side only (tenant.ident, no public.opaque_records — enrollment.go:43-50 + tenant_identity_bun.go:676-684) while ResolveRecordBlindIndex reads the shared table and its demoted gate serves B1 only (pii.go:200/218-247), so a bd2e8624 c.consumer necessarily dummy-misses; sub-form/pepper mismatch rejected as primary because both sides pin NormalizeEmail (enrollment.go:1057/1087-1089, pii.go:174) and the anchor exists — owner TKT-192 (S3b read+demotion) with TKT-193-p2 negatives, TKT-141 parent. | Demotion-by-design (write moved in S2, read demoted in S3b, channel read not yet landed) over tag-mismatch (would predict anchor-miss, contradicted) or INTERIM/Transit confusion (INTERIM is the peer rule wiring.go:423, orthogonal to the PII switch). | Reintroducing a shared write or a shared fallback (rejected: dual-authority ADR-025:111; re-blinds the demotion). |
+| 2026-09-30 | RESCOPE (supersedes the above row's "channel read not yet landed" by addition — that row stands): the channel-scoped reader HAS landed (`8ff87b9` — `GetTenantVerifier`, channeled branch with zero shared contact, 246-line test). The miss is call-site arm selection: login presents no channel, so execution takes the channel-less blind-index arm, which is correct to dummy-miss. This ticket now owns ONLY the delivery gap — server-side channel derivation fallback on the enrollment GetRecord path (+ regression test) — with client threading as handoff and the reader credited to TKT-192, not re-done. | Reader-verified at `bun_repo.go:166-179`, `membership.go:423-439`, `records.go:356/407`, commit message `8ff87b9`; call-site evidence is the two miss lines (no channel in either) against the landed branch condition (`TenantChannelFrom` first). Leaving the reader out of scope avoids two owners for one landed file — the capture class TKT-194's coordination ACs exist to prevent. | Re-scoping to client threading (rejected: gateway/Signal files belong to other lanes with their own dirty state); re-scoping to retire-the-blind-index-arm (rejected: the arm is CORRECT post-demotion — B1-only serve is the design, and TKT-193-p2 pins it); closing as duplicate-of-192 (rejected: 192 owns the reader, nothing owns the server-side fallback). |
 
 ## Acceptance criteria
 
-- [ ] **Channel-scoped getrecord finds what putrecord enrolled — TWICE.** Hermetic test: enroll one email-sub consumer → `putrecord enrolled` AND channel-scoped `getrecord found` with byte-identical verifier for that fingerprint, then a SECOND identical `getrecord found` (repeat reads prove durability, not first-read luck — e.g. uncommitted-read-your-writes vs committed); channel-less blind-index `getrecord` for the same non-B1 sub stays `found=false`/dummy. Pass bar: `go test ./internal/authz/ -run 'TestEnrolledConsumerChannelScopedGetRecordFinds' -count=1` → PASS (test name illustrative — actual ID recorded in Verification).
+- [ ] **Server-derived channel makes login-time getrecord find what putrecord enrolled — TWICE.** Hermetic test: enroll one email-sub consumer → `putrecord enrolled`, then login-path `getrecord` (no channel presented, server derives from `AppSlug`) returns `found` with byte-identical verifier, then a SECOND identical `found` (durability, not first-read luck); channel-less blind-index for the same non-B1 sub stays `found=false`/dummy; ambiguous-derivation case fails closed (proven by a two-tenant fixture where the slug is unset). Pass bar: `go test ./internal/authz/ -run 'TestEnrolledConsumerServerDerivedChannelGetRecordFinds' -count=1` → PASS (test name illustrative — actual ID recorded in Verification).
 - [ ] **No shared write reintroduced.** Pass bar: `rg 'deps\.Records|deps\.Members|OpaqueRecordStore\.PutRecord' apps/core/internal/authz/enrollment.go` → zero hits (exit 1), pasted.
 - [ ] **B1 arm intact + demotion pins green.** Pass bar: existing `regime_negative_pin_test.go` suite + B1 getrecord pins → all PASS, pasted; pre-demotion-restore mutation → FAIL (proves the gate, not the test).
 - [ ] **Order assumption discharged.** Pass bar: the three log timestamps + request IDs pasted in Verification showing miss AFTER enrolled (or this ticket closed as unproven).
