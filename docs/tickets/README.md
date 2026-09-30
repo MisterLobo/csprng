@@ -211,9 +211,9 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-194](TKT-194-rls-tenant-isolation-red.md)           | Restore RLS tenant isolation on the three protected tables                     | bugfix   | database, backend, security      | in-progress |
 | [TKT-195](TKT-195-head-does-not-build.md)                | HEAD does not build — committed code references uncommitted code               | bugfix   | devops, backend, process         | in-progress |
 | [TKT-196](TKT-196-dev-db-non-superuser-role.md)          | Dev PostgreSQL role — a non-superuser app role, declared and durable           | feature  | database, devops, security       | open        |
-| [TKT-197](TKT-197-migration-chain-fresh-build-defect.md)   | Migration chain cannot build fresh — `public.tenant_template` three-part names | bugfix   | database, devops, backend        | in-progress |
-| [TKT-198](TKT-198-qdrant-neo4j-evaluation.md)             | Evaluate Qdrant + Neo4j for semantic and graph stores                          | research | research, architecture, database | done        |
-| [TKT-199](TKT-199-in-cluster-ci-runner.md)                 | In-cluster CI runner — a k8s Job + CronJob that runs the repo's gates          | feature  | devops, security, process        | open        |
-| [TKT-200](TKT-200-gateway-grpc-code-preservation-red.md)   | Gateway gRPC backend-down published as UNKNOWN, not UNAVAILABLE                | bugfix   | backend                          | in-progress |
+| [TKT-197](TKT-197-migration-chain-fresh-build-defect.md) | Migration chain cannot build fresh — `public.tenant_template` three-part names | bugfix   | database, devops, backend        | in-progress |
+| [TKT-198](TKT-198-qdrant-neo4j-evaluation.md)            | Evaluate Qdrant + Neo4j for semantic and graph stores                          | research | research, architecture, database | done        |
+| [TKT-199](TKT-199-in-cluster-ci-runner.md)               | In-cluster CI runner — a k8s Job + CronJob that runs the repo's gates          | feature  | devops, security, process        | open        |
+| [TKT-200](TKT-200-gateway-grpc-code-preservation-red.md) | Gateway gRPC backend-down published as UNKNOWN, not UNAVAILABLE                | bugfix   | backend                          | in-progress |
 |[TKT-201](TKT-201-gateway-enroll-route-missing-at-head.md)| Gateway `/api/v1/auth/enroll` is pinned by a contract test, served by nothing  | bugfix   | backend, testing, security       | open        |
 | [TKT-202](TKT-202-blindindex-miss-after-enroll.md)       | Blind-index GetRecord misses just-enrolled c.consumer (S3b scope split)        | bugfix   | backend, security, auth          | in-progress |
