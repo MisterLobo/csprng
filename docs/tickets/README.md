@@ -68,7 +68,7 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-060](TKT-060-ai-http-grpc-server.md)                | AI HTTP+gRPC server                                                            | feature  | architecture, backend            | done        |
 | [TKT-061](TKT-061-ops-http-grpc-server.md)               | Ops HTTP+gRPC server                                                           | feature  | architecture, backend            | done        |
 | [TKT-062](TKT-062-ai-grpc-server-coverage.md)            | AI server grpc_server.py coverage improvement                                  | patch    | backend, testing                 | open        |
-| [TKT-070](TKT-070-OPAUTH-full-layer.md)                  | Full OPAQUE Auth Layer End-to-End                                              | feature  | backend, security, frontend      | in-progress |
+| [TKT-070](TKT-070-OPAUTH-full-layer.md)                  | Full OPAQUE Auth Layer End-to-End                                              | feature  | backend, security, frontend      | done        |
 | [TKT-071](TKT-071-tilt-down-data-survival.md)            | Tilt-down data survival — PVCs out of Tilt management                          | bugfix   | devops, database, backend        | in-progress |
 | [TKT-072](TKT-072-openbao-init-once.md)                  | OpenBao init-once — persistent raft + init/unseal ceremony                     | feature  | devops, security, backend        | in-progress |
 | [TKT-073](TKT-073-production-openbao-deployment.md)      | Production OpenBao deployment — CMD override for prod mode                     | feature  | devops, production, openbao      | done        |
@@ -146,7 +146,7 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-136](TKT-136-openbao-pvc-shrink.md)                 | Fix openbao-data PVC shrink forbidden error (align manifest to live 10Gi)      | bugfix   | devops                           | done        |
 | [TKT-137](TKT-137-temporal-namespace-idempotent.md)      | Make temporal-namespace-setup Job idempotent and re-runnable                   | bugfix   | devops                           | done        |
 | [TKT-138](TKT-138-transit-assertion-key.md)              | Core-owned Transit assertion key; Signal fetches on demand                     | feature  | backend, security                | in-progress |
-| [TKT-139](TKT-139-switch-plaintext-legacy.md)            | Switch plaintext legacy fields to blind indexes                                | patch    | backend, security                | done        |
+| [TKT-139](TKT-139-switch-plaintext-legacy.md)            | Switch plaintext legacy fields to blind indexes                                | bugfix   | backend, security                | done        |
 | [TKT-140](TKT-140-resilience-all-runtimes.md)            | Resilience layer — all runtimes                                                | feature  | backend, devops, architecture    | draft       |
 | [TKT-141](TKT-141-tenant-isolated-identity.md)           | Tenant-isolated identity — enroll per tenant, no shared users                  | feature  | architecture, security, backend  | in-progress |
 | [TKT-142](TKT-142-availability-schema-reconciliation.md) | Availability schema reconciliation (blocks vs JSONB vs overrides)              | feature  | database, backend, design        | done        |
@@ -215,5 +215,5 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-198](TKT-198-qdrant-neo4j-evaluation.md)            | Evaluate Qdrant + Neo4j for semantic and graph stores                          | research | research, architecture, database | done        |
 | [TKT-199](TKT-199-in-cluster-ci-runner.md)               | In-cluster CI runner — a k8s Job + CronJob that runs the repo's gates          | feature  | devops, security, process        | open        |
 | [TKT-200](TKT-200-gateway-grpc-code-preservation-red.md) | Gateway gRPC backend-down published as UNKNOWN, not UNAVAILABLE                | bugfix   | backend                          | in-progress |
-|[TKT-201](TKT-201-gateway-enroll-route-missing-at-head.md)| Gateway `/api/v1/auth/enroll` is pinned by a contract test, served by nothing  | bugfix   | backend, testing, security       | open        |
+| [TKT-201](TKT-201-gateway-enroll-route-missing-at-head.md)| Gateway `/api/v1/auth/enroll` is pinned by a contract test, served by nothing  | bugfix   | backend, testing, security       | open        |
 | [TKT-202](TKT-202-blindindex-miss-after-enroll.md)       | Blind-index GetRecord misses just-enrolled c.consumer (S3b scope split)        | bugfix   | backend, security, auth          | in-progress |
