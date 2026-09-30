@@ -53,12 +53,12 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-046](TKT-046-cta-button-labels.md)                  | Dual-tenant CTA model — landing page + onboarding CTAs                         | feature  | frontend, ux, docs               | done        |
 | [TKT-047](TKT-047-subdomain-provisioning-design.md)      | ADR-011 subdomain provisioning design update                                   | docs     | architecture, backend, docs      | done        |
 | [TKT-048](TKT-048-subdomain-provisioning-cli.md)         | CLI subdomain provisioning                                                     | feature  | backend, devops                  | done        |
-| [TKT-049](TKT-049-tenant-journey-impl.md)                | Tenant journey implementation — wizard + provisioning wiring                   | feature  | frontend, backend                | in-progress |
+| [TKT-049](TKT-049-tenant-journey-impl.md)                | Tenant journey implementation — wizard + provisioning wiring                   | feature  | frontend, backend                | open        |
 | [TKT-049b](TKT-049b-tenant-journey-audit.md)             | Tenant journey — wire AuditLogger                                              | patch    | backend, security                | in-progress |
 | [TKT-050](TKT-050-provider-journey-impl.md)              | Provider journey implementation — invite accept + profile + availability       | feature  | frontend, backend                | draft       |
 | [TKT-051](TKT-051-client-journey-impl.md)                | Client journey implementation — signup + discovery + first booking             | feature  | frontend, backend                | draft       |
 | [TKT-052](TKT-052-rbac-rls-implementation.md)            | RBAC + RLS implementation                                                      | feature  | backend, security                | in-progress |
-| [TKT-053](TKT-053-hexagonal-rollout.md)                  | Hexagonal rollout (incremental, membership context)                            | feature  | architecture, backend, docs      | done        |
+| [TKT-053](TKT-053-hexagonal-rollout.md)                  | Hexagonal rollout (incremental, membership context)                            | feature  | architecture, backend, docs      | in-progress |
 | [TKT-054](TKT-054-graceful-shutdown-panic-recovery.md)   | Graceful shutdown + panic recovery                                             | feature  | backend, architecture, devops    | done        |
 | [TKT-055](TKT-055-seaweedfs-infra.md)                    | SeaweedFS object-storage infra deployment                                      | feature  | devops, architecture, docs       | done        |
 | [TKT-056](TKT-056-seaweedfs-volume-permissions.md)       | SeaweedFS CrashLoop — data-dir mounts + ownership                              | bugfix   | devops                           | in-progress |
@@ -87,8 +87,8 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-086](TKT-086-auto-migrate-file-spam.md)             | Core dev AutoMigrate spams `*_public_auto` SQL files into repo                 | bugfix   | backend, database, dx            | done        |
 | [TKT-087](TKT-087-temporal-namespace-stall.md)           | Tenant provisioning journey stalls at Temporal namespace registration          | bugfix   | backend, devops, dx              | in-progress |
 | [TKT-088](TKT-088-journey-continuation.md)               | Continue previous tenant journeys with a fresh credential (same user)          | feature  | backend, security                | in-progress |
-| [TKT-089](TKT-089-openbao-https.md)                      | Core dials OpenBao over plaintext HTTP; dev listener is HTTPS-only             | bugfix   | backend, devops                  | in-progress |
-| [TKT-090](TKT-090-tenant-tables.md)                      | Provisioned tenant schemas contain no tables (`EnsureTenantSchema` unwired)    | bugfix   | backend, database                | in-progress |
+| [TKT-089](TKT-089-openbao-https.md)                      | Core dials OpenBao over plaintext HTTP; dev listener is HTTPS-only             | bugfix   | backend, devops                  | done        |
+| [TKT-090](TKT-090-tenant-tables.md)                      | Provisioned tenant schemas contain no tables (`EnsureTenantSchema` unwired)    | bugfix   | backend, database                | done        |
 | [TKT-091](TKT-091-valkey-tls-provision.md)               | Valkey provision dials RESP over HTTP; listener is TLS 6380                    | bugfix   | backend, devops                  | done        |
 | [TKT-092](TKT-092-admin-ops-onboarding-mockups.md)       | Admin/Ops onboarding UI mockups                                                | feature  | frontend, ux, onboarding, docs   | in-progress |
 | [TKT-093](TKT-093-marketplace-settlement-model.md)       | Marketplace settlement model design — tenant charge + provider compensation    | docs     | architecture, backend, docs      | open        |
@@ -103,9 +103,9 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-102](TKT-102-enrollment-completion.md)              | Enrollment: scope + membership + record per audience                           | feature  | backend, security                | in-progress |
 | [TKT-103](TKT-103-vertical-policy-approval.md)           | Vertical-keyed entry policy + approval workflow                                | feature  | backend, frontend                | open        |
 | [TKT-104](TKT-104-enrollment-wiring.md)                  | Wire enrollment unit into live register/login path                             | feature  | backend, security                | done        |
-| [TKT-105](TKT-105-search-pipeline-model.md)              | Full AI search pipeline architecture model                                     | docs     | architecture, docs               | done        |
-| [TKT-106](TKT-106-search-pipeline-implementation.md)     | Full AI search pipeline implementation (phased, client-first)                  | feature  | backend, frontend, security      | draft       |
-| [TKT-106a](TKT-106a-client-pipeline.md)                  | Client-side pipeline (on-device PII filter + intent parser + embedder)         | feature  | frontend, security               | draft       |
+| [TKT-105](TKT-105-search-pipeline-model.md)              | Full AI search pipeline architecture model                                     | docs     | architecture, docs               | in-progress |
+| [TKT-106](TKT-106-search-pipeline-implementation.md)     | Full AI search pipeline implementation (phased, client-first)                  | feature  | backend, frontend, security      | in-progress |
+| [TKT-106a](TKT-106a-client-pipeline.md)                  | Client-side pipeline (on-device PII filter + intent parser + embedder)         | feature  | frontend, security               | in-progress |
 | [TKT-106b](TKT-106b-server-semantic-retrieval.md)        | Server-side semantic retrieval (pgvector ANN)                                  | feature  | backend, security                | draft       |
 | [TKT-106c](TKT-106c-availability-search-engine.md)       | Availability search engine (server-side slot matching)                         | feature  | backend                          | draft       |
 | [TKT-106d](TKT-106d-graph-relation-enrichment.md)        | Graph/relation enrichment (tenant-scoped Apache AGE)                           | feature  | backend, security                | draft       |
@@ -113,7 +113,7 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-106f](TKT-106f-observability-audit.md)              | Observability + audit + encrypted result delivery                              | feature  | backend, devops, security        | draft       |
 | [TKT-106g](TKT-106g-e2e-integration.md)                  | End-to-end integration + live proof (search pipeline)                          | feature  | backend, frontend, security      | draft       |
 | [TKT-106h](TKT-106h-search-db-schema.md)                 | Database schema for search pipeline (pgvector + availability + refs)           | feature  | backend, database                | draft       |
-| [TKT-106i](TKT-106i-benchmark-spike.md)                  | Benchmark spike — embedding similarity intent accuracy + 5s threshold          | research | research, backend, frontend      | open        |
+| [TKT-106i](TKT-106i-benchmark-spike.md)                  | Benchmark spike — embedding similarity intent accuracy + 5s threshold          | research | research, backend, frontend      | in-progress |
 | [TKT-107](TKT-107-auth-flow-browser-tests.md)            | Auth flow browser tests (login + register)                                     | feature  | frontend, testing, security      | open        |
 | [TKT-108](TKT-108-serenity-wasm-integration-test.md)     | Serenity opaque WASM client integration test                                   | feature  | frontend, testing, security      | in-progress |
 | [TKT-109](TKT-109-how-to-run-tests.md)                   | How to run tests guide (unit, e2e, per-runtime, nx)                            | docs     | docs, dx                         | done        |
@@ -146,7 +146,7 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-136](TKT-136-openbao-pvc-shrink.md)                 | Fix openbao-data PVC shrink forbidden error (align manifest to live 10Gi)      | bugfix   | devops                           | done        |
 | [TKT-137](TKT-137-temporal-namespace-idempotent.md)      | Make temporal-namespace-setup Job idempotent and re-runnable                   | bugfix   | devops                           | done        |
 | [TKT-138](TKT-138-transit-assertion-key.md)              | Core-owned Transit assertion key; Signal fetches on demand                     | feature  | backend, security                | in-progress |
-| [TKT-139](TKT-139-switch-plaintext-legacy.md)            | Switch plaintext legacy fields to blind indexes                                | patch    | backend, security                | open        |
+| [TKT-139](TKT-139-switch-plaintext-legacy.md)            | Switch plaintext legacy fields to blind indexes                                | patch    | backend, security                | done        |
 | [TKT-140](TKT-140-resilience-all-runtimes.md)            | Resilience layer — all runtimes                                                | feature  | backend, devops, architecture    | draft       |
 | [TKT-141](TKT-141-tenant-isolated-identity.md)           | Tenant-isolated identity — enroll per tenant, no shared users                  | feature  | architecture, security, backend  | in-progress |
 | [TKT-142](TKT-142-availability-schema-reconciliation.md) | Availability schema reconciliation (blocks vs JSONB vs overrides)              | feature  | database, backend, design        | done        |
@@ -186,7 +186,7 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-169](TKT-169-valkey-env-helper.md)                  | Shared Valkey env/credential resolution helper                                 | patch    | backend, security                | done        |
 | [TKT-170](TKT-170-adr022-socketio-amendment.md)          | ADR-022 amendment — socket.io signaling adoption                               | docs     | architecture, backend            | done        |
 | [TKT-171](TKT-171-platform-doc-l1-reconciliation.md)     | Reconcile L1 key-custody and signaling claims across platform docs             | patch    | architecture, security, docs     | draft       |
-| [TKT-172](TKT-172-nx-executors-and-ci.md)                | Wire real Nx executors for Go/Rust targets and add CI                          | bugfix   | devops, dx                       | draft       |
+| [TKT-172](TKT-172-nx-executors-and-ci.md)                | Wire real Nx executors for Go/Rust targets and add CI                          | bugfix   | devops, dx                       | open        |
 | [TKT-173](TKT-173-tenant-migration-rollout.md)           | Tenant enumeration + staged type-migration rollout (blocks TKT-154)            | feature  | database, devops                 | draft       |
 | [TKT-174](TKT-174-migration-runner-safety.md)            | Migration runner safety — mark-on-success, rewrite budgeting, executable chain | bugfix   | devops, database                 | draft       |
 | [TKT-175](TKT-175-model-sql-gate-conformance.md)         | `model≡SQL` gate conformance — live catalog + type-rule allowlist              | feature  | database, backend                | draft       |
@@ -205,10 +205,15 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-188](TKT-188-booking-crud-saga.md)                  | Booking CRUD + Temporal saga (plaintext Phase-0 flow)                          | feature  | backend                          | draft       |
 | [TKT-189](TKT-189-account-device-continuity.md)          | Account & device continuity (any-device login, device mgmt, E2EE portability)  | research | auth, security, architecture     | draft       |
 | [TKT-190](TKT-190-restore-bootstrap-sessions.md)         | Restore `public.bootstrap_sessions` (model registration + uncommitted 000008)  | bugfix   | database, backend, security      | done        |
-| [TKT-191](TKT-191-tenant-channel-wire-field.md)          | Tenant channel on the wire (S3a — proto field, codegen, wiring)                | feature  | backend, architecture, security  | in-progress |
+| [TKT-191](TKT-191-tenant-channel-wire-field.md)          | Tenant channel on the wire (S3a — proto field, codegen, wiring)                | feature  | backend, architecture, security  | done        |
 | [TKT-192](TKT-192-channel-scoped-verifier-read.md)       | Channel-scoped verifier read + legacy demotion (S3b)                           | feature  | security, database, backend      | in-progress |
 | [TKT-193](TKT-193-s3-enforcement-gates-b1-guard.md)      | S3 enforcement gates + the B1-arm guard (S3c)                                  | feature  | backend, security, testing       | in-progress |
 | [TKT-194](TKT-194-rls-tenant-isolation-red.md)           | Restore RLS tenant isolation on the three protected tables                     | bugfix   | database, backend, security      | in-progress |
-| [TKT-195](TKT-195-head-does-not-build.md)                | HEAD does not build — committed code references uncommitted code               | bugfix   | devops, backend, process         | open        |
+| [TKT-195](TKT-195-head-does-not-build.md)                | HEAD does not build — committed code references uncommitted code               | bugfix   | devops, backend, process         | in-progress |
+| [TKT-196](TKT-196-dev-db-non-superuser-role.md)          | Dev PostgreSQL role — a non-superuser app role, declared and durable           | feature  | database, devops, security       | open        |
+| [TKT-197](TKT-197-migration-chain-fresh-build-defect.md)   | Migration chain cannot build fresh — `public.tenant_template` three-part names | bugfix   | database, devops, backend        | in-progress |
+| [TKT-198](TKT-198-qdrant-neo4j-evaluation.md)             | Evaluate Qdrant + Neo4j for semantic and graph stores                          | research | research, architecture, database | done        |
 | [TKT-199](TKT-199-in-cluster-ci-runner.md)                 | In-cluster CI runner — a k8s Job + CronJob that runs the repo's gates          | feature  | devops, security, process        | open        |
+| [TKT-200](TKT-200-gateway-grpc-code-preservation-red.md)   | Gateway gRPC backend-down published as UNKNOWN, not UNAVAILABLE                | bugfix   | backend                          | in-progress |
+|[TKT-201](TKT-201-gateway-enroll-route-missing-at-head.md)| Gateway `/api/v1/auth/enroll` is pinned by a contract test, served by nothing  | bugfix   | backend, testing, security       | open        |
 | [TKT-202](TKT-202-blindindex-miss-after-enroll.md)       | Blind-index GetRecord misses just-enrolled c.consumer (S3b scope split)        | bugfix   | backend, security, auth          | in-progress |
