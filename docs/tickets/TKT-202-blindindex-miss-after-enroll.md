@@ -2,7 +2,7 @@
 
 - **Type:** bugfix
 - **Tags:** backend, security, auth
-- **Status:** open
+- **Status:** in-progress (corrected 2026-09-30 from `open` — the status was wrong, not the work; per AGENTS.md:132 "a ticket with unchecked ACs or failing QA stays `in-progress`", and this one has four landed commits and 3/5 ACs checked, so `open` misdescribed it as untried. NOT closable: AC 4 (log-timestamp order assumption) is undischarged and AC 5 (TKT-192 DRI's absorb-or-keep-separate ruling) is not the supervisor's to make — `backend-lead` owns that call. Commits `922c54b` fix, `a178eaf`+`a5228d1` precedence + dev-runner env, `7ab68f2` live tests, `5ece23f` this file; all unpushed)
 - **Responsible agent:** backend-lead (S3b read lane; coordinate with TKT-192 DRI — absorb-or-keep-separate is their call, see below)
 - **Created:** 2026-09-30
 - **Linked sessions:** `docs/sessions/2026-09-30.md`
@@ -139,6 +139,9 @@ rewritten accordingly; the trace's write-side and read-side findings stand.
 | 2026-09-30 | **The production refusal PROPAGATES out of `resolveEnrollmentRequest`; it must NOT degrade to `ok=false`.** Caught while implementing the row above, and it is the difference between a loud refusal and a dual-authority write. | `resolveEnrollmentRequest` returns `(req, ok)`, and `ok == false` means "not an enrollable identity" — which the caller answers by delegating to the legacy path (`enrollment_wiring.go`), and that path can write `public.opaque_records`. So a production deployment with the variable set would have turned an operator misconfiguration into a **shared-store write for a C-side email**: a second authority for a credential the tenant's `ident` table owns, which is the dual-authority class ADR-025:111 bans. A misconfiguration must not be able to reach the legacy writer, so the error is threaded out and mapped to `recordUnavailable` — loud and operator-actionable, and not a client-shape denial that invites an endless retry. | **Returning `ok=false` on the refusal** (rejected by measurement of the call graph, not by preference: it routes the fault into the legacy shared writer). **Swallowing the error and defaulting to the metadata slug** (rejected: that is the cross-regime class again — a guess is worse than a denial). |
 | 2026-09-30 | **FINDING — the local Core ran with NO service env at all: `.air.debug.toml` had `env_files = []`. This, not the code, is why login still failed after the derivation landed.** | Found by measuring the live process rather than reasoning about it. `apps/core/.air.debug.toml` carried air's template default (`env_files = []`, with the template's own comment "Remove to not load any files whatsoever") and was never configured, so the locally-run Core inherited none of `apps/core/.env`. Measured on the running process: no `CSPRNG_DEFAULT_APP_SLUG`, no `CSPRNG_PII_READ_SWITCH`, no `OPENBAO_TOKEN`, and a `DATABASE_URL` that does **not** match the committed file — so it was launched from a hand-made environment, not the service's own config. With no slug there is no tenant to resolve, so both the ceremony and the login read fail closed; and `newBlindIndexer()` returns nil plus a warn, so the blind-index capability is simply absent and the read path looks configured while being inert. The k8s manifests supply only `PORT` (`base/core.yaml`), so a local run has no other source either. Fixed to `env_files = [".env"]`. Recorded because the hermetic suite could never have caught it — every test injects its own seams — and because the failure mode is silent. | **Treating it as an environment problem outside the ticket** (rejected: a dev runner that cannot start the service it exists to develop is a tracked defect, and the next agent would otherwise re-derive this from a failed login). **Hardcoding the vars into the air command** (rejected: a second place to keep in sync with `.env`, which is the file the service documents as its source). **Adding them to the k8s manifest as well** (rejected: out of scope — the manifest is not on the local path, and the production policy is that the variable stays UNSET there). |
 | 2026-09-30 | **A stray debug marker in the local `.env` (`CSPRNG_DEFAULT_APP_SLUG=ggez #qqqqqqqqqq`) was removed as a landmine, not a bug.** | godotenv strips an inline comment on an unquoted value, so the value was `ggez` and this was inert today. But any loader that does not strip inline comments would make the slug `ggez #qqqqqqqqqq`, and every slug resolution would then fail — with a value that looks correct in the file. `apps/core/.env` is gitignored, so this is a local change with no commit; recorded so a future agent who reintroduces a trailing comment on a routing variable knows it is load-bearing. | **Leaving it** (rejected: harmless-until-it-is-not, on the one variable that decides which tenant a credential is written to). |
+| 2026-09-30 | **The email start point is pinned by a LIVE test file, not by more hermetic tests — because the hermetic suite structurally cannot execute the code this change added.** | `LookupIdentityByUserID` was added to the Bun store as new production SQL, and every hermetic test in this package drives the IN-MEMORY store. So that statement was executed by NO test in the tree: a wrong column, a wrong schema qualifier, or a scan that silently yields a zero value would all pass CI and fail in production. Demonstrated rather than asserted — breaking the Bun `ident` SQL while running the whole hermetic suite (every channel, derivation and resolve test) leaves it **green**; the new live tests all go red. A second, independent reason: the hermetic tests inject their own slug and their own indexer, so they could never have observed the live defect that kept login broken after the fix landed — a dev runner loading no `.env`, leaving the blind-index capability silently nil and the failure indistinguishable from a wrong password. That is the same class the sibling file's header records (F1 shipped a production-only denial through a green hermetic suite). | **More hermetic tests** (rejected: they cannot execute Bun SQL, so they would pass while the production statement is wrong — a test that cannot fail the code it names is worse than none). **Keeping only the throwaway live probe used during implementation** (rejected: deleted after the run, so it guarded nothing). **Promoting the implementation probe to a permanent test as-is** (rejected: it read the DEV database, so it would mutate and depend on live data — the sibling file's isolation contract forbids the dev venue as a target, and a test that can corrupt real data is not a test). |
+| 2026-09-30 | **The live file follows the sibling file's contract — own scratch database per test, the dev venue never a target, and FAIL LOUD when Postgres is unreachable with no `t.Skip`.** | Reusing `openScratchTenantDB` rather than inventing a fixture is what keeps the isolation and encoding discipline in one place: each test gets a private UTF8 database created from template0 and dropped in `t.Cleanup`, and the dev database is not a target — not a schema, not a row. So this file cannot affect the live `ggez` data it was written to investigate. The fail-loud rule is the load-bearing half: air's own header states the reason ("a silently skipped live test is how the F1 class survives"), and a live test that skips on a machine without Postgres converts "this is unverified" into "this is green" — the exact substitution this repo's AC discipline exists to prevent. | **Skipping when Postgres is absent** (rejected: it makes absence indistinguishable from success). **Pointing the tests at the dev `ggez` database** (rejected: it both mutates real data and couples the suite to whatever the venue happens to hold). **A hand-built bun fixture with a mock tenant handle** (rejected: that is the hermetic fake again, and it is the thing that hid the defect). |
+| 2026-09-30 | **A first isolation test was written, was INSUFFICIENT, and was kept alongside a second one rather than replaced — because tenant isolation has two layers and only one of them was under test.** | The first version enrolled one identity in tenant two and looked for it in tenant one, expecting a miss. That passes for the wrong reason: every tenant has its OWN `ident` table, so the SCHEMA boundary alone makes the lookup miss, and the derivation is never exercised. Making the derivation channel-blind (keying on the anchor id alone) left that test **green** — caught by mutation, not by reading. So `TestDerivationIsChannelBoundLive` was added: it enrolls the SAME human in two tenants and asserts the derived ids DIFFER, then that each door serves only its own credential. Re-running the channel-blind mutation now reds it. The distinction is load-bearing rather than tidiness — TKT-141 F4 records the anchor-to-tenant mapping as recomputable-but-unstored, and that residual is only sound while the derivation is bound to the channel; a channel-blind derivation would give one human the same tenant-local id everywhere, which is the cross-tenant correlator the per-tenant ceremony exists to prevent. | **Keeping only the first test** (rejected: it is green under a mutation that breaks the property its name claims, which is worse than having no isolation test because it reads as coverage). **Replacing it with the derivation test** (rejected: the schema boundary is a real, separately-valuable layer and its own regression — a future change that leaked a tenant handle across schemas — would go unpinned). **Asserting isolation via a B1/operator path** (rejected: the operator regime is anchor-keyed and channel-less, so it cannot witness tenant confinement at all). |
 
 ## Acceptance criteria
 
@@ -230,9 +233,46 @@ on `CSPRNG_RLS_TEST_DATABASE_URL` being unset (they refuse rather than
 skip, by design). **Confirmed pre-existing** by stashing this pass's
 changes and re-running: byte-identical failure list on a clean baseline.
 
-**Not proven here:** a live browser login through gateway → Signal → Core.
-See Risks — the two proofs above (real data, real flow) have not been
-joined by a live run.
+**LIVE DATABASE — the email start point executed against real SQL**
+(`apps/core/internal/authz/tenant_identity_email_integration_test.go`, commit
+`7ab68f2`). Four tests, each on its own scratch database; the dev venue is
+never a target, and Postgres unreachable is a loud failure rather than a
+skip.
+
+```
+--- PASS: TestEmailStartPointResolvesVerifierAndTenancyLive (0.69s)
+--- PASS: TestEmailStartPointIsTenantConfinedLive (0.64s)
+--- PASS: TestEmailStartPointDeniesRevokedAndUnprovisionedLive (0.50s)
+--- PASS: TestDerivationIsChannelBoundLive (0.68s)
+ok  	github.com/csprng/core/internal/authz	2.514s
+```
+
+Both legs run through real SQL on both schemas. The negatives are what keep
+the positives honest: a cross-tenant miss is asserted **indistinguishable**
+from an unknown email (found, bytes and tenant all equal — otherwise the
+door is a membership oracle); a revoked grant denies on both legs; and a
+repository with no blind-index capability fails closed as UNAVAILABLE
+instead of reading as an unknown subject. The positive test also asserts
+that a C-side ceremony never even **creates** `public.opaque_records` — the
+structural form of the S3b demotion, and what makes the read a proof rather
+than a coincidence.
+
+**Mutation evidence, because a test that cannot fail proves nothing:**
+
+| mutation | new live tests | whole hermetic suite |
+|---|---|---|
+| break the Bun `ident` SQL | **all 4 FAIL** | **ok** — every channel, derivation and resolve test green |
+| channel-blind the derivation | `TestDerivationIsChannelBoundLive` **FAILS** | ok |
+
+The first row is why the live file exists: it demonstrates the blind spot
+rather than asserting it. The second is why there are two isolation tests —
+the first one written was green under that mutation, because the per-tenant
+schema boundary masks a channel-blind derivation.
+
+**Not proven here:** a live browser login through gateway -> Signal -> Core.
+The resolution is verified against the live dev data for a real account and
+against a real database in the tests above, but the two have not been joined
+by a run through the actual services.
 
 **AC 1 — landed, 5/5 new tests PASS:**
 
