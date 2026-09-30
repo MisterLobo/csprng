@@ -211,3 +211,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-194](TKT-194-rls-tenant-isolation-red.md)           | Restore RLS tenant isolation on the three protected tables                     | bugfix   | database, backend, security      | in-progress |
 | [TKT-195](TKT-195-head-does-not-build.md)                | HEAD does not build — committed code references uncommitted code               | bugfix   | devops, backend, process         | open        |
 | [TKT-199](TKT-199-in-cluster-ci-runner.md)                 | In-cluster CI runner — a k8s Job + CronJob that runs the repo's gates          | feature  | devops, security, process        | open        |
+| [TKT-202](TKT-202-blindindex-miss-after-enroll.md)       | Blind-index GetRecord misses just-enrolled c.consumer (S3b scope split)        | bugfix   | backend, security, auth          | in-progress |
