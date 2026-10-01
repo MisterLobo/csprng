@@ -1,6 +1,6 @@
 # Content Moderation — Architecture
 
-**Status: `draft`. This document does not self-accept.** It is a design proposal. Nothing in it authorizes code, a model, a migration, or a ticket. Per `adr/README.md:5` the ADR lifecycle is `draft → pending → in-review → accepted`, and implementing against an unaccepted contract is the anti-pattern the workflow exists to prevent.
+**Scope.** A design/spec document: design only, and it may hold broad concepts and scope. It carries no status and no acceptance gate, and its existing authorizes nothing — anything binding on implementation comes from an ADR or a ticket.
 
 **Scope of this document.** Design only. It proposes no ticket, opens no ADR, and creates no schema. The required ADRs are named in §11 with their acceptors; opening them is a separate, explicitly-authorized act.
 
