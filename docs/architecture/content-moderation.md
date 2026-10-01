@@ -1,8 +1,6 @@
 # Content Moderation — Architecture
 
-**Scope.** A design/spec document: design only, and it may hold broad concepts and scope. It carries no status and no acceptance gate, and its existing authorizes nothing — anything binding on implementation comes from an ADR or a ticket.
-
-**Scope of this document.** Design only. It proposes no ticket, opens no ADR, and creates no schema. The required ADRs are named in §11 with their acceptors; opening them is a separate, explicitly-authorized act.
+**Scope.** A design/spec document: design only, and it may hold broad concepts and scope. It carries no status and no acceptance gate, and its existing authorizes nothing — anything binding on implementation comes from an ADR or a ticket. **It proposes no ticket, opens no ADR, and creates no schema; the required ADRs are named in §11 with their acceptors, and opening them is a separate, explicitly-authorized act.**
 
 **Two of the documents this leans on are themselves unaccepted drafts.** `docs/architecture/chat-messaging.md` and `docs/architecture/rating-and-reviews.md` are both **untracked** (`git status` → `??`). Per ADR-022 D7's status note, this is a governance defect in its own right: `security.md:13` names `architect` as the approver of boundary changes, and a load-bearing design that is untracked has no review record and no acceptance. A governance control that lives in an uncommitted file is not a control. **Every conclusion below is conditional on those drafts being accepted.**
 

@@ -13,7 +13,7 @@
 
 ## Audience
 
-- **architect**: owns §1 (text posture), §3 (existence predicate), §4 (tenancy + aggregation), §5 (data model), §6 (AuthZ), and acceptance of this doc.
+- **architect**: owns §1 (text posture), §3 (existence predicate), §4 (tenancy + aggregation), §5 (data model), and §6 (AuthZ).
 - **security**: owns sign-off on §1, §6.3 (the `platform:admin` tightening), §8 (audit), §10.2, and the §11 open risks.
 - **database-lead**: owns the §5 Go-first chain and the TKT-146 retention-row amendment (§7).
 - **backend-lead**: owns the booking completion writer (§3) — the gate, not this feature.
@@ -85,7 +85,7 @@ The review feature is **downstream of the entire engine**, not of one missing en
 
 ### 2.2 An ADR before any table
 
-`chat-messaging.md:6` bars any UGC table until its commissioned ADRs are accepted. The same gate applies: this feature's first deliverable is an ADR carrying §1, §3, §4, §6, and the §10 conflicts. **No `reviews` model in `TenantModels()`, no migration, before acceptance.**
+Chat's UGC precedent set the same bar — an ADR before any table. That line (`chat-messaging.md:6`) now carries only the design-only principle, so this doc states the gate in its own words: this feature's first deliverable is an ADR carrying §1, §3, §4, §6, and the §10 conflicts. **No `reviews` model in `TenantModels()`, no migration, before acceptance.**
 
 ### 2.3 The audit allowlist amendment (§8.4) is also a gate
 
