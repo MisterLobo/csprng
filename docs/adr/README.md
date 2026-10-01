@@ -2,7 +2,17 @@
 
 Tracking for `docs/adr/`. Filename format: `ADR-NNN-<short-topic>.md` (NNN = zero-padded, sequential). ADRs require review and acceptance before the relevant tickets may start; each ticket must link its ADR and record the acceptance.
 
-Status lifecycle: `draft` (being written) → `pending` (submitted, awaiting reviewers) → `in-review` (under review) → `accepted` (approved; implementation tickets may start) or `closed` (rejected, or accepted-but-never-implemented/superseded — closing always records the reasoning).
+Status lifecycle: `draft` (being written) → `reviewed` (passed internal review; awaiting user acceptance) → `accepted` (approved by the user; implementation tickets may start) or `closed` (rejected, or accepted-but-never-implemented/superseded — closing always records the reasoning). `pending` and `in-review` are retired: review is one loop, not two states.
+
+## The review loop (binding, user directive 2026-10-02)
+
+1. **Draft** the ADR. The authoring agent may not be the sole reviewer of its own ADR.
+2. **Submit to the reviewing agents the ADR's tags name.** `security` reviews any `security`/`crypto` tag, `architect` reviews structural and `architecture`-tagged decisions, `backend-lead` / `database-lead` / `frontend-lead` / `devops-lead` review their own domains. Each reviewer responds **ACCEPT** or **REQUEST-CHANGES** with concrete items.
+3. **Address every requested change immediately and resubmit**, repeating step 2 until the reviewers return ACCEPT. Partial fixes do not count as a pass, and a re-scoped gate does not satisfy a requested item (the F1 shape).
+4. **On ACCEPT, promote the ADR to `reviewed`** and record the reviewer verdicts with their date in the ADR.
+5. **Then prompt the user for final review and acceptance.** `accepted` is the user's decision alone — no agent may set it, and `reviewed` is never sufficient to start implementation tickets.
+
+Architecture documents (`docs/architecture/`) are **not** ADRs: they are design/spec documents, may hold broad concepts and scope, and carry **no status** and no acceptance gate. An architecture doc authorizes nothing by existing; anything binding on implementation needs an ADR or a ticket.
 
 Tags use the shared area vocabulary (`backend`, `frontend`, `database`, `devops`, `security`, `crypto`, `research`, `process`, `docs`, `dx`, `vision`, `design`; max 3 per ADR, most-specific first) in a `- **Tags:**` header line; the index table mirrors them in a Tags column once ADRs exist.
 
@@ -35,5 +45,7 @@ Tags use the shared area vocabulary (`backend`, `frontend`, `database`, `devops`
 | [ADR-025](ADR-025-tenant-isolated-identity.md)    | Tenant-isolated identity — shared B1 vendor, per-tenant B2/C-side, unlinkability                                    | architecture, security, backend   | accepted |
 | [ADR-026](ADR-026-recording-key-hierarchy.md)     | Recording key hierarchy — CRK, SRK, recDEK, DHKE, cross-device portability                                          | security, crypto, architecture    | accepted |
 | [ADR-027](ADR-027-b1-admin-surface-separation.md) | B1 admin web surface separation — operator acts in `apps/admin`, participation on main web                          | architecture, security, frontend  | draft    |
+| [ADR-028](ADR-028-rate-limit-counter-dimensions.md) | Rate-limit counter dimensions — amended `Counter` port: L2 caller×target, burst windows, truthful `Retry-After`; L5 withdrawn | security, backend, architecture   | draft    |
 
 Note (ADR-002 file): present as `ADR-002-temporal-workflows.md`; no missing-file gap.
+Note (ADR-028, added 2026-10-02): amends ADR-023's rate-limit row additively — see the "Amendment 2026-10-02" section appended at the end of `ADR-023-valkey-service-cache.md`. Acceptance required from `security` + `backend-lead` before `docs/tickets/TKT-206b-counter-dimension-port-build.md` starts.
