@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** security, database, backend
-- **Status:** in-progress
+- **Status:** done (security DRI close verdict 2026-10-02 — CLOSE-YES, executed on the 2026-10-02 decision-log row, which SUPERSEDES `:185` on its sole blocking conjunct, the uncovered forward invariant; RULING ACCEPTANCE IS TKT-141's TO RECORD, not this ticket's to take. Residuals carried, none waived: **R3** (`GetTenantVerifier` live-DB pin) and the **CLI-level R1 companion** (live OpenBao) deferred per closing gate `:781` options (2) and (1); the handshake **order bypass** permanently on the record with its re-run discharged; the **`:176` blind-index hazard** unpinned by design and now held by a two-part control; **R9** accepted per `:191`; the **000027 dev/prod application** still owed an operator; and **production enablement remains out of scope and NOT enabled by this close** (TKT-129 gateway + Signal threading, acceptance TKT-141's). Ruling 3(b) discharged by TKT-193 part 2 at `TKT-193:204`.)
 - **Responsible agent:** security (DRI, acceptor)
 - **Contributors:** backend-lead (implementation) + database-lead (demotion migration)
 - **Created:** 2026-09-27
@@ -192,6 +192,7 @@ a recorded census, so the demotion is an audited fact rather than an intention.
 | 2026-09-30 | **`SeedDemotedLegacyRecord` is ACCEPTED: new exported surface on a production type is justified HERE, and the justification holds on measurement rather than on the doc-comment's word.** | The test that decides this class of question is "can production reach it", so I measured reach instead of reading the comment. `(1)` Zero non-test callers: the only references outside its own declaration are in `_test.go` files. `(2)` The type itself has no production constructor in the tree — `NewInMemoryOpaqueRecordStore` appears only in `records.go`; the server's store is injected and production wires the Bun repo. So the whole type is unreachable from a production write path, and the new method is a door on a door. `(3)` The asymmetry is real and deliberate: `BunOpaqueRecordRepository` has NO equivalent, so production cannot manufacture a demotion-era row through Go at all — the very property the gate exists to preserve. `(4)` It sits beside the store family's existing fixture loaders (`SeedUser`, `SeedB1Admin`, `SeedIdentity`), so it is a named convention rather than a one-off. `(5)` The bypass is a `legacy bool` on an UNEXPORTED `put`, so the only way to widen it is to call the exported loader — and the pin asserts that asymmetry directly (loader accepts, `PutRecord` on the very next line refuses the identical record). The one fact that would have made this a refusal — an exported bypass reachable from a non-test caller — is absent, and I checked rather than assumed it. | Making the loader unexported (rejected: the fixtures live in `internal/server`, a different package, so unexported would mean either a test-only export file or moving fixtures across packages — surface moved for optics, not risk). Adding the same loader to the Bun repo "for symmetry" (rejected: that would CREATE the production door the current asymmetry exists to prevent — the single most important thing this review checked). Leaving it undocumented (rejected: the doc-comment states the provenance rule and the asymmetry, which is what makes the method auditable rather than a suspicious bypass). |
 | 2026-09-30 | **The four fixture corrections are ACCEPTED: correcting the fixture rather than weakening the invariant is the right call, and each pin still proves what it claims — with one honest limit recorded, which is the same limit as the narrowing row.** | The choice is not a style preference. Weakening the invariant to keep a fixture green would have re-opened ruling 1(e) — the clause that makes the whole demotion honest — to serve a test. Correcting provenance keeps both: the invariant stands, and the fixture becomes truthful about where its data comes from. On the `pii_test.go` case the agent's "could not be made compliant" claim is STRUCTURAL, not convenient, and I verified the mechanism rather than the assertion: the switched arm resolves through `GetRecordsByUserID` (`pii.go:200`), so a `user_id`-NULL row is unreachable on that seam. A compliant rewrite is impossible, not merely inconvenient — which is F2's accepted consequence, recorded at `TKT-141:133`, and not a new defect. On the three sites the GATE found that the residual had not named (`enrollment_pii_test.go:190` behind four AC pins, `:302`, `dual_read_pin_test.go:384`), the same correction applies and none of the backing pins was re-decided: `byUserIDCalls==1`, the operator-served-in-both-flag-states assertion and the dual-read regime trace are all still asserted, and I re-ran the whole set green. **The honest limit: these pins now prove the retained operator arm over PRE-DEMOTION data. They cannot prove that a forward-written operator row is servable through the switched arm, because no such row can exist.** A reader who takes "the operator arm is retained" from these pins as "a fresh B1 enrollment resolves through the switch" is reading more than the test says. | Weakening the gate to keep the fixtures writing through `PutRecord` (rejected: re-opens ruling 1(e) to serve a test — the F1 shape, in the direction that matters). Deleting the four pins as unrepresentable (rejected: they still carry the anti-vacuity half — a green suite that cannot distinguish "always refuses" from "refuses exactly the operator rows" is the failure ruling 3(b) exists to prevent, and they still do that work over legacy data). Re-pointing the pins at a tenant-bound subject (rejected: a tenant-bound row is not servable from this table post-demotion, so the test would assert nothing). |
 | 2026-09-30 | **VERIFIED BY THE ACCEPTOR, not accepted on report: the erasure IS atomic, and the prior recorded rationale was wrong. The correction is CONFIRMED and stands. One precision note is added: the `RAISE NOTICE` does not reach the runner's output.** \| This is a claim in the ticket's FAVOUR — "stronger than recorded" — which is the shape of claim that deserves the hardest check, so I re-derived it from the code and reproduced it on my own venue rather than reading the numbers. Code: `000027` contains no `--bun:split` directive, so bun's `newSQLMigrationFunc` accumulates the WHOLE file into one `queries` element and issues ONE `ExecContext`; `migrate.Migrator.Migrate` calls `MarkApplied` only AFTER `migration.Up` returns, and the runner sets `WithMarkAppliedOnSuccess(true)`. Measurement, on a throwaway PostgreSQL 18.6 venue with a `NOSUPERUSER NOBYPASSRLS` owner role and both GUCs set, seeded with 3 tenant-bound rows carrying a live `user_id`: I ran `000027` against a second venue holding an extra tenant-less row pointing at a non-B1 anchor. The run aborted with `000027 FAIL: 1 user_id rows resolve to an anchor absent from (or revoked in) b1_admins (SQLSTATE=P0001)`, and afterwards **all 3 `user_id` values were still present** and `schema_migrations` held **0** rows for `000027` (25 applied). The clean run on the good venue erased 3 of 3 targets, left `n_absent` at 0, and reconciled 7 rows to 7 with the erased rows physically retained. So: the exception rolls the `UPDATE` back and the ledger row is written after the body. **The precision note: the ticket records the assertion's own `RAISE NOTICE` as having fired "on the runner path". On my venue it did not — bun/pgx discards notices from `Exec`, and the server log sits at `log_min_messages=warning`, so the notice appears in neither. The assertion's substance is not in doubt (exit 0, the `UPDATE` landed, the failure path measured); I reproduced the notice's exact text on the `psql` path with the same GUCs: "000027 demotion erasure complete: 0 tenant-bound user_id values remain; 1 operator user_id values retained".** Recorded so a later reader does not go looking for that string in runner output. | Accepting the correction on the ticket's word (rejected: it is a self-serving correction about atomicity, i.e. exactly the class where a reviewer adds nothing). Re-running the erasure a second time on the same venue to "confirm" the numbers (rejected: the erasure is irreversible by construction; a confirming re-run would destroy the evidence the census exists to preserve — a second venue is the only honest way to reproduce it, which is what I built). | 
+| 2026-10-02 | **SECURITY DRI CLOSE VERDICT on TKT-192 (TKT-141 S3b): CLOSE-YES, and the close is executed here — `in-progress` → `done`. I re-verified every premise live tonight rather than accepting the rows below on report.** No `- [ ]` box remains in this file, and the one conjunct that held `:185` at NOT-CLOSED is now covered by CODE plus a live-green pin. **The `:185` NOT-CLOSED row is SUPERSEDED on its SOLE blocking conjunct — "the demotion AC's fourth conjunct, *Forward invariant pinned: a tenant-less write leaves `user_id` NULL … cite the test ID at implementation*", i.e. the uncovered forward invariant — and on nothing else; `:185` stays byte-for-byte as the record of what was true on 2026-09-30.** Its other three conjuncts remain discharged by the re-run row above it; its two named debts become the RESIDUALS below, each with an owner and a trigger. **Ruling 3(b) is DISCHARGED by TKT-193 part 2, accepted at `TKT-193:204`** — the clause `:189` named against the parent — and that row clears my blocker on TKT-141's closure as scoped to 3(b). **Acceptance itself remains TKT-141's to record; I am not editing TKT-141.** **THE RESIDUALS CARRIED — a residual is not a waived one: each is a live debt with a named owner and the trigger that would make it a blocker, and none is absorbed into a checkmark.** **(1) R3 — `GetTenantVerifier` has no live-DB pin. RESIDUAL.** Owner: the `internal/authz` seam owner with the live-venue lane (TKT-195 B-series, TKT-197's fresh-build chain). Trigger: the first change to `selectTenantIdentBySubSQL`, to `models.TenantIdent`'s column set, to `withTenantHandle` or `OpenTenant`, or the S5 cut. Deferral recorded, as closing-gate `:781` option (2) requires. **(2) CLI-level R1 companion (needs a live OpenBao). RESIDUAL.** Owner: the `cmd/backfill-pii` seam owner with devops for the venue. Trigger: the first live invocation of `backfill-pii` against an OpenBao-backed environment, or any restoration of `users.email` (R8's activation condition). Deferral recorded, as `:781` option (1) requires, to TKT-174 and TKT-197. **(3) The handshake ORDER BYPASS. RESIDUAL, permanently and unrepairably.** Owner: none actionable; re-review only if TKT-194 changes the `opaque_records` RLS predicate. Its re-run stays DISCHARGED per `:184`. **(4) The deliberately unpinned blind-index hazard (`:176`). RESIDUAL.** Owner: `security` DRI for the fix shape, with backend-lead. Trigger: the first change to `EnrollmentRecordServer.GetRecord`'s channel delegation, or the first client that populates `tenant_id` on `GetRecordRequest` — at which point the structural fix (a channel branch on the switched arm, or an F12-style gate that `ResolveRecordBlindIndex` can never reach the shared store under a channel) becomes REQUIRED rather than optional. **(5) R9 — accepted residual per `:191`, unchanged and not re-litigated here.** **(6) The erasure has executed only on scratch venues; no `000027` row sits on any dev or production ledger. RESIDUAL.** Owner: database-lead with devops-deploy. Trigger: the first deployment that applies 000027 — irreversible, so it needs its own named operator and a census venue. **(7) Production enablement is OUT OF SCOPE and this close does NOT enable it.** Owner: TKT-129's gateway lane plus the Signal lane; acceptance is TKT-141's. Trigger: the first commit that populates `tenant_id` on `ExchangeAssertionRequest` or `GetRecordRequest`. | **WHY EACH IS A RESIDUAL AND NOT A BLOCKER — measured, not inherited.** The two `:781` debts are this ticket's OWN recorded debts and not ruling requirements (`:189`, `:775`), and `:781` admits a recorded formal deferral as the alternative to closing them, so this close rests on the deferrals being written down with owners, not on pretending either is closed. **R3's exposure is bounded by three facts I verified myself:** the tenant boundary in that read is the SCHEMA (`withTenantHandle(ctx, ch, …)` on `ch.Schema` — `tenant_identity_bun.go:245,:269`) and its SQL is unqualified tenant-relative (`FROM ident WHERE sub = ?`, `:86`); the render pin is not a bare constant diff but a SCOPE assertion over all eight tenant statements (`TestBunTenantIdentitySQLShapes` bans `public.` and the four shared tables and requires `from ident` and `where sub =`); and the channel's `Schema` is server-resolved from the directory row's own `schema_name` and cross-checked against the naming rule by `ResolveTenantChannel`, which IS live-DB tested (`TestResolveTenantChannelByIDLive`, `TestResolveTenantChannelDeniesDivergentRowLive`). What is uncovered is EXECUTION against a real tenant schema, whose failure mode is a fail-closed `ErrTenancyUnavailable` or a within-tenant wrongness — not cross-tenant disclosure. **R1's companion is bounded because the fence is pinned both ways** (`TestBackfillOpaqueRecordsCannotWriteUserIDOntoDemotedTenantBoundRows`, `cmd/backfill-pii/main_test.go:296`, plus the measured `UPDATE 0` fenced against `UPDATE 1` un-fenced), the writer is an operator-invoked CLI, and its anchor resolution is durably dead on this 27-migration tree (`000014:28` dropped `users.email`), so it cannot repopulate anything today; the only OpenBao interaction under that command is a stand-in (`newInvTransitDouble`, `invitations_scope_test.go:308`), which is exactly why the companion needs a live vault. **`:176`'s single control is now STRONGER than that row records — correction by addition, the row itself untouched:** the hazard is still function-level true (`ResolveRecordBlindIndex`, `pii.go:159`, still has no `TenantChannelFrom` branch), but a channel-PRESENTED request cannot reach it, because the `channeled` disjunct in that `if` condition (`enrollment_wiring.go:494`) delegates any such request inward with the channel intact, and the fall-throughs that DO reach the blind-index arm reach it only as the OPERATOR arm, where the demoted non-B1 branch (`pii.go:239-246`) refuses. **CITATION DRIFT recorded, not corrected in place: `:176` cites `enrollment_wiring.go:386`; the guard now sits at `:494`** (TKT-202 moved it). | **Refusing the close over R3 or R1 (rejected: both are this ticket's own debts with a recorded deferral path, `:781` admits deferral, and in the interim both are fail-closed or operator-gated — a no-close with no new evidence behind it is the `:185` shape, and I already recorded that once).** Calling them closed (rejected: `:189` set them down precisely because "no open item is this slice's" was untrue, and it still is). Treating `:176` as a blocker on the strength of `TKT-193:204`'s own finding of record (rejected: that finding is accepted there as a residual with ranked closure options, and I measured the two-part control myself). **THE CHALLENGER I RAISED AND REFUTED, recorded because a close should carry its own disconfirmation:** the gate still ACCEPTS a forward TENANT-BOUND write carrying `user_id` (`record_write_gate_test.go:83`, the control that preserves the TKT-127 dual-write shape), so I asked whether re-enrollment could re-arm the erased column and re-open the by-`user_id` seam. It cannot. `GetRecordsByUserID` has exactly ONE production reader (`pii.go:200`) and that reader refuses tenant-bound rows outright (`pii.go:232-234`); the shared `ResolveRecord` serves only `isB1 && rec.TenantID == nil` (`records.go:437-440`); and no production writer sets `UserID` at all — the sole field-bearing non-test construction is `record_grpc.go:346` with `UserID` left nil, and `enrollment_wiring.go` carries zero `UserID` references. A tenant-bound row with a repopulated `user_id` would therefore be INERT — served to nobody — which is what makes the gate's asymmetry sound rather than merely tolerated. **VERIFY-TAGGED, stated rather than glossed: I did NOT re-measure the dev or production ledger for a `000027` row** (the dev database is deliberately never opened, `:214` line 5), so residual 6 above rests on this ticket's recorded measurement, not on a fresh one. **I did not re-run the workspace:** `gofmt -l` empty on all six files `f46eb2e` touched, `go vet ./internal/authz/ ./cmd/backfill-pii/` exit 0, `go test ./internal/authz/ ./cmd/backfill-pii/ -count=1` both `ok`, the pin 6/6 subtests PASS, and the dual-read plus demotion pins in `internal/server` green; the whole-module gates stand as recorded in `:214`. |
 
 ## Acceptance criteria
 
@@ -779,6 +780,126 @@ Everything below was re-measured in this pass. The implementing agent's numbers 
 #### 5. Closing gate for `done`, stated so it is checkable
 
 This ticket may move `in-progress` → `done` when, and only when: (1) the CLI-level R1 companion has run end-to-end through `cmd/backfill-pii` against a live OpenBao, or is formally deferred to TKT-174/TKT-197 with the deferral recorded here; and (2) residual R3 has a live-DB pin for `GetTenantVerifier` or is formally deferred to TKT-193 part 2 with the deferral recorded here. Neither is a ruling requirement; both are this ticket's own recorded debts. Ruling 3(b) is NOT on that list — it is TKT-193's, and TKT-141's.
+
+#### Both deferrals recorded, as the closing gate above requires (security DRI, 2026-10-02)
+
+The gate's two conditions are met by their SECOND branch — a recorded deferral — not by closing the
+debts. Stating that precisely, because "the gate allowed it" is not the same as "the debt is gone":
+
+- **CLI-level R1 companion → deferred to TKT-174 / TKT-197.** Not to a slice that owns the fence:
+  `b9542d6`'s predicate fence and its pin stay where they are, and the missing half is an END-TO-END
+  run of `cmd/backfill-pii` against a reachable OpenBao, which is venue work in the lane that already
+  carries the migration-runner defect (`000027`'s recorded header correction) and the fresh-build
+  chain. **Trigger that makes it a blocker:** the first live invocation of `backfill-pii` against an
+  OpenBao-backed environment, or any restoration of `users.email` (which is what re-activates R8).
+- **R3 (`GetTenantVerifier` live-DB pin) → deferred to the live-venue lane, NOT to TKT-193 part 2.**
+  **This is a deliberate departure from `:781` option (2)'s wording, and it needs saying out loud:**
+  TKT-193 part 2's DRI acceptance is already GIVEN (`TKT-193:204`, ruling 3(b) MET), so parking the
+  debt there would name an accepted slice as its owner — the same "record-keeping must not outlive
+  its premise" defect `:781` itself warns about. The capability R3 needs (a chain-built scratch
+  database, NOSUPERUSER owner, FORCE RLS, both GUCs) is owned by TKT-195's B-series and TKT-197's
+  fresh-build chain, and the
+  reading is reported back into TKT-193's remaining gate work. **Trigger that makes it a blocker:**
+  the first change to `selectTenantIdentBySubSQL`, to `models.TenantIdent`'s column set, to
+  `withTenantHandle` or `OpenTenant`, or the S5 brownfield cut — the render-diff pin cannot execute,
+  so those are the edits that would go unmeasured.
+
+### Close-verification pass (2026-10-02, security DRI — the acceptor, ruling the verdict)
+
+Every premise of the close was re-checked live before it was relied on. Nothing below is inherited
+from a prior pass; where I did not measure, it says so.
+
+**The blocking conjunct, discharged and mutation-shaped.** `TestPutRecordRefusesTenantlessRecordCarryingUserID`
+(`apps/core/internal/authz/record_write_gate_test.go:37`, added by `f46eb2e`, an ancestor of HEAD)
+re-run tonight: **6/6 subtests PASS** — 2 violations, 4 controls. Read, not just run: the gate is ONE
+shared predicate `tenantlessWithUserID` (`records.go:108`) called from both implementations —
+`records.go:257` in the in-memory store and `bun_records.go:202` in `BunOpaqueRecordRepository` —
+and in the production repo it fires BEFORE the upsert is built, so "before any SQL" is asserted by
+the test (the DB path wraps failures as `authz: put opaque record: …`, and the test fails if that
+prefix appears). Non-vacuity is structural: a refused write must leave NO row behind (read-back),
+the compliant tenant-less write must be accepted, and the tenant-bound dual-write must keep working.
+The only bypass is `SeedDemotedLegacyRecord`, test-double-only, and the same shape through the
+forward path on the next line must still be refused.
+
+**The other premises, each confirmed against git rather than against the ticket's word.** `f46eb2e`
+and the docs commit `45cc7c6` are both ancestors of HEAD, as are `8ff87b9`, `8c36668` and `96904af`.
+`000027`'s required order is present in the file itself: pre-erasure snapshot SELECTs
+(`:75-83`, including the dangling-tenant and `vault:v1` breakout), then
+`UPDATE public.opaque_records SET user_id = NULL WHERE tenant_id IS NOT NULL;` (`:86`), then the
+fail-closed `DO $$` (`:96`) with BOTH `RAISE EXCEPTION` assertions (`:105` tenant-bound `user_id`
+remaining, `:117` anchor absent-or-revoked in `b1_admins`) and the `RAISE NOTICE` (`:121`). The order
+bypass is a real historical fact, measured twice now: `96904af` is dated 2026-09-28 and TKT-194's
+`0bd1a81` 2026-09-29, so `000027` landed FIRST, opposite to the agreement. `TKT-193:204` exists and
+says what `:189` routed to it — 3(b) MET, blocker cleared as scoped.
+
+**Rulings, read back at the seams rather than from the diffs.** The channeled branch exists and is
+the only thing that reads a tenant authority (`records.go:406` → `resolveRecordInChannel`), and the
+shared path serves `isB1 && rec.TenantID == nil` only (`:437-440`). The non-B1 serve is genuinely
+deleted: the demoted branch falls through to the dummy path (`pii.go:239-246`).
+
+**The threat model I ran against the close, and its outcome.** Assets: the opaque verifier (an
+OAPQUE credential — ADR-025:67, never portable) and its two authorities. Trust boundaries: the
+channel (server-resolved), the tenant schema, the write seam. Attacker capabilities: a C-side/B2
+subject presenting any identifier, and — the case worth naming — any future construction site that
+sets `UserID`. Against that last one the gate is now a structural backstop rather than a comment,
+which is precisely the R9 failure mode `:191` predicted. **The gap I could not initially close on the
+AC's own text:** F2 clause (e) says a TENANT-LESS write leaves `user_id` NULL, and the erasure
+nulled `user_id` on TENANT-BOUND rows — so a forward tenant-bound write carrying `user_id`, which the
+gate still accepts by design (`record_write_gate_test.go:83`), could in principle re-arm exactly the
+column the census asserts is empty. **Refuted, and the refutation is structural rather than
+intentional:** `GetRecordsByUserID` has one production reader (`pii.go:200`), which skips
+tenant-bound rows (`pii.go:232-234`); `ResolveRecord` serves a tenant-bound row to nobody
+(`records.go:437-440`); and no production writer sets `UserID` (the one field-bearing non-test
+construction is `record_grpc.go:346`, nil; `enrollment_wiring.go` has zero `UserID` references). So
+the re-armed column would be readable by no one — inert data plus census drift, not a second
+authority. That is why the gate's asymmetry is sound, and it is stated here because the alternative
+reading — "the gate leaves a hole" — is the one a later reader will reach for first.
+
+**R3 sized from the code, not from its label.** The residual is real (the live-DB file
+`tenant_identity_bun_integration_test.go` covers the accept branches and `ResolveTenantChannel`, and
+its seven tests do NOT include `GetTenantVerifier`), and it is bounded: the boundary is the schema
+(`withTenantHandle` on `ch.Schema`, `tenant_identity_bun.go:245,:269`), the SQL is unqualified
+tenant-relative (`:86`), the scope pin forbids `public.` across all eight tenant statements and
+requires `from ident` + `where sub =`, and the schema value itself is cross-checked against the
+naming rule by a resolver that IS live-DB tested. Uncovered: whether the statement executes and
+returns the right bytes against a real tenant schema — a fail-closed or within-tenant failure mode,
+not a disclosure one.
+
+**`:176` re-examined against today's tree, because the wiring moved under it.** The hazard is
+function-level unchanged (`ResolveRecordBlindIndex`, `pii.go:159`, no channel branch) and still not
+reachable with a presented channel: the `|| channeled` guard at `enrollment_wiring.go:494` hands any
+channel-presented request inward with the channel intact. TKT-202 added two more paths INTO that same
+function — a `tenantLocal` sub that derives a channel, and an email-shaped sub that tries the tenant
+first and falls through — and both are safe for a reason the row does not state: the fall-through
+reaches the blind-index arm only as the OPERATOR arm, and the demoted non-B1 branch refuses. So the
+line is held by a two-part control today, and `:176`'s "the transport wrapper is currently the only
+thing holding this line" is stale in the ticket's FAVOUR. `:176` cites `enrollment_wiring.go:386`;
+the guard is at `:494` now.
+
+**Production enablement — confirmed NOT enabled by this close, and the reason it is safe to close
+without it.** Signal still sends `tenant_id: String::new()` (`apps/signal/src/auth/records.rs:91`)
+and the gateway's `auth.service.ts` names no `tenantId` at all, so no production request is
+channeled. Two consequences, both fail-closed: an un-channeled C-side/B2 subject now hits the
+DELETED arm and receives `found=false` with the dummy (never a cross-authority read), and a channeled
+subject is served only from its own tenant's `ident`. Production C-side login is therefore BROKEN
+until a client populates the field — which is why it is S5's work and TKT-141's acceptance
+(`TKT-141:137`), not a condition on this ticket.
+
+**Gates, spot-checked on the packages this slice touches (no whole-workspace re-run).** `gofmt -l`
+on the six files `f46eb2e` touched: EMPTY. `go vet ./internal/authz/ ./cmd/backfill-pii/`: exit 0, no
+output. `go test ./internal/authz/ ./cmd/backfill-pii/ -count=1`: both `ok`. The demotion and
+dual-read pins in `internal/server`
+(`TestDualRead*`, `TestPIIGetRecordSwitchedRefusesDemotedCSide`,
+`TestPIIGetRecordCSideIsServedFromNeitherFlagState`, `TestGetRecordFoundServesB1Operator`): `ok`. The
+whole-module gates stand as measured and recorded on the gates AC `:214`, including coverage
+(`internal/authz` 78.1%, `internal/server` 83.3%, both above the ≥60% bar and `authz` not below its
+77.8% floor).
+
+**What this pass did NOT do, named.** No dev or production database was opened, so the `000027`
+ledger state is the ticket's recorded measurement, not a fresh one (`verify`). No live OpenBao venue
+was built, so R1's CLI companion stays deferred rather than discharged. No live-DB pin was added for
+`GetTenantVerifier`, so R3 stays open on its own terms. Nothing outside this file was edited or
+committed; the repo's other dirty entries were left exactly as found.
 ## Risks / open questions
 
 - **Irreversible.** A demoted verifier cannot be re-read for C-side: if a tenant-local row is
