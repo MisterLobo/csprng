@@ -26,6 +26,10 @@ Quick reference for all agents. See [house-rules.md](./house-rules.md) for full 
 - ✅ Use Fiber for HTTP in Go
 - ✅ Use Bun's `AutoMigrate()` in dev mode only
 - ✅ Use versioned SQL migration files for production
+- ✅ Follow the migration policy in `docs/architecture/migration-policy.md`
+- ✅ Start every schema change as a Go Bun model struct (never raw SQL)
+- ✅ Use `migrate diff` to generate SQL (never hand-write migration SQL)
+- ✅ Commit model code + migration files in the same atomic commit
 - ✅ Use `SELECT` with explicit column lists
 
 ### Process
@@ -78,7 +82,7 @@ Quick reference for all agents. See [house-rules.md](./house-rules.md) for full 
 - ❌ Don't skip the ticket-first rule (unless user says "just do it")
 - ❌ Don't commit another agent's scope
 - ❌ Don't batch unrelated changes in one commit
-- ❌ Don't push without a remote configured
+- ❌ Don't push (all commits local; a remote IS configured, so the rule is unconditional — corrected 2026-10-02)
 - ❌ Don't bypass QA
 - ❌ Don't close a ticket without commit SHAs
 - ❌ Don't skip commitlint validation
