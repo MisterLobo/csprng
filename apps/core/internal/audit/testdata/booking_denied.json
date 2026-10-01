@@ -1,0 +1,16 @@
+{
+  "description": "TKT-150 H3: denied booking transition attempt (row D, cross-tenant). outcome=denied + failure_reason code. Metadata carries tid ONLY — never a trigger, never free text.",
+  "action": "booking.transition.denied",
+  "kid": "kid-a",
+  "sub": "u9F3kQ2mZ7vN4pL8sT1wY6uA0bC5dE3fG8hJ2kL4mN6",
+  "resource_id": "b_7F3kQ2mZ9vN4",
+  "reason": "cross-tenant",
+  "metadata": {
+    "tid": "tid_9F3kQ2mZ7vN4pL8sT1wY6uA0bC5dE3fG8"
+  },
+  "expect": {
+    "outcome": "denied",
+    "failure_reason": "cross-tenant",
+    "actor_type": "user"
+  }
+}

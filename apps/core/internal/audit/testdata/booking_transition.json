@@ -1,0 +1,20 @@
+{
+  "description": "TKT-150 H3: PENDING→HELD booking.held via stripe-webhook (row 2). Opaque tid, closed trigger, sha256:hex idempotency ref. No PII, no slug, no amount, no authority fields.",
+  "action": "booking.held",
+  "from_state": "PENDING",
+  "to_state": "HELD",
+  "kid": "kid-a",
+  "sub": "stripe-webhook",
+  "resource_id": "b_7F3kQ2mZ9vN4",
+  "metadata": {
+    "tid": "tid_9F3kQ2mZ7vN4pL8sT1wY6uA0bC5dE3fG8",
+    "from_state": "PENDING",
+    "to_state": "HELD",
+    "trigger": "payment_intent.succeeded",
+    "idempotency_key_ref": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  },
+  "expect": {
+    "outcome": "success",
+    "actor_type": "service"
+  }
+}
