@@ -1,6 +1,6 @@
 # ADR index
 
-Tracking for `docs/adr/`. Filename format: `ADR-NNN-<short-topic>.md` (NNN = zero-padded, sequential). ADRs require review and acceptance before the relevant tickets may start; each ticket must link its ADR and record the acceptance.
+Tracking for `docs/adr/`. Filename format: `ADR-NNN-<short-topic>.md` (NNN = zero-padded, sequential). New ADRs are written from `TEMPLATE.md`; **Purpose and Audience are required in every ADR** (Audience names each agent that acts on it and is what review routing resolves against). ADRs require review and acceptance before the relevant tickets may start; each ticket must link its ADR and record the acceptance.
 
 Status lifecycle: `draft` (being written) → `reviewed` (passed internal review; awaiting user acceptance) → `accepted` (approved by the user; implementation tickets may start) or `closed` (rejected, or accepted-but-never-implemented/superseded — closing always records the reasoning). `pending` and `in-review` are retired: review is one loop, not two states.
 
