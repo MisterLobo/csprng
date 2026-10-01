@@ -47,7 +47,7 @@ Per the security model (ADR-001, ADR-003), infra services should not communicate
 
 | Date       | Decision                            | Reasoning                                                                                  | Alternatives rejected (and why) |
 | ---------- | ----------------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------- |
-| 2026-09-06 | Self-signed certs, not cert-manager | cert-manager adds CRD overhead; dev infra is ephemeral; self-signed sufficient for dev TLS |
+| 2026-09-06 | Self-signed certs, not cert-manager | cert-manager adds CRD overhead; dev infra is ephemeral; self-signed sufficient for dev TLS | see Decision + Reasoning cells — cert-manager (rejection reason lives inline) |
 
 ## Acceptance criteria
 
