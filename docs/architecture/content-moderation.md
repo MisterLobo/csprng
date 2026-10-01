@@ -935,3 +935,252 @@ Interim-first, default-deny, named release conditions — the `TKT-180` _pattern
 - **It leans on two untracked, unaccepted drafts.** `chat-messaging.md` and `rating-and-reviews.md` are both `??` in git. `ADR-026` is `draft` with acceptance reverted. Conclusions here are conditional on all three.
 - **The refund-dispute path (§9A) is a design over unbuilt machinery.** No `refund`, `dispute`, `payment` or `payout` table exists; `org_booking_policies` is a storage home with seeding deferred; there is no booking write path. And per §9A.3 the retention window the path needs does not yet exist either.
 - **It specifies no ticket and creates no ticket.** The work items implied by §3, §8, §9A and §13 exist only as findings, conditions and refusals on paper.
+
+---
+
+## 15. Handling classes — the data-protection consequences
+
+### 15.0 Provenance, scope, and what this section is not
+
+**Provenance: a user directive given in conversation on 2026-10-02. Not a pre-existing ticket.** No ticket exists for this work; one is owed and will be cut after the architect's blast-radius map. **No ticket number is invented here**, and `Refs: TKT-125` on the landing commit names the closest governing ticket, not a dedicated one. Provenance is recorded rather than smoothed over, because a taxonomy that arrives by directive and lands in two files by two agents is exactly the kind of thing that later reads as settled.
+
+**Status of the taxonomy itself: not yet in `crypto-layers.md`.** `crypto-layers.md` as read on 2026-10-02 has eight sections — Audience, the layer table, the non-unwrap rule, per-layer details, blind index + `kid`, OSS mapping, `read.txt` principles, non-goals, open questions (`:8-124`) — and **no handling-class section**. So this is a **parallel record of the same taxonomy, not a citation of a landed one**, and every claim below that needs the taxonomy's text cites this directive instead. When the architect lands it, the two records must be reconciled rather than assumed to match.
+
+**What this section is.** The data-protection consequence of a classification scheme. It makes no legal determination and asserts none: the file's own standing rule is that such determinations "must not" be asserted here (§11's DSAR-vs-enforcement-record row, `:851` — _"A legal determination. Architecture must not assert it"_), and §10.3 already routes one to counsel (`:833`).
+
+**What this section does not do.** It does not edit §2, §8, §10, §11 or §12. Existing claims are records; §15.5 reconciles against them and says what each becomes. The three questions Q31–Q38 are an **extension** of §12, not a replacement — §12 stands unedited as the register.
+
+### 15.1 The taxonomy as received, and the two framings rejected with it
+
+**Personal data is a legal term and this document does not assert it.** Instead, three classes defined by **required controls** — the test is what the architecture must guarantee, not what the law says the datum is:
+
+| Class | Test | Controls | Examples as given |
+| --- | --- | --- | --- |
+| **1 — Opaque** | Server must not read the bytes | No server decrypt path; ciphertext + non-secret handle only | Booking PII content, doc bodies, recordings pre-consent, message bodies |
+| **2 — Tenant-private** | Server must read it to function; no one else may | Per-tenant KEK, operator-unreadable, RLS, no cross-tenant joins | Bookings/schedule, directory, device registry, search index, analytics graph |
+| **3 — Shared** | Multi-party, per-recipient visibility | Per-recipient wrapping + explicit consent state | Recordings shared with participants, pairwise DHKE views |
+
+Three classification questions: **must the server read it? may an operator read it? is it multi-party?**
+
+**Two framings were rejected, and the reasons are recorded because a data-protection reader will ask:**
+
+- **"Anything the client can view on their device."** Rejected: **capability-dependent**. The classification would move when a screen ships, so the same datum changes class across releases with no property of the datum changing. Concretely, `TKT-188` — the booking CRUD + saga vehicle — is `draft` (`TKT-188-booking-crud-saga.md:5`), so booking fields exist as a design and not as rows; under a client-view framing the unwritten screens would classify their own future data as not-personal, and the platform would ship a class assignment for a surface it has never built. A classification whose value depends on unimplemented code cannot govern a build decision.
+- **"Data owned by client."** Rejected: **ownership is a legal conclusion the architecture has no standing to draw.** In this model B2 is the tenant and the customer business (`ADR-025` §1, cited at `content-moderation.md:107` and `:567`), while C-side providers and consumers are the individuals; in a multi-tenant white-label marketplace the tenant org is usually the controller and the individual a data subject. "Who owns it" is that allocation question in disguise, and it does not determine crypto treatment: a tenant's booking PII (Class 2, tenant-private) and a recording on the same tenant (Class 1, opaque) have identical ownership and opposite handling.
+
+**Also recorded: key material is NOT personal data.** `CRK`, `KEK_identity`, DEKs and ephemeral private keys are governed by **custody rules** instead. §15.3 is the consequence of that classification, and it is the sharpest thing in this section.
+
+**Two structural notes on the taxonomy as received**, offered to the architect rather than resolved here:
+
+1. **The classes are per-datum, and every Class 1 artifact in this repo is accompanied by person-keyed metadata.** `sessions` is 1:1 carrying `ProviderID` + `ConsumerID` (`models/tenant.go:81-96`, cited `:348`), consent receipts are per-artifact records referencing the session and the artifact hash (`tenancy-data.md:70-73`), and the interim gate takes `consentedAt` / `expiresAt` (`:594`). So "ciphertext + non-secret handle only" is true of a Class 1 **body** and false of a Class 1 **artifact**. Whether that metadata takes its own class is Q35 — and it is a taxonomy question before it is a legal one.
+2. **A keyed function has no slot.** A blind index is a function of a subject's field, tenant-local and exact-match (`content-moderation.md:61`), and is therefore correlatable to that subject by anyone holding the index key. It passes the Class 1 test (the server cannot read the underlying bytes) but it is person-linked, and it is neither multi-party nor tenant-confined in the Class 3 sense. It is Class 2 with an extra property the Class 2 controls do not name: **re-identifiability by key-holder**. Recorded as a gap; §15.5 row 3.
+
+### 15.2 Per-class data-protection obligations
+
+Five obligations per class. Each cell names what the class changes, and **where it makes an obligation easier** and **where it makes one harder** — because a taxonomy that only ever creates work is a taxonomy nobody adopts.
+
+#### Lawful basis and consent
+
+| | **Class 1 — Opaque** | **Class 2 — Tenant-private** | **Class 3 — Shared** |
+| --- | --- | --- | --- |
+| Basis attaches to | the **processing**, not the readability: storing ciphertext and holding participants' identities is processing, so a basis is required exactly as for any class (`compliance-readiness.md:19` G1 — "each purpose needs one of six bases, demonstrably"; no basis-per-purpose records exist) | **contract, not consent** — the server must read it to function. Already settled and **must not be reopened** as a consent question: `tenancy-data.md:89`, L2 operational PII "is stored by necessity under tenant keys, **NOT by opt-in**"; `compliance-readiness.md:19` G1 names Art. 6(1)(b) for accounts/bookings with the ICO gloss that "necessary" means more than useful | **consent, per recipient**, and it is the only class where the consent *is* the load-bearing act rather than a record of one |
+| The trap | **the platform cannot verify the consent it stored**, because verification requires reading what it cannot read. So a Class 1 receipt is an assertion the platform structurally cannot test — which is the *stronger* reason to make disclosure's basis an exchange (§9.4) rather than a flag, and the reason §9.4 makes the affirmative state *derived from an act* (`:596`) | **asking for consent would be the error.** Consenting to a necessity processing invites the Art. 7(4) conditionality problem already flagged at §9A.4 / Q26 — the same shape as §7A.7's false-consent row, arriving through a consent box | **consent is not per-item and cannot be.** A per-conversation epoch key means one recipient's consent covers the entire retained history (§7B.3a, `:420-435`) — so the consent surface is unbounded, and `content-moderation.md:659` already states whole-payload binding "does **not** bound the aggregate" |
+| Already open upstream? | — | — | **Yes.** `crypto-layers.md:123` carries verbatim: _"Multi-party consent: whose consent discloses a two-party session artifact, and how are disputes or revocations handled?"_ The Class 3 basis question is not new territory; it is an unanswered `crypto-layers.md` §8 entry |
+
+#### Retention limits
+
+| | **Class 1** | **Class 2** | **Class 3** |
+| --- | --- | --- | --- |
+| Window | **owner-set, max 6 mo** for consented L1 artifacts (`tenancy-data.md:113-118`; 12mo tutors/recruiters, 24mo professional coaches) | **PROVISIONAL, unsourced, and internally contradictory** — R1 terminal + 30d hold then PII-columns-only with **full-row delete DENIED** (`TKT-146:88`); R2 1yr explicitly unsourced (`TKT-146:89`); R5 1yr PCI / 3yr GDPR / 7yr default (`TKT-146:92`); all R1–R5 PROVISIONAL with no purge permitted (`TKT-146:39`) | **≤ every participant's window**, i.e. the window of the *most short-lived* participant |
+| Erasure provable? | **Yes — the only class where that is true today.** A blob delete, provable by absence query: the same proof shape R3 already uses (`TKT-146:90`, "Deletion proven by row-absence query") | **No — provably incomplete, by design.** R4's parity rule states R1 erasure "is NOT complete while a history retaining that PII exists" (`TKT-146:91`) and R4's interim is **`RETAIN + DENY-PURGE`**. So a Class 2 DSAR closure saying "erased" would be **false against the repo's own matrix** | **No, and not fixably in v1** — see §15.3 |
+| The shape of the trap | the window has a **floor** that surprises people: §9A.3 shows the artifact cannot exist for any dispute resolved outside 24h, and a retention window shorter than the dispute window it serves is incoherent — so Class 1 retention must be **≥** the longest dispute window it serves, which is chargeback-scale (`ADR-008:20` via §9A.3) | R1's erasure and R5's retention **contradict each other by arithmetic**: the 30d PII hold against 1yr/3yr/7yr audit rows. §7A.9 names this failure mode exactly — _"violated by arithmetic, not intent"_ (`:370`) | **the participant set is not a column anywhere.** For a recording it is the fixed 1:1 pair (`ADR-026:37`; `session-recording.md:381`); for a live report §7A.1 establishes corroboration is _structurally unavailable_ because `sessions` carries no roster. So the window cannot be computed at write time, and a window that cannot be computed at write time is a window nobody is accountable for |
+
+#### DSAR scope
+
+| | **Class 1** | **Class 2** | **Class 3** |
+| --- | --- | --- | --- |
+| Target set | ciphertext blob, handle, derived metadata. **Provable complete platform-side** — and the only class where that is true | **ten targets, no tooling.** Tenant row (R1), metadata rows (R2), session row (R3), Temporal histories (R4), audit rows + outbox + JetStream/`public.b1_audit_events` (R5 and P3(c), `TKT-146:121`), blind-index columns (P3(e), `000009_pii_blind_indexes.up.sql`), Loki/Elasticsearch downstream copies (P3(d), `TKT-146:121`), plus the search index and analytics graph the taxonomy names as Class 2 examples | **the target set cannot be enumerated in advance.** Per-recipient wrapping means N wrap rows, and N is the participant count — which for recordings is the 1:1 pair, and which `crypto-layers.md:123`'s multi-party question leaves open |
+| Tooling | **Absent** — `compliance-readiness.md:85` records DSAR tooling Absent | **Absent**, same row | **Absent**, and there is additionally **no place to record a partial closure** |
+| What the class makes harder | it cannot reach a participant's own device — and in a 1:1 the counterparty is *also* a data subject of the recording, so the platform is not the only holder of a copy it must account for (Q33) | every target above is a separate owner with a separate mechanism; `compliance-readiness.md:109` carries the DSAR-minimum backlog row and none of the ten is in it | **an erasure that cannot enumerate its targets cannot attest to completeness.** That is the sharpest thing the taxonomy adds to the DSAR discussion, and it is a structural consequence of per-recipient wrapping, not an implementation gap |
+
+#### Breach-notification exposure
+
+| | **Class 1** | **Class 2** | **Class 3** |
+| --- | --- | --- | --- |
+| The mitigation | **strongest case for the Art. 34 exception.** `compliance-readiness.md:25` (G7) already states it: _"Encryption rendering data unintelligible is an Art. 34 exception — our blinding helps here"_ | real but partial: non-exportable KEKs mean a DB compromise yields ciphertext not keys (`crypto-layers.md:91`, `content-moderation.md:542`). Its value drops to whatever sits **outside** the envelope | the mitigation protects the **content**, and the exposure is not the content |
+| What is actually exposed | **not nothing.** The exception is conditional on the key not also being compromised — and §9.2 records that Temporal "may derive and hold L1 key material" (`ADR-022:221` verbatim at `:519`), an **accepted** ADR, with the contradiction against `webrtc-group.md:296` unresolved (Q22), and §9.1 records Core is _"one secret away"_ (`:511`). **So the Art. 34 exception's condition is precisely the condition this platform has an open finding against.** Until the custody register lands, a Class 1 breach is a *potential* Art. 34 case, not an exempt one (Q36) | **`org_settings.value`** is schema-free JSONB readable by every provider in the tenant (S-6, `authz/matrix.go:246`); **`failure_reason`** is unbounded free text inside the signed form, mirrored cross-tenant (S-4). Notification scope **multiplies per tenant**, because Class 2 is the class that crosses tenants via the audit mirror (`ADR-024:15`) — one incident is N tenants' notifications, each with its own lead authority (`compliance-readiness.md:24` G6) | **the wiring, not the content.** A breach of the Class 3 wrap table reveals who shared what with whom — the exact triple §9.4.4a binds `(artifact_digest, adjudicator_id, not_after)` to stop being pointed elsewhere (`:645-651`). That is a **provider↔consumer relationship graph at session granularity**, a re-identification surface of the kind §7B.1 treats as metadata, not a content leak. It is also the only class where the leaked thing is the platform's own record of who consented to what, and where notification content must describe a relationship between two identified people **to each of them** |
+| Net | **easier, but conditionally.** The class removes the plaintext-loss scenario and keeps the custody question | **hardest.** The platform is supposed to read it, so most of its Class 2 estate is plaintext to an operator by design | **hardest to communicate.** The notification cannot describe a leak without describing a relationship |
+
+#### Cross-tenant disclosure
+
+| | **Class 1** | **Class 2** | **Class 3** |
+| --- | --- | --- | --- |
+| Stated posture | structurally near-zero for the body: no server decrypt path (`crypto-layers.md:32-37`, `security.md:79-83`) | **forbidden and unimplementable** — `ADR-025:85` ("No persisted or logged cross-tenant correlator exists") plus N2 (`:173`), where the per-tenant `sub` does not exist globally | the one legitimate cross-tenant Class 3 wrap is the **B1/ops exception**: `ADR-001:159-162` permits CRK-scope cross-tenant reuse under _"B1/ops shared exception per ADR-025 §1 only"_ |
+| The live path | **non-zero, and it is metadata.** S-4: unbounded free text inside the Ed25519-signed canonical form, mirrored cross-tenant into `public.b1_audit_events` (`:87`). S-2: literal matched PII spans in the browser console, violating `tenancy-data.md:103-104` (`:85`). **"The server has no decrypt path" does not protect Class 1 metadata, and in this repo the Class 1 cross-tenant exposure is a schema-free TEXT column in the audit form** | **the audit mirror is a cross-tenant join by construction.** `ADR-024:15` mirrors **all** tenants' audit events into one B1 store. It is reconciled only by P1's _assumed_ non-personal status — explicitly **not schema-enforced**, with unmet preconditions including the unwritten TKT-143 allowlist and the owed `actor_id` UUID migration (`TKT-146:109`). **The Class 2 no-cross-tenant-joins rule is therefore unenforced today, and the enforcement attempt is an assumption with three unmet preconditions** (Q37) | **nothing records which wrap is the exception.** ADR-026 §5's rows are per (session, participant) inside `tenant_{id}`, so the platform cannot tell an in-tenant wrap from the B1/ops one by reading the row. **A per-recipient tenancy field is required and does not exist** — a finding for the architect |
+| Net | **easier than it looks, and the reason is a schema defect** | **harder: the rule and an accepted ADR are in tension, resolved only by an assumption** | **a missing column** |
+
+### 15.3 Erasure of data is not destruction of keys
+
+This is the sharpest consequence, and it is recorded precisely because the two operations are routinely conflated — including in the shape the erasure request arrives in.
+
+#### The separation
+
+**Erasing data and destroying keys are different operations with different blast radii, different owners, and different legal characters.** A rights request is a request about **data**. Key material's handling is governed by **custody** (no standing decryption right, non-exportability, per-`kid` dual control — `crypto-layers.md:32-37`, `:91`; `security.md:79-83`). Conflating them produces an implementation that follows a data request literally and destroys something far wider than the request — or, as measured below, destroys the requester's own access while leaving the data fully intact.
+
+#### What the repo already gets right — and it is a real precedent, not a coincidence
+
+`TKT-146` already performs this separation for **ephemeral** material, in its Phase-5 precedence note:
+
+- TKT-125 Phase 5's event-driven ephemeral destruction **overrides the matrix windows** — "any ephemeral key material named in R1–R4 rows is destroyed on the Phase-5 trigger regardless of the remaining dispute hold" (`TKT-146:133`).
+- "The matrix windows above bound only **plaintext (Phase-0) / `ciphertext_lt` / metadata — never ephemeral keys**" (`TKT-146:134-135`).
+- A wrapped-key carve-out (F-10): per-booking wrapped privkey copies are excluded from R1/R4 retention per the ADR-001 exception (b) recovery permission (`TKT-146:135-136`).
+
+**So the separation is already the repo's position for ephemeral keys, and the matrix's own words are "this matrix destroys nothing ephemeral."** What it does **not** yet cover is the **long-term root** — `CRK`, `KEK_identity` — or the **L2 tenant KEKs**. That is the gap this section records, and it is a gap of *scope* in an existing correct rule, not a new rule.
+
+#### The blast radius, walked from the ADR
+
+From `ADR-026` §2 (`:27-37`), the recording cascade is:
+
+```text
+CRK (per-(person,tenant))                     ADR-026:27
+ └─ srkKEK_p = HKDF-SHA256(CRK, salt_p, info_p)        ADR-026:30
+     └─ wrapped_srk_p = AEAD(srkKEK_p, SRK)             ADR-026:31   ← per-participant fan-out
+         └─ SRK (random 256-bit, per session)
+             ├─ user_KEK_p = HKDF-SHA256(SRK, salt, info || tenant-local-sub_p)
+             │   └─ wrapped_eph_priv_p = AEAD(user_KEK_p, eph_priv_p)
+             └─ eph_keypair_p (X25519, per participant per session)
+                 ├─ eph_pub_p  signed, STORED SERVER-SIDE               ADR-026:35
+                 └─ DH bytes → HKDF-SHA256 → recDEK  (1-1 only in v1)  ADR-026:37
+```
+
+**Walk A, then walk B.** Participant A: `CRK_A` → `srkKEK_A` → unwrap `wrapped_srk_A` → `SRK` → `user_KEK_A` → unwrap `wrapped_eph_priv_A` → `eph_priv_A` → DH with `eph_pub_B` → `recDEK`.
+
+Participant B does the same from `CRK_B`, using `wrapped_srk_B` and `wrapped_eph_priv_B`, and DHs against `eph_pub_A`.
+
+**Both walks reach the same `recDEK`, and neither depends on the other's CRK.** Therefore:
+
+> **Destroying one participant's CRK removes that participant's ability to decrypt the recording. It does not remove the recording.** The counterparty's copy survives intact and fully reachable.
+
+Three corollaries, and the third is the one that constrains the platform's behaviour:
+
+1. **The operation fails the erasure duty while appearing to satisfy it.** A DSAR closure reading "keys destroyed" is a **false claim** — the artifact survives under another participant's key. This is the N7 / §7A.7 defect class arriving in a compliance hat: a record asserting a state that did not occur (`§7.6` item 4, `:329`; `§7A.7`, `:362`, and the principle at `:364` — _"a consent record must not be able to express a state the participant did not choose"_).
+2. **The harm runs toward the requester.** A subject exercising an erasure right over her own recording would lose her own copy while the counterparty keeps his. **A privacy harm inflicted by the erasure request itself.** This is why the request path must never touch keys, independent of every legal question below.
+3. **In v1, Class 3 erasure is provably incomplete.** `recDEK` is pinned **"1-1 only in v1"** (`ADR-026:37`) and 1:1 sessions require all-party consent (`session-recording.md:381`), so a Class 3 recording has **exactly two** independent paths to `recDEK` and there are only two holders. Destroying one can never suffice, and neither holder can be compelled. **There is no configuration of key destruction available in v1 that erases a Class 3 recording.**
+
+> **Correction to a framing this section was handed.** The instruction behind this section described the risk as _"deleting a per-(person,tenant) CRK destroys **every recording ever made with it**."_ That overstates the destruction and understates the harm. Overstated, because `recDEK` recovery does not require the erased person's CRK when a surviving wrap exists — the counterparty's path is independent. Understated, because the operation is therefore **not erasure at all**: it is a self-lockout that satisfies the shape of an erasure while leaving the data recoverable by others. The accurate statement is the one above, and it is worse, because an operation that destroys everything is at least visible.
+
+#### The boundary: crypto-shredding is admissible exactly when blast radius == erasure set
+
+**Decision (security's, and derivable without any legal input):** **no key whose blast radius is wider than the erasure set may be destroyed in response to an erasure request.** This is a property of the key hierarchy, not a legal judgment, and it holds regardless of how the classification in §15.1 lands.
+
+| Key | Blast radius | Destructible in response to a data request? | Why |
+| --- | --- | --- | --- |
+| `recDEK` (`ADR-026:41`, `:112`) | one session/artifact | **Yes — this is the correct mechanism.** Never stored (derived on the fly), so there is nothing to destroy; the stored form is the participant wraps | Its entire reach is the erased set |
+| `wrapped_eph_priv_p`, `wrapped_srk_p` | one session × one participant | **Only within that participant's own scope, and only for that participant's access** | Removing participant *p*'s wraps removes *p*'s path. It does not remove *q*'s — corollary 1 |
+| `SRK` | one session | **No** | The server holds only wrapped forms, so "destroy SRK" is shorthand for destroying **every participant's** wraps — the counterparty's erasure, executed by the requester's request. Corollary 2 |
+| `CRK` (`ADR-026:27`) | every artifact that person ever produced in that tenancy | **No** | Unbounded in time, wider than any request, **and does not achieve the erasure** (corollary 1) |
+| `KEK_identity` (`ADR-026:41` row 1) | the person's whole identity leg in that tenancy | **No** | Same shape one level up — and its construction is **unpinned** (ADR-026 §2 Key Types row 1; `content-moderation.md:88`, S-5), so its blast radius is **not fully characterised** and a negative test against it is not writable |
+| L2 tenant `TRK` / per-purpose `KEK` (`crypto-layers.md:43-49`) | every artifact in the tenant | **No — never** | Destroying the tenant KEK to erase one consumer's booking PII destroys **every other person's data in that tenant**, including people with no relationship to the request. **That violates other data subjects' rights, so it is unlawful on a ground entirely independent of the classification question** |
+
+**The last row is the strongest single argument in this section and it needs no legal input at all.** Over-broad key destruction is not merely ineffective — it is a third-party rights violation. The rule above is therefore conservative in both directions, which is the property that makes it safe to state now and hold later.
+
+#### The correct DSAR behaviour, per class
+
+| Class | What the platform does | What it must **not** do | Closure it may honestly record |
+| --- | --- | --- | --- |
+| **1 — Opaque** | Delete the ciphertext, the handle, the derived metadata; prove by absence query | touch any key | **Complete, platform-side.** Unreached: the participant's own device copy. Say so rather than claiming total completeness |
+| **2 — Tenant-private** | R1 columns-only erasure per `TKT-146:88`, blind-index tombstones (P3(e)), propagation across the ten targets in §15.2, Temporal-history purge under R4 | destroy the tenant KEK or the DEK; delete the row outright (full-row delete is **DENIED**, `TKT-146:88`) | **Cannot be closed today.** R4 parity makes it incomplete by construction (`TKT-146:91`), and DSAR tooling is Absent (`compliance-readiness.md:85`) |
+| **3 — Shared** | Delete its own wrap rows and the artifact; make future disclosure non-replayable; **request client-side deletion from each holder** via §7A.7's symmetric fan-out, which is a §4.4b client-act carve-out and returns a **decision, never content** (`:158`, `:366`) | destroy any holder's keys; **claim completeness without recipient acknowledgement** | **Platform-side complete; recipient-side requested, per recipient, or explicitly not complete.** This is the only Class 3 erasure mechanism that can reach a recipient at all, and it was built for consent withdrawal — **it was not built as a DSAR path, and reusing it does not make the erasure complete** |
+
+#### Who decides what — and where this section stops
+
+| Determination | Owner | Why that owner |
+| --- | --- | --- |
+| Blast radius of each key class | **`security`** — owns, decided above | A fact about the hierarchy, readable from `ADR-026` §2 with no legal input |
+| The negative ("no key wider than the erasure set") | **`security`** — owns, decided above | Derived from blast radius; holds under either classification outcome |
+| **Is key material personal data?** | **counsel — and no agent fills this role (§15.4)** | A legal determination. §11's own rule: architecture must not assert it (`:851`) |
+| Is crypto-shredding an admissible means of erasure, and against whom? | **counsel — unowned** | Legal sufficiency of an erasure method |
+| Art. 17(2)/19 duties toward a **counterparty who is also a data subject** holding a copy | **counsel — unowned** | Q33 |
+| May a Class 3 erasure be **closed** without recipient acknowledgement? | **counsel — unowned** | Q34 |
+| Whether per-artifact key scoping would make Class 3 erasure **structurally** complete, and at what cost | **`architect` + `security`** | The only lever that removes the need for a legal answer. **Price it, so counsel chooses rather than guesses:** per-message keys cost **~2,000 wrap rows/sec** at the stated chat targets (250 msg/s × 8 members; `chat-messaging.md:1320`, with the figure's own caveat at `:1330`), against per-conversation epoch keys today (R9: a single epoch key fanned out per member's device, `chat-messaging.md:700`; R4 accepts the trade — _"per-conversation keys give cheap rekey and **coarse** forward secrecy"_, `chat-messaging.md:694`). That trade is the whole answer to "is incomplete erasure acceptable?" **Note the citation drift: §7B.3a cites these three as `:688`, `:696` and `:1300`, and none of the three resolves — see §15.5 row 10.** |
+
+**This section does not resolve the classification question and does not treat it as its own to resolve.** Q31 is the hinge: it is the one determination whose answer has a **binary, already-derived consequence**, which counsel must be handed rather than left to discover.
+
+### 15.4 The counsel queue extension, and the finding that it has no owner
+
+#### 15.4.1 What §12 already routes to a role that does not exist
+
+§10.3 carries the first live question: whether _"an action was taken against a subject who was at some point identifiable in this tenant"_ is itself personal data after the identifying fields are nulled — _"a determination for counsel with DPIA input"_ (`:833`), with `compliance-readiness.md:90` recording **DPIA as Absent with triggers present**. That stands unchanged. `compliance-readiness.md:27` (G9) names the triggers: minors + discovery ranking/matching at scale + counselling, all `verify` against thresholds.
+
+**The taxonomy raises eight more.** §12 is unedited and remains the register; these rows extend it.
+
+| # | Question | Owner | Why it cannot be answered here |
+| --- | --- | --- | --- |
+| **Q31** | **Is key material personal data** — `CRK`, `KEK_identity`, DEKs, ephemeral privkeys? | **counsel — UNOWNED** `verify` | The hinge. **Hand counsel the consequence, because it is already derived and does not depend on their answer:** if **yes**, then every rights request against an enrolled person reaches that person's per-(person,tenant) `CRK` (`ADR-026:27`), which cannot be destroyed narrowly (§15.3), so the platform's answer to such requests becomes _"cannot comply as specified"_ — a conclusion that follows from the key hierarchy **before any law is consulted**. If **no**, the custody rules in `crypto-layers.md:32-37` stand and §15.3's negative holds. There is no third answer that leaves the platform where it is today |
+| **Q32** | Is **crypto-shredding** an admissible means of erasure, and for which key scopes? | **counsel — UNOWNED** `verify` | The security-side rule (§15.3) is decidable without it; the **legal sufficiency** of the method is not |
+| **Q33** | A Class 3 artifact is copied to the counterparty **by the platform**. When the *other* subject erases, what is the duty toward the counterparty — notify (Art. 19)? Does the counterparty's own consent survive that notice? | **counsel — UNOWNED** `verify` | The counterparty is **also a data subject of the recording**, which makes this a two-subject request rather than one. No repo document addresses it |
+| **Q34** | **Is a Class 3 erasure complete** when the platform has deleted its own wraps and the artifact, has requested client-side deletion, and one recipient has not acknowledged? May the DSAR be closed, and how is a partial closure recorded? | **counsel — UNOWNED** `verify` | This is the multi-recipient erasure question §15.2 raised. `compliance-readiness.md:85` records DSAR tooling **Absent**, so there is currently **nowhere to record a partial closure** — the question is not only unanswered but unrecordable |
+| **Q35** | **Does class follow the body?** A Class 1 artifact's metadata — who consented, when, with whom — takes its own class, or inherits Class 1? | **`architect`** (taxonomy shape) + **counsel** (class of the metadata) `verify` | If metadata inherits Class 1, the taxonomy's "ciphertext + non-secret handle only" is **false for every recording in the repo** (§15.1 note 1). This is a taxonomy question before it is a legal one |
+| **Q36** | Is the **Art. 34 encryption exception** available where the platform's own **accepted** ADR says a component may hold the key material (`ADR-022:221`) and the contradiction is unresolved (Q22)? Does an open custody finding defeat the "renders data unintelligible" condition? | **counsel — UNOWNED** `verify` | §15.2 breach row. Class 1's best notification argument is conditional on a bound the platform has not closed |
+| **Q37** | Is the Class 2 rule _"no cross-tenant joins"_ **compatible** with `ADR-024:15`'s all-tenants audit mirror? Is the mirror a Class 2 violation, or a Class 2-**derived** store with its own class? | **counsel — UNOWNED** `verify` + `architect` (schema) | It is reconciled today only by P1's assumption (`TKT-146:109`), whose preconditions are unmet. **If Q3's answer is "yes, a nulled enforcement fact is personal", this and Q3 become the same question** |
+| **Q38** | Is **"retention ≤ min(all participants' windows)"** the right rule for Class 3, and what is the window when the participant set is **not knowable at write time**? | **counsel — UNOWNED** `verify` + `devops-lead` + `database-lead` | Ties to `crypto-layers.md:119` — _"Per-vertical retention and disclosure table feeding the explicit-consent flow?"_ — which is **already an open question upstream**, and to §7A.1's structurally-unavailable participant set |
+
+#### 15.4.2 The DPIA gap is now load-bearing for a new reason
+
+The taxonomy **adds no legal trigger**. What it changes is the **unit of assessment**. A DPIA scoped per *purpose* cannot express what §15.2 shows: one recording purpose simultaneously holds a Class 1 body, Class 2/3 consent metadata, and — on disclosure — a transient decrypted copy with a different retention window and a different breach profile. **The assessment unit must become (class × purpose), or a class will be assessed inside a purpose whose other classes were never examined.**
+
+That makes `compliance-readiness.md:90`'s **"Absent, triggers present"** load-bearing in a way it was not before, and it makes the DPIA the correct venue for Q31–Q38 — which is exactly why §10.3's existing question already says "counsel **with DPIA input**" (`:833`) rather than counsel alone. Recording that the correct venue does not exist yet is part of the finding.
+
+#### 15.4.3 The ownership gap, stated plainly
+
+**There is no counsel or legal owner in this repository's agent roster.** The facts, all verified:
+
+- `.opencode/agents/` contains **36 agent definitions**: `architect`, `backend-*` (6), `ci-monitor-subagent`, `database-*` (6), `devops-*` (5), `frontend-*` (7), `performance`, `product`, `project-manager`, `research-*` (4), `security`, `supervisor`, `ui-ux-design`. The AGENTS.md roster table covers architecture, security, backend, frontend, database, devops, research, PM, performance and CI. **There is no `legal`, no `counsel`, no privacy officer and no DPO.** A content search across all 36 definitions returns no agent that owns a legal determination; the only near-hit is `product.md:25`, which frames legal text as an _input_ — _"Compliance-aware product judgment … as product inputs, not just legal text"_ — which is the opposite of ownership.
+- **Yet 15 obligations in this file name that role.** Thirteen §12 rows carry `legal` in the owner cell — **Q3, Q4, Q9, Q10, Q11, Q18, Q19, Q20, Q23, Q24, Q25, Q26, Q27** — plus two §11 ADR rows (`:851` _"`legal` + `security`"_ and `:852` _"`legal` on Art. 7(4)"_). Eight more are added by §15.4.1.
+- **`compliance-readiness.md:4` names a role the roster also lacks:** _"Only product/legal can assert compliance."_
+- **`compliance-readiness.md:28` (G10)** carries the DPO-need determination as `verify` **with legal** — unowned.
+- **The repo already has the correct pattern and has simply never instantiated the role.** `license-policy.md:180`: _"Engineering policy, not legal advice. Counsel confirms waiver and white-label decisions; agents record, approvers decide."_ And `license-policy.md:28`: _"for counsel to confirm, not agents."_ That is exactly the shape needed here — a named human decides, agents record — applied in licensing and absent in data protection.
+
+**These obligations are unowned by construction, not by oversight.** They were recorded against a role that has no holder, which is why re-listing them achieves nothing. Each requires **a named human**.
+
+**This is deliberately not assigned to `security`, and the reason is structural rather than diplomatic.** In **four of the thirteen** existing rows (Q9, Q10, Q11, Q24) and in one of the two §11 ADR rows (`:851`) the pairing is explicit — `` `legal` + `security` `` — because the point of those rows is that the determination is **independent** of the party that drafted the design. Assigning the legal half to `security` converts an independent check into a self-assessment and would make all twenty-three routed determinations answerable by the party whose work they review. The same objection rules out `product` (which owns what the product does, not what the law permits) and `supervisor` (which owns cross-cutting dispatch, not determinations).
+
+**What is owed, and is not cut here:** a ticket that either (a) names a human per obligation, or (b) names a single privacy/counsel owner with all twenty-three as its scope, per the `license-policy.md:180` precedent. `verify` — **no name can be supplied in this document and none is invented.**
+
+> **Escalated to the Supervisor as an unowned obligation.** Twenty-three data-protection determinations are routed to a role with no holder, on a platform whose compliance posture is recorded as _"the legal/operational half is thin"_ (`compliance-readiness.md:11`) and whose DPIA is **Absent with triggers present** (`:90`). This is flagged rather than absorbed, and it is the single largest gap this section found.
+
+### 15.5 Reconciling note — what each existing claim becomes
+
+**No existing section is rewritten.** This names what each existing claim becomes under the taxonomy: **survives**, **refined**, or **left alone**.
+
+| # | Existing claim | Becomes | Detail |
+| --- | --- | --- | --- |
+| 1 | `:34` — _"the primary content … is L1 client-side E2EE, and the server holds ciphertext only"_ | **Survives, refined** | True of the **bodies**; those are Class 1. **False of the whole artifact**, because a recording carries person-keyed consent metadata (§15.1 note 1) and, on disclosure, a transient decrypted copy. Also conditionally false per §9.2. **No contradiction** — the taxonomy gives the sentence a name and a test |
+| 2 | `:59` — search index, _"the int8 vector and PII-filtered text"_ | **Survives, refined** | The taxonomy calls the search index **Class 2**. "Filtered" states PII was removed before indexing; what the class requires is that it is tenant-private and server-readable, which it is. **One caveat the class surfaces:** the filter is a client-side screen that S-1 records **failing open** on the fallback path, so _"PII-filtered"_ is design intent, not an invariant — and a Class 2 store whose contents depend on an unverified client screen has a different residual risk than one built on a schema |
+| 3 | `:61` — blind indexes, _"derived · tenant-local exact-match only"_ | **Refined into Class 2 — and the taxonomy has a gap here** | Correct as written **about visibility**. But a blind index is a **keyed function of a subject's field**: it is person-correlatable by construction and is an exact-match oracle for anyone holding the index key. It passes the Class 1 test (no readable bytes) while being person-linked, and it fits neither Class 2's controls nor Class 3's. **Gap recorded for the architect; not a correction to `:61`** |
+| 4 | `:495` — `bookings.cancel_reason`, _"PII-bearing free text on the `bookings` row, so whichever slice builds the writer inherits an R1 erasure duty"_ | **Survives unchanged, now labelled** | Class 2 tenant-private. The R1 collision is a Class 2 obligation; the taxonomy makes it one of five rather than an incidental note |
+| 5 | `:544`, `:550-551` — the two L2 usages: _"L2 operational PII"_ vs _"L2 envelope over an L1 artifact"_ | **Reconciled — the taxonomy's biggest win, with one correction** | The repo's distinction **already is** the Class 2 / Class 3 distinction, arrived at independently: necessity-under-tenant-key versus consented per-recipient envelope. **The correction:** a consented L2 envelope **does not reclassify the artifact**. A recording disclosed under §9.3 is still a Class 1 artifact whose content the platform holds under a tenant key for one adjudication — the envelope is a **handling state, not a class**. Recording it as a class would make class a function of a decision rather than of a property, and §9.4's governing rule requires that separation: _"Consent remains a decision; disclosure is the act"_ (`:587`) |
+| 6 | `:817`, `:829-833` — P1 assumed-non-personal; the identity-nulled enforcement fact | **Survives, now the Class 2-derived case** | A retained enforcement fact is a Class 2 row with its identifying columns nulled: the **fact** survives, the **subject reference** does not. The taxonomy adds no fact to Q3, which stands. **One addition:** under the taxonomy that row is also **cross-tenant** (`ADR-024:15`), so if Q3's answer is "yes, it is personal", the Class 2 no-cross-joins rule and the audit mirror are in direct conflict — which sharpens **Q37** rather than changing Q3 |
+| 7 | `:264` — DSAR tooling **Absent** | **Survives; the taxonomy raises its cost** | One gap becomes **three**, with different completeness properties: Class 1 (achievable today), Class 2 (ten targets, no tooling), Class 3 (**target enumeration unreliable** — §15.2). `compliance-readiness.md:85` and `:109` |
+| 8 | `b2-tenant-analytics.md:34-36` — _"Aggregates are not personal data. A count of 47 is not a person"_ | **Survives untouched — the taxonomy does not reach it** | The taxonomy classifies by **required controls** and deliberately asserts nothing about legal status. An aggregate that cannot isolate a person (`b2-tenant-analytics.md:47`; the three teeth at `:52-54`) has no handling requirement differing from the Class 2 store it is computed from, so the claim stands on its own terms. **Two refinements, neither a contradiction.** (i) The taxonomy's example list puts the analytics graph in **Class 2**, so an aggregate **inherits its source's class** while its **value** is not personal — class and personal-data status are **different axes**, and this is the clearest place in the repo where they could be conflated. (ii) `b2-tenant-analytics.md:34-36`'s own test — _"the ability to isolate one by filtering"_ — is a **re-identifiability** test, and the taxonomy's three questions (must the server read it / may an operator read it / is it multi-party) **do not ask it**. The two schemes are **complementary axes, not competing ones**: the taxonomy answers _what controls must hold_, the analytics invariant answers _can a person be isolated_. **A data-protection reader needs both, and neither substitutes for the other.** ⚠️ `b2-tenant-analytics.md` is **`??` untracked**, so this reconciliation rests on a file with no review record — the same condition §14 records for two other drafts |
+| 9 | `:87` (S-4), `:85` (S-2) | **Survives, sharpened** | Both are **Class 2 metadata defects attached to Class 1 bodies**: S-4's free text inside the signed audit form mirrored cross-tenant, and S-2's literal matched PII spans in the browser console against `tenancy-data.md:103-104`. **This is why the Class 1 "no server decrypt path" property does not protect Class 1 data** — and it is a sharper statement of S-4 than S-4 makes about itself |
+| 10 | §7B.3a's three citations into `chat-messaging.md` — **`:688`**, **`:696`**, **`:1300`** | **Claims stand; three citations do not resolve. Not edited here** | Verified 2026-10-02 against `chat-messaging.md` as read: **`:688` is blank, `:696` and `:1300` are table separators.** The cited *content* exists at **`:694`** (R4, _"coarse forward secrecy"_), **`:700`** (R9, single epoch key fanned out per member's device), and **`:1320`** (the ~2,000 wrap-rows/sec figure, with its own caveat at `:1330`). §7B.3a is an existing claim and is **left unedited** per this section's rule; §15.3 cites the resolving lines. **The drift is 6, 4 and 20 lines respectively — the same line-number rot that `.prettierignore`'s `/docs/architecture/` entry documents for 177 citations, and `chat-messaging.md` is `??` untracked so it has moved freely.** Recorded, not fixed: correcting a line number in an existing record is the file owner's call under the no-rewrite rule, and this section does not make it silently |
+
+### 15.6 ADR obligations this section adds
+
+**§11 is unedited.** These are the additional obligations the taxonomy creates; they join §11's table rather than modify it.
+
+| ADR obligation | Acceptor | Why it is ADR material |
+| --- | --- | --- |
+| **Key-material data-protection status** (new) — is key material personal data; is it in scope of a rights request; which custody rules bind it | **counsel — NO ACCEPTOR EXISTS (§15.4.3)**; `security` supplies the blast-radius input | A legal determination, and the one whose reversal would invalidate §15.3's negative. **Reversing it later would cost more than getting it wrong now**, which is §11's own test (`:839`) |
+| **Erasure-means ruling** (new, or folded into the above) — is crypto-shredding admissible, for which key scopes, and what a partial Class 3 closure says | **counsel — UNOWNED**; `security` + `architect` on mechanism | Converts §15.3's negative from an engineering default into a recorded guarantee. It commits a **negative capability**, which is what ADRs are for |
+| **Class × retention and disclosure table** (new) | `architect` + `security`; counsel on sufficiency | `crypto-layers.md:119` and `:123` **already name both halves as open questions**; the taxonomy supplies the row structure (class × purpose) they lack. Folds cleanly into the existing `crypto-layers.md` §8 list |
+| **Class 3 erasure completeness** (new) | **counsel — UNOWNED**; `architect` + `devops-lead` on mechanism | Whether a Class 3 DSAR may be closed without recipient acknowledgement, and how a partial closure is recorded. Depends on the two above |
+
+### 15.7 Honest limits of this section
+
+- **It rests on a taxonomy that is not yet in `crypto-layers.md`** (§15.0). Two records of one scheme, landing by two agents, on a user directive. **They must be reconciled rather than assumed to match**, and if they diverge this section's class assignments are what need re-checking.
+- **Its regulatory evidence base is untracked.** `docs/research/compliance-readiness.md` — carrying the Art. 6/33/34/35/37 rows, the DSAR-Absent finding and the DPIA-Absent finding that §15.2, §15.4.1 and §15.4.3 all rest on — is **`??` untracked**, as is `b2-tenant-analytics.md` (§15.5 row 8). So this section's legal scaffolding has **no review record and no acceptance**, and §14's existing limit names two untracked drafts (`chat-messaging.md`, `rating-and-reviews.md`) — **this is a third and fourth, and the pair carrying the most load are the newest.** Recorded rather than fixed: committing another lane's file is not this agent's to do. **The practical consequence: a reader who checks out the repository without the working tree cannot verify this section's central compliance claims at all.**
+- **It asserts no legal position, and it is not qualified to.** Every legal claim above is `verify` and routed to a role that **has no holder** (§15.4.3). The security-side content — blast radii, the negative, the per-class mechanics — is derived from `ADR-026` §2 and `TKT-146` and does not depend on any of those answers.
+- **The DPIA that should answer Q31–Q38 does not exist** (`compliance-readiness.md:90`: Absent, triggers present). Twenty-three routed determinations with no venue and no owner is the finding; the queue is not a plan.
+- **The three structural notes in §15.1 are observations for the architect, not edits.** Whether class follows the body (Q35), whether a keyed function needs a fourth class or an extra Class 2 property, and whether a Class 3 wrap needs a per-recipient tenancy field are taxonomy decisions, and `crypto-layers.md` is not this agent's file.
+- **It corrects the framing it was handed** (§15.3, corollary box) and says so in the document rather than in a message. The correction makes the risk worse, not smaller, and the original framing would have been the comfortable one to keep.
