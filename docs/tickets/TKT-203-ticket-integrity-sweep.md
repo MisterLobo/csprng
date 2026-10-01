@@ -47,7 +47,7 @@ TKT-150's table broke under its owner (blank-line split + 3-cell rows in a 4-cel
 - [ ] database-doc lane: scanned 14, 1 fix (TKT-128 blank) repaired in-tree but uncommitted — trigger: TKT-128 owner lands own content + blank fix together.
 - [x] devops-doc lane: assigned files verified/fixed + committed.
 - [x] research-doc lane: assigned files verified/fixed + committed (clean).
-- [ ] Supervisor verified (spot re-scan) + session logged.
+- [x] Supervisor verified (spot re-scan) + session logged.
 
 ## Verification
 
