@@ -346,6 +346,19 @@ partial answer, not its removal.
   (`TKT-150:59-64`). It is a product decision about what the platform may know, it has **no home
   ticket**, and no file in `docs/` currently asks it. It is named here so it is not lost, and it is
   deliberately left unruled.
+- **Evidence-status disclosure, appended after the two commits that introduced this section.**
+  Four sources cited above are **untracked** in the working tree as of 2026-10-02, so they are not
+  committed state and can change or vanish without any reviewed diff:
+  `docs/research/compliance-readiness.md` (§9.1, and the legal-owner argument rests on it),
+  `docs/architecture/b2-tenant-analytics.md` (§9.1's drift example, §9.3 and §9.5's analytics row),
+  `docs/tickets/TKT-132-compliance-readiness-research.md` (§9.1), and
+  `docs/tickets/TKT-189-account-device-continuity.md` (the GATE quote at `:139`). Every claim is true
+  of the tree as read, and the conclusions do not depend on the untracked files alone — `:25-27`,
+  `:32-33`, `:99-106`, ADR-001, ADR-010, ADR-025, ADR-026, and `tenancy-data.md` are all tracked — but
+  the disclosure is recorded rather than left implicit, following the same rule
+  `docs/architecture/content-moderation.md:8` states ("A governance control that lives in an
+  uncommitted file is not a control") and ADR-026 R8 applies to its own evidence. **Owed:** tracking
+  those four files, or re-citing them from tracked homes. Owner: PM, with the ticket owed above.
 
 ---
 
