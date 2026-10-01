@@ -1,0 +1,86 @@
+# Ticket: TKT-147 §2 rate-limit narrowing record + index/trace
+
+- **Type:** docs
+- **Tags:** docs, security, backend
+- **Status:** draft
+- **Responsible agent:** architect
+- **Created:** 2026-10-02
+- **Parent:** `docs/tickets/TKT-206-rate-limit-counter-dimensions.md` (phase child `a` — docs lane)
+- **Depends on:** ADR-028 (the ruling this record mirrors; its status may still be `draft` — the record is of the *decision*, not of its acceptance)
+- **Linked sessions:** `docs/sessions/2026-10-02.md`
+
+## Goal
+
+The five ADR-028-driven narrowings of the sealed `TKT-147 §2` are traceable from one place, each naming the superseded line and the ruling that supersedes it — so a future reader of `TKT-147` (which is **not** edited) can discover that its L5 row, its key column, and its "role-tagged" clause were superseded, and so the ADR index carries the new ADR.
+
+## Background / context
+
+`docs/tickets/TKT-147-availability-query-hardening.md` is a sealed `done` record (`:5`, closed 2026-09-24) and is not rewritten — the instruction recorded in TKT-153 (`:56`, `:89`) is that corrections live elsewhere. ADR-028 D10 enumerates five narrowings (N1–N5); the appended ADR-023 amendment restates them. This ticket makes them greppable from the ticket tree and adds the index rows that do not yet exist. `docs/tickets/README.md` is PM-owned and off-limits to this lane; the ADR index row is the architect's.
+
+## Scope
+
+- In scope:
+  - The narrowing record table (N1–N5) with TKT-147 line references and ADR-028 anchors, in this file.
+  - The `ADR-028` row in `docs/adr/README.md` (append one row; touch no existing row).
+  - The stale-citation inventory pointing at other lanes' files (recorded here, **not** edited here).
+- Out of scope / non-goals:
+  - Editing `TKT-147` (sealed) or `TKT-153` (another lane, modified in this working tree).
+  - Editing `docs/tickets/README.md` (PM-owned; a named handoff on the parent).
+  - Any code change.
+
+## Prerequisites
+
+None — docs only, no live infra, no ports, no credentials.
+
+## Plan
+
+1. Record N1–N5 here with superseded line + ruling anchor + status of the implementing lane.
+2. Add the `ADR-028` row to `docs/adr/README.md` (one additive row).
+3. Record the stale-citation inventory (`TKT-153:59` ADR-023-is-draft; `TKT-153:105` NT-Q5 reasoning superseded by ADR-028 D9) as handoffs for the owning lanes.
+
+## Decision log (reasoning required)
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-10-02 | Record the narrowings in a ticket + ADR-028/ADR-023 amendment; do **not** touch `TKT-147` | TKT-147 is a sealed closed record; the repo's correction pattern is an additive record elsewhere (TKT-153:89 sets the precedent for recording a citation drift rather than editing the sealed file). A narrowing that lives only inside an ADR is discoverable from the ADR but not from the ticket tree, so both are needed | Edit `TKT-147` §2 with a dated addendum (rejected: rewriting a sealed `done` record; the sealing is the reason the correction is traceable at all) |
+| 2026-10-02 | Add the `ADR-028` row to `docs/adr/README.md` in this lane, but leave `docs/tickets/README.md` to PM | The ADR index has no separate owner in `AGENTS.md`, while the ticket index is explicitly PM-owned; splitting them keeps each edit inside one lane's ownership and avoids two writers in one table | Adding the ticket-index rows here (rejected: explicit PM ownership); adding neither (rejected: `docs/adr/README.md` states the table mirrors every ADR, so an unindexed accepted ADR is drift) |
+| 2026-10-02 | File the stale `TKT-153:59` citation here as an inventory item, not a fix | `TKT-153` is owned and actively edited by another lane; recording the exact file:line for its owner is the safe handoff, and an "edit" would clobber concurrent work | Fixing `:59` in place (rejected: another lane's live file); leaving it unrecorded (rejected: the staleness propagates into the next reader's verification) |
+
+## Acceptance criteria
+
+- [ ] **AC1** — the sealing holds: `TKT-147` has no diff from this lane. Pass bar: `git diff --name-only HEAD -- docs/tickets/TKT-147-availability-query-hardening.md` prints nothing.
+- [ ] **AC2** — all five narrowings are enumerated here with a TKT-147 line reference and an ADR-028 anchor. Pass bar: `rg -c 'N[1-5]' docs/tickets/TKT-206a-rate-limit-narrowing-record.md` prints `5` or more, and every N-row cites both a `TKT-147 …:<line>` and a `ADR-028 … D<n>` reference.
+- [ ] **AC3** — ADR-028 is indexed. Pass bar: `rg -F 'ADR-028' docs/adr/README.md` exits 0.
+- [ ] **AC4** — the ADR index edit is additive only. Pass bar: `git diff --numstat -- docs/adr/README.md` reports additions and **zero** deletions.
+- [ ] **AC5** — stale citations are recorded for their owning lanes. Pass bar: `rg -F 'TKT-153-query-hardening-build.md:59' docs/tickets/TKT-206a-rate-limit-narrowing-record.md` exits 0.
+
+## The narrowing record (N1–N5)
+
+| # | TKT-147 §2 clause | Superseded line | Ruling | Implementing lane |
+| - | ----------------- | --------------- | ------ | ----------------- |
+| N1 | L5 anonymous-by-source-IP row and its `{slug}:ratelimit:avail:anon:{ip_hash}` key | `TKT-147:86` | **Withdrawn** from this endpoint; no IP dimension in the counter port; probe blunting re-homed to the gateway edge / TKT-106c | `ADR-028` D9 — closed by this ruling; edge quota is a **new** lane (not this ticket) |
+| N2 | L3/L4 "same key family, role-tagged" | `TKT-147:84-85` | Role selects the **threshold**, not the key; one bucket per identity with per-request role → strictly tighter, lower key cardinality | `ADR-028` D3; landed shape already matches (`apps/core/internal/availability/query.go:65-70,103-110`) |
+| N3 | Key column `{slug}:ratelimit:avail:…` | `TKT-147:82-86` | Superseded by ADR-028's grammar on the ADR-023:41 family; the `avail:` rename is **deferred, not required**, and is rollout-gated if ever pursued | `ADR-028` D3/D7; the ADR-023 amendment table (appended section) |
+| N4 | Burst tier (10s windows: 15/10s, 8/10s, 30/10s) | `TKT-147:80,82-85` | Threshold values unchanged and still normative; **enforcement deferred** until the port carries window identity; approximating it on the same key is forbidden (≈6× L1 under-enforcement or an NT-Q1 break) | `TKT-206b` (build) — blocking for TKT-147 NT-Q2 |
+| N5 | "a request must pass BOTH" | `TKT-147:78` | Clause **retained** (sustained and burst; caller and target all charged once D8 lands) with explicit status markers: L2 = specified-not-yet-enforced, burst tiers = specified-not-yet-enforced | `TKT-206b` (build) |
+
+Not narrowed (unchanged by this ruling): all threshold values (`:94-96`, still PROPOSED-pending-product); fail-closed 429 `RATE_LIMIT_UNAVAILABLE` (`:111`); `Retry-After` on 429 (`:116-118`, now truthful per ADR-028 D5 instead of fixed).
+
+## Stale-citation inventory (record only — owners apply)
+
+| File:line | Claim | Status | Owner |
+| --------- | ----- | ------ | ----- |
+| `docs/tickets/TKT-153-query-hardening-build.md:59-60` | "Re-verify TKT-147 §2 against ADR-023 at acceptance (fail-closed rule may move while ADR-023 is draft)" | **Stale** — ADR-023 has been `accepted` since 2026-09-24 (`docs/adr/ADR-023-valkey-service-cache.md:3`, index row `accepted`); the fail-closed rule it was waiting for is locked at `ADR-023:106` and reaffirmed by the 2026-10-02 amendment | TKT-153 lane (file actively edited; not touched here) |
+| `docs/tickets/TKT-153-query-hardening-build.md:105` | NT-Q5 precedence row rejects "always 401" because it would make the L5 transition impossible once amended | **Superseded in reasoning** — ADR-028 D9 withdraws L5, so 401-always is now the normative anonymous behavior and the rejected alternative is adopted; the row's operational outcome (401 for anonymous, no phantom L5 counter) is unchanged and correct | TKT-153 lane (cross-link, not an edit) |
+| `docs/tickets/TKT-147-availability-query-hardening.md:89-91` | "TKT-155b:28" cited for the day-view browsing pattern | Already flagged in `TKT-153:89-92` as drift (day view is `TKT-155b:26`); thresholds unaffected — recorded here so N1–N5 do not restate it | none (sealed; no change either way) |
+
+## Verification
+
+- `rg -F 'sealed' docs/tickets/TKT-153-query-hardening-build.md` → hits at `:56`, `:89` (the sealing instruction this lane follows).
+- `rg -n 'Status:' docs/tickets/TKT-147-availability-query-hardening.md` → `done` (`:5`), the sealed-record basis.
+- Run each AC's pass bar on close and paste the output.
+
+## Risks / open questions
+
+- The narrowing record duplicates content in ADR-028 D10 and the ADR-023 amendment. Intentional: the ADR is normative, this file is the ticket-tree discovery path. If they ever diverge, ADR-028 governs and the drift is a bug in this file.
+- N1's re-homing (gateway edge quota) is **unowned**; a ticket for it is not filed here because its home (gateway) has no open ticket in this tree that owns anonymous probe shedding — flagged to the supervisor rather than invented.
