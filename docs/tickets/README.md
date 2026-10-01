@@ -157,7 +157,7 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-147](TKT-147-availability-query-hardening.md)       | Availability query hardening (rate-limit + pagination + no bulk export)        | feature  | backend, security, design        | done        |
 | [TKT-148](TKT-148-pk-type-template-sweep.md)             | PK-type + template-sync sweep (UUID vs TEXT convergence + model≡SQL gate)      | patch    | database, backend, design        | done        |
 | [TKT-149](TKT-149-availability-ddl-build.md)             | Availability DDL build (migration SQL + model sync)                            | feature  | database, backend                | done        |
-| [TKT-150](TKT-150-audit-emitter-wiring.md)               | Audit emitter wiring (TKT-126 sink + tests)                                    | feature  | backend, security                | open        |
+| [TKT-150](TKT-150-audit-emitter-wiring.md)               | Audit emitter wiring (TKT-126 sink + tests)                                    | feature  | backend, security                | in-progress |
 | [TKT-151](TKT-151-notification-transport-build.md)       | Notification transport build (sender + fail-closed + unlinkability)            | feature  | backend, security                | draft       |
 | [TKT-152](TKT-152-config-authz-enforcement.md)           | Config authZ enforcement (enforcement + negative tests)                        | feature  | backend, security                | done        |
 | [TKT-153](TKT-153-query-hardening-build.md)              | Query hardening build (rate-limit + caps + export refusal)                     | feature  | backend, security                | in-progress |
