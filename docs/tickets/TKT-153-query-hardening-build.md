@@ -325,3 +325,35 @@ cast. No dual query set and no capability probe are needed.
 5. L2/L5 remain deferred by the recorded frozen-port decision; the production
    identity resolver and a database-backed availability read-path integration
    test remain acceptance follow-ups, unchanged by this slice.
+
+### Addendum — the availability package is not committed as a whole (2026-10-02)
+
+Found while verifying `b231cfa` against a clean checkout
+(`git worktree add --detach HEAD`), so it is recorded rather than glossed.
+
+`internal/availability/` at HEAD contains only `counter.go`,
+`counter_test.go`, and the three files this slice committed. The other nine
+files of the package — `query.go`, `ports.go`, `memory_store.go`, `slots.go`,
+`cursor.go`, `audit.go`, `query_test.go`, `validation_test.go`,
+`audit_test.go` — are still **untracked**, i.e. the entire 2026-09-25 TKT-153
+availability build has never been committed. `b231cfa` therefore cannot
+compile from a clean checkout on its own: it references `Store`,
+`ScheduleSnapshotStore`, `Schedule`, `resolveCallerInSnapshot`,
+`ErrScheduleTooLarge`, and `ErrSnapshotIdentityUnavailable` from those
+untracked files. This slice's gates are honest only against the working tree,
+which is why every verification above names the working-tree run.
+
+Two facts recorded for whoever closes this:
+
+- `go build ./...` was already RED at `dc41659` (the commit before this slice)
+  for a different pre-existing reason: the generated
+  `internal/grpc/pb/csprng/{auth,signal,tenant}/v1` packages are not committed
+  either, so `internal/server` cannot build from a clean checkout. `b231cfa`
+  does not change that pre-existing state, but it does make the availability
+  package's incompleteness visible in the same clean-checkout build.
+- Fixing this means committing the remaining nine files. This slice did **not**
+  do so: they were not authored or reviewed here, they belong to the same
+  pre-existing uncommitted change set as the other 130 files, and the slice's
+  staging scope was the three files plus this ticket. Named follow-up for the
+  owning lane: commit the rest of `internal/availability` (and the generated
+  protos) as one unit so the package builds from a clean checkout.
