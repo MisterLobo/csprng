@@ -35,3 +35,17 @@ package-lock.json
 # Same cause, prior incidents: b2ac5ff, a95e1ed (documented in
 # TKT-181-recording-kdf-aead-finals.md AC4 row: 5th incident incl. b2ac5ff).
 /docs/adr/
+
+# Architecture docs are cited by LINE NUMBER throughout the repo — 177 such
+# citations measured across docs/ on 2026-10-02 (crypto-layers.md 60,
+# table-schemas.md 48, session-recording.md 44, key-hierarchy-auth.md 20,
+# account-device-continuity.md 5). A prettier reflow shifts those line numbers,
+# so every citation silently rots with no diff anyone reviews — the same
+# failure as the /docs/adr/ entries above, one directory over.
+# Measured while landing the handling-class taxonomy: of the four
+# line-cited architecture docs checked, `account-device-continuity.md` is NOT
+# prettier-clean today, so a commit touching it rewrites lines 1..N and moves
+# the citations pointing into it. key-hierarchy-auth.md, session-recording.md
+# and table-schemas.md happen to be clean *today* — that is per-file luck, not
+# a guarantee, and one appended paragraph is enough to change it.
+/docs/architecture/
