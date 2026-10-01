@@ -21,3 +21,17 @@ package-lock.json
 # 039df19, 1930d94, c32d5e6.
 /docs/tickets/
 /docs/sessions/
+
+# ADRs carry CONTENT PINS — accepted `decision above unchanged` text whose bytes
+# are the acceptance record, extended only by append-only delta/appendix sections
+# at EOF (ADR-001 and ADR-026 precedents). Same hazard as the ticket/session
+# entries above, one level up: an accepted ADR must not be silently reformatted
+# by a commit that only meant to append to it.
+# Measured on ADR-026-recording-key-hierarchy.md while landing a new EOF delta:
+# the pre-commit `prettier --write` reflowed three lines inside the frozen
+# §§1-11 region (lines 20, 56, 168), which breaks the `009acef3` content pin and
+# the `3045c2e` appendix blob. Restoring them needs `--no-verify`, which skips the
+# hook rather than fixing the cause.
+# Same cause, prior incidents: b2ac5ff, a95e1ed (documented in
+# TKT-181-recording-kdf-aead-finals.md AC4 row: 5th incident incl. b2ac5ff).
+/docs/adr/
