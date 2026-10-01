@@ -43,6 +43,7 @@ Otherwise, the Supervisor **delegates** to the appropriate specialized agent.
 | Agent                 | Domain        | Use for                                                             |
 | --------------------- | ------------- | ------------------------------------------------------------------- |
 | `architect`           | Architecture  | Module boundaries, ADRs, cross-team contracts, structural decisions |
+| `product`             | Product       | Canonical vocabulary, audience taxonomy, policy numbers, priority   |
 | `security`            | Security      | Threat-models, auth reviews, vulnerability fixes, hardening         |
 | `performance`         | Performance   | Budgets, profiling, Core Web Vitals, optimization                   |
 | `ci-monitor-subagent` | CI            | Fetch CI status, self-healing fixes, monitor-ci commands            |
