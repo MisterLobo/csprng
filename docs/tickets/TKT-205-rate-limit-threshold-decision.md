@@ -2,7 +2,7 @@
 
 - **Type:** research
 - **Tags:** security, research, design
-- **Status:** open
+- **Status:** in-progress
 - **Responsible agent:** product (decision owner — the `product` agent drafts per `.opencode/agents/product.md` / AGENTS.md:46, the judgment is a human input; this file is bookkeeping by project-manager)
 - **Created:** 2026-10-02
 - **Decision (owner, data source, deadline):** recorded once, authoritatively, in `## 1. Decision inputs` — the five asks product is answering are in `## Scope`, the answers land in `## 1` + `## 2`
@@ -130,13 +130,11 @@ The decision leg below needs no live infra. The **post-launch** confirmation leg
 
 _(fill all four; each is probed by an AC below)_
 
-- **Data source:** <exact source — schema/table, dashboard, or series name; if none is readable yet,
-  write `none readable yet` + the missing path>
-- **Queried on:** <YYYY-MM-DD>
-- **Decision owner:** product (repo owner)
+- **Data source:** pre-launch basis only — TKT-147:88-96 browsing-pattern derivation plus TKT-153:148-154 hermetic figures; production source: none readable yet — missing path: a deployed core serving the availability query endpoint with real traffic, read via core /metrics (see Post-launch confirmation)
+- **Queried on:** 2026-10-02
+- **Decision owner:** product (draft in this ticket — judgment input per TKT-206b:5; human ratification due 2026-10-16)
 - **Decision deadline:** 2026-10-16
-- **Post-launch confirmation:** <named metric/audit source a later reviewer will read, plus its trigger;
-  `not yet readable — <missing path>` is a valid entry>
+- **Post-launch confirmation:** series csprng_availability_valkey_eviction_reset_observed_total on core /metrics (audit.go:414,446) plus availability audit rate-outcome events; trigger: first production week of availability-query traffic, then re-read per-tier p95 sustained and burst and confirm or revise in a new dated row; until any environment carries traffic: not yet readable — devops-deploy provisions the venue and devops-qa asserts reachability
 
 ## 2. Observed evidence and values
 
@@ -146,11 +144,13 @@ _(one row per tier; `| L1 observed |` form is required by the AC probe)_
 
 | Tier observed | Observed sustained req/min (p95) | Observed burst req/10s (p95) | Ceiling breached? |
 | ------------- | -------------------------------- | ---------------------------- | ----------------- |
-| L1 observed   | <value>                         | <value>                      | <yes/no + which>   |
-| L2 observed   | <value>                         | <value>                      | <yes/no + which>   |
-| L3 observed   | <value>                         | <value>                      | <yes/no + which>   |
-| L4 observed   | <value>                         | <value>                      | <yes/no + which>   |
-| L5 observed   | <value>                         | <value>                      | <yes/no + which>   |
+| L1 observed   | not yet readable — no production traffic (endpoint never served production per TKT-147:45-47) | not yet readable — no production traffic | no — nothing to breach; hermetic figures only (TKT-153:148-154) |
+| L2 observed   | not yet readable — no production traffic; tier not expressible on the frozen port (TKT-153:100) | not yet readable — no production traffic | no — nothing to breach |
+| L3 observed   | not yet readable — no production traffic | not yet readable — no production traffic | no — nothing to breach |
+| L4 observed   | not yet readable — no production traffic | not yet readable — no production traffic | no — nothing to breach |
+| L5 observed   | not applicable — tier withdrawn per ADR-028 D9, mirrored TKT-206a N1; no counter exists (401-always per TKT-153:105) | not applicable — no burst tier ever defined (TKT-147:86) | no — a withdrawn tier cannot breach |
+
+Note: the only measured figures anywhere are hermetic, not tier observations — TKT-153:148-154 (single-counter fake p95 680ns over 128 samples against the 50ms evidence budget at ports.go:57-59; 8610 rows in 7.58ms generation; live-Valkey PING/INCR/TTL path PASS). No per-tier request-rate observation exists, and none is asserted here. Any future count read off Valkey is approximate under allkeys-lru early eviction per ADR-023:108 and must say so. No absent metric is read as a zero-burst observation.
 
 ### Values (L1–L5 — confirm or revise)
 
@@ -163,11 +163,11 @@ the disposition reads `revised (burst raised)` per TKT-147 `:96` — never susta
 
 | Tier | Sustained (60s) | Burst (10s) | Disposition |
 | ---- | --------------- | ----------- | ----------- |
-| L1    | <value>         | <value>     | <unchanged / revised (+ why)> |
-| L2    | <value>         | <value>     | <unchanged / revised (+ why)> |
-| L3    | <value>         | <value>     | <unchanged / revised (+ why)> |
-| L4    | <value>         | <value>     | <unchanged / revised (+ why)> |
-| L5    | <value>         | <value>     | <unchanged / revised (+ why)> |
+| L1    | 60/min | 15/10s | unchanged — TKT-147:88-96 grounding holds (human navigation 5-10 range changes per min, 6-10x headroom); no measured picker-prefetch fan-out exists in TKT-155b (verify — owner frontend-dev); burst-not-sustained rule stands: if prefetch ever exceeds 15 per 10s, raise L1 burst only per TKT-147:96 |
+| L2    | 30/min | 8/10s | unchanged — comparison-view grounding holds (about 5 providers briskly per TKT-147:91-93); value pinned now so the TKT-206b port amendment lands with numbers; not yet enforceable on the frozen port per TKT-153:100 |
+| L3    | 120/min | 30/10s | unchanged — owner-console headroom at 2x consumer stands; no auto-refresh or bulk-reschedule flow evidenced above it; role selects threshold not key per ADR-028 D3 |
+| L4    | 120/min | 30/10s | unchanged — same headroom as L3; admin sweep flows unevidenced above 120 per min; role selects threshold not key per ADR-028 D3 |
+| L5    | 10/min (record only — withdrawn, not enforced) | no burst tier (withdrawn) | unchanged — value retained as record against baseline TKT-147:80-86; tier withdrawn from this endpoint per ADR-028 D9 accepted 2026-10-02 and mirrored TKT-206a N1; any edge-quota desire is new scope, not a threshold here |
 
 ## Decision log (reasoning required)
 
@@ -180,6 +180,8 @@ incomplete. The ratification row is appended by the decision owner when `## 2` i
 | 2026-10-02 | Filed as a standalone decision ticket instead of folding the decision into TKT-153 | TKT-153 `:51-52` forbids a silent retune and its 2026-09-24 row makes threshold pins a close gate; folding the ask into the build ticket would put the decision in the hands of the lane that must obey it, and TKT-147 is sealed. A separate one-lane ticket gives the ask an owner (product), a deadline, and a close bar that is a recorded artifact. | Leave the ask inside TKT-153 (rejected: no named decision owner, no deadline, and the build agent would be ratifying its own ceilings) |
 | 2026-10-02 | Type `research`, tags `security, research, design` from the shared vocabulary (`docs/tickets/README.md:5`) | The deliverable is an evidence record plus a pinned decision, with no code of its own (the constant sync is a handoff), which is what `research` marks in this taxonomy — precedent TKT-114 (an evaluate-and-choose decision, `research`). `product` is **not** a member of the shared tag vocabulary, so the product ownership fact is carried in the `Decision owner` header line and Scope rather than as a tag. | `feature` (rejected: implies a code deliverable this ticket does not own); tag `product` (rejected: outside the shared vocabulary — inventing a tag is an index-taxonomy change, not this filing's job) |
 | 2026-10-02 | Correct `:6` roster premise — the `product` agent exists, so it drafts and the human ratifies | `:6` stated the roster has no `product` agent, which is stale: `.opencode/agents/product.md` exists and AGENTS.md:46 rows it (verified 2026-10-02 in the TKT-205 start-readiness review, `docs/sessions/2026-10-02.md:298/302`). The decision still needs a human input per TKT-206b:5, so the correction only moves the draft work to the live agent and leaves ownership, deadline, and human-ratification unchanged. | Keep the stale "no product agent" line (rejected: factually wrong and would misroute the wave-2 draft); record product ownership as a tag (rejected: `product` is outside the shared tag vocabulary per the 2026-10-02 row above) |
+| 2026-10-02 | Draft: confirm L1–L4 values unchanged, record L5 withdrawn — L1 60 per min plus 15 per 10s, L2 30 per min plus 8 per 10s, L3/L4 120 per min plus 30 per 10s, L5 10 per min record-only withdrawn | Pre-launch basis is the only honest one: no production handler traffic exists (TKT-147:45-47; TKT-153 built the first handler, hermetic figures only at TKT-153:148-154), and TKT-155b records no measured prefetch fan-out, so the TKT-147:88-96 derivation stands unrefuted — human navigation at 5-10 range changes per min keeps 6-10x headroom at L1, comparison views stay inside L2, owner and admin consoles stay inside L3/L4. Counts stay approximate under allkeys-lru eviction per ADR-023:108. L5 is withdrawn per ADR-028 D9 (accepted 2026-10-02, mirrored TKT-206a N1), so its row is record-only. Ratification stays a human gate due 2026-10-16 per TKT-206b:5 — that human-gate row is not written here. | Raise L1 sustained instead of burst (rejected: TKT-147:96 pins burst as the knob); lower any ceiling pre-launch without traffic evidence (rejected: unevidenced tightening risks degrading legitimate browsing, the TKT-153:171 open risk); keep L5 as an enforceable tier (rejected: ADR-028 D9 withdrew it — no IP seam exists, 401-always is normative, and an edge quota is new scope); invent a prefetch fan-out number (rejected: fabrication — ships as verify owned by frontend-dev via TKT-155b) |
+| 2026-10-02 | Draft ruling on wrongful-429 UX (ask 5): Retry-After-honouring client first; no pre-launch ceiling raise; no elevated or bypass tier | Settled mechanics are recorded, not re-decided: post-build Retry-After is PTTL-derived per ADR-028 D5, and the fixed 60s stands for unavailable-only per TKT-153:104, truthful in the unsafe direction only per ADR-028 D5. The genuine preference needs no traffic to settle: with ceilings unbreached by any observed flow, raising them would spend enumeration defense for no evidenced UX gain, while a honouring client turns a 429 into a short wait. A bypass or elevated tier does not exist in TKT-147 and would be a new authZ surface needing its own ticket and review. | Higher ceilings now (rejected: no breached flow evidences the need; weakens the L1/L2 enumeration defense); fixed-60s-forever for rate-limited replies (rejected: ADR-028 D5 already rules PTTL-derived once TKT-206b lands — re-deciding settled mechanics); support-tooling elevated tier in this ticket (rejected: new surface, needs its own scope and threat review, not a threshold row) |
 
 ## Acceptance criteria
 
@@ -188,18 +190,18 @@ satisfiable only by opening another ticket, and none requires a manual/eyeball c
 (product's answer to the five asks) is human input and is deliberately *not* agent-verifiable; the bars
 below therefore probe the **recorded artifact**, never the correctness of the opinion.
 
-- [ ] Decision-inputs block is complete: all four required fields carry a real value (no unfilled
+- [x] Decision-inputs block is complete: all four required fields carry a real value (no unfilled
   placeholder). Bar:
   `rg -c '^- \*\*(Data source|Queried on|Decision owner|Decision deadline):\*\* [^<\s]' docs/tickets/TKT-205-rate-limit-threshold-decision.md`
       → expected `4`, exit `0`.
-- [ ] Observed-evidence table has exactly one **filled** row per tier L1–L5. Bar:
+- [x] Observed-evidence table has exactly one **filled** row per tier L1–L5. Bar:
   `rg '^\| L[1-5] observed +\|' docs/tickets/TKT-205-rate-limit-threshold-decision.md | rg -vc '<'` → expected `5`, exit `0`.
-- [ ] Values table has exactly one **filled** row per tier L1–L5. Bar:
+- [x] Values table has exactly one **filled** row per tier L1–L5. Bar:
   `rg '^\| L[1-5] +\|' docs/tickets/TKT-205-rate-limit-threshold-decision.md | rg -vc '<'` → expected `5`, exit `0`.
-- [ ] Every filled tier row carries a disposition of `unchanged` or `revised`. Bar:
+- [x] Every filled tier row carries a disposition of `unchanged` or `revised`. Bar:
   `rg '^\| L[1-5] +\|' docs/tickets/TKT-205-rate-limit-threshold-decision.md | rg -v '<' | rg -c '(unchanged|revised)'`
       → expected `5`, exit `0`.
-- [ ] `## 2` carries no provisional marker and no leftover placeholder — no `PROPOSED`, no
+- [x] `## 2` carries no provisional marker and no leftover placeholder — no `PROPOSED`, no
       `pending product`, no `<value>`/`<unchanged` (a tier left in that state is not decided, which is
       what this ticket exists to end). Cite the baseline by line (`TKT-147:80-86`), never by its
       provisional label — the bar forbids that word anywhere in the slice. Bar:
@@ -208,15 +210,22 @@ below therefore probe the **recorded artifact**, never the correctness of the op
 - [ ] The ratification is recorded as its own dated decision-log row, not only as table values. Bar:
   `rg -c '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| .*[Rr]atified' docs/tickets/TKT-205-rate-limit-threshold-decision.md`
       → expected a count of `1` or more, exit `0`.
-- [ ] Post-launch confirmation names the source a later reviewer will read (or records
+- [x] Post-launch confirmation names the source a later reviewer will read (or records
       `not yet readable` + the missing path). Bar:
   `rg -q '^- \*\*Post-launch confirmation:\*\* [^<\s]' docs/tickets/TKT-205-rate-limit-threshold-decision.md` → expected exit `0`.
 
 ## Verification
 
-Not yet run — the decision has not been made, so no bar has been executed. On completion each AC bar
-above is run verbatim and its output pasted under this heading, alongside the index row check
-(`rg -n 'TKT-205' docs/tickets/README.md` → one row, status matching this ticket).
+Product draft recorded 2026-10-02 (ratification still a human gate — AC6 open). Bars run verbatim:
+
+- AC1: `rg -c '^- \*\*(Data source|Queried on|Decision owner|Decision deadline):\*\* [^<\s]' ...` → `4`, exit `0`. PASS, ticked.
+- AC2: `rg '^\| L[1-5] observed +\|' ... | rg -vc '<'` → `5`, exit `0`. PASS, ticked.
+- AC3: `rg '^\| L[1-5] +\|' ... | rg -vc '<'` → `5`, exit `0`. PASS, ticked.
+- AC4: `rg '^\| L[1-5] +\|' ... | rg -v '<' | rg -c '(unchanged|revised)'` → `5`, exit `0`. PASS, ticked.
+- AC5: `awk '/^## 2\./,/^## Decision log/' ... | rg -c 'PROPOSED|pending product|<value>|<unchanged'` → no output, exit `1` (zero matches). PASS, ticked.
+- AC6: `rg -c '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| .*[Rr]atified' ...` → no output, exit `1` (zero matches — no human-gate row written, due 2026-10-16). FAIL, honestly left `[ ]`.
+- AC7: `rg -q '^- \*\*Post-launch confirmation:\*\* [^<\s]' ...` → exit `0`. PASS, ticked.
+- Index row check (`rg -n 'TKT-205' docs/tickets/README.md`): one row at `:222`, status still `open` while this ticket is now `in-progress` — the index flip is PM wave 3, not touched here.
 
 ## Risks / open questions
 
