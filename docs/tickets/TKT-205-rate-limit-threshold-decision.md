@@ -182,6 +182,7 @@ incomplete. The ratification row is appended by the decision owner when `## 2` i
 | 2026-10-02 | Correct `:6` roster premise — the `product` agent exists, so it drafts and the human ratifies | `:6` stated the roster has no `product` agent, which is stale: `.opencode/agents/product.md` exists and AGENTS.md:46 rows it (verified 2026-10-02 in the TKT-205 start-readiness review, `docs/sessions/2026-10-02.md:298/302`). The decision still needs a human input per TKT-206b:5, so the correction only moves the draft work to the live agent and leaves ownership, deadline, and human-ratification unchanged. | Keep the stale "no product agent" line (rejected: factually wrong and would misroute the wave-2 draft); record product ownership as a tag (rejected: `product` is outside the shared tag vocabulary per the 2026-10-02 row above) |
 | 2026-10-02 | Draft: confirm L1–L4 values unchanged, record L5 withdrawn — L1 60 per min plus 15 per 10s, L2 30 per min plus 8 per 10s, L3/L4 120 per min plus 30 per 10s, L5 10 per min record-only withdrawn | Pre-launch basis is the only honest one: no production handler traffic exists (TKT-147:45-47; TKT-153 built the first handler, hermetic figures only at TKT-153:148-154), and TKT-155b records no measured prefetch fan-out, so the TKT-147:88-96 derivation stands unrefuted — human navigation at 5-10 range changes per min keeps 6-10x headroom at L1, comparison views stay inside L2, owner and admin consoles stay inside L3/L4. Counts stay approximate under allkeys-lru eviction per ADR-023:108. L5 is withdrawn per ADR-028 D9 (accepted 2026-10-02, mirrored TKT-206a N1), so its row is record-only. Ratification stays a human gate due 2026-10-16 per TKT-206b:5 — that human-gate row is not written here. | Raise L1 sustained instead of burst (rejected: TKT-147:96 pins burst as the knob); lower any ceiling pre-launch without traffic evidence (rejected: unevidenced tightening risks degrading legitimate browsing, the TKT-153:171 open risk); keep L5 as an enforceable tier (rejected: ADR-028 D9 withdrew it — no IP seam exists, 401-always is normative, and an edge quota is new scope); invent a prefetch fan-out number (rejected: fabrication — ships as verify owned by frontend-dev via TKT-155b) |
 | 2026-10-02 | Draft ruling on wrongful-429 UX (ask 5): Retry-After-honouring client first; no pre-launch ceiling raise; no elevated or bypass tier | Settled mechanics are recorded, not re-decided: post-build Retry-After is PTTL-derived per ADR-028 D5, and the fixed 60s stands for unavailable-only per TKT-153:104, truthful in the unsafe direction only per ADR-028 D5. The genuine preference needs no traffic to settle: with ceilings unbreached by any observed flow, raising them would spend enumeration defense for no evidenced UX gain, while a honouring client turns a 429 into a short wait. A bypass or elevated tier does not exist in TKT-147 and would be a new authZ surface needing its own ticket and review. | Higher ceilings now (rejected: no breached flow evidences the need; weakens the L1/L2 enumeration defense); fixed-60s-forever for rate-limited replies (rejected: ADR-028 D5 already rules PTTL-derived once TKT-206b lands — re-deciding settled mechanics); support-tooling elevated tier in this ticket (rejected: new surface, needs its own scope and threat review, not a threshold row) |
+| 2026-10-02 | Ratified as drafted (human): L1–L4 confirmed unchanged, L5 recorded withdrawn per ADR-028 D9, wrongful-429 Retry-After-client-first with no bypass tier | User reviewed the product-draft evidence and reasoning (pre-launch basis TKT-147:88-96 plus TKT-153:148-154 hermetic, ADR-028 D9/D5, ADR-023:108 approximation) and accepted it without revision, 14 days before the 2026-10-16 deadline; values stay enforced interim defaults until the backend-lead TKT-153 handoff lands | Revised values for any tier (none requested — accepted as drafted); deferring to deadline (rejected: evidence sufficient and TKT-153's pin gate is the downstream unblock); pinning L5 as enforceable (rejected: stands withdrawn per ADR-028 D9) |
 
 ## Acceptance criteria
 
@@ -207,7 +208,7 @@ below therefore probe the **recorded artifact**, never the correctness of the op
       provisional label — the bar forbids that word anywhere in the slice. Bar:
   `awk '/^## 2\./,/^## Decision log/' docs/tickets/TKT-205-rate-limit-threshold-decision.md | rg -c 'PROPOSED|pending product|<value>|<unchanged'`
       → expected no output and exit `1` (zero matches).
-- [ ] The ratification is recorded as its own dated decision-log row, not only as table values. Bar:
+- [x] The ratification is recorded as its own dated decision-log row, not only as table values. Bar:
   `rg -c '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| .*[Rr]atified' docs/tickets/TKT-205-rate-limit-threshold-decision.md`
       → expected a count of `1` or more, exit `0`.
 - [x] Post-launch confirmation names the source a later reviewer will read (or records
@@ -216,16 +217,16 @@ below therefore probe the **recorded artifact**, never the correctness of the op
 
 ## Verification
 
-Product draft recorded 2026-10-02 (ratification still a human gate — AC6 open). Bars run verbatim:
+Product draft recorded 2026-10-02; human ratified as drafted 2026-10-02 (AC6 probed PASS below). Bars run verbatim:
 
 - AC1: `rg -c '^- \*\*(Data source|Queried on|Decision owner|Decision deadline):\*\* [^<\s]' ...` → `4`, exit `0`. PASS, ticked.
 - AC2: `rg '^\| L[1-5] observed +\|' ... | rg -vc '<'` → `5`, exit `0`. PASS, ticked.
 - AC3: `rg '^\| L[1-5] +\|' ... | rg -vc '<'` → `5`, exit `0`. PASS, ticked.
 - AC4: `rg '^\| L[1-5] +\|' ... | rg -v '<' | rg -c '(unchanged|revised)'` → `5`, exit `0`. PASS, ticked.
 - AC5: `awk '/^## 2\./,/^## Decision log/' ... | rg -c 'PROPOSED|pending product|<value>|<unchanged'` → no output, exit `1` (zero matches). PASS, ticked.
-- AC6: `rg -c '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| .*[Rr]atified' ...` → no output, exit `1` (zero matches — no human-gate row written, due 2026-10-16). FAIL, honestly left `[ ]`.
+- AC6: `rg -c '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| .*[Rr]atified' ...` → `1`, exit `0` (human ratification row 2026-10-02). PASS, ticked.
 - AC7: `rg -q '^- \*\*Post-launch confirmation:\*\* [^<\s]' ...` → exit `0`. PASS, ticked.
-- Index row check (`rg -n 'TKT-205' docs/tickets/README.md`): one row at `:222`, status still `open` while this ticket is now `in-progress` — the index flip is PM wave 3, not touched here.
+- Index row check (`rg -n 'TKT-205' docs/tickets/README.md`): one row at `:222`, status `in-progress` matching this ticket (flipped `79e3799`).
 
 ## Risks / open questions
 
