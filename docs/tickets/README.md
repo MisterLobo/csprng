@@ -221,5 +221,5 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-204](TKT-204-crk-wrap-purpose-token.md)             | CRK-wrap purpose token pin (registry row 6 + vector W2)                        | docs     | crypto, security, architecture   | in-progress |
 | [TKT-205](TKT-205-rate-limit-threshold-decision.md)      | Rate-limit threshold decision — product sign-off on L1–L5                      | research | security, research, design       | done        |
 | [TKT-206](TKT-206-rate-limit-counter-dimensions.md)      | Rate-limit counter dimensions (TKT-147 §2 ↔ `Counter` port conflict)           | feature  | backend, security, architecture  | open        |
-| [TKT-206a](TKT-206a-rate-limit-narrowing-record.md)      | TKT-147 §2 rate-limit narrowing record + index/trace                           | docs     | docs, security, backend          | draft       |
-| [TKT-206b](TKT-206b-counter-dimension-port-build.md)     | Counter dimension port build (L2 + burst window + truthful `Retry-After`)      | feature  | backend, security, architecture  | draft       |
+| [TKT-206a](TKT-206a-rate-limit-narrowing-record.md)      | TKT-147 §2 rate-limit narrowing record + index/trace                           | docs     | docs, security, backend          | done        |
+| [TKT-206b](TKT-206b-counter-dimension-port-build.md)     | Counter dimension port build (L2 + burst window + truthful `Retry-After`)      | feature  | backend, security, architecture  | open        |
