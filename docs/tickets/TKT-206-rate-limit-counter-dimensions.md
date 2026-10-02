@@ -40,7 +40,7 @@ so L2 (provider target) and the 10s burst window have no carrier, and L5 (anonym
 
 | Child | Lane | Status | Close bar | Landing commit SHA |
 | ----- | ---- | ------ | --------- | ------------------ |
-| `TKT-206a-rate-limit-narrowing-record.md` | docs — the TKT-147 §2 narrowing record + index/trace | draft | The five narrowings are enumerated with ADR-028 anchors and the index rows exist; the sealed file is provably unmodified | — |
+| `TKT-206a-rate-limit-narrowing-record.md` | docs — the TKT-147 §2 narrowing record + index/trace | draft | The five narrowings are enumerated with ADR-028 anchors and the index rows exist; the sealed file is provably unmodified | 75052be8 |
 | `TKT-206b-counter-dimension-port-build.md` | build — amended port, L2, burst window, `Retry-After` | draft | `ADR-028` accepted, code lands, tests + coverage + vet green, NT-Q16 re-measured | — |
 
 Neither child may close on the other's work (`docs/tickets/TEMPLATE.md` subticket-execution rule 3).
