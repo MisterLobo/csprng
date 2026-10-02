@@ -3,7 +3,9 @@ package server
 
 import (
 	"context"
+	"io"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/csprng/core/internal/authz"
@@ -68,11 +70,22 @@ func handleReadinessWithCheckers(checkers []HealthChecker) fiber.Handler {
 }
 
 func handleMetrics(c fiber.Ctx) error {
-	c.Set("Content-Type", "text/plain; version=0.0.4")
-	return c.SendString(`# HELP csprng_core_up Core service is up
+	return handleMetricsWithAvailability(c, nil)
+}
+
+func handleMetricsWithAvailability(c fiber.Ctx, metrics interface{ WritePrometheus(io.Writer) error }) error {
+	var body strings.Builder
+	body.WriteString(`# HELP csprng_core_up Core service is up
 # TYPE csprng_core_up gauge
 csprng_core_up 1
 `)
+	if metrics != nil {
+		if err := metrics.WritePrometheus(&body); err != nil {
+			return err
+		}
+	}
+	c.Set("Content-Type", "text/plain; version=0.0.4")
+	return c.SendString(body.String())
 }
 
 // handleAdminProbe is the B1 platform admin probe endpoint

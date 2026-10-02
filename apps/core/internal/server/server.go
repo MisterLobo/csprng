@@ -261,6 +261,52 @@ type Deps struct {
 	// stays with the owning consumer slice (TKT-153) so boot never
 	// dials Valkey implicitly.
 	Cache availability.Counter
+
+	// Availability, when non-nil, injects a fully wired availability
+	// query service. Nil builds the production-shaped service from the
+	// opened Bun handle + Cache. Tests normally inject the service so
+	// they can use MemoryStore and InMemoryCounter without a database.
+	Availability *availability.QueryService
+
+	// AvailabilityStore and AvailabilityIdentityResolver are optional
+	// server-side seams for the production-shaped service. The resolver
+	// must derive provider/org ownership from authenticated membership
+	// data; request fields never populate these values.
+	AvailabilityStore            availability.Store
+	AvailabilityIdentityResolver availability.IdentityResolver
+
+	// AvailabilityAudit is an optional downstream sink for the service's
+	// async sampled query audit queue. When nil, buildAvailabilityService
+	// prefers the durable PlatformAudit logger and falls back to the
+	// legacy tenant Audit logger; it never silently installs NopAuditSink.
+	// Any injected sink is still wrapped in the bounded async queue.
+	AvailabilityAudit availability.AuditSink
+
+	// AvailabilityMetrics receives the Valkey counter-reset observation
+	// and is exposed through /metrics when the production-shaped service
+	// is built. Nil allocates one owned by the service.
+	AvailabilityMetrics *availability.AsyncRateLimitMetrics
+
+	// AvailabilityCursorSecret is the operator-supplied stable secret used
+	// to derive the opaque cursor AEAD key. Production must provide a
+	// value of at least 16 bytes; the wiring never silently substitutes a
+	// process-random secret in production.
+	AvailabilityCursorSecret []byte
+
+	// AvailabilityCursorKeyID identifies the current cursor key in the
+	// envelope. It is safe to expose to operators and must be stable for
+	// the lifetime of a key.
+	AvailabilityCursorKeyID string
+
+	// AvailabilityCursorPreviousSecrets is the bounded overlap key ring
+	// used during rotation. At most MaxCursorKeyOverlap previous keys are
+	// accepted by the codec.
+	AvailabilityCursorPreviousSecrets map[string][]byte
+
+	// AvailabilityCursorEphemeral is an explicit test/development marker
+	// permitting a random process-local cursor key when no secret is
+	// supplied. It is ignored in production.
+	AvailabilityCursorEphemeral bool
 }
 
 // Run starts the HTTP+gRPC server with production defaults.
@@ -466,6 +512,16 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	}
 	defer log.Sync()
 
+	// Production cursor configuration is a boot invariant, not a
+	// route-registration fallback. Validate it before opening external
+	// dependencies so a missing/short stable secret cannot be hidden by
+	// an unrelated startup failure.
+	if isProductionEnvironment(cfg.Env) {
+		if err := validateAvailabilityCursorForBoot(deps, cfg.Env); err != nil {
+			log.Fatal("server: refusing production boot without a stable availability cursor secret", zap.Error(err))
+		}
+	}
+
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -512,7 +568,6 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 
 	app.Get("/healthz", handleLiveness)
 	app.Get("/readyz", readinessHandlerWithDrain(checkers, &stopping))
-	app.Get("/metrics", handleMetrics)
 
 	// TKT-052 step 4: wire the JWT-claims middleware on the
 	// B1 platform admin probe endpoint. The middleware
@@ -670,13 +725,28 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 			}
 		}
 	}
-	adminChain := JWT(JWTConfig{
+	jwtConfig := JWTConfig{
 		Validate:             authSvc.Validate,
 		MembershipRepository: repo,
 		AllowedIssuers:       authSvc.CoreIssuers,
 		Denied:               authSvc.IsDenied,
-	})
+	}
+	adminChain := JWT(jwtConfig)
 	app.Get("/readyz/admin", adminChain, handleAdminProbe)
+
+	// TKT-153: register the availability query/direct-row surfaces on
+	// the same validated JWT boundary. The service builder is
+	// deliberately non-dialing; an absent Cache becomes an explicit
+	// fail-closed counter rather than an allow-all limiter.
+	availabilityService, availabilityAudit, availabilityMetrics := buildAvailabilityServiceForEnv(deps, bunDBHandle, cfg.Env)
+	if availabilityService != nil {
+		RegisterAvailabilityRoutes(app, jwtConfig, availabilityService)
+	} else {
+		log.Warn("availability routes disabled: no durable audit sink configured")
+	}
+	app.Get("/metrics", func(c fiber.Ctx) error {
+		return handleMetricsWithAvailability(c, availabilityMetrics)
+	})
 
 	// TKT-070 auth surface: gRPC-only (csprng.auth.v1.AuthService on
 	// :50051, registered below alongside grpc.health.v1). The Fiber
@@ -844,6 +914,16 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 			log.Warn("tracer shutdown error", zap.Error(err))
 		}
 		tracerCancel()
+	}
+
+	// Availability audit delivery is asynchronous by design. Drain the
+	// bounded queue before closing the DB/audit dependencies; a full or
+	// slow downstream sink cannot hold the request path open.
+	if availabilityAudit != nil {
+		availability.AuditFlushTimeout(availabilityAudit)
+		if err := availabilityAudit.Close(); err != nil {
+			log.Warn("availability audit sink close error", zap.Error(err))
+		}
 	}
 
 	if serverDB != nil {
