@@ -3,13 +3,13 @@
 - **Type:** research
 - **Tags:** security, research, design
 - **Status:** open
-- **Responsible agent:** product (decision owner — the agent roster has no `product` agent, so the judgment is a human input; this file is bookkeeping by project-manager)
+- **Responsible agent:** product (decision owner — the `product` agent drafts per `.opencode/agents/product.md` / AGENTS.md:46, the judgment is a human input; this file is bookkeeping by project-manager)
 - **Created:** 2026-10-02
 - **Decision (owner, data source, deadline):** recorded once, authoritatively, in `## 1. Decision inputs` — the five asks product is answering are in `## Scope`, the answers land in `## 1` + `## 2`
 - **Sealed reference (never rewrite):** TKT-147 §2 — `docs/tickets/TKT-147-availability-query-hardening.md:76-96` (L1–L5 table `:80-86`, PROPOSED caveat `:94-96`, status caveat `:5`, residual risk `:298`)
 - **Named handoff:** TKT-153 — close gate recorded in its 2026-09-24 decision row ("acceptance still gated on threshold/product pins"); handoff owner: **backend-lead** (TKT-153 DRI). See `### Handoff to TKT-153` under Scope.
 - **Related, no overlap (cross-linked, not duplicated):** TKT-164 (`slot_duration_minutes` floor — a different product value; `draft`) and TKT-165 (authenticated-IP velocity — a fraud-layer signal TKT-153 already recorded as explicitly non-blocking; `draft`)
-- **Linked sessions:** none yet — this filing is bookkeeping; the session log is outside this ticket's file scope.
+- **Linked sessions:** `docs/sessions/2026-10-02.md` — filing recorded at :51/:67/:114/:198-212 there; this filing is bookkeeping, the session log stays outside this ticket's file scope.
 
 ## Goal
 
@@ -179,6 +179,7 @@ incomplete. The ratification row is appended by the decision owner when `## 2` i
 | <YYYY-MM-DD> | <the confirm/revise decision per tier>     | <evidence + why>                                                         | <other values considered>         |
 | 2026-10-02 | Filed as a standalone decision ticket instead of folding the decision into TKT-153 | TKT-153 `:51-52` forbids a silent retune and its 2026-09-24 row makes threshold pins a close gate; folding the ask into the build ticket would put the decision in the hands of the lane that must obey it, and TKT-147 is sealed. A separate one-lane ticket gives the ask an owner (product), a deadline, and a close bar that is a recorded artifact. | Leave the ask inside TKT-153 (rejected: no named decision owner, no deadline, and the build agent would be ratifying its own ceilings) |
 | 2026-10-02 | Type `research`, tags `security, research, design` from the shared vocabulary (`docs/tickets/README.md:5`) | The deliverable is an evidence record plus a pinned decision, with no code of its own (the constant sync is a handoff), which is what `research` marks in this taxonomy — precedent TKT-114 (an evaluate-and-choose decision, `research`). `product` is **not** a member of the shared tag vocabulary, so the product ownership fact is carried in the `Decision owner` header line and Scope rather than as a tag. | `feature` (rejected: implies a code deliverable this ticket does not own); tag `product` (rejected: outside the shared vocabulary — inventing a tag is an index-taxonomy change, not this filing's job) |
+| 2026-10-02 | Correct `:6` roster premise — the `product` agent exists, so it drafts and the human ratifies | `:6` stated the roster has no `product` agent, which is stale: `.opencode/agents/product.md` exists and AGENTS.md:46 rows it (verified 2026-10-02 in the TKT-205 start-readiness review, `docs/sessions/2026-10-02.md:298/302`). The decision still needs a human input per TKT-206b:5, so the correction only moves the draft work to the live agent and leaves ownership, deadline, and human-ratification unchanged. | Keep the stale "no product agent" line (rejected: factually wrong and would misroute the wave-2 draft); record product ownership as a tag (rejected: `product` is outside the shared tag vocabulary per the 2026-10-02 row above) |
 
 ## Acceptance criteria
 
@@ -192,7 +193,7 @@ below therefore probe the **recorded artifact**, never the correctness of the op
   `rg -c '^- \*\*(Data source|Queried on|Decision owner|Decision deadline):\*\* [^<\s]' docs/tickets/TKT-205-rate-limit-threshold-decision.md`
       → expected `4`, exit `0`.
 - [ ] Observed-evidence table has exactly one **filled** row per tier L1–L5. Bar:
-  `rg '^\| L[1-5] observed \|' docs/tickets/TKT-205-rate-limit-threshold-decision.md | rg -vc '<'` → expected `5`, exit `0`.
+  `rg '^\| L[1-5] observed +\|' docs/tickets/TKT-205-rate-limit-threshold-decision.md | rg -vc '<'` → expected `5`, exit `0`.
 - [ ] Values table has exactly one **filled** row per tier L1–L5. Bar:
   `rg '^\| L[1-5] +\|' docs/tickets/TKT-205-rate-limit-threshold-decision.md | rg -vc '<'` → expected `5`, exit `0`.
 - [ ] Every filled tier row carries a disposition of `unchanged` or `revised`. Bar:
