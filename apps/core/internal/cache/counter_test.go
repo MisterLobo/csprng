@@ -19,21 +19,24 @@ func TestRateLimitCounterKeyShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n, err := r.Incr(context.Background(), "tenant-acme", "caller-1", time.Minute)
+	n, err := r.Incr(context.Background(), availability.CounterKey{Tenant: "tenant-acme", Subject: "caller-1"}, availability.Window{TTL: time.Minute})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != 1 {
-		t.Fatalf("first Incr = %d, want 1", n)
+	if n.Count != 1 {
+		t.Fatalf("first Incr = %d, want 1", n.Count)
+	}
+	if n.ResetIn <= 0 || n.ResetIn > time.Minute {
+		t.Fatalf("first Incr ResetIn = %s, want armed ≈60s window", n.ResetIn)
 	}
 	want := "{acme}:ratelimit:api:consumer:" + availability.IdentityHash("tenant-acme", "caller-1")
 	shaCmds := f.ops("EVALSHA")
 	if len(shaCmds) != 1 || shaCmds[0][3] != want {
 		t.Errorf("counter key on wire = %q, want %q", shaCmds, want)
 	}
-	n, err = r.Incr(context.Background(), "tenant-acme", "caller-1", time.Minute)
-	if err != nil || n != 2 {
-		t.Fatalf("second Incr = (%d, %v), want (2, nil)", n, err)
+	n, err = r.Incr(context.Background(), availability.CounterKey{Tenant: "tenant-acme", Subject: "caller-1"}, availability.Window{TTL: time.Minute})
+	if err != nil || n.Count != 2 {
+		t.Fatalf("second Incr = (%d, %v), want (2, nil)", n.Count, err)
 	}
 }
 
@@ -48,7 +51,9 @@ func TestCounterNoPIIOnWire(t *testing.T) {
 		t.Fatal(err)
 	}
 	kid, sub := "tenant-acme-corp", "user(divine-comet)@example.com"
-	if _, err := r.Incr(context.Background(), kid, sub, time.Minute); err != nil {
+	key := availability.CounterKey{Tenant: kid, Subject: sub, Target: "provider-9"}
+	window := availability.Window{Name: "burst", TTL: 10 * time.Second}
+	if _, err := r.Incr(context.Background(), key, window); err != nil {
 		t.Fatal(err)
 	}
 	for _, cmd := range f.recorded() {
@@ -84,18 +89,25 @@ func TestCounterValidationParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if _, err := r.Incr(ctx, "", "s", time.Minute); err == nil {
-		t.Error("empty kid: want rejection")
+	sustained := availability.Window{TTL: time.Minute}
+	if _, err := r.Incr(ctx, availability.CounterKey{Subject: "s"}, sustained); err == nil {
+		t.Error("empty tenant: want rejection")
 	}
-	if _, err := r.Incr(ctx, "k", "", time.Minute); err == nil {
-		t.Error("empty sub: want rejection")
+	if _, err := r.Incr(ctx, availability.CounterKey{Tenant: "k"}, sustained); err == nil {
+		t.Error("empty subject: want rejection")
 	}
-	if _, err := r.Incr(ctx, "k", "s", 0); err == nil {
+	if _, err := r.Incr(ctx, availability.CounterKey{Tenant: "k", Subject: "s", Target: "p:1"}, sustained); err == nil {
+		t.Error("smuggled target: want rejection")
+	}
+	if _, err := r.Incr(ctx, availability.CounterKey{Tenant: "k", Subject: "s"}, availability.Window{Name: "bur st", TTL: time.Minute}); err == nil {
+		t.Error("smuggled window name: want rejection")
+	}
+	if _, err := r.Incr(ctx, availability.CounterKey{Tenant: "k", Subject: "s"}, availability.Window{}); err == nil {
 		t.Error("zero ttl: want rejection")
 	}
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := r.Incr(cancelled, "k", "s", time.Minute); err == nil {
+	if _, err := r.Incr(cancelled, availability.CounterKey{Tenant: "k", Subject: "s"}, sustained); err == nil {
 		t.Error("cancelled ctx: want rejection")
 	}
 	for _, cmd := range f.recorded() {
@@ -109,7 +121,8 @@ func TestCounterValidationParity(t *testing.T) {
 // backend denies (pool-exhausted), never panics, never allows.
 func TestNilCounterFailsClosed(t *testing.T) {
 	var r *RateLimitCounter
-	if _, err := r.Incr(context.Background(), "k", "s", time.Minute); err == nil {
+	sustained := availability.Window{TTL: time.Minute}
+	if _, err := r.Incr(context.Background(), availability.CounterKey{Tenant: "k", Subject: "s"}, sustained); err == nil {
 		t.Error("nil counter Incr: want deny, got nil")
 	} else if KindOf(err) != KindPoolExhausted {
 		t.Errorf("nil counter kind = %s, want pool-exhausted", KindOf(err))
@@ -126,11 +139,13 @@ func TestNilCounterFailsClosed(t *testing.T) {
 // and custom errors, nil-safe Close.
 func TestDisabledCounter(t *testing.T) {
 	var d *DisabledCounter
-	if _, err := d.Incr(context.Background(), "k", "s", time.Minute); err == nil {
+	sustained := availability.Window{TTL: time.Minute}
+	key := availability.CounterKey{Tenant: "k", Subject: "s"}
+	if _, err := d.Incr(context.Background(), key, sustained); err == nil {
 		t.Error("nil DisabledCounter: want deny, got nil")
 	}
 	custom := &DisabledCounter{Err: context.DeadlineExceeded}
-	if _, err := custom.Incr(context.Background(), "k", "s", time.Minute); err != context.DeadlineExceeded {
+	if _, err := custom.Incr(context.Background(), key, sustained); err != context.DeadlineExceeded {
 		t.Errorf("custom error not preserved: %v", err)
 	}
 	if err := d.Close(); err != nil {

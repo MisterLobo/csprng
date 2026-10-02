@@ -18,14 +18,33 @@ const (
 	fullOwnView
 )
 
-// CallerLimiter enforces the dimensions that the frozen Counter surface
-// can express without changing the identity passed to the adapter. The
-// sustained counter is mandatory. BurstCounter is optional and must be a
-// genuinely distinct counter/key namespace when supplied; the current
-// single Valkey adapter cannot provide that second namespace, so this
-// build does not claim a production burst bucket by silently reusing
-// sub material.
+// CallerLimiter enforces the amended Counter dimensions (ADR-028,
+// TKT-206b): the caller-tier sustained bucket is always charged
+// first; the caller-tier burst bucket rides on the same request
+// when a Burst counter is configured; the caller×target (L2)
+// buckets are charged after target resolution (see
+// checkTargetLimit). A burst bucket is never charged without its
+// sustained sibling — burst can only ever tighten.
+//
+// Sustained is mandatory. Burst is optional and, when supplied,
+// must be a genuinely distinct counter/key namespace; the amended
+// port additionally separates windows by key identity, so sharing
+// one Counter instance for both fields charges two distinct
+// buckets.
 const maxLimiterResetEntries = 4096
+
+// L2 (caller×target) ceilings per TKT-147 §2 (L2 row: 30/min +
+// 8/10s; L3/L4 owner headroom: 120/min + 30/10s), ratified
+// unchanged by TKT-205 — NO retune, NO L5. They live here rather
+// than beside the L1 limits in ports.go because AC13 freezes
+// ports.go's threshold/window constants (any diff to that file
+// fails the bar); the values are identical to the ratified table.
+const (
+	l2ConsumerSustainedLimit = int64(30)
+	l2ConsumerBurstLimit     = int64(8)
+	l2OwnerSustainedLimit    = int64(120)
+	l2OwnerBurstLimit        = int64(30)
+)
 
 type CallerLimiter struct {
 	Sustained Counter
@@ -53,11 +72,15 @@ func NewCallerLimiter(sustained, burst Counter, metrics RateLimitMetrics) *Calle
 }
 
 // Check consumes the caller's sustained and (when configured) burst
-// counters. Any port error is a fail-closed 429. The caller identity is
-// passed as raw tenant+subject to Counter; no provider or IP material is
-// smuggled through sub. L2 (caller+provider) and L5 (anonymous source IP)
-// are intentionally not represented here: the frozen port cannot carry
-// either dimension without the amendment recorded in TKT-153.
+// counters. Any port error is a fail-closed 429, as is a zero
+// count or an unarmed reset — counter state that cannot be trusted
+// is never reported as "over limit". The caller identity is passed
+// as raw tenant+subject on a caller-tier key; provider material
+// travels on CounterKey.Target, never smuggled through Subject
+// (TKT-153:100 disposition, upheld by ADR-028 D1). L2
+// (caller×provider) is charged separately after target resolution
+// (checkTargetLimit); L5 (anonymous source IP) is withdrawn from
+// this endpoint (ADR-028 D9).
 func (l *CallerLimiter) Check(ctx context.Context, caller Caller, owner bool) *APIError {
 	if l == nil || l.Sustained == nil {
 		return rateUnavailable(nil)
@@ -68,22 +91,31 @@ func (l *CallerLimiter) Check(ctx context.Context, caller Caller, owner bool) *A
 		limit = OwnerSustainedLimit
 		burstLimit = OwnerBurstLimit
 	}
-	count, err := l.Sustained.Incr(ctx, caller.Kid, caller.UserID, SustainedWindow)
-	if err != nil || count <= 0 {
+	key := CounterKey{Tenant: caller.Kid, Subject: caller.UserID}
+	sustainedWindow := Window{TTL: SustainedWindow}
+	sustained, err := l.Sustained.Incr(ctx, key, sustainedWindow)
+	if err != nil || sustained.Count <= 0 {
 		return rateUnavailable(err)
 	}
-	l.observeReset(caller, count)
-
-	if count > limit {
-		return rateLimited()
+	l.observeReset(key, sustainedWindow, sustained.Count)
+	if sustained.ResetIn <= 0 {
+		return rateUnavailable(nil)
+	}
+	if sustained.Count > limit {
+		return rateLimited(retryAfterFromReset(sustained.ResetIn))
 	}
 	if l.Burst != nil {
-		burstCount, burstErr := l.Burst.Incr(ctx, caller.Kid, caller.UserID, BurstWindow)
-		if burstErr != nil || burstCount <= 0 {
+		burstWindow := Window{Name: "burst", TTL: BurstWindow}
+		burst, burstErr := l.Burst.Incr(ctx, key, burstWindow)
+		if burstErr != nil || burst.Count <= 0 {
 			return rateUnavailable(burstErr)
 		}
-		if burstCount > burstLimit {
-			return rateLimited()
+		l.observeReset(key, burstWindow, burst.Count)
+		if burst.ResetIn <= 0 {
+			return rateUnavailable(nil)
+		}
+		if burst.Count > burstLimit {
+			return rateLimited(retryAfterFromReset(burst.ResetIn))
 		}
 	}
 	return nil
@@ -100,6 +132,56 @@ func (l *CallerLimiter) CheckAuthenticated(ctx context.Context, caller Caller) *
 	return l.Check(ctx, caller, callerHasOwnerRole(caller))
 }
 
+// checkTargetLimit charges the L2 caller×target buckets after the
+// snapshot returns (ADR-028 D8): L2 sustained, then L2 burst when a
+// Burst counter is configured. L2 bounds responses, not row reads —
+// the schedule read already happened inside the snapshot. The call
+// site places this after the provider-ID match and before
+// authorizeQuery, so a resolved-but-denied (403) target still
+// consumes its per-target budget — that is the anti-enumeration
+// point — while an unresolved target (422/403 without a snapshot)
+// charges L1 only, keeping D7's "keys exist only for real targets"
+// bound. A zero count or an unarmed reset denies as unavailable,
+// never as over-limit (B6 carried across the widening).
+func (l *CallerLimiter) checkTargetLimit(ctx context.Context, caller Caller, owner bool, target string) *APIError {
+	if l == nil || l.Sustained == nil {
+		return rateUnavailable(nil)
+	}
+	limit := l2ConsumerSustainedLimit
+	burstLimit := l2ConsumerBurstLimit
+	if owner {
+		limit = l2OwnerSustainedLimit
+		burstLimit = l2OwnerBurstLimit
+	}
+	key := CounterKey{Tenant: caller.Kid, Subject: caller.UserID, Target: target}
+	sustainedWindow := Window{TTL: SustainedWindow}
+	sustained, err := l.Sustained.Incr(ctx, key, sustainedWindow)
+	if err != nil || sustained.Count <= 0 {
+		return rateUnavailable(err)
+	}
+	l.observeReset(key, sustainedWindow, sustained.Count)
+	if sustained.ResetIn <= 0 {
+		return rateUnavailable(nil)
+	}
+	if sustained.Count > limit {
+		return rateLimited(retryAfterFromReset(sustained.ResetIn))
+	}
+	if l.Burst != nil {
+		burstWindow := Window{Name: "burst", TTL: BurstWindow}
+		burst, burstErr := l.Burst.Incr(ctx, key, burstWindow)
+		if burstErr != nil || burst.Count <= 0 {
+			return rateUnavailable(burstErr)
+		}
+		l.observeReset(key, burstWindow, burst.Count)
+		if burst.ResetIn <= 0 {
+			return rateUnavailable(nil)
+		}
+		if burst.Count > burstLimit {
+			return rateLimited(retryAfterFromReset(burst.ResetIn))
+		}
+	}
+	return nil
+}
 func callerHasOwnerRole(caller Caller) bool {
 	switch caller.Role {
 	case bookingconfig.RoleProvider, bookingconfig.RoleOrgAdmin, bookingconfig.RolePlatformAdmin:
@@ -109,14 +191,25 @@ func callerHasOwnerRole(caller Caller) bool {
 	}
 }
 
-func (l *CallerLimiter) observeReset(caller Caller, count int64) {
-	key := IdentityHash(caller.Kid, caller.UserID)
+// observeReset records the approximation signal for Valkey LRU
+// eviction: a counter unexpectedly returning to one after having
+// been higher. The observation is keyed by identity ⊕ target ⊕
+// window name, so a burst-only reset increments the signal exactly
+// once and leaves the sustained tier's observation intact.
+//
+// Sensitivity limit (security C8, stated not resolved): the
+// per-process map is capped at maxLimiterResetEntries, while the
+// key space grows callers × targets × 2 windows — the cap thins
+// the very signal the D7 launch gate relies on. The gate stays a
+// gate; this is a sensitivity limit on its instrument.
+func (l *CallerLimiter) observeReset(key CounterKey, window Window, count int64) {
+	mapKey := IdentityHash(key.Tenant, key.Subject) + "\x00" + key.Target + "\x00" + window.Name
 	l.mu.Lock()
-	previous, exists := l.previous[key]
+	previous, exists := l.previous[mapKey]
 	if !exists {
-		l.previousOrder = append(l.previousOrder, key)
+		l.previousOrder = append(l.previousOrder, mapKey)
 	}
-	l.previous[key] = count
+	l.previous[mapKey] = count
 	for len(l.previousOrder) > maxLimiterResetEntries {
 		oldest := l.previousOrder[0]
 		l.previousOrder = l.previousOrder[1:]
@@ -128,12 +221,27 @@ func (l *CallerLimiter) observeReset(caller Caller, count int64) {
 	}
 }
 
-func rateLimited() *APIError {
+// retryAfterFromReset derives the truthful Retry-After (ADR-028
+// D5): ceil of the remaining window in seconds, minimum 1. Callers
+// must only reach here with a positive reset; an unarmed reset
+// denies as RATE_LIMIT_UNAVAILABLE, never as over-limit.
+func retryAfterFromReset(resetIn time.Duration) int {
+	secs := int64(resetIn / time.Second)
+	if resetIn%time.Second != 0 {
+		secs++
+	}
+	if secs < 1 {
+		secs = 1
+	}
+	return int(secs)
+}
+
+func rateLimited(retryAfter int) *APIError {
 	return &APIError{
 		Status:     429,
 		Code:       "RATE_LIMITED",
 		Message:    "availability query rate limit exceeded",
-		RetryAfter: RetryAfterSeconds,
+		RetryAfter: retryAfter,
 	}
 }
 
@@ -321,6 +429,16 @@ func (s *QueryService) Query(ctx context.Context, caller Caller, req QueryReques
 	provider := schedule.Provider
 	if provider.ID == "" || provider.ID != req.ProviderID {
 		return QueryResponse{}, storeUnavailableError(errors.New("availability: schedule provider mismatch"))
+	}
+
+	// L2 caller×target is charged after the snapshot returns and
+	// before authorization (ADR-028 D8, ruled post-resolution): the
+	// target is proven real, so the charge keeps D7's "keys exist
+	// only for real targets" bound, and a resolved-but-denied (403)
+	// target still consumes its per-target budget. L2 bounds
+	// responses, not the row reads the snapshot already performed.
+	if apiErr := s.checkTargetLimit(ctx, caller, "availability.query", provider.ID); apiErr != nil {
+		return QueryResponse{}, apiErr
 	}
 
 	view, apiErr := s.authorizeQuery(caller, provider)
@@ -616,6 +734,37 @@ func (s *QueryService) checkCallerLimit(ctx context.Context, caller Caller, acti
 		apiErr = rateUnavailable(nil)
 	} else {
 		apiErr = s.limiter.CheckAuthenticated(ctx, caller)
+	}
+	if apiErr == nil {
+		return nil
+	}
+	auditAction := action + ".rate_limited"
+	outcome := "rate-limited"
+	if apiErr.Code == "RATE_LIMIT_UNAVAILABLE" {
+		auditAction = action + ".rate_limiter_unavailable"
+		outcome = "unavailable"
+	}
+	s.record(AuditEvent{
+		Action:       auditAction,
+		ActorID:      auditActorID(caller.Kid, caller.UserID),
+		Role:         string(caller.Role),
+		ResourceType: "availability",
+		ResourceID:   resourceID,
+		Reason:       apiErr.Code,
+		Status:       apiErr.Status,
+		Outcome:      outcome,
+		Kid:          auditScopeHash(caller.Kid),
+		TenantID:     caller.Kid,
+	})
+	return apiErr
+}
+
+func (s *QueryService) checkTargetLimit(ctx context.Context, caller Caller, action, resourceID string) *APIError {
+	var apiErr *APIError
+	if s == nil || s.limiter == nil {
+		apiErr = rateUnavailable(nil)
+	} else {
+		apiErr = s.limiter.checkTargetLimit(ctx, caller, callerHasOwnerRole(caller), resourceID)
 	}
 	if apiErr == nil {
 		return nil

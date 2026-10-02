@@ -103,12 +103,15 @@ func TestLiveCounterRoundTrip(t *testing.T) {
 	liveKeys(t, c, key)
 
 	for _, want := range []int64{1, 2} {
-		got, err := r.Incr(ctx, "live", "counter-1", time.Minute)
+		got, err := r.Incr(ctx, availability.CounterKey{Tenant: "live", Subject: "counter-1"}, availability.Window{TTL: time.Minute})
 		if err != nil {
 			t.Fatalf("live Incr (kind=%s): %v", KindOf(err), err)
 		}
-		if got != want {
-			t.Fatalf("live Incr = %d, want %d", got, want)
+		if got.Count != want {
+			t.Fatalf("live Incr = %d, want %d", got.Count, want)
+		}
+		if got.ResetIn <= 0 {
+			t.Fatalf("live Incr ResetIn = %s, want armed window", got.ResetIn)
 		}
 	}
 }
@@ -128,12 +131,12 @@ func TestLiveCounterTTLExpiry(t *testing.T) {
 	}
 	liveKeys(t, c, key)
 
-	if n, err := r.Incr(ctx, "live", "ttl-window", time.Second); err != nil || n != 1 {
-		t.Fatalf("live Incr = (%d, %v), want (1, nil)", n, err)
+	if s, err := r.Incr(ctx, availability.CounterKey{Tenant: "live", Subject: "ttl-window"}, availability.Window{TTL: time.Second}); err != nil || s.Count != 1 {
+		t.Fatalf("live Incr = (%d, %v), want (1, nil)", s.Count, err)
 	}
 	time.Sleep(1300 * time.Millisecond)
-	if n, err := r.Incr(ctx, "live", "ttl-window", time.Second); err != nil || n != 1 {
-		t.Fatalf("post-TTL Incr = (%d, %v), want window reset to (1, nil)", n, err)
+	if s, err := r.Incr(ctx, availability.CounterKey{Tenant: "live", Subject: "ttl-window"}, availability.Window{TTL: time.Second}); err != nil || s.Count != 1 {
+		t.Fatalf("post-TTL Incr = (%d, %v), want window reset to (1, nil)", s.Count, err)
 	}
 }
 

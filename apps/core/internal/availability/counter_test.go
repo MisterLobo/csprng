@@ -46,28 +46,32 @@ func TestIdentityHash(t *testing.T) {
 func TestInMemoryCounterIncrements(t *testing.T) {
 	f := NewInMemoryCounter()
 	ctx := context.Background()
+	sustained := Window{TTL: time.Minute}
 	for _, want := range []int64{1, 2, 3} {
-		got, err := f.Incr(ctx, "acme", "caller-1", time.Minute)
+		got, err := f.Incr(ctx, CounterKey{Tenant: "acme", Subject: "caller-1"}, sustained)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got != want {
-			t.Fatalf("incr %d: got %d", want, got)
+		if got.Count != want {
+			t.Fatalf("incr %d: got %d", want, got.Count)
+		}
+		if got.ResetIn <= 0 {
+			t.Fatalf("incr %d: ResetIn = %s, want armed window", want, got.ResetIn)
 		}
 	}
-	got, err := f.Incr(ctx, "acme", "caller-2", time.Minute)
+	got, err := f.Incr(ctx, CounterKey{Tenant: "acme", Subject: "caller-2"}, sustained)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != 1 {
-		t.Fatalf("distinct identity must start at 1, got %d", got)
+	if got.Count != 1 {
+		t.Fatalf("distinct identity must start at 1, got %d", got.Count)
 	}
-	got, err = f.Incr(ctx, "other-tenant", "caller-1", time.Minute)
+	got, err = f.Incr(ctx, CounterKey{Tenant: "other-tenant", Subject: "caller-1"}, sustained)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != 1 {
-		t.Fatalf("distinct tenant must start at 1, got %d", got)
+	if got.Count != 1 {
+		t.Fatalf("distinct tenant must start at 1, got %d", got.Count)
 	}
 }
 
@@ -79,44 +83,47 @@ func TestInMemoryCounterExpiry(t *testing.T) {
 	now := time.Now()
 	f.now = func() time.Time { return now }
 	ctx := context.Background()
-	if _, err := f.Incr(ctx, "acme", "caller-1", time.Minute); err != nil {
+	key := CounterKey{Tenant: "acme", Subject: "caller-1"}
+	sustained := Window{TTL: time.Minute}
+	if _, err := f.Incr(ctx, key, sustained); err != nil {
 		t.Fatal(err)
 	}
 	now = now.Add(30 * time.Second)
-	if n, err := f.Incr(ctx, "acme", "caller-1", time.Minute); err != nil || n != 2 {
-		t.Fatalf("within window: got (%d, %v), want (2, nil)", n, err)
+	if s, err := f.Incr(ctx, key, sustained); err != nil || s.Count != 2 {
+		t.Fatalf("within window: got (%d, %v), want (2, nil)", s.Count, err)
 	}
 	now = now.Add(61 * time.Second)
-	if n, err := f.Incr(ctx, "acme", "caller-1", time.Minute); err != nil || n != 1 {
-		t.Fatalf("past window: got (%d, %v), want (1, nil)", n, err)
+	if s, err := f.Incr(ctx, key, sustained); err != nil || s.Count != 1 {
+		t.Fatalf("past window: got (%d, %v), want (1, nil)", s.Count, err)
 	}
 }
 
 // TestInMemoryCounterValidation proves the fake mirrors production
-// validation parity: empty identity and non-positive TTL are
-// rejected before state changes.
+// validation parity: empty identity, bad target/window segments,
+// and non-positive TTL are rejected before state changes.
 func TestInMemoryCounterValidation(t *testing.T) {
 	f := NewInMemoryCounter()
 	ctx := context.Background()
 	for name, tc := range map[string]struct {
-		kid, sub string
-		ttl      time.Duration
+		key    CounterKey
+		window Window
 	}{
-		"empty kid":     {kid: "", sub: "s", ttl: time.Minute},
-		"empty sub":     {kid: "k", sub: "", ttl: time.Minute},
-		"zero ttl":      {kid: "k", sub: "s", ttl: 0},
-		"negative ttl":  {kid: "k", sub: "s", ttl: -time.Second},
-		"cancelled ctx": {kid: "k", sub: "s", ttl: time.Minute},
+		"empty tenant":     {key: CounterKey{Tenant: "", Subject: "s"}, window: Window{TTL: time.Minute}},
+		"empty subject":    {key: CounterKey{Tenant: "k", Subject: ""}, window: Window{TTL: time.Minute}},
+		"zero ttl":         {key: CounterKey{Tenant: "k", Subject: "s"}, window: Window{TTL: 0}},
+		"negative ttl":     {key: CounterKey{Tenant: "k", Subject: "s"}, window: Window{TTL: -time.Second}},
+		"smuggled target":  {key: CounterKey{Tenant: "k", Subject: "s", Target: "p:1"}, window: Window{TTL: time.Minute}},
+		"smuggled window":  {key: CounterKey{Tenant: "k", Subject: "s"}, window: Window{Name: "bur st", TTL: time.Minute}},
+		"uppercase window": {key: CounterKey{Tenant: "k", Subject: "s"}, window: Window{Name: "Burst", TTL: time.Minute}},
 	} {
-		c := ctx
-		if name == "cancelled ctx" {
-			var cancel context.CancelFunc
-			c, cancel = context.WithCancel(ctx)
-			cancel()
-		}
-		if _, err := f.Incr(c, tc.kid, tc.sub, tc.ttl); err == nil {
+		if _, err := f.Incr(ctx, tc.key, tc.window); err == nil {
 			t.Errorf("%s: expected validation error, got nil", name)
 		}
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := f.Incr(cancelled, CounterKey{Tenant: "k", Subject: "s"}, Window{TTL: time.Minute}); err == nil {
+		t.Error("cancelled ctx: expected validation error, got nil")
 	}
 	if n := len(f.counts); n != 0 {
 		t.Fatalf("rejected increments must not create state, have %d entries", n)

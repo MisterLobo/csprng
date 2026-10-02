@@ -39,14 +39,26 @@ type doer interface {
 // compile-time conformance: the library client satisfies the seam.
 var _ doer = (valkey.Client)(nil)
 
-// incrScript atomically increments the counter and arms the TTL only
-// on first creation (n == 1): one round trip, no read-then-write
-// race. An existing key keeps its original expiry (fixed window —
-// the TTL is never extended by later increments). PEXPIRE takes
-// milliseconds to match PX precision on the SET path.
+// incrScript atomically increments the counter, arms the TTL only
+// on first creation (n == 1), then reads the remaining TTL in the
+// same script: one round trip per call (NUMKEYS 1 — ADR-028 D2/D6
+// conformance ruling, TKT-206b), no read-then-write race. An
+// existing key keeps its original expiry (fixed window — the TTL
+// is never extended by later increments). PEXPIRE takes
+// milliseconds to match PX precision on the SET path. PTTL is read
+// AFTER the arm: reading it first would return -1 on every fresh
+// bucket and deny the first request of every window.
+//
+// Ordering is load-bearing for the retry classification below
+// (maybePermanentIncr): INCR is the script's first and only
+// mutating command and PTTL is a pure read, so any -ERR proves
+// INCR refused before mutating and a retry is safe. Do not reorder
+// a mutating command after a read, and do not widen to NUMKEYS n
+// without amending the classification (security C6).
 const incrScript = `local n = redis.call('INCR', KEYS[1])
 if n == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
-return n`
+local pttl = redis.call('PTTL', KEYS[1])
+return {n, pttl}`
 
 // incrSHA is the EVALSHA digest of incrScript (first-try path; a
 // NOSCRIPT reply falls back to EVAL inside the same attempt).
@@ -237,7 +249,12 @@ func (c *Client) Del(ctx context.Context, key string) error {
 
 // Incr atomically increments key, arming ttl on first creation via
 // Lua (EVALSHA with EVAL fallback inside one attempt — no
-// read-then-write race). Returns the post-increment count.
+// read-then-write race). It returns the post-increment count and
+// the PTTL-derived remaining window from the same script (ADR-028
+// D5) — no extra round trip, no new command, no extra method, and
+// the closed op set is unchanged. A non-positive remaining window
+// means no TTL is armed; the consumer treats that as an
+// unavailable counter, never as "over limit".
 //
 // Non-idempotency carve-out (QA-major follow-up): INCR retries
 // ONLY on failures proving the server never executed the script
@@ -245,16 +262,16 @@ func (c *Client) Del(ctx context.Context, key string) error {
 // failures, timeouts, and parse anomalies stop after one attempt:
 // the reply may have been lost after execution, and a retry would
 // double-count. Fail-closed deny is preserved either way.
-func (c *Client) Incr(ctx context.Context, key string, ttl time.Duration) (int64, error) {
+func (c *Client) Incr(ctx context.Context, key string, ttl time.Duration) (count int64, resetIn time.Duration, err error) {
 	if err := checkPrefixed(c.slug, key); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	ms, err := ttlMillis("INCR", ttl)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	arg := strconv.FormatInt(ms, 10)
-	var n int64
+	var n, pttlMs int64
 	err = c.roundTripMarked(ctx, "INCR", maybePermanentIncr, func(actx context.Context) error {
 		res := c.conn.Do(actx, c.conn.B().Evalsha().Sha1(incrSHA).Numkeys(1).Key(key).Arg(arg).Build())
 		if rerr := res.Error(); rerr != nil {
@@ -266,17 +283,25 @@ func (c *Client) Incr(ctx context.Context, key string, ttl time.Duration) (int64
 				return rerr
 			}
 		}
-		v, rerr := res.AsInt64()
+		arr, rerr := res.ToArray()
 		if rerr != nil {
 			return rerr
 		}
-		n = v
+		if len(arr) != 2 {
+			return fmt.Errorf("INCR table reply has %d elements, want {count, pttl-ms}", len(arr))
+		}
+		if n, rerr = arr[0].AsInt64(); rerr != nil {
+			return rerr
+		}
+		if pttlMs, rerr = arr[1].AsInt64(); rerr != nil {
+			return rerr
+		}
 		return nil
 	})
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return n, nil
+	return n, time.Duration(pttlMs) * time.Millisecond, nil
 }
 
 // Ping proves liveness (dial-time fail-fast + live gate). The +PONG

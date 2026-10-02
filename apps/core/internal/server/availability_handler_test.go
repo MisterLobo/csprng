@@ -99,15 +99,31 @@ func TestAvailabilityHandlerMapsTenantIDNotJWTKeyID(t *testing.T) {
 	_ = resp.Body.Close()
 	counter.mu.Lock()
 	defer counter.mu.Unlock()
-	if len(counter.calls) != 1 || counter.calls[0].kid != "11111111-1111-4111-8111-111111111111" || counter.calls[0].sub != "consumer-1" {
-		t.Fatalf("counter calls=%+v, want TenantContext.TenantID/sub", counter.calls)
+	if len(counter.calls) != 2 {
+		t.Fatalf("counter calls=%+v, want L1 sustained + L2 sustained", counter.calls)
 	}
-	if counter.calls[0].kid == "jwt-signing-key-id" {
-		t.Fatal("JWT signing-key kid leaked into the availability tenant scope")
+	first, second := counter.calls[0], counter.calls[1]
+	if first.kid != "11111111-1111-4111-8111-111111111111" || first.sub != "consumer-1" || first.target != "" {
+		t.Fatalf("L1 call=%+v, want raw TenantContext.TenantID/sub with empty target", first)
+	}
+	if second.kid != "11111111-1111-4111-8111-111111111111" || second.sub != "consumer-1" || second.target != "P1" {
+		t.Fatalf("L2 call=%+v, want raw TenantContext.TenantID/sub with target on its own field", second)
+	}
+	for _, call := range counter.calls {
+		if call.kid == "jwt-signing-key-id" {
+			t.Fatal("JWT signing-key kid leaked into the availability tenant scope")
+		}
+		if strings.Contains(call.sub, "P1") || strings.Contains(call.sub, "provider") {
+			t.Fatalf("provider material was smuggled into sub: %+v", call)
+		}
 	}
 }
 
-type handlerCounterCall struct{ kid, sub string }
+type handlerCounterCall struct {
+	kid, sub string
+	target   string
+	window   availability.Window
+}
 
 type handlerRecordingCounter struct {
 	mu    sync.Mutex
@@ -115,13 +131,13 @@ type handlerRecordingCounter struct {
 	count map[string]int64
 }
 
-func (c *handlerRecordingCounter) Incr(_ context.Context, kid, sub string, _ time.Duration) (int64, error) {
+func (c *handlerRecordingCounter) Incr(_ context.Context, key availability.CounterKey, window availability.Window) (availability.Sample, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.calls = append(c.calls, handlerCounterCall{kid: kid, sub: sub})
-	key := kid + "\x00" + sub
-	c.count[key]++
-	return c.count[key], nil
+	c.calls = append(c.calls, handlerCounterCall{kid: key.Tenant, sub: key.Subject, target: key.Target, window: window})
+	key2 := key.Tenant + "\x00" + key.Subject + "\x00" + key.Target + "\x00" + window.Name
+	c.count[key2]++
+	return availability.Sample{Count: c.count[key2], ResetIn: window.TTL}, nil
 }
 func (c *handlerRecordingCounter) Close() error { return nil }
 
@@ -284,7 +300,7 @@ func TestAvailabilityHandlerA3DualEnforcement(t *testing.T) {
 
 func TestAvailabilityDirectRoutesConsumeCallerLimiter(t *testing.T) {
 	counter := &handlerRecordingCounter{count: map[string]int64{
-		"11111111-1111-4111-8111-111111111111\x00consumer-1": availability.ConsumerSustainedLimit,
+		"11111111-1111-4111-8111-111111111111\x00consumer-1\x00\x00": availability.ConsumerSustainedLimit,
 	}}
 	svc := handlerAvailabilityFixture(counter, nil)
 	app := fiber.New()

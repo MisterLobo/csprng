@@ -62,6 +62,11 @@ type fakeValkey struct {
 	// only (consumed on use): scripted transient failures to prove
 	// the resilience retry (then success) on the wire.
 	failOnce map[string]string
+	// failAlways maps UPPER(op) → raw reply for EVERY such command
+	// (never consumed): scripted persistent failures to prove a
+	// retryable class leaves no server-side mutation behind
+	// (WRONGTYPE tripwire — C6/NUMKEYS 1).
+	failAlways map[string]string
 }
 
 type fakeCounter struct {
@@ -133,6 +138,13 @@ func (f *fakeValkey) serve(conn net.Conn) {
 		f.commands = append(f.commands, cmd)
 		if reply, ok := f.failOnce[strings.ToUpper(cmd[0])]; ok && len(cmd) > 0 {
 			delete(f.failOnce, strings.ToUpper(cmd[0]))
+			f.mu.Unlock()
+			if _, err := conn.Write([]byte(reply)); err != nil {
+				return
+			}
+			continue
+		}
+		if reply, ok := f.failAlways[strings.ToUpper(cmd[0])]; ok && len(cmd) > 0 {
 			f.mu.Unlock()
 			if _, err := conn.Write([]byte(reply)); err != nil {
 				return
@@ -237,9 +249,10 @@ func (f *fakeValkey) checkHelloAuth(cmd []string) bool {
 }
 
 // evalLocked models the incrScript semantics: EVAL[SHA] <sha|script>
-// 1 <key> <ttl-ms> → INCR + PEXPIRE-on-first-create. Wrong arity or
-// non-numeric TTL is a server ERR (client validation must prevent
-// these; the fake double-guards).
+// 1 <key> <ttl-ms> → INCR + PEXPIRE-on-first-create, then PTTL.
+// It returns the script's {count, pttl-ms} table as a two-element
+// integer array. Wrong arity or non-numeric TTL is a server ERR
+// (client validation must prevent these; the fake double-guards).
 func (f *fakeValkey) evalLocked(cmd []string, _ bool) string {
 	if len(cmd) != 5 || cmd[2] != "1" {
 		return "-ERR wrong arity for lua counter (want EVAL[SHA] body 1 key ttl-ms)\r\n"
@@ -255,7 +268,11 @@ func (f *fakeValkey) evalLocked(cmd []string, _ bool) string {
 		f.counters[key] = e
 	}
 	e.n++
-	return fmt.Sprintf(":%d\r\n", e.n)
+	remaining := e.expiresAt.Sub(time.Now())
+	if remaining < 0 {
+		remaining = 0
+	}
+	return fmt.Sprintf("*2\r\n:%d\r\n:%d\r\n", e.n, remaining.Milliseconds())
 }
 
 // readCommand parses one RESP array-of-bulk-strings (the only shape

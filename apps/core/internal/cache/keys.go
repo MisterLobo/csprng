@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/csprng/core/internal/availability"
 )
 
 // slugRegex mirrors provision.slugRegex (provisioner.go:65):
@@ -67,4 +69,45 @@ func RateLimitKey(slug, idHash string) (string, error) {
 		return "", &Error{Op: "KEY", Kind: KindUnknown, err: fmt.Errorf("identity hash must be 64 hex chars")}
 	}
 	return prefix(slug) + "ratelimit:api:consumer:" + idHash, nil
+}
+
+// RateLimitKeyForTarget builds the dimensioned rate-limit key per
+// ADR-028 D3:
+//
+//	rate_limit_key = "{slug}:ratelimit:api:consumer:" caller_hash [ ":provider:" provider_token ] [ ":w:" window_token ]
+//
+// The caller-tier sustained bucket (empty target, empty window
+// name) delegates to RateLimitKey, so it is byte-identical to the
+// pre-amendment key by construction — additions are rollout-free
+// (ADR-028 D7). The :w: segment is last so a family prefix scan
+// groups tiers before targets before windows.
+//
+// Validation runs before any key is built or any wire is touched:
+// a :-bearing target or window name is separator smuggling and is
+// rejected, never escaped (mirrors hashRegex discipline above).
+// Raw kid/sub never reach this function — only the digest does.
+func RateLimitKeyForTarget(slug, idHash, target, windowName string) (string, error) {
+	if target == "" && windowName == "" {
+		return RateLimitKey(slug, idHash)
+	}
+	if err := validateSlug(slug); err != nil {
+		return "", err
+	}
+	if !hashRegex.MatchString(idHash) {
+		return "", &Error{Op: "KEY", Kind: KindUnknown, err: fmt.Errorf("identity hash must be 64 hex chars")}
+	}
+	if err := availability.ValidateCounterTarget(target); err != nil {
+		return "", &Error{Op: "KEY", Kind: KindUnknown, err: err}
+	}
+	if err := availability.ValidateWindowName(windowName); err != nil {
+		return "", &Error{Op: "KEY", Kind: KindUnknown, err: err}
+	}
+	key := prefix(slug) + "ratelimit:api:consumer:" + idHash
+	if target != "" {
+		key += ":provider:" + target
+	}
+	if windowName != "" {
+		key += ":w:" + windowName
+	}
+	return key, nil
 }

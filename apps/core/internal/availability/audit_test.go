@@ -238,12 +238,12 @@ type resetCounter struct {
 	index  int
 }
 
-func (c *resetCounter) Incr(context.Context, string, string, time.Duration) (int64, error) {
+func (c *resetCounter) Incr(context.Context, CounterKey, Window) (Sample, error) {
 	if c.index >= len(c.counts) {
-		return c.counts[len(c.counts)-1], nil
+		return Sample{Count: c.counts[len(c.counts)-1], ResetIn: time.Minute}, nil
 	}
 	n := c.counts[c.index]
 	c.index++
-	return n, nil
+	return Sample{Count: n, ResetIn: time.Minute}, nil
 }
 func (c *resetCounter) Close() error { return nil }

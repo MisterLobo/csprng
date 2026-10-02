@@ -338,7 +338,13 @@ func TestCallerLimiterGatesUnknownAndDirectRowsBeforeResolution(t *testing.T) {
 	crossSvc := testService(store, testResolver(), nil, crossCounter, nil)
 	crossCaller := testQueryCaller(RoleConsumer, "C2", "kid-A", "", "")
 	crossReq := QueryRequest{ProviderID: "P3", StartDate: "2026-09-25", EndDate: "2026-09-26", PageSize: 50}
-	for i := 0; i < int(ConsumerSustainedLimit); i++ {
+	// P3 resolves (same store, different kid) but denies in
+	// authorizeQuery — and the L2 charge sits between the snapshot
+	// and authorization (TKT-206b choice on D8's open seam), so a
+	// resolved-but-denied target still consumes its per-target
+	// budget: 30× 403, 31st RATE_LIMITED. Unresolvable targets
+	// never reach L2 (L1 only — see the missing-provider section).
+	for i := 0; i < 30; i++ {
 		_, apiErr := crossSvc.Query(context.Background(), crossCaller, crossReq)
 		if apiErr == nil || apiErr.Status != 403 {
 			t.Fatalf("cross-tenant request %d = %+v, want 403", i+1, apiErr)
@@ -410,28 +416,62 @@ func TestCallerLimiterL1BurstOwnerAndFailClosed(t *testing.T) {
 	provider := testQueryCaller(RoleProvider, "u_p1", "kid-A", "P1", "org-A")
 
 	t.Run("sustained", func(t *testing.T) {
-		svc := testService(store, testResolver(), nil, NewInMemoryCounter(), nil)
+		// L1 at the limiter level: 60 pass, 61st denies with the
+		// PTTL-derived Retry-After (≈ the 60s sustained window).
+		limiter := NewCallerLimiter(NewInMemoryCounter(), nil, nil)
 		for i := 0; i < int(ConsumerSustainedLimit); i++ {
-			if _, apiErr := svc.Query(ctx, consumer, legalTestRequest()); apiErr != nil {
+			if apiErr := limiter.Check(ctx, consumer, false); apiErr != nil {
 				t.Fatalf("request %d rejected early: %+v", i+1, apiErr)
 			}
 		}
-		_, apiErr := svc.Query(ctx, consumer, legalTestRequest())
+		apiErr := limiter.Check(ctx, consumer, false)
 		if apiErr == nil || apiErr.Status != 429 || apiErr.Code != "RATE_LIMITED" || apiErr.RetryAfter != RetryAfterSeconds {
 			t.Fatalf("61st request = %+v", apiErr)
 		}
 	})
 
+	t.Run("sustained-query-binds-L2-first", func(t *testing.T) {
+		// Through Query, the per-target L2 ceiling (30/min) binds
+		// before L1 (60/min) on a single target: 30 pass, 31st
+		// denies as RATE_LIMITED with a derived Retry-After.
+		svc := testService(store, testResolver(), nil, NewInMemoryCounter(), nil)
+		for i := 0; i < 30; i++ {
+			if _, apiErr := svc.Query(ctx, consumer, legalTestRequest()); apiErr != nil {
+				t.Fatalf("request %d rejected early: %+v", i+1, apiErr)
+			}
+		}
+		_, apiErr := svc.Query(ctx, consumer, legalTestRequest())
+		if apiErr == nil || apiErr.Status != 429 || apiErr.Code != "RATE_LIMITED" || apiErr.RetryAfter <= 0 {
+			t.Fatalf("31st request = %+v, want L2 RATE_LIMITED with derived Retry-After", apiErr)
+		}
+	})
+
 	t.Run("burst", func(t *testing.T) {
-		svc := testService(store, testResolver(), nil, NewInMemoryCounter(), NewInMemoryCounter())
+		// L1 burst at the limiter level: 15 pass, 16th denies.
+		limiter := NewCallerLimiter(NewInMemoryCounter(), NewInMemoryCounter(), nil)
 		for i := 0; i < int(ConsumerBurstLimit); i++ {
+			if apiErr := limiter.Check(ctx, consumer, false); apiErr != nil {
+				t.Fatalf("burst request %d rejected early: %+v", i+1, apiErr)
+			}
+		}
+		if apiErr := limiter.Check(ctx, consumer, false); apiErr == nil || apiErr.Code != "RATE_LIMITED" {
+			t.Fatalf("16th burst request = %+v", apiErr)
+		}
+	})
+
+	t.Run("burst-query-binds-L2-burst-first", func(t *testing.T) {
+		// Through Query, the per-target L2 burst ceiling (8/10s)
+		// binds before the caller L1 burst (15/10s): 8 pass, 9th
+		// denies as RATE_LIMITED.
+		svc := testService(store, testResolver(), nil, NewInMemoryCounter(), NewInMemoryCounter())
+		for i := 0; i < 8; i++ {
 			if _, apiErr := svc.Query(ctx, consumer, legalTestRequest()); apiErr != nil {
 				t.Fatalf("burst request %d rejected early: %+v", i+1, apiErr)
 			}
 		}
 		_, apiErr := svc.Query(ctx, consumer, legalTestRequest())
 		if apiErr == nil || apiErr.Code != "RATE_LIMITED" {
-			t.Fatalf("16th burst request = %+v", apiErr)
+			t.Fatalf("9th burst request = %+v, want L2-burst RATE_LIMITED", apiErr)
 		}
 	})
 
@@ -457,8 +497,8 @@ func TestCallerLimiterL1BurstOwnerAndFailClosed(t *testing.T) {
 // production Counter surface untouched while injecting an error.
 type DisabledCounterForTest struct{}
 
-func (DisabledCounterForTest) Incr(context.Context, string, string, time.Duration) (int64, error) {
-	return 0, errors.New("counter unavailable")
+func (DisabledCounterForTest) Incr(context.Context, CounterKey, Window) (Sample, error) {
+	return Sample{}, errors.New("counter unavailable")
 }
 func (DisabledCounterForTest) Close() error { return nil }
 
@@ -469,18 +509,26 @@ type recordingCounter struct {
 	err   error
 }
 
-type counterCall struct{ kid, sub string }
+// counterCall records the widened port shape while keeping the B3-a
+// raw-identity contract: the caller tier passes raw kid/sub only
+// (never a pre-hashed or target-decorated identity), and Target
+// arrives on its own field, never smuggled into Subject.
+type counterCall struct {
+	kid, sub string
+	target   string
+	window   Window
+}
 
-func (c *recordingCounter) Incr(_ context.Context, kid, sub string, _ time.Duration) (int64, error) {
+func (c *recordingCounter) Incr(_ context.Context, key CounterKey, window Window) (Sample, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.calls = append(c.calls, counterCall{kid: kid, sub: sub})
+	c.calls = append(c.calls, counterCall{kid: key.Tenant, sub: key.Subject, target: key.Target, window: window})
 	if c.err != nil {
-		return 0, c.err
+		return Sample{}, c.err
 	}
-	key := kid + "\x00" + sub
-	c.count[key]++
-	return c.count[key], nil
+	mapKey := key.Tenant + "\x00" + key.Subject + "\x00" + key.Target + "\x00" + window.Name
+	c.count[mapKey]++
+	return Sample{Count: c.count[mapKey], ResetIn: window.TTL}, nil
 }
 func (c *recordingCounter) Close() error { return nil }
 

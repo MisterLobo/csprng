@@ -103,7 +103,7 @@ func TestTTLDiscipline(t *testing.T) {
 		if err := c.Set(ctx, "{acme}:k", "v", ttl); err == nil {
 			t.Errorf("Set ttl=%s: want rejection, got nil", ttl)
 		}
-		if _, err := c.Incr(ctx, "{acme}:c", ttl); err == nil {
+		if _, _, err := c.Incr(ctx, "{acme}:c", ttl); err == nil {
 			t.Errorf("Incr ttl=%s: want rejection, got nil", ttl)
 		}
 	}
@@ -127,7 +127,7 @@ func TestUnprefixedRejectedBeforeWire(t *testing.T) {
 	if err := c.Del(ctx, "bare"); err == nil {
 		t.Error("Del bare: want rejection, got nil")
 	}
-	if _, err := c.Incr(ctx, "bare", time.Minute); err == nil {
+	if _, _, err := c.Incr(ctx, "bare", time.Minute); err == nil {
 		t.Error("Incr bare: want rejection, got nil")
 	}
 	if n := len(f.userOps()); n != 0 {
@@ -166,7 +166,7 @@ func TestIncrFirstCreate(t *testing.T) {
 	key := "{acme}:ratelimit:api:consumer:abc123"
 
 	for _, want := range []int64{1, 2} {
-		got, err := c.Incr(ctx, key, time.Minute)
+		got, _, err := c.Incr(ctx, key, time.Minute)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -185,16 +185,28 @@ func TestIncrFirstCreate(t *testing.T) {
 }
 
 // TestIncrScriptContent pins the Lua atomicity textually: single
-// INCR, PEXPIRE gated on first-create (n == 1), count returned.
-// Fixed-window (no TTL extension) is a property of this text.
+// INCR, PEXPIRE gated on first-create (n == 1), PTTL read AFTER the
+// arm, and the {count, pttl} table returned. Fixed-window (no TTL
+// extension) is a property of this text. Deliberately updated by
+// TKT-206b (ADR-028 D5): the superseded `return n` pin is replaced
+// by the table return — see AC20.
 func TestIncrScriptContent(t *testing.T) {
-	for _, want := range []string{"INCR", "PEXPIRE", "n == 1", "return n", "KEYS[1]", "ARGV[1]"} {
+	for _, want := range []string{"INCR", "PEXPIRE", "PTTL", "n == 1", "return {n, pttl}", "KEYS[1]", "ARGV[1]"} {
 		if !strings.Contains(incrScript, want) {
 			t.Errorf("incrScript missing %q:\n%s", want, incrScript)
 		}
 	}
+	if strings.Contains(incrScript, "return n\n") {
+		t.Error("incrScript must return the {count, pttl} table, not a bare count")
+	}
 	if strings.Count(incrScript, "PEXPIRE") != 1 {
 		t.Error("incrScript must arm expiry exactly once (first-create only)")
+	}
+	if strings.Count(incrScript, "PTTL") != 1 {
+		t.Error("incrScript must read the remaining TTL exactly once")
+	}
+	if strings.Index(incrScript, "PTTL") < strings.Index(incrScript, "PEXPIRE") {
+		t.Error("incrScript must read PTTL after the PEXPIRE arm (a pre-arm read returns -1 on fresh buckets)")
 	}
 }
 
@@ -205,7 +217,7 @@ func TestIncrEvalFallback(t *testing.T) {
 	f := newFakeValkey(t)
 	f.noscriptOnce = true
 	c := pipeClient(t, f, "", "", nil, nil)
-	n, err := c.Incr(context.Background(), "{acme}:c", time.Minute)
+	n, _, err := c.Incr(context.Background(), "{acme}:c", time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +303,7 @@ func TestIncrNoRetryOnAmbiguousFailure(t *testing.T) {
 	c := pipeClient(t, f, "", "", nil, nil)
 	f.hangEVAL = true
 	start := time.Now()
-	_, err := c.Incr(context.Background(), "{acme}:c", time.Minute)
+	_, _, err := c.Incr(context.Background(), "{acme}:c", time.Minute)
 	elapsed := time.Since(start)
 	if err == nil {
 		t.Fatal("hanging INCR: want timeout, got nil")
@@ -317,7 +329,7 @@ func TestIncrRetriesProvenUnexecuted(t *testing.T) {
 	f := newFakeValkey(t)
 	f.failOnce = map[string]string{"EVALSHA": "-LOADING server is loading dataset in memory\r\n"}
 	c := pipeClient(t, f, "", "", nil, nil)
-	n, err := c.Incr(context.Background(), "{acme}:c", time.Minute)
+	n, _, err := c.Incr(context.Background(), "{acme}:c", time.Minute)
 	if err != nil {
 		t.Fatalf("INCR after LOADING: %v", err)
 	}
@@ -345,7 +357,7 @@ func TestIncrNoRetryOnPostExecutionParseFailure(t *testing.T) {
 	f := newFakeValkey(t)
 	f.failOnce = map[string]string{"EVALSHA": "+OK\r\n"}
 	c := pipeClient(t, f, "", "", nil, nil)
-	_, err := c.Incr(context.Background(), "{acme}:c", time.Minute)
+	_, _, err := c.Incr(context.Background(), "{acme}:c", time.Minute)
 	if err == nil {
 		t.Fatal("non-integer INCR reply: want error, got nil")
 	}
@@ -390,7 +402,7 @@ func TestSecretNeverInErrors(t *testing.T) {
 		_, _, e1 := c.Get(ctx, "bare")
 		errs = append(errs, e1)
 		errs = append(errs, c.Set(ctx, "{acme}:k", "v", 0))
-		if _, e := c.Incr(ctx, "{acme}:c", -time.Second); e != nil {
+		if _, _, e := c.Incr(ctx, "{acme}:c", -time.Second); e != nil {
 			errs = append(errs, e)
 		}
 		for _, err := range errs {
