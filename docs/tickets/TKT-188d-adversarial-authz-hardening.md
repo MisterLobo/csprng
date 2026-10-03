@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend
-- **Status:** open
+- **Status:** in-progress
 - **Responsible agent:** backend-qa
 - **Created:** 2026-10-03
 - **Linked sessions:** `docs/sessions/2026-10-03.md`
@@ -42,6 +42,7 @@ Child of `docs/tickets/TKT-188-booking-crud-saga.md` (parent Goal/Scope/Prerequi
 | 2026-10-03 | Adversarial + authZ + sink hook-up in one QA-owned slice with prefix/regex suite commands | Race, compensation, illegal-transition, view-isolation, and sink proofs share one venue and one attacker mindset; suite-scoped `-run` prefixes keep each box to a single command and a single green-suite outcome | Scatter negative proofs across the happy-path slices (rejected: lets each slice close green without ever running its attacker) |
 | 2026-10-03 | Provisional priority P3 (`verify`; product DRI ratifies via append-only re-level row) | Accepted ADR-007 A3 plus the emitter matrix are decided and other work waits on the sink hook-up (blocks TKT-141 S4 close + TKT-150 AC1/V5), but nothing is currently broken — the P3 enabling-work band | P4 hardening-with-no-exposure (rejected: understates that downstream closes wait on the sink hook-up this slice owns, not merely on hardening depth) |
 | 2026-10-03 | Promote draft→open on Wave-4 GREEN premise | Parent TKT-188 cure completed and Wave-4 re-review returned QA-GREEN (lane 19/19 + 5/4/4/5 pass) + ARCH-GREEN + SEC-GREEN on 2026-10-03 per `docs/sessions/2026-10-03.md`, cited as premise without re-audit; slice actionable as scoped | Stay draft (rejected: Wave-4 GREEN premise already satisfies the promotion basis) |
+| 2026-10-04 | **(Supervisor) DISPATCH `open` -> `in-progress` at work start, owner-executor backend-qa.** Dispatched under user directive "resume 188" as the last TKT-188 child and the one carrying TKT-141's S4-D1 (denial-sink seam hook-up) and S4-D2 (`*-at`/`*-count` key naming), plus the concurrent dedupe-race proof the sibling QA ruled was owed here. Siblings 188a/b/c are built, QA-gated and closed; this lane builds on `internal/booking/` and must not weaken anything they pin. **Recorded because the same flip was OMITTED for 188a/188b/188c** — all three sat at `open` through their entire build and went straight to `done`, so their history carries no `in-progress` state. The convention followed here is `TKT-141:140` and `TKT-150:47`, both of which record `DISPATCH open->in-progress`. | Flipping at dispatch rather than at close is what makes work started legible in a ticket history, and it is the only signal distinguishing a stalled `open` from an active one. Recording the omission here rather than silently reconstructing it in the three closed siblings keeps the append-only record honest. | Dispatch leaving `open` and flip only at close (rejected: reproduces the omission); retroactively insert dispatch rows into 188a/b/c (rejected: they are closed, and a back-dated dispatch row would assert a decision never taken at that time). |
 
 ## Acceptance criteria
 
