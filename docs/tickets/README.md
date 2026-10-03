@@ -218,7 +218,7 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-201](TKT-201-gateway-enroll-route-missing-at-head.md)| Gateway `/api/v1/auth/enroll` is pinned by a contract test, served by nothing  | bugfix   | backend, testing, security       | open        |
 | [TKT-202](TKT-202-blindindex-miss-after-enroll.md)       | Blind-index GetRecord misses just-enrolled c.consumer (S3b scope split)        | bugfix   | backend, security, auth          | in-progress |
 | [TKT-203](TKT-203-ticket-integrity-sweep.md)             | Decision-log structural integrity sweep (per-team ownership baseline)          | patch    | docs, process                    | in-progress |
-| [TKT-204](TKT-204-crk-wrap-purpose-token.md)             | CRK-wrap purpose token pin (registry row 6 + vector W2)                        | docs     | crypto, security, architecture   | in-progress |
+| [TKT-204](TKT-204-crk-wrap-purpose-token.md)             | CRK-wrap purpose token pin (registry row 6 + vector W2)                        | docs     | crypto, security, architecture   | done        |
 | [TKT-205](TKT-205-rate-limit-threshold-decision.md)      | Rate-limit threshold decision — product sign-off on L1–L5                      | research | security, research, design       | done        |
 | [TKT-206](TKT-206-rate-limit-counter-dimensions.md)      | Rate-limit counter dimensions (TKT-147 §2 ↔ `Counter` port conflict)           | feature  | backend, security, architecture  | open        |
 | [TKT-206a](TKT-206a-rate-limit-narrowing-record.md)      | TKT-147 §2 rate-limit narrowing record + index/trace                           | docs     | docs, security, backend          | done        |
