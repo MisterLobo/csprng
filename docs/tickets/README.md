@@ -262,3 +262,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-209](TKT-209-ticket-priority-level.md)              | Ticket priority levels (P0–P10) + 200-and-up backfill                          | patch    | process, docs                    | done        | P7 |
 | [TKT-210](TKT-210-burst-enforcement-hardening.md)      | Burst enforcement hardening — production burst turn-on (nil → live)            | feature  | backend, security                | draft       | P4 |
 | [TKT-211](TKT-211-gate-pristine-script.md)             | Gate pristine script — documented cross-runtime gate on a detached HEAD worktree | bugfix   | devops, process                  | draft       | P5 |
+| [TKT-212](TKT-212-gofmt-backlog-apps-core.md)            | gofmt backlog (apps/core) — 30 unformatted files block gate stage 1/5          | patch    | backend, devops                  | draft       | P5       |
