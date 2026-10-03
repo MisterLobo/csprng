@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-qa
 - **Created:** 2026-10-03
 - **Linked sessions:** `docs/sessions/2026-10-03.md`
@@ -41,6 +41,7 @@ Child of `docs/tickets/TKT-188-booking-crud-saga.md` (parent Goal/Scope/Prerequi
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-10-03 | Adversarial + authZ + sink hook-up in one QA-owned slice with prefix/regex suite commands | Race, compensation, illegal-transition, view-isolation, and sink proofs share one venue and one attacker mindset; suite-scoped `-run` prefixes keep each box to a single command and a single green-suite outcome | Scatter negative proofs across the happy-path slices (rejected: lets each slice close green without ever running its attacker) |
 | 2026-10-03 | Provisional priority P3 (`verify`; product DRI ratifies via append-only re-level row) | Accepted ADR-007 A3 plus the emitter matrix are decided and other work waits on the sink hook-up (blocks TKT-141 S4 close + TKT-150 AC1/V5), but nothing is currently broken — the P3 enabling-work band | P4 hardening-with-no-exposure (rejected: understates that downstream closes wait on the sink hook-up this slice owns, not merely on hardening depth) |
+| 2026-10-03 | Promote draft→open on Wave-4 GREEN premise | Parent TKT-188 cure completed and Wave-4 re-review returned QA-GREEN (lane 19/19 + 5/4/4/5 pass) + ARCH-GREEN + SEC-GREEN on 2026-10-03 per `docs/sessions/2026-10-03.md`, cited as premise without re-audit; slice actionable as scoped | Stay draft (rejected: Wave-4 GREEN premise already satisfies the promotion basis) |
 
 ## Acceptance criteria
 
