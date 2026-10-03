@@ -184,7 +184,7 @@ func (s *Service) cancelFromPending(ctx context.Context, c Caller, rec Record, c
 		CancelReason: ReasonCancelByConsumer,
 	})
 	if err != nil {
-		return TransitionOutcome{}, cancelWriteError(s, err)
+		return TransitionOutcome{}, cancelWriteError(err)
 	}
 	out.Booking = viewOf(updated)
 	out.Transitioned = true
@@ -240,15 +240,16 @@ func (s *Service) cancelFromHeld(ctx context.Context, c Caller, rec Record, canc
 		CancelReason: ReasonCancelByConsumer,
 	})
 	if err != nil {
-		if errors.Is(err, ErrIllegalTransition) && out.Refund.Refunded {
-			// The deposit is out and the row is somewhere this path did not
-			// put it (a provider reject, or Timer-B, won the race). ALERTED,
-			// never retried blindly: the retry would present the same
-			// idempotency key and correctly move no money, so the resolution
-			// is an operator's, not another attempt's.
+		if out.Refund.Refunded {
+			// The deposit is out and the row is not where this path put it —
+			// whether a racing winner (a provider reject, or Timer-B) took
+			// the row or the write itself failed. ALERTED, never retried
+			// blindly: a retry presents the same idempotency key and
+			// correctly moves no money, so the resolution is an operator's,
+			// not another attempt's.
 			s.alert(alertRefundTransitionLost)
 		}
-		return TransitionOutcome{}, cancelWriteError(s, err)
+		return TransitionOutcome{}, cancelWriteError(err)
 	}
 	out.Booking = viewOf(updated)
 	out.Transitioned = true
@@ -279,7 +280,7 @@ func (s *Service) cancelFromHeld(ctx context.Context, c Caller, rec Record, canc
 // had any) was not moved twice, because both paths present the same
 // idempotency key, and the row is in a state this package does not narrate
 // back to a caller that may not be entitled to it.
-func cancelWriteError(s *Service, err error) *APIError {
+func cancelWriteError(err error) *APIError {
 	if errors.Is(err, ErrIllegalTransition) {
 		return illegalTransition()
 	}

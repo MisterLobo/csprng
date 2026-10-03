@@ -453,15 +453,14 @@ func (s *SagaService) ExpireHold(ctx context.Context, ref BookingRef) (Expiry, e
 		To:   StatusExpired,
 		At:   ref.FiredAt,
 	}); err != nil {
+		if out.Refunded {
+			// The money is out and the row is not where this saga put it.
+			// Reported, never retried blindly: the retry would present the
+			// same idempotency key and correctly do nothing, so the operator
+			// (not this saga) is what resolves it.
+			s.alert(alertRefundTransitionLost)
+		}
 		if errors.Is(err, ErrIllegalTransition) {
-			if out.Refunded {
-				// The money is out and the row is somewhere this saga did
-				// not put it. Reported, never retried blindly: the retry
-				// would present the same idempotency key and correctly do
-				// nothing, so the operator (not this saga) is what
-				// resolves it.
-				s.alert(alertRefundTransitionLost)
-			}
 			return s.expirySkip(ctx, ref, out, err)
 		}
 		return Expiry{}, err

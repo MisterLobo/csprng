@@ -1,6 +1,7 @@
 package booking
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -556,6 +557,73 @@ func TestValidateCancelReason(t *testing.T) {
 		if ValidCancelReason(bad) {
 			t.Errorf("ValidCancelReason(%q) = true", bad)
 		}
+	}
+}
+
+// failingWriteStore fails ONLY the write, so a test can drive the case where
+// a read succeeds and the state write does not. It is a real operational
+// shape (a constraint violation, a dropped connection on the write path), and
+// on the cancel path it is the interesting one: the money may already be back.
+type failingWriteStore struct {
+	*MemoryStore
+	err error
+}
+
+func (s *failingWriteStore) Transition(ctx context.Context, kid, bookingID string, t Transition) (Record, error) {
+	if s.err != nil {
+		return Record{}, s.err
+	}
+	return s.MemoryStore.Transition(ctx, kid, bookingID, t)
+}
+
+// TestCancel_WriteFailureAfterTheRefundIsAlerted is the residual this slice
+// cannot make disappear, and it is reported rather than hidden: the deposit
+// went back, the row is still HELD, and an operator is paged. The retry is
+// safe precisely because it presents the same idempotency key — which is why
+// the answer is an alert and not another refund.
+func TestCancel_WriteFailureAfterTheRefundIsAlerted(t *testing.T) {
+	f := newFixture(t)
+	held := f.seedHeld()
+	// The seam that lets the read succeed and the write fail.
+	f.svc.store = &failingWriteStore{MemoryStore: f.store, err: errors.New("write conflict")}
+
+	_, apiErr := f.svc.Cancel(t.Context(), consumerCaller(), held.ID, CancelInput{})
+	if apiErr == nil || apiErr.Status != 503 {
+		t.Fatalf("a failing write = %v, want 503", apiErr)
+	}
+	if f.refunds.calls() != 1 {
+		t.Errorf("refund calls = %d, want 1 (the money went back before the write failed)", f.refunds.calls())
+	}
+	rec, _ := f.store.Row(held.ID)
+	if rec.Status != StatusHeld {
+		t.Errorf("status = %q, want HELD", rec.Status)
+	}
+	if len(f.alerts.reasons) != 1 || f.alerts.reasons[0] != alertRefundTransitionLost {
+		t.Errorf("alerts = %v, want [%s]", f.alerts.reasons, alertRefundTransitionLost)
+	}
+	// Nothing was emitted: the transition did not happen, so there is no
+	// cancellation event to publish.
+	if len(f.events.Events) != 0 {
+		t.Errorf("events = %v, want none", f.events.Types())
+	}
+	if f.holds.calls() != 0 {
+		t.Errorf("timer signals = %d, want 0 (the hold is still a hold)", f.holds.calls())
+	}
+
+	// The retry is safe: same key, no second refund, and it lands.
+	f.svc.store = f.store
+	out, apiErr := f.svc.Cancel(t.Context(), consumerCaller(), held.ID, CancelInput{})
+	if apiErr != nil {
+		t.Fatalf("retry: %v", apiErr)
+	}
+	if out.Booking.Status != StatusCancelled {
+		t.Errorf("status = %q, want CANCELLED after the retry", out.Booking.Status)
+	}
+	if !out.Refund.Replay {
+		t.Errorf("refund = %+v, want a replay of the settlement the first attempt made", out.Refund)
+	}
+	if len(f.refunds.honoured) != 1 {
+		t.Errorf("the port applied %d refunds, want exactly 1 across both attempts", len(f.refunds.honoured))
 	}
 }
 

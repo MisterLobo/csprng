@@ -674,15 +674,15 @@ func (s *Service) providerTransition(ctx context.Context, c Caller, bookingID st
 		Actor: c.UserID,
 	})
 	if err != nil {
+		if out.Refund.Refunded {
+			// The deposit is already returned and the row is not where this
+			// path put it — a racing winner took it, or the write failed
+			// outright. ALERTED, not retried: a retry would present the same
+			// idempotency key and correctly move no money, so what is needed
+			// is an operator, not another attempt.
+			s.alert(alertRefundTransitionLost)
+		}
 		if errors.Is(err, ErrIllegalTransition) {
-			if out.Refund.Refunded {
-				// The deposit is already returned and the row is somewhere
-				// this path did not put it. ALERTED, not retried: the retry
-				// would present the same idempotency key and correctly move
-				// no money, so what is needed is an operator, not another
-				// attempt.
-				s.alert(alertRefundTransitionLost)
-			}
 			return TransitionOutcome{}, illegalTransition()
 		}
 		if errors.Is(err, ErrNotFound) {
