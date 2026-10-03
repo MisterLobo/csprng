@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-dev
 - **Created:** 2026-10-03
 - **Linked sessions:** `docs/sessions/2026-10-03.md`
@@ -39,6 +39,7 @@ Child of `docs/tickets/TKT-188-booking-crud-saga.md` (parent Goal/Scope/Prerequi
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-10-03 | Confirm/cancel/expiry-transition slice separate from endpoints and creation timers | Confirmation paths need timer-cancel plus per-origin cancel semantics (no-refund vs refund), which is engine-transition evidence distinct from endpoint-shape evidence and timer-firing evidence | Fold into endpoints slice (rejected: mixes shape proofs with settlement proofs behind one close bar) |
 | 2026-10-03 | Provisional priority P3 (`verify`; product DRI ratifies via append-only re-level row) | Accepted ADR-007 §2 is decided and other work waits (blocks TKT-141 S4 close + TKT-150 AC1/V5 + TKT-125 Phase 0), but nothing is currently broken — the P3 enabling-work band | P2 data-integrity risk (rejected: this slice proves already-guarded transitions rather than owning the idempotency or compensation guards) |
+| 2026-10-03 | Promote draft→open on Wave-4 GREEN premise (QA-GREEN + ARCH-GREEN + SEC-GREEN on parent TKT-188 cure, recorded 2026-10-03 in docs/sessions/2026-10-03.md) | Parent cure completed and Wave-4 re-review returned all-GREEN, so the premise blocking this child lane is cleared; cited as premise, not re-audited | Stay draft (rejected: Wave-4 GREEN already clears the promotion basis, holding draft would stall the unblocked lane) |
 
 ## Acceptance criteria
 
