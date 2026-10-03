@@ -285,12 +285,15 @@ func (s *Service) Create(ctx context.Context, c Caller, in CreateInput) (View, *
 	// The A3 decision (including the 401 and unknown-role checks) runs
 	// before ANY store call, so an unauthorized caller cannot probe for a
 	// provider's existence or a key's owner.
-	deny, denyErr := requireDecision(AuthorizeCreate(c, c.Kid, in.ProviderID))
+	dec := AuthorizeCreate(c, c.Kid, in.ProviderID)
+	deny, denyErr := requireDecision(dec)
 	if denyErr != nil {
 		return View{}, internalInvariant(denyErr)
 	}
 	if deny != nil {
-		return View{}, deny
+		// One denial audit per 403, on every path in this package — see
+		// recordDenial for the cardinality and why a 404 stays silent.
+		return View{}, s.denied(dec)
 	}
 	if apiErr := validateCreateInput(in); apiErr != nil {
 		return View{}, apiErr
@@ -384,7 +387,7 @@ func (s *Service) replayOrConflict(c Caller, existing Record) (View, *APIError) 
 // way (no existence oracle).
 func (s *Service) Get(ctx context.Context, c Caller, bookingID string) (View, *APIError) {
 	if d, done := baseDeny(c, ActionReadDenied, bookingID); done {
-		return View{}, decisionError(d)
+		return View{}, s.denied(d)
 	}
 	if strings.TrimSpace(bookingID) == "" {
 		return View{}, notFound()
@@ -405,7 +408,7 @@ func (s *Service) Get(ctx context.Context, c Caller, bookingID string) (View, *A
 		return View{}, internalInvariant(denyErr)
 	}
 	if deny != nil {
-		return View{}, deny
+		return View{}, s.denied(dec)
 	}
 	view := viewOf(rec)
 	view.ReadAudit = dec.AuditRead

@@ -568,6 +568,83 @@ func TestSettlementRefusals_AreDistinguishedByCause(t *testing.T) {
 	}
 }
 
+// TestEndpointDenials_EmitExactlyOneAcrossEveryPath is the uniformity check
+// for the denial call sites. Create and read are 188a's paths, but "every
+// 403 emits exactly one denial" is a property of the PACKAGE, not of one
+// endpoint: a caller who is refused on a read and then on a transition must
+// produce the same evidence either way, or the audit trail is a function of
+// which endpoint they happened to try.
+func TestEndpointDenials_EmitExactlyOneAcrossEveryPath(t *testing.T) {
+	t.Run("create", func(t *testing.T) {
+		f := newFixture(t)
+		// A provider may not create a booking: a role denial with an
+		// attributable actor.
+		if _, apiErr := f.svc.Create(t.Context(), providerCaller(), f.createInput()); apiErr == nil {
+			t.Fatal("a provider created a booking")
+		}
+		if f.denials.Count() != 1 {
+			t.Fatalf("denials = %d, want exactly 1", f.denials.Count())
+		}
+		ev := f.denials.Events[0]
+		if ev.Action != ActionCreateDenied || ev.Reason != "role-denied" || ev.Status != StatusForbidden {
+			t.Errorf("denial = %+v, want the create action with role-denied", ev)
+		}
+	})
+	t.Run("read of another party's booking", func(t *testing.T) {
+		f := newFixture(t)
+		held := f.seedHeld()
+		if _, apiErr := f.svc.Get(t.Context(), otherConsumerCaller(), held.ID); apiErr == nil {
+			t.Fatal("a second consumer read someone else's booking")
+		}
+		if f.denials.Count() != 1 {
+			t.Fatalf("denials = %d, want exactly 1", f.denials.Count())
+		}
+		ev := f.denials.Events[0]
+		if ev.Action != ActionReadDenied || ev.Reason != "not-owning-party" {
+			t.Errorf("denial = %+v, want the read action with not-owning-party", ev)
+		}
+	})
+	t.Run("a successful read emits none", func(t *testing.T) {
+		f := newFixture(t)
+		held := f.seedHeld()
+		if _, apiErr := f.svc.Get(t.Context(), consumerCaller(), held.ID); apiErr != nil {
+			t.Fatalf("own read: %v", apiErr)
+		}
+		if f.denials.Count() != 0 {
+			t.Errorf("a permitted read emitted %d denials, want 0", f.denials.Count())
+		}
+	})
+	t.Run("a 404 read emits none", func(t *testing.T) {
+		f := newFixture(t)
+		held := f.seedHeld()
+		if _, apiErr := f.svc.Get(t.Context(), crossTenantConsumerCaller(), held.ID); apiErr == nil {
+			t.Fatal("a cross-tenant read succeeded")
+		}
+		if f.denials.Count() != 0 {
+			t.Errorf("a 404 emitted %d denials, want 0 (it is an existence oracle if it emits)", f.denials.Count())
+		}
+	})
+	t.Run("a 401 emits none on any path", func(t *testing.T) {
+		f := newFixture(t)
+		held := f.seedHeld()
+		if _, apiErr := f.svc.Get(t.Context(), Caller{}, held.ID); apiErr == nil {
+			t.Fatal("an unauthenticated read succeeded")
+		}
+		if _, apiErr := f.svc.Create(t.Context(), Caller{}, f.createInput()); apiErr == nil {
+			t.Fatal("an unauthenticated create succeeded")
+		}
+		if _, apiErr := f.svc.Reject(t.Context(), Caller{}, held.ID, RejectInput{}); apiErr == nil {
+			t.Fatal("an unauthenticated reject succeeded")
+		}
+		if _, apiErr := f.svc.Cancel(t.Context(), Caller{}, held.ID, CancelInput{}); apiErr == nil {
+			t.Fatal("an unauthenticated cancel succeeded")
+		}
+		if f.denials.Count() != 0 {
+			t.Errorf("401s emitted %d denials across four paths, want 0", f.denials.Count())
+		}
+	})
+}
+
 // TestProviderTransitions_DenialAuditCardinality is the A3 audit obligation
 // at the paths this slice owns: 403 emits exactly one denial, 401 emits zero,
 // and a 404 (which includes "exists in another tenant") emits zero because a
