@@ -228,7 +228,7 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-185](TKT-185-recording-l1l2-optin-transcription.md) | Recording L1+L2 opt-in + transcription artifact                                | docs     | architecture, security           | draft       | — |
 | [TKT-186](TKT-186-sign-kid-revocation-anchor-guard.md)   | `sign_kid` revocation + anchor schema-test guard                               | feature  | security, backend                | draft       | — |
 | [TKT-187](TKT-187-recording-crossdoc-optionb.md)         | Recording cross-doc contradictions + Option B decision                         | docs     | architecture, security, docs     | draft       | — |
-| [TKT-188](TKT-188-booking-crud-saga.md)                  | Booking CRUD + Temporal saga (plaintext Phase-0 flow)                          | feature  | backend                          | draft       | — |
+| [TKT-188](TKT-188-booking-crud-saga.md)                  | Booking CRUD + Temporal saga (plaintext Phase-0 flow)                          | feature  | backend                          | in-progress       | — |
 | [TKT-188a](TKT-188a-endpoints-crud.md)                | Booking CRUD endpoints (plaintext, A3 authZ)                                   | feature  | backend                          | done        | P2 |
 | [TKT-188b](TKT-188b-creation-saga-timers.md)          | Booking creation saga + expiry timers                                          | feature  | backend                          | done        | P2 |
 | [TKT-188c](TKT-188c-confirm-cancel-expiry.md)         | Booking confirm / cancel / expiry transitions                                  | feature  | backend                          | done        | P3 |
