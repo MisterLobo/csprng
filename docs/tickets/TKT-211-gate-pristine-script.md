@@ -3,7 +3,7 @@
 - **Type:** bugfix
 - **Priority:** P5
 - **Tags:** devops, process
-- **Status:** draft
+- **Status:** done
 - **Responsible agent:** devops-lead
 - **Created:** 2026-10-03
 - **Linked sessions:** `docs/sessions/2026-10-03.md`
@@ -60,16 +60,45 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | 2026-10-03 | **Priority P5 (provisional, `verify` — product-DRI ratification).** | P5's band is "Build, CI, and venue enablement — pipelines, test-runner/`vet`/coverage gates, local or cluster venues … no product behaviour changes", which names this artifact verbatim: a test-runner/vet/coverage gate harness that changes no product behaviour. Adopting TKT-210's P4 was considered first because TKT-210 is the sibling cut the same day, but P4's structural-gate clause sits inside "Live security/crypto hardening" — a ruled *security* control left unenforced — and this gate is build/test reproducibility, not a security control, so P4 would mis-band it. P5 is provisional and carries `verify` because the final band rests with the product DRI per the priority directive. | P4 aligned to TKT-210 (rejected: its structural-gate clause is a security-control band; this gate has no security consequence and no live exposure); P6 record-correctness (rejected: this changes runtime tooling, not bookkeeping); P3 (rejected: nothing's close bar is gated solely on the script — TKT-195's box is blocked on f/u 3+4, not on this delivery). |
 | 2026-10-03 | **Type `bugfix`, not `docs`/`patch`.** | The deliverable is executable tooling that closes a known defect path (untrackable gate claims), and it is filed under the TKT-195 defect remediation whose type is `bugfix`. `docs` would undersell a script with a lifecycle and an exit-code contract; `patch` is not in the Type vocabulary labels used for gate tooling in this corpus. | `docs` (rejected: the primary artifact is runnable code, the runbook entry is secondary); `patch` (rejected: no prior `patch`-typed gate/venue ticket precedent; `bugfix` matches TKT-195's remediation family). |
 | 2026-10-03 | **A `--gate <cmd>` test seam is part of the script's interface, documented as test-only.** | AC2 (purity) and AC3 (teardown + exit-code propagation) must be verifiable **now**, but the default full gate is red until TKT-191 f/u 3+4 lands (gitignored codegen absent pristine). Without a seam the only honest AC would be "the script exists", which is not a gate. The seam injects an arbitrary command in place of the default stage list so the lifecycle can be exercised deterministically; the default remains the real cross-runtime gate. | No seam, ACs run the full gate (rejected: red for a reason unrelated to this ticket, so the ACs become dependent-ticket blockers, violating AC standard rule 3); a separate test script (rejected: duplicates lifecycle code, and the lifecycle is exactly what must be tested in place — "one file never plays and referees" is satisfied by the test agent running the seam, not by a second copy). |
+| 2026-10-04 | **Closed draft→done directly by the owner after AC1–AC3 passed verbatim at HEAD e5bc722a.** | Whole ticket scoped to the mechanism + lifecycle proofs; all three ACs ran green, no partial state left to justify an `open` phase. | Route through `open` (rejected: no intermediate reviewer hand-off needed; owner verified every AC bar). |
 
 ## Acceptance criteria
 
-- [ ] **AC1 — documented entry point.** `scripts/gate-pristine.sh` exists, is executable, and its help exits 0 while naming the detached-`HEAD` worktree, the gate stages, teardown, and the exit-code contract. Bar: `test -x scripts/gate-pristine.sh && bash scripts/gate-pristine.sh --help; echo "exit=$?"` → prints usage containing `HEAD`, `worktree`, `teardown`, and `exit`, and prints `exit=0`.
-- [ ] **AC2 — working-tree purity.** After a run, the caller's working tree is byte-identical to before, i.e. the script never reads/writes it. Bar: `before=$(git status --porcelain=v1 | sha256sum); scripts/gate-pristine.sh --gate true >/dev/null 2>&1; after=$(git status --porcelain=v1 | sha256sum); [ "$before" = "$after" ] && echo PURE` → prints `PURE`, exit `0`.
-- [ ] **AC3 — failure-path lifecycle.** On a failing gate the script propagates the gate's exit code and leaves no worktree behind. Bar: `n0=$(git worktree list | wc -l); scripts/gate-pristine.sh --gate 'exit 7'; rc=$?; n1=$(git worktree list | wc -l); printf 'rc=%s leaked=%s\n' "$rc" "$((n1-n0))"` → prints `rc=7 leaked=0`.
+- [x] **AC1 — documented entry point.** `scripts/gate-pristine.sh` exists, is executable, and its help exits 0 while naming the detached-`HEAD` worktree, the gate stages, teardown, and the exit-code contract. Bar: `test -x scripts/gate-pristine.sh && bash scripts/gate-pristine.sh --help; echo "exit=$?"` → prints usage containing `HEAD`, `worktree`, `teardown`, and `exit`, and prints `exit=0`.
+- [x] **AC2 — working-tree purity.** After a run, the caller's working tree is byte-identical to before, i.e. the script never reads/writes it. Bar: `before=$(git status --porcelain=v1 | sha256sum); scripts/gate-pristine.sh --gate true >/dev/null 2>&1; after=$(git status --porcelain=v1 | sha256sum); [ "$before" = "$after" ] && echo PURE` → prints `PURE`, exit `0`.
+- [x] **AC3 — failure-path lifecycle.** On a failing gate the script propagates the gate's exit code and leaves no worktree behind. Bar: `n0=$(git worktree list | wc -l); scripts/gate-pristine.sh --gate 'exit 7'; rc=$?; n1=$(git worktree list | wc -l); printf 'rc=%s leaked=%s\n' "$rc" "$((n1-n0))"` → prints `rc=7 leaked=0`.
 
 ## Verification
 
-Draft — no runs yet. On execution, the verbatim output of AC1, AC2, and AC3 will be pasted here, with the script's `HEAD` SHA and the default gate stage list recorded so the mechanism is reproducible. The **green full run** is NOT claimed here: it is blocked on TKT-191 follow-ups 3+4 (gitignored codegen absent in a pristine tree) and belongs to a follow-up execution once that lands.
+HEAD at execution: `e5bc722a` (post `make proto` go_package fix). Default gate stage list (as recorded in `scripts/gate-pristine.sh --help` and `docs/runbooks/pristine-gate.md`): `gofmt -l` (apps/core) → `go vet ./...` → `go test ./... -count=1` + `go tool cover` (internal/ ≥ 60%) → signal `cargo check --all-targets` → gateway `gateway:typecheck`/`gateway:lint`/`gateway:test`.
+
+AC1 verbatim:
+
+```
+$ test -x scripts/gate-pristine.sh && bash scripts/gate-pristine.sh --help; echo "exit=$?"
+... (usage; names detached HEAD worktree, gate stages, teardown, exit-code contract) ...
+exit=0
+```
+
+AC2 verbatim:
+
+```
+$ before=$(git status --porcelain=v1 | sha256sum); scripts/gate-pristine.sh --gate true >/dev/null 2>&1; after=$(git status --porcelain=v1 | sha256sum); [ "$before" = "$after" ] && echo PURE
+PURE
+```
+
+AC3 verbatim:
+
+```
+$ n0=$(git worktree list | wc -l); scripts/gate-pristine.sh --gate 'exit 7'; rc=$?; n1=$(git worktree list | wc -l); printf 'rc=%s leaked=%s\n' "$rc" "$((n1-n0))"
+gate-pristine: HEAD=e5bc722a worktree=/tmp/tmp.Rjm6l9DTmx/worktree
+Preparing worktree (detached HEAD e5bc722a)
+gate-pristine: running injected --gate command (test seam): exit 7
+gate-pristine: gate exit code = 7; teardown of worktree follows
+rc=7 leaked=0
+```
+
+The **green full run** is NOT claimed here: it is blocked on TKT-191 follow-ups 3+4 (gitignored codegen absent in a pristine tree) and belongs to a follow-up execution once that lands.
 
 ## Risks / open questions
 
