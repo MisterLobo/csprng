@@ -121,8 +121,7 @@ func (s *Service) Cancel(ctx context.Context, c Caller, bookingID string, _ Canc
 		return TransitionOutcome{}, internalInvariant(denyErr)
 	}
 	if deny != nil {
-		EmitDenial(s.denials, dec)
-		return TransitionOutcome{}, deny
+		return TransitionOutcome{}, s.denied(dec)
 	}
 	// A3: the canceller is derived HERE, from the authenticated caller, and
 	// there is no request field that could have supplied it. It is reported

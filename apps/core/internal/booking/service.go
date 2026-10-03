@@ -633,8 +633,7 @@ func (s *Service) providerTransition(ctx context.Context, c Caller, bookingID st
 		return TransitionOutcome{}, internalInvariant(denyErr)
 	}
 	if deny != nil {
-		EmitDenial(s.denials, dec)
-		return TransitionOutcome{}, deny
+		return TransitionOutcome{}, s.denied(dec)
 	}
 	// The state precondition, BEFORE the money.
 	//
