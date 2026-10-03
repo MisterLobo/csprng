@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P2
 - **Tags:** backend
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-api
 - **Created:** 2026-10-03
 - **Linked sessions:** `docs/sessions/2026-10-03.md`
@@ -45,6 +45,7 @@ Child of `docs/tickets/TKT-188-booking-crud-saga.md` (parent Goal/Scope/Prerequi
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-10-03 | Endpoints-only slice: create/read/confirm/reject plus verified-signal seam; timers, cancel depth, and adversarial proofs left to siblings | One lane, one close bar — the parent review rejected the 4-lanes-in-one-ticket shape, so the endpoint surface closes on its own happy-path evidence while engine and negative proofs close elsewhere | Keep endpoints bundled with saga/timers (rejected: re-creates the unstartable single-build-ticket shape) |
 | 2026-10-03 | Provisional priority P2 (`verify`; product DRI ratifies via append-only re-level row) | Unsound idempotency/retry is a P2 band trigger and this slice owns the idempotency-key guard; engine critical-path evidence: blocks TKT-141 S4 close + TKT-150 AC1/V5 + TKT-125 Phase 0 | P3 enabling-work (rejected: understates the double-apply data-integrity risk this slice exists to close) |
+| 2026-10-03 | Promote draft→open on Wave-4 GREEN premise (parent TKT-188 cure completed; QA-GREEN + ARCH-GREEN + SEC-GREEN recorded in docs/sessions/2026-10-03.md) | Parent gate cleared so this slice is startable; premise cited, not re-audited | Stay draft (rejected: leaves a startable slice gated on a cleared parent with no open issue to resolve) |
 
 ## Acceptance criteria
 
