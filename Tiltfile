@@ -41,6 +41,27 @@ k8s_resource(
     port_forwards='5432',
 )
 
+# Ephemeral RLS venue (throwaway postgres, emptyDir — NOT a PVC, per the
+# storage rule above). Restarting it in the Tilt UI is a full reset: the pod
+# recreates, initdb re-runs, and pgtest/role-init.sql re-declares
+# `csprngtest_app` (NOSUPERUSER NOBYPASSRLS) + the `csprngtest` database.
+# That role is what makes it a *venue* rather than just a database:
+# PostgreSQL never evaluates an RLS policy for rolsuper/rolbypassrls roles, so
+# the suite connecting to the durable cluster's superuser would assert nothing.
+#
+# Point the RLS suite at it (port 15432, deliberately NOT 5432 — Tilt already
+# forwards the durable cluster there, and a silent fallback to 5432 would run
+# isolation tests against the wrong database):
+#   CSPRNG_RLS_TEST_DATABASE_URL=postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest?sslmode=disable
+#
+# No resource_deps: this venue stands alone, and nothing may depend on it —
+# a test artifact that other workloads gate on becomes a single point of
+# failure for `tilt up`.
+k8s_resource(
+    workload='pgtest',
+    port_forwards='15432',
+)
+
 k8s_resource(
     workload='openbao',
     port_forwards='8200',
