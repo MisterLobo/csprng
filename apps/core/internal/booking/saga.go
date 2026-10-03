@@ -365,11 +365,144 @@ func (f RefundPortFunc) Refund(ctx context.Context, req RefundRequest) (RefundRe
 	return f(ctx, req)
 }
 
-// RefundIdempotencyKey builds the namespaced refund key for the hold
-// expiry. It is the single source for that string so the saga's retry and
-// the port's dedup can never disagree about it.
-func RefundIdempotencyKey(bookingID string) string {
-	return "booking:" + bookingID + ":payment:hold-expiry-refund"
+// RefundIdempotencyKey, RefundRequestFor, settleRefund and resolveDeposit
+// live in settlement.go: they are shared by this function and by the
+// confirm / reject / cancel paths, which must agree on the refund ORDER and
+// on the idempotency key or a racing pair refunds the same deposit twice.
+
+// ExpireHold is TIMER-B's compensation: `HELD → EXPIRED` at 48 hours, FULL
+// REFUND through the payment port, slot released, expiry event emitted.
+//
+// ORDER IS REFUND-THEN-TRANSITION, and it is a recorded decision (see the
+// ticket's Decision log):
+//
+//   - refund first, because the alternative is a booking that expires with
+//     its money un-refunded and NO state left in which a retry could find
+//     it: EXPIRED is terminal, so a failed refund after the transition
+//     would need an out-of-band reconciler to discover. Refusing the
+//     transition keeps the row HELD, keeps the slot held, and keeps the
+//     retry path — the money is unresolved but visible and recoverable;
+//   - state re-read first, because a refund against a booking that is no
+//     longer HELD is money out of the door for a hold that may still be
+//     live. The pre-read narrows that to a genuine race between the read
+//     and the refund, which the shared refund key (settlement.go) makes
+//     harmless: the racing path presents the same key, so at most one
+//     refund is ever issued for a deposit;
+//   - the transition is still EXPECTED-STATE, so if something did move the
+//     row between the refund and the write, the write refuses rather than
+//     overwriting a state this saga does not own. That refusal is ALERTED
+//     (the money is already out and the row is not where this saga left
+//     it), which is the one case where a settled refund and an un-transitioned
+//     row coexist — it is reported, never hidden.
+func (s *SagaService) ExpireHold(ctx context.Context, ref BookingRef) (Expiry, error) {
+	if err := s.ready(); err != nil {
+		return Expiry{}, err
+	}
+	if err := ref.Validate(); err != nil {
+		return Expiry{}, err
+	}
+	out := Expiry{BookingID: ref.BookingID, From: StatusHeld, To: StatusExpired}
+
+	// 0. The money seam must exist. Refusing here is the fail-closed
+	// choice: expiring a paid booking because no payment port was wired
+	// strands the customer's funds with nothing to retry.
+	if s.payments == nil {
+		s.alert(alertRefundPortUnavailable)
+		return Expiry{}, ErrRefundPortUnavailable
+	}
+
+	// 1. Pre-read the state. Not HELD ⇒ nothing to refund and nothing to
+	// expire; the row's own terminal state stands. A TERMINAL row is
+	// refused here rather than discovered by the write, which is what makes
+	// "terminal states emit zero audit calls" hold for this path: no
+	// refund, no event, no alert — the booking simply is finished.
+	current, err := s.store.Get(ctx, ref.TenantScope, ref.BookingID)
+	if err != nil {
+		return Expiry{}, err
+	}
+	if current.Status != StatusHeld {
+		if current.Status.IsTerminal() {
+			settled := s.settleTerminalHold(out, current.Status)
+			return settled, nil
+		}
+		return s.expirySkip(ctx, ref, out, ErrIllegalTransition)
+	}
+
+	// 2. The refund amount is the booking's deposit expectation, never a
+	// guess. An unknown expectation is a refusal, the same rule A1 applies
+	// to the amount assertion in the other direction.
+	deposit, err := resolveDeposit(ctx, s.store, ref.TenantScope, ref.BookingID, s.alert)
+	if err != nil {
+		return Expiry{}, err
+	}
+
+	settlement, err := settleRefund(ctx, s.payments,
+		RefundRequestFor(ref.TenantScope, ref.BookingID, deposit, ReasonHoldExpiry), s.alert)
+	if err != nil {
+		// Money did not move and the row stays HELD: visible, retryable,
+		// and still holding its slot.
+		return Expiry{}, err
+	}
+	out.Refunded = settlement.Refunded
+	out.RefundID = settlement.RefundID
+
+	// 3. The state write. Expected-state, so it refuses rather than
+	// overwrites.
+	if _, err := s.store.Transition(ctx, ref.TenantScope, ref.BookingID, Transition{
+		From: StatusHeld,
+		To:   StatusExpired,
+		At:   ref.FiredAt,
+	}); err != nil {
+		if errors.Is(err, ErrIllegalTransition) {
+			if out.Refunded {
+				// The money is out and the row is somewhere this saga did
+				// not put it. Reported, never retried blindly: the retry
+				// would present the same idempotency key and correctly do
+				// nothing, so the operator (not this saga) is what
+				// resolves it.
+				s.alert(alertRefundTransitionLost)
+			}
+			return s.expirySkip(ctx, ref, out, err)
+		}
+		return Expiry{}, err
+	}
+	out.Expired = true
+	out.SlotReleased = !StatusExpired.OccupiesSlot()
+
+	ev := BookingEvent{
+		EventID:      BookingExpiredEventID(ref.BookingID),
+		Type:         EventBookingExpired,
+		TenantScope:  ref.TenantScope,
+		BookingID:    ref.BookingID,
+		From:         StatusHeld,
+		To:           StatusExpired,
+		At:           ref.FiredAt,
+		Reason:       ReasonHoldExpiry,
+		SlotReleased: out.SlotReleased,
+		Refunded:     out.Refunded,
+		RefundID:     out.RefundID,
+	}
+	out.EventEmitted, out.EventPending = s.emit(ctx, ev)
+	return out, nil
+}
+
+// settleTerminalHold answers an expiry that found the row already in a
+// TERMINAL state. It is deliberately silent — no refund, no event, no alert,
+// no audit: there is no transition to make, and the one thing a terminal row
+// must never acquire is an emission claiming something happened to it.
+//
+// It still reports the fact it observed, so a caller can tell "already
+// expired" (idempotent success) from "cancelled or released first" (this
+// timer lost a race), which is the distinction an operator needs.
+func (s *SagaService) settleTerminalHold(out Expiry, current Status) Expiry {
+	if current == out.To {
+		out.AlreadyTerminal = true
+		out.SlotReleased = !current.OccupiesSlot()
+		return out
+	}
+	out.SlotReleased = !current.OccupiesSlot()
+	out.Skipped = "booking-is-" + strings.ToLower(current.String())
+	return out
 }
 
 // BookingEvent is one lifecycle event this saga emits. It carries opaque
@@ -954,121 +1087,6 @@ func BookingExpiredEventID(bookingID string) string {
 // BookingCancelledEventID is the compensation event's dedup key.
 func BookingCancelledEventID(bookingID string) string {
 	return "booking:" + bookingID + ":cancelled"
-}
-
-// ExpireHold is TIMER-B's compensation: `HELD → EXPIRED` at 48 hours, FULL
-// REFUND through the payment port, slot released, expiry event emitted.
-//
-// ORDER IS REFUND-THEN-TRANSITION, and it is a recorded decision (see the
-// ticket's Decision log):
-//
-//   - refund first, because the alternative is a booking that expires with
-//     its money un-refunded and NO state left in which a retry could find
-//     it: EXPIRED is terminal, so a failed refund after the transition
-//     would need an out-of-band reconciler to discover. Refusing the
-//     transition keeps the row HELD, keeps the slot held, and keeps the
-//     retry path — the money is unresolved but visible and recoverable;
-//   - state re-read first, because a refund against a booking that is no
-//     longer HELD is money out of the door for a hold that may still be
-//     live. The pre-read narrows that to a genuine race between the read
-//     and the refund, which the reconciler owned by the confirm/cancel
-//     slice resolves from the refund receipt;
-//   - the transition is still EXPECTED-STATE, so if something did move the
-//     row between the refund and the write, the write refuses rather than
-//     overwriting a state this saga does not own.
-func (s *SagaService) ExpireHold(ctx context.Context, ref BookingRef) (Expiry, error) {
-	if err := s.ready(); err != nil {
-		return Expiry{}, err
-	}
-	if err := ref.Validate(); err != nil {
-		return Expiry{}, err
-	}
-	out := Expiry{BookingID: ref.BookingID, From: StatusHeld, To: StatusExpired}
-
-	// 0. The money seam must exist. Refusing here is the fail-closed
-	// choice: expiring a paid booking because no payment port was wired
-	// strands the customer's funds with nothing to retry.
-	if s.payments == nil {
-		s.alert("refund-port-unavailable")
-		return Expiry{}, ErrRefundPortUnavailable
-	}
-
-	// 1. Pre-read the state. Not HELD ⇒ nothing to refund and nothing to
-	// expire; the row's own terminal state stands.
-	current, err := s.store.Get(ctx, ref.TenantScope, ref.BookingID)
-	if err != nil {
-		return Expiry{}, err
-	}
-	if current.Status != StatusHeld {
-		return s.expirySkip(ctx, ref, out, ErrIllegalTransition)
-	}
-
-	// 2. The refund amount is the booking's deposit expectation, never a
-	// guess. An unknown expectation is a refusal, the same rule A1 applies
-	// to the amount assertion in the other direction.
-	deposit, err := s.store.ExpectedDeposit(ctx, ref.TenantScope, ref.BookingID)
-	if err != nil {
-		if errors.Is(err, ErrDepositUnknown) {
-			s.alert("deposit-expectation-unknown")
-			return Expiry{}, ErrDepositUnknown
-		}
-		return Expiry{}, err
-	}
-
-	receipt, err := s.payments.Refund(ctx, RefundRequest{
-		TenantScope:    ref.TenantScope,
-		BookingID:      ref.BookingID,
-		IdempotencyKey: RefundIdempotencyKey(ref.BookingID),
-		Amount:         deposit,
-		Reason:         ReasonHoldExpiry,
-	})
-	if err != nil {
-		// Money did not move and the row stays HELD: visible, retryable,
-		// and still holding its slot.
-		s.alert("refund-failed")
-		return Expiry{}, err
-	}
-	if receipt.Amount.AmountMinor != deposit.AmountMinor || !currenciesEqual(receipt.Amount.Currency, deposit.Currency) {
-		// A provider that reports a different amount than it was asked for
-		// has not done what this saga needs to be able to claim. The
-		// booking stays HELD and the discrepancy is alerted rather than
-		// recorded as a full refund.
-		s.alert("refund-amount-mismatch")
-		return Expiry{}, ErrRefundAmountMismatch
-	}
-	out.Refunded = true
-	out.RefundID = receipt.RefundID
-
-	// 3. The state write. Expected-state, so it refuses rather than
-	// overwrites.
-	if _, err := s.store.Transition(ctx, ref.TenantScope, ref.BookingID, Transition{
-		From: StatusHeld,
-		To:   StatusExpired,
-		At:   ref.FiredAt,
-	}); err != nil {
-		if errors.Is(err, ErrIllegalTransition) {
-			return s.expirySkip(ctx, ref, out, err)
-		}
-		return Expiry{}, err
-	}
-	out.Expired = true
-	out.SlotReleased = !StatusExpired.OccupiesSlot()
-
-	ev := BookingEvent{
-		EventID:      BookingExpiredEventID(ref.BookingID),
-		Type:         EventBookingExpired,
-		TenantScope:  ref.TenantScope,
-		BookingID:    ref.BookingID,
-		From:         StatusHeld,
-		To:           StatusExpired,
-		At:           ref.FiredAt,
-		Reason:       ReasonHoldExpiry,
-		SlotReleased: out.SlotReleased,
-		Refunded:     out.Refunded,
-		RefundID:     out.RefundID,
-	}
-	out.EventEmitted, out.EventPending = s.emit(ctx, ev)
-	return out, nil
 }
 
 // ErrRefundAmountMismatch means the payment port reported a refund of a

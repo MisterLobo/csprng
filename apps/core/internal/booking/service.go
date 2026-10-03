@@ -122,7 +122,8 @@ func viewOf(r Record) View {
 }
 
 // Service is the booking endpoint surface: create, read, provider
-// confirm, provider reject, plus the verified payment signal.
+// confirm, provider reject, consumer cancel, plus the verified payment
+// signal.
 //
 // The transport (the fiber routes that do not exist yet — see doc.go)
 // owns HTTP and claim validation; this type owns the four things below
@@ -133,8 +134,16 @@ func viewOf(r Record) View {
 //  3. the state machine (ADR-007 §2.3), as expected-state transitions;
 //  4. the CONFLICT-1 verify-before-mutate ordering for payment signals.
 //
-// It performs NO audit emission (that is the hook-up sibling's lane) and
-// NO money movement (that is the payment-port owner's lane).
+// SINCE TKT-188c it also SETTLES a transition that ends a hold — the money
+// (a full refund through PaymentPort) and the timer (cancelling Timer-B
+// through HoldResolver) — because §2.3's "Actions" column is part of the
+// transition, not an optional extra beside it. Both seams are optional
+// injections that FAIL CLOSED on the money side and REPORT on the timer
+// side; see settlement.go for why those two differ.
+//
+// It performs no audit SIGNING (the sink mechanism is TKT-150) and no live
+// money movement (the payment-port owner's lane) — it calls the denial sink
+// and the payment PORT, which is where those two live.
 type Service struct {
 	store Store
 	// now is the clock seam. Time is injected so tests assert exact
@@ -150,6 +159,21 @@ type Service struct {
 	// alerts receives the A1 "mismatch → no transition + alert" notice.
 	// Optional (nil is fail-safe: the transition is refused either way).
 	alerts Alert
+	// refunds is the money seam a terminal-with-refund transition settles
+	// through. nil makes `HELD → RELEASED` and `HELD → CANCELLED` REFUSE
+	// (ErrRefundPortUnavailable) rather than end a paid booking whose
+	// deposit nobody returned.
+	refunds PaymentPort
+	// events receives lifecycle events. nil is survivable and REPORTED
+	// (EventPending on the outcome), never silently dropped.
+	events BookingEventSink
+	// holds stops Timer-B once a hold stops being a hold. nil leaves the
+	// timer armed and alerts; see HoldResolver.
+	holds HoldResolver
+	// denials receives the denial audit for every 403/422 refusal. nil
+	// means the refusal is unaudited, which is the gap the sibling wiring
+	// lane closes; the cardinality rules are pinned by tests either way.
+	denials DenialSink
 }
 
 // Option configures a Service.
@@ -184,9 +208,44 @@ func WithSignatureVerifier(v SignatureVerifier) Option {
 
 // WithAlertSink injects the mismatch alert receiver.
 func WithAlertSink(a Alert) Option {
-	return func(s *Service) {
-		s.alerts = a
-	}
+	return func(s *Service) { s.alerts = a }
+}
+
+// WithRefundPort injects the money seam a provider reject and a consumer
+// cancel out of HELD settle through.
+//
+// It is NOT named WithPaymentPort because that name is the saga's option
+// (SagaOption): two constructors that inject the same port into two
+// different services are two seams, and conflating them would let a
+// deployment wire one and believe it wired both.
+func WithRefundPort(p PaymentPort) Option {
+	return func(s *Service) { s.refunds = p }
+}
+
+// WithLifecycleEventSink injects the lifecycle event sink that receives
+// BookingConfirmed / BookingReleased / BookingCancelled.
+//
+// NOT named WithBookingEventSink for the same reason as WithRefundPort: the
+// saga's option of that name already exists and injects the same port type
+// into SagaService.
+func WithLifecycleEventSink(sink BookingEventSink) Option {
+	return func(s *Service) { s.events = sink }
+}
+
+// WithHoldResolver injects the Timer-B seam. See HoldResolver for why a
+// missing or failing resolver does not fail the transition.
+func WithHoldResolver(h HoldResolver) Option {
+	return func(s *Service) { s.holds = h }
+}
+
+// WithDenialSink injects the denial-audit sink.
+//
+// CARDINALITY, pinned by tests in this package: exactly one call per 403 or
+// 422 refusal; ZERO for 401 (no attributable actor), ZERO for 404 (no
+// existence oracle), and ZERO for a refusal whose cause is a TERMINAL state
+// (TKT-141 S4-6 "terminal states emit zero").
+func WithDenialSink(sink DenialSink) Option {
+	return func(s *Service) { s.denials = sink }
 }
 
 // NewService builds a Service over a store.
@@ -353,6 +412,101 @@ func (s *Service) Get(ctx context.Context, c Caller, bookingID string) (View, *A
 	return view, nil
 }
 
+// TransitionOutcome is the full result of a transition that settles a hold:
+// the booking, the money, the event, and the timer.
+//
+// Confirm and reject project it down to the View their endpoints return, and
+// cancel returns it whole, because a cancel's caller has a legitimate
+// interest in two facts a booking view cannot carry: whether the deposit was
+// returned (and whether that was a fresh refund or a replay of one another
+// path already performed) and whether Timer-B actually stopped.
+//
+// Every field is reportable rather than promised: EventPending and Hold.Pending
+// exist so "the transition happened but a seam did not" is visible to the
+// caller instead of being flattened into a success.
+type TransitionOutcome struct {
+	Booking View
+	// From / To are the edge this outcome describes, echoed so a caller can
+	// confirm which transition it got without reading the booking back.
+	From Status
+	To   Status
+	// Refunded reports that this call ended a HELD booking: the edge the
+	// caller asked for actually happened.
+	Transitioned bool
+	// Refund is the money settlement. Zero when §2.3 pairs the edge with no
+	// money (a confirmation), and on a cancellation out of PENDING, where
+	// there is nothing to return.
+	Refund RefundSettlement
+	// SlotReleased is derived from the reached state, never a flag: the
+	// engine has no slots table, so "the slot is free" is exactly "nothing
+	// occupies the window any more".
+	SlotReleased bool
+	EventEmitted bool
+	EventPending bool
+	Hold         HoldResolution
+	// CancelledBy is the SERVER-DERIVED canceller on a cancellation. It is
+	// populated by the cancel path only (A3) and is never read from a
+	// request: ServerDerivedCanceller's entire input surface is the
+	// authenticated Caller. It is reported, never stored in a column —
+	// `bookings` has no cancelled_by column and this slice invents none
+	// (parent S1 (e)).
+	CancelledBy string
+}
+
+// Booking lifecycle event names, from ADR-007 §2.3's "Actions" column
+// verbatim. They are constants because a typo in an event name is a silently
+// dropped event, and they are mapped from the TARGET STATE rather than
+// repeated at call sites, so a transition cannot emit an event name that
+// belongs to a different edge.
+const (
+	// EventBookingConfirmed is §2.3's `HELD → CONFIRMED` action event.
+	EventBookingConfirmed = "BookingConfirmed"
+	// EventBookingReleased is §2.3's `HELD → RELEASED` action event.
+	EventBookingReleased = "BookingReleased"
+)
+
+// transitionEventName maps a target state to its §2.3 action-event name.
+//
+// It is total only over the states this slice WRITES a terminal for; the two
+// expiry names already exist (saga.go) and CANCELLED has one (a
+// cancellation and the soft-lock-lost compensation share it, because at most
+// one of them can happen per booking — see BookingCancelledEventID).
+//
+// An unknown state returns the empty string rather than a guess, and the
+// caller treats that as "do not emit": an event named after a state this
+// package cannot map would be a fabricated contract for the consumer.
+func transitionEventName(to Status) string {
+	switch to {
+	case StatusConfirmed:
+		return EventBookingConfirmed
+	case StatusReleased:
+		return EventBookingReleased
+	case StatusCancelled:
+		return EventBookingCancelled
+	case StatusExpired:
+		return EventBookingExpired
+	default:
+		return ""
+	}
+}
+
+// transitionEventID is the consumer's dedup key for a lifecycle event:
+// `booking:{id}:{state}`. Derived from the reached state, so the two paths
+// that can end a booking the same way (an expiry from PENDING and from HELD,
+// a cancellation by a consumer and by the soft-lock compensation) converge on
+// ONE id per (booking, terminal state) instead of inventing a second key per
+// trigger.
+func transitionEventID(bookingID string, to Status) string {
+	switch to {
+	case StatusExpired:
+		return BookingExpiredEventID(bookingID)
+	case StatusCancelled:
+		return BookingCancelledEventID(bookingID)
+	default:
+		return "booking:" + bookingID + ":" + strings.ToLower(to.String())
+	}
+}
+
 // Confirm implements the provider confirm endpoint: HELD → CONFIRMED,
 // owned by the booking's provider, in the booking's tenant.
 //
@@ -361,8 +515,18 @@ func (s *Service) Get(ctx context.Context, c Caller, bookingID string) (View, *A
 // nothing and answers 409. The illegal-transition regression SUITE is
 // the adversarial sibling's lane; what is proved here is that the guard
 // exists and refuses.
+//
+// §2.3 pairs the edge with "cancel confirmation timer; schedule reminders;
+// emit BookingConfirmed". This path does the first and the third (the
+// reminders are TKT-144/TKT-151): Timer-B is cancelled through the
+// HoldResolver seam and the lifecycle event goes to the event sink. It does
+// NOT touch money — a confirmation returns nothing.
 func (s *Service) Confirm(ctx context.Context, c Caller, bookingID string, _ ConfirmInput) (View, *APIError) {
-	return s.providerTransition(ctx, c, bookingID, StatusHeld, StatusConfirmed)
+	result, apiErr := s.providerTransition(ctx, c, bookingID, confirmAction)
+	if apiErr != nil {
+		return View{}, apiErr
+	}
+	return result.Booking, nil
 }
 
 // Reject implements the provider reject endpoint: HELD → RELEASED.
@@ -371,74 +535,237 @@ func (s *Service) Confirm(ctx context.Context, c Caller, bookingID string, _ Con
 // the provider's calendar frees the window for another booking — the
 // assertion this endpoint exists to make.
 //
-// NO REFUND HAPPENS HERE. §2.3 pairs RELEASED with a full refund, but
-// live money movement is the payment-port owner's lane (parent Scope)
-// and the refund's ordering against the state write is the
-// confirm/cancel/expiry sibling's depth (parent Plan step 2). This
-// endpoint records the terminal state and frees the slot; the refund
-// seam is named in the TKT-188a open items, and pretending to refund
-// here would be worse than not refunding at all.
+// §2.3 ALSO PAIRS IT WITH A FULL REFUND, and since TKT-188c this path does
+// it: the deposit is settled through the payment PORT before the state
+// write, in the same order and under the same idempotency key as Timer-B
+// and the consumer cancel (settlement.go). The refund-first order is the
+// recorded decision: a release whose refund failed must leave the row HELD
+// and visible rather than terminal with the money still held.
+//
+// WITH NO PORT WIRED THE REJECT REFUSES (ErrRefundPortUnavailable → 503).
+// The pre-188c behaviour — release the slot and quietly owe the money — is
+// the outcome this path exists to stop.
 func (s *Service) Reject(ctx context.Context, c Caller, bookingID string, _ RejectInput) (View, *APIError) {
-	return s.providerTransition(ctx, c, bookingID, StatusHeld, StatusReleased)
+	result, apiErr := s.providerTransition(ctx, c, bookingID, rejectAction)
+	if apiErr != nil {
+		return View{}, apiErr
+	}
+	return result.Booking, nil
 }
 
-// providerTransition is the shared provider transition body. Confirm and
-// reject differ only in their target state, so they share one code path:
-// one authorization cell, one expected-state guard, one actor
-// derivation, one audit-shaped decision.
-func (s *Service) providerTransition(ctx context.Context, c Caller, bookingID string, from, to Status) (View, *APIError) {
-	action := "transition"
+// providerAction is one provider-driven terminal transition, fully
+// described: its endpoints, its lifecycle reason, the audit trigger token
+// it maps to, and whether §2.3 pairs it with money.
+type providerAction struct {
+	from, to Status
+	reason   string
+	trigger  string
+	// refunds reports that §2.3's Actions column names a full refund for
+	// this edge. It is a property of the EDGE, decided at construction, not
+	// a runtime flag a caller can flip.
+	refunds bool
+}
+
+// The two provider transitions. They differ in exactly two fields — the
+// target state and the money — which is why they share one code path: one
+// authorization cell, one terminal guard, one actor derivation, one refund
+// ordering, one timer stop, one event shape.
+var (
+	confirmAction = providerAction{
+		from: StatusHeld, to: StatusConfirmed,
+		reason: ReasonProviderApproved, trigger: TriggerProviderApproved,
+		refunds: false,
+	}
+	rejectAction = providerAction{
+		from: StatusHeld, to: StatusReleased,
+		reason: ReasonProviderRejected, trigger: TriggerProviderRejected,
+		refunds: true,
+	}
+)
+
+// providerTransition is the shared provider transition body, and the whole
+// settlement of a hold that ends here. The order is load-bearing and is the
+// same order every terminal-with-money path uses:
+//
+//	A3 decision → load → state precondition → deposit → refund → state
+//	write → lifecycle event → Timer-B stop
+//
+// Four of those steps are why the order is what it is:
+//
+//   - The A3 decision runs before ANY store call, so an unauthorized caller
+//     cannot probe for a booking's existence.
+//   - The state precondition runs before the money, not after. A booking
+//     that is already EXPIRED / CANCELLED / RELEASED has no outgoing
+//     transition and emits ZERO audit calls, so a request against it must
+//     not be able to reach the payment port even once — and neither must a
+//     request against a row that is simply not where this edge starts. The
+//     store's expected-state write refuses the same thing, but refusing it
+//     there is too late: the refund would already be out.
+//   - The refund precedes the state write so a failure leaves the row HELD
+//     and retryable rather than terminal with the money un-returned.
+func (s *Service) providerTransition(ctx context.Context, c Caller, bookingID string, action providerAction) (TransitionOutcome, *APIError) {
+	out := TransitionOutcome{From: action.from, To: action.to}
 	if d, done := baseDeny(c, ActionTransitionDenied, bookingID); done {
-		return View{}, decisionError(d)
+		return TransitionOutcome{}, s.denied(d)
 	}
 	if strings.TrimSpace(bookingID) == "" {
-		return View{}, notFound()
+		return TransitionOutcome{}, notFound()
 	}
-	if !from.IsValid() || !to.IsValid() {
-		return View{}, internalInvariant(errors.New("booking: transition target is not a canonical status"))
+	if !action.from.IsValid() || !action.to.IsValid() {
+		return TransitionOutcome{}, internalInvariant(errors.New("booking: transition target is not a canonical status"))
 	}
 	if s == nil || s.store == nil {
-		return View{}, unavailable()
+		return TransitionOutcome{}, unavailable()
 	}
 	rec, err := s.store.Get(ctx, c.Kid, bookingID)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
-			return View{}, notFound()
+			return TransitionOutcome{}, notFound()
 		}
-		return View{}, storeError(err)
+		return TransitionOutcome{}, storeError(err)
 	}
-	deny, denyErr := requireDecision(AuthorizeProviderTransition(c, rec, action))
+	dec := AuthorizeProviderTransition(c, rec, string(action.to))
+	deny, denyErr := requireDecision(dec)
 	if denyErr != nil {
-		return View{}, internalInvariant(denyErr)
+		return TransitionOutcome{}, internalInvariant(denyErr)
 	}
 	if deny != nil {
-		return View{}, deny
+		EmitDenial(s.denials, dec)
+		return TransitionOutcome{}, deny
+	}
+	// The state precondition, BEFORE the money.
+	//
+	// Terminal rows are named separately, because they are the case with a
+	// rule of their own: no outgoing transition, and ZERO audit calls (TKT-141
+	// S4-6). Naming them here is what makes that silence structural rather
+	// than a side effect of the comparison below — the branch is reachable,
+	// and it reaches no sink at all.
+	if rec.Status.IsTerminal() {
+		return TransitionOutcome{}, illegalTransition()
+	}
+	// Then the edge's own precondition: the row must be where this action
+	// starts. Checking it here rather than relying on the store's
+	// expected-state write is what keeps a mis-addressed request away from
+	// the payment port — a 409 after a refund would be a refund against a
+	// booking that was never going to be released.
+	if rec.Status != action.from {
+		return TransitionOutcome{}, illegalTransition()
 	}
 	now := s.clock()
+
+	// The money, when §2.3 pairs this edge with a refund.
+	if action.refunds {
+		deposit, depErr := resolveDeposit(ctx, s.store, c.Kid, bookingID, s.alert)
+		if depErr != nil {
+			return TransitionOutcome{}, s.settlementError(c, ActionTransitionDenied, bookingID, depErr)
+		}
+		settlement, refundErr := settleRefund(ctx, s.refunds,
+			RefundRequestFor(c.Kid, bookingID, deposit, action.reason), s.alert)
+		if refundErr != nil {
+			return TransitionOutcome{}, s.settlementError(c, ActionTransitionDenied, bookingID, refundErr)
+		}
+		out.Refund = settlement
+	}
+
 	updated, err := s.store.Transition(ctx, c.Kid, bookingID, Transition{
-		From:  from,
-		To:    to,
+		From:  action.from,
+		To:    action.to,
 		At:    now,
 		Actor: c.UserID,
 	})
 	if err != nil {
 		if errors.Is(err, ErrIllegalTransition) {
-			// 409: the booking exists and is the caller's, but it is not
-			// in the state this transition requires. The message names
-			// the conflict and nothing about the row's internals.
-			return View{}, &APIError{
-				Status:  StatusConflict,
-				Code:    CodeIllegalTransition,
-				Message: "booking is not in a state that allows this transition",
-				Reason:  "illegal-transition",
+			if out.Refund.Refunded {
+				// The deposit is already returned and the row is somewhere
+				// this path did not put it. ALERTED, not retried: the retry
+				// would present the same idempotency key and correctly move
+				// no money, so what is needed is an operator, not another
+				// attempt.
+				s.alert(alertRefundTransitionLost)
 			}
+			return TransitionOutcome{}, illegalTransition()
 		}
 		if errors.Is(err, ErrNotFound) {
-			return View{}, notFound()
+			return TransitionOutcome{}, notFound()
 		}
-		return View{}, storeError(err)
+		return TransitionOutcome{}, storeError(err)
 	}
-	return viewOf(updated), nil
+	out.Booking = viewOf(updated)
+	out.Transitioned = true
+	out.SlotReleased = !updated.Status.OccupiesSlot()
+	name := transitionEventName(action.to)
+	if name == "" {
+		// Unreachable for the two declared actions, and refused rather than
+		// guessed if a third is added without a mapping.
+		s.alert("event-name-unmapped")
+		return TransitionOutcome{}, internalInvariant(errors.New("booking: no lifecycle event name for this transition"))
+	}
+
+	ev := BookingEvent{
+		EventID:      transitionEventID(updated.ID, action.to),
+		Type:         name,
+		TenantScope:  c.Kid,
+		BookingID:    updated.ID,
+		From:         action.from,
+		To:           action.to,
+		At:           now,
+		Reason:       action.reason,
+		SlotReleased: out.SlotReleased,
+		Refunded:     out.Refund.Refunded,
+		RefundID:     out.Refund.RefundID,
+	}
+	out.EventEmitted, out.EventPending = s.emitLifecycle(ctx, ev)
+	// The hold is over either way: Timer-B must not outlive it.
+	out.Hold = s.stopHoldTimer(ctx, c.Kid, updated.ID, action.to)
+	return out, nil
+}
+
+// denied renders an A3 decision's refusal and emits its denial audit. The
+// 401 shape carries no audit payload by rule (baseDeny builds no DenialEvent
+// for it), so the emission is a no-op there — which is the 401-zero-calls
+// cardinality, enforced by the data rather than by a branch here.
+func (s *Service) denied(d Decision) *APIError {
+	EmitDenial(s.denials, d)
+	return decisionError(d)
+}
+
+// settlementError renders a money-seam refusal.
+//
+// The mapping is deliberate and is the fail-closed choice in every case:
+//
+//   - an unknown deposit expectation → 422 (A1's rule: never assume an
+//     amount), audited, because a client cannot fix it but an operator must
+//     see it;
+//   - no payment port wired, or the port failed → 503 (the request was
+//     legitimate and the dependency is not);
+//   - a port that reported a different amount → 500, because the port
+//     contradicted its own receipt; it is alerted, and a data-integrity
+//     failure must not be reported as a transient outage.
+func (s *Service) settlementError(c Caller, action, resourceID string, err error) *APIError {
+	switch {
+	case errors.Is(err, ErrDepositUnknown):
+		apiErr := unprocessable(CodeDepositUnknown, "no deposit expectation is established for this booking")
+		s.recordDenial(c, action, resourceID, denialReasonDepositUnknown, apiErr)
+		return apiErr
+	case errors.Is(err, ErrRefundAmountMismatch):
+		return internalInvariant(err)
+	default:
+		return unavailable()
+	}
+}
+
+// illegalTransition is the single 409 shape for a state conflict. It is one
+// constructor because the message must not vary with WHICH state the row is
+// in: telling a caller "this booking is EXPIRED" through a conflict message
+// is a state oracle for a booking whose existence they may not be entitled
+// to, and the store already returned the state to the domain.
+func illegalTransition() *APIError {
+	return &APIError{
+		Status:  StatusConflict,
+		Code:    CodeIllegalTransition,
+		Message: "booking is not in a state that allows this transition",
+		Reason:  "illegal-transition",
+	}
 }
 
 // clock returns the injected time source.
@@ -485,6 +812,105 @@ func decisionError(d Decision) *APIError {
 	return apiErr
 }
 
+// Denial reason codes for the refusals this package raises OUTSIDE an A3
+// decision cell — the payment-signal and settlement refusals, which are
+// well-formed requests the domain declines (422) or claims it cannot
+// authenticate (403).
+//
+// They are named here, not inlined, because a reason code that reaches a
+// signed audit row is a vocabulary: TKT-143 pins the core-4 codes and holds
+// extended codes at `verify` until product/security rule on them, so every
+// code this package invents is a pinning obligation the audit wiring lane
+// inherits. The list is closed on purpose — a new refusal has to add a code
+// here rather than pass a novel string to the sink.
+const (
+	// denialReasonUnsupportedEvent is a payment event type outside the
+	// PaymentIntent lifecycle this package acts on.
+	denialReasonUnsupportedEvent = "payment-event-unsupported"
+	// denialReasonPaymentEventID is a payment event that names no event id
+	// or no booking (A1's dedup key is mandatory).
+	denialReasonPaymentEventID = "payment-event-id-invalid"
+	// denialReasonSignatureUnconfigured is a payment signal arriving with
+	// no verifier wired: fail closed, loudly.
+	denialReasonSignatureUnconfigured = "signature-verifier-unconfigured"
+	// denialReasonSignatureInvalid is A1's signature check refusing.
+	denialReasonSignatureInvalid = "signature-invalid"
+	// denialReasonTimestamp is A1's tolerance check refusing.
+	denialReasonTimestamp = "timestamp-outside-tolerance"
+	// denialReasonDepositUnknown is A1's amount assertion refusing because
+	// no expectation is established (`payments` has no migration yet).
+	denialReasonDepositUnknown = "deposit-expectation-unknown"
+	// denialReasonAmountMismatch / denialReasonCurrencyMismatch are A1's
+	// amount/currency assertion refusing a signal that disagrees with the
+	// booking's deposit.
+	denialReasonAmountMismatch   = "amount-mismatch"
+	denialReasonCurrencyMismatch = "currency-mismatch"
+	// denialReasonNoCaller is a service constructed without the caller the
+	// transport was supposed to inject.
+	denialReasonNoCaller = "caller-absent"
+)
+
+// recordDenial emits ONE denial audit for a refusal that is attributable to
+// the caller's request.
+//
+// CARDINALITY (pinned by tests, TKT-141 S4-6):
+//
+//   - 403 and 422 → exactly one call, when a sink is wired.
+//   - 401 → ZERO, always: an unauthenticated request has no attributable
+//     actor to record.
+//   - 404 → ZERO: the row may not exist, and a denial that names it would be
+//     a cross-tenant existence oracle written to a signed log.
+//   - 409 / 5xx → ZERO: a state conflict is not a denied caller, and a
+//     dependency failure is not a security event.
+//
+// IT IS SILENT WHEN NO SINK IS WIRED, and that gap is named rather than
+// hidden: the refusal still happens (a denial audit never changes a
+// decision), and the wiring lane that injects the signed sink is what closes
+// it. What this package guarantees is the CALL SITE and its cardinality, so
+// that lane cannot wire a sink and discover it is emitting twice.
+func (s *Service) recordDenial(c Caller, action, resourceID, reason string, apiErr *APIError) {
+	if s == nil || s.denials == nil || apiErr == nil {
+		return
+	}
+	switch apiErr.Status {
+	case StatusForbidden, StatusUnprocessable:
+	default:
+		return
+	}
+	if resourceID == "" || reason == "" {
+		// A denial without a resource or a reason is not a row an operator
+		// can act on, and inventing either is how a denial vocabulary rots.
+		return
+	}
+	s.denials.RecordDenial(DenialEvent{
+		Action:       action,
+		ActorID:      c.UserID,
+		Role:         string(c.Role),
+		ResourceType: ResourceTypeBooking,
+		ResourceID:   resourceID,
+		Reason:       reason,
+		Status:       apiErr.Status,
+		Kid:          c.Kid,
+	})
+}
+
+// emitLifecycle delivers one lifecycle event and reports which of the two
+// states the caller is in: delivered, or pending because there is no sink /
+// the sink failed. A caller that ignored the second value would silently
+// lose an event, which the parent forbids — so every path that emits carries
+// it into its outcome.
+func (s *Service) emitLifecycle(ctx context.Context, ev BookingEvent) (emitted, pending bool) {
+	if s == nil || s.events == nil {
+		s.alert("event-sink-unavailable")
+		return false, true
+	}
+	if err := s.events.EmitBookingEvent(ctx, ev); err != nil {
+		s.alert("event-sink-failed")
+		return false, true
+	}
+	return true, false
+}
+
 // storeError maps a store failure to a wire error. Every unexpected
 // store failure is 503, never 500 and never an allow: the request was
 // legitimate and the dependency is not, which is exactly the
@@ -496,12 +922,7 @@ func storeError(err error) *APIError {
 	case errors.Is(err, ErrNotFound):
 		return notFound()
 	case errors.Is(err, ErrIllegalTransition):
-		return &APIError{
-			Status:  StatusConflict,
-			Code:    CodeIllegalTransition,
-			Message: "booking is not in a state that allows this transition",
-			Reason:  "illegal-transition",
-		}
+		return illegalTransition()
 	case errors.Is(err, ErrDuplicateKey):
 		return &APIError{
 			Status:  StatusConflict,

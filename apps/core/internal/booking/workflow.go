@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 )
@@ -251,6 +252,72 @@ func CreationTimerID(kid, bookingID, suffix string) (string, error) {
 	default:
 		return "", errors.New("booking: unknown creation timer suffix")
 	}
+}
+
+// WorkflowSignaller is the narrow Temporal client seam the confirm / reject /
+// cancel paths use to stop Timer-B.
+//
+// IT IS DECLARED WITH THE SDK'S OWN SIGNATURE on purpose, so a
+// `client.Client` satisfies it with no adapter at all (see the compile-time
+// pin below) and production wiring cannot drift from what this package
+// calls: workflow id, run id (empty = the current run), signal name, and one
+// opaque payload. Anything wider — a full client — would let a transition
+// path reach a workflow's money or its history from an endpoint handler.
+type WorkflowSignaller interface {
+	SignalWorkflow(ctx context.Context, workflowID string, runID string, signalName string, arg any) error
+}
+
+// compile-time pin: the Temporal client IS a WorkflowSignaller, so wiring is
+// a constructor argument and not an adapter this package has to maintain.
+var _ WorkflowSignaller = (client.Client)(nil)
+
+// TemporalHoldResolver is the Temporal implementation of HoldResolver: it
+// signals ADR-007 §3.1's hold-resolved signal to the creation workflow that
+// owns Timer-B.
+//
+// IT IS A SIGNAL, NOT A CANCEL, and the difference is the point. As
+// CreationTimerID records, this SDK version cancels a timer by cancelling the
+// workflow context it was created under, so "the timer stopped" can only be
+// observed by the workflow itself. The signal is how the workflow learns
+// that a hold stopped being a hold; the workflow then cancels its own timer
+// context and completes.
+//
+// The payload carries the reached state so the workflow's own log line and
+// result are truthful, and the workflow re-reads the row regardless (phase B
+// calls loadHoldState after the signal), so a forged or stale signal cannot
+// start or stop anything money-related on its own.
+type TemporalHoldResolver struct {
+	client WorkflowSignaller
+}
+
+// NewTemporalHoldResolver builds the Temporal-backed timer seam. A nil client
+// is retained and every call fails closed with ErrHoldResolverUnconfigured —
+// which the caller reports as "the timer is still armed" rather than treating
+// as a silent success.
+func NewTemporalHoldResolver(c WorkflowSignaller) *TemporalHoldResolver {
+	return &TemporalHoldResolver{client: c}
+}
+
+// ResolveHold implements HoldResolver.
+func (r *TemporalHoldResolver) ResolveHold(ctx context.Context, ref HoldRef) error {
+	if r == nil || r.client == nil {
+		return ErrHoldResolverUnconfigured
+	}
+	if err := ref.Validate(); err != nil {
+		return err
+	}
+	workflowID, err := CreationWorkflowID(ref.TenantScope, ref.BookingID)
+	if err != nil {
+		return err
+	}
+	// An empty run id targets the current run, and the workflow id is already
+	// unique per booking (§3.1), so a replayed create cannot make this signal
+	// land on a different run.
+	return r.client.SignalWorkflow(ctx, workflowID, "", SignalHoldResolved, HoldResolvedSignal{
+		TenantScope: ref.TenantScope,
+		BookingID:   ref.BookingID,
+		Status:      ref.Status,
+	})
 }
 
 // BookingCreationWorkflow is the §3.1 creation saga.

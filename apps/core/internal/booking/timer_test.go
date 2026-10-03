@@ -27,6 +27,28 @@ import (
 // wiring: which timer fires when, which compensation runs, what crosses the
 // Temporal boundary, and which signal is believed.
 
+// fakeSignaller is a WorkflowSignaller that records the signal a transition
+// path sent. It is how the Temporal-backed hold resolver is tested without a
+// server: what matters is the workflow id, the signal name, and the payload,
+// all three of which are pure functions of a HoldRef.
+type fakeSignaller struct {
+	workflowID string
+	runID      string
+	signal     string
+	arg        any
+	err        error
+}
+
+func (f *fakeSignaller) SignalWorkflow(_ context.Context, workflowID, runID, signalName string, arg any) error {
+	if f == nil {
+		return errors.New("booking: no signaller")
+	}
+	f.workflowID, f.runID, f.signal, f.arg = workflowID, runID, signalName, arg
+	return f.err
+}
+
+var _ WorkflowSignaller = (*fakeSignaller)(nil)
+
 // activityCall records one activity invocation as Temporal scheduled it.
 type activityCall struct {
 	Name string
