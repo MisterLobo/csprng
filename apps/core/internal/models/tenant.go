@@ -214,6 +214,7 @@ type OrgSetting struct {
 func TenantModels() []any {
 	return []any{
 		(*Booking)(nil),
+		(*PaymentEvent)(nil), // TKT-188: A1 payment-event dedup ledger (see payment_event.go).
 		(*Session)(nil),
 		(*Provider)(nil),
 		(*Consumer)(nil),
@@ -437,10 +438,13 @@ func tenantExtraChecks() []TableCheck {
 }
 
 // tenantExtraIndexes returns every secondary index applied at runtime by
-// EnsureTenantSchema: AvailabilityIndexes plus the TKT-180 recording
-// consent indexes (playback lookup + timeout sweep).
+// EnsureTenantSchema: AvailabilityIndexes, plus the TKT-180 recording
+// consent indexes (playback lookup + timeout sweep) and the TKT-188
+// payment-event dedup ledger indexes (per-booking triage lookup +
+// ephemeral-state sweep). All three sets are consumed by their migration
+// SQL too, so the template shape and the runtime shape cannot drift.
 func tenantExtraIndexes() []TableIndex {
-	return append(append([]TableIndex{}, AvailabilityIndexes...), RecordingConsentIndexes...)
+	return append(append(append([]TableIndex{}, AvailabilityIndexes...), RecordingConsentIndexes...), PaymentEventIndexes...)
 }
 
 // checkConstraintSQL renders the ALTER TABLE that enforces chk on the

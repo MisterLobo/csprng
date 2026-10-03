@@ -4,7 +4,7 @@
 - **Ground truth:** Bun structs in `apps/core/internal/models/*.go`
   (`PublicModels()` / `TenantModels()` registration) intersected with
   effective `CREATE TABLE`/`ALTER TABLE` evidence in
-  `apps/core/migrations/000001–000028` `*.up.sql`.
+  `apps/core/migrations/000001–000029` `*.up.sql`.
   NOT `docs/architecture/table-schemas.md` prose (partly aspirational — see
   Planned-tables note). Refs: TKT-159, TKT-149, TKT-154.
 - **Scope note:** per-tenant entities below live in each `tenant_{slug}`
@@ -238,6 +238,12 @@ erDiagram
         TEXT created_by "NN"
         TIMESTAMPTZ created_at "NN"
     }
+    tenant_payment_events {
+        TEXT event_id PK "opaque provider event id"
+        TEXT event_type "NN, provider constant"
+        UUID booking_id "NN, logical"
+        TIMESTAMPTZ received_at "NN, sweep key"
+    }
     tenant_sessions {
         UUID id PK
         UUID booking_id "NN"
@@ -368,6 +374,7 @@ erDiagram
     }
 
     tenant_bookings ||--o{ tenant_sessions : "logical booking_id UUID, no FK"
+    tenant_bookings ||--o{ tenant_payment_events : "logical via booking_id UUID, no FK"
     tenant_providers ||--o{ tenant_bookings : "logical via provider_id UUID, no FK"
     tenant_consumers ||--o{ tenant_bookings : "logical via consumer_id UUID, no FK"
     tenant_providers ||--o{ tenant_sessions : "logical via provider_id UUID, no FK"
@@ -438,6 +445,27 @@ Notes on the tenant group:
   index (a plain unique index already skips NULL rows in Postgres). No SQL
   FK is added — `bookings.session_id` ↔ `sessions.booking_id` stays a
   logical circular pair like every other tenant-table relation.
+- `tenant_payment_events` (TKT-188 blocker fix,
+  000029_payment_event_dedup_ledger) is the A1 `event.id` dedup ledger
+  (ADR-007 accepted appendix A1, binding via TKT-188 CONFLICT-1). `event_id`
+  is the PRIMARY KEY, so the dedup guarantee is the key itself and two
+  concurrent deliveries of one event cannot both insert — it closes the
+  read-then-write race an application-level "have I seen this id?" check
+  leaves open. It lives in the TENANT schema, not in
+  `public.idempotency_records`: that table is platform-global and
+  tenant-unscoped (000007, TKT-084), while the payment kid comes from the
+  edge's tenant-scoped endpoint-secret mapping and never from the payload,
+  so a shared table would make dedup a cross-tenant read and let one tenant
+  consume another's event id. Deliberately NO amount, currency, signature,
+  raw body, party id, or PII column: the table answers exactly one question
+  ("has this event id been applied in this tenant?"), the Phase-0 booking
+  PII home is TBD (owner: TKT-125 Phase-0 builder), and A2 forbids landing
+  attacker-controlled webhook bytes unblinded. `received_at` is the sweep
+  key for this ephemeral state; the sweep WINDOW is deliberately unset
+  because it depends on the payment provider's retry horizon, which the
+  payment-port owner lane pins (tenancy-data §7's booking-retention windows
+  do not apply here). Secondary indexes live in the Go single source
+  `PaymentEventIndexes` and are applied by `EnsureTenantSchema`.
 - Availability (TKT-149 shape, TKT-154 entity-key convergence): `availability_blocks` /
   `availability_overrides` carry NO `org_id` (org scope joins via
   `providers.org_id`); every model-backed provider key is UUID, so

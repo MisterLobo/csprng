@@ -30,7 +30,12 @@ import (
 
 const stepItestDBURL = "postgres://csprng:csprng@localhost:5432/csprng?sslmode=require"
 
-var stepItestTenantTables = []string{"bookings", "sessions", "providers", "provider_schedules", "consumers", "org_settings", "audit_log", "audit_log_outbox", "availability_blocks", "availability_overrides", "provider_settings", "org_booking_policies", "recording_artifacts", "users", "ident", "memberships", "invitations"}
+// stepItestTenantTables is the exact set of BASE TABLES a provisioned
+// tenant schema must contain: one per models.TenantModels() entry, and no
+// more. Adding a model to TenantModels() without adding it here fails this
+// test (and vice versa) — which is the point: it is the live-venue
+// counterpart to the DB-free model≡SQL gate.
+var stepItestTenantTables = []string{"bookings", "payment_events", "sessions", "providers", "provider_schedules", "consumers", "org_settings", "audit_log", "audit_log_outbox", "availability_blocks", "availability_overrides", "provider_settings", "org_booking_policies", "recording_artifacts", "users", "ident", "memberships", "invitations"}
 
 // stepSharedPublicTableNames mirrors the models-suite exclusion (TKT-141
 // Slice 1): public.users / public.memberships / public.invitations are

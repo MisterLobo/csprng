@@ -302,14 +302,17 @@ func TestExtraDDLRenderers(t *testing.T) {
 	}
 	// Registry completeness: every check/index names a real tenant table
 	// from this slice (availability + the TKT-180 recording consent
-	// contract), and names are unique (duplicate constraint names would
-	// break multi-tenant rollout).
+	// contract + the TKT-188 payment-event dedup ledger), and names are
+	// unique (duplicate constraint names would break multi-tenant rollout).
 	seen := map[string]bool{}
 	tables := map[string]bool{}
 	for _, tc := range availabilityModels {
 		tables[tc.table] = true
 	}
 	tables["recording_artifacts"] = true
+	// TKT-188: the payment-event dedup ledger slice is the third
+	// tenantExtraIndexes() contributor.
+	tables["payment_events"] = true
 	for _, chk := range tenantExtraChecks() {
 		if !tables[chk.Table] {
 			t.Errorf("check %q names unknown table %q", chk.Name, chk.Table)

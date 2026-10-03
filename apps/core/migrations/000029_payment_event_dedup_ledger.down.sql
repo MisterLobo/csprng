@@ -1,0 +1,21 @@
+-- 000029_payment_event_dedup_ledger — rollback (TKT-188 blocker fix).
+--
+-- WHY: every migration has a matching down (migration-policy §1 "Every
+-- migration file has a matching .down.sql rollback").
+--
+-- LOSSY, AND THE OPERATOR MUST KNOW IT: this drops the durable A1 dedup
+-- ledger. Once it is gone, the only dedup state is whatever a process holds
+-- in memory, which is exactly the multi-replica double-apply the table
+-- exists to prevent. Applied rows also carry the historical record of which
+-- provider event was consumed for which booking; that record is not
+-- reconstructible from the booking rows, because a refused or duplicate
+-- event never became a booking transition. Restoring this table therefore
+-- restores an EMPTY ledger: every event already applied will look unseen,
+-- so a provider retry can re-drive a transition. Treat the rollback as an
+-- incident, not a routine step, and pair it with the payment provider's own
+-- event log for the affected window.
+--
+-- Indexes are dropped with the table; they are not separate objects to
+-- retire.
+
+DROP TABLE IF EXISTS tenant_template.payment_events;
