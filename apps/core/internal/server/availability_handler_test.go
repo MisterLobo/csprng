@@ -470,3 +470,40 @@ func TestAvailabilityRoleMappingPriority(t *testing.T) {
 		t.Fatal("org viewer unexpectedly mapped to an availability role")
 	}
 }
+
+func TestBuildAvailabilityServiceForEnvProductionIsSustainedOnly(t *testing.T) {
+	stable := []byte("0123456789abcdef0123456789abcdef")
+	counter := &handlerRecordingCounter{count: make(map[string]int64)}
+	service, async, _ := buildAvailabilityServiceForEnv(Deps{
+		Cache: counter, AvailabilityAudit: &availability.RecordingAuditSink{}, AvailabilityCursorSecret: stable,
+	}, nil, "production")
+	if service == nil || async == nil {
+		t.Fatal("production wiring did not construct the service")
+	}
+	defer func() {
+		if err := async.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	caller := availability.Caller{Authenticated: true, Role: availability.RoleConsumer, UserID: "C1", Kid: "11111111-1111-4111-8111-111111111111"}
+	_, _ = service.Query(context.Background(), caller, availability.QueryRequest{ProviderID: "P1", StartDate: "2026-09-25", EndDate: "2026-09-26", PageSize: 50})
+	counter.mu.Lock()
+	defer counter.mu.Unlock()
+	if len(counter.calls) == 0 {
+		t.Fatal("production wiring charged no limiter bucket, want sustained fail-closed path intact")
+	}
+	for _, call := range counter.calls {
+		if call.window.Name == "burst" {
+			t.Fatalf("production wiring charged burst window %+v, want sustained-only (nil burst) at launch", call)
+		}
+	}
+	sustained := false
+	for _, call := range counter.calls {
+		if call.window.Name == "" {
+			sustained = true
+		}
+	}
+	if !sustained {
+		t.Fatalf("production wiring calls=%+v, want at least one sustained-window charge", counter.calls)
+	}
+}
