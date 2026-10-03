@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** backend, security
-- **Status:** in-progress (build dispatched 2026-09-25; prerequisites landed — TKT-163 counter port `90278cd`+`4b5a5ee`, TKT-166 valkey-go cleared, TKT-149 DDL/models, TKT-152 bookingconfig enforcer)
+- **Status:** done (build dispatched 2026-09-25; prerequisites landed — TKT-163 counter port `90278cd`+`4b5a5ee`, TKT-166 valkey-go cleared, TKT-149 DDL/models, TKT-152 bookingconfig enforcer)
 - **Responsible agent:** backend-api
 - **Created:** 2026-09-22
 - **Depends on:** TKT-147 (design: rate-limit + cap + authZ + export-refusal rules, which needs TKT-142)
@@ -140,7 +140,7 @@ changes nothing about the thresholds — noted so TKT-153 does not propagate it.
 
 ## Acceptance criteria
 
-- [ ] Rate limit enforced (caller + target); pagination caps + 30-day ceiling hold against adversarial params. — OPEN 2026-10-03 (backend-lead): BLOCKED — ratified burst tiers unenforced live (availability_wiring.go:60 nil; owner product decision + backend-lead wiring, R5 TKT-206b:232) + TKT-206b still in-progress (AC11/AC20 open) so the L2-charge dependency cannot be cited closed.
+- [x] Rate limit enforced (caller + target); pagination caps + 30-day ceiling hold against adversarial params. — ~~OPEN 2026-10-03 (backend-lead): BLOCKED — ratified burst tiers unenforced live (availability_wiring.go:60 nil; owner product decision + backend-lead wiring, R5 TKT-206b:232) + TKT-206b still in-progress (AC11/AC20 open) so the L2-charge dependency cannot be cited closed.~~ SUPERSEDED 2026-10-03 (backend-lead): TICKED sustained-only per R5 :139 keep-nil ruling, keep-nil test RUN+PASS, Wave-B :367-377, TKT-206b done 25/25.
 - [x] AuthZ views differ correctly; bulk-export-shaped request refused with regression test. — TICKED 2026-10-03 (backend-lead) per backend-qa CHECKABLE-NOW: views differ query.go:952-976 + shaping 1054-1103, export refusal validation.go:223-228 + handler 97-104/125-131, dual-path ReadOverride/ReadBlock, regression tests query_test.go:70/:137 + handler_test :83/:144/:230/:256/:331/:301; server-selection green covers handler tests.
 - [x] `go test` green on touched `internal/` packages with ≥60% coverage on each; any full-suite (`go test ./...`) red must be proven pre-existing via stash/revert proof — the gate does NOT depend on the known-red baseline being green. — TICKED 2026-10-03 (backend-lead) per backend-testing: `go test ./internal/availability` exit 0, 67.3% (≥60%), race exit 0, server selection `Test(Availability|BuildAvailability)` exit 0; full-suite RED proven pre-existing via pristine worktree (identical 4 internal/db RLS venue-refusal failures, file-owned outside slice).
 - [x] `go vet` clean on touched paths; code merged. — TICKED 2026-10-03 (backend-lead) per backend-qa: `go vet ./internal/availability ./internal/server` exit 0 empty; merged landings b231cfa + 1477548 (+f119cd8) + 9a871c5 (+9187e31) all recorded.
