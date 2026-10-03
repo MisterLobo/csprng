@@ -3,7 +3,7 @@
 - **Type:** patch
 - **Priority:** P7
 - **Tags:** process, docs
-- **Status:** in-progress
+- **Status:** done — all 7 ACs ticked with pasted command output; `1f7bb280` carries the rule docs, the 15-file 200+ sweep, this ticket, and the index (band table + `Priority` column + 16 cells). Close verified by the team lead on the committed tree; this close is a follow-up commit recorded after the fact.
 - **Responsible agent:** general (backfill sweep runner — mechanical cross-lane header insert, no lane judgement required; cross-lane sweep precedent: TKT-203)
 - **Created:** 2026-10-03
 - **Linked sessions:** `docs/sessions/2026-10-03.md`
@@ -108,6 +108,7 @@ is not applied. Landed distribution over the 15 swept files, re-derived by comma
 | 2026-10-03 | **SUPERSEDES Decision log row 1's band shape** ("P0–P2 critical/blocking-or-defect, P3–P5 normal planned, P6–P8 low/deferrable, P9–P10 no action owed"). **`docs/tickets/README.md` (source: `product`, 2026-10-03) is the single canonical scale**, and every level in every file is read against that table — never against row 1. Row 1's own parenthetical already deferred to it ("rationale only — the binding table is published by the index lane in `docs/tickets/README.md`"), so this row discharges that deferral rather than reversing a decision. Canonical facts restated here because this is the ticket that introduced the rule: **the scale is `P0`..`P10` on one axis; LOWER number = HIGHER priority; P0 highest, P10 lowest**; a ticket's level is the bare `P<0–10>` token on its `- **Priority:**` header line. | Row 1's four coarse bands were reasoned into before the table existed, and the published table does not match that shape level-for-level, so a reader who levels a ticket from row 1 lands in the wrong band. The mapping is not arithmetic: canonical P5 is *build, CI, and venue enablement* and canonical P6 is *record correctness*, which cannot both be slices of a single "normal planned" band, and canonical P7 is reconciliation-and-hygiene while row 1 files P7 under "low/deferrable" alongside P8 long-horizon docs. The scale also acquired governance the coarse shape never carried — a deterministic tie-break rule, an explicit statement of what priority does and does NOT govern (including that a `done` ticket keeps its close-time level and a level change is a new dated row, never a silent retype), the `P0`/`P1` token-disambiguation list, and the grandfathering rule that a missing level means out-of-scope rather than P10 — all published in the same README section. Row 1 is left unedited as the append-only record of the placeholder that was justified at the time it was written. | **Rewriting row 1 to match the canonical table:** rejected — decision logs are append-only; a superseded row is corrected by a new dated row, never by editing or deleting the row it replaces. **Keeping row 1's shape as a documented shorthand ("roughly, P3–P5 is normal"):** rejected — it is not roughly true under the canonical table (P5 and P6 sit in different bands from P3, and P6 is record correctness rather than planned work), so a shorthand that mis-bands two levels is worse than none. **Copying the canonical table into `TEMPLATE.md` as well:** rejected — two sources of truth for one scale is the drift failure mode this corpus already records for ticket structure (TKT-150/TKT-203); TEMPLATE keeps its one-line pointer. |
 | 2026-10-03 | **The index handoff named in Risks has LANDED** (was: "Band table lands in another lane's file", owner PM). The PM/index lane published in `docs/tickets/README.md`: the canonical 11-band priority table; the tie-break rule; the governance rules (what priority does and does NOT govern); the `P0`/`P1` token-disambiguation list; the pre-200 grandfathering rule; the `Priority` index column with `—` for pre-200 rows; the 16 priority cells for TKT-200 … TKT-209; and this ticket's own index row. **The index table is now the display authority for the scale**, while a ticket's `- **Priority:**` header line remains the single source of truth for that ticket's own level (the index column mirrors it, per the column's own legend). | The index is where a reader goes to answer "what should I work on next", so a scale published only in `TEMPLATE.md` is invisible exactly where selection happens; putting it in the index is what makes the ordering usable without opening 200+ files. Recording the landing as its own dated row closes the open handoff in Risks additively, and it enumerates what landed so a later reader can distinguish "the index lane has not run yet" from "the index lane ran and this is what it produced" — the two look identical from the ticket file alone. It also fixes the precedence question the Risks bullet left open: where the README table's bands and this ticket's rows ever disagree, the README table is the display authority and this log is corrected by a new dated row, never a rewrite. | **`—` rather than an empty cell for the pre-200 rows:** an empty cell is indistinguishable from an unfinished sweep — it reads as "a value belongs here and nobody filled it in", which would invite a future agent to sweep the grandfathered range and breach the boundary fixed in Decision log row 2. An explicit `—`, defined in the column's own legend as pre-200 grandfathered and explicitly NOT P10, separates "no level, by rule" from "level not yet assigned". **Padding the 16 new `Priority` cells to the column width, matching the pre-200 rows' hand-padding:** rejected — markdown renders both identically, the 199 grandfathered rows are `—` (one character) so re-padding them would rewrite 199 settled records to no information gain, and re-flowing the table at sweep close would mean writing into another lane's file. **Landing the band table from the sweep lane instead of waiting for the index lane:** rejected — the index owns the table, and a second copy would drift (same reasoning as the superseded row-1 band shape above). |
 | 2026-10-03 | **Correction (additive): the aggregate distribution line in Plan step 3 and in the superseding row above is miscounted.** Re-derived by command from the 15 swept files' own header lines, the true distribution is **1 × P1, 6 × P3, 3 × P4, 2 × P5, 3 × P7** — the P3 set is TKT-202, TKT-205, TKT-207, TKT-208, TKT-208b, TKT-208c and the P7 set is TKT-203, TKT-206a, TKT-208d — not the `1 × P1, 5 × P3, 3 × P4, 2 × P5, 4 × P7` those two places state. **The 15 per-file values themselves are correct and are superseded by nothing**; only the aggregate summary was wrong. Plan step 3's counts are corrected in place in the same pass (the Plan is a living section, not a decision record); the decision-log row above is left unedited per append-only, and the command that re-derives the counts is in Verification. | An aggregate that disagrees with the files it summarizes is the exact failure mode this ticket exists to prevent: a reader asking "is this ticket P3 or P7?" and checking Plan step 3 would get a different answer from the one the header line gives. The error is one ticket in the wrong summary bucket (six P3, not five; three P7, not four) and it is summary-level only — every one of the 15 header lines matches the authoritative per-file assessment and no P3/P7 boundary between them changes. It is corrected by re-deriving the counts with a command rather than by counting by eye, so the number is checkable by anyone who doubts it, and the correction is recorded rather than applied silently. | **Correcting the aggregate in the Plan with no decision row:** rejected — that is precisely the silent disagreement the superseding row above forbids; the wrong figure would disappear with no trace of what it was or why it changed. **Re-levelling a header line so the aggregate comes out right:** rejected — the per-file values are authoritative; tuning data to match a summary inverts the entire purpose of the row that established them, and would move a real ticket's level to make a sentence true. **Deleting the wrong aggregate from both places:** rejected — deletion is forbidden in an append-only decision log, and in the Plan it would erase the fact that a correction happened. |
+| 2026-10-03 | **CLOSE — team-lead close (PM/index lane).** AC1 through AC7 ticked, each with its own command and pasted output, so the status flips `in-progress` → `done`. **Commit SHA recorded: `1f7bb280` (`docs(tickets): add p0-p10 priority levels, backfill tickets 200+`) — that is the commit carrying BOTH the sweep and the rule docs**: 21 files = `AGENTS.md`, `docs/dos-and-donts.md`, `docs/house-rules.md`, `docs/tickets/README.md` (canonical band table + `Priority` column + 16 cells + this ticket's row), `docs/tickets/TEMPLATE.md` (the field + the binding directive comment), this ticket, and the 15 swept headers TKT-200 … TKT-208d at exactly one inserted line each. **The close itself is a follow-up commit, recorded after the fact**: the status flip, this row, the two Risks outcome lines and the index cell change land in a LATER commit than `1f7bb280`, so the SHA above is the work and this row is the paperwork about the work — stated plainly so the trail never implies the close was inside the commit it cites. Close gate re-verified on the committed tree, not on report: SHA exists with the expected 21-file set; `grep -c '^- \[x\]'` → 7 and `grep -c '^- \[ \]'` → 0; the grandfathering proof `grep -rn -- '\*\*Priority:\*\*' docs/tickets/TKT-[01]*.md` → no output, exit 1; this file's own Priority-line count → 1; index↔header agreement 16/16 with 0 mismatches; index-table cell count uniform at 6 across all 226 rows. **Not closed here:** the two Risks bullets annotated `Resolved` are closed as risks, not deleted as text; the standing governance items (tie-break rule, `done`-keeps-its-level, level-change-by-new-row) are published rules that outlive this ticket, not deliverables of it; the `P0`/`P1` prose ambiguity stays Accepted (TKT-097:59 records a deliberate KEEP of the journey-step codes); and any future sweep keyed on `Status:` tokens inherits the mis-ranking risk the superseded row 6 documents. | The team-lead close rule requires commit SHAs in the ticket for traceability, and requires that they be verified rather than taken on report — so the SHA is cited with the file set it actually carries, and the four gate commands are pasted under `### Close verification` rather than asserted. Two-SHA honesty matters here: this ticket's own file was created, swept into, and closed across different moments, so a reader must be able to tell which commit did the work (`1f7bb280`) from the one that recorded the close (later, uncited-by-design because it does not exist yet). Recording the sweep and the rule docs under a single SHA is also the stronger claim: it proves the index column and the header sweep landed together, so no commit in the history leaves the corpus with headers levelled and no index, or an index promising levels the headers lack. | **Closing on the ACs' own pasted output without re-running the gate:** rejected — the ACs were ticked by the sweep lane before this close, and a close that only reads a sibling lane's evidence is a close on report, which the team-lead rule forbids. **Amending `1f7bb280` to fold the close in:** rejected — rewriting published history to make the paperwork look tidy, and `git add`/`commit --amend` on a commit other lanes have already read is not this lane's call. **A second SHA for the close, written as a placeholder:** rejected — a recorded SHA must resolve; the close commit does not exist yet, so the row states the relationship plainly instead of inventing an identifier. **Rewriting the earlier rows to fold the supersessions into one narrative:** rejected — append-only; the superseded rows (1 and 6, plus the `P3` own-level row) stand as the record of what was believed when written. |
 
 ## Acceptance criteria
 
@@ -459,12 +460,119 @@ ticket file, no `docs/tickets/README.md`, no `AGENTS.md` / `docs/house-rules.md`
 write command. The 15 swept files carry exactly the single insert each (AC7) and their values are the
 `product` lane's, transcribed verbatim.
 
+### Close verification — 2026-10-03 (team-lead owner-close, PM/index lane)
+
+Close is on report-free evidence: every command below was run by the closing lane against the
+committed tree after `1f7bb280` landed, not read off the sweep lane's AC boxes. Four gate checks, then
+the two index checks this lane owns.
+
+**1. The recorded SHA exists and carries the expected file set.**
+
+```
+$ git show --stat --format='%H %s' 1f7bb280 | head -30
+1f7bb28035d611a8ed893ee7abad077a07c17e24 docs(tickets): add p0-p10 priority levels, backfill tickets 200+
+
+ AGENTS.md                                          |   1 +
+ docs/dos-and-donts.md                              |   2 +
+ docs/house-rules.md                                |   1 +
+ docs/tickets/README.md                             | 477 ++++++++++----------
+ docs/tickets/TEMPLATE.md                           |  33 ++
+ .../TKT-200-gateway-grpc-code-preservation-red.md  |   1 +
+ .../TKT-201-gateway-enroll-route-missing-at-head.md |   1 +
+ .../TKT-202-blindindex-miss-after-enroll.md        |   1 +
+ docs/tickets/TKT-203-ticket-integrity-sweep.md     |   1 +
+ .../TKT-204-crk-wrap-purpose-token.md              |   1 +
+ .../TKT-205-rate-limit-threshold-decision.md       |   1 +
+ .../TKT-206-rate-limit-counter-dimensions.md       |   1 +
+ .../TKT-206a-rate-limit-narrowing-record.md        |   1 +
+ .../TKT-206b-counter-dimension-port-build.md       |   1 +
+ docs/tickets/TKT-207-live-session-connect.md       |   1 +
+ docs/tickets/TKT-208-consumer-provider-pii-rows.md |   1 +
+ .../TKT-208a-pii-row-linkage-ruling.md            |   1 +
+ .../TKT-208b-party-row-linkage-schema.md          |   1 +
+ .../TKT-208c-party-row-enrollment-writer.md        |   1 +
+ .../TKT-208d-party-row-docs-reconciliation.md     |   1 +
+ docs/tickets/TKT-209-ticket-priority-level.md      | 489 +++++++++++++++++++++
+ 21 files changed, 793 insertions(+), 225 deletions(-)
+```
+
+21 files: the 3 canonical rule docs, the template, the index, this ticket, and the 15 swept headers at
+one inserted line each. **The sweep and the rule docs are in the same commit** — no point in the history
+has headers levelled without the index, or an index promising levels the headers lack.
+
+**2. No ticket is done with unchecked ACs.**
+
+```
+$ grep -c '^- \[x\]' docs/tickets/TKT-209-ticket-priority-level.md
+7
+$ grep -c '^- \[ \]' docs/tickets/TKT-209-ticket-priority-level.md
+0
+```
+
+**3. Grandfathering holds — no pre-200 ticket gained the field.**
+
+```
+$ grep -rn -- '\*\*Priority:\*\*' docs/tickets/TKT-[01]*.md; echo "exit=$?"
+exit=1
+```
+
+No output, exit 1: zero `Priority` lines across TKT-001 … TKT-199. Absence stays out-of-scope, not P10.
+
+**4. This ticket carries exactly one Priority line (the rule applied to itself).**
+
+```
+$ grep -cE '^- \*\*Priority:\*\* P([0-9]|10)$' docs/tickets/TKT-209-ticket-priority-level.md
+1
+```
+
+**5. Index column agrees with every header — the index mirrors, the header decides.**
+
+```
+ticket    index  header  agree
+TKT-200   P4     P4      OK
+TKT-201   P1     P1      OK
+TKT-202   P3     P3      OK
+TKT-203   P7     P7      OK
+TKT-204   P4     P4      OK
+TKT-205   P3     P3      OK
+TKT-206   P5     P5      OK
+TKT-206a  P7     P7      OK
+TKT-206b  P5     P5      OK
+TKT-207   P3     P3      OK
+TKT-208   P3     P3      OK
+TKT-208a  P4     P4      OK
+TKT-208b  P3     P3      OK
+TKT-208c  P3     P3      OK
+TKT-208d  P7     P7      OK
+TKT-209   P7     P7      OK
+
+mismatches: 0
+```
+
+**6. The index Status cell was flipped with the ticket, and the table is still uniform.**
+
+```
+$ awk -F'|' '/^\| Ticket /{inT=1} inT && /^\|/{print NF-2} inT && !/^\|/ && NF{exit}' docs/tickets/README.md | sort | uniq -c
+    226 6
+```
+
+One distinct cell count (6) across all 226 index rows: header + separator + 224 data rows. The TKT-209
+row reads `… | process, docs | done | P7 |` — the single cell changed in this close, with the Priority
+cell untouched at `P7` and still matching the header.
+
+**Scope of this close.** Two files written: this ticket and `docs/tickets/README.md`. No session log, no
+other ticket, no `AGENTS.md` / `docs/house-rules.md` / `docs/dos-and-donts.md` /
+`docs/tickets/TEMPLATE.md`, no formatter over `docs/tickets/`, no `git add` / `commit` / `stash` /
+`checkout` / `restore` / `clean`, and no push. The ~90 unrelated working-tree modifications from other
+lanes were left untouched. The Supervisor owns the close commit.
+
 ## Risks / open questions
 
 - **Band table lands in another lane's file.** `docs/tickets/README.md` (PM/index lane) owns the P0–P10
   band table and the TKT-209 index row. If its bands differ from the band shape recorded here, the
   index table is the display authority and this ticket's Decision log is corrected by a NEW dated row —
   never a rewrite (append-only). No AC in this ticket gates on the index. Owner: PM.
+  **Resolved — 2026-10-03 (PM/index lane, same change `1f7bb280` as the sweep):** the band table landed in `docs/tickets/README.md` in this ticket's own change, so there is no other lane's file and no drift window. What landed: the canonical 11-band table (source `product`), the deterministic tie-break rule, the governance rules (what priority does and does NOT govern, including `done` keeps its close-time level and a level change is a new dated row), the `P0`/`P1` token-disambiguation list, and the pre-200 grandfathering rule. The divergence clause above stayed unused — the published bands did **not** differ from this log's readings, because the superseded row 1's coarse shape was already discharged by a dated row naming the README table as canonical, so the index landed against the canonical scale and not against the placeholder. Precedence is now settled rather than open: the README table is the display authority for the scale; this log is corrected by a new dated row, never a rewrite. The bullet's original text stays as the record of what the risk was at the time it was written.
 - **A status-keyed default can mis-rank a genuinely urgent ticket.** TKT-207 is `draft` (→ P6 by the
   default) while the 2026-10-03 roadmap rebase makes session-connect MVP step 2.5 — the expected first
   supersede, recorded by the owning lane in its own file. The imprecision is accepted: the rule's job
@@ -485,5 +593,6 @@ write command. The 15 swept files carry exactly the single insert each (AC7) and
 - **Index rows for 2xx tickets will show no priority until the index lane sweeps them.** Readers working
   from the index alone see ordering only after that lane lands; this ticket's ACs cover the ticket files
   only. Handoff: PM, at sweep close.
+  **Resolved — 2026-10-03 (PM/index lane, same change `1f7bb280` as the sweep):** the index `Priority` column landed in this ticket's own change, carrying all 16 level cells (TKT-200 … TKT-209) and an explicit `—` for the 208 pre-200 rows, defined in the column's own legend as grandfathered and explicitly NOT P10. So a reader working from the index alone can order the live wave today; the gap this bullet warned about existed only between the sweep and the index pass and never shipped. Verified rather than asserted: a header-vs-index cross-check over all 16 levelled tickets returns 16/16 agreement with 0 mismatches (each ticket's `- **Priority:**` header line is the single source of truth; the column mirrors it), and the index table's cell count is uniform at 6 across all 226 rows. The AC-scope asymmetry the bullet noted is unchanged and intentional: AC1–AC7 cover the ticket files, and the index column is the index lane's own bar, discharged by that lane. Original text kept as the record of the risk as written.
 - **Grandfathered pre-200 tickets have no value to sort by.** Mitigation is wording, not data: the rule
   text states absence means out-of-scope, not P10 (Decision log row 3).
