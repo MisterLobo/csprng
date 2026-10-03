@@ -246,7 +246,7 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-199](TKT-199-in-cluster-ci-runner.md)               | In-cluster CI runner — a k8s Job + CronJob that runs the repo's gates          | feature  | devops, security, process        | open        | — |
 | [TKT-200](TKT-200-gateway-grpc-code-preservation-red.md) | Gateway gRPC backend-down published as UNKNOWN, not UNAVAILABLE                | bugfix   | backend                          | in-progress | P4 |
 | [TKT-201](TKT-201-gateway-enroll-route-missing-at-head.md)| Gateway `/api/v1/auth/enroll` is pinned by a contract test, served by nothing  | bugfix   | backend, testing, security       | done        | P1 |
-| [TKT-202](TKT-202-blindindex-miss-after-enroll.md)       | Blind-index GetRecord misses just-enrolled c.consumer (S3b scope split)        | bugfix   | backend, security, auth          | in-progress | P3 |
+| [TKT-202](TKT-202-blindindex-miss-after-enroll.md)       | Blind-index GetRecord misses just-enrolled c.consumer (S3b scope split)        | bugfix   | backend, security, auth          | done        | P3 |
 | [TKT-203](TKT-203-ticket-integrity-sweep.md)             | Decision-log structural integrity sweep (per-team ownership baseline)          | patch    | docs, process                    | in-progress | P7 |
 | [TKT-204](TKT-204-crk-wrap-purpose-token.md)             | CRK-wrap purpose token pin (registry row 6 + vector W2)                        | docs     | crypto, security, architecture   | done        | P4 |
 | [TKT-205](TKT-205-rate-limit-threshold-decision.md)      | Rate-limit threshold decision — product sign-off on L1–L5                      | research | security, research, design       | done        | P3 |
