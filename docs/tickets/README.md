@@ -225,7 +225,7 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-206b](TKT-206b-counter-dimension-port-build.md)     | Counter dimension port build (L2 + burst window + truthful `Retry-After`)      | feature  | backend, security, architecture  | open        |
 | [TKT-207](TKT-207-live-session-connect.md)               | Live session connect — mediasoup SFU + socket.io signaling + coturn + E2EE     | feature  | backend, devops, security        | draft       |
 | [TKT-208](TKT-208-consumer-provider-pii-rows.md)         | Consumer + provider PII entity rows — the party tables become the PII home     | feature  | database, security, backend      | in-progress |
-| [TKT-208a](TKT-208a-pii-row-linkage-ruling.md)           | PII-row linkage ruling + per-column encryption layer                           | research | architecture, security, database | in-progress |
+| [TKT-208a](TKT-208a-pii-row-linkage-ruling.md)           | PII-row linkage ruling + per-column encryption layer                           | research | architecture, security, database | done        |
 | [TKT-208b](TKT-208b-party-row-linkage-schema.md)         | Party-row linkage schema (minimal scope, no PII columns)                       | feature  | database, backend, security      | draft       |
 | [TKT-208c](TKT-208c-party-row-enrollment-writer.md)      | Party-row enrollment writer (both parties, same transaction)                    | feature  | backend, database, security      | draft       |
 | [TKT-208d](TKT-208d-party-row-docs-reconciliation.md)    | Party-row docs reconciliation (no schema, no writer)                           | docs     | docs, architecture, security     | draft       |
