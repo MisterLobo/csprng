@@ -29,6 +29,15 @@ managed:
     - file_option: go_package
       value: github.com/csprng/core/internal/grpc/pb/grpc/health/v1;healthv1
       path: grpc/health/v1/health.proto
+    - file_option: go_package
+      value: github.com/csprng/core/internal/grpc/pb/csprng/audit/v1;auditv1
+      path: csprng/audit/v1/audit.proto
+    - file_option: go_package
+      value: github.com/csprng/core/internal/grpc/pb/csprng/rtc/v1;rtcv1
+      path: csprng/rtc/v1/rtc.proto
+    - file_option: go_package
+      value: github.com/csprng/core/internal/grpc/pb/csprng/rtc/v1;rtcv1
+      path: csprng/rtc/v1/group.proto
 inputs:
   - directory: ../../proto
 plugins:
