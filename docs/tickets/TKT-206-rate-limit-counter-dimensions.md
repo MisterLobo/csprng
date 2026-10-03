@@ -1,6 +1,7 @@
 # Ticket: Rate-limit counter dimensions (TKT-147 §2 ↔ `Counter` port conflict)
 
 - **Type:** feature
+- **Priority:** P5
 - **Tags:** backend, security, architecture
 - **Status:** open (architect ruling issued 2026-10-02; **`ADR-028` is now `accepted`** — user-accepted 2026-10-02T04:55:09+08:00 after `security: ACCEPT` 04:19:10 and `backend-lead: ACCEPT` 04:34:08. The ADR gate is discharged, but this parent's start gate is now `TKT-206b`'s seven reviewer conditions (B2, B4, B5(ii), B6, B7, B8, B3-a) plus `TKT-205`'s threshold ratification) — see the decision-log row below)
 - **Responsible agent:** backend-lead (build lane `TKT-206b`), architect (docs lane `TKT-206a`)

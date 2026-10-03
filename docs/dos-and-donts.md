@@ -35,6 +35,7 @@ Quick reference for all agents. See [house-rules.md](./house-rules.md) for full 
 ### Process
 
 - ✅ Create a ticket before starting work
+- ✅ Give every ticket a `- **Priority:** P0..P10` level (P0 highest, P10 lowest) — it orders selection, never overrides ACs or the QA gate
 - ✅ Record decisions with reasoning in the ticket Decision log
 - ✅ Delegate to the appropriate specialized agent
 - ✅ Run tests and `go vet` before committing
@@ -80,6 +81,7 @@ Quick reference for all agents. See [house-rules.md](./house-rules.md) for full 
 ### Process
 
 - ❌ Don't skip the ticket-first rule (unless user says "just do it")
+- ❌ Don't open a ticket without a priority level
 - ❌ Don't commit another agent's scope
 - ❌ Don't batch unrelated changes in one commit
 - ❌ Don't push (all commits local; a remote IS configured, so the rule is unconditional — corrected 2026-10-02)

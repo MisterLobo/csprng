@@ -1,6 +1,7 @@
 # Ticket: Consumer + provider PII entity rows — the party tables become the PII home
 
 - **Type:** feature
+- **Priority:** P3
 - **Tags:** database, security, backend
 - **Status:** in-progress (opened 2026-10-03 from the user's PII directive; TKT-208a ruling lane landed — linkage LAWFUL, `display_name` home ruled, security encryption verdict ACCEPT WITH CONDITIONS. **Blocked on the user's field-list ruling** before TKT-208b/c/d can be cut)
 - **Responsible agent:** architect (ruling lane via TKT-208a); database-modeling (schema/migration lane); security DRI (encryption layer + PII adjudication); backend-dev (writer lane). Product DRI for the field list.

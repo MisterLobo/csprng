@@ -1,6 +1,7 @@
 # Ticket: Decision-log structural integrity sweep (per-team ownership baseline)
 
 - **Type:** patch
+- **Priority:** P7
 - **Tags:** docs, process
 - **Status:** in-progress
 - **Responsible agent:** backend-doc (sweep coordinator for own files; frontend-doc, database-doc, devops-doc, research-doc own theirs)

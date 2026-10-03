@@ -1,6 +1,7 @@
 # Ticket: Gateway gRPC backend-down published as UNKNOWN, not UNAVAILABLE
 
 - **Type:** bugfix
+- **Priority:** P4
 - **Tags:** backend, bugfix
 - **Status:** in-progress
 - **Responsible agent:** backend-dev

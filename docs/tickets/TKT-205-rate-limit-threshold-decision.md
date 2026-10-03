@@ -1,6 +1,7 @@
 # Ticket: Rate-limit threshold decision — product sign-off on L1–L5
 
 - **Type:** research
+- **Priority:** P3
 - **Tags:** security, research, design
 - **Status:** done
 - **Responsible agent:** product (decision owner — the `product` agent drafts per `.opencode/agents/product.md` / AGENTS.md:46, the judgment is a human input; this file is bookkeeping by project-manager)

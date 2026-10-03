@@ -1,6 +1,7 @@
 # Ticket: Live session connect — mediasoup SFU + socket.io signaling + coturn + client Insertable-Streams E2EE
 
 - **Type:** feature
+- **Priority:** P3
 - **Tags:** backend, devops, security
 - **Status:** draft — **no RTC code is admitted yet.** ADR-022 is `accepted` (2026-09-25) so building is *authorized*, but ADR-022's own pre-code gates still block code admission (`ADR-022:322-328`), and Phase A's own boxes (proto reconciliation, `buf` gate, `rtc-interim-deny`) are unchecked. Status moves to `open` when Phase A closes; no later phase may start before its recorded predecessor gate clears.
 - **Responsible agent:** backend-lead (Rust — the implementation spine: SFU core, signaling, `Rtc` gRPC)

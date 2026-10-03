@@ -1,6 +1,7 @@
 # Ticket: CRK-wrap purpose token pin (registry row 6 + vector W2)
 
 - **Type:** docs
+- **Priority:** P4
 - **Tags:** crypto, security, architecture
 - **Status:** done — pin ACCEPTED (architect 2026-10-03, AC2) plus W2 GREEN at crk scope (AC5 amber at full-target recorded) plus ADR-026 Accepted-delta landing LANDED (AC3 additive-only, AC4 guards hold); TKT-125 code slice UNBLOCKED per :39 (owner frontend-dev); residuals NOT closed here — rootKEK leg, R5a/b/c, own-data pins (close row).
 - **Responsible agent:** security (owner, carries TKT-181's charter at `docs/tickets/TKT-181-recording-kdf-aead-finals.md:22`); acceptor: architect (unchanged from TKT-181:6 — owner reviewing its own pin is not permitted)

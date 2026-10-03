@@ -1,6 +1,7 @@
 # Ticket: Blind-index GetRecord misses just-enrolled c.consumer (S3b scope split)
 
 - **Type:** bugfix
+- **Priority:** P3
 - **Tags:** backend, security, auth
 - **Status:** in-progress (corrected 2026-09-30 from `open` — the status was wrong, not the work; per AGENTS.md:132 "a ticket with unchecked ACs or failing QA stays `in-progress`", and this one has four landed commits and 3/5 ACs checked, so `open` misdescribed it as untried. NOT closable: AC 4 (log-timestamp order assumption) is undischarged and AC 5 (TKT-192 DRI's absorb-or-keep-separate ruling) is not the supervisor's to make — `backend-lead` owns that call. Commits `922c54b` fix, `a178eaf`+`a5228d1` precedence + dev-runner env, `7ab68f2` live tests, `5ece23f` this file; all unpushed)
 - **Responsible agent:** backend-lead (S3b read lane; coordinate with TKT-192 DRI — absorb-or-keep-separate is their call, see below)

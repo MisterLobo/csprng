@@ -1,6 +1,7 @@
 # Ticket: <short title>
 
 - **Type:** feature | bugfix | patch | docs | research
+- **Priority:** <P0 | P1 | … | P10>
 - **Tags:** <area tags, max 3 — see taxonomy in `docs/tickets/README.md`>
 - **Status:** draft | open | in-progress | qa | done | closed
   (`qa` = in QA/testing before close per the source-change gate; `closed` = canceled, superseded by another ticket, or merged — always record why)
@@ -32,6 +33,38 @@
     pass that files its close evidence; a revert cites the SHA and the
     reason in the same row. No SHA, no traceability; no traceability,
     no close.
+-->
+
+<!-- PRIORITY (user directive 2026-10-03, binding on new tickets):
+  - REQUIRED on every ticket from this directive forward: exactly one
+    `- **Priority:** P<N>` header line, N in 0..10. LOWER number = HIGHER
+    priority — P0 is the highest band, P10 the lowest.
+  - Header order is fixed: Type → Priority → Tags → Status →
+    Responsible agent → Created → Linked sessions.
+  - Priority ORDERS selection among open work. It never overrides a
+    ticket's acceptance criteria, the QA gate, or a recorded
+    dependency/blocker.
+  - The band definitions (which levels mean critical / normal / low /
+    no-action-owed) live in `docs/tickets/README.md`. This template
+    points at that table and never duplicates it — one source of truth
+    for the bands.
+  - GRANDFATHERED: tickets numbered BELOW 200 predate this directive and
+    MUST NOT be given a `Priority:` line. Backfill covers 200 and up
+    only. Absence on a pre-200 ticket means "out of scope for this rule"
+    — it does NOT mean P10 / lowest, and those tickets must never be
+    read as lowest.
+  - TOKEN DISAMBIGUATION: this header field is the ONLY place where the
+    bare token `P0`/`P1` means ticket priority. The same tokens already
+    carry two other meanings in this corpus, and both are reviewed,
+    cross-linked vocabularies that must NOT be renumbered:
+      (1) provider-journey step codes — TKT-096 / TKT-097 and
+          `docs/design/glossary.md:62` ("Journey step codes (`T1`, `P0`,
+          `P1`, `C1–C3`, `T1–T4`)"; the T/P/C scheme originates in
+          TKT-044) and `docs/design/front-door/README.md:21`;
+      (2) ADR / auth invariant severity — TKT-070 ("P0 invariant
+          (auth.md §2)", §-mapped invariants).
+    A `P0` anywhere other than this header line is one of the two above,
+    never a priority.
 -->
 
 ## Goal

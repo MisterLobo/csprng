@@ -1,6 +1,7 @@
 # Ticket: Party-row enrollment writer (both parties, same transaction)
 
 - **Type:** feature
+- **Priority:** P3
 - **Tags:** backend, database, security
 - **Status:** draft
 - **Parent:** [TKT-208](TKT-208-consumer-provider-pii-rows.md) (consumer + provider PII entity rows)

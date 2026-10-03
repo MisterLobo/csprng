@@ -1,6 +1,7 @@
 # Ticket: PII-row linkage ruling + per-column encryption layer
 
 - **Type:** research
+- **Priority:** P4
 - **Tags:** architecture, security, database
 - **Status:** done
 - **Parent:** [TKT-208](TKT-208-consumer-provider-pii-rows.md) (consumer + provider PII entity rows)

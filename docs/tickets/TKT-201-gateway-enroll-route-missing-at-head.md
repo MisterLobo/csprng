@@ -1,6 +1,7 @@
 # Ticket: Gateway `/api/v1/auth/enroll` is pinned by a committed contract test and served by nothing at HEAD
 
 - **Type:** bugfix
+- **Priority:** P1
 - **Tags:** backend, testing, security
 - **Status:** open
 - **Responsible agent:** backend-dev (gateway/auth lane — the lane that owns `apps/gateway/src/auth/`)

@@ -1,6 +1,7 @@
 # Ticket: TKT-147 §2 rate-limit narrowing record + index/trace
 
 - **Type:** docs
+- **Priority:** P7
 - **Tags:** docs, security, backend
 - **Status:** done
 - **Responsible agent:** architect

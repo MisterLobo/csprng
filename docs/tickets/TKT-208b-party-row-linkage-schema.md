@@ -1,6 +1,7 @@
 # Ticket: Party-row linkage schema (minimal scope, no PII columns)
 
 - **Type:** feature
+- **Priority:** P3
 - **Tags:** database, backend, security
 - **Status:** draft
 - **Parent:** [TKT-208](TKT-208-consumer-provider-pii-rows.md) (consumer + provider PII entity rows)

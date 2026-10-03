@@ -1,6 +1,7 @@
 # Ticket: Party-row docs reconciliation (no schema, no writer)
 
 - **Type:** docs
+- **Priority:** P7
 - **Tags:** docs, architecture, security
 - **Status:** draft
 - **Parent:** [TKT-208](TKT-208-consumer-provider-pii-rows.md) (consumer + provider PII entity rows)

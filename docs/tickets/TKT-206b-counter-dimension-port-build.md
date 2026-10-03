@@ -1,6 +1,7 @@
 # Ticket: Counter dimension port build (L2 + burst window + truthful `Retry-After`)
 
 - **Type:** feature
+- **Priority:** P5
 - **Tags:** backend, security, architecture
 - **Status:** done (**`ADR-028` acceptance gate DISCHARGED** — the user accepted it 2026-10-02T04:55:09+08:00 after `security: ACCEPT` and `backend-lead: ACCEPT`. **Still not startable:** seven `backend-lead` reviewer conditions recorded in that ticket's re-review block must land here first — B2 (no test gate for the B1 window-name fix, so a regression keeps every AC green), B4 (no AC runs the affected suites unfiltered, so `TestIncrScriptContent`'s pins can rot), B5(ii) (burst phase placement unrecorded, leaving AC10's per-phase numbers unattributable), B6 (the `count <= 0` fail-closed guard is not carried across the widening; a fail-open would pass every AC), B7 (`observeReset`'s key is identity-only, so the reset signal conflates tiers), B8 (ADR-028's corrected pre-snapshot premise still asserted here in four places, including this ticket's own ruling decision row), B3-a (the `server`-package twin of the raw-identity pinning hazard). `TKT-205`'s threshold ratification gate is **DISCHARGED** — ratified + closed `done`, 7/7, `5387a21` (2026-10-02). **Still not startable:** the seven conditions now land below as ticket text (AC19–AC25 + the 2026-10-02 decision-log rows), and the build starts only after `security` re-checks the new ACs (N4's C3/C7/C8 included) and records the verdict — status stays `draft`/HOLD, and no AC box ticks on text landing.)
 - **Responsible agent:** backend-lead
