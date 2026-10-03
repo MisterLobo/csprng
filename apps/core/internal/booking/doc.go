@@ -105,4 +105,55 @@
 //     lane; faking a refund would be worse than not refunding.
 //   - No Temporal types. Timer placement is the creation-saga sibling's,
 //     and the architect's Temporal-vs-NATS ruling is still outstanding.
+//
+// # Addendum — TKT-188b (2026-10-04, backend-dev)
+//
+// The slice note above was written by the endpoints lane (TKT-188a) and is
+// left standing: what it says about THAT slice is still true. This addendum
+// records what changed on top of it, because a package contract that says
+// "no Temporal types here" becomes a lie the moment a sibling adds one.
+//
+// What landed, and where:
+//
+//   - saga.go ............ the creation-saga DOMAIN layer: `CreationArgs`
+//     (the only type that crosses a Temporal boundary), `SagaService` (one
+//     method per activity body), the `PaymentPort` / `BookingEventSink` /
+//     `SlotChecker` ports, the two pinned timeouts (Timer-A 15min, Timer-B
+//     48h), `ExpirePending` and `ExpireHold`.
+//   - saga_store.go ...... the `SagaStore` port (`Store` plus the slot
+//     operations) and the hermetic `MemoryStore` slot methods: the derived
+//     soft-lock conflict read and the single-winner reservation.
+//   - workflow.go ........ the ADR-007 §3.1 `BookingCreationWorkflow` ON
+//     TEMPORAL. So the "No Temporal types" omission above is now CLOSED,
+//     under the standing rule that timers build on Temporal until the
+//     Temporal-vs-NATS ruling lands (ADR-007:825, TKT-155d:74).
+//   - bun_store.go ....... the durable `BunStore` adapter, so the "No durable
+//     Store" omission above is now closed too — migrations 000028 (nullable
+//     `bookings.session_id`) and 000029 (`tenant.payment_events`) removed
+//     both blockers 188a named.
+//
+// What is STILL open, restated so this file keeps telling the truth:
+//
+//   - No money movement. `PaymentPort` is a port; nothing here charges or
+//     refunds against a provider. Timer-B REFUSES its transition when no
+//     port is wired rather than expiring a paid booking whose refund nobody
+//     issued.
+//   - No durable home for the deposit expectation. `payments` still has no
+//     migration, so `BunStore.ExpectedDeposit` returns `ErrDepositUnknown`
+//     unless a `DepositResolver` is injected: the A1 amount assertion is
+//     refused, never assumed.
+//   - No audit emission, and no fiber routes: both belong to the lanes the
+//     endpoints note above already names.
+//   - `payment_intent.payment_failed` still has no transition. What a failed
+//     payment does to a PENDING hold, and its interaction with Timer-A, is
+//     unbuilt.
+//
+// # The A2 position, restated for the args that now exist
+//
+// The endpoints slice's A2 obligation was "no plaintext PII struct is
+// available to put in a workflow history", which it discharged by pre-shaping
+// its payload types. That obligation now has teeth: `CreationArgs` is walked
+// by reflection against a PII denylist AND a field allowlist, so it carries
+// opaque references, a window, and an opaque client token only — and a
+// "just add the email" change fails the test rather than the review.
 package booking
