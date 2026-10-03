@@ -38,7 +38,16 @@ import { AuthModule } from './auth.module';
 const B64 = (s: string) => Buffer.from(s, 'utf8').toString('base64');
 
 const ATTEMPT_ID = Buffer.alloc(16, 7);
-const CREDENTIAL_RESPONSE = Buffer.from('cred-response-bytes');
+// Realistic OPAQUE credential_response size (320 bytes, the fixed
+// TripleDH-Ristretto255 ServerLogin response): deterministic bytes cycling
+// the full 0-255 range, so standard-base64 framing WOULD contain `+/=`
+// symbols — the fixture distinguishes alphabets, unlike short ASCII text
+// (TKT-161: the Serenity WASM `finishLogin` strict-decodes unpadded
+// base64url and throws on `+/=`; an ASCII fixture cannot catch a
+// framing flip back to standard base64).
+const CREDENTIAL_RESPONSE = Buffer.from(
+  Array.from({ length: 320 }, (_, i) => (i * 31 + 7) % 256),
+);
 const REGISTRATION_RESPONSE = Buffer.from('sentinel-registration-response');
 const ASSERTION = Buffer.from('sentinel-assertion-bytes');
 const CORE_JWT = Buffer.from('sentinel-core-jwt');
@@ -334,9 +343,18 @@ describe('Auth thin-proxy gateway slice', () => {
         { sub: 'user-1', credential_request: B64('proof-bytes') },
       );
       expect(code).toBe(200);
-      expect(body['attempt_id']).toBe(ATTEMPT_ID.toString('base64'));
+      expect(body['attempt_id']).toBe(ATTEMPT_ID.toString('base64url'));
       expect(body['credential_response']).toBe(
-        CREDENTIAL_RESPONSE.toString('base64'),
+        CREDENTIAL_RESPONSE.toString('base64url'),
+      );
+      // TKT-161: the wire value must be strict unpadded base64url — the
+      // Serenity WASM `client.finishLogin` throws
+      // `base64 decoding failed at "loginResponse"` on `+/=` (standard
+      // base64) or on `=` padding, surfacing as generic AUTH FAILED.
+      const wire = body['credential_response'] as string;
+      expect(wire).toMatch(/^[A-Za-z0-9\-_]+$/);
+      expect(Buffer.from(wire, 'base64url').equals(CREDENTIAL_RESPONSE)).toBe(
+        true,
       );
       // Forwarded RPC payload equals the decoded edge input, unchanged.
       const last = calls.startLogin[calls.startLogin.length - 1];
@@ -355,7 +373,7 @@ describe('Auth thin-proxy gateway slice', () => {
         },
       );
       expect(code).toBe(200);
-      expect(body['token']).toBe(CORE_JWT.toString('base64'));
+      expect(body['token']).toBe(CORE_JWT.toString('base64url'));
       expect(body['token_type']).toBe('Bearer');
       expect(body['expires_in']).toBe(3600);
       expect(body['subject']).toBe('user-123');
@@ -378,7 +396,7 @@ describe('Auth thin-proxy gateway slice', () => {
         { assertion: ASSERTION.toString('base64') },
       );
       expect(code).toBe(200);
-      expect(body['token']).toBe(CORE_JWT.toString('base64'));
+      expect(body['token']).toBe(CORE_JWT.toString('base64url'));
       expect(calls.exchange.length).toBe(before + 1);
       expect(
         calls.exchange[calls.exchange.length - 1]?.assertion.equals(ASSERTION),
@@ -393,7 +411,7 @@ describe('Auth thin-proxy gateway slice', () => {
         { token: presented.toString('base64') },
       );
       expect(code).toBe(200);
-      expect(body['token']).toBe(CORE_JWT.toString('base64'));
+      expect(body['token']).toBe(CORE_JWT.toString('base64url'));
       expect(calls.exchange.length).toBe(before + 1);
       expect(
         calls.exchange[calls.exchange.length - 1]?.assertion.equals(presented),

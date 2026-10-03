@@ -325,6 +325,69 @@ export class AuthProxyService {
     }
   }
 
+  /** Enroll step 1: `sub` + registration request → Signal `StartRegistration` (salt-serve). */
+  async enrollStart(
+    input: { sub: string; registrationRequest: Buffer },
+    ctx: AuthForwardContext,
+  ): Promise<{ registrationResponse: Buffer }> {
+    const started = Date.now();
+    this.logger.log(`enroll.start request_id=${ctx.requestId}`);
+    if (!this.signal) {
+      this.unavailable(
+        'enroll.start',
+        ctx,
+        'Signal OpaqueAuth backend unreachable (StartRegistration): gRPC client not wired',
+      );
+    }
+    try {
+      const out = await (this.signal as SignalAuthBackend).startRegistration(
+        input,
+        backendContext(ctx),
+      );
+      this.logger.log(
+        `enroll.start request_id=${ctx.requestId} outcome=ok ` +
+          `latency_ms=${Date.now() - started}`,
+      );
+      return out;
+    } catch (err) {
+      if (err instanceof BackendError) {
+        this.translate('enroll.start', ctx, err, Date.now() - started);
+      }
+      throw err;
+    }
+  }
+
+  /** Enroll step 2: `sub` + registration upload → Signal `FinishRegistration` (store record). */
+  async enrollFinish(
+    input: { sub: string; registrationUpload: Buffer },
+    ctx: AuthForwardContext,
+  ): Promise<void> {
+    const started = Date.now();
+    this.logger.log(`enroll.finish request_id=${ctx.requestId}`);
+    if (!this.signal) {
+      this.unavailable(
+        'enroll.finish',
+        ctx,
+        'Signal OpaqueAuth backend unreachable (FinishRegistration): gRPC client not wired',
+      );
+    }
+    try {
+      await (this.signal as SignalAuthBackend).finishRegistration(
+        input,
+        backendContext(ctx),
+      );
+      this.logger.log(
+        `enroll.finish request_id=${ctx.requestId} outcome=ok ` +
+          `latency_ms=${Date.now() - started}`,
+      );
+    } catch (err) {
+      if (err instanceof BackendError) {
+        this.translate('enroll.finish', ctx, err, Date.now() - started);
+      }
+      throw err;
+    }
+  }
+
   /** Core RevokeToken: mark a presented JWT as revoked in the Core denylist.
    *  Idempotent — revoking an already-revoked token is a no-op (returns
    *  revoked:true). The Gateway holds no JWT state; revocation is Core-owned.

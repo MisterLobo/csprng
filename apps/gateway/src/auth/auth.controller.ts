@@ -15,6 +15,7 @@ import {
   parseLoginBody,
   parseRefreshBody,
   parseValidateBody,
+  parseEnrollBody,
   toAuthEnvelope,
   type AuthErrorEnvelope,
 } from './dto';
@@ -51,10 +52,10 @@ export class AuthController {
     throw new HttpException(body, status);
   }
 
-  /** Core JWT bytes → edge JSON (base64 framing, payloads verbatim). */
+  /** Core JWT bytes → edge JSON (unpadded base64url framing, payloads verbatim). */
   private tokenBody(token: CoreToken): Record<string, unknown> {
     return {
-      token: token.token.toString('base64'),
+      token: token.token.toString('base64url'),
       token_type: token.tokenType,
       expires_in: token.expiresIn,
       subject: token.subject,
@@ -90,8 +91,8 @@ export class AuthController {
         ctx,
       );
       return {
-        attempt_id: out.attemptId.toString('base64'),
-        credential_response: out.credentialResponse.toString('base64'),
+        attempt_id: out.attemptId.toString('base64url'),
+        credential_response: out.credentialResponse.toString('base64url'),
       };
     }
     const token = await this.auth.loginFinish(
@@ -102,6 +103,46 @@ export class AuthController {
       ctx,
     );
     return this.tokenBody(token);
+  }
+
+  @Post('enroll')
+  @HttpCode(200)
+  async enroll(
+    @Body() body: unknown,
+    @Headers('x-request-id') requestIdHeader?: string,
+    @Headers('authorization') authorization?: string,
+  ): Promise<Record<string, unknown>> {
+    const requestId = requestIdHeader?.trim() || randomUUID();
+    const ctx = authContext(requestId, extractBearerToken(authorization));
+    const parsed = parseEnrollBody(body);
+    if ('failure' in parsed) {
+      this.fail(
+        parsed.failure.code,
+        parsed.failure.message,
+        requestId,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    if (parsed.input.kind === 'start') {
+      const out = await this.auth.enrollStart(
+        {
+          sub: parsed.input.sub,
+          registrationRequest: parsed.input.registrationRequest,
+        },
+        ctx,
+      );
+      return {
+        registration_response: out.registrationResponse.toString('base64url'),
+      };
+    }
+    await this.auth.enrollFinish(
+      {
+        sub: parsed.input.sub,
+        registrationUpload: parsed.input.registrationUpload,
+      },
+      ctx,
+    );
+    return { enrolled: true };
   }
 
   @Post('validate')
