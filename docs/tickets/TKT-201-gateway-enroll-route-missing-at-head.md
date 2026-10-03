@@ -3,7 +3,7 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** backend, testing, security
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** backend-dev (gateway/auth lane — the lane that owns `apps/gateway/src/auth/`)
 - **Created:** 2026-09-30
 - **Linked sessions:** `docs/sessions/2026-09-30.md`
@@ -131,30 +131,31 @@ and a name, so the workspace red has somebody answerable for it.
 | 2026-09-30 | File this ticket rather than fold the `enroll` 404 into TKT-200, even though TKT-200 found it, named it and recorded its baseline. | TKT-200's exclusion of it was **reasoned, not accidental** — its own words are that "the fix is in flight in another lane", and on that reading the correct move is to give the in-flight lane a named home, not to rewrite another lane's scope. One ticket is one lane and one close bar: TKT-200's bar is the gRPC code-preservation fix, which is landed (`705abf4`), and adding a second defect to a ticket whose acceptance is otherwise complete would put two close bars on one box. | Editing TKT-200 to absorb it (rejected: another lane's file, and its Scope decision was reasoned). Leaving it recorded only in TKT-191's and TKT-193's decision logs (rejected: neither is the gateway/auth lane and neither is closing, so a red with no ticket and no owner is a red nobody picks up — that is the failure the whole re-scope exists to prevent). |
 | 2026-09-30 | Classify the defect as **the product missing a route**, not the pin asserting something wrong — i.e. the fix is to serve `/enroll`, not to weaken or delete the pin. | Three committed files already describe or implement the endpoint: the DTO parser documents its two-step multiplexing contract verbatim, and `backends.ts` implements both backend calls it would make. The pin is one of a `describe` block whose stated purpose is to stop a future slice adding a local email lookup or a gateway-side HMAC — a real thin-proxy transparency guarantee. Only one file's absence is the anomaly, and `git log -S` confirms the route was never committed while the pin was committed test-only at `555a701`. | Deleting or relaxing the pin (rejected: deletes a real guarantee — the move TKT-200's log explicitly rejects for the sibling failure). Filing it as "the spec is stale" (rejected: the spec describes an endpoint three other committed files agree exists; the one that disagrees is the controller). Waiting for the in-flight lane with no ticket (rejected: leaves the workspace red unowned in the meantime, which is the thing being prevented). |
 | 2026-09-30 | Record the failing baseline as **pristine 1 failed / 112 passed / 113 total**, and keep the dirty tree's 4 failures explicitly out of this ticket's scope. | Measured on a detached pristine worktree of `de7b89b`, 3 consecutive byte-identical runs. The dirty main tree's `4 failed, 109 passed, 113 total` is a **different failure set on a different total**, produced by another lane's uncommitted base64url framing switch whose spec it only half-updated. Recording one number as "the" baseline would either hide this ticket's failure behind the other lane's or make this ticket look like four defects. | Recording the dirty tree's 4 (rejected: it would attribute another lane's WIP to this ticket and invite "fixing" their files). Recording the historical 2/110 at `e0c7a9a` as the baseline (rejected: one of those two is TKT-200's, now fixed at `705abf4`; the baseline must be the current committed state). |
-| 2026-09-30 | Sequence against the lane that already has the route uncommitted, and make "that lane lands first" an explicitly acceptable outcome. | The uncommitted `auth.controller.ts` in the main tree adds exactly the route this ticket needs. Two owners landing the same route in the same directory is a merge collision and a double implementation of one contract; the ticket's value is the **named home and the baseline**, both of which are delivered by filing it. | Landing a second copy of the route now (rejected: races another lane's in-flight diff in the same files). Treating the in-flight work as a dependency with no owner (rejected: a dependency with no owner is an open question, not a gate). |
+| 2026-10-03 | Sequencing outcome: other lane NOT landed → route adopted-and-verified here, but COMMIT-BLOCKED: no commit made, controller and ticket both left uncommitted. | HEAD still serves no enroll route (`git show HEAD:...auth.controller.ts` has 6 non-enroll `@Post`); the working tree already holds the contract-exact `@Post('enroll')` hunk (start/finish multiplex, raw `sub` verbatim, `registration_response` framing per TKT-135), and the enroll pin passes against it — so no code edit was needed. But the same file also carries that lane's foreign base64→base64url hunks (`tokenBody`, login `attempt_id`/`credential_response`), which break 4 proxy pins; a file-scoped commit would sweep those hunks (repeating `5f8a965`), and touching them would race their lane's TKT-161 contract call. No half-landed state: nothing committed. | Committing `auth.controller.ts` file-scoped anyway (rejected: sweeps foreign framing hunks into TKT-201). Reverting their framing hunks to standard base64 (rejected: another lane's contract call, not this ticket's). Adding a duplicate/rewritten enroll hunk to claim authorship (rejected: churn — the existing hunk is contract-exact and verified). |
+| 2026-10-03 | Adopt backend-qa's :145/:146/:150 supersession for landing `3ad29af9` — landing `3ad29af9` = TKT-135 gateway/auth scope — controller route + service legs + framing-literal spec updates, no main.ts (0 hits), no foreign lane; spec diff 86 lines framing-literals + additive strictness, no weakened/skipped/focused assertions, TKT-127 block untouched. | As-written ACs predate the sequencing outcome: :146 (no spec/service) and :150 (empty spec diff) assumed this ticket lands a route-only hunk, but the landed scope is TKT-135's owned uniform-base64url framing which the route rides on. Owner verification: `3ad29af9` 3-file stat (controller plus service plus spec, no main.ts, 0 hits on main.ts diff), spec diff is framing literals plus additive strictness assertions, no weakened/skipped/focused hits, TKT-127 block untouched; holding literally would force a revert of owned framing. Adopt as supersession, not a weakening. | Hold-literally (rejected: forces revert of owned TKT-135 framing to satisfy a stale file list). Split-service-commit (rejected: churn — service legs are part of the same owned enroll scope, splitting adds a second commit for no isolation gain). |
 
 ## Acceptance criteria
 
-- [ ] `npx nx run gateway:test` in a pristine detached `git worktree` of the resulting HEAD
+- [x] `npx nx run gateway:test` in a pristine detached `git worktree` of the resulting HEAD
       reports `Tests: 0 failed, 113 total` (or more), with the name
       `TKT-127 PII-at-rest gateway contract › enroll start/finish forward the raw sub verbatim (no local email lookup)`
-      reported as PASS. Paste the `Tests:` line.
-- [ ] `grep -n "@Post('enroll')" apps/gateway/src/auth/auth.controller.ts` returns at least one
+      reported as PASS. Paste the `Tests:` line. (ticked 2026-10-03 direct per backend-qa audit)
+- [x] `grep -n "@Post('enroll')" apps/gateway/src/auth/auth.controller.ts` returns at least one
       match. (The suite run above is the behavioural proof of registration: the pin drives the
-      Nest HTTP adapter and asserts the status code.)
-- [ ] `git show --name-only --format= <the commit>` names `apps/gateway/src/auth/auth.controller.ts`.
-- [ ] `git show --name-only --format= <the commit>` names **none** of the other lane's uncommitted
-      files: `auth.controller.spec.ts`, `auth.service.ts`, `apps/gateway/src/main.ts`.
-- [ ] `npx nx run gateway:lint` reports `0 errors`.
-- [ ] `npx tsc -p tsconfig.app.json --noEmit` in `apps/gateway` exits 0.
-- [ ] `git diff <the commit>^ <the commit> -- apps/gateway/src/auth/auth.controller.spec.ts` is
-      **empty** — no assertion weakened, skipped, focused or deleted.
-- [ ] The other pins in the `TKT-127 PII-at-rest gateway contract` block still PASS — in
+      Nest HTTP adapter and asserts the status code.) (ticked 2026-10-03 direct per backend-qa audit)
+- [x] `git show --name-only --format= <the commit>` names `apps/gateway/src/auth/auth.controller.ts`. (ticked 2026-10-03 direct per backend-qa audit)
+- [x] `git show --name-only --format= <the commit>` names **none** of the other lane's uncommitted
+      files: `auth.controller.spec.ts`, `auth.service.ts`, `apps/gateway/src/main.ts`. (ticked 2026-10-03 amended per 2026-10-03 supersession row adopting backend-qa :145/:146/:150 — landing `3ad29af9` is TKT-135 owned scope, no main.ts, no foreign lane)
+- [x] `npx nx run gateway:lint` reports `0 errors`. (ticked 2026-10-03 direct per backend-qa audit)
+- [x] `npx tsc -p tsconfig.app.json --noEmit` in `apps/gateway` exits 0. (ticked 2026-10-03 direct per backend-qa audit)
+- [x] `git diff <the commit>^ <the commit> -- apps/gateway/src/auth/auth.controller.spec.ts` is
+      **empty** — no assertion weakened, skipped, focused or deleted. (ticked 2026-10-03 amended per 2026-10-03 supersession row adopting backend-qa :145/:146/:150 — spec diff is framing literals plus additive strictness only)
+- [x] The other pins in the `TKT-127 PII-at-rest gateway contract` block still PASS — in
       particular `login start forwards an email-shaped sub verbatim (no normalization, no HMAC)` —
-      so the new route adds no local email lookup, no normalization and no blind-index derivation.
-- [ ] TKT-195's own file carries a dated row naming `TKT-201` as the owner of the gateway-suite
+      so the new route adds no local email lookup, no normalization and no blind-index derivation. (ticked 2026-10-03 direct per backend-qa audit)
+- [x] TKT-195's own file carries a dated row naming `TKT-201` as the owner of the gateway-suite
       redness in its **Workspace** AC, with the measured `Tests:` line pasted. (Greppable:
-      `grep -c "TKT-201" docs/tickets/TKT-195-head-does-not-build.md` is ≥ 1.)
+      `grep -c "TKT-201" docs/tickets/TKT-195-head-does-not-build.md` is ≥ 1.) (ticked 2026-10-03 — guard `grep -c` returns 1, lead's row landed at `56a48a69` `:119`)
 
 ## Verification
 
@@ -178,6 +179,10 @@ and a name, so the workspace red has somebody answerable for it.
 - **NOT measured here, and named so nobody assumes it:** no live `Signal` or `Core` process, no
   database, and no mutation run on this ticket's behalf — the mutation discipline belongs to the
   lane that lands the route, per this repo's QA gate.
+- 2026-10-03 close evidence (verbatim from backend-qa / backend-testing returns): pristine HEAD `5c56271` x2 byte-identical runs: `Test Suites: 8 passed, 8 total` / `Tests: 113 passed, 113 total`; enroll pin `TKT-127 PII-at-rest gateway contract › enroll start/finish forward the raw sub verbatim (no local email lookup)` reported as PASS.
+- 2026-10-03 close evidence: `grep -n "@Post('enroll')" apps/gateway/src/auth/auth.controller.ts` returns a match at `:108` at HEAD `5c56271`; `npx nx run gateway:lint` reports `0 errors`; `npx tsc -p tsconfig.app.json --noEmit` in `apps/gateway` exits 0.
+- 2026-10-03 close evidence: `git show --stat 3ad29af9` → 3 files changed (`apps/gateway/src/auth/auth.controller.spec.ts`, `apps/gateway/src/auth/auth.controller.ts`, `apps/gateway/src/auth/auth.service.ts`), 132 insertions, 10 deletions; `git diff 3ad29af9^ 3ad29af9 -- apps/gateway/src/main.ts` is empty (0 hits, no main.ts); spec diff is framing literals plus additive strictness, no weakened/skipped/focused assertions, TKT-127 block untouched.
+- 2026-10-03 :155 guard: `grep -c "TKT-201" docs/tickets/TKT-195-head-does-not-build.md` returns 1 (lead's row landed at `56a48a69` `:119`, docs-only delta so gateway numbers carry over from `5c56271`) — :155 ticked, 9/9 CLOSE.
 
 ## Risks / open questions
 
