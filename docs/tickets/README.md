@@ -229,9 +229,9 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-186](TKT-186-sign-kid-revocation-anchor-guard.md)   | `sign_kid` revocation + anchor schema-test guard                               | feature  | security, backend                | draft       | — |
 | [TKT-187](TKT-187-recording-crossdoc-optionb.md)         | Recording cross-doc contradictions + Option B decision                         | docs     | architecture, security, docs     | draft       | — |
 | [TKT-188](TKT-188-booking-crud-saga.md)                  | Booking CRUD + Temporal saga (plaintext Phase-0 flow)                          | feature  | backend                          | draft       | — |
-| [TKT-188a](TKT-188a-endpoints-crud.md)                | Booking CRUD endpoints (plaintext, A3 authZ)                                   | feature  | backend                          | open        | P2 |
-| [TKT-188b](TKT-188b-creation-saga-timers.md)          | Booking creation saga + expiry timers                                          | feature  | backend                          | open        | P2 |
-| [TKT-188c](TKT-188c-confirm-cancel-expiry.md)         | Booking confirm / cancel / expiry transitions                                  | feature  | backend                          | open        | P3 |
+| [TKT-188a](TKT-188a-endpoints-crud.md)                | Booking CRUD endpoints (plaintext, A3 authZ)                                   | feature  | backend                          | done        | P2 |
+| [TKT-188b](TKT-188b-creation-saga-timers.md)          | Booking creation saga + expiry timers                                          | feature  | backend                          | done        | P2 |
+| [TKT-188c](TKT-188c-confirm-cancel-expiry.md)         | Booking confirm / cancel / expiry transitions                                  | feature  | backend                          | done        | P3 |
 | [TKT-188d](TKT-188d-adversarial-authz-hardening.md)   | Booking adversarial + authZ hardening                                          | feature  | backend                          | open        | P3 |
 | [TKT-189](TKT-189-account-device-continuity.md)          | Account & device continuity (any-device login, device mgmt, E2EE portability)  | research | auth, security, architecture     | draft       | — |
 | [TKT-190](TKT-190-restore-bootstrap-sessions.md)         | Restore `public.bootstrap_sessions` (model registration + uncommitted 000008)  | bugfix   | database, backend, security      | done        | — |
