@@ -255,4 +255,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-208b](TKT-208b-party-row-linkage-schema.md)         | Party-row linkage schema (minimal scope, no PII columns)                       | feature  | database, backend, security      | draft       | P3 |
 | [TKT-208c](TKT-208c-party-row-enrollment-writer.md)      | Party-row enrollment writer (both parties, same transaction)                    | feature  | backend, database, security      | draft       | P3 |
 | [TKT-208d](TKT-208d-party-row-docs-reconciliation.md)    | Party-row docs reconciliation (no schema, no writer)                           | docs     | docs, architecture, security     | draft       | P7 |
-| [TKT-209](TKT-209-ticket-priority-level.md)              | Ticket priority levels (P0–P10) + 200-and-up backfill                          | patch    | process, docs                    | in-progress | P7 |
+| [TKT-209](TKT-209-ticket-priority-level.md)              | Ticket priority levels (P0–P10) + 200-and-up backfill                          | patch    | process, docs                    | done        | P7 |
