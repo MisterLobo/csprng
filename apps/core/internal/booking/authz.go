@@ -132,6 +132,7 @@ const (
 	ActionTransitionDenied = "booking.transition.denied"
 	ActionReadDenied       = "booking.read.denied"
 	ActionCreateDenied     = "booking.create.denied"
+	ActionCancelDenied     = "booking.cancel.denied"
 )
 
 // ResourceType is the denial correlator for a booking row.
@@ -357,6 +358,65 @@ func AuthorizeProviderTransition(c Caller, r Record, action string) Decision {
 			"only the owning provider may perform this transition", eventAction, resourceID)
 	}
 	_ = action // the reason site carries it; the decision does not vary
+	return allow(false)
+}
+
+// AuthorizeCancel enforces the cancellation cells of ADR-007 A3.
+//
+// §2.3 gives the cancellation edges distinct owners by origin state:
+//
+//   - `PENDING → CANCELLED` — "Consumer explicitly cancels before payment".
+//     The owner is the booking's CONSUMER.
+//   - `HELD → CANCELLED` (TKT-188c; the §2.3 gap is recorded in that
+//     ticket's Decision log) — a consumer cancelling a paid hold. Same
+//     owner.
+//
+// So the cell is: consumer role, the caller's OWN server-derived consumer id
+// equals the row's, and the caller's tenant scope equals the row's. What it
+// deliberately does NOT grant:
+//
+//   - the PROVIDER: their paths out of HELD are confirm and reject, which
+//     are different edges with different actors, different events, and
+//     (for reject) the same money effect under a different trigger. Letting
+//     a provider "cancel" would be a second spelling of reject with a
+//     different audit story.
+//   - org:admin and platform:admin: §2.3 grants neither a transition, and
+//     platform:admin has no break-glass on a tenant row (ADR-004, the rule
+//     AuthorizeCreate already applies).
+//   - a hybrid caller carrying both a consumer and a provider identity: the
+//     matrix does not define that reading, so it is denied rather than
+//     guessed — the same call AuthorizeCreate makes.
+func AuthorizeCancel(c Caller, r Record) Decision {
+	action := ActionCancelDenied
+	resourceID := r.ID
+	if d, done := baseDeny(c, action, resourceID); done {
+		return d
+	}
+	if c.Kid != r.Kid {
+		return deny(c, CodeForbiddenCrossTenant, "cross-tenant",
+			"booking is not in the caller's tenant", action, resourceID)
+	}
+	if c.Role != RoleConsumer {
+		// The comment in AuthorizeProviderTransition says the consumer's
+		// cancellation "is not this slice's surface"; since TKT-188c it is,
+		// and this branch is now the mirror image of that one — the two
+		// cells are disjoint by construction, which is what makes "who may
+		// confirm" and "who may cancel" two questions rather than one.
+		return deny(c, CodeForbiddenRole, "role-denied",
+			"only the owning consumer may cancel this booking", action, resourceID)
+	}
+	if c.ProviderID != "" {
+		return deny(c, CodeForbiddenRole, "role-denied",
+			"only the owning consumer may cancel this booking", action, resourceID)
+	}
+	if c.ConsumerID == "" {
+		return deny(c, CodeForbiddenRole, "actor-unattributable",
+			"an attributable consumer is required", action, resourceID)
+	}
+	if c.ConsumerID != r.ConsumerID {
+		return deny(c, CodeForbiddenNotOwningParty, "not-owning-party",
+			"booking is not the caller's own", action, resourceID)
+	}
 	return allow(false)
 }
 

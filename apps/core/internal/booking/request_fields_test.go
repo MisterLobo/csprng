@@ -34,10 +34,18 @@ var forbiddenAuthorityFields = []string{
 // requestTypes are the untrusted inputs of this package. Record, View,
 // Transition and Decision are deliberately NOT in this list: they are
 // server-shaped values the store and the service produce, not requests.
+//
+// CancelInput joined this list with TKT-188c. It is the type A3's
+// "`cancelledBy` is server-derived, never client-supplied" rule is most
+// likely to be violated by, which is exactly why it is enumerated here:
+// `Record` carries a CancelReason because a stored reason CLASS exists, and
+// the only thing standing between that and a client-supplied `cancelledBy`
+// is the emptiness of this request type.
 var requestTypes = []any{
 	CreateInput{},
 	ConfirmInput{},
 	RejectInput{},
+	CancelInput{},
 	PaymentSignal{},
 }
 
@@ -66,15 +74,53 @@ func TestForbiddenRequestFields(t *testing.T) {
 	}
 }
 
-// The two provider transitions take an EMPTY request on purpose: a
-// confirm/reject names the booking and nothing else. This is the test
-// that makes adding a field to them a deliberate, visible act.
+// The three transition requests take an EMPTY request on purpose: a
+// confirm / reject / cancel names the booking and nothing else. This is the
+// test that makes adding a field to them a deliberate, visible act.
+//
+// The cancel case is the load-bearing one (A3): a request that carried a
+// reason, a note, or an actor would be a client-supplied `cancelledBy` with
+// one extra field, and the reason this type exists empty is that no such
+// field can be added without this test failing.
 func TestTransitionRequestsAreEmpty(t *testing.T) {
-	for _, req := range []any{ConfirmInput{}, RejectInput{}} {
+	for _, req := range []any{ConfirmInput{}, RejectInput{}, CancelInput{}} {
 		rt := reflect.TypeOf(req)
 		if rt.NumField() != 0 {
 			t.Errorf("%s has %d fields, want 0 (the booking is the whole request)", rt.Name(), rt.NumField())
 		}
+	}
+}
+
+// The server-derived cancellation reason is a CLASS from a closed set, and
+// this is the structural half of that: the Transition field the cancel path
+// fills is the only place a reason can enter the booking row, and the value
+// that lands there is checked against the closed vocabulary before the write.
+func TestCancelReasonIsAClosedClassNotProse(t *testing.T) {
+	if len(cancelReasons) == 0 {
+		t.Fatal("the cancellation reason vocabulary is empty")
+	}
+	for _, reason := range cancelReasons {
+		if ValidCancelReason(reason) != true {
+			t.Errorf("%q is listed but ValidCancelReason refuses it", reason)
+		}
+		// A code is lower-case, hyphenated, and carries no separator that
+		// could smuggle prose into a text column.
+		if reason != strings.ToLower(reason) {
+			t.Errorf("reason %q is not lower-case", reason)
+		}
+		if strings.ContainsAny(reason, " \t\n:@") {
+			t.Errorf("reason %q could carry prose or an identity", reason)
+		}
+	}
+	// The stored column is not free text: Record.CancelReason is filled only
+	// through Transition.CancelReason, which the domain validates.
+	rt := reflect.TypeOf(Transition{})
+	field, ok := rt.FieldByName("CancelReason")
+	if !ok {
+		t.Fatal("Transition lost its CancelReason field")
+	}
+	if field.Type.Kind() != reflect.String {
+		t.Errorf("Transition.CancelReason is %s, want a string code", field.Type.Kind())
 	}
 }
 
