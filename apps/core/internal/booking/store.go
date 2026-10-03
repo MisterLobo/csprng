@@ -83,6 +83,12 @@ type Record struct {
 // and the store reports ErrIllegalTransition. Expected-state changes are
 // what make a double-apply impossible without a lock: the loser of any
 // race reads a row that is no longer in From.
+//
+// EXPECTED-STATE IS NOT SUFFICIENT, and every implementation of this method
+// MUST also apply CheckTransitionLegality. An expected-state write happily
+// performs `EXPIRED → CONFIRMED` on an EXPIRED row — the expected state
+// matches — so terminal stability needs its own check, inside the write,
+// where a caller cannot route around it.
 type Transition struct {
 	From Status
 	To   Status
@@ -94,7 +100,22 @@ type Transition struct {
 	// the payment-port-driven one. There is no request field that can set
 	// it — the service fills it from the authenticated Caller, and the
 	// payment seam leaves it empty because its actor is not a tenant user.
+	//
+	// It is the only place `cancelledBy` lands: there is no
+	// bookings.cancelled_by column and this slice invents none (parent
+	// S1 (e)), so the server-derived canceller reaches the transition
+	// history and the audit actor, while CancelReason carries only the
+	// stable class code.
 	Actor string
+	// CancelReason is the SERVER-DERIVED reason class for a cancellation
+	// (`To == StatusCancelled`), written to the existing
+	// bookings.cancel_reason column and ignored for every other target.
+	//
+	// It is a code from this package's closed vocabulary (see
+	// ValidCancelReason), never caller prose: a free-text reason column is
+	// a PII and log-injection surface, and nothing in this package needs
+	// prose to make the refund decision — the ORIGIN state does.
+	CancelReason string
 }
 
 // Store is the booking persistence seam.
@@ -132,6 +153,11 @@ type Store interface {
 	// Transition moves a row from t.From to t.To, stamping t.At. It
 	// returns ErrIllegalTransition (with the current row) when the row
 	// is not in t.From, and ErrNotFound when it is absent.
+	//
+	// IMPLEMENTATIONS MUST call CheckTransitionLegality(t.From, t.To)
+	// BEFORE any read or write: an expected-state comparison alone permits
+	// a transition out of a terminal state, and terminal stability is a
+	// property of the row, not of which caller happened to ask.
 	Transition(ctx context.Context, kid, bookingID string, t Transition) (Record, error)
 
 	// ExpectedDeposit returns the amount and currency a verified
@@ -417,9 +443,17 @@ func (s *MemoryStore) Get(_ context.Context, kid, bookingID string) (Record, err
 // Transition implements Store. The whole compare-and-set runs under one
 // lock: read current, compare to From, write To, stamp the timestamp,
 // append history. There is no window between the compare and the write.
+//
+// CheckTransitionLegality runs FIRST, before the lock is taken, because it
+// needs no state: a terminal row must refuse an outgoing edge even when the
+// expected state matches, and refusing before the read means a caller cannot
+// even observe the row through a transition attempt.
 func (s *MemoryStore) Transition(_ context.Context, kid, bookingID string, t Transition) (Record, error) {
 	if s == nil {
 		return Record{}, ErrNotFound
+	}
+	if err := CheckTransitionLegality(t.From, t.To); err != nil {
+		return Record{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -441,6 +475,9 @@ func (s *MemoryStore) Transition(_ context.Context, kid, bookingID string, t Tra
 	case StatusCancelled:
 		at := t.At
 		rec.CancelledAt = &at
+		if t.CancelReason != "" {
+			rec.CancelReason = t.CancelReason
+		}
 	}
 	s.rows[bookingID] = rec
 	s.history = append(s.history, HistoryEntry{

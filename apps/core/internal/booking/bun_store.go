@@ -190,11 +190,18 @@ LIMIT 1`
 	// Timestamp columns follow the target state (confirmed_at for
 	// CONFIRMED, cancelled_at for CANCELLED), matching the MemoryStore and
 	// the existing columns.
+	//
+	// `cancel_reason` is written the same guarded way: the existing column
+	// carries a server-derived reason CLASS (never caller prose), and it is
+	// only touched for a cancellation. The two boolean arms keep the
+	// statement's placeholder count stable and keep every other target
+	// state from clearing the column.
 	updateStatusQuery = `
 UPDATE bookings
 SET status = ?,
     confirmed_at = CASE WHEN ? THEN ? ELSE confirmed_at END,
-    cancelled_at = CASE WHEN ? THEN ? ELSE cancelled_at END
+    cancelled_at = CASE WHEN ? THEN ? ELSE cancelled_at END,
+    cancel_reason = CASE WHEN ? THEN ? ELSE cancel_reason END
 WHERE id = ? AND status = ?
 RETURNING id, status`
 
@@ -515,7 +522,15 @@ func nullableText(value string) any {
 // refusal — OR the row is absent. Those are distinguished by re-reading, so
 // the caller gets ErrIllegalTransition (with the current row) versus
 // ErrNotFound, exactly as the port documents.
+//
+// CheckTransitionLegality runs BEFORE the transaction, which is the point:
+// an expected-state UPDATE would happily move a terminal row (its WHERE
+// clause matches), so the terminal refusal has to be a separate check that
+// no caller can skip by reaching this method directly.
 func (s *BunStore) Transition(ctx context.Context, kid, bookingID string, t Transition) (Record, error) {
+	if err := CheckTransitionLegality(t.From, t.To); err != nil {
+		return Record{}, mapStoreError(err)
+	}
 	key, err := parseEntityKey(bookingID)
 	if err != nil {
 		return Record{}, ErrNotFound
@@ -542,6 +557,7 @@ func (s *BunStore) Transition(ctx context.Context, kid, bookingID string, t Tran
 		scanErr := tx.NewRaw(
 			updateStatusQuery,
 			toStored, stampsConfirmed, t.At.UTC(), stampsCancelled, t.At.UTC(),
+			stampsCancelled, nullableText(t.CancelReason),
 			key, fromStored,
 		).Scan(ctx, &got)
 		if scanErr == nil {

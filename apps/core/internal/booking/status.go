@@ -65,16 +65,73 @@ func (s Status) String() string { return string(s) }
 //
 // Terminal states are also the states that emit ZERO audit calls from
 // the engine's own bookkeeping: a terminal row records no further
-// transition event, because there is no further transition. This slice
-// makes no audit call at all (see doc.go), so the rule it owes 188d is
-// narrower and stronger: a transition whose target is terminal must not
-// be able to acquire an audit emission by any path added later.
+// transition event, because there is no further transition. The endpoints
+// lane made no audit call at all (see doc.go), which left the rule owed to
+// the terminal lane stated as "a transition whose TARGET is terminal must
+// not be able to acquire an audit emission". That was the wrong end of the
+// edge, and TKT-188c corrects it: the silence belongs to the SOURCE. A
+// transition INTO a terminal state is a real transition with a real emitter
+// row in TKT-143's matrix (`PENDING → EXPIRED` is `booking.expired`), while
+// a transition OUT of one has no row to emit into at all — which is why
+// CheckTransitionLegality refuses the source before any sink is reached.
 func (s Status) IsTerminal() bool {
 	switch s {
 	case StatusExpired, StatusCancelled, StatusReleased, StatusCompleted:
 		return true
 	}
 	return false
+}
+
+// CheckTransitionLegality validates a (from, to) pair against the three
+// rules that hold for EVERY ADR-007 §2.3 edge, and it is the structural
+// half of terminal-state stability (TKT-188c AC3).
+//
+// The expected-state write (Store.Transition) is NOT sufficient on its own:
+// it refuses a transition whose From does not match the row, which makes a
+// double-apply impossible — but it happily performs `EXPIRED → CONFIRMED` on
+// an EXPIRED row, because the expected state DOES match. The terminal
+// property therefore needs its own check, and it needs it in EVERY
+// implementation of the write, not only in the caller: a guard that lives in
+// one caller is a guard a second caller can route around.
+//
+// The three rules:
+//
+//  1. BOTH ENDS ARE CANONICAL. A state outside the closed vocabulary is
+//     refused rather than written, in either direction. This is the same
+//     rule CanonicalStatus applies to a stored value, applied to a
+//     requested one.
+//  2. NOT A SELF-TRANSITION. `HELD → HELD` is not a transition; a retry
+//     that believes it is one is reporting success for a write that did
+//     nothing, which is how a double-apply hides.
+//  3. THE SOURCE IS NOT TERMINAL. §2.3's four terminal rows carry no
+//     outgoing edge, TKT-143's emitter matrix lists them as no-emit rows,
+//     and TKT-141 S4-6 pins "terminal states emit zero" audit calls. A
+//     booking that reached a terminal state is final.
+//
+// WHAT IT DELIBERATELY DOES NOT DO: it does not enumerate the legal EDGES.
+// The remaining pair legality (is `HELD → CANCELLED` a thing?) belongs to
+// §2.3's table, which the ADR lane owns; this function only enforces the
+// rules that are true of every row of it. NO_SHOW is therefore NOT refused
+// here — §2.3 gives it an outgoing `NO_SHOW → CANCELLED` edge, and a guard
+// that treated "not one of the states this package writes" as terminal would
+// forbid a legal transition.
+//
+// Every refusal wraps ErrIllegalTransition, so a caller that maps store
+// errors to wire codes needs no new case: the domain layer answers 409.
+func CheckTransitionLegality(from, to Status) error {
+	if !from.IsValid() {
+		return fmt.Errorf("%w: source state %q is not in the canonical vocabulary", ErrIllegalTransition, string(from))
+	}
+	if !to.IsValid() {
+		return fmt.Errorf("%w: target state %q is not in the canonical vocabulary", ErrIllegalTransition, string(to))
+	}
+	if from == to {
+		return fmt.Errorf("%w: %s to %s is not a transition", ErrIllegalTransition, from, to)
+	}
+	if from.IsTerminal() {
+		return fmt.Errorf("%w: %s is terminal and has no outgoing transition", ErrIllegalTransition, from)
+	}
+	return nil
 }
 
 // OccupiesSlot reports whether a booking in state s still claims the
