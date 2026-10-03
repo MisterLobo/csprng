@@ -260,3 +260,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-208c](TKT-208c-party-row-enrollment-writer.md)      | Party-row enrollment writer (both parties, same transaction)                    | feature  | backend, database, security      | draft       | P3 |
 | [TKT-208d](TKT-208d-party-row-docs-reconciliation.md)    | Party-row docs reconciliation (no schema, no writer)                           | docs     | docs, architecture, security     | draft       | P7 |
 | [TKT-209](TKT-209-ticket-priority-level.md)              | Ticket priority levels (P0–P10) + 200-and-up backfill                          | patch    | process, docs                    | done        | P7 |
+| [TKT-210](TKT-210-burst-enforcement-hardening.md)      | Burst enforcement hardening — production burst turn-on (nil → live)            | feature  | backend, security                | draft       | P4 |
