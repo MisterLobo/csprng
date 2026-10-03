@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P2
 - **Tags:** backend
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-dev
 - **Created:** 2026-10-03
 - **Linked sessions:** `docs/sessions/2026-10-03.md`
@@ -39,6 +39,7 @@ Child of `docs/tickets/TKT-188-booking-crud-saga.md` (parent Goal/Scope/Prerequi
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-10-03 | Two separately-tested timers (Timer-A release-only vs Timer-B full-refund) inside one creation-saga slice | The parent cure split the collapsed expiry timer because one shared path coupled no-refund and full-refund money effects; separate timers make release-vs-refund independently provable while sharing the creation workflow | One shared expiry path (rejected: couples two different money effects behind one test) |
 | 2026-10-03 | Provisional priority P2 (`verify`; product DRI ratifies via append-only re-level row) | Orphan holds and missing/double refunds are P2-band data-integrity risks (lost/frozen slots and funds) and this slice owns both compensations; engine critical-path evidence: blocks TKT-141 S4 close + TKT-150 AC1/V5 + TKT-125 Phase 0 | P3 enabling-work (rejected: understates the stuck-slot and stuck-funds integrity risk while timers are unproven) |
+| 2026-10-03 | Promote draft→open on Wave-4 GREEN premise (QA-GREEN + ARCH-GREEN + SEC-GREEN on parent TKT-188 cure, recorded 2026-10-03 in docs/sessions/2026-10-03.md) | Parent cure completed and Wave-4 re-review returned all-GREEN, so the premise blocking this child lane is cleared; cited as premise, not re-audited | Stay draft (rejected: Wave-4 GREEN already clears the promotion basis, holding draft would stall the unblocked lane) |
 
 ## Acceptance criteria
 
