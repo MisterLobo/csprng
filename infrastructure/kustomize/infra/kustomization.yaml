@@ -14,6 +14,8 @@ resources:
   - namespace.yaml
   - percona/deployment.yaml
   - percona/service.yaml
+  # Ephemeral RLS venue — throwaway postgres on emptyDir, reset by pod recreate.
+  - pgtest/pgtest.yaml
   - valkey/valkey.yaml
   - nats/nats.yaml
   - openbao/openbao.yaml
@@ -30,6 +32,12 @@ configMapGenerator:
   - name: postgres-role-init
     files:
       - percona/role-init.sql
+  # Ephemeral venue role declaration — same mechanism, separate cluster role.
+  # Declares `csprngtest_app` (NOSUPERUSER NOBYPASSRLS) + the `csprngtest`
+  # database it owns, so a fresh pgtest pod self-qualifies as an RLS venue.
+  - name: pgtest-role-init
+    files:
+      - pgtest/role-init.sql
 
 # TKT-040: `labels` with includeSelectors:false (NOT commonLabels) — the
 # environment marker stays on pods/services for consistency but is kept OUT

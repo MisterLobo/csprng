@@ -1,0 +1,139 @@
+# Ephemeral RLS venue — a throwaway PostgreSQL for isolation testing.
+#
+# WHY THIS EXISTS: the RLS suite (apps/core/internal/db/rls_integration_test.go)
+# refuses to certify isolation unless the connecting role is NOSUPERUSER and
+# NOBYPASSRLS, and it refuses to read a venue whose migration ledger does not
+# match the committed chain. The shared cluster postgres satisfies neither
+# cleanly: it is reachable only as a superuser, and its ledger drifts whenever
+# the working tree carries an uncommitted migration. That combination forced
+# every measurement to hand-provision a scratch database — which is how the
+# cluster accumulated orphan venues.
+#
+# This resource is the reset button. Its data is an emptyDir, so:
+#   - NO PVC (the Tiltfile's storage rule forbids one in the Tilt-managed set),
+#   - pod recreate => fresh PGDATA => initdb re-runs => role + database
+#     re-declared from pgtest/role-init.sql, so every restart is a clean venue,
+#   - "Restart" in the Tilt UI is therefore a genuine reset, with no cleanup
+#     step and no residue to reap.
+#
+# NOT the durable cluster database: that one keeps its PVC (TKT-071) and its TLS
+# certs. This one is deliberately plain — dev-only, throwaway, no TLS.
+#
+# Image parity is deliberate: same percona-distribution-postgresql:18.4-1 as the
+# durable cluster, so pg_tde and the engine build match what tests are asserting
+# against. Do not "simplify" this to a vanilla postgres image.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pgtest
+  namespace: csprng
+  labels:
+    environment: dev
+    app: pgtest
+    # Marks this as the disposable venue, so tooling and humans can tell it
+    # apart from the durable cluster at a glance.
+    csprng.io/ephemeral: 'true'
+spec:
+  # Recreate, not RollingUpdate: a surge would start a second postgres against
+  # the same emptyDir, and two postmasters on one PGDATA is a CrashLoop. The
+  # durable cluster takes the same strategy for the same class of reason.
+  strategy:
+    type: Recreate
+  replicas: 1
+  selector:
+    matchLabels:
+      app: pgtest
+  template:
+    metadata:
+      labels:
+        app: pgtest
+        runtime: infra
+        csprng.io/ephemeral: 'true'
+    spec:
+      containers:
+        - name: postgres
+          image: docker.io/percona/percona-distribution-postgresql:18.4-1
+          ports:
+            - containerPort: 5432
+              name: postgres
+          env:
+            # PGDATA is a SUBDIRECTORY of the mount, never the mount root —
+            # same constraint the durable cluster records (TKT-085): the image
+            # defaults elsewhere, and a wrong PGDATA silently re-runs initdb.
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+            # Bootstrap superuser. Retained for ops, NEVER used by the RLS suite —
+            # superusers bypass RLS unconditionally, so connecting as `pgtest`
+            # would make every isolation assertion vacuous. The suite connects as
+            # `csprngtest_app`, declared in pgtest/role-init.sql.
+            - name: POSTGRES_USER
+              value: 'pgtest'
+            - name: POSTGRES_PASSWORD
+              value: 'csprng-dev'
+            - name: POSTGRES_DB
+              value: 'postgres'
+          # pg_tde is enabled in the image and the durable cluster preloads it;
+          # matching that keeps engine behaviour identical between the two.
+          args:
+            - '-c'
+            - 'shared_preload_libraries=pg_tde'
+            - '-c'
+            - 'pg_tde.on=1'
+          volumeMounts:
+            - name: pgtest-data
+              mountPath: /var/lib/postgresql/data
+            - name: pgtest-role-init
+              mountPath: /docker-entrypoint-initdb.d/10-venue-role.sql
+              subPath: role-init.sql
+          # pg_isready, not a TCP probe: the port accepts connections before
+          # postgres is ready to serve them, and a premature "ready" lets a
+          # suite connect to a database still running initdb.
+          readinessProbe:
+            exec:
+              command:
+                - pg_isready
+                - '-U'
+                - 'pgtest'
+                - '-q'
+            initialDelaySeconds: 5
+            periodSeconds: 3
+          livenessProbe:
+            exec:
+              command:
+                - pg_isready
+                - '-U'
+                - 'pgtest'
+                - '-q'
+            initialDelaySeconds: 30
+            periodSeconds: 15
+      volumes:
+        # THE reset mechanism. emptyDir is pod-scoped: it is created empty with
+        # the pod and destroyed with it, so no PVC, no reclaim policy, and no
+        # way for stale rows or a stale ledger to survive into the next run.
+        - name: pgtest-data
+          emptyDir: {}
+        - name: pgtest-role-init
+          configMap:
+            name: pgtest-role-init
+---
+# ClusterIP Service — stable in-cluster DNS for anything running inside the
+# cluster: postgres.csprng.svc.cluster.local for the durable instance,
+# pgtest.csprng.svc.cluster.local for this one.
+apiVersion: v1
+kind: Service
+metadata:
+  name: pgtest
+  namespace: csprng
+  labels:
+    environment: dev
+    app: pgtest
+    csprng.io/ephemeral: 'true'
+spec:
+  type: ClusterIP
+  ports:
+    - port: 5432
+      targetPort: 5432
+      protocol: TCP
+      name: postgres
+  selector:
+    app: pgtest
