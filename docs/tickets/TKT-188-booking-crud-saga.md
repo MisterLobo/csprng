@@ -2,10 +2,19 @@
 
 - **Type:** feature
 - **Tags:** backend
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-lead
 - **Created:** 2026-09-26
-- **Depends on:** TKT-153 (query hardening build, in-progress unmerged — slot availability source), TKT-154 (done — PK convergence + `model≡SQL` gate), `docs/adr/ADR-007-booking-scheduling-engine.md` (accepted — §2 state machine, §3 Temporal workflows; this ticket implements, never redesigns)
+- **Depends on:** TKT-153 (query hardening build, in-progress unmerged — slot availability source; `docs/tickets/TKT-153-query-hardening-build.md:5`), TKT-154 (done — PK convergence + `model≡SQL` gate; `docs/tickets/TKT-154-pk-sweep-execution.md:5`), `docs/adr/ADR-007-booking-scheduling-engine.md` (accepted — §2 state machine, §3 Temporal workflows; **plus its accepted 2026-09-22 audit appendix A1–A7 at `ADR-007:767-820`**, accepted four days before this ticket was cut 2026-09-26 and already cited by 12 sibling tickets — verified set: TKT-142, 143, 145, 146, 149, 150, 152, 155c, 156a, 156b, 157, 177. The appendix is NOT optional background: two of its items CONTRADICT the Scope bullets below — see the two CONFLICT bullets. This ticket implements, never redesigns)
+- **Blocks (reverse dependencies declared 2026-10-03 — this lane is named BY NAME by every entry below):**
+  - TKT-141 S4 close — `docs/tickets/TKT-141-tenant-isolated-identity.md:166` (S4-D1) and `:167` (S4-D2) both read "DEFERRED to TKT-188 BY NAME, **blocks S4 close**"; `:166` trigger "booking mutation/saga flows land, then hook each seam", `:167` trigger "`*-at`/`*-count` keys named, then extend allowlist plus tests". TKT-141 is `in-progress` (`docs/tickets/README.md:177`).
+  - TKT-150 AC1 + V5 and H2 + V3 — `docs/tickets/TKT-150-audit-emitter-wiring.md:50` ("AC1+V5 → TKT-188 owner, trigger booking mutation/saga flows land then hook each deferred seam by name … H2/V3 → TKT-188, trigger `*-at`/`*-count` keys named then extend allowlist + tests"), with the constraint recorded at `:47` and the 8 parked seams named at `:48`. TKT-150 is `in-progress` (`README.md:186`).
+  - TKT-143 close path — `docs/tickets/TKT-143-booking-audit-emitters.md:58` cites "TKT-188 still draft with TKT-153 unmerged so no live engine flows" as a close-path input. TKT-143 is `done` (`README.md:179`).
+  - TKT-125 Phase 0 (this ticket IS the Phase-0 vehicle) and, through it, Phase 3 — `docs/tickets/TKT-125-l1-client-root-key-booking-pii.md:9` ("Phase-0 vehicle: `docs/tickets/TKT-188-booking-crud-saga.md`") and `:138` ("Phase 0 testability (\"booking flow works with plaintext PII\") waits on TKT-188 plus 153 merge"). TKT-125 is `draft` (`README.md:156`).
+  - TKT-146 R1 (Phase-0 PII column home) — `docs/tickets/TKT-146-booking-retention-matrix.md:88` ("NO PII columns exist yet; Phase-0 PII home is TBD (owner: TKT-125 Phase 0 builder, due before qa)"), with the row/column split at `docs/tickets/TKT-125-l1-client-root-key-booking-pii.md:143` ("row side TKT-188, columns side here"). TKT-146 is `in-progress` (`README.md:182`).
+  - TKT-155d (hold-expiry e2e) — `docs/tickets/TKT-155d-notifications-e2e.md:74` names the "ADR-007 Temporal-vs-NATS ruling outstanding" as blocking a real or controllable engine timer.
+  - **Blocked under NO ticket at all:** `docs/architecture/b2-tenant-analytics.md:374-379` (`bookings.status` "state list is not pinned in one place — and it blocks this catalog … **two features are blocked on the same reconciliation** … This document does not resolve it; the booking engine lane owns it") and `docs/architecture/rating-and-reviews.md:75`/`:82` ("MUST NOT be implemented … until a production writer performs `CONFIRMED → COMPLETED` and sets `bookings.status = 'completed'`"; "**Owner:** the booking engine lane … This document assigns no ticket number; the gate's owner is named by function"). Both gate on the status-enum reconciliation this lane owns and neither names a ticket.
+- **Related (inbound / coordination):** TKT-051 (scope convergence — `docs/tickets/TKT-125-l1-client-root-key-booking-pii.md:138`: TKT-051 "owns a journey-embedded PENDING→HELD→CONFIRMED first-booking slice only, blocked on draft TKT-050 — **converge scopes, do not duplicate**"), TKT-146, TKT-150, TKT-141, TKT-156a/b/c (payment signal source), TKT-153, TKT-154, TKT-145 (config writer matrix), `docs/adr/ADR-002-temporal-workflows.md` (Temporal namespace topology, payload privacy, worker identity).
 - **Downstream consumer:** `docs/tickets/TKT-125-l1-client-root-key-booking-pii.md` Phase 3 (booking DHKE testability waits on the plaintext flow built here)
 - **Linked sessions:** `docs/sessions/2026-09-26.md`
 
@@ -13,28 +22,46 @@
 
 A working plaintext-PII booking flow exists end to end: CRUD endpoints create/hold/confirm/cancel bookings through `PENDING → HELD → CONFIRMED` per ADR-007 §2, orchestrated by the ADR-007 §3 Temporal saga — so TKT-125 Phase 3 can layer PII encryption onto a proven flow.
 
+Phase/scope map (parent-ready; child slices are cut by the Wave-3 PM — no subticket rows pre-written here): endpoints slice, saga/timer slice, adversarial-test slice, handoff slice.
+
 ## Background / context
 
 TKT-125 Phase 0 ("booking flow works with plaintext PII") is gated on code that has no ticket: the 02:17 readiness review (`docs/sessions/2026-09-26.md`, TKT-125 Phase 0 staleness note at `TKT-125:134`) found booking CRUD endpoints + ADR-007 §2/§3 saga implementation untracked. Schema (TKT-142 → TKT-149 → TKT-154, done) and slot matching (TKT-147 done → TKT-153 in-progress) are the engine's other legs; this ticket is the missing rows-and-flows leg (TKT-125 owns the key columns, the engine owns rows and flows).
 
 ## Scope
 
+Normative conflicts (ADR-007 appendix A1–A7 vs the Scope bullets below — this ticket implements the CONFLICT ruling, never redesigns ADR-007):
+- CONFLICT-1 (A1 vs dev-fake signal): a dev-fake `payment_received` SHALL NOT bypass A1 verification — Stripe signature + timestamp tolerance + `event.id` dedup + amount/currency assertion before any `PENDING → HELD` mutation; opaque keys/IDs only. The `charge.succeeded` shorthand is illustrative only.
+- CONFLICT-2 (A2 vs §3 plaintext structs): the §3 plaintext structs are illustrative tech debt — this slice ships opaque L2 envelopes only through Temporal args and hydrates PII inside the activity; N=1 enforced + capacity default 1 per the TKT-157 seam, no scalar assumptions.
+
 - In scope:
-  - Booking CRUD endpoints (create / read / cancel; provider confirm/reject) with plaintext PII — PII encryption explicitly deferred to TKT-125 Phase 3.
-  - `PENDING → HELD → CONFIRMED` transitions per ADR-007 §2.3 (plus `EXPIRED`/`CANCELLED`/`RELEASED` terminal handling the saga needs), with the §2.4 timeout constants as configured values.
-  - Temporal saga implementation per ADR-007 §3 (namespace, workflow ID `{tenant_id}:booking:create:{booking_id}`, idempotency-key guard, slot soft-lock + compensation) — implementation only; the design authority stays ADR-007.
-  - Caller authZ on the new endpoints consistent with the TKT-145 writer matrix (no new authZ model invented here).
+  - Booking CRUD endpoints (create / read / cancel; provider confirm/reject) with plaintext PII — PII encryption explicitly deferred (consumer named under Named handoffs below).
+  - `PENDING → HELD → CONFIRMED` transitions per ADR-007 §2.3 (plus `EXPIRED`/`CANCELLED`/`RELEASED` terminal handling the saga needs). Timeout pins (recorded 2026-10-03; DDL DEFAULT 15 normative pending the §2.3 text fix; the §2.3 "2-hour" value is decayed): `PENDING → EXPIRED` 15min (Timer-A: release slot only, no refund, emit `BookingExpired`); `HELD → EXPIRED` 48h confirmation window (Timer-B: full refund via the payment port seam, emit `BookingExpired`). Timer-A and Timer-B are implemented and tested separately.
+  - Temporal saga implementation per ADR-007 §3 (namespace, workflow ID `{tenant_id}:booking:create:{booking_id}`, idempotency-key guard, slot soft-lock + compensation) — implementation only; the design authority stays ADR-007. Until the Temporal-vs-NATS timer-home ruling lands (see Risks), timers build on Temporal per §3; no timer code on another transport without an architect ruling.
+  - Status-enum mapping: ADR-007 UPPER_SNAKE (`PENDING`, `HELD`, `CONFIRMED`, `EXPIRED`, `CANCELLED`, `RELEASED`, `COMPLETED`, `NO_SHOW`) is canonical and is mapped at the boundary to the stored lowercase values. Owner backend-lead, acceptor architect, migration database-lead. The `seed.go:302-305` seeder-written leg is decayed and dropped as authority.
+  - Caller authZ on the new endpoints: normative basis ADR-007 A3 (caller == owning party + role permits + tenant scope matches; `cancelledBy` server-derived, never client-supplied; denied transitions emit audits). Config-matrix patterns from the TKT-145 lane by analogy only (tenant-match, 403/401 shapes, 422-atomic + server IDs, key-omission for read views) — TKT-145 is explicitly NOT normative for transition authZ (transition authZ excluded at TKT-145:34). Booking-instance matrix skeleton (builder pins cells at build): rows consumer/provider/platform × actions create/read/confirm/reject/cancel × scope own/other/cross-tenant. Read views: own-only; other-party keys OMITTED; platform same-`kid` access audit-logged.
+  - Audit sink call sites: emitter DESIGN (TKT-143 matrix) and sink MECHANISM (TKT-150 wiring) are out of scope; CALLING the sink on every 403/422 denial plus the transition emitters is in scope (denial rows per the emitter matrix; unknown keys rejected, never silently dropped).
+  - Security posture S1 (no column names invented here — the Phase-0 PII column home is TBD, owner TKT-125 Phase-0 builder, due before qa): tenant isolation via `kid` search_path + opaque `tid` + namespaced idempotency keys; Temporal args carry opaque IDs only, PII hydrated inside the activity (A2 EXCLUDE resolution; no dated waiver — purge-parity unenforceable while the R4 owner is unnamed); PII/key-material exclusion from logs/traces/audit (crypto-layers :86-87, TKT-143 :111-112); erasure hook terminal+30d, columns-only, full-row delete DENIED, `pii_erased` marker PROPOSED (no purge execution on provisional windows).
+  - Named handoffs (owner + trigger; AC boxes stay purely behavioral): TKT-145 coordination (config-matrix consumer; owner backend-lead; trigger transitions land, then conform view shapes); Phase-3 handoff (consumer TKT-125 Phase 3; owner backend-lead; content bar: endpoint + workflow seams where ciphertext replaces plaintext, TBD-ref column pointers, Temporal sweep notes); TKT-051 converge (this ticket owns the rows-and-flows engine; TKT-051's journey slice consumes this ticket's endpoints/transitions — no second engine).
 - Out of scope / non-goals:
   - PII encryption, DHKE, key columns (TKT-125 Phases 1–4).
-  - Live Stripe money movement (TKT-156b/c); dev-fake payment signal that fires `PENDING → HELD` is a test seam only (TKT-156a owns the port).
-  - Notifications (TKT-144/151), audit emitter wiring (TKT-143/150), reschedule (TKT-158), semantic search (TKT-106b).
+  - Live money movement (payment-port owner lane); dev-fake payment signal that fires `PENDING → HELD` is a test seam only and still passes A1 verify-before-mutate per CONFLICT-1.
+  - Notifications (TKT-144/151); audit emitter design / sink mechanism (TKT-143/150 — CALLING the sink is in scope, see above); reschedule (TKT-158); semantic search (TKT-106b).
+  - ADR-007 redesign of any kind; purge execution on provisional windows; client-supplied authority fields (`provider_id`/`org_id`/`cancelledBy`); silent-drop or unknown-key acceptance.
+
+## Prerequisites
+
+- WHAT: Postgres (booking rows + idempotency keys; role: engine schema owner per the migration lane) + Temporal namespace/worker for the ADR-007 §3 saga (namespace, worker identity, payload-privacy per ADR-002). Exact hosts/ports/roles: N/A — no live venue is provisioned to this lane at cut time; disposition is fakes/emulator only in the lane's own venue (hermetic Postgres fake + Temporal emulator/test-server; no shared cluster, no shared namespace).
+- HOW: lane-local commands only; venue asserted before each run, never assumed.
+- WHO: venue provisioning owner is the infra lane (Wave-3 PM confirms); this lane provisions nothing inline.
+- STOP LINE: if the emulator/fake path is missing, record the missing path in Verification and stop; never improvise access, never touch shared venues as fallback.
 
 ## Plan
 
-1. CRUD endpoints on the booking record (create with idempotency key, read, provider confirm/reject, cancel) — plaintext PII, authZ per TKT-145 matrix.
-2. Temporal saga per ADR-007 §3: creation workflow (idempotency check → slot validation → PENDING record → soft-lock → expiry timer → payment-signal/HELD transition), confirmation path (HELD → CONFIRMED/RELEASED/EXPIRED with timer cancel).
-3. Adversarial tests: double-create same idempotency key, concurrent slot hold race, timer-expiry compensation, illegal transition attempts.
-4. Handoff note to TKT-125 Phase 3: endpoint + workflow seams where ciphertext replaces plaintext.
+1. CRUD endpoints on the booking record (create with idempotency key, read, provider confirm/reject, cancel) — plaintext PII, authZ per ADR-007 A3 (matrix patterns by analogy, see Scope).
+2. Temporal saga per ADR-007 §3: creation workflow (idempotency check → slot validation → PENDING record → soft-lock → expiry timers → payment-signal/HELD transition), confirmation path (HELD → CONFIRMED/RELEASED/EXPIRED with timer cancel). Timer-A (`PENDING → EXPIRED` 15min, slot release only, no refund) and Timer-B (`HELD → EXPIRED` 48h, refund via payment port) are implemented and tested as separate timers; no timer code on another transport before the architect's Temporal-vs-NATS ruling.
+3. Adversarial tests: double-create same idempotency key, concurrent slot hold race (single-winner election + loser compensation + no-orphan asserts), per-timer expiry compensation, illegal transition attempts.
+4. Handoff note (content bar: endpoint + workflow seams where ciphertext replaces plaintext, TBD-ref column pointers, Temporal sweep notes).
 
 ## Decision log (reasoning required)
 
@@ -43,16 +70,40 @@ TKT-125 Phase 0 ("booking flow works with plaintext PII") is gated on code that 
 | 2026-09-26 | Cut as the missing Phase-0 rows-and-flows ticket, gated on TKT-153 + TKT-154 + ADR-007 | 02:17 review proved no CRUD/saga ticket exists and TKT-125 Phase 3 testability waits on it; schema leg is done (154) and query leg is the only unmerged build (153), so both are named deps rather than re-solved here | Fold into TKT-125 (rejected: 125 owns key columns, engine owns rows/flows — mixing them re-creates the layer violation the interface framing ended) |
 | 2026-09-26 | Plaintext-PII flow first, encryption layered later                                     | TKT-125 Phase 0 testability criterion ("booking flow works with plaintext PII"); sequencing already decided at TKT-125:140 and reaffirmed by the 02:17 review                                                          | Encrypt inside this ticket (rejected: drags ADR-026-gated crypto onto the engine critical path)                                                     |
 | 2026-09-26 | No saga design in this ticket; ADR-007 §2/§3 normative                                 | State machine and workflow design are accepted ADR content; re-deciding them here forks the authority                                                                                                                  | Redefine states/timeouts here (rejected: ADR-007 §2.3/§2.4 already accepted)                                                                        |
+| 2026-10-03 | Split 7 compound ACs into 19 single-outcome boxes, each with its own runnable pass bar; cross-ticket coordination moved to Scope/Risks named handoffs | One outcome per box is agent-verifiable and the AC standard forbids recursive ticket deps; boxes naming other tickets cannot close on their own evidence | Keep 7 compound boxes (rejected: untestable conjunctions); park coordination inside ACs (rejected: an AC satisfiable only via another ticket) |
+| 2026-10-03 | Pin PENDING-to-EXPIRED 15min and HELD-to-EXPIRED 48h; DDL DEFAULT 15 normative pending the §2.3 text fix; §2.3 2-hour value decayed; delete pin-at-build vagueness | Build needs exact expiry values and the DDL is normative per A5 while the 2-hour text and code contradict the 15min diagram and DDL | Keep values configurable-at-build (rejected: vagueness blocks timer tests); adopt the 2-hour text value (rejected: contradicted by normative DDL) |
+| 2026-10-03 | Split collapsed expiry timer into Timer-A (PENDING-to-EXPIRED, slot release only, no refund, BookingExpired) and Timer-B (HELD-to-EXPIRED 48h, full refund via payment port, BookingExpired), tested separately | Collapsed timer hid two different money effects; separate timers make release-vs-refund independently provable | One shared expiry path (rejected: couples no-refund and full-refund effects) |
+| 2026-10-03 | Insert CONFLICT-1 (dev-fake payment_received SHALL NOT bypass A1 verify: signature plus timestamp plus event.id dedup plus amount/currency assertion; opaque keys/IDs only) and CONFLICT-2 (A2: §3 plaintext structs are illustrative debt; ship opaque L2 envelopes only; N=1 enforced plus capacity default 1 per TKT-157 seam) | Depends line promised the two CONFLICT bullets because A1/A2 contradict the Scope bullets; without them the scope silently authorizes bypass and plaintext | Leave conflicts implicit (rejected: scope would contradict the accepted ADR appendix) |
+| 2026-10-03 | Map ADR-007 UPPER_SNAKE canonical enums at the boundary to stored lowercase values; owner backend-lead, acceptor architect, migration database-lead; drop the decayed seed.go leg | Tenant-analytics and rating-and-reviews both gate on this lane reconciling the state list in one place | Canonicalize stored lowercase everywhere (rejected: rewrites ADR authority); keep the seeder leg as authority (rejected: decayed, seeder is not a production writer) |
+| 2026-10-03 | Build timers on Temporal per §3 until ruled; architect ruling required before any timer code on another transport (ADR-007:825, TKT-155d:74) | The hold-expiry e2e names the outstanding ruling as blocking a real or controllable engine timer; building on the other transport now risks a rewrite | Assume the other transport (rejected: no ruling exists); block all timer work (rejected: Temporal per §3 is the standing design) |
+| 2026-10-03 | Record S1 posture block (PII home TBD, owner TKT-125 Phase-0 builder, due before qa, no invented column names; kid search_path plus opaque tid plus namespaced idempotency keys; A2 EXCLUDE with no dated waiver; log/trace/audit exclusion; R1 erasure hook terminal-plus-30d columns-only with full-row delete DENIED) | Phase-0 ships plaintext so the posture must bound it without inventing an unowned de-facto column spec | Invent column names here (rejected: unowned de-facto spec); grant a dated R4 waiver (rejected: R4 owner unnamed so purge-parity unenforceable) |
+| 2026-10-03 | Normative basis ADR-007 A3; TKT-145 patterns-by-analogy only (TKT-145:34 excludes transition authZ); booking-instance matrix skeleton axes with builder-pinned cells; read views own-only with other-party keys omitted and platform same-kid audit-logged; own the TKT-150 sink hook-up at the named seams by reference | S2 as written made TKT-145 normative over transitions it explicitly excludes, and the out-of-scope line vs the views box left denial-audit ownership ambiguous | Keep TKT-145 as oracle (rejected: contradicts TKT-145:34); leave the sink hook-up unowned (rejected: a views box could close with no sink calls) |
+| 2026-10-03 | Pin key entropy/scope/log-handling plus payment-intent verify-before-mutate (A1 supersedes charge.succeeded) plus conflict-status mapping plus timeout values; hardcoded defaults forbidden without a dated row | Build pins stop silent defaults from becoming the spec; A1 ordering prevents fake-signal mutation bypass | Allow unrecorded hardcoded defaults (rejected: undebatable magic numbers) |
+| 2026-10-03 | Add Prerequisites section (no live venue: fakes/emulator disposition with venue plus STOP LINE; lane provisions nothing inline) | Template binds live-infra work to an explicit WHAT/HOW/WHO/STOP-LINE record so a missing venue stops the lane instead of improvising shared access | Omit the section as silence (rejected: silence reads as assumed venue); provision inline (rejected: implementation slices never provision) |
+| 2026-10-03 | Record 188 owns the rows-and-flows engine while the 051 journey slice consumes 188 endpoints/transitions; no second engine | TKT-125:138 orders converge-not-duplicate and 051 owns only a journey-embedded slice | Duplicate the engine in 051 (rejected: two engines for one flow) |
+| 2026-10-03 | Promote draft→open on Wave-4 GREEN (19/19 ACs runnable, 6/6 arch items PRESENT, S1/S2/S3 PRESENT) | Cure complete per 2026-10-03 session Wave-4 QA/ARCH/SEC GREEN; 19 single-outcome ACs each runnable, 6 arch decomposition/timeout/CONFLICT/enum/timer/converge items PRESENT, S1/S2/S3 posture PRESENT — draft gate satisfied so lane may start | Stay draft pending combined commit (rejected: file stacks foreign enrichment + cure + subticket map uncommitted; combined commit would sweep foreign scope per 5f8a965 precedent — flip is working-tree only, commit deferred) |
 
 ## Acceptance criteria
 
-- [ ] Booking create endpoint persists a `PENDING` booking with idempotency-key dedupe (repeat create returns the original, no duplicate row).
-- [ ] Payment-signal seam transitions `PENDING → HELD`; provider confirm `HELD → CONFIRMED`; reject `HELD → RELEASED`; expiry timer `PENDING/HELD → EXPIRED` with slot release.
-- [ ] Illegal transitions rejected (e.g. confirm a `PENDING`/`EXPIRED` booking) with regression tests.
-- [ ] Concurrent holds on the same slot resolve to exactly one booking (loser compensates cleanly, no orphan hold).
-- [ ] Endpoints enforce the TKT-145 writer matrix (consumer/provider/platform views differ; cross-tenant → 403 + denial audit).
-- [ ] `go test` green on touched `internal/` packages with ≥60% coverage on each; `go vet ./...` clean; code merged.
-- [ ] No PII-crypto code in this slice (ciphertext columns untouched; handoff note to TKT-125 Phase 3 recorded in the ticket on close).
+- [ ] Create persists a `PENDING` booking and a repeat create with the same idempotency key returns the original with no duplicate row. Pass: `go test ./internal/booking/... -run TestCreateBooking_Idempotent -count=1` exit 0.
+- [ ] Verified payment signal transitions `PENDING → HELD` (signature plus timestamp plus event-id dedup plus amount/currency assertion before mutation; mismatch transitions nothing). Pass: `go test ./internal/booking/... -run TestPaymentSignal_PendingToHeld -count=1` exit 0.
+- [ ] Provider confirm transitions `HELD → CONFIRMED` for the owning provider in the same tenant scope. Pass: `go test ./internal/booking/... -run TestConfirm_HeldToConfirmed -count=1` exit 0.
+- [ ] Provider reject transitions `HELD → RELEASED` and frees the slot. Pass: `go test ./internal/booking/... -run TestReject_HeldToReleased -count=1` exit 0.
+- [ ] Timer-A fires at 15min: `PENDING → EXPIRED`, slot released, no refund issued, expiry event emitted. Pass: `go test ./internal/booking/... -run TestTimerA_PendingExpiry -count=1` exit 0.
+- [ ] Timer-B fires at 48h: `HELD → EXPIRED`, refund issued through the payment port seam, expiry event emitted. Pass: `go test ./internal/booking/... -run TestTimerB_HoldExpiry -count=1` exit 0.
+- [ ] Illegal transitions are rejected (e.g. confirm a `PENDING`/`EXPIRED` booking) with regression tests. Pass: `go test ./internal/booking/... -run TestIllegalTransitions -count=1` exit 0.
+- [ ] Concurrent holds on the same slot elect exactly one winner. Pass: `go test ./internal/booking/... -run TestConcurrentHold_SingleWinner -count=1` exit 0.
+- [ ] The losing holder compensates cleanly (hold released, slot freed, terminal state recorded). Pass: `go test ./internal/booking/... -run TestConcurrentHold_LoserCompensates -count=1` exit 0.
+- [ ] No orphan hold remains after the race (every started hold reaches a terminal state or releases). Pass: `go test ./internal/booking/... -run TestConcurrentHold_NoOrphan -count=1` exit 0.
+- [ ] Read views differ by caller: a caller sees only its own booking data and other-party keys are omitted (platform same-scope access is audit-logged). Pass: `go test ./internal/booking/... -run TestReadViews_OwnOnly -count=1` exit 0.
+- [ ] Cross-tenant access is denied with 403. Pass: `go test ./internal/booking/... -run TestCrossTenant_Forbidden -count=1` exit 0.
+- [ ] Every 403/422 denial and every state transition calls the audit sink call sites named in Risks. Pass: `go test ./internal/booking/... -run TestAuditSink_CalledOnDenialAndTransition -count=1` exit 0.
+- [ ] Test suite is green on touched `internal/` packages. Pass: `go test ./internal/booking/... -count=1` exit 0.
+- [ ] Coverage on touched `internal/` packages meets 60%. Pass: `go test ./internal/booking/... -coverprofile=coverage.out && go tool cover -func=coverage.out` reports total >= 60% (exit 0).
+- [ ] Static analysis is clean. Pass: `go vet ./...` exit 0.
+- [ ] Changes are merged with a clean tree. Pass: `git log --oneline -3` lists the landing commit and `git status --short` prints nothing (exit 0).
+- [ ] No crypto code ships in this slice (ciphertext columns untouched; absence proven by scan). Pass: `rg -l 'decrypt|wrapDEK|blind_index' internal/booking/` exits 1 with no hits.
+- [ ] A handoff note naming the endpoint plus workflow seams where ciphertext replaces plaintext is recorded in the ticket on close (consumer named in Scope/Risks). Pass: `grep -n 'Phase-3 handoff' docs/tickets/TKT-188-booking-crud-saga.md` prints the recorded line (exit 0).
 
 ## Verification
 
@@ -61,5 +112,17 @@ TKT-125 Phase 0 ("booking flow works with plaintext PII") is gated on code that 
 ## Risks / open questions
 
 - TKT-153 unmerged: slot-availability source may shift under this build — coordinate, do not fork its query logic.
-- Payment-signal seam vs TKT-156a dev-fake port boundary needs a one-line contract pin at build time (who emits `payment_received`).
-- Timeout configurability (§2.4 org/platform knobs) vs hardcoded defaults — pin at build, record in the decision log.
+- Payment-signal seam: contract pinned per CONFLICT-1 (verify-before-mutate supersedes the `charge.succeeded` shorthand; emitter is the payment-port owner lane, this ticket consumes the verified signal only).
+- Timeouts pinned (see Scope; DDL DEFAULT 15 normative pending the §2.3 text fix). Residual: the §2.3 prose fix itself is owned by the ADR lane, not this ticket.
+- Risk (timer home): Temporal-vs-NATS ruling outstanding (ADR-007:825; TKT-155d:74) — timers build on Temporal per §3 until ruled; architect ruling required before any timer code on another transport.
+- Risk (S3 build pins): key entropy/scope/log-handling plus payment-intent verify-before-mutate plus conflict-status mapping plus timeout values are recorded; hardcoded defaults forbidden without a dated decision row.
+- Named handoffs live in Scope (TKT-145 coordination, Phase-3 handoff with content bar, TKT-051 converge); AC boxes close on behavioral evidence only.
+
+## Subtickets
+
+| Child | Status | Landing SHAs |
+| ----- | ------ | ------------ |
+| `docs/tickets/TKT-188a-endpoints-crud.md` | draft | — |
+| `docs/tickets/TKT-188b-creation-saga-timers.md` | draft | — |
+| `docs/tickets/TKT-188c-confirm-cancel-expiry.md` | draft | — |
+| `docs/tickets/TKT-188d-adversarial-authz-hardening.md` | draft | — |
