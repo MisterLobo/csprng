@@ -282,8 +282,18 @@ func TestGeneratePlanGraphWiring(t *testing.T) {
 		if s.BookingID != b.ID {
 			t.Fatalf("row %d: session.booking_id %s != booking.id %s", i, s.BookingID, b.ID)
 		}
-		if b.SessionID != s.ID {
-			t.Fatalf("row %d: booking.session_id %s != session.id %s", i, b.SessionID, s.ID)
+		// bookings.session_id is nullable (TKT-188 / 000028): NULL is the
+		// honest value until a booking is CONFIRMED, because ADR-007 §2.1
+		// enters the state machine at PENDING with no session row in
+		// existence. Every seeded booking here DOES carry one, so the
+		// linkage assertion stays exact — nil-checked first so the failure
+		// mode is a readable message, not a panic. Same nil-then-deref
+		// shape as internal/audit/logger.go:129.
+		if b.SessionID == nil {
+			t.Fatalf("row %d: seeded booking.session_id is NULL; seed always links a session", i)
+		}
+		if *b.SessionID != s.ID {
+			t.Fatalf("row %d: booking.session_id %s != session.id %s", i, *b.SessionID, s.ID)
 		}
 		if b.ProviderID != plan.Providers[i].ID {
 			t.Fatalf("row %d: booking provider ref does not match provider row", i)

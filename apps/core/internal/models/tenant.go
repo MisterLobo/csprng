@@ -50,20 +50,53 @@ import (
 
 // Booking is tenant.bookings.
 //
-// ID, ProviderID, ConsumerID, and SessionID are uuid.UUID under TKT-148;
-// the bun tags keep `type:uuid` because
+// ID, ProviderID, and ConsumerID are uuid.UUID under TKT-148; the bun tags
+// keep `type:uuid` because
 // bun's DiscoverSQLType does NOT recognise google/uuid's UUID type and
 // would otherwise encode it as VARCHAR. See TKT-026 decision log for
 // the rationale.
+//
+// SessionID is *uuid.UUID, NOT uuid.UUID (TKT-188 blocker fix). ADR-007 §2.1
+// starts the state machine at PENDING — "slot selected by consumer; awaiting
+// deposit payment; slot is soft-locked" — and a live session row does not
+// exist until the booking is confirmed and the parties join. The pre-fix
+// `session_id UUID NOT NULL` was therefore unsatisfiable by the very first
+// row of the flow, which is why the Phase-0 endpoint slice could not write a
+// durable PENDING booking at all.
+//
+// When session_id is legitimately NULL, per ADR-007 §2.3:
+//
+//	PENDING   NULL  (no session exists; the slot is only soft-locked)
+//	HELD      NULL  (deposit captured, awaiting provider confirmation)
+//	EXPIRED   NULL  (terminal from PENDING or HELD; never had a session)
+//	RELEASED  NULL  (terminal from HELD; never had a session)
+//	CANCELLED NULL  (terminal from PENDING/HELD; may also be set when
+//	                cancelled after CONFIRMED, which is not required)
+//	CONFIRMED/COMPLETED/NO_SHOW  set once the sessions row materialises
+//
+// The inverse direction is deliberately NOT a CHECK constraint: a CONFIRMED
+// booking legitimately has no sessions row yet, because the lobby row is
+// created when the parties join, which can be well after confirmation (and
+// CONFIRMED → NO_SHOW is recorded by a timer with no attendance at all).
+// A status↔session_id CHECK would therefore reject legal rows.
+//
+// The `unique` tag is the "one live session per booking" invariant: Postgres
+// treats NULLs as distinct in a unique index, so any number of PENDING rows
+// coexist while at most one row per non-null session_id can exist. A partial
+// index (`WHERE session_id IS NOT NULL`) would express the same thing and be
+// a second, redundant object; a CHECK cannot express it at all, being
+// row-local. See 000028_bookings_session_nullable for the template shape.
 type Booking struct {
 	bun.BaseModel `bun:"table:bookings"`
 
-	ID             uuid.UUID  `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
-	OrgID          string     `bun:"org_id,notnull,type:text"`
-	ProviderID     uuid.UUID  `bun:"provider_id,notnull,type:uuid"`
-	ConsumerID     uuid.UUID  `bun:"consumer_id,notnull,type:uuid"`
-	SessionID      uuid.UUID  `bun:"session_id,notnull,type:uuid"`
-	Status         string     `bun:"status,notnull,type:text"` // slot|hold|confirm|cancel|no-show
+	ID         uuid.UUID  `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
+	OrgID      string     `bun:"org_id,notnull,type:text"`
+	ProviderID uuid.UUID  `bun:"provider_id,notnull,type:uuid"`
+	ConsumerID uuid.UUID  `bun:"consumer_id,notnull,type:uuid"`
+	SessionID  *uuid.UUID `bun:"session_id,unique,nullzero,type:uuid"`
+	Status     string     `bun:"status,notnull,type:text"` // slot|hold|confirm|cancel|no-show
+	// IdempotencyKey is nullable and UNIQUE with NULLs distinct: rows
+	// created without a key must not collide with each other.
 	IdempotencyKey *string    `bun:"idempotency_key,unique,type:text"`
 	SlotStart      time.Time  `bun:"slot_start,notnull"`
 	SlotEnd        time.Time  `bun:"slot_end,notnull"`

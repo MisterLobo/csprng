@@ -452,7 +452,7 @@ func GeneratePlan(slug string, tenantID uuid.UUID, count int, seedVal int64) (*P
 			OrgID:          SeedEmailPrefix + slug,
 			ProviderID:     providerID,
 			ConsumerID:     consumerID,
-			SessionID:      sessionID,
+			SessionID:      &sessionID,
 			Status:         bookingStatus,
 			IdempotencyKey: &idem,
 			SlotStart:      slotStart,

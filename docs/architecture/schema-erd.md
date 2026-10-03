@@ -1,10 +1,10 @@
 # DB Schema ERD (current, Mermaid)
 
-- **Generated:** 2026-09-27
+- **Generated:** 2026-10-04
 - **Ground truth:** Bun structs in `apps/core/internal/models/*.go`
   (`PublicModels()` / `TenantModels()` registration) intersected with
   effective `CREATE TABLE`/`ALTER TABLE` evidence in
-  `apps/core/migrations/000001–000026` `*.up.sql`.
+  `apps/core/migrations/000001–000028` `*.up.sql`.
   NOT `docs/architecture/table-schemas.md` prose (partly aspirational — see
   Planned-tables note). Refs: TKT-159, TKT-149, TKT-154.
 - **Scope note:** per-tenant entities below live in each `tenant_{slug}`
@@ -227,7 +227,7 @@ erDiagram
         TEXT org_id "NN"
         UUID provider_id "NN"
         UUID consumer_id "NN"
-        UUID session_id "NN"
+        UUID session_id "UNIQUE, NULL until CONFIRMED"
         TEXT status "NN"
         TEXT idempotency_key "UNIQUE"
         TIMESTAMPTZ slot_start "NN"
@@ -425,6 +425,19 @@ Notes on the tenant group:
   is the relay routing key (Go field `RoutingTenant`).
 - Booking `status` ∈ slot|hold|confirm|cancel|no-show;
   session `status` ∈ lobby|live|ended.
+- `tenant_bookings.session_id` is NULLABLE (TKT-188 blocker fix,
+  000028_bookings_session_nullable) and UNIQUE with NULLs distinct. ADR-007
+  §2.1 enters the state machine at `PENDING`, where no live session row
+  exists, so the previous `NN` was unsatisfiable by the first row of the
+  flow. NULL is the honest value for PENDING / HELD / EXPIRED / RELEASED /
+  CANCELLED; it is set from CONFIRMED onward. The inverse is deliberately
+  NOT a CHECK: a CONFIRMED booking may not yet have its sessions row (the
+  lobby row is created at join, and CONFIRMED → NO_SHOW is written by a
+  timer), so a status↔session_id CHECK would reject legal rows. Uniqueness
+  is a UNIQUE INDEX, not a CHECK (cross-row invariant) and not a partial
+  index (a plain unique index already skips NULL rows in Postgres). No SQL
+  FK is added — `bookings.session_id` ↔ `sessions.booking_id` stays a
+  logical circular pair like every other tenant-table relation.
 - Availability (TKT-149 shape, TKT-154 entity-key convergence): `availability_blocks` /
   `availability_overrides` carry NO `org_id` (org scope joins via
   `providers.org_id`); every model-backed provider key is UUID, so

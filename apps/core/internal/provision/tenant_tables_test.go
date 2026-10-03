@@ -219,6 +219,7 @@ func TestTenantModelsParityWithTenantTemplate(t *testing.T) {
 		"000022_recording_consent.up.sql",
 		"000023_recording_consent_insert_seq.up.sql",
 		"000025_tenant_identity.up.sql",
+		"000028_bookings_session_nullable.up.sql",
 	} {
 		contents, err := os.ReadFile(filepath.Join(migrationsDir, name))
 		if err != nil {
