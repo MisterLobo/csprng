@@ -72,17 +72,41 @@ type RejectInput struct{}
 //
 // Kid is deliberately absent: tenant scope is request state, not booking
 // data, and a response body has no use for it.
+//
+// OrgID and CreatedBy are the OTHER-PARTY keys and they are OMITTED, not
+// nulled, for a caller that is not entitled to them: both carry `omitempty`,
+// so the key is ABSENT from the marshalled body rather than present-and-empty.
+// That is the parent's read-view rule (TKT-188:42, "other-party keys OMITTED")
+// and the reason is TKT-145:190's: omission makes exclusion provable by a key
+// scan of the response, while null-to-consumer trusts every consumer client to
+// ignore a field it is not supposed to have — unenforceable, and it still
+// ships the bytes.
+//
+// WHO IS ENTITLED TO WHICH:
+//
+//   - org_id names the PROVIDER's org (it is resolved from the provider row,
+//     service.go ResolveProvider). The provider's own org admin and the
+//     provider itself are entitled; a consumer, a platform admin and another
+//     org's admin are not.
+//   - created_by is a tenant-local IDENTITY (the caller's own sub when they
+//     created it). Nobody is entitled to another party's sub through a read,
+//     and the creator already knows their own — so it is omitted from every
+//     view rather than conditionally exposed, which keeps the rule
+//     unconditional and therefore testable.
 type View struct {
-	ID         string    `json:"id"`
-	ProviderID string    `json:"provider_id"`
-	ConsumerID string    `json:"consumer_id"`
-	OrgID      string    `json:"org_id"`
-	SlotStart  time.Time `json:"slot_start"`
-	SlotEnd    time.Time `json:"slot_end"`
+	ID         string `json:"id"`
+	ProviderID string `json:"provider_id"`
+	ConsumerID string `json:"consumer_id"`
+	// OrgID carries `omitempty` so an unentitled caller gets NO key. See the
+	// type comment for the rule.
+	OrgID string `json:"org_id,omitempty"`
+	// CreatedBy carries `omitempty` for the same reason.
+	CreatedBy string    `json:"created_by,omitempty"`
+	SlotStart time.Time `json:"slot_start"`
+	SlotEnd   time.Time `json:"slot_end"`
 	// Status is the CANONICAL UPPER_SNAKE form, not the stored token:
 	// the wire vocabulary is the state machine's own vocabulary.
 	Status       Status     `json:"status"`
-	CreatedBy    string     `json:"created_by"`
 	CreatedAt    time.Time  `json:"created_at"`
 	ConfirmedAt  *time.Time `json:"confirmed_at,omitempty"`
 	CancelledAt  *time.Time `json:"cancelled_at,omitempty"`
@@ -99,25 +123,69 @@ type View struct {
 	ReadAudit bool `json:"read_audit,omitempty"`
 }
 
-// viewOf renders a record. The status is carried through canonically;
-// anything that is not a known state renders as the canonical
-// representation of the stored token and is never guessed into a state
-// this package recognises.
-func viewOf(r Record) View {
-	return View{
+// viewOf renders a record FOR A NAMED CALLER. The status is carried through
+// canonically; anything that is not a known state renders as the canonical
+// representation of the stored token and is never guessed into a state this
+// package recognises.
+//
+// THE CALLER IS A PARAMETER, not an afterthought, and that is the whole
+// omission rule: a view cannot be rendered without deciding who it is for, so
+// there is no path that produces the un-omitted shape by forgetting to ask.
+// `viewEntitledToOrg` is that decision, and it is deny-by-default — a caller
+// with no identity (the payment-port seam, which authenticates by signature and
+// has no tenant-local sub) is entitled to nothing it did not already prove.
+//
+// created_by is unconditionally omitted (see the View comment): it is an
+// identity, the only reader entitled to it already knows it, and a conditional
+// rule would be a rule that eventually ships another party's sub.
+func viewOf(r Record, c Caller) View {
+	view := View{
 		ID:           r.ID,
 		ProviderID:   r.ProviderID,
 		ConsumerID:   r.ConsumerID,
-		OrgID:        r.OrgID,
 		SlotStart:    r.SlotStart,
 		SlotEnd:      r.SlotEnd,
 		Status:       r.Status,
-		CreatedBy:    r.CreatedBy,
 		CreatedAt:    r.CreatedAt,
 		ConfirmedAt:  r.ConfirmedAt,
 		CancelledAt:  r.CancelledAt,
 		CancelReason: r.CancelReason,
 		SlotOccupied: r.Status.OccupiesSlot(),
+	}
+	if viewEntitledToOrg(c, r) {
+		view.OrgID = r.OrgID
+	}
+	return view
+}
+
+// viewEntitledToOrg decides whether c may see the booking's org scope.
+//
+// The org on a booking is the PROVIDER's org, resolved server-side from the
+// provider row. So the entitled callers are the provider that owns it and an
+// org admin of that same org — the two parties whose own org it is. A consumer
+// is not: which organisation employs a provider is not the consumer's
+// business, and the parent rule is own-only data with other-party keys
+// omitted.
+//
+// platform:admin is NOT entitled either, and the reason is deliberate rather
+// than incidental: ADR-004 gives platform support read-only access to the
+// BOOKING, and its read is already audit-logged (Decision.AuditRead), which is
+// a stronger control than a widened field set. Adding org scope to a
+// cross-org support read would leak one org's structure to another with no
+// rule of its own.
+//
+// Deny-by-default: an unauthenticated or identity-less caller gets nothing.
+func viewEntitledToOrg(c Caller, r Record) bool {
+	if !c.Authenticated || c.Kid == "" || c.Kid != r.Kid {
+		return false
+	}
+	switch c.Role {
+	case RoleProvider:
+		return c.ProviderID != "" && c.ProviderID == r.ProviderID
+	case RoleOrgAdmin:
+		return c.OrgID != "" && c.OrgID == r.OrgID
+	default:
+		return false
 	}
 }
 
@@ -174,6 +242,14 @@ type Service struct {
 	// means the refusal is unaudited, which is the gap the sibling wiring
 	// lane closes; the cardinality rules are pinned by tests either way.
 	denials DenialSink
+	// auditTransitions receives ONE signed audit record per successful
+	// transition (TKT-188d, TKT-141 S4-D1). nil is the named gap: the
+	// transition still happens, unaudited.
+	auditTransitions AuditTransitionSink
+	// auditTids resolves the OPAQUE tenant id a signed record must carry. This
+	// package cannot derive one from a kid and must not guess one
+	// (audit_seam.go), so nil means every emission is skipped and alerted.
+	auditTids TidResolver
 }
 
 // Option configures a Service.
@@ -246,6 +322,40 @@ func WithHoldResolver(h HoldResolver) Option {
 // (TKT-141 S4-6 "terminal states emit zero").
 func WithDenialSink(sink DenialSink) Option {
 	return func(s *Service) { s.denials = sink }
+}
+
+// WithAuditTransitionSink injects the transition-audit seam (TKT-188d,
+// TKT-141 S4-D1): the port the signed adapter implements.
+//
+// CARDINALITY, pinned by tests in this package: EXACTLY ONE call per
+// SUCCESSFUL transition and per row-F `payment_failed` record; ZERO for every
+// refusal, for every path that made no transition, and for a terminal row
+// (TKT-141 S4-6 "terminal states emit zero"). An edge with no TKT-143 matrix
+// row is refused and ALERTED rather than guessed into a neighbouring row.
+func WithAuditTransitionSink(sink AuditTransitionSink) Option {
+	return func(s *Service) { s.auditTransitions = sink }
+}
+
+// WithAuditTidResolver injects the opaque-tid resolver the transition-audit
+// seam needs.
+//
+// IT IS REQUIRED FOR ANY EMISSION TO HAPPEN, and that is a rule rather than an
+// oversight: internal/audit refuses metadata without an opaque, non-slug-shaped
+// `tid`, and a kid in this repository IS slug-shaped. A sink with no resolver
+// emits nothing and alerts, so the missing wiring is visible instead of
+// producing a signed row attributed to a slug.
+func WithAuditTidResolver(r TidResolver) Option {
+	return func(s *Service) { s.auditTids = r }
+}
+
+// auditTransition is the package-internal emission call. It is shared with
+// SagaService through emitAuditTransition so the two services cannot diverge on
+// ordering, refusal or cardinality.
+func (s *Service) auditTransition(ctx context.Context, call auditCall) {
+	if s == nil {
+		return
+	}
+	emitAuditTransition(ctx, s.auditTransitions, s.auditTids, s.alerts, call)
 }
 
 // NewService builds a Service over a store.
@@ -357,7 +467,7 @@ func (s *Service) Create(ctx context.Context, c Caller, in CreateInput) (View, *
 		}
 		return View{}, storeError(err)
 	}
-	return viewOf(rec), nil
+	return viewOf(rec, c), nil
 }
 
 // replayOrConflict decides what a dedupe hit means.
@@ -369,7 +479,7 @@ func (s *Service) Create(ctx context.Context, c Caller, in CreateInput) (View, *
 // only that their token is taken, never whose booking it is.
 func (s *Service) replayOrConflict(c Caller, existing Record) (View, *APIError) {
 	if existing.Kid == c.Kid && existing.ConsumerID == c.ConsumerID && existing.CreatedBy == c.UserID {
-		return viewOf(existing), nil
+		return viewOf(existing, c), nil
 	}
 	return View{}, &APIError{
 		Status:  StatusConflict,
@@ -410,7 +520,7 @@ func (s *Service) Get(ctx context.Context, c Caller, bookingID string) (View, *A
 	if deny != nil {
 		return View{}, s.denied(dec)
 	}
-	view := viewOf(rec)
+	view := viewOf(rec, c)
 	view.ReadAudit = dec.AuditRead
 	return view, nil
 }
@@ -563,6 +673,11 @@ type providerAction struct {
 	from, to Status
 	reason   string
 	trigger  string
+	// seam is the TKT-188d audit call site this action drives. It is declared
+	// HERE, beside the edge, rather than derived at the emission point: the
+	// matrix row an edge belongs to is a property of the edge, and a seam
+	// chosen from `to` alone would let a third action be added without a row.
+	seam AuditSeam
 	// refunds reports that §2.3's Actions column names a full refund for
 	// this edge. It is a property of the EDGE, decided at construction, not
 	// a runtime flag a caller can flip.
@@ -577,11 +692,13 @@ var (
 	confirmAction = providerAction{
 		from: StatusHeld, to: StatusConfirmed,
 		reason: ReasonProviderApproved, trigger: TriggerProviderApproved,
+		seam:    SeamProviderConfirmed,
 		refunds: false,
 	}
 	rejectAction = providerAction{
 		from: StatusHeld, to: StatusReleased,
 		reason: ReasonProviderRejected, trigger: TriggerProviderRejected,
+		seam:    SeamProviderRejected,
 		refunds: true,
 	}
 )
@@ -692,9 +809,23 @@ func (s *Service) providerTransition(ctx context.Context, c Caller, bookingID st
 		}
 		return TransitionOutcome{}, storeError(err)
 	}
-	out.Booking = viewOf(updated)
+	out.Booking = viewOf(updated, c)
 	out.Transitioned = true
 	out.SlotReleased = !updated.Status.OccupiesSlot()
+	// The audit seam, AFTER the state write and BEFORE the lifecycle event:
+	// the record must describe a transition that actually happened, and the
+	// ordering that guarantees that is the same one the lifecycle event
+	// uses. Emitting before the write would be a record about a write that
+	// might still fail.
+	s.auditTransition(ctx, auditCall{
+		seam:      action.seam,
+		bookingID: updated.ID,
+		scope:     c.Kid,
+		from:      action.from,
+		to:        action.to,
+		at:        now,
+		sub:       c.UserID,
+	})
 	name := transitionEventName(action.to)
 	if name == "" {
 		// Unreachable for the two declared actions, and refused rather than

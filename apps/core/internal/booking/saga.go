@@ -467,6 +467,23 @@ func (s *SagaService) ExpireHold(ctx context.Context, ref BookingRef) (Expiry, e
 	}
 	out.Expired = true
 	out.SlotReleased = !StatusExpired.OccupiesSlot()
+	// Matrix row 7 (`HELD → EXPIRED`, `booking.expired`, trigger
+	// `confirmation_timeout`, system actor). Same action name as Timer-A's row
+	// 1 and a different from_state — which is the reason the mapping is per
+	// seam rather than per state pair.
+	//
+	// The three branches that did NOT transition (no payment port, a
+	// pre-read that found the row elsewhere, a write that refused after the
+	// refund) reach no sink at all: the first two make no transition, and the
+	// third is alerted above as alertRefundTransitionLost.
+	s.auditTransition(ctx, auditCall{
+		seam:      SeamTimerBExpiry,
+		bookingID: ref.BookingID,
+		scope:     ref.TenantScope,
+		from:      StatusHeld,
+		to:        StatusExpired,
+		at:        ref.FiredAt,
+	})
 
 	ev := BookingEvent{
 		EventID:      BookingExpiredEventID(ref.BookingID),
@@ -670,6 +687,14 @@ type SagaService struct {
 	events BookingEventSink
 	// alerts receives mismatch / missing-seam notices.
 	alerts Alert
+	// auditTransitions receives ONE signed audit record per successful
+	// transition (TKT-188d, TKT-141 S4-D1). nil is the named gap: the
+	// transition still happens, unaudited.
+	auditTransitions AuditTransitionSink
+	// auditTids resolves the OPAQUE tenant id a signed record must carry. This
+	// package cannot derive one from a kid and must not guess one
+	// (audit_seam.go), so nil means every emission is skipped and alerted.
+	auditTids TidResolver
 }
 
 // SagaOption configures a SagaService.
@@ -703,6 +728,35 @@ func WithBookingEventSink(sink BookingEventSink) SagaOption {
 // WithSagaAlertSink injects the alert receiver.
 func WithSagaAlertSink(a Alert) SagaOption {
 	return func(s *SagaService) { s.alerts = a }
+}
+
+// WithSagaAuditTransitionSink injects the transition-audit seam the two expiry
+// compensations and the slot-lost compensation drive (TKT-188d, TKT-141 S4-D1).
+//
+// It is NOT named WithAuditTransitionSink for the same reason
+// WithSagaBookingEventSink is not named WithBookingEventSink (see
+// service.go): two constructors injecting one port type into two services are
+// two seams, and conflating them would let a deployment wire one and believe it
+// wired both.
+func WithSagaAuditTransitionSink(sink AuditTransitionSink) SagaOption {
+	return func(s *SagaService) { s.auditTransitions = sink }
+}
+
+// WithSagaAuditTidResolver injects the opaque-tid resolver the audit seam
+// needs. Required for any emission, for the reason WithAuditTidResolver
+// documents.
+func WithSagaAuditTidResolver(r TidResolver) SagaOption {
+	return func(s *SagaService) { s.auditTids = r }
+}
+
+// auditTransition is the saga's emission call, delegating to the same
+// package-level emitter Service uses so the two services cannot diverge on
+// ordering, refusal or cardinality.
+func (s *SagaService) auditTransition(ctx context.Context, call auditCall) {
+	if s == nil {
+		return
+	}
+	emitAuditTransition(ctx, s.auditTransitions, s.auditTids, s.alerts, call)
 }
 
 // NewSagaService builds the saga domain layer over a store. A nil store is
@@ -1059,6 +1113,19 @@ func (s *SagaService) ExpirePending(ctx context.Context, ref BookingRef) (Expiry
 	}
 	out.Expired = true
 	out.SlotReleased = !StatusExpired.OccupiesSlot()
+	// Matrix row 1 (`PENDING → EXPIRED`, `booking.expired`, trigger
+	// `pending_timeout`, system actor). Emitted AFTER the state write, and
+	// only here: the refusal branch above (an already-EXPIRED row, or a row
+	// that reached a different terminal state) made no transition and so emits
+	// nothing at all.
+	s.auditTransition(ctx, auditCall{
+		seam:      SeamTimerAExpiry,
+		bookingID: ref.BookingID,
+		scope:     ref.TenantScope,
+		from:      StatusPending,
+		to:        StatusExpired,
+		at:        ref.FiredAt,
+	})
 
 	ev := BookingEvent{
 		EventID:      BookingExpiredEventID(ref.BookingID),
@@ -1211,6 +1278,25 @@ func (s *SagaService) CompensatePending(ctx context.Context, ref BookingRef) (Co
 	}
 	out.Compensated = true
 	out.SlotReleased = !updated.Status.OccupiesSlot()
+	// THE COMPENSATION HAS NO MATRIX ROW, and the seam is called anyway so the
+	// miss is refused and ALERTED rather than being silently absent.
+	//
+	// `PENDING → CANCELLED` is matrix row 3, but row 3 permits a `user` actor
+	// — the consumer who cancelled (TKT-143:92). This compensation's driver is
+	// the SYSTEM (the creation saga lost the §3.1 slot election), and the
+	// transition it writes carries no actor at all. Borrowing row 3 would file
+	// a system-driven cancellation as a consumer action, which is a different
+	// fact about a different actor; and the closed trigger vocabulary has no
+	// `slot-lost` token either. So the honest outcome is no row plus an alert,
+	// and the gap is a named conflict for the matrix/ADR lane (recorded in
+	// TKT-188d's Decision log).
+	s.auditTransition(ctx, auditCall{
+		bookingID: ref.BookingID,
+		scope:     ref.TenantScope,
+		from:      StatusPending,
+		to:        StatusCancelled,
+		at:        ref.FiredAt,
+	})
 
 	ev := BookingEvent{
 		EventID:      BookingCancelledEventID(ref.BookingID),

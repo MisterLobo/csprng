@@ -213,4 +213,65 @@
 //   - No fiber routes, and no erasure hook: the erasure hook is R1's
 //     (terminal+30d, columns-only) and belongs to the retention lane
 //     (TKT-146) once these terminal states exist in production.
+//
+// # Addendum — TKT-188d (2026-10-04, backend-qa)
+//
+// The adversarial/authZ sibling. The 188a/188b/188c addenda above are left
+// standing; each says what was true when written, and this one records the
+// three places where the package contract changed under it.
+//
+// What landed:
+//
+//   - audit_seam.go ......... the TKT-141 S4-D1 TRANSITION hook: one matrix row
+//     per edge this package performs, the port the signed adapter implements
+//     (`AuditTransitionSink`), and the `TidResolver` seam it cannot do without.
+//     Every transition now calls it; a terminal or refused path reaches no sink.
+//   - audit_meta_keys.go .... the CLOSED `*-at`/`*-count` metadata enumeration
+//     TKT-150 H2/V3 deferred BY NAME here, with the allowlist edit handed to
+//     TKT-150's owner rather than made from this lane.
+//   - service.go ............ the read view is now CALLER-SHAPED: `viewOf` takes
+//     the `Caller`, and the other-party keys (`org_id`, `created_by`) are
+//     OMITTED rather than nulled. That discharges the omission the endpoints
+//     lane deliberately deferred (see its read_test.go header).
+//   - five test files ....... concurrency (armed-venue + hermetic), timer
+//     contention, the illegal-transition sweep, read-view isolation, and the
+//     audit-seam table measured against internal/audit's REAL emitters.
+//
+// Three things the earlier addenda said are now STALE, restated rather than
+// rewritten:
+//
+//   - 188a's "No audit emission … nothing calls it" is superseded by 188c (the
+//     denial call sites) and now by this slice (the transition call sites).
+//     What is still true is the SIGNING: no adapter implements
+//     `AuditTransitionSink` or this package's `DenialSink` yet, and no
+//     `TidResolver` is implemented anywhere, because the opaque tid this
+//     repository's tenant identifier is NOT (saga.go ValidateTenantScope) is
+//     TKT-141's to supply. A wired sink with no resolver emits NOTHING and
+//     alerts, which is the fail-closed residual TKT-188c recorded and this
+//     slice makes loud.
+//   - 188b's "No Temporal types" and "no durable home for the deposit
+//     expectation" are unchanged: nothing here registers a worker or a route,
+//     and `BunStore.ExpectedDeposit` still returns ErrDepositUnknown without an
+//     injected resolver, so every refund path refuses rather than assuming.
+//   - 188c's "`HELD → CANCELLED` has NO ROW in ADR-007 §2.3" is still true, and
+//     this slice measured what it costs at the sink: matrix row 3 exists for
+//     `PENDING → CANCELLED` but permits a USER actor only, so the §3.1
+//     slot-lost compensation has no truthful row to file into. Both edges are
+//     refused and ALERTED rather than guessed into a neighbouring row.
+//
+// # WHAT THIS SLICE DELIBERATELY DID NOT DO
+//
+//   - No fiber route and no Temporal worker registration. 188a recorded why
+//     route registration is deferred, and a worker would need the seams this
+//     slice measures against a real server.
+//   - No signed adapter and no tid resolver implementation: both need the
+//     opaque tenant id, whose owner is TKT-141.
+//   - No edit to internal/audit, internal/authz, internal/availability, or any
+//     other lane's allowlist. The `*-at`/`*-count` allowlist extension is a
+//     named handoff with the exact insertion point per key.
+//   - No edge-pair legality inside the stores. `CheckTransitionLegality` is an
+//     expected-state write plus terminal stability, and that division is
+//     status.go's recorded decision; the edge set is declared by the domain
+//     paths and swept by illegal_transitions_test.go. The residual is recorded
+//     in TKT-188d's Decision log rather than re-decided here.
 package booking

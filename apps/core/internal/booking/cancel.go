@@ -185,9 +185,21 @@ func (s *Service) cancelFromPending(ctx context.Context, c Caller, rec Record, c
 	if err != nil {
 		return TransitionOutcome{}, cancelWriteError(err)
 	}
-	out.Booking = viewOf(updated)
+	out.Booking = viewOf(updated, c)
 	out.Transitioned = true
 	out.SlotReleased = !updated.Status.OccupiesSlot()
+	// ADR-007 §2.3 row 3 / TKT-143 matrix row 3 (`PENDING → CANCELLED`,
+	// `booking.cancelled`, trigger `consumer_cancelled`, user actor): the ONE
+	// cancellation edge the emitter matrix has a row for.
+	s.auditTransition(ctx, auditCall{
+		seam:      SeamConsumerCancel,
+		bookingID: updated.ID,
+		scope:     c.Kid,
+		from:      action.from,
+		to:        StatusCancelled,
+		at:        now,
+		sub:       canceller,
+	})
 	ev := BookingEvent{
 		EventID:      BookingCancelledEventID(updated.ID),
 		Type:         EventBookingCancelled,
@@ -250,9 +262,26 @@ func (s *Service) cancelFromHeld(ctx context.Context, c Caller, rec Record, canc
 		}
 		return TransitionOutcome{}, cancelWriteError(err)
 	}
-	out.Booking = viewOf(updated)
+	out.Booking = viewOf(updated, c)
 	out.Transitioned = true
 	out.SlotReleased = !updated.Status.OccupiesSlot()
+	// NO AUDIT EMISSION, AND THE GAP IS THE POINT. `HELD → CANCELLED` has no
+	// ADR-007 §2.3 row and no TKT-143 matrix row (see this file's header), so
+	// there is nothing to emit into. The seam is still CALLED, with the edge
+	// it actually performed, so the miss is refused and ALERTED rather than
+	// being silently absent — an operator sees "this cancellation has no audit
+	// row" instead of never learning the row is missing. Emitting
+	// `booking.cancelled` here would claim a `PENDING → CANCELLED` edge
+	// (matrix row 3) with the wrong from-state, which is a lie about the
+	// booking in a signed record.
+	s.auditTransition(ctx, auditCall{
+		bookingID: updated.ID,
+		scope:     c.Kid,
+		from:      action.from,
+		to:        StatusCancelled,
+		at:        now,
+		sub:       canceller,
+	})
 	ev := BookingEvent{
 		EventID:      BookingCancelledEventID(updated.ID),
 		Type:         EventBookingCancelled,

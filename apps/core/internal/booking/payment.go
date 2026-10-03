@@ -331,7 +331,7 @@ func (s *Service) ApplyPaymentSignal(ctx context.Context, kid string, sig Paymen
 		if getErr != nil {
 			return PaymentOutcome{}, storeError(getErr)
 		}
-		return PaymentOutcome{Duplicate: true, Booking: viewOf(rec)}, nil
+		return PaymentOutcome{Duplicate: true, Booking: viewOf(rec, Caller{})}, nil
 	}
 
 	// 4. Amount and currency assertion against the SERVER-RESOLVED
@@ -346,13 +346,36 @@ func (s *Service) ApplyPaymentSignal(ctx context.Context, kid string, sig Paymen
 		}
 		return PaymentOutcome{}, storeError(err)
 	}
+	// Row F's SECOND trigger source: an A1 money mismatch is a payment
+	// failure with no transition, which is exactly what matrix row F covers
+	// (TKT-143:104 names `amount_mismatch` alongside
+	// `payment_intent.payment_failed`). The signal IS authenticated here — it
+	// passed signature, tolerance and dedup — so this is a real provider
+	// reporting the wrong money for a real booking, not an attacker, and it
+	// is the row that makes it visible in the audit trail rather than only on
+	// the alert channel.
+	//
+	// A MISSING expectation is NOT here: `deposit-expectation-unknown` is a
+	// platform-side gap (this server cannot state what was expected), not a
+	// payment failure, and it has no row-F trigger. It stays alert-only.
+	rowFMismatch := func() {
+		s.auditTransition(ctx, auditCall{
+			seam:        SeamPaymentFailed,
+			bookingID:   sig.BookingID,
+			scope:       kid,
+			at:          s.clock(),
+			rowFTrigger: auditTriggerAmountMismatch,
+		})
+	}
 	if expected.AmountMinor != sig.AmountMinor {
 		s.alert(denialReasonAmountMismatch)
+		rowFMismatch()
 		return PaymentOutcome{}, unprocessable(CodeAmountMismatch,
 			"payment amount does not match the booking deposit")
 	}
 	if !currenciesEqual(expected.Currency, sig.Currency) {
 		s.alert(denialReasonCurrencyMismatch)
+		rowFMismatch()
 		return PaymentOutcome{}, unprocessable(CodeCurrencyMismatch,
 			"payment currency does not match the booking deposit")
 	}
@@ -379,6 +402,26 @@ func (s *Service) ApplyPaymentSignal(ctx context.Context, kid string, sig Paymen
 		}
 		return PaymentOutcome{}, storeError(err)
 	}
+	// The audit seam for matrix row 2 (`PENDING → HELD`,
+	// `booking.held`, trigger `payment_intent.succeeded`, service actor). It
+	// runs after the state write and BEFORE the ledger write, and the reason
+	// is the same asymmetry the ledger comment below describes: the transition
+	// is the fact being recorded, so it is recorded as soon as it is true; a
+	// ledger failure afterwards is reported as an error and does not retract
+	// the transition that happened.
+	//
+	// The returned View is rendered for a CALLER-less read on purpose: this
+	// seam has no A3 caller (the authentication IS the signature, and a
+	// signature is not a tenant-local sub), so viewOf is given the zero Caller
+	// and the deny-by-default omission rule withholds org scope.
+	s.auditTransition(ctx, auditCall{
+		seam:      SeamPaymentSignalHeld,
+		bookingID: updated.ID,
+		scope:     kid,
+		from:      StatusPending,
+		to:        StatusHeld,
+		at:        now,
+	})
 	if err := s.store.MarkPaymentEvent(ctx, kid, sig.EventID, sig.BookingID); err != nil {
 		// The transition landed but the ledger write failed. Reporting a
 		// success would let a provider retry, and the retry would find
@@ -389,7 +432,7 @@ func (s *Service) ApplyPaymentSignal(ctx context.Context, kid string, sig Paymen
 		// swallow the real event forever.
 		return PaymentOutcome{}, storeError(err)
 	}
-	return PaymentOutcome{Applied: true, Booking: viewOf(updated)}, nil
+	return PaymentOutcome{Applied: true, Booking: viewOf(updated, Caller{})}, nil
 }
 
 // PaymentFailure is the outcome of a VERIFIED `payment_intent.payment_failed`
@@ -458,7 +501,7 @@ func (s *Service) ApplyPaymentFailure(ctx context.Context, kid string, sig Payme
 		if err != nil {
 			return PaymentFailure{}, storeError(err)
 		}
-		return PaymentFailure{EventID: sig.EventID, Booking: viewOf(rec), Duplicate: true}, nil
+		return PaymentFailure{EventID: sig.EventID, Booking: viewOf(rec, Caller{}), Duplicate: true}, nil
 	}
 	// The booking must exist in the SUPPLIED tenant scope. This is the
 	// ownership check for a seam with no A3 caller, and it is why an absent
@@ -475,6 +518,23 @@ func (s *Service) ApplyPaymentFailure(ctx context.Context, kid string, sig Payme
 	// consumer could not pay"), and the A1 alert channel is where a webhook
 	// fact goes — see ApplyPaymentSignal on why no denial audit is emitted.
 	s.alert(alertPaymentFailed)
+	// Matrix row F (`booking.payment_failed`, no transition, outcome=failed):
+	// the ONE audit row this package emits for a refusal that is not an A3
+	// denial. It is emitted AFTER the dedup read and BEFORE the ledger write
+	// for the same reason the payment-hold row is emitted where it is — the
+	// fact (a provider reported a failure) is true from here, and the ledger
+	// is what makes a retry a no-op.
+	//
+	// A DUPLICATE EMITS NOTHING. The first delivery recorded the failure; a
+	// provider retry re-reading the same event id is the same fact, and a
+	// second row would make the failure count depend on provider retry
+	// behaviour.
+	s.auditTransition(ctx, auditCall{
+		seam:      SeamPaymentFailed,
+		bookingID: rec.ID,
+		scope:     kid,
+		at:        s.clock(),
+	})
 	if err := s.store.MarkPaymentEvent(ctx, kid, sig.EventID, sig.BookingID); err != nil {
 		// The ledger write is the only durable effect, so failing to write it
 		// is the only failure worth reporting: without it a provider retry
@@ -482,7 +542,7 @@ func (s *Service) ApplyPaymentFailure(ctx context.Context, kid string, sig Payme
 		// reconcile.
 		return PaymentFailure{}, storeError(err)
 	}
-	return PaymentFailure{EventID: sig.EventID, Booking: viewOf(rec), Recorded: true}, nil
+	return PaymentFailure{EventID: sig.EventID, Booking: viewOf(rec, Caller{}), Recorded: true}, nil
 }
 
 // alert reports an A1 mismatch notice. A nil sink is safe: the refusal
