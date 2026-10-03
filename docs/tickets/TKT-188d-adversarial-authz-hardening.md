@@ -44,13 +44,19 @@ Child of `docs/tickets/TKT-188-booking-crud-saga.md` (parent Goal/Scope/Prerequi
 | 2026-10-03 | Promote draft→open on Wave-4 GREEN premise | Parent TKT-188 cure completed and Wave-4 re-review returned QA-GREEN (lane 19/19 + 5/4/4/5 pass) + ARCH-GREEN + SEC-GREEN on 2026-10-03 per `docs/sessions/2026-10-03.md`, cited as premise without re-audit; slice actionable as scoped | Stay draft (rejected: Wave-4 GREEN premise already satisfies the promotion basis) |
 | 2026-10-04 | **(Supervisor) DISPATCH `open` -> `in-progress` at work start, owner-executor backend-qa.** Dispatched under user directive "resume 188" as the last TKT-188 child and the one carrying TKT-141's S4-D1 (denial-sink seam hook-up) and S4-D2 (`*-at`/`*-count` key naming), plus the concurrent dedupe-race proof the sibling QA ruled was owed here. Siblings 188a/b/c are built, QA-gated and closed; this lane builds on `internal/booking/` and must not weaken anything they pin. **Recorded because the same flip was OMITTED for 188a/188b/188c** — all three sat at `open` through their entire build and went straight to `done`, so their history carries no `in-progress` state. The convention followed here is `TKT-141:140` and `TKT-150:47`, both of which record `DISPATCH open->in-progress`. | Flipping at dispatch rather than at close is what makes work started legible in a ticket history, and it is the only signal distinguishing a stalled `open` from an active one. Recording the omission here rather than silently reconstructing it in the three closed siblings keeps the append-only record honest. | Dispatch leaving `open` and flip only at close (rejected: reproduces the omission); retroactively insert dispatch rows into 188a/b/c (rejected: they are closed, and a back-dated dispatch row would assert a decision never taken at that time). |
 
+| 2026-10-04 | **(backend-qa) READ-VIEW OMISSION MADE STRUCTURAL: `viewOf` takes the `Caller`, and the other-party keys are omitted by construction rather than by a branch.** `View.OrgID` and `View.CreatedBy` gain `omitempty`; the entitlement is `viewEntitledToOrg`, which is deny-by-default and returns false for an unauthenticated or identity-less caller. `created_by` is omitted UNCONDITIONALLY rather than conditionally: it is a tenant-local identity, the only reader entitled to it already knows it, and a conditional rule is a rule that eventually ships another party's sub. | The parent's read-view rule (TKT-188:42) is "other-party keys OMITTED", and TKT-145:190 gives the reason omission beats nulling: omission is provable by a key scan of the response, while nulling ships the bytes to every client and trusts each to ignore them. Making the CALLER a parameter is what makes the rule unfalsifiable — there is no code path that renders a view without deciding who it is for, so "forgot to omit" is not a state the package can reach. `platform:admin` is NOT entitled to `org_id`: ADR-004 gives support a read-only, audit-logged access, and widening its field set would leak one org's structure to another with no rule of its own. The payment seam passes the zero `Caller` (a signature is not a tenant-local sub), so it is entitled to nothing by default. | Omit `org_id` for consumers only, via a role switch at the read call site (rejected: the switch would have to be re-derived at each new read surface, and the next one would get it wrong); null the field instead (rejected: TKT-145:190's unenforceable-bytes problem); leave `View` un-shaped and shape it in the transport (rejected: the exclusion would live outside the package that owns the rows, and the test would have nothing to assert against). |
+| 2026-10-04 | **(backend-qa) THE AUDIT SEAM IS A PORT PLUS A MAPPING, AND THE PACKAGE DOES NOT IMPORT internal/audit.** `audit_seam.go` declares one TKT-143 matrix row per edge this package performs, exposes `AuditTransitionSink`, and requires a `TidResolver` — because the signed emitters REFUSE metadata without an opaque non-slug-shaped `tid` and this repository's kid IS slug-shaped (saga.go `ValidateTenantScope`). No tid → no record + one alert. The mapping is proven against the REAL emitters from a test-only import. | Two reasons, both structural. LAYERING: every other seam here is a port whose implementation another lane owns (BookingEventSink, PaymentPort, HoldResolver, DenialSink), and the denial hook-up already proved the shape — this package CALLS, TKT-150 SIGNS. THE tid: a guessed or substituted tid produces a signed row attributed to a slug, which is the exact failure the negative rule exists to prevent, so the residual is made loud (alert) rather than papered over with a value. The mapping-as-data decision is what lets the contract test compare this package's output with the sink's validators key by key instead of trusting prose. | Call `audit.EmitBookingTransition` directly from the domain layer (rejected: the domain would depend on the signing layer for a type it does not own, and could not be tested without it); mint a tid from the kid (rejected: it is slug-shaped here, so internal/audit's `validateTid` refuses it — that refusal is measured in a test); leave the transitions unaudited and record the gap (rejected: the seam is the deliverable, and a port plus a proven mapping is what the wiring lane needs). |
+| 2026-10-04 | **(backend-qa) THE `*-at`/`*-count` ENUMERATION IS DEFINED HERE AND THE ALLOWLIST EDIT IS A NAMED HANDOFF.** Seven keys: five `*-at` (`unpaid_hold_expires_at`, `paid_hold_expires_at`, `sampled_at`, `sample_window_start_at`, `sample_window_end_at`) and two `*-count` (`sample_every_count`, `aggregated_event_count`). `internal/audit` is TKT-150's file and is NOT edited: the two keys this package can populate ride two timer seams, the five sampling keys are named-and-validated here but populated by the sink at aggregation time, and `idempotency_key_ref` plus any refund count are deliberately NOT named (see the alternatives). | TKT-150:60 (H2) requires explicit enumeration with NO OPEN CATEGORIES, and internal/audit enforces exactly that: a non-enumerated `*-at` key is refused with a clearer error than the generic unknown-key rejection. Product's 2026-10-04 D3/S4-D3 ruling left the sampling-provenance NAMES to V3/TKT-188, so naming them here is the assignment, not an intrusion. Widening another lane's closed set from inside a different lane is how two owners end up believing the other changed it — so the edit is handed over with the insertion point per key, and the handoff is EXECUTABLE: the contract test shows the record is accepted today minus the deadline key and refused BY NAME with it. | Name the keys inside `internal/audit` (rejected: not this lane's file, and it would leave TKT-150's owner believing their allowlist grew); pattern-match `*-at` (rejected: that is the open category H2 forbids, and it turns a typo into a signed row); add `refund_attempt_count` (rejected: this package holds no attempt ledger — settlement.go deliberately keeps one refund key per deposit and the durable home is the unmigrated `payments` table, so the count is the PORT's to keep and this package cannot compute it); add `idempotency_key_ref` (rejected: no ticket names it as a requirement, and emitting it would put a key fingerprint on rows with no stated need). |
+| 2026-10-04 | **(backend-qa) THE CONTENTION INVARIANT IS "EXACTLY ONE TERMINAL OUTCOME", NOT "EXACTLY ONE TRANSITION", AND TWO OF ITS COSTS ARE STATED INSTEAD OF ASSERTED NAIVELY.** (a) A provider CONFIRM is the one racer that does not end a booking — CONFIRMED has three outgoing §2.3 edges — so the assertion is "one terminal outcome" plus "the slot state agrees with the winner". (b) A refunding edge that LOSES can still have settled its refund: every refunding path refunds BEFORE its write (settlement.go's refund-first ordering), so a loser that pre-read a HELD row refunds and then discovers it lost. | Both were found by running the race rather than by writing the assertion first, and both are properties of the sibling design rather than defects introduced here — settlement.go names (b) itself as "the one case where a settled refund and an un-transitioned row coexist", reported and alerted. Asserting "one transition" would have been a false AC that failed intermittently (it did, 3 of 8 `-race` runs, and the fix was to state the real invariant). (b) is asserted as: at most one refund APPLIED (the per-deposit key), plus the `refund-settled-before-state-write` alert when a refund settled while a non-refunding edge won. | Asserting exactly one transition and "no refund on a confirm winner" (rejected: both are false, and a test that is false 3 runs in 8 is a flaky test, which is worse than a weaker one); making the cancel path's read-and-dispatch atomic (rejected for now: it would turn a legitimate cancel into a 409 and is a re-decision of 188c's dispatch — recorded as residual R-B); ordering the refund AFTER the state write (rejected: that is 188c's recorded refusal-first-decision reversed, and it strands a paid booking's money in EXPIRED with no retry path). |
+| 2026-10-04 | **(backend-qa) THE 4 UNMAPPED EDGES ARE MEASURED AGAINST THE REAL EMITTER AND THE TWO GAPS ARE DISTINGUISHED BY HOW THEY FAIL.** `HELD → CANCELLED` has no matrix row at all, so the emitter refuses it for every actor. `PENDING → CANCELLED` driven by the SYSTEM does have a row (matrix row 3) but that row permits a USER actor only, so the emitter ACCEPTS it with a sub and REFUSES it with none — which is precisely why the compensation cannot be recorded: filing it with a sub would attribute a system action to a consumer. | The distinction is the finding, and asserting only "the emitter refuses it" would have been false for the second case (it accepts it when handed a sub). Measuring both directions is what makes the recorded gap precise instead of approximate: one owes an ADR-007 §2.3 ROW, the other owes a matrix ACTOR rule. Both are refused and alerted here rather than guessed into a neighbouring row, and both are handed to the matrix/ADR lane with the measurement attached. | Emit `booking.cancelled` for the paid cancel with `from_state: HELD` (rejected: 188c's own header rejects it — it would claim a `PENDING → CANCELLED` edge with the wrong from-state); attribute the compensation to the consumer (rejected: false attribution in a signed record); add a `slot_lost` trigger (rejected: the closed-12 vocabulary is the matrix lane's, and inventing a token is the open-category failure in a different place). |
+
 ## Acceptance criteria
 
-- [ ] Concurrent creation settles cleanly: one row wins the idempotency key and the slot race elects exactly one winner with loser compensation and no orphan holds. Pass: `go test ./internal/booking/... -run TestConcurrent -count=1` exit 0.
-- [ ] Per-timer expiry compensation holds: release-only effects on the pending timer and refund effects on the hold timer. Pass: `go test ./internal/booking/... -run TestTimer -count=1` exit 0.
-- [ ] Illegal transitions are rejected with regression tests. Pass: `go test ./internal/booking/... -run TestIllegalTransitions -count=1` exit 0.
-- [ ] Read views isolate by caller and cross-tenant access is denied with 403. Pass: `go test ./internal/booking/... -run 'Test(ReadViews_OwnOnly|CrossTenant_Forbidden)' -count=1` exit 0.
-- [ ] Every 403/422 denial and every state transition calls the audit sink call sites. Pass: `go test ./internal/booking/... -run TestAuditSink_CalledOnDenialAndTransition -count=1` exit 0.
+- [x] Concurrent creation settles cleanly: one row wins the idempotency key and the slot race elects exactly one winner with loser compensation and no orphan holds. Pass: `go test ./internal/booking/... -run TestConcurrent -count=1` exit 0. **CHECKED 2026-10-04 (backend-qa):** exit 0, **4 top-level tests / 8 subtests, 0 SKIP**, armed venue. `TestConcurrent_SlotRaceElectsExactlyOneWinner` drives 8 goroutines at one window through `SagaService.ReserveSlot` on the ARMED venue with separate connections: 1 winner, 7 `ErrSlotUnavailable`, exactly 1 row in `bookings`, the losers' proposed ids absent (compensating a loser reports `Absent` + released), and the window re-winnable after the winner's `PENDING → CANCELLED` compensation. `TestConcurrent_DupeKeyElectsOneRow` is the sibling-QA obligation (AC-188a-1 does not pin dedupe atomicity — `Service.Create`'s `FindByIdempotencyKey` pre-check satisfies a sequential test): at the STORE, 8 concurrent `Insert`s with one namespaced key give exactly 1 success + 7 `ErrDuplicateKey` (never a 503); at the SAGA, 6 racers with one token converge on one row; at the SERVICE, 6 concurrent creates replay the original row with 0 denials, and another caller's same token is a 409 whose message leaks no id. `TestConcurrent_MemoryDedupeIsAtomicUnderGoroutines` is the `-race` counterpart on the store the rest of the suite uses.
+- [x] Per-timer expiry compensation holds: release-only effects on the pending timer and refund effects on the hold timer. Pass: `go test ./internal/booking/... -run TestTimer -count=1` exit 0. **CHECKED 2026-10-04 (backend-qa):** exit 0, **11 top-level tests / 13 subtests, 0 SKIP** (7 of the 11 are 188b's, 4 new). `TestTimerExpiryRacesResolveToExactlyOneTerminalOutcome` races Timer-B against both provider edges AND the consumer cancel on one HELD booking, and Timer-A against the payment signal AND the cancel on one PENDING booking, then asserts exactly one TERMINAL outcome per booking, one lifecycle event per (booking, state), at most one refund APPLIED, and the alert when a refund settled while a non-refunding edge won. `TestTimerANeverRefundsUnderContention` (5 rounds) proves Timer-A's side moves no money even when it races a payment signal; `TestTimerBRefundsExactlyOnceUnderContention` (5 rounds) proves the per-deposit key holds when Timer-B and the reject both try to refund one deposit; `TestTimerExpiryVenueRaceSettlesOneTerminal` repeats the Timer-B race on the ARMED venue across separate transactions. **Two properties needed stating rather than asserting naively, both recorded below:** a provider CONFIRM is the one racer that does not end the booking, and a losing refunding edge can still settle its refund first (settlement.go's refund-first ordering names that cost and alerts it).
+- [x] Illegal transitions are rejected with regression tests. Pass: `go test ./internal/booking/... -run TestIllegalTransitions -count=1` exit 0. **CHECKED 2026-10-04 (backend-qa):** exit 0, **5 top-level tests / 91 subtests, 0 SKIP**. `TestIllegalTransitions_PathSweepRefusesEveryUndeclaredEdge` sweeps all 8 §2.3 states × 7 paths with a FRESH fixture per case (sharing one made the sweep lie, because the legal path moves the row) and asserts the one 409 shape, that the message never names the row's state, that the row did not move, and that a refusal touched no seam. `…StoreGuardRefusesNonCanonicalSelfAndTerminalSource` proves the three guard rules in BOTH adapters, hermetic and armed-venue, seeding each row in the source state so the only reason to refuse is the guard. `…EdgeLegalityIsDeclaredByTheDomainPaths` is the honest boundary pin (see residual R-A). `…AbsentRowsAre404NotStateConflicts` keeps 404 and 409 distinct. `…RefusedSeamsAreSilent` re-proves terminal silence across seven paths with the audit sink wired.
+- [x] Read views isolate by caller and cross-tenant access is denied with 403. Pass: `go test ./internal/booking/... -run 'Test(ReadViews_OwnOnly|CrossTenant_Forbidden)' -count=1` exit 0. **CHECKED 2026-10-04 (backend-qa):** exit 0, **2 top-level tests / 23 subtests, 0 SKIP**. Omission is asserted on the MARSHALLED BODY's key set, not on the struct — `viewOf` is now caller-shaped (`viewOf(rec, caller)`), so a view cannot be rendered without deciding who it is for, and `org_id` / `created_by` carry `omitempty`: absent for a consumer, another org's admin and platform support; present for the owning provider and its org admin. One subtest asserts the key is absent rather than `"org_id":null`/`""` (TKT-145:190's reasoning, cited). `created_by` is omitted unconditionally — it is an identity and the only entitled reader already knows it. Cross-tenant is proven in three distinct shapes: the enforcer's 403 + exactly one denial payload (all 3 cells × 6 callers); the SERVICE with a store that leaks another tenant's row → 403 `FORBIDDEN_CROSS_TENANT` + exactly one denial and zero refund-port reach; and the correct store → 404 with a body identical to an absent booking and ZERO denials (a denial naming a possibly-absent id is an existence oracle). A create by a foreign-tenant caller is proved to land in the CALLER's own scope and never in the tenant it read.
+- [x] Every 403/422 denial and every state transition calls the audit sink call sites. Pass: `go test ./internal/booking/... -run TestAuditSink_CalledOnDenialAndTransition -count=1` exit 0. **CHECKED 2026-10-04 (backend-qa):** exit 0, **1 top-level test / 36 subtests, 0 SKIP**. Eight seam cases (matrix rows 1, 2, 3, 5, 6, 7 and both row-F trigger sources) each drive the real path and assert exactly ONE record carrying the right row/action/trigger/actor-class/coords/opaque tid, the declared deadline key and nothing else. The same records are then measured against `audit.EmitBookingTransition` itself through a recording `audit.AuditLogger` (the interface, so no DB and no Transit): the shape minus its `*-at` key is ACCEPTED, and the `*-at` key is REFUSED BY NAME — the executable form of the S4-D2 handoff. Fail-closed cases: no tid resolver → 0 records + 1 alert; a slug-shaped tid (the kid) → 0 records; a failing sink → 1 alert and the transition still lands; an unwired sink → silence. Denial cardinality is re-asserted over the paths 188c did not cover, and `TestAuditSink_CoreReasonMapping` measures which of this package's 17 reason codes the real emitter accepts today (4 of 17 — the core-4).
 
 ## Prerequisites
 
@@ -59,12 +65,183 @@ Child of `docs/tickets/TKT-188-booking-crud-saga.md` (parent Goal/Scope/Prerequi
 - WHO: venue provisioning owner is the infra lane; this lane provisions nothing inline.
 - STOP LINE: if the emulator/fake path is missing, record the missing path in Verification and stop; never improvise access, never touch shared venues as fallback.
 
+## S4-D1 — the TKT-141 seam list, seam by seam
+
+TKT-141:166 names eight seams. This table is the answer for each: WIRED with the
+call site and the test that measures it, NOT APPLICABLE with the evidence, or
+BLOCKED with the owner and the trigger.
+
+| TKT-141 seam | Disposition | Evidence / call site |
+| --- | --- | --- |
+| payment-signal (`PENDING → HELD`, matrix row 2) | **WIRED** | `payment.go` `ApplyPaymentSignal`, after the state write and before the ledger write; `SeamPaymentSignalHeld` carries Timer-B's deadline. Measured by `TestAuditSink_CalledOnDenialAndTransition/row_2…`. |
+| confirm / reject (`HELD → CONFIRMED` / `HELD → RELEASED`, rows 5+6) | **WIRED** | `service.go` `providerTransition`, after the state write and before the lifecycle event; the seam is declared on `providerAction` beside the edge, not derived at the call site. |
+| timers — Timer-A (`PENDING → EXPIRED`, row 1) and Timer-B (`HELD → EXPIRED`, row 7) | **WIRED** | `saga.go` `ExpirePending` / `ExpireHold`, each AFTER its state write. Every refusal branch (already-terminal, pre-read elsewhere, no refund port, write refused after the refund) reaches no sink — which is what "terminal states emit zero" means for these paths. |
+| cancel paths (`PENDING → CANCELLED`, row 3) | **WIRED** | `cancel.go` `cancelFromPending`. |
+| cancel paths — the PAID one (`HELD → CANCELLED`) | **BLOCKED — no matrix row** (owner: ADR lane for the §2.3 row, TKT-143/TKT-150 for the matrix row; trigger: the row lands, then the mapping follows) | `cancel.go` `cancelFromHeld` CALLS the seam with the edge it performed, so the miss is refused and alerted (`audit-seam-unmapped`) rather than being silently absent. Measured by `…the_unmapped_edges_are_unrepresentable_in_the_real_matrix/HELD_→_CANCELLED_is_refused_for_every_actor`: the real emitter refuses the pair for any actor. 188c recorded the §2.3 gap; this slice measured its cost. |
+| slot-lost compensation (`PENDING → CANCELLED`, system-driven) | **BLOCKED — no actor rule** (owner: TKT-143/TKT-150 matrix lane; trigger: row 3 gains a system actor, or a new row is added) | `saga.go` `CompensatePending` calls the seam with its edge; refused + alerted. Measured: the emitter ACCEPTS the pair with a user sub and REFUSES it with none, so there is no truthful representation — attributing it to the consumer would be false. |
+| row-8 quorum-completer + corroborator metadata (`CONFIRMED → COMPLETED`) | **NOT APPLICABLE — not a booking-flow seam** | Three independent proofs in `TestSeamMatrix_Row8QuorumCompleterIsNotABookingFlowSeam`: (1) no seam in the exhaustive mapping declares an edge touching COMPLETED; (2) `transitionEventName(COMPLETED)` returns `""` — the SECOND, independent mapping in this package also has no name for it, while `transitionEventName(CONFIRMED)` does, so the check is not vacuous; (3) COMPLETED is in the closed vocabulary and IS terminal, so the engine can hold such a row and refuse every outgoing edge from it (TKT-143 row 14 is a no-emit row, consistent). The corroborator is a second joiner's id — ADR-007 A7 defers multi-party and TKT-157 owns the 1-N seam, so no corroborator key was invented; a test asserts the enumeration contains none. |
+| row-13 human-approver branch (`NO_SHOW → CANCELLED`) | **NOT APPLICABLE — not a booking-flow seam, and the edge is REFUSED** | `TestSeamMatrix_Row13HumanApproverBranchIsNotABookingFlowSeam`: (1) `Service.Cancel` on a NO_SHOW row answers 409 and touches no seam (no money, no event, no audit row) — §2.3 gives the edge but pairs it with a refund ASSESSMENT this package does not apply, and 188c's header says so; (2) no seam claims a NO_SHOW edge and `lookupAuditSeam(SeamConsumerCancel, NO_SHOW, CANCELLED)` yields nothing; (3) no approver key was invented — A3 makes the approver an ACTOR (a tenant-local sub), never metadata. TKT-143:102 is the cite for the row itself. |
+| row-F trigger source | **WIRED — derived, not defaulted** | `payment.go`: a VERIFIED `payment_intent.payment_failed` files `payment_intent.payment_failed`; an A1 amount OR currency mismatch on an authenticated success signal files `amount_mismatch`. Measured by `TestSeamMatrix_RowFTriggerSourceIsDerived`, which also pins the three things that must NOT become row F: an UNAUTHENTICATED failure (a forgery, not a provider statement), a MISSING deposit expectation (a platform-side gap, alert-only), and a DUPLICATE delivery (a provider retry is the same fact). |
+| cancelledby-forged server derivation | **WIRED (mapped) + structurally unreachable** | `cancelledby-forged` is a core-4 code the real emitter accepts (`TestSeamMatrix_CancelledByForgedIsMappedAndStructurallyUnreachable`), and no call site in this package can raise it: `ServerDerivedCanceller`'s entire input surface is the authenticated `Caller`, and a test re-asserts over every exported request type that no authority field exists. Enforcement is structural, which is the strongest available form; the mapping exists so a future forgery detector has its code. |
+| **the signed adapter itself** | **BLOCKED — needs the opaque tid** (owner: TKT-141 wiring lane; trigger: an opaque, non-slug-shaped tenant id is available per scope) | `internal/audit`'s signed emitter requires `metadata.tid` to be present and NOT slug-shaped, and in this repository a kid IS slug-shaped (`saga.go ValidateTenantScope`). So this package defines the port + the mapping and refuses to mint a tid. Measured fail-closed: a wired sink with no resolver emits 0 records + 1 alert; a resolver answering with the kid (`tid-alpha`) emits 0. |
+
+### S4-D1 residuals
+
+- **R-1 (BLOCKED, owner TKT-141 wiring lane):** no `TidResolver` implementation and
+  no `AuditTransitionSink` adapter exist yet, so every transition record is
+  skipped-and-alerted in a real deployment. Note also that
+  `audit.SignedDenialSink` implements `bookingconfig.DenialSink`, NOT this
+  package's `DenialSink` — the booking denial adapter is unwritten for the same
+  reason (both need the tid).
+- **R-2 (BLOCKED, owner TKT-143/TKT-150 matrix lane + ADR lane):** two edges have
+  no honest row (`HELD → CANCELLED`; the system-driven compensation). Both are
+  refused + alerted, never guessed.
+- **R-3 (BLOCKED, owner TKT-150's owner):** the `*-at` allowlist edit. The exact
+  insertion point is `allowedAtKeys` in `internal/audit/emitter.go` — it becomes
+  `paid_hold_expires_at`, `sample_window_end_at`, `sample_window_start_at`,
+  `sampled_at`, `unpaid_hold_expires_at`. `allowedCountKeys` becomes
+  `aggregated_event_count`, `sample_every_count`. The contract test inverts from
+  "refused by name" to "accepted" when it lands.
+- **R-4 (BLOCKED, owner product + security, TKT-150 V2):** 13 of this package's
+  17 denial reason codes are EXTENDED codes the emitter does not yet accept
+  (`TestAuditSink_CoreReasonMapping` measures the 4 that are). A validation 422
+  is therefore deliberately NOT audited: it is a malformed request rather than a
+  refused caller, and the codes that would describe it are the ones V2 holds.
+
 ## Verification
 
-Commands run and their evidence — run per the repo QA gate before close: scoped `go test` runs above (exit 0), `rg` scan exits 1, plus `go vet ./...` clean. Full-suite red must be proven pre-existing via stash/revert proof.
+All commands run from `apps/core` with the ARMED venue
+(`CSPRNG_RLS_TEST_DATABASE_URL=postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest?sslmode=disable`
++ `CSPRNG_RLS_ALLOW_CUSTOM_DATABASE_URL=1`) on 2026-10-04.
+
+### The five AC bars, each with its matched-test count
+
+A `-run` pattern that matches nothing exits 0, so the count is reported with
+every bar. **Before this slice, four of the five bars matched ZERO tests** —
+measured, not assumed: `TestConcurrent` 0, `TestTimer` 7, `TestIllegalTransitions`
+0, `Test(ReadViews_OwnOnly|CrossTenant_Forbidden)` 0,
+`TestAuditSink_CalledOnDenialAndTransition` 0.
+
+| Bar | Top-level tests matched | Subtests run (PASS/FAIL/SKIP) | Exit |
+| --- | --- | --- | --- |
+| `-run TestConcurrent` | 4 | 8 / 8 / 0 / 0 | 0 |
+| `-run TestTimer` | 11 (7 from 188b) | 13 / 13 / 0 / 0 | 0 |
+| `-run TestIllegalTransitions` | 5 | 91 / 91 / 0 / 0 | 0 |
+| `-run 'Test(ReadViews_OwnOnly\|CrossTenant_Forbidden)'` | 2 | 23 / 23 / 0 / 0 | 0 |
+| `-run TestAuditSink_CalledOnDenialAndTransition` | 1 | 36 / 36 / 0 / 0 | 0 |
+
+### Gates
+
+- `go test ./internal/booking/... -count=1` (armed venue) — `ok`, 0 SKIP.
+- `go test ./internal/booking/... -count=1 -race` (armed venue) — `ok`. Repeated
+  **12 times**, all exit 0. The first run failed, and the failure was a real
+  over-strong assertion (below), not flakiness left in place.
+- `go test ./internal/booking/... -count=1` with NO venue armed — `ok`, 3
+  consecutive runs, so the hermetic half stands alone.
+- `go test ./... -count=1` (armed venue) — **22/22 packages ok, 0 FAIL**, exit 0.
+- `go vet ./...` — exit 0, no output.
+- `gofmt -l internal/booking/` — empty.
+- Coverage: `go test ./internal/booking/... -coverprofile` + `go tool cover -func`
+  → **88.4%** total statements (gate ≥60%).
+- Absence scans (both `rg`, exit 1 = zero hits): no crypto primitive in
+  `internal/booking/` (`crypto/aes|rsa|ecdsa|argon2|bcrypt|scrypt|ed25519`); no
+  invented PII column name in any file this slice added or edited. The one `rg`
+  hit for `"email"`/`"phone"`/`"address"`/`"notes"` is
+  `audit_meta_keys.go`'s mirrored NEVER-LIST — the banned substrings themselves,
+  which is the rule, not a column.
+- Files touched: `apps/core/internal/booking/` only, plus this ticket and the
+  session log. **Zero files** in `internal/authz/`, `internal/availability/` or
+  `internal/audit/` (confirmed against `git status`).
+
+### Anti-vacuity: five mutations, each reverted with a sha256-identical proof
+
+A concurrency test that cannot fail is the failure mode this repo exists to
+prevent, so each load-bearing invariant was mutated and the suite re-run.
+
+| # | Mutation | Test that went red | Revert proof |
+| --- | --- | --- | --- |
+| 1 | `bun_store.go`: drop `FOR UPDATE` from `providerLockQuery` | `TestConcurrent_SlotRaceElectsExactlyOneWinner` — **5 winners for one slot**. 188b's own store-level test also goes red (6 winners), which is the control that the mutation is real. | `sha256sum -c` OK, `bun_store.go` = `dc633a5edbf71fd48e6437a745a7c536b1c2c62accf62cc5da5173823d2b9baa` before and after |
+| 2 | `bun_store.go`: `mapStoreError` no longer folds SQLSTATE `23505` to `ErrDuplicateKey` | `TestConcurrent_DupeKeyElectsOneRow/the_store_refuses_a_duplicate_key_under_concurrency` — **0 of 7 losers told "duplicate"**, all 8 became `503 database error 23505` | `sha256sum -c` OK, same digest as #1 |
+| 3 | `status.go`: remove the terminal-source arm of `CheckTransitionLegality` | `TestIllegalTransitions_StoreGuard…` — all four terminal sources ACCEPTED their outgoing edge; `…EdgeLegalityIsDeclaredByTheDomainPaths` — 32 terminal→X pairs accepted | `sha256sum -c` OK, `status.go` = `18ac38af501d1e992e7ec1ad1769071c2c77044097116f8cd5c57fb6c283385d` before and after |
+| 4 | `audit_seam.go`: assemble the record and never call the sink | `TestAuditSink_CalledOnDenialAndTransition` — **0 records for all 8 seam cases** | `sha256sum -c` OK on `audit_seam.go` |
+| 5 | `service.go`: `viewEntitledToOrg` returns true unconditionally | `TestReadViews_OwnOnly` — `org_id` present for a consumer, in the payment seam's view, and in the marshalled body | `sha256sum -c` OK on `service.go` |
+
+### What the runs actually found (not asserted beforehand)
+
+1. **Four of the five AC bars were vacuous** before this slice (counts above).
+2. **The dedupe read runs BEFORE the provider lock**, so a racer that passed it
+   before the winner committed is told `ErrSlotUnavailable` instead of being
+   handed its own booking back. Safe (no duplicate row, no leak) but it is not
+   the "a replay returns the original row" behaviour `ReservePending`'s own
+   comment claims, and a client whose first response was lost would learn
+   "slot unavailable". **Not fixed here** — the fix is a second dedupe read after
+   the lock, which changes a sibling's pinned ordering and makes a replay take the
+   provider lock it currently avoids. Named for TKT-188b's owner; the test pins
+   the current behaviour so the residual cannot change silently.
+3. **A provider CONFIRM is not a terminal outcome**, so "exactly one transition"
+   was false as an AC. Restated as "exactly one terminal outcome" (Decision log).
+4. **A losing refunding edge can still settle its refund** — settlement.go's
+   refund-first ordering. Reported and alerted by the design; asserted as "at most
+   one applied + the lost-write alert fired".
+5. **`audit.EmitBookingTransition` accepts `PENDING → CANCELLED` when handed a
+   sub**, so the compensation's gap is an actor rule rather than a missing row —
+   measured both ways.
+6. **The read-view omission required a production change**, not just a test:
+   `View` carried every key for every caller before this slice.
+
+### Not built here (and why)
+
+- Fiber routes and Temporal worker registration — 188a recorded the route
+  deferral; a worker needs the seams measured against a real server. Out of scope.
+- A signed audit adapter and a `TidResolver` — the opaque tid is TKT-141's
+  (R-1).
+- The `*-at`/`*-count` allowlist edit — TKT-150's file (R-3).
+- Edge-pair legality inside the stores — see residual **R-A** below.
+
+### Residual R-A — where edge legality lives (recorded, not re-decided)
+
+`Store.Transition` is an expected-state write plus the terminal-stability guard,
+and it will accept an UNDECLARED pair from a non-terminal source (`PENDING →
+CONFIRMED` on a PENDING row succeeds). That is status.go's recorded decision
+("the guard does not enumerate the legal EDGES … the remaining pair legality
+belongs to §2.3's table, which the ADR lane owns"), and the domain paths declare
+each edge — which the path sweep measures. The exposure is an internal caller
+inventing a pair, i.e. a review control rather than an attacker (nothing is
+HTTP-reachable yet). Moving pair legality into the store would re-decide a
+sibling's scope and would need the no-show and completed edges enumerated too.
+`TestIllegalTransitions_EdgeLegalityIsDeclaredByTheDomainPaths` pins the current
+boundary so a future move is visible here rather than silent. **Owner:
+backend-lead + the ADR lane, on their next pass.**
+
+### Residual R-B — the cancel path's origin dispatch (recorded)
+
+`Service.Cancel` reads the row, then dispatches on the state it read. When the
+payment signal wins between the two, the cancel legitimately takes the PAID
+branch (refunds, `HELD → CANCELLED`) — which is coherent and self-consistent
+(the booking ends CANCELLED, one terminal, one refund) but means a caller's
+cancel can be reported as applied against a booking that had just been paid, and
+the payment seam's own `Applied: true` describes an intermediate state. Making
+the read-and-dispatch atomic would return 409 for a cancel the client is entitled
+to, so it is a product/API decision rather than a QA fix. **Owner: backend-lead,
+with the endpoints lane.**
+
+
 
 ## Risks / open questions
 
 - Emitter design and sink mechanism stay with their owner lanes; this slice owns CALLING the sink at the named seams only.
 - Cancel-vs-expiry race resolution to exactly one terminal is proven here, not in the transition slice.
 - Platform same-scope access stays audit-logged; unknown keys rejected, never silently dropped.
+- **The tid remains the whole of R-1.** Until an opaque, non-slug-shaped tenant
+  id is resolvable per scope, every transition this package performs is
+  unaudited-but-alerted. That is fail-closed and it is loud, but it is not
+  compliance evidence, and TKT-141's S4 close should not read this slice as
+  closing the hook-up end to end.
+- **The dedupe-before-lock ordering (finding 2 in Verification) is a sibling's
+  decision.** It is safe and it is pinned here, but a client whose first create
+  response was lost can be told "slot unavailable" instead of receiving its own
+  booking. If that matters for the retry contract, it is a one-line reorder plus
+  a lock-traffic trade, owned by TKT-188b's lane.
+- **`cancelledby-forged` has no call site and cannot acquire one** while no
+  request type carries an actor. The mapping is in place for a future forgery
+  detector; nothing in this package should be read as "the detector exists".
