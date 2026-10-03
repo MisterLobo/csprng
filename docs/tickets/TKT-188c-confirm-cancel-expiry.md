@@ -7,7 +7,7 @@
 - **Responsible agent:** backend-dev
 - **Created:** 2026-10-03
 - **Linked sessions:** `docs/sessions/2026-10-03.md`, `docs/sessions/2026-10-04.md`
-- **Implementation commits:** `f87b9027` (terminal guard in both store adapters), `246fb4a3` (shared money + timer seams, per-deposit refund key), `f70259c1` (cancel from PENDING and HELD, A3 cell, reflection guard), `bc32ecb1` (`payment_intent.payment_failed` as a verified no-transition), `deb0085b` (terminal-stability path sweep, zero-emission asserts), `89d935e1` (alert on a settled refund whose write failed), `6331cfed` (package contract addendum). **Close is the team lead's** per AGENTS.md — the four ACs are ticked with evidence above and `Status` is deliberately left `open`.
+- **Implementation commits:** `f87b9027` (terminal guard in both store adapters), `246fb4a3` (shared money + timer seams, per-deposit refund key), `f70259c1` (cancel from PENDING and HELD, A3 cell, reflection guard), `bc32ecb1` (`payment_intent.payment_failed` as a verified no-transition), `deb0085b` (terminal-stability path sweep, zero-emission asserts), `89d935e1` (alert on a settled refund whose write failed), `c1257ceb` (denial call sites extended to create/read so the cardinality is package-wide), `6331cfed` (package contract addendum). **Close is the team lead's** per AGENTS.md — the four ACs are ticked with evidence above and `Status` is deliberately left `open`.
 
 ## Goal
 
