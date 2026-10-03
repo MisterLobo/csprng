@@ -156,4 +156,61 @@
 // by reflection against a PII denylist AND a field allowlist, so it carries
 // opaque references, a window, and an opaque client token only — and a
 // "just add the email" change fails the test rather than the review.
+//
+// # Addendum — TKT-188c (2026-10-04, backend-dev)
+//
+// This slice owns the transitions that END a hold: `HELD → CONFIRMED`,
+// `HELD → RELEASED`, cancel out of `PENDING`, cancel out of `HELD`, and the
+// stability of the four §2.3 terminal states. 188b's addendum above is left
+// standing; what it says about the creation saga is still true.
+//
+// What landed:
+//
+//   - settlement.go ....... the two seams every terminal-with-effects path
+//     must settle, each in ONE place: settleRefund (the money) and
+//     HoldResolver (the Timer-B cancel, implemented on Temporal by
+//     TemporalHoldResolver in workflow.go). It also owns
+//     RefundIdempotencyKey, which is now per DEPOSIT rather than per reason
+//     so the hold expiry and a consumer cancel racing for one deposit cannot
+//     both move the money.
+//   - cancel.go ........... §2.3's `PENDING → CANCELLED` and the paid
+//     cancellation out of HELD, with AuthorizeCancel in authz.go. The money
+//     effect is a property of the ORIGIN state: cancelFromPending has no
+//     reachable path to the payment port at all.
+//   - status.go .......... CheckTransitionLegality, applied by BOTH store
+//     adapters inside the write. An expected-state update alone permits
+//     `EXPIRED → CONFIRMED`, so terminal stability needed its own rule.
+//   - payment.go ......... `payment_intent.payment_failed` now has a handler
+//     (ApplyPaymentFailure) that verifies the signal, records it, and moves
+//     NOTHING — see that method for why "no transition" is the decision
+//     rather than a gap.
+//   - service.go ......... the denial-audit call sites with pinned
+//     cardinality, and TransitionOutcome so a caller can see whether the
+//     deposit came back and whether Timer-B actually stopped.
+//
+// What is STILL open, restated so this file keeps telling the truth:
+//
+//   - No money movement. PaymentPort is a port; a provider reject, a paid
+//     cancel and Timer-B all REFUSE without one rather than ending a paid
+//     booking whose deposit nobody returned.
+//   - No durable home for the deposit expectation. `payments` still has no
+//     migration, so `BunStore.ExpectedDeposit` returns ErrDepositUnknown
+//     unless a `DepositResolver` is injected and every refund path refuses
+//     on that rather than assuming an amount. The payment-port owner lane
+//     owns it; migration-policy §1 forbids inventing the table here.
+//   - No signed audit adapter. The denial CALL SITES exist and their
+//     cardinality is pinned (one per 403/422, zero for 401/404/409, zero for
+//     a terminal row), but nothing signs them: the signed sink needs the
+//     opaque `tid` metadata value, which this package does not have and must
+//     not mint. That is the TKT-150 / endpoints wiring lane's work.
+//   - `HELD → CANCELLED` has NO ROW in ADR-007 §2.3 and no row in TKT-143's
+//     emitter matrix. The edge is built because the parent scope and this
+//     ticket's AC require it and because its money effect is unambiguous; the
+//     consequences are that no audit TRANSITION event is emitted for it (no
+//     matrix row to emit into) and that a cancellation out of CONFIRMED is
+//     refused rather than performed for free. The gap is a named conflict for
+//     the ADR lane.
+//   - No fiber routes, and no erasure hook: the erasure hook is R1's
+//     (terminal+30d, columns-only) and belongs to the retention lane
+//     (TKT-146) once these terminal states exist in production.
 package booking
