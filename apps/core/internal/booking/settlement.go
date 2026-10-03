@@ -116,6 +116,11 @@ const (
 
 // Alert reason codes for the settlement seams. Named so a typo in one of
 // them is a compile error rather than a silently unreachable operator page.
+//
+// `alertDepositUnknown` and `alertRefundAmountMismatch` are the two codes
+// that are ALSO denial-audit reasons, and they are the same strings in both
+// vocabularies rather than two spellings of one fact — see the refusal-reason
+// block in service.go. One set, one meaning, two channels.
 const (
 	alertRefundPortUnavailable = "refund-port-unavailable"
 	alertRefundFailed          = "refund-failed"

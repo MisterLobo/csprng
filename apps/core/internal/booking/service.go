@@ -838,7 +838,8 @@ const (
 	// denialReasonTimestamp is A1's tolerance check refusing.
 	denialReasonTimestamp = "timestamp-outside-tolerance"
 	// denialReasonDepositUnknown is A1's amount assertion refusing because
-	// no expectation is established (`payments` has no migration yet).
+	// no expectation is established (`payments` has no migration yet). It is
+	// also the alert code for the same refusal — see alertDepositUnknown.
 	denialReasonDepositUnknown = "deposit-expectation-unknown"
 	// denialReasonAmountMismatch / denialReasonCurrencyMismatch are A1's
 	// amount/currency assertion refusing a signal that disagrees with the

@@ -29,19 +29,16 @@ import (
 // Scope), so nothing here charges, refunds, or contacts a provider.
 
 // Payment event types (A1). A1 supersedes §2.3's `charge.succeeded`
-// shorthand with the PaymentIntent lifecycle. Only the type that moves a
-// booking is handled; anything else is refused fail-closed rather than
-// acknowledged, because an acknowledged-but-ignored signal is a silently
-// dropped event.
+// shorthand with the PaymentIntent lifecycle. Exactly these two types are
+// handled; anything else is refused fail-closed rather than acknowledged,
+// because an acknowledged-but-ignored signal is a silently dropped event.
 const (
-	// EventPaymentIntentSucceeded is the only signal this slice acts on:
+	// EventPaymentIntentSucceeded is the one that moves a booking:
 	// PENDING → HELD.
 	EventPaymentIntentSucceeded = "payment_intent.succeeded"
-	// EventPaymentIntentFailed is named here so the refusal is explicit
-	// rather than accidental. Its state effect (what a failed payment
-	// does to the PENDING hold) belongs to the creation-saga sibling,
-	// which owns the hold lifecycle; 188a refuses it with 422 instead of
-	// guessing.
+	// EventPaymentIntentFailed is the second A1 event type. Since TKT-188c it
+	// has a handler: ApplyPaymentFailure. It performs NO state transition,
+	// which is a RULING and not an omission — see ApplyPaymentFailure.
 	EventPaymentIntentFailed = "payment_intent.payment_failed"
 )
 
@@ -201,6 +198,77 @@ func (v *HMACVerifier) Verify(sig string, body []byte, t time.Time) error {
 	return nil
 }
 
+// authenticatePaymentSignal is A1's authenticated half — signature,
+// timestamp tolerance, dedup on event.id — shared by the two handlers so
+// neither can drift from the other's verification order.
+//
+// IT STOPS BEFORE THE AMOUNT ASSERTION on purpose. The assertion exists
+// because `PENDING → HELD` claims money was captured; a failure signal claims
+// the opposite, so asserting its amount against the deposit would be asserting
+// something that is not true. What still applies to it is everything about
+// authenticity: a failure signal is still an attacker-reachable webhook.
+//
+// It returns duplicate=true when the event id is already in the ledger, which
+// is a provider retry: the caller reports the booking's true state and records
+// nothing further.
+func (s *Service) authenticatePaymentSignal(ctx context.Context, kid string, sig PaymentSignal) (duplicate bool, apiErr *APIError) {
+	// 1. Signature.
+	if s.verifier == nil {
+		// Fail closed: with no verifier nothing can be authenticated,
+		// so nothing may mutate. This is the structural half of
+		// CONFLICT-1 — the "just trust it" path does not exist.
+		return false, deny403(CodePaymentSignature, denialReasonSignatureUnconfigured,
+			"payment signals cannot be verified")
+	}
+	if sig.EventTime.IsZero() {
+		return false, unprocessable(CodePaymentTimestamp, "payment event timestamp is required")
+	}
+	if err := s.verifier.Verify(sig.SignatureHeader, sig.RawBody, sig.EventTime); err != nil {
+		return false, deny403(CodePaymentSignature, denialReasonSignatureInvalid,
+			"payment signal signature is not valid")
+	}
+
+	// 2. Timestamp tolerance, against the server clock (not the
+	// payload's): a signal from outside the window is refused whether it
+	// is stale or implausibly far in the future.
+	now := s.clock()
+	skew := now.Sub(sig.EventTime)
+	if skew < 0 {
+		skew = -skew
+	}
+	if skew > s.tolerance {
+		return false, deny403(CodePaymentTimestamp, denialReasonTimestamp,
+			"payment signal timestamp is outside the accepted window")
+	}
+
+	// 3. Dedup on event.id. A provider retry of an already-applied event
+	// is a success no-op, answered with the booking's true state.
+	seen, err := s.store.SeenPaymentEvent(ctx, kid, sig.EventID)
+	if err != nil {
+		return false, storeError(err)
+	}
+	return seen, nil
+}
+
+// applyEvent is the payload validation both handlers share. It runs before
+// verification because there is nothing to verify about a request that names
+// no event.
+func (s *Service) applyEvent(kid string, sig PaymentSignal) *APIError {
+	if s == nil || s.store == nil {
+		return unavailable()
+	}
+	if strings.TrimSpace(kid) == "" {
+		return unprocessable(CodePaymentEventID, "tenant scope is required")
+	}
+	if strings.TrimSpace(sig.EventID) == "" {
+		return unprocessable(CodePaymentEventID, "payment event id is required")
+	}
+	if strings.TrimSpace(sig.BookingID) == "" {
+		return unprocessable(CodeValidationFailed, "payment event names no booking")
+	}
+	return nil
+}
+
 // ApplyPaymentSignal is the CONFLICT-1 endpoint: a payment signal may
 // move PENDING → HELD only after ALL FOUR checks pass, in A1's order.
 //
@@ -220,6 +288,9 @@ func (v *HMACVerifier) Verify(sig string, body []byte, t time.Time) error {
 //   - assertion last, immediately before the only write in this
 //     function.
 //
+// A `payment_intent.payment_failed` is REFUSED here (422): it is not this
+// edge. ApplyPaymentFailure is its handler.
+//
 // kid is the tenant scope, supplied by the edge from the tenant-scoped
 // endpoint-secret mapping — NEVER from the payload. A webhook body is
 // attacker-controlled input; if the body chose its own tenant scope, the
@@ -227,24 +298,18 @@ func (v *HMACVerifier) Verify(sig string, body []byte, t time.Time) error {
 //
 // No A3 caller check applies here: this is not a tenant user. The
 // authentication IS the signature, and the ownership check is that the
-// named booking exists in the supplied tenant scope.
+// named booking exists in the supplied tenant scope. That is also why this
+// seam emits no denial AUDIT: a webhook has a signature, not a tenant-local
+// sub, and a denial with no attributable actor is a record no operator can
+// act on. A1's alert channel carries the refusal instead.
 func (s *Service) ApplyPaymentSignal(ctx context.Context, kid string, sig PaymentSignal) (PaymentOutcome, *APIError) {
-	if s == nil || s.store == nil {
-		return PaymentOutcome{}, unavailable()
+	// 0. Fail closed, then validate the payload, then allowlist the type. A
+	// service that cannot reach its store refuses EVERY signal — including
+	// one it would otherwise reject on its type — because "no store" is a
+	// property of this process, not of the request.
+	if apiErr := s.applyEvent(kid, sig); apiErr != nil {
+		return PaymentOutcome{}, apiErr
 	}
-	if strings.TrimSpace(kid) == "" {
-		return PaymentOutcome{}, unprocessable(CodePaymentEventID, "tenant scope is required")
-	}
-	if strings.TrimSpace(sig.EventID) == "" {
-		return PaymentOutcome{}, unprocessable(CodePaymentEventID, "payment event id is required")
-	}
-	if strings.TrimSpace(sig.BookingID) == "" {
-		return PaymentOutcome{}, unprocessable(CodeValidationFailed, "payment event names no booking")
-	}
-
-	// 0. Event-type allowlist. Fail closed on anything outside it,
-	// including A1's payment_failed, whose state effect belongs to the
-	// creation-saga sibling.
 	switch sig.EventType {
 	case EventPaymentIntentSucceeded:
 	case EventPaymentIntentFailed:
@@ -255,42 +320,13 @@ func (s *Service) ApplyPaymentSignal(ctx context.Context, kid string, sig Paymen
 			"payment event type is not recognised")
 	}
 
-	// 1. Signature.
-	if s.verifier == nil {
-		// Fail closed: with no verifier nothing can be authenticated,
-		// so nothing may mutate. This is the structural half of
-		// CONFLICT-1 — the "just trust it" path does not exist.
-		return PaymentOutcome{}, deny403(CodePaymentSignature, "signature-verifier-unconfigured",
-			"payment signals cannot be verified")
+	// 1-3. Signature, tolerance, dedup.
+	duplicate, apiErr := s.authenticatePaymentSignal(ctx, kid, sig)
+	if apiErr != nil {
+		return PaymentOutcome{}, apiErr
 	}
-	if sig.EventTime.IsZero() {
-		return PaymentOutcome{}, unprocessable(CodePaymentTimestamp, "payment event timestamp is required")
-	}
-	if err := s.verifier.Verify(sig.SignatureHeader, sig.RawBody, sig.EventTime); err != nil {
-		return PaymentOutcome{}, deny403(CodePaymentSignature, "signature-invalid",
-			"payment signal signature is not valid")
-	}
-
-	// 2. Timestamp tolerance, against the server clock (not the
-	// payload's): a signal from outside the window is refused whether it
-	// is stale or implausibly far in the future.
 	now := s.clock()
-	skew := now.Sub(sig.EventTime)
-	if skew < 0 {
-		skew = -skew
-	}
-	if skew > s.tolerance {
-		return PaymentOutcome{}, deny403(CodePaymentTimestamp, "timestamp-outside-tolerance",
-			"payment signal timestamp is outside the accepted window")
-	}
-
-	// 3. Dedup on event.id. A provider retry of an already-applied event
-	// is a success no-op, answered with the booking's true state.
-	seen, err := s.store.SeenPaymentEvent(ctx, kid, sig.EventID)
-	if err != nil {
-		return PaymentOutcome{}, storeError(err)
-	}
-	if seen {
+	if duplicate {
 		rec, getErr := s.store.Get(ctx, kid, sig.BookingID)
 		if getErr != nil {
 			return PaymentOutcome{}, storeError(getErr)
@@ -304,19 +340,19 @@ func (s *Service) ApplyPaymentSignal(ctx context.Context, kid string, sig Paymen
 	expected, err := s.store.ExpectedDeposit(ctx, kid, sig.BookingID)
 	if err != nil {
 		if errors.Is(err, ErrDepositUnknown) {
-			s.alert("deposit-expectation-unknown")
+			s.alert(denialReasonDepositUnknown)
 			return PaymentOutcome{}, unprocessable(CodeDepositUnknown,
 				"no deposit expectation is established for this booking")
 		}
 		return PaymentOutcome{}, storeError(err)
 	}
 	if expected.AmountMinor != sig.AmountMinor {
-		s.alert("amount-mismatch")
+		s.alert(denialReasonAmountMismatch)
 		return PaymentOutcome{}, unprocessable(CodeAmountMismatch,
 			"payment amount does not match the booking deposit")
 	}
 	if !currenciesEqual(expected.Currency, sig.Currency) {
-		s.alert("currency-mismatch")
+		s.alert(denialReasonCurrencyMismatch)
 		return PaymentOutcome{}, unprocessable(CodeCurrencyMismatch,
 			"payment currency does not match the booking deposit")
 	}
@@ -354,6 +390,99 @@ func (s *Service) ApplyPaymentSignal(ctx context.Context, kid string, sig Paymen
 		return PaymentOutcome{}, storeError(err)
 	}
 	return PaymentOutcome{Applied: true, Booking: viewOf(updated)}, nil
+}
+
+// PaymentFailure is the outcome of a VERIFIED `payment_intent.payment_failed`
+// signal: the event is authenticated and recorded, and NOTHING moved.
+type PaymentFailure struct {
+	// EventID is the provider's event id, now in the dedup ledger.
+	EventID string
+	// Booking is the booking's state, unchanged by this signal. It is
+	// returned so a provider retry sees the true state rather than an
+	// assumption about what the failure did.
+	Booking View
+	// Duplicate reports that the event id was already recorded: a provider
+	// retry of a signal this package has already seen.
+	Duplicate bool
+	// Recorded reports that this call wrote the dedup entry, so a retry
+	// cannot record it again.
+	Recorded bool
+}
+
+// ApplyPaymentFailure is A1's second PaymentIntent event, and it performs NO
+// STATE TRANSITION. That is a ruling with three sources behind it, not an
+// unfinished path:
+//
+//   - TKT-143's emitter matrix, accepted by security, has row F for
+//     `booking.payment_failed` and its contract is explicit: it "carries no
+//     transition", with from/to empty and outcome=failed. The matrix is the
+//     agreed shape of the audit record for this event.
+//   - ADR-007 §2.3 has NO edge out of PENDING for a failed payment. Its only
+//     PENDING edges are EXPIRED (the timer), HELD (the verified payment), and
+//     CANCELLED (a consumer's explicit cancel). Choosing one of them here
+//     would be inventing an ADR row.
+//   - A failed payment is not an abandonment. The PaymentIntent can be
+//     retried by the same consumer within the same unpaid window, so the
+//     booking keeps its soft-locked slot and Timer-A stays the single clock
+//     that ends an unpaid booking. A failure that released the slot would race
+//     a retry that legitimately still wants it.
+//
+// SO WHAT DOES HAPPEN: the signal is verified exactly as thoroughly as a
+// success (signature, tolerance, dedup — see authenticatePaymentSignal), the
+// event id is written to the durable dedup ledger so a provider retry is a
+// no-op, the booking's unchanged state is returned, and an alert is raised so
+// a failed payment is visible to an operator. The money effect of a later
+// success is unchanged.
+//
+// WHY NO AMOUNT ASSERTION: the assertion in ApplyPaymentSignal exists because
+// `PENDING → HELD` claims the deposit was captured. A failure claims the
+// opposite, and providers report failed intents with no settled amount, so
+// asserting it would assert something untrue.
+func (s *Service) ApplyPaymentFailure(ctx context.Context, kid string, sig PaymentSignal) (PaymentFailure, *APIError) {
+	if apiErr := s.applyEvent(kid, sig); apiErr != nil {
+		return PaymentFailure{}, apiErr
+	}
+	if sig.EventType != EventPaymentIntentFailed {
+		return PaymentFailure{}, unprocessable(CodeUnsupportedEvent,
+			"this endpoint handles only a failed payment intent")
+	}
+	// Authenticity is not optional on a no-op: a failure signal is still an
+	// attacker-reachable webhook, and an unverified one would let anyone who
+	// can reach the endpoint forge operator-visible payment failures.
+	duplicate, apiErr := s.authenticatePaymentSignal(ctx, kid, sig)
+	if apiErr != nil {
+		return PaymentFailure{}, apiErr
+	}
+	if duplicate {
+		rec, err := s.store.Get(ctx, kid, sig.BookingID)
+		if err != nil {
+			return PaymentFailure{}, storeError(err)
+		}
+		return PaymentFailure{EventID: sig.EventID, Booking: viewOf(rec), Duplicate: true}, nil
+	}
+	// The booking must exist in the SUPPLIED tenant scope. This is the
+	// ownership check for a seam with no A3 caller, and it is why an absent
+	// booking is a 404 with this package's no-existence-oracle message.
+	rec, err := s.store.Get(ctx, kid, sig.BookingID)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return PaymentFailure{}, notFound()
+		}
+		return PaymentFailure{}, storeError(err)
+	}
+	// The record. A failed payment is an operational fact an operator needs
+	// (it is the difference between "the consumer abandoned" and "the
+	// consumer could not pay"), and the A1 alert channel is where a webhook
+	// fact goes — see ApplyPaymentSignal on why no denial audit is emitted.
+	s.alert(alertPaymentFailed)
+	if err := s.store.MarkPaymentEvent(ctx, kid, sig.EventID, sig.BookingID); err != nil {
+		// The ledger write is the only durable effect, so failing to write it
+		// is the only failure worth reporting: without it a provider retry
+		// re-alerts forever. Nothing transitioned, so there is no state to
+		// reconcile.
+		return PaymentFailure{}, storeError(err)
+	}
+	return PaymentFailure{EventID: sig.EventID, Booking: viewOf(rec), Recorded: true}, nil
 }
 
 // alert reports an A1 mismatch notice. A nil sink is safe: the refusal
