@@ -14,8 +14,28 @@
 # reproducible step.
 #
 # WHAT IT DOES. Ensures two objects EXIST — a NOSUPERUSER NOBYPASSRLS LOGIN
-# role, and a database that role owns — and emits the two env vars that arm
-# the lane. On a venue that already exists it is a no-op.
+# role, and a database that role owns — plus, inside that database, the
+# extensions the committed schema needs at CREATE-CONSTRAINT time, and emits
+# the two env vars that arm the lane. On a venue that already exists and
+# already carries those extensions it is a no-op.
+#
+# WHY THE EXTENSION STEP EXISTS (TKT-213 AC 4). Extensions are PER-DATABASE,
+# so a database created HERE is born without `btree_gist`, and the bookings
+# single-winner invariant cannot then be created at all: GiST has no native
+# operator class for `uuid`, `bookings.provider_id` is `UUID`
+# (000021_entity_id_uuid_convergence.up.sql:43-44), and the failure arrives as
+# `42704 data type uuid has no default operator class for access method
+# "gist"` AT THE CONSTRAINT rather than at an extension step. Two committed
+# sites already install it idempotently for their own paths — the migration
+# chain (000030's leading `CREATE EXTENSION IF NOT EXISTS "btree_gist"`) and
+# `models.ensureTenantExtensions` for every materialised tenant — but neither
+# runs on a venue whose FIRST action is the bare EXCLUDE clause (an operator
+# applying the constraint by hand, or a future tool that renders it without
+# the extension step). Installing it here is defence in depth for exactly that
+# path, at the only moment when the database is known to exist and to be
+# owned by a role that may install it. Design authority: ADR-007
+# `Amendment 2026-10-04` §M5, which names this script as one of the two
+# install sites.
 #
 # WHAT IT WILL NEVER DO, and why this is a script rather than a one-liner.
 # The lane applies the whole committed migration chain, and six of its steps
@@ -25,11 +45,16 @@
 # opaque_records erasure). A provisioning step that could un-apply, rewrite
 # or clear that state would be able to destroy a database nobody named —
 # which is the exact accident TKT-194 is a postmortem of. So the verb set
-# here is closed: SELECT and CREATE, and nothing else. There is no DROP, no
-# TRUNCATE, no ALTER, no DELETE, no grant and no revoke anywhere in this
-# file, and the reserved-name guard below refuses rather than creating over
-# a database that is in use. `grep -nEi 'drop|truncate|alter|delete|revoke'`
-# on this file returns only the prose in these comments.
+# here is closed: SELECT, CREATE ROLE, CREATE DATABASE and CREATE EXTENSION,
+# and nothing else. There is no DROP, no TRUNCATE, no ALTER, no DELETE, no
+# grant and no revoke anywhere in this file, and the reserved-name guard below
+# refuses rather than creating over a database that is in use.
+# `grep -nEi 'drop|truncate|alter|delete|revoke'` on this file returns only the
+# prose in these comments and in the remediation messages this script PRINTS —
+# never an executable statement. (Corrected 2026-10-04 while adding the
+# extension step: the claim as written said "comments", and three pre-existing
+# remediation printf lines also match. The substance — no such verb is ever
+# executed — is unchanged.)
 #
 # CREATES NOTHING THAT IS NOT A TEST VENUE. The reserved-name guard rejects
 # the shared dev databases by name, so an over-eager environment variable
@@ -74,7 +99,9 @@
 #
 # Exit codes: 0 provisioned-or-already-present, 2 bad configuration (unsafe
 # identifier, reserved database name, unparseable DSN, missing psql), 1 the
-# server refused a CREATE or could not be reached.
+# server refused a CREATE or could not be reached. A refused EXTENSION install
+# is deliberately NOT a non-zero exit — see the step's own comment — and is
+# reported on stderr plus one greppable stdout line instead.
 set -euo pipefail
 
 ROLE_NAME="${CSPRNG_RLS_TEST_ROLE:-csprngtest_app}"
@@ -88,6 +115,33 @@ ADMIN_URL="${CSPRNG_RLS_TEST_ADMIN_DATABASE_URL:-postgres://csprng:csprng-dev@lo
 # infrastructure databases that are in use. The guard is on the DATABASE
 # name because that is the object the chain rewrites.
 readonly RESERVED_DATABASES="csprng csprngtest postgres temporal temporal_visibility template0 template1"
+
+# Extensions every venue database must carry. PER-DATABASE scope is the whole
+# reason this list is here: an extension installed in one database is invisible
+# to every other, so a venue created by this script needs its own install even
+# when the cluster already has one.
+#
+# `btree_gist` and nothing else, on purpose. It is the extension the committed
+# schema needs AT THE MOMENT A CONSTRAINT IS CREATED — GiST has no native
+# operator class for `uuid` or for `text`, and `bookings.provider_id` is
+# `UUID NOT NULL` (000021:43-44), so `EXCLUDE USING gist (provider_id WITH =,
+# …)` has no operator class to bind to and cannot be created at all. It
+# supplies `uuid_ops`; the range term (`tstzrange(…) WITH &&`) is core GiST
+# and needs nothing (range_ops lives in pg_catalog), recorded so a future
+# reader does not go looking for a range extension or assume the exclusion
+# needs btree_gist end to end. ADR-007 amendment §M4–§M5.
+#
+# TRUSTED, MEASURED, NOT ASSUMED. `btree_gist` is offered at 1.8 with
+# superuser=f and trusted=t, so a NOSUPERUSER role that OWNS the database may
+# install it — which is the venue role by construction, and is why the
+# statement below is issued AS the venue role rather than as the connecting
+# superuser: no privilege escalation, no admin-DSN step, nothing granted and
+# nothing revoked. The probe for that fact is
+# `pg_available_extension_versions` (one row per version), NOT
+# `pg_available_extensions`, which has no `trusted` column at all on PG 18.4
+# and errors with `column "trusted" does not exist` — TKT-213's correction,
+# kept here so the next reader does not reintroduce the wrong one.
+readonly REQUIRED_TRUSTED_EXTENSIONS="btree_gist"
 
 # die MESSAGE [CODE] — MESSAGE only is ever printed; CODE is consumed as the
 # exit status and must not leak into the text (an earlier `$*` did exactly
@@ -111,8 +165,13 @@ booleanish() {
 #
 # Identifiers are interpolated into SQL below, so they are constrained to
 # the unquoted-identifier charset rather than escaped. Same guard shape as
-# infrastructure/scripts/postgres-role-status.sh:46-52.
-for ident in "$ROLE_NAME" "$DB_NAME"; do
+# infrastructure/scripts/postgres-role-status.sh:46-52. The extension names
+# join that guard even though they are literals in this file rather than
+# environment input: the guard is this file's invariant about interpolation,
+# and an extension added to REQUIRED_TRUSTED_EXTENSIONS later is then covered
+# by it for free instead of by remembering. The unquoted list is deliberately
+# word-split.
+for ident in "$ROLE_NAME" "$DB_NAME" $REQUIRED_TRUSTED_EXTENSIONS; do
   if ! printf '%s' "$ident" | grep -qE '^[a-z_][a-z0-9_]*$'; then
     die "'$ident' is not a safe SQL identifier; refusing to interpolate. Use ^[a-z_][a-z0-9_]*\$."
   fi
@@ -284,6 +343,113 @@ else
 fi
 
 printf 'provision-rls-venue: created=%d found=%d (created + found = 2 objects)\n' "$CREATED" "$FOUND"
+
+# --- required extensions, installed AS THE VENUE OWNER --------------------
+#
+# AFTER the database block, never before: an extension is per-database, so
+# there is nothing to install into until this database exists, and the
+# statement must be issued from INSIDE it. A role attempting CREATE EXTENSION
+# from a database it does not own is refused with a hint that names a
+# privilege ("Must have CREATE privilege on current database") rather than
+# the actual mistake, which is the wrong database — so the hint's wording is
+# never quoted back as the diagnosis below.
+#
+# AS THE VENUE ROLE, not as the connecting superuser. `btree_gist` is
+# measured trusted (superuser=f, trusted=t), so the role that OWNS this
+# database may install it while remaining NOSUPERUSER; doing it as the admin
+# would put a superuser action in the venue's provisioning for no gain, and
+# would make the extension's ownership a fact about the admin rather than
+# about the venue.
+#
+# SCOPED CREDENTIALS. psql is still invoked with no connection arguments and
+# reads libpq's environment, but PGUSER/PGDATABASE are the venue's and
+# PGPASSWORD is REMOVED rather than blanked: the admin password must not be
+# offered to the venue's authentication path even by accident. The venue role
+# is created with no password at all (see the header), so this connection
+# carries no credential — which a server whose pg_hba demands one would refuse.
+# That refusal could NOT be reproduced on either cluster reachable here (the
+# pgtest pod configures scram-sha-256 and still accepted a passwordless role),
+# so it is recorded as a conditional below, not as a measured fact.
+psql_venue() { env -u PGPASSWORD PGUSER="$ROLE_NAME" PGDATABASE="$DB_NAME" psql -tAX -v ON_ERROR_STOP=1 -c "$1"; }
+
+# extension_warning EXT — the one honest diagnosis of a failed install, with
+# the measured requirements and the two committed sites that install the same
+# extension without this script. Printed to stderr AND echoed on stdout in a
+# greppable single line, because scripts/test.sh relays stdout and a warning
+# that only reaches stderr is a warning a CI log may never show.
+extension_warning() {
+  printf 'provision-rls-venue: WARNING — extension %s is NOT installed in database %s.\n' "$1" "$DB_NAME" >&2
+  printf '  Either this connection was refused, or %s does not hold CREATE on database %s. The\n' "$ROLE_NAME" "$DB_NAME" >&2
+  printf '  role is created with NO password, so a server whose pg_hba demands a credential\n' >&2
+  printf '  cannot be reached from here at all. Both are prerequisites; neither is guessed at:\n' >&2
+  printf '    has_database_privilege('%s','%s','CREATE')\n' "$ROLE_NAME" "$DB_NAME" >&2
+  printf '  The venue is provisioned and usable; this is reported, never absorbed. The committed\n' >&2
+  printf '  schema still installs the same extension idempotently on its first application —\n' >&2
+  printf '  migrations/000030_bookings_slot_exclusion.up.sql (CREATE EXTENSION IF NOT EXISTS) and\n' >&2
+  printf '  models.ensureTenantExtensions for every materialised tenant schema — so the bookings\n' >&2
+  printf '  exclusion constraint is reachable through both of those. What is NOT covered without\n' >&2
+  printf '  it is a bare application of the EXCLUDE clause as a venue first action, which fails\n' >&2
+  printf '  42704 "data type uuid has no default operator class for access method gist".\n' >&2
+  printf '%s: NOT INSTALLED on %s (see warning above)\n' "$1" "$DB_NAME"
+}
+
+EXT_PRESENT=0
+EXT_MISSING=0
+
+for ext in $REQUIRED_TRUSTED_EXTENSIONS; do
+  # Measured BEFORE, so the report distinguishes an install from a no-op
+  # instead of claiming work it did not do. An unreadable catalog is a failed
+  # install, not an absent one.
+  if ! ext_before="$(psql_venue "SELECT extversion FROM pg_extension WHERE extname = '${ext}'")"; then
+    EXT_MISSING=$((EXT_MISSING + 1))
+    extension_warning "$ext"
+    continue
+  fi
+
+  # Already there: the statement is not issued at all. Postgres has no ADD
+  # CONSTRAINT IF NOT EXISTS, which is why the codebase name-probes
+  # pg_constraint before re-adding a constraint (models.ensureTenantChecks);
+  # the same probe-then-act shape is used here rather than inventing a second
+  # idempotency idiom. Skipping the statement is not only cheaper — on a
+  # database this role does not OWN, CREATE EXTENSION is refused even when the
+  # extension is present, and warning about a MISSING extension there would be
+  # a falsehood about a database that has it. pg_extension is world-readable,
+  # so this probe needs no privilege the venue role might lack.
+  if [ -n "$ext_before" ]; then
+    EXT_PRESENT=$((EXT_PRESENT + 1))
+    printf '  extension %-24s found existing (%s)\n' "$ext" "$ext_before"
+    continue
+  fi
+
+  # IF NOT EXISTS closes the window between this probe and the CREATE, which is
+  # the same unclosed race the role guard above documents: two provisions of
+  # one venue at once must not collide. Verified against the server, not
+  # assumed: re-issuing it verbatim emits `NOTICE: extension "btree_gist"
+  # already exists, skipping` and `CREATE EXTENSION`, changing nothing. The
+  # name is quoted exactly as the chain (000030) and the Go renderer
+  # (models.createExtensionSQL) quote it, so the three sites stay textually
+  # comparable.
+  if ! psql_venue "CREATE EXTENSION IF NOT EXISTS \"${ext}\"" >/dev/null; then
+    EXT_MISSING=$((EXT_MISSING + 1))
+    extension_warning "$ext"
+    continue
+  fi
+
+  # Re-read rather than assume: a CREATE that reported success and left
+  # nothing in pg_catalog would be a silent hole, and the only way to know is
+  # to read it back.
+  if ! ext_after="$(psql_venue "SELECT extversion FROM pg_extension WHERE extname = '${ext}'")" || [ -z "$ext_after" ]; then
+    EXT_MISSING=$((EXT_MISSING + 1))
+    extension_warning "$ext"
+    continue
+  fi
+
+  EXT_PRESENT=$((EXT_PRESENT + 1))
+  printf '  extension %-24s INSTALLED (%s, installed by the database owner)\n' "$ext" "$ext_after"
+done
+
+printf 'provision-rls-venue: extensions required=%d present=%d (per-database — each database needs its own)\n' \
+  "$((EXT_PRESENT + EXT_MISSING))" "$EXT_PRESENT"
 
 # --- arm the lane --------------------------------------------------------
 #
