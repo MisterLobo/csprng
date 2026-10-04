@@ -1,1 +1,18 @@
 npx --no -- lint-staged
+
+# TKT-219b commit-time gate. AFTER lint-staged, so it judges the post-format
+# staged set. It refuses a staged set spanning more than one scope root (E2),
+# a blanket add that swept the tree while unrelated paths exist (E3), and a
+# message with no `Refs: TKT-NNN` footer (E1). Reports other lanes' dirty
+# paths without blocking on them. Waived with `Gate-Override: <reason>` in the
+# message body. Fails closed on a finding, OPEN on its own internal error,
+# because this hook is shared by every lane via core.hooksPath.
+#
+# E1/E4 need the commit message and this phase cannot supply it: git writes
+# COMMIT_EDITMSG in prepare-commit-msg, which runs afterwards, and during
+# pre-commit that file holds the PREVIOUS commit's message. So no --message
+# here, deliberately; the gate reports E1/E4 UNEVALUATED rather than judging
+# the last commit. To make them real, wire the same script into the commit-msg
+# hook as `node scripts/gate-atomic-commit.mjs --message "$1"` — that file
+# belongs to another slice, so it is a follow-up, not this commit.
+node scripts/gate-atomic-commit.mjs
