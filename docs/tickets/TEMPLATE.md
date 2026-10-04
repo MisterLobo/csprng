@@ -212,6 +212,18 @@ A decision without reasoning is incomplete — explain the why, not just the wha
   5. Parallel by default. Sequential only where the plan states the
      dependency (irreversible steps, detector-before-change). Letters
      encode order; the plan says which adjacencies are gates.
+  6. Parent follows the children (user directive 2026-10-04). First
+     child start flips parent `open` → `in-progress` (no-op if already
+     there; mirror the index in the same commit). Each close appends
+     handoff line(s) per the parent plan's adjacencies — one next
+     ticket if sequential, one per next ticket if parallel, max 2
+     running at once. A wider front runs in waves: the plan names
+     wave 1 (2 tickets) and the handoff fires wave 2 on the first
+     close; order within/between waves by the README tie-break
+     (blocking breadth → open-AC depth → older Created). When all
+     children are closed, the final handoff points at the parent's
+     own end-to-end AC and DRI verdict, which alone closes the
+     parent — children-closed never auto-closes it.
 -->
 
 - [ ] ...
