@@ -137,13 +137,22 @@ func CheckTransitionLegality(from, to Status) error {
 // OccupiesSlot reports whether a booking in state s still claims the
 // provider's slot for conflict purposes.
 //
-// The engine has no slots table (ADR-007 §2.2 describes a soft-lock and
-// the availability read path derives conflicts from booking rows — see
-// availability.BookingMarker), so "the slot is held" is exactly "some
+// The engine has no slots table (ADR-007 §1.2, "Generated slots are not
+// stored" — the availability read path derives conflicts from booking rows,
+// see availability.BookingMarker), so "the slot is held" is exactly "some
 // row in a slot-occupying state overlaps the window". Only the
 // pre-session states occupy: EXPIRED / CANCELLED / RELEASED / COMPLETED
 // / NO_SHOW are all post-slot, and each of them must leave the slot
 // bookable again — which is precisely what the reject endpoint asserts.
+//
+// CITATION CORRECTION 2026-10-04 (backend-lead, TKT-213): this comment cited
+// ADR-007 §2.2, which is the ASCII STATE DIAGRAM and mentions no table at all.
+// §1.2 is the section that says slots are not stored, and it is also the section
+// that renders into the table's `bookings_slot_no_overlap` predicate
+// (ADR-007 `Amendment 2026-10-04` §M4/§M8). The ruling below is unchanged and
+// was verified against HEAD; only the reference moved. The soft-lock wording
+// this comment originally attributed to §2.2 lives at ADR-007:126 (§2.1's
+// PENDING row), §3.1 step 4 (:230) and §4.2 (:455-465).
 func (s Status) OccupiesSlot() bool {
 	switch s {
 	case StatusPending, StatusHeld, StatusConfirmed:
