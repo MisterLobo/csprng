@@ -4,9 +4,12 @@
 - **Ground truth:** Bun structs in `apps/core/internal/models/*.go`
   (`PublicModels()` / `TenantModels()` registration) intersected with
   effective `CREATE TABLE`/`ALTER TABLE` evidence in
-  `apps/core/migrations/000001–000029` `*.up.sql`.
+  `apps/core/migrations/000001–000030` `*.up.sql`, plus the tag-inexpressible
+  constraint/index descriptors Bun cannot render
+  (`models.AvailabilityChecks` / `AvailabilityIndexes` /
+  `BookingSlotExclusions`).
   NOT `docs/architecture/table-schemas.md` prose (partly aspirational — see
-  Planned-tables note). Refs: TKT-159, TKT-149, TKT-154.
+  Planned-tables note). Refs: TKT-159, TKT-149, TKT-154, TKT-213.
 - **Scope note:** per-tenant entities below live in each `tenant_{slug}`
   schema (same `TenantModels()` set via `EnsureTenantSchema`; `ind_{provider_id}`
   is a deployment note only). The `tenant_` entity prefix means
@@ -225,13 +228,13 @@ erDiagram
     tenant_bookings {
         UUID id PK
         TEXT org_id "NN"
-        UUID provider_id "NN"
+        UUID provider_id "NN, EXCLUDE term"
         UUID consumer_id "NN"
         UUID session_id "UNIQUE, NULL until CONFIRMED"
-        TEXT status "NN"
+        TEXT status "NN, EXCLUDE predicate"
         TEXT idempotency_key "UNIQUE"
-        TIMESTAMPTZ slot_start "NN"
-        TIMESTAMPTZ slot_end "NN"
+        TIMESTAMPTZ slot_start "NN, EXCLUDE term"
+        TIMESTAMPTZ slot_end "NN, EXCLUDE term"
         TIMESTAMPTZ confirmed_at
         TIMESTAMPTZ cancelled_at
         TEXT cancel_reason
@@ -431,7 +434,45 @@ Notes on the tenant group:
   (the schema is the boundary). `tenant_audit_log_outbox.tenant_id`
   is the relay routing key (Go field `RoutingTenant`).
 - Booking `status` ∈ slot|hold|confirm|cancel|no-show;
-  session `status` ∈ lobby|live|ended.
+  session `status` ∈ lobby|live|ended. (The bookings `status` vocabulary is
+  itself under reconciliation by the parent booking lane; the exclusion
+  predicate below is bound to `Status.OccupiesSlot()`, so it follows
+  whatever that reconciliation settles.)
+- **`tenant_bookings` single-winner slot invariant** (TKT-213,
+  000030_bookings_slot_exclusion; ADR-007 `Amendment 2026-10-04` §M4–M8,
+  which supersedes §4.1's `UNIQUE (provider_id, start_time)` — a guarantee
+  that was false for variable-length slots):
+
+  ```sql
+  EXCLUDE USING gist (
+      provider_id WITH =,
+      tstzrange(slot_start, slot_end) WITH &&
+  )
+  WHERE (status IN ('pending', 'held', 'confirmed'))
+  ```
+
+  named `bookings_slot_no_overlap`, **NOT DEFERRABLE**. It is a
+  CROSS-ROW invariant, so it cannot be a CHECK (row-local) and it is not an
+  index (`bookings_provider_slot_idx` stays: it is a read-path index, which
+  is a legitimate thing for an index to be). `btree_gist` is REQUIRED
+  because GiST has no native `uuid` opclass; it supplies `uuid_ops` for the
+  equality term, while `tstzrange … &&` is core GiST (`range_ops` in
+  `pg_catalog`, no extension). The predicate is PARTIAL and must stay so:
+  `Status.OccupiesSlot()` claims PENDING/HELD/CONFIRMED, and a blanket
+  EXCLUDE would let one CANCELLED booking block its own window forever,
+  because the cancelled row is itself the conflicting row. Ranges are
+  half-open `[)`, so adjacent slots never collide, and the `provider_id`
+  term scopes the invariant to one provider's inventory. Violation is
+  SQLSTATE `23P01` (`exclusion_violation`), distinct from the dedupe key's
+  `23505`. The constraint exists on BOTH surfaces — `tenant_template.
+  bookings` via the chain and every materialised tenant schema via
+  `EnsureTenantSchema` — from the one Go descriptor
+  `models.BookingSlotExclusions`, with parity tests on both sides.
+  **Operational precondition:** `btree_gist` is a trusted extension, but
+  extensions are PER-DATABASE and the installing role needs CREATE on that
+  database. Pre-existing overlapping occupying rows make the `ALTER` fail
+  loudly by design; remediation is an explicit operator action, never
+  migration SQL.
 - `tenant_bookings.session_id` is NULLABLE (TKT-188 blocker fix,
   000028_bookings_session_nullable) and UNIQUE with NULLs distinct. ADR-007
   §2.1 enters the state machine at `PENDING`, where no live session row
