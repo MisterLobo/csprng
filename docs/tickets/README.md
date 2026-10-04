@@ -279,3 +279,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-219a](TKT-219a-canonical-rule-text.md)               | Canonical protocol text in AGENTS.md / house-rules / dos-and-donts         | docs     | process, docs, architecture     | open        | P5       |
 | [TKT-219b](TKT-219b-commit-time-enforcement-gate.md)      | Commit-time enforcement gate + pre-commit wiring                           | feature  | devops, process, architecture   | open        | P5       |
 | [TKT-219c](TKT-219c-agent-prompt-clause.md)               | Propagate the clause to all 36 agent prompt files                           | docs     | process, docs, dx              | open        | P5       |
+| [TKT-220](TKT-220-internal-journey-durable-venue-default.md) | `internal/journey` tests default to the DURABLE cluster — arm the venue or refuse | bugfix   | database, backend               | open        | P2       |
