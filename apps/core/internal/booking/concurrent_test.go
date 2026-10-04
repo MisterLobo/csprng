@@ -47,6 +47,16 @@ import (
 //     FAILS, because the losers stop being told "duplicate" and start being
 //     told "unavailable".
 //
+// A THIRD mutation was run on 2026-10-04, when TKT-213 implemented the
+// dedupe read inside the provider-row lock and this suite's dedupe case was
+// raised from "refused > 0 is acceptable" to "every racer converges":
+//
+//   - deleting the SECOND dedupe read from `ReservePending` →
+//     `TestConcurrent_DupeKeyElectsOneRow/the_saga_converges_every_racer_on_one_row`
+//     FAILS with racers told `ErrSlotUnavailable` while carrying a key they
+//     already own. Before the fix that case merely LOGGED those racers; it is
+//     now a bar.
+//
 // # VENUE
 //
 // The hermetic half runs anywhere; the venue-backed half runs against the
@@ -501,24 +511,21 @@ func TestConcurrent_DupeKeyElectsOneRow(t *testing.T) {
 		// one row or is told the slot is unavailable. NEVER a second row, and
 		// never another caller's row.
 		//
-		// THE NAMED GAP, and the reason this case does not simply demand
-		// "all racers converge": `BunStore.ReservePending` reads the
-		// idempotency key BEFORE it takes the provider row lock
-		// (bun_store.go, steps 1-2). A racer whose dedupe read lands before
-		// the winner commits therefore sees no key, blocks on the lock, and
-		// then finds the winner's row in the step-3 overlap re-check — so it
-		// is told ErrSlotUnavailable instead of being handed its own booking
-		// back. That is SAFE (no duplicate row, no leak) but it is not the
-		// "a replay returns the original row" behaviour the method's own
-		// comment claims, and a client whose first response was lost would
-		// learn "slot unavailable" rather than "your booking".
+		// CLOSED 2026-10-04 (backend-lead, TKT-213). This case used to accept
+		// `refused > 0` and merely LOG it, because `BunStore.ReservePending`
+		// read the idempotency key BEFORE it took the provider-row lock
+		// (steps 1-2), so a racer whose dedupe read landed before the winner
+		// committed saw no key, blocked on the lock, and then found the
+		// winner's row in the step-3 overlap re-check — a duplicate of a
+		// booking the caller already owns, reported as a lost slot. The
+		// residual named for TKT-188b's owner is implemented: the key is read
+		// AGAIN inside the lock, and once a racer holds that lock the winner
+		// has committed, so the re-read resolves the duplicate.
 		//
-		// NOT FIXED HERE, DELIBERATELY: the fix is a second dedupe read after
-		// the lock, which changes a sibling's pinned ordering (and makes a
-		// replay take the provider lock it currently avoids). Recorded as a
-		// named residual for TKT-188b's owner in TKT-188d's Decision log; the
-		// test below pins the CURRENT behaviour so the residual cannot change
-		// silently in either direction.
+		// The bar is therefore raised from "either is acceptable" to "every
+		// racer resolves the same booking": `refused` must now be ZERO. The
+		// count is still reported so a regression is diagnosable rather than
+		// merely red.
 		winner := ""
 		deduped, refused := 0, 0
 		for i, err := range errs {
@@ -547,9 +554,12 @@ func TestConcurrent_DupeKeyElectsOneRow(t *testing.T) {
 		if deduped+refused != racers {
 			t.Errorf("deduped=%d refused=%d, want %d racers accounted for", deduped, refused, racers)
 		}
-		if deduped < 2 {
-			t.Logf("NOTE: only %d of %d racers deduped; %d were told the slot was unavailable "+
-				"before the winner committed (see the named gap above)", deduped, racers, refused)
+		if refused != 0 {
+			t.Errorf("%d of %d racers were told the slot was unavailable; each carried a key it already owns, "+
+				"so each must be handed the original booking (dedupe read inside the provider lock)", refused, racers)
+		}
+		if deduped != racers {
+			t.Errorf("deduped = %d, want %d (every racer must converge on %s)", deduped, racers, winner)
 		}
 		var rows int
 		if err := f.db.NewRaw("SELECT count(*) FROM bookings WHERE provider_id = ?", f.providerID).Scan(t.Context(), &rows); err != nil {
