@@ -280,3 +280,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-219b](TKT-219b-commit-time-enforcement-gate.md)      | Commit-time enforcement gate + pre-commit wiring                           | feature  | devops, process, architecture   | done        | P5       |
 | [TKT-219c](TKT-219c-agent-prompt-clause.md)               | Propagate the clause to all 36 agent prompt files                           | docs     | process, docs, dx              | done        | P5       |
 | [TKT-220](TKT-220-internal-journey-durable-venue-default.md) | `internal/journey` tests default to the DURABLE cluster — arm the venue or refuse | bugfix   | database, backend               | open        | P2       |
+| [TKT-221](TKT-221-append-only-format-defect-ruling.md)        | Append-only conflict ruling — house-rules wins on log format defects  | docs     | process, docs                   | open        | P6       |
