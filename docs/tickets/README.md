@@ -263,4 +263,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-210](TKT-210-burst-enforcement-hardening.md)      | Burst enforcement hardening — production burst turn-on (nil → live)            | feature  | backend, security                | draft       | P4 |
 | [TKT-211](TKT-211-gate-pristine-script.md)             | Gate pristine script — documented cross-runtime gate on a detached HEAD worktree | bugfix   | devops, process                  | done        | P5 |
 | [TKT-212](TKT-212-gofmt-backlog-apps-core.md)            | gofmt backlog (apps/core) — 30 unformatted files block gate stage 1/5          | patch    | backend, devops                  | draft       | P5       |
-| [TKT-213](TKT-213-bookings-slot-exclusion-constraint.md) | Booking slot single-winner exclusion constraint (partial EXCLUDE + btree_gist) | bugfix   | database, backend, security      | in-progress | P2       |
+| [TKT-213](TKT-213-bookings-slot-exclusion-constraint.md) | Booking slot single-winner exclusion constraint (partial EXCLUDE + btree_gist) | bugfix   | database, backend, security      | done        | P2       |

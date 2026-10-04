@@ -3,9 +3,35 @@
 - **Type:** bugfix
 - **Priority:** P2
 - **Tags:** database, backend, security
-- **Status:** in-progress
+- **Status:** done
 - **Responsible agent:** database-modeling (schema build; DRI acceptor: database-lead)
 - **Created:** 2026-10-04
+- **Closed:** 2026-10-04T10:59+08:00 by `database-lead` (DRI acceptor, and the
+  team-lead close per AGENTS.md) — **4/4 ACs checked**, each against its
+  recorded evidence; AC 1 and AC 2 additionally re-measured first-hand on the
+  live venue immediately before it was dropped. Gate verdict, coverage and the
+  full SHA list are in the "Close" section under Verification. **`Priority:
+  P2` is UNCHANGED and remains PROVISIONAL** — the product-DRI ratification
+  named in the decision log is still outstanding and is recorded as an open
+  item, not resolved by this close.
+- **Implementation commits** (every commit whose body carries `Refs: TKT-213`;
+  nothing else is claimed here): `b76c62cb` (cut), `8c3448c6` (index row),
+  `72a067a7` (**ADR-007 amendment** — 379 insertions, 0 deletions, `accepted`
+  untouched), `1ee164fc` (dispatch), `3d5e79a5` (the constraint: Go descriptor
+  + `000030` up/down + parity), `696af6a4` (the drift test, proved live),
+  `84b2179e` (schema ERD), `2a75f49a` + `740941f4` (schema-lane evidence and
+  lane splits), `01d3f450` (`23P01` fold + the dedupe re-read inside the
+  provider lock), `da46f907` (ADR-007 §1.2 citation), `d542437e` + `02f49307`
+  (the error-mapping bars and the raised race bar), `73ff8656` +
+  `1d3487fc` (backing-lane evidence and the 188d cross-references), `177fb33e`
+  (the venue docs), `2893feac` (**`btree_gist` in `provision-rls-venue.sh`**),
+  `860ad449` (devops AC-4 evidence), `b4934b4` (venue audit). **Close record:**
+  the commit that ticks ACs 1-3 and flips the status to `done`, immediately
+  after this line. **Cross-referenced, NOT claimed:** `15cc3c7d` (TKT-188d's
+  F-3 fix, a production change in `internal/booking` discovered through this
+  ticket's seam) and `6c50c30e` (TKT-188d's close) — both carry
+  `Refs: TKT-188d`; see the close row's disclosure about which tree the
+  independent gate signed.
 - **Linked sessions:** `docs/sessions/2026-10-04.md`
 - **ADR:** `docs/adr/ADR-007-booking-scheduling-engine.md` (accepted 2026-09-06; `accepted`
   status **preserved** and unchanged) — the **`Amendment 2026-10-04`** section appended at its
@@ -184,14 +210,18 @@ This ticket's diff touches `apps/core/internal/models/` and
 
 ## Acceptance criteria
 
-- [ ] **AC 1 — a partial exclusion constraint rejects a second overlapping occupying row.** Pass: with the lane armed, from `apps/core` — `psql "$CSPRNG_RLS_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -X -q <<'SQL'` with the body `SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'tenant_template.bookings'::regclass AND contype = 'x';` then `BEGIN;` then the INSERT `(org_id, provider_id, consumer_id, session_id, status, slot_start, slot_end, created_by) VALUES ('tkt-213','11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222',NULL,'pending','2030-03-01T10:00:00Z','2030-03-01T11:00:00Z','tkt-213')` then the INSERT `('tkt-213','11111111-1111-4111-8111-111111111111','33333333-3333-4333-8333-333333333333',NULL,'pending','2030-03-01T10:30:00Z','2030-03-01T11:30:00Z','tkt-213')`, ending the heredoc before `COMMIT`. Expected: the SELECT returns exactly one row whose `pg_get_constraintdef` text contains `EXCLUDE USING gist (provider_id WITH =, tstzrange(slot_start, slot_end) WITH &&)` AND `WHERE ((status = ANY (ARRAY['pending'::text, 'held'::text, 'confirmed'::text])))`; the first INSERT reports `INSERT 0 1`; the second reports `ERROR:  conflicting key value violates exclusion constraint "<name>"` carrying **SQLSTATE `23P01`**, and `psql` exits non-zero under `ON_ERROR_STOP=1`. The still-open `BEGIN` is rolled back when the connection closes, so the venue keeps no residue. (Verify the SQLSTATE with `-v VERBOSITY=verbose`, which appends `SQLSTATE 23P01` to the error line.)
+- [x] **AC 1 — a partial exclusion constraint rejects a second overlapping occupying row.** Pass: with the lane armed, from `apps/core` — `psql "$CSPRNG_RLS_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -X -q <<'SQL'` with the body `SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'tenant_template.bookings'::regclass AND contype = 'x';` then `BEGIN;` then the INSERT `(org_id, provider_id, consumer_id, session_id, status, slot_start, slot_end, created_by) VALUES ('tkt-213','11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222',NULL,'pending','2030-03-01T10:00:00Z','2030-03-01T11:00:00Z','tkt-213')` then the INSERT `('tkt-213','11111111-1111-4111-8111-111111111111','33333333-3333-4333-8333-333333333333',NULL,'pending','2030-03-01T10:30:00Z','2030-03-01T11:30:00Z','tkt-213')`, ending the heredoc before `COMMIT`. Expected: the SELECT returns exactly one row whose `pg_get_constraintdef` text contains `EXCLUDE USING gist (provider_id WITH =, tstzrange(slot_start, slot_end) WITH &&)` AND `WHERE ((status = ANY (ARRAY['pending'::text, 'held'::text, 'confirmed'::text])))`; the first INSERT reports `INSERT 0 1`; the second reports `ERROR:  conflicting key value violates exclusion constraint "<name>"` carrying **SQLSTATE `23P01`**, and `psql` exits non-zero under `ON_ERROR_STOP=1`. The still-open `BEGIN` is rolled back when the connection closes, so the venue keeps no residue. (Verify the SQLSTATE with `-v VERBOSITY=verbose`, which appends `SQLSTATE 23P01` to the error line.)
   - **CORRECTED 2026-10-04 (implementation, database-modeling): the `provider_id`/`consumer_id` literals are UUIDs, not `'p1'`/`'c1'`.** Post-`000021_entity_id_uuid_convergence.up.sql:43-46` and `000028:76` the effective shape is `org_id TEXT NOT NULL`, `provider_id UUID NOT NULL`, `consumer_id UUID NOT NULL`, `session_id UUID NULL`; the original `'p1'`/`'c1'`/`'c2'` seeds fail `22P02 invalid input syntax for type uuid` BEFORE the constraint is ever exercised, so the AC would have gone green for the wrong reason. The bar is otherwise UNCHANGED — same statement, same ordering, same expected `pg_get_constraintdef` text, same `23P01`, same non-zero exit. `org_id` is still free TEXT, so `'tkt-213'` stands. Fixed UUID literals are used rather than `gen_random_uuid()` so the two seeded consumers are distinguishable in the error output.
   - Note (recorded, not a bar change): `psql -q` suppresses command tags, so the `INSERT 0 1` line is observed by re-running the same heredoc without `-q`. Measured that way on 2026-10-04 — see Verification.
-- [ ] **AC 2 — a cancelled overlapping row is accepted, so the predicate is partial rather than blanket.** Pass: with the lane armed, from `apps/core` — one `psql "$CSPRNG_RLS_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -X -q -c` invocation wrapping in `BEGIN;`/`COMMIT;` three INSERTs into `tenant_template.bookings` for provider `11111111-1111-4111-8111-111111111111` over the SAME window `'2030-03-01T10:00:00Z' → '2030-03-01T11:00:00Z'`, with status `pending` (consumer `22222222-2222-4222-8222-222222222222`), then status `cancelled` (consumer `33333333-3333-4333-8333-333333333333`), then a second status `cancelled` for a different consumer (`44444444-4444-4444-8444-444444444444`; `idempotency_key` left NULL). Expected: exit code 0 and three `INSERT 0 1` lines, no exclusion-violation error — a cancelled row neither blocks its own slot nor collides with another cancelled row for the same provider.
+  - **CHECKED 2026-10-04 (`database-lead`, DRI acceptor) — PASS, re-measured first-hand rather than cited.** Run verbatim on the live `tkt213_venue` (5432) at 10:56+08:00, immediately before that venue was dropped in the audit above: the `pg_constraint` SELECT returned exactly one row whose `pg_get_constraintdef` is `EXCLUDE USING gist (provider_id WITH =, tstzrange(slot_start, slot_end) WITH &&) WHERE ((status = ANY (ARRAY['pending'::text, 'held'::text, 'confirmed'::text])))` — byte-identical to the bar's expected string; the first INSERT reported `INSERT 0 1`; the second reported `ERROR: 23P01: conflicting key value violates exclusion constraint "bookings_slot_no_overlap"` with `CONSTRAINT NAME: bookings_slot_no_overlap` and `LOCATION: check_exclusion_or_unique_constraint, execIndexing.c:928`; `psql` exited **3** under `ON_ERROR_STOP=1`. The violation is `23P01`, not `23505`, so the dedupe key's remedy is untouched. The heredoc ended before `COMMIT`, so the transaction rolled back on disconnect and the venue kept no residue (`tenant_template.bookings` re-read as 0 rows afterwards). This corroborates the schema lane's recorded transcript rather than replacing it: both were run, on the same venue, and agree.
+- [x] **AC 2 — a cancelled overlapping row is accepted, so the predicate is partial rather than blanket.** Pass: with the lane armed, from `apps/core` — one `psql "$CSPRNG_RLS_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -X -q -c` invocation wrapping in `BEGIN;`/`COMMIT;` three INSERTs into `tenant_template.bookings` for provider `11111111-1111-4111-8111-111111111111` over the SAME window `'2030-03-01T10:00:00Z' → '2030-03-01T11:00:00Z'`, with status `pending` (consumer `22222222-2222-4222-8222-222222222222`), then status `cancelled` (consumer `33333333-3333-4333-8333-333333333333`), then a second status `cancelled` for a different consumer (`44444444-4444-4444-8444-444444444444`; `idempotency_key` left NULL). Expected: exit code 0 and three `INSERT 0 1` lines, no exclusion-violation error — a cancelled row neither blocks its own slot nor collides with another cancelled row for the same provider.
   - **CORRECTED 2026-10-04 (implementation, database-modeling): UUID literals, same reason as AC 1** — `'p1'` cannot coerce into the `UUID` `provider_id`, so all three seeds would have failed `22P02` and the AC would have measured a type error rather than the partial predicate. Bar otherwise unchanged: still three INSERTs, same window, still exit 0 with no exclusion violation.
-- [ ] **AC 3 — the SQL status list and `Status.OccupiesSlot()` cannot drift.** Pass: from `apps/core`, `go test ./internal/booking/... -run TestBookingSlotExclusionPredicateMatchesOccupiesSlot -count=1 -v` exits 0 **with the named test reported PASSED, not SKIP** (a `go test -run` that matches nothing also exits 0, so the count and the PASSED line are part of the bar). The test derives the predicate's status list FROM the Go constants — either rendering it from `Status.OccupiesSlot()` over `StoredStatus` and comparing to the constraint text, or reading it back from `pg_constraint` on an armed venue and comparing to `OccupiesSlot()` — and FAILS on any mismatch, including a status added to one side only. Anti-vacuity evidence recorded in Verification: temporarily adding a fourth occupying constant to the Go side turns the test RED, and the revert leaves both files `sha256sum`-identical to HEAD. `OccupiesSlot()` today returns true for `StatusPending, StatusHeld, StatusConfirmed` (`status.go:147-153`); this bar pins that set on the SQL side, it does not change it.
+  - **CHECKED 2026-10-04 (`database-lead`) — PASS, re-measured first-hand.** Same venue, the AC's own three-INSERT bar with `BEGIN;` / `COMMIT;` for provider `11111111-…` over `10:00Z → 11:00Z` (statuses `pending`, `cancelled`, `cancelled`, three distinct consumers, `idempotency_key` NULL): `BEGIN / INSERT 0 1 / INSERT 0 1 / INSERT 0 1 / COMMIT`, **exit 0**, no exclusion violation. The three committed rows were then deleted (`DELETE 3`, table back to 0) so the venue returned to its pre-measurement state, and the supplementary shapes were re-measured in a single rolled-back transaction: an **adjacent** `11:00Z → 12:00Z` occupying row ACCEPTED (so `tstzrange(...)` really is half-open `[)` and back-to-back slots stay legal), the **same window for a different provider** ACCEPTED, and overlapping `expired` / `released` / `completed` rows all ACCEPTED — six inserts, exit 0, `ROLLBACK`, 0 rows left. The predicate is partial in both directions, which is what the bar and the `OccupiesSlot()` ruling require.
+- [x] **AC 3 — the SQL status list and `Status.OccupiesSlot()` cannot drift.** Pass: from `apps/core`, `go test ./internal/booking/... -run TestBookingSlotExclusionPredicateMatchesOccupiesSlot -count=1 -v` exits 0 **with the named test reported PASSED, not SKIP** (a `go test -run` that matches nothing also exits 0, so the count and the PASSED line are part of the bar). The test derives the predicate's status list FROM the Go constants — either rendering it from `Status.OccupiesSlot()` over `StoredStatus` and comparing to the constraint text, or reading it back from `pg_constraint` on an armed venue and comparing to `OccupiesSlot()` — and FAILS on any mismatch, including a status added to one side only. Anti-vacuity evidence recorded in Verification: temporarily adding a fourth occupying constant to the Go side turns the test RED, and the revert leaves both files `sha256sum`-identical to HEAD. `OccupiesSlot()` today returns true for `StatusPending, StatusHeld, StatusConfirmed` (`status.go:147-153`); this bar pins that set on the SQL side, it does not change it.
+  - **CHECKED 2026-10-04 (`database-lead`) — PASS on the recorded execution plus my own read of the bar's substance; NOT re-run by me.** Recorded: `go test ./internal/booking/ -run TestBookingSlotExclusionPredicateMatchesOccupiesSlot -count=1 -v` reported `--- PASS: TestBookingSlotExclusionPredicateMatchesOccupiesSlot` (PASSED, not SKIP, one matched test — the `-run`-matches-nothing guard the bar names), with anti-vacuity mutation kills in BOTH directions and `sha256sum` reverts: a fourth occupying constant on the Go side turned it red with the message `SQL predicate carries 3 status token(s) [confirmed held pending]; OccupiesSlot() claims 4 […]` (also killing `TestBookingSlotExclusionMigrationCarriesTheClause`), and widening the SQL token list to include `cancelled` turned two tests red. I verified the bar is real rather than a name: `slot_exclusion_test.go:69-118` derives the expected set by walking the FULL canonical vocabulary through `OccupiesSlot()` and `StoredStatus` and compares as sets in both directions, and its `t.Errorf` text at `:110-111` is the recorded red message verbatim; `status.go:156-162` returns true for exactly `StatusPending, StatusHeld, StatusConfirmed`. **Disclosure:** I did not re-run `go test` at this close, per the brief; and mutation kill 1's recorded digest for `status.go` (`18ac38af…`) is now stale against HEAD (`dcc85d1c…`) because of the comment-only citation fix recorded above — the proof was true of the file as it stood, and this close does not rewrite another lane's revert evidence.
 - [x] **AC 4 — `btree_gist` is installed AND survives fresh-venue provisioning.** Pass: `CSPRNG_RLS_TEST_ROLE=tkt213_ext CSPRNG_RLS_TEST_DATABASE=tkt213_ext CSPRNG_RLS_TEST_ADMIN_DATABASE_URL="<superuser DSN>" bash scripts/provision-rls-venue.sh` from `apps/core`, then on the SAME shell `DSN=$(bash scripts/provision-rls-venue.sh | grep -m1 '^CSPRNG_RLS_TEST_DATABASE_URL=' | cut -d= -f2-); psql "$DSN" -X -t -A -c "SELECT extname, extversion FROM pg_extension WHERE extname='btree_gist'"`. Expected: the script exits 0 and the psql output is exactly one row `btree_gist|1.8`. The proof is on a database the SCRIPT created, not on the shared venue — an extension present only on the shared database does not satisfy this box.
   - **PASS 2026-10-04, devops lane** (`apps/core/scripts/provision-rls-venue.sh`, commit `2893feac`): the bar run verbatim on scratch venues this script created — `tkt213_extdevops`, `tkt213_final`, `tkt213_verify` on 5432 and `tkt213_warnprobe` on 15432 — each exiting 0 and each yielding exactly one row `btree_gist|1.8`. Anti-vacuity: a venue provisioned by the script at its pre-change SHA (`da830fd2`) reported **0** rows for the same query. Full evidence, the warning path, the role-attribute measurements and the cleanup record are in Verification under "AC 4 — the fresh-venue half (devops)". **The tick is the devops lane recording the user's instruction to close this half; the ticket's close remains `database-lead`'s.**
+  - **CHECKED 2026-10-04 (`database-lead`) — the tick stands.** The box was ticked by the devops lane that ran the bar; as acceptor I verified what it rests on rather than re-running it: `2893feac` exists and its subject is the script; at HEAD the step is really there — `REQUIRED_TRUSTED_EXTENSIONS="btree_gist"` (`:144`), the venue-role connection with `env -u PGPASSWORD` (`:373`), the `pg_extension` probe before the statement (`:403`) and `CREATE EXTENSION IF NOT EXISTS "${ext}"` issued as the venue role (`:432`) — and the recorded evidence is anti-vacuous on its own terms: the AC-4 query returns **0** rows on a script-provisioned venue at the pre-change SHA `da830fd2` and exactly `btree_gist|1.8` after it, and the bare `EXCLUDE` fails `42704 data type uuid has no default operator class for access method "gist"` without the step and succeeds with it. That is the confusing operator-class error the step exists to prevent, measured rather than asserted. **Not verified by me:** a venue whose `pg_hba` demands a password for the passwordless venue role — the devops lane recorded that as a conditional, not a measurement, and it remains one.
 
 ## Decision log (reasoning required)
 
@@ -232,8 +262,167 @@ This ticket's diff touches `apps/core/internal/models/` and
 | 2026-10-04 | **(devops) MEASURED CORRECTION TO THIS TICKET's AC-4 VERIFICATION FRAMING: the chain is not the ONLY self-sufficient install site — `models.ensureTenantExtensions` is too, so the script's coverage is narrower and sharper than "optional hardening"** | The existing AC-4 section concludes "the proof does not need [the script] to [be edited]: the venue … was created by that script, and the chain's own `CREATE EXTENSION` installed it". Measured on a venue provisioned by the UNCHANGED script, `EnsureTenantSchema` ALSO installs it: `tenant.go:434` runs `ensureTenantExtensions` BEFORE `ensureTenantExclusions` at `:437`, so the materialised-tenant path is self-sufficient too. Consequence: the ONLY path that genuinely requires the script is a bare application of the `EXCLUDE` clause as a venue's first action — measured live as `42704 data type uuid has no default operator class for access method "gist"` on an un-extended venue and as success on the same statement on a script-provisioned one. That is a real path (an operator applying the constraint by hand, or a future tool rendering the constraint without the extension step), but it is narrower than "every fresh venue", and the earlier framing would have let a reader believe the chain covers a bare-`ALTER` venue. Nothing in the schema lane's work is affected: its chain statement and its `ensureTenantExtensions` ordering are both correct and both stay | Leaving the earlier framing in place (rejected: it is affirmatively misleading about which paths the script covers, and this lane measured otherwise); claiming the chain statement is now redundant (rejected: the chain runs against ALREADY-provisioned and PRODUCTION databases the script never touches — e.g. `csprng` and `csprngtest_app` each needed their own install, which database-modeling did by hand and recorded); recording the bare-`EXCLUDE` path as a new ticket instead (rejected: it needs no code change anywhere — the script step already closes it, and a ticket would imply outstanding work that does not exist) |
 | 2026-10-04 | **(backend-lead, TKT-188d QA RE-GATE F-1) CORRECTION — the `23P01` branch IS reachable at the DEFAULT isolation level, and its CALL SITE is now covered LIVE. Supersedes the reachability claim AND the "covered by a HERMETIC contract test" phrase in the 2026-10-04 `backend-lead` row above; that row is NOT edited** | The earlier row's claim was scoped to its own scenario and is true there: with BOTH racers going through `ReservePending` they serialise on the provider row, the loser wakes to a committed winner, and the in-transaction overlap re-check refuses before the insert is attempted. It then generalised that to "the branch is not reachable from a default-isolation run", which is **false**, and QA's independent re-gate proved it by a different route: coverage showed `bun_store.go:947.3,948.50 numstmt=2 count=1` against `bun_store.go:956.4,957.1 numstmt=1 count=0`, so `return lost, nil` was reached by NO test — deleting `bun_store.go:948-957` left 6 armed runs, the 22/22 module and `-race` green. **The missing case is the second sanctioned creation path.** `Service.Create` writes through `BunStore.Insert`, which takes NO provider lock and runs NO election — the very finding TKT-188d recorded and this ticket re-characterised in an earlier row. So an occupying row can exist for a provider the reservation's own serialisation never waited on, and an UNCOMMITTED row is invisible to the overlap re-check at ANY isolation level; the insert is then the statement the constraint refuses. `TestBunStoreItest_ReservePendingReportsAThirdPartyRefusalAsOneLostSlot` drives exactly that, ordering the third party's commit strictly after the reservation has parked in the constraint's wait (its own tagged `application_name`, read from `pg_stat_activity`) or returned, so both shapes of PostgreSQL's exclusion check are honoured and neither passes vacuously. **What this does NOT change:** the layering is unchanged (the lock elects and attributes, the constraint refuses the write), the mapping is unchanged (`23P01` → `ErrSlotUnavailable` → the lost-slot OUTCOME), the constraint's shape and `OccupiesSlot()`'s ruling are untouched, and `idempotency_key TEXT UNIQUE` is untouched. **What it corrects:** "covered by a HERMETIC contract test" was accurate about the FUNCTION (`TestLostElectionOutcomeReadsOnlyA23P01AsALostSlot`) and overstated about the CALL SITE, which no hermetic test could reach and no hermetic test reached. The branch-level comment in `slot_exclusion_error_test.go` repeating the same claim is corrected in the same commit, and a hermetic STRUCTURAL pin now guards the wiring on runs where no venue is armed | Reversing this ticket's own rejection of a production `sql.TxOptions` field (rejected: **the rejection STANDS and is not reversed.** The new mechanism needs no seam, no isolation default and no production edit, so the design decision about the store's isolation level remains `database-lead`'s and the ADR lane's — the earlier row was right about what it rejected and wrong only about reachability); `ALTER ROLE … SET default_transaction_isolation` (rejected: already rejected in that row — NEW sessions only, nondeterministic under a pool, and a leaked setting poisons sibling tests in one process); raising the isolation level from a test via a store option (rejected: it would have needed the same production field that row rejected, when a real scenario reaches the branch at the default level anyway); a hermetic fake driver returning a synthetic `23P01` (rejected: it measures the fake's plumbing, and for a branch whose entire content is that a REAL refusal reaches a caller); deleting the branch and letting the sentinel propagate (rejected: still rejected, and now with a live scenario attached that makes the second spelling reachable rather than theoretical); leaving the phrase as written (rejected: it is the sentence a future reader would trust to skip this branch, and it is why F-1 survived) |
 | 2026-10-04 | **(`database-lead`, close) THE FIVE ORPHANED 5432 VENUES ARE DROPPED — five databases and four roles — on the rule "a venue is dropped unless an in-progress ticket still needs it", not on the rule "a ticket named it"** | Every venue that names one of these five (`TKT-191:139`, `:431`, `TKT-193:420`, `TKT-194:210`/`:271`/`:971`, and this ticket's own `tkt213_venue`) belongs to a ticket that is `done` or is closing in this same commit, so the naming is a historical fact rather than a live dependency; two of the five (`csprngtest_tkt193`, `tkt195appdb`) are named by **no ticket at all** and survived only because nobody owned venue lifecycle. The venue docs added at `177fb33e` are why this is a rule rather than a preference: an unowned venue on 5432 is a place an isolation test can be pointed that asserts nothing, and the durable cluster's ledger (26-27 rows) is behind HEAD's chain besides. Disposability was measured rather than assumed — an exact `count(*)` census showed `schema_migrations` was the only table with any row in all five, and no cluster ACL or role membership referenced any of them | Dropping all five on the strength of the inventory list alone (rejected: the list is not evidence of need; the need determination is, and it was done per venue against every tracked reference); keeping them "in case a lane wants one" (rejected: the sanctioned path already exists — `provision-rls-venue.sh` creates a qualified venue in seconds — so retention buys nothing and costs the port-discipline the docs now record); dropping `csprngtest_app` alongside them (rejected: it is the nx gate's own provisioned venue, not an orphan, and the audit verified it intact afterwards); dropping `csprng_app` / `csprng_rls_test` as roleless leftovers too (rejected: outside this audit's brief and with no established owner — recorded as an observation instead); touching the 15432 venue's data (rejected: it is the sanctioned scratch venue and it is disposable by design, but nothing here needed it); recreating any venue to re-run a bar (rejected: `provision-rls-venue.sh` is the only sanctioned creator, and no bar needed re-running) |
+| 2026-10-04 | **(`database-lead`, DRI acceptor) ACCEPTED AS BUILT — the pre-existing-overlapping-rows position: `000030` FAILS LOUDLY and the migration contains no remediation SQL** | The two positions this ticket named for its acceptor are accepted as the lanes recorded them, and the acceptance is mine to give because the row that raised them deferred it (`awaiting database-lead's acceptance`, `:881`) rather than assuming it. The reasoning is the row's and it holds: `ADD CONSTRAINT` validates every existing row, a migration that cancels a booking to make itself apply would decide a money-attached state-machine question that is not its own (ADR-007's `HELD → CANCELLED` is unresolved), and destroying the evidence of a detected double-booking on the one table whose purpose is to be trustworthy is the exact loss the invariant exists to prevent. What I added is the measurement the acceptance needed and did not have: the operator query from the `.down.sql` run over **every** `bookings` table on the durable cluster returns **0 overlapping groups** (`csprngtest`, `csprngtest_app` template tables 0 rows; `csprng`'s nine materialised tenant schemas all 0 rows; the five venues since dropped all 0 rows), so the loud failure has nothing to fail on today and the acceptance costs nothing to hold | Auto-remediation SQL (rejected, and now also unnecessary: with 0 overlapping groups measured, there is no row for it to decide about); `NOT VALID` + deferred `VALIDATE` (rejected: it lands the constraint un-enforced and the validation step is the thing that fails); accepting it with the blast radius assumed rather than measured (rejected: an acceptance whose cost depends on unexamined data is a guess wearing a signature); deferring the acceptance to keep the ticket open (rejected: nothing about it was undecided — deferring would have left a `done` ticket carrying an undischarged acceptor role) |
+| 2026-10-04 | **(`database-lead`, DRI acceptor) ACCEPTED FOR THIS TICKET — the red-on-drift TEST in place of a compile-time derivation of the status list; the relocation alternative stays an OPEN QUESTION, not a rejection** | The second position the ticket left open is a real trade-off, so accepting it needs its price stated: the token list lives in `models` and the ruling lives in `booking`, and the import arrow (`booking` imports `models`) makes a compile-time derivation impossible without moving one of them. The binding that replaces it is the sanctioned one — the same shape `AvailabilityChecks`/`AvailabilityIndexes` already use — and it is proven anti-vacuous in both directions by two mutation kills with digest-checked reverts, which is the strongest evidence available short of the derivation itself. The price is that a future edit to `OccupiesSlot()` or to the token list is caught by a **test**, so the window in which they disagree is a red suite rather than a compile error. That is an acceptable window for a closed vocabulary on a table whose rows are the money-adjacent state | Relocating `statusVocabulary`/`OccupiesSlot()` into a leaf package both could import (rejected **for this ticket**, NOT rejected in principle: it is the only way to remove the duplication outright, and it is a cross-lane refactor of a file that ADR-007, TKT-143 and the schema ERD cite **by line number** — `status.go:147-153` is quoted in this ticket's own AC 3, so moving it silently re-points live citations the way the ADR lane's amendment was written to avoid); init-time registration from `booking` (rejected earlier and not revisited: it would make the guarantee depend on a domain package being LINKED, so `cmd/migrate` and any future tool would provision tenants with no constraint and no error); accepting it silently (rejected: an accepted trade-off that is not written down is the same as an unnoticed one) |
+| 2026-10-04 | **(`database-lead`, close) CLOSED 4/4 — and the close surfaced a REAL residual the ACs do not cover: a tenant schema materialised before `000030` does not inherit the constraint until it is re-provisioned** | Counting rather than assuming found it: `csprng` holds nine materialised tenant `bookings` tables, eight carry `bookings_slot_no_overlap` and **`tenant_ggez` does not**, though it has all three slot columns — it predates the change and nothing re-ran the applier for it, because `EnsureTenantSchema` is called at provision/seed time (`provisioner.go:503`, `seed/store.go:151`) and not per tenant on every startup. So the guarantee as landed covers the template and every **newly** materialised tenant; an existing tenant inherits it on re-provision. Recording it here rather than closing over it, because the P2 band is precisely "data-integrity risk in landed code" and a tenant quietly without the single-winner invariant is that, whatever the ACs say. **No AC moves:** AC 1 and AC 2 measure the template, and the materialised-tenant proof provisions a fresh schema | Backfilling the gap in this ticket (rejected: a migration that rewrites every existing tenant schema is a different and much larger decision, and migration-policy §1 forbids AutoMigrate across tenant schemas — the same reasoning that made `ensureTenantExclusions` refuse to tolerate a missing column); re-provisioning `tenant_ggez` by hand to make the number tidy (rejected: it would fix the symptom on one dev database and destroy the evidence that the gap is real for every existing tenant); leaving it out of the record because no AC mentions it (rejected: this is the exact class of finding a close is for — the ACs were the lanes' bar, and the bar is not a reason to stop looking); opening a ticket from here (rejected as this lane's call — recorded with a named owner instead, per the precedent of the ADR-007 §3.1/§4 contradiction) |
 
 ## Verification
+
+### CLOSE — `database-lead`, 2026-10-04T10:59+08:00 · 4/4 ACs · gate GREEN on the measured surface
+
+**Verdict: CLOSED.** Every AC is checked against recorded evidence; AC 1 and
+AC 2 were additionally re-measured first-hand on the live venue minutes before
+it was dropped, and both reproduced exactly. Nothing was ticked on the
+strength of new work — the four lanes' evidence was already on record, and this
+close verifies, ticks and records rather than rebuilds.
+
+**Gate — cited, not re-run by me, and the citation is precise about which
+tree it covers.** The independent gate is recorded in
+`docs/sessions/2026-10-04.md:750-758` (the TKT-188d close, `backend-qa` /
+`backend-testing`), measured on the **15432** scratch venue with
+`csprngtest_app` asserted `NOSUPERUSER` + `NOBYPASSRLS` — the documented
+sanctioned venue, never 5432:
+
+| Gate line | Recorded result |
+| --------- | --------------- |
+| `go build` / `go vet ./...` | clean, no output |
+| `gofmt -l` | empty |
+| armed `internal/booking` | **165 top-level / 497 subtests, 0 SKIP, 0 FAIL** ×4 |
+| armed `-race` | **0 DATA RACE** ×4 |
+| unarmed run | 637 PASS / 18 SKIP ×3 (hermetic half stands alone) |
+| `go test ./...` | **22/22 packages** |
+| `npx nx run core:test --skip-nx-cache` | green ×2 |
+| coverage | `internal/booking` **89.2%**, `internal/models` **81.6%** — gate is 60% |
+| AC bars re-run | matched-test counts 8 / 13 / 91 / 23 / 36 `=== RUN` lines, exit 0 each |
+
+**Why that gate covers this ticket's code.** It was measured on the tree at
+`6c50c30e` (TKT-188d's close), and `git diff 6c50c30e HEAD -- apps/core` is
+**empty** — every `apps/core` byte the gate exercised, including
+`internal/booking`, `internal/models`, `internal/db`, `000030` and
+`provision-rls-venue.sh`, is identical at HEAD. The only commits after that
+point are `apps/signal` from another lane.
+
+**Disclosure, so nobody reads this close as more than it is.** QA signed the
+**post-F-3 tree**: TKT-188d's re-gate found that a production change
+(`15cc3c7d`, hoisting `mapStoreError` above the sentinel test) landed *after*
+the gate it had run, and the re-run above is on the fixed tree — so the numbers
+stand for HEAD, but the delta is TKT-188d's to account for, not this ticket's.
+That change touches `internal/booking`'s error fold, which is this ticket's
+seam; it makes a cross-provider same-key duplicate replay the original booking
+instead of answering 409, which no AC here measures. Recorded, not waved.
+
+**Coverage, stated three ways because they differ and none of them
+contradicts another:** the independent gate measured `internal/booking` **89.2%**
+/ `internal/models` **81.6%**; the backend-lead lane measured `internal/booking`
+**88.9%**; the schema lane measured `internal/booking` **82.2%** /
+`internal/models` **81.6%** / `internal/provision` **82.6%**. The schema lane's
+`internal/booking` figure predates the backend lane's tests landing, which is
+why it is lower; all three are far above the 60% gate. No package in `internal/`
+is below it because of this ticket.
+
+**Per-AC basis.** AC 1 — PASS, live `23P01` + exact `pg_get_constraintdef`,
+re-measured by me and matching the recorded transcript. AC 2 — PASS, three
+inserts / exit 0 / predicate partial, re-measured by me, plus the half-open,
+different-provider and non-occupying shapes. AC 3 — PASS on the recorded
+PASSED-not-SKIP run and its two-directional mutation kills; I verified the
+test derives its expectation from `OccupiesSlot()` over the full vocabulary and
+compares both directions, and did **not** re-run it. AC 4 — tick stands on the
+devops lane's fresh-venue runs and its non-vacuous negatives on the pre-change
+SHA; I verified the script step is present at HEAD. The reasoning under each
+box records which of those is cited and which is first-hand.
+
+**What this close does NOT close.** Three items are open at close and are
+recorded as open, not absorbed:
+
+1. **`Priority: P2` is provisional and unratified.** The band is the product
+   DRI's to set; ratification is still outstanding and is now the only thing
+   standing between this ticket and a settled priority. The level is
+   **unchanged** — not promoted, not demoted, and per the scale a `done` ticket
+   keeps the level it closed with, so this is not a candidate for silent
+   re-levelling either. Only a dated decision-log row naming the old level can
+   move it, and that row is the product DRI's to write.
+2. **ADR-007's internal contradiction** (§3.1 Steps 2/4 and §4.2 assume a
+   stored `slots` table; §1.2:69 says generated slots are not stored). ADR
+   lane's instrument; ADR-007's `accepted` status is user-only and its text
+   above the amendment is byte-frozen. Verified intact, below.
+3. **The single-home duplication** the import graph forces (the status tokens
+   live in `models`, the ruling lives in `booking`, and a red-on-drift test is
+   the binding). Accepted as built for this ticket — dispositioned below — with
+   the relocation alternative left as an open question for whoever owns the
+   vocabulary.
+4. **NEW, measured at this close — a tenant schema materialised BEFORE
+   `000030` does not carry the constraint until it is re-provisioned.** The
+   chain owns `tenant_template`; per-tenant schemas get the constraint only
+   through `EnsureTenantSchema`, which runs at provision/seed time
+   (`internal/provision/provisioner.go:503`, `internal/seed/store.go:151`) and
+   not on every startup for every existing tenant. The shared dev database
+   proves the consequence rather than arguing it: of nine materialised tenant
+   schemas in `csprng`, **eight carry `bookings_slot_no_overlap` and
+   `tenant_ggez` does not** — it has all three slot columns and simply predates
+   the change, so nothing re-ran the applier for it. The guarantee is therefore
+   enforced on the template and on every **newly** materialised tenant, and
+   inherited by an existing tenant only on re-provision. No AC is affected (AC 1
+   and AC 2 are about the template, and the materialised-tenant proof uses a
+   freshly provisioned schema), and this is not a defect in `000030` — a
+   migration rewriting every existing tenant schema would be a different and
+   much larger decision. But it is a data-integrity gap that is invisible until
+   someone counts, which is why it is recorded here, in the decision log, and as
+   a Risk. **Owner:** whoever owns tenant lifecycle / the booking surface going
+   live. The cheapest closure is a re-provision sweep or an explicit backfill
+   decision; neither is this ticket's to take, and inventing one would be
+   speculation.
+
+**ADR-007 status confirmed intact after the amendment** (verified, not
+assumed): `Status: accepted` at HEAD; the amendment commit `72a067a7` is
+**379 insertions / 0 deletions** on the ADR, so the accepted text above it is
+byte-frozen; and `git log -S'- **Status:** accepted'` on that file returns
+exactly one commit, `1618a6ac` (2026-09-06), the ADR's own creation — so **no
+agent set or changed the status at any point**, exactly as AGENTS.md requires.
+The amendment's authorization basis is recorded in the ADR itself
+(`Amendment 2026-10-04`, "Authorization basis"): the direct, final user
+decision of 2026-10-04 — *"go with db exclusion constraint"* — with the user as
+acceptor of record and no status needing to be set. One staleness noted, not
+edited (the ADR lane's file): the amendment's header calls TKT-213 `draft`,
+which was true when it was written at 08:00 and is now `done`.
+
+**As DRI acceptor I dispose the two positions this ticket explicitly left to
+me**, both recorded as new decision-log rows rather than edited into the rows
+that raised them:
+
+- **Pre-existing overlapping occupying rows: ACCEPTED as implemented — fail
+  loudly, no remediation SQL in the migration.** The operator query is printed
+  in the `.down.sql`, and the file contains no `UPDATE`/`DELETE` (asserted by a
+  test). A migration that cancels a booking to make itself apply would
+  manufacture a state-machine decision on the one table whose purpose is to be
+  trustworthy, and ADR-007's own `HELD → CANCELLED` question is unresolved.
+  The blast radius today is **measured zero, not assumed**: I ran the operator
+  query `000030`'s `.down.sql` prints — `GROUP BY provider_id,
+  tstzrange(slot_start, slot_end) HAVING count(*) > 1` — over every `bookings`
+  table on the durable cluster. `csprngtest` and `csprngtest_app`:
+  `tenant_template.bookings` holds 0 rows, 0 overlapping. `csprng`: nine
+  materialised tenant schemas, every `bookings` table 0 rows, 0 overlapping.
+  The five venues dropped in the audit: 0 rows in every table. So `ADD
+  CONSTRAINT` had nothing to refuse anywhere — which is exactly why this
+  acceptance is about the *post*-apply behaviour an operator meets next, not
+  about a migration that had to survive existing damage.
+- **The red-on-drift test in place of a compile-time derivation: ACCEPTED for
+  this ticket, alternative left open.** `booking` imports `models`, so `models`
+  cannot import `booking` and no value computed in `booking` can reach the
+  registry. The sanctioned shape is already used elsewhere
+  (`AvailabilityChecks`/`AvailabilityIndexes`), and it is proven
+  anti-vacuous by two mutation kills with digest reverts. Relocating the stored
+  status vocabulary into a leaf package both could import is the only way to
+  remove the duplication outright, and it is a cross-lane refactor of a file
+  ADR-007, TKT-143 and the schema ERD cite by line number — not this ticket's
+  to take, and not this ticket's to need.
+
+**Commits** — every one carrying `Refs: TKT-213`, verified present and
+reachable: `b76c62cb`, `8c3448c6`, `72a067a7`, `1ee164fc`, `3d5e79a5`,
+`696af6a4`, `84b2179e`, `2a75f49a`, `740941f4`, `01d3f450`, `da46f907`,
+`d542437e`, `02f49307`, `73ff8656`, `1d3487fc`, `177fb33e`, `2893feac`,
+`860ad449`, `b4934b4`, plus this close commit. Cross-referenced and NOT
+claimed: `15cc3c7d`, `ad536888`, `6c50c30e` (TKT-188d's F-3 fix, its guards and
+its close — all `Refs: TKT-188d`) and `6c099df6` (`apps/signal`, TKT-215).
 
 ### Orphaned-venue audit (close-time addendum, `database-lead`)
 See the "Orphaned-venue audit on the durable cluster (5432)" section above for
@@ -1081,4 +1270,35 @@ tracked record establishes an owner for them.
 - **OPEN, ADR lane — ADR-007 §3.1 Steps 2/4 and §4.2 assume a stored `slots`
   table.** Unchanged in substance; re-recorded with the sharper consequence that
   `ErrSlotUnavailable`'s own doc cites §3.1 step 2, so the sentinel a live code
-  path returns is defined by a step describing a mechanism that never landed.
+  path returns is defined by a step describing a mechanism that never landed.- **OPEN, and NOT resolved by this close — `Priority: P2` is PROVISIONAL and the
+  product-DRI ratification is still outstanding.** The band ("data-integrity risk
+  in landed code") is the product DRI's to set; the ticket was cut with the level
+  tagged `verify` for exactly that reason, and nothing in this close obtains the
+  ratification. The level is deliberately **unchanged** — not promoted, not
+  demoted, and not re-typed — and per the index scale a `done` ticket keeps the
+  level it closed with, so there is no post-close window in which to "tidy" it
+  either. Only a dated decision-log row naming the old level can move it, and
+  that row belongs to the product DRI. **What ratification still has to weigh,
+  now that the work is landed:** the latent double-booking path this ticket
+  closed was real but unreachable by a caller (the booking surface is not
+  HTTP-reachable, TKT-188a close disclosure 1), so the exposure the band
+  describes was prospective; the residual in the next bullet is the live part of
+  that band today. This is the single outstanding item between this ticket and a
+  settled priority, and it is recorded as open rather than treated as closed by
+  proximity.
+- **OPEN, NEW at close, tenant-lifecycle owner — a tenant schema materialised
+  BEFORE `000030` does not carry `bookings_slot_no_overlap` until it is
+  re-provisioned or re-seeded.** Measured, not inferred: on the shared dev
+  database `csprng`, eight of nine materialised tenant `bookings` tables carry
+  the constraint and **`tenant_ggez` does not** (all three slot columns present;
+  it simply predates the change and nothing re-ran the applier for it).
+  `EnsureTenantSchema` is called at provision/seed time
+  (`internal/provision/provisioner.go:503`, `internal/seed/store.go:151`), not
+  per tenant on every startup, so the guarantee as landed covers the template and
+  every **newly** materialised tenant. No AC moves on this — AC 1/AC 2 measure the
+  template and the materialised-tenant proof provisions a fresh schema — and no
+  migration should reach across existing tenant schemas (migration-policy §1
+  forbids AutoMigrate there). But a tenant without the invariant is the P2 band
+  realised, so it is recorded rather than closed over. Cheapest closure is a
+  re-provision sweep or an explicit, reviewed backfill decision; neither is this
+  ticket's to take.
