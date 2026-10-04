@@ -40,6 +40,11 @@ Quick reference for all agents. See [house-rules.md](./house-rules.md) for full 
 - ✅ Delegate to the appropriate specialized agent
 - ✅ Run tests and `go vet` before committing
 - ✅ Keep commits scoped (one logical change per commit)
+- ✅ Assume other agents are editing, staging, and committing in the same tree at all times — there is no "my files" in the working tree
+- ✅ Commit your slice on your own initiative once it is complete and green — without waiting for explicit instruction
+- ✅ Hold a finished slice only when a gate is red or unrun, or an interleave is irreconcilable — and record the hold in your ticket
+- ✅ Stage by explicit pathspec: `git add -- <paths>` with every path named, or `git add -p`
+- ✅ Escalate an irreconcilable interleave to the Supervisor instead of reverting or amending another lane's commit
 - ✅ Update ticket index when status changes
 - ✅ Append session notes to `docs/sessions/YYYY-MM-DD.md`
 - ✅ Verify OSS license before adopting new tools
@@ -84,6 +89,10 @@ Quick reference for all agents. See [house-rules.md](./house-rules.md) for full 
 - ❌ Don't open a ticket without a priority level
 - ❌ Don't commit another agent's scope
 - ❌ Don't batch unrelated changes in one commit
+- ❌ Don't use `git add -A`, `git add .`, `git commit -a`, `git stash`, `git restore .`, `git checkout -- .`, or `git reset --hard` — every one reaches into another lane's work
+- ❌ Don't sit on a finished, gated slice waiting to be told to commit it
+- ❌ Don't tidy a dirty tree or index that other lanes are working in
+- ❌ Don't resolve an interleaved conflict by reverting, stashing, or amending a commit that is not yours
 - ❌ Don't push (all commits local; a remote IS configured, so the rule is unconditional — corrected 2026-10-02)
 - ❌ Don't bypass QA
 - ❌ Don't close a ticket without commit SHAs

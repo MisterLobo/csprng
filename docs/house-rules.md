@@ -35,6 +35,11 @@ Core operating principles and forbidden rules for all agents.
 - Never commit another agent's scope
 - Session end: append to `docs/sessions/YYYY-MM-DD.md` (file dated by completion date when work crosses midnight) — **immutable and append-only _iff the format is preserved_.** Write each section as work completes, stamped with the exact local system clock time at writing (never estimated, never backdated; past work is stamped now with event times in the body); timestamps ascending down the file, no gaps or duplicates; long-running or phased work logs each significant increment as its own section on completion, never one big log at the end. **Where the format is violated — a wrong or out-of-order timestamp, a duplicate stamp, a malformed section — append-only does not bind: the owner corrects it immediately**, reordering or correcting the affected entries in place while preserving their content byte-for-byte, and **appends the action to the log**, naming the file, each entry moved, and the content-preservation proof. Corrections to _content_ (as distinct from format) still go in a NEW appended section, never a rewrite. Pre-rule `(est.)` stamps stand as disclosed and are never silently corrected.
 - Test database venue: use the dedicated scratch venue (see below) — **never invent your own role, database, or port for test work.** Improvised venues collide across lanes and orphan state nobody cleans up.
+- Concurrent lanes: always assume ≥1 other agent is editing, staging, and committing in the same tree; there is no "my files" in the working tree — only files in my slice and files in someone else's. A dirty tree full of foreign paths is the normal state, not an anomaly to tidy up.
+- Autonomous commit: when your slice is complete and its gates are green, commit it **on your own initiative, without waiting for explicit instruction** — never hold it back "until the ticket is done". Hold a finished slice for exactly two reasons, and record the hold in your ticket: a gate is red or unrun (committing red is forbidden), or an interleave is irreconcilable (escalate it).
+- Staging is by explicit pathspec only: `git add -- <paths>` with every path named, or `git add -p` for a file carrying another lane's hunks. Never `git add -A`, `git add .`, `git commit -a`, `git stash`, `git restore .`, `git checkout -- .`, or `git reset --hard` — each one reaches into other lanes' work, and a dirty index or working tree is not yours to clean.
+- Irreconcilable interleave: escalate to the Supervisor and record the conflicting paths in the ticket; never settle it with `git checkout -- <path>`, `git restore`, `git reset --hard`, or by amending a commit that is not HEAD-and-yours — each of those destroys the other lane's work.
+- Protocol source of truth: `AGENTS.md` → "Concurrency and autonomous atomic commits" (the eight elements; the machine-checkable subset lands as a pre-commit gate under TKT-219b). Autonomous commit is local-only — it authorises no push and no history rewrite.
 
 ### Test database venues
 
@@ -88,6 +93,7 @@ A dedicated scratch Postgres **already exists** for test work. Creating a privat
 | **Never use `SELECT *`**                                                 | Always specify columns explicitly                                      |
 | **Never hardcode credentials in code**                                   | Use environment variables or config                                    |
 | **Never commit binary artifacts**                                        | Build outputs go to `tmp/` or `bin/` (gitignored)                      |
+| **Never `git add -A`, `git stash`, `git restore .`, `git reset --hard`** | Each reaches into other lanes' work; stage by explicit pathspec        |
 
 ### Hard rules (breaking them requires user approval)
 
