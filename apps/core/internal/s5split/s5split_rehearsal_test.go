@@ -15,6 +15,7 @@ package s5split
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,11 @@ import (
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/models"
 )
+
+// s5RLSMigrationFile is the committed migration whose policy text the
+// scope-survivor control depends on (000011, strict memberships
+// isolation at :61-62; the opaque bypass contrast at :130-131).
+const s5RLSMigrationFile = "../../migrations/000011_rls_enforcement.up.sql"
 
 // Ticket-quoted census probes (verbatim).
 const (
@@ -214,10 +220,12 @@ func TestS5SplitRehearsal(t *testing.T) {
 
 	// --- The run ---------------------------------------------------------
 	// Anti-vacuity: the union join must SEE the seeded multi-tenant
-	// anchors before the run removes them.
-	preUnion := multiTenantUnion(t, ctx, platform, []uuid.UUID{fxAcmeID, fxGlobexID, fxDeadID}, []uuid.UUID{fxAliceID, fxSeedID})
-	if preUnion[fxAliceID] != 2 || preUnion[fxSeedID] != 2 {
-		t.Fatalf("pre-run union = %v, want alice and seed doubles in 2 scopes each", preUnion)
+	// anchors before the run removes them. Alice reads 3 scopes because
+	// her scope-survivor grant in the unnamed tenancy is deliberately
+	// NOT named by the plan (see the fixture header).
+	preUnion := multiTenantUnion(t, ctx, platform, fxScopes(), []uuid.UUID{fxAliceID, fxSeedID})
+	if preUnion[fxAliceID] != 3 || preUnion[fxSeedID] != 2 {
+		t.Fatalf("pre-run union = %v, want alice in 3 scopes (2 named + 1 survivor) and seed doubles in 2", preUnion)
 	}
 	// AC4 pre-run is structurally zero (sub is the table PK — duplicate
 	// subs are uninsertable, which the suite proves by construction):
@@ -274,21 +282,25 @@ func TestS5SplitRehearsal(t *testing.T) {
 	if n := censusCount(t, ctx, platform, censusVaultV1); n != 0 {
 		t.Errorf("AC2 census %q = %d, want 0", censusVaultV1, n)
 	}
-	scopes := []uuid.UUID{fxAcmeID, fxGlobexID, fxDeadID}
+	scopes := fxScopes()
 	for _, scope := range scopes {
 		if rows := scopedMultiTenant(t, ctx, platform, scope); len(rows) != 0 {
 			t.Errorf("AC3 verbatim probe in scope %s returned %d rows, want 0: %+v", scope, len(rows), rows)
 		}
 	}
 	union := multiTenantUnion(t, ctx, platform, scopes, []uuid.UUID{fxAliceID, fxSeedID, fxB1ID})
-	// The two split anchors must hold grants nowhere; the B1 CONTROL
-	// keeps its single acme grant by design (ADR-025:29 shared regime,
-	// skipped by the procedure), so expecting zero for it would assert
-	// the opposite of the disposition.
-	for _, u := range []uuid.UUID{fxAliceID, fxSeedID} {
-		if n := union[u]; n != 0 {
-			t.Errorf("AC3 union: split anchor %s holds grants in %d scopes, want 0", u, n)
-		}
+	// Alice keeps exactly ONE scope: her scope-survivor grant in the
+	// tenancy the plan does not name (documented — 218c's closing
+	// census owns the gap). Her grants in the two NAMED tenancies are
+	// gone, and because one surviving grant is one tenancy, AC3's
+	// ">1 distinct tenancy" shape still reads zero rows. The seed double
+	// must hold grants nowhere (the machine pass sweeps all three
+	// machine scopes).
+	if n := union[fxAliceID]; n != 1 {
+		t.Errorf("AC3 union: split anchor %s holds grants in %d scopes, want 1 (only the unnamed-tenancy survivor)", fxAliceID, n)
+	}
+	if n := union[fxSeedID]; n != 0 {
+		t.Errorf("AC3 union: split anchor %s holds grants in %d scopes, want 0", fxSeedID, n)
 	}
 	if n := union[fxB1ID]; n != 1 {
 		t.Errorf("AC3 union: b1 control holds grants in %d scopes, want 1 (shared regime retained)", n)
@@ -337,6 +349,30 @@ func TestS5SplitRehearsal(t *testing.T) {
 			t.Errorf("b1 control %s = %d, want 1 (shared regime must be untouched)", q.name, n)
 		}
 	}
+
+	// --- F2: the SET LOCAL scope BINDING, not merely its presence ------
+	// Alice holds a grant in `s5split-unnamed`, a tenancy the plan does
+	// not name. The survivor must remain, and her grants in the two
+	// NAMED tenancies must be gone: together those two assertions are
+	// the negative control on scoping. An unscoped delete cannot
+	// produce both — under 000011 (no B1 branch) it deletes nothing and
+	// the named-tenancy counts read 1 each, and if the policy ever gains
+	// a bypass branch it deletes every row and the survivor reads 0.
+	if n := scopedCount(t, ctx, platform, fxUnnamedID, `SELECT count(*) FROM public.memberships WHERE user_id = ?`, fxAliceID); n != 1 {
+		t.Errorf("scope survivor: alice's unnamed-tenancy grant = %d, want 1 (a tenancy no plan names is left for 218c's census, never swept)", n)
+	}
+	for _, scope := range []uuid.UUID{fxAcmeID, fxGlobexID} {
+		if n := scopedCount(t, ctx, platform, scope, `SELECT count(*) FROM public.memberships WHERE user_id = ?`, fxAliceID); n != 0 {
+			t.Errorf("scoped delete: alice's grant in NAMED tenancy %s = %d, want 0 (the plan names this tenancy, so its grant must be retired)", scope, n)
+		}
+	}
+	// Policy-text pin: the whole control rests on 000011 giving
+	// public.memberships STRICT isolation with no bypass, while
+	// public.opaque_records (the table the run deletes from unscoped)
+	// does have one. If a future migration adds a B1 branch to the
+	// memberships policy, unscoped deletes become cross-tenant and this
+	// pin fails before the venue does.
+	assertMembershipsPolicyPins(t)
 
 	// --- Servability per tenancy + unlinkability negatives ----------------
 	alice := res.Persons[0]
@@ -425,7 +461,24 @@ func TestS5SplitRehearsal(t *testing.T) {
 		SignerKid    string    `bun:"signer_kid"`
 		OccurredAt   time.Time `bun:"occurred_at"`
 	}
-	legacyStrings := []string{fxLegacySub, fxSeedSub, fxVaultSub, fxB1Sub, fxAliceID.String(), fxSeedID.String(), fxB1ID.String(), fxAliceEmail, fxSeedEmail}
+	// The AC7 negative corpus: every identifier the split touches —
+	// legacy subs, anchor ids, emails, and the tenancies it sweeps. The
+	// plan's own run id is the ONE value that reaches every tenant's log
+	// by design, so it cannot be in this list (each entry carries it —
+	// a containment check would prove nothing); it is pinned from the
+	// other side instead: runIDLeak below refuses a run id embedding any
+	// of these values, and every entry must carry exactly the plan's
+	// label. Tenancy slugs and tenant ids join the corpus for exactly
+	// that reason — they are the values a careless run id is most likely
+	// to carry, and scanning them here catches the leak even if the plan
+	// validator were bypassed.
+	legacyStrings := []string{
+		fxLegacySub, fxSeedSub, fxVaultSub, fxB1Sub,
+		fxAliceID.String(), fxSeedID.String(), fxB1ID.String(),
+		fxAliceEmail, fxSeedEmail, fxB1Email,
+		fxAcmeSlug, fxGlobexSlug, fxUnnamedSlug,
+		fxAcmeID.String(), fxGlobexID.String(), fxUnnamedID.String(),
+	}
 	readAudit := func(schema string) []auditRow {
 		h, err := models.NewSchemaScopedDB(rawDSN, schema)
 		if err != nil {
@@ -444,6 +497,13 @@ func TestS5SplitRehearsal(t *testing.T) {
 		t.Errorf("missing per-tenant audit entries: acme=%d globex=%d", len(acmeAudit), len(globexAudit))
 	}
 	seenHuman := map[string]bool{}
+	// Mechanical run-id invariant (F3), asserted before the entries are
+	// read: the plan's run id must embed no sub, anchor id, email or
+	// tenancy the plan names — the label is the only operator-chosen
+	// value every participating tenancy learns.
+	if leak := runIDLeak(plan); leak != "" {
+		t.Errorf("plan run id %q embeds %q — the run id reaches every tenant-local audit row and must stay a bare label", plan.RunID, leak)
+	}
 	for schema, rows := range map[string][]auditRow{"acme": acmeAudit, "globex": globexAudit} {
 		for _, r := range rows {
 			blob := r.Action + "\x00" + r.ActorType + "\x00" + stringOrEmpty(r.ActorID) + "\x00" + r.ResourceType + "\x00" + r.ResourceID + "\x00" + r.Outcome + "\x00" + r.Metadata
@@ -451,6 +511,12 @@ func TestS5SplitRehearsal(t *testing.T) {
 				if legacy != "" && strings.Contains(blob, legacy) {
 					t.Errorf("audit entry in %s carries legacy correlator %q: %+v", schema, legacy, r)
 				}
+			}
+			// Positive half of the run-id assertion: each entry carries
+			// EXACTLY this label and nothing else, so the corpus above
+			// plus this pin bounds what the metadata can hold.
+			if !strings.Contains(r.Metadata, plan.RunID) {
+				t.Errorf("audit entry in %s does not carry the plan run id %q: %+v", schema, plan.RunID, r)
 			}
 			if r.SignerKid != kp.KID {
 				t.Errorf("audit entry in %s signed by unexpected kid %q", schema, r.SignerKid)
@@ -498,4 +564,47 @@ func stringOrEmpty(s *string) string {
 		return ""
 	}
 	return *s
+}
+
+// assertMembershipsPolicyPins reads the policy text the scope survivor
+// control rests on, straight out of the COMMITTED chain. Two pins:
+// public.memberships carries strict tenant isolation with NO bypass
+// branch (000011:61-62), which is what makes every membership delete
+// scope-load-bearing; and public.opaque_records DOES carry one
+// (000011:130-131), which is what makes the contrast real rather than
+// an artifact of a chain that never had bypasses. If a later migration
+// grants memberships a bypass, the delete path becomes cross-tenant —
+// the pin fails before the venue does.
+func assertMembershipsPolicyPins(t *testing.T) {
+	t.Helper()
+	raw, err := os.ReadFile(s5RLSMigrationFile)
+	if err != nil {
+		t.Fatalf("read the RLS migration the scope control rests on: %v", err)
+	}
+	body := string(raw)
+	stmt := func(name string) string {
+		for _, part := range strings.Split(body, "CREATE POLICY ")[1:] {
+			if strings.HasPrefix(strings.TrimSpace(part), name+" ") {
+				return part
+			}
+		}
+		return ""
+	}
+	members := stmt("tenant_isolation_memberships")
+	if members == "" {
+		t.Fatalf("no CREATE POLICY tenant_isolation_memberships in %s — the scope pin cannot be evaluated", s5RLSMigrationFile)
+	}
+	if !strings.Contains(members, "tenant_id = current_setting('app.current_tenant')::UUID") {
+		t.Errorf("memberships policy lost its scope predicate: %s", s5RLSMigrationFile)
+	}
+	if strings.Contains(members, "is_b1_admin") {
+		t.Errorf("memberships policy gained a bypass branch (%s): unscoped deletes would become cross-tenant while the suite stayed green", s5RLSMigrationFile)
+	}
+	opaque := stmt("tenant_isolation_opaque_records")
+	if opaque == "" {
+		t.Fatalf("no CREATE POLICY tenant_isolation_opaque_records in %s — the contrast pin cannot be evaluated", s5RLSMigrationFile)
+	}
+	if !strings.Contains(opaque, "is_b1_admin") {
+		t.Errorf("opaque_records policy lost its bypass branch (%s): the memberships pin would be comparing against a chain with no bypasses at all", s5RLSMigrationFile)
+	}
 }

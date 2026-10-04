@@ -17,11 +17,18 @@ package s5split
 // A pass case runs whenever the venue is post-demotion; on a
 // pre-demotion venue the pass case is replaced by the (correct)
 // refusal assertion — every branch asserts, nothing skips.
+//
+// VACUITY (F4, database-qa): both snapshots of the "zero rows touched"
+// proof count public.memberships under a SET LOCAL scope, because
+// 000011 gives memberships strict isolation with no bypass — an
+// unscoped count reads 0 whether or not rows survive. The probe
+// fixture seeds a membership row so that arm measures something.
 
 import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
@@ -36,11 +43,40 @@ var (
 	preSlug     = "s5pre-only"
 )
 
+// wipePreflightProbe removes the probe's own keys in FK-safe order. The
+// membership delete is scope-pinned like every other membership write
+// here (strict RLS: a row is visible only under its own tenancy).
 func wipePreflightProbe(t *testing.T, ctx context.Context, db *bun.DB) {
 	t.Helper()
+	tx, err := db.BeginTx(ctx, nil)
+	if err == nil {
+		if err = setScope(ctx, tx, preTenantID); err == nil {
+			_, err = tx.NewRaw(`DELETE FROM public.memberships WHERE user_id = ?`, preAnchorID).Exec(ctx)
+		}
+		if err == nil {
+			err = tx.Commit()
+		} else {
+			_ = tx.Rollback()
+		}
+	}
 	_, _ = db.NewRaw(`DELETE FROM public.opaque_records WHERE sub = ?`, preSub).Exec(ctx)
 	_, _ = db.NewRaw(`DELETE FROM public.users WHERE id = ?`, preAnchorID).Exec(ctx)
 	_, _ = db.NewRaw(`DELETE FROM public.tenants WHERE id = ?`, preTenantID).Exec(ctx)
+}
+
+// scopedCountTx is scopedCount against an open transaction, so the
+// inside-a-probe-transaction snapshots pin the same scope the
+// procedure's own deletes would.
+func scopedCountTx(t *testing.T, ctx context.Context, tx bun.Tx, scope uuid.UUID, probe string, args ...any) int {
+	t.Helper()
+	if err := setScope(ctx, tx, scope); err != nil {
+		t.Fatalf("scope probe to %s: %v", scope, err)
+	}
+	var n int
+	if err := tx.QueryRowContext(ctx, probe, args...).Scan(&n); err != nil {
+		t.Fatalf("scoped probe %q: %v", probe, err)
+	}
+	return n
 }
 
 // venueRowCounts snapshots the tables the procedure may touch, so a
@@ -115,9 +151,32 @@ func TestS5SplitPreflight(t *testing.T) {
 	if _, err := platform.NewInsert().Model(&probe).Exec(ctx); err != nil {
 		t.Fatalf("insert probe opaque row: %v", err)
 	}
+	// The membership the zero-rows-touched proof measures (F4): without
+	// a membership row the scoped membership arm of both snapshots would
+	// compare 0 to 0 and prove nothing. Scope-pinned like every other
+	// membership write on this venue (strict RLS).
+	probeMembership := models.Membership{UserID: preAnchorID, TenantID: preTenantID, Role: "c.consumer", GrantedAt: time.Now().UTC()}
+	mtx, err := platform.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin probe membership transaction: %v", err)
+	}
+	if err := setScope(ctx, mtx, preTenantID); err != nil {
+		_ = mtx.Rollback()
+		t.Fatalf("scope probe membership insert: %v", err)
+	}
+	if _, err := mtx.NewInsert().Model(&probeMembership).Exec(ctx); err != nil {
+		_ = mtx.Rollback()
+		t.Fatalf("insert probe membership: %v", err)
+	}
+	if err := mtx.Commit(); err != nil {
+		t.Fatalf("commit probe membership: %v", err)
+	}
 
 	// Case 1 — transient ledger absence refuses before any write.
 	before := venueRowCounts(t, ctx, platform, preTenantID)
+	if before["memberships"] < 1 {
+		t.Fatalf("anti-vacuity: the membership arm of the zero-rows-touched proof starts at %d, want at least 1", before["memberships"])
+	}
 	tx, err := platform.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatalf("begin refusal probe transaction: %v", err)
@@ -127,11 +186,13 @@ func TestS5SplitPreflight(t *testing.T) {
 		t.Fatalf("stage ledger absence: %v", err)
 	}
 	preErr := Preflight(ctx, tx)
+	// Recount INSIDE the same transaction, memberships under the same
+	// scope the outside snapshot used (F4: the unscoped read this
+	// replaced always returned 0).
 	after := map[string]int{}
 	for name, q := range map[string]string{
-		"opaque":      `SELECT count(*) FROM public.opaque_records`,
-		"memberships": `SELECT count(*) FROM public.memberships`,
-		"users":       `SELECT count(*) FROM public.users`,
+		"opaque": `SELECT count(*) FROM public.opaque_records`,
+		"users":  `SELECT count(*) FROM public.users`,
 	} {
 		var n int
 		if err := tx.QueryRowContext(ctx, q).Scan(&n); err != nil {
@@ -140,6 +201,7 @@ func TestS5SplitPreflight(t *testing.T) {
 		}
 		after[name] = n
 	}
+	after["memberships"] = scopedCountTx(t, ctx, tx, preTenantID, `SELECT count(*) FROM public.memberships`)
 	if err := tx.Rollback(); err != nil {
 		t.Fatalf("roll back ledger-absence probe: %v", err)
 	}

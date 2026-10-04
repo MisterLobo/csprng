@@ -28,6 +28,19 @@ package s5split
 // named in the plan to prove the procedure skips the shared regime
 // even when named (production inventories never name B1 anchors).
 //
+// Second control — the SCOPE SURVIVOR (the `SET LOCAL` negative
+// control): alice holds a grant in `s5split-unnamed`, a LIVE tenancy
+// the plan deliberately does NOT name (neither in her Tenancies nor in
+// MachineScopes). Her grants in the tenancies the plan DOES name are
+// retired; the unnamed-tenancy grant must SURVIVE. That is the
+// documented behaviour (a legacy membership in a tenancy no plan names
+// is left for the campaign's closing census, 218c — never silently
+// discovered), and it is what makes the scope binding load-bearing:
+// the deletes are scoped per plan tenancy, so they cannot reach the
+// unnamed row. Drop the SET LOCAL and the delete either takes every
+// row (if the policy ever gains a B1 branch) or none of them (under
+// today's strict policy) — either way this survivor goes red.
+//
 // Verifier bytes throughout are synthetic opaque blobs, explicitly
 // marked: the rehearsal must seed the legacy population it splits, and
 // every seeded blob is deleted by the run (the zero-rows census proves
@@ -47,27 +60,45 @@ import (
 )
 
 var (
-	fxAcmeID   = uuid.MustParse("0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a01")
-	fxGlobexID = uuid.MustParse("0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b02")
-	fxDeadID   = uuid.MustParse("0d0d0d0d-0e0d-4d0d-8d0d-0d0d0d0d0d00")
+	fxAcmeID    = uuid.MustParse("0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a01")
+	fxGlobexID  = uuid.MustParse("0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b02")
+	fxDeadID    = uuid.MustParse("0d0d0d0d-0e0d-4d0d-8d0d-0d0d0d0d0d00")
+	fxUnnamedID = uuid.MustParse("9a9a9a9a-9a9a-4a9a-8a9a-9a9a9a9a9a01")
 
 	fxAliceID = uuid.MustParse("0c0c0c0c-0c0c-4c0c-8c0c-0c0c0c0c0c03")
 	fxSeedID  = uuid.MustParse("0d0d0d0d-0d0d-4d0d-8d0d-0d0d0d0d0d04")
 	fxB1ID    = uuid.MustParse("0e0e0e0e-0e0e-4e0e-8e0e-0e0e0e0e0e05")
+	// fxAbsentAnchorID backs the anchor-MISS refusal case: an anchor id
+	// no users row carries, paired with an email no users row carries.
+	fxAbsentAnchorID = uuid.MustParse("9b9b9b9b-9b9b-4b9b-8b9b-9b9b9b9b9b02")
 
-	fxAcmeSlug   = "s5split-acme"
-	fxGlobexSlug = "s5split-globex"
-	fxDeadSlug   = "s5split-dead"
+	fxAcmeSlug    = "s5split-acme"
+	fxGlobexSlug  = "s5split-globex"
+	fxDeadSlug    = "s5split-dead"
+	fxUnnamedSlug = "s5split-unnamed"
 
-	fxAliceEmail = "alice.s5split@example.org"
-	fxSeedEmail  = "seed-s5-01@example.com"
-	fxB1Email    = "b1.s5split@example.org"
+	fxAliceEmail  = "alice.s5split@example.org"
+	fxSeedEmail   = "seed-s5-01@example.com"
+	fxB1Email     = "b1.s5split@example.org"
+	fxAbsentEmail = "absent.s5split@example.org"
 
 	fxLegacySub = "alice.s5split@example.org"
 	fxSeedSub   = "seed-s5-01@example.com"
 	fxVaultSub  = "vault:v1:c2VzcGxpdGRlYWQ="
 	fxB1Sub     = "s5split-b1-legacy"
 )
+
+// fxScopes is every fixture tenancy scope, in wipe order. The unnamed
+// tenancy is included so a wipe (and every scoped read that must see
+// the venue clean) covers it too.
+func fxScopes() []uuid.UUID {
+	return []uuid.UUID{fxAcmeID, fxGlobexID, fxDeadID, fxUnnamedID}
+}
+
+// fxSlugs is every fixture tenancy slug, in wipe order.
+func fxSlugs() []string {
+	return []string{fxAcmeSlug, fxGlobexSlug, fxDeadSlug, fxUnnamedSlug}
+}
 
 func fxVerifier(slug string) []byte {
 	return []byte("s5split-fresh-envelope-" + slug)
@@ -93,7 +124,7 @@ func wipeFixture(t *testing.T, ctx context.Context, db *bun.DB) {
 	t.Helper()
 	subs := []string{fxLegacySub, fxSeedSub, fxVaultSub, fxB1Sub}
 	users := []uuid.UUID{fxAliceID, fxSeedID, fxB1ID}
-	slugs := []string{fxAcmeSlug, fxGlobexSlug, fxDeadSlug}
+	slugs := fxSlugs()
 	for _, sub := range subs {
 		if _, err := db.NewRaw(`DELETE FROM public.opaque_records WHERE sub = ?`, sub).Exec(ctx); err != nil {
 			t.Fatalf("wipe opaque %q: %v", sub, err)
@@ -103,7 +134,7 @@ func wipeFixture(t *testing.T, ctx context.Context, db *bun.DB) {
 	if err != nil {
 		t.Fatalf("begin wipe membership transaction: %v", err)
 	}
-	for _, scope := range []uuid.UUID{fxAcmeID, fxGlobexID, fxDeadID} {
+	for _, scope := range fxScopes() {
 		if err := setScope(ctx, tx, scope); err != nil {
 			_ = tx.Rollback()
 			t.Fatalf("scope wipe to %s: %v", scope, err)
@@ -124,6 +155,15 @@ func wipeFixture(t *testing.T, ctx context.Context, db *bun.DB) {
 		}
 		if _, err := db.NewRaw(`DELETE FROM public.users WHERE id = ?`, id).Exec(ctx); err != nil {
 			t.Fatalf("wipe users row %s: %v", id, err)
+		}
+	}
+	// Email-keyed wipe for the anchor-MISS refusal case: a PRE-FIX run
+	// (or a mutation probe) mints the anchor with a fresh random id, so
+	// an id-keyed delete could not converge. Nothing to delete on a
+	// fixed run — the refusal writes nothing.
+	for _, email := range []string{fxAbsentEmail} {
+		if _, err := db.NewRaw(`DELETE FROM public.users WHERE email_lookup = ?`, email).Exec(ctx); err != nil {
+			t.Fatalf("wipe absent-anchor row %q: %v", email, err)
 		}
 	}
 	for _, slug := range slugs {
@@ -147,6 +187,9 @@ func seedFixture(t *testing.T, ctx context.Context, db *bun.DB, preErasure bool)
 
 	provisionSplitTenant(t, ctx, db, fxAcmeID, fxAcmeSlug)
 	provisionSplitTenant(t, ctx, db, fxGlobexID, fxGlobexSlug)
+	// The scope-survivor tenancy: live, real schema, never named by
+	// the plan. Provisioned through the same birth path as the others.
+	provisionSplitTenant(t, ctx, db, fxUnnamedID, fxUnnamedSlug)
 	dead := models.Tenant{
 		ID:         fxDeadID,
 		Subdomain:  fxDeadSlug + ".csprng.app",
@@ -178,6 +221,9 @@ func seedFixture(t *testing.T, ctx context.Context, db *bun.DB, preErasure bool)
 	memberships := []models.Membership{
 		{UserID: fxAliceID, TenantID: fxAcmeID, Role: "c.consumer", GrantedAt: now},
 		{UserID: fxAliceID, TenantID: fxGlobexID, Role: "c.consumer", GrantedAt: now},
+		// Scope-survivor control: a grant in a tenancy the plan does NOT
+		// name. Must survive the run.
+		{UserID: fxAliceID, TenantID: fxUnnamedID, Role: "c.consumer", GrantedAt: now},
 		{UserID: fxSeedID, TenantID: fxAcmeID, Role: "c.consumer", GrantedAt: now},
 		{UserID: fxSeedID, TenantID: fxGlobexID, Role: "c.consumer", GrantedAt: now},
 		{UserID: fxB1ID, TenantID: fxAcmeID, Role: "c.consumer", GrantedAt: now},
@@ -219,6 +265,13 @@ func seedFixture(t *testing.T, ctx context.Context, db *bun.DB, preErasure bool)
 }
 
 // fixturePlan builds the procedure input over the fixture.
+//
+// Alice's Tenancies name acme and globex ONLY: her grant in
+// `s5split-unnamed` is left unnamed on purpose (the scope-survivor
+// control) and `s5split-unnamed` is likewise absent from
+// MachineScopes, so no sweep of the plan can reach that row. The run
+// id stays a label — it embeds no sub, anchor id, email or tenancy, and
+// validatePlan now refuses one that does (TestValidatePlanRunIDCorpus).
 func fixturePlan() Plan {
 	return Plan{
 		RunID:             "s5split-rehearsal-001",
@@ -265,7 +318,12 @@ func countFixtureUserIDs(t *testing.T, ctx context.Context, db *bun.DB) int {
 }
 
 // assertZeroResidue proves the cleanup removed everything the fixture
-// created: every fixture key reads zero and both live schemas are gone.
+// created: every fixture key reads zero and every fixture schema is
+// gone. The membership arm is SCOPED per tenancy and summed (the shape
+// the rehearsal already uses at its B1 control check): 000011 gives
+// public.memberships strict isolation with no B1 bypass, so an
+// unscoped count reads zero whether or not rows survived — the
+// vacuous-global-census class.
 func assertZeroResidue(t *testing.T, ctx context.Context, db *bun.DB) {
 	t.Helper()
 	for _, sub := range []string{fxLegacySub, fxSeedSub, fxVaultSub, fxB1Sub} {
@@ -278,8 +336,14 @@ func assertZeroResidue(t *testing.T, ctx context.Context, db *bun.DB) {
 		}
 	}
 	for _, id := range []uuid.UUID{fxAliceID, fxSeedID, fxB1ID} {
+		memberships := 0
+		for _, scope := range fxScopes() {
+			memberships += scopedCount(t, ctx, db, scope, `SELECT count(*) FROM public.memberships WHERE user_id = ?`, id)
+		}
+		if memberships != 0 {
+			t.Errorf("residue: %d scoped public.memberships rows survive for %s", memberships, id)
+		}
 		for _, q := range []string{
-			`SELECT count(*) FROM public.memberships WHERE user_id = ?`,
 			`SELECT count(*) FROM public.b1_admins WHERE user_id = ?`,
 			`SELECT count(*) FROM public.users WHERE id = ?`,
 		} {
@@ -292,7 +356,17 @@ func assertZeroResidue(t *testing.T, ctx context.Context, db *bun.DB) {
 			}
 		}
 	}
-	for _, slug := range []string{fxAcmeSlug, fxGlobexSlug, fxDeadSlug} {
+	// The anchor-MISS refusal case: the refused run must have minted no
+	// anchor row at all (pre-fix, the ceremony creates one with a random
+	// id and an un-keyed email_lookup).
+	var absent int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM public.users WHERE email_lookup = ?`, fxAbsentEmail).Scan(&absent); err != nil {
+		t.Fatalf("residue probe absent-anchor email: %v", err)
+	}
+	if absent != 0 {
+		t.Errorf("residue: %d anchor rows minted for the absent email", absent)
+	}
+	for _, slug := range fxSlugs() {
 		var n int
 		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM public.tenants WHERE slug = ?`, slug).Scan(&n); err != nil {
 			t.Fatalf("residue probe tenant %q: %v", slug, err)

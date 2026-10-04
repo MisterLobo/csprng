@@ -25,6 +25,13 @@
 // Boundaries (hard):
 //
 //   - The procedure never re-erases user_id (P5 — asserts, never repeats).
+//   - A person's Email and AnchorID are ONE fact: the email is resolved
+//     against the anchor row before any write and the run refuses on a
+//     mismatch or a miss, and the ceremony runs through a directory
+//     that serves only that resolved id and cannot create a row. The
+//     split therefore never mints an anchor nobody consented to, never
+//     enrolls one human under another human's plan row, and never
+//     retires the grants of anyone but the anchor it enrolled.
 //   - The procedure drives the EXISTING tenant-channel registration
 //     ceremony (authz.Enroll, consumer audience) per tenancy — no new
 //     enrollment or credential UX, no credential minting of its own:

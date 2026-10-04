@@ -42,6 +42,15 @@ const (
 
 	sqlOpaqueBySub = `SELECT sub, tenant_id FROM public.opaque_records WHERE sub = ?`
 
+	// sqlAnchorIDByLookup is the Email→AnchorID binding read. It
+	// reads public.users through the SAME handle and with the SAME
+	// lookup key the enrollment directory uses, so the split resolves
+	// the anchor the ceremony will resolve — never a parallel guess at
+	// the blind-index tag. public.users carries no RLS policy (000011
+	// covers memberships, invitations and opaque_records only), so the
+	// read is unscoped by design and sees every anchor row.
+	sqlAnchorIDByLookup = `SELECT id FROM public.users WHERE email_lookup = ?`
+
 	// sqlTenantLiveStatus reads the tenant's frozen status (000006
 	// journey CHECK). Live means exactly 'active': channel resolution
 	// denies every other status, so no ceremony can ever target a
@@ -70,6 +79,15 @@ type TenancySplit struct {
 // PersonSplit is one human's split: the anchor that stays (AnchorID,
 // retained for routing + SMTP) plus the legacy shared rows that go
 // (LegacySubs) plus the tenancies to enroll freshly.
+//
+// Email and AnchorID are ONE fact with two spellings, not two
+// independent inputs: the ceremony resolves the human by email while
+// the B1 check and the legacy-grant delete key off AnchorID, so a plan
+// whose two halves disagree would enroll one human and delete another's
+// grants. bindAnchors resolves the email against the anchor row and
+// refuses on any disagreement BEFORE the run writes, and the ceremony is
+// then handed the bound id through boundAnchorDirectory, which cannot
+// create a row at all.
 type PersonSplit struct {
 	Email      string
 	AnchorID   uuid.UUID
@@ -169,6 +187,12 @@ func (d Deps) clock() time.Time {
 // ErrPreflightRefused marks the fail-closed refusal: the target is not
 // a post-demotion venue, so the run stops before any write.
 var ErrPreflightRefused = fmt.Errorf("s5split: preflight refused")
+
+// ErrAnchorBindingRefused marks the fail-closed Email↔AnchorID
+// binding refusal: the plan's email and its anchor id do not name one
+// existing human (mismatch), or name no anchor at all (miss). Both stop
+// the run before any write.
+var ErrAnchorBindingRefused = fmt.Errorf("s5split: anchor binding refused")
 
 // Preflight asserts the P5 boundary on the target BEFORE any write:
 // the 000027 ledger row is present, the demotion erasure holds (zero
@@ -271,13 +295,57 @@ func validatePlan(p Plan) error {
 			}
 		}
 	}
+	// The run id reaches EVERY tenant-local audit row, so it is the one
+	// operator-chosen label the split publishes to all tenancies at
+	// once. It stays a label: a run id that embeds a sub, an anchor id,
+	// an email or a tenancy would plant the exact correlator ADR-025
+	// section 8 forbids into every participating tenant's log, and the
+	// rehearsal would stay green because the value would be the one it
+	// was handed.
+	if leak := runIDLeak(p); leak != "" {
+		return fmt.Errorf("s5split: plan run id %q embeds %q — a run id is a label and never carries a sub, an anchor id, an email or a tenancy", p.RunID, leak)
+	}
 	return nil
 }
 
-// Run executes the plan: preflight, machine pass (P4 then P3), human
-// pass (P1+P2 per person, ceremony per tenancy). Fail-closed
-// throughout: the first error aborts the run with completed persons
-// left complete (re-runs converge) and unstarted persons untouched.
+// runIDLeak returns the first plan-named value the run id embeds:
+// legacy subs (vault, seed double, per person), anchor and seed-double
+// user ids, person emails, tenancy slugs and swept tenant ids. Every
+// one of those is an identifier the split exists to disconnect, and the
+// run id is stamped into every tenant's audit_log.
+func runIDLeak(p Plan) string {
+	values := make([]string, 0, len(p.VaultPurgeSubs)+len(p.SeedDoubleSubs))
+	values = append(values, p.VaultPurgeSubs...)
+	values = append(values, p.SeedDoubleSubs...)
+	for _, s := range p.Splits {
+		values = append(values, s.LegacySubs...)
+		values = append(values, s.Email, s.AnchorID.String())
+		for _, t := range s.Tenancies {
+			values = append(values, t.Slug)
+		}
+	}
+	for _, id := range p.SeedDoubleUserIDs {
+		values = append(values, id.String())
+	}
+	for _, id := range p.MachineScopes {
+		values = append(values, id.String())
+	}
+	for _, v := range values {
+		if v == "" {
+			continue
+		}
+		if strings.Contains(p.RunID, v) {
+			return v
+		}
+	}
+	return ""
+}
+
+// Run executes the plan: preflight, anchor binding, machine pass (P4
+// then P3), human pass (P1+P2 per person, ceremony per tenancy).
+// Fail-closed throughout: the first error aborts the run with completed
+// persons left complete (re-runs converge) and unstarted persons
+// untouched.
 func Run(ctx context.Context, d Deps, p Plan) (*Result, error) {
 	if err := validatePlan(p); err != nil {
 		return nil, err
@@ -290,12 +358,23 @@ func Run(ctx context.Context, d Deps, p Plan) (*Result, error) {
 	if err := Preflight(ctx, d.Platform); err != nil {
 		return nil, err
 	}
+	// Anchor binding second, still before ANY write: the plan's Email
+	// must resolve to the plan's AnchorID and to an anchor that already
+	// exists. A mismatch here would otherwise enroll one human into the
+	// plan's tenancies and delete a different human's legacy grants
+	// (irreversible, and a lockout of the human actually targeted); a
+	// miss would have the ceremony mint an anchor nobody consented to,
+	// carrying an un-keyed plaintext email into the routing table.
+	bindings, err := bindAnchors(ctx, d, p)
+	if err != nil {
+		return nil, err
+	}
 	res := &Result{RunID: p.RunID}
 	if err := runMachinePass(ctx, d, p, res); err != nil {
 		return nil, err
 	}
 	for _, s := range p.Splits {
-		out, err := runPersonSplit(ctx, d, p.RunID, s)
+		out, err := runPersonSplit(ctx, d, p.RunID, bindings, s)
 		if err != nil {
 			return nil, err
 		}
@@ -306,6 +385,125 @@ func Run(ctx context.Context, d Deps, p Plan) (*Result, error) {
 	res.TouchedRows = res.LegacyRowsDeleted + res.TriplesCreated
 	return res, nil
 }
+
+// boundAnchor is one person's resolved binding: the anchor row the
+// plan's email names, plus the lookup key that row actually carries
+// (the blind-index tag when one is wired, the folded email when the
+// venue is pre-dual-write). Resolving it ONCE and handing the value to
+// the ceremony keeps the split and the ceremony on one key derivation.
+type boundAnchor struct {
+	ID    uuid.UUID
+	Email string
+	Tag   string
+}
+
+// bindAnchors resolves every person the plan names to an EXISTING
+// anchor row and refuses unless the resolved row IS the plan's
+// AnchorID. Two refusals, both fail-closed and both before any write:
+// a MISMATCH (the email belongs to another human) and a MISS (no anchor
+// row exists — the split binds identities to humans that already have
+// one and never mints an anchor, because a minted anchor is an identity
+// no human consented to and, with the ceremony's deliberately minimal
+// EnrollmentDeps, lands in public.users.email_lookup as a plaintext
+// contact in the routing table).
+//
+// A corrupt multi-row fold is refused too, mirroring the directory's
+// own fail-closed rule: two anchors claiming one email is a state the
+// ceremony would refuse as well, and the split must not pick one.
+func bindAnchors(ctx context.Context, d Deps, p Plan) (map[string]boundAnchor, error) {
+	out := make(map[string]boundAnchor, len(p.Splits))
+	for i, s := range p.Splits {
+		id, tag, err := resolveAnchorByEmail(ctx, d.Users, s.Email)
+		if err != nil {
+			return nil, fmt.Errorf("%w: person %d: %v", ErrAnchorBindingRefused, i, err)
+		}
+		if id != s.AnchorID {
+			return nil, fmt.Errorf("%w: person %d email %q resolves to anchor %s, but the plan names anchor %s", ErrAnchorBindingRefused, i, s.Email, id, s.AnchorID)
+		}
+		out[authz.NormalizeEmail(s.Email)] = boundAnchor{ID: id, Email: authz.NormalizeEmail(s.Email), Tag: tag}
+	}
+	return out, nil
+}
+
+// resolveAnchorByEmail reads the anchor row for a normalized email
+// through the enrollment directory's OWN handle, keyed exactly the way
+// that directory keys its lookup (tag when a BlindIndexer is wired, the
+// folded email when it is not) — the same order and the same
+// empty-tag rule as enrollment_bun.go, so the split resolves the anchor
+// the ceremony will resolve instead of a parallel guess at the tag.
+func resolveAnchorByEmail(ctx context.Context, users *authz.BunUserDirectory, email string) (uuid.UUID, string, error) {
+	if users == nil || users.DB == nil {
+		return uuid.Nil, "", fmt.Errorf("user directory has no handle")
+	}
+	tag := email
+	if users.BlindIndex != nil {
+		t, err := users.BlindIndex.BlindIndexEmailLookup(ctx, email)
+		if err != nil {
+			return uuid.Nil, "", fmt.Errorf("blind index lookup: %v", err)
+		}
+		if t == "" {
+			return uuid.Nil, "", fmt.Errorf("blind index returned an empty lookup key")
+		}
+		tag = t
+	}
+	var rows []struct {
+		ID uuid.UUID `bun:"id"`
+	}
+	if err := users.DB.NewRaw(sqlAnchorIDByLookup, tag).Scan(ctx, &rows); err != nil {
+		return uuid.Nil, "", fmt.Errorf("read anchor row: %v", err)
+	}
+	switch len(rows) {
+	case 1:
+		if rows[0].ID == uuid.Nil {
+			return uuid.Nil, "", fmt.Errorf("anchor row carries a nil id")
+		}
+		return rows[0].ID, tag, nil
+	case 0:
+		return uuid.Nil, "", fmt.Errorf("no anchor row exists for this email — the split binds existing anchors and never creates one")
+	default:
+		return uuid.Nil, "", fmt.Errorf("%d anchor rows share this email — refusing to pick one", len(rows))
+	}
+}
+
+// boundAnchorDirectory is the UserDirectory the ceremony sees. It
+// serves the ids bindAnchors resolved and refuses anything else, and it
+// never creates: the production directory is not reachable through it
+// for GetOrCreateUser, so a mid-split email that resolves to nobody
+// cannot mint an anchor, and one that resolves to a different human
+// cannot substitute that human. The optional TKT-127/128 fill seams
+// stay delegated so a production wiring with a BlindIndexer still
+// converges its tag and ciphertext on the bound anchor.
+type boundAnchorDirectory struct {
+	inner  *authz.BunUserDirectory
+	bound  map[string]boundAnchor
+	tenant string // tenancy slug being enrolled; operator-facing error only
+}
+
+func (b boundAnchorDirectory) GetOrCreateUser(ctx context.Context, email string) (authz.User, bool, error) {
+	key := authz.NormalizeEmail(email)
+	a, ok := b.bound[key]
+	if !ok {
+		return authz.User{}, false, fmt.Errorf("%w: ceremony asked to bind an anchor this plan never resolved (%s)", ErrAnchorBindingRefused, b.tenant)
+	}
+	return authz.User{ID: a.ID, Email: a.Email, EmailLookup: a.Tag}, false, nil
+}
+
+func (b boundAnchorDirectory) SetEmailLookup(ctx context.Context, userID uuid.UUID, tag string) error {
+	return b.inner.SetEmailLookup(ctx, userID, tag)
+}
+
+func (b boundAnchorDirectory) SetEncryptedEmail(ctx context.Context, userID uuid.UUID, ciphertext string) error {
+	return b.inner.SetEncryptedEmail(ctx, userID, ciphertext)
+}
+
+// Compile-time conformance: the binding must satisfy the same seams the
+// production directory does, or a wired BlindIndexer would fail the
+// ceremony closed at the tag fill instead of at the binding.
+var (
+	_ authz.UserDirectory        = boundAnchorDirectory{}
+	_ authz.UserLookupWriter     = boundAnchorDirectory{}
+	_ authz.EncryptedEmailWriter = boundAnchorDirectory{}
+)
 
 // setScope pins the transaction's tenant scope (strict-RLS tables
 // only see this tenant's rows afterwards). It MUST run inside a
@@ -460,7 +658,15 @@ func tenantChannelForSchema(ctx context.Context, d Deps, id uuid.UUID) (authz.Te
 // retained); every other anchor enrolls freshly per tenancy through
 // the EXISTING ceremony, confirms servability per tenancy, then retires
 // its legacy shared rows while the anchor row stays.
-func runPersonSplit(ctx context.Context, d Deps, runID string, s PersonSplit) (*PersonOutcome, error) {
+//
+// bindings is the run's fail-closed Email↔AnchorID resolution (built by
+// bindAnchors before any write). The ceremony is handed the bound id
+// through boundAnchorDirectory, and the resolved anchor is asserted
+// again against the plan's — so the human who is enrolled and the human
+// whose grants are retired are provably the same one, at three points:
+// the pre-run binding, the directory that cannot substitute, and the
+// outcome's own UserID.
+func runPersonSplit(ctx context.Context, d Deps, runID string, bindings map[string]boundAnchor, s PersonSplit) (*PersonOutcome, error) {
 	out := &PersonOutcome{AnchorID: s.AnchorID}
 	var isB1 int
 	if err := d.Platform.QueryRowContext(ctx, sqlActiveB1, s.AnchorID).Scan(&isB1); err != nil {
@@ -469,6 +675,14 @@ func runPersonSplit(ctx context.Context, d Deps, runID string, s PersonSplit) (*
 	if isB1 != 0 {
 		out.SkippedB1 = true
 		return out, nil
+	}
+	key := authz.NormalizeEmail(s.Email)
+	bound, ok := bindings[key]
+	if !ok {
+		return nil, fmt.Errorf("%w: anchor %s was never bound", ErrAnchorBindingRefused, s.AnchorID)
+	}
+	if bound.ID != s.AnchorID {
+		return nil, fmt.Errorf("%w: anchor %s is bound to %s, plan names %s", ErrAnchorBindingRefused, s.AnchorID, bound.ID, s.AnchorID)
 	}
 	// Per tenancy: drive the existing registration ceremony, then
 	// confirm the new triple serves a channel login (identity resolves
@@ -486,8 +700,15 @@ func runPersonSplit(ctx context.Context, d Deps, runID string, s PersonSplit) (*
 		if err != nil {
 			return nil, fmt.Errorf("s5split: resolve channel for slug: %v", err)
 		}
+		// EnrollmentDeps stays minimal ON PURPOSE: the ceremony is
+		// handed only the stores it must write. The anchor already
+		// exists (it was just bound) and already carries its own
+		// blind-index tag and ciphertext from the surface that created
+		// it, so the split never recomputes them — and with no
+		// BlindIndexer on this call there is no path here that could
+		// write an un-keyed email_lookup value into the anchor row.
 		enrolled, err := authz.Enroll(ctx, authz.EnrollmentDeps{
-			Users:       d.Users,
+			Users:       boundAnchorDirectory{inner: d.Users, bound: bindings, tenant: t.Slug},
 			Tenants:     d.Tenants,
 			TenantIdent: d.Ident,
 		}, authz.EnrollmentRequest{
@@ -498,6 +719,9 @@ func runPersonSplit(ctx context.Context, d Deps, runID string, s PersonSplit) (*
 		})
 		if err != nil {
 			return nil, fmt.Errorf("s5split: ceremony: %v", err)
+		}
+		if enrolled.UserID != s.AnchorID {
+			return nil, fmt.Errorf("%w: ceremony resolved anchor %s, plan names %s", ErrAnchorBindingRefused, enrolled.UserID, s.AnchorID)
 		}
 		ident, err := d.Ident.LookupIdentity(authz.WithTenantChannel(ctx, ch), ch, enrolled.LoginID)
 		if err != nil {
