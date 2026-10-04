@@ -3,7 +3,7 @@
 - **Type:** bugfix
 - **Priority:** P2
 - **Tags:** database, backend, security
-- **Status:** draft
+- **Status:** in-progress
 - **Responsible agent:** database-modeling (schema build; DRI acceptor: database-lead)
 - **Created:** 2026-10-04
 - **Linked sessions:** `docs/sessions/2026-10-04.md`
