@@ -8,6 +8,12 @@
 // gRPC: Health check + Signal service on :50051 (matching G runtime contract),
 // running as a sidecar task sharing Loco's Ctrl+C/SIGTERM shutdown signal.
 
+// TKT-215: this binary is its own crate root, so `lib.rs`'s attribute does NOT
+// reach it — without this line the *shipped* `signal-cli` artifact would be the
+// one target left unenforced. See `src/lib.rs` for why this is `forbid` inside
+// `cfg_attr(not(test))` rather than a bare `forbid`.
+#![cfg_attr(not(test), forbid(unsafe_code))]
+
 use std::env;
 
 use dotenv::dotenv;
