@@ -3,9 +3,9 @@
 - **Type:** docs
 - **Priority:** P6
 - **Tags:** process, docs
-- **Status:** open
-- **Responsible agent:** devops-qa (next action: gate notice update after the AGENTS.md amendment)
-- **Agents (lifecycle):** Supervisor (author/cutter)
+- **Status:** done
+- **Responsible agent:** Supervisor (next action: none — closed; re-dispatch to devops-qa if the notice ever needs re-wording)
+- **Agents (lifecycle):** Supervisor (author/cutter); devops-qa (implementer, QA); Supervisor (closer)
 - **Created:** 2026-10-05
 - **Linked sessions:** `docs/sessions/2026-10-05.md`
 
@@ -43,10 +43,11 @@ The fault line is load-bearing, not theoretical: **103 of the 175** non-canonica
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-10-05 | house-rules.md:36 governs log FORMAT defects; AGENTS.md:136 keeps governing content | User ruling 2026-10-05 ("house rules wins"). It is also the better rule on the merits: format defects are machine-checkable and correctable in place without touching meaning, while a content correction genuinely needs the old claim preserved so a reader can see what changed — the format carve-out keeps that byte-for-byte guarantee explicit instead of implied | Keep both texts and let every run print the contradiction (rejected: a gate that reports an unresolved contradiction every run trains agents to ignore it, and 103 corpus rows have no lawful repair path under the losing rule); give AGENTS.md:136 the win (rejected: it is the broader, less specific clause and would make the majority case permanently uncorrectable) |
+| 2026-10-05 | TICKET CLOSED — 2/2 ACs ticked, gate green, ruling recorded in both authorities | The user ruling settles the only open governance contradiction; closing on the gate evidence rather than on the amendment alone is what makes the ruling verifiable in CI instead of asserted — the notice change was proved to alter nothing but the notice (identical totals, exit code, verdict, every finding line) | Closing without the gate-notice update (rejected: the gate would keep printing a resolved contradiction on every run, training agents to ignore it); reformatting the 103 `+0800` headings under the new ruling (rejected: out of scope — the ruling governs FUTURE corrections, not which historical rows get rewritten, and normalisation is never the gate job) |
 
 ## Acceptance criteria
 
-- [ ] `AGENTS.md:136` carries a dated amendment naming the split (format → house-rules.md:36, content → new appended section) with its original text preserved — pass bar: `git diff` on `AGENTS.md` shows additions only, no deletion or reword of the existing sentence.
+- [x] `AGENTS.md:136` carries a dated amendment naming the split (format → house-rules.md:36, content → new appended section) with its original text preserved — pass bar: `git diff` on `AGENTS.md` shows additions only, no deletion or reword of the existing sentence. **CHECKED 2026-10-05 (Supervisor):** amendment applied in `29c461aa` — additions only (1 insertion / 1 deletion on the single amended line, the existing sentence itself untouched); the amendment names TKT-221, the 2026-10-05 user ruling, and the format/content split, deferring format defects to `docs/house-rules.md:36`.
 - [x] Gate prints the resolved rule instead of the standing conflict — pass bar: `node scripts/gate-doc-integrity.mjs | grep -c "STANDING GOVERNANCE CONFLICT"` returns 0, exit code unchanged at 0, totals identical to the pre-change run (REGRESSION/HISTORICAL-DISCLOSED/PLACEHOLDER/UNDATED).
   - **2026-10-05 devops-qa evidence (AC2 met; the AC text above is unchanged, only its checkbox was ticked).** Notice replaced in `scripts/gate-doc-integrity.mjs` — `printConflict()` → `printRuling()`, commit `bcde6dfd`, 1 file / +16 −22. New notice names the ruling, both authorities and the split:
 
@@ -70,7 +71,8 @@ The fault line is load-bearing, not theoretical: **103 of the 175** non-canonica
 
 ## Verification
 
-Not yet run.
+- `node scripts/gate-doc-integrity.mjs` exit **0**; `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=232 PLACEHOLDER=1 UNDATED=0`; `VERDICT: PASS`; `STANDING GOVERNANCE CONFLICT` count **0**; notice prints `RESOLVED BY USER RULING 2026-10-05 (TKT-221)`.
+- Before/after diff proof (devops-qa, frozen fixture + live corpus): exactly one changed hunk, 20 lines, all notice lines; totals, exit code, VERDICT and every finding line byte-identical to the pre-change run.
 
 ## Audit
 
