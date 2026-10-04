@@ -488,7 +488,7 @@ func TestEmitBookingTransition_IdempotencyRefShape(t *testing.T) {
 	})
 }
 
-// --- *-at/*-count: no open categories (empty enumeration, fail-closed) ---
+// --- *-at/*-count: closed enumeration (R-3 landed) — non-members refused ---
 
 func TestEmitBookingTransition_OpenCategoriesRejected(t *testing.T) {
 	for _, key := range []string{"expired_at", "confirmed-at", "retry_count", "attempt-count"} {
@@ -496,11 +496,72 @@ func TestEmitBookingTransition_OpenCategoriesRejected(t *testing.T) {
 			md := baseTransitionMeta()
 			md[key] = "2026-10-01T00:00:00Z"
 			if err := validateMetadata(md, allowedTransitionMetaKeys, true); err == nil {
-				t.Fatalf("%q must be refused until explicitly enumerated", key)
+				t.Fatalf("%q must be refused: it is not in the enumerated *-at/*-count set", key)
 			}
 			if !strings.Contains(key, "at") && !strings.Contains(key, "count") {
 				t.Fatal("test key must exercise the *-at/*-count rule")
 			}
 		})
 	}
+}
+
+// --- *-at/*-count: R-3 enumeration landed — enumerated keys accepted ---
+
+func TestEmitBookingTransition_EnumeratedAtCountAccepted(t *testing.T) {
+	// EXACTLY the R-3 set (TKT-188d:106-111, mirrored from the booking seam
+	// enumeration): five *-at + two *-count, no more, no less. The inversion
+	// of the S4-D2 handoff: these keys are accepted where every other *-at /
+	// *-count key is still refused (see OpenCategoriesRejected above — the
+	// unknown-key-reject probes stay red).
+	for _, key := range []string{
+		"paid_hold_expires_at", "sampled_at", "sample_window_end_at",
+		"sample_window_start_at", "unpaid_hold_expires_at",
+	} {
+		t.Run(key, func(t *testing.T) {
+			md := baseTransitionMeta()
+			md[key] = "2026-10-01T00:00:00Z" // RFC3339-in-UTC, the sink's stored shape
+			if err := validateMetadata(md, allowedTransitionMetaKeys, true); err != nil {
+				t.Fatalf("enumerated *-at key %q refused: %v", key, err)
+			}
+		})
+	}
+	for _, key := range []string{"aggregated_event_count", "sample_every_count"} {
+		t.Run(key, func(t *testing.T) {
+			md := baseTransitionMeta()
+			md[key] = 10 // counts are integers the sink aggregates over
+			if err := validateMetadata(md, allowedTransitionMetaKeys, true); err != nil {
+				t.Fatalf("enumerated *-count key %q refused: %v", key, err)
+			}
+		})
+	}
+	t.Run("end-to-end held row carries paid_hold_expires_at", func(t *testing.T) {
+		ctx := context.Background()
+		logger, st, tr := newEmitterTestLogger(t)
+		md := baseTransitionMeta()
+		md["paid_hold_expires_at"] = "2026-10-03T00:00:00Z"
+		if err := EmitBookingTransition(ctx, logger, TransitionParams{
+			Action: ActionBookingHeld, FromState: "PENDING", ToState: "HELD",
+			Kid: emitterTestKid, Sub: serviceActorID, ResourceID: "b_r3", Metadata: md,
+		}); err != nil {
+			t.Fatalf("EmitBookingTransition with enumerated *-at key: %v", err)
+		}
+		if s, a, o := signCalls(tr, st); s != 1 || a != 1 || o != 1 {
+			t.Fatalf("sign/audit/outbox = %d/%d/%d, want 1/1/1 (exactly one emit)", s, a, o)
+		}
+	})
+	t.Run("end-to-end held row carries sample_every_count", func(t *testing.T) {
+		ctx := context.Background()
+		logger, st, tr := newEmitterTestLogger(t)
+		md := baseTransitionMeta()
+		md["sample_every_count"] = 10
+		if err := EmitBookingTransition(ctx, logger, TransitionParams{
+			Action: ActionBookingHeld, FromState: "PENDING", ToState: "HELD",
+			Kid: emitterTestKid, Sub: serviceActorID, ResourceID: "b_r3c", Metadata: md,
+		}); err != nil {
+			t.Fatalf("EmitBookingTransition with enumerated *-count key: %v", err)
+		}
+		if s, a, o := signCalls(tr, st); s != 1 || a != 1 || o != 1 {
+			t.Fatalf("sign/audit/outbox = %d/%d/%d, want 1/1/1 (exactly one emit)", s, a, o)
+		}
+	})
 }

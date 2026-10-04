@@ -160,12 +160,11 @@ func IsCoreDenialReason(reason string) bool {
 }
 
 // Closed booking metadata keys. `*-at` timestamps and `*-count` counts
-// are EXPLICITLY enumerated sets with no open categories — both are
-// currently empty (no in-repo audit-metadata names exist; the Booking
-// model columns are storage, not the audit surface). TKT-188 names the
-// keys it needs and this set grows THEN, never by pattern match.
-// (verify-tagged follow-up in TKT-150: pin *-at/*-count names with
-// product/security.)
+// are EXPLICITLY enumerated sets with no open categories —
+// allowedAtKeys/allowedCountKeys below carry the R-3 enumeration (named by
+// TKT-188d S4-D2, handoff landed here under TKT-150's emitter contract and
+// recorded in TKT-141). TKT-188 names the keys; this set grows by explicit
+// enumeration THEN, never by pattern match.
 var allowedTransitionMetaKeys = map[string]struct{}{
 	"tid":                 {},
 	"from_state":          {},
@@ -175,11 +174,20 @@ var allowedTransitionMetaKeys = map[string]struct{}{
 }
 
 // allowedAtKeys / allowedCountKeys are the explicit *-at / *-count
-// enumerations. Empty by construction (see above); any *-at/*-count key
-// is rejected until enumerated.
-var allowedAtKeys = map[string]struct{}{}
+// enumerations (R-3, TKT-188d:106-111: five *-at + two *-count, no more, no
+// less). Any other *-at/*-count key is rejected until enumerated.
+var allowedAtKeys = map[string]struct{}{
+	"paid_hold_expires_at":   {},
+	"sampled_at":             {},
+	"sample_window_end_at":   {},
+	"sample_window_start_at": {},
+	"unpaid_hold_expires_at": {},
+}
 
-var allowedCountKeys = map[string]struct{}{}
+var allowedCountKeys = map[string]struct{}{
+	"aggregated_event_count": {},
+	"sample_every_count":     {},
+}
 
 // allowedDenialMetaKeys is the closed denial metadata set. Denials carry
 // the opaque tid only: never a trigger (TKT-143), never free-text reason
