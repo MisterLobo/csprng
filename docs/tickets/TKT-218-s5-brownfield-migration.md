@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** database, backend, security
-- **Status:** open
+- **Status:** in-progress
 - **Responsible agent:** database-lead (next action: 218b procedure build)
 - **Agents (lifecycle):** Supervisor (author/cutter)
 - **Created:** 2026-10-04
