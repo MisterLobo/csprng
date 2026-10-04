@@ -129,11 +129,14 @@ const (
 // AuditTransition is one emitted record: everything the signed adapter needs
 // and nothing it has to guess.
 //
-// The tenant scope is `TenantScope` — the server-derived kid the row belongs
-// to — and NEVER the tid. The adapter resolves the opaque tid from the scope
-// through TidResolver; `kid` itself is on internal/audit's never-list as a
-// metadata key and is a slug-shaped value in this repository, so it must
-// never be written into a signed row's metadata.
+// The tenant scope travels in TWO fields, for two different consumers: `Kid`
+// is the server-derived scope (slug-shaped in this repository) the row was
+// resolved under — the adapter needs it to resolve a user row's tenant-local
+// actor id, and it NEVER enters signed metadata (`kid` is on
+// internal/audit's never-list). `TenantScope` carries the RESOLVED opaque
+// tid the record is attributed to. Both are set by emitAuditTransition's
+// assembly from the one call-site scope, so the two services cannot diverge
+// on which scope a record belongs to.
 type AuditTransition struct {
 	// Seam is the call site, so an operator reading a record can tell a
 	// timer expiry from a provider rejection without inferring it from the
@@ -155,8 +158,13 @@ type AuditTransition struct {
 	// for a user row and empty for a system or service row.
 	Actor    AuditActorKind
 	ActorSub string
-	// TenantScope is the server-derived kid. ResourceID is the booking's
-	// opaque id.
+	// Kid is the server-derived tenant scope (slug-shaped in this repository)
+	// the record was resolved under. It feeds the adapter's actor resolution
+	// and never enters signed metadata.
+	Kid string
+	// TenantScope is the RESOLVED opaque tid the record is attributed to
+	// (set from the same call-site scope via TidResolver).
+	// ResourceID is the booking's opaque id.
 	TenantScope string
 	ResourceID  string
 	// At is the server clock reading that drove the transition.
@@ -505,6 +513,7 @@ func auditTransitionFor(call auditCall) (AuditTransition, error) {
 		ToState:     call.to,
 		Trigger:     spec.trigger,
 		Actor:       spec.actor,
+		Kid:         call.scope,
 		TenantScope: call.tid,
 		ResourceID:  call.bookingID,
 		At:          call.at,
