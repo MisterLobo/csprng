@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // gate-atomic-commit.mjs — TKT-219b commit-time enforcement gate.
 //
-// Owner: devops-ci. Runs from `.husky/pre-commit` (index-decidable checks)
-// and from a message-bearing hook (`commit-msg` / `prepare-commit-msg`, which
-// pass the message path as $1) for the checks that need the message.
+// Owner: devops-ci. Runs from `.husky/pre-commit` (index-decidable checks, in
+// `--advisory` mode) and from a message-bearing hook (`commit-msg`, which
+// passes the message path as $1) where it is the fail-closed enforcer.
 //
 // READ-ONLY BY CONSTRUCTION. The only git plumbing it runs is read-only
 // (`rev-parse`, `diff --cached`, `diff`, `ls-files`), it opens exactly one
@@ -12,10 +12,31 @@
 // — which is the point in a tree carrying 111 dirty paths belonging to other
 // lanes (TKT-219, measured at filing).
 //
+// WHICH PHASE ENFORCES WHAT, AND WHY `--advisory` EXISTS
+//   `.husky/pre-commit` has no commit message (see below), so it cannot judge
+//   whether a documented `Gate-Override: <reason>` waiver applies. When the
+//   same gate refused E2/E3 there it refused them FOR GOOD: pre-commit aborts
+//   the commit, the message phase never runs, the waiver is never seen, and the
+//   only escape left was `--no-verify` — which skips every hook, including
+//   commitlint, and leaves no machine record. An enforcement gate whose only
+//   escape hatch is skipping the hooks is not enforcing anything.
+//   So the fail-closed binding point for E2/E3 is `commit-msg`, the only phase
+//   that has the message, and `pre-commit` runs `--advisory`: same findings,
+//   same text, exit 0. Judging where the waiver is visible is strictly stronger
+//   than judging early and unrecoverably, because it converts an unresolvable
+//   block into a documented, greppable exception.
+//   Nothing is at stake in the window between the phases: both hooks abort
+//   BEFORE the commit object is created, and this gate is read-only — it never
+//   writes the index, the tree, HEAD or any ref. Early feedback is still worth
+//   having, so pre-commit keeps running the gate and still PRINTS every finding.
+//   The default (bare invocation) is unchanged and still fail-closed, so every
+//   self-test case and `commit-msg` keep their current verdicts.
+//
 // EXIT-CODE CONTRACT
 //   0  no finding, or an override was accepted (an override is a decision,
-//      not a pass), OR the gate failed internally — see FAILURE POSTURE
-//   1  at least one finding
+//      not a pass), or findings were reported under `--advisory`, OR the gate
+//      failed internally — see FAILURE POSTURE
+//   1  at least one finding, in the default fail-closed mode
 //   2  usage error
 //
 // FAILURE POSTURE — fail-CLOSED on findings, fail-OPEN on its own error
@@ -41,11 +62,12 @@
 //   available here", and E1/E4 are reported UNEVALUATED rather than answered
 //   from stale bytes.
 //
-// THE FOUR ENFORCED CHECKS
+// THE FOUR CHECKS
 //   E1 traceability  the message carries a `Refs: TKT-NNN` footer.
 //                     Needs a message.
 //   E2 atomicity     the staged set resolves to at most ONE scope root.
-//                     Needs only the index, so it runs in every phase.
+//                     Needs only the index, so it is EVALUATED in every phase;
+//                     only `--advisory` decides whether a phase blocks on it.
 //   E3 blanket-add   the staged set swept EVERY tracked modification in the
 //                     tree while unrelated untracked paths exist — the
 //                     `git add -A` / `git commit -a` / `git add .` shape.
@@ -96,6 +118,13 @@ const SELF = fileURLToPath(import.meta.url);
 const EXIT_OK = 0;
 const EXIT_FINDING = 1;
 const EXIT_USAGE = 2;
+
+/**
+ * The advisory-phase flag, exact spelling. `.husky/pre-commit` passes it; every
+ * other caller does not. See WHICH PHASE ENFORCES WHAT above for why the
+ * message-bearing phase is the fail-closed one.
+ */
+const ADVISORY_FLAG = '--advisory';
 
 /**
  * The override token, exact spelling. Printed by --help and by every
@@ -395,10 +424,11 @@ const USAGE = [
   '',
   'USAGE:',
   '  node scripts/gate-atomic-commit.mjs [--message <path>] [--cwd <dir>] [--quiet]',
+  `  node scripts/gate-atomic-commit.mjs ${ADVISORY_FLAG}          # report findings, exit 0`,
   '  node scripts/gate-atomic-commit.mjs --self-test',
   '  node scripts/gate-atomic-commit.mjs --help',
   '',
-  'WHAT IT ENFORCES (fail-CLOSED on a finding, exit 1):',
+  'WHAT IT ENFORCES (fail-CLOSED on a finding, exit 1; see --advisory below):',
   '  E1 traceability  the message body carries a `Refs: TKT-NNN` footer.',
   '  E2 atomicity     the staged set resolves to ONE scope root. Generic',
   '                   root function: repo-root files are one root,',
@@ -436,6 +466,24 @@ const USAGE = [
   '                    against the last commit. Without --message, E1 and E4',
   '                    are reported UNEVALUATED and E2/E3 still enforce.',
   '  --cwd <dir>       Repository to judge. Default: the current directory.',
+  `  ${ADVISORY_FLAG}        ADVISORY phase: every finding is still found, still`,
+  '                    printed in full (the same check table and the same',
+  '                    [E1]/[E2]/[E3] lines) and still counted — but the run',
+  '                    exits 0 and the commit is ALLOWED. Set ONLY by the hook',
+  '                    phase that has no commit message (pre-commit), which',
+  '                    therefore cannot judge whether a documented',
+  '                    `Gate-Override: <reason>` waiver applies. Refusing a',
+  '                    finding there refuses it for good: the commit aborts,',
+  '                    the message phase never runs, the waiver is never seen,',
+  '                    and the only escape left is --no-verify — which skips',
+  '                    every hook including commitlint and leaves no record.',
+  '                    The fail-closed binding point for E2/E3 is therefore',
+  '                    commit-msg, the only phase with the message, and it',
+  '                    refuses the same finding a moment later when no waiver',
+  '                    was supplied. Nothing is at stake in between: both hooks',
+  '                    abort before the commit object exists and this gate is',
+  '                    read-only. The default (no flag) is unchanged and still',
+  '                    fail-closed.',
   '  --quiet           Suppress the advisories. Findings and the verdict are',
   '                    printed either way.',
   '  --self-test       Run the built-in cases in throwaway repos under the OS',
@@ -452,10 +500,11 @@ const USAGE = [
   '  posture is demonstrated rather than asserted.',
   '',
   'EXIT:',
-  '  0  no finding — or the gate failed internally, which is also 0 on',
-  '     purpose: `core.hooksPath` makes this a shared resource, so a gate bug',
-  '     must not be able to block the repository.',
-  '  1  at least one finding',
+  '  0  no finding — or findings were reported under --advisory, or the gate',
+  '     failed internally, which is also 0 on purpose: core.hooksPath makes',
+  '     this a shared resource, so a gate bug must not be able to block the',
+  '     repository.',
+  '  1  at least one finding (the default, fail-closed mode)',
   '  2  usage error',
   '',
   'The gate never writes, never modifies the index or any ref, and reaches no',
@@ -463,7 +512,13 @@ const USAGE = [
 ].join('\n');
 
 function parseArgs(argv) {
-  const opts = { message: null, cwd: null, quiet: false, selfTest: false };
+  const opts = {
+    message: null,
+    cwd: null,
+    quiet: false,
+    selfTest: false,
+    advisory: false,
+  };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--help' || a === '-h') {
@@ -473,6 +528,8 @@ function parseArgs(argv) {
       opts.selfTest = true;
     } else if (a === '--quiet') {
       opts.quiet = true;
+    } else if (a === ADVISORY_FLAG) {
+      opts.advisory = true;
     } else if (a === '--message' || a === '--cwd') {
       const value = argv[i + 1];
       if (value === undefined) {
@@ -513,6 +570,96 @@ function failOpen(err) {
   );
 }
 
+/**
+ * The finding report on stderr. Identical content in both modes — the check
+ * table, the `[E*]` lines and the totals are the real ones — so a lane reading
+ * an advisory run sees exactly the finding the enforcing phase would refuse.
+ * Only the banner, the verdict line and the remedy differ, because only those
+ * are claims about what happens next.
+ */
+function findingReport(state, roots, opts) {
+  const n = findings.length;
+  const scope =
+    `on a staged set of ${state.staged.length} path(s) across ${roots.length} ` +
+    `scope root(s): ${roots.join(' · ')}`;
+
+  console.error(
+    [
+      '',
+      ...(opts.advisory
+        ? [
+            `atomic-commit gate — ADVISORY (${ADVISORY_FLAG}): ${n} finding(s) ` +
+              'REPORTED, NOT ENFORCED in this phase.',
+            'The commit is ALLOWED here. This phase has no commit message and',
+            'so cannot judge whether a documented `Gate-Override: <reason>`',
+            'waiver applies; refusing now would refuse for good, with the',
+            'message phase never reached and --no-verify as the only escape.',
+            'The same checks are fail-CLOSED in the commit-msg phase, which',
+            'receives the message: a finding printed below is either waived',
+            'there, with the reason greppable in history, or refused there.',
+          ]
+        : [
+            'atomic-commit gate — BLOCKED (exit 1). Nothing was written; the index,',
+            'the working tree and HEAD are exactly as you left them.',
+          ]),
+      '',
+      checkTable(),
+      '',
+      ...findings.map((f) => `  [${f.check}] ${f.detail}\n`),
+      `TOTALS  FINDING=${n}`,
+      opts.advisory
+        ? `VERDICT: ADVISORY — ${n} finding(s) ${scope}. Reported here, ` +
+          'enforced by the commit-msg phase.'
+        : `VERDICT: FAIL — ${n} finding(s) ${scope}`,
+      '',
+    ].join('\n'),
+  );
+
+  console.error(
+    [
+      '  To waive E1/E2/E3 deliberately, put this exact line in the commit',
+      '  message BODY with a reason — the gate override token:',
+      `      ${OVERRIDE_TOKEN} <reason>`,
+      '  It is greppable in history (`git log --grep=Gate-Override`) and the',
+      '  reason is the audit trail. There is no env var and no config file,',
+      '  both of which are invisible in history.',
+      '',
+      ...(opts.message
+        ? [
+            '  This run WAS given a message and did not accept an override, so',
+            '  this shape needs one before the commit can go through.',
+            '',
+          ]
+        : [
+            '  NEEDS A MESSAGE? This run was given no commit message, so the',
+            '  override token above cannot be applied here: git writes',
+            '  COMMIT_EDITMSG in prepare-commit-msg, which runs after pre-commit,',
+            "  and during pre-commit that file holds the PREVIOUS commit's message.",
+            ...(opts.advisory
+              ? [
+                  `  That is exactly what ${ADVISORY_FLAG} is for: print the`,
+                  '  finding here, enforce it in the commit-msg phase, and let a',
+                  '  real `Gate-Override: <reason>` waive it where the message is',
+                  '  readable. Do NOT reach for `git commit --no-verify` to get',
+                  '  past it — that skips every hook, commitlint included, and',
+                  '  leaves no record that a waiver was intended.',
+                ]
+              : [
+                  '  The commit-msg phase is where a waiver is applied. In a',
+                  '  fail-closed no-message run there is no way to waive here, so',
+                  '  the only escape is to skip every hook:',
+                  '      git commit --no-verify     # skips lint-staged and',
+                  '                                 # commitlint too; put',
+                  '                                 # `Gate-Override: <reason>` in',
+                  '                                 # the body so the waiver is',
+                  '                                 # still greppable in history',
+                ]),
+            '',
+          ]),
+    ].join('\n'),
+  );
+}
+
 function main(opts) {
   const cwd = resolve(opts.cwd ?? process.cwd());
   const state = collectState(cwd, opts.message);
@@ -535,44 +682,19 @@ function main(opts) {
     process.exit(EXIT_OK);
   }
 
-  console.error(
-    [
-      '',
-      'atomic-commit gate — BLOCKED (exit 1). Nothing was written; the index,',
-      'the working tree and HEAD are exactly as you left them.',
-      '',
-      checkTable(),
-      '',
-      ...findings.map((f) => `  [${f.check}] ${f.detail}\n`),
-      `TOTALS  FINDING=${findings.length}`,
-      `VERDICT: FAIL — ${findings.length} finding(s) on a staged set of ` +
-        `${state.staged.length} path(s) across ${roots.length} scope ` +
-        `root(s): ${roots.join(' · ')}`,
-      '',
-    ].join('\n'),
-  );
-  console.error(
-    [
-      '  To waive E1/E2/E3 deliberately, put this exact line in the commit',
-      '  message BODY with a reason — the gate override token:',
-      `      ${OVERRIDE_TOKEN} <reason>`,
-      '  It is greppable in history (`git log --grep=Gate-Override`) and the',
-      '  reason is the audit trail. There is no env var and no config file,',
-      '  both of which are invisible in history.',
-      '',
-      '  NEEDS A MESSAGE? This run was given no commit message, so the',
-      '  override token above cannot be applied here: git writes',
-      '  COMMIT_EDITMSG in prepare-commit-msg, which runs after pre-commit,',
-      "  and during pre-commit that file holds the PREVIOUS commit's message.",
-      '  Until the commit-msg wiring lands, a genuinely cross-cutting commit',
-      '  must either wait for that wiring or, as a last resort:',
-      '      npx --no -- lint-staged     # --no-verify skips lint-staged too',
-      '      git commit --no-verify     # and put `Gate-Override: <reason>`',
-      '                                 # in the body, so the waiver is',
-      '                                 # still greppable in history',
-      '',
-    ].join('\n'),
-  );
+  findingReport(state, roots, opts);
+
+  if (opts.advisory) {
+    console.log(
+      'atomic-commit gate — ADVISORY  ' +
+        `staged=${state.staged.length}  ` +
+        `roots=${roots.length === 0 ? 'n/a' : roots.join('|')}  ` +
+        `FINDING=${findings.length} (reported, NOT enforced: ${ADVISORY_FLAG}; ` +
+        'the commit-msg phase enforces these fail-closed)',
+    );
+    process.exit(EXIT_OK);
+  }
+
   process.exit(EXIT_FINDING);
 }
 
@@ -677,7 +799,11 @@ function newFixture(label) {
   return root;
 }
 
-/** Install a pre-commit hook whose body is the real wiring's gate line. */
+/**
+ * Install a pre-commit hook whose body is the gate's DEFAULT (fail-closed)
+ * invocation — i.e. what `commit-msg` and any bare call use. `.husky/pre-commit`
+ * passes `--advisory`; the live two-phase harness is `fxHooksLive`.
+ */
 function fxHook(root) {
   const hook = join(root, '.git', 'hooks', 'pre-commit');
   fxWriteAbsolute(root, hook, `#!/bin/sh\nnode "${SELF}"\n`);
@@ -685,6 +811,25 @@ function fxHook(root) {
   // case pass vacuously — the strongest case in the table must not be hollow.
   chmodSync(hook, 0o755);
   fxGit(root, ['config', 'core.hooksPath', join(root, '.git', 'hooks')]);
+}
+
+/**
+ * Install BOTH hooks exactly as `.husky/pre-commit` and `.husky/commit-msg` are
+ * really wired: pre-commit in `--advisory` mode (it has no message), commit-msg
+ * fail-closed with `--message "$1"` (it has the message). This is the harness
+ * the waiver's reach is proved on — one phase reports, the other decides.
+ * `.git/hooks` rather than husky's generated stubs, so git runs each file
+ * directly and honours its exit code.
+ */
+function fxHooksLive(root) {
+  const dir = join(root, '.git', 'hooks');
+  const pre = join(dir, 'pre-commit');
+  const cm = join(dir, 'commit-msg');
+  fxWriteAbsolute(root, pre, `#!/bin/sh\nnode "${SELF}" ${ADVISORY_FLAG}\n`);
+  fxWriteAbsolute(root, cm, `#!/bin/sh\nnode "${SELF}" --message "$1"\n`);
+  chmodSync(pre, 0o755);
+  chmodSync(cm, 0o755);
+  fxGit(root, ['config', 'core.hooksPath', dir]);
 }
 
 /** Land whatever is currently staged as a committed baseline. */
@@ -1077,6 +1222,128 @@ const SELF_TEST_CASES = [
         'the reason E1 is unevaluated was not explained',
       );
       return 'exit=1 finding=E2; E1+E4 reported unevaluated, not guessed';
+    },
+  },
+  {
+    id: 'AC10-ADVISORY-REPORTS-NOT-BLOCKS',
+    what: '--advisory prints the same finding and still exits 0 (the pre-commit phase)',
+    run() {
+      const f = newFixture('advisory-unit');
+      fxWrite(f, 'scripts/a.mjs', 'a\n');
+      fxWrite(f, 'apps/web/b.tsx', 'b\n');
+      // The DEFAULT is asserted on the identical fixture first: --advisory must
+      // not have quietly become the only behaviour.
+      const strict = runGate(f, ['--cwd', f]);
+      assert(
+        strict.code === 1,
+        `the default mode is no longer fail-closed (exit ${strict.code})`,
+      );
+      assert(strict.err.includes('[E2]'), 'default mode did not name E2');
+      assert(
+        strict.err.includes('BLOCKED (exit 1)'),
+        'default mode no longer announces that it blocked',
+      );
+      const r = runGate(f, ['--cwd', f, '--advisory']);
+      assert(r.code === 0, `expected exit 0, got ${r.code}`);
+      assert(r.err.includes('[E2]'), 'advisory mode HID the E2 finding');
+      assert(
+        r.err.includes('ADVISORY'),
+        'advisory mode did not label its own report',
+      );
+      assert(
+        !r.err.includes('BLOCKED (exit 1)'),
+        'advisory mode claimed the commit was blocked',
+      );
+      assert(
+        r.out.includes('ADVISORY') && r.out.includes('FINDING=1'),
+        'advisory mode did not report the count on stdout',
+      );
+      return 'default=exit 1 [E2] BLOCKED; --advisory=exit 0 [E2] printed';
+    },
+  },
+  {
+    id: 'AC11-ADVISORY-BOTH-HOOKS-OVERRIDE-LANDS',
+    what: 'both hooks live: a two-root commit + Gate-Override LANDS (E4 reaches E2/E3)',
+    run() {
+      const f = newFixture('advisory-override');
+      // Another lane's untracked residue, so E3 is armed alongside E2.
+      fxDirtyUntracked(f, 'docs/tickets/TKT-900-other-lane.md', 'foreign\n');
+      fxWrite(f, 'apps/core/x.go', 'package core\n');
+      fxWrite(f, 'scripts/a.mjs', 'a\n');
+      fxHooksLive(f);
+      const msg =
+        `${MSG_OK}\n${OVERRIDE_TOKEN} cross-cutting adoption, no single ` +
+        'scope root\n';
+      const r = fxCommit(f, ['commit', '-q', '-m', msg]);
+      assert(r.status === 0, `the commit was refused: ${r.stderr ?? ''}`);
+      const err = r.stderr ?? '';
+      assert(err.includes('[OVERRIDE]'), `the waiver was not echoed: ${err}`);
+      assert(
+        err.includes('cross-cutting adoption, no single scope root'),
+        'the recorded reason was not echoed for the audit trail',
+      );
+      const head = fxGit(f, ['rev-list', '--count', 'HEAD']).trim();
+      assert(head === '2', `HEAD did not advance (${head})`);
+      return `git-commit-exit=0 HEAD=${head} [OVERRIDE] echoed; pre-commit advisory`;
+    },
+  },
+  {
+    id: 'AC12-ADVISORY-BOTH-HOOKS-NO-OVERRIDE-BLOCKS',
+    what: 'both hooks live: the same two-root commit with NO override is still refused',
+    run() {
+      const f = newFixture('advisory-no-waiver');
+      fxDirtyUntracked(f, 'docs/tickets/TKT-900-other-lane.md', 'foreign\n');
+      fxWrite(f, 'apps/core/x.go', 'package core\n');
+      fxWrite(f, 'scripts/a.mjs', 'a\n');
+      fxHooksLive(f);
+      const r = fxCommit(f, ['commit', '-q', '-m', MSG_OK]);
+      assert(
+        r.status !== 0,
+        'the commit was NOT refused — moving the binding point weakened it',
+      );
+      const err = r.stderr ?? '';
+      // Both halves are asserted, so this cannot pass by the advisory phase
+      // blocking (it cannot) or by the enforcing phase never running (it must).
+      assert(
+        err.includes('ADVISORY'),
+        `the advisory pre-commit phase never reported: ${err}`,
+      );
+      assert(
+        err.includes('BLOCKED (exit 1)'),
+        `the refusal did not come from the commit-msg phase: ${err}`,
+      );
+      assert(err.includes('[E2]'), `no E2 finding was named: ${err}`);
+      const head = fxGit(f, ['rev-list', '--count', 'HEAD']).trim();
+      assert(head === '1', `HEAD moved despite the refusal (${head})`);
+      return (
+        `git-commit-exit=${r.status} [E2] refused-in=commit-msg ` +
+        `HEAD-unchanged=${head}`
+      );
+    },
+  },
+  {
+    id: 'AC13-HELP-NAMES-ADVISORY-FLAG',
+    what: '--help documents --advisory and names the phase that enforces',
+    run() {
+      const r = runGate(HERE, ['--help']);
+      assert(r.code === 0, `expected exit 0, got ${r.code}`);
+      assert(
+        r.out.includes(ADVISORY_FLAG),
+        '--help does not document the flag',
+      );
+      assert(
+        r.out.includes('commit-msg'),
+        '--help does not name the phase that enforces fail-closed',
+      );
+      assert(
+        r.out.includes(OVERRIDE_TOKEN),
+        '--help does not tie the flag to the override token',
+      );
+      assert(
+        r.out.includes('--no-verify'),
+        '--help does not say what --advisory exists to avoid',
+      );
+      return 'exit=0 documents=--advisory enforcing-phase=commit-msg';
     },
   },
 ];

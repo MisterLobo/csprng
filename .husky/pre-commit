@@ -1,18 +1,41 @@
 npx --no -- lint-staged
 
 # TKT-219b commit-time gate. AFTER lint-staged, so it judges the post-format
-# staged set. It refuses a staged set spanning more than one scope root (E2),
-# a blanket add that swept the tree while unrelated paths exist (E3), and a
-# message with no `Refs: TKT-NNN` footer (E1). Reports other lanes' dirty
-# paths without blocking on them. Waived with `Gate-Override: <reason>` in the
-# message body. Fails closed on a finding, OPEN on its own internal error,
-# because this hook is shared by every lane via core.hooksPath.
+# staged set. Reports other lanes' dirty paths without blocking on them, and
+# fails OPEN on its own internal error, because this hook is shared by every
+# lane via core.hooksPath.
+#
+# --advisory: THIS PHASE REPORTS, IT DOES NOT REFUSE. The gate is run exactly as
+#   before — same checks, same [E1]/[E2]/[E3] text, same exit codes inside — but
+#   a finding is printed instead of aborting. E2 (more than one scope root) and
+#   E3 (a blanket add that swept the tree) are the checks this phase used to
+#   enforce fail-closed, and refusing them HERE was a dead end: pre-commit has no
+#   commit message, so it cannot see a `Gate-Override: <reason>` waiver, and
+#   because a non-zero exit aborts the commit the message phase never runs. The
+#   waiver was therefore unreachable end-to-end, and the only escape was
+#   `--no-verify` — which skips every hook, commitlint included, and leaves no
+#   machine record. A gate whose only escape hatch is skipping the hooks is not
+#   enforcing anything.
+#
+# WHERE ENFORCEMENT NOW LIVES: `.husky/commit-msg`, which receives the message
+#   file as $1, runs the same script fail-closed as
+#   `node scripts/gate-atomic-commit.mjs --message "$1"`. It refuses E1, E2 and
+#   E3 unless the body carries `Gate-Override: <reason>`. So a two-scope-root
+#   commit now lands iff it says why it is cross-cutting, and the reason is
+#   greppable with `git log --grep=Gate-Override`. The default (no --advisory)
+#   is unchanged and still fail-closed, so any other caller is unaffected.
+#
+# WHY NOTHING IS AT STAKE BETWEEN THE TWO PHASES: both hooks abort BEFORE the
+#   commit object is created, and this gate is read-only — it never writes the
+#   index, the tree, HEAD or any ref. Judging where the waiver is visible is
+#   strictly stronger than judging early and unrecoverably: it converts an
+#   unresolvable block into a documented exception. Early feedback is still worth
+#   having, so this phase keeps running the gate and keeps printing every
+#   finding; it just does not get to have the last word.
 #
 # E1/E4 need the commit message and this phase cannot supply it: git writes
 # COMMIT_EDITMSG in prepare-commit-msg, which runs afterwards, and during
-# pre-commit that file holds the PREVIOUS commit's message. So no --message
-# here, deliberately; the gate reports E1/E4 UNEVALUATED rather than judging
-# the last commit. To make them real, wire the same script into the commit-msg
-# hook as `node scripts/gate-atomic-commit.mjs --message "$1"` — that file
-# belongs to another slice, so it is a follow-up, not this commit.
-node scripts/gate-atomic-commit.mjs
+# pre-commit that file holds the PREVIOUS commit's message. So no --message here,
+# deliberately; the gate reports E1/E4 UNEVALUATED rather than judging the last
+# commit, and both are judged for real in commit-msg.
+node scripts/gate-atomic-commit.mjs --advisory
