@@ -8,7 +8,7 @@
 - **Agents (lifecycle):** Supervisor (author/cutter)
 - **Created:** 2026-10-04
 - **Linked sessions:** `docs/sessions/2026-10-04.md`
-- **Parent of:** TKT-141 S5 (slice map); children 218a/b/c to be cut by the 218a design slice
+- **Parent of:** TKT-141 S5 (slice map); children 218a (design) + 218b/218c (cut by 218a)
 
 ## Goal
 
@@ -64,6 +64,6 @@ Not yet run.
 
 | Child | Status | Landing SHAs |
 | ----- | ------ | ------------ |
-| TKT-218a disposition design | design landed 2026-10-04 (database-lead; dispositions carried by 218b/218c, headline in decision log) | 8401cb86ad86cb0b25b235fb14e285ec54f72c2d, 8c013bed9298b58ac47fca624713d16afe61e541 |
+| [TKT-218a](TKT-218a-disposition-design.md) disposition design | design landed 2026-10-04 (database-lead; dispositions carried by 218b/218c, headline in decision log) | 8401cb86ad86cb0b25b235fb14e285ec54f72c2d, 8c013bed9298b58ac47fca624713d16afe61e541 |
 | TKT-218b split-procedure build | draft as cut (database-lead) | 8401cb86ad86cb0b25b235fb14e285ec54f72c2d |
 | TKT-218c re-registration campaign | draft as cut (database-lead) | 8c013bed9298b58ac47fca624713d16afe61e541 |
