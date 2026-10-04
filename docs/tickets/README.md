@@ -264,4 +264,5 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-211](TKT-211-gate-pristine-script.md)             | Gate pristine script — documented cross-runtime gate on a detached HEAD worktree | bugfix   | devops, process                  | done        | P5 |
 | [TKT-212](TKT-212-gofmt-backlog-apps-core.md)            | gofmt backlog (apps/core) — 30 unformatted files block gate stage 1/5          | patch    | backend, devops                  | draft       | P5       |
 | [TKT-213](TKT-213-bookings-slot-exclusion-constraint.md) | Booking slot single-winner exclusion constraint (partial EXCLUDE + btree_gist) | bugfix   | database, backend, security      | done        | P2       |
+| [TKT-215](TKT-215-signal-enforce-unsafe-code.md)         | Forbid `unsafe` in `apps/signal` production builds (TKT-214 R6)                | patch    | security, crypto, backend        | done        | P4       |
 | [TKT-214](TKT-214-signal-rust-safety-audit.md)          | Rust safety audit — `apps/signal` hand-written code (audit-only, no fixes)       | research | security, crypto, research       | done        | P4       |
