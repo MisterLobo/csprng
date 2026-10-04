@@ -47,6 +47,24 @@ import (
 //     FAILS, because the losers stop being told "duplicate" and start being
 //     told "unavailable".
 //
+// THE FIRST OF THOSE NO LONGER HOLDS, and the pair above is left as written
+// rather than corrected in place, because it was true when measured. Once
+// migration `000030` landed `bookings_slot_no_overlap`, dropping `FOR UPDATE`
+// with the constraint PRESENT SURVIVES 60 of 60 runs of BOTH
+// `TestConcurrent_SlotRaceElectsExactlyOneWinner` and
+// `TestBunStoreItest_ReservePendingElectsOneWinner` (3 × `-count=20`, measured
+// 2026-10-04): the constraint refuses the overlapping row whichever writer
+// reached it first, so the single-winner invariant is over-determined and the
+// slot-race bars have ~0 power against lock removal IN ISOLATION. The mutation
+// is still killed deterministically — by the DEDUPE bars,
+// `TestConcurrent_DupeKeyElectsOneRow` and
+// `TestBunStoreItest_DuplicateIdempotencyRaceReturnsTheOriginalBooking`, 3 of 3
+// — because the provider lock is what makes the winner VISIBLE to the in-lock
+// key re-read, and `23505` (which returns the original row) cannot stand in for
+// that. Full reasoning, both measurements, and the stale `status.go` digest
+// correction: TKT-188d's decision log, the F-2 row. So: the slot-race bars
+// measure the INVARIANT, and the dedupe bars measure the LOCK.
+//
 // A THIRD mutation was run on 2026-10-04, when TKT-213 implemented the
 // dedupe read inside the provider-row lock and this suite's dedupe case was
 // raised from "refused > 0 is acceptable" to "every racer converges":

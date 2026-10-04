@@ -414,13 +414,25 @@ func TestBunStoreItest_TheDriverReallyRaises23P01AndTheFoldTurnsItIntoALostSlot(
 // the reservation, not the constraint. The in-transaction overlap re-check and
 // the insert are separate statements, so any holder that committed before the
 // re-check is seen by it and the insert is never attempted — which is
-// ADR-007 §M7's layering, measured rather than assumed. The constraint's
-// contribution to THIS path is the case where the election cannot see the
-// winner: above READ COMMITTED the transaction snapshot is fixed at the first
-// statement, so the re-check reads stale, the insert fires `23P01`, and
-// `lostElectionOutcome` is what keeps the answer identical. That branch is
-// reachable only from a non-default isolation level and is covered
-// hermetically by TestLostElectionOutcomeReadsOnlyA23P01AsALostSlot.
+// ADR-007 §M7's layering, measured rather than assumed, and is what makes this
+// test measure the ELECTION. The constraint's contribution to this path is the
+// case where the election cannot see the winner, and there are two of them, not
+// the one originally recorded here:
+//
+//   - above READ COMMITTED, where the transaction snapshot is fixed at the first
+//     statement, so the re-check reads stale and the insert fires `23P01`;
+//   - at the DEFAULT isolation level, when the occupying row was written by a
+//     path that takes no provider lock — `Service.Create` → `BunStore.Insert` —
+//     and is still UNCOMMITTED, because an uncommitted row is invisible to the
+//     re-check at any isolation level.
+//
+// The second case is what
+// `TestBunStoreItest_ReservePendingReportsAThirdPartyRefusalAsOneLostSlot` (in
+// lost_election_call_site_test.go) drives for real, at the default isolation
+// level and with no production seam. The "reachable only from a non-default
+// isolation level" claim this comment used to make was measurably false, and
+// `TestLostElectionOutcomeReadsOnlyA23P01AsALostSlot` — the hermetic table test
+// — pins the FUNCTION it names, never the CALL SITE that uses it.
 func TestBunStoreItest_OverlappingReservationIsOneLostElectionOutcome(t *testing.T) {
 	f := newItestFixture(t)
 	ctx := t.Context()
