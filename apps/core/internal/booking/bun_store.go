@@ -936,15 +936,31 @@ func (s *BunStore) ReservePending(ctx context.Context, rec Record) (ReserveOutco
 		return nil
 	})
 	if err != nil {
-		if errors.Is(err, ErrDuplicateKey) {
+		// The fold comes FIRST, and that order is load-bearing rather than
+		// incidental. `withTenant` returns the closure's error UNMAPPED, so at
+		// this point `err` is whatever the driver raised — a raw
+		// `*pgconn.PgError` carrying `23505`, which does not wrap any sentinel
+		// in this package. Testing `errors.Is(err, ErrDuplicateKey)` against it
+		// is therefore always false, which is how the re-read below sat at
+		// `count=0` and then turned out to be unreachable: a duplicate racing a
+		// same-key create for a DIFFERENT provider (so step 3's provider lock
+		// cannot order them) was answered ErrDuplicateKey — a 409
+		// `idempotency-key-taken` for a booking the caller already owns —
+		// while this function's own doc comment promised the original row.
+		// `mapStoreError` passes every sentinel through unchanged, so folding
+		// first and testing the folded value cannot alter which error any other
+		// branch sees; it only makes the two branches below testable at all.
+		mapped := mapStoreError(err)
+		if errors.Is(mapped, ErrDuplicateKey) {
 			// The UNIQUE index on idempotency_key fired: a concurrent
 			// create with the same key won. Re-read so the caller replays
-			// the original row instead of reporting a conflict.
+			// the original row instead of reporting a conflict. The read runs
+			// OUTSIDE the rolled-back transaction, on a fresh statement, which
+			// is why it can see a row this transaction could never see.
 			if existing, found, findErr := s.FindByIdempotencyKey(ctx, rec.Kid, rec.IdempotencyKey); findErr == nil && found {
 				return ReserveOutcome{BookingID: existing.ID, Deduplicated: true}, nil
 			}
 		}
-		mapped := mapStoreError(err)
 		if lost, ok := lostElectionOutcome(mapped); ok {
 			// The constraint refused the row (SQLSTATE 23P01). Reported as
 			// the SAME outcome the in-transaction overlap re-check returns,
