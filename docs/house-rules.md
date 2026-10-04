@@ -34,6 +34,27 @@ Core operating principles and forbidden rules for all agents.
 - Commit atomically: one logical change per commit, scoped to the change
 - Never commit another agent's scope
 - Session end: append to `docs/sessions/YYYY-MM-DD.md` (file dated by completion date when work crosses midnight) — **immutable and append-only _iff the format is preserved_.** Write each section as work completes, stamped with the exact local system clock time at writing (never estimated, never backdated; past work is stamped now with event times in the body); timestamps ascending down the file, no gaps or duplicates; long-running or phased work logs each significant increment as its own section on completion, never one big log at the end. **Where the format is violated — a wrong or out-of-order timestamp, a duplicate stamp, a malformed section — append-only does not bind: the owner corrects it immediately**, reordering or correcting the affected entries in place while preserving their content byte-for-byte, and **appends the action to the log**, naming the file, each entry moved, and the content-preservation proof. Corrections to _content_ (as distinct from format) still go in a NEW appended section, never a rewrite. Pre-rule `(est.)` stamps stand as disclosed and are never silently corrected.
+- Test database venue: use the dedicated scratch venue (see below) — **never invent your own role, database, or port for test work.** Improvised venues collide across lanes and orphan state nobody cleans up.
+
+### Test database venues
+
+A dedicated scratch Postgres **already exists** for test work. Creating a private venue is not a neutral convenience: it collides with parallel lanes, leaves residue nobody tracks, and — for an isolation test — can silently assert nothing.
+
+| What                      | Value                                                                             |
+| ------------------------- | --------------------------------------------------------------------------------- |
+| DSN                       | `postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest?sslmode=disable` |
+| Role / database           | `csprngtest_app` / `csprngtest`                                                   |
+| Env var for the RLS suite | `CSPRNG_RLS_TEST_DATABASE_URL`                                                    |
+| Tilt resource             | `pgtest` (port-forward `15432`)                                                   |
+| Protections               | `NOSUPERUSER` + `NOBYPASSRLS`, asserted by the RLS suite                          |
+
+- **Port 15432, never 5432.** 5432 is the _durable_ cluster. An isolation test pointed there asserts nothing: PostgreSQL never evaluates an RLS policy for a superuser or `BYPASSRLS` role. A silent 15432→5432 fallback is the specific failure the port split exists to prevent (`Tiltfile:52-54`).
+- **It is disposable by design.** Its data is a pod-scoped `emptyDir` (`infrastructure/kustomize/infra/pgtest/pgtest.yaml:110`), so recreating the pod is the reset button and wipes everything. Never store anything there you would miss.
+- **Probe 15432 before concluding the venue is down.** A closed port normally means the `pgtest` pod is not scheduled — not that the venue does not exist. `pgtest` stands alone by design and nothing may depend on it (`Tiltfile:57-59`), so it can be absent while everything else is healthy.
+- **`schema_migrations` columns are `id`, `name`, `group_id`, `migrated_at`.** There is no `version` column; a query that assumes one fails outright rather than degrading.
+- **Name trap — check the port, not the role.** Role `csprngtest_app` _also_ names the nx-gate venue built by `apps/core/scripts/provision-rls-venue.sh` (database `csprngtest_app`, shared cluster 5432). Same role name, different database and port.
+- **`cmd/migrate` cannot apply the chain on this cluster.** Every database reports `SQL_ASCII` and pgdriver refuses any connection reporting `client_encoding != UTF8`. Use the venue lane's own wiring. Do not attempt to fix cluster encoding as a side quest.
+- **Needing a dedicated database on the durable cluster** (a destructive chain run, a migration rehearsal) is a legitimate reason to provision a second venue — but `provision-rls-venue.sh` is the sanctioned path: unique `CSPRNG_RLS_TEST_ROLE` + `CSPRNG_RLS_TEST_DATABASE`, and clean up when finished.
 
 ### Team Leads
 

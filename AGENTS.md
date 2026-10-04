@@ -26,6 +26,28 @@ See [house rules](../docs/house-rules.md) for forbidden rules and operating prin
 
 <!-- nx configuration end-->
 
+## Test database venues — USE THESE, do not improvise
+
+A dedicated scratch Postgres **already exists** for test work. **Do not create your own venue, role, or database for tests** — use this one, and you cannot collide with a parallel lane.
+
+| What                      | Value                                                                             |
+| ------------------------- | --------------------------------------------------------------------------------- |
+| DSN                       | `postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest?sslmode=disable` |
+| Role / database           | `csprngtest_app` / `csprngtest`                                                   |
+| Env var for the RLS suite | `CSPRNG_RLS_TEST_DATABASE_URL`                                                    |
+| Tilt resource             | `pgtest` (port-forward `15432`)                                                   |
+| Protections               | `NOSUPERUSER` + `NOBYPASSRLS` — asserted by the RLS suite                         |
+
+- **Port 15432, never 5432.** 5432 is the _durable_ cluster. Pointing an isolation test at it asserts nothing, because PostgreSQL never evaluates an RLS policy for a superuser or `BYPASSRLS` role.
+- **It is disposable.** Its data is a pod-scoped `emptyDir` (`infrastructure/kustomize/infra/pgtest/pgtest.yaml:110`), so recreating the pod is the reset button and wipes everything. Never keep anything there you would miss.
+- **Probe 15432 before concluding the venue is down.** A closed port normally means the pod is not scheduled, not that the venue does not exist.
+- **`schema_migrations` has columns `id`, `name`, `group_id`, `migrated_at`** — there is **no** `version` column.
+- **Name trap:** role `csprngtest_app` _also_ names the nx-gate venue built by `apps/core/scripts/provision-rls-venue.sh` (database `csprngtest_app`, shared cluster 5432). Same role name, different database and port — check the **port**, not the role.
+- **`cmd/migrate` cannot apply the chain on this cluster** (every database reports `SQL_ASCII`; the driver refuses `client_encoding != UTF8`). Use the venue lane's own wiring. Do not "fix" cluster encoding as a side quest.
+- Need a _dedicated_ database on the durable cluster? `provision-rls-venue.sh` is the sanctioned path — use it with a unique `CSPRNG_RLS_TEST_ROLE`/`CSPRNG_RLS_TEST_DATABASE`, and clean up after.
+
+Full detail: `docs/house-rules.md` → "Test database venues".
+
 ## Supervisor
 
 The Supervisor only tackles a task when:
