@@ -231,8 +231,14 @@ This ticket's diff touches `apps/core/internal/models/` and
 | 2026-10-04 | **(devops) A REFUSED EXTENSION INSTALL IS WARNING-CLASS (exit 0), loud on stderr AND greppable on stdout — it does not fail the provisioning run** | Consistency with the file's two existing WARNING paths (an unqualified role, a wrongly-owned database), which report and continue, and with the header's own rule that the lane's own refusal is the more informative diagnosis. The concrete reason is that the venue role is created with NO password, so a server whose `pg_hba` demands a credential cannot be reached from here at all — failing the whole run would newly break a venue that provisions correctly today, on a step that is defence in depth for a path (a bare `EXCLUDE` as a venue's first action) that neither the chain nor `EnsureTenantSchema` takes. Failing SILENTLY is what this ticket exists to prevent, so the refusal prints the measured prerequisites (`has_database_privilege(...)` to run), names both committed install sites that cover the reachable paths, and echoes one greppable stdout line (`btree_gist: NOT INSTALLED on <db>`) because `scripts/test.sh` relays stdout and a stderr-only warning is a warning a CI log may never show | Hard-failing (exit 1) on a refused install (rejected: `scripts/test.sh` would then report "VENUE PROVISIONING DID NOT COMPLETE" for a venue whose role and database DO exist, and would newly red the gate on any password-authenticating venue — an outage manufactured by a hardening step); warning only on stderr (rejected: `test.sh` captures and relays stdout, so the CI-facing surface would be silent); silently skipping (rejected: the exact failure this lane was dispatched to close) |
 | 2026-10-04 | **(devops) MEASURED CORRECTION TO THIS TICKET's AC-4 VERIFICATION FRAMING: the chain is not the ONLY self-sufficient install site — `models.ensureTenantExtensions` is too, so the script's coverage is narrower and sharper than "optional hardening"** | The existing AC-4 section concludes "the proof does not need [the script] to [be edited]: the venue … was created by that script, and the chain's own `CREATE EXTENSION` installed it". Measured on a venue provisioned by the UNCHANGED script, `EnsureTenantSchema` ALSO installs it: `tenant.go:434` runs `ensureTenantExtensions` BEFORE `ensureTenantExclusions` at `:437`, so the materialised-tenant path is self-sufficient too. Consequence: the ONLY path that genuinely requires the script is a bare application of the `EXCLUDE` clause as a venue's first action — measured live as `42704 data type uuid has no default operator class for access method "gist"` on an un-extended venue and as success on the same statement on a script-provisioned one. That is a real path (an operator applying the constraint by hand, or a future tool rendering the constraint without the extension step), but it is narrower than "every fresh venue", and the earlier framing would have let a reader believe the chain covers a bare-`ALTER` venue. Nothing in the schema lane's work is affected: its chain statement and its `ensureTenantExtensions` ordering are both correct and both stay | Leaving the earlier framing in place (rejected: it is affirmatively misleading about which paths the script covers, and this lane measured otherwise); claiming the chain statement is now redundant (rejected: the chain runs against ALREADY-provisioned and PRODUCTION databases the script never touches — e.g. `csprng` and `csprngtest_app` each needed their own install, which database-modeling did by hand and recorded); recording the bare-`EXCLUDE` path as a new ticket instead (rejected: it needs no code change anywhere — the script step already closes it, and a ticket would imply outstanding work that does not exist) |
 | 2026-10-04 | **(backend-lead, TKT-188d QA RE-GATE F-1) CORRECTION — the `23P01` branch IS reachable at the DEFAULT isolation level, and its CALL SITE is now covered LIVE. Supersedes the reachability claim AND the "covered by a HERMETIC contract test" phrase in the 2026-10-04 `backend-lead` row above; that row is NOT edited** | The earlier row's claim was scoped to its own scenario and is true there: with BOTH racers going through `ReservePending` they serialise on the provider row, the loser wakes to a committed winner, and the in-transaction overlap re-check refuses before the insert is attempted. It then generalised that to "the branch is not reachable from a default-isolation run", which is **false**, and QA's independent re-gate proved it by a different route: coverage showed `bun_store.go:947.3,948.50 numstmt=2 count=1` against `bun_store.go:956.4,957.1 numstmt=1 count=0`, so `return lost, nil` was reached by NO test — deleting `bun_store.go:948-957` left 6 armed runs, the 22/22 module and `-race` green. **The missing case is the second sanctioned creation path.** `Service.Create` writes through `BunStore.Insert`, which takes NO provider lock and runs NO election — the very finding TKT-188d recorded and this ticket re-characterised in an earlier row. So an occupying row can exist for a provider the reservation's own serialisation never waited on, and an UNCOMMITTED row is invisible to the overlap re-check at ANY isolation level; the insert is then the statement the constraint refuses. `TestBunStoreItest_ReservePendingReportsAThirdPartyRefusalAsOneLostSlot` drives exactly that, ordering the third party's commit strictly after the reservation has parked in the constraint's wait (its own tagged `application_name`, read from `pg_stat_activity`) or returned, so both shapes of PostgreSQL's exclusion check are honoured and neither passes vacuously. **What this does NOT change:** the layering is unchanged (the lock elects and attributes, the constraint refuses the write), the mapping is unchanged (`23P01` → `ErrSlotUnavailable` → the lost-slot OUTCOME), the constraint's shape and `OccupiesSlot()`'s ruling are untouched, and `idempotency_key TEXT UNIQUE` is untouched. **What it corrects:** "covered by a HERMETIC contract test" was accurate about the FUNCTION (`TestLostElectionOutcomeReadsOnlyA23P01AsALostSlot`) and overstated about the CALL SITE, which no hermetic test could reach and no hermetic test reached. The branch-level comment in `slot_exclusion_error_test.go` repeating the same claim is corrected in the same commit, and a hermetic STRUCTURAL pin now guards the wiring on runs where no venue is armed | Reversing this ticket's own rejection of a production `sql.TxOptions` field (rejected: **the rejection STANDS and is not reversed.** The new mechanism needs no seam, no isolation default and no production edit, so the design decision about the store's isolation level remains `database-lead`'s and the ADR lane's — the earlier row was right about what it rejected and wrong only about reachability); `ALTER ROLE … SET default_transaction_isolation` (rejected: already rejected in that row — NEW sessions only, nondeterministic under a pool, and a leaked setting poisons sibling tests in one process); raising the isolation level from a test via a store option (rejected: it would have needed the same production field that row rejected, when a real scenario reaches the branch at the default level anyway); a hermetic fake driver returning a synthetic `23P01` (rejected: it measures the fake's plumbing, and for a branch whose entire content is that a REAL refusal reaches a caller); deleting the branch and letting the sentinel propagate (rejected: still rejected, and now with a live scenario attached that makes the second spelling reachable rather than theoretical); leaving the phrase as written (rejected: it is the sentence a future reader would trust to skip this branch, and it is why F-1 survived) |
+| 2026-10-04 | **(`database-lead`, close) THE FIVE ORPHANED 5432 VENUES ARE DROPPED — five databases and four roles — on the rule "a venue is dropped unless an in-progress ticket still needs it", not on the rule "a ticket named it"** | Every venue that names one of these five (`TKT-191:139`, `:431`, `TKT-193:420`, `TKT-194:210`/`:271`/`:971`, and this ticket's own `tkt213_venue`) belongs to a ticket that is `done` or is closing in this same commit, so the naming is a historical fact rather than a live dependency; two of the five (`csprngtest_tkt193`, `tkt195appdb`) are named by **no ticket at all** and survived only because nobody owned venue lifecycle. The venue docs added at `177fb33e` are why this is a rule rather than a preference: an unowned venue on 5432 is a place an isolation test can be pointed that asserts nothing, and the durable cluster's ledger (26-27 rows) is behind HEAD's chain besides. Disposability was measured rather than assumed — an exact `count(*)` census showed `schema_migrations` was the only table with any row in all five, and no cluster ACL or role membership referenced any of them | Dropping all five on the strength of the inventory list alone (rejected: the list is not evidence of need; the need determination is, and it was done per venue against every tracked reference); keeping them "in case a lane wants one" (rejected: the sanctioned path already exists — `provision-rls-venue.sh` creates a qualified venue in seconds — so retention buys nothing and costs the port-discipline the docs now record); dropping `csprngtest_app` alongside them (rejected: it is the nx gate's own provisioned venue, not an orphan, and the audit verified it intact afterwards); dropping `csprng_app` / `csprng_rls_test` as roleless leftovers too (rejected: outside this audit's brief and with no established owner — recorded as an observation instead); touching the 15432 venue's data (rejected: it is the sanctioned scratch venue and it is disposable by design, but nothing here needed it); recreating any venue to re-run a bar (rejected: `provision-rls-venue.sh` is the only sanctioned creator, and no bar needed re-running) |
 
 ## Verification
+
+### Orphaned-venue audit (close-time addendum, `database-lead`)
+See the "Orphaned-venue audit on the durable cluster (5432)" section above for
+the need determination, the disposability census, the drops and the
+before/after inventory.
 
 Run by `database-modeling` on 2026-10-04. Schema half only — the
 `23P01 → ErrSlotUnavailable` fold in `internal/booking` and the
@@ -802,6 +808,111 @@ constraint this lane measures is the one `internal/models` renders.
 - The dedicated venue `tkt213_venue` (role + database) still exists and is
   empty apart from the applied chain. It was created for this verification
   and can be dropped by whoever owns venue lifecycle.
+  - **DONE 2026-10-04T10:58+08:00 (`database-lead`, venue-lifecycle owner for
+    this close):** dropped, with four other orphaned venues, in the audit
+    recorded below. The schema lane's leftover is gone from the durable
+    cluster.
+
+### Orphaned-venue audit on the durable cluster (5432) — `database-lead`, 2026-10-04T10:57–10:59+08:00
+
+Run by `database-lead` as the venue-lifecycle owner at this ticket's close.
+The trigger is this ticket's own residue plus four venues named in the devops
+lane's post-work baseline (`:516-518`) as pre-existing and not-ours. The rule
+applied, from `AGENTS.md` / `docs/house-rules.md` → "Test database venues"
+(`177fb33e`): **a venue is dropped unless an in-progress ticket still needs
+it**; provisioning is never improvised, so nothing here was created, and the
+dedicated scratch venue on **15432** was not touched (read-only probe
+below).
+
+**Need determination, per venue — a repository-wide search of every tracked
+file, not the inventory list alone:**
+
+| Venue (5432) | Owning ticket | Ticket status at audit time | Still needed? |
+| ------------ | ------------- | --------------------------- | ------------- |
+| `csprngtest_tkt191` (db + role) | TKT-191 `:139`, `:431`; TKT-193 `:420` | `done` / `done` | no |
+| `csprngtest_tkt193` (db + role) | **no ticket references it at all** — only the inventory lists above | — | no |
+| `tkt194_scratch` (db; owner `csprngtest_app`, **no role of its own**) | TKT-194 `:210`, `:271`, `:971` | `done` | no |
+| `tkt195appdb` (db + role `tkt195app`) | **no ticket references it at all**; TKT-195 is `done` and closed on the live dev DB, not on this database | — | no |
+| `tkt213_venue` (db + role) | this ticket's own verification venue, recorded droppable above | `in-progress` → closing | no |
+
+Cross-checked against the in-progress set before dropping anything: the only
+tickets that could plausibly want a venue are TKT-197 (`in-progress`, and its
+own text says it "makes the venue it will run on", §:201) and TKT-196
+(`open`, whose deliverable is the *live dev* venue's role state, not a scratch
+one) — **neither names any of these five**. Every ticket that does name one is
+`done`, so its evidence is already recorded and re-derivable by
+`provision-rls-venue.sh`.
+
+**Disposability measured before each drop, not assumed.** `DROP DATABASE`
+needs no argument here, so the evidence is what each venue *held*: an exact
+`count(*)` over every user table (`\gexec` census, not `reltuples`), plus the
+ledger tail, plus `btree_gist`. In **all five** the only table with any row at
+all was `schema_migrations` — every application table, including
+`tenant_template.bookings`, was empty — and no database ACL on the cluster
+referenced any of the five roles, and no venue role was a member of anything
+(`pg_auth_members`: `member_of = 0`), so the drops could not break another
+role's grants.
+
+| Venue | Ledger (rows; tail) | Tables with rows | Extensions | Role attrs |
+| ----- | ------------------- | ---------------- | ---------- | ---------- |
+| `csprngtest_tkt191` | 26; `…000024-000027` | `schema_migrations` only | `plpgsql` | `NOSUPERUSER NOBYPASSRLS LOGIN` |
+| `csprngtest_tkt193` | 26; `…000024-000027` | `schema_migrations` only | `plpgsql` | `NOSUPERUSER NOBYPASSRLS LOGIN` |
+| `tkt194_scratch` | 27; `…000024-000027` | `schema_migrations` only | `plpgsql` | owner `csprngtest_app` |
+| `tkt195appdb` | 26; `…000024-000027` | `schema_migrations` only | `plpgsql` | `NOSUPERUSER NOBYPASSRLS LOGIN` |
+| `tkt213_venue` | 30; `…000027-000030` | `schema_migrations` only | `plpgsql`, `btree_gist 1.8` | `NOSUPERUSER NOBYPASSRLS LOGIN` |
+
+The four pre-existing venues sit one to three migrations behind HEAD's ledger
+(26-27 rows against `000030`), which is the second, independent reason they
+could not have served as an isolation venue now — a chain-parity assertion
+would refuse them before the RLS policies were ever evaluated.
+
+**Drops, all `rc=0`:**
+
+```
+DROP DATABASE csprngtest_tkt191 / csprngtest_tkt193 / tkt194_scratch / tkt195appdb / tkt213_venue
+DROP ROLE     csprngtest_tkt191 / csprngtest_tkt193 / tkt195app / tkt213_venue
+```
+
+`tkt194_scratch` has no role of its own (its owner was `csprngtest_app`), so
+**five databases and four roles** went, and `csprngtest_app` was left alone —
+dropping it would have taken the nx gate's own venue with it.
+
+**Before → after, provable.** Durable cluster `5432`
+(`postgres://csprng:csprng-dev@localhost:5432/postgres?sslmode=require`):
+
+| | before (10:58:31+08:00) | after (10:58:48+08:00) |
+| - | ------------------------ | ----------------------- |
+| databases (non-template) | `csprng`, `csprngtest`, `csprngtest_app`, `csprngtest_tkt191`, `csprngtest_tkt193`, `postgres`, `temporal`, `temporal_visibility`, `tkt194_scratch`, `tkt195appdb`, `tkt213_venue` (**11**) | the same list minus the five (**6**) |
+| roles (non-`pg_*`) | `csprng`, `csprng_app`, `csprng_rls_test`, `csprngtest_app`, `csprngtest_tkt191`, `csprngtest_tkt193`, `tkt195app`, `tkt213_venue` (**8**) | the same list minus the four (**4**) |
+
+Nothing else moved: `csprng`, `csprngtest`, `csprngtest_app`, `postgres`,
+`temporal`, `temporal_visibility` and their ACLs
+(`csprng_rls_test=CTc/csprng`, `csprngtest_app=CTc/csprng`) are byte-for-byte
+the same as before, and the two roles left that were **not** on the drop list
+(`csprng_app`, `csprng_rls_test`) are reported rather than touched — they are
+outside this audit's brief, `csprng_app` is a live repo role named in the
+devops lane's warning-path evidence, and a role with no database is not
+residue this ticket created.
+
+**The nx gate's venue, verified intact after the drops** (it was never a
+candidate): `csprngtest_app` on 5432 reports ledger **30** rows,
+`btree_gist 1.8`, and **1** `contype='x'` constraint on
+`tenant_template.bookings` — so the gate's second template proof of the
+constraint (recorded at `:776-781`) survives.
+
+**The 15432 venue, untouched:** read-only probe after the drops →
+`current_database = csprngtest`, ledger **30** rows, one table with rows, and
+`pg_database` on that cluster is exactly `csprngtest`, `postgres` — no
+`tkt213_%` or any other lane's residue. No write, no `DROP`, no chain
+application: the `pgtest` pod's `emptyDir` data was not disturbed.
+
+**Could not verify / out of scope.** (a) Whether any *unrecorded* lane is
+mid-run against one of these five right now — determined from tracked
+references and from `pg_stat_activity` (0 connections on all five at the
+moment of the drop), which is the strongest evidence available without asking
+every lane. (b) `csprng_app` and `csprng_rls_test` are roleless leftovers of
+unknown origin; recorded, not dropped, because nothing in the brief or the
+tracked record establishes an owner for them.
 
 ### Handoffs (not mine, recorded not silently dropped)
 
