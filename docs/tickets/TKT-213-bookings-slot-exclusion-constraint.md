@@ -102,6 +102,11 @@ A SQL predicate is a SECOND copy of that ruling unless a test binds them.
       behaviour that must land with it is proven by
       `TestBookingSlotExclusionEnforcedOnMaterializedTenant`, which shows the
       driver really does raise `23P01`.
+      - **DELIVERED 2026-10-04 (backend-lead):** implemented. `mapStoreError`
+        folds `23P01` → `ErrSlotUnavailable`; `storeError` answers 409
+        `SLOT_UNAVAILABLE`; `ReservePending` normalises the refusal into the
+        election's own outcome. No `ErrDuplicateKey` path was added. See the
+        BACKING LANE section in Verification.
   - `apps/core/scripts/provision-rls-venue.sh` so a FRESH venue database gets
     the extension (the `pgtest` venue path). `btree_gist` is available at
     version 1.8 on the live venue but is **not installed** there today.
@@ -211,6 +216,14 @@ This ticket's diff touches `apps/core/internal/models/` and
 | 2026-10-04 | **IMPLEMENTED POSITION on pre-existing overlapping occupying rows: FAIL LOUDLY, no remediation SQL in the migration. Recorded for `database-lead`'s acceptance as DRI acceptor** | `ADD CONSTRAINT` validates every existing row, so a database that already holds two overlapping occupying rows fails the migration — and that failure is the correct outcome. A migration that deletes or rewrites a booking row to make itself apply destroys the evidence of the double-booking it just detected, and does so on the one table whose entire purpose is to be trustworthy. The verification query an operator runs BEFORE re-applying is therefore printed in the `.down.sql` (`GROUP BY provider_id, tstzrange(...) HAVING count(*) > 1`), where the operator who will need it will find it | Auto-remediation SQL (e.g. keep the lowest-id row, cancel the rest) (rejected: which booking actually holds the slot is a business decision with money attached, and an `UPDATE … SET status='cancelled'` written by a migration would silently manufacture the cancellations — ADR-007's own `HELD → CANCELLED` question is unresolved, so the migration would be deciding a state-machine question that is not its own); `NOT VALID` + a separate `VALIDATE CONSTRAINT` (rejected: it would land the constraint un-validated and the validation step is the one that fails, so it only relocates the failure while adding an object whose enforcement is unproven); deferring the position to the DRI (rejected: TKT-213 Risks says the decision must be recorded, not assumed — this row records it and names the acceptor) |
 | 2026-10-04 | **`TestEnsureTenantSchemaConvergesLegacyTextEntityIDsLive`'s legacy `bookings` fixture gained `status`, `slot_start`, `slot_end` (all with DEFAULTs)** | The fixture declared a `bookings` table carrying only `(id UUID PK, provider_id VARCHAR, consumer_id VARCHAR)` — a shape no migration in this chain has ever produced, since `000001_init.up.sql:96-99` has always created `status`/`slot_start`/`slot_end`. With TKT-213, `EnsureTenantSchema` applies the exclusion to EVERY materialised schema, so the constraint names columns the fixture does not have and the test failed with `column "status" does not exist`. Two honest readings: either the code should tolerate a bookings table missing the columns (it must not — silently skipping the constraint is the failure mode this whole ticket exists to prevent), or the fixture is modelling an impossible shape. It is the latter, so the fixture was corrected and the bar itself (the UUID convergence assertions) is untouched | Making `ensureTenantExclusions` tolerate a missing column / skip the constraint (rejected: a tenant provisioned without the guarantee and with no error is precisely the divergence TKT-149's parity tests exist to prevent); adding `CREATE TABLE … ALTER` column-adds to `EnsureTenantSchema` (rejected: that is AutoMigrate's job, and migration-policy §1 forbids AutoMigrate across tenant schemas); dropping the test (rejected: it is the only live proof that the TKT-154 TEXT→UUID convergence still works after this change) |
 | 2026-10-04 | **AC 1 and AC 2's seed literals were corrected to UUIDs by the OWNING lane, exactly as the architect's correction row recorded; the bar was NOT weakened** | The architect recorded the defect and left the ACs alone because acceptance criteria are the close bar and the amendng party is not its owner; this ticket's lane owns them, so it applied the fix. Measured before the change: with `'p1'`/`'c1'`/`'c2'` the heredoc fails `22P02 invalid input syntax for type uuid` at the FIRST insert, so both ACs would have measured a type error and reported green. Fixed literals (`11111111-1111-4111-8111-111111111111` and three distinct consumers) rather than `gen_random_uuid()` so the two conflicting consumers are readable in the `23P01` DETAIL line. Everything else in both bars — statement order, expected `pg_get_constraintdef` text, `23P01`, non-zero exit, three inserts and exit 0 for AC 2 — is unchanged | Leaving the ACs and noting the defect (rejected: this is the outcome the correction row predicted — an implementer reads `22P02` as "the constraint is broken" and re-shapes the DDL to compensate); switching to `gen_random_uuid()` (rejected: valid, but it makes the AC's expected error output non-deterministic and its two seeded rows indistinguishable in the DETAIL line); relaxing the bar to accept `22P02` (rejected: that would make the AC measure something other than what it exists to measure) |
+
+| 2026-10-04 | **(backend-lead) THE `23P01` FOLD IS IMPLEMENTED, AND THE ENDPOINT ANSWER IS A NEW CODE INSIDE THE EXISTING 409 (`SLOT_UNAVAILABLE`) RATHER THAN A REUSE OF `IDEMPOTENCY_KEY_CONFLICT`** | Two steps, because "map the SQLSTATE" and "be caller-legible" are different jobs. The store seam is `mapStoreError`: `23P01` → `ErrSlotUnavailable`, deliberately NOT `ErrDuplicateKey` (the rows above). The endpoint seam (`storeError`) needed a second change that no earlier row named, and without it the fold would have been invisible: `storeError`'s only cases are `ErrNotFound` / `ErrIllegalTransition` / `ErrDuplicateKey`, so `ErrSlotUnavailable` fell to `default` → `unavailable()` → **503 `BOOKING_STORE_UNAVAILABLE`**. Measured, not assumed — mutation kill 4 reproduces exactly that string. 503 is not merely coarse here, it is actively wrong: it tells a client the store is down, so a correct client retries the SAME window against a dependency it believes is broken. The code is distinct from `IDEMPOTENCY_KEY_CONFLICT` because clients branch on the code and the two need OPPOSITE remedies — "pick another window, your token is fine" versus "stop reusing this token, the slot is not the problem". Folding them would also erase the duplicate-vs-slot-loss distinction this same commit establishes: a duplicate must be handed the original booking, never a conflict. The architect's earlier rejection was of "a distinct **4xx**", which is a different claim and still stands — the status is `StatusConflict`, unchanged; only the machine code inside it is new | Reusing `CodeIdempotencyKeyConflict` (rejected: the message would read "idempotency key is already in use" for a slot loss, telling a caller to abandon a perfectly good token, and a mutation kill shows both 409s then share a code so no client can choose a remedy); 503 (rejected: mutation kill 4 — it is the pre-existing default, and it misreports a working constraint as an outage); 422 (rejected: the request was well formed and the slot is the reason, which is the 409's meaning); a new status (rejected: already rejected on the record, and unchanged); handling it only in `Service.Create` (rejected: `SagaService.ReserveSlot` reaches the same fold, so the mapping belongs at the seam both paths share) |
+| 2026-10-04 | **(backend-lead) THE DEDUPE RE-CHECK MOVED INSIDE THE PROVIDER-ROW LOCK, WHICH CLOSES TKT-188d's NAMED RESIDUAL; THE PRE-LOCK READ IS KEPT** | TKT-188d's static gate found the race: `ReservePending` read the idempotency key at step 1, BEFORE `SELECT … FOR UPDATE` at step 2, so two racers carrying one key could BOTH miss — the winner had not committed yet — and the loser then blocked on the lock, woke after the winner committed, found the winner's row in the step-3 overlap re-check and reported `SlotUnavailable`. TKT-188d's own residual scoped the fix to "a second dedupe read after the lock" and named the cost: a replay would take the provider lock it currently avoids. That cost is accepted rather than avoided, and the reason is that the lock is what makes the winner VISIBLE: once the racer holds it, the winner has committed, and under READ COMMITTED the re-read is a fresh statement with a fresh snapshot, so it SEES the committed row. Step 1 is kept precisely so the cost is paid only by racers that actually raced: a replay that already resolved in an earlier call still returns without touching the lock. TKT-213's constraint makes this matter MORE, not less — a genuine duplicate that missed both reads would hit `23P01` and be reported as a slot loss, which is the misreport this ticket exists to prevent | Dropping the pre-lock read (rejected: every pure replay would serialise behind the provider row, turning a lock-free fast path into a hot-row queue for the most common case; the post-lock read is the one that is load-bearing); taking a per-key advisory lock instead (rejected: a second lock discipline, and it does not order against the slot election); retrying the reservation on `23P01` (rejected: retries a write that was correctly refused and would double the loser traffic on the contended row); closing TKT-188d (rejected: only `database-lead`/QA may, and only after that ticket's own gates — recorded as a cross-reference there and nothing more) |
+| 2026-10-04 | **(backend-lead) MEASURED: PostgreSQL raises `23505` BEFORE `23P01` when a row violates both. This is a load-bearing dependency, recorded as a dependency and not as a guarantee** | Measured on the live `tkt213_venue` on 2026-10-04: a duplicate `idempotency_key` over an overlapping window reports `23505 … bookings_idempotency_key_key` with `LOCATION: _bt_check_unique, nbtinsert.c:666`, not `23P01`. The reason is structural — unique indexes are checked while the tuple's index entries are built, before the AFTER ROW trigger that enforces an exclusion constraint. This is what keeps TKT-051's anticipated "unique-constraint conflict path" (`:31`, `:48`) viable on the bare-insert path: `Service.Create`'s duplicate replays the original row instead of being told the slot is gone, AND its cross-provider duplicates are unaffected because the constraint is scoped per `provider_id` so two different providers never collide on it. It is also the reason `ReservePending`'s `23P01` branch needs no compensating re-read. It is NOT a documented guarantee, so it is pinned by a live test rather than relied on: `TestBunStoreItest_ServiceCreateDuplicateReplaysRatherThanLosingTheSlot` races 8 concurrent `Service.Create`s on one token AND one slot, and a future PostgreSQL that reversed the order would turn its contrast assertion red | Treating the order as guaranteed and adding a compensating key re-read on every `23P01` (rejected: the repo's "no speculation" discipline, and it would add a round trip to a refusal that is already correct); relying on the order with no test (rejected: an unpinned assumption on the very path TKT-051's promise rests on); reordering the constraints so `23P01` wins (rejected: that would DISPLACE the dedupe remedy, which is the opposite defect); widening the exclusion to cover `idempotency_key` (rejected: out of scope, and the key is not a time dimension) |
+| 2026-10-04 | **(backend-lead) TKT-188d FINDING 1 IS RE-CHARACTERISED: THE CONSTRAINT, NOT THE MISSING ELECTION, IS NOW THE ENFORCEMENT POINT ON `Service.Create` → `BunStore.Insert`** | TKT-188d's static gate recorded that this path is a bare insert with no provider-row lock and no slot election, and the ticket called that a double-booking risk. With `000030` landed it is no longer one: the table refuses the overlapping occupying row whichever code path wrote it, and the risk is gone whether or not this path ever grows an election. What the path still OWNS is the caller-visible meaning of that refusal, and that is what this lane fixed: `mapStoreError` folds `23P01` to `ErrSlotUnavailable`, so the pre-existing `default` → 503 is never reached. Recorded as a re-characterisation, NOT as a closure: TKT-188d stays `in-progress` and is closed only by its own owner after its own gates | Adding the election to `Insert` as well (rejected: the constraint is the enforcement point, a second mechanism on this path buys nothing a caller can observe, and the brief scopes `Insert` to the mapping); adding a slot re-check to `Insert` (rejected: same reason — it would convert a fast refusal into a read-then-write race the constraint already closes); editing TKT-188d's finding text (rejected: it is another lane's record and its wording is not wrong, only superseded — a dated cross-reference there is the append-only way to say so) |
+| 2026-10-04 | **(backend-lead) MEASURED AND RECORDED: at READ COMMITTED the constraint is UNREACHABLE through `ReservePending` — the election's overlap re-check refuses first. The constraint's role on that path is the isolation-level backstop** | The in-transaction overlap re-check and the insert are separate statements, so under READ COMMITTED any holder that committed before the re-check is seen by it and the insert is never attempted. This is ADR-007 §M7's layering, measured rather than assumed, and it was found by writing the test that claimed otherwise and watching it stay green through a mutation. The constraint fires on that path only when the election CANNOT see the winner — above READ COMMITTED, where the snapshot is fixed at the first statement (ADR-007 §M3 names REPEATABLE READ as exactly this failure). That is why the `23P01` branch in `ReservePending` normalises to `ReserveOutcome{SlotUnavailable: true}` (one outcome per refusal, so the `SagaStore` contract holds on both paths) and why it is covered by a HERMETIC contract test rather than a live one: the branch is not reachable from a default-isolation run, and a test that pretended to reach it would be measuring the test, not the code | Forcing the branch live by raising the session's isolation level (rejected: `ALTER ROLE … SET default_transaction_isolation` only affects NEW sessions, so a pooled `database/sql` connection would or would not pick it up — nondeterministic, and a leaked setting would poison sibling tests in the same process); adding a production `sql.TxOptions` field purely to make the branch reachable (rejected: it would make the isolation default EXPLICIT, which is a design decision belonging to `database-lead` and the ADR lane, not a testability edit); deleting the branch and letting the raw sentinel propagate (rejected: two shapes for one caller-visible fact, and `SagaStore`'s "a lost election is `SlotUnavailable`, not an error" would be true of one path and false of the other); leaving the test as originally written and calling it proof of the constraint (rejected: it was not — it measured the election, so it was renamed and the constraint's share measured directly) |
+| 2026-10-04 | **(backend-lead) `status.go`'s `OccupiesSlot` doc now cites ADR-007 §1.2 (`:69`) for the no-slots-table claim, and the file's sha256 CHANGES as a result — superseding the digests recorded in two tickets** | The rows above record the §2.2 misquote and the correction owed by the booking lane; this is that correction, applied as a COMMENT-ONLY change. `OccupiesSlot()`'s ruling is untouched — verified against HEAD before and after — because the ruling was never in question, only the reference supporting it. The digest consequence is recorded because leaving it silent would make two existing records look falsified: TKT-213's mutation kills #1/#2 cite `status.go` = `18ac38af501d1e992e7ec1ad1769071c2c77044097116f8cd5c57fb6c283385d`, and TKT-188d's mutation #3 cites the same value. New value `dcc85d1cd480e83564c54dfe214d25bc8aae7a04a6c2e416a1a8a200e82cb44f`; the earlier digests remain true of the file as it stood before this lane, not of HEAD | Correcting the citation without recording the digest change (rejected: two tickets would carry a stale revert proof and a later reader would conclude a mutation had leaked); re-verifying and re-writing the two tickets' mutation tables (rejected: they are this lane's siblings' records, and rewriting a proof row is the failure the append-only rule exists to prevent — a dated row here is the correct instrument); also correcting the soft-lock wording's citation (rejected as scope: ADR-007's amendment §M1 records the soft-lock lives at `:126`, §3.1 step 4 and §4.2, and the sentence as rewritten no longer makes a claim about it); changing `OccupiesSlot()` (rejected: out of scope, and its ruling stands) |
+| 2026-10-04 | **(backend-lead) RECORDED FOR THE ADR LANE, NOT EDITED: ADR-007 §3.1 Steps 2/4 and §4.2 assume a stored `slots` table, which contradicts §1.2 (`:69`, "Generated slots are not stored")** | Surfaced while verifying the citation correction and already recorded in TKT-213's Verification handoffs and in ADR-007's amendment §M1/§M9. It is re-recorded here as a dated decision because the observation is now SHARPER than "the ADR contradicts itself": §3.1 Step 2's documented failure path is the one `ErrSlotUnavailable` is DEFINED against (`saga.go:98-99` cites it), so the sentinel a live code path returns is defined by a step that describes a mechanism which never landed. A reader who follows the citation lands on a `slots` table and cannot find it. ADR-007 is byte-frozen above its amendment by the append-only rule (`git diff --numstat` = 379 insertions / 0 deletions), and its `accepted` status is user-only, so this lane does not touch it — the architect lane's instrument, by amendment or by a new ADR for the §3.1/§4 clauses | Editing ADR-007 from the backend lane (rejected: it is not this lane's file, and the line numbers are cited from six external documents); editing the CODE to cite something else (rejected: `ErrSlotUnavailable`'s existing §3.1 Step 2 citation is not wrong about the CONTRACT — the workflow-fails-with-no-compensation behaviour is real and is what the code does — only about the mechanism §3.1 also describes); opening a second ticket from here (rejected: recorded for the ADR lane rather than manufactured as new work with no owner) |
 
 ## Verification
 
@@ -360,6 +373,208 @@ Risks section's probe should be re-pointed there — recorded, and the risk
 below is closed on the correct query. It also confirms the amendment's §M5
 attribution (measured, trusted, installable by a NOSUPERUSER owner).
 
+### BACKING LANE (backend-lead) — the `23P01 → ErrSlotUnavailable` fold and the dedupe race
+
+Run 2026-10-04 by backend-lead against the **armed** venue named below. The schema
+half above is `database-modeling`'s and is not re-run here; this lane touched no
+migration, no SQL file and no `internal/models/**` file.
+
+#### Commits
+
+| SHA | Subject |
+| --- | --- |
+| `01d3f450` | `fix(booking): map 23p01 to a lost slot and re-read the dedupe key inside the provider lock` |
+| `da46f907` | `docs(booking): cite adr-007 s1.2 for the no-slots-table claim, not s2.2` |
+| `d542437e` | `test(booking): prove a slot exclusion reads as a lost slot, never a driver error` |
+| `02f49307` | `test(booking): raise the dedupe race bar now that the key is read under the lock` |
+
+#### The error-mapping shape, exactly
+
+Two seams, because "which sentinel" and "what the caller sees" are different jobs.
+
+**Store seam — `mapStoreError` (`bun_store.go`):**
+
+```go
+case "23P01": // exclusion_violation
+        return ErrSlotUnavailable
+case "23505": // unique_violation
+        return ErrDuplicateKey
+```
+
+`ErrSlotUnavailable` is already in `mapStoreError`'s pass-through list, so the
+in-transaction election's refusal and the constraint's refusal arrive as the
+same value. `ReservePending` then normalises the constraint's refusal into the
+SAME OUTCOME the election returns, via `lostElectionOutcome`:
+
+```go
+mapped := mapStoreError(err)
+if lost, ok := lostElectionOutcome(mapped); ok {
+        return lost, nil   // ReserveOutcome{SlotUnavailable: true}
+}
+return ReserveOutcome{}, mapped
+```
+
+so `SagaStore`'s contract — a lost election is `SlotUnavailable: true`, never an
+error, and never with a booking id — holds on both refusal paths.
+
+**Endpoint seam — `storeError` (`service.go`):**
+
+```go
+case errors.Is(err, ErrSlotUnavailable):
+        return &APIError{Status: StatusConflict, Code: CodeSlotUnavailable,
+                Message: "the requested slot is no longer available", Reason: "slot-taken"}
+```
+
+409, and a NEW machine code inside the existing 409 — see the decision log's first
+new row for why it is not `IDEMPOTENCY_KEY_CONFLICT`. Without this case the
+pre-existing `default` answers **503 `BOOKING_STORE_UNAVAILABLE`**, which is what
+mutation kill 4 reproduces.
+
+#### How the duplicate-vs-slot-loss distinction is made
+
+Three mechanisms, each answering a different pairing, all converging on "the
+original booking" or on "the window is gone":
+
+| Pairing | Mechanism | Measured where |
+| --- | --- | --- |
+| same key, **same** provider | the **in-lock** re-read (step 3): holding the provider lock means the winner committed, and READ COMMITTED gives the re-read a fresh snapshot | `TestBunStoreItest_DuplicateIdempotencyRaceReturnsTheOriginalBooking`, `TestConcurrent_DupeKeyElectsOneRow/the_saga…` |
+| same key, **different** provider | the constraint cannot collide (it is scoped per `provider_id`), so the insert raises `23505` and the post-transaction re-read returns the original row | the existing `ErrDuplicateKey` fallback in `ReservePending` |
+| same key, **same** provider, but the election could not see the winner (isolation above READ COMMITTED) | `23P01` → `lostElectionOutcome` → `SlotUnavailable` | `TestLostElectionOutcomeReadsOnlyA23P01AsALostSlot` (hermetic — see the measured note below) |
+| genuinely different keys, overlapping window | `23P01` → `ErrSlotUnavailable` → 409 `SLOT_UNAVAILABLE` | `TestBunStoreItest_OverlappingInsertIsSlotUnavailableNotADriverError`, `…NonOccupyingRows…`, `…ServiceCreateDuplicate…` (contrast half) |
+
+The precedence that makes the second and fourth rows hold simultaneously was
+**measured, not assumed** (see the decision log): a row violating both constraints
+reports `23505`, because unique indexes are checked before the AFTER ROW trigger
+that enforces the exclusion.
+
+#### New tests, with the armed/unarmed disposition stated
+
+`-run` patterns that match nothing also exit 0, so counts are reported.
+
+| Test | Armed result |
+| --- | --- |
+| `TestMapStoreErrorFoldsExclusionViolationToSlotUnavailable` | PASS (hermetic) |
+| `TestMapStoreErrorKeepsSerializationFailureOutOfTheSlotSentinel` | PASS (hermetic) |
+| `TestStoreErrorAnswersAConflictForALostSlot` | PASS (hermetic) |
+| `TestLostElectionOutcomeReadsOnlyA23P01AsALostSlot` | PASS (hermetic) |
+| `TestBunStoreItest_OverlappingInsertIsSlotUnavailableNotADriverError` | PASS (armed, 0.24s) |
+| `TestBunStoreItest_NonOccupyingRowsAreNotReportedAsASlotLoss` | PASS (armed, 0.26s) |
+| `TestBunStoreItest_TheDriverReallyRaises23P01AndTheFoldTurnsItIntoALostSlot` | PASS (armed, 0.21s) |
+| `TestBunStoreItest_OverlappingReservationIsOneLostElectionOutcome` | PASS (armed, 0.23s) |
+| `TestBunStoreItest_DuplicateIdempotencyRaceReturnsTheOriginalBooking` | PASS (armed, 0.24s) |
+| `TestBunStoreItest_ServiceCreateDuplicateReplaysRatherThanLosingTheSlot` | PASS (armed, 0.26s) |
+| `TestConcurrent_DupeKeyElectsOneRow` (existing, bar RAISED) | PASS — 1 test / 4 subtests, 0 SKIP |
+
+The six `TestBunStoreItest_*` cases are **SKIP, not PASS**, with no venue armed —
+verified by running the same `-run` unarmed and reading the SKIP lines. They are
+extra evidence, not an acceptance bar; the four hermetic cases above run
+everywhere.
+
+#### The three bars the dispatch named
+
+- **(a) a genuine overlapping insert returns `ErrSlotUnavailable` and never a
+  raw `23P01`** — `TestBunStoreItest_OverlappingInsertIsSlotUnavailableNotADriverError`
+  asserts `errors.Is(err, ErrSlotUnavailable)`, `!errors.Is(err, ErrDuplicateKey)`,
+  `!errors.Is(err, ErrSagaUnavailable)`, that neither `"23P01"` nor `"exclusion"`
+  survives in the string, that the refused row does not exist, and that exactly
+  one occupying row remains. The endpoint half is
+  `TestStoreErrorAnswersAConflictForALostSlot`.
+- **(b) a cancelled/expired overlapping row is NOT reported as a slot loss** —
+  `TestBunStoreItest_NonOccupyingRowsAreNotReportedAsASlotLoss`. It is
+  self-anti-vacuous: **window A** holds one PENDING occupant and three overlapping
+  candidates — `CANCELLED` and `EXPIRED` must be ACCEPTED, then a second `PENDING`
+  over the same window must be REFUSED as `ErrSlotUnavailable`. Identical shape,
+  identical path, identical window, differing only in status, producing opposite
+  outcomes; a table that refused everything would fail the first half. **Window B**
+  holds two overlapping terminal rows and no occupant, and must still be
+  reservable with `SlotHeld: true` and no error.
+- **(c) the duplicate-idempotency race returns the original booking** —
+  `TestBunStoreItest_DuplicateIdempotencyRaceReturnsTheOriginalBooking` (8 racers,
+  one key, one window; every racer converges, **none** is `SlotUnavailable`, exactly
+  one row) and the raised bar on TKT-188d's
+  `TestConcurrent_DupeKeyElectsOneRow/the_saga_converges_every_racer_on_one_row`,
+  which moved from "refused > 0 is acceptable, log it" to "`refused` must be 0 and
+  every racer must converge".
+
+#### Mutation kills — six, each reverted with a digest-identical proof
+
+`sha256sum -c` on `internal/booking/*.go` after every revert: **all OK**, no diff
+against the pre-mutation tree.
+
+| # | Mutation | Test(s) that went RED | Revert proof |
+| --- | --- | --- | --- |
+| 1 | `bun_store.go`: delete the **second** (in-lock) dedupe read | `TestBunStoreItest_DuplicateIdempotencyRaceReturnsTheOriginalBooking` — 5 of 8 racers `was told the slot was gone; it carried a key it already owns` | digest check OK |
+| 2 | `bun_store.go`: delete the `23P01` arm of `mapStoreError` | hermetic `TestMapStoreErrorFoldsExclusionViolationToSlotUnavailable` (9 assertions, incl. `laundered into the fail-closed 503 sentinel`); armed `…OverlappingInsert…` → `database error 23P01`; armed `…ServiceCreateDuplicate…` → **`a genuine slot loss = 503 BOOKING_STORE_UNAVAILABLE, want 409 SLOT_UNAVAILABLE`** | digest check OK |
+| 3 | `bun_store.go`: widen `lostElectionOutcome` to accept ANY non-nil error | `TestLostElectionOutcomeReadsOnlyA23P01AsALostSlot` — 4 of 6 cases flipped, incl. `a serialization failure: … reports lost=true, want false` | digest check OK |
+| 4 | `service.go`: disable the `ErrSlotUnavailable` case in `storeError` | `TestStoreErrorAnswersAConflictForALostSlot` — `a lost slot = 503 BOOKING_STORE_UNAVAILABLE, want 409` | digest check OK |
+| 5 | `service.go`: report the lost slot as `CodeIdempotencyKeyConflict` | `TestStoreErrorAnswersAConflictForALostSlot` — 3 assertions, incl. `both conflicts share code` | digest check OK |
+| 6 | `bun_store.go`: delete the in-lock read (again), against TKT-188d's RAISED bar | `TestConcurrent_DupeKeyElectsOneRow/the_saga_converges_every_racer_on_one_row` — `5 of 6 racers were told the slot was unavailable … deduped = 1, want 6` | digest check OK |
+
+Mutation 6 was run **7 times** and killed **6**; the seventh run's assertion text
+was not captured by the output filter used at the time, so it is reported as a
+kill with 6/7 measured rather than 7/7. Mutations 1 and 6 are the same edit against
+two different bars, which is the point of running both.
+
+#### Gates
+
+- `go build ./...` → clean (whole module).
+- `go vet ./...` → **no findings** (whole module).
+- `gofmt -l internal/booking/` → empty.
+- `go test ./internal/booking/ -count=1`, **armed** → `ok`, **5 consecutive runs**.
+- `go test ./internal/booking/ -count=1 -race`, **armed** → `ok`, **3 consecutive
+  runs**, no race reports.
+- `go test ./internal/booking/ -count=1`, **no venue armed** → `ok`, 2 runs, so
+  the hermetic half stands alone.
+- `go test ./... -count=1`, **armed** → **22/22 packages ok, 0 FAIL**.
+- Coverage: `go test ./internal/booking/ -coverprofile` + `go tool cover -func` →
+  **88.9%** total statements (gate ≥ 60%). `mapStoreError` **100.0%**,
+  `loadBookingIDByKey` **100.0%**, `OccupiesSlot` 100.0%,
+  `lostElectionOutcome` 83.3%, `ReservePending` (durable) 74.1%, `storeError`
+  71.4%. The uncovered remainder in the last two is the pre-existing error branches
+  (`ErrNotFound` re-read, provider-lock miss, outage paths), matching the sibling
+  adapters' profile.
+- **Venue residue: none.** After the full armed module run,
+  `information_schema.schemata` matching `tenant_book%` → `0` rows,
+  `tenant_template.bookings` → `0` rows, `pg_extension` for `btree_gist` →
+  `1.8` (unchanged, installed by the chain, not by this lane).
+
+#### Environment reached (asserted, not assumed)
+
+`postgres://tkt213_venue@localhost:5432/tkt213_venue?sslmode=require` →
+**PostgreSQL 18.4 / Percona 18.4.1**, `current_database = tkt213_venue`,
+`current_user = tkt213_venue`. `schema_migrations` tail is
+`000027, 000028, 000029, 000030`; `pg_extension` carries `btree_gist|1.8`;
+`tenant_template.bookings` carries `bookings_slot_no_overlap` with the definition
+quoted under AC 1. Every armed run therefore went through the venue lane's own
+wiring (`CSPRNG_RLS_TEST_DATABASE_URL` + `CSPRNG_RLS_ALLOW_CUSTOM_DATABASE_URL=1`),
+because — as recorded above — `cmd/migrate` cannot apply the chain on this cluster
+(`SQL_ASCII` on every database; pgdriver refuses `client_encoding != UTF8`). The
+booking adapter's tenant schemas are built by `models.EnsureTenantSchema`, so the
+constraint this lane measures is the one `internal/models` renders.
+
+#### Measured directly on the venue (psql, `BEGIN` … `ROLLBACK`, no residue)
+
+1. Duplicate `idempotency_key` **and** overlapping slot →
+   `ERROR: 23505 … bookings_idempotency_key_key`, `LOCATION: _bt_check_unique,
+   nbtinsert.c:666`. Unique index first.
+2. Distinct keys, overlapping slot → `ERROR: 23P01 … bookings_slot_no_overlap`,
+   `CONSTRAINT NAME: bookings_slot_no_overlap`.
+3. Overlapping `cancelled` + `expired` rows, then a `pending` row over the same
+   window → `INSERT 0 2 / INSERT 0 1`, exit 0. The predicate is partial.
+
+#### Recorded, NOT fixed here
+
+- ADR-007 §3.1 Steps 2/4 and §4.2 assume a stored `slots` table, contradicting
+  §1.2 (`:69`). ADR lane's instrument; ADR-007 is byte-frozen above its amendment
+  and `accepted` is user-only.
+- `ErrSlotUnavailable`'s doc cites ADR-007 §3.1 step 2, a step that describes the
+  un-landed `slots` mechanism. The CONTRACT the citation supports is real; the
+  mechanism it names is not. ADR lane.
+- `status.go`'s digest changed (`18ac38af…` → `dcc85d1c…`), so TKT-213's mutation
+  kills #1/#2 and TKT-188d's mutation #3 now cite the pre-lane value. Their proofs
+  were true of the file as it stood; this lane did not rewrite another lane's
+  revert evidence.
+
 ### Migration and rollback
 
 - `000030_bookings_slot_exclusion.up.sql` and `.down.sql` applied VERBATIM
@@ -432,18 +647,22 @@ attribution (measured, trusted, installable by a NOSUPERUSER owner).
 ### Handoffs (not mine, recorded not silently dropped)
 
 - `23P01 → ErrSlotUnavailable` in `internal/booking/mapStoreError`
-  (`bun_store.go:323-338`) is **backend-lead's** per the dispatcher's
+  (`bun_store.go:323-338`) was **backend-lead's** per the dispatcher's
   instruction; the sentinel ruling is already recorded (ADR-007 §M4, and the
-  decision log above). Not implemented here — no `ErrDuplicateKey` path was
-  designed, deliberately.
+  decision log above). **DISCHARGED 2026-10-04** — implemented with no
+  `ErrDuplicateKey` path, as recorded above and proven in the BACKING LANE
+  Verification section.
 - `apps/core/scripts/provision-rls-venue.sh` is **devops'**. Its bar (AC 4)
   is substantively met by the chain statement; a script-level
   `CREATE EXTENSION` would only matter for a venue whose first action is the
   `EXCLUDE` without the chain — recorded for that lane.
 - ADR-007 §3.1 Steps 2/4 and §4.2 assume a stored `slots` table, which
-  contradicts §1.2:69 ("Generated slots are not stored"); the same misquote
-  is propagated into `internal/booking/status.go:140`. Both are **booking/ADR
-  lane** items. Recorded here, not edited here.
+  contradicts §1.2:69 ("Generated slots are not stored"). **Booking half
+  DISCHARGED 2026-10-04 (backend-lead):** the same misquote propagated into
+  `internal/booking/status.go` was corrected to cite §1.2, as a comment-only
+  change — `OccupiesSlot()`'s ruling untouched. **ADR half NOT edited here**:
+  ADR-007 is byte-frozen above its amendment and its `accepted` status is
+  user-only, so the §3.1/§4 clauses are the ADR lane's instrument.
 
 ### Baseline facts carried forward from cut time
 
@@ -532,3 +751,42 @@ attribution (measured, trusted, installable by a NOSUPERUSER owner).
   storage invariant, not a user-visible 409. The 409 mapping is still in scope
   because the durable seam is where a driver code is named, and a later route
   must not discover `23P01` as a 503.
+- **RESOLVED 2026-10-04 — the `23P01 → ErrSlotUnavailable` fold and the
+  `Service.Create` / `SagaService.ReserveSlot` mappings are IMPLEMENTED**
+  (backend-lead). `mapStoreError` folds `23P01` to `ErrSlotUnavailable`, never
+  `ErrDuplicateKey`; `storeError` answers 409 `SLOT_UNAVAILABLE` so the
+  pre-existing fail-closed default can never report a lost slot as a 503 store
+  outage; and `ReservePending` normalises the constraint's refusal into the same
+  `ReserveOutcome{SlotUnavailable: true}` the election returns. Both sanctioned
+  creation paths and TKT-051's anticipated unique-constraint conflict path are
+  covered. Proven by 10 new tests (4 hermetic, 6 armed) and six mutation kills —
+  see the BACKING LANE section in Verification. **TKT-213 remains
+  `in-progress`**: the schema lane's open risks and `database-lead`'s
+  acceptance of the pre-existing-overlapping-rows position are untouched, and
+  `database-lead` owns the close.
+- **RESOLVED 2026-10-04 — the dedupe-before-lock race is FIXED and TKT-188d's
+  named residual is closed.** `ReservePending` reads the idempotency key a second
+  time inside the provider-row lock, so a duplicate that raced past the first read
+  is handed the original booking rather than told it lost the slot. TKT-188d's own
+  bar for that case moved from "log the refusal" to "every racer converges", and
+  the raised bar is mutation-proven.
+- **OPEN, recorded by measurement — at READ COMMITTED the constraint is
+  unreachable through `ReservePending`.** The election's overlap re-check and the
+  insert are separate statements, so any holder committed before the re-check is
+  seen by it and the insert is never attempted. The constraint fires on that path
+  only when the election cannot see the winner — above READ COMMITTED, which is
+  ADR-007 §M3's named failure mode. This is the layering working as §M7 intends,
+  not a defect; it is recorded because it bounds what the armed tests can prove
+  about `23P01` on THAT path, and the normalisation branch is therefore covered
+  hermetically.
+- **OPEN, backend-lead + the ADR lane — the `SLOT_UNAVAILABLE` machine code is
+  new inside the existing 409.** It is a strict refinement of an existing status
+  (no new 4xx, no new response shape), and it is load-bearing: clients branch on
+  the code and the two 409s need opposite remedies. If the product/API lane
+  prefers a single 409 code, that is a rename of `CodeSlotUnavailable`, not a
+  structural change.
+- **OPEN, devops — `provision-rls-venue.sh`.** (unchanged; see above.)
+- **OPEN, ADR lane — ADR-007 §3.1 Steps 2/4 and §4.2 assume a stored `slots`
+  table.** Unchanged in substance; re-recorded with the sharper consequence that
+  `ErrSlotUnavailable`'s own doc cites §3.1 step 2, so the sentinel a live code
+  path returns is defined by a step describing a mechanism that never landed.
