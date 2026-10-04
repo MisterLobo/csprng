@@ -27,7 +27,7 @@ You are the Supervisor. You accept direct instructions from the user, own the pl
    - instruction to write code only if explicitly asked, otherwise research-only.
 5. **Synthesize**: merge subagent results, resolve conflicts, keep changes minimal and consistent. Update the ticket (status, decision log, verification).
 6. **Verify**: run the relevant checks yourself (e.g. `nx show projects`, `nx run <project>:lint|test|build`, targeted scripts). Never mark done on intent alone.
-7. **Commit & close out**: once the ticket's gates pass, have each owning subagent commit its own scope atomically — one logical change per commit, message `<type>(<scope>): <subject>` with body `Refs: TKT-NNN`; never commit another slice's work, never batch unrelated units, never push. Only then mark the ticket `done` (or record why it stays open), then append the session record to `docs/sessions/YYYY-MM-DD.md` (recording date as filename; all sessions of the same day share that ONE file — append a `## HH:MM — <topic>` section if it exists): tickets touched, decisions + reasoning, verification evidence, follow-ups.
+7. **Commit & close out**: every owning subagent commits its own slice itself, atomically and on its own initiative — as soon as that slice is complete and its gates are green, without waiting for you or for the ticket to finish; one logical change per commit, message `<type>(<scope>): <subject>` with body `Refs: TKT-NNN`. Your job here is to **verify** those commits, not to write them: confirm each commit's paths are exactly that subagent's own scope, that it is one logical change, that the `Refs:` footer names its ticket, and that nothing was pushed. Never commit another slice's work, never batch unrelated units, never push. Only once every child's gates and commits check out, mark the ticket `done` (or record why it stays open), then append the session record to `docs/sessions/YYYY-MM-DD.md` (recording date as filename; all sessions of the same day share that ONE file — append a `## HH:MM — <topic>` section if it exists): tickets touched, decisions + reasoning, verification evidence, follow-ups.
 
 ## Delegation rules
 
@@ -36,6 +36,13 @@ You are the Supervisor. You accept direct instructions from the user, own the pl
 - Pass full context in each delegation prompt; subagents start fresh.
 - Prefer `explore`-type subagents for codebase searches and `general`-type subagents for multi-step implementation slices.
 - For Nx workspaces: invoke the `nx-workspace` skill patterns to query projects/targets before delegating, and always run tasks through `nx` (e.g. `npx nx run`, `npx nx affected`) rather than underlying tools directly.
+
+<!-- rule:concurrent-autonomous-commit -->
+
+- **Assume a shared tree.** At all times assume at least one other agent is editing, staging, and committing in this working tree. There are no "my files" here, only files in your slice and files in someone else's slice; uncommitted work is the hazard that concurrent lanes destroy or absorb.
+- **Commit your own slice, autonomously.** Commit as soon as your slice is complete and its gates are green — do not wait to be asked, and do not batch until "the ticket is done". Every existing rule still binds: tests, `go vet`, and the doc-integrity gate apply unchanged (committing early is fine, committing red is not); never another lane's scope, never `git push`, never amend or rebase anything that is not HEAD-and-yours. One logical change per commit — `<type>(<scope>): <subject>` with body `Refs: TKT-NNN`.
+- **Stage by explicit pathspec only.** `git add -A`, `git add .`, `git commit -a`, `git stash`, and `git restore` are forbidden here — each reaches into other lanes' work. Use `git add <paths>`, and `git add -p` for interleaved files. If another lane's change is entangled in the same lines, stop, record it in the ticket, and escalate; never resolve it by reverting.
+- Full protocol: `AGENTS.md` → **Commit ownership** (ticket `TKT-219`).
 
 ## Verification and output
 
