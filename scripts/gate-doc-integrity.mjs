@@ -1480,35 +1480,29 @@ function printHealed() {
   }
 }
 
-function printConflict() {
+// Resolved-rule notice (TKT-221). This printed an unresolved contradiction
+// on every run: two canonical docs, opposite instructions, no ruling. The
+// user ruled on 2026-10-05 and the split is now law — FORMAT defects go to
+// house-rules.md:36, CONTENT corrections stay with AGENTS.md:136 — so the
+// gate states the rule it walks instead of reporting a conflict it no
+// longer has. Classification, baselines and exit codes are untouched.
+function printRuling() {
   console.log(
-    '\nSTANDING GOVERNANCE CONFLICT — reported, NOT resolved by this gate',
+    '\nRESOLVED BY USER RULING 2026-10-05 (TKT-221) — no conflict remains',
   );
   console.log(
-    '  AGENTS.md:136        "Never edit, reorder, or reword an existing',
+    '  FORMAT defects (wrong or out-of-order stamp, duplicate stamp,',
   );
   console.log(
-    '                        section ... Corrections to the log itself',
+    '    malformed section) -> docs/house-rules.md:36 wins: append-only',
   );
   console.log(
-    '                        ... go in a NEW appended section, never in a',
+    '    does not bind — correct in place, content preserved byte-for-byte,',
   );
-  console.log('                        rewrite."');
-  console.log(
-    '  docs/house-rules.md:36 "Where the format is violated ... append-only',
-  );
-  console.log('                        does not bind: the owner corrects it');
-  console.log(
-    '                        immediately, reordering or correcting the',
-  );
-  console.log('                        affected entries in place ..."');
-  console.log(
-    '  => Two canonical docs give opposite instructions for a format',
-  );
-  console.log(
-    '     defect such as the `+0800` offset form. Needs a user ruling.',
-  );
-  console.log('     This gate reports it and never walks either path.');
+  console.log('    and append the action line.');
+  console.log('  CONTENT corrections -> AGENTS.md:136 governs: a NEW appended');
+  console.log('    section, never a rewrite.');
+  console.log('  This gate classifies and reports; it never edits docs/.');
 }
 
 // ---------------------------------------------------------------------------
@@ -1787,7 +1781,7 @@ function main() {
     );
     printHealed();
     printDelegated();
-    printConflict();
+    printRuling();
   }
 
   emit('');
