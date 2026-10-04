@@ -5,7 +5,7 @@
 - **Tags:** devops, process, architecture
 - **Status:** open
 - **Responsible agent:** devops-ci
-- **Agents (lifecycle):** supervisor (author/cutter); devops-ci (pending, implementer); devops-qa (pending, QA + static gate); supervisor (closer) — 2026-10-05 devops-ci IMPLEMENTED: `scripts/gate-atomic-commit.mjs` (gate + `--self-test`, 17 cases green), `scripts/README.md` entry, and `.husky/pre-commit` wiring landed in two commits; SHAs in `## Verification` and the implementer's report. QA and close still pending; `Status` deliberately unchanged.
+- **Agents (lifecycle):** supervisor (author/cutter); devops-ci (pending, implementer); devops-qa (pending, QA + static gate); supervisor (closer) — 2026-10-05 devops-ci IMPLEMENTED: `scripts/gate-atomic-commit.mjs` (gate + `--self-test`, 17 cases green), `scripts/README.md` entry, and `.husky/pre-commit` wiring landed in two commits; SHAs in `## Verification` and the implementer's report. QA and close still pending; `Status` deliberately unchanged. — 2026-10-05 devops-ci FOLLOW-UP SLICE: wired the same gate into `.husky/commit-msg` so E1 is enforced and E4 has a channel (`--message "$1"`), in ONE commit. Its SHA is in the devops-ci report and belongs in the closer's `## Audit` row — a commit cannot state its own SHA, which is the same convention the implementing slice used (see the AC3 note). E1 verified enforced end-to-end; **E4 verified half-wired — the override reaches E1 but cannot waive E2/E3, because `.husky/pre-commit` has no message and refuses them first** (see the dated decision row and cases C4/E4b/E4c). Measured, disclosed, fix named, not worked around. `Status` still unchanged; QA and close still belong to their own owners.
 - **Created:** 2026-10-04
 - **Linked sessions:** `docs/sessions/2026-10-04.md`
 - **Parent:** [TKT-219](TKT-219-concurrent-atomic-commit-protocol.md)
@@ -130,6 +130,10 @@ because findings are only ever evaluated on a run that completes.
 | 2026-10-05 | Fail-open is proven with an env-triggered fault seam, not asserted in prose. | `CSPRNG_GATE_FAULT=collect\|evaluate` throws at the two points where a run can abort, and both sit before any finding exists. `AC6-FAULT-COLLECT-FAIL-OPEN` and `AC6-FAULT-EVALUATE-FAIL-OPEN` each assert three things: the faulted run exits 0, the loud banner is on stderr, and NO finding line was emitted — while the same fixture without the fault exits 1. That is the "a crash can never mask a finding" claim made falsifiable. The self-test also runs OUTSIDE the fail-open handler, so a broken self-test cannot report green by exiting 0. | Documenting the posture without a seam (an untested fail-open path is an assumption, and this is the path that decides whether a gate bug can wedge the repo); a try/catch that logs and rethrows (that is fail-CLOSED, which the 2026-10-04 posture row rejected). |
 | 2026-10-05 | `scripts/README.md` lands in the FIRST commit, with the gate script, not with the hook wiring. | Deviation from the planned two-commit split, recorded deliberately. The wiring commit stages `.husky/pre-commit` (root `.husky`) plus `scripts/README.md` (root `scripts`) — two scope roots, so the gate would refuse the commit that installs it, and since `pre-commit` has no message the override token is not available there either. The only bypass left would be `--no-verify`, which leaves no trace in history and is precisely what E4 exists to replace. Putting the README entry in commit 1 makes commit 2 a single scope root, so every commit this lane lands passes the gate it ships, with no bypass anywhere. Reverting the wiring is still a single `git revert` of commit 2 (plus commit 1's README entry, which describes the script that still exists). | Following the planned split and using `--no-verify` on the wiring commit (the gate's own author bypassing its own gate, on the one commit a reviewer will scrutinise most); adding `.husky` to COMPANION_ROOTS (a table entry written to fit my own commit — the exact rot the generic-root decision forbids); landing the hook wiring in a third commit purely to dodge the finding (chore-shopping the atomicity rule the gate exists to enforce). |
 | 2026-10-05 | The self-test creates fixture content through git plumbing (`hash-object` + `update-index` + `checkout-index`), never a write API. | AC8 requires `rg -n 'writeFile\|appendFile\|createWriteStream\|fetch\(...'` on this file to exit 1, and the self-test has to create files to have anything to test. Routing content through the index also makes the fixtures honest: the index is exactly what the gate reads, so a fixture cannot accidentally differ from the state the gate will see. `scripts/gate-pristine.sh` is the same "never touch the caller's tree" principle, and every self-test `git` call is guarded to a temp-dir root so the isolation is enforced at the call site rather than merely intended. | Creating fixtures with a write API (fails AC8 outright); running the self-test against this repo with a temporary index (still reads real staged content, and a harness bug could mutate another lane's staged work). |
+| 2026-10-05 | `commit-msg` order: **the gate FIRST, then commitlint.** (devops-ci, follow-up slice closing the row above.) | Two measurements decide it, both pasted in `## Verification`. (1) `.husky/_/h` runs the hook body under `sh -e` — asserted, not assumed: a fixture hook body of `false; echo SECOND_RAN` refuses the commit and never reaches line 2. So **at most one of the two checks ever speaks**, and the order decides *which* error a lane sees and nothing else. (2) commitlint 21.2.3's `--edit` does **not** write `$1` — byte-identical after a pass and after a fail — so this is not a file-integrity question and there is no "commitlint mangles the message" hazard to design around. Given (1) and (2), the deciding factor is **availability**: measured, an unresolvable `npx --no -- commitlint` exits non-zero and `sh -e` then aborts the hook. `commit-msg` is the only enforcement of E1/E4 that exists anywhere, so commitlint-first would make the repo's traceability rule contingent on every lane's `node_modules` being installed — in a repo whose hooks are shared by every concurrent lane at whatever toolchain state their worktree has. Gate-first removes that contingency. It costs nothing on the other side: commitlint still runs and still blocks whenever the gate passes, and is skipped only for a message already being sent back for a mandatory house-rule fix. Secondary: E1/E4 are new to every lane, while commitlint's errors are pre-existing and already known, so the unfamiliar check should speak first. | commitlint first, on the "fix the syntax, then the policy" instinct — rejected on the availability measurement above: it makes E1 contingent on a devDependency. Merging the two into one command so ordering cannot matter — rejected: it puts a third-party dependency inside a hook whose entire failure posture is "fail open, loudly", and it is a change to a file outside this slice. Leaving the gate at the end with no comment — rejected: the reason the two phases differ is non-obvious, and the next lane to open this file would plausibly "tidy" the ordering away. (Also, deliberately and cosmetically: the commitlint line's `$1` is now quoted; it was not. The expansion is a single path in practice, so this changes no behaviour — it is just the safe form, applied while the line was being moved.) |
+| 2026-10-05 | **E2/E3 do not double-fire, so no scoping flag is added.** (devops-ci, same slice.) | Structural: the gate's verdict is a pure function of `(staged, unstagedTracked, untracked, message)`. E2 reads only `staged`; E3 reads `unstagedTracked`, `untracked` and `staged`. If those reads return the same bytes in both phases the verdict is *identical*, and a pre-commit finding aborts the commit, so `commit-msg` never runs to repeat it. Measured: on a conforming commit through both live hooks, **zero** `[E2]`/`[E3]` lines, and both phases print `PASS`. The only way to diverge is for the tree to change in the window between the phases, and that was measured too (case P3): a `prepare-commit-msg` hook that stages a second root made pre-commit `PASS` and `commit-msg` report `[E2]` and `[E3]` — **one occurrence each, in one phase**. That is not a repeat of something the lane already saw; it is the first and only sighting, and it concerns the tree at the instant the commit is written. The pre-wiring baseline for the same fixture committed cleanly (`exit 0`, HEAD advanced), so the second-phase run is a catch, not noise. **The gate has no scoping flag to use anyway** — `parseArgs` accepts only `--message`, `--cwd`, `--quiet`, `--self-test`, `--help`. Adding one was considered and rejected as *not* a small, clearly-correct change: the divergence window is precisely where a real finding can appear (P3), so scoping the second phase to E1/E4 would deliberately punch a hole at write time, and it would mean new code plus a new self-test case plus `--help` text in a file that other roles are QA-ing and closing under this same ticket right now. Accepted cost: the `note [DIRTY]` advisory prints twice per commit, once per phase. **Not** silenced with `--quiet`, because `--quiet` also silences `note [OVERRIDE]`, which is the audit echo of the waiver reason — the waiver trail is worth more than the repeat. Splitting the advisory classes is a change to the gate, not to this hook; recorded as a follow-up candidate below. | A `--only E1,E4` / `--checks` flag (creates a phase-dependent hole exactly where P3 shows findings appear; new gate surface under an open ticket); suppressing the duplicate `DIRTY` note by shell-filtering stderr in the hook (filtering stderr of the very command whose findings must never be filtered is a bad habit to leave in a shared hook); accepting the duplicate and saying nothing (it is a per-commit cost every lane pays, so it gets recorded). |
+| 2026-10-05 | `git commit --fixup=<sha>` / `--squash=<sha>` are **newly blocked** by this wiring, deliberately accepted. | Measured on the pre-wiring hook, `--fixup` exits **0** — commitlint does not refuse a machine-generated `fixup! <sha>` message. After this wiring the same command exits **1** with `[E1]`, because a generated message carries no `Refs:` footer. That is a newly-blocked flow and it is recorded rather than smoothed over. Accepted because `rg -- '--fixup\|--squash\|autosquash\|fixup!'` over the repo returns **no matches** — nothing here uses it; the blocked shape is a convenience, not a legitimate commit; the gate's own refusal prints the exact required footer *and* the override token, so the remedy is self-evident; and `git rebase --autosquash` does not run `commit-msg` hooks at all, so only the creation step is affected. | Special-casing a `fixup!` / `squash!` message prefix in the hook so the flow keeps working — rejected: it makes E1 bypassable by typing a prefix, i.e. it punches a hole in the very check this slice exists to make real, in exchange for a flow nobody in this repo uses. Silently leaving it unmentioned — rejected: a newly-blocked commit shape discovered later by another lane reads as "the gate broke my workflow". |
+| 2026-10-05 | **E4 is half-wired: the override now reaches E1, and still cannot waive E2/E3 end-to-end. Measured, disclosed, NOT fixed in this slice.** | The whole point of E4 was to give a genuinely cross-cutting commit an auditable alternative to `--no-verify`, and that case is an **E2** case. It still does not work. Measured (case C4/E4b): a two-scope-root staged set carrying `Gate-Override: <reason>` exits **1**, refused by `husky - pre-commit script failed (code 1)`, with **zero** occurrences of `husky - commit-msg` — pre-commit is the fail-closed enforcer of E2/E3, it has no message, so it cannot see the override, and it aborts the commit before the message phase ever runs. The override logic itself is fine: the *identical* staged set and message run through the gate **with** `--message` exits **0** with `note [OVERRIDE] … E1, E2 and E3 waived` (case E4c), and the same staged set without a message exits **1** with `[E2]` and `[E3]`. And the override does reach E1 today: one scope root, no `Refs:` footer, `Gate-Override:` present → **exit 0**, landed, `note [OVERRIDE]` echoed (case E4a). So the defect is purely one of *phase*, not of logic. **It cannot be fixed within this slice's file scope**, and both available fixes are worse than the disclosure: (a) stop `.husky/pre-commit` failing closed on E2/E3 — that file is explicitly out of scope here, and it would leave E2/E3 unenforced for the whole window between the phases, which P3 shows is exactly the window where a second root can appear; (b) teach the gate to withhold E2/E3 when no message is supplied — that is a change to `scripts/gate-atomic-commit.mjs`, which is out of scope, and it would **break asserted case `AC9-NO-MESSAGE-UNEVALUATED`**, whose whole content is that a pre-commit run enforces E2 with no message. Recorded as the top follow-up rather than worked around. | Shipping the wiring and describing E4 as "done" (it is not; only its E1 half is); weakening the gate's no-message E2/E3 so the override can reach them (silently deletes enforcement that an asserted self-test case depends on); moving E2/E3 enforcement wholesale into `commit-msg` on my own authority (`.husky/pre-commit` is not this slice's file, and pre-commit is the last checkpoint before anything is written — weakening it is a decision for the ticket's owner, not for a follow-up lane). |
 
 ## Acceptance criteria
 
@@ -139,9 +143,12 @@ because findings are only ever evaluated on a run that completes.
 - [x] **AC2.** `--help` works. Pass bar:
       `node scripts/gate-atomic-commit.mjs --help` exits 0 and prints usage that
       names every enforced check and the override token — paste the output.
-- [ ] **AC3.** The hook is live for every lane. Pass bar:
+- [x] **AC3.** The hook is live for every lane. Pass bar:
       `git config core.hooksPath` prints `.husky/_`, and
       `rg -n 'gate-atomic-commit' .husky/pre-commit` exits 0 — paste both.
+      _(Ticked by the 2026-10-05 devops-ci follow-up slice; evidence below. Note
+      that this AC also holds for the SECOND hook: `rg -n 'gate-atomic-commit'
+      .husky/commit-msg` exits 0, which is what makes E1 enforceable at all.)_
 - [x] **AC4.** A batched commit is refused. Pass bar: inside a throwaway temp repo
       created by the self-test, a commit whose staged set spans two unrelated
       scope roots exits non-zero and its stderr names both roots — paste the
@@ -492,6 +499,238 @@ $ npx --no -- eslint scripts/gate-atomic-commit.mjs
 _(superseded above by the pasted evidence; this section records what the
 implementer ran, and the QA and close rows stay with their own owners)_
 
+### Follow-up slice — `commit-msg` wiring (devops-ci, 2026-10-05)
+
+Scope: `.husky/commit-msg` and this ticket file. Nothing else was touched —
+`scripts/gate-atomic-commit.mjs`, `.husky/pre-commit`, `.husky/_/**`,
+`scripts/README.md` and `AGENTS.md` were read, not edited.
+
+```
+$ git config core.hooksPath
+.husky/_
+
+$ rg -n 'gate-atomic-commit' .husky/commit-msg
+57:node scripts/gate-atomic-commit.mjs --message "$1"
+rg exit=0
+
+$ node scripts/gate-atomic-commit.mjs --self-test
+  …
+  PASS  AC7-E4-BARE-REASON-BLOCKED         exit=1 bare token refused; E2 stands
+  PASS  AC8-NO-STAGED-PASS                 exit=0 no-commit-to-judge
+  PASS  AC9-NO-MESSAGE-UNEVALUATED         exit=1 finding=E2; E1+E4 reported unevaluated, not guessed
+
+TOTALS  cases=17  passed=17  failed=0  fixtures-removed=16  1844ms
+VERDICT: PASS — every blocked case blocked, every allowed shape passed, and no fixture outlived the run.
+SELFTEST_EXIT=0
+
+$ node scripts/gate-doc-integrity.mjs --quiet
+TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=232  PLACEHOLDER=1  UNDATED=0
+VERDICT: PASS — no REGRESSION-class finding. Historical findings are reported only; nothing under docs/ was modified.
+DOCINTEG_EXIT=0
+```
+
+Still 17/17 with zero failures, so the wiring broke no case.
+
+#### End-to-end in a throwaway repo, both hooks live
+
+Fixtures under `/tmp/opencode`, never this repo's index, working tree, HEAD or
+refs — `scripts/gate-pristine.sh` precedent. Each fixture reproduces husky's
+**real** invocation: `core.hooksPath = .husky/_` plus the generated `_/<hook>`
+stubs and the `_/h` wrapper, because `h` is what runs a hook body under `sh -e`.
+Both hook files are copied **verbatim**; only `npx` is stubbed (`lint-staged`
+→ no-op, `commitlint` → the real binary with the real config), since a fixture
+has no `node_modules`.
+
+That harness detail is load-bearing and was got wrong first: **without** the
+`sh -e` wrapper the first failing command's exit code is discarded, and a
+`[E1]` finding was printed while the commit **landed anyway**. The harness now
+asserts errexit is in force on every fixture (a `false; echo SECOND_RAN` body
+must refuse the commit and must not reach line 2) and aborts the run if it is
+not. Results, `MODE=after` (this wiring) against `MODE=before` (the identical
+harness with the pre-wiring `commit-msg` body):
+
+| # | shape | before | after | named line (after) |
+| - | ----- | ------ | ----- | ------------------ |
+| C1 | one scope root, `Refs:` footer | `exit 0`, landed | **`exit 0`, landed** | — (not wedged) |
+| C2 | one scope root, **no** `Refs:` footer | `exit 0`, **landed** | **`exit 1`, refused** | `[E1] the commit message carries no \`Refs: TKT-NNN\` footer` |
+| C3 | two scope roots staged | `exit 1` | **`exit 1`** | `[E2] the staged set spans 2 scope roots: apps/web · scripts` |
+| C4 | two scope roots + `Gate-Override: reason` | `exit 1` | **`exit 1` — UNCHANGED** | refused by **pre-commit**; `[E2]`+`[E3]` |
+| C5 | `CSPRNG_GATE_FAULT=collect`, a finding fixture | `exit 0` | **`exit 0`** | `ATOMIC-COMMIT GATE — INTERNAL ERROR, FAILING OPEN (exit 0)` |
+
+Verbatim, the four that decide the ticket:
+
+```
+### C2 no Refs footer
+exit=1
+  | atomic-commit gate — PASS  staged=1  roots=apps/core  dirty=10 (reported, not a finding)
+  | atomic-commit gate — BLOCKED (exit 1). Nothing was written; the index,
+  |   [E1] the commit message carries no `Refs: TKT-NNN` footer. Required form, on its own line in the message body:
+  | husky - commit-msg script failed (code 1)
+  HEAD count: 1  (1 = commit refused)
+
+### C3 two scope roots
+exit=1
+  | atomic-commit gate — BLOCKED (exit 1). Nothing was written; the index,
+  |   [E2] the staged set spans 2 scope roots: apps/web · scripts
+  |   [E3] the staged set swept EVERY tracked modification in the tree (0 left unstaged) while 10 untracked path(s) exist
+  | husky - pre-commit script failed (code 1)
+  HEAD count: 1  (1 = commit refused)
+
+### C4 override
+exit=1
+  | atomic-commit gate — BLOCKED (exit 1). Nothing was written; the index,
+  |   [E2] the staged set spans 2 scope roots: apps/web · scripts
+  |   [E3] the staged set swept EVERY tracked modification in the tree (0 left unstaged) while 10 untracked path(s) exist
+  | husky - pre-commit script failed (code 1)
+  HEAD count: 1  (2 = landed)
+  did commit-msg's gate run at all?  0 (0 => pre-commit aborted first)
+
+### C5 fault=collect
+exit=0
+  | ATOMIC-COMMIT GATE — INTERNAL ERROR, FAILING OPEN (exit 0)
+  HEAD count: 2  (2 = fail-open let it land)
+```
+
+**C1 is the anti-wedge result and the reason this slice is safe to land:** a
+normal conforming commit goes through `pre-commit` (lint-staged + gate), then
+`commit-msg` (gate + commitlint), and lands. C3 is the anti-regression result:
+the pre-commit refusal is untouched — still `exit 1`, still naming both roots,
+still refusing before anything is written.
+
+#### E2/E3 double-fire: measured, not assumed
+
+```
+### P2  does the commit-msg phase ever report E2/E3 on a passing commit?
+  NO — zero [E2]/[E3] lines on the conforming commit
+  every gate invocation on that commit, in order:
+    1:note [E1-UNEVALUATED] …                       <- pre-commit phase
+    2:note [DIRTY] 10 path(s) …
+   12:atomic-commit gate — PASS  staged=1  roots=apps/core  dirty=10
+   13:note [DIRTY] 10 path(s) …                       <- commit-msg phase
+   23:atomic-commit gate — PASS  staged=1  roots=apps/core  dirty=10
+
+### P3  tree CHANGES between the phases (a prepare-commit-msg hook stages a 2nd root)
+exit=1
+  | atomic-commit gate — PASS  staged=1  roots=apps/core  dirty=12   <- pre-commit: PASS
+  | atomic-commit gate — BLOCKED (exit 1). Nothing was written; …
+  |   [E2] the staged set spans 2 scope roots: apps/core · scripts    <- commit-msg: catches it
+  |   [E3] the staged set swept EVERY tracked modification in the tree (0 left unstaged) while 11 untracked path(s) exist
+  | husky - commit-msg script failed (code 1)
+  E2 lines: 1  E1 lines: 0
+  HEAD count: 1
+
+MODE=before, same fixture:  exit=0, E2 lines: 0, HEAD count: 2 (the second root landed un-judged)
+```
+
+So: **no double-fire**, for the structural reason in the decision row — a
+pre-commit finding aborts the commit, so the second phase never repeats one.
+The only divergence is a tree that changed in between (P3, synthetic: the real
+repo has no `prepare-commit-msg` hook, so the realistic source is a concurrent
+lane in a millisecond window), and there the finding appears **once**, in one
+phase, about the tree as it stands at the instant the commit is written. The
+pre-wiring baseline for the identical fixture committed cleanly, so that run is
+a catch, not noise. The gate has no scoping flag to use regardless, and adding
+one was rejected — see the decision row.
+
+#### Ordering, measured
+
+`sh -e` is asserted per fixture (above), so at most one check ever speaks. On a
+message that fails **both** commitlint and E1 (`nonsense header, not
+conventional, and no footer either`):
+
+```
+MODE=after (gate first):     [E1] present? 1   commitlint rule lines present? 0
+                             first error line: [E1] the commit message carries no `Refs: TKT-NNN` footer…
+MODE=before (commitlint 1st): [E1] present? 0  commitlint rule lines present? 1
+                             first error line: ✖   subject may not be empty [subject-empty]
+```
+
+And commitlint is provably safe to read after: `--edit` left `$1`
+byte-identical on a pass **and** on a fail (`cmp` → UNCHANGED both times).
+The deciding argument is availability, not diagnostics — an unresolvable
+`npx --no -- commitlint` exits non-zero and `sh -e` then aborts the hook, so
+commitlint-first would leave E1 unenforced in any worktree without a completed
+install.
+
+#### E4 boundary: what the override reaches, and what it does not
+
+```
+E4a  one scope root, NO Refs footer, WITH Gate-Override reason, both hooks
+     exit=0   HEAD=2  (2 = landed => E4 reached E1)
+     | atomic-commit gate — PASS  staged=1  roots=apps/core  dirty=8
+     | note [OVERRIDE] Gate-Override: accepted — E1, E2 and E3 waived.
+
+E4b  two scope roots + Gate-Override reason, both hooks
+     exit=1   HEAD=1
+     | [E2] the staged set spans 2 scope roots: apps/core · scripts
+     | [E3] the staged set swept EVERY tracked modification …
+     | husky - pre-commit script failed (code 1)
+     did commit-msg's gate run at all?  0
+
+E4c  the IDENTICAL staged set + override, gate run directly WITH the message
+     exit=0   (0 => the override DOES waive E2/E3 when a message is supplied)
+     | note [OVERRIDE] Gate-Override: accepted — E1, E2 and E3 waived.
+     |        Reason recorded in the commit: cross-cutting adoption, no single scope root
+     |        Staged (2): apps/core/x.go, scripts/a.mjs
+     |        Scope roots: apps/core · scripts
+     ...same staged set, NO message, for contrast:
+     no-message run exit=1
+     |   [E2] the staged set spans 2 scope roots: apps/core · scripts
+     |   [E3] the staged set swept EVERY tracked modification …
+```
+
+E4a and E4c are the new capability; E4b is the residual. The override logic is
+correct and reaches E2/E3 the moment a message exists — but `.husky/pre-commit`
+is the fail-closed enforcer of E2/E3, has no message, and aborts first. **C4
+therefore did not pass and is not claimed as passing.** See the dated decision
+row for why neither available fix belongs in this slice.
+
+#### Newly blocked, recorded rather than smoothed over
+
+```
+### P5  git commit --fixup=<sha>  (machine-generated message, no Refs footer)
+MODE=before:  exit=0  HEAD=3  (--fixup landed — commitlint does not refuse `fixup! <sha>`)
+MODE=after:   exit=1  HEAD=2
+  |   [E1] the commit message carries no `Refs: TKT-NNN` footer…
+  | husky - commit-msg script failed (code 1)
+```
+
+Accepted: `rg -- '--fixup|--squash|autosquash|fixup!'` over the repo returns no
+matches, `rebase --autosquash` never runs `commit-msg`, and the refusal prints
+the exact required footer plus the override token. Not special-cased, because a
+`fixup!` prefix exemption would be an E1 bypass.
+
+#### `AGENTS.md` — stale sentence, for the closer to apply
+
+**Not edited here**: that file is TKT-219a's, and this slice's scope is two
+files. `AGENTS.md:189`, in the `**Enforcement.**` paragraph, currently reads:
+
+> … is specified as a pre-commit gate under **TKT-219b**
+> (`scripts/gate-atomic-commit.mjs` plus `.husky/pre-commit`), which is **not
+> yet landed**. Until it lands, this section is the whole rule and it binds in
+> full; when it lands it is a floor under the prose, never a licence to skip it.
+
+The gate **has** landed (`38500018` script + self-test, `b0ba4677` `pre-commit`
+wiring, and this slice's `commit-msg` wiring), so "not yet landed" and "Until it
+lands" are both now false. Recommended replacement for the clause from
+`` (`scripts/gate-atomic-commit.mjs` plus `.husky/pre-commit`) `` onward:
+
+> … is specified as a commit-time gate under **TKT-219b**
+> (`scripts/gate-atomic-commit.mjs`, wired into `.husky/pre-commit` and
+> `.husky/commit-msg`), which is **landed**: `pre-commit` enforces the
+> single-scope-root and blanket-add checks and cannot see the message, and
+> `commit-msg` — which receives the message file — enforces the `Refs:` footer
+> and the `Gate-Override:` waiver. The gate is a floor under the prose, never a
+> licence to skip it. One known gap, recorded in the ticket: because
+> `pre-commit` cannot see the message, a `Gate-Override:` waiver cannot yet
+> rescue an E2/E3 finding end-to-end.
+
+Also worth the closer's attention while in that paragraph: the gate does **not**
+judge the blanket-add/stash/restore class as fully as the prose implies — it
+refuses a swept index (E3) and cannot detect `git stash` or `git restore` at
+all, since both leave the index untouched.
+
+
 ## Audit (QA result + close-out)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -516,3 +755,13 @@ implementer ran, and the QA and close rows stay with their own owners)_
   gate false-positive it will look like this ticket broke their workflow. The
   override token exists for that, and the dirty-tree non-interference case (AC5)
   is the AC that keeps the blast radius small.
+- **TOP follow-up, measured and left open by the 2026-10-05 `commit-msg` slice:
+  E2/E3 are un-waivable end-to-end.** `Gate-Override:` now reaches E1 (proved,
+  case E4a) and would reach E2/E3 if the gate had a message (proved, case E4c),
+  but `.husky/pre-commit` enforces E2/E3 fail-closed with no message and aborts
+  first, so a genuinely cross-cutting commit still cannot be waived (case E4b,
+  and C4 above). The fix is a decision about **which phase owns E2/E3**, and
+  both directions have a cost: keeping them in `pre-commit` means no waiver
+  channel, moving them to `commit-msg` means nothing is judged before anything
+  is written. That is the ticket owner's call, not a follow-up lane's — see the
+  dated decision row for the two options and what each would break.

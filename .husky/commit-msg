@@ -1,1 +1,59 @@
-npx --no -- commitlint --edit $1
+# TKT-219b commit-time gate — the MESSAGE phase, and the ONLY place E1 and E4
+# can exist. `$1` is the commit-message file. pre-commit cannot supply it: git
+# writes COMMIT_EDITMSG in prepare-commit-msg, which runs AFTER pre-commit, so
+# during pre-commit that file still holds the PREVIOUS commit's message
+# (measured on git 2.55.0). That is why pre-commit passes no --message and
+# reports E1/E4 UNEVALUATED rather than judging stale bytes, and it is why E1
+# was not enforced and E4 had no channel at all until this line landed.
+# Passing `--message "$1"` makes both real: a commit with no `Refs: TKT-NNN`
+# footer is refused, and a genuinely cross-cutting commit waives E1/E2/E3 with
+# a `Gate-Override: <reason>` line that is greppable in history — instead of
+# reaching for `--no-verify`, which leaves no trace.
+#
+# WHY THE SAME SCRIPT RUNS IN TWO PHASES, FOR TWO DIFFERENT REASONS
+#   pre-commit  judges the STAGED SET with NO message. E2 (one scope root) and
+#               E3 (blanket add) are decidable from the index alone, and they
+#               must be judged before anything is written. E1/E4 do not exist
+#               there.
+#   commit-msg  judges the MESSAGE, with the staged set already judged in the
+#               phase above. It is where E1 and E4 finally have an input.
+#   Neither subsumes the other. The gate is a pure function of (staged,
+#   unstaged, untracked, message), so on an unchanged tree both phases reach
+#   the same verdict and E2/E3 cannot be reported twice; and a hook that aborts
+#   stops the commit, so commit-msg only ever runs after pre-commit exited 0.
+#   E2/E3 re-evaluated here are therefore either silent (normal) or a change
+#   the tree made in the millisecond window between the phases — in which case
+#   this is the first and only time anyone sees the finding, about the tree as
+#   it stands at the instant the commit is written.
+#
+# ORDER: the gate FIRST, then commitlint. `.husky/_/h` runs this file under
+#   `sh -e`, so the first non-zero exit aborts the commit and the second check
+#   never runs — at most ONE error is ever shown. commitlint 21.2.3's `--edit`
+#   does not write `$1` (measured on pass and on fail), so this ordering is a
+#   choice about WHICH error a lane sees, not about file integrity. Gate-first
+#   wins on availability: commit-msg is the only enforcement of E1/E4 that
+#   exists, and `npx --no -- commitlint` exits 127 in any worktree without a
+#   completed install, so running commitlint first would make the repo's
+#   traceability rule contingent on every lane's node_modules. commitlint still
+#   runs, and still blocks, whenever the gate passes; it is skipped only for a
+#   message already being returned for a mandatory house-rule fix.
+#
+# FAILURE POSTURE: fail-CLOSED on a finding (exit 1 aborts the commit) and
+#   fail-OPEN on the gate's own internal error, with a loud banner. core.hooksPath
+#   makes this hook shared by every lane in the repo, so a bug in the gate must
+#   not be able to block the repository. A crash can never hide a finding:
+#   findings are produced only by a run that completes.
+#
+# NOT silenced with --quiet: the gate's `note [DIRTY]` advisory repeats what
+#   pre-commit printed microseconds earlier in the same commit attempt. It is
+#   duplicated noise, but --quiet would also silence the `note [OVERRIDE]` echo
+#   that tells the lane their waiver was accepted and what reason was recorded
+#   from it. The waiver audit trail is worth more than the repeat; splitting the
+#   two advisory classes is a change to the gate, not to this hook.
+#
+# `--edit "$1"` is now quoted (it was not). The expansion is still a single path
+# in practice; quoting it costs nothing and is the safe form while the line was
+# being moved anyway.
+node scripts/gate-atomic-commit.mjs --message "$1"
+
+npx --no -- commitlint --edit "$1"
