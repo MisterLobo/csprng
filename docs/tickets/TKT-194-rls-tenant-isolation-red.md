@@ -1935,6 +1935,34 @@ CREATE TABLE "public"."opaque_records" ("sub" VARCHAR NOT NULL, "tenant_id" uuid
 
 **Boundary, stated so it is not over-read.** The `SET NOT NULL` tightening on `email_lookup` / `encrypted_email` lives in untracked `000014` (TKT-128 Step 5's landing; the pre-existing untracked pair per row (au)) — owned there, not adjudicated by this render. This render evidences only that *this ticket* introduces zero delta.
 
+### 24. 2026-10-04 — SEED-MUTATION OUTPUT AND PACKAGE GATE FIGURES FOR THE (bi) PRECONDITION (backend-testing, append-only)
+
+This section is Slice A of the TKT-194 finish: the FIRST branch of row (bi)'s precondition — the verbatim seed-mutation output and the gate figures land in Verification here, honestly measured today. Nothing here ticks or unticks any box, touches Status, or rewords any criterion; the DRI close slice owns the verdict on whether the precondition is now discharged.
+
+**Venue (scratch, chain-built, dropped afterwards).** Database `tkt194_slicea1` on the sanctioned pgtest cluster (port **15432**, never 5432), created via the cluster superuser `pgtest` and owned by the sanctioned qualified role **`csprngtest_app`** — measured per run as `rolsuper = f, rolbypassrls = f`. The lane's own wiring (`applyRLSSchemaMigrations` through the production bun/migrate path) applied the discovered chain there: the run logs `applied 30 migration(s) from the chain discovered in ../../migrations (000001 ... 000030)`, and the ledger afterwards reads 30 rows. Both GUCs are set per run by the lane (chain DSN presets `app.current_tenant = 00000000-0000-0000-0000-000000000000`, `app.is_b1_admin = true`, read back and enforced — the `000014` data step aborts without them); the preset route was additionally measured directly on the venue (`SELECT current_setting(...)` returns `00000000-0000-0000-0000-000000000000|true`). After all runs the venue was dropped (`DROP DATABASE tkt194_slicea1`) and proven gone (`SELECT count(*) FROM pg_database WHERE datname='tkt194_slicea1'` returns `0`). No AutoMigrate dev database was touched; no durable-cluster (5432) object was created, altered or dropped.
+
+**Why a per-run database on the sanctioned cluster rather than the shared venue.** The shared `csprngtest` database on 15432 was measured empty (0 public tables) but is shared and reset only by recreating the pod — it cannot be "dropped afterwards" the way the scratch-venue criterion requires. A per-run database with a per-run name on the same sanctioned cluster, owned by the same sanctioned qualified role, honours the anti-collision and anti-residue reasons behind the venue rule: unique name, dropped afterwards, drop recorded above. No new role, no new port, nothing on 5432.
+
+**Seed mutation, verbatim (the `:261` evidence).** Temporary one-column mutation of the memberships users seed (`email_lookup` → `email`, working-tree edit, nothing committed), run as `go test ./internal/db/ -count=1 -v -run 'TestRLSMembershipsTenantIsolation'` against the scratch venue above:
+
+```
+--- FAIL: TestRLSMembershipsTenantIsolation (0.15s)
+    rls_integration_test.go:629: seed users: ERROR: column "email" of relation "users" does not exist (SQLSTATE 42703)
+FAIL
+FAIL  github.com/csprng/core/internal/db  0.155s
+```
+
+Exit code `1`. The mutation was then reverted (`git checkout -- apps/core/internal/db/rls_integration_test.go`; `git diff --stat` on the file empty afterwards) and the same single-test run re-executed green (`ok ... 0.501s`, exit `0`). No Go file modified by this slice remains modified.
+
+**Gate figures, package-scoped `apps/core/internal/db` (the `:271` evidence).** Workdir `apps/core` throughout:
+
+- `gofmt -l` on touched files: this slice touched zero Go files, so the touched-file list is empty. Tree-scope measurement, reported so it cannot be mistaken for the touched scope: `gofmt -l internal/db/` prints exactly one line, `internal/db/db_test.go` — a pre-existing formatting defect at HEAD (file last touched by an earlier commit, unmodified in the working tree before and after this slice), not evidence about this ticket's change.
+- `go vet ./internal/db/`: exit `0`, no output.
+- `go test ./internal/db/ -count=1` (full package, venue armed as above): exit `0`; verbose tally **57 `--- PASS`, 0 `--- SKIP`, 0 `--- FAIL`**. All five `TestRLS*` isolation tests executed and passed with zero SKIP: `TestRLSMembershipsTenantIsolation`, `TestRLSInvitationsTenantIsolation`, `TestRLSOpaqueRecordsTenantIsolationAndB1Exemption`, `TestRLSFailClosedWithoutTenantContext`, `TestRLSSessionVariablesSetBeforeFn`.
+- Coverage: `92.0% of statements` for package `github.com/csprng/core/internal/db` (`go test -coverprofile`, `go tool cover -func` total line `92.0%`), above the 60% bar. This is a package-scoped figure; the `66.1%` recorded in the 2026-10-03 session line is a different (whole-`internal/`) scope and is NOT re-measured here.
+
+**Measurement caveat, restated (not exceeded).** As the gates box states, the whole-module lines (`go vet ./...`, `go test ./...`, whole-`internal/` coverage) require TKT-195 B1 green, because `internal/server` does not build at HEAD and takes those commands down with it. The figures above are package-scoped `internal/db` evidence only. One observation for the DRI, measured today but NOT claimed as box evidence: `go vet ./...` from `apps/core` currently exits `0`, so the caveat's build premise does not reproduce through vet at this HEAD — whether the whole-module test/coverage lines are satisfiable now is still unmeasured and belongs to the DRI close slice, not to this section.
+
 ## Risks / open questions
 
 - **The invitations violation may be a policy defect** in a table TKT-129 has already changed;
