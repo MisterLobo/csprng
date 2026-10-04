@@ -2,8 +2,9 @@
 
 - **Type:** docs
 - **Tags:** architecture, backend, docs
-- **Status:** open
-- **Responsible agent:** Supervisor (direct user instruction — docs design, no subagent delegation needed)
+- **Status:** done
+- **Responsible agent:** none (closed; see `## Audit`)
+- **Agents (lifecycle):** Supervisor (author/cutter + closer, 2026-09-15)
 - **Created:** 2026-09-15
 - **Linked sessions:** `docs/sessions/2026-09-15.md`
 
@@ -77,6 +78,37 @@ The doc must be read by backend-lead, backend-dev, backend-api, and frontend-lea
 - `grep -c "Reasoning" docs/tickets/TKT-093-marketplace-settlement-model.md` → at least 7 reasoning entries.
 - `cat docs/sessions/2026-09-15.md` → session section exists with timestamp and evidence.
 - `grep "TKT-093" docs/tickets/README.md` → index updated.
+
+## Audit (close-out filed 2026-10-05 for work completed 2026-09-15)
+
+<!-- AUDIT NOTE: TKT-093 predates the 2026-10-04 user directive that made
+  `## Audit` mandatory, and the gate check `L7 audit-section-present` is
+  FORWARD-ONLY — never backfilled into historical tickets. This section is
+  therefore ADDED at close rather than having been present at the time, and it
+  records what the close could and could not verify. -->
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-09-15 | Supervisor | Design doc delivered: `5204fe1c` `docs(architecture): marketplace settlement model design` | 418-line doc created at `docs/architecture/marketplace-settlement-model.md`; ticket file, session entry and index row landed in the same commit. ACs 1-6 ticked at the time against that document. |
+| 2026-10-05 | Supervisor | **CLOSE VERDICT (supersedes nothing; records the gap honestly).** ACs 1-6 were ticked on 2026-09-15 against the then-current design doc | ACs 1-6 x/6 ticked; deliverable exists and was read by its named consumers. **DISCLOSED, NOT PAPERED OVER:** this ticket was closed on 2026-09-15 under the pre-directive convention, so no `## Audit` section, no close-verdict row and no commit SHAs were recorded at the time. This section is added now, 20 days later, at the user's instruction. The SHAs below are recovered from history, not from a contemporaneous record. |
+| 2026-10-05 | Supervisor | Design-doc drift found during close: the delivered document is SUPERSEDED IN PART by this ticket's own 2026-10-05 decision rows | `monetization.md:63` ("Platform receives: 100% of booking fee") and `marketplace-settlement-model.md` §6 (five-row refund table where the platform returns the booking fee) both contradict `docs/architecture/overview.md:22` ("Each B2 tenant owns a marketplace instance"). §4.2's weekly + 48h non-overrideable hold is superseded by the conditional per-session dispute window. **These ACs were verified against text now known to be stale** — that is the honest reading of the close, and the corrections are owed as a separate drift ticket against the two architecture docs, which are line-cited across the corpus and belong to a doc lane. |
+| 2026-10-05 | Supervisor | Ticket-integrity fix: decision-log separator row restored | `217c95e4` — pre-existing defect (no header separator, so the table did not render), reported by the doc-integrity gate as `[D1]` HISTORICAL-DISCLOSED and therefore non-blocking. Fixed by inserting the separator only; no existing decision row reworded, re-padded, reordered or deleted. |
+
+**Commits touching this ticket (recovered from history, `git log --grep=TKT-093`):**
+
+| SHA | Date | Subject |
+| --- | ---- | ------- |
+| `5204fe1c` | 2026-09-15 | `docs(architecture): marketplace settlement model design` — created the doc, this ticket, the session entry and the index row |
+| `beb2a236` | 2026-09-23 | `docs(architecture): align role taxonomy to B1-vendor/B2-tenant/C-split` — touched `monetization.md`, same lineage |
+| `da933fe7` | 2026-10-05 | `docs(tickets): record the two-MoR funds model and the conditional dispute window` |
+| `217c95e4` | 2026-10-05 | `fix(tickets): restore the TKT-093 decision-log separator row` |
+
+**Not verifiable at close, stated rather than glossed:** no contemporaneous
+close verdict, no recorded QA or static gate evidence for a docs-only ticket
+under the pre-directive convention, and no independent reviewer's verdict. The
+design doc was authored under direct user instruction with no subagent
+delegation, so there was no second lane to QA it. The 2026-10-05 decision rows
+were likewise Supervisor-recorded from direct user rulings.
 
 ## Risks / open questions
 
