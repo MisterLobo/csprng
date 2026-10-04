@@ -158,7 +158,7 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-122](TKT-122-audience-expert-false-positive.md)     | Audience false positive — "expert" matches professionals                       | bugfix   | frontend                         | qa          | — |
 | [TKT-123](TKT-123-price-urgency-subject-defaults.md)     | Price text, urgency normalization, and subject required field                  | feature  | frontend                         | open        | — |
 | [TKT-124](TKT-124-l2-tenant-root-key.md)                 | L2 — Tenant Root Key (TRK) infrastructure                                      | feature  | backend, security                | done        | — |
-| [TKT-125](TKT-125-l1-client-root-key-booking-pii.md)     | L1 — Client Root Key (CRK) and booking PII blinding                            | feature  | frontend, security, backend      | draft       | — |
+| [TKT-125](TKT-125-l1-client-root-key-booking-pii.md)     | L1 — Client Root Key (CRK) and booking PII blinding                            | feature  | frontend, security, backend      | open        | — |
 | [TKT-126](TKT-126-audit-trail.md)                        | Audit trail implementation                                                     | feature  | backend, security                | in-progress | — |
 | [TKT-127](TKT-127-pii-at-rest-restructure.md)            | PII-at-rest data model restructuring (Phase 1: Architecture)                   | feature  | backend, security, database      | in-progress | — |
 | [TKT-128](TKT-128-pii-at-rest-impl.md)                   | PII-at-rest data model restructuring (Phase 2: Implementation)                 | feature  | backend, security, database      | in-progress | — |
@@ -271,3 +271,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-215](TKT-215-signal-enforce-unsafe-code.md)         | Forbid `unsafe` in `apps/signal` production builds (TKT-214 R6)                | patch    | security, crypto, backend        | done        | P4       |
 | [TKT-216](TKT-216-materialized-tenant-schema-drift.md)   | Materialized tenant schema drift — detect + remediate tenants predating 000030 | bugfix   | database, backend                | open        | P2       |
 | [TKT-217](TKT-217-doc-integrity-qa-gate.md)              | Doc-integrity verification gate as the final QA-pipeline step                  | docs     | process, docs, devops           | done        | P6       |
+| [TKT-218](TKT-218-s5-brownfield-migration.md)              | S5 brownfield migration — split legacy shared identities (parent)      | feature  | database, backend, security      | open        | P3       |
