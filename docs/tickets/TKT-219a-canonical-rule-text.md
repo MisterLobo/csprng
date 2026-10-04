@@ -3,9 +3,9 @@
 - **Type:** docs
 - **Priority:** P5
 - **Tags:** process, docs, architecture
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** architect
-- **Agents (lifecycle):** supervisor (author/cutter); architect (implementer, landed 2026-10-05); devops-qa (pending, doc-integrity gate); supervisor (closer)
+- **Agents (lifecycle):** supervisor (author/cutter); architect (implementer, landed 2026-10-05); devops-qa (QA + doc-integrity gate); supervisor (closer)
 - **Created:** 2026-10-04
 - **Linked sessions:** `docs/sessions/2026-10-04.md`
 - **Parent:** [TKT-219](TKT-219-concurrent-atomic-commit-protocol.md)

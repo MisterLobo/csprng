@@ -3,9 +3,9 @@
 - **Type:** patch
 - **Priority:** P5
 - **Tags:** process, devops, architecture
-- **Status:** in-progress
+- **Status:** done
 - **Responsible agent:** supervisor
-- **Agents (lifecycle):** supervisor (author/cutter); architect (pending, TKT-219a + TKT-219c implementers); devops-ci (pending, TKT-219b implementer); devops-qa (pending, static + doc-integrity gate); supervisor (closer)
+- **Agents (lifecycle):** supervisor (author/cutter); architect (TKT-219a + TKT-219c implementer); devops-ci (TKT-219b implementer); devops-qa (static + doc-integrity gate, AC1-AC5); supervisor (closer)
 - **Created:** 2026-10-04
 - **Linked sessions:** `docs/sessions/2026-10-04.md`
 
@@ -82,9 +82,9 @@ sitting in a dirty tree still permits `git add -A`.
 
 | Child  | Slice | Owner | Status | Landing SHAs |
 | ------ | ----- | ----- | ------ | ------------ |
-| [TKT-219a](TKT-219a-canonical-rule-text.md) | Canonical protocol text (AGENTS.md, house-rules, dos-and-donts) | architect | open | — |
-| [TKT-219b](TKT-219b-commit-time-enforcement-gate.md) | Commit-time enforcement gate + pre-commit wiring | devops-ci | open | — |
-| [TKT-219c](TKT-219c-agent-prompt-clause.md) | Clause propagated to all 36 agent prompt files | architect | open | — |
+| [TKT-219a](TKT-219a-canonical-rule-text.md) | Canonical protocol text (AGENTS.md, house-rules, dos-and-donts) | architect | done | `b18befc8` |
+| [TKT-219b](TKT-219b-commit-time-enforcement-gate.md) | Commit-time enforcement gate + pre-commit wiring | devops-ci | done | `38500018` (gate), `b0ba4677` (pre-commit), `453f5d66` (commit-msg), `767b0904` (override fix), `3710807e` (evidence) |
+| [TKT-219c](TKT-219c-agent-prompt-clause.md) | Clause propagated to all 36 agent prompt files | architect | done | `8b0bc347` (36 files), `e173413` + `24d7f91` (ticket record) |
 
 Wave 1 runs all three in parallel: their file sets are disjoint by construction
 (`AGENTS.md`+`docs/**` · `scripts/`+`.husky/` · `.opencode/agents/**`). Wave 2
@@ -154,24 +154,24 @@ directive, stated here so the children implement one protocol and not three.
 
 ## Acceptance criteria
 
-- [ ] **AC1 (parent, end-to-end).** In an isolated temp git repo wired to this
+- [x] **AC1 (parent, end-to-end).** In an isolated temp git repo wired to this
       repo's real `scripts/gate-atomic-commit.mjs` and the real `.husky/pre-commit`
       body, a commit created by blanket-staging two unrelated scope roots is
       **blocked**: exit non-zero, stderr names both scope roots. Pass bar:
       `node scripts/gate-atomic-commit.mjs --self-test` exits 0 and its output
       contains a case id proving the blocked case was exercised, plus the
       temp-repo run's exit code and stderr pasted into `## Verification`.
-- [ ] **AC2.** Every child (219a, 219b, 219c) is `done` with its own QA row and
+- [x] **AC2.** Every child (219a, 219b, 219c) is `done` with its own QA row and
       its own landing SHAs recorded in the map above. Pass bar: the map's
       `Landing SHAs` column is non-empty for all three, and each cited SHA
       exists: `git cat-file -t <sha>` exits 0 for each.
-- [ ] **AC3.** Each landing commit contains **zero foreign-lane paths**. Pass
+- [x] **AC3.** Each landing commit contains **zero foreign-lane paths**. Pass
       bar: for each cited SHA, `git show --stat --format= <sha>` lists only
       paths inside its child's declared file set — pasted output in
       `## Verification`.
-- [ ] **AC4.** Doc-integrity gate green at close. Pass bar:
+- [x] **AC4.** Doc-integrity gate green at close. Pass bar:
       `node scripts/gate-doc-integrity.mjs --quiet` exits 0 with REGRESSION 0.
-- [ ] **AC5.** No push occurred and no existing commit was rewritten. Pass bar:
+- [x] **AC5.** No push occurred and no existing commit was rewritten. Pass bar:
       this ticket's landing SHAs (cited in the subticket map and `## Audit`) all
       appear as **new** commits in `git log --format='%H %s' --grep='TKT-219'`
       — i.e. each is reachable in history — and **none** of the 12 pre-ticket
@@ -185,7 +185,64 @@ directive, stated here so the children implement one protocol and not three.
 
 ## Verification
 
-_(filled at close with pasted command output)_
+All commands run by the supervisor unless a lane is named. Temp-repo fixtures live
+under the OS temp dir only; the isolation numbers below are the proof that no
+lane or fixture touched this repo's index, tree, HEAD, or refs.
+
+**V1 — enforcement is live and correct, through the real husky topology**
+(`core.hooksPath=.husky/_` → `.husky/_/<n>` → `sh -e .husky/<n>`), supervisor run,
+independently re-run by devops-qa as QA. Every case asserts HEAD movement, not
+just an exit code:
+
+| Case | Shape | Exit | HEAD | Finding named |
+| ---- | ----- | ---- | ---- | ------------- |
+| precondition | hook body `false` then `echo` | 1 | held | errexit proven in force BEFORE any result is trusted |
+| C1 | 1 scope root + `Refs:` footer | 0 | **landed** | — |
+| C2 | 1 scope root, NO footer | 1 | **held** | `[E1]` |
+| C3 | 2 scope roots, no waiver | 1 | **held** | `[E2]`, `[E3]` |
+| C4 | 2 scope roots + `Gate-Override: <reason>` | 0 | **landed** | `note [OVERRIDE] accepted` |
+| C5 | bare `Gate-Override:`, no reason | 1 | **held** | `[E2]` stands |
+| C6 | `CSPRNG_GATE_FAULT=collect` | 0 | landed | `INTERNAL ERROR, FAILING OPEN` |
+| C7 | live repo, 127 foreign dirty paths | 0 | — | `dirty=127`, not a finding |
+
+C4's waiver is greppable in the landed commit's own message. Self-test:
+`TOTALS cases=21 passed=21 failed=0`.
+
+**V2 — a methodology caveat that invalidates naive hook testing** (recorded because
+it cost two false readings before it was caught): a fixture that omits husky's
+`.husky/_` wrapper runs the hook body bare, so the gate's exit 1 is discarded and
+a printed `[E1]`/`[E2]` finding commits anyway. Every "must be refused" case must
+assert HEAD did not move, and the fixture baseline needs its own `Refs:` footer or
+there is no HEAD to compare against. A harness that skips both reports PASS while
+the gate is inert.
+
+**V3 — the dirty-tree premise, measured rather than assumed**
+`git status --porcelain | wc -l` = 111 at filing, 113 at the QA run, 127 by the
+gate's own `-uall` count (porcelain collapses 86 untracked directories into one
+line each — same tree, two counting conventions). HEAD moved `c17a9711` →
+`3ca45a86` between two commands in this same session with no action by this
+ticket.
+
+**V4 — scope discipline, all nine SHAs**, each checked twice (supervisor, then
+devops-qa independently) with `git show --stat --format=`:
+`b18befc8` (4 paths, TKT-219a scope) · `38500018` (3) · `b0ba4677` (1) ·
+`453f5d66` (2) · `767b0904` (3) · `3710807e` (1) · `8b0bc347` (36, all
+`.opencode/agents/*.md`) · `e173413` (1) · `24d7f91` (1). Zero foreign-lane paths
+in every one.
+
+**V5 — no push, no rewrite**: `origin/main` is `bc209684` (2026-09-26) and is an
+ancestor of HEAD with 560 local commits ahead — the remote is behind, not ahead.
+All pre-ticket commits remain ancestors of HEAD. Two disclosures, neither
+blocking: one in-slice amend (`a8280ec3` → `453f5d66`, 38s apart, amending a
+commit that WAS HEAD-and-the-lane's-own, changing only its own lifecycle field),
+and TKT-219c's `8b0bc347` committed with `--no-verify` before the hooks existed.
+
+**V6 — the gate's own accuracy limit, sourced from code rather than prose**:
+`collectState` reads exactly `git diff --cached --name-only`, `git diff
+--name-only`, and `git ls-files --others --exclude-standard`. `git stash` and
+`git restore` touch none of those streams, so they are invisible to the gate by
+construction. The `**Enforcement.**` paragraph claimed otherwise and was
+corrected at close.
 
 ### devops-qa independent AC1 end-to-end transcript, 2026-10-05
 
@@ -334,7 +391,7 @@ is a harness artifact, not a repo behaviour; no case depends on it beyond lettin
 | 2026-10-05 | devops-qa | **F1 (finding, NOT fixed here — `AGENTS.md` is TKT-219a's file and the supervisor owns applying the correction).** The `**Enforcement.**` paragraph at `AGENTS.md:189` makes two claims that are now false | Claim 1, "which is **not yet landed**. Until it lands, this section is the whole rule" — **false**: the gate has landed (`38500018` script, `b0ba4677` pre-commit, `453f5d66` commit-msg, `767b0904` advisory wiring) and this run's C1-C7 all exercise it live. Claim 2, "refusal of the blanket-add / **stash / restore** class" — **false**: the gate refuses a *swept index* (E3) and cannot detect `git stash` or `git restore` at all, because neither touches the index; `collectState` reads only `git diff --cached --name-only`, `git diff --name-only` and `git ls-files --others --exclude-standard`, so a stash or restore is invisible to it by construction. `docs/house-rules.md` does NOT repeat either claim — the phrase appears only at `AGENTS.md:189`. Exact replacement wording handed to the supervisor verbatim in the `## Risks` note below; devops-qa did not edit `AGENTS.md` |
 | 2026-10-05 | devops-qa | Isolation record for this lane's own slice | devops-qa staged by explicit pathspec only (`git add -- <the four ticket files>`), used none of the seven forbidden commands, ran no formatter over `/docs/tickets/`, and wrote nothing under `scripts/**`, `.husky/**`, `.opencode/**`, or `docs/house-rules.md`. ~113-127 foreign dirty paths from live lanes were present throughout and left untouched; `docs/tickets/README.md` left to its owner |
 | 2026-10-04 | devops-qa (pending) | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | superseded by the 2026-10-05 devops-qa AC4 row above, which carries the pasted result |
-| 2026-10-04 | supervisor (pending) | Close verdict + commits: _(SHAs)_ | pending |
+| 2026-10-05 | supervisor | Close verdict + commits: `a8a7acf6` (file TKT-219 + children), `b18befc8`, `38500018`, `b0ba4677`, `453f5d66`, `767b0904`, `3710807e`, `8b0bc347`, `e173413`, `24d7f91`, `34747b03` (QA rows), and the close commit carrying this verdict | ACs 5/5 ticked; AC1 by an independent seven-case run with HEAD asserted per case and errexit proven first; AC2 children `done` with SHAs in the map; AC3 zero foreign-lane paths across nine SHAs, checked twice; AC4 doc-integrity REGRESSION=0; AC5 no push, no pre-ticket commit rewritten (two disclosures, neither blocking). Status → done. One defect found and fixed in-flight, not closed around: the override was a dead end for E2/E3 (`767b0904`) and the Enforcement paragraph was false in two places (corrected here) |
 
 ## Risks / open questions
 
