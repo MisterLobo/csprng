@@ -3,9 +3,9 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** database, backend, security
-- **Status:** draft
+- **Status:** in-progress
 - **Responsible agent:** database-lead
-- **Agents (lifecycle):** database-lead (author/cutter); database-lead (implementer, pending); backend-testing (testing, pending); database-qa (QA, pending); database-lead (closer, pending)
+- **Agents (lifecycle):** database-lead (author/cutter); database-lead (implementer, engaged 2026-10-04); backend-testing (testing, pending); database-qa (QA, pending); database-lead (closer, pending)
 - **Created:** 2026-10-04
 - **Linked sessions:** `docs/sessions/2026-10-04.md`
 - **Parent:** `docs/tickets/TKT-218-s5-brownfield-migration.md` (S5 brownfield migration — this ticket is the procedure lane; TKT-218c is the campaign lane)

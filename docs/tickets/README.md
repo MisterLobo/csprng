@@ -273,5 +273,5 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-217](TKT-217-doc-integrity-qa-gate.md)              | Doc-integrity verification gate as the final QA-pipeline step                  | docs     | process, docs, devops           | done        | P6       |
 | [TKT-218](TKT-218-s5-brownfield-migration.md)              | S5 brownfield migration — split legacy shared identities (parent)      | feature  | database, backend, security      | in-progress | P3       |
 | [TKT-218a](TKT-218a-disposition-design.md)             | S5 disposition design — per-population row fate + campaign order (design)   | research | database, backend, security      | done        | P3       |
-| [TKT-218b](TKT-218b-split-procedure-build.md)            | S5 split-procedure build — idempotent split, rehearsal, audit trail   | feature  | database, backend, security      | draft       | P3       |
+| [TKT-218b](TKT-218b-split-procedure-build.md)            | S5 split-procedure build — idempotent split, rehearsal, audit trail   | feature  | database, backend, security      | in-progress | P3       |
 | [TKT-218c](TKT-218c-reregistration-campaign.md)          | S5 re-registration campaign — tenant-by-tenant, unlinkable execution  | feature  | backend, security, database      | draft       | P3       |
