@@ -67,3 +67,5 @@ Not yet run.
 | [TKT-218a](TKT-218a-disposition-design.md) disposition design | design landed 2026-10-04 (database-lead; dispositions carried by 218b/218c, headline in decision log) | 8401cb86ad86cb0b25b235fb14e285ec54f72c2d, 8c013bed9298b58ac47fca624713d16afe61e541 |
 | TKT-218b split-procedure build | draft as cut (database-lead) | 8401cb86ad86cb0b25b235fb14e285ec54f72c2d |
 | TKT-218c re-registration campaign | draft as cut (database-lead) | 8c013bed9298b58ac47fca624713d16afe61e541 |
+
+Handoff: next TKT-218b (draft, entry state: dispositions + rehearsal bar of record, preflight-on-000027 boundary) — 218a close evidence: commit `ba62b6d7`, 218a Audit close verdict, 2/2 boxes.
