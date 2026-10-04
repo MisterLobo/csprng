@@ -190,7 +190,8 @@ This ticket's diff touches `apps/core/internal/models/` and
 - [ ] **AC 2 — a cancelled overlapping row is accepted, so the predicate is partial rather than blanket.** Pass: with the lane armed, from `apps/core` — one `psql "$CSPRNG_RLS_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -X -q -c` invocation wrapping in `BEGIN;`/`COMMIT;` three INSERTs into `tenant_template.bookings` for provider `11111111-1111-4111-8111-111111111111` over the SAME window `'2030-03-01T10:00:00Z' → '2030-03-01T11:00:00Z'`, with status `pending` (consumer `22222222-2222-4222-8222-222222222222`), then status `cancelled` (consumer `33333333-3333-4333-8333-333333333333`), then a second status `cancelled` for a different consumer (`44444444-4444-4444-8444-444444444444`; `idempotency_key` left NULL). Expected: exit code 0 and three `INSERT 0 1` lines, no exclusion-violation error — a cancelled row neither blocks its own slot nor collides with another cancelled row for the same provider.
   - **CORRECTED 2026-10-04 (implementation, database-modeling): UUID literals, same reason as AC 1** — `'p1'` cannot coerce into the `UUID` `provider_id`, so all three seeds would have failed `22P02` and the AC would have measured a type error rather than the partial predicate. Bar otherwise unchanged: still three INSERTs, same window, still exit 0 with no exclusion violation.
 - [ ] **AC 3 — the SQL status list and `Status.OccupiesSlot()` cannot drift.** Pass: from `apps/core`, `go test ./internal/booking/... -run TestBookingSlotExclusionPredicateMatchesOccupiesSlot -count=1 -v` exits 0 **with the named test reported PASSED, not SKIP** (a `go test -run` that matches nothing also exits 0, so the count and the PASSED line are part of the bar). The test derives the predicate's status list FROM the Go constants — either rendering it from `Status.OccupiesSlot()` over `StoredStatus` and comparing to the constraint text, or reading it back from `pg_constraint` on an armed venue and comparing to `OccupiesSlot()` — and FAILS on any mismatch, including a status added to one side only. Anti-vacuity evidence recorded in Verification: temporarily adding a fourth occupying constant to the Go side turns the test RED, and the revert leaves both files `sha256sum`-identical to HEAD. `OccupiesSlot()` today returns true for `StatusPending, StatusHeld, StatusConfirmed` (`status.go:147-153`); this bar pins that set on the SQL side, it does not change it.
-- [ ] **AC 4 — `btree_gist` is installed AND survives fresh-venue provisioning.** Pass: `CSPRNG_RLS_TEST_ROLE=tkt213_ext CSPRNG_RLS_TEST_DATABASE=tkt213_ext CSPRNG_RLS_TEST_ADMIN_DATABASE_URL="<superuser DSN>" bash scripts/provision-rls-venue.sh` from `apps/core`, then on the SAME shell `DSN=$(bash scripts/provision-rls-venue.sh | grep -m1 '^CSPRNG_RLS_TEST_DATABASE_URL=' | cut -d= -f2-); psql "$DSN" -X -t -A -c "SELECT extname, extversion FROM pg_extension WHERE extname='btree_gist'"`. Expected: the script exits 0 and the psql output is exactly one row `btree_gist|1.8`. The proof is on a database the SCRIPT created, not on the shared venue — an extension present only on the shared database does not satisfy this box.
+- [x] **AC 4 — `btree_gist` is installed AND survives fresh-venue provisioning.** Pass: `CSPRNG_RLS_TEST_ROLE=tkt213_ext CSPRNG_RLS_TEST_DATABASE=tkt213_ext CSPRNG_RLS_TEST_ADMIN_DATABASE_URL="<superuser DSN>" bash scripts/provision-rls-venue.sh` from `apps/core`, then on the SAME shell `DSN=$(bash scripts/provision-rls-venue.sh | grep -m1 '^CSPRNG_RLS_TEST_DATABASE_URL=' | cut -d= -f2-); psql "$DSN" -X -t -A -c "SELECT extname, extversion FROM pg_extension WHERE extname='btree_gist'"`. Expected: the script exits 0 and the psql output is exactly one row `btree_gist|1.8`. The proof is on a database the SCRIPT created, not on the shared venue — an extension present only on the shared database does not satisfy this box.
+  - **PASS 2026-10-04, devops lane** (`apps/core/scripts/provision-rls-venue.sh`, commit `2893feac`): the bar run verbatim on scratch venues this script created — `tkt213_extdevops`, `tkt213_final`, `tkt213_verify` on 5432 and `tkt213_warnprobe` on 15432 — each exiting 0 and each yielding exactly one row `btree_gist|1.8`. Anti-vacuity: a venue provisioned by the script at its pre-change SHA (`da830fd2`) reported **0** rows for the same query. Full evidence, the warning path, the role-attribute measurements and the cleanup record are in Verification under "AC 4 — the fresh-venue half (devops)". **The tick is the devops lane recording the user's instruction to close this half; the ticket's close remains `database-lead`'s.**
 
 ## Decision log (reasoning required)
 
@@ -224,6 +225,11 @@ This ticket's diff touches `apps/core/internal/models/` and
 | 2026-10-04 | **(backend-lead) MEASURED AND RECORDED: at READ COMMITTED the constraint is UNREACHABLE through `ReservePending` — the election's overlap re-check refuses first. The constraint's role on that path is the isolation-level backstop** | The in-transaction overlap re-check and the insert are separate statements, so under READ COMMITTED any holder that committed before the re-check is seen by it and the insert is never attempted. This is ADR-007 §M7's layering, measured rather than assumed, and it was found by writing the test that claimed otherwise and watching it stay green through a mutation. The constraint fires on that path only when the election CANNOT see the winner — above READ COMMITTED, where the snapshot is fixed at the first statement (ADR-007 §M3 names REPEATABLE READ as exactly this failure). That is why the `23P01` branch in `ReservePending` normalises to `ReserveOutcome{SlotUnavailable: true}` (one outcome per refusal, so the `SagaStore` contract holds on both paths) and why it is covered by a HERMETIC contract test rather than a live one: the branch is not reachable from a default-isolation run, and a test that pretended to reach it would be measuring the test, not the code | Forcing the branch live by raising the session's isolation level (rejected: `ALTER ROLE … SET default_transaction_isolation` only affects NEW sessions, so a pooled `database/sql` connection would or would not pick it up — nondeterministic, and a leaked setting would poison sibling tests in the same process); adding a production `sql.TxOptions` field purely to make the branch reachable (rejected: it would make the isolation default EXPLICIT, which is a design decision belonging to `database-lead` and the ADR lane, not a testability edit); deleting the branch and letting the raw sentinel propagate (rejected: two shapes for one caller-visible fact, and `SagaStore`'s "a lost election is `SlotUnavailable`, not an error" would be true of one path and false of the other); leaving the test as originally written and calling it proof of the constraint (rejected: it was not — it measured the election, so it was renamed and the constraint's share measured directly) |
 | 2026-10-04 | **(backend-lead) `status.go`'s `OccupiesSlot` doc now cites ADR-007 §1.2 (`:69`) for the no-slots-table claim, and the file's sha256 CHANGES as a result — superseding the digests recorded in two tickets** | The rows above record the §2.2 misquote and the correction owed by the booking lane; this is that correction, applied as a COMMENT-ONLY change. `OccupiesSlot()`'s ruling is untouched — verified against HEAD before and after — because the ruling was never in question, only the reference supporting it. The digest consequence is recorded because leaving it silent would make two existing records look falsified: TKT-213's mutation kills #1/#2 cite `status.go` = `18ac38af501d1e992e7ec1ad1769071c2c77044097116f8cd5c57fb6c283385d`, and TKT-188d's mutation #3 cites the same value. New value `dcc85d1cd480e83564c54dfe214d25bc8aae7a04a6c2e416a1a8a200e82cb44f`; the earlier digests remain true of the file as it stood before this lane, not of HEAD | Correcting the citation without recording the digest change (rejected: two tickets would carry a stale revert proof and a later reader would conclude a mutation had leaked); re-verifying and re-writing the two tickets' mutation tables (rejected: they are this lane's siblings' records, and rewriting a proof row is the failure the append-only rule exists to prevent — a dated row here is the correct instrument); also correcting the soft-lock wording's citation (rejected as scope: ADR-007's amendment §M1 records the soft-lock lives at `:126`, §3.1 step 4 and §4.2, and the sentence as rewritten no longer makes a claim about it); changing `OccupiesSlot()` (rejected: out of scope, and its ruling stands) |
 | 2026-10-04 | **(backend-lead) RECORDED FOR THE ADR LANE, NOT EDITED: ADR-007 §3.1 Steps 2/4 and §4.2 assume a stored `slots` table, which contradicts §1.2 (`:69`, "Generated slots are not stored")** | Surfaced while verifying the citation correction and already recorded in TKT-213's Verification handoffs and in ADR-007's amendment §M1/§M9. It is re-recorded here as a dated decision because the observation is now SHARPER than "the ADR contradicts itself": §3.1 Step 2's documented failure path is the one `ErrSlotUnavailable` is DEFINED against (`saga.go:98-99` cites it), so the sentinel a live code path returns is defined by a step that describes a mechanism which never landed. A reader who follows the citation lands on a `slots` table and cannot find it. ADR-007 is byte-frozen above its amendment by the append-only rule (`git diff --numstat` = 379 insertions / 0 deletions), and its `accepted` status is user-only, so this lane does not touch it — the architect lane's instrument, by amendment or by a new ADR for the §3.1/§4 clauses | Editing ADR-007 from the backend lane (rejected: it is not this lane's file, and the line numbers are cited from six external documents); editing the CODE to cite something else (rejected: `ErrSlotUnavailable`'s existing §3.1 Step 2 citation is not wrong about the CONTRACT — the workflow-fails-with-no-compensation behaviour is real and is what the code does — only about the mechanism §3.1 also describes); opening a second ticket from here (rejected: recorded for the ADR lane rather than manufactured as new work with no owner) |
+
+| 2026-10-04 | **(devops) `provision-rls-venue.sh` NOW INSTALLS `btree_gist` — as the VENUE ROLE, from INSIDE the database it just ensured, AFTER the `CREATE DATABASE` block** | This closes AC 4's fresh-venue half, which the ticket's own bar requires on a database the SCRIPT created. Three placements were forced by measurement rather than taste. (1) AFTER the database block: extensions are per-database, so there is nothing to install into until the database exists. (2) AS the venue role, not the connecting admin: `btree_gist` is measured `superuser=f, trusted=t`, so the NOSUPERUSER owner may install it — which is what ADR-007 §M5 prescribes ("for a freshly provisioned venue it is the venue owner"), and it keeps a superuser action out of the venue's provisioning and the extension's ownership a fact about the venue rather than the admin. (3) WITH NO ADMIN CREDENTIAL: `PGPASSWORD` is REMOVED from the venue connection's environment (`env -u`) rather than blanked, so the admin secret cannot be offered to the venue's authentication path. Measured live: three venues this script created on 5432 and one on 15432 each installed it as `NOSUPERUSER NOBYPASSRLS LOGIN`, which independently re-confirms §M5's trust claim on two clusters | Installing it as the admin superuser (rejected: unnecessary once trust is established, and it would put a superuser action in the venue's provisioning and make the extension's ownership a fact about the admin); installing it BEFORE the database block (rejected: per-database scope — there is no target, and PostgreSQL's own hint for the wrong-database case ("Must have CREATE privilege on current database") names a privilege rather than the mistake); installing it inside `CREATE DATABASE` via a template (rejected: no such parameter exists, and it would change what every future venue inherits rather than provisioning what is needed); leaving it to the chain alone (already rejected in the earlier `btree_gist`-in-both-places row — this row is the devops half of that decision, executed) |
+| 2026-10-04 | **(devops) The step PROBES `pg_extension` and skips the statement when the extension is already there; `IF NOT EXISTS` is kept as the race guard, not as the idempotency mechanism** | Postgres HAS `CREATE EXTENSION IF NOT EXISTS`, so this is not a necessity — it is the codebase's own idiom. `models.ensureTenantChecks` name-probes `pg_constraint` before re-adding a constraint precisely because there is no `ADD CONSTRAINT IF NOT EXISTS`, and ADR-007 §M8's single-home concern is about not inventing a second way to express the same fact. Probing first also removes a false alarm: on a database the venue role does not OWN, `CREATE EXTENSION` is refused (`42501 permission denied to create extension`) EVEN WHEN the extension is present, so probing-then-skipping is the difference between an accurate report and a warning about a missing extension on a database that has one. `pg_extension` is world-readable, so the probe needs no privilege the venue role might lack. `IF NOT EXISTS` stays on the statement to close the window between the probe and the CREATE — the same unclosed race the script's own role guard already documents | Issuing the statement unconditionally (rejected: measured to warn spuriously on a database that already carries the extension, when the role merely lacks CREATE); relying on `IF NOT EXISTS` alone with no probe (rejected: then the script cannot report `installed` versus `found existing`, and would claim work it did not do); adding a `--dry-run` or `CSPRNG_SKIP_EXTENSIONS=1` knob (rejected: speculative configuration for a step whose failure mode is already reported); `DROP EXTENSION` on cleanup (rejected twice over — extensions are per-database and shared, and this file's verb set is closed to CREATE) |
+| 2026-10-04 | **(devops) A REFUSED EXTENSION INSTALL IS WARNING-CLASS (exit 0), loud on stderr AND greppable on stdout — it does not fail the provisioning run** | Consistency with the file's two existing WARNING paths (an unqualified role, a wrongly-owned database), which report and continue, and with the header's own rule that the lane's own refusal is the more informative diagnosis. The concrete reason is that the venue role is created with NO password, so a server whose `pg_hba` demands a credential cannot be reached from here at all — failing the whole run would newly break a venue that provisions correctly today, on a step that is defence in depth for a path (a bare `EXCLUDE` as a venue's first action) that neither the chain nor `EnsureTenantSchema` takes. Failing SILENTLY is what this ticket exists to prevent, so the refusal prints the measured prerequisites (`has_database_privilege(...)` to run), names both committed install sites that cover the reachable paths, and echoes one greppable stdout line (`btree_gist: NOT INSTALLED on <db>`) because `scripts/test.sh` relays stdout and a stderr-only warning is a warning a CI log may never show | Hard-failing (exit 1) on a refused install (rejected: `scripts/test.sh` would then report "VENUE PROVISIONING DID NOT COMPLETE" for a venue whose role and database DO exist, and would newly red the gate on any password-authenticating venue — an outage manufactured by a hardening step); warning only on stderr (rejected: `test.sh` captures and relays stdout, so the CI-facing surface would be silent); silently skipping (rejected: the exact failure this lane was dispatched to close) |
+| 2026-10-04 | **(devops) MEASURED CORRECTION TO THIS TICKET's AC-4 VERIFICATION FRAMING: the chain is not the ONLY self-sufficient install site — `models.ensureTenantExtensions` is too, so the script's coverage is narrower and sharper than "optional hardening"** | The existing AC-4 section concludes "the proof does not need [the script] to [be edited]: the venue … was created by that script, and the chain's own `CREATE EXTENSION` installed it". Measured on a venue provisioned by the UNCHANGED script, `EnsureTenantSchema` ALSO installs it: `tenant.go:434` runs `ensureTenantExtensions` BEFORE `ensureTenantExclusions` at `:437`, so the materialised-tenant path is self-sufficient too. Consequence: the ONLY path that genuinely requires the script is a bare application of the `EXCLUDE` clause as a venue's first action — measured live as `42704 data type uuid has no default operator class for access method "gist"` on an un-extended venue and as success on the same statement on a script-provisioned one. That is a real path (an operator applying the constraint by hand, or a future tool rendering the constraint without the extension step), but it is narrower than "every fresh venue", and the earlier framing would have let a reader believe the chain covers a bare-`ALTER` venue. Nothing in the schema lane's work is affected: its chain statement and its `ensureTenantExtensions` ordering are both correct and both stay | Leaving the earlier framing in place (rejected: it is affirmatively misleading about which paths the script covers, and this lane measured otherwise); claiming the chain statement is now redundant (rejected: the chain runs against ALREADY-provisioned and PRODUCTION databases the script never touches — e.g. `csprng` and `csprngtest_app` each needed their own install, which database-modeling did by hand and recorded); recording the bare-`EXCLUDE` path as a new ticket instead (rejected: it needs no code change anywhere — the script step already closes it, and a ticket would imply outstanding work that does not exist) |
 
 ## Verification
 
@@ -349,6 +355,15 @@ transcription is bound to the Go rendering.
 
 ### AC 4 — substance satisfied, script NOT edited (devops owns it)
 
+> **SUPERSEDED IN PART 2026-10-04 (devops).** The heading and the reasoning
+> below are left exactly as the schema lane wrote them. The script has since
+> been edited (`2893feac`) and this section is no longer the whole truth: see
+> "AC 4 — the fresh-venue half (devops) — PASS, script edited" below for the
+> bar actually met on a script-created database, and the `(devops)`
+> decision-log rows for the measured correction to the reasoning here
+> (`ensureTenantExtensions` is a second self-sufficient install site, so the
+> chain was never the only one).
+
 The ticket's own bar asks for the script to install `btree_gist` on a
 database IT created. This lane does not edit
 `apps/core/scripts/provision-rls-venue.sh` (devops'), and the proof does
@@ -372,6 +387,149 @@ live on **`pg_available_extension_versions`**, one row per version. The
 Risks section's probe should be re-pointed there — recorded, and the risk
 below is closed on the correct query. It also confirms the amendment's §M5
 attribution (measured, trusted, installable by a NOSUPERUSER owner).
+
+### AC 4 — the fresh-venue half (devops) — PASS, script edited
+
+**Lane:** `devops`. **File owned and changed:**
+`apps/core/scripts/provision-rls-venue.sh` (one file, one logical change).
+**Commit:** `2893feac` — *feat(core): install btree_gist on a venue this script
+creates*. The step added is a `CREATE EXTENSION IF NOT EXISTS "<name>"`
+issued after the `CREATE DATABASE` block, as the venue role, from inside the
+target database, guarded by a `pg_extension` probe; see the four `(devops)`
+decision-log rows above for the placement, the probe, the warning class and
+the framing correction.
+
+**The step, exactly** (all of `scripts/provision-rls-venue.sh`, post-commit):
+
+```bash
+readonly REQUIRED_TRUSTED_EXTENSIONS="btree_gist"
+psql_venue() { env -u PGPASSWORD PGUSER="$ROLE_NAME" PGDATABASE="$DB_NAME" psql -tAX -v ON_ERROR_STOP=1 -c "$1"; }
+# …per extension: probe pg_extension → CREATE EXTENSION IF NOT EXISTS "<name>"
+#   (only when the probe found nothing) → re-read pg_extension and report.
+```
+
+**Scratch venues used, all provisioned through the script, all removed:**
+
+| Venue | Cluster | Role attrs measured | Purpose | Removed |
+| ----- | ------- | ------------------- | ------- | ------- |
+| `tkt213_extneg` | 5432 | `NOSUPERUSER NOBYPASSRLS LOGIN` | negative bar at pre-change SHA `da830fd2` | yes |
+| `tkt213_extneg2` | 5432 | `NOSUPERUSER NOBYPASSRLS LOGIN` | the bare-`EXCLUDE` negative (`42704`) | yes |
+| `tkt213_extdevops` | 5432 | `NOSUPERUSER NOBYPASSRLS LOGIN` | post-change bar + re-runs + RLS lane | yes |
+| `tkt213_final`, `tkt213_verify` | 5432 | `NOSUPERUSER NOBYPASSRLS LOGIN` | re-verification of the final bytes | yes |
+| `tkt213_warnprobe` | 15432 (`pgtest`) | `NOSUPERUSER NOBYPASSRLS LOGIN` | warning-path observation on the disposable cluster | yes |
+
+**1 — Fresh provision, extension present.** On a database the SCRIPT created:
+script exit 0, `extension btree_gist INSTALLED (1.8, installed by the database
+owner)`, and the AC-4 query run verbatim on the DSN the script printed returns
+exactly one row `btree_gist|1.8` (count = 1). Repeated on three venues
+(`tkt213_extdevops`, `tkt213_final`, `tkt213_verify`) and on both clusters.
+
+**2 — The tenant path creates the constraint there.** The real
+`models.EnsureTenantSchema` was run against each fresh venue through a
+throwaway harness in the gitignored `apps/core/cmd/tmp/` scratch directory
+(deleted afterwards; no tracked file touched). It reports
+`bookings_slot_no_overlap` as
+`EXCLUDE USING gist (provider_id WITH =, tstzrange(slot_start, slot_end) WITH &&) WHERE ((status = ANY (ARRAY['pending'::text, 'held'::text, 'confirmed'::text])))`
+and the overlapping occupying insert is refused with **SQLSTATE `23P01`**, so
+the constraint is LIVE, not merely present. The TEMPLATE surface was proven by
+the repo's own RLS lane run against a fresh venue: `applied 30 migration(s)
+from the chain discovered in ../../migrations (000001 … 000030)`, all of
+`internal/db` PASS, ledger tail `000030`, and `pg_constraint` on
+`tenant_template.bookings` carries the same clause. **Honest caveat, and it
+corrects the framing above:** `EnsureTenantSchema` installs the extension
+itself (`tenant.go:434` before `:437`), so this check does NOT discriminate
+the script's change — it would have passed on an un-extended venue too. The
+check that does discriminate is 5.
+
+**3 — Idempotency.** Four consecutive re-provisions of one venue: exit 0 each
+time, `created=0 found=2`, `extension btree_gist found existing (1.8)`, no
+statement issued, `pg_extension` still exactly one row at 1.8. The statement's
+own idempotency was verified separately against the server (re-issuing it
+verbatim emits `NOTICE: extension "btree_gist" already exists, skipping` and
+`CREATE EXTENSION`, changing nothing). The nx gate re-run confirms the
+no-op path on the shared venue: `created=0 found=2` + `found existing (1.8)`,
+`csprngtest_app` still owned by itself and still at ledger `000030`.
+
+**4 — Role attributes and RLS protections unchanged.** Measured from
+`pg_roles` on the fresh venue: `rolname=tkt213_extdevops, rolsuper=f,
+rolbypassrls=f, rolcanlogin=t, rolcreatedb=f, rolcreaterole=f`;
+`has_database_privilege(…,'CREATE') = t` and it owns its database. The
+isolation evidence is not a row read but a lane run: `go test ./internal/db/
+-count=1 -v` against that venue is **all PASS**, including
+`TestRLSMembershipsTenantIsolation`, `TestRLSInvitationsTenantIsolation` and
+`TestRLSOpaqueRecordsTenantIsolationAndB1Exemption`, and the lane's
+`ensureForceRLS` guard (`CheckRLSVenue`) **fails rather than skips** on a
+venue whose role or tables are unqualified — so a green run here is real
+evidence. Three `public.*` tables measured `relrowsecurity AND
+relforcerowsecurity`. The script's change touches none of this: it issues
+`CREATE EXTENSION` and nothing else, and the role block that creates the role
+is untouched.
+
+**5 — Negative check, and it is NOT vacuous.** Two negatives, on venues
+provisioned by the script at its PRE-CHANGE SHA (`da830fd2`):
+
+- The AC-4 query itself returns **0 rows** on the un-extended venue where it
+  returns exactly one row after the change — so the bar cannot be satisfied
+  trivially by "the extension is always there".
+- The bare `EXCLUDE` clause — `000030`'s `ALTER` without the chain's leading
+  `CREATE EXTENSION`, i.e. the bare-`EXCLUDE` path this step exists for —
+  **fails** on the un-extended venue and **succeeds** on the script-provisioned
+  one:
+
+  ```
+  ERROR:  42704: data type uuid has no default operator class for access method "gist"
+  HINT:  You must specify an operator class for the index or define a default operator class for the data type.
+  LOCATION:  ResolveOpClass, indexcmds.c:2277
+  ```
+
+  Same statement, same session, same database shape; only the provisioning
+  differs. (Note the hint's wording in the refusal measured below: the server
+  says "Must have CREATE privilege on current database" when the real cause is
+  that the role does not own the database — the script's warning names the
+  prerequisites instead of repeating that hint.)
+
+**6 — Warning path (a refusal is reported, never absorbed).** Observed twice.
+Once with only script-created objects: role `csprng_app` (an existing
+NOSUPERUSER repo role) pointed at the script-created `tkt213_extneg2`, which
+that role does not own and which has no `btree_gist` → `ERROR: permission
+denied to create extension "btree_gist"`, then the script's WARNING block,
+then the greppable stdout line `btree_gist: NOT INSTALLED on tkt213_extneg2`,
+`extensions required=1 present=0`, **exit 0**, venue intact and `pg_extension`
+on it still holding only `plpgsql` (a failed install leaves nothing behind).
+The warning names both prerequisites, prints `has_database_privilege(...)` to
+run, and states that the chain and `ensureTenantExtensions` still cover the
+reachable paths.
+
+**QA gate.** `bash -n` clean. `npx nx run core:test` — **green** on the
+committed bytes (`NX Successfully ran target for project core`, 22.5s,
+`internal/db` and `internal/models` both `ok`), which is the real consumer of
+this script: `scripts/test.sh` provisions, parses the `KEY=VALUE` DSN line
+back off stdout and runs the suite. The stdout contract is unchanged — the two
+`CSPRNG_*` lines are still the last two lines. `shellcheck` is NOT installed on
+this machine and was not installed (no sudo), so the file is unlinted beyond
+`bash -n`; recorded rather than glossed.
+
+**Cleanup.** All five venues dropped (`DROP DATABASE` + `DROP ROLE` on 5432
+as `csprng`; the 15432 pair as `pgtest`). Post-cleanup inventory on 5432 is
+byte-identical to the pre-work baseline, databases and roles both:
+`csprng csprngtest csprngtest_app csprngtest_tkt191 csprngtest_tkt193 postgres
+template0 template1 temporal temporal_visibility tkt194_scratch tkt195appdb
+tkt213_venue`. On 15432 the `tkt213_%` query returns `(none)` for both
+databases and roles.
+
+**Not mine, left in place, recorded:** `tkt213_venue` (role + database) still
+exists on 5432. It was present in this lane's pre-work baseline — it is the
+schema lane's leftover, flagged in its own Verification as droppable by
+whoever owns venue lifecycle, and dropping another lane's venue is not this
+lane's call.
+
+**Could not verify.** (a) A venue whose `pg_hba` genuinely demands a password
+for the passwordless venue role: NOT reproducible here — the `pgtest` pod
+configures `scram-sha-256` and still accepted a role created with no password,
+so the auth-refusal branch of the warning is recorded as a conditional in the
+script, not as a measurement. (b) `shellcheck`. (c) A non-trust production
+venue, i.e. the extension install as a venue owner on a cluster where this
+script's admin DSN is the only privileged path — out of reach by design.
 
 ### BACKING LANE (backend-lead) — the `23P01 → ErrSlotUnavailable` fold and the dedupe race
 
@@ -656,6 +814,11 @@ constraint this lane measures is the one `internal/models` renders.
   is substantively met by the chain statement; a script-level
   `CREATE EXTENSION` would only matter for a venue whose first action is the
   `EXCLUDE` without the chain — recorded for that lane.
+  - **DISCHARGED 2026-10-04 (devops):** done, as recorded above —
+    `provision-rls-venue.sh` installs `btree_gist` on a database it creates
+    (`2893feac`), and the bare-`EXCLUDE` path this handoff anticipated is
+    measured: `42704 data type uuid has no default operator class for access
+    method "gist"` without the step, success with it.
 - ADR-007 §3.1 Steps 2/4 and §4.2 assume a stored `slots` table, which
   contradicts §1.2:69 ("Generated slots are not stored"). **Booking half
   DISCHARGED 2026-10-04 (backend-lead):** the same misquote propagated into
@@ -737,6 +900,20 @@ constraint this lane measures is the one `internal/models` renders.
   during its first application), so the script edit is optional hardening:
   it would matter only for a venue whose very first action is the `EXCLUDE`
   without the chain. Not edited by this lane.
+  - **RESOLVED 2026-10-04 (devops) — the script now installs `btree_gist` on a
+    database it creates (`2893feac`); AC 4's fresh-venue half is closed and the
+    bar was measured on four script-provisioned venues across both clusters.**
+    Two corrections to the reasoning above, both measured by this lane and
+    recorded in the decision log: `models.ensureTenantExtensions` ALSO installs
+    it (so the chain was never the only self-sufficient site, and the bare
+    `EXCLUDE` path is narrower and sharper than "every fresh venue"), and the
+    bare `EXCLUDE` on an un-extended venue fails `42704 data type uuid has no
+    default operator class for access method "gist"` — which is the confusing
+    operator-class error this step exists to prevent. The "optional hardening"
+    framing understated it: it is defence in depth for a real path, and the
+    script is now the only one of the three install sites that runs before any
+    schema exists. Evidence: Verification → "AC 4 — the fresh-venue half
+    (devops)".
 - **OPEN, recorded not fixed — the ADR-007 internal contradiction.** §3.1
   Steps 2/4 and §4.2 assume a stored `slots` table, which contradicts
   §1.2:69 ("Generated slots are not stored"), and the same misquote is
@@ -785,7 +962,10 @@ constraint this lane measures is the one `internal/models` renders.
   the code and the two 409s need opposite remedies. If the product/API lane
   prefers a single 409 code, that is a rename of `CodeSlotUnavailable`, not a
   structural change.
-- **OPEN, devops — `provision-rls-venue.sh`.** (unchanged; see above.)
+- **RESOLVED 2026-10-04 (devops) — `provision-rls-venue.sh`.** (was: "OPEN,
+  devops", duplicated as a second bullet above; the first of the two now
+  carries the resolution and the reasoning, this one is superseded by it and is
+  left as written per the append-only rule. Nothing about the script is open.)
 - **OPEN, ADR lane — ADR-007 §3.1 Steps 2/4 and §4.2 assume a stored `slots`
   table.** Unchanged in substance; re-recorded with the sharper consequence that
   `ErrSlotUnavailable`'s own doc cites §3.1 step 2, so the sentinel a live code
