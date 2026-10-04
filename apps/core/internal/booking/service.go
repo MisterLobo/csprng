@@ -391,6 +391,17 @@ func NewService(store Store, opts ...Option) *Service {
 // caller is a 409, never the original row — that row is another
 // consumer's booking and handing it back would be a data leak, which is
 // why the dedupe is scoped to the owning party and not just to the key.
+//
+// A SLOT refusal is a different 409 and a different code
+// (CodeSlotUnavailable): the window is held, the token is not spent, and
+// the remedy is a different window rather than a new token. The store
+// reaches it by folding the table's `bookings_slot_no_overlap` exclusion
+// violation (SQLSTATE `23P01`) to ErrSlotUnavailable — see
+// BunStore.Insert. Because that constraint is scoped per `provider_id`,
+// a same-token duplicate (which overlaps its own winner's window) is
+// refused by the UNIQUE key FIRST and therefore still replays: Postgres
+// checks unique indexes before AFTER ROW triggers, so the dedupe remedy
+// above is not displaced by the slot guarantee.
 func (s *Service) Create(ctx context.Context, c Caller, in CreateInput) (View, *APIError) {
 	// The A3 decision (including the 401 and unknown-role checks) runs
 	// before ANY store call, so an unauthorized caller cannot probe for a
@@ -1063,6 +1074,20 @@ func storeError(err error) *APIError {
 			Code:    CodeIdempotencyKeyConflict,
 			Message: "idempotency key is already in use",
 			Reason:  "idempotency-key-taken",
+		}
+	case errors.Is(err, ErrSlotUnavailable):
+		// The window is held by another booking, and the table's own
+		// exclusion constraint (ADR-007 `Amendment 2026-10-04` §M4) refused
+		// the row. 409, NOT the 503 the fail-closed default would answer:
+		// telling a client the store is unavailable when the store is
+		// enforcing the single-winner invariant correctly invites a retry
+		// storm against a slot that is gone. The remedy is a different
+		// window, so the message says exactly that.
+		return &APIError{
+			Status:  StatusConflict,
+			Code:    CodeSlotUnavailable,
+			Message: "the requested slot is no longer available",
+			Reason:  "slot-taken",
 		}
 	default:
 		return unavailable()

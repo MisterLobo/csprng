@@ -66,6 +66,21 @@ const (
 	CodeIdempotencyKeyConflict  = "IDEMPOTENCY_KEY_CONFLICT"
 	CodeIdempotencyKeyNotOpaque = "IDEMPOTENCY_KEY_NOT_OPAQUE"
 	CodeIllegalTransition       = "ILLEGAL_TRANSITION"
+	// CodeSlotUnavailable is the 409 a caller receives when the slot it
+	// asked for is no longer bookable — the window is held by another
+	// booking, and the table's exclusion constraint (ADR-007 `Amendment
+	// 2026-10-04` §M4) or the in-transaction election refused the row.
+	//
+	// It is a DISTINCT code inside the EXISTING 409 rather than a reuse of
+	// CodeIdempotencyKeyConflict, because the two 409s need different
+	// remedies and a client branches on the code: this one means "pick
+	// another window, your token is fine", while IDEMPOTENCY_KEY_CONFLICT
+	// means "stop reusing this token, the slot is not the problem". Folding
+	// them would make a lost slot look like a token collision, and would
+	// also erase the duplicate-vs-slot-loss distinction that a same-key
+	// race depends on (a duplicate must be handed the original booking,
+	// never a conflict).
+	CodeSlotUnavailable = "SLOT_UNAVAILABLE"
 
 	CodeValidationFailed  = "VALIDATION_FAILED"
 	CodeProviderNotFound  = "PROVIDER_NOT_FOUND"

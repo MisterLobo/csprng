@@ -317,6 +317,14 @@ var ErrInvalidTenantScope = errors.New("booking: tenant scope is not addressable
 
 // mapStoreError folds a driver failure into this package's sentinels.
 //
+// TWO DRIVER CODES ARE NAMED, and they are different facts, not two spellings
+// of one: `23505` (unique_violation) is bookings.idempotency_key — the DEDUPE
+// key, whose remedy is to re-read by key and return the original row — and
+// `23P01` (exclusion_violation) is bookings_slot_no_overlap — the SLOT, whose
+// remedy is to tell the caller the window is gone (ADR-007
+// `Amendment 2026-10-04` §M4). Conflating them would make a slot loss
+// indistinguishable from an idempotent replay.
+//
 // Anything unrecognised becomes ErrSagaUnavailable so the endpoint layer
 // answers 503 (fail closed) rather than surfacing a driver string — and so a
 // driver message can never reach a caller with a stored value in it.
@@ -335,6 +343,24 @@ func mapStoreError(err error) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		switch pgErr.Code {
+		case "23P01": // exclusion_violation
+			// bookings_slot_no_overlap (ADR-007 `Amendment 2026-10-04`
+			// §M4, migration 000030) refuses a second row claiming an
+			// overlapping window for the same provider while the first is
+			// in a slot-occupying state. It is NOT a key conflict: it fires
+			// on a DISJOINT idempotency key too, and there is no key to
+			// re-read — so ErrDuplicateKey's documented remedy ("re-read by
+			// key and return the original row") is precisely the wrong
+			// behaviour for a lost slot, and mapping it there would report a
+			// slot loss as an idempotent replay.
+			//
+			// ErrSlotUnavailable is the existing sentinel for exactly this
+			// fact, it is already in the pass-through list above, and it is
+			// what the in-transaction overlap re-check already returns, so
+			// the two ways a reservation can lose the slot converge on ONE
+			// caller-visible outcome (ADR-007 §M7's layering: the lock
+			// elects and attributes, the constraint refuses the write).
+			return ErrSlotUnavailable
 		case "23505": // unique_violation
 			// bookings.idempotency_key is UNIQUE, so this is the dedupe
 			// backstop firing. The caller re-reads by key and returns the
@@ -449,6 +475,23 @@ func (s *BunStore) Get(ctx context.Context, kid, bookingID string) (Record, erro
 }
 
 // Insert implements Store.
+//
+// THIS IS A BARE INSERT: no provider-row lock, no slot election, no re-check.
+// That is not an oversight and it is no longer a double-booking risk — the
+// table's own `bookings_slot_no_overlap` exclusion constraint (ADR-007
+// `Amendment 2026-10-04` §M4, migration 000030) refuses a second row claiming
+// an overlapping window for the same provider in a slot-occupying state,
+// whichever code path wrote it and whatever the isolation level is. This
+// method is the TKT-188d static-gate finding 1 shape: the DB is now the
+// enforcement point, not the missing election.
+//
+// What this method OWNS is the caller-visible meaning of that refusal.
+// `mapStoreError` folds SQLSTATE `23P01` to ErrSlotUnavailable, so a caller
+// that lost the slot is told so and is never handed a raw driver error (which
+// `mapStoreError`'s fail-closed rule would otherwise report as 503
+// BOOKING_STORE_UNAVAILABLE — telling a client the store is down when the
+// store is working exactly as designed). The endpoint's other refusal, the
+// UNIQUE idempotency key, keeps its own code and its own remedy.
 func (s *BunStore) Insert(ctx context.Context, rec Record) error {
 	key, err := recordKeys(rec)
 	if err != nil {
@@ -744,15 +787,26 @@ func occupyingStoredStatuses() ([]string, error) {
 // ReservePending implements SagaStore: the atomic PENDING write plus the
 // single-winner slot election.
 //
-// THE ELECTION IS A ROW LOCK ON THE PROVIDER. Inside one transaction:
-// `SELECT id FROM providers WHERE id = ? FOR UPDATE`, then re-check the
-// overlap, then insert. Every reservation for one provider serialises on that
-// lock, so a second racer re-reads the window AFTER the first has committed
-// and sees its row. That is what makes "at most one winner per slot" a
-// property of the store rather than of the caller, and it needs no
+// # The election is a ROW LOCK ON THE PROVIDER, and the constraint is the backstop
+//
+// Inside one transaction: `SELECT id FROM providers WHERE id = ? FOR UPDATE`,
+// re-check the dedupe key, re-check the overlap, then insert. Every
+// reservation for one provider serialises on that lock, so a second racer
+// re-reads the window AFTER the first has committed and sees its row. That is
+// what makes "at most one winner per slot" a property of the store rather than
+// of the caller.
+//
+// The lock and the table's own exclusion constraint are BOTH kept, on purpose
+// (ADR-007 `Amendment 2026-10-04` §M7). They answer different questions: the
+// lock answers "who lost, and what do we tell them" — it elects, and its
+// re-read attributes the winner; the constraint answers "can the table ever
+// hold two overlapping occupying rows at all", independently of which code
+// path writes and independently of the isolation level in force. Migration
+// `000030_bookings_slot_exclusion` therefore no longer needs this function to
+// be the sole enforcement point, and the comment that once said it "needs no
 // exclusion constraint (which would be a new DDL object the migration lane
-// does not own here) and no application-level mutex (which would not
-// serialise two processes).
+// does not own here)" is superseded: that DDL object now exists, and this
+// lock is retained for the attribution, not for the exclusion.
 //
 // The lock's cost is bounded and worth naming: two bookings for the SAME
 // provider serialise even for disjoint windows. That is a throughput ceiling
@@ -761,8 +815,42 @@ func occupyingStoredStatuses() ([]string, error) {
 // advisory lock keyed by provider+day) is a later optimisation if the
 // contention shows up in production, and it would change only this function.
 //
-// ORDER MATTERS: the dedupe read comes first so a replay never takes the
-// provider lock, and the loser writes nothing at all.
+// # ORDER MATTERS: the dedupe read is read TWICE, and both reads are load-bearing
+//
+// Step 1 reads the key BEFORE the provider lock, so a pure replay — one that
+// already resolved in an earlier, committed call — never queues behind the
+// lock. Step 3 reads it AGAIN, AFTER the lock is held, and that second read is
+// what makes the dedupe race-safe rather than merely usually-correct.
+//
+// The race step 1 alone loses: two racers carry the same key, both read it
+// before the winner commits, both miss; the winner commits and the loser then
+// takes the lock, finds the winner's row in the overlap re-check, and is told
+// `SlotUnavailable` — a genuine duplicate of its own booking reported as a
+// lost slot. Safe (no second row, no other caller's data) but wrong for the
+// retry contract: a client whose first response was lost would learn "slot
+// unavailable" instead of "your booking".
+//
+// Step 3 closes it because the lock is what makes the winner VISIBLE. Once the
+// loser holds the provider lock, the winner's transaction has committed, and
+// under READ COMMITTED the re-read is a fresh statement with a fresh snapshot,
+// so it SEES the winner's committed row. The two steps together then mean:
+// a duplicate either resolves on step 1 without taking the lock, or resolves
+// on step 3 having serialised behind the winner — and never falls through to
+// the overlap re-check, which is where a duplicate used to be misreported.
+//
+// SCOPE OF THE GUARANTEE, stated rather than implied: step 3 orders racers only
+// when they hold the SAME provider lock, which for one idempotency key means
+// the same provider. Two requests sharing a key across DIFFERENT providers
+// hold different locks, so step 3 cannot order them — but their windows can
+// never collide on the exclusion constraint either, because it is scoped per
+// `provider_id`, so their insert fails the UNIQUE index instead and the
+// post-transaction `ErrDuplicateKey` re-read below returns the original row.
+// Every duplicate therefore lands on the original booking, by one mechanism or
+// the other.
+//
+// This is the same distinction `mapStoreError` draws between `23P01` and
+// `23505`, and it is why losing the slot cannot be reported to a caller that
+// already owns it.
 func (s *BunStore) ReservePending(ctx context.Context, rec Record) (ReserveOutcome, error) {
 	keys, err := recordKeys(rec)
 	if err != nil {
@@ -774,18 +862,15 @@ func (s *BunStore) ReservePending(ctx context.Context, rec Record) (ReserveOutco
 	}
 	var out ReserveOutcome
 	err = s.withTenant(ctx, rec.Kid, func(ctx context.Context, tx bun.Tx) error {
-		// 1. Idempotency first.
+		// 1. Idempotency first — the cheap path, taken before the lock so a
+		// resolved replay does not serialise behind the provider row.
 		if rec.IdempotencyKey != "" {
-			// The row is loaded through loadBookingByKey rather than a
-			// one-field projection: Bun maps EVERY returned column onto a
-			// struct field, so scanning a multi-column statement into a
-			// struct holding only ID is a scan error, not a narrowing.
-			row, found, err := loadBookingByKey(ctx, tx, rec.IdempotencyKey)
+			id, found, err := loadBookingIDByKey(ctx, tx, rec.IdempotencyKey)
 			switch {
 			case err != nil:
 				return err
 			case found:
-				out = ReserveOutcome{BookingID: row.ID.String(), Deduplicated: true}
+				out = ReserveOutcome{BookingID: id, Deduplicated: true}
 				return nil
 			}
 		}
@@ -801,7 +886,23 @@ func (s *BunStore) ReservePending(ctx context.Context, rec Record) (ReserveOutco
 			return err
 		}
 
-		// 3. Re-check the overlap inside the serialisation.
+		// 3. Idempotency AGAIN, now inside the serialisation. Holding the
+		// lock means every racer for this provider has already committed or
+		// rolled back, so this read sees the winner's row and a duplicate
+		// receives the original booking instead of losing the slot it was
+		// always going to be handed.
+		if rec.IdempotencyKey != "" {
+			id, found, err := loadBookingIDByKey(ctx, tx, rec.IdempotencyKey)
+			switch {
+			case err != nil:
+				return err
+			case found:
+				out = ReserveOutcome{BookingID: id, Deduplicated: true}
+				return nil
+			}
+		}
+
+		// 4. Re-check the overlap inside the serialisation.
 		occupying, err := occupyingStoredStatuses()
 		if err != nil {
 			return err
@@ -822,7 +923,12 @@ func (s *BunStore) ReservePending(ctx context.Context, rec Record) (ReserveOutco
 			return err
 		}
 
-		// 4. Write the PENDING row that occupies the slot.
+		// 5. Write the PENDING row that occupies the slot. This is the only
+		// statement the exclusion constraint can refuse, and it refuses it
+		// here rather than in the overlap re-check above only when that
+		// re-check was working from a snapshot older than the winner's
+		// commit — i.e. above READ COMMITTED (ADR-007 §M3). The transaction
+		// rolls back, so the loser owns nothing either way.
 		if err := insertBooking(ctx, tx, keys, stored, rec); err != nil {
 			return err
 		}
@@ -838,12 +944,52 @@ func (s *BunStore) ReservePending(ctx context.Context, rec Record) (ReserveOutco
 				return ReserveOutcome{BookingID: existing.ID, Deduplicated: true}, nil
 			}
 		}
-		return ReserveOutcome{}, mapStoreError(err)
+		mapped := mapStoreError(err)
+		if lost, ok := lostElectionOutcome(mapped); ok {
+			// The constraint refused the row (SQLSTATE 23P01). Reported as
+			// the SAME outcome the in-transaction overlap re-check returns,
+			// so a lost election is one shape for every caller of this port
+			// and validateReserveOutcome still holds — and so a caller that
+			// reaches here can never be handed a booking id it did not win.
+			// Nothing was written: the statement failed and the enclosing
+			// transaction rolled back.
+			return lost, nil
+		}
+		return ReserveOutcome{}, mapped
 	}
 	if err := validateReserveOutcome(out); err != nil {
 		return ReserveOutcome{}, err
 	}
 	return out, nil
+}
+
+// lostElectionOutcome converts a MAPPED store failure into the lost-election
+// outcome, and reports whether the failure was one.
+//
+// It is named rather than inlined because "which driver refusals mean the
+// caller lost the slot" is a contract, not an implementation detail, and the
+// contract has a sharp edge: inside a reservation, SQLSTATE `23P01` means "the
+// table refused your overlapping row" and is the SAME fact the election's
+// overlap re-check reports as `SlotUnavailable`, while `23505` means "your
+// idempotency token is taken" (resolved above by re-reading the key) and
+// `40001` is retryable infrastructure that means nothing about the slot. Only
+// the first of the three is a lost election, and a fold that widened it would
+// tell a caller to pick a different window when a retry of the same one is
+// correct.
+//
+// The outcome it returns is validated here, at the seam that mints it, so a
+// caller of SagaStore.ReservePending can never receive an outcome the port
+// forbids (SagaStore: a lost election carries no booking id and is never a
+// dedupe).
+func lostElectionOutcome(mapped error) (ReserveOutcome, bool) {
+	if !errors.Is(mapped, ErrSlotUnavailable) {
+		return ReserveOutcome{}, false
+	}
+	out := ReserveOutcome{SlotUnavailable: true}
+	if err := validateReserveOutcome(out); err != nil {
+		return ReserveOutcome{}, false
+	}
+	return out, true
 }
 
 // loadBookingByKey loads one row by its namespaced idempotency key.
@@ -856,6 +1002,23 @@ func loadBookingByKey(ctx context.Context, tx bun.Tx, idempotencyKey string) (bu
 		return bunBookingRow{}, false, err
 	}
 	return row, true, nil
+}
+
+// loadBookingIDByKey resolves a namespaced idempotency key to a booking id —
+// the whole of what ReservePending's two dedupe reads need.
+//
+// It is the same statement as loadBookingByKey, deliberately: the row is
+// loaded through that helper rather than through a one-field projection
+// because Bun maps EVERY returned column onto a struct field, so scanning the
+// multi-column statement into a struct holding only ID would be a scan error,
+// not a narrowing. One statement, two call sites, and no second spelling of
+// the dedupe read to drift.
+func loadBookingIDByKey(ctx context.Context, tx bun.Tx, idempotencyKey string) (string, bool, error) {
+	row, found, err := loadBookingByKey(ctx, tx, idempotencyKey)
+	if err != nil || !found {
+		return "", found, err
+	}
+	return row.ID.String(), true, nil
 }
 
 // parseEntityKey parses one uuid entity key.
