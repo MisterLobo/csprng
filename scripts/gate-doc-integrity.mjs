@@ -31,6 +31,19 @@
 //   new dated row in the TKT-217 decision log; it is the gate's baseline
 //   freeze and silently retuning it would hide regressions.
 //
+// REPORT-ONLY PROBE (TKT-222) — NOT one of the checks below
+//   Session-log COVERAGE, appended after the gate was already in force. S1-S3
+//   ask whether a section that EXISTS is well-formed; coverage asks whether
+//   one exists at all, and "missing" is not a format defect, so no tuning of
+//   S1-S3 can reach it. It enumerates committed `Refs: TKT-NNN` commits via
+//   `git log` (committed history only — never the dirty working tree) and
+//   reports counts plus a bounded sample of uncovered slices, grouped by
+//   ticket. It calls NO finding machinery: no addFinding, no class, no
+//   baseline, no exit-code contribution, so it cannot move TOTALS and cannot
+//   block on a historical commit. Its own output states the blindness — the
+//   corpus proves ticket reference + date proximity, never that a section
+//   DESCRIBES a commit.
+//
 // WHAT THIS FILE CHECKS (13 checks, two families, ONE command)
 //   Log-history structure  S1 session-heading-conformance
 //                         S2 session-stamp-ordering
@@ -99,6 +112,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { basename, dirname, resolve, join, relative, sep } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -1368,6 +1382,302 @@ function healedBaseline() {
 }
 
 // ---------------------------------------------------------------------------
+// session-log COVERAGE probe (TKT-222) — REPORTS ONLY, never blocks
+// ---------------------------------------------------------------------------
+//
+// WHY A SEPARATE PROBE AND NOT ANOTHER S/L CHECK
+//   S1/S2/S3 ask whether a section that EXISTS is well-formed and in order.
+//   Coverage asks whether a section exists at all, and "missing" is not a
+//   format defect, so no amount of tuning S1-S3 can surface it. TKT-222's
+//   background records three real slices that closed with no section, each
+//   lost at the delegation layer.
+//
+// WHAT IT MEASURES
+//   Population: every COMMITTED non-merge commit whose message carries a
+//   `Refs: TKT-NNN` footer — the work-carrying commits the commit-time gate
+//   already requires. Read from `git log`, so the uncommitted work of every
+//   parallel lane in this shared tree is out of scope by construction; the
+//   working tree is never consulted for history.
+//   A commit counts COVERED when some session section (a) names its ticket —
+//   a `TKT-NNN` mention or a `Refs:` line in the section body — and (b) carries
+//   a stamp date on or after the commit's date, the weakest honest reading of
+//   "this section could be about that work".
+//
+// REPORT-ONLY BY CONSTRUCTION
+//   This probe touches none of the finding machinery: it never calls
+//   addFinding, never classifies, never reads a baseline, and cannot move
+//   TOTALS or the exit code. Historical coverage is a fact about the past that
+//   no lane may rewrite, so a measure that blocked would be red on the whole
+//   pre-existing corpus and would be switched off — the exact failure TKT-222
+//   exists to prevent.
+
+/** How many uncovered commits to name individually (most recent first). */
+const COVERAGE_COMMIT_SAMPLE = 10;
+/** How many uncovered TICKETS to roll up (highest uncovered count first). */
+const COVERAGE_TICKET_SAMPLE = 10;
+
+const RE_REFS_TICKET = /Refs:\s*(TKT-\d+[a-z]?)/g;
+const RE_TICKET_TOKEN = /TKT-\d+[a-z]?/g;
+
+/** Short SHA + ticket + date + subject for every work-carrying commit. */
+function readCommittedRefsCommits() {
+  const raw = execFileSync(
+    'git',
+    [
+      'log',
+      '--no-merges',
+      '--date=short',
+      '--pretty=format:%H%x1f%ad%x1f%s%x1f%b%x1e',
+    ],
+    { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+  );
+  const commits = [];
+  for (const record of raw.split('\x1e')) {
+    const trimmed = record.replace(/^\n+/, '');
+    if (!trimmed.trim()) continue;
+    const [sha, date, subject, body = ''] = trimmed.split('\x1f');
+    const tickets = new Set();
+    for (const m of `${body}\n${subject}`.matchAll(RE_REFS_TICKET)) {
+      tickets.add(m[1]);
+    }
+    if (tickets.size === 0) continue;
+    commits.push({ sha: sha.slice(0, 9), date, subject, tickets });
+  }
+  return commits;
+}
+
+/**
+ * Split the session corpus into `## `-headed sections, each with the ticket ids
+ * its body names and the stamp date on its heading. A heading with no stamp
+ * yields `date: null` — usable for a ticket reference, but never for the date
+ * comparison, so a structural sub-heading cannot manufacture coverage.
+ */
+function indexSessionSections(sessionFiles) {
+  const sections = [];
+  for (const abs of sessionFiles) {
+    if (TEMPLATE_FILES.has(rel(abs))) continue;
+    const lines = readLines(abs);
+    let cur = null;
+    lines.forEach((line, idx) => {
+      if (line.startsWith('## ')) {
+        const m = RE_ANY_STAMP.exec(line);
+        cur = {
+          file: abs,
+          line: idx + 1,
+          date: m ? m[1] : null,
+          tickets: new Set(),
+        };
+        sections.push(cur);
+      }
+      if (!cur) return;
+      for (const t of line.matchAll(RE_TICKET_TOKEN)) cur.tickets.add(t[0]);
+    });
+  }
+  return sections;
+}
+
+/**
+ * Run the measure. Returns a result object in every case — an unavailable
+ * corpus yields `available: false` with a reason, never a throw, because a
+ * missing git history must not take the blocking checks down with it.
+ */
+function probeSessionCoverage(sessionFiles) {
+  const base = {
+    available: false,
+    reason: null,
+    sessionFiles: 0,
+    sections: 0,
+    datedSections: 0,
+    tickets: 0,
+    commits: 0,
+    covered: 0,
+    uncovered: [],
+    ticketsClean: 0,
+    ticketsUncovered: [],
+  };
+  if (ROOT !== REPO_ROOT) {
+    base.reason =
+      'skipped: --root fixture mode scans a corpus that is not this ' +
+      'repository, so `git log` would report the wrong history';
+    return base;
+  }
+  let commits;
+  try {
+    commits = readCommittedRefsCommits();
+  } catch (err) {
+    base.reason = `unavailable: git history unreadable (${err.message})`;
+    return base;
+  }
+
+  const sections = indexSessionSections(sessionFiles);
+  const ticketsInCorpus = [...new Set(sections.flatMap((s) => [...s.tickets]))];
+  const ticketSet = new Set(ticketsInCorpus);
+
+  const uncovered = [];
+  const uncoveredTickets = new Map();
+  let covered = 0;
+
+  for (const c of commits) {
+    // A commit is covered when AT LEAST ONE of its tickets has a section
+    // naming it with a stamp on/after the commit date. Every ticket that
+    // fails that test is tallied under, so a multi-ticket commit is visible
+    // under each ticket it left unlogged.
+    const failing = [];
+    for (const t of [...c.tickets]) {
+      const mentioned = sections.some((s) => s.tickets.has(t));
+      const compatible = sections.some(
+        (s) => s.date && s.date >= c.date && s.tickets.has(t),
+      );
+      if (!compatible) failing.push({ tid: t, mentioned });
+    }
+    if (failing.length === 0) {
+      covered += 1;
+      continue;
+    }
+    for (const f of failing) {
+      const rec = uncoveredTickets.get(f.tid) ?? {
+        tid: f.tid,
+        commits: 0,
+        latest: null,
+      };
+      rec.commits += 1;
+      if (!rec.latest || c.date > rec.latest) rec.latest = c.date;
+      uncoveredTickets.set(f.tid, rec);
+    }
+    uncovered.push({
+      sha: c.sha,
+      date: c.date,
+      subject: c.subject,
+      tickets: failing.map((f) => f.tid).join(' '),
+      reason: failing.every((f) => !f.mentioned)
+        ? 'no session section names the ticket'
+        : 'no section naming the ticket is dated on/after the commit',
+    });
+  }
+
+  return {
+    ...base,
+    available: true,
+    // Measured, not assumed as `sessionFiles.length - 1`: only the files that
+    // actually contributed a section count toward the denominator.
+    sessionFiles: new Set(sections.map((s) => rel(s.file))).size,
+    sections: sections.length,
+    datedSections: sections.filter((s) => s.date).length,
+    tickets: ticketsInCorpus.length,
+    commits: commits.length,
+    covered,
+    uncovered,
+    // Tickets with NO uncovered commit — not "fully covered": the per-ticket
+    // measure is the same lower bound as the per-commit one.
+    ticketsClean: [...ticketSet].filter((t) => !uncoveredTickets.has(t)).length,
+    ticketsUncovered: [...uncoveredTickets.values()].sort(
+      (a, b) => b.commits - a.commits || (a.tid < b.tid ? -1 : 1),
+    ),
+  };
+}
+
+/**
+ * Render the TKT-222 coverage measure.
+ *
+ * Deliberately NOT one of the `checks` rows and NOT a note: the per-check
+ * table carries a `blocks` column, and a probe that can never block must not
+ * appear in a table whose reader scans for YES under that heading.
+ */
+function printCoverage(c, out = console.log) {
+  out('\nSESSION-LOG COVERAGE PROBE (TKT-222) — reports only, never blocks');
+  if (!c.available) {
+    out(`  ${c.reason}`);
+    return;
+  }
+  out(
+    `  population: ${c.commits} committed non-merge commits carrying a ` +
+      `\`Refs: TKT-NNN\` footer, read from \`git log\` (COMMITTED history ` +
+      'only — the uncommitted work of parallel lanes in this shared tree is ' +
+      'out of scope by construction)',
+  );
+  out(
+    `  corpus:     ${c.sections} session sections across ${c.sessionFiles} ` +
+      `files (${c.datedSections} carry a date stamp), naming ${c.tickets} ` +
+      'distinct tickets',
+  );
+  out(
+    `  counts:     ${c.commits} committed slices · ${c.covered} with a ` +
+      `section naming the ticket on/after the commit · ${c.uncovered.length} ` +
+      `without`,
+  );
+  out(
+    `  by ticket:  ${c.ticketsClean}/${c.tickets} session-named tickets have ` +
+      'no uncovered commit (the same lower bound per ticket, not a claim of ' +
+      'full coverage)',
+  );
+
+  // ---- the blindness, stated where the number is read ---------------------
+  out('  BLINDNESS — read the numbers as a lower bound, not a proof:');
+  out('    the corpus cannot show that a section DESCRIBES a given commit. It');
+  out(
+    '    can only show that some section mentions the same ticket on the same',
+  );
+  out(
+    '    day or later. So a false "covered" is possible (one section naming a',
+  );
+  out(
+    '    ticket covers every commit of it), and so is a false "uncovered" (a',
+  );
+  out('    section that names the work without naming the ticket id). Neither');
+  out("    number is evidence about a slice's actual log; it is a pointer to");
+  out(
+    '    where to look. Note the asymmetry it inherits, stated so the number is',
+  );
+  out(
+    '    not over-read in EITHER direction: commits come from COMMITTED history',
+  );
+  out(
+    '    (a slice whose commit has not landed is outside the population), while',
+  );
+  out('    session sections are read from the WORKING TREE (a section not yet');
+  out(
+    '    committed already counts, and counts towards an earlier commit). So a',
+  );
+  out('    slice can read as covered before its work is committed at all.');
+
+  if (c.uncovered.length === 0) {
+    out('  uncovered commits (most recent first): none');
+  } else {
+    const sample = c.uncovered.slice(0, COVERAGE_COMMIT_SAMPLE);
+    out(
+      `  uncovered commits — most recent ${sample.length} of ${c.uncovered.length} ` +
+        '(git log order, newest first):',
+    );
+    for (const u of sample) {
+      out(`    ${u.date} ${u.sha} ${u.tickets} — ${u.reason} :: ${u.subject}`);
+    }
+    if (c.uncovered.length > sample.length) {
+      out(`    ...${c.uncovered.length - sample.length} older, not named`);
+    }
+  }
+
+  if (c.ticketsUncovered.length > 0) {
+    const tsample = c.ticketsUncovered.slice(0, COVERAGE_TICKET_SAMPLE);
+    out(
+      `  uncovered tickets — highest count first, ${tsample.length} of ` +
+        `${c.ticketsUncovered.length}:`,
+    );
+    for (const t of tsample) {
+      out(`    ${t.tid} — ${t.commits} commit(s), latest ${t.latest}`);
+    }
+    if (c.ticketsUncovered.length > tsample.length) {
+      out(
+        `    ...${c.ticketsUncovered.length - tsample.length} more, not named`,
+      );
+    }
+  }
+  out(
+    '  no write, no baseline, no classification: this probe cannot move TOTALS',
+  );
+  out('  or the exit code. Back-filling historical sections is out of scope.');
+}
+
+// ---------------------------------------------------------------------------
 // reporting
 // ---------------------------------------------------------------------------
 
@@ -1544,6 +1854,14 @@ function parseArgs(argv) {
           '  L6 priority-present-or-grandfathered         (C11 C14)',
           '  L7 audit-section-present                     (C12)',
           '',
+          'REPORT-ONLY (cannot block, not a finding class):',
+          '  session-log coverage probe (TKT-222) — enumerates committed',
+          '  `Refs: TKT-NNN` commits from `git log` and reports how many have',
+          '  a session section naming the ticket on/after the commit date. It',
+          '  states its own blindness in the output: the corpus cannot prove a',
+          '  section describes a commit, only that both name the same ticket.',
+          '  It is skipped under --root fixture mode and never moves TOTALS.',
+          '',
           '  Nothing is delegated: one script, one command, one exit code.',
           '',
           'EXIT:',
@@ -1608,6 +1926,9 @@ function main() {
   checkSessionOrdering(sessionFiles);
   checkDecisionLogs(ticketFiles);
   checkTicketLifecycle(ticketFiles);
+  // Report-only. It calls no finding machinery, so running it here — before
+  // any summary is rendered — is what keeps it out of TOTALS.
+  const coverage = probeSessionCoverage(sessionFiles);
 
   const checks = [
     {
@@ -1783,6 +2104,14 @@ function main() {
     printDelegated();
     printRuling();
   }
+
+  // The coverage probe prints under --quiet too. --quiet suppresses the
+  // PER-FINDING LISTING; a measure is not a finding, and a number a reviewer
+  // can switch off is a number nobody reads. It is emitted outside the
+  // per-check table and outside every finding class, so it cannot be counted
+  // in TOTALS.
+  emit('');
+  printCoverage(coverage, emit);
 
   emit('');
   emit(
