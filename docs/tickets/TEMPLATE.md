@@ -6,8 +6,40 @@
 - **Status:** draft | open | in-progress | qa | done | closed
   (`qa` = in QA/testing before close per the source-change gate; `closed` = canceled, superseded by another ticket, or merged — always record why)
 - **Responsible agent:** <agent-name, e.g. backend-lead>
+- **Agents (lifecycle):** <author/cutter>; <implementer(s)>; <testing>; <QA>; <closer>
 - **Created:** <YYYY-MM-DD>
 - **Linked sessions:** `docs/sessions/<YYYY-MM-DD>.md`
+
+<!-- AGENTS-IN-LIFECYCLE (user directive 2026-10-04, binding on new tickets):
+  - `**Agents (lifecycle):**` is a LIST, not a single owner. It names EVERY
+    agent that touched this ticket's lifecycle, each tagged with its role,
+    roles separated by `;`. Two implementers are two entries, not one
+    merged name. A role that never happened is omitted — never invent an
+    attribution; an agent that has not run yet is written `(pending)`.
+  - Roles, in lifecycle order:
+      author/cutter — wrote and filed the ticket; opened the index row.
+      implementer(s) — wrote the change or the doc. One or more.
+      testing — ran the test suite and coverage.
+      QA — ran the static gate / filed a gate verdict in `## Audit`.
+      closer — the team lead who filed the close verdict + commit SHAs.
+  - APPEND-ONLY: a role is added when that agent does the work, in the same
+    commit as the work. The field grows left-to-right as the lifecycle
+    advances, so the roster is also the record of who signed off, in order.
+    Never reorder or delete an entry that already happened; supersede it by
+    appending a new dated one.
+  - `**Responsible agent:**` is KEPT but SUPERSEDED as the attribution
+    record. It now carries exactly one meaning: the single agent
+    accountable for the ticket's NEXT action right now (the dispatch
+    pointer). It is NOT the roster, and must never be read to infer who did
+    the work. It is kept because 6 `.opencode/agents/*-doc.md` definitions
+    and `benchmark/benchmark_spike_template.md` select ticket ownership by
+    this field NAME; deleting it would orphan that tooling. The lifecycle
+    list is the single source of truth for attribution.
+  - FORWARD-ONLY: a ticket filed before 2026-10-04 carries no roster and is
+    NOT backfilled — fabricating historical attribution is worse than a
+    missing field, and a 235-ticket sweep is unreviewable. Absence means out
+    of scope for this rule; it does NOT mean "no agent was involved".
+-->
 
 <!-- TICKET STRUCTURE (user directive 2026-09-30, binding on new tickets):
   - Child tickets carry the parent number + letter suffix:
@@ -40,7 +72,8 @@
     `- **Priority:** P<N>` header line, N in 0..10. LOWER number = HIGHER
     priority — P0 is the highest band, P10 the lowest.
   - Header order is fixed: Type → Priority → Tags → Status →
-    Responsible agent → Created → Linked sessions.
+    Responsible agent → Agents (lifecycle) → Created → Linked
+    sessions.
   - Priority ORDERS selection among open work. It never overrides a
     ticket's acceptance criteria, the QA gate, or a recorded
     dependency/blocker.
@@ -194,6 +227,12 @@ A decision without reasoning is incomplete — explain the why, not just the wha
   - QA result MUST be logged here, not only in `## Verification`.
     Each gate row names the owner agent, the exact command, the exit
     code / output summary, and the date.
+  - Row ORDER is the gate order: test → static → doc integrity → close.
+    The doc-integrity gate is the FINAL gate and always sits immediately
+    above the close-verdict row. It is READ-ONLY: it reports, it never
+    edits, and every finding is classed REGRESSION (blocks) vs
+    HISTORICAL-DISCLOSED (reported, never blocked, never rewritten) —
+    a pre-existing finding is never a reason to rewrite history.
   - Every landing commit for this ticket MUST be listed here with its
     full SHA (`git log --format='%H %s'`) and one-line scope note.
     No SHA, no traceability; no traceability, no close.
@@ -206,7 +245,8 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | ---- | ----- | ------------- | ------------- |
 | <YYYY-MM-DD> | <testing/qa agent> | QA gate: `<command>` | <exit 0 + summary, coverage %> |
 | <YYYY-MM-DD> | <qa agent> | Static gate: `go vet ./...` | <exit 0, no findings> |
-| <YYYY-MM-DD> | <team lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, QA cited, Status → done> |
+| <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `<doc-integrity command>`** | <exit 0; REGRESSION 0; HISTORICAL-DISCLOSED N reported, never rewritten; `(est.)` sections untouched> |
+| <YYYY-MM-DD> | <team lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
 
 ## Risks / open questions
 
