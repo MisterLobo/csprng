@@ -395,6 +395,19 @@ attribution (measured, trusted, installable by a NOSUPERUSER owner).
   descriptor renderers and both new appliers are covered on their success
   paths (error branches uncovered, matching the existing `ensureTenantChecks`
   at 77.8% / `ensureTenantIndexes` at 75.0%).
+- **Nx gate:** `npx nx run core:test` → **green** on four consecutive
+  cache-skipped runs (`NX Successfully ran target for project core`). That
+  target runs `scripts/test.sh`, which arms the lane itself via
+  `provision-rls-venue.sh` and therefore APPLIES the committed chain to the
+  default venue `csprngtest_app`. Two consequences, both operator-visible:
+  `csprngtest_app` is now at `…000028, 000029, 000030` and carries
+  `btree_gist`, and it holds an independent second template proof —
+  `pg_get_constraintdef` on `tenant_template.bookings` there returns the
+  same `bookings_slot_no_overlap` definition quoted under AC 1. One earlier
+  `core:test` invocation exited non-zero and its diagnosis was not captured
+  before later runs overwrote it; it did not reproduce in the four runs
+  after, and nothing in the diff explains it (that run is also the one that
+  first applied 000014/000028–000030 to that venue).
 - `gofmt -l` clean on every file this ticket touched. (The wider
   `apps/core` gofmt backlog is TKT-212's, untouched.)
 - `internal/provision`'s model≡SQL gate
