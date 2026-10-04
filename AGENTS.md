@@ -151,10 +151,18 @@ Every code-change ticket follows this sequence before marking done:
    ```bash
    go vet ./...
    ```
-4. **Done** only if tests pass AND `go vet` reports no issues.
+4. **devops-qa** runs the documentation-integrity gate — the **final** gate, and read-only
+   ```bash
+   node scripts/gate-doc-integrity.mjs
+   ```
+   Exit `0` = no REGRESSION-class finding · `1` = at least one (blocks) · `2` = usage error (blocks).
+5. **Done** only if tests pass AND `go vet` reports no issues AND the doc-integrity gate exits `0`.
 
 - **No QA = not done.** A ticket with unchecked ACs or failing QA stays `in-progress`.
 - **QA gates the commit.** Never commit code that fails `go vet`.
+- **The doc-integrity gate is the last gate and it never writes.** It verifies that log history is intact and consistent (session-heading conformance, stamp ordering, decision-log table continuity and escape-aware cell counts) and that ticket lifecycle is sound (status present and in-vocabulary, index row resolves, no orphan ticket, agents-in-lifecycle field, acceptance-criteria section, decision log, priority-or-grandfathered, audit section). It reports three classes and **only REGRESSION blocks**: REGRESSION (blocks) · HISTORICAL-DISCLOSED (reported, never rewritten — including pre-rule `(est.)` session stamps, which the append-only rule protects) · PLACEHOLDER (template text, not a defect). It has no `--fix`, refuses to write anywhere under `docs/`, and must never be used to normalise history — a gate that rewrites the log is worse than no gate. Source of truth for the rule: `docs/house-rules.md` → "Documentation Integrity Gate".
+- **Pipeline order is load-bearing.** dev → test → QA → **doc integrity** → close. The doc-integrity gate runs last so it audits tickets, decisions, and log sections that the earlier steps produced; running it first would audit a corpus those steps have not yet changed.
+- **A green doc-integrity gate is green by construction at adoption.** Every pre-existing lifecycle defect is pinned `HISTORICAL-DISCLOSED` via `GATE_ADOPTED_FROM`, so the gate's value from adoption forward is catching **new** drift, not re-reporting what is already disclosed. Read the totals line, not just the verdict.
 - **Coverage gate:** Minimum 60% for `internal/` packages. cmd packages exempt (require integration tests).
 - **Role separation:** Dev writes code, testing agent runs tests. Different agents own different steps.
 - **License-first:** before adopting any new tool, infra, or runtime, research its licensing first — it must be OSS-friendly or carry a recorded waiver. Source of truth: `docs/architecture/license-policy.md`.

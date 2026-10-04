@@ -22,6 +22,19 @@ package-lock.json
 /docs/tickets/
 /docs/sessions/
 
+# docs/house-rules.md is CITED BY LINE NUMBER, 47+ times across the corpus
+# (`house-rules.md:36` x17, `:76` x6, `:35` x5, `:25` x3, `:70`/`:28`/`:27` x2,
+# `:1` x2, `:98`/`:29`/`:103` x1, …), from AGENTS.md and from ticket records.
+# It is the source of truth agents resolve against, so a reflow is not cosmetic
+# here. Measured while landing TKT-217: a plain `prettier --write` deleted one
+# blank line at :100 and shifted every later line by -1, silently invalidating
+# the `:98` and `:103` citations and leaving 47 citations pointing at the wrong
+# sentence. The house-rules Markdown tables are hand-aligned for legibility;
+# prettier re-pads them for no semantic gain. Same hazard class as the
+# ticket/session/ADR entries above: the file is referenced content, not
+# presentation.
+/docs/house-rules.md
+
 # ADRs carry CONTENT PINS — accepted `decision above unchanged` text whose bytes
 # are the acceptance record, extended only by append-only delta/appendix sections
 # at EOF (ADR-001 and ADR-026 precedents). Same hazard as the ticket/session

@@ -1,0 +1,1824 @@
+#!/usr/bin/env node
+// gate-doc-integrity.mjs — TKT-217 documentation-integrity verification gate.
+//
+// Owner: devops-qa.  Runs as the FINAL gate of the QA pipeline
+// (dev -> test -> static -> doc integrity -> lead close; AGENTS.md
+// `### QA gate workflow`).
+//
+// READ-ONLY BY CONSTRUCTION. This process opens every file O_RDONLY and
+// never writes under docs/. It has no --fix flag, no in-place repair path,
+// and no code path that opens any file for writing except an explicitly
+// requested --report path that is refused if it resolves under docs/.
+// A gate that edits history is worse than no gate: it would violate
+// AGENTS.md:136 and would mutate an append-only record.
+//
+// EXIT-CODE CONTRACT
+//   0  no REGRESSION-class finding (HISTORICAL-DISCLOSED findings may exist)
+//   1  at least one REGRESSION-class finding
+//   2  usage error or unreadable corpus
+//
+// CLASSIFICATION
+//   REGRESSION           blocks (exit 1)
+//   HISTORICAL-DISCLOSED reported, never blocks, never rewritten
+//   PLACEHOLDER          template placeholder; not a violation
+//   UNDATED              reported loudly; classified HISTORICAL-DISCLOSED
+//                        because the finding carries no date to anchor it
+//
+// HISTORICAL CUTOFF
+//   GATE_ADOPTED_FROM is the first calendar day this gate is in force.
+//   A finding dated before it is pre-gate baseline -> HISTORICAL-DISCLOSED.
+//   A finding dated on/after it is gated. Change this constant ONLY via a
+//   new dated row in the TKT-217 decision log; it is the gate's baseline
+//   freeze and silently retuning it would hide regressions.
+//
+// WHAT THIS FILE CHECKS (13 checks, two families, ONE command)
+//   Log-history structure  S1 session-heading-conformance
+//                         S2 session-stamp-ordering
+//                         S3 session-stamp-vs-file-date
+//                         D1 decision-log-table-continuity
+//                         D2 decision-log-row-cell-count (escape-aware)
+//                         D3 decision-log-row-order
+//   Ticket lifecycle       L1 ticket-status-present-and-in-vocabulary   (C2 C3)
+//                         L2 index-row-resolves-and-no-orphan-ticket   (C4 C5 C6
+//                                                                    C13 C15 C16)
+//                         L3 agents-in-lifecycle-field-present         (C7 C8)
+//                         L4 acceptance-criteria-section-present       (C9)
+//                         L5 decision-log-section-present              (C10)
+//                         L6 priority-present-or-grandfathered         (C11 C14)
+//                         L7 audit-section-present                     (C12)
+//
+//   The `Cnn` labels are the project-manager lane's check ids (TKT-217
+//   decision row 18). They are carried in the output so the ticket's audit
+//   table reconciles against the gate's, and both id systems are stable.
+//
+// MERGED, NOT DELEGATED (decision row: "one gate command")
+//   The two lanes are merged: L1-L7 were implemented in THIS file, under
+//   this file's addFinding / class / exit-code machinery, rather than in a
+//   second parser. Two parsers of one corpus drift, and a drift between a
+//   green and a red answer is unactionable because nobody can say which is
+//   right. DELEGATED_CHECKS below is therefore EMPTY; the seam is kept only
+//   so the next out-of-scope assertion has an obvious, reported home.
+//
+// LIFECYCLE BASELINE (fingerprint pin — stronger than the date freeze)
+//   S/D findings classify by the date stamp on the offending row. A
+//   lifecycle finding often has no such row ("TKT-105 has no
+//   acceptance-criteria section"), so L1-L7 classify against
+//   LIFECYCLE_BASELINE instead: a finding whose key is pinned is
+//   HISTORICAL-DISCLOSED, and only a key that is NOT pinned blocks. A pin
+//   never covers a ticket whose `- **Created:**` is on/after
+//   GATE_ADOPTED_FROM, so a post-gate ticket cannot inherit an exemption.
+//   Two classes do not use the pin at all:
+//     forward-only  fields the 2026-10-04 directive introduced
+//                   (`**Agents (lifecycle):**`, `## Audit`, and the retained
+//                   dispatch-pointer `**Responsible agent:**`). 235
+//                   identical "field absent" fingerprints would be an
+//                   absurd pin, so absence on a PRE-gate ticket is baseline
+//                   (reported as a coverage count) and absence on a
+//                   POST-gate ticket is a REGRESSION.
+//     report-only   a class whose only remedy is a human ruling — currently
+//                   C11c, a pre-200 ticket carrying a `Priority:` line the
+//                   grandfathering rule forbids. It is reported per ticket
+//                   and NEVER blocks, because blocking would hold the gate
+//                   red until someone re-levels history, which the same rule
+//                   forbids.
+//
+// BE HONEST ABOUT WHAT ADOPTION BUYS
+//   Every lifecycle violation present when this gate was adopted is
+//   pinned, so today's run is green BY CONSTRUCTION. That is correct for
+//   adoption — a gate that is red on its first run is a gate that gets
+//   switched off — and it means the entire value of L1-L7 from here is
+//   catching NEW drift: a new ticket that breaks the template, or a
+//   pre-existing ticket that breaks it after adoption.
+
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { basename, dirname, resolve, join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = resolve(HERE, '..');
+let ROOT = REPO_ROOT;
+
+/** First calendar day this gate is in force. See HISTORICAL CUTOFF above. */
+const GATE_ADOPTED_FROM = '2026-10-05';
+
+const SESSIONS_DIR_REL = join('docs', 'sessions');
+const TICKETS_DIR_REL = join('docs', 'tickets');
+
+const TEMPLATE_FILES = new Set([
+  join('docs', 'sessions', 'TEMPLATE.md'),
+  join('docs', 'tickets', 'TEMPLATE.md'),
+]);
+
+/**
+ * Checks this file does NOT implement, reported rather than silently absent.
+ *
+ * EMPTY as of the L1-L7 merge. It previously named L1-L7 as delegated to the
+ * project-manager lane; those checks are implemented below, so keeping them
+ * listed would claim an ownership split that no longer exists and would invite
+ * a second parser of the same corpus. An entry added here MUST carry a
+ * `reason` saying why it cannot live in this file, and `owner` + `ac`.
+ */
+const DELEGATED_CHECKS = [];
+
+// ---------------------------------------------------------------------------
+// ticket-lifecycle vocabulary and baseline (L1..L7)
+// ---------------------------------------------------------------------------
+
+/** TEMPLATE.md:6 declares exactly this status vocabulary. */
+const STATUS_VOCABULARY = new Set([
+  'draft',
+  'open',
+  'in-progress',
+  'qa',
+  'done',
+  'closed',
+]);
+
+/**
+ * Grandfathering boundary. Tickets numbered BELOW this predate the
+ * 2026-10-03 Priority directive and are exempt from `**Priority:**`
+ * (README.md "Grandfathering"). Letter subtickets (106a..106i, 188a..188d)
+ * inherit their parent's number.
+ */
+const GRANDFATHER_BELOW = 200;
+
+const INDEX_FILE_REL = join('docs', 'tickets', 'README.md');
+
+/**
+ * The pinned lifecycle baseline: every lifecycle finding this gate was
+ * adopted with, keyed `<check>/<C-id>:<subject>`. A key in this set is
+ * HISTORICAL-DISCLOSED (reported, never blocks, never rewritten); a key NOT
+ * in this set is a REGRESSION and blocks. Measured 2026-10-04 against the
+ * 236-file working-tree corpus.
+ *
+ * Pinned entries, by class:
+ *   C3  1  status outside the declared vocabulary (TKT-016 `superseded` —
+ *          reported, NEVER normalised; re-mapping a status is out of scope)
+ *   C9c 4  tickets with no acceptance-criteria section under the tolerant
+ *          matcher (TKT-105, TKT-106i, TKT-117, TKT-141)
+ *   C10 11 tickets with no `## Decision log` section
+ *
+ * Amend this set ONLY via a new dated row in the TKT-217 decision log. An
+ * entry removed here without the underlying corpus being fixed would let a
+ * pre-existing defect block the gate forever; an entry added here for a NEW
+ * defect would hide a real regression.
+ */
+const LIFECYCLE_BASELINE = new Set([
+  'L1/C3:TKT-016=superseded',
+  'L4/C9c:TKT-105',
+  'L4/C9c:TKT-106i',
+  'L4/C9c:TKT-117',
+  'L4/C9c:TKT-141',
+  'L5/C10:TKT-023',
+  'L5/C10:TKT-024',
+  'L5/C10:TKT-025',
+  'L5/C10:TKT-106',
+  'L5/C10:TKT-106b',
+  'L5/C10:TKT-106c',
+  'L5/C10:TKT-106d',
+  'L5/C10:TKT-106e',
+  'L5/C10:TKT-106f',
+  'L5/C10:TKT-106g',
+  'L5/C10:TKT-106i',
+]);
+
+// ---------------------------------------------------------------------------
+// markdown primitives
+// ---------------------------------------------------------------------------
+
+// Canonical session stamp: `## YYYY-MM-DDTHH:MM:SS±HH:MM — topic`.
+// The em-dash (U+2014) with single spaces is what AGENTS.md specifies.
+const RE_CANONICAL_STAMP =
+  /^## (\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})([+-]\d{2}:\d{2}) — /;
+const RE_ANY_STAMP =
+  /^## (\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})([+-]\d{2}:?\d{2})/;
+const RE_EST_DISCLOSURE = /\(est\.\)/;
+// GFM accepts one or more dashes in a header delimiter row.
+const RE_SEPARATOR_ROW = /^\|(?:\s*:?-+:?\s*\|)+$/;
+const RE_H2 = /^##\s+/;
+const RE_DATE_TOKEN = /\b(\d{4}-\d{2}-\d{2})\b/;
+
+// Ticket-header fields. Anchored per line, deliberately NOT multi-line: a
+// per-line scan cannot be fooled by a field name appearing mid-prose, and it
+// yields the line number every finding is cited by for free.
+const RE_STATUS_FIELD = /^-\s+\*\*Status:\*\*\s*(\S+)/;
+const RE_RESPONSIBLE_FIELD = /^-\s+\*\*Responsible agent:\*\*/;
+const RE_LIFECYCLE_FIELD = /^-\s+\*\*Agents \(lifecycle\):\*\*/;
+const RE_PRIORITY_FIELD = /^-\s+\*\*Priority:\*\*\s*(\S+)/;
+const RE_CREATED_FIELD = /^-\s+\*\*Created:\*\*\s*(\S+)/;
+
+// Acceptance-criteria matcher, three tiers, per TKT-217 decision row 7
+// ("heading-tolerant, or the gate manufactures false violations"). Real
+// headings vary: `## Acceptance Criteria`, `## Acceptance criteria (per
+// phase):`, `## Acceptance criteria (design-level — …)`. TIER3 is
+// authoritative; tiers 1 and 2 are reported as raw counts so a reviewer can
+// see what the tolerance hid.
+const RE_AC_TIER1 = /^##[ \t]+Acceptance criteria[ \t]*$/;
+const RE_AC_TIER2 = /^##[ \t]+Acceptance criteria/;
+const RE_AC_TIER3 = /^#{2,4}[ \t]+acceptance criteria\b/i;
+
+const RE_DECISION_LOG_HEADING = /^#{2,4}[ \t]+decision log\b/i;
+const RE_AUDIT_HEADING = /^#{2,4}[ \t]+audit\b/i;
+
+// Ticket file name: `TKT-NNN-<slug>.md`, NNN optionally followed by one
+// letter for a subticket (106a, 188d). Two-character subtickets do not
+// exist in this corpus and are not silently accepted as one.
+const RE_TICKET_FILE = /^TKT-(\d+[a-z]?)-.+\.md$/;
+
+// Index row: `| [TKT-NNN](target.md) | Title | Type | Tags | Status | Priority |`
+const RE_INDEX_ROW = /^\|\s*\[(TKT-[0-9]+[a-z]?)\]\(([^)]+)\)/;
+
+/**
+ * Split a markdown table row into cells, counting ONLY unescaped pipes.
+ *
+ * This is the defect class that bit TKT-214: a naive `count('|')` flags
+ * rows that already contain a correctly escaped `\|`. Measured on the live
+ * corpus, 49 rows have escape-aware != naive cell counts; a naive counter
+ * manufactures false violations on all of them.
+ *
+ * Two-char escapes are consumed as units so that `\\|` (escaped backslash
+ * followed by a REAL cell delimiter) splits the cell, while `\|` does not.
+ */
+function splitRow(row) {
+  const s = row.trim();
+  const cells = [];
+  let cur = '';
+  let started = false;
+  let leadingDelim = false;
+  let trailingDelim = false;
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i];
+    if (ch === '\\' && s[i + 1] === '\\') {
+      cur += '\\';
+      i += 1;
+      started = true;
+      trailingDelim = false;
+      continue;
+    }
+    if (ch === '\\' && s[i + 1] === '|') {
+      cur += '|';
+      i += 1;
+      started = true;
+      trailingDelim = false;
+      continue;
+    }
+    if (ch === '|') {
+      if (!started && cur === '') leadingDelim = true;
+      cells.push(cur);
+      cur = '';
+      started = true;
+      trailingDelim = true;
+      continue;
+    }
+    cur += ch;
+    started = true;
+    trailingDelim = false;
+  }
+  cells.push(cur);
+  if (leadingDelim) cells.shift();
+  if (trailingDelim) cells.pop();
+  return cells;
+}
+
+function isSeparatorRow(row) {
+  return RE_SEPARATOR_ROW.test(row.trim());
+}
+
+function isPipeRow(line) {
+  return line.trim().startsWith('|');
+}
+
+const lineCache = new Map();
+
+/**
+ * Read a file's lines, memoised. Every check in this file sees the same bytes
+ * for the same path within a run, so a file a parallel lane rewrites
+ * mid-scan cannot make two checks disagree about one corpus.
+ */
+function readLines(absPath) {
+  let cached = lineCache.get(absPath);
+  if (!cached) {
+    cached = readFileSync(absPath, 'utf8').split('\n');
+    lineCache.set(absPath, cached);
+  }
+  return cached;
+}
+
+function listFiles(dir, filter) {
+  return readdirSync(dir)
+    .filter(filter)
+    .sort()
+    .map((f) => join(dir, f));
+}
+
+function rel(absPath) {
+  return relative(ROOT, absPath).split(sep).join('/');
+}
+
+// ---------------------------------------------------------------------------
+// finding machinery
+// ---------------------------------------------------------------------------
+
+const CLASSES = [
+  'REGRESSION',
+  'HISTORICAL-DISCLOSED',
+  'PLACEHOLDER',
+  'UNDATED',
+];
+
+const findings = [];
+
+/**
+ * Record one finding.
+ *
+ * `check` is the id printed in the per-finding listing. `group` is the id the
+ * per-check summary table counts under; it defaults to `check` so the
+ * single-id checks (S1..S3, D1..D3) are unaffected. A lifecycle finding sets
+ * `group` to its `L` id and passes `check` as `L4/C9c`, so the summary table
+ * reports one row per `L` check while every finding line still carries the
+ * `C` id the project-manager lane's audit table uses.
+ */
+function addFinding(check, file, line, cls, detail, group) {
+  findings.push({
+    check,
+    group: group ?? check,
+    file: rel(file),
+    line,
+    cls,
+    detail,
+    key: `${rel(file)}:${line}`,
+  });
+}
+
+/**
+ * Classify a dated finding against the gate's baseline freeze.
+ * Pre-gate -> HISTORICAL-DISCLOSED. On/after GATE_ADOPTED_FROM -> REGRESSION.
+ */
+function classifyByDate(dateStr) {
+  if (!dateStr) return 'UNDATED';
+  return dateStr < GATE_ADOPTED_FROM ? 'HISTORICAL-DISCLOSED' : 'REGRESSION';
+}
+
+/** Anchor a finding to the earliest YYYY-MM-DD token on the offending row. */
+function rowDate(line) {
+  const m = RE_DATE_TOKEN.exec(line);
+  return m ? m[1] : null;
+}
+
+// ---------------------------------------------------------------------------
+// S1 — session heading conformance
+// ---------------------------------------------------------------------------
+
+const s1 = { examined: 0, conforming: 0 };
+
+function checkSessionHeadings(files) {
+  for (const abs of files) {
+    const lines = readLines(abs);
+    lines.forEach((line, idx) => {
+      if (!line.startsWith('## ')) return;
+      s1.examined += 1;
+      const at = idx + 1;
+      const body = line.slice(3);
+
+      if (TEMPLATE_FILES.has(rel(abs))) {
+        addFinding(
+          'S1',
+          abs,
+          at,
+          'PLACEHOLDER',
+          'template placeholder line, not a violation: ' + body.slice(0, 60),
+        );
+        return;
+      }
+
+      if (RE_CANONICAL_STAMP.test(line)) {
+        s1.conforming += 1;
+        return;
+      }
+
+      // Disclosed pre-rule stamps. AGENTS.md and house-rules.md:36 both bar
+      // touching these; the gate must never propose a correction for them.
+      if (RE_EST_DISCLOSURE.test(body)) {
+        addFinding(
+          'S1',
+          abs,
+          at,
+          'HISTORICAL-DISCLOSED',
+          'pre-rule `(est.)` disclosed stamp — immutable, never corrected',
+        );
+        return;
+      }
+
+      const anyStamp = RE_ANY_STAMP.exec(line);
+      if (anyStamp && !/^\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2} /.test(body)) {
+        const offset = anyStamp[3];
+        if (/^[+-]\d{4}$/.test(offset)) {
+          addFinding(
+            'S1',
+            abs,
+            at,
+            classifyByDate(anyStamp[1]),
+            `non-canonical UTC offset \`${offset}\` (missing colon; ` +
+              'AGENTS.md requires ±HH:MM)',
+          );
+          return;
+        }
+        addFinding(
+          'S1',
+          abs,
+          at,
+          classifyByDate(anyStamp[1]),
+          'non-canonical separator between stamp and topic (em-dash ' +
+            'with single spaces required)',
+        );
+        return;
+      }
+
+      if (anyStamp) {
+        // Stamp present and offset canonical, but the separator is wrong.
+        addFinding(
+          'S1',
+          abs,
+          at,
+          classifyByDate(anyStamp[1]),
+          'non-canonical separator between stamp and topic (em-dash ' +
+            'with single spaces required)',
+        );
+        return;
+      }
+
+      // No timestamp at all. Not a stamp defect: it is either a structural
+      // sub-heading or a pre-rule date-only form.
+      addFinding(
+        'S1',
+        abs,
+        at,
+        'HISTORICAL-DISCLOSED',
+        'heading carries no session stamp — structural sub-heading or ' +
+          'pre-rule date-only form, not a stamp violation',
+      );
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// S2 — session stamp ordering (ascending, no duplicates) + S3 — stamp vs file date
+// ---------------------------------------------------------------------------
+
+const s2 = { files: 0, pairs: 0, stamps: 0 };
+const s3 = { examined: 0 };
+
+function toComparableStamp(m) {
+  const offset = m[3].includes(':')
+    ? m[3]
+    : `${m[3].slice(0, 3)}:${m[3].slice(3)}`;
+  return `${m[1]}T${m[2]}${offset}`;
+}
+
+function checkSessionOrdering(files) {
+  for (const abs of files) {
+    if (TEMPLATE_FILES.has(rel(abs))) continue;
+    s2.files += 1;
+    const lines = readLines(abs);
+    const fileDate = (rel(abs).match(/(\d{4}-\d{2}-\d{2})/) || [])[1] || null;
+    let prev = null;
+    let prevLine = 0;
+
+    lines.forEach((line, idx) => {
+      const m = RE_ANY_STAMP.exec(line);
+      if (!m) return;
+      const at = idx + 1;
+      s2.stamps += 1;
+      const stamp = toComparableStamp(m);
+      const disclosed = RE_EST_DISCLOSURE.test(line);
+
+      if (prev !== null) {
+        s2.pairs += 1;
+        if (stamp === prev) {
+          addFinding(
+            'S2',
+            abs,
+            at,
+            'REGRESSION',
+            `duplicate stamp \`${stamp}\` (first seen at line ${prevLine}) — ` +
+              'house-rules.md:36 requires no duplicates',
+          );
+        } else if (stamp < prev) {
+          // A disclosed pre-rule stamp is never reordered by the gate; an
+          // undisclosed out-of-order insert is a REGRESSION wherever it sits.
+          addFinding(
+            'S2',
+            abs,
+            at,
+            disclosed ? 'HISTORICAL-DISCLOSED' : classifyByDate(m[1]),
+            `out-of-order stamp \`${stamp}\` follows \`${prev}\` ` +
+              `(line ${prevLine}) — sections must ascend down the file`,
+          );
+        }
+      }
+      prev = stamp;
+      prevLine = at;
+
+      if (fileDate && m[1] !== fileDate) {
+        s3.examined += 1;
+        addFinding(
+          'S3',
+          abs,
+          at,
+          classifyByDate(m[1]),
+          `stamp date ${m[1]} differs from file date ${fileDate} ` +
+            '(pre-rule shape: section filed under the day it started)',
+        );
+      }
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// decision-log table structure (D1 continuity, D2 cell count, D3 row order)
+// ---------------------------------------------------------------------------
+
+const d1 = { examined: 0, tables: 0, noSection: 0 };
+const d2 = { examined: 0, rows: 0, naiveWouldBeWrong: 0 };
+const d3 = { examined: 0 };
+
+/**
+ * Slice the `## Decision log` section (tolerant heading match) out of a
+ * ticket. Sub-headings (###) stay inside the section.
+ */
+function decisionLogSection(lines) {
+  const start = lines.findIndex((l) => /^##\s+decision log/i.test(l));
+  if (start === -1) return null;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i += 1) {
+    if (RE_H2.test(lines[i])) {
+      end = i;
+      break;
+    }
+  }
+  return { start, end, lines: lines.slice(start + 1, end) };
+}
+
+/**
+ * Group pipe rows of a section into blocks separated by non-pipe lines.
+ * Returns [{ firstLineNo, rows: [{ lineNo, text }] }].
+ */
+function pipeBlocks(sectionLines, offset) {
+  const blocks = [];
+  let cur = null;
+  sectionLines.forEach((line, idx) => {
+    if (isPipeRow(line)) {
+      if (!cur) {
+        cur = { firstLineNo: offset + idx + 1, rows: [] };
+        blocks.push(cur);
+      }
+      cur.rows.push({ lineNo: offset + idx + 1, text: line });
+    } else {
+      cur = null;
+    }
+  });
+  return blocks;
+}
+
+/** A block opens a real table iff row[1] is a separator matching row[0]. */
+function isTableStart(block) {
+  if (block.rows.length < 2) return false;
+  const head = splitRow(block.rows[0].text).length;
+  return (
+    isSeparatorRow(block.rows[1].text) &&
+    splitRow(block.rows[1].text).length === head
+  );
+}
+
+/** Anchor a finding to the first YYYY-MM-DD token in the block's rows. */
+function blockDate(block) {
+  for (const r of block.rows) {
+    const d = rowDate(r.text);
+    if (d) return d;
+  }
+  return null;
+}
+
+function checkDecisionLogs(files) {
+  for (const abs of files) {
+    const all = readLines(abs);
+    const section = decisionLogSection(all);
+    if (!section) {
+      d1.noSection += 1;
+      continue;
+    }
+    d1.examined += 1;
+    const isTemplate = TEMPLATE_FILES.has(rel(abs));
+    const cls = (date) => (isTemplate ? 'PLACEHOLDER' : classifyByDate(date));
+
+    const blocks = pipeBlocks(section.lines, section.start + 1);
+
+    if (blocks.length === 0) {
+      // Documented alternative shape: one subsection per decision (TKT-074).
+      addFinding(
+        'D1',
+        abs,
+        section.start + 1,
+        isTemplate ? 'PLACEHOLDER' : 'HISTORICAL-DISCLOSED',
+        'decision log uses the documented per-decision subsection shape ' +
+          '(no table) — a format variant, not a defect',
+      );
+      continue;
+    }
+
+    // `intervening[i]` = count of non-blank, non-pipe lines between the end
+    // of block i-1 and the start of block i. Zero intervening lines means the
+    // two blocks were meant to be ONE table: that is the split defect class.
+    const intervening = [];
+    for (let i = 1; i < blocks.length; i += 1) {
+      const from = blocks[i - 1].firstLineNo + blocks[i - 1].rows.length;
+      const to = blocks[i].firstLineNo;
+      let n = 0;
+      for (let ln = from; ln < to; ln += 1) {
+        const text = all[ln - 1] ?? '';
+        if (text.trim() !== '' && !isPipeRow(text)) n += 1;
+      }
+      intervening.push(n);
+    }
+
+    let headerCells = null;
+    let headerLine = 0;
+    let splitReported = false;
+    let prevRowDate = null;
+    // How many leading rows of the current block are header/separator rather
+    // than data. A blank-line-split continuation has NO header of its own,
+    // so every one of its rows is data (skipRows = 0).
+    let skipRows = 0;
+
+    blocks.forEach((block, bi) => {
+      if (isTableStart(block)) {
+        skipRows = 2;
+        d1.tables += 1;
+        headerCells = splitRow(block.rows[0].text).length;
+        headerLine = block.firstLineNo;
+        splitReported = false;
+        prevRowDate = null;
+      } else if (bi === 0) {
+        skipRows = 1;
+        // First block has no valid header+separator pair: either the
+        // separator row is missing, or it carries more cells than the
+        // header (an unescaped `|` inside the separator itself).
+        addFinding(
+          'D1',
+          abs,
+          block.firstLineNo,
+          cls(blockDate(block)),
+          'pipe rows with no valid header+separator pair — the separator ' +
+            'row is missing or has a different cell count than the header',
+        );
+        headerCells = splitRow(block.rows[0].text).length;
+        headerLine = block.firstLineNo;
+        splitReported = false;
+        prevRowDate = null;
+      } else if (intervening[bi - 1] === 0 && headerCells !== null) {
+        // Contiguous pipe rows after a blank line, with no heading or prose
+        // between them: one logical table rendered as two.
+        if (!splitReported) {
+          addFinding(
+            'D1',
+            abs,
+            block.firstLineNo,
+            cls(blockDate(block)),
+            'decision-log table split by a blank line — rendered markdown ' +
+              'shows two tables; a table must be contiguous',
+          );
+          splitReported = true;
+        }
+        // Continuation rows: none of them is a header.
+        skipRows = 0;
+        prevRowDate = null;
+      } else {
+        skipRows = 1;
+        addFinding(
+          'D1',
+          abs,
+          block.firstLineNo,
+          cls(blockDate(block)),
+          'pipe block with no header+separator pair and prose between it ' +
+            'and the previous block — malformed table',
+        );
+        headerCells = splitRow(block.rows[0].text).length;
+        headerLine = block.firstLineNo;
+        splitReported = false;
+        prevRowDate = null;
+      }
+
+      // D2 / D3 over this block's data rows, against its own header.
+      for (const row of block.rows.slice(skipRows)) {
+        if (isSeparatorRow(row.text)) continue;
+        const n = splitRow(row.text).length;
+        d2.rows += 1;
+        // How many of these rows a NAIVE character count would have got
+        // wrong. Measured, never hardcoded: a corpus statistic written into
+        // a gate's own output rots and then becomes a false claim.
+        if (n !== row.text.split('|').length - 2) d2.naiveWouldBeWrong += 1;
+        if (headerCells !== null && n !== headerCells) {
+          d2.examined += 1;
+          addFinding(
+            'D2',
+            abs,
+            row.lineNo,
+            cls(rowDate(row.text)),
+            `malformed row: ${n} cells vs ${headerCells} in the header ` +
+              `(header at :${headerLine}) — unescaped literal \`|\` in a ` +
+              'cell, or a short row',
+          );
+        }
+        const d = rowDate(row.text);
+        if (d && prevRowDate && d < prevRowDate) {
+          d3.examined += 1;
+          // Classify by the LATER of the two rows: the disorder cannot have
+          // been introduced before the later row existed, so a pair that is
+          // entirely pre-gate is baseline, and a pair touching the gated
+          // window is a regression wherever the offending row is dated.
+          const anchor = d > prevRowDate ? d : prevRowDate;
+          addFinding(
+            'D3',
+            abs,
+            row.lineNo,
+            cls(anchor),
+            `decision row dated ${d} follows a row dated ${prevRowDate} — ` +
+              'append-only rows must not be reordered',
+          );
+        }
+        if (d) prevRowDate = d;
+      }
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// ticket lifecycle (L1..L7) — merged from the project-manager lane
+// ---------------------------------------------------------------------------
+
+/**
+ * Population and per-file facts for one scan. Every counter here is reported
+ * so a reviewer can see the denominator a count was taken over, which is what
+ * makes a lifecycle number comparable to the project-manager lane's audit
+ * table rather than merely plausible.
+ */
+const l = {
+  tickets: 0,
+  postGate: 0,
+  indexRows: 0,
+  indexPresent: 0,
+  statusPresent: 0,
+  statusVocab: 0,
+  resolvedLinks: 0,
+  brokenLinks: 0,
+  nonOrphan: 0,
+  orphan: 0,
+  mirroredStatus: 0,
+  mirroredPriority: 0,
+  priorityMirrorsChecked: 0,
+  uniformRows: 0,
+  rawCellRows: 0,
+  duplicateNums: 0,
+  uniqueNums: 0,
+  responsible: 0,
+  lifecycle: 0,
+  acTier1: 0,
+  acTier2: 0,
+  acTier3: 0,
+  decisionLog: 0,
+  priorityCarriers: 0,
+  post200: 0,
+  post200WithPriority: 0,
+  pre200: 0,
+  pre200WithPriority: 0,
+  audit: 0,
+};
+
+/** Pin keys observed this run, so an unobserved pin can be reported HEALED. */
+const observedBaseline = new Set();
+
+/** ticketNumber -> inventory record, for the pin's date guard. */
+const ticketByNum = new Map();
+
+/** Ticket files whose name carries no parseable `TKT-NNN` number. */
+const unnameableTickets = [];
+
+/**
+ * Classify a lifecycle finding.
+ *
+ * Two conjuncts, both required to suppress a finding:
+ *   1. its key is in the pinned baseline (LIFECYCLE_BASELINE), AND
+ *   2. the subject ticket's `- **Created:**` is not inside the gated window,
+ *      so a post-gate ticket can never inherit an exemption.
+ * Anything else is a REGRESSION and blocks.
+ */
+function classifyLifecycle(pinKey, ticketNum) {
+  if (!LIFECYCLE_BASELINE.has(pinKey)) return 'REGRESSION';
+  const created = ticketByNum.get(ticketNum)?.created ?? null;
+  if (created && created >= GATE_ADOPTED_FROM) return 'REGRESSION';
+  observedBaseline.add(pinKey);
+  return 'HISTORICAL-DISCLOSED';
+}
+
+/**
+ * Record one lifecycle finding.
+ *
+ * `ticketNum` drives the pin's date guard. `disposition` is either
+ *   undefined      pin decides (the normal case),
+ *   'report-only'  this class is disclosed but NEVER blocks, whatever the pin
+ *                  says — used where the only remedy is a human ruling and
+ *                  blocking would be red until someone re-rules history,
+ *   'forward-only' the field was introduced by a directive that binds NEW
+ *                  tickets: absent on a pre-gate ticket is baseline by
+ *                  construction (and reported as a coverage COUNT in the
+ *                  notes, not as one finding per ticket), absent on a
+ *                  post-gate ticket is a REGRESSION.
+ */
+function addLifecycle(
+  check,
+  group,
+  abs,
+  line,
+  pinKey,
+  ticketNum,
+  detail,
+  disposition,
+) {
+  let cls;
+  if (disposition === 'report-only') {
+    cls = 'HISTORICAL-DISCLOSED';
+    if (LIFECYCLE_BASELINE.has(pinKey)) observedBaseline.add(pinKey);
+  } else {
+    cls = classifyLifecycle(pinKey, ticketNum);
+    if (cls === 'REGRESSION' && disposition === 'forward-only') {
+      const t = ticketByNum.get(ticketNum);
+      if (!t?.postGate) cls = 'HISTORICAL-DISCLOSED';
+    }
+  }
+  addFinding(`${group}/${check}`, abs, line, cls, detail, group);
+}
+
+/** Per-line scan for the first line matching `re`, returning line + capture. */
+function scanField(lines, re) {
+  for (let i = 0; i < lines.length; i += 1) {
+    const m = re.exec(lines[i]);
+    if (m) return { line: i + 1, value: m[1] };
+  }
+  return null;
+}
+
+function scanHeading(lines, re) {
+  for (let i = 0; i < lines.length; i += 1) {
+    if (re.test(lines[i])) return { line: i + 1 };
+  }
+  return null;
+}
+
+/**
+ * Build the inventory: one record per ticket file, plus the index rows.
+ *
+ * Status and Priority are read as the FIRST whitespace-delimited token after
+ * the label, because this corpus writes qualifying prose in the value —
+ * `- **Status:** done (supervisor close-out 2026-09-23: …)`, and
+ * `` `in-progress` (Phase 1 — …) ``. The token is the field's value; the
+ * prose is not part of it.
+ */
+function inventoryTickets(ticketFiles) {
+  const tickets = [];
+  for (const abs of ticketFiles) {
+    const name = basename(abs);
+    const parsed = RE_TICKET_FILE.exec(name);
+    if (!parsed) {
+      // The file is still scanned by D1/D2/D3 (they take the same list), but
+      // it carries no parseable ticket number, so no lifecycle assertion can
+      // be made about it. Reported once, never a crash: one stray filename
+      // must not take the whole gate down with an opaque exit 2.
+      unnameableTickets.push({ abs, name });
+      continue;
+    }
+    const num = parsed[1];
+    const lines = readLines(abs);
+    const status = scanField(lines, RE_STATUS_FIELD);
+    const priority = scanField(lines, RE_PRIORITY_FIELD);
+    const created = scanField(lines, RE_CREATED_FIELD);
+    const responsible = scanHeading(lines, RE_RESPONSIBLE_FIELD);
+    const lifecycle = scanHeading(lines, RE_LIFECYCLE_FIELD);
+    const acT1 = scanHeading(lines, RE_AC_TIER1);
+    const acT2 = scanHeading(lines, RE_AC_TIER2);
+    const acT3 = scanHeading(lines, RE_AC_TIER3);
+    const decision = scanHeading(lines, RE_DECISION_LOG_HEADING);
+    const audit = scanHeading(lines, RE_AUDIT_HEADING);
+    const firstField = lines.findIndex((x) => /^-\s+\*\*/.test(x));
+    const rec = {
+      abs,
+      name,
+      num,
+      tid: `TKT-${num}`,
+      lines,
+      status,
+      priority,
+      created: created ? created.value.slice(0, 10) : null,
+      responsible,
+      lifecycle,
+      ac: { t1: acT1, t2: acT2, t3: acT3 },
+      decision,
+      audit,
+      firstFieldLine: firstField === -1 ? 1 : firstField + 1,
+      numeric: parseInt(num, 10),
+      post200: parseInt(num, 10) >= GRANDFATHER_BELOW,
+    };
+    rec.postGate = !!rec.created && rec.created >= GATE_ADOPTED_FROM;
+    tickets.push(rec);
+    ticketByNum.set(rec.tid, rec);
+  }
+  l.tickets = tickets.length;
+  l.postGate = tickets.filter((t) => t.postGate).length;
+  return tickets;
+}
+
+/**
+ * Parse `docs/tickets/README.md`.
+ *
+ * Rows carry an unescaped-pipe hazard inside titles, so the link supplies the
+ * ticket number and target, and the LAST FIVE cells are read from the right
+ * (Title|Type|Tags|Status|Priority): a title containing a literal pipe then
+ * costs a title fragment, not a shifted status column. Cell COUNT for C15 is
+ * taken escape-aware from the whole row, so a correctly escaped `\|` is not
+ * mistaken for a delimiter — the same rule D2 applies.
+ */
+function parseIndex(abs) {
+  const rows = [];
+  readLines(abs).forEach((line, idx) => {
+    const m = RE_INDEX_ROW.exec(line);
+    if (!m) return;
+    const cells = splitRow(line);
+    const tail = cells.length >= 5 ? cells.slice(-5) : cells;
+    rows.push({
+      line: idx + 1,
+      tid: m[1],
+      target: m[2],
+      cells: cells.length,
+      rawCells: line.split('|').length - 2,
+      status: tail.length >= 4 ? tail[3].trim() : '?',
+      priority: tail.length >= 5 ? tail[4].trim() : '?',
+    });
+  });
+  l.indexRows = rows.length;
+  return rows;
+}
+
+/** Strip backticks and case-fold a status token for vocabulary comparison. */
+function normalizeStatus(token) {
+  return token.trim().replace(/`/g, '').toLowerCase();
+}
+
+function checkTicketLifecycle(ticketFiles) {
+  const tickets = inventoryTickets(ticketFiles);
+  const indexAbs = join(ROOT, INDEX_FILE_REL);
+  const rows = existsSync(indexAbs) ? parseIndex(indexAbs) : [];
+
+  // A missing index makes every index assertion UNVERIFIABLE, which is a
+  // failure, not a pass: a gate that cannot check must not report green.
+  if (!existsSync(indexAbs)) {
+    addLifecycle(
+      'C0',
+      'L2',
+      indexAbs,
+      1,
+      'L2/C0:index-absent',
+      null,
+      'ticket index docs/tickets/README.md is absent — every index ' +
+        'assertion (link resolution, orphan, mirror, cell count) is ' +
+        'unverified, so no lifecycle claim can be made',
+    );
+  }
+
+  // Duplicate ticket numbers: one index row cannot resolve two files, so the
+  // mirror checks below are skipped for a duplicated number rather than
+  // comparing both files against the same row and reporting a phantom
+  // mismatch. The duplication itself is reported once, under C16.
+  const filesByTid = new Map();
+  for (const t of tickets) {
+    if (!filesByTid.has(t.tid)) filesByTid.set(t.tid, []);
+    filesByTid.get(t.tid).push(t);
+  }
+  l.uniqueNums = filesByTid.size;
+  const duplicated = [...filesByTid.entries()].filter(([, v]) => v.length > 1);
+
+  // ---- L1 — status present and in the declared vocabulary (C2, C3) -------
+  for (const t of tickets) {
+    if (t.status) {
+      l.statusPresent += 1;
+    } else {
+      addLifecycle(
+        'C2',
+        'L1',
+        t.abs,
+        t.firstFieldLine,
+        `L1/C2:${t.tid}`,
+        t.tid,
+        'no `- **Status:**` header field — every ticket carries one',
+      );
+    }
+    if (!t.status) continue;
+    const value = normalizeStatus(t.status.value);
+    if (STATUS_VOCABULARY.has(value)) {
+      l.statusVocab += 1;
+    } else {
+      addLifecycle(
+        'C3',
+        'L1',
+        t.abs,
+        t.status.line,
+        `L1/C3:${t.tid}=${t.status.value}`,
+        t.tid,
+        `status \`${t.status.value}\` is outside the vocabulary declared at ` +
+          'TEMPLATE.md:6 (`draft | open | in-progress | qa | done | closed`) ' +
+          '— REPORTED, NEVER NORMALISED: re-mapping a status value is out of ' +
+          'scope for this gate and for TKT-217',
+      );
+    }
+  }
+
+  // ---- L2 — the index (C4, C5, C6, C13, C15, C16) ------------------------
+  const rowByTid = new Map();
+  for (const r of rows) {
+    if (!rowByTid.has(r.tid)) rowByTid.set(r.tid, []);
+    rowByTid.get(r.tid).push(r);
+  }
+  const dupTids = new Set(duplicated.map(([tid]) => tid));
+  const targets = new Set(rows.map((r) => r.target));
+
+  for (const t of tickets) {
+    const row = rowByTid.get(t.tid);
+    if (row) {
+      l.indexPresent += 1;
+    } else {
+      addLifecycle(
+        'C4',
+        'L2',
+        t.abs,
+        1,
+        `L2/C4:${t.tid}`,
+        t.tid,
+        `ticket file has no row in ${INDEX_FILE_REL} — the index is the ` +
+          'ticket’s only discoverable entry, so an unindexed ticket is ' +
+          'invisible to every reader who starts from the index',
+      );
+    }
+
+    // C13: the index status column must mirror the ticket header. Both
+    // sides are read as a bare token, so qualifying prose in either cell
+    // (there is plenty) is not read as a mismatch.
+    const want = t.status ? normalizeStatus(t.status.value) : null;
+    if (want && row && !dupTids.has(t.tid)) {
+      if (row[0].status.toLowerCase() === want) {
+        l.mirroredStatus += 1;
+      } else {
+        addLifecycle(
+          'C13',
+          'L2',
+          indexAbs,
+          row[0].line,
+          `L2/C13:${t.tid}`,
+          t.tid,
+          `index status \`${row[0].status}\` does not mirror the ticket ` +
+            `header \`${t.status.value}\``,
+        );
+      }
+    }
+  }
+
+  for (const r of rows) {
+    const targetAbs = join(ROOT, TICKETS_DIR_REL, r.target);
+    if (existsSync(targetAbs)) {
+      l.resolvedLinks += 1;
+    } else {
+      l.brokenLinks += 1;
+      addLifecycle(
+        'C5',
+        'L2',
+        indexAbs,
+        r.line,
+        `L2/C5:${r.target}`,
+        null,
+        `index row \`${r.tid}\` points at \`${r.target}\`, which does not ` +
+          'exist — GREEN BASELINE is 0 broken links, so any non-zero is a ' +
+          'regression',
+      );
+    }
+  }
+
+  for (const t of tickets) {
+    if (targets.has(t.name)) {
+      l.nonOrphan += 1;
+    } else {
+      l.orphan += 1;
+      addLifecycle(
+        'C6',
+        'L2',
+        t.abs,
+        1,
+        `L2/C6:${t.name}`,
+        t.tid,
+        `ticket file is orphaned: no ${INDEX_FILE_REL} row links ` +
+          `\`${t.name}\` — GREEN BASELINE is 0 orphans`,
+      );
+    }
+  }
+
+  for (const [tid, files] of duplicated) {
+    l.duplicateNums += 1;
+    for (const t of files) {
+      addLifecycle(
+        'C16',
+        'L2',
+        t.abs,
+        1,
+        `L2/C16:${tid}`,
+        tid,
+        `ticket number \`${tid}\` is used by ${files.length} files (` +
+          `${files.map((f) => f.name).join(', ')}) — one index row cannot ` +
+          'resolve two files, and the index-mirror assertions are skipped ' +
+          'for this number rather than reported twice',
+      );
+    }
+  }
+
+  for (const r of rows) {
+    if (r.cells === 6) {
+      l.uniformRows += 1;
+    } else {
+      addLifecycle(
+        'C15',
+        'L2',
+        indexAbs,
+        r.line,
+        `L2/C15:${r.tid}`,
+        null,
+        `index row carries ${r.cells} cells, not 6 — every index row is ` +
+          '`Ticket | Title | Type | Tags | Status | Priority`',
+      );
+    }
+    if (r.cells !== r.rawCells) l.rawCellRows += 1;
+  }
+
+  // ---- L3 — agents in the ticket's lifecycle (C7, C8) --------------------
+  for (const t of tickets) {
+    if (t.responsible) {
+      l.responsible += 1;
+    } else {
+      addLifecycle(
+        'C7',
+        'L3',
+        t.abs,
+        t.firstFieldLine,
+        `L3/C7:${t.tid}`,
+        t.tid,
+        'no `- **Responsible agent:**` field — the field is KEPT as the ' +
+          'dispatch pointer (it is what six `.opencode/agents/*-doc.md` ' +
+          'definitions select ownership by), so absence is drift; ' +
+          'FORWARD-ONLY, never backfilled',
+        'forward-only',
+      );
+    }
+    // C8 coverage is a COUNT in the notes, not one finding per ticket: 239
+    // identical "field absent" lines would bury the finding that matters,
+    // which is a POST-gate ticket filed without it. That one does block.
+    if (t.lifecycle) l.lifecycle += 1;
+    else if (t.postGate) {
+      addLifecycle(
+        'C8',
+        'L3',
+        t.abs,
+        t.firstFieldLine,
+        `L3/C8:${t.tid}`,
+        t.tid,
+        'no `- **Agents (lifecycle):**` list on a ticket created inside the ' +
+          'gated window — the 2026-10-04 directive requires NEW tickets to ' +
+          'list EVERY agent in the lifecycle (author, implementer(s), ' +
+          'testing, QA, closer); backfilling it into older tickets would ' +
+          'fabricate attribution for historical work',
+      );
+    }
+  }
+
+  // ---- L4 — acceptance-criteria section (C9a/C9b/C9c) --------------------
+  for (const t of tickets) {
+    if (t.ac.t1) l.acTier1 += 1;
+    if (t.ac.t2) l.acTier2 += 1;
+    if (t.ac.t3) {
+      l.acTier3 += 1;
+    } else {
+      addLifecycle(
+        'C9c',
+        'L4',
+        t.abs,
+        t.firstFieldLine,
+        `L4/C9c:${t.tid}`,
+        t.tid,
+        'no acceptance-criteria section under the TOLERANT matcher ' +
+          '(`#{2,4}` + case-insensitive + `\\b`) — a ticket with no runnable ' +
+          'ACs has no close bar',
+      );
+    }
+  }
+
+  // ---- L5 — decision-log section (C10) -----------------------------------
+  for (const t of tickets) {
+    if (t.decision) {
+      l.decisionLog += 1;
+    } else {
+      addLifecycle(
+        'C10',
+        'L5',
+        t.abs,
+        t.firstFieldLine,
+        `L5/C10:${t.tid}`,
+        t.tid,
+        'no `## Decision log` section — a decision with no recorded ' +
+          'reasoning is indistinguishable from a decision nobody made; ' +
+          'NOTE: D1 cannot see this absence, it only reports on tables ' +
+          'that exist',
+      );
+    }
+  }
+
+  // ---- L6 — priority present-or-grandfathered (C11a/b/c, C14) ------------
+  for (const t of tickets) {
+    if (t.priority) {
+      l.priorityCarriers += 1;
+      if (t.post200) l.post200WithPriority += 1;
+      else {
+        l.pre200WithPriority += 1;
+        addLifecycle(
+          'C11c',
+          'L6',
+          t.abs,
+          t.priority.line,
+          `L6/C11c:${t.tid}`,
+          t.tid,
+          `pre-${GRANDFATHER_BELOW} ticket carries \`- **Priority:** ` +
+            `${t.priority.value}\`, which README.md’s Grandfathering rule ` +
+            'says it MUST NOT have — REPORTED, NEVER FIXED: re-levelling a ' +
+            'historical record is forbidden and AC7 forbids modification. ' +
+            'This class NEVER blocks: the rule-versus-corpus contradiction ' +
+            'needs a user or PM ruling, and blocking would hold the gate red ' +
+            'until someone re-levels history, which the same rule forbids',
+          'report-only',
+        );
+      }
+    }
+    if (t.post200) {
+      l.post200 += 1;
+      if (!t.priority) {
+        addLifecycle(
+          'C11a',
+          'L6',
+          t.abs,
+          t.firstFieldLine,
+          `L6/C11a:${t.tid}`,
+          t.tid,
+          `no \`- **Priority:**\` field on a ticket numbered ${t.tid}, ` +
+            'which the 2026-10-03 directive requires of every ticket from ' +
+            `${GRANDFATHER_BELOW} forward — 0 expected`,
+        );
+      }
+    } else {
+      l.pre200 += 1;
+    }
+  }
+
+  for (const t of tickets) {
+    if (!t.priority) continue;
+    const row = rowByTid.get(t.tid);
+    if (!row || dupTids.has(t.tid)) continue;
+    l.priorityMirrorsChecked += 1;
+    if (row[0].priority === t.priority.value) {
+      l.mirroredPriority += 1;
+    } else {
+      addLifecycle(
+        'C14',
+        'L6',
+        indexAbs,
+        row[0].line,
+        `L6/C14:${t.tid}`,
+        t.tid,
+        `index Priority \`${row[0].priority}\` does not mirror the ticket ` +
+          `header \`- **Priority:** ${t.priority.value}\` (the header line is ` +
+          'the single source of truth; `—` means grandfathered, NOT P10)',
+      );
+    }
+  }
+
+  // ---- L7 — Audit section (C12) ------------------------------------------
+  // Coverage is a COUNT in the notes (the field is new as of 2026-04 and
+  // 233 tickets predate it, so one finding per ticket would be pure noise).
+  // A post-gate ticket filed without it IS a finding and does block: that is
+  // the whole forward-only obligation.
+  for (const t of tickets) {
+    if (t.audit) {
+      l.audit += 1;
+    } else if (t.postGate) {
+      addLifecycle(
+        'C12',
+        'L7',
+        t.abs,
+        t.firstFieldLine,
+        `L7/C12:${t.tid}`,
+        t.tid,
+        'no `## Audit` section on a ticket created inside the gated ' +
+          'window, so no QA result, gate row or commit SHA is recorded on ' +
+          'it — the section is mandatory on new tickets; older tickets are ' +
+          'never backfilled into it (a backfilled QA row would be a false ' +
+          'audit record)',
+      );
+    }
+  }
+
+  // ---- L2 — unnameable ticket files (reported, never a crash) ------------
+  for (const bad of unnameableTickets) {
+    addLifecycle(
+      'C4',
+      'L2',
+      bad.abs,
+      1,
+      `L2/C4:${bad.name}`,
+      null,
+      `ticket file name \`${bad.name}\` does not match \`TKT-NNN-<slug>.md\` ` +
+        '(letters allowed on NNN for subtickets), so it has no ticket number ' +
+        'and cannot be linked from the index by number — its decision log is ' +
+        'still checked by D1/D2/D3',
+    );
+  }
+
+  return tickets;
+}
+
+/** Pin entries this run did not observe — reported, never a violation. */
+function healedBaseline() {
+  return [...LIFECYCLE_BASELINE].filter((k) => !observedBaseline.has(k));
+}
+
+// ---------------------------------------------------------------------------
+// reporting
+// ---------------------------------------------------------------------------
+
+function pad(s, n) {
+  // Visible width is enough here: all our cells are ASCII except the em-dash.
+  const w = [...s].reduce(
+    (a, ch) => a + (ch.codePointAt(0) > 0x2e80 ? 2 : 1),
+    0,
+  );
+  return s + ' '.repeat(Math.max(0, n - w));
+}
+
+function countFor(check, cls) {
+  return findings.filter((f) => f.group === check && f.cls === cls).length;
+}
+
+function printSummary(checks, notes) {
+  const rows = [
+    [
+      'check',
+      'name',
+      'scope',
+      'scanned',
+      'REGRESSION',
+      'HIST-DISCL',
+      'PLACEHLD',
+      'UNDATED',
+      'blocks',
+    ],
+  ];
+  for (const c of checks) {
+    rows.push([
+      c.id,
+      c.name,
+      c.scope,
+      String(c.scanned),
+      String(countFor(c.id, 'REGRESSION')),
+      String(countFor(c.id, 'HISTORICAL-DISCLOSED')),
+      String(countFor(c.id, 'PLACEHOLDER')),
+      String(countFor(c.id, 'UNDATED')),
+      countFor(c.id, 'REGRESSION') > 0 ? 'YES' : 'no',
+    ]);
+  }
+  const w = rows[0].map((_, i) =>
+    Math.max(...rows.map((r) => [...r[i]].length)),
+  );
+  const line = (r) =>
+    '  ' +
+    r
+      .map((cell, i) => pad(cell, w[i]))
+      .join('  ')
+      .trimEnd();
+  console.log('Per-check summary');
+  console.log(line(rows[0]));
+  console.log('  ' + w.map((n) => '-'.repeat(n)).join('  '));
+  for (const r of rows.slice(1)) console.log(line(r));
+  for (const n of notes) console.log(`  note: ${n}`);
+}
+
+function printFindings(cls, title, cap) {
+  const list = findings
+    .filter((f) => f.cls === cls)
+    .sort(
+      (a, b) => a.check.localeCompare(b.check) || a.key.localeCompare(b.key),
+    );
+  const undated = findings.filter((f) => f.cls === 'UNDATED');
+  const shown = cls === 'UNDATED' ? undated : list;
+  console.log(`\n${title} — ${shown.length}`);
+  if (shown.length === 0) {
+    console.log('  (none)');
+    return;
+  }
+  const capNote = cap ? ` (first ${cap} of ${shown.length})` : '';
+  for (const f of shown.slice(0, cap ?? shown.length)) {
+    console.log(`  [${f.check}] ${f.file}:${f.line} — ${f.detail}`);
+  }
+  if (cap && shown.length > cap) console.log(`  ...${capNote}`);
+}
+
+function printDelegated() {
+  if (DELEGATED_CHECKS.length === 0) {
+    console.log(
+      '\nDelegated checks: NONE — L1..L7 are implemented in this file',
+    );
+    console.log('  (one gate command, one exit code, one baseline. The seam');
+    console.log('   stays only so a genuinely out-of-scope assertion has a');
+    console.log('   reported home instead of being quietly omitted.)');
+    return;
+  }
+  console.log('\nDelegated out of this file — NAMED, not implemented here');
+  for (const c of DELEGATED_CHECKS) {
+    console.log(
+      `  [${c.id}] ${c.name} — owner ${c.owner}, ${c.ac}, ${c.source}`,
+    );
+    if (c.reason) console.log(`         reason: ${c.reason}`);
+  }
+}
+
+function printHealed() {
+  const healed = healedBaseline();
+  console.log(
+    `\nHEALED — pinned baseline entries no longer observed — ${healed.length}`,
+  );
+  if (healed.length === 0) {
+    console.log('  (none)');
+    return;
+  }
+  for (const k of healed) {
+    console.log(`  ${k} — the defect this pin covered is no longer present`);
+  }
+}
+
+function printConflict() {
+  console.log(
+    '\nSTANDING GOVERNANCE CONFLICT — reported, NOT resolved by this gate',
+  );
+  console.log(
+    '  AGENTS.md:136        "Never edit, reorder, or reword an existing',
+  );
+  console.log(
+    '                        section ... Corrections to the log itself',
+  );
+  console.log(
+    '                        ... go in a NEW appended section, never in a',
+  );
+  console.log('                        rewrite."');
+  console.log(
+    '  docs/house-rules.md:36 "Where the format is violated ... append-only',
+  );
+  console.log('                        does not bind: the owner corrects it');
+  console.log(
+    '                        immediately, reordering or correcting the',
+  );
+  console.log('                        affected entries in place ..."');
+  console.log(
+    '  => Two canonical docs give opposite instructions for a format',
+  );
+  console.log(
+    '     defect such as the `+0800` offset form. Needs a user ruling.',
+  );
+  console.log('     This gate reports it and never walks either path.');
+}
+
+// ---------------------------------------------------------------------------
+// main
+// ---------------------------------------------------------------------------
+
+function parseArgs(argv) {
+  const opts = { report: null, quiet: false, root: null };
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i];
+    if (a === '--help' || a === '-h') {
+      console.log(
+        [
+          'gate-doc-integrity.mjs — READ-ONLY documentation-integrity gate.',
+          '',
+          'USAGE:',
+          '  node scripts/gate-doc-integrity.mjs [options]',
+          '',
+          'OPTIONS:',
+          '  --root <dir>    Scan <dir>/docs/{sessions,tickets} instead of the',
+          '                  repository. Hermetic: used to exercise the gate',
+          '                  against a throwaway fixture without touching the',
+          '                  repo, so a fire-proof cannot be polluted by a',
+          '                  parallel lane writing docs/ at the same time.',
+          '  --report <path> Also write the report to <path>. REFUSED if the',
+          '                  path resolves under <root>/docs/.',
+          '  --quiet         Suppress the per-finding listing; keep the',
+          '                  summary table and the verdict.',
+          '',
+          'CHECKS:',
+          '  S1 session-heading-conformance      D1 decision-log-table-continuity',
+          '  S2 session-stamp-ordering           D2 decision-log-row-cell-count',
+          '  S3 session-stamp-vs-file-date       D3 decision-log-row-order',
+          '  L1 ticket-status-present-and-in-vocabulary   (C2 C3)',
+          '  L2 index-row-resolves-and-no-orphan-ticket   (C4 C5 C6 C13 C15 C16)',
+          '  L3 agents-in-lifecycle-field-present         (C7 C8)',
+          '  L4 acceptance-criteria-section-present       (C9)',
+          '  L5 decision-log-section-present              (C10)',
+          '  L6 priority-present-or-grandfathered         (C11 C14)',
+          '  L7 audit-section-present                     (C12)',
+          '',
+          '  Nothing is delegated: one script, one command, one exit code.',
+          '',
+          'EXIT:',
+          '  0  no REGRESSION-class finding',
+          '  1  at least one REGRESSION-class finding',
+          '  2  usage error / unreadable corpus',
+          '',
+          'The gate never writes under docs/. --report is its only write path.',
+        ].join('\n'),
+      );
+      process.exit(0);
+    } else if (a === '--report') {
+      opts.report = argv[i + 1] ?? null;
+      i += 1;
+    } else if (a === '--root') {
+      opts.root = argv[i + 1] ?? null;
+      i += 1;
+    } else if (a === '--quiet') {
+      opts.quiet = true;
+    } else {
+      console.error(`error: unknown argument: ${a}`);
+      process.exit(2);
+    }
+  }
+  return opts;
+}
+
+function main() {
+  const opts = parseArgs(process.argv.slice(2));
+
+  if (opts.root) {
+    ROOT = resolve(opts.root);
+    if (!existsSync(join(ROOT, SESSIONS_DIR_REL))) {
+      console.error(
+        `error: --root ${ROOT} has no ${SESSIONS_DIR_REL}/ directory`,
+      );
+      process.exit(2);
+    }
+  }
+
+  const docsRoot = resolve(ROOT, 'docs');
+  if (opts.report) {
+    const target = resolve(opts.report);
+    if (target === docsRoot || target.startsWith(docsRoot + sep)) {
+      console.error(
+        'error: refusing to write inside docs/ — this gate is read-only ' +
+          'and its report is the only thing it may ever produce',
+      );
+      process.exit(2);
+    }
+  }
+
+  // Resolved against the ACTIVE root so --root genuinely retargets the scan.
+  const sessionFiles = listFiles(join(ROOT, SESSIONS_DIR_REL), (f) =>
+    f.endsWith('.md'),
+  );
+  const ticketFiles = listFiles(join(ROOT, TICKETS_DIR_REL), (f) =>
+    /^TKT-.*\.md$/.test(f),
+  );
+
+  checkSessionHeadings(sessionFiles);
+  checkSessionOrdering(sessionFiles);
+  checkDecisionLogs(ticketFiles);
+  checkTicketLifecycle(ticketFiles);
+
+  const checks = [
+    {
+      id: 'S1',
+      name: 'session-heading-conformance',
+      scope: `${sessionFiles.length} files`,
+      scanned: s1.examined,
+    },
+    {
+      id: 'S2',
+      name: 'session-stamp-ordering',
+      scope: `${s2.pairs} ordered pairs`,
+      scanned: s2.stamps,
+    },
+    {
+      id: 'S3',
+      name: 'session-stamp-vs-file-date',
+      scope: `files: ${sessionFiles.length - 1} dated`,
+      scanned: s3.examined,
+    },
+    {
+      id: 'D1',
+      name: 'decision-log-table-continuity',
+      scope: `${ticketFiles.length} tickets`,
+      scanned: d1.examined,
+    },
+    {
+      id: 'D2',
+      name: 'decision-log-row-cell-count',
+      scope: 'escape-aware `\\|`',
+      scanned: d2.rows,
+    },
+    {
+      id: 'D3',
+      name: 'decision-log-row-order',
+      scope: `${ticketFiles.length} tickets`,
+      scanned: d3.examined,
+    },
+    {
+      id: 'L1',
+      name: 'ticket-status-present-and-in-vocabulary (C2 C3)',
+      scope: `${l.tickets} ticket headers`,
+      scanned: l.tickets,
+    },
+    {
+      id: 'L2',
+      name: 'index-row-resolves-and-no-orphan-ticket (C4 C5 C6 C13 C15 C16)',
+      scope: `${l.indexRows} index rows`,
+      scanned: l.indexRows + l.tickets,
+    },
+    {
+      id: 'L3',
+      name: 'agents-in-lifecycle-field-present (C7 C8)',
+      scope: `${l.tickets} ticket headers`,
+      scanned: l.tickets,
+    },
+    {
+      id: 'L4',
+      name: 'acceptance-criteria-section-present (C9a C9b C9c)',
+      scope: `${l.tickets} tickets, tolerant`,
+      scanned: l.tickets,
+    },
+    {
+      id: 'L5',
+      name: 'decision-log-section-present (C10)',
+      scope: `${l.tickets} tickets`,
+      scanned: l.tickets,
+    },
+    {
+      id: 'L6',
+      name: 'priority-present-or-grandfathered (C11a C11b C11c C14)',
+      scope: `${l.post200} post-${GRANDFATHER_BELOW} / ${l.pre200} pre-`,
+      scanned: l.tickets,
+    },
+    {
+      id: 'L7',
+      name: 'audit-section-present (C12)',
+      scope: `${l.tickets} tickets`,
+      scanned: l.tickets,
+    },
+  ];
+
+  const healed = healedBaseline();
+  const notes = [
+    `S1: ${s1.conforming} of ${s1.examined} session headings are canonical ` +
+      '`## YYYY-MM-DDTHH:MM:SS±HH:MM — topic`; the rest are classified below.',
+    `D1: ${d1.noSection} ticket file(s) carry no \`## Decision log\` section — ` +
+      'each one is now reported by L5/C10 below rather than noted here.',
+    `D1: ${d1.tables} decision-log tables parsed across ${d1.examined} tickets.`,
+    'D2 counts UNESCAPED pipes only: a correctly escaped `\\|` is one cell, ' +
+      'so a naive character count would raise ' +
+      `${d2.naiveWouldBeWrong} false violation(s) on this corpus (measured ` +
+      'this run, not hardcoded).',
+    `L1: ${l.statusPresent}/${l.tickets} carry \`**Status:**\`; ` +
+      `${l.statusVocab}/${l.tickets} values are inside the TEMPLATE.md:6 ` +
+      'vocabulary. An out-of-vocabulary value is REPORTED, NEVER NORMALISED.',
+    `L2 GREEN BASELINES (must not regress): broken index links ` +
+      `${l.brokenLinks} · orphaned ticket files ${l.orphan} · duplicate ` +
+      `ticket numbers ${l.duplicateNums} · index rows with ${l.uniformRows}/` +
+      `${l.indexRows} at exactly 6 escape-aware cells.`,
+    `L2 coverage: ${l.indexPresent}/${l.tickets} ticket files have an index ` +
+      `row, and the index status column mirrors the ticket header on ` +
+      `${l.mirroredStatus} of the ${l.mirroredStatus} rows comparable (a ` +
+      'duplicated ticket number is skipped rather than compared twice).',
+    `L2: ${l.rawCellRows} index row(s) where an escape-aware cell count ` +
+      'differs from a naive one — reported so the tolerance stays visible, ' +
+      'per the same reasoning as the D2 note.',
+    `L3: the agents-in-lifecycle list is present on ${l.lifecycle}/${l.tickets} ` +
+      `and the retained dispatch-pointer field on ${l.responsible}/${l.tickets}. ` +
+      'Both are FORWARD-ONLY: absent on a pre-gate ticket is baseline, absent ' +
+      `on a post-gate ticket (${l.postGate} today) is a REGRESSION.`,
+    `L4 RAW-VS-TOLERANT ladder: tier-1 exact ${l.acTier1}/${l.tickets}, ` +
+      `tier-2 prefix ${l.acTier2}/${l.tickets}, tier-3 tolerant ` +
+      `${l.acTier3}/${l.tickets} (AUTHORITATIVE). The ladder exists because ` +
+      'an exact matcher miscounts real headings such as ' +
+      '`## Acceptance Criteria` and `## Acceptance criteria (per phase):`.',
+    `L6: ${l.post200WithPriority}/${l.post200} post-${GRANDFATHER_BELOW} ` +
+      `tickets carry a level; ${l.pre200 - l.pre200WithPriority}/${l.pre200} ` +
+      `pre-${GRANDFATHER_BELOW} tickets are grandfathered with no level and ` +
+      'are NEVER modified by this gate; index Priority mirrors the header ' +
+      `line on ${l.mirroredPriority}/${l.priorityMirrorsChecked} carriers.`,
+    `L7: \`## Audit\` present on ${l.audit}/${l.tickets} — new as of ` +
+      '2026-10-04, forward-only, never backfilled into historical tickets.',
+    `L1-L7 baseline: ${LIFECYCLE_BASELINE.size} lifecycle findings are pinned ` +
+      `in LIFECYCLE_BASELINE and classify HISTORICAL-DISCLOSED, so ${healed.length} ` +
+      'pin entries are unobserved (HEALED). Only an UNPINNED finding blocks.',
+    'L1-L7 ARE GREEN BY CONSTRUCTION TODAY: every lifecycle defect present ' +
+      'at adoption is pinned. That is what makes adoption possible on a dirty ' +
+      'corpus, and it means the value of L1-L7 from here is catching NEW ' +
+      'drift — not re-reporting what is already disclosed.',
+  ];
+
+  const regressions = findings.filter((f) => f.cls === 'REGRESSION');
+  const historical = findings.filter((f) => f.cls === 'HISTORICAL-DISCLOSED');
+  const placeholders = findings.filter((f) => f.cls === 'PLACEHOLDER');
+
+  // Everything printed is also captured into the report buffer, so --report
+  // always yields the same text the console showed.
+  const report = [];
+  const emit = (s) => {
+    report.push(s);
+    console.log(s);
+  };
+
+  emit('Documentation-integrity gate — READ-ONLY (never writes docs/)');
+  emit(
+    `corpus root: ${ROOT}${ROOT === REPO_ROOT ? '' : '  (--root fixture mode)'}  |  ` +
+      `gate in force from: ${GATE_ADOPTED_FROM}  |  ` +
+      `sessions: ${sessionFiles.length} files  |  tickets: ${ticketFiles.length} files`,
+  );
+  emit('');
+
+  // Capture printSummary's own console output into the report buffer.
+  const buf = [];
+  const realLog = console.log;
+  console.log = (...a) => buf.push(a.join(' '));
+  printSummary(checks, notes);
+  console.log = realLog;
+  emit(buf.join('\n'));
+
+  if (!opts.quiet) {
+    printFindings('REGRESSION', 'REGRESSION findings — BLOCK (exit 1)');
+    printFindings(
+      'HISTORICAL-DISCLOSED',
+      'HISTORICAL-DISCLOSED findings — reported, never rewritten',
+    );
+    printFindings('PLACEHOLDER', 'PLACEHOLDER — not a violation');
+    printFindings(
+      'UNDATED',
+      'UNDATED findings — could not be date-anchored, review by hand',
+    );
+    printHealed();
+    printDelegated();
+    printConflict();
+  }
+
+  emit('');
+  emit(
+    `TOTALS  REGRESSION=${regressions.length}  ` +
+      `HISTORICAL-DISCLOSED=${historical.length}  ` +
+      `PLACEHOLDER=${placeholders.length}  ` +
+      `UNDATED=${findings.length - regressions.length - historical.length - placeholders.length}`,
+  );
+  emit(
+    regressions.length === 0
+      ? 'VERDICT: PASS — no REGRESSION-class finding. Historical findings ' +
+          'are reported only; nothing under docs/ was modified.'
+      : `VERDICT: FAIL — ${regressions.length} REGRESSION-class finding(s).`,
+  );
+
+  if (opts.report) {
+    const target = resolve(opts.report);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, report.join('\n') + '\n', 'utf8');
+    const shown = target.startsWith(REPO_ROOT + sep) ? rel(target) : target;
+    console.log(`\nreport written: ${shown}`);
+  }
+
+  process.exit(regressions.length === 0 ? 0 : 1);
+}
+
+try {
+  statSync(ROOT);
+  main();
+} catch (err) {
+  console.error(`error: ${err.message}`);
+  process.exit(2);
+}

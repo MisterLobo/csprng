@@ -26,7 +26,7 @@ Core operating principles and forbidden rules for all agents.
 - Record decisions with reasoning in ticket Decision log — append-only: new dated rows supersede, never rewrite existing rows (same immutability as session logs)
 - Team lead owns ticket close — includes commit SHAs for reference
 - PM owns ticket index — maintains accuracy, statuses, sequencing
-- QA gate: Dev writes code → Testing agent runs tests → QA runs `go vet` → Done if passed
+- QA gate: Dev writes code → Testing agent runs tests → QA runs `go vet` → **devops-qa runs the doc-integrity gate (read-only, final gate)** → Done only if every gate passed; see “Documentation Integrity Gate” below
 - License-first: verify OSS license before adopting any tool
 - Research evidence: link references for every material claim
 - Never commit code that fails `go vet`
@@ -97,6 +97,97 @@ A dedicated scratch Postgres **already exists** for test work. Creating a privat
 4. **Never push** — all commits stay local. Premise corrected 2026-10-02: the earlier "no remote configured" was FALSE — `origin` is configured, which made the old wording ("never push _without_ a remote") read as licensing a push once one exists. The prohibition is unconditional and matches AGENTS.md.
 5. **No running/stopping services or processes** — agents must not invoke any CLI tool, application, or background process without an explicit, direct instruction from the user. This includes but is not limited to: `docker`, `kubectl`, `helm`, `tilt`, `k3d`, `kind`, `minikube`, `kind`, `kind`, build tools, test runners, linters, dev servers, port-forwards, or any other long-running or one-shot process. The user must explicitly ask for an action before an agent may perform it.
 
+
 ---
 
-_Last updated: 2026-09-22_
+## Documentation Integrity Gate
+
+**Owner: `devops-qa`.** The FINAL gate of the QA pipeline — after the code tests and
+the static gate, before the team-lead close verdict. This is the `AGENTS.md`
+`### QA gate workflow` step that TKT-217 added; this section is the same rule
+restated for this document.
+
+### The gate is READ-ONLY
+
+```bash
+node scripts/gate-doc-integrity.mjs            # exit 0 = pass, 1 = REGRESSION, 2 = usage error
+node scripts/gate-doc-integrity.mjs --quiet    # summary + verdict only
+node scripts/gate-doc-integrity.mjs --root DIR # scan DIR/docs/{sessions,tickets} (hermetic)
+```
+
+**It never writes to `docs/`.** It has no `--fix` flag, no in-place repair path, and
+no code path that opens any file for writing. Its only write is its own report,
+via `--report <path>`, which is **refused** for any path resolving under `docs/`.
+This is not stylistic: an automated rewriter cannot author the action-log entry
+that `house-rules.md:36` requires of a format correction, so a gate that
+"helpfully" fixed headings would fabricate an owner's disclosure.
+
+### Exit-code contract
+
+| Exit | Meaning |
+| ---- | ------- |
+| `0` | No REGRESSION-class finding. HISTORICAL-DISCLOSED findings may exist and are listed. |
+| `1` | At least one REGRESSION-class finding. Blocks the pipeline. |
+| `2` | Usage error, or an unreadable corpus. |
+
+### The three-way boundary
+
+Every finding is classified exactly one of these three ways. Nothing is left
+unclassified, and nothing is ever rewritten.
+
+| Class                | Blocks?          | Rewrites? | What lands here                                                                                                                                                                                                                                                   |
+| -------------------- | ---------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| REGRESSION           | YES, exit 1      | never     | Decision-log table split by a blank line; malformed row (cell count != its own header); pipe block with no valid header+separator pair; session section out of chronological order; duplicate stamp; stamp date != file date. Dated on/after the baseline freeze. |
+| HISTORICAL-DISCLOSED | no, reported     | never     | Pre-rule `(est.)` stamps; pre-existing non-canonical heading forms (the `+0800` offset, hyphen for em-dash, date-only); out-of-vocabulary status values; pre-200 tickets with no `Priority:`; structure defects dated before the freeze.                          |
+| PLACEHOLDER          | no, not a defect | n/a       | A template file's own placeholder lines, e.g. `docs/sessions/TEMPLATE.md:5`.                                                                                                                                                                                      |
+
+### Standing governance conflict — REPORTED, NOT RESOLVED
+
+`AGENTS.md` and this document are **both canonical** and they give **opposite
+instructions** for a session-log format defect. The gate reports this on every
+run and **takes no side**; picking a winner is the user's ruling, not a QA
+check's.
+
+| Canonical source         | Instruction for a session-log FORMAT defect                                                                                                                                                                                              |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AGENTS.md:136`          | "Never edit, reorder, or reword an existing section ... Corrections to the log itself ... go in a NEW appended section, **never in a rewrite**."                                                                                         |
+| `docs/house-rules.md:36` | "Where the format is violated ... append-only does not bind: the owner corrects it immediately, reordering or correcting the affected entries in place while preserving their content byte-for-byte, and appends the action to the log." |
+
+Consequences, stated rather than papered over:
+
+- The gate classifies pre-existing non-canonical heading forms as
+  HISTORICAL-DISCLOSED and leaves them alone. It never walks the
+  `house-rules.md:36` correction path and never applies the `AGENTS.md:136`
+  append-only path.
+- Whoever owns the correction of the `+0800` heading forms must first get a
+  ruling on which rule governs. Until then the forms stay as they are, reported.
+- Pre-rule `(est.)` stamps are outside this conflict entirely: both documents
+  bar touching them, so the gate treats them as immutable and says so.
+
+### Lane split — one script, no duplicated logic
+
+`scripts/gate-doc-integrity.mjs` is the **single** gate command and implements all
+thirteen checks. The **log-history structure** checks are `S1` heading
+conformance, `S2` stamp ordering, `S3` stamp vs file date, `D1` table continuity,
+`D2` escape-aware cell count, `D3` decision-row order. The **ticket-lifecycle**
+checks are `L1` status present + in-vocabulary, `L2` index resolution and
+orphan/duplicate/column mirroring, `L3` agents-in-lifecycle field, `L4`
+acceptance-criteria section (tolerant heading matcher), `L5` decision-log
+presence, `L6` priority-or-grandfathered, `L7` Audit section. `L1`-`L7` were
+originally owned by `project-manager` and were deliberately left unimplemented
+behind a `DELEGATED_CHECKS` seam while the two lanes ran in parallel, so the two
+could not drift into two copies of the same logic; the seam is now **empty**
+because the checks have been merged into this one file under the same finding and
+exit-code machinery. Adding a `DELEGATED_CHECKS` entry requires a `reason`, an
+`owner`, and an `ac`.
+
+### Prohibitions
+
+- **Never bypass the doc-integrity gate** — it is a QA gate on the same footing
+  as the test and static gates. A red doc-integrity gate blocks close-out exactly
+  as a red `go vet` does.
+- **Never add a `--fix` flag** to this gate. Any proposal to make it rewrite
+  documentation is a separate ticket with its own user approval, because it
+  re-opens the mutation hazard this gate exists to prevent.
+
+_Last updated: 2026-10-04_
