@@ -241,7 +241,7 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-191](TKT-191-tenant-channel-wire-field.md)          | Tenant channel on the wire (S3a — proto field, codegen, wiring)                | feature  | backend, architecture, security  | done        | — |
 | [TKT-192](TKT-192-channel-scoped-verifier-read.md)       | Channel-scoped verifier read + legacy demotion (S3b)                           | feature  | security, database, backend      | done        | — |
 | [TKT-193](TKT-193-s3-enforcement-gates-b1-guard.md)      | S3 enforcement gates + the B1-arm guard (S3c)                                  | feature  | backend, security, testing       | done        | — |
-| [TKT-194](TKT-194-rls-tenant-isolation-red.md)           | Restore RLS tenant isolation on the three protected tables                     | bugfix   | database, backend, security      | in-progress | — |
+| [TKT-194](TKT-194-rls-tenant-isolation-red.md)           | Restore RLS tenant isolation on the three protected tables                     | bugfix   | database, backend, security      | done        | — |
 | [TKT-195](TKT-195-head-does-not-build.md)                | HEAD does not build — committed code references uncommitted code               | bugfix   | devops, backend, process         | done        | — |
 | [TKT-196](TKT-196-dev-db-non-superuser-role.md)          | Dev PostgreSQL role — a non-superuser app role, declared and durable           | feature  | database, devops, security       | open        | — |
 | [TKT-197](TKT-197-migration-chain-fresh-build-defect.md) | Migration chain cannot build fresh — `public.tenant_template` three-part names | bugfix   | database, devops, backend        | in-progress | — |
