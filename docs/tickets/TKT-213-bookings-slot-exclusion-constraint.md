@@ -25,13 +25,13 @@
   (the error-mapping bars and the raised race bar), `73ff8656` +
   `1d3487fc` (backing-lane evidence and the 188d cross-references), `177fb33e`
   (the venue docs), `2893feac` (**`btree_gist` in `provision-rls-venue.sh`**),
-  `860ad449` (devops AC-4 evidence), `b4934b4` (venue audit). **Close record:**
-  the commit that ticks ACs 1-3 and flips the status to `done`, immediately
-  after this line. **Cross-referenced, NOT claimed:** `15cc3c7d` (TKT-188d's
-  F-3 fix, a production change in `internal/booking` discovered through this
-  ticket's seam) and `6c50c30e` (TKT-188d's close) — both carry
-  `Refs: TKT-188d`; see the close row's disclosure about which tree the
-  independent gate signed.
+  `860ad449` (devops AC-4 evidence), `b4934b4` (venue audit), `cf5316a9`
+  (**close record** — ACs 1-3 ticked, status flipped, gate verdict, coverage
+  and the two acceptor dispositions). **Cross-referenced, NOT claimed:**
+  `15cc3c7d` (TKT-188d's F-3 fix, a production change in `internal/booking`
+  discovered through this ticket's seam) and `6c50c30e` (TKT-188d's close) —
+  both carry `Refs: TKT-188d`; see the close row's disclosure about which tree
+  the independent gate signed.
 - **Linked sessions:** `docs/sessions/2026-10-04.md`
 - **ADR:** `docs/adr/ADR-007-booking-scheduling-engine.md` (accepted 2026-09-06; `accepted`
   status **preserved** and unchanged) — the **`Amendment 2026-10-04`** section appended at its
