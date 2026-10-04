@@ -97,8 +97,23 @@
 
 ## Plan
 
+<!-- QA + LEAD CLOSE-OUT (user directive 2026-10-04, binding on new tickets):
+  - The Plan MUST end with these two steps, in this order, with no work
+    after them. Renumber so they are the final numbered items.
+  - QA owns the gate evidence; the team lead owns the close verdict.
+    Neither step is skippable and neither is satisfiable by opening
+    another ticket.
+-->
+
 1. ...
 2. ...
+3. QA gate (owner: testing + QA agents): run the ticket's scoped suite
+   with coverage (`go test ./... -coverprofile=coverage.out`,
+   `go tool cover -func=coverage.out`) and static analysis
+   (`go vet ./...`); record results in `## Audit`.
+4. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits
+   landed, QA green cited from `## Audit`; record the close verdict +
+   commit SHAs in `## Audit` and flip `Status` in the same commit.
 
 ## Decision log (reasoning required)
 
@@ -172,6 +187,26 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 ## Verification
 
 <Commands run and their evidence, e.g. `npx nx run @csprng/web:test` — output summary.>
+
+## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
+
+<!-- AUDIT RULE:
+  - QA result MUST be logged here, not only in `## Verification`.
+    Each gate row names the owner agent, the exact command, the exit
+    code / output summary, and the date.
+  - Every landing commit for this ticket MUST be listed here with its
+    full SHA (`git log --format='%H %s'`) and one-line scope note.
+    No SHA, no traceability; no traceability, no close.
+  - The team-lead close verdict is a dated row citing the QA rows +
+    the commit SHAs it closes on. Status flips to `done` only in the
+    same commit that files this verdict.
+-->
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| <YYYY-MM-DD> | <testing/qa agent> | QA gate: `<command>` | <exit 0 + summary, coverage %> |
+| <YYYY-MM-DD> | <qa agent> | Static gate: `go vet ./...` | <exit 0, no findings> |
+| <YYYY-MM-DD> | <team lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, QA cited, Status → done> |
 
 ## Risks / open questions
 
