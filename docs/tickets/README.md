@@ -129,6 +129,9 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-102](TKT-102-enrollment-completion.md)              | Enrollment: scope + membership + record per audience                           | feature  | backend, security                | in-progress | — |
 | [TKT-103](TKT-103-vertical-policy-approval.md)           | Vertical-keyed entry policy + approval workflow                                | feature  | backend, frontend                | open        | — |
 | [TKT-104](TKT-104-enrollment-wiring.md)                  | Wire enrollment unit into live register/login path                             | feature  | backend, security                | done        | — |
+| [TKT-103a](TKT-103a-policy-core.md)                  | Policy core — typed evidence, tenant-scoped verification, precedence engine | feature  | backend, security, architecture  | open        | P3       |
+| [TKT-103b](TKT-103b-console-inbox.md)                   | Tenant-admin console — verification inbox + policy management              | feature  | frontend, backend, devops        | open        | P8       |
+| [TKT-103c](TKT-103c-t2-join-policy-review.md)            | T2 join-policy review — plain-language defaults beside invites             | feature  | frontend, design                 | open        | P8       |
 | [TKT-105](TKT-105-search-pipeline-model.md)              | Full AI search pipeline architecture model                                     | docs     | architecture, docs               | in-progress | — |
 | [TKT-106](TKT-106-search-pipeline-implementation.md)     | Full AI search pipeline implementation (phased, client-first)                  | feature  | backend, frontend, security      | in-progress | — |
 | [TKT-106a](TKT-106a-client-pipeline.md)                  | Client-side pipeline (on-device PII filter + intent parser + embedder)         | feature  | frontend, security               | in-progress | — |

@@ -1,0 +1,221 @@
+# Ticket: S5-era policy core — typed evidence, tenant-scoped verification, precedence engine
+
+- **Type:** feature
+- **Priority:** P3
+- **Tags:** backend, security, architecture
+- **Status:** open
+- **Responsible agent:** backend-auth
+- **Agents (lifecycle):** supervisor (author/cutter); backend-auth (implementer, pending); backend-qa (QA, pending); database-qa (schema/RLS, pending); supervisor (closer)
+- **Created:** 2026-10-05
+- **Linked sessions:** `docs/sessions/2026-10-05.md`
+- **Parent:** `docs/tickets/TKT-103-vertical-policy-approval.md` (policy + approval workflow — this is the policy-core slice; TKT-103b console inbox and TKT-103c frontend review are separate children)
+- **Depends:** TKT-102 (green — build/vet/tests exit 0, 6/6 ACs, close verdict merely missing; the `MembershipStatusHook` seam this drives exists at `apps/core/internal/authz/enrollment.go:304`)
+- **Blocks:** TKT-218c (AC4 queries re-registered providers' verification state; its close bar waits on this)
+
+## Goal
+
+A tenant-scoped verification state machine and a typed per-vertical evidence
+model, wired into the existing `MembershipStatusHook` seam, such that **no
+provider is bookable, discoverable, or payable in a tenancy without a recorded
+tenant-admin verification** — with the read-path predicate and its tenant scope
+stated as a contract for the surfaces that will own discovery and payout.
+
+## Background / context
+
+TKT-103 froze a three-path entry matrix on 2026-09-15 (regulated independents
+B2-org-invited under an umbrella tenant; org-managed invite-only; unregulated
+self-serve) with a `invited → profile_complete → availability_set →
+pending_approval → active` state machine starting at `invited`. On 2026-10-05 the
+user superseded that: **uniform onboarding for all verticals**, where the
+vertical decides only what proof is required, never whether one may join; and
+**verification required by default for regulated verticals**, with self-attestation
+distinct from passing a check. Full reasoning and rejected alternatives are in
+TKT-103's Decision log — read those rows first; this ticket implements them and
+does not re-decide them.
+
+Measured at filing, because it shapes what this slice can prove:
+
+- **No vertical vocabulary exists anywhere.** `rg` for `Industry|Vertical` across
+  `apps/core` returns nothing. There is no defaults table, no precedence engine,
+  no evidence model. This is a greenfield build, not a wiring job.
+- **The actor split does not exist in code.** `b1.platform_admin` /
+  `b2.org_admin` appear only in `docs/design/glossary.md:48` and
+  `docs/architecture/overview.md:15-19`. Memberships use abbreviated roles
+  (`'n'`, `'c.consumer'`, `'b2.org_member'` — see
+  `internal/db/rls_integration_test.go`).
+- **The seam is real.** `enrollment.go:304` declares `MembershipStatusHook`,
+  `:309` its single method `InitialState`, `:153` defines
+  `ErrEnrollmentPendingApproval`, `:950` defaults to `ActiveMembershipHook`. The
+  doc comment reads "the seam TKT-103 drives".
+- **One of the three non-capabilities is already proven.** `internal/booking/
+  workflow.go:652` refuses with "target provider is not bookable", tested by
+  `TestSagaReserveSlotRefusesUnbookableTarget`. Settlement inherits it because
+  nothing bookable can be booked.
+
+## Scope
+
+- In scope:
+  - **Vertical vocabulary + typed evidence requirements.** A vertical enum and a
+    per-vertical requirement list (license number, certification body, expiry),
+    never a boolean. "Regulated" becomes data the engine reads, not a branch it
+    takes.
+  - **Tenant-scoped verification state** on the membership (not on the user, not
+    global). A provider verified in tenancy A has verified nothing in tenancy B.
+  - **Precedence engine** for B1-set defaults vs B2 admin overrides, with
+    who-set-it audit, and with the override **scoped into permission classes** so
+    relaxing a regulated evidence requirement is a distinct act from relaxing a
+    non-regulated one.
+  - **The state machine** wired into `MembershipStatusHook`, keeping
+    self-attestation (`registered → evidence_submitted`) distinct from verification
+    (`pending_review → verified | rejected`), with rejection reasons and re-verification
+    on expiry.
+  - **The read-path predicate as a stated contract**, with the tenant scope in the
+    same clause, bound to TKT-051 (visibility) and TKT-093 (payout).
+  - Fail-closed behaviour, following the existing `ErrEnrollmentPendingApproval`
+    pattern: nothing written when a non-active answer is returned.
+- Out of / non-goals:
+  - **Console inbox** (TKT-103b) and **frontend join-policy review** (TKT-103c).
+  - **Document upload, per-object key wrapping, retention, revocation on
+    rejection.** No storage path exists — `recording_consent.go:17` deliberately
+    stores no ciphertext, no wrapped key blobs and no SeaweedFS object. Evidence
+    this ticket models is referenced, not uploaded; the infra slice is separate
+    and named in TKT-103's Risks.
+  - **Discovery/search implementation.** No search package exists in `internal/`.
+    This ticket states the predicate; TKT-051 implements it.
+  - **Settlement mechanics.** Deferred to TKT-093.
+  - The umbrella-tenant / `ind_{provider_id}` namespace decision — recorded as
+    gap #1 on `docs/architecture/independent-provider-model.md`, to be settled with
+    database-lead, not here.
+  - Any change to TKT-102's enrollment writes, the audience table, or the
+    membership-authority rules (settled).
+
+## Prerequisites
+
+- WHAT infra: none beyond unit tests. **No live database is required for this
+  slice** — the state machine and precedence logic are pure resolution over
+  inputs, and the booking-path refusal is already covered hermetically. This is a
+  deliberate divergence from TKT-218c's prereq block, which does need a venue.
+- HOW to reach it: `cd apps/core && go test ./internal/... -count=1`.
+- WHO provisions it: nobody — no provisioning required.
+- STOP LINE: if schema changes are needed for tenant-scoped verification state,
+  `docs/architecture/migration-policy.md` is binding — Go Bun model → register in
+  `TenantModels()` → `migrate diff` → model and SQL in the same commit. Never
+  hand-write migration SQL. If `migrate diff` cannot produce the chain on this
+  cluster, record the blocker and stop rather than improvising.
+
+## Plan
+
+1. Read TKT-103's Decision log rows dated 2026-10-05 and the Risks items marked
+   `verify` before writing any code.
+2. Database-lead consulted (same session, before model code): settle whether the
+   verification state lands on the membership or needs its own table, and confirm
+   the tenant-scoped RLS predicate shape — a provider verified in A must not be
+   readable as verified in B.
+3. Migration-policy first for any schema: Bun model → `TenantModels()` register →
+   `migrate diff` → model and SQL committed together.
+4. Build vertical vocabulary + typed evidence requirements as pure data.
+5. Build the precedence engine with permission classes and who-set-it audit.
+6. Build the state machine; wire it into `MembershipStatusHook`. Keep
+   `ActiveMembershipHook` as the default for non-provider roles so nothing
+   regresses.
+7. Write the read-path predicate contract and bind it to TKT-051 and TKT-093 with
+   a cross-tenant negative as the AC that matters.
+8. QA gate (owner: backend-qa + database-qa): run the ticket's scoped suite with
+   coverage, `go vet`, then devops-qa for the doc-integrity gate; record all three
+   in `## Audit`.
+9. Lead close-out (owner: supervisor): verify 100% ACs ticked, contract clauses
+   recorded at TKT-051 and TKT-093, commit SHAs cited, then flip `Status` in the
+   same commit.
+
+## Decision log (reasoning required)
+
+| Date         | Decision | Reasoning | Alternatives rejected (and why) |
+| ------------ | -------- | --------- | ------------------------------- |
+| 2026-10-05 | Cut from TKT-103 as its own ticket rather than dispatched whole. TKT-103's scope spans a backend policy engine, invite tokens, a console inbox, certification packets, discovery gating and a frontend review section — five ACs, `Responsible agent: unassigned`, three named slices. | This is the slice on the critical path: TKT-218c's AC4 queries verification state and its close bar waits on it, and the booking-path refusal cannot be extended without this. Console inbox and frontend review are independent of it and of the sovereignty semantics — both render the same under either answer — so they start in parallel rather than behind this. | Dispatching TKT-103 whole (reproduces exactly what left TKT-218c unstarted: an oversized multi-owner unit with no free lane to take it); bundling the document-storage work in (a different security class, and it would push the state machine behind infra) |
+| 2026-10-05 | Verification state is stored tenant-scoped on the membership, not as a global provider flag. | The user's rule is "verification **by tenant**" — a global flag would let a provider verified in tenancy A surface in tenancy B, which is a cross-tenant presence leak. That is an RLS defect as much as a policy one, so it must be expressed in the storage shape and asserted negatively, not left to each reader. | A `users.verified` or provider-level flag (simple, and wrong — it is the leak); per-vertical global state with per-tenant override (pushes the tenant predicate into every query instead of the row, which is the same leak with more indirection) |
+| 2026-10-05 | The visibility and payout clauses are contract rules bound to TKT-051 and TKT-093, and this ticket closes on stating them rather than proving them. | A requirement is satisfied by absence when the surface is unbuilt — "unverified providers are not searchable" has no search to violate. Measured: `internal/` has no search or discovery package; TKT-051 is `draft`; TKT-093 settlement mechanics are deferred per `independent-provider-model.md:55`. Binding the predicate to its owning ticket is what stops the obligation evaporating at this ticket's close. | Claiming all three non-capabilities verified here (two are unprovable and the claim rots silently); dropping the two unprovable clauses to keep the close bar clean (the obligations then have no owner and no trigger) |
+| 2026-10-05 | Override is split into permission classes rather than one `may_override` flag. | The user's ruling is "b2 can override", and the uniform-onboarding model makes the residual question narrower: relaxing a regulated evidence requirement is a different act from relaxing a non-regulated one, and `compliance-readiness.md:7` marks per-tenant controller/processor allocation `verify`. One flag would silently grant the licensed-practice claim this ticket cannot settle. | A single boolean (grants regulated relaxation by the same act as a cosmetic preference, and the audit cannot distinguish them); leaving override semantics to TKT-103c's frontend (the chain is the shared read path — every caller inherits its answer, so it has to be settled before the console renders it) |
+
+## Acceptance criteria
+
+- [ ] **AC1.** Vertical vocabulary exists as data, not a branch: a vertical enum
+      and per-vertical typed evidence requirements (license number, certification
+      body, expiry) are queryable. Pass bar: a test asserts a regulated vertical
+      returns a non-empty requirement list and an unregulated one returns an empty
+      list — `cd apps/core && go test ./internal/... -run TestVerticalEvidenceRequirements -count=1`
+      exits 0.
+- [ ] **AC2.** Verification state is tenant-scoped and readable only within its
+      tenancy. Pass bar: a provider verified in tenancy A is NOT `verified` when
+      read as tenancy B, and the negative is asserted —
+      `go test ./internal/... -run TestVerificationIsTenantScoped -count=1` exits 0.
+      Paste the output showing the cross-tenant read is denied, not merely absent.
+- [ ] **AC3.** The state machine keeps self-attestation distinct from
+      verification, and a non-active answer writes nothing. Pass bar:
+      `go test ./internal/... -run TestVerificationStateMachine -count=1` exits 0 and
+      the transcript shows a `evidence_submitted` provider is NOT bookable and that
+      the refusal wrote zero rows.
+- [ ] **AC4.** The precedence engine records who set each value and which
+      permission class was used, and a regulated relaxation is distinguishable
+      from a non-regulated one in the audit. Pass bar:
+      `go test ./internal/... -run TestPrecedenceAudit -count=1` exits 0.
+- [ ] **AC5.** `MembershipStatusHook` is wired and the existing booking-path
+      refusal still holds. Pass bar:
+      `go test ./internal/booking/... -run TestSagaReserveSlotRefusesUnbookableTarget -count=1`
+      exits 0 — the invariant TKT-103 inherits must not regress.
+- [ ] **AC6.** The read-path predicate is stated WITH its tenant scope in one
+      clause, and is quoted into TKT-051 and TKT-093. Pass bar:
+      `rg -n 'verification_state' docs/tickets/TKT-051-client-journey-impl.md docs/tickets/TKT-093-marketplace-settlement-model.md`
+      exits 0 and prints at least one hit in each — paste both. Those files are
+      another lane's scope; if a lane is mid-edit on either, record the handoff in
+      this ticket and do not edit it.
+- [ ] **AC7.** `ActiveMembershipHook` remains the default for non-provider roles,
+      so nothing regresses for consumers. Pass bar:
+      `go test ./internal/authz/... -count=1` exits 0.
+- [ ] **AC8.** QA gate green with coverage recorded. Pass bar:
+      `cd apps/core && go test ./... -coverprofile=coverage.out -count=1` exits 0,
+      `go tool cover -func=coverage.out` shows `internal/` at or above 60%, and
+      `go vet ./...` exits 0. **Disclose** that three `internal/s5split` tests
+      refuse to run when port 15432 is closed (the `pgtest` pod is not scheduled)
+      and report the coverage figure honestly rather than excluding them.
+- [ ] **AC9.** Doc-integrity gate green as the final gate. Pass bar:
+      `node scripts/gate-doc-integrity.mjs --quiet` exits 0 with `REGRESSION=0`.
+- [ ] **AC10.** `go vet` clean and `gofmt -l` clean **for the files this slice
+      touches only**. Pass bar: `cd apps/core && gofmt -l <the files you touched>`
+      prints nothing. Do NOT run `gofmt -w` repo-wide — 31 files are pre-existing
+      unformatted at HEAD and tracked as TKT-212; another lane owns that.
+
+## Verification
+
+_(fill at close)_
+
+## Audit (QA result + close-out)
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-10-05 | devops-qa (pending) | Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs --quiet` | pending |
+| 2026-10-05 | supervisor (pending) | Close verdict + commits: _(SHAs)_ | pending |
+
+## Risks / open questions
+
+- **The vocabulary decision is the first real work here**, not a footnote — nothing
+  named vertical exists yet, and `database-lead` must be consulted on the storage
+  shape before model code is written (Go-first, per `migration-policy.md`).
+- **`compliance_locked` is no longer needed as a per-vertical flag.** Evidence typing
+  makes "regulated" data, so the lock is expressible as a permission class. Recorded
+  because it supersedes my own earlier recommendation in-session.
+- **`verify` (product, with security):** is an unverified provider invisible
+  everywhere, or visible to that tenant's admins? Default taken: invisible to
+  consumers, visible to that tenant's own admins — a third read path needing its
+  own gate. Do not treat the default as settled.
+- **`verify` (product/legal):** per-tenant controller/processor allocation is
+  unconfirmed (`compliance-readiness.md:7`), so who carries regulated-practice
+  compliance is not settled here. The uniform model deliberately does not depend
+  on the answer — verification is a per-tenant gate either way.
+- **Umbrella-tenant rework.** `ind_{provider_id}` exists because regulated
+  independents operated under an inviting tenant; self-join removes that rationale.
+  Recorded as gap #1 on `independent-provider-model.md`. Flagging, not deciding.
+- **Inherited from TKT-218b's close, if this slice touches `internal/s5split`:** N1
+  (pre-write ordering undefended against the machine pass) and N6 (the memberships
+  policy pin reads one historical migration file). Both are named as 218c's first
+  commit; if that ordering has not happened by the time this lane lands, escalate
+  rather than absorb them.
