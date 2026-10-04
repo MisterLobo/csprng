@@ -1031,11 +1031,32 @@ DOCINTEG_EXIT=0
 
 #### AC7 / AC8 — still fast, still read-only
 
-`--help` and the default mode measured on the live (110-dirty-path) tree; the
-`rg` for write primitives is unchanged and still finds nothing, and `--advisory`
-adds no import and no git plumbing.
+`--advisory` adds no import, no git plumbing and no second pass — it is a flag
+read once in `parseArgs` and a branch in `findingReport`. Measured on the live
+tree (112 dirty paths from other lanes at the time of this run), three timings
+per mode, in the exact form each hook invokes:
 
 ```
+$ time node scripts/gate-atomic-commit.mjs --message /dev/null > /dev/null   # commit-msg's mode
+0.02s user 0.03s system 101% cpu 0.050 total
+
+$ time node scripts/gate-atomic-commit.mjs --advisory > /dev/null 2>&1       # pre-commit's mode
+0.03s user 0.03s system 100% cpu 0.057 total
+
+$ time node scripts/gate-atomic-commit.mjs --help > /dev/null
+0.02s user 0.01s system  94% cpu 0.031 total
+```
+
+0.031–0.057s against AC7's 2s bar. `--advisory` costs ~0.007s over the default
+mode on the same tree, which is the string comparison in one banner, not a
+second traversal.
+
+Read-only is unchanged and still machine-checkable:
+
+```
+$ rg -n 'writeFile|appendFile|createWriteStream|fetch\(|https?://' scripts/gate-atomic-commit.mjs
+RG EXIT=1        # no match
+
 $ npx --no -- prettier --check scripts/gate-atomic-commit.mjs
 All matched files use Prettier code style!
 PRETTIER_EXIT=0
@@ -1043,6 +1064,63 @@ PRETTIER_EXIT=0
 $ npx --no -- eslint scripts/gate-atomic-commit.mjs
 ESLINT_EXIT=0          (no output, 0 errors, 0 warnings)
 ```
+
+#### This slice's own commit went through the gate it changes
+
+The staged set for this slice is `scripts/gate-atomic-commit.mjs` +
+`.husky/pre-commit` + this ticket — roots `scripts` and `.husky`, with
+`docs/tickets` riding along as a companion. **Two real scope roots, by
+construction**: the flag lives in the script and the phase wiring lives in the
+hook that calls it. So the first attempt, with the message as specified and no
+waiver, was refused — on this repository's real index, through the live hooks:
+
+```
+$ git commit -m 'fix(ci): make the Gate-Override waiver reach the checks that can see it' -m 'Refs: TKT-219b'
+  atomic-commit gate — BLOCKED (exit 1). Nothing was written; the index,
+  the working tree and HEAD are exactly as you left them.
+
+    check  name                           needs    verdict
+    -----  -----------------------------  -------  -------
+    E1     traceability (Refs: TKT-NNN)   message  ok
+    E2     atomicity (single scope root)  index    FINDING
+    E3     blanket-add refusal            index    ok
+    E4     override (waives E1/E2/E3)     message  n/a
+
+    [E2] the staged set spans 2 scope roots: .husky · scripts
+         All 3 staged path(s): .husky/pre-commit, docs/tickets/TKT-219b-commit-time-enforcement-gate.md, scripts/gate-atomic-commit.mjs
+  TOTALS  FINDING=1
+  husky - commit-msg script failed (code 1)
+COMMIT_EXIT=1
+```
+
+Enforcement did not weaken: E2 still bites, it bites in `commit-msg`, and it
+names both roots. The commit then landed **with the waiver**, which is the
+whole point of this slice —
+
+```
+$ git commit -m 'fix(ci): make the Gate-Override waiver reach the checks that can see it' \
+             -m 'Gate-Override: --advisory lives in scripts/, the phase wiring in .husky/ …' \
+             -m 'Refs: TKT-219b'
+  | atomic-commit gate — ADVISORY  staged=3  roots=.husky|docs/tickets|scripts  FINDING=1 (reported, NOT enforced: --advisory; …)
+  | note [OVERRIDE] Gate-Override: accepted — E1, E2 and E3 waived.
+  |        Reason recorded in the commit: --advisory lives in scripts/, the phase wiring in .husky/ — two roots, one change.
+  | atomic-commit gate — PASS  staged=3  roots=.husky|docs/tickets|scripts  dirty=126 (reported, not a finding)
+[main 767b090] fix(ci): make the Gate-Override waiver reach the checks that can see it
+ 3 files changed, 763 insertions(+), 67 deletions(-)
+COMMIT_EXIT=0
+
+$ git log --oneline --grep=Gate-Override
+767b0904 fix(ci): make the Gate-Override waiver reach the checks that can see it
+38500018 feat(ci): add the atomic-commit pre-commit gate
+```
+
+Both phases are visible in that transcript: `pre-commit` reported the finding
+advisory, `commit-msg` applied the waiver, the reason went into history, and
+`git log --grep=Gate-Override` now finds it. `--no-verify` was not used, and
+`git push` was not run. No other lane's work was staged:
+`git show --pretty=format: --name-only HEAD` lists exactly the three paths above,
+and `.husky/commit-msg` is byte-identical to `HEAD~1`
+(`git diff HEAD~1 HEAD -- .husky/commit-msg` → 0 lines).
 
 #### Known cost of this design, recorded
 
