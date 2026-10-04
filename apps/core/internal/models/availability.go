@@ -124,6 +124,22 @@ type OrgBookingPolicies struct {
 // tags. Name is the SQL constraint name (shared by the migration file and
 // EnsureTenantSchema); Table is the unqualified table name; Expr is the
 // boolean SQL expression over that table's columns.
+//
+// SCOPE — WHY EXCLUDE DID NOT EXTEND THIS TYPE (TKT-213). This type is now
+// one of THREE members of the tag-inexpressible DDL seam, not the whole
+// of it: TableIndex (secondary indexes) and TableExclusion (EXCLUDE
+// constraints, booking_slot_exclusion.go) are siblings. An EXCLUDE could
+// superficially be shoehorned in here by putting a pre-rendered
+// `EXCLUDE USING gist …` string into Expr, and that was rejected:
+// `ADD CONSTRAINT … CHECK (<expr>)` renders a fixed `CHECK (` wrapper
+// around Expr, so a non-boolean expression field would make every existing
+// consumer quietly wrong — including the TKT-149 parity assertions that
+// build `"CONSTRAINT " + Name + " CHECK (" + Expr + ")"` and would then be
+// asserting a false statement about the file. The descriptor genuinely
+// needs three fields TableCheck has no room for (an operator class, an
+// element operator list, and a partial predicate over row values), so it
+// got its own type with its own renderer instead of a semantic overload
+// of an existing one.
 type TableCheck struct {
 	Table string
 	Name  string

@@ -1,0 +1,45 @@
+-- 000030_bookings_slot_exclusion — rollback (TKT-213).
+--
+-- WHY: every migration has a matching down (migration-policy.md §1 "Every
+-- migration file has a matching .down.sql rollback").
+--
+-- WHAT IT REMOVES, and ONLY that: the single-winner slot invariant. After
+-- this rollback the table goes back to holding whatever overlapping
+-- occupying rows an application bug writes — the pre-migration state, which
+-- is the reason the migration exists. Internal/booking's provider-row lock
+-- (bun_store.go:132-133) is untouched and remains, so the loser still gets
+-- an attributed "slot taken" answer at READ COMMITTED; what is lost is the
+-- guarantee that holds above that isolation level and for writers that
+-- never take the lock at all (a backfill, a repair script, the
+-- journey-embedded creator TKT-051 sanctions). Treat a rollback as a
+-- regression to a known data-integrity gap, not a routine step.
+--
+-- LOSSY IN ONE DIRECTION, AND THE OPERATOR MUST KNOW IT: the rows this
+-- migration refused are still here. ADD CONSTRAINT validates every
+-- existing row, so if it succeeded no overlapping OCCUPYING row existed at
+-- apply time — but a window opened afterwards can hold rows this
+-- constraint would have rejected. Rolling back does not remove them, and
+-- re-applying will fail on them. Before re-applying, find them explicitly:
+--
+--   SELECT provider_id, tstzrange(slot_start, slot_end), count(*)
+--     FROM <tenant_schema>.bookings
+--    WHERE status IN ('pending', 'held', 'confirmed')
+--    GROUP BY 1, 2
+--   HAVING count(*) > 1;
+--
+-- and remediate each pair by hand — decide which booking actually holds
+-- the slot, and cancel or move the other. Do NOT let this migration (or any
+-- future one) delete or rewrite a booking to make itself apply.
+--
+-- btree_gist IS DELIBERATELY LEFT INSTALLED. Extensions are PER-DATABASE
+-- and are not owned by this constraint: dropping one needs privileges over
+-- objects other databases' constraints may depend on, and the same
+-- extension is what a future exclusion (ADR-007 §M9's ruled-outstanding
+-- capacity > 1 / second-resource case) will need. Its install is recorded
+-- in the chain, not withdrawn here — a rollback that also uninstalled a
+-- shared dependency would be a surprise nobody asked for.
+--
+-- Idempotency: IF EXISTS, so re-running the rollback is a no-op.
+
+ALTER TABLE tenant_template.bookings
+    DROP CONSTRAINT IF EXISTS "bookings_slot_no_overlap";

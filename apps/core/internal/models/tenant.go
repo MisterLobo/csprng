@@ -424,6 +424,19 @@ func EnsureTenantSchema(ctx context.Context, db *bun.DB, tenantID string) error 
 		if err := ensureTenantIndexes(ctx, tx, quotedSchema); err != nil {
 			return err
 		}
+		// Third tag-inexpressible seam (TKT-213): the EXCLUDE constraints
+		// in booking_slot_exclusion.go, which Bun v1.2.18 cannot render at
+		// all. Their operator classes must EXIST before the constraint is
+		// created, so the extension install runs FIRST and unconditionally
+		// — GiST has no native uuid opclass, and a missing btree_gist
+		// surfaces as an opaque "operator class uuid_ops does not exist"
+		// at the ALTER instead of as the actionable error it is.
+		if err := ensureTenantExtensions(ctx, tx); err != nil {
+			return err
+		}
+		if err := ensureTenantExclusions(ctx, tx, schema, quotedSchema); err != nil {
+			return err
+		}
 		return nil
 	})
 }
@@ -447,6 +460,26 @@ func tenantExtraIndexes() []TableIndex {
 	return append(append(append([]TableIndex{}, AvailabilityIndexes...), RecordingConsentIndexes...), PaymentEventIndexes...)
 }
 
+// tenantExtraExclusions returns every EXCLUDE constraint applied at
+// runtime by EnsureTenantSchema. Its single current contributor is
+// BookingSlotExclusions (TKT-213, the bookings single-winner slot
+// invariant). It exists as a registry rather than a direct call so
+// EnsureTenantSchema stays generic as further tables gain exclusions.
+func tenantExtraExclusions() []TableExclusion {
+	return append([]TableExclusion{}, BookingSlotExclusions...)
+}
+
+// tenantRequiredExtensions returns every PostgreSQL extension the tenant
+// DDL requires, by name. It is consumed BEFORE any exclusion is applied,
+// because an exclusion constraint's operator class must exist when the
+// constraint is created. Extensions are per-database and the installing
+// role needs CREATE on the target database — both stated on
+// BookingSlotExclusionExtensions, which is the single source this registry
+// forwards.
+func tenantRequiredExtensions() []string {
+	return append([]string{}, BookingSlotExclusionExtensions...)
+}
+
 // checkConstraintSQL renders the ALTER TABLE that enforces chk on the
 // schema-qualified table. chk.Expr is code-defined (never user input),
 // so interpolation is safe; identifiers ride quoteIdent.
@@ -461,6 +494,23 @@ func checkConstraintSQL(quotedSchema string, chk TableCheck) string {
 func createIndexSQL(quotedSchema string, idx TableIndex) string {
 	return "CREATE INDEX IF NOT EXISTS " + quoteIdent(idx.Name) +
 		" ON " + quotedSchema + "." + quoteIdent(idx.Table) + " " + idx.Columns
+}
+
+// exclusionConstraintSQL renders the ALTER TABLE that adds the EXCLUDE
+// constraint ex to the schema-qualified table. ex.Elements and the status
+// tokens are code-defined (never user input), so interpolation is safe;
+// identifiers ride quoteIdent. NOT DEFERRABLE by construction — see
+// TableExclusion.Clause.
+func exclusionConstraintSQL(quotedSchema string, ex TableExclusion) string {
+	return "ALTER TABLE " + quotedSchema + "." + quoteIdent(ex.Table) + " " + ex.ConstraintClause()
+}
+
+// createExtensionSQL renders the idempotent install for one extension name.
+// The name is a PostgreSQL identifier, not a literal, so it is quoted;
+// IF NOT EXISTS makes re-runs and already-provisioned databases no-ops,
+// which is what keeps a venue that already has btree_gist from failing.
+func createExtensionSQL(name string) string {
+	return "CREATE EXTENSION IF NOT EXISTS " + quoteIdent(name)
 }
 
 // ensureTenantChecks adds every tenantExtraChecks() constraint missing
@@ -491,6 +541,55 @@ func ensureTenantIndexes(ctx context.Context, tx bun.Tx, quotedSchema string) er
 	for _, idx := range tenantExtraIndexes() {
 		if _, err := tx.ExecContext(ctx, createIndexSQL(quotedSchema, idx)); err != nil {
 			return fmt.Errorf("create index %q: %w", idx.Name, err)
+		}
+	}
+	return nil
+}
+
+// ensureTenantExtensions installs every tenantRequiredExtensions()
+// extension. CREATE EXTENSION IF NOT EXISTS is natively idempotent, so a
+// database that already has it (or a re-run inside one tenant
+// provisioning) is a no-op.
+//
+// The permission this needs is CREATE on the DATABASE, and btree_gist must
+// be trusted for a NOSUPERUSER owner to have a chance — both hold on the
+// venue role by construction (it OWNS its database; btree_gist measured
+// superuser=f/trusted=t on 2026-10-04). The error is wrapped with the
+// extension name so a missing privilege is diagnosable from the log line
+// rather than surfacing later as an operator-class error at the ALTER.
+func ensureTenantExtensions(ctx context.Context, tx bun.Tx) error {
+	for _, ext := range tenantRequiredExtensions() {
+		if _, err := tx.ExecContext(ctx, createExtensionSQL(ext)); err != nil {
+			return fmt.Errorf("create extension %q (needs CREATE on this database): %w", ext, err)
+		}
+	}
+	return nil
+}
+
+// ensureTenantExclusions adds every tenantExtraExclusions() constraint
+// missing from the schema. Postgres has no ADD CONSTRAINT IF NOT EXISTS —
+// neither for CHECK (see ensureTenantChecks) nor for EXCLUDE — so the
+// probe against pg_constraint is the idempotency mechanism, exactly as it
+// is for the CHECK path, and the whole function runs inside
+// EnsureTenantSchema's transaction.
+//
+// Re-probing by NAME is sufficient rather than merely convenient: a
+// constraint name is unique per schema in Postgres, and the schema is the
+// tenant boundary, so a name collision inside one tenant schema is the
+// constraint this call would have created.
+func ensureTenantExclusions(ctx context.Context, tx bun.Tx, schema, quotedSchema string) error {
+	for _, ex := range tenantExtraExclusions() {
+		var n int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT count(*) FROM pg_constraint WHERE conname = ? AND connamespace = to_regnamespace(?)`,
+			ex.Name, schema).Scan(&n); err != nil {
+			return fmt.Errorf("probe exclusion constraint %q in %q: %w", ex.Name, schema, err)
+		}
+		if n > 0 {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, exclusionConstraintSQL(quotedSchema, ex)); err != nil {
+			return fmt.Errorf("add exclusion constraint %q in %q: %w", ex.Name, schema, err)
 		}
 	}
 	return nil

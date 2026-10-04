@@ -1,0 +1,137 @@
+-- 000030_bookings_slot_exclusion — TKT-213: single-winner slot booking as a
+-- TABLE invariant (partial EXCLUDE USING gist + btree_gist).
+--
+-- WHY (the guarantee, and what it replaces). ADR-007's accepted appendix
+-- A5 and TKT-188's CONFLICT-1 require that while a booking occupies its
+-- slot, no two rows for the same provider claim overlapping time. Until
+-- this migration that was an ELECTION, not a constraint:
+-- internal/booking/bun_store.go:299 runs the reservation inside
+-- `RunInTx(ctx, nil, …)` — `nil` means the driver default isolation, READ
+-- COMMITTED — and inside it takes `SELECT id FROM providers WHERE id = ?
+-- FOR UPDATE` (bun_store.go:132-133), re-checks the overlap, then inserts
+-- (bun_store.go:744-760). That is sound AT READ COMMITTED and unsound
+-- above it: under REPEATABLE READ the provider row is locked but not
+-- updated, so the racer's FOR UPDATE finds no new row version, raises no
+-- 40001, and the post-lock re-read runs against the original snapshot,
+-- cannot see the winner's committed row, finds no overlap, inserts, and
+-- commits. Every racer wins and nothing reports an error. One line —
+-- passing sql.TxOptions{Isolation: …} to RunInTx, or a SET TRANSACTION
+-- ISOLATION LEVEL anywhere above it — converts a money-adjacent
+-- correctness property into silent data corruption with no failing test
+-- and no metric. Design authority and full reasoning: ADR-007
+-- `Amendment 2026-10-04` §M3; this ticket's ADR field.
+--
+-- WHY A CONSTRAINT AND NOT AN INDEX. bookings_provider_slot_idx
+-- (000001_init.up.sql:107-108) is a plain btree on (provider_id,
+-- slot_start): it makes the DETECTION query fast and carries no semantics.
+-- It permits any number of rows sharing a (provider_id, slot_start) pair
+-- and permits arbitrarily overlapping windows with different starts. It
+-- accelerates the check; it cannot be the check.
+--
+-- WHY NOT ADR-007 §4.1's UNIQUE (provider_id, start_time) — it was
+-- SUPERSEDED by the amendment, and its stated guarantee is FALSE rather
+-- than merely weak. slot_duration_minutes is provider-configurable
+-- (provider_settings, ADR-007:67; §8 profiles run 15–60 min), so two
+-- genuinely overlapping bookings — 10:00–11:00 and 10:30–11:30 — carry
+-- different slot_start values and BOTH satisfy the unique. The plain btree
+-- index stays; it is a legitimate read-path index. The 10:00–11:00 /
+-- 10:30–11:30 pair is exactly the case AC 1 exercises.
+--
+-- WHY THE PREDICATE IS PARTIAL — `WHERE (status IN ('pending', 'held',
+-- 'confirmed'))`. Status.OccupiesSlot()
+-- (internal/booking/status.go:147-153) returns true for exactly PENDING /
+-- HELD / CONFIRMED. A BLANKET EXCLUDE would let one CANCELLED booking
+-- block its own window FOREVER: the cancelled row is itself the
+-- conflicting row, so nothing could ever rebook that slot, which is an
+-- unrecoverable denial of the provider's inventory and cancellation is a
+-- required transition (ADR-007 §2.3). Lowercase tokens, not the canonical
+-- UPPER_SNAKE, because bookings.status is free TEXT with no CHECK
+-- (000001_init.up.sql:96) and storedVocabulary (status.go:178-187) is the
+-- single boundary that renders the lowercase form a row holds. An
+-- UPPER_SNAKE predicate would never match, and a never-matching partial
+-- predicate enforces nothing while looking present and introspectable.
+--
+-- WHY ADJACENCY STAYS LEGAL: tstzrange(slot_start, slot_end) with no third
+-- bound argument is [)-canonical, and && on half-open ranges does not treat
+-- [10:00,11:00) and [11:00,12:00) as overlapping. Back-to-back slots are
+-- the normal case and must not be a violation. Do NOT "fix" this with a
+-- third bound argument or an inclusive upper bound — that would make every
+-- consecutive pair of slots on a provider's day mutually exclusive.
+--
+-- WHY NOT DEFERRABLE — a decision, not an omission (ADR-007 §M6). Every
+-- reservation here is a single-statement write inside one transaction, so
+-- deferral buys nothing; immediate checking is what raises the violation
+-- (SQLSTATE 23P01) at the statement a caller can attribute to one booking
+-- attempt instead of at COMMIT. Deferring would also admit a temporarily-
+-- overlapping row another transaction can read under READ COMMITTED,
+-- widening the window the invariant exists to close. Revisiting it takes a
+-- new dated decision, never a silent ALTER TABLE.
+--
+-- WHY btree_gist, AND WHY IT IS INSTALLED HERE. GiST has NO native
+-- operator class for uuid (nor for text), so the `provider_id WITH =` term
+-- has nothing to bind to and the EXCLUDE cannot be created at all.
+-- btree_gist supplies uuid_ops. The RANGE term needs no extension:
+-- tstzrange … WITH && is core GiST (range_ops lives in pg_catalog and is
+-- contributed by no extension) — recorded so a future reader does not hunt
+-- for a range extension or assume the exclusion depends on btree_gist end
+-- to end. Measured on the live venue 2026-10-04: offered at version 1.8
+-- with superuser=f and trusted=t in pg_available_extension_versions, so a
+-- NOSUPERUSER role that OWNS its database can install it — no privilege
+-- escalation, no admin-DSN step. Two obligations do remain and are easy to
+-- miss: (1) extensions are PER-DATABASE, so every database that will hold a
+-- tenant schema needs this statement to have run; (2) the installing role
+-- needs CREATE on that database. IF NOT EXISTS makes this a no-op on a
+-- database that already has it and on every re-run.
+--
+-- NOTE ON WHERE THE FRESH-VENUE INSTALL LIVES. AC 4 also wants
+-- btree_gist installed by apps/core/scripts/provision-rls-venue.sh on a
+-- database the SCRIPT creates. That script is devops'-owned and this
+-- ticket does not edit it; the chain statement above is what covers a
+-- fresh venue, because the lane applies the whole committed chain to a
+-- venue it just created. Recorded in TKT-213's Verification as a
+-- devops-lane item, not silently dropped.
+--
+-- GENERATION (migration-policy.md §1 Go-first chain). models.Booking is
+-- unchanged by this ticket — a column-level change it is not. Bun v1.2.18
+-- cannot render EXCLUDE USING gist, a tstzrange(...) expression, or a
+-- partial WHERE from struct tags (models/availability.go:18-21 records
+-- this against the module source: no `check:`/`index:` tag options exist),
+-- so the constraint is a Go-owned descriptor,
+-- models.BookingSlotExclusions (internal/models/booking_slot_exclusion.go,
+-- consumed by EnsureTenantSchema for every materialised per-tenant schema
+-- and by the SQL below for the template. The two ADD CONSTRAINT /
+-- CREATE EXTENSION statements are VERBATIM output of that descriptor's
+-- renderers (exclusionConstraintSQL / createExtensionSQL, and
+-- TableExclusion.ConstraintClause), transcribed from the bare
+-- `tenant_template` schema form of the same rendering — a three-part
+-- schema.table name is a Postgres syntax error here, and the constraint
+-- name is double-quoted precisely so this file's clause is byte-identical
+-- to the per-tenant rendering the same Go source emits, which is what the
+-- TKT-149/TKT-213 parity tests compare. `migrate` still has no `diff`
+-- subcommand; the identical disclosure appears in
+-- 000020_availability_ddl.up.sql, 000021_entity_id_uuid_convergence.up.sql
+-- and 000029_payment_event_dedup_ledger.up.sql. internal/booking's
+-- TestBookingSlotExclusionPredicateMatchesOccupiesSlot binds the status
+-- list below to Status.OccupiesSlot() in both directions, so the two
+-- cannot drift.
+--
+-- PRE-EXISTING ROWS: FAIL LOUDLY, NO REMEDIATION SQL. ADD CONSTRAINT
+-- validates every existing row, so if a live tenant already holds two
+-- overlapping occupying rows this migration FAILS, and that is the correct
+-- behaviour: silently deleting or rewriting a booking row to make a
+-- migration pass is exactly the data loss this invariant is meant to
+-- prevent, and it would destroy the evidence of the double-booking. There
+-- is therefore no UPDATE/DELETE in this file by design. Operator
+-- remediation is a separate, explicit, reviewed action — see the
+-- verification query in TKT-213 and the down file's data-safety note.
+--
+-- Idempotency: CREATE EXTENSION IF NOT EXISTS is natively idempotent.
+-- Postgres has no ADD CONSTRAINT IF NOT EXISTS (not for CHECK either — see
+-- ensureTenantChecks), so the ALTER relies on the schema_migrations ledger
+-- exactly as 000021's and 000028's ALTERs do; re-running the runner against
+-- an applied database is a no-op because the ledger records it.
+
+CREATE EXTENSION IF NOT EXISTS "btree_gist";
+
+ALTER TABLE tenant_template.bookings
+    ADD CONSTRAINT "bookings_slot_no_overlap" EXCLUDE USING gist (provider_id WITH =, tstzrange(slot_start, slot_end) WITH &&) WHERE (status IN ('pending', 'held', 'confirmed'));
