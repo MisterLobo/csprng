@@ -4,7 +4,7 @@
 - **Priority:** P3
 - **Tags:** database, backend, security
 - **Status:** open
-- **Responsible agent:** database-lead (next action: cut + land 218a disposition design)
+- **Responsible agent:** database-lead (next action: 218b procedure build)
 - **Agents (lifecycle):** Supervisor (author/cutter)
 - **Created:** 2026-10-04
 - **Linked sessions:** `docs/sessions/2026-10-04.md`
@@ -44,6 +44,8 @@ S2 removed the smallest-UUID pick: legacy multi-scope shared rows now DENY chann
 | 2026-10-04 | Cut S5 as parent TKT-218 with a/b/c children, beginning with a disposition-design slice | S5 spans three lanes (DB procedure, auth campaign, product sequencing) and the per-row disposition (NULL vs delete vs leave) is undecided — building before designing risks a data move the ADR forbids; one ticket per lane with the design first follows the template decomposition rule | Single build ticket (rejected: the disposition decision is the work, and a build ticket would presuppose it); design-only with no children (rejected: the campaign and procedure are build-sized, only the disposition is design-sized) |
 | 2026-10-04 | Priority P3 | ADR-025 is accepted and S6/Login-routing work waits on the populations this ticket frees, but nothing is currently broken in production — the deny is by-design and the locked populations are legacy/dev inventories, so this is enabling work on an accepted decision, not a live defect | P1 (rejected: no committed product path returns a wrong answer to a real caller today — the deny is the designed posture, not a wrong answer); P4 (rejected: this is not hardening of a ruled control, it is the migration the decision requires) |
 | 2026-10-04 | Row deletion stays S5's call; NULLing stays the demotion's | Security ruling 1 of 4 (TKT-141:125) assigns the erasure obligation to the demotion and reserves deletion scope to S5 — restated here so the 218a design treats deletion as its own decision with its own reasoning, not inherited authority | Re-deciding the erasure here (rejected: settled law at :111 plus the ruling; this ticket consumes it) |
+| 2026-10-04 | 218a disposition design LANDED (database-lead): P1 multi-tenant user_id gets fresh sub per tenancy with legacy C-side grant rows deleted post-confirmation and the anchor retained for routing plus SMTP; P2 shared-sub verifier gets a fresh ceremony-only verifier with the legacy shared row deleted post-confirmation; P3 dual-tenant seed doubles delete outright with deterministic re-seed where needed; P4 vault:v1 dead-tenant rows delete outright with no ceremony; P5 user_id values are NOT re-erased — the procedure preflights on 000027 applied and refuses otherwise. Campaign order is machine rows first then human rows tenant-by-tenant, never human-by-human. Rehearsal bar refining the end-to-end AC: chain-built scratch venue plus seeded five-population fixture plus go test suite exit 0 with zero shared rows asserted | Fresh-sub-per-tenancy follows ADR-025:67 (verifiers never ported) and section 6 (anchor is routing, not identity); DELETE-over-leave follows section 8 (no persisted correlator — email-shaped and shared subs are linkage by value, and 000027 already made the rows inert); machine-first exercises the delete path with zero lockout risk; tenant-by-tenant avoids building the human-to-tenancies map that section 8 forbids and the TKT-141:112 oracle row guards; preflight-not-erase respects the TKT-141:125 lane boundary; chain-built plus fully-seeded rehearsal follows the TKT-192 precedent that vacuous arms prove nothing | Leave frozen rows as audit evidence (rejected: the tenant-local audit trail carries the evidence without the correlator); human-by-human sweep (rejected: requires the global map this migration destroys); re-erasing user_id in the split (rejected: re-decides settled law); rehearsing on dev or empty tables (rejected: S0 no-touch plus the vacuous-green lesson) |
+| 2026-10-04 | Cut TKT-218b (split-procedure build) and TKT-218c (re-registration campaign) as draft, one lane each | The design is decided but the work spans two lanes with different owners and close bars — procedure build under database-lead with rehearsal plus audit evidence, campaign execution under backend-auth plus product with sequencing plus unlinkability evidence. One ticket per lane keeps each close mechanical on its own ACs per the template decomposition rule | Single build ticket covering procedure plus campaign (rejected: couples the database-lead rehearsal close to the product campaign close — a slow human response would hold the procedure ticket open indefinitely); cutting as open (rejected: 218b has no engaged implementer yet and 218c is blocked on 218b green, so draft records cut-not-startable honestly) |
 
 ## Acceptance criteria
 
@@ -62,6 +64,6 @@ Not yet run.
 
 | Child | Status | Landing SHAs |
 | ----- | ------ | ------------ |
-| TKT-218a disposition design | to be cut by database-lead | — |
-| TKT-218b split-procedure build | to be cut by 218a | — |
-| TKT-218c re-registration campaign | to be cut by 218a | — |
+| TKT-218a disposition design | design landed 2026-10-04 (database-lead; dispositions carried by 218b/218c, headline in decision log) | 8401cb86ad86cb0b25b235fb14e285ec54f72c2d, 8c013bed9298b58ac47fca624713d16afe61e541 |
+| TKT-218b split-procedure build | draft as cut (database-lead) | 8401cb86ad86cb0b25b235fb14e285ec54f72c2d |
+| TKT-218c re-registration campaign | draft as cut (database-lead) | 8c013bed9298b58ac47fca624713d16afe61e541 |
