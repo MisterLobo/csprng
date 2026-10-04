@@ -251,6 +251,17 @@ for this commit's content: the hook's only rule touching `*.md` is
 prettier-clean, so the hook would have been a no-op. Recorded here rather than
 left implicit; see the 2026-10-05 decision-log row on this.
 
+### Disclosure — one pre-existing line changed byte
+
+`docs/tickets/TKT-219c-agent-prompt-clause.md` had **no trailing newline** at
+EOF before this lane touched it. Appending the `### Follow-ups` section required
+one, so the last existing bullet line of `## Risks` changed by one byte
+(`…from this lane.` → `…from this lane.\n`) and git reports it as a
+remove+add pair. No wording, row, or ordering changed, and no decision-log row
+was touched — but the append-only rule protects bytes as well as meaning, so it
+is disclosed rather than left for a reviewer to discover as an unexplained
+deletion.
+
 ### Clause text as committed (verbatim, byte-identical in all 36 files)
 
 <!-- rule:concurrent-autonomous-commit -->
