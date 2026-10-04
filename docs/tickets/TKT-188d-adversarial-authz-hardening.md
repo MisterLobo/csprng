@@ -3,10 +3,12 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend
-- **Status:** in-progress
+- **Status:** done
 - **Responsible agent:** backend-qa
 - **Created:** 2026-10-03
 - **Linked sessions:** `docs/sessions/2026-10-03.md`
+- **Implementation commits** (every commit whose body carries `Refs: TKT-188d`; nothing else is claimed here): `01202fba` (audit transition seam + the `*-at`/`*-count` enumeration), `83e04292` (sink called at every transition, other-party keys omitted), `a6fbd2e5` (slot race + dedupe key under real concurrency), `4281205f` (undeclared-edge sweep + read-view key set), `b461670a` (seam measured against the real emitters and the matrix), `bc155f76` (dispatch), `c21c135c` (evidence, seam table, residuals), `da4fddd2` (**F-1** — the `23P01` call site driven for real), `7498c7e7` (two comments that overstated what the suite pins), `4ed2aa18` (F-1 recorded + **F-2**'s evidence-table correction), `15cc3c7d` (**close** — fold the store error before the dedupe sentinel test), `ad536888` (**close** — the dedupe re-read's live + hermetic guards, and the pin's both-directions disclosure). **Cross-referenced, NOT claimed:** `01d3f450`, `d542437e`, `02f49307`, `da46f907`, `696af6a4`, `3d5e79a5`, `72a067a7` all carry `Refs: TKT-213` and are `database-lead`'s and this lane's TKT-213 work — they changed `internal/booking/` under that ticket's ownership.
+- **Close is the team lead's** per AGENTS.md, and it is a close on an independent **PASS-WITH-FINDINGS** gate, not a PASS. See the close decision-log row and the "Closing on a finding, not on a clean sheet" section under Verification.
 
 ## Goal
 
@@ -54,6 +56,11 @@ Child of `docs/tickets/TKT-188-booking-crud-saga.md` (parent Goal/Scope/Prerequi
 
 | 2026-10-04 | **(backend-lead, QA RE-GATE F-1) `bun_store.go:948-957` WAS DEAD TO THE ENTIRE SUITE. IT IS NOW GUARDED BY A LIVE ARMED TEST PLUS A HERMETIC STRUCTURAL ONE, AND NO PRODUCTION CODE CHANGED** | The independent re-gate returned BLOCKED on exactly this, and coverage is the proof rather than an assertion: `bun_store.go:947.3,948.50 numstmt=2 count=1` (the `if` is entered) against `bun_store.go:956.4,957.1 numstmt=1 count=0` — `return lost, nil` was reached by NO test in the package. Deleting the block outright left 6 consecutive armed runs, `go test ./... -count=1` (22/22 ok) and `-race` all green. `TestLostElectionOutcomeReadsOnlyA23P01AsALostSlot` pins the FUNCTION and kills a widening mutation, which is precisely why the gap survived: a function-level guard cannot notice that its call site stopped being called. The branch decides whether a caller refused by the constraint receives `ReserveOutcome{SlotUnavailable: true}` with a NIL error or `ErrSlotUnavailable` as an ERROR — two spellings of one fact, and the `SagaStore` promise ("a lost election is `SlotUnavailable`, not an error") true on one path and false on the other. **MECHANISM: reach the refusal for real, at the DEFAULT isolation level, using a writer that takes no provider lock.** `Service.Create` writes through `BunStore.Insert`, which has no lock and runs no election, so an occupying row can exist for a provider the reservation's own serialisation never waited on; an UNCOMMITTED row is invisible to the in-transaction overlap re-check at any isolation level, so the re-check reads the window free and the insert is the statement the constraint refuses. Ordering is forced rather than timed: the third party commits only after the reservation has parked inside the constraint's wait — observed through its own tagged `application_name` in `pg_stat_activity` — or returned, so both shapes of PostgreSQL's exclusion check are covered and neither passes vacuously. Measured: with `bun_store.go:948-957` deleted, `TestBunStoreItest_ReservePendingReportsAThirdPartyRefusalAsOneLostSlot` fails with "a reservation refused by the constraint reported an ERROR (booking: slot is not available)" and it is one of exactly TWO failures in the armed package; `sha256sum -c` OK, `bun_store.go` = `630f21ef3c33cb9c5bb61a19f9ac23db5b40c978d605dbe5c83262e41a81f53c` before and after. With the block present the same line is `count=1`. A second, hermetic test asserts the fold is WIRED IN, because every venue-backed test in this package SKIPs when no venue is armed and a live-only guard would leave the branch dead on a plain `go test ./...` | Raising the isolation level above READ COMMITTED via a production `sql.TxOptions` field (rejected: TKT-213's rejection of that field STANDS and is not reversed here — the third-party writer reaches the same branch with no seam at all, so the isolation default stays implicit and the design decision stays `database-lead`'s; TKT-213's narrower "unreachable at READ COMMITTED" claim is corrected there by its own dated row); `ALTER ROLE … SET default_transaction_isolation` (rejected: already rejected on the record — affects NEW sessions only, so a pooled connection may or may not pick it up, and a leaked setting would poison sibling tests in one process); a hermetic fake `database/sql` driver feeding a synthetic `23P01` (rejected: it would measure the fake's own plumbing and the ~80 lines of driver it needs, and the branch's real content is that a REAL constraint refusal reaches a real caller); inlining the fold's result (rejected: it makes the loss indistinguishable from a reworded copy of the same logic, and this package's rule is that a named seam with a widening mutation is what keeps the fold narrow); one live test and no hermetic companion (rejected: the venue contract makes every armed test skip, so an unarmed gate would still accept a deleted branch — the structural test is labelled structural in its own doc comment, and it is what closes that gap) |
 | 2026-10-04 | **(backend-lead, QA RE-GATE F-2) CORRECTION TO THE MUTATION TABLE ABOVE — ROWS #1 AND #3 NO LONGER SAY WHAT THEY SAY. THE CONSTRAINT ABSORBED THE SLOT-RACE KILL; THE DEDUPE BARS ARE WHAT PROVE THE PROVIDER LOCK** | Supersedes the ATTRIBUTION in anti-vacuity row #1 (which credits the slot-race bars with killing a dropped `FOR UPDATE`) and the REVERT DIGEST in row #3 (`status.go` = `18ac38af…`, which is no longer the file). Neither row is edited; this row names what it replaces. **Measured by QA on 2026-10-04 against the current tree:** dropping `FOR UPDATE` with the constraint present now SURVIVES 60 of 60 runs — `TestConcurrent_SlotRaceElectsExactlyOneWinner` and `TestBunStoreItest_ReservePendingElectsOneWinner` both stay green across 3 × `-count=20`; dropping it AND emptying `models.BookingSlotExclusions` fails in only 2 of 6 batches of 20 (e.g. "8 winners for one slot (losers=0)"), i.e. probabilistically, not deterministically. **What that means is a strengthening, not a gap:** single-winner is now OVER-DETERMINED, enforced by the exclusion constraint AND by the provider-row lock, which is the intended outcome of TKT-213's first decision row ("independent of WHICH code path writes and independent of the isolation level in force"). What it costs is DISCRIMINATING POWER: the slot-race bars have ~0 power against lock removal in isolation, because the constraint catches the overlap they were written to catch. The mutation is still killed, deterministically, by the DEDUPE bars — `TestConcurrent_DupeKeyElectsOneRow` and `TestBunStoreItest_DuplicateIdempotencyRaceReturnsTheOriginalBooking`, 3 of 3 — because the lock is what makes the winner VISIBLE to the in-lock key re-read, and no constraint stands in for that: `23505` is checked while index entries are built and reports the ORIGINAL row, which is a different remedy entirely. So row #1's kill is real and its attribution is now wrong, and the honest statement is "the lock is proven by the dedupe bars; the slot-race bars now measure the invariant as a whole". **The digest:** `status.go` is `dcc85d1cd480e83564c54dfe214d25bc8aae7a04a6c2e416a1a8a200e82cb44f` at HEAD (re-measured by this lane today), not the `18ac38af…` row #3 records; it changed when TKT-213's lane corrected the `OccupiesSlot` doc's ADR-007 citation from §2.2 to §1.2, a comment-only edit that left the ruling untouched. QA re-ran mutation #3 against the current file and it still kills, so only the revert proof is stale, never the finding. Independently confirmed by this lane today: `models.BookingSlotExclusions` carries exactly one entry, which is the mechanical reason every materialised tenant schema has `bookings_slot_no_overlap` and therefore the reason the slot-race bars stopped discriminating | Editing row #1 to name the dedupe bars (rejected: rewriting a proof row is the exact failure the append-only rule exists to prevent — a reader must be able to see that a bar's power changed and when); re-raising the slot-race bars to kill lock removal on their own (rejected: they cannot, and no bar can — with the constraint present the overlap is refused whichever writer got there first, which is the mechanism TKT-213 chose deliberately; a bar that asserted "the LOCK caused this" would be asserting an implementation detail the constraint has legitimately absorbed); leaving row #3's stale digest in place unremarked (rejected: two tickets would carry a revert proof that no longer matches the file, and a later reader would conclude a mutation had leaked); recording F-2 as a defect (rejected: the invariant is genuinely covered and over-determined; only the evidence table's attribution was misleading) |
+
+| 2026-10-04 | **(backend-lead, QA RE-GATE F-3, DISPOSITIONED AT CLOSE) THE `ErrDuplicateKey` RE-READ WAS NOT UNCOVERED — IT WAS UNREACHABLE, SO A TEST ALONE COULD NOT HAVE COVERED IT. FIXED, WITH A PRODUCTION CHANGE AND A MUTATION PROOF.** | QA's re-gate measured `bun_store.go:943.4,943.117 count=0` and flagged it as pre-existing and unrelated to F-1. Chasing it produced a stronger finding than a coverage hole. **The mechanism:** the branch read `if errors.Is(err, ErrDuplicateKey)` on the error `withTenant` returned — and `withTenant` returns the closure's error **UNMAPPED**, `mapStoreError` being applied only further down. A raw `23505` from the INSERT is a `*pgconn.PgError`, which wraps none of this package's sentinels, so `errors.Is` was ALWAYS false. **Measured, not inferred:** with the code untouched, the new armed test drove a real `23505` into `ReservePending` and got back `booking: duplicate idempotency key` — the caller that already owned the booking was answered a 409 `idempotency-key-taken`, exactly what `storeError` maps `ErrDuplicateKey` to, while `ReservePending`'s own doc comment promised "every duplicate therefore lands on the original booking, by one mechanism or the other". **So the honest reading of `count=0` was not "no test bothers": it was "no test CAN", which is why the F-1 lesson (a function-level guard cannot notice its call site stopped being called) had a second instance here — a comment-level claim resting on unreachable code. **THE FIX IS ONE LINE OF MOVEMENT, NOT NEW BEHAVIOUR:** `mapStoreError` is hoisted above the sentinel test. It passes every sentinel through unchanged, so folding first cannot alter which error any other branch sees; it only makes the branch reachable. The `23P01`→`ErrSlotUnavailable` mapping, the constraint shape, `OccupiesSlot()`, and the `ErrSlotUnavailable`/`SLOT_UNAVAILABLE` wiring are all **untouched** — this ticket was forbidden to change them and did not. **HELD TO F-1'S BAR AND IT PASSES:** deleting the re-read turns **exactly one** test red — `TestBunStoreItest_ReservePendingRereadsTheDedupeKeyAfterAUniqueViolation` — deterministically across **4** armed runs, `bun_store.go` `sha256sum -c` OK with an empty diff. The test is hermetic-in-name-only, so the hermetic companion is added too: every armed test in this package SKIPs without a venue, so a live-only guard would leave the branch exactly as dead as QA found it. **Coverage attributes it to the new test alone:** with only that test selected, `bun_store.go:960.4,960.117 count=1` (the re-read) and `961.5,962.1 count=1` (its return) while the `23P01` fold sits at `964.3,964.50 count=0`, its return at `972.4,973.1 count=0` and the fallback at `974.3,974.34 count=0` — proof the reservation went THROUGH the dedupe call site rather than around it, and that the two branches are independent. **The scenario is a genuine production race, isolated to one mechanism:** a third party holds the reservation's own namespaced key inside an OPEN transaction on a **DISJOINT** window, so the exclusion constraint cannot be what refuses it and a green run cannot be explained by the F-1 branch; both dedupe reads miss it because it is uncommitted; the INSERT parks on its UNIQUE index entry and resolves to `23505` on its commit, ordered rather than timed via the same tagged `application_name` watcher the F-1 test uses. | Record it as an open follow-up and close (rejected: this is not the same kind of finding as the items genuinely left open. R-1..R-4 are BLOCKED on other owners and close honestly; this one is a defect sitting inside this ticket's own deliverable, on the very dedupe path F-2's correction re-attributes as the proof of the provider lock, and the fix is one line and provable. Leaving a doc comment asserting a guarantee that no code path delivers is the precise failure this ticket exists to prevent); cover it with a fake `database/sql` driver feeding a synthetic `23505` and change no production code (rejected — this is the inlining trap this package already refused for the `23P01` fold: it would measure the fake's plumbing and never the real refusal, and it would leave the FALSE COMMENT standing over a real caller-visible 409); reorder the fold and re-gate the whole ticket through an independent lane afterwards (rejected as unbounded: the delta is scoped to one branch, provably untouched by the other two branches' evidence — F-1's `948-957` block and the `23P01` mapping are byte-identical, the F-1 and dedupe guards are asserted independently by coverage, and both pins are re-run. Disclosed in full under Verification rather than papered over); mark AC1 unmet on the strength of it (rejected: AC1's own claim is that one row WINS the key and the race elects one winner, which the constraint and the lock guarantee and which held throughout; what was wrong was the retry contract for one caller-visible shape, and it is now fixed rather than argued) |
+| 2026-10-04 | **(backend-lead, QA RE-GATE F-4) THE STRUCTURAL PIN IS A DELETION GUARD AND IT IS BRITTLE IN *BOTH* DIRECTIONS — BOTH ARE NOW MEASURED AND DISCLOSED IN THE HEADER. IT IS NOT REDESIGNED.** | QA found that the pin is defeated by two wrong folds and that it also produces **false failures** on behaviour-preserving rewrites, and that the header disclosed only the first direction. Reproduced here on 2026-10-04, with every rewrite written so it COMPILES — the first pass of this lane's own harness recorded a build failure as a FAIL, which is why "each row is a test result and not a build error" is stated in the header rather than assumed. **False negative (wrong fold accepted):** an always-true condition (`ok` OR-ed with `true`) → pin PASS **and the armed test PASS**, because the armed test only ever drives a real `23P01`, which took that branch regardless — so this file has NO power at all against it; `lost.SlotUnavailable = false` → pin PASS, armed test FAIL, which is the two halves doing their separate jobs; the new dedupe branch deleted → pin FAIL and armed test FAIL, so the dedupe pin does kill its own mutation. **False positive (behaviour-preserving rewrite rejected):** inlining the outcome (`if _, ok := lostElectionOutcome(mapped); ok` with `return ReserveOutcome{SlotUnavailable: true}, nil` instead of the validated `lost`), and re-spelling the fallback as `return ReserveOutcome{}, mapStoreError(err)` or as an assigned variable for the same value — all three leave the ARMED tests GREEN and turn the pin RED. **AGREES WITH QA IN BOTH DIRECTIONS**, on independently constructed rewrites. | Replace the substring assertions with a `go/ast` walk (rejected on cost, and QA's judgement is adopted rather than second-guessed: an AST assertion is the only thing that would be neither too weak nor too strong, and it is a larger dependency and a larger maintenance surface than the gap it closes justifies. The trade is explicit — a red suite from this pin is CHEAP to investigate, a deleted branch is EXPENSIVE to discover); weaken the pin to a bare presence check so it stops rejecting good refactors (rejected: that removes the only guard an unarmed run has, which is the exact gap F-1 was opened for, and it re-creates the F-1 failure mode inside the fix for F-1); delete the pin and rely on the live tests (rejected: every armed test in this package SKIPs without a venue, so `go test ./...` on a plain checkout would accept a deleted branch); leave the header as it was and record the false-failure direction only in this row (rejected: a reader meets the pin in a red suite long before they meet this row, and the disclosure is worthless unless it is where the failure is) |
+
+| 2026-10-04 | **(backend-lead, CLOSE) TICKET CLOSED — 5/5 boxes already ticked and RE-VERIFIED at close, `Status` `in-progress`→`done`, on an independent PASS-WITH-FINDINGS gate.** Per AGENTS.md the team lead owns close. **The gate is CITED, not upgraded:** `backend-qa` returned PASS-WITH-FINDINGS independently — F-1 fixed and proven (deleting `bun_store.go:948-957` turns the whole armed package red, **exactly 2 failures**, ×4 runs + `-race`, revert `sha256sum -c` OK with an empty diff; coverage attributes `bun_store.go:957.1 count=1` to the armed test alone with the fallback `958.34 count=0`, proving the reservation went through the call site and not around it); F-2's correction verified accurate and append-only; 8 mutations run with no false green producible; shape-2-only exposure judged **NOT A GAP** (the branch's contract is a one-fold `23P01 → SlotUnavailable` with a nil error, and PostgreSQL's two shapes deliver the identical SQLSTATE to the identical statement). **Re-verified here, not taken on trust:** `go build`/`go vet` clean, `gofmt` empty; armed `internal/booking` **165 top-level / 497 subtests, 0 SKIP, 0 FAIL** ×4; `-race` 0 `DATA RACE` ×4; unarmed 637 PASS / 18 SKIP ×3; `go test ./...` **22/22 packages**; `npx nx run core:test --skip-nx-cache` green ×2; coverage `internal/booking` **89.2%** and `internal/models` **81.6%** (gate 60%); and **all five AC bars re-run with matched-test counts** (8 / 13 / 91 / 23 / 36 `=== RUN` lines, exit 0 each — the recorded numbers reproduce exactly). **The two uncovered risks QA surfaced are DISPOSITIONED, not left in silence: F-3 FIXED** (the `ErrDuplicateKey` re-read was unreachable, not merely uncovered — one line of movement, mutation-proven 1/1 ×4, `bun_store.go` revert verified, coverage attributing it to the new test alone) **and F-4 DISCLOSED** (the structural pin is brittle in both directions, now measured in both with every rewrite compiling, and the header says it is a deletion guard and not a correctness guard). **Commits (every one carries `Refs: TKT-188d`):** | `01202fba`, `83e04292`, `a6fbd2e5`, `4281205f`, `b461670a`, `bc155f76`, `c21c135c`, `da4fddd2`, `7498c7e7`, `4ed2aa18`, `15cc3c7d`, `ad536888`. **DISCLOSED AT CLOSE, NOT RESOLVED — (1) A PRODUCTION CHANGE LANDS AFTER THE INDEPENDENT GATE.** `15cc3c7d` moved `mapStoreError` above the `ErrDuplicateKey` sentinel test. The delta is tabulated under Verification: `mapStoreError` itself, the `23P01`→`ErrSlotUnavailable` mapping, the `ErrSlotUnavailable`/`SLOT_UNAVAILABLE` 409 wiring, the constraint shape, `OccupiesSlot()` and F-1's `948-957` block are all unchanged, the changed branch is the one QA measured at `count=0`, and it now carries its own mutation proof in F-1's shape. It is nonetheless a caller-visible behaviour change — a cross-provider same-key duplicate now replays the original booking instead of answering 409 — taken deliberately because the code already promised it. (2) THE `core:test` NON-ZERO EXIT IS STILL OPEN.** 33 prior green runs plus 2 here is EVIDENCE, NOT CLOSURE; no cause is guessed, and the trigger for closing it is a captured failing output. (3) R-1 (opaque `tid`), R-2 (two unmapped edges), R-3 (TKT-150's `*-at` allowlist), R-4 (13 EXTENDED reason codes) are BLOCKED on named owners with triggers; R-A (edge legality in the stores) and R-B (cancel origin dispatch) stand as recorded. (4) CI MUST assert `CSPRNG_RLS_TEST_DATABASE_URL` + `CSPRNG_RLS_ALLOW_CUSTOM_DATABASE_URL`** or every armed test in this package SKIPs and the strongest evidence in this ticket degrades to hermetic fakes — now four tests, not three. (5) Nothing is HTTP-reachable and there is no Temporal worker in this slice, so no HTTP-level contract test exists | Upgrading PASS-WITH-FINDINGS to a clean PASS in the wording (rejected: the verdict is QA's to give, and the finding it passed on is recorded as a finding); closing before dispositioning F-3 and F-4 (rejected: "silently leaving it unrecorded is not an option" and F-3 is a defect inside this ticket's own deliverable — a doc comment asserting a guarantee no code path delivers is the exact failure the ticket exists to prevent); recording F-3 as an open follow-up instead (rejected: unlike R-1..R-4, which are BLOCKED on other owners and close honestly, this one is fixable in one line inside this slice with a provable mutation, so deferring it would be deferral without a blocker); re-gating the whole ticket through an independent lane after the production change (rejected as unbounded for a one-branch delta — disclosed in full above rather than papered over, and the F-1 guard was re-measured post-change to show it undisturbed); ticking an AC on the strength of F-3 (rejected: all five boxes were already ticked on the original lane's evidence and re-verify against it; AC1 claims one row WINS the key and one winner is elected, which held throughout — what was wrong was one caller-visible retry shape, and it is now fixed rather than argued); editing the AC lines to add a close stamp (rejected: they already carry their evidence, the close re-verification lives in Verification where the numbers are, and rewriting ticked boxes at close is the change the append-only rule exists to prevent) |
 
 ## Acceptance criteria
 
@@ -182,6 +189,119 @@ asserted `NOSUPERUSER` + `NOBYPASSRLS`), armed via
 | Coverage `internal/models` | **81.6%** — gate ≥60% |
 | **The call site, the thing F-1 is about** | `bun_store.go:956.4,957.1 numstmt=1 count=1` — was `count=0`. Its `if` block `947.3,948.50` is `count=2`, the post-branch fallback `958.3,958.34` is `count=1`, and `lostElectionOutcome` itself is **83.3%** of statements |
 
+#### Re-measured 2026-10-04 (backend-lead, at CLOSE) — after the F-3 fix
+
+Same venue as the block above (port **15432**, `csprngtest_app`, asserted
+`NOSUPERUSER` + `NOBYPASSRLS`). Every number below is this lane's own run on the
+tree carrying `15cc3c7d` + `ad536888`.
+
+| Gate | Result |
+| --- | --- |
+| `go build ./...` / `go vet ./...` | clean, no output |
+| `gofmt -l internal/booking/` | empty |
+| `go test ./internal/booking/... -count=1` (armed) | `ok` — **165 top-level / 497 subtests, 0 SKIP, 0 FAIL**, ×4 consecutive (was 163/497: the delta is the two new tests, which add no subtests) |
+| `go test ./internal/booking/... -race -count=1` (armed) | `ok`, **0 `DATA RACE`**, ×4 |
+| unarmed `go test ./internal/booking/... -count=1` | `ok` ×3 — 637 PASS / 18 SKIP (the armed half skips by design, the structural half passes) |
+| `go test ./... -count=1` (armed) | **22/22 packages ok**, exit 0 |
+| `npx nx run core:test --skip-nx-cache` | **green ×2** (20.7s, 17.9s) on the 5432 default-provisioning path |
+| Coverage `internal/booking` | **89.2%** — gate ≥60% |
+| Coverage `internal/models` | **81.6%** — gate ≥60% |
+| Absence scans | no crypto primitive in `internal/booking/` (`rg`, exit 1 = zero hits); the only PII-substring hits in the two files this close touched are `addressable` inside `ErrInvalidTenantScope` and `address` in a comment — the substring, not a column |
+
+**All five AC bars re-run at close, with matched-test counts** — the recorded
+column is the count of `=== RUN` lines (top-level + nested), which is how every
+bar's number in the table above was produced, so the two are directly
+comparable:
+
+| Bar | top-level | subtests | total `=== RUN` | Exit |
+| --- | --- | --- | --- | --- |
+| `-run TestConcurrent` | 4 | 4 | **8** (recorded 8) | 0 |
+| `-run TestTimer` | 11 | 2 | **13** (recorded 13) | 0 |
+| `-run TestIllegalTransitions` | 5 | 86 | **91** (recorded 91) | 0 |
+| `-run 'Test(ReadViews_OwnOnly\|CrossTenant_Forbidden)'` | 2 | 21 | **23** (recorded 23) | 0 |
+| `-run TestAuditSink_CalledOnDenialAndTransition` | 1 | 35 | **36** (recorded 36) | 0 |
+
+**F-3's proof, in the same shape as F-1's.** Deleting the `ErrDuplicateKey`
+re-read turns the armed package red on **exactly one** test —
+`TestBunStoreItest_ReservePendingRereadsTheDedupeKeyAfterAUniqueViolation` —
+across **4** consecutive armed runs; `sha256sum -c` OK on `bun_store.go` with an
+empty diff on revert (`d0a41d3acf3ab6c2d174e8ee82133d87131190d71d4a5668e05b1a2a3ba197aa`).
+
+Coverage attributes the branch to the new test ALONE, which is the F-1
+argument: with only that test selected, the re-read `bun_store.go:960.4,960.117
+numstmt=1 count=1` and its return `961.5,962.1 count=1`, while the `23P01` fold
+sits at `964.3,964.50 count=0`, its return at `972.4,973.1 count=0` and the
+fallback at `974.3,974.34 count=0`. The reservation went THROUGH the dedupe call
+site rather than around it, and the two post-transaction branches are
+independently covered. (QA's `943.4,943.117 count=0` and this `960.4,960.117
+count=1` are the same block; the numbering moved because the fix added
+comment lines above it.)
+
+**The mutation table's summary, and this close's additions.** Eight mutations
+have now been run against this package (rows #1–#6 above, plus this lane's two
+below); **no false green is producible for any load-bearing invariant**, and
+every one is reverted with a `sha256sum -c` proof rather than a rebuild.
+- **#1 and #3 remain corrected, not edited** — the constraint absorbs the
+  slot-race kill and the provider lock is proven by the DEDUPE bars (F-2).
+- **NEW (this close):** deleting the `ErrDuplicateKey` re-read kills
+  `TestBunStoreItest_ReservePendingRereadsTheDedupeKeyAfterAUniqueViolation` —
+  1/1, deterministic over 4 runs, revert verified.
+- **NEW (this close):** deleting the `23P01` call site kills
+  `TestBunStoreItest_ReservePendingReportsAThirdPartyRefusalAsOneLostSlot` and
+  `TestReservePendingFoldsAMappedExclusionRefusalAtTheCallSite` — re-measured on
+  the post-F-3 tree, **2/2**, deterministic over 4 runs, revert verified. **So the
+  F-3 production change did not disturb F-1's guard.**
+- **NEW (this close):** deleting the dedupe re-read also kills the hermetic pin
+  `TestReservePendingRereadsADuplicateKeyBeforeFallingBack` **unarmed**, which is
+  the point of shipping it — the F-1 gap was that an unarmed `go test ./...`
+  accepted a deleted branch, and a live-only guard would have recreated exactly
+  that gap for F-3.
+- **The two pins are independently sufficient, measured with NO venue armed**
+  (baseline green, then one mutation each): deleting the `23P01` block turns
+  **only** `TestReservePendingFoldsAMappedExclusionRefusalAtTheCallSite` red;
+  deleting the dedupe re-read turns **only**
+  `TestReservePendingRereadsADuplicateKeyBeforeFallingBack` red. Neither pin is
+  carried by the other's subject, and neither an armed nor an unarmed run accepts
+  a deleted branch in either half.
+
+#### Closing on a finding, not on a clean sheet
+
+**The gate verdict is PASS-WITH-FINDINGS, independently returned by
+`backend-qa`, and it is cited here rather than upgraded.** F-1 was BLOCKED, was
+fixed, and came back proven (delete `bun_store.go:948-957` → the whole armed
+package red, **exactly 2 failures**, ×4 runs + `-race`, revert `sha256sum -c`
+OK with an empty diff; coverage attributes `bun_store.go:957.1 count=1` to the
+armed test alone with the fallback `958.34 count=0`). F-2's correction was
+verified accurate and append-only. **Shape-2-only exposure was judged NOT A GAP
+by QA** — this branch's contract is a one-fold `23P01 → SlotUnavailable` with a
+nil error, and PostgreSQL's two shapes deliver the identical SQLSTATE to the
+identical statement. 8 mutations were run by QA with no false green producible.
+
+**WHAT THIS CLOSE DISCLOSES RATHER THAN ABSORBS.** The independent gate ran
+against the tree **before** `15cc3c7d`, so a production change landed after it.
+The delta is scoped and stated so a reader can judge it rather than trust it:
+
+| | |
+| --- | --- |
+| What changed | `ReservePending`'s post-transaction fold: `mapStoreError` hoisted above the `ErrDuplicateKey` sentinel test, so the test sees a sentinel rather than a raw `*pgconn.PgError` |
+| What did NOT change | `mapStoreError` itself (so `23P01` → `ErrSlotUnavailable` and `23505` → `ErrDuplicateKey` are byte-identical), the `ErrSlotUnavailable`/`SLOT_UNAVAILABLE` 409 wiring, the constraint shape, `OccupiesSlot()`, and the F-1 call site `948-957` |
+| Why that is not gate-invalidating | the independent verdict's subject — F-1's block, F-2's attribution, and the mutation table — is untouched by the change; the changed branch is the one QA measured at `count=0` and flagged, and it now carries its own mutation proof in the same shape F-1's does |
+| What is NOT covered by any independent verdict | the new test's hermetic twin and the amended header. Both are documentation-of-measurement, and the measurements they cite were re-run here from scratch. |
+| Residual cost | a cross-provider same-key duplicate now replays the original booking instead of answering 409. That is a **behaviour change on a caller-visible path**, taken deliberately on the evidence above; it is the documented remedy the code already promised, and the saga's ownership check (`ErrIdempotencyKeyOwnedByOtherCaller`) still gates it |
+
+**STILL OPEN, NOT CLOSED BY THIS TICKET.** The uncaptured `npx nx run
+core:test` non-zero exit (33 prior green runs + 2 more here, no cause guessed,
+trigger for closing it is a captured failing output — see Risks). R-1 (the
+opaque `tid`), R-2 (two unmapped edges), R-3 (the `*-at` allowlist edit in
+TKT-150's file) and R-4 (13 EXTENDED reason codes pending product + security)
+are all BLOCKED on their named owners with their triggers recorded. Residual
+R-A (edge legality inside the stores) and R-B (the cancel path's origin
+dispatch) stand as recorded. **Every armed test in this package SKIPs without
+`CSPRNG_RLS_TEST_DATABASE_URL` + `CSPRNG_RLS_ALLOW_CUSTOM_DATABASE_URL`, so CI
+must assert that env pair or this lane's strongest evidence silently degrades to
+hermetic fakes** — that obligation is unchanged by this close and is now owed by
+four tests instead of three.
+
 ### Anti-vacuity: five mutations, each reverted with a sha256-identical proof
 
 A concurrency test that cannot fail is the failure mode this repo exists to
@@ -307,8 +427,50 @@ with the endpoints lane.**
   and which would leave residue on a durable cluster. This lane's own
   `npx nx run core:test` was green (`Successfully ran target test for project
   core`, 22.2s, 22/22 ok), which is one more green run and **not** a closure.
-  **Owner: whoever next touches the RLS lane's first-application path.** The
-  trigger for closing it is a captured failing output — not elapsed time and not
-  a green run. Recording it here rather than in the session log alone is
-  deliberate: the session log is where a reader looks for what happened, and the
-  ticket is where a reader looks for what is still owed.
+**Owner: whoever next touches the RLS lane's first-application path.** The
+   trigger for closing it is a captured failing output — not elapsed time and not
+   a green run. Recording it here rather than in the session log alone is
+   deliberate: the session log is where a reader looks for what happened, and the
+   ticket is where a reader looks for what is still owed.
+- **STILL OPEN at close — the `core:test` count is now 33 + 2 and that changes
+  nothing.** `npx nx run core:test --skip-nx-cache` was green twice more at the
+  close (20.7s, 17.9s, `Successfully ran target test for project core`) on the
+  5432 default-provisioning path, the configuration the original failure actually
+  occurred on. **35 green runs is evidence, not closure.** The entry above is not
+  amended, superseded, or shortened: the condition that triggered the failure is
+  consumed, no cause may be guessed at, and only a captured failing output closes
+  it. **Owner unchanged: whoever next touches the RLS lane's first-application
+  path.**
+- **DISCLOSED AT CLOSE, NOT RESOLVED — a production change landed AFTER the
+  independent gate.** `15cc3c7d` hoists `mapStoreError` above the
+  `ErrDuplicateKey` sentinel test in `ReservePending`, so that branch is reachable
+  at all. The independent PASS-WITH-FINDINGS covers the tree before it. The delta
+  is tabulated under Verification → "Closing on a finding, not on a clean sheet":
+  the fold itself, both SQLSTATE mappings, the 409 `SLOT_UNAVAILABLE` wiring, the
+  constraint shape, `OccupiesSlot()` and F-1's `948-957` block are unchanged, and
+  the changed branch carries its own mutation proof — but it is a real
+  caller-visible behaviour change (a cross-provider same-key duplicate now
+  replays the original booking instead of answering 409), taken deliberately
+  because the code already promised it. **Whoever reads this as "QA signed the
+  post-fix tree" is reading it wrongly: QA signed the pre-fix tree, and the
+  post-fix delta is this lane's own measurement.**
+- **DISCLOSED AT CLOSE — the structural pins are DELETION GUARDS and a red suite
+  from one is not a bug report.** Both pins assert on whitespace-normalised
+  source text. They reject behaviour-preserving rewrites (measured: inlining the
+  outcome, re-spelling the fallback — armed tests green, pin red) and they accept
+  wrong folds (`ok` OR-ed with `true` passes the pin AND the armed test). Read
+  `lost_election_call_site_test.go`'s header before "fixing" a red run there.
+  **Owner: the next agent to refactor `ReservePending`'s post-transaction fold.**
+- **NOT RESOLVED HERE, AND IT IS NOT OURS — every armed test in this package
+  SKIPs without `CSPRNG_RLS_TEST_DATABASE_URL` + `CSPRNG_RLS_ALLOW_CUSTOM_DATABASE_URL`.**
+  CI must assert that env pair or this ticket's strongest evidence degrades to
+  hermetic fakes. Two tests now depend on it for their live half (F-1's and F-3's
+  armed tests); both ship a hermetic twin precisely so the pin survives an unarmed
+  run, but the live proofs do not.
+- **NOT BUILT HERE, unchanged by this close — nothing is HTTP-reachable and there
+  is no Temporal worker.** No HTTP-level contract test exists for this slice, and
+  the seam hook-up's real-deployment behaviour is R-1 (no opaque `tid`), so every
+  transition record is skipped-and-alerted until that lands. Fail-closed and loud,
+  but it is not compliance evidence, and TKT-141's S4 close should not read this
+  slice as closing the hook-up end to end.
+

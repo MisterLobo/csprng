@@ -232,7 +232,7 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-188a](TKT-188a-endpoints-crud.md)                | Booking CRUD endpoints (plaintext, A3 authZ)                                   | feature  | backend                          | done        | P2 |
 | [TKT-188b](TKT-188b-creation-saga-timers.md)          | Booking creation saga + expiry timers                                          | feature  | backend                          | done        | P2 |
 | [TKT-188c](TKT-188c-confirm-cancel-expiry.md)         | Booking confirm / cancel / expiry transitions                                  | feature  | backend                          | done        | P3 |
-| [TKT-188d](TKT-188d-adversarial-authz-hardening.md)   | Booking adversarial + authZ hardening                                          | feature  | backend                          | in-progress | P3 |
+| [TKT-188d](TKT-188d-adversarial-authz-hardening.md)   | Booking adversarial + authZ hardening                                          | feature  | backend                          | done        | P3 |
 | [TKT-189](TKT-189-account-device-continuity.md)          | Account & device continuity (any-device login, device mgmt, E2EE portability)  | research | auth, security, architecture     | draft       | — |
 | [TKT-190](TKT-190-restore-bootstrap-sessions.md)         | Restore `public.bootstrap_sessions` (model registration + uncommitted 000008)  | bugfix   | database, backend, security      | done        | — |
 | [TKT-191](TKT-191-tenant-channel-wire-field.md)          | Tenant channel on the wire (S3a — proto field, codegen, wiring)                | feature  | backend, architecture, security  | done        | — |
