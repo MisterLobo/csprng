@@ -270,3 +270,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-214](TKT-214-signal-rust-safety-audit.md)          | Rust safety audit — `apps/signal` hand-written code (audit-only, no fixes)       | research | security, crypto, research       | done        | P4       |
 | [TKT-215](TKT-215-signal-enforce-unsafe-code.md)         | Forbid `unsafe` in `apps/signal` production builds (TKT-214 R6)                | patch    | security, crypto, backend        | done        | P4       |
 | [TKT-216](TKT-216-materialized-tenant-schema-drift.md)   | Materialized tenant schema drift — detect + remediate tenants predating 000030 | bugfix   | database, backend                | open        | P2       |
+| [TKT-217](TKT-217-doc-integrity-qa-gate.md)              | Doc-integrity verification gate as the final QA-pipeline step                  | docs     | process, docs, devops           | done        | P6       |
