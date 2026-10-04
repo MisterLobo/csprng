@@ -260,7 +260,20 @@ func TestEnsureTenantSchemaConvergesLegacyTextEntityIDsLive(t *testing.T) {
 		`CREATE TABLE ` + qs + `.bookings (
 			id UUID PRIMARY KEY,
 			provider_id VARCHAR NOT NULL,
-			consumer_id VARCHAR NOT NULL
+			consumer_id VARCHAR NOT NULL,
+			-- TKT-213: the single-winner slot exclusion names status,
+			-- slot_start and slot_end, and EnsureTenantSchema now applies it
+			-- to every materialised schema. The three columns carry DEFAULTs
+			-- so the legacy seed INSERT below (which names only the id and
+			-- the two converted entity keys) is unchanged, and one seeded row
+			-- cannot conflict with itself. They are here because the fixture
+			-- must model a legacy shape the chain could actually have
+			-- produced: bookings has carried these columns since 000001, so
+			-- a tenant schema without them cannot exist, and a fixture that
+			-- omitted them was testing a shape no migration ever created.
+			status TEXT NOT NULL DEFAULT 'pending',
+			slot_start TIMESTAMPTZ NOT NULL DEFAULT '2030-01-01T10:00:00Z'::timestamptz,
+			slot_end TIMESTAMPTZ NOT NULL DEFAULT '2030-01-01T11:00:00Z'::timestamptz
 		)`,
 		`CREATE TABLE ` + qs + `.sessions (
 			id UUID PRIMARY KEY,

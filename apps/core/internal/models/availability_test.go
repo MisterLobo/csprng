@@ -300,10 +300,11 @@ func TestExtraDDLRenderers(t *testing.T) {
 	if got, want := createIndexSQL(qs, idx), `CREATE INDEX IF NOT EXISTS "availability_overrides_provider_dates_idx" ON "tenant_acme"."availability_overrides" (provider_id, start_date, end_date)`; got != want {
 		t.Errorf("createIndexSQL = %q, want %q", got, want)
 	}
-	// Registry completeness: every check/index names a real tenant table
-	// from this slice (availability + the TKT-180 recording consent
-	// contract + the TKT-188 payment-event dedup ledger), and names are
-	// unique (duplicate constraint names would break multi-tenant rollout).
+	// Registry completeness: every check/index/exclusion names a real
+	// tenant table from a registered slice (availability + the TKT-180
+	// recording consent contract + the TKT-188 payment-event dedup ledger
+	// + TKT-213's bookings slot exclusion), and names are unique (duplicate
+	// constraint names would break multi-tenant rollout).
 	seen := map[string]bool{}
 	tables := map[string]bool{}
 	for _, tc := range availabilityModels {
@@ -313,6 +314,12 @@ func TestExtraDDLRenderers(t *testing.T) {
 	// TKT-188: the payment-event dedup ledger slice is the third
 	// tenantExtraIndexes() contributor.
 	tables["payment_events"] = true
+	// TKT-213: the bookings slot exclusion is the first tenantExtraExclusions()
+	// contributor. Its table is registered in TenantModels() but is not one
+	// of this slice's models, so it is named explicitly here — a check/index/
+	// exclusion pointing at a table no model registers would be invisible to
+	// every other gate.
+	tables["bookings"] = true
 	for _, chk := range tenantExtraChecks() {
 		if !tables[chk.Table] {
 			t.Errorf("check %q names unknown table %q", chk.Name, chk.Table)
@@ -330,6 +337,18 @@ func TestExtraDDLRenderers(t *testing.T) {
 			t.Errorf("duplicate index name %q", idx.Name)
 		}
 		seen[idx.Name] = true
+	}
+	for _, ex := range tenantExtraExclusions() {
+		if !tables[ex.Table] {
+			t.Errorf("exclusion constraint %q names unknown table %q", ex.Name, ex.Table)
+		}
+		if seen[ex.Name] {
+			t.Errorf("duplicate constraint name %q", ex.Name)
+		}
+		if len(ex.StatusTokens) == 0 {
+			t.Errorf("exclusion constraint %q has no status tokens; a partial predicate is the point (ADR-007 §M4)", ex.Name)
+		}
+		seen[ex.Name] = true
 	}
 }
 
