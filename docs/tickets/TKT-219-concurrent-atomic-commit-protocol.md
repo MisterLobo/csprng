@@ -187,12 +187,153 @@ directive, stated here so the children implement one protocol and not three.
 
 _(filled at close with pasted command output)_
 
+### devops-qa independent AC1 end-to-end transcript, 2026-10-05
+
+Run by a lane with no stake in any child's implementation. Harness:
+`/tmp/opencode/tkt219qa/harness.sh`, full log `/tmp/opencode/tkt219qa/transcript.log`.
+Every fixture lives under `/tmp/opencode/tkt219qa/fx/` and reproduces husky's
+**real** invocation shape — `core.hooksPath = .husky/_`, `.husky/_/h` copied
+byte-for-byte, husky's own generated two-line `.husky/_/<hook>` stubs, and both
+real hook **bodies** copied verbatim — with only `npx` stubbed
+(`lint-staged` → exit 0, `commitlint` → the real binary with the real config),
+because a fixture has no `node_modules` of its own. Only `npx` is stubbed
+because the fixture symlinks this repo's `node_modules` for commitlint.
+
+**Precondition asserted BEFORE any case result was trusted** (this is the
+failure mode recorded by the implementer: without the `sh -e` wrapper the gate's
+exit 1 is discarded and a printed `[E1]`/`[E2]` commits anyway).
+
+```
+########## PRECONDITION — .husky/_/h really honours a failing hook line
+hook body           = 'false' then 'echo SECOND_RAN_WAS_REACHED'
+commit exit         = 1   (must be 1)
+HEAD before         = 16819f8d
+HEAD after          = 16819f8d   (must be unchanged)
+SECOND_RAN reached? = 0   (must be 0)
+  | husky - pre-commit script failed (code 1)
+PRECONDITION: PASS — errexit is in force and hook exit codes are honoured.
+
+########## C1 — one scope root + Refs footer  => expect exit 0, commit LANDS
+staged              = apps/core/x.go
+commit exit         = 0
+HEAD before         = 16819f8d
+HEAD after          = 8deeb4f5
+HEAD moved?          = YES (commit LANDED)
+C1 rc=0 before=16819f8d after=8deeb4f5
+
+########## C2 — one scope root, NO Refs footer  => expect exit 1, [E1] named, HEAD HELD
+staged              = apps/core/x.go
+commit exit         = 1
+HEAD before         = 567ee441
+HEAD after          = 567ee441
+HEAD moved?          = NO  (commit HELD)
+  | atomic-commit gate — BLOCKED (exit 1). Nothing was written; the index,
+  |   [E1] the commit message carries no `Refs: TKT-NNN` footer. Required form, on its own line in the message body:
+  | husky - commit-msg script failed (code 1)
+C2 rc=1 before=567ee441 after=567ee441
+
+########## C3 — two scope roots, no waiver  => expect exit 1, [E2] named, HEAD HELD
+staged              = apps/core/x.go scripts/a.mjs
+commit exit         = 1
+HEAD before         = 567ee441
+HEAD after          = 567ee441
+HEAD moved?          = NO  (commit HELD)
+  | atomic-commit gate — ADVISORY (--advisory): 2 finding(s) REPORTED, NOT ENFORCED in this phase.
+  |   [E2] the staged set spans 2 scope roots: apps/core · scripts
+  |   [E3] the staged set swept EVERY tracked modification in the tree (0 left unstaged) while 2 untracked path(s) exist
+  | atomic-commit gate — BLOCKED (exit 1). Nothing was written; the index,
+  |   [E2] the staged set spans 2 scope roots: apps/core · scripts
+  |   [E3] the staged set swept EVERY tracked modification in the tree (0 left unstaged) while 2 untracked path(s) exist
+  | husky - commit-msg script failed (code 1)
+C3 rc=1 before=567ee441 after=567ee441
+
+########## C4 — two scope roots + 'Gate-Override: <reason>'  => expect exit 0, [OVERRIDE], LANDS
+staged              = apps/core/x.go scripts/a.mjs
+commit exit         = 0
+HEAD before         = 567ee441
+HEAD after          = e10a7a79
+HEAD moved?          = YES (commit LANDED)
+  | atomic-commit gate — ADVISORY (--advisory): 2 finding(s) REPORTED, NOT ENFORCED in this phase.
+  |   [E2] the staged set spans 2 scope roots: apps/core · scripts
+  |   [E3] the staged set swept EVERY tracked modification in the tree (0 left unstaged) while 2 untracked path(s) exist
+  | note [OVERRIDE] Gate-Override: accepted — E1, E2 and E3 waived.
+  |        Reason recorded in the commit: baseline adoption, no single scope root
+C4 rc=0 before=567ee441 after=e10a7a79
+waiver greppable in the fixture's own history:
+  | e10a7a7 feat(core): cross-cutting baseline adoption
+
+########## C5 — bare 'Gate-Override:' with no reason  => expect exit 1, [E2] stands
+staged              = apps/core/x.go scripts/a.mjs
+commit exit         = 1
+HEAD before         = 567ee441
+HEAD after          = 567ee441
+HEAD moved?          = NO  (commit HELD)
+  | atomic-commit gate — ADVISORY (--advisory): 2 finding(s) REPORTED, NOT ENFORCED in this phase.
+  |   [E2] the staged set spans 2 scope roots: apps/core · scripts
+  |   [E3] the staged set swept EVERY tracked modification in the tree (0 left unstaged) while 2 untracked path(s) exist
+  | atomic-commit gate — BLOCKED (exit 1). Nothing was written; the index,
+  |   [E2] the staged set spans 2 scope roots: apps/core · scripts
+  |   [E3] the staged set swept EVERY tracked modification in the tree (0 left unstaged) while 2 untracked path(s) exist
+  | husky - commit-msg script failed (code 1)
+C5 rc=1 before=567ee441 after=567ee441
+
+########## C6 — CSPRNG_GATE_FAULT=collect  => expect exit 0 + the fail-open banner
+staged              = apps/core/x.go scripts/a.mjs
+commit exit         = 0
+HEAD before         = 4536d8ac
+HEAD after          = 5bfbfd3c
+HEAD moved?          = YES (commit LANDED)
+  | ATOMIC-COMMIT GATE — INTERNAL ERROR, FAILING OPEN (exit 0)
+  | ATOMIC-COMMIT GATE — INTERNAL ERROR, FAILING OPEN (exit 0)
+C6 rc=0 before=4536d8ac after=5bfbfd3c
+
+########## C7 — the LIVE repo, foreign dirty paths present  => expect exit 0, not wedged
+BEFORE: HEAD=3710807e  staged=0  porcelain=113
+gate exit           = 0   (must be 0)
+AFTER : HEAD=3710807e  staged=0  porcelain=113
+  | note [NOSTAGED] nothing is staged — there is no commit to judge
+  | atomic-commit gate — PASS  staged=0  roots=n/a  dirty=127 (reported, not a finding)
+
+########## ISOLATION — live repo, before vs after the entire harness
+BEFORE: HEAD=3710807e staged=0 porcelain=113
+AFTER : HEAD=3710807e staged=0 porcelain=113
+ISOLATION: PASS — index, working tree, HEAD and refs identical.
+```
+
+Every "must be refused" case (C2, C3, C5) asserts that **HEAD did not move**, not
+merely that the exit code was non-zero, so no case here can pass vacuously. Every
+fixture's baseline commit carries its own `Refs:` footer, so a HEAD always exists
+to compare against.
+
+**Isolation of the live repository, measured.** `HEAD`, the staged set and the
+working tree are identical before and after the whole harness:
+`HEAD 3710807e / staged 0 / porcelain 113` before, and the same three numbers
+after. Only C7 ran anything against the live repo and it is a read-only gate
+invocation, which is the one thing the gate is contractually read-only for.
+The `127` the gate reports is untracked paths counted with
+`--exclude-standard`; `git status --porcelain` prints `113` because it collapses
+86 untracked **directories** into one line each (`-uall` prints the same `127`),
+so the two numbers are consistent, not contradictory.
+
+**Not verified, and stated rather than implied:** C7 exercises the gate directly
+with no `--message`, so E1/E4 report UNEVALUATED there. E1 and E4 are covered by
+C2, C4 and C5 instead, which go through both real hooks. The fixture `npx` stub
+is a harness artifact, not a repo behaviour; no case depends on it beyond letting
+`commitlint` resolve.
+
 ## Audit (QA result + close-out)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-10-04 | supervisor | Filed TKT-219 + children 219a/219b/219c; opened index rows | `git status --porcelain` at filing = 111 dirty paths, 0 staged — concurrency premise measured, not assumed |
-| 2026-10-04 | devops-qa (pending) | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | pending |
+| 2026-10-05 | devops-qa | **AC1 (parent, end-to-end) — PASS.** Throwaway-repo harness against the REAL `.husky` topology, run by a lane with no stake in any child | Precondition (errexit honoured) asserted first. C1 exit 0 landed · C2 exit 1 `[E1]` HEAD HELD · C3 exit 1 `[E2]` HEAD HELD · C4 exit 0 `[OVERRIDE]` landed, waiver greppable in the fixture's own log · C5 exit 1 bare token refused · C6 exit 0 fail-open banner · C7 live repo exit 0. Full transcript in `## Verification`. Isolation measured: HEAD/staged/porcelain identical before and after. `node scripts/gate-atomic-commit.mjs --self-test` independently re-run: `TOTALS cases=21 passed=21 failed=0`, exit 0, with `AC1-E1-BLOCK` / `AC1-E2-BLOCK` / `AC1-E3-BLOCK` all present |
+| 2026-10-05 | devops-qa | **AC2 — PARTIAL, close-bar blocker owned by the supervisor, not an implementation defect.** Children close state + cited SHAs | `git cat-file -t` exits 0 for all nine cited SHAs: `b18befc8` `38500018` `b0ba4677` `453f5d66` `767b0904` `3710807e` `8b0bc347` `e173413` `24d7f91`; all nine are ancestors of `HEAD`. Each of the three children now carries a dated devops-qa row (this run). **NOT yet met:** the subticket map's `Landing SHAs` column reads `—` for all three children and all three children are still `Status: open`, so AC2's pass bar ("non-empty for all three" and "every child is `done`") cannot be satisfied until the supervisor fills the column and closes the children. devops-qa does not flip a `Status` and does not write a close verdict |
+| 2026-10-05 | devops-qa | **AC3 — PASS.** Zero foreign-lane paths, re-verified independently for all nine SHAs with `git show --stat --format=` | Every path inside its slice's declared scope: `b18befc8` = AGENTS.md + docs/dos-and-donts.md + docs/house-rules.md + its own ticket · `38500018` = scripts/gate-atomic-commit.mjs + scripts/README.md + its own ticket · `b0ba4677` = `.husky/pre-commit` only · `453f5d66` = `.husky/commit-msg` + its own ticket · `767b0904` = `.husky/pre-commit` + scripts/gate-atomic-commit.mjs + its own ticket · `3710807e` = its own ticket only · `8b0bc347` = 36 × `.opencode/agents/*.md`, nothing else · `e173413` / `24d7f91` = TKT-219c ticket only. No path outside its slice in any of the nine |
+| 2026-10-05 | devops-qa | **AC4 — PASS.** Doc-integrity gate, FINAL gate, read-only | `node scripts/gate-doc-integrity.mjs --quiet` exits 0 with `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=232 PLACEHOLDER=1 UNDATED=0` and `VERDICT: PASS`. Totals read, not just the verdict, per house-rules: `0` REGRESSION with `232` HISTORICAL-DISCLOSED is the expected adoption shape (L1-L7 pinned at adoption, so 0 unobserved pins). The gate wrote nothing under `docs/` — it is read-only by construction |
+| 2026-10-05 | devops-qa | **AC5 — PASS, with one disclosed in-slice amend.** No push, no pre-ticket commit rewritten | All nine cited SHAs are NEW commits reachable in `git log --format='%H %s' --grep='TKT-219'`. All eleven spot-checked pre-ticket commits (`b75891c4` `3ca45a86` `c17a9711` `c7d156b6` `6c0d9e96` `9f57f5fe` `1a626c13` `8b05d1c9` `52601f20` `4d9845ef` `a8a7acf6`) are still ancestors of `HEAD`. No push: `origin/main` is `bc209684` (2026-09-26) and `git merge-base --is-ancestor bc209684 HEAD` succeeds, with 560 local commits ahead — the remote is behind, not ahead. **Disclosed, not a violation:** the reflog shows one amend inside this family, `a8280ec3` → `453f5d66` at 00:55:36+08:00, 38 seconds after `a8280ec3` was created by the same lane. That is amending a commit that WAS HEAD-and-the-lane's-own at the instant, which the protocol permits; the one-line change was to the same ticket's lifecycle field (`## Agents (lifecycle)`, no `Status` touched). No commit outside this family's own slice was rewritten |
+| 2026-10-05 | devops-qa | **F1 (finding, NOT fixed here — `AGENTS.md` is TKT-219a's file and the supervisor owns applying the correction).** The `**Enforcement.**` paragraph at `AGENTS.md:189` makes two claims that are now false | Claim 1, "which is **not yet landed**. Until it lands, this section is the whole rule" — **false**: the gate has landed (`38500018` script, `b0ba4677` pre-commit, `453f5d66` commit-msg, `767b0904` advisory wiring) and this run's C1-C7 all exercise it live. Claim 2, "refusal of the blanket-add / **stash / restore** class" — **false**: the gate refuses a *swept index* (E3) and cannot detect `git stash` or `git restore` at all, because neither touches the index; `collectState` reads only `git diff --cached --name-only`, `git diff --name-only` and `git ls-files --others --exclude-standard`, so a stash or restore is invisible to it by construction. `docs/house-rules.md` does NOT repeat either claim — the phrase appears only at `AGENTS.md:189`. Exact replacement wording handed to the supervisor verbatim in the `## Risks` note below; devops-qa did not edit `AGENTS.md` |
+| 2026-10-05 | devops-qa | Isolation record for this lane's own slice | devops-qa staged by explicit pathspec only (`git add -- <the four ticket files>`), used none of the seven forbidden commands, ran no formatter over `/docs/tickets/`, and wrote nothing under `scripts/**`, `.husky/**`, `.opencode/**`, or `docs/house-rules.md`. ~113-127 foreign dirty paths from live lanes were present throughout and left untouched; `docs/tickets/README.md` left to its owner |
+| 2026-10-04 | devops-qa (pending) | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | superseded by the 2026-10-05 devops-qa AC4 row above, which carries the pasted result |
 | 2026-10-04 | supervisor (pending) | Close verdict + commits: _(SHAs)_ | pending |
 
 ## Risks / open questions
@@ -210,3 +351,71 @@ _(filled at close with pasted command output)_
   survivable and attributable, not impossible. A per-lane worktree scheme is a
   separate ticket with a real cost (disk, cache, and gate-pristine interaction)
   and is deliberately out of scope here.
+
+### F1 — `AGENTS.md`'s `**Enforcement.**` paragraph is inaccurate (2026-10-05, devops-qa)
+
+**Confirmed as two real inaccuracies**, not one. Recorded here for the closer;
+`AGENTS.md` was **not** edited by this lane.
+
+1. `AGENTS.md:189` says the gate "is **not yet landed**. Until it lands, this
+   section is the whole rule and it binds in full". The gate **has** landed —
+   `38500018` (script + self-test), `b0ba4677` (`.husky/pre-commit`),
+   `453f5d66` (`.husky/commit-msg`), `767b0904` (`--advisory` in
+   `pre-commit`) — and this QA run's C1-C7 exercised it live in throwaway repos
+   through both real hooks. The sentence also now names only `.husky/pre-commit`,
+   which is the advisory phase; the fail-closed binding point is `commit-msg`.
+2. `AGENTS.md:189` credits the gate with "refusal of the blanket-add / **stash /
+   restore** class". The gate refuses a **swept index** (E3) and **cannot detect
+   `git stash` or `git restore` at all** — neither touches the index, and
+   `collectState` reads only `git diff --cached --name-only`,
+   `git diff --name-only` and `git ls-files --others --exclude-standard`. A
+   stash or a restore is therefore invisible to it by construction, not merely
+   un-implemented. This is precisely the kind of overstated machine coverage the
+   gate exists to eliminate, so it should be corrected rather than softened.
+
+**Scope check.** `docs/house-rules.md` and `docs/dos-and-donts.md` do **not**
+repeat either claim — `rg -n 'gate-atomic-commit|blanket-add / stash|stash /
+restore'` matches only `AGENTS.md:189`. So this correction is one paragraph in
+one file, and `AGENTS.md` is TKT-219a's file: devops-qa recorded the finding and
+the exact wording and left the edit to its owner.
+
+**Exact replacement text for the whole `**Enforcement.**` paragraph at
+`AGENTS.md:189`** — paste verbatim, replacing the existing paragraph:
+
+> **Enforcement.** The subset of this protocol a machine can judge — a `Refs:`
+> footer on the commit message, single-scope-root staging, refusal of a swept
+> index, an explicit `Gate-Override:` waiver, and reporting the dirty tree to the
+> committing lane — is specified as a commit-time gate under **TKT-219b**
+> (`scripts/gate-atomic-commit.mjs`, wired into `.husky/pre-commit` and
+> `.husky/commit-msg`), which is **landed**. It is a floor under this prose, never
+> a licence to skip it.
+>
+> `commit-msg` — the only phase that receives the commit message — is the
+> fail-closed enforcer: it refuses a commit with no `Refs: TKT-NNN` footer, a
+> staged set spanning more than one scope root, and a staged set that swept every
+> tracked modification in the tree while unrelated untracked paths exist. A
+> genuinely cross-cutting commit waives all three with a
+> `Gate-Override: <reason>` line in the body; the reason is required and the whole
+> line is greppable (`git log --grep=Gate-Override`), so a lane that reaches for
+> it habitually is visible without new tooling. `pre-commit` runs the same gate
+> with `--advisory`: it has no message, so it cannot judge whether a waiver
+> applies, and therefore PRINTS every finding without refusing — early feedback,
+> not the last word. The only escape that leaves no record is
+> `git commit --no-verify`, which skips every hook including commitlint; nothing
+> here prevents it and nothing should claim otherwise.
+>
+> Two things the gate does **not** judge, so the prose above stands for them: it
+> refuses a *swept index* (`git add -A` / `git add .` / `git commit -a`) but
+> **cannot detect `git stash` or `git restore` at all**, because neither touches
+> the index. And it does not judge "assume concurrency" or "this is my slice" —
+> there is no ticket-to-file map in this repo, so any heuristic would guess, and
+> a gate that guesses wrong teaches agents to reach for the waiver.
+
+**Prettier constraint on the edit.** `AGENTS.md` is **not** in
+`.prettierignore` and lint-staged runs `prettier --write` on it at commit time,
+so the replacement must be written in prettier style rather than formatted
+afterwards (TKT-219a AC8). The text above was checked against the file's
+existing prose register; the closer should re-run
+`npx prettier --check AGENTS.md` (or pipe `npx prettier AGENTS.md` to a scratch
+file and `diff -u`) before committing, and must not run prettier `--write` over
+the file.
