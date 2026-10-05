@@ -1828,3 +1828,281 @@ Recorded so "reviewed" is not later read as "reviewed clean":
   the mitigation is right. Noted only so it is not lost: the break it reports is downstream of the
   break, and change 3 removes a class of failure from its coverage by recording that a
   `ciphertext-null` never re-derives.
+
+### backend-lead — round 2 — 2026-10-06 — CHANGES-REQUESTED
+
+- **Reviewer:** `backend-lead` (buildability against the live surface). Not the author
+  (`- **Author:** architect`, `:6`).
+- **Stamp:** `2026-10-06`, RFC 3339 local stamp in the session log for this round. Round 1's
+  block is at `:1001`–`:1298` and is **byte-untouched**; the architect's response section at
+  `:936`–`:991` is **byte-untouched**. This block is appended only.
+- **Verdict:** **`backend-lead: CHANGES-REQUESTED`** — 2 blocking items, **B1′** and **F1**,
+  plus 3 non-blocking observations F2–F4. **This does not flip the status line**; the ADR stays
+  `draft`, and `reviewed` is still earned only on an unconditional `ACCEPT` from both
+  summoned reviewers.
+- **The architect is right that my B1 join chain is not implementable, and I concede it
+  plainly.** `bookings.created_by` → `public.opaque_records.sub` → `public.users.encrypted_email`
+  does not exist, and my "implementable, and it is defensible" was wrong twice over. It is not
+  merely inadvisable — the two ends cannot be joined at all:
+  - `public.opaque_records.sub` is **not** a tenant-local `sub`. It is a blind index:
+    `apps/core/migrations/000009_pii_blind_indexes.up.sql:14` — "`opaque_records.sub =
+    HMAC-SHA256(email:tenant_id)` for tenants". A tenant-local `sub` (a UUID-shaped opaque
+    identifier, `apps/core/internal/models/tenant_identity.go:81-82` calls the legacy global
+    `sub TEXT PRIMARY KEY` "**the shape forbidden here**") can never equal an
+    `HMAC-SHA256(email:tenant_id)`. **The join is not cross-tenant; it is a type-and-derivation
+    mismatch.** No blind index can be computed from a `sub`.
+  - Even the FK path is gone: `apps/core/migrations/000027_opaque_records_demotion_erasure.up.sql:1-3`
+    is the erasure that nulled `user_id` on every tenant-bound row, and
+    `apps/core/internal/models/opaque_record.go:57` records the demotion ("serves
+    operator/B1 verifiers only; C-side reads `tenant_{id}.ident`").
+  So the only argument that ever existed for taking the anchor route is void, and the
+  two-phase ruling is the right response. **B1 is closed as a finding against me and against
+  the design**; what remains open is *how Phase B's column is keyed*, below.
+- **Standing determinations for `TKT-144` / `TKT-151`: both SURVIVE; neither is re-cut by
+  Phase A, and the re-cut reason is unchanged.** Phase A makes them *more* unbuildable, not
+  less, and the handoff table at `:692`/`:693` records them as mine with that reasoning — I
+  confirm the attribution is correct as written ("`backend-lead`'s own per-ticket
+  determination … it is the owner's determination rather than this ADR's"). `git diff --stat`
+  on both tickets is **empty** and `git status --porcelain` on both is **empty**: neither was
+  edited by this slice.
+
+#### Per-item disposition
+
+| Item | Disposition | Evidence |
+| --- | --- | --- |
+| **B1** | **Addressed — the false premise is killed and my chain is rejected on evidence.** Not accepted as I wrote it; my fix is withdrawn | `000009:14` (`sub` is a blind index), `tenant_identity.go:81-82`, `opaque_record.go:57`, `000027:1-3`. D3's table at `:172-179` re-derives every row correctly, and I verified all six rows |
+| **B2** | **Addressed in form, defective in substance — re-raised as F1.** One closed union at `:89`, D4's competing tuple deleted (`:293` confirms the deletion), and the four verbs `{expired, cancelled, confirmed, released}` match `transitionEventName`'s four cases exactly | `service.go:592-614` — the four-case total mapping, `:618-623` the convergence comment. **But the union is not injective; see F1** |
+| **B3** | **Addressed** | `:311-321` the materialization precondition, R13 `:669`. Verified: `EnsureTenantSchema`'s only non-test callers are `provision/provisioner.go:503` and `seed/store.go:151`, and `migration-policy.md` §1 says "per-tenant tables are created **on demand**". The "one alert per pre-existing tenant" consequence is the right reading |
+| **B4** | **Addressed** | `:363` "`DELIVERED` has no producer until a transport is adopted", R12 `:668` owner `backend-lead`. Re-verified independently: `rg 'smtp\|mail\|gomail\|sendgrid\|ses\|postmark' apps/core/go.mod` → no matches; `rg '"net/smtp"'` → no matches; the only implementors are `email.go:68` and `:83` |
+| **B5** | **Addressed — and the rule is now genuinely normative on the port, which is the part that mattered** | Rule 2 `:222` covers "the **port**, not only the helper"; guard (b) `:236` names the widened `EmailSender` and the `journey/service.go:126` injectable seam as things the guard polices. Verified `email.go:53-54` (four flat strings), `:68`/`:73` (prints `to` to stdout), `:83`, `:92` |
+| **B6** | **Addressed** | `:223` names `SET LOCAL search_path` as the first statement, plus `set_config('app.current_tenant', …)`, and draws the consequence the ruling depends on: intent write / resolution read / attempt write **cannot** share one transaction. Verified `db/setters.go:25-34`, `db/rls.go:91`, `db/doc.go:20-31` |
+| **B7** | **Addressed** | `:468` reverses `TKT-099:51`. Verified `TKT-099:51` is the placement row whose rejected alternative is "New `internal/notify` package now (rejected: premature abstraction — one interface, one impl, one caller)" and which names its own extraction trigger. The reversal is justified by the stated condition being met |
+| **B8** | **Addressed** | `:455` `Replicas: 3 in prod, 1 in dev`, R15 `:671`. Verified `audit/relay/stream.go:37` — `Replicas: 1, // single replica for dev; 3 for prod`. The omission was material and is now a deploy-profile value, not a code default |
+| **B9** | **Addressed** | `:464-466`, `apps/core/cmd/notify-relay`, separate deployment unit. Verified `cmd/audit-relay/main.go:26` (`func main`), `:76` (`func runRelay`), `:99` (`relay.EnsureStream(js, relay.StreamConfig(relay.StreamName, 0))`) — **all three exact** |
+| **N1** | **Addressed** | All three `serve.go` sites now carry the full path (`:63`, `:292`, `:613` via `/apps/core/cmd/core/serve.go` links; `:466` as backticked `apps/core/cmd/core/serve.go`). `wc -l` → 12, so the claim was true and only the locator was wrong |
+| **N2** | **Addressed — verbatim confirmed, independently** | `apps/core/internal/journey/service.go:128-130` reads: `:128` "// decryptEmail resolves ciphertext through the **L3** `pii-email` Transit", `:129` "// key **at the SMTP boundary only. Plaintext is never cached or logged.**", `:130` "// When Service.DecryptEmail is set (tests), the seam is used instead". The ADR's quote block at `:208-209` reproduces `:128-129` **exactly**, and the word *decrypt* is on `:128` as the ADR says. **The invariant is now grounded, not paraphrased.** (The L3 reading of `:128` matters for B1′ below.) |
+| **N3** | **Addressed** | `:307` limit 1: per-tenant query inside the tenant's scoped transaction, `N schemas per tick`, owner `database-lead`. Correct — the reassurance about one statement does not cover N schemas, and the ADR says so |
+| **N4** | **Addressed** | `:373` is now unambiguous: "**`EventPending` is unchanged.**" Verified `booking/service.go:569` is an exported field on the API-facing outcome, `booking/workflow.go:190,509,578` carry it, and it is documented at `:548-550`. No contract change to `TKT-188b`/`188c`/`188d` is proposed anywhere |
+| **Missing — rate limiting / backpressure** | **Addressed in structure; two bounds are still not stated — F3** | `:673-686`. ADR-028's vocabulary is used **correctly**: `CounterKey` at `ADR-028:66`, `Counter.Incr` at `:90-91`, and `Target: ""` is the caller-tier bucket per ADR-028's own field comment, so a notice is a `kid`-keyed caller-tier bucket with no port widening. `:681`'s "no widening of the `Counter` port is requested" is correct and I concur |
+| **Missing — two failure contracts** | **Addressed, and the single-interface answer is right** | `:365`. The per-call-site carve-out is implementable on one port: the port's contract is uniform ("every attempt is recorded") and the **invitation call site** swallows the error (`journey/service.go:767-768` — `s.mailer().Send(...)` then a stderr `Fprintf`), which is exactly a call-site decision, not a port mode. `TKT-099:52`'s four-flat-strings reason is **not** violated, because what the widening adds is a template id and a channel — not invite semantics, which is the specific thing `TKT-099:52` rejected. `:365`'s prohibition on the port acquiring a best-effort mode is the load-bearing clause and it is right |
+
+#### Phase A — real work, not a shell Phase B rewrites
+
+I checked the claim at `:200` rather than accepting it, because "ships dark" is exactly the
+phrase that covers a rewrite wearing a phase label.
+
+**It is real work, and Phase B is additive — but the reachable surface is narrower than the ADR's
+tone implies, and the ADR is honest about it.** Verified positively: `D1`, `D5`, `D6`, `D7`,
+`D8`, and `D9` are keyed on `(TenantScope, TriggerRef, Channel, TemplateID)` and on the two
+durable records; **not one of them mentions recipient resolution, an address, or a ciphertext.**
+Resolution appears in D3 alone. Phase B therefore changes exactly one thing — how D3's resolver
+produces a handle — and leaves D1's identity, D5's classification, D6's fact schema, D7's
+transport and stream, D8's isolation, and D9's metrics untouched. The intent record, the attempt
+record, the template registry, the `notify.` stream with explicit ack, the per-tenant
+reconciliation query, the isolation mechanism, the kill switch, and the three build-failing
+guards all land and are all testable in Phase A. That is the majority of the build.
+
+What Phase A genuinely cannot exercise is also recorded, twice and in the right places: `:363`
+("until [transport] lands, `DELIVERED` is unproducible and the honest first-deploy state is that
+every attempt terminates in `SUPPRESSED` or `FAILED_TERMINAL`") and `:247-248` (default-off-in-prod
+makes the production posture the untested one). So the reachable-outcome set under Phase A is
+`SUPPRESSED{recipient-unresolvable}` and `SUPPRESSED{kill-switch-off}` — which means D5's two
+**retryable** classes, D7's `RejectNew` backpressure, and rate-limit rule 4's "retry consumes
+rate" are all unreachable until Phase B **and** a transport both land. That is a real test-coverage
+consequence and the ADR names it; I am recording that I verified it is named rather than adding it
+as a finding.
+
+#### The sealed-column route: precedent for the column, **aspiration** for the key
+
+This is the distinction that decides whether Phase B is a `database-lead` column or a
+cross-cutting key project, and the ADR currently gets it wrong in the load-bearing direction.
+
+**What is precedent (verified).** `apps/core/migrations/000025_tenant_identity.up.sql:121` is
+`encrypted_email BYTEA` inside `CREATE TABLE tenant_template.invitations` (the CREATE is at
+`:117`), and `apps/core/internal/models/tenant_identity.go:173` is the matching
+`EncryptedEmail []byte \`bun:"encrypted_email,nullzero,type:bytea"\``. So the **accepted schema
+does license a tenant-scoped sealed-address column**, and the architect's reading of `000025:41-44`
+is exact — that note forbids **`email_lookup`** ("NO email_lookup column (the anchor owns
+blind-index routing — duplicating the tag per tenant would persist a cross-tenant correlator…)"),
+not `encrypted_email`, and the reason does not transfer to a ciphertext. `anchor_test.go:37-43` is
+the 5-column `public.users` allowlist (`id`, `email_lookup`, `encrypted_email`, `created_at`,
+`updated_at`), asserted against `User{}` with a `table:public.users` check at `:112-124`; it
+polices the **anchor only** and cannot see a tenant table. Both of the architect's corrections to
+`security` are correct.
+
+**What is aspiration (verified).** The precedent table is **unpopulated**, and the ADR uses it for
+a claim it cannot carry:
+- `apps/core/internal/models/tenant_identity.go:166` — "**No code populates this table yet — model
+  + table only.**" The ADR quotes this at `:177` and `:259` for *pre-identity notices* but **not**
+  at `:187` or `:198`, which are the two places the precedent does the load-bearing work.
+- There is **no INSERT into a tenant `invitations` table anywhere in the repo.** The only
+  invitation `encrypted_email` writer is `apps/core/internal/authz/bun_repo.go:290` —
+  `INSERT INTO public.invitations (id, tenant_id, email, email_lookup, encrypted_email, …)` —
+  i.e. `public`, carrying a `tenant_id` column, which is precisely the shape D8 rejects.
+- So no code has ever sealed, stored, or read that column. It is **DDL precedent for the column
+  shape; it is not behavioural precedent for sealing one.**
+
+**Which is why B1′ is blocking.**
+
+#### Blocking items
+
+**B1′ — Phase B's key class is self-contradictory, and the adoption justification at `:198`
+depends on which reading is right.** The same section says both of the following:
+
+| Site | Text | Layer it implies |
+| --- | --- | --- |
+| `:192` | "a `encrypted_email BYTEA` column on `tenant_{tid}.users`, sealed under **the tenant's own L3 key**" | **L3** — platform |
+| `:187` | "a ciphertext sealed under **the tenant's own key**, which is not decryptable without **that tenant's DEK**" | **L2** — tenant/org |
+| `:198` | "**adds no cross-tenant correlator, because the ciphertext is not readable outside its tenant**" | **L2** — tenant/org |
+| `:720` | "**Both are behind the same L3 key**" | **L3** — platform |
+
+`docs/architecture/crypto-layers.md:26-27` makes these mutually exclusive by definition:
+
+| Layer | Protects | Held by | **Never sees** |
+| --- | --- | --- | --- |
+| **L2 tenant/org keys** | stored PII, booking fields, doc envelopes | tenant scope via Vault Transit | platform operators, other tenants/orgs |
+| **L3 platform keys** | system-wide secrets, service tokens, infra creds | platform ops via SOPS/age | **tenants**, app clients |
+
+An L3 key is by its own row the key tenants never see, and it protects "system-wide secrets" —
+not stored PII. **"The tenant's own L3 key" is not a thing.** And the source itself settles which
+key the repo actually uses: `apps/core/internal/journey/service.go:128` says "the **L3**
+`pii-email` Transit key"; `apps/core/internal/openbao/email_encrypt.go:12-14` pins it as a single
+platform-wide key at `pii/keys/pii-email` with no tenant scoping; and
+`apps/core/internal/authz/pii.go:81-83` says the port "computes **L3** AES-GCM ciphertext …
+via the separate `pii-email` Transit key". So the two readings have very different consequences:
+
+- **If L3 (`pii-email`, the only helper that exists).** Every `encrypted_email` in the repo goes
+  through it — `authz/enrollment_bun.go:217`, `authz/enrollment.go:1221`,
+  `server/enrollment_wiring.go:188`, `cmd/admin/b1.go:193`, `cmd/backfill-pii/main.go:551,592`.
+  Then the tenant schema is a **storage** boundary, not a **key** boundary, and `:198`'s
+  justification is **false**: one platform key decrypts every tenant's row, so a tenant-scoped
+  ciphertext under L3 is not "not readable outside its tenant", and the "no cross-tenant
+  correlator" argument does not distinguish Phase B from an anchor read on the key axis at all.
+  `:720` is the reading that survives.
+- **If L2 (the tenant's DEK).** Then Phase B is **not** "a schema addition behind the machinery".
+  It requires, none of which is named or owned anywhere in the ADR: a new L2 **purpose** — L2's
+  purposes are enumerated as "fixed and few (**identity**, storage, audit, booking)" at
+  `crypto-layers.md:44`, and a PII/email purpose is not among them; a **DEK-based encrypt/decrypt
+  helper**, which does not exist — `rg 'EncryptWithDEK|DecryptWithDEK|EncryptData|DecryptData' apps/core`
+  returns **no matches** outside tests, and `openbao/kek.go` offers only `WrapDEKForPurpose`
+  (`:89`), `UnwrapDEKForPurpose` (`:126`) and `ReadTRK` (`:171`), i.e. it wraps and unwraps a DEK
+  but never encrypts data with one; and a **new write path in the enrollment ceremony**, because
+  the only producer of a sealed address today is `authz/enrollment_bun.go:217` writing
+  `public.users`. That is a `security`/`architect` key-management dependency with a
+  `TKT-125` prerequisite, not a `database-lead` column.
+
+**Required (one sentence, and it decides an owner):** state the key class unambiguously, and
+make `:198`'s benefit claim and `:720`'s "same L3 key" agree with it. If L3, delete the
+"not readable outside its tenant / no cross-tenant correlator" justification and say plainly that
+Phase B's gain is **row locality inside the tenant boundary, not key separation** — which is
+still a real gain and still the right ruling, because it is what makes the resolver a tenant-schema
+read. If L2, name the purpose, the DEK path, the enrollment write path, and an owner, and record
+that `tenant_template.invitations.encrypted_email` is **not** precedent for it (that column is
+unpopulated, and the only sealed-invitation-address in the repo is `public.invitations` under L3).
+
+**F1 — D1's `TriggerRef` union is not injective, because two of the saga's reason codes are
+aliases of each other.** `apps/core/internal/booking/settlement.go:82`:
+
+```go
+// ReasonCancelByConsumer is a consumer cancelling their own booking.
+ReasonCancelByConsumer = ReasonConsumerCancel
+```
+
+`ReasonConsumerCancel = "consumer-cancelled"` (`settlement.go:62`), so **both constants are the
+same string.** The two emission sites therefore collide on the new discriminator:
+
+| Site | Edge | `Reason` | `TriggerRef` under `:94-98` | Money |
+| --- | --- | --- | --- | --- |
+| `cancel.go:203-217` (`cancelFromPending`, `from: StatusPending`, `cancel.go:81`) | `PENDING → CANCELLED` | `consumer-cancelled` | `booking:{id}:cancelled:consumer-cancelled` | **none** (`refunds: false`) |
+| `cancel.go:285-298` (`cancelFromHeld`, `from: StatusHeld`, `cancel.go:83`) | `HELD → CANCELLED` | `consumer-cancelled` | **`booking:{id}:cancelled:consumer-cancelled`** | **full refund + `RefundID`** (`refunds: true`) |
+
+`{id}`, `Channel`, and `TemplateID` are identical for both (one "booking cancelled" template, which
+`:101` itself says), so **the dedup key is identical.** `Reason` turns out to be exactly as
+collapsing as the `EventID` B2 removed — the producer already documents why at
+`service.go:594-596` ("a cancellation and the soft-lock compensation share it, because at most one
+of them can happen per booking"), and the same at-most-one argument applies to `Reason` for this
+pair. The union therefore does not do the one thing `:91` says it does ("carries the
+discriminator"), and the pair it fails to separate is the paid cancellation that `:105` and `:116`
+call "the single most consequential event a customer can receive".
+
+**Severity, stated honestly:** not live data loss today, because the terminal CAS admits one
+winner per booking (`saga.go:1176-1182`), so only one of the two ever fires for a given booking.
+It is the same latent-versus-live status as round 1's B2. But the *fact map* differs between them
+(`Refunded`, `RefundID` are on the wire per D7 `:448`), so if the refund-bearing notice is ever
+told apart from the no-refund one, the discriminator has to come from somewhere D1 does not name —
+and the durable key silently does not carry it.
+
+**Required:** make the union injective over the six sites by adding the origin state to the
+`cancelled` (and `expired`) arm — e.g. `booking:{id}:{to}:{from}:{reason}` — or state explicitly
+that `From` is carried in the fact map rather than in `TriggerRef` and that the two cancellations
+deliberately share one dedup key, with the reason they may. Either is one clause; what cannot stand
+is a union described as carrying the discriminator that demonstrably does not distinguish a refund
+from a no-refund.
+
+#### Observations (non-blocking)
+
+**F2 — D6's new 30-day purge bound is not reconciled with D4's reconciliation predicate, and
+as written it inverts D4's own guarantee.** D4's predicate is "*CONFIRMED bookings with a due tier
+and **no dispatch row for `(booking, template)`***" (`:299`), and limit 2 (`:308`) rests on the
+dispatch row being permanent ("a `FAILED_TERMINAL` attempt **wrote** a dispatch row, so the pair is
+marked dispatched and the query will never re-derive it"). D6 `:419` now purges the Intent row
+**30 days** after its attempt reaches a terminal state. Past that point the predicate is true again
+for any still-eligible booking, so the reconciler **re-derives a reminder the customer already
+received**, once per 30 days. The same hole exists on the bus leg: D7 rules `MaxAge` **"> D6's
+30-day retention"** (`:456`, restated at `:684`) with **explicit-ack at-least-once** (`:451`), so a
+message redelivered after the purge has no Intent row to dedup against and mails again. `:419`'s
+mitigation — "the reconcile-gap query must never read a purged row" — is the **opposite
+direction**: it protects the query from the purge, not the notice from re-derivation.
+Compatibility with the reminder horizon itself is **fine**: `ADR-007:721-737`'s tiers are
+`24h` / `1h` / `15min` / `morning_of`, hours not days, so a 30-day retention is far longer than any
+tier's horizon. The defect is the missing scope term, not the number. One clause fixes it — scope
+the query to upcoming bookings (`slot_start >= now`, or equivalent), or keep the dedup key longer
+than the row, or set `MaxAge` **at or below** the purge bound.
+
+**F3 — two bounds in the new rate-limiting section are asserted rather than stated, in the section
+that twice holds itself to exactly the opposite standard.** Rule 5 (`:685`) says "An in-memory
+backlog with a **stated maximum depth**; at the ceiling, the attempt is `FAILED_TERMINAL` with
+reason `backpressure-exhausted`" — and **states no depth.** The same section's rule 4 says a bound
+being unstated is the defect it exists to prevent, and D5 `:361` says "**The bound is stated,
+because 'bounded retry' without a bound is not a decision**". Rule 2's window is also unnamed:
+ADR-028's `Window` comment makes the name part of the key (`""` = the sustained caller window,
+`:w:burst` = burst), so "≤ 20 per tenant per minute" needs its window name and TTL to be
+expressible through the un-widened `Incr`. Both are one-line additions.
+
+**F4 — two locators name the wrong line for the claim, both in the same code block.** D3 rule 4
+(`:224`) cites `journey/service.go:756-759` and D5's `ciphertext-null` row (`:357`) cites `:757-759`
+for "a NULL `encrypted_email` is a fail-closed skip with a stderr note that names the invite id and
+not the address". The stderr line that actually does that is **`:760`**; `:757-759` is
+**comment-only** (`:756` is the `} else if len(cipher) == 0 {`). Correct range: `:756-760`. Cosmetic,
+but the cited line is the one carrying the rule, and the ADR's own sweep result (`:917`) is scoped
+to *in-range*, which is weaker than *the cited line says what the claim says* — worth stating, since
+this is the second round in which a locator has been right about the file and wrong about the line.
+
+#### What I confirmed and am not re-deriving
+
+- **The meta-fact at `:611`/`:613` still holds after the fold.** `grep -rn "worker.New\|RegisterWorkflow\|RegisterActivity" --include='*.go' apps/core` returns **exactly four** hits: `booking/timer_test.go:113,117` (real) and `booking/workflow.go:76-78` (a doc comment). `wc -l apps/core/cmd/core/serve.go` → 12. **And the answer to "does `cmd/notify-relay` have a saga to consume" is yes, structurally:** the saga calls the `BookingEventSink` port inline (`saga.go:1189-1199`) and `notify-relay` is to be that port's first real implementation (`:434`), so it consumes the saga's own emissions and does not need a deployed Temporal worker. The gap `:470` already names — no outbox row, so a crash between the saga's emit and the durable dispatch row loses the trigger — is bounded and detected by `EventPending`, which is honest and unchanged.
+- **D6's fact map is a design, not a schema,** so it survives `migration-policy.md` §1: §1's scope is "a ticket whose diff touches `apps/core/internal/models/`, `apps/core/migrations/`, or tenant-schema DDL in any form" (`migration-policy.md:8`), and the fact map is a closed enumerated field set per `template_id` with a registration-time no-PII rule (`:418`) plus a build-failing shape guard — **no** table, column, or DDL. The 30-day bound is a retention ruling on rows the *build ticket* creates, and that ticket cites §1.
+- **D7's `AUDIT`-is-wrong-stream table is accurate on every row I checked**, and I re-derived each independently rather than trusting the sweep: `stream.go:11` `StreamName = "AUDIT"`, `:15` `[]string{"audit.>"}`, `:24-26` the 7-day default, `:32` `MaxAge`, `:33` `MaxBytes` 5GB, `:35` `Discard: nats.DiscardOld`, `:36` `Duplicates: 2 * time.Minute`, `:37` `Replicas: 1`. The `MaxAge: 7d + DiscardOld` argument is sound.
+- **D5's classification is exactly-once over the closed vocabulary,** and `decrypt-failed`'s bound is stated: seven rows at `:353-359`, no code in two classes, with `≤3 attempts` + exponential backoff named at `:358` and the *reason* the retry is bounded stated at `:361` (Transit seal/unseal and rate limits are transient in the way a mail transport is not; a wrong key name would simply repeat) plus an alert on the **first** occurrence. `SUPPRESSED{recipient-unresolvable}` is classified at `:356` as `SUPPRESSED + alert`, non-recoverable by reconciliation, with its counter named as the signal that Phase B is still owed — that is the right classification and it is the one that makes Phase A visible rather than silent. **No defect here.**
+- **All six emission sites are where `:101` and `:105` say, and each really emits** — re-verified: `saga.go:488-501` (`HELD → EXPIRED`, `ReasonHoldExpiry`, `Refunded` carried), `saga.go:1130-1142` (`PENDING → EXPIRED`, `ReasonPendingExpiry`, `Refunded` deliberately false), `saga.go:1301-1312` (`PENDING → CANCELLED`, `ReasonSlotLost`), `cancel.go:203-217`, `cancel.go:285-298`, `service.go:848-861` (with `confirmAction`/`rejectAction` at `service.go:704-715` giving `HELD → CONFIRMED`/`provider-approved` and `HELD → RELEASED`/`provider-rejected`, which the union's `confirmed`/`released` arms cover). All six are guarded by a terminal CAS, which is what keeps F1 latent.
+
+#### Evidence run (read-only)
+
+`000009:14` · `000025:41-44,77-83,117,121` · `000027:1-3` · `migration-policy.md:8` + §1 ·
+`crypto-layers.md:26-27,44,86-87` · `anchor_test.go:37-43,109-143` · `email_encrypt.go:12-14` ·
+`pii.go:81-83` · `openbao/kek.go:89,126,171` · `models/{tenant.go:89-108,162-170,211-235,244-249,387},
+{tenant_identity.go:43-51,77-86,113-121,124-136,162-181},{membership.go:92-100},
+{opaque_record.go:57}` · `authz/{bun_repo.go:290,enrollment_bun.go:217}` ·
+`booking/{saga.go:70-90,488-501,1130-1142,1189-1199,1301-1312,1149-1156},
+{settlement.go:56-82},{cancel.go:81-83,203-217,285-298},{service.go:569,592-614,618-623,704-715,848-861},
+{authz.go:45-47},{workflow.go:76-78,190,509,578},{timer_test.go:113,117}` ·
+`journey/{service.go:126,128-130,135-154,735-774,767,768,760},{email.go:12-14,24,53-54,68,71-75,83,92}` ·
+`db/{setters.go:25-34,rls.go:91,doc.go:20-31,db_test.go:53-58}` ·
+`audit/relay/{stream.go:10-40,nats.go:95,102}` · `cmd/{core/serve.go,audit-relay/main.go:26,76,99}` ·
+`provision/provisioner.go:503` · `seed/store.go:151` · `server/enrollment_wiring.go:188` ·
+`cmd/{admin/b1.go:193,backfill-pii/main.go:422-430,577-607}` · `ADR-007:721-737`,
+`ADR-028:60-95` · `TKT-099:51,52`. **24 `path:line` citations spot-checked and re-derived; 2
+locators found wrong (F4).** `git diff --stat` **and** `git status --porcelain` on
+`TKT-144-booking-notification-channel.md` and `TKT-151-notification-transport-build.md` → **both
+empty**: neither ticket was edited. No Go source, no migration, no `docs/architecture/` file, and
+no status line was modified by this review.
