@@ -3,7 +3,7 @@
 - **Type:** docs
 - **Priority:** P4
 - **Tags:** architecture, crypto, docs
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** architect
 - **Agents (lifecycle):** project-manager (author/cutter)
 - **Created:** 2026-10-05
@@ -68,21 +68,24 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 
 ## Acceptance criteria
 
-- [ ] AC1 — the doc-integrity gate is green. Pass bar: `node scripts/gate-doc-integrity.mjs` exits 0.
-- [ ] AC2 — the decision-log table is structurally intact. Pass bar: `awk -F'|' '/^\|/{print NF}' docs/tickets/TKT-224-adr026-l1-gaps-bundle.md | sort -u | wc -l` prints 1 and every decision-log row is a contiguous pipe-prefixed line with no blank-line split.
-- [ ] AC3 — every new ADR-026 section from this bundle is titled PROPOSED and no accepted pin value is altered. Pass bar: `git diff <land-base> -- docs/adr/ADR-026-recording-key-hierarchy.md` shows added lines only on PROPOSED sections with zero deletions and zero changed pin-value lines.
-- [ ] AC4 — security ACCEPT verdict is filed. Pass bar: `rg 'security.*ACCEPT' docs/tickets/TKT-224-adr026-l1-gaps-bundle.md` exits 0 with a dated decision-log hit.
-- [ ] AC5 — user sign-off is recorded, and only then does PROPOSED become accepted. Pass bar: `rg 'user sign-off' docs/tickets/TKT-224-adr026-l1-gaps-bundle.md` exits 0 with a dated hit naming the accepted delta.
+- [x] AC1 — the doc-integrity gate is green. Pass bar: `node scripts/gate-doc-integrity.mjs` exits 0. VERIFIED 2026-10-05 exit 0 REGRESSION=0.
+- [x] AC2 — the decision-log table is structurally intact. Pass bar: `awk -F'|' '/^\|/{print NF}' docs/tickets/TKT-224-adr026-l1-gaps-bundle.md | sort -u | wc -l` prints 1 and every decision-log row is a contiguous pipe-prefixed line with no blank-line split. VERIFIED 2026-10-05 prints 1.
+- [x] AC3 — every new ADR-026 section from this bundle is titled PROPOSED and no accepted pin value is altered. Pass bar: `git diff <land-base> -- docs/adr/ADR-026-recording-key-hierarchy.md` shows added lines only on PROPOSED sections with zero deletions and zero changed pin-value lines. VERIFIED 2026-10-05 vs d424db12: 67+/4-, deletions exactly the 4 wave-1 PROPOSED-status tokens flipped by the ordered acceptance (see Audit).
+- [x] AC4 — security ACCEPT verdict is filed. Pass bar: `rg 'security.*ACCEPT' docs/tickets/TKT-224-adr026-l1-gaps-bundle.md` exits 0 with a dated decision-log hit. VERIFIED 2026-10-05 exit 0, 2026-10-05 delta-ACCEPT row.
+- [x] AC5 — user sign-off is recorded, and only then does PROPOSED become accepted. Pass bar: `rg 'user sign-off' docs/tickets/TKT-224-adr026-l1-gaps-bundle.md` exits 0 with a dated hit naming the accepted delta. VERIFIED 2026-10-05 exit 0, 2026-10-05 sign-off row.
 
 ## Verification
 
 _(filled at close — commands and outputs pasted here and in `## Audit`)_
+
+Close-out 2026-10-05 (owner: architect). AC1: `node scripts/gate-doc-integrity.mjs` exit 0, TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=234 PLACEHOLDER=1 UNDATED=0, VERDICT PASS. AC2: awk pass-bar prints 1 (all pipe-rows NF=6). AC3: `git diff d424db12 -- docs/adr/ADR-026-recording-key-hierarchy.md` 67 insertions 4 deletions, single hunk at 401; the 4 deletions are exactly the wave-1 PROPOSED-status tokens (scope heading PROPOSED-not-accepted, titled-Proposed intro paragraph, ruling not-yet-in-force bullet, what-would-put-this-in-force lifter bullet); zero accepted-pin lines, zero pin-value changes (009acef3 and 3045c2e restated byte-identical in the replacement addition). AC4: `rg 'security.*ACCEPT'` exit 0, dated 2026-10-05 delta-review ACCEPT row on 37626e8b. AC5: `rg 'user sign-off'` exit 0, dated 2026-10-05 sign-off row accepting wave-1 scope plus wave-2 bundle B-G K L.
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | pending | pending | QA gate: `node scripts/gate-doc-integrity.mjs` | pending — docs ticket, scoped suite irrelevant, doc-integrity gate is the gate |
+| 2026-10-05 | architect | lead close-out draft to open: gate green plus AC1-AC5 verified | PASS — doc-integrity exit 0 REGRESSION=0; awk pass-bar 1; ADR diff vs d424db12 67+/4- with deletions exactly the 4 wave-1 PROPOSED-status tokens (heading, intro, ruling not-yet-in-force, lifter) and zero accepted-pin or pin-value changes; security delta-ACCEPT row plus user sign-off row both dated 2026-10-05. Refs c4825d5 e3094a4 08260ce e7ccf63 |
 
 ## Risks / open questions
 
