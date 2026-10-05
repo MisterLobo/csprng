@@ -3,7 +3,7 @@
 - **Type:** docs
 - **Priority:** P4
 - **Tags:** process, docs
-- **Status:** in-progress
+- **Status:** done
   (`qa` = in QA/testing before close per the source-change gate; `closed` = canceled, superseded by another ticket, or merged — always record why)
 - **Responsible agent:** project-manager
 - **Agents (lifecycle):** project-manager (author/cutter; implementer)
@@ -54,7 +54,7 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 
 - [x] AC1: README lifecycle line carries evidence-based state meanings and still contains the handoff-rule and decomposition-rule sentences verbatim. Pass bar: `grep -c 'Handoff rule: when a design ticket closes' docs/tickets/README.md` prints `1` AND `grep -c 'Decomposition rule: big features' docs/tickets/README.md` prints `1`.
 - [x] AC2: New normative subsection present with the `qa` stand rule, the `done` triple requirement, the rationale with repo precedents, fast-lane minimums (i) to (v), and the index status-cell rule. Pass bar: `grep -c 'No jump past' docs/tickets/README.md` prints `1` AND `grep -c 'Fast-lane minimums' docs/tickets/README.md` prints `1` AND `grep -c 'Index status-cell rule' docs/tickets/README.md` prints `1`.
-- [ ] AC3: Doc-integrity gate green on the landed tree. Pass bar: `node scripts/gate-doc-integrity.mjs --quiet` exits `0` with `REGRESSION=0`.
+- [x] AC3: Doc-integrity gate green on the landed tree. Pass bar: `node scripts/gate-doc-integrity.mjs --quiet` exits `0` with `REGRESSION=0`.
 - [x] AC4: Index row for TKT-228 present with status `open`, mirroring the ticket header. Pass bar: `grep -c 'TKT-228-evidence-gated-lifecycle' docs/tickets/README.md` prints `1` AND `grep -c '^\- \*\*Status:\*\* open' docs/tickets/TKT-228-evidence-gated-lifecycle.md` prints `1`.
 
 ## Verification
@@ -66,12 +66,18 @@ Implementer pass-bars, run 2026-10-05 by project-manager (AC3 excluded — owned
 - AC4: `grep -c 'TKT-228-evidence-gated-lifecycle' docs/tickets/README.md` → `1`; `grep -c -- '^- \*\*Status:\*\* open' docs/tickets/TKT-228-evidence-gated-lifecycle.md` → `1` (run pre-flip; the `open`→`in-progress` transition in this same commit is the evidenced move the index status-cell rule permits). Both exact — box ticked.
 - AC3: NOT run here — devops-qa's lane (doc-integrity gate green as the load-bearing probe for this docs-only slice); box stays unticked pending their dated verdict.
 
+Non-author qa verdict (recorded as-is, not re-run by this lane), run 2026-10-05 by devops-qa (`node scripts/gate-doc-integrity.mjs --quiet`): Gate GREEN, EXIT `0`, TOTALS `REGRESSION=0 HISTORICAL-DISCLOSED=234 PLACEHOLDER=1 UNDATED=0`, VERDICT `PASS — no REGRESSION-class finding. Historical findings are reported only; nothing under docs/ was modified.`, zero findings naming TKT-228/README-lifecycle/session file, coverage probe 1258/1258 slices covered 0 without, Status-vs-index mirrored at run time. This dated verdict IS the ticket's qa stand — AC3 box ticked ONLY on it.
+
+Close-out re-verify (run 2026-10-05 by project-manager before flipping to `done`): AC1 `grep -c 'Handoff rule: when a design ticket closes'` → `1`, `grep -c 'Decomposition rule: big features'` → `1`; AC2 `grep -c 'No jump past'` → `1`, `grep -c 'Fast-lane minimums'` → `1`, `grep -c 'Index status-cell rule'` → `1`; AC4 `grep -c 'TKT-228-evidence-gated-lifecycle'` → `1`. AC4's second bar (`Status: open` → `1`) was pre-flip evidence for the `open`→`in-progress` move in `985a61e3` and now reads `0` by design; the live mirror reads `grep -c '^- \*\*Status:\*\* in-progress'` → `1` on the ticket with the index cell `in-progress` (README TKT-228 row). No drift in the landed amendment; close proceeds.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-10-05 | project-manager | Open verdict: amendment landed, policy awaits user acknowledgment | Slice green (awk pass-bar plus doc-integrity gate per session log); `done` blocked on user ack plus steps 2 to 3 of the Plan |
 | 2026-10-05 | project-manager | In-progress verdict: AC1/AC2/AC4 green-run evidence, user ack on record | Landed commits `f12e43e0` (amendment plus ticket) and `2bbf0cfa` (session section); unblocking event is the user chat reply "ack" (Plan step 3: policy now in force, close awaits only gates plus lead close). Per-AC evidence, all exact and pasted in Verification: AC1 1 and 1, AC2 1 and 1 and 1, AC4 1 and 1 (run pre-flip). AC3 untouched for devops-qa as named non-author verifier. `Status` open to in-progress with the TKT-228 index cell mirrored in this same commit per the index status-cell rule |
+| 2026-10-05 | devops-qa | qa stand: doc-integrity gate as named non-author verifier | Gate GREEN, EXIT `0`, TOTALS `REGRESSION=0 HISTORICAL-DISCLOSED=234 PLACEHOLDER=1 UNDATED=0`, VERDICT `PASS — no REGRESSION-class finding. Historical findings are reported only; nothing under docs/ was modified.`, zero findings naming TKT-228/README-lifecycle/session file, coverage probe 1258/1258 slices covered 0 without, Status-vs-index mirrored at run time. AC3 ticked ONLY on this dated verdict; the owning lane did not re-run it |
+| 2026-10-05 | project-manager | Lead close verdict: 100 percent ACs ticked (4 of 4), all SHAs landed, gate green cited from the devops-qa qa-stand row above | Landed commits `f12e43e0` (amendment plus ticket), `2bbf0cfa` plus `f4e52c86` (sessions), `985a61e3` (advance open to in-progress), this close commit (`done` plus index mirror). Trail open (landed work) to in-progress (`985a61e3`) to qa (devops-qa verdict interval) to done (this commit); no state skipped. `Status` in-progress to done with the TKT-228 index cell mirrored in this same commit per the index status-cell rule |
 
 ## Risks / open questions
 
