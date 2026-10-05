@@ -1055,13 +1055,38 @@ one-sentence additions each. N1–N4 are corrections or clarifications. When the
 those in and resubmitted, I will re-review the folded text and return plain `ACCEPT` — nothing here
 requires a change of direction on any ruling, and none of D2, D6, D8 or D10 is touched.
 
-## Review verdicts
-
 ### security — 2026-10-06 — CHANGES-REQUESTED
 
-Verdict recorded under `docs/adr/README.md:10` (this ADR's `security` tag). The date is the
-verbatim local system clock at the moment of writing (`2026-10-06T00:11+08:00`), not backdated
-to the authoring date, so the verdict is not misfiled against the ADR's own `Date`.
+- **Reviewer:** `security`, on the ADR's `security` tag (`- **Tags:** architecture, security,
+  backend`, `:4`) and the routing rule at `docs/adr/README.md:10` ("`security` reviews any
+  `security`/`crypto` tag"). Not the author (`- **Author:** architect`, `:6`).
+- **Stamp:** `2026-10-06T00:11+08:00`, the exact system clock at the moment of writing. The
+  delegation brief's format placeholder read `2026-10-05`; the clock read `2026-10-06`, and
+  `AGENTS.md` forbids backdating a log stamp, so the clock wins.
+- **Verdict:** **`security: CHANGES-REQUESTED`** — 9 numbered items below (the "Changes requested"
+  list), plus a citation audit. **Unconditional**, per the brief: nothing here is contingent on a
+  further judgement call, and each item is either a factual error against the landed tree or a rule
+  the ADR states but does not finish stating. **The D3 invert-branch is ruled PERMITTED and does
+  NOT fire** — see its own paragraph immediately below, which is the single most important output
+  of this review and must not be read as anything else. **No condition overturns D3's direction,
+  D4, D5's split, D8's schema-scoping ruling, D10's promotional-only gate, or D11/R10.** Two items
+  (1, 2) are defects in D3's *stated mechanism*, three (3, 4, 7) are rules D3/D4/D5/D6 state but do
+  not finish stating, two (5, 6) are mis-sourced or under-stated consequences, one (8) is an
+  unaddressed disclosure question in D9, and one (9) is mechanical. **This review does not flip the
+  status line** — the ADR stays `draft`.
+- **Scope of verification:** read and grep-verified directly —
+  `apps/core/internal/journey/{service.go,email.go,store_bun_adapter.go,memstore.go,service_test.go}`,
+  `apps/core/internal/booking/{saga.go,cancel.go,audit_seam.go,seam_matrix_test.go,audit_sink_test.go,bun_store.go}`,
+  `apps/core/internal/models/{doc.go,tenant.go,tenant_identity.go,public.go,models_test.go,anchor_test.go}`,
+  `apps/core/internal/db/doc.go`, `apps/core/internal/audit/relay/{stream.go,nats.go}`,
+  `apps/core/migrations/{000003,000011,000013,000014,000025,000026}*.sql`,
+  `apps/signal/src/lib.rs`, `apps/signal/Cargo.toml` (at `HEAD`, because `apps/parser/src/crypto.rs`
+  is another lane's dirty file); `docs/architecture/{tenancy-data,signup-fields,prod-hardening-full-stack,rating-and-reviews,content-moderation,architecture,chat-messaging,mfa,migration-policy}.md`;
+  `docs/adr/{README,ADR-001,ADR-002,ADR-007,ADR-017,ADR-024,ADR-025,ADR-026}*.md`;
+  `docs/tickets/{TKT-144,TKT-151,TKT-155d,TKT-188,TKT-188b,TKT-215}*.md`. Plus one purpose-built Go
+  probe (outside the workspace, in `/tmp/opencode/d3probe`) proving the toolchain's actual
+  behaviour on a string-returning decrypt. No file was modified by this review except this
+  section and the ticket's decision log.
 
 **Unconditional, per the brief.** Nothing here is conditional on a further judgement call: each
 item below is either a factual error against the landed tree or a rule the ADR states but does
