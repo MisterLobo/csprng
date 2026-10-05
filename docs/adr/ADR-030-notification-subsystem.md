@@ -227,6 +227,135 @@ Rejected:
 | An in-process ticker, no bus | Per-pod timers with no shared state: two pods schedule the same reminder and the dedup window is a race, not a guarantee. Rejected — and it is also `TKT-188b:93`'s recorded rejection for the same reason. |
 | Store the scheduled instant in the booking row and let a reader compute "due" | That **is** level-triggering, and it is the reconciliation half of this ruling rather than an alternative to it. Recorded because it is the cheapest possible implementation and the one a builder should recognise as already-ruled. |
 
+### D5 — Failure semantics: fail-closed at the notice, fail-open at the domain
+
+**Ruling.** Two postures, deliberately split, and they replace `ADR-007:412-435`'s `log.Error` → `return nil`:
+
+| Concern | Posture | Why |
+| --- | --- | --- |
+| **The booking transition** | **never rolls back.** A notification failure must not un-expire a booking, un-refund a deposit, or release a slot again | The saga already has this right and it is upheld: `emit` alerts and reports `EventPending`, and the expiry still completes (`saga.go:1184-1199`; the port contract at `saga.go:556-560`: "a slot must not be held because a notification bus is down") |
+| **The notice** | **fail-closed.** Every attempt ends in exactly one of `DELIVERED` · `FAILED` · `SUPPRESSED`, durably, and every non-`DELIVERED` outcome alerts and increments a counter | Without a terminal per-attempt state there is no way to tell delivered from dropped — `ADR-007:430-435` conflates them, which is why P2 is a substance defect and not a style one |
+
+**Every attempt terminates in a recorded state.** `FAILED` is retried with bounded backoff; on exhausting the bound it becomes `FAILED_TERMINAL` and stays queryable rather than disappearing. `SUPPRESSED` is the intentional no-send: consent withdrawn (D10), recipient absent, or the kill switch off (D3). `SUPPRESSED` exists so that "we deliberately did not mail this" is a **distinguishable, countable state** rather than a `FAILED` that pages someone or a success that lies.
+
+#### Reconciling the two landed postures
+
+`TKT-229` R6 records two outward-facing channels with different failure observability. Both are inspected, and **neither is adopted**:
+
+| Landed posture | Where | Verdict |
+| --- | --- | --- |
+| `BookingEventSink` — alert on error, swallow, report `EventPending` | `apps/core/internal/booking/saga.go:1184-1199` | **Adopted as the shape, extended.** It is the better of the two because the failure is *observable and correlated to a caller-visible outcome*. What it lacks is durability: `EventPending` is an in-memory struct field, so it dies with the process |
+| `EmailSender.Send` — write stderr, keep the 201 | `apps/core/internal/journey/service.go:768-770` | **Rejected as a notification posture.** Stderr is not an alert, not a counter, and not correlated with a notice identity |
+| `SilentEmailSender.Send` — return `nil` for everything, selected under the prod profile | `apps/core/internal/journey/email.go:83,92` | **Rejected outright, and this is the strongest single argument for D5.** Under the prod profile every send **succeeds, unobservably, having gone nowhere**. That is fail-open *and* silent: no error to alert, no counter to move, and a caller that checked the return value would conclude delivery happened |
+
+**The one posture reconciled onto: alerted, counted, durable, retried.** The saga's alert vocabulary (`event-sink-failed`, `event-sink-unavailable`) is the precedent for how this repo names an outward-channel failure, and the notice path uses the same shape with a notice-scoped vocabulary.
+
+**Fail-closed applies to the two mis-delivery classes specifically, and they are terminal, not retryable:**
+
+1. **Cross-tenant resolution** — abort, alert, never retry. `TKT-144:48`'s reasoning governs: "A dropped reminder is recoverable and visible; a wrongly-sent cross-tenant notice is a disclosure incident."
+2. **Template resolution failure** — refuse the send, alert, never retry. An unknown or undeclared template is a build defect, and retrying it produces a repeated alert storm rather than a mail (`TKT-151:23`: "unknown template → refuse").
+
+**Retryable:** transient transport failures, which is what `TKT-144:31` means by "send failure → logged + retried per policy, never a silent state change".
+
+Rejected:
+
+| Alternative | Why rejected |
+| --- | --- |
+| Adopt ADR-007 §3.5 fail-open (log and return nil) | Already decided against by `TKT-144:48`, and the reason is sound: a dropped reminder is recoverable, a mis-sent notice is a disclosure incident, and fail-open is the posture that makes the first one invisible. |
+| Adopt the saga's posture unchanged — alert and swallow | `EventPending` is an in-memory field, so after a crash the record that a notice was pending is gone. Alerts are not state. |
+| Adopt `journey/service.go:768` (stderr only) | Not an alert, not a counter, not correlatable to a notice. Kept only for the **invitation** path, where its documented constraint is real and narrow: no idempotency outcome is stored yet, so failing there would push the client to retry into a duplicate row (`journey/service.go:739-743`). That constraint is a property of the invitation flow and does not transfer to reminders. |
+| Adopt `SilentEmailSender` semantics as the prod default | It is a *delivery-off* switch (`email.go:79`: "delivery off, issuance unaffected"). As a notification posture it is fail-open **and** unobservable — see the table above. If delivery must be off in prod, the correct expression is `SUPPRESSED` (a counted, alerted state), not `nil`. |
+| Fail closed at the domain too — refuse to complete a booking whose notice failed | Couples a money path to a mail provider. `saga.go:556-560` already names why that is wrong: "a slot must not be held because a notification bus is down". |
+| Retry everything, bounded | Mis-delivery and template defects are deterministic; retrying them converts a single alert into an unbounded one and, in the mis-delivery case, widens the exposure. The two classes are terminal. |
+| Queue indefinitely until delivered | An unbounded queue for a notice about an expired booking is a store of stale mail; bounded attempts plus a queryable `FAILED_TERMINAL` is the honest outcome, and the row is what an operator replays from deliberately. |
+
+### D6 — Template and rendering ownership: server-owned, closed vocabulary
+
+**Ruling.** A notification carries a `template_id` and a **fact map**, never a rendered message. Rendering is server-side, at the delivery adapter, downstream of the bus. The template vocabulary is closed, server-owned, and per-tenant-resolvable; a `template_id` with no entry is **refused**, never rendered from a default.
+
+This replaces ADR-007:428's inline ternary (`req.ReminderType == "24h" ? "Your session is in 24 hours" : "Your session starts in 1 hour"`), which hard-codes presentation at the call site and puts the message body in a workflow argument — the class `ADR-002:26,30` constrains histories against and the class `ADR-007:813` rejects.
+
+**Four rules:**
+
+1. **Closed, enumerated vocabulary.** Every template is registered with an id, a per-tenant sender binding (D2's email row; `TKT-144:30`), a declared **purpose** (D10), and a fact schema. `TKT-144:29`'s rule — "every booking template enumerated; no inline/custom templates at send time" — is adopted verbatim.
+2. **Refuse on unknown.** `TKT-151:23`: "Template allowlist enforcement at send time (unknown template → refuse)". Refusal is terminal (D5), not a fallback render.
+3. **No body on the bus.** `docs/architecture/architecture.md:130` — "NATS carries events and signals, not domain data" — and a rendered body is domain data that carries a person's booking facts. Only `template_id` and the fact map cross the bus; rendering happens inside the tenant scope at the adapter.
+4. **Per-tenant sender identity, never per-tenant template bodies.** Templates are server-owned; the tenant controls the **sender identity** it sends as (`TKT-144:30`), not the message text. That asymmetry is deliberate: `bookingconfig`'s mass-assignment allowlist already rejects unknown keys 422 rather than dropping them (`apps/core/internal/bookingconfig/allowlist.go:129-173`), so a per-tenant `reminder_templates` key does not exist and would be a deliberate widening of that allowlist — which is an allowlist change for its own ticket, not something an ADR grants by implication. Today the only reminder-adjacent key accepted on `org_booking_policies` is `reminder_tiers` (`bookingconfig/allowlist.go:38`), and it is read by nothing (D11's R9).
+
+**Log and trace hygiene.** No rendered body, no address, and no template-substituted string appears in any log, metric, trace, span, or error. Labels are `kid` + scope only, per `docs/architecture/signup-fields.md:147`. This is the D3 rule restated for the rendering layer, because a render is the most likely place for a name or a time to escape into a log line.
+
+Rejected:
+
+| Alternative | Why rejected |
+| --- | --- |
+| Keep ADR-007:428's inline ternary | Presentation decided at the call site; the body becomes a workflow argument, colliding with `ADR-002:26,30`; and it is exactly the "inline/custom template at send time" `TKT-144:29` forbids. |
+| Render client-side from the fact map | Moves the message into the client, which then holds a rendered booking notice — a plaintext copy outside every control D3 establishes. Rejected for the same reason `ADR-001:20`'s session-metadata posture is not extended to message bodies. |
+| Per-tenant authorable templates | An allowlist widening plus a stored-template PII surface plus a cross-tenant rendering path, for zero product value at MVP. `bookingconfig/allowlist.go:129-173` already treats unknown keys as 422-and-refuse, so this is a deliberate exception, not a default. |
+| One generic template with a slot map | Slot maps are templates with the audit trail removed: the fact map becomes the vocabulary, and an unlisted fact silently disappears or silently ships. A closed per-template fact schema is the same discipline applied per template. |
+| Fall back to a default template on lookup failure | Recreates fail-open at the presentation layer: a typo'd or un-migrated `template_id` mails a real person the wrong message, and `FAILED` is the correct outcome. |
+
+### D7 — Transport: a `notify.` root and its own stream, never `audit.`
+
+**Ruling.** The notification intent rides a **new subject root `notify.`** on **its own JetStream stream**. It does not ride `audit.` and does not ride the `AUDIT` stream. The saga keeps calling the `BookingEventSink` port unchanged (`saga.go:553-563`); the notification worker is that port's first real implementation, which is the layering `apps/core/internal/booking/audit_seam.go:22-42` already argues for ("This package CALLS, TKT-150 SIGNS") — `booking` must not learn what a bus subject is.
+
+**Why `AUDIT` is the wrong stream, item by item.** `apps/core/internal/audit/relay/stream.go:25-38` is configured for audit retention and every one of its parameters is wrong for a user-facing notice:
+
+| `AUDIT` config | Value | Why it is wrong for a notice |
+| --- | --- | --- |
+| `Duplicates: 2 * time.Minute` | `:35` | The dedup window is shorter than any plausible retry horizon, and it is shorter than a reminder's lead time. A re-published notice is re-delivered — the mail the customer receives twice — while a real retry at +5 min is treated as a distinct message |
+| `MaxAge` (7d default) | `:28-30` | A notice whose delivery is pending across a weekend is purged before anyone retries it. Correct for a rolling audit window, wrong for a queue |
+| `MaxBytes` 5GB + `Discard: DiscardOld` | `:32,34` | Under pressure the stream **silently drops the oldest** — a silent-loss path, which R6 exists to eliminate. An audit record losing a race is tolerable; a customer's refund notice losing one is not |
+| `Subjects: audit.>` | `:15` | Reusing the root makes every `audit.`-scoped consumer, ACL, dashboard, and cross-tenant mirror ingest notices. ADR-024's storage decision is per-tenant audit tables with JetStream **cross-tenant mirroring** — a user-facing notice must not inherit that retention and mirroring posture |
+| `StreamName = "AUDIT"` | `:11` | The stream is named for its purpose. A notice in a stream called `AUDIT` is a lie an operator will read six months later |
+
+`audit.` and `audit.platform.` are the only subject roots in the repo (`apps/core/internal/audit/relay/nats.go:95,102`), so a new root is genuinely new — and it is a **companion root in the sense the gate means**, not a fork: same NATS server, same mTLS posture, same outbox→publish chain from ADR-009, same JetStream. New in name, retention, and authorization only.
+
+**What crosses the bus, and what does not.** Across: `TenantScope` (opaque kid), `TriggerEventID`, `BookingID`, `Type`, `From`, `To`, `At`, `Reason`, `SlotReleased`, `Refunded`, `RefundID` — i.e. `BookingEvent` as landed, plus the notification's own `(channel, template_id, recipient-anchor)`. Never across: a recipient address, a rendered body, or any PII. This inherits `BookingEvent`'s own discipline (`saga.go:524-529`) rather than widening it.
+
+**Delivery guarantees.** JetStream with **explicit ack**, so an unacknowledged message is redelivered after the worker's ack wait; at-least-once, deduplicated by D1's identity on the consumer side, never by the stream's 2-minute window. Retention for the `notify.` stream is set to exceed the longest retry horizon — and because D4 makes reconciliation the correctness mechanism, a purge is a **latency** event and not a loss event. That is the whole reason retention tuning here is a configuration detail rather than a correctness argument.
+
+**The saga's direct sink call is acknowledged as a bounded gap.** `emit` calls the sink inline and reports `EventPending` in memory (`saga.go:1184-1199`); there is no outbox row for a `BookingEvent` today. So between the saga's emit and the worker's durable dispatch row there is a window in which a crash loses the trigger. It is **bounded and detected** rather than closed here: `EventPending` is the detector, `notification_reconcile_gap_total` is the backstop, and closing the window properly means an outbox row in the booking transaction — which is ADR-009's pattern applied to the saga, and that is a **build-ticket** item for `backend-lead`, named here rather than quietly assumed.
+
+Rejected:
+
+| Alternative | Why rejected |
+| --- | --- |
+| Publish under `audit.` on the `AUDIT` stream | Inherits a 2m dedup window, a 7d purge, and `DiscardOld` silent-drop, and puts a user-facing notice into an audit retention and cross-tenant-mirroring posture. See the table above. |
+| Publish under `audit.<tenant>.` with a new stream | Keeps the misleading root. A subject root is a namespace boundary an operator and an ACL both read; reusing `audit.` means every audit-scoped grant now reaches notices. |
+| No bus — the saga calls the sender directly | Recreates ADR-007 §3.5's coupling, makes the booking package depend on mail, and gives nowhere to put retry or the per-attempt record D1 requires. It also breaks `docs/architecture/architecture.md:130`'s separation, which keeps events off the transactional path. |
+| Temporal as the notification transport | Rejected by D4 for reminders; for the *delivery* leg specifically, a workflow per notice is durable history per mail (D4 reason 2). |
+| At-most-once (ack before send) | Loses a notice on a crash mid-send with no record. The landed repo posture is already at-least-once with `EventID` dedup (`saga.go:531-535`); keeping at-least-once and making the **consumer** idempotent is the consistent choice. |
+| Reuse `AUDIT` with a longer `MaxAge` and no `DiscardOld` | "Fixing" the audit stream for a second purpose couples audit retention to notice retention, and `relay/EnsureStream` (`stream.go:41-43`) is idempotent — so the next audit config change would silently revert the notice tuning. |
+
+### D8 — Tenant isolation: schema-scoped, not column-scoped, not RLS
+
+**Ruling.** Any notice state — the dispatch record (D1) and, if Q2 promotes it, the notice store — is a **`TenantModels()` member in a `tenant_{tid}` schema**. It carries **no `tenant_id` column** and **no RLS policy**. The subject row is addressed by its opaque kid inside the tenant schema, and tenant isolation is the schema boundary.
+
+**The rule, and the three sources that already state it:**
+
+1. "Tenant isolation is enforced by Postgres schemas, not by a `tenant_id` column on tenant-scoped tables … the application sets `search_path` on the connection so that queries resolve against that schema only" — `apps/core/internal/models/doc.go:5-9`.
+2. `SchemaName` composes `tenant_{tid}` and is "the single source of truth for the mapping" — `apps/core/internal/models/tenant.go:244-249`.
+3. The rule is **test-enforced**: any column literally called `tenant_id` on a tenant model fails the build — `apps/core/internal/models/models_test.go:69-71`.
+
+**Why notices are tenant-scoped and not platform-global.** A notice is addressed to a subject *within* a tenant and read-marked per `(tenant, subject)`. Compare the one table that **is** platform-global by construction: `public.pending_admin_invites`, justified at `apps/core/migrations/000026_pending_admin_invites.up.sql:40-42` because "the row is addressed to a tenant that may not exist yet, and a UUID would dangle". A notice never has that condition — the tenant it belongs to exists by definition, because a booking in it exists. So the 000026 exception does not transfer, and a notice is not a `PublicModels()` member.
+
+**Why not column-scoped + RLS, when one existing table does exactly that.** `public.invitations` is column-scoped with a `tenant_id` column (`apps/core/migrations/000003_rbac_membership.up.sql:275`) and a retrofitted RLS policy (`apps/core/migrations/000011_rls_enforcement.up.sql:94-95`). That is a **migration-era artifact**, not the strategy: `tenant_template.invitations` (`apps/core/migrations/000025_tenant_identity.up.sql:117`) deliberately carries **no** policy, because "the schema IS the boundary" (`000025:15-16`). Having two tables that each pick one of the two strategies is the defect; adding a third table that picks a third way would triple it. One mechanism, and the mechanism the data-layer model enforces.
+
+**And R4 makes the column-scoped route actively hazardous here.** `email_lookup` already had to be re-shaped from global-unique to a per-tenant partial unique index after live incident 23505 — two tenants inviting the same email collided (`apps/core/migrations/000013_invitation_email_lookup_per_tenant.up.sql:1-21`). R4's generalizable lesson is that an email-derived column on a shared table invites collisions under exactly the pressure a multi-tenant system applies. **A notice row therefore carries no email-derived column at all** — the recipient is `(tenant, subject-ref)`, so there is nothing for `email_lookup`-style uniqueness to collide over.
+
+**What this ADR does NOT settle.** The disagreement between the two existing invitation tables is **not** resolved here. `apps/core/internal/models/tenant_identity.go:166` records that "No code populates this table yet", so the tenant-scoped table has no runtime behaviour to compare, and choosing between them is a data-layer question about two tables this ADR does not own. **Handoff, owner `database-lead`:** converge `public.invitations` and `tenant_template.invitations` on one strategy, or record why both must persist. ADR-030 applies its own rule to notice state and takes no position on theirs.
+
+Rejected:
+
+| Alternative | Why rejected |
+| --- | --- |
+| `public.notices` column-scoped + RLS (copying `public.invitations`) | Copies a migration-era artifact and adds a `tenant_id` column that the data-layer model test forbids on tenant models (`models_test.go:69-71`). Two isolation mechanisms doing one job is what produced the `email_lookup` incident class. |
+| Platform-global `public.notices` with `tenant_id` | The recipient is a `(tenant, subject)` pair; a global table makes every read a cross-tenant filter, and the "one row, read by everyone with a tenant predicate" shape is the one R4 says already broke under collision. |
+| Tenant-scoped **plus** an RLS policy as defence in depth | `000025` shows the schema already *is* the boundary and the policy was not added. Adding one is a third mechanism for a job two already do, and an RLS policy on a per-tenant schema is a no-op that reads like a control. |
+| Reuse `public.invitations` to carry notice state | Invitations are a different class (`ADR-025:69`, email-only pre-identity rows) with a token lifecycle; notice state has a delivery lifecycle and a read flag. One table, two lifecycles, and a token column on a notice row is a credential on a read-marked record. |
+| Per-tenant notification *schema*, not table | Rejected: the schema is the tenant, so a per-notification schema is a third isolation axis nobody has a model for. `models/tenant.go:244-249` composes exactly one schema per tenant. |
+| A notice store keyed on `(tenant, email)` | R4, twice over — the collision class and PII-in-a-key. |
+
 ## Consequences
 
 **Positive**
@@ -247,6 +376,9 @@ Rejected:
 - Deferring in-app leaves `TKT-155d`'s display ACs unimplementable until Q2 is answered. That is the deferral's honest cost and it is recorded rather than absorbed.
 - **The notification path must ship its own kill switch before it ships.** Until `CSPRNG_PII_NOTIFY_DECRYPT_ENABLED` exists and defaults off in prod, D3's boundary is a code convention rather than an operable control, and the honest reading is that the notification worker is **not yet permitted to decrypt**. Recorded as a precondition on the build ticket, not a nice-to-have.
 - **A second email capability now exists alongside the invitation one.** Today there is exactly one `Send` call site and no second SMTP client; D3 requires a second decrypt site. Both are behind the same L3 key, but "one decrypt boundary" is a claim a reviewer must be able to check by grep, and after the build it is a claim about two code paths — so the build ticket owes a test that enumerates them and fails if a third appears.
+- **Failure semantics change the shape of every downstream question.** A durable `FAILED_TERMINAL` row is a new artifact an operator must be able to replay from and a support surface `TKT-155d`'s display contract does not yet model. Accepted: it is the price of D5, and it is the first thing the build ticket's admin surface should cover.
+- **A `notify.` root means a new subject namespace, so every bus-scoped grant, ACL, and dashboard that currently assumes `audit.>` is the whole bus must be revisited.** This is `devops-lead` work the ADR creates and names rather than hides — the root is the point (D7's rejected-alternatives table is the reasoning for why sharing the root was not cheaper).
+- **D8's rule forecloses `public.*` + RLS for notice state**, which is the shape a reader arriving from `public.invitations` will expect. That friction is the ruling working as intended — one isolation mechanism, test-enforced — and the two-invitation-table convergence it implies is handed to `database-lead` rather than absorbed here.
 
 ## Alternatives rejected
 
