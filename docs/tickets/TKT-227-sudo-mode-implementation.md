@@ -5,7 +5,7 @@
 - **Tags:** backend, security
 - **Status:** draft
 - **Responsible agent:** backend-auth
-- **Agents (lifecycle):** project-manager (author/cutter); backend-auth (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
+- **Agents (lifecycle):** project-manager (author/cutter); backend-auth (implementer, landed `929c2b35`); backend-testing (testing, GREEN); backend-qa (QA, GREEN); security (acceptor, verdict OUTSTANDING); backend-lead (closer, close-out recorded, `done` withheld)
 - **Created:** 2026-10-05
 - **Linked sessions:** `docs/sessions/2026-10-05.md`
 - **Parent / origin:** ADR-026 sudo bullet, ACCEPTED 2026-10-05 (model plus tiering principle in force; TTL value, tier values, ceremony detail owed to this follow-up); scoping returned by backend-auth on the resume lane
@@ -69,6 +69,7 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | 2026-10-05 | One generic denial (`ErrSudoDenied`) for every failure; audit deny emitters take no reason parameter | Expired vs wrong-credential vs tampered vs missing vs consumed must be indistinguishable or the step-up endpoint becomes an oracle (timing/content probing of which cause fired). The audit emitters enforce this structurally: there is no call shape that can express a specific cause, so no deny row can leak one. All validators fail closed on inconclusive shapes (nil store/record, empty binding, zero time, unknown tier/arm) | Per-cause errors/reasons (rejected: oracle — a probe learns whether the grant exists, is expired, or the credential was wrong); fail-open defaults (rejected: any inconclusive check would grant sensitive access) |
 | 2026-10-05 | Step-up endpoint guarded by per-session rate-limit (10/min) + CSRF synchronizer check | The step-up endpoint verifies credentials, so it is a stuffing target: 10 attempts/session/minute absorbs legitimate OPAQUE retry bursts on flaky networks while blunting hammers, and denial is the generic error (no signal). The endpoint rides the session cookie, so SameSite alone is insufficient — `VerifySudoCSRF` constant-time-compares the request token against the session-bound expected token, failing closed on empty-expected (no token issued, no step-up) | No rate limit (rejected: open stuffing surface on a credential-verifying endpoint); SameSite-only (rejected: not the whole defense for cookie-authed mutations) |
 | 2026-10-05 | Rotation untouched: zero changes to refresh/mint/validate paths — bound, never fixed | The ticket scope forbids absorbing rotation mechanics to make tests pass. Implementation adds two new files plus two new test files (`authz/sudo.go`, `audit/sudo.go` + tests); no line of `mint.go`, `auth_grpc.go`, or any refresh path changed. The bound is proven by `TestSudoEnforcementAndRevocation` (revoked session ⇒ grants dead) while rotation itself ships separately on TKT-113 | Touching refresh rotation here (rejected: scope breach — would gate this ticket on the TKT-113 residual it explicitly does not gate on) |
+| 2026-10-05 | Close-out HELD at `draft`; the evidenced target state is `qa`, and `done` is blocked on the named acceptor | Both QA gates are green and 12/12 ACs re-verified, which is exactly what `qa` means (README lifecycle: dev evidence complete, under non-author verification, testing/QA/acceptor named). `done` additionally requires a dated non-author acceptor verdict, and this ticket names `security` in its header and in the 2026-10-05 acceptor decision row above; no security ACCEPT on this BUILD is on record (security's dated 2026-10-05 verdicts name the ADR-026 (K) sudo-MODEL adoption and TKT-224 `cred_ref`, not this ticket's ACs). Closing on QA-green alone would be the implementing lane grading its own enforcement gate — the precise move the acceptor row rejected as vacuous. The header flip itself could not ride this commit: the PM-owned index status cell must mirror in the SAME commit (TKT-228 index status-cell rule; gate check `L2/C13`), that file is outside this lane's authorized pathspec, and committing a red gate is forbidden — so both edits are handed to the Supervisor verbatim instead | Flip to `qa` and let the Supervisor mirror the cell afterwards (rejected: commits a REGRESSION-class `L2/C13` into mainline on the promise of a later fix — executed proof in Verification); flip straight to `done` on QA-green (rejected: skips the named acceptor, and the README "no jump past `qa`" rule makes `done` require a dated acceptor verdict); substitute backend-qa as the acceptor (rejected: it is not the named acceptor, and treating a builder-lane gate as the acceptor defeats the separation the acceptor row exists for) |
 
 ## Acceptance criteria
 
@@ -140,17 +141,83 @@ specific-cause strings absent); AC11 `TestSudoAuditNoKeyMaterialOrPII`
 PASS (15 key/PII patterns, no hits; email actor refused); AC12
 `TestSudoAuditVerify` PASS (Verify true on signed sudo row).
 
+### Lead close-out re-run (backend-lead, 2026-10-05)
+
+Independent re-run of the load-bearing bars from `apps/core` (owning
+workdir). Nothing below is transcribed on trust:
+
+- SHA presence (`git cat-file -t`, then `git log --all --grep=TKT-227`):
+  `5c247011` ticket cut, `929c2b35` implementation, `d4e61735`
+  implementer session section — all present, and they are the ONLY
+  commits in the repo carrying a `Refs: TKT-227` footer (the two QA
+  lanes returned findings-only verdicts, carried by `d8f74056`).
+- Walkthrough, run once — `go test ./internal/authz/ -run
+  TestSudoWalkthroughGestures -count=1 -v` → `walkthrough gestures = [0 0
+  0 0 1 1] (four silent Tier-1, reload one-touch, expiry full step-up)`,
+  `--- PASS: TestSudoWalkthroughGestures (0.00s)`, `ok
+  github.com/csprng/core/internal/authz 0.005s`. AC7 re-hit exactly:
+  four silent operations then two step-ups, no more, no fewer.
+- Full Sudo enumeration — `go test ./internal/authz/ ./internal/audit/ -run
+  TestSudo -count=1 -v` → authz 8/8 PASS, audit 4/4 PASS, zero FAIL/SKIP.
+- Coverage floor — `go test ./internal/authz/ ./internal/audit/ -count=1
+  -coverprofile=…` → `ok …/authz 6.657s coverage: 78.6% of statements`,
+  `ok …/audit 0.031s coverage: 61.7% of statements` (both above the 60%
+  `internal/` floor; the per-function listing shows every `sudo.go`
+  function measured).
+- `go vet ./...` (from `apps/core`) → exit 0, no findings.
+- AC1 — `rg -c 'Tier1ViewOwn|Tier2UnmaskCounterparty|Tier3ExportRotate'
+  internal/authz/sudo.go` → 13, exit 0.
+- AC4 — `SudoRecord` fields are exactly the seven the AC names:
+  `session_id`, `tenant`, `sub`, `stepped_up_at`, `arm`,
+  `sudo_expires_at`, `purpose_scope`.
+- AC6 — `sudo.step_up.granted` / `sudo.step_up.denied` /
+  `sudo.access.denied` defined at `internal/audit/sudo.go:41-43`.
+- AC10 — non-comment probe `rg -n --glob '!*_test.go' 'expired|tampered|
+  invalid-credential|wrong-credential|not-found|consumed|missing'
+  internal/audit/sudo.go | rg -v '^\s*[0-9]+:\s*(//|\*)'` → exit 1 (no
+  hits; the in-file hits the bare probe returns are the doc comments that
+  state those causes are never recorded). The only failure-reason
+  constant in the file is `SudoGenericDenyReason = "step-up-required"`
+  (`:49`), and the three emitters (`EmitSudoGranted` / `EmitSudoDenied` /
+  `EmitSudoAccessDenied`, `:122` / `:143` / `:163`) take no reason
+  parameter — the oracle is impossible by signature, not by convention.
+- AC11 — `sudoMetadata` emits exactly `arm`, `tier`, `sudo_expires_at`:
+  no key material, no PII, no deny cause.
+- Doc-integrity gate — `node scripts/gate-doc-integrity.mjs --quiet` (repo
+  root), run before this close-out edit: exit 0, `TOTALS REGRESSION=0
+  HISTORICAL-DISCLOSED=234 PLACEHOLDER=1 UNDATED=0`, `VERDICT: PASS`.
+  Re-run after the edit: `REGRESSION=1`, whose SOLE finding is `[L2/C13]
+  docs/tickets/README.md:298 — index status 'draft' does not mirror the
+  ticket header 'done'` — the frontend-lead lane's IN-FLIGHT, UNCOMMITTED
+  TKT-225 flip in this shared tree (`git status` shows that ticket
+  modified, index cell not yet moved). Zero findings name TKT-227, and
+  this ticket's own header/index pair reads `draft`/`draft`. Foreign
+  in-flight state is reported here, never staged and never edited.
+- Status-flip interaction, measured not assumed (temporary header edit,
+  reverted in the same session): setting `- **Status:** qa` with the
+  index cell left at `draft` produces exactly one finding — `[L2/C13]
+  docs/tickets/README.md:300 — index status 'draft' does not mirror the
+  ticket header 'qa'` — and `TOTALS REGRESSION=1`, `VERDICT: FAIL`, exit
+  1. The header flip is therefore inseparable from the index status cell,
+  which is why it is handed over rather than committed here.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| 2026-10-05 | backend-auth | implementer evidence: touched-package tests + coverage + `go vet ./...` + doc-integrity gate (see Verification) | GREEN — 12/12 ACs ticked with per-AC test evidence above; QA gate (backend-testing + backend-qa scoped suite) and lead close-out still pending, owned by those lanes |
-| pending | pending | QA gate: `go test ./...` plus coverage plus `go vet ./...` | pending — cut 2026-10-05, no implementation yet |
+| 2026-10-05 | backend-auth | implementer evidence: touched-package tests + coverage + `go vet ./...` + doc-integrity gate (see Verification) | GREEN — 12/12 ACs ticked with per-AC test evidence above; implementation commit `929c2b35` |
+| 2026-10-05 | backend-testing | QA gate (non-author verifier): scoped suite with coverage — `go test ./internal/authz/ ./internal/audit/ -count=1 -coverprofile=…` | GREEN — `ok authz 6.657s coverage 78.6%`, `ok audit 0.031s coverage 61.7%` (both above the 60% `internal/` floor); `TestSudo*` 8/8 authz + 4/4 audit PASS; walkthrough quoted `[0 0 0 0 1 1]`; every negative leg PASS (post-expiry replay, tampered record, Tier-2/Tier-3 without valid sudo, denies audited generic). Deltas vs implementer: one coverage tenth and per-run UUIDs, both non-blocking |
+| 2026-10-05 | backend-qa | Static + isolation gate: `go vet ./...` plus rotation-path isolation plus 15-pattern key/PII probe plus emitter-signature check | GREEN — vet exit 0 (twice); rotation isolation proven by stat + name-only + targeted diff (no refresh/mint/validate line touched, so the TKT-113 bound holds); independent 15-pattern key-material/PII probe over sudo audit output all NO-HIT; deny emitters reason-free by signature |
+| 2026-10-05 | backend-lead | Lead close-out (this commit): 12/12 ACs re-verified from the load-bearing bars, SHAs confirmed present, gate re-run | 12/12 ACs verified with the re-run evidence in Verification; commits on record — `5c247011` (cut), `929c2b35` (implementation, 5 files +1397/-13), `d4e61735` (implementer session); both QA verdicts cited in the two rows above. `Status` HELD at `draft`: the evidenced target is `qa`, and `done` is blocked on the acceptor (next row) |
+| 2026-10-05 | backend-lead | Acceptor check against the header `- **Acceptor:** security` and the 2026-10-05 acceptor decision row | OUTSTANDING — no security ACCEPT for this build is on record. Security's dated 2026-10-05 verdicts name the ADR-026 (K) sudo-MODEL adoption and TKT-224 `cred_ref`; neither is an acceptor verdict on this ticket's ACs, and the ADR-level ACCEPT predates the build. `done` stays unavailable; the `qa` transition needs the PM-owned index status cell in the same commit, so both edits are handed to the Supervisor verbatim |
+| 2026-10-05 | backend-lead | Foreign-file disposition (Supervisor-adjudicated at the 22:49 session section — noted, not re-proved) | `apps/core/internal/audit/keypair_test.go` (untracked, `TestGenerateKeypair*`, non-sudo) is DISPOSITIONED with zero verdict impact: the `TestSudo*` enumerations are exact at 8/8 + 4/4 with or without it, the coverage delta is trivial, and vet is clean either way. Status check at close-out: still untracked and unowned — NOT staged by this lane, left for its owner |
 
 ## Risks / open questions
 
+- **Blocker (acceptor, gates `done`):** the acceptor named in this ticket's header is `security`, and no dated security ACCEPT on this build is on record. The evidence ceiling is `qa`; `done` waits on that verdict, then the lead flip plus the index mirror.
+- **Blocker (mechanical, gates the flip):** the `draft` → `qa` header flip cannot ride a lead commit alone — the PM-owned index status cell must mirror in the same commit (TKT-228 index status-cell rule; gate check `L2/C13`, measured: a header-only flip exits 1 with `REGRESSION=1`). `docs/tickets/README.md` is outside this lane's authorized pathspec, so the exact ticket-header and index-row edits are handed to the Supervisor to land together; that keeps the gate green and the mirror atomic.
 - TTL value and sliding-versus-absolute semantics are genuinely undecided — this ticket decides them; until the decision row lands, no enforcement code should assume either.
 - Rotation stays open on the TKT-113 residual: this ticket must not absorb rotation mechanics to make its tests pass — bound, never fix.
 - The TKT-126 sink must exist before AC6 can go green — if the sink is not ready, record the missing path and stop; never improvise a parallel audit path.
-- Index mirror rides this commit (PM-owned); if the README changed under this lane, stop and re-read before staging.
+- Index ownership: PM owns row create/delete and column schema; a status CELL may be flipped by the evidencing lane in the same commit as the ticket flip (TKT-228 index status-cell rule). This lane's authorized pathspec excludes `docs/tickets/README.md`, so both edits are handed over verbatim; if the README changed under this lane, stop and re-read before staging.
 - Formatting: ticket files are prettier-ignored — never run formatters over this file; a reflowed decision table is a broken table.
