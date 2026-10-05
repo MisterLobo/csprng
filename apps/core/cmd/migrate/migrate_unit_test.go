@@ -106,6 +106,25 @@ func TestOpenDBRejectsEmptyURL(t *testing.T) {
 	}
 }
 
+// TestMigrationsDirHonouredFromSubcommandFlagsMerged is the TKT-231
+// regression pin: the root's persistent --migrations-dir must be visible
+// through a subcommand's Flags() after cobra's merge — the old lookup
+// through cmd.PersistentFlags() missed it and silently widened scope.
+func TestMigrationsDirHonouredFromSubcommandFlagsMerged(t *testing.T) {
+	root := newRootCmd()
+	up, _, err := root.Find([]string{"up"})
+	if err != nil {
+		t.Fatalf("find up: %v", err)
+	}
+	if err := up.ParseFlags([]string{"--migrations-dir", "/tmp/sub-merged"}); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	t.Setenv("CSPRNG_MIGRATIONS_DIR", "")
+	if got := migrationsDir(up); got != "/tmp/sub-merged" {
+		t.Errorf("migrationsDir = %q, want /tmp/sub-merged", got)
+	}
+}
+
 // TestMigrationsDirPrecedenceFlag verifies that the --migrations-dir
 // flag is honoured when set. The flag is declared on the root command
 // as a persistent flag, so we set it through PersistentFlags().
@@ -113,6 +132,11 @@ func TestMigrationsDirPrecedenceFlag(t *testing.T) {
 	cmd := newRootCmd()
 	if err := cmd.PersistentFlags().Set("migrations-dir", "/tmp/explicit"); err != nil {
 		t.Fatalf("set flag: %v", err)
+	}
+	// Cobra merges parent persistent flags into Flags() during
+	// ParseFlags; replicate that so migrationsDir's Flags() lookup sees it.
+	if err := cmd.ParseFlags([]string{}); err != nil {
+		t.Fatalf("merge parse: %v", err)
 	}
 	// Clear any pre-existing env override so the test exercises
 	// only the flag path.
@@ -129,6 +153,9 @@ func TestMigrationsDirEnvFallback(t *testing.T) {
 	if err := cmd.PersistentFlags().Set("migrations-dir", ""); err != nil {
 		t.Fatalf("set flag: %v", err)
 	}
+	if err := cmd.ParseFlags([]string{}); err != nil {
+		t.Fatalf("merge parse: %v", err)
+	}
 	t.Setenv("CSPRNG_MIGRATIONS_DIR", "/tmp/from-env")
 	if got := migrationsDir(cmd); got != "/tmp/from-env" {
 		t.Errorf("migrationsDir = %q, want /tmp/from-env", got)
@@ -143,6 +170,9 @@ func TestMigrationsDirDefault(t *testing.T) {
 	cmd := newRootCmd()
 	if err := cmd.PersistentFlags().Set("migrations-dir", ""); err != nil {
 		t.Fatalf("set flag: %v", err)
+	}
+	if err := cmd.ParseFlags([]string{}); err != nil {
+		t.Fatalf("merge parse: %v", err)
 	}
 	t.Setenv("CSPRNG_MIGRATIONS_DIR", "")
 	if got := migrationsDir(cmd); got == "" {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/csprng/core/internal/config"
 	"github.com/uptrace/bun"
@@ -102,12 +103,16 @@ func loadMigrations(dir string) (*migrate.Migrations, error) {
 //  2. CSPRNG_MIGRATIONS_DIR env var, if set.
 //  3. defaultMigrationsDir, relative to the current working directory.
 //
-// The flag lookup uses PersistentFlags() because the flag is declared
-// on the root command; cmd.Flags() returns only local flags and would
-// miss persistent ones until mergePersistentFlags has run during
-// Execute. PersistentFlags() always returns the right value.
+// The flag lookup uses cmd.Flags(): cobra merges every parent's
+// persistent flags into cmd.Flags() inside ParseFlags (command.go
+// mergePersistentFlags, called from ParseFlags at flag-parse time), so
+// the subcommand's Flags() hold the root's --migrations-dir. The
+// pre-TKT-231 code read it off cmd.PersistentFlags(), which for a
+// subcommand only ever holds flags declared persistent *on that
+// subcommand* — the root's flag was invisible there, silently falling
+// through to CSPRNG_MIGRATIONS_DIR and then ./migrations.
 func migrationsDir(cmd *cobra.Command) string {
-	if v, err := cmd.PersistentFlags().GetString("migrations-dir"); err == nil && v != "" {
+	if v, err := cmd.Flags().GetString("migrations-dir"); err == nil && v != "" {
 		return v
 	}
 	if v := os.Getenv("CSPRNG_MIGRATIONS_DIR"); v != "" {
@@ -139,16 +144,201 @@ func newMigrator(ctx context.Context, dir string) (*migrate.Migrator, *bun.DB, e
 		_ = db.Close()
 		return nil, nil, err
 	}
+	m, err := newMigratorWith(ctx, db, ms)
+	if err != nil {
+		_ = db.Close()
+		return nil, nil, err
+	}
+	return m, db, nil
+}
+
+// newMigratorWith wires an already-built *migrate.Migrations into a
+// Migrator with the same table-name and mark-applied-on-success options
+// as the full-chain path, so scoped runs record identical bun_migrations
+// rows. Used by `one`/`up-to` to run a filtered subset through the same
+// Migrator path as `up` — never a raw SQL route.
+func newMigratorWith(ctx context.Context, db *bun.DB, ms *migrate.Migrations) (*migrate.Migrator, error) {
 	m := migrate.NewMigrator(db, ms,
 		migrate.WithTableName(migrationsTable),
 		migrate.WithLocksTableName(migrationsTable+"_locks"),
 		migrate.WithMarkAppliedOnSuccess(true),
 	)
 	if err := m.Init(ctx); err != nil {
-		_ = db.Close()
-		return nil, nil, fmt.Errorf("init migrator: %w", err)
+		return nil, fmt.Errorf("init migrator: %w", err)
 	}
-	return m, db, nil
+	return m, nil
+}
+
+// resolveMigrationName maps a user-supplied name onto the migration whose
+// file it identifies. Accepted forms: the Bun name ("000014"), the full
+// manifest basename ("000014_pii_column_cleanup"), or either with the
+// ".up.sql"/".down.sql" suffix. Matching by file order only — ledger
+// names are synthesized (<timestamp>_public_auto) and cannot be used for
+// the ordering guard.
+func resolveMigrationName(ms migrate.MigrationSlice, arg string) (*migrate.Migration, error) {
+	arg = strings.TrimSuffix(arg, ".up.sql")
+	arg = strings.TrimSuffix(arg, ".down.sql")
+	for i := range ms {
+		m := &ms[i]
+		if m.Name == arg || m.Name+"_"+m.Comment == arg || m.Comment == arg {
+			return m, nil
+		}
+	}
+	return nil, fmt.Errorf("no migration named %q in the migrations directory", arg)
+}
+
+// pendingInOrder returns the unapplied migrations in file order.
+func pendingInOrder(ctx context.Context, m *migrate.Migrator) (migrate.MigrationSlice, error) {
+	ms, err := m.MigrationsWithStatus(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return ms.Unapplied(), nil
+}
+
+// subsetMigrations builds a Migrations set containing exactly the picked
+// migrations (which keep their discovered order), for running a filtered
+// group through the shared Migrator.
+func subsetMigrations(picked migrate.MigrationSlice) *migrate.Migrations {
+	subset := migrate.NewMigrations()
+	for i := range picked {
+		subset.Add(picked[i])
+	}
+	return subset
+}
+
+// sortedWithStatus returns every migration (applied or pending) with its
+// ledger ID/MigratedAt filled in, in file order.
+func sortedWithStatus(ctx context.Context, m *migrate.Migrator) (migrate.MigrationSlice, error) {
+	return m.MigrationsWithStatus(ctx)
+}
+
+// runMigrateOne applies exactly one migration, and only if it is the
+// next pending one in file order. Scoped application without the
+// ordering guard would fork the chain — "000027 applied" would then
+// mean a chain nobody ran. Ledger rows are identical to what `up`
+// would record.
+func runMigrateOne(cmd *cobra.Command, args []string) {
+	ctx := context.Background()
+	m, db, err := newMigrator(ctx, migrationsDir(cmd))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "migrate one: %v\n", err)
+		os.Exit(1)
+	}
+	defer func() { _ = db.Close() }()
+
+	all, err := sortedWithStatus(ctx, m)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "migrate one: %v\n", err)
+		os.Exit(1)
+	}
+	target, err := resolveMigrationName(all, args[0])
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "migrate one: %v\n", err)
+		os.Exit(1)
+	}
+	if target.ID > 0 {
+		fmt.Fprintf(os.Stderr, "migrate one: %q is already applied\n", args[0])
+		os.Exit(1)
+	}
+	pending, err := pendingInOrder(ctx, m)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "migrate one: %v\n", err)
+		os.Exit(1)
+	}
+	if len(pending) == 0 {
+		fmt.Fprintln(os.Stderr, "migrate one: no pending migrations")
+		os.Exit(1)
+	}
+	if pending[0].Name != target.Name {
+		fmt.Fprintf(os.Stderr, "migrate one: refusing to apply %q — it is not the next pending migration (next pending: %q); the chain must be applied in file order\n", args[0], pending[0].Name+"_"+pending[0].Comment)
+		os.Exit(1)
+	}
+
+	subset := subsetMigrations(migrate.MigrationSlice{*target})
+	sm, err := newMigratorWith(ctx, db, subset)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "migrate one: %v\n", err)
+		os.Exit(1)
+	}
+	group, err := sm.Migrate(ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "migrate one: %v\n", err)
+		os.Exit(1)
+	}
+	if group.IsZero() {
+		fmt.Println("no pending migrations")
+		return
+	}
+	fmt.Printf("applied %d migration(s):\n", len(group.Migrations))
+	for _, mig := range group.Migrations {
+		fmt.Printf("  + %s\n", mig.String())
+	}
+}
+
+// runMigrateUpTo applies pending migrations in file order, stopping
+// after the named one. The same ordering guarantee as `up` holds:
+// everything strictly before the target in the pending sequence is
+// applied first. Ledger rows are identical in shape to `up`'s.
+func runMigrateUpTo(cmd *cobra.Command, args []string) {
+	ctx := context.Background()
+	m, db, err := newMigrator(ctx, migrationsDir(cmd))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "migrate up-to: %v\n", err)
+		os.Exit(1)
+	}
+	defer func() { _ = db.Close() }()
+
+	all, err := sortedWithStatus(ctx, m)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "migrate up-to: %v\n", err)
+		os.Exit(1)
+	}
+	target, err := resolveMigrationName(all, args[0])
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "migrate up-to: %v\n", err)
+		os.Exit(1)
+	}
+	if target.ID > 0 {
+		fmt.Fprintf(os.Stderr, "migrate up-to: %q is already applied; nothing to do\n", args[0])
+		os.Exit(1)
+	}
+	pending, err := pendingInOrder(ctx, m)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "migrate up-to: %v\n", err)
+		os.Exit(1)
+	}
+	var prefix migrate.MigrationSlice
+	for i := range pending {
+		prefix = append(prefix, pending[i])
+		if pending[i].Name == target.Name {
+			break
+		}
+	}
+	if len(prefix) == 0 || prefix[len(prefix)-1].Name != target.Name {
+		fmt.Fprintf(os.Stderr, "migrate up-to: %q is not pending\n", args[0])
+		os.Exit(1)
+	}
+
+	subset := subsetMigrations(prefix)
+	sm, err := newMigratorWith(ctx, db, subset)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "migrate up-to: %v\n", err)
+		os.Exit(1)
+	}
+	group, err := sm.Migrate(ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "migrate up-to: %v\n", err)
+		os.Exit(1)
+	}
+	if group.IsZero() {
+		fmt.Println("no pending migrations")
+		return
+	}
+	fmt.Printf("applied %d migration(s):\n", len(group.Migrations))
+	for _, mig := range group.Migrations {
+		fmt.Printf("  + %s\n", mig.String())
+	}
 }
 
 // runMigrateUp applies all pending migrations. The function exits the
@@ -226,6 +416,15 @@ func runMigrateFresh(cmd *cobra.Command, args []string) {
 
 	if err := dropAllSchemas(ctx, db.DB); err != nil {
 		fmt.Fprintf(os.Stderr, "migrate fresh: drop: %v\n", err)
+		os.Exit(1)
+	}
+
+	// dropAllSchemas removes the public schema itself, so without this the
+	// next statement — m.Reset — cannot create schema_migrations anywhere
+	// ("no schema has been selected to create in", SQLSTATE 3F000). Recreate
+	// public before re-applying; 000001 recreates tenant_template.
+	if _, err := db.DB.ExecContext(ctx, "CREATE SCHEMA IF NOT EXISTS public"); err != nil {
+		fmt.Fprintf(os.Stderr, "migrate fresh: recreate public schema: %v\n", err)
 		os.Exit(1)
 	}
 
