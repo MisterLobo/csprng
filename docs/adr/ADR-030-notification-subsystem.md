@@ -673,3 +673,817 @@ Every load-bearing claim in this ADR resolves to a `path:line` or an accepted-AD
 | ADR-030 is the next free ADR number | `docs/adr/README.md:21-49` (`001`–`029` taken) |
 
 **Evidence-status disclosure — one cited source is untracked.** `docs/research/compliance-readiness.md` exists in this working tree but is **not committed**: `git ls-files --error-unmatch docs/research/compliance-readiness.md` → "did not match any file(s) known to git", and `git ls-files docs/research/` returns only `session-durations.md`. `ADR-001:206` already records the same three-file disclosure, including this one. [D10](#d10--consent-and-basis-consent-gates-the-promotional-class-only) therefore rests its binding rule on **tracked** sources (`tenancy-data.md:89`, `rating-and-reviews.md:273`, `content-moderation.md:983`) and does not rest any ruling on the untracked document's claims. **Owed:** track it, or re-cite its consent content from a tracked home. Owner: PM — the same debt `ADR-001:206` names.
+
+## Review verdicts
+
+Append-only. No line above this heading was read-and-rewritten by any reviewer; each block is
+appended, and no earlier row is reformatted, reordered, or deleted. A reviewer block records the
+**reviewer's** verdict and never the author's, and no reviewer flips the status line — per
+`docs/adr/README.md:12-13`, `accepted` is user-only and `reviewed` is earned only after every
+summoned reviewer returns plain `ACCEPT`.
+
+### backend-lead — 2026-10-06 — CHANGES-REQUESTED
+
+- **Reviewer:** `backend-lead` (buildability against the live surface). Not the author
+  (`- **Author:** architect`, `:6`).
+- **Stamp:** `2026-10-06T00:13:02+08:00`, the exact system clock at the moment of writing. The
+  delegation brief's template placeholder read `2026-10-05`; the clock read `2026-10-06`, and
+  `AGENTS.md` forbids backdating a log stamp, so the clock wins. This block crossed local
+  midnight, so per `AGENTS.md` it is recorded under the date it completes.
+- **Verdict:** **`backend-lead: CHANGES-REQUESTED`** — 9 numbered items, B1–B9 below, plus 4
+  non-blocking observations N1–N4. **No condition overturns D2, D6, D8, D10, or D11**, and none
+  requires a change of direction; B1, B2, B3 and B5 are defects of *implementability* inside
+  rulings I otherwise uphold, and B4 is a missing precondition the design must name rather than
+  leave to the builder. **This review does not flip the status line** — the ADR stays `draft`.
+- **Scope of verification:** read directly — `apps/core/internal/booking/{saga.go,cancel.go,service.go,authz.go,audit_seam.go,workflow.go,timer_test.go,audit_adapter.go,bun_store.go}`,
+  `apps/core/internal/journey/{service.go,email.go}`, `apps/core/internal/models/{tenant.go,tenant_identity.go,membership.go,public.go,doc.go,pending_admin_invite.go,models_test.go}`,
+  `apps/core/internal/db/{setters.go,rls.go,db_test.go}`, `apps/core/internal/audit/relay/{stream.go,nats.go}`,
+  `apps/core/cmd/{core/serve.go,audit-relay/main.go}`, `apps/core/migrations/{000003,000011,000013,000025,000026}`,
+  `apps/core/go.mod`, ADR-002/007/017/025/028, `TKT-099`, `TKT-144`, `TKT-151`, `TKT-155d`, `TKT-188{,b}`, `TKT-216`,
+  `docs/architecture/migration-policy.md`. No Go source, no migration, no ticket other than
+  `TKT-229`, and no status line was modified by this review.
+- **Evidence run (read-only):** `grep -rn "worker.New\|RegisterWorkflow\|RegisterActivity" --include='*.go' apps/core` → exactly 4 hits
+  (`booking/timer_test.go:113,117`; `booking/workflow.go:76-78`, a doc comment) — the meta-fact holds.
+  `wc -l apps/core/cmd/core/serve.go` → 12. `rg -n 'smtp\|mail\|gomail\|sendgrid\|ses\|postmark' apps/core/go.mod` and the same
+  across every `go.mod` → **no matches**; `rg -n '"net/smtp"'` → **no matches**. `node scripts/gate-doc-integrity.mjs` →
+  `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=234 PLACEHOLDER=1 UNDATED=0`, `VERDICT: PASS`.
+  An independent sweep of this ADR's backticked `path:line` citations (120 distinct, 78 resolving
+  with the cited lines in range, 0 out of range, 42 basename-shorthand forms resolved by hand) found
+  **one citation that does not resolve at all** — see N1.
+
+#### What I checked and confirmed
+
+Recorded so the next reviewer does not re-derive it. Each line is a claim the ADR makes that I
+re-derived from source and found correct.
+
+1. **The meta-fact is true, and the ADR states it first.** Exactly four `worker.New` /
+   `RegisterWorkflow` / `RegisterActivity` hits, all in `timer_test.go` or a comment;
+   `apps/core/cmd/core/serve.go` is 12 lines. D11's "assumes nothing runs" is the right posture and
+   its two consequences (land-and-run-together; timer/e2e evidence stays backend-gated on
+   `TKT-155d:74`'s own disposition, which I re-read at `TKT-155d:74` and which says exactly that) are correct.
+2. **All six emission sites are where the ADR says, and each really emits.**
+   `saga.go:488-501` (Timer-B, `HELD → EXPIRED`, `ReasonHoldExpiry`, carries `Refunded`),
+   `saga.go:1130-1142` (Timer-A, `PENDING → EXPIRED`, `ReasonPendingExpiry`, `Refunded` deliberately false),
+   `saga.go:1301-1312` (compensation, `PENDING → CANCELLED`, `ReasonSlotLost`),
+   `cancel.go:203-217` (`cancelFromPending`, `ReasonCancelByConsumer`),
+   `cancel.go:285-298` (`cancelFromHeld`, `ReasonConsumerCancel`, `Refunded`/`RefundID` carried),
+   `service.go:848-861` (provider confirm/reject via `transitionEventID`). Every one is
+   `s.emit(...)` / `s.emitLifecycle(...)` immediately after the state write, and every one is
+   guarded by a terminal CAS — which is what makes B2 latent rather than live, and it is a property
+   of the store, not a contract the notification layer may rely on.
+3. **D1's "key off the saga's emission sites, never off audit rows" is CORRECT, and the evidence is
+   stronger than the ADR states.** `audit_seam.go:66-77` resolves verbatim and names both unmapped
+   edges; the seam is *called* at `cancel.go:196-202` and `cancel.go:278-284` and the miss is refused
+   and alerted (`alertAuditSeamUnmapped = "audit-seam-unmapped"`, `audit_seam.go:247-249`), never
+   guessed into a neighbouring row. So a paid cancellation really does emit an event and no audit
+   record, and **a notification for it is not lost** — the trigger exists and the design binds to it.
+   I also confirmed the seam's refusal does not abort the transition (`auditAlert` is nil-safe,
+   `audit_seam.go:606-608`; "the transition already happened"), which is the precondition D5's
+   fail-open-at-the-domain ruling depends on.
+4. **Every `stream.go` citation the architect corrected is now exact**, and I re-derived them
+   independently: `:11` `StreamName = "AUDIT"`, `:15` `StreamSubjects = []string{"audit.>"}`,
+   `:24-26` the 7-day default, `:32` `MaxAge`, `:33` `MaxBytes`, `:35` `Discard: nats.DiscardOld`,
+   `:36` `Duplicates: 2 * time.Minute`, `:43` `func EnsureStream`, and `nats.go:95` /
+   `nats.go:102` the only two subject roots. D7's item-by-item table is accurate on every row I
+   checked, and `MaxAge: 7d + DiscardOld` really would purge a notice pending across a weekend and
+   silently drop the oldest under pressure — the argument for a separate stream is sound.
+5. **D4's decision not to overturn Timer-A/Timer-B is right, and its characterisation of
+   `TKT-188b:93` is verbatim-accurate.** I re-read `TKT-188b:93`: "the Temporal-vs-NATS timer-home
+   ruling is outstanding, so §3's design (Temporal) governs **until an architect rules**". Landing on
+   Temporal was an explicitly conditional act, and `TKT-188:40` repeats the same condition.
+   `ADR-002:18` does reserve Temporal for "Saga with compensation" and `ADR-002:22` does put
+   "reminder pings, slot-hold expiry, retry backoff" on JetStream, so the contradiction P1 names is
+   real and not a compatible reading.
+6. **The level-triggered argument is sound, and it does not smuggle in a query the schema cannot
+   support** — with one reservation recorded as N3. "CONFIRMED bookings with a due tier and no
+   dispatch row for `(booking, template)`" needs exactly three things and all three exist:
+   `bookings.status` (`models/tenant.go:97`), `bookings.slot_start` (`:101`), and
+   `org_booking_policies` carrying `reminder_tiers` (`models/tenant.go:228`; the writable-set entry
+   is `bookingconfig/allowlist.go:38`, `config.go:63` — both resolve and say what the ADR claims).
+   `reminder_tiers` genuinely has **zero readers** outside its own allowlist test, so D11's R9
+   upgrade from "reserved" to "writable, allowlisted, ignored" is correct, and the DRI assignment
+   is the right call. The *shape* of the tiers is the only thing undecided, and naming
+   `product` DRI / `architect` acceptor / `backend-lead` implementer is proportionate.
+7. **D8's isolation ruling is expressible as a Bun model + `EnsureTenantSchema`, and the
+   `tenant_id`-column prohibition is real and test-enforced** — `TenantModels()` at
+   `models/tenant.go:214-235`, `SchemaName` at `:244-249`, `TestTenantTableHasNoTenantIDColumn`
+   scans every tenant model. The three sources D8 cites (`models/doc.go:5-9`, `:244-249`, the test)
+   all resolve and all say what it claims. D8 is also right that `public.invitations` is a
+   migration-era artifact (`000003:275` column + `tenant_id`; `000011:94-95` retrofitted RLS) while
+   `tenant_template.invitations` deliberately has no policy because "the schema IS the boundary"
+   (`000025:15-16`, `:117`). **The handoff to `database-lead` is legitimate, not a dodge:** the ADR
+   applies its rule to *its own* table and `models/tenant_identity.go:166` records that nothing
+   populates `TenantInvitation` at all ("No code populates this table yet — model + table only"), so
+   there is no runtime behaviour on the tenant-scoped side to converge against. Deciding
+   `public.invitations`'s migration inside a notification ADR would be another owner's question.
+   **But** B3 is the cost of that choice and the ADR has not stated it.
+8. **D5's rejection of both landed postures is fair, and its sharpest point is the right one.**
+   `SilentEmailSender.Send` returns `nil` unconditionally (`email.go:83`) and `NewNoopEmailSenderFromEnv`
+   selects it under the prod profile (`email.go:92`) — so landed prod is fail-open **and**
+   unobservable, which is stronger than "stderr only" and is the correct reason not to inherit it.
+   `EventPending` really is an in-memory outcome field (`booking/service.go:569`, documented
+   `:548-550`) fed by `emit` (`saga.go:1189-1199`, `event-sink-unavailable` at `:1191`,
+   `event-sink-failed` at `:1195`), so "alerts are not state" is correct.
+9. **Replacing the saga's `EventPending` contract would break landed work — and the ADR does not
+   propose replacing it.** D5's ruling table says the domain posture "is upheld" and D7 names
+   `EventPending` as the detector for the bounded crash window, so the field survives; it flows into
+   the Temporal activity results (`workflow.go:190,509,578`) and is pinned by five references in
+   `saga_test.go`. The one phrase that reads the other way is D5's table cell "**Adopted as the shape,
+   extended**", which is ambiguous — that is N4, and it is the only place where the ADR's text could
+   be misread as a contract change to `TKT-188b`/`188c`/`188d` or `booking/timer_test.go`.
+10. **ADR-030 does reverse `TKT-099:52`, and the reversal is justified by evidence, not convenience.**
+    `TKT-099:52` chose `Send(ctx, to, subject, body string) error` for a stated reason — "keeps the
+    interface channel-generic … an invite-specific param would special-case the seam to its first
+    caller" — and its rejected alternative was `Send(…, inviteURL)`, rejected as "bakes invite
+    semantics into a generic seam". A `template_id` is not invite semantics, and `TKT-151:23`'s
+    "unknown template → refuse" cannot be expressed without one. The reversal is correct.
+11. **D7's "what must be built" is honestly stated but not costed.** `cmd/audit-relay/main.go` is the
+    whole precedent: a separate cobra binary whose `runRelay` (`:76`) calls
+    `relay.EnsureStream(js, relay.StreamConfig(relay.StreamName, 0))` (`:99`). A `notify.` root means
+    a parallel stream config, a publisher behind ADR-009's outbox chain, a durable pull consumer with
+    explicit ack, a worker runtime, and a new set of ACLs/dashboards. The ADR names all of these as
+    consequences but rules on none of the mechanics — which is B9.
+
+#### Blocking items
+
+**B1 — D3's recipient resolution is not resolvable inside tenant scope; the design's central
+"one boundary" claim rests on a premise the schema contradicts.**
+D3 rule 2 (`ADR-030:159`) requires the resolver to "resolve `encrypted_email` *inside the tenant
+scope*". No tenant-scoped table has an `encrypted_email` column:
+
+| Table | Schema | Columns relevant here | Source |
+| --- | --- | --- | --- |
+| `consumers` | `tenant_{tid}` | `ID`, `DisplayName`, `Status`, timestamps — **no email, no `sub`, no link to `users`** | `apps/core/internal/models/tenant.go:162-170` |
+| `users` (`TenantUser`) | `tenant_{tid}` | `ID`, `DisplayName`, `WrappedCRK`, timestamps — **no `encrypted_email`, no `sub`** | `apps/core/internal/models/tenant_identity.go:113-121` |
+| `ident` (`TenantIdent`) | `tenant_{tid}` | the only tenant-scoped `sub` (PK `sub`) — and "**No code populates this table yet**" | `apps/core/internal/models/tenant_identity.go:128-136`, `:124-127` |
+| `bookings` | `tenant_{tid}` | `ConsumerID`, `CreatedBy` (a tenant-local `sub`), **no email** | `apps/core/internal/models/tenant.go:89-108`; `booking/authz.go:45-47` |
+| `users` (`public.User`) | **`public`** | `EncryptedEmail` — the column the design actually needs | `apps/core/internal/models/membership.go:97` |
+
+So the reachable chain is `bookings.created_by` (a tenant-local `sub`, `booking/authz.go:45-47`
+"UserID is the tenant-local opaque sub: the audit actor id, never a global-sub join") →
+`public.opaque_records.sub` → `public.users.encrypted_email` — i.e. a **platform-global read**, not a
+tenant-schema read. Two consequences the ADR does not draw:
+
+- The premise "inside the tenant scope" is false, and it is load-bearing: it is what lets D3 say the
+  worker "is not a second boundary". The design's real shape is a `public.*` read authorised by RLS
+  under `set_config('app.current_tenant', …)` (`apps/core/internal/db/rls.go:91`) performed *inside* the
+  same `SET LOCAL search_path` transaction (`apps/core/internal/db/setters.go:25-34,88`;
+  `apps/core/internal/booking/bun_store.go:294-305`). That is implementable, and it is defensible, but
+  it is a different claim than D3 makes and D3 rule 4 ("a tenant-boundary violation aborts") has no
+  defined posture for a hop the design *requires*.
+- Worse, `booking/authz.go:45-47` establishes `UserID` as a **tenant-local** `sub`, while
+  `public.users` has **no `sub` column at all** and `authz/tenant_identity_bun.go:83` records that a
+  tenant-local `sub` is a *fresh* per-tenant subject. `(tenant, sub) → public.users.id` is therefore a
+  cross-tenant join of exactly the kind `ADR-025` exists to refuse — which is the join D3's
+  "Recipient identity semantics" section asserts it is avoiding.
+
+**Required:** D3 must (a) name the schema and column the booking recipient's `encrypted_email` is read
+from and state that the read is a `public.*` read authorised by RLS under `app.current_tenant` within
+the tenant-scoped transaction, not a tenant-schema read; (b) rule whether that public read is
+compatible with D3 rule 4, explicitly; and (c) state the dependency if no tenant-scoped PII column
+exists yet — `saga.go:527-528` already records the honest answer ("Phase-0 PII column names are TBD
+and owned by the TKT-125 Phase-0 builder"), and P4's own "no PII field" citation is that same line, so
+the gate is already in the corpus and simply has to be named as a gate on D3.
+
+**B2 — D1's identity tuple is not injective over triggers, and it misreads `EventID`; D4 also states
+a second, incompatible identity in the same ADR.**
+The producer's own comment says the opposite of D1's claim.
+`apps/core/internal/booking/service.go:618-623`: "`booking:{id}:{state}`. Derived from the reached
+state, so the two paths that can end a booking the same way (an expiry from PENDING and from HELD, a
+cancellation by a consumer and by the soft-lock compensation) **converge on ONE id per (booking,
+terminal state) instead of inventing a second key per trigger**." `saga.go:74-76` says it in prose:
+"EventBookingExpired is emitted by BOTH expiry paths. The two are distinguishable by `Expiry.Reason`
+and by whether a refund rode along, **never by the event name**." Concretely:
+
+- `BookingExpiredEventID` (`saga.go:1149-1151`) is called from **two** sites — `saga.go:489` (Timer-B,
+  `hold-expiry`, refunded) and `saga.go:1131` (Timer-A, `pending-expiry`, not refunded).
+- `BookingCancelledEventID` (`saga.go:1154-1156`) is called from **three** sites — `saga.go:1302`
+  (compensation, `slot-lost`), `cancel.go:204` (`cancelFromPending`, `cancel-by-consumer`), and
+  `cancel.go:286` (`cancelFromHeld`, `consumer-cancel`).
+
+D1 (`ADR-030:86`) asserts the inverse: "the event id is already the idempotency key the producer
+minted, and reusing it is what makes replay a no-op instead of a duplicate mail". It is a **replay**
+key, not a **trigger** key. Under `(TenantScope, TriggerEventID, Channel, TemplateID)`, distinct
+triggers collapse whenever they resolve to the same `template_id` — and "booking cancelled" is
+exactly the template two of those three would share. No notice is lost *today* only because the
+store's terminal CAS makes exactly one of a converging pair transition (`saga.go:1176-1182`,
+`audit_seam.go:57-59`), which is a property of the store and not a contract the notification layer
+may depend on. `Reason` (`saga.go:88-90`) is the discriminator the producer already publishes, and
+D7 already puts `Reason` on the wire (`ADR-030:313`).
+
+Separately, D4 (`ADR-030:207`) declares the reminder identity `(TenantScope, booking_id,
+template_id)` — a **different tuple** — and a reminder has no `TriggerEventID` at all, because it has
+no `BookingEvent`. So D1's Trigger row (`ADR-030:81`, "one of the saga's six `BookingEvent` emission
+sites") is contradicted by D4's level-triggered reminder, D4's reconciliation dedups on
+`(booking, template)` while D1 dedups on `TriggerEventID`, and one ADR specifies two identities for
+one table.
+
+**Required:** collapse to **one** identity expressed as a closed union — e.g.
+`(TenantScope, TriggerRef, Channel, TemplateID)` with
+`TriggerRef ∈ {booking:{id}:expired, booking:{id}:cancelled, booking:{id}:confirmed, booking:{id}:released, reminder:{booking_id}}`
+— and carry `Reason` in the key (or as the discriminator column on the intent row). Extend D1's Trigger
+row to name the reminder query as a seventh trigger that is *not* an emission site, and delete or
+derive D4's competing tuple.
+
+**B3 — D8's schema-scoped ruling has an unmaterialized-table failure mode that D5 turns into a
+deploy-time alert storm and D4's reconciliation silently cannot cover.**
+`EnsureTenantSchema` creates each `TenantModels()` member with `CREATE TABLE IF NOT EXISTS`
+(`apps/core/internal/models/tenant.go:399-407`), and its only non-test callers are **tenant birth**:
+`apps/core/internal/provision/provisioner.go:503` and `apps/core/internal/seed/store.go:151`. There is
+no path that re-converges an already-materialized schema. `docs/architecture/migration-policy.md` §1
+says so outright: "Tenant tables are materialized via `EnsureTenantSchema`, never via iterating
+AutoMigrate across tenants … per-tenant tables are created **on demand**." `TKT-216` is exactly this
+drift class, still `open`, owner `database-lead`.
+
+So a new notice table lands only in tenants provisioned *after* the model. For every pre-existing
+tenant: the dispatch-record write inside the tenant transaction fails with
+`relation "…" does not exist`; D5 classifies a deterministic defect as **terminal and alerting** —
+so the first deploy produces one alert per pre-existing tenant, which is precisely the alert storm D5
+says terminal classes exist to avoid — and D4's reconciliation query, the design's stated correctness
+mechanism, throws against the same schema and therefore **stops covering that tenant without
+reporting anything**. D11's "must be landed and *running* together" is necessary but not sufficient:
+running together on an unmaterialized schema is still broken.
+
+**Required:** add the materialization precondition to D8/D11 — enumerate existing tenant schemas and
+run `EnsureTenantSchema` for each **before** the worker or the reconciliation job starts — and name it
+as a precondition of D4's "late, never absent" guarantee, or that guarantee is false for precisely the
+tenants that predate the table. If the ADR prefers not to own it, name `database-lead`'s TKT-216 as the
+blocking dependency rather than leaving it unreferenced; it is currently unreferenced.
+
+**B4 — D5 rules a delivery state machine whose producer does not exist: there is no mail transport
+anywhere in this repository, and the ADR explicitly declines to select one.**
+`rg` over `apps/core/go.mod` and over every `go.mod` in the tree for `smtp|mail|gomail|sendgrid|ses|postmark`
+→ **no matches**. `rg '"net/smtp"'` across all Go sources → **no matches**. The only two
+implementors are `NoopEmailSender` (`email.go:68`, writes to stdout) and `SilentEmailSender`
+(`email.go:83`, returns `nil`). The ADR's own Context table records "Second SMTP site: **none**" —
+and then D5 defines `DELIVERED` / `FAILED` / `FAILED_TERMINAL` / `SUPPRESSED`, D9 defines five
+counters keyed on `outcome`, and D7 defines a delivery leg, all over a sender that does not exist.
+`TKT-229`'s own decision log excludes vendors and SMTP providers ("a pin is an ADR decision, a
+vendor is an adoption decision with a license check"), so the ADR rules the *semantics* of a delivery
+it does not select and does not say the selection is missing.
+
+**Required:** state plainly that `DELIVERED` has no producer until a delivery transport is adopted,
+and record the transport selection as a named precondition with an owner — the same way
+`CSPRNG_PII_NOTIFY_DECRYPT_ENABLED` is already recorded as a precondition at `ADR-030:484,515`. This
+is the finding that decides the two tickets I own (see the per-ticket determination below): both are
+scoped to building "the one sanctioned sender implementation", which does not exist.
+
+**B5 — D3 rule 2's "return type is the transport, not a string" cannot be reached through the
+interface the ADR widens, and the decrypt helper is not reachable by a worker at all.**
+`apps/core/internal/journey/service.go:135-154` is `func (s *Service) decryptEmail(ctx, ciphertext
+string) (string, error)` — an **unexported method on `*journey.Service` returning a `string`**, which
+is the precise shape D3 rule 2 forbids. It reads no `Service` field except the test override
+(`:126`), so the obstacle is not state, it is **reachability**: a worker in another package cannot
+call it, and the ADR names no extraction (export a package-level resolver, or move the boundary into
+a shared package). Two costs the ADR does not carry: `openbao.NewTransitClient` is constructed from
+`os.Getenv` **on every call** (`:139-145`), so a per-notice call site builds a TLS client per notice;
+and the SMTP boundary's own parameter **is a plaintext string** — `Send(ctx, to, subject, body string)`
+(`email.go:53-54`), with `decrypted` bound to a named local at `service.go:763` and handed across the
+interface at `:767`. So the landed invitation path does **not** have the shape D3 attributes to it at
+`ADR-030:144` ("satisfies that invariant exactly as the invitation path already does at
+`journey/service.go:767`"): a plaintext address lives in a caller frame and crosses an interface
+boundary as a `string`. The ADR's widening motivation lists "no recipient object" (`ADR-030:48`), but
+its Consequences describe the widening only as "a breaking change to both implementors and to the one
+call site" (`:511`) — it never makes **"`EmailSender` no longer accepts a plaintext address"**
+normative, which is the single change D3 rules 1 and 2 require.
+
+**Required:** make the opaque-recipient change normative — the widened port takes a recipient handle,
+never a `string` address — name where the decrypt+resolve function lives and who calls it, and drop
+`service.go:767` as the precedent for the shape (it is the precedent for the *presence* of a boundary,
+not for its discipline).
+
+**B6 — the tenant-scope mechanism a worker must use is never named.** D3 says resolution happens
+"inside the tenant scope" without saying how. The only sanctioned mechanism is per-transaction:
+`SET LOCAL search_path` as the **first** statement (`apps/core/internal/db/setters.go:25-34,88`;
+the ordering is contract-tested at `apps/core/internal/db/db_test.go:57`) plus
+`set_config('app.current_tenant', …)` (`apps/core/internal/db/rls.go:91`). Because it is `SET LOCAL`,
+the intent write, the resolution read and the attempt write **cannot share one transaction** — which
+D1's at-least-once model requires them not to, and which therefore needs to be stated rather than
+rediscovered. Small, but the build ticket cannot guess it.
+
+**B7 — `EmailSender`'s package placement is left silently unreversed, and its stated condition has
+now been met.** `TKT-099:51` co-located the seam in `internal/journey/email.go` over a new
+`internal/notify` package — "premature abstraction — one interface, one impl, one caller" — and named
+the extraction trigger itself: "If T4/B1/SMS follow-ups add more senders, extracting a package then is
+cheap." The condition is met: six emission sites, a second decrypt site, and a worker. ADR-030 widens
+the interface and adds the worker and **never mentions placement**, so `TKT-099:51` survives on
+reasoning that no longer holds, and the build ticket inherits a re-litigation it should not have.
+(For contrast: the ADR's reversal of `TKT-099:52` **is** justified by evidence and I confirm it —
+see item 10 above. The silence is the defect, not the reversal.)
+
+**B8 — D7's transport "delivery guarantees" are incomplete in the one parameter that matters most.**
+D7 itemises five `AUDIT` parameters as wrong for a notice (`:305-309`) and then, at `:315`, states the
+new stream's guarantees without naming **replicas**. `stream.go:37` is `Replicas: 1, // single replica
+for dev; 3 for prod`. A notice queue whose prod replica count is unstated has not had its
+durability decided, and this is the parameter that decides whether a notice survives a node loss —
+a strictly bigger question than the 2-minute dedup window the ADR does address.
+
+**B9 — the worker's runtime is unnamed, and every item D7 hands to `devops-lead` is scoped on it.**
+D7 creates a stream, a subject root, a publisher, and a durable consumer; D11 asserts "the
+notification worker" exists; nothing says **where it runs**. The repo's only precedent is a separate
+cobra binary — `apps/core/cmd/audit-relay/main.go:26` (`main`), `:76` (`runRelay`), `:99`
+(`EnsureStream`) — against a `cmd/core/serve.go` that is 12 lines of `server.Run`. A new subject root
+means new ACLs, new dashboards, new retention, and a deployment unit; the ADR names the consequences
+(`:518`) without naming the process.
+
+#### Non-blocking observations
+
+**N1 — citation failure.** `cmd/core/serve.go`, cited three times in this ADR (`:60`, `:206`, `:434`)
+and three times in `TKT-229` (`:119`, `:231`, `:240`), **does not resolve**. There is no `cmd/`
+directory at the repository root; the file is `apps/core/cmd/core/serve.go` (and it is 12 lines, so
+the *claim* is true). The citation carries no `:line`, which is why the mechanical sweep reported at
+`TKT-229:362-370` — which tested "resolves to existing files with the cited line in range" — missed
+it. This is on D11's headline meta-fact, and it is the same defect class AC7 exists to catch, so it is
+recorded rather than quietly fixed. `TKT-229:370` should say the sweep tested `path:line` forms only.
+
+**N2 — quote fidelity on the invariant the whole design rests on.** `ADR-030:144` and `:148` render
+`apps/core/internal/journey/service.go:129-130` in quotation marks as "decrypt only at the SMTP
+boundary, never cache or log". The source reads "resolves ciphertext through the L3 `pii-email`
+Transit key at the SMTP boundary only. Plaintext is never cached or logged." — the word *decrypt* is on
+`:128`, not on either cited line. The sense is faithful; the quotation is not. Since D3's entire
+argument is that this sentence defines the boundary, it should be verbatim or marked a paraphrase.
+
+**N3 — D4's reconciliation query and the missing index.** The query is well-founded (confirmed above),
+but it runs **per tenant** inside a tenant-scoped transaction, so its cost is "per tenant per tick",
+not one global scan, and it inherits B3's unmaterialized-schema failure. The ADR already records the
+missing `bookings` index as a cost (`ADR-028` D8's residual; `models/tenant.go:89-108` declares no
+index on `Booking`), and I confirm the residual is real. Worth stating the per-tenant shape, because
+"the query is bounded by the tenant's own CONFIRMED bookings" reads like a reassurance about a single
+statement rather than about N schemas.
+
+**N4 — one ambiguous phrase, and it is the only place `TKT-188b`/`188c`/`188d` or
+`booking/timer_test.go` could be affected.** D5's reconciling table (`:247`) says the saga posture is
+"**Adopted as the shape, extended.**", while D5's ruling table (`:236`) and D7 (`:317`) both say
+`EventPending` is **upheld** as the crash-window detector. `EventPending` is an exported field on the
+API-facing `TransitionOutcome` (`booking/service.go:569`, documented `:548-550`), carried through the
+Temporal activity results (`booking/workflow.go:190,509,578`), and pinned by five references in
+`saga_test.go`. My reading is that no contract change is intended and none is needed — but one
+sentence saying "the saga's `EventPending` contract is unchanged" removes the ambiguity, and until it
+exists a builder could read "extended" as licence to reshape a field that five ticket scopes depend on.
+
+#### What is missing that a backend lead must catch — answer to the standing question
+
+Beyond B1–B9: **backpressure and queue bounds are unbounded** (D5 says "bounded retry" without
+naming a bound, a queue depth, or a per-tenant rate; D7 sets no `MaxMsgs`/`MaxAge` numbers and hands
+them to `devops-lead` as configuration — acceptable only if the *retry horizon* they must exceed is
+stated somewhere, and it is not). **Rate limiting is absent entirely**, which matters more than usual
+here: a per-tenant notice volume is tenant-controlled input, and the repo already has a rate-limit
+architecture (`ADR-028`) with a `Counter` port and a documented `key_grammar`, so a notice fan-out that
+can be driven by tenant write volume belongs in that vocabulary rather than outside it. **Idempotency**
+is answered by D1's identity, which B2 shows needs rewriting, so it is not yet settled. And the
+**existing call site** at `journey/service.go:767` is affected by the widening in a way the ADR does
+not spell out: it is the invitation path, whose documented constraint D5 itself keeps ("no idempotency
+outcome is stored yet", `journey/service.go:739-743`), so widening the port forces a decision about
+whether the invitation send keeps the best-effort posture while the booking path does not. That is one
+interface with two failure contracts, and the ADR should say which one the port expresses.
+
+#### Per-ticket determination — `TKT-144` and `TKT-151` (owner: `backend-lead`)
+
+Recorded here because AC6 forbids this slice editing either file, and because the determination is
+mine to make rather than the author's. **Both are RE-CUT. Neither is superseded.**
+
+| Ticket | Determination | Why, and what the re-cut must carry |
+| --- | --- | --- |
+| **`TKT-144-booking-notification-channel.md`** | **SURVIVES IN SUBSTANCE — re-cut required.** Not superseded, not re-scoped. | Its five in-scope bullets — transport pin (`:28`), template allowlist (`:29`), per-tenant sender identity (`:30`), fail-closed semantics (`:31`), unlinkability (`:32`) — are **all adopted unchanged** into D5/D6 and remain correct, and its `:48` fail-open rejection is adopted as D5's governing asymmetry. What does not survive is its build surface: `:28` scopes the ticket to "the one sanctioned sender implementation behind the TKT-099 interface", and both the interface (B5) and the implementation (B4) are invalidated by this ADR. The re-cut must: depend on ADR-030; restate both ACs against D5/D6 (`:52` is a specification AC that is now answerable, `:53` is a pointer AC that must name the *widened* port and the kill switch); add the D3 `CSPRNG_PII_NOTIFY_DECRYPT_ENABLED` precondition; move the transport-*implementation* clause wholly to `TKT-151` and replace it with the transport-*selection* decision the ADR scoped out (B4); and add the two fields the ticket currently lacks — `- **Priority:**` and `- **Agents (lifecycle):**` — which `AGENTS.md` requires and which, being absent, would put `TKT-144` into the doc-integrity gate's REGRESSION class the moment it entered the gated window. |
+| **`TKT-151-notification-transport-build.md`** | **SURVIVES IN SUBSTANCE — re-cut required, and it is currently UNBUILDABLE from ADR-030 alone.** Not superseded. | Its goal (`:13`) and its four scope bullets (`:22-25`) are the right build; none is wrong. But every one of its four ACs (`:44-47`) is an implementation AC against a sender that does not exist (B4) and a port shape the ADR has not fixed (B5), so none can be discharged as written. The re-cut must: add the transport decision as an explicit named precondition or dependency (B4); take the widened-port shape and the resolver extraction as its first slice (B5, B6); take the `EmailSender` placement ruling rather than inheriting `TKT-099:51`'s expired condition (B7); restate D5's terminal vocabulary and D9's counters as its own ACs; and **replace its `:44` AC** — "Exactly one send path; grep shows no second SMTP site for booking mail" is already trivially true today (no SMTP site exists anywhere) and stays trivially true after the build, because B4's adoption *creates* the first one. The mechanical check that has real content is the ADR's own: "exactly one **decrypt** site", enumerated and failing on a third (`ADR-030:483,516`). That is the AC worth having. |
+| `TKT-155d-notifications-e2e.md` (not mine — recorded for completeness) | **No re-cut required by this ADR.** | The ADR's disposition is accurate: `:26`/`:51` are satisfied by D2's per-channel contract, and read/unread plus live-region stay unimplementable until Q2 is ruled, with no realtime-plane dependency (`TKT-155d:61`'s live region is an a11y affordance, and `chat-messaging.md:181` — which I re-read and which says "No push. A chat client would poll." — already records the repo's own position). I concur with the handoff to `frontend-dev` + `product`. |
+
+#### Path to ACCEPT
+
+B1, B2, B3, B5 and B4 are ADR-text items and must be addressed in this ADR. B6, B7, B8 and B9 are
+one-sentence additions each. N1–N4 are corrections or clarifications. When the architect has folded
+those in and resubmitted, I will re-review the folded text and return plain `ACCEPT` — nothing here
+requires a change of direction on any ruling, and none of D2, D6, D8 or D10 is touched.
+
+## Review verdicts
+
+### security — 2026-10-06 — CHANGES-REQUESTED
+
+Verdict recorded under `docs/adr/README.md:10` (this ADR's `security` tag). The date is the
+verbatim local system clock at the moment of writing (`2026-10-06T00:11+08:00`), not backdated
+to the authoring date, so the verdict is not misfiled against the ADR's own `Date`.
+
+**Unconditional, per the brief.** Nothing here is conditional on a further judgement call: each
+item below is either a factual error against the landed tree or a rule the ADR states but does
+not finish stating. Nine changes, enumerated. None of them requires overturning a ruling's
+*direction*; several require correcting a ruling's *stated basis*.
+
+---
+
+#### The D3 invert-branch ruling: PERMITTED — the ruling does NOT invert
+
+The architect recorded the branch to take ([D3's "For `security`'s review
+specifically"](#d3--recipient-resolution-and-the-second-pii-decrypt-boundary-q1)) and asked for
+it to be ruled explicitly rather than hedged. **I rule the branch PERMITTED. A notification worker
+may resolve and decrypt a recipient. Q2 is not forced to in-app-only, and email is not deferred
+with it.** The reason is that the branch's premise — "the discipline this repo enforces by
+convention rather than by type system" — does not describe this repository accurately, and I
+checked rather than assumed it.
+
+**The type system cannot do it.** Go has no linear types, no capability types, and no taint
+propagation. A `string` is a `string`: `fmt.Errorf("…%s…%w", pt, err)`, `log.Printf`, a struct
+field, and a `map` value are all ordinary code. I proved this rather than asserting it — a probe
+carrying a decrypted address through a wrapped error, a log line, and a package-level retention
+map compiles clean, runs, and prints the plaintext, and `go vet ./...` exits **0** on it. `gofmt`
+flags only whitespace. There is also **no `.golangci.yml`/`.yaml` anywhere in this repo** (checked
+the repo root), so no `forbidigo`-class identifier ban is available either, and `go vet` has no
+analyzer for "this string is sensitive". On the raw toolchain, the branch's premise is true.
+
+**But this repo does not enforce comparable invariants by convention.** It buys construction, and
+it has bought it three times, in exactly the shape at issue:
+
+| Precedent | What it forbids | How it fails the build | In the branch's sense? |
+| --- | --- | --- | --- |
+| `apps/signal/src/lib.rs:18` `#![cfg_attr(not(test), forbid(unsafe_code))]` (TKT-215) | any `unsafe` in production | a **compile error**; TKT-215 AC5 proves it fires, AC6 proves it does not break the test path | construction |
+| `apps/core/internal/models/models_test.go:69-71` `TestTenantTableHasNoTenantIDColumn` | a field named `TenantID` on any `TenantModels()` member | a **build-failing `reflect` structural test** | construction |
+| `apps/core/internal/models/anchor_test.go:109` `TestPublicUsersAnchorColumnsFrozen` | any column on `public.users` outside the frozen 5-column allowlist (`:37-43`) | a **build-failing column-set guard** — *plus* `TestAnchorGuardFlagsAccretion` (`:129-137`), which is the guard's **own blindness/mutation check**: it asserts the guard must flag a scratch shape carrying `sub`, and fails if it does not | construction |
+
+So the repo's established standard for a PII-adjacent invariant is neither the type system nor
+bare convention: it is **a build-failing mechanical guard, accompanied by a mutation test proving
+the guard is not blind.** `anchor_test.go:129-137` is the most precise statement of that standard
+anywhere in this corpus, and TKT-214/TKT-215's own framing is the reason it exists — "zero
+production `unsafe` is currently a **fact about today's tree**, not a **guarantee about tomorrow's
+commits**, and nothing in the build stops the next commit from adding one."
+
+**The one precedent that is genuinely convention-only, and why it does not transfer.** The
+`audit_seam.go:22-42` "deliberately does not import `internal/audit`" property is *not* enforced by
+anything: there is no lint, no import-boundary test, and `booking`'s own **test** files import it
+freely (`apps/core/internal/booking/seam_matrix_test.go:9`, `audit_sink_test.go:9`). It is a
+reasoned comment honoured by review. That is an acceptable standard for a **layering** preference
+with no data-exposure consequence. It is not an acceptable standard for **non-retention of
+plaintext**, which is what D3 asserts. The repo's own precedent distinguishes these two: the P4
+band's "structural gate" was spent on the crypto/auth crate, not on a port comment.
+
+**Therefore: permitted, on the strength of the build-failing-guard idiom — which D3 currently does
+not invoke.** `Consequences` names "a test that enumerates every decrypt site and fails if a third
+appears", which is the right shape, but it names a *declaration* and never a *blindness proof*.
+Under the repo's own `anchor_test.go:129-137` standard that is one step short. Changes **1** and
+**2** below close it.
+
+**What this ruling does not settle.** Permission for the worker to decrypt is not a finding that
+D3's stated mechanism is correct. Two of the nine changes below say D3's mechanism is *incomplete*
+and its *stated premise is false against the accepted schema*. Those are defects in the ruling's
+construction, not in its direction, and they are why this verdict is CHANGES-REQUESTED rather than
+ACCEPT. **The branch does not fire; nothing here asks for in-app-only.**
+
+---
+
+#### What I checked and confirmed
+
+**D3 — the boundary reasoning is sound and I uphold the "one boundary" framing.** I read the
+invariant at `apps/core/internal/journey/service.go:129-130` and its surrounding fail-closed
+reasoning at `docs/architecture/prod-hardening-full-stack.md:271-273`, and the architect's reading
+of them is correct: both recorded rejections (`skip`, `inv.Email` fallback) are about **retention
+and false success**, not component count. `skip` "masks a real operational gap (backfill not
+complete) behind a false success", and `inv.Email` "retains plaintext retention site" — both are
+dataflow-shape objections, which is exactly the test D3 states at
+[lines 150](#d3--recipient-resolution-and-the-second-pii-decrypt-boundary-q1). The framing is a
+genuine refinement of the invariant, not a redefinition that makes the count look right while the
+risk moves elsewhere. **Where the plaintext actually goes in this design:** the resolver returns
+`(TenantScope, subject-ref)`; the one decrypt owner reads the ciphertext and hands plaintext
+straight to the transport; live range is one call; no struct field, no log line, no metric label,
+no durable row, no bus field. I traced that path end to end against `BookingEvent`
+(`saga.go:531-551`, which indeed carries no PII), D7's bus field list (`:313`), and D6's log/trace
+hygiene (`:285`), and I found no plaintext *retention* site in the design. The exposure is not
+retention — it is **transit across the port boundary**, which is change **2**.
+
+**D5 — "fail-closed at the notice, fail-open at the domain" is correct and I uphold the split.**
+`apps/core/internal/booking/saga.go:1189-1199` verifies as cited: `emit` alerts
+`event-sink-unavailable`/`event-sink-failed` and returns `EventPending` while the expiry still
+completes, and the port contract at `saga.go:556-560` does say "a slot must not be held because a
+notification bus is down". Rejecting `SilentEmailSender` (`apps/core/internal/journey/email.go:83`
+returns `nil` unconditionally; `:92` selects it under the prod profile unless
+`CSPRNG_EMAIL_NOOP_FORCE=1`) is the strongest single argument in the section and it is factually
+airtight — I confirmed both lines and the `isProdProfile()` gate at `:88-96`.
+
+**D5 — rejecting `journey/service.go:768-770` is correct, and TKT-099's constraint is real.**
+`service.go:736-743` states the reason verbatim ("no idempotency outcome is stored yet … failing
+here would push the client to retry into a duplicate row"), and it is genuinely specific to the
+invitation flow. Keeping it for invitations only and refusing to generalise it is right.
+
+**D5 — the mis-delivery classes are correctly terminal.** Cross-tenant resolution and template
+resolution failure are deterministic, and retrying them converts one alert into an unbounded one
+while widening exposure. `TKT-144:48`'s asymmetry ("A dropped reminder is recoverable and visible;
+a wrongly-sent cross-tenant notice is a disclosure incident") verifies at that line verbatim and
+governs correctly. **Confirmed: `ciphertext-null` is not in this terminal list**, which is
+change **3**.
+
+**D8 — schema-scoped is the right ruling, and I uphold it.** `apps/core/internal/models/doc.go:5-9`
+states the rule as cited, `models/tenant.go:244-249` composes `tenant_{tid}` as the single source
+of truth, and `models_test.go:69-71` enforces it as a build failure. `000025:15-16` does say "no
+RLS policies (the schema IS the boundary per architecture.md:93 and ADR-004:26)", and
+`000011_rls_enforcement.up.sql:94-95` does show `public.invitations` as the retrofitted,
+column-scoped exception. The reasoning that a third strategy on a third table would triple the
+defect class is sound. The `000026:40-42` justification for a platform-global row (the tenant may
+not exist yet) genuinely does not transfer. **What D8 does not rule is the *actor*, not the
+table** — change **4**.
+
+**D10 — gating the promotional class only is defensible, and the re-grounding is adequate.**
+`tenancy-data.md:89` says exactly what the ADR quotes, including "NOT by opt-in";
+`rating-and-reviews.md:273` carries "stored by necessity and not by opt-in"; and
+`content-moderation.md:983` does say "Basis attaches to the **processing**, not the readability"
+with contract basis "Already settled and must not be reopened as a consent question" for accounts
+and bookings. Three tracked sources in the same register, and the ADR refuses to lean on the
+untracked one. I re-ran the disclosure myself: `git ls-files --error-unmatch
+docs/research/compliance-readiness.md` → "did not match any file(s) known to git", and
+`git ls-files docs/research/` returns only `session-durations.md` — **the disclosure is accurate**,
+and `ADR-001:206` does name the same file. **Re-grounding assessment: adequate, and better than
+adequate.** Dropping a load-bearing claim off non-committed state while keeping the *concern* live
+via "consent-ready" is the correct handling, and requiring tracking before ruling would have left
+a launch-blocking gate unruled for a bookkeeping reason. `content-moderation.md:576` does reject
+the per-tenant-flag version of default-on ("a per-tenant flag makes _'your recording is private'_
+a setting, and the claim unverifiable per tenant"), so that rejection transfers unchanged as
+claimed. **One real gap in D10, folded into change 3**: the ADR assumes `encrypted_email` is `NULL`
+until a backfill converges — the *invitation* case (`000014:48-52`). For a **notification** path
+whose recipient is an already-enrolled `tenant_{tid}.users` row there is no backfill and no
+convergence event at all, so the "delivery will converge" property it inherits does not exist on
+this path.
+
+**D6 — log and trace hygiene is correctly stated.** `docs/architecture/signup-fields.md:147`
+verifies as cited ("Plaintext PII, key bytes, wrapped DEKs, blind-index keys/values never appear in
+logs, metrics, traces, spans, or audit logs — `kid` + scope labels only"), and note that it also
+carries "Server decrypts email only at the SMTP socket for the specific recipient", which is the
+same invariant D3 upholds. Restating it for the rendering layer is right; a render is the most
+likely place for a substituted string to escape.
+
+**Recipient identity — `ADR-026:125` and `ADR-026:109` verify exactly as quoted.** `:125` says every
+`user_id` "is the **tenant-local `sub`** (opaque per-enrollment identifier), never a global user
+id or email", and `:109` says `{kref}` is random precisely so the kid "carries **no per-person
+correlator**". Both are the right anchors and D3's use of them is correct. **On unlinkability (item
+6 of my brief):** a per-tenant notice row keyed `(TenantScope, subject-ref)` creates **no
+correlator**, because `sub` is tenant-local by construction and never recycled (`ADR-017:49,69`,
+both verified as `RATIFIED`). The correlator risk is **not** in the notice row — it is in the
+resolver's transit through the platform-global anchor, which is change **1**.
+
+**R10 — correctly ruled, and I endorse the ruling.** `000026:49-50` does say "NO `accepted_at` /
+`accepted_by`: the row is DESTROYED at accept, so there is no consumed-state column to keep in
+sync" (verified), so a pre-identity notice genuinely has no anchor to de-duplicate or reconcile
+against, and requiring its own dispatch row is the honest outcome.
+
+**What I could not use as precedent.** The brief pointed at "the redactor in
+`apps/parser/src/crypto.rs`". `git show HEAD:apps/parser/src/crypto.rs` contains **no** redaction
+function — it is a primitive module (`aead_seal_inner`, `crypto_random_32`, `x25519_*`,
+`crypto_hkdf_sha_32`). The working-tree copy is dirty from another lane, so any verdict on its
+current content would be a verdict against uncommitted code. **The in-repo redaction precedent is
+`apps/core/internal/journey/email.go:5-19`** ("invite tokens are bearer credentials and must never
+print at info (or anywhere) in prod logs") — and it is an **env-gated switch**, not a forbidden
+shape, which is precisely why the `CSPRNG_EMAIL_NOOP_FORCE=1` escape hatch exists. Relevant to
+change **6**.
+
+---
+
+#### Changes requested
+
+**1. D3 rule 2's stated premise is false against the accepted schema: there is no
+`encrypted_email` inside the tenant scope, and no stored anchor↔tenant join exists by design.**
+This is the change that most affects the design, and it is not a matter of emphasis.
+
+D3 rule 2 says the decrypt owner "resolves `encrypted_email` *inside the tenant scope*"
+(`:159`). It cannot, for any enrolled identity, and the repo says so in three places:
+
+- `apps/core/migrations/000025_tenant_identity.up.sql:34-35` (SHAPE NOTES): "users.id UUID PK …
+  **NO email_lookup column (the anchor owns blind-index routing** — duplicating the tag per tenant
+  would persist a cross-tenant correlator; **no stored anchor↔tenant join exists by design**)". The
+  rendered DDL at `:77-83` confirms it: `tenant_template.users` is `id`, `display_name`,
+  `wrapped_crk`, `created_at`, `updated_at` — **no email column of any kind**.
+- `apps/core/internal/models/tenant_identity.go:113-121` — `TenantUser` matches that shape exactly;
+  `TenantIdent` (`:128-136`) keys on `Sub` and holds OPAQUE verifier bytes only.
+- `apps/core/internal/models/anchor_test.go:37-43,109-126` — `public.users` is pinned to a frozen
+  5-column set (`id`, `email_lookup`, `encrypted_email`, `created_at`, `updated_at`) by a
+  build-failing guard that fails on *any* accretion, with `sub` named as the canonical violation
+  (`:130,136`).
+
+`encrypted_email` for an enrolled identity lives **only** in the platform-global `public.users`
+anchor, reachable only by blind-index exact match on `email_lookup` — and an email address's blind
+index cannot be computed from a `sub`. So `(TenantScope, subject-ref)` has **no path to a
+ciphertext** under the current data model. D3's one-boundary construction rests on a resolution leg
+that the accepted schema deliberately does not permit, and D3/D8 never say that resolution must
+read a platform-global table. Three consequences the ADR must own:
+
+- **The "one boundary, inside the tenant scope" claim is currently wrong**, and D8's "the schema IS
+  the boundary" holds for *notice state* while the *resolution* leg necessarily steps outside it.
+- **`ADR-025:63` (§6 Shared anchor doctrine) records this exact read as a trust residual**: "B1/
+  operators with anchor access can map email→tenancies (trust assumption of the operator role)". A
+  notification worker that reads the anchor to mail is a **new holder of anchor access**, and the
+  discipline it must honour is "exact-match reads, no listing or enumeration surface". D3 must say
+  so and must say what stops the worker's anchor read from becoming an enumeration.
+- **The build cannot proceed as written** without either tripping the anchor accretion guard or
+  adding a schema element `000025:34-35` forbids by design. ADR-030 is the right place to name
+  that, because per `docs/architecture/migration-policy.md:9,24` the Bun-model → register →
+  `migrate diff` chain belongs to the build ticket and must not be pre-empted by surprise.
+
+State plainly which table the resolver reads, and if the answer is `public.users`, state the
+anchor-read control, the ADR-025 §6 residual it inherits, and the schema change (or refusal of
+one) that makes the leg possible. If the honest answer is "no MVP notification has a resolvable
+recipient until `tenant_{tid}.users` carries a sealed address, which ADR-025 §6's guard currently
+forbids", say that — it is a load-bearing admission and the build lane needs it.
+
+**2. D3 rule 2's mechanism is unimplementable as written, and the real leak vector is the port the
+ADR mandates widening.** Rule 2 says "one function owns the decrypt, and its return type is the
+transport, not a string" (`:159`). In Go that is not expressible: a function cannot both *return*
+a transport and *hand the plaintext to* it, and the plaintext has to be a `string` local for the
+body regardless. So the clause currently reads as a construction while being a comment. That is
+survivable **only** if it is restated in the repo's enforcement idiom, and the vector it misses is
+the one the ADR itself mandates:
+
+- `apps/core/internal/journey/email.go:53-54` — `Send(ctx context.Context, to, subject, body
+  string) error`. Four positional `string`s, one of which is the plaintext address, crossing a
+  **port** boundary into an implementation the package does not own.
+- `apps/core/internal/journey/email.go:71-75` — the existing `NoopEmailSender.Send` does
+  `fmt.Fprintf(out, "[invite-email debug] to=%s subject=%q\n%s\n", to, subject, body)`. The
+  shipped implementor **prints the address to stdout**.
+- `apps/core/internal/journey/service.go:126` — `DecryptEmail func(ctx context.Context, ciphertext
+  string) (string, error)`. The repo's only decrypt seam is an injectable **string-returning**
+  function, and the test fake at `service_test.go:46` matches it. Any testable notification worker
+  inherits the same shape, and a string-returning seam is precisely what rule 2 forbids.
+
+Restate rule 2 as the construction it can actually be, in the shape `anchor_test.go:129-137` sets:
+**(a)** a build-failing guard enumerating every decrypt site and failing on a third — already
+promised at `:483`, keep it; **(b)** a guard on the *shape* of the delivery path (no exported
+function whose signature accepts or returns a plaintext address as a `string` outside the one
+decrypt owner); and **(c)** a **blindness/mutation check on the guard itself**, proving it rejects
+a synthetic violation, per TKT-215 AC5 and `anchor_test.go:129-137`. Without (c) the guard is a
+declaration, which is the exact failure TKT-214 called "a green signal with no signal in it". Note
+too that the widened `EmailSender` is the load-bearing choke point, so the guard should cover the
+port, not only the helper.
+
+**3. D5 leaves two of D3's three closed reason codes unclassified, and D4's reconciliation cannot
+rescue either.** D3 rule 3 names `decrypt-failed`, `ciphertext-null`, `recipient-absent` (`:160`).
+D5's `SUPPRESSED` list covers "consent withdrawn (D10), recipient absent, or the kill switch off"
+(`:239`); D5's terminal list covers exactly two classes, cross-tenant resolution and template
+resolution failure (`:255-256`); D5's retryable list is "transient transport failures" (`:258`).
+`recipient-absent` is ruled. **`ciphertext-null` and `decrypt-failed` fall through all three.**
+
+The `ciphertext-null` gap is the sharp one, and it answers my brief's question directly: **it is
+terminal in effect by accident, and terminal-in-effect guarantees permanent loss.** D4's
+reconciliation query is *"CONFIRMED bookings with a due tier and **no dispatch row** for
+`(booking, template)`"* (`:213`). A `ciphertext-null` attempt **writes a dispatch row**, so the pair
+is now marked dispatched and reconciliation will never re-derive it. The landed invite path keeps
+its convergence property for a different reason — `service.go:757-759`: "The invitation row
+remains the source of truth; delivery will converge once the backfill completes." That works
+because the **domain row** is re-read, not because a dispatch row exists. ADR-030 has no stated
+re-derivation trigger for a row that exists but never delivered, so on the notification path the
+loss is permanent until an operator replays from `FAILED_TERMINAL` by hand.
+
+Assign every closed reason code to exactly one of terminal / retryable / `SUPPRESSED`, and state
+**which of them D4's reconciliation can and cannot recover**. If the answer is "none of them",
+say that and name the replay path as the only recovery, because "late, never absent" (`:215`) is
+currently claimed for a class of failure it does not cover. `decrypt-failed` should be
+**retryable with a bounded bound** — OpenBao seal/unseal and transit rate limits are transient in
+the way the mail transport is not — and then `FAILED_TERMINAL`.
+
+**4. D8 rules the isolation of notice *state* but never the isolation of the *actor* that reads it
+across tenants, and D4 mandates an actor that must.** D4's reconciliation query (`:213`) has no
+`TenantScope` from the bus — it is a **cross-tenant sweep**, and D4 makes it the correctness
+mechanism. D8 puts the state in `tenant_{tid}` with no `tenant_id` column. Those two rulings in
+combination create a question the ADR does not answer: *what enforces that the worker's sweep
+reads each tenant's schema in that tenant's turn?*
+
+`apps/core/internal/db/doc.go:20-31` is the file to read here, and it is honest about its own
+limit: `WithSearchPath(ctx, schema, fn)` sets `search_path` from a **caller-supplied schema
+string**, and its structural property is that "every query in the tx" resolves under "the chosen
+schema" — i.e. **the schema the caller named**, not the tenant the caller is authorised for.
+Injection is not a concern (`models.ValidateTenantID` and `booking/bun_store.go:305` both constrain
+the identifier before interpolation), but authorisation-by-named-schema is exactly the shape a
+sweep exercises. There is also **no enumeration mechanism in the repo** for "list every tenant
+schema" — I searched; none exists. So D8 + D4 imply a new, security-relevant capability (a
+component that can address any tenant schema on demand) that no section names, bounds, or assigns.
+
+Add to D8 a rule for the **sweeping actor**: what enumerates tenants, from which table, whether
+the worker holds a role that can `SET search_path` to every tenant schema (which makes its
+credential a cross-tenant read capability), and the invariant that a sweep issues one
+`WithSearchPath` per tenant with the tenant derived from the same row it is about to read. Name the
+owner (`backend-lead` with `database-lead`), consistent with D7's treatment of the
+`BookingEvent`-outbox window.
+
+**5. D2's SMS deferral cites a category error, and SMS promotion would double the boundary.** The
+SMS row's Basis is `docs/architecture/mfa.md:49-50` — "No TOTP, no email OTP, no SMS, no push
+approval" (verified at `:50-51`). That text sits under the heading "## 1. Factor class: asymmetric
+only" and is a statement about **second factors**. It says nothing about SMS as a *notification
+channel*, so it cannot be the basis for deferring one. The on-point, tracked, in-domain source is
+`apps/core/internal/journey/email.go:24`, whose package header lists "SMS channel" among the
+explicit follow-ups — use that.
+
+More consequentially: D2 claims the rulings are "stable under either answer" and that all are
+"stated per-channel rather than for a single channel" (`:129`). That property is claimed for Q2
+(in-app) and is true. **It does not hold for SMS.** A promoted SMS channel needs a *different PII
+class*: a phone number is a separate L3 key (`pii-phone`, not `pii-email`), a separate retention
+profile, a separate consent surface, a separate carrier-telemetry exposure — and therefore a
+**second kill switch**, since D3's blast-radius argument for refusing to inherit
+`CSPRNG_PII_SMTP_DECRYPT_ENABLED` applies with even greater force to a second channel on a second
+key. Say so in D2's SMS row, or "stable under either answer" reads as covering SMS when it does
+not.
+
+**6. D3's kill-switch argument is right about blast radius and incomplete about fail-closed-ness.**
+The blast-radius reasoning is sound and I uphold it: fusing a PII-incident rollback to a
+mail-outage rollback onto one bit means neither can be pulled alone. Two corrections.
+
+First, **"default off under the prod profile" means the MVP notification channel ships dark.**
+Read literally with D5's `SUPPRESSED` semantics, every prod notice is `SUPPRESSED` until someone
+flips the bit. That is materially better than `email.go:83,92` — the ADR is right that counting it
+and alerting on it is what separates the two — but the operational consequence is nowhere stated
+in those terms, and the reading a reader will assume ("safe default, flip on at launch") is
+precisely the silent-success trap the ADR criticises three lines earlier. State the day-one
+consequence plainly: the channel is inert in prod on launch, and
+`notification_suppressed_total{kill-switch-off}` is the **only** evidence that it is.
+
+Second, **"default off under the prod profile" implies default *on* elsewhere — which makes the
+production posture the untested posture.** That inverts TKT-215 AC6's exact lesson ("proven NOT to
+be silently broken"): the branch whose fail-closed path matters most is the branch CI does not
+exercise. `email.go:8-9` records the precedent as "Default-on in dev", which is fine for a
+print-to-console noop and wrong for a PII decrypt gate. Require that the build's tests cover the
+**switch-off** path explicitly, and forbid a `CSPRNG_PII_NOTIFY_DECRYPT_ENABLED_FORCE`-style
+override: `CSPRNG_EMAIL_NOOP_FORCE=1` (`email.go:12-14,92`) exists precisely because a redaction
+switch that can be overridden in prod is not a control, and this switch guards PII.
+
+**7. D2/D6: the durable fact map is an unbounded, unconstrained retention surface, and D6 rule 3
+bans the thing it then ships.** D1 makes the Intent layer `(tenant, recipient-anchor, channel,
+template_id, fact-map)` and **durable** (`:82`), and D7 puts the fact map **on the bus** (`:282`,
+`:313`). But D6 rule 3 justifies the bus ban as "`docs/architecture/architecture.md:130` — 'NATS
+carries events and signals, not domain data' — and a rendered body **is domain data that carries a
+person's booking facts**", then permits the fact map across the same bus. A fact map is the same
+facts, unrendered; the distinction is real (it is a closed per-template schema, D6 rule 1) but it
+is not made, so the rule currently contradicts itself. Add: the fact schema is **closed and
+enumerated per template with an explicit no-PII field rule**; the durable Intent row carries a
+**stated retention bound** (no retention value for notice bodies is stated anywhere in D1, D5, D7
+or D9); and D7's bus field list is reconciled with D6 rule 3's own reasoning.
+
+**8. D9: `reason` on a `kid`-labelled counter is a per-tenant enumeration oracle, and the ADR does
+not say who can read it.** D9 puts `notification_failure_total{channel, reason}` on `kid` + scope
+labels (`:366`, `:385`) — i.e. **per tenant**. With D3's three closed codes, a tenant admin or
+tenant-scoped dashboard that can read a `reason` breakdown learns, for a named subject, whether
+their address is *absent*, *un-encrypted*, or *failing to decrypt*. That is an enumeration oracle
+over the shape of a person's identity row, built out of a control the ADR introduced for the
+opposite purpose. The same question applies to alert routing: D5 wants terminal-class alerting and
+D9 wants a non-zero reconcile gap alerted, and neither says whether any of that is tenant-visible.
+State the visibility rule explicitly: terminal-class and reconcile-gap signals are
+**operator-only**, and any tenant-visible counter aggregates `reason` to a closed,
+non-distinguishing set. `notification_pending_gauge{channel}` per tenant is fine and should be said
+to be fine, so the rule is not over-applied.
+
+**9. Three citations do not say what the ADR claims, all the same off-by-one class the `stream.go`
+sweep already fixed.** (Reported in full under the citation audit below; correcting them is
+mechanical and carries no design consequence, but the corpus's line-anchored citation convention is
+load-bearing across 20+ files, so the corrections belong in the resubmission.)
+
+---
+
+#### Citation audit
+
+I spot-checked the load-bearing `path:line` claims against the working tree rather than against
+the ADR's own quotations. **Everything material resolved.** Verified correct, in the sections I
+governed: `journey/service.go:126`, `:129-130`, `:736-743`, `:757-760`, `:767-768`;
+`journey/email.go:5-19`, `:8-9`, `:12-14`, `:24`, `:53-54`, `:71-75`, `:83`, `:88-96`, `:92`;
+`booking/saga.go:522-551`, `:553-563`, `:556-560`, `:1189-1199`;
+`booking/audit_seam.go:22-42`, `:66-77`; `booking/cancel.go:283-298`; `booking/bun_store.go:305`;
+`booking/seam_matrix_test.go:9`; `booking/audit_sink_test.go:9`; `models/doc.go:5-9`;
+`models/tenant.go:244-249`, `:59-75`; `models_test.go:69-71`; `models/anchor_test.go:37-43`,
+`:109-126`, `:129-137`; `models/tenant_identity.go:113-121`, `:128-136`, `:166`;
+`db/doc.go:1-31`; migrations `000003:273-277`, `000011:94-95`, `000013:1-21`, `000014:48-52`,
+`000025:15-16`/`:34-35`/`:77-83`/`:117`, `000026:40-50`; `audit/relay/stream.go:11`/`:15`/`:23-38`/
+`:24-26,32`/`:33,35`/`:36`/`:41-43`; `audit/relay/nats.go:95,102`; `tenancy-data.md:89`;
+`signup-fields.md:147`; `prod-hardening-full-stack.md:271-273`/`:361-362`;
+`rating-and-reviews.md:273`; `content-moderation.md:576`/`:983`; `architecture.md:130`;
+`chat-messaging.md:181`; `mfa.md:49-51`; `migration-policy.md:9,24`; `adr/README.md:10`/`:13`/`:15`/
+`:42`; `ADR-001:18`/`:20`/`:24`/`:206`; `ADR-002:18`/`:22`/`:26`/`:30`; `ADR-007:405`/`:407`/`:428`/
+`:812`/`:813`/`:825`; `ADR-017:49`/`:64`/`:69`; `ADR-024:1`/`:15`; `ADR-025:51`/`:63`/`:69`;
+`ADR-026:109`/`:125`; `apps/signal/src/lib.rs:18`; `apps/signal/Cargo.toml:36`; `TKT-144:28-31`/
+`:34`/`:48`; `TKT-151:21-25`/`:27`; `TKT-155d:26`/`:33`/`:51`/`:61`/`:74`; `TKT-188:40`;
+`TKT-188b:93`. The `stream.go` citations are all correct post-fix, and the
+`git ls-files` disclosure for `docs/research/compliance-readiness.md` reproduces exactly as
+documented.
+
+Three do not resolve to the claim (**change 9**):
+
+| Cited | What is actually there | Correction |
+| --- | --- | --- |
+| `docs/adr/README.md:52,54` — "the append-only amendment precedent for ADR-007 and ADR-023" (`:668`) | `:52` is "Note (ADR-002 file): present as `ADR-002-temporal-workflows.md`; no missing-file gap" — a *different* note entirely. `:54` is a **blank line**. | `docs/adr/README.md:53,55` — `:53` is the ADR-028→ADR-023 note, `:55` the ADR-007 note. |
+| `docs/adr/ADR-001-…:133,167` — "no plaintext/AAD PII in envelope headers" (`:622`) | `:133` and `:167` both read "unwrap failures are generic (no oracle)". The envelope-header clause is the **next** line. | `ADR-001-…:134,168`. (I verified both clauses exist and read as claimed, so this is an off-by-one, not a misattribution — the same class as the four already fixed in `stream.go`.) |
+| `docs/architecture/mfa.md:49-50` — "No TOTP, no email OTP, no SMS, no push approval" (`:111`, `:658`) | `:49` is a blank line; the quoted text is at `:50-51`. | `docs/architecture/mfa.md:50-51`. |
+
+Two further imprecision notes, offered as notes rather than as required changes:
+`ADR-001:20` supports "session metadata is explicitly not E2EE" (the "E2EE does **not** cover"
+heading is at `:18`, the item at `:20`) but the companion clause "the server sees it" lands at
+`:24`, so `:18,20,24` would be exact; and `mfa.md:49-50` appears in **two** places in the ADR
+(`:111`, `:658`) while the ticket's decision log uses `49-50` in a third — worth one sweep rather
+than three separate fixes.
+
+---
+
+#### Residual risk if every change above is accepted as written
+
+Recorded so "reviewed" is not later read as "reviewed clean":
+
+- **The notification worker becomes a holder of platform-global anchor access** (change 1). Under
+  `ADR-025:63` that sits inside the existing operator-trust residual — "unlinkability binds product
+  surfaces and the holder's own observability" — so it is **not** a new unlinkability breach. It
+  is a new holder of a capability nobody has named, and the accept-or-record decision belongs in
+  the ADR rather than in a build ticket.
+- **D3's non-retention property, once implemented, rests on a guard rather than on a type.** That
+  is the repo's normal state for every PII invariant it has, and change 2 brings it to the repo's
+  own proven standard — but "guarded, not type-enforced" is the honest description and belongs in
+  D3's text rather than left to be inferred.
+- **D9's reconcile-gap counter remains query-side** — the ADR says so itself (`:375`) and I agree
+  the mitigation is right. Noted only so it is not lost: the break it reports is downstream of the
+  break, and change 3 removes a class of failure from its coverage by recording that a
+  `ciphertext-null` never re-derives.
