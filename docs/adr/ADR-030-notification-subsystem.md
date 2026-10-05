@@ -2106,3 +2106,299 @@ locators found wrong (F4).** `git diff --stat` **and** `git status --porcelain` 
 `TKT-144-booking-notification-channel.md` and `TKT-151-notification-transport-build.md` → **both
 empty**: neither ticket was edited. No Go source, no migration, no `docs/architecture/` file, and
 no status line was modified by this review.
+
+### security — round 2 — 2026-10-06 — CHANGES-REQUESTED
+
+- **Reviewer:** `security`, second round, on the folded text. Same remit as round 1: the ADR's
+  `security` tag and the routing rule at `docs/adr/README.md:10`. Not the author
+  (`- **Author:** architect`).
+- **Stamp:** `2026-10-06T01:03:23+08:00`, the exact system clock at the moment of writing
+  (`date -Iseconds`).
+- **Verdict:** **`security: CHANGES-REQUESTED`** — **unconditional**. **The D3 invert-branch stays
+  PERMITTED and does not fire**; Q2 is not forced to in-app-only; no ruling's *direction* is
+  overturned by anything below. Eight numbered items, six of them one-or-two-sentence text
+  changes. I am not folding these to satisfy a box: `ACCEPT` must be unconditional to be worth
+  anything, and three of these are defects in the text written *in response to* my round-1
+  findings, which is exactly where a second pass earns its keep.
+- **Scope of verification (round 2, re-derived from source, not from the ADR's prose):**
+  `apps/core/internal/models/{anchor_test.go,membership.go,tenant_identity.go,opaque_record.go,public.go,tenant.go,models_test.go}`,
+  `apps/core/internal/journey/{email.go,service.go}`, `apps/core/internal/db/{doc.go,setters.go,rls.go,db_test.go}`,
+  `apps/core/internal/openbao/{email_encrypt.go,blind_index.go,transit.go,kid.go,kek.go}`,
+  `apps/core/internal/authz/pii.go`, `apps/signal/src/lib.rs`,
+  `apps/core/migrations/{000003,000011,000014,000025,000026}_*.sql`, `apps/core/go.mod`,
+  `docs/adr/{README,ADR-001,ADR-017,ADR-025,ADR-026}*.md`,
+  `docs/architecture/{tenancy-data,crypto-layers,rating-and-reviews,content-moderation,prod-hardening-full-stack,signup-fields,mfa,migration-policy}.md`.
+  Evidence: `git ls-files --error-unmatch` run against all three allegedly-untracked sources.
+  **No file was modified by this review except this block and the ticket's decision log.** My
+  round-1 block at `:1382`–`:1829` and the architect's `## Response to review` at `:936`–`:991`
+  are byte-untouched.
+
+---
+
+#### The anchor_test.go correction: the architect is right and I was wrong
+
+**I concede this outright.** I verified all three legs of the correction independently before
+accepting it, and the correction is right on every one.
+
+| My round-1 phrasing | Verified reality | Who was right |
+| --- | --- | --- |
+| the tenant-scoped sealed column is blocked by a guard that "currently forbids" it | `anchor_test.go:37-43` `anchorAllowedColumns` is `{id, email_lookup, encrypted_email, created_at, updated_at}` — byte-for-byte the five Bun fields of `membership.go:95-99`, and `anchor_test.go:120` asserts `strings.Contains(table, "table:public.users")` before any column is compared. **The guard freezes `public.users` and nothing else.** | **architect** |
+| the anchor guard would trip on the Phase-B column | `000025_tenant_identity.up.sql:41-44` forbids **specifically `email_lookup`** on `tenant_template.users`, and its stated reason is the byte-identical-HMAC-tag correlator. It says nothing about a ciphertext. | **architect** |
+| the honest fix is blocked by accepted schema | `000025:121` is `encrypted_email BYTEA` on `tenant_template.invitations`, mirrored by `tenant_identity.go:173` (`EncryptedEmail []byte`). A tenant-scoped sealed address **is** already accepted schema. | **architect** |
+
+**What survives of my round-1 change 1 is the finding, not the mechanism.** The defect — *no MVP
+notification has a resolvable recipient today* — is real, and the architect adopted it as the
+ruling (`:168`, `:190`, `:944`). My error was naming `anchor_test.go` as the blocking guard; the
+guard that forbids the adjacent column forbids a different column for a different reason. **The
+correction makes the fix cheaper, not larger**, and I say so: Phase B is one additive nullable
+column on one tenant-scoped table plus one model field, not an ADR amendment to the anchor
+doctrine. I also verified the architect's second correction — `backend-lead`'s join chain — and it
+holds: `tenant_identity.go:77-86` calls the global `sub` "the shape forbidden here", and
+`opaque_record.go:57` records the demotion ("serves operator/B1 verifiers only; C-side reads
+`tenant_{id}.ident`"). That correction is not mine and I concur with it on the same evidence.
+
+---
+
+#### Rulings on the questions this round put to me
+
+**"Is ship dark the right answer, or a comfortable way to avoid the hard decision?" — Ship dark is
+right, and here is why it is not avoidance.** The test is whether the *alternative* was available
+on the merits. It was not, and this is not a close call:
+
+1. The alternative routes on `email_lookup` exact match, and **an address's blind index cannot be
+   computed from a `sub`.** I verified this rather than accepting it: `blind_index.go:164`
+   `BlindIndexEmailLookup(ctx, email)` → `computeHMAC(ctx, email)`; `:171`
+   `BlindIndexOpaqueSub(ctx, email, tenantID)` → `computeHMAC(ctx, email[":"+tenantID])`. **Every
+   function that can produce a tag relevant to the anchor takes the plaintext address as an
+   input.** The one that takes a `sub` is `BlindIndexBootstrapSub(ctx, sub)` at `:183`, and it
+   populates `bootstrap_sessions.sub_lookup` — a different column on a different table, with no
+   path to `public.users.email_lookup`. **The claim is airtight**, and it is airtight *because the
+   design forbids itself from carrying the address* — so unreachability is a consequence of the
+   P4 decision, not luck.
+2. Adopting it anyway would convert a **missing** capability into a **new named holder** of the
+   one `ADR-025:63` records as an operator-trust residual.
+3. A counted, alerted `SUPPRESSED` is strictly better than the anchor read on every axis that
+   matters: no new capability, no new correlator, no plaintext, and the non-delivery is a number
+   on a dashboard rather than a silent success — which is the precise defect of
+   `SilentEmailSender.Send` (`email.go:83` returns `nil`, selected under the prod profile at
+   `:92`), the posture the ADR rejects outright at `:375`.
+
+**But the completeness-theatre charge has one legitimate edge, and it is item 3 below.** "Ship
+dark" is only honest if the prohibition that keeps it dark is *mechanically* enforced. Today it is
+prose (`:202` says so), which means a phase transition can be faked by a builder who reads the
+anchor and gets a working send. **Ship-dark plus an unenforced prohibition is the one shape in
+which this decision degrades into theatre**, so I rule the prohibition must become a build-failing
+guard.
+
+**Must the anchor-read prohibition become a build-failing guard? — Yes. Ruled, with the ADR's own
+reasoning doing the work.** Three grounds, in order of weight:
+
+- **The ADR set the standard itself, three paragraphs earlier.** `:231` establishes that this repo
+  buys construction for PII-adjacent invariants — `lib.rs:18` (compile error), `models_test.go:69-71`
+  (build-failing `reflect` scan), `anchor_test.go:109` plus its blindness check at `:135-143` — and
+  names that standard the thing rule 2 "now takes". Rule 5 is the rule that makes the phase
+  transition unfakeable. A design that applies its own just-adopted standard to three shape guards
+  and not to the rule that governs *cross-tenant data access* has applied it selectively, and the
+  selective application is on the highest-consequence rule.
+- **The guard is trivially writable in the repo's own idiom — there is no interpretation to
+  supply.** `models_test.go:69-71` already scans every `TenantModels()` member by `reflect` and
+  fails the build; `anchor_test.go` already reflects a model and diffs it against an allowlist.
+  The rule-5 guard is the same shape over a different set: scan `internal/notify`'s models, SQL
+  string literals, and imports for `public.users`, `public.opaque_records`, `models.User`, and the
+  `authz` anchor readers. Every one of those names is already a build-failing tripwire in some
+  other test's idiom. **A guard that is easy to write and omitted is worse than one that is hard to
+  write and demanded**, because the omission reads as a decision.
+- **Without it, `notification_suppressed_total{recipient-unresolvable}` is not a control, it is a
+  wish.** It fires when no recipient resolves. It does **not** fire when a builder resolves the
+  wrong recipient successfully. The counter's whole value is that it is the *only* evidence of the
+  Phase-A state — and an evidence channel that a successful anchor read silences is not evidence.
+
+**Kill switch — is "default off under prod, no force override" fail-closed? — Substantively yes;
+one word in the ADR contradicts it.** Verified `email.go:87-96`: prod profile returns
+`SilentEmailSender` unless `CSPRNG_EMAIL_NOOP_FORCE=1`, and `:83` returns `nil` unconditionally.
+Verified `prod-hardening-full-stack.md:361-362` verbatim ("SMTP stops sending invitation emails;
+invitation creation (`201`) continues"). So the landed posture is fail-open *and* silent, and the
+ADR's replacement — own switch, default off under prod, no `_FORCE` escape hatch — is the correct
+shape, and forbidding `_FORCE` is right for the reason `:249` gives and that I confirm: an
+overridable PII gate is not a control. **The defect is internal:** `:243` says fail-closed means "a
+dispatch record in **`FAILED`**", while `:247` and `:345` classify the same condition as
+**`SUPPRESSED{kill-switch-off}`**. Under D5's own table `FAILED` is **retried** with bounded
+backoff (`:345`, `:358`). A PII switch whose off-state generates retry traffic is a small
+fail-open: the operator disabled the decrypt and the system keeps asking. One word fixes it.
+
+---
+
+#### Changes requested
+
+**1. Phase B's differentiator from the anchor read is false against the only sealing key in this
+repo — the tenant-scoped *key* does not exist.** This is new, load-bearing, and it lands on the
+reasoning the architect used to correct me. D3's Phase-B row adopts the tenant-scoped ciphertext
+because (`:187`, `:198`) "a ciphertext sealed under the tenant's own key … is not decryptable
+without that tenant's DEK" and "adds no cross-tenant correlator, because the ciphertext is not
+readable outside its tenant". **No per-tenant email key exists.** The only sealed-address
+implementation in the tree is a single **platform-global** Transit key:
+`openbao/email_encrypt.go:15` `emailEncryptKeyName = "pii-email"` under `:14`
+`emailEncryptMount = "pii"`, path `pii/keys/pii-email` (`:21-23`), and `EncryptEmail`
+(`:59-75`) sends **only** `{"plaintext": …}` — **no `context`, therefore no AAD binding to a
+tenant**, in contrast to `transit.go:200-208` `WrapDEK(slug, plaintextDEK, context)` and
+`kek.go:99`/`:136`, which *do* bind `kid.String()` as Transit `context`. The per-tenant key
+*grammar* exists (`kid.go:45` `tenant/{tid}/org/{oid}/deks/{purpose}/v{n}`) but no code seals email
+under it; `DeriveDEKWrappingKey` (`kid.go:207`) has no production caller
+(`rg DeriveDEKWrappingKey apps` → the definition plus a `_test.go` copy).
+
+So Phase B has two possible implementations and the ADR has ruled neither:
+
+- **Reuse `pii-email`** → the column is tenant-*scoped* but the ciphertext is **platform-readable**,
+  i.e. it has exactly the confidentiality profile of the `public.users` ciphertext it was chosen
+  *over*. Phase B then delivers tenant-scoped *routing* and **not** tenant-scoped
+  *confidentiality*, and `:198`'s stated differentiator is false.
+- **Mint a per-tenant email DEK** → the property holds, and it is a **new** artifact with a
+  `wrap_kid`, a rotation story, a per-tenant `context` binding, and a place in
+  `key-hierarchy-lifecycle.md`. R11 (`:668`) currently assigns `database-lead` the **column** and
+  nobody the **key**.
+
+Required: name which. If Phase B is per-tenant-key, R11 gains a second owner and the key's custody
+and rotation are named; if it is `pii-email`, `:187`/`:198` must be restated honestly — the
+differentiator is then *"a tenant-schema read with no stored anchor↔tenant join"*, not
+*"unreadable outside its tenant"*. **The second restatement is still a real win over the anchor**
+(the routing is tenant-scoped and no join exists) — it just is not the win the ADR currently claims.
+
+**2. Guard (b) is unsatisfiable as specified, so the load-bearing guard pair does not yet exist.**
+The brief's question was direct, and the answer is **no**: the shape guard **will not** catch a
+widened port that keeps a `to string`. Guard (b) fails on "any exported function or method outside
+the one decrypt owner whose signature accepts or returns a plaintext address as a `string`", and
+its blindness check requires that "a permitted non-address `string` parameter is **must** not be"
+flagged. **Go reflection cannot satisfy both.** `Send(ctx, to, subject, body string)`
+(`email.go:53-54`) is four `string`s in one parameter list, and nothing in the type system
+distinguishes the address from the subject line. A mechanical predicate is therefore forced into
+one of two broken forms: key on the **parameter name** `to` — a naming convention, defeated by
+renaming it to `r`, which is precisely the "construction pretending to be a rule" defect rule 2 was
+rewritten to kill — or key on the **type** `string`, which flags `subject` and `body` too and so
+fails its own stated mutation check. **This is a specification defect in the section written
+because of my round-1 change 2, and it is the same defect wearing a different hat.**
+
+Required, and it is small: make the recipient cross as a **distinct named type**, not as a
+`string` that happens to be an address. One sentence in rule 2 — *"the recipient crosses the port
+as `notify.Recipient`, a struct with unexported fields and no `String()` method; a `string`
+parameter at the recipient position is forbidden"* — converts guard (b) from a name heuristic into
+a real type-identity check, which is **exactly the `anchor_test.go:37-43` shape**: compare type
+identities against an allowlist, not names against a list. The blindness check then becomes
+satisfiable and meaningful, because a synthetic type carrying a `string` where a
+`notify.Recipient` belongs is detectable by type, not by guesswork.
+
+**3. Rule 5's anchor-read prohibition must become a build-failing guard, with its own blindness
+check — this is my ruling on the ADR's own concession at `:202`.** Grounds are in the ruling above.
+Required: a fourth guard row, "no anchor read", failing the build when `internal/notify` (or any
+non-decrypt-owner package) references `public.users`, `public.opaque_records`, the `models.User`
+anchor type, or an `authz` anchor reader — in a model, a SQL string literal, or an import — with
+a blindness check asserting the guard **must** flag a synthetic anchor reference. **Until it
+lands, rule 5 is the only rule in D3 expressed as a comment, and it is the one whose violation is a
+disclosure incident** (`TKT-144:48`: "a wrongly-sent cross-tenant notice is a disclosure
+incident").
+
+**4. `:243` contradicts `:247` and `:345` on what the kill switch's off-state *is*.** `:243` says
+"a dispatch record in `FAILED`"; `:247` says `SUPPRESSED{kill-switch-off}`; `:345` classifies
+kill-switch-off as `SUPPRESSED`. D5's table makes `FAILED` **retryable** (`:345`, `:358`), so the
+`:243` reading has a PII switch generating bounded retry traffic after an operator disabled the
+decrypt. One word: `FAILED` → `SUPPRESSED{kill-switch-off}`, consistent with the two other sites.
+
+**5. `subject-ref` is not covered by the log/trace/metric hygiene rule, and it is the value most
+likely to be logged.** D6's hygiene rule (`:411`) bars rendered bodies, addresses, and
+template-substituted strings — all correct, and all *post-resolution* values. It does not name the
+**recipient handle**, which is what a notice is *keyed* on and what D4's reconciliation query and
+D5's operator replay both need in order to find a notice. The corpus's own position is that
+`sub`-bearing values are deliberately kept out of log-safe identifiers: `ADR-026:109` makes `{kref}`
+random "precisely so the kid carries **no per-person correlator**", and `ADR-025:89` holds
+`signer_kid` "routing-only, never an identity correlator". **A `(tenant, subject-ref)` tuple in an
+operator-replay log line is a stable per-person correlator, and the replay path is exactly where it
+will appear.** Required: extend `:411`'s rule to name `subject-ref` and the operator replay path
+explicitly. This is the last item on my round-1 missed-items list that is not yet discharged; bearer
+capabilities (`:109`), retention (`:419`, 30-day bound + purge-as-design), and the fact map
+(`:413-420`, closed schema + field-level no-PII + machine-valued) **are** discharged and I confirm
+them.
+
+**6. D8's sweep rule derives `search_path` from a stored column nobody validates against
+`SchemaName`.** `:505` is right that `public.tenants` carries `schema_name` so the sweep needs no
+composition of its own — and `:508`'s one-`WithSearchPath`-per-tenant-derived-from-the-row
+invariant is the right shape and I uphold the bounding. The gap: `WithSearchPath` takes a
+**caller-supplied schema string** (`db/doc.go:20-31` — "the schema the caller named", not "the
+tenant the caller is authorised for"), and rule 4's invariant derives that string from
+`tenants.schema_name`, **not** from `models.SchemaName(tid)` (`tenant.go:244-249`, which
+`ValidateTenantID`s the identifier first). `public.go:63` shows `schema_name` is a plain stored
+column. **So the sweep would `SET LOCAL search_path` to whatever that column says, with no check
+that it equals `tenant_{tid}`.** I am explicit that this is defence-in-depth and not a live
+exploit — the column is written by the provisioner, not by tenant input, and I found no path that
+lets a tenant write it. But the ADR's own rule 5 makes an anchor read *terminal* on the strength
+that a boundary crossing is detectable; a sweep whose target schema is unvalidated makes the same
+class of mistake one column away. Required: one sentence — the sweep MUST assert
+`schema_name == SchemaName(tid)` and refuse the row otherwise, which is also the cheap defence
+against a drifted or restored-from-backup row.
+
+**7. D9's visibility rule leaves the oracle open through *differencing* two counters.** The
+per-signal split at `:542-548` is right and I confirm it closes the direct oracle — terminal-class
+reasons operator-only, `reason` aggregated for tenants, `pending_gauge` explicitly fine, and the
+underlying rule at `:550` ("may never expose a fact about the shape of a person's identity row") is
+the right sentence. The residue: `notification_attempt_total{…, outcome}` is **tenant-visible as
+written** (`:545`) and `outcome` includes `SUPPRESSED`, while `notification_suppressed_total{reason}`
+is split so that only `{consent-withdrawn, kill-switch-off}` are tenant-visible. A tenant reading
+**both** counters can subtract: `attempt_total{outcome=SUPPRESSED} − suppressed_total{consent-withdrawn}
+− suppressed_total{kill-switch-off}` is a count of identity-row-shaped suppressions. That is a
+count, not a per-subject oracle, and it is a weaker leak than the one round 1 found — but it is the
+same failure mode re-entering through a second counter, and `:550`'s rule already forbids it.
+Required: state that the two counters are not independently readable by a tenant, or fold
+`SUPPRESSED` out of the tenant-visible `outcome` set. One sentence either way.
+
+**8. Two citation slips in the new D8 actor text, plus one framing clause in D10.** `:505` cites
+`public.go` `:63` for `schema_name` — `:63` is `Name string`; `SchemaName` is `:64`. `:505` also
+cites `:74` for `deleted_at` — `:73`. Both claims are true, both locators are off by one, and both
+are in text added this round, so the "0 out of range" sweep did not catch them because the *lines*
+exist. Separately, D10's three re-grounding sources are all **internal architecture documents, not
+compliance authority** (`tenancy-data.md:89`, `rating-and-reviews.md:273`,
+`content-moderation.md:983` — I verified all three resolve and say what is claimed, and
+`git ls-files --error-unmatch` confirms `compliance-readiness.md`, `signup-fields.md`, and
+`mfa.md` are all untracked, so the disclosure is accurate and complete). **My round-1 assessment
+stands: the re-grounding is adequate** — three tracked sources in the same register, and the design
+is consent-ready regardless. But one clause should say so, so no future reader treats
+`tenancy-data.md:89` as a regulatory analysis rather than an internal-consistency ruling.
+
+---
+
+#### Per-item disposition of my nine round-1 changes
+
+| # | Round-1 change | Disposition | Evidence |
+| --- | --- | --- | --- |
+| 1 | No resolvable recipient; `encrypted_email` is not in tenant scope; no anchor↔tenant join by design | **Addressed — direction changed.** The finding stands and is now the ruling (`:168`, `:190`, `:944`). **My mechanism was wrong** and the architect's correction is right: `anchor_test.go:37-43` freezes `public.users`, `000025:41-44` forbids `email_lookup` specifically, and `000025:121` already licenses the pattern. | `anchor_test.go:37-43,109-126`; `membership.go:95-99`; `000025:41-44`, `:121`; `tenant_identity.go:173` |
+| 2 | Rule 2 is unimplementable as written; restate it as a build-failing guard plus a blindness check | **Partially addressed.** The reframing is right and the standard is right (`:227-239`, and the Consequences bullet). **Guard (b) is unsatisfiable as specified** — see change 2. | `anchor_test.go:135-143`; `lib.rs:18`; `models_test.go:69-71`; `email.go:53-54`, `:71-75`; `journey/service.go:126` |
+| 3 | `ciphertext-null` and `decrypt-failed` unclassified; reconciliation cannot rescue either | **Addressed.** Every closed code is classified exactly once with a bound and a recoverability column (`:351-359`), `decrypt-failed` is retryable ≤3, `ciphertext-null` is terminal+alert, and "late, never absent" is correctly narrowed to the trigger (`:308`). | `journey/service.go:757-759` (the domain-row re-read that makes the landed case converge and has no booking analogue) |
+| 4 | D8 rules notice *state*, never the *actor*; no tenant enumeration mechanism exists | **Addressed, with one gap.** Five things now named (`:503-509`) and the bounding is adequate. The gap is the unvalidated `schema_name` — change 6. | `public.go:63-64,73`; `tenant.go:244-249`; `db/doc.go:20-31`; `migration-policy.md` §1 |
+| 5 | `mfa.md` is a category error for SMS; "stable under either answer" does not extend to SMS | **Addressed.** Basis corrected to `email.go:24` (verified: the package header lists "SMS channel" among its own follow-ups), and the second-kill-switch / `pii-phone` consequence is recorded (`:150`). | `journey/email.go:22-25`; `docs/architecture/mfa.md:50-51` (untracked, superseded anyway) |
+| 6 | "Default off under prod" ships dark, makes prod the untested posture, and a `_FORCE` override must be forbidden | **Addressed, with one internal contradiction.** All three consequences are now stated (`:245-249`) and the `_FORCE` prohibition is right. The contradiction is `:243` vs `:247`/`:345` — change 4. | `email.go:87-107`, `:83`, `:92`, `:12-14`; `prod-hardening-full-stack.md:361-362` |
+| 7 | Durable fact map is an unbounded retention surface and D6 rule 3 contradicts itself | **Addressed.** Closed enumerated per-template schema, field-level no-PII rule, machine-valued payload, 30-day bound, purge as design, and D7 reconciled (`:413-420`). | `architecture.md:130`; `bookingconfig/allowlist.go:129-173` |
+| 8 | `reason` on a `kid`-labelled counter is a per-tenant enumeration oracle | **Partially addressed.** The visibility rule is the right sentence (`:536-550`) and closes the direct oracle; differencing across two counters re-opens a weaker one — change 7. | `signup-fields.md:147` (untracked); tracked twins `crypto-layers.md:86-87`, `tenancy-data.md:103-104` both verified |
+| 9 | Three off-by-one citations | **Addressed.** `docs/adr/README.md:53,55` verified, `ADR-001:134,168` verified, `mfa.md:50-51` verified. Two *new* off-by-ones appear in text added this round — change 8. | as cited |
+
+**Also confirmed discharged, not previously itemised:** bearer capabilities ruled with the
+invitation carve-out (`:109`, `ADR-025:69`, `000025:117`); retention bounded and purge made design
+(`:419`); the fact map's field-level no-PII rule (`:418`); the unlinkability claim — a per-tenant
+notice row keyed `(TenantScope, subject-ref)` introduces **no** correlator, because `sub` is
+tenant-local by construction and never recycled (`ADR-017:49,69`, both verified `RATIFIED`;
+`ADR-026:125`, `:109`). **One caveat now attaches to it**, and it is change 1: the *row* is safe,
+but Phase B's *ciphertext* is only unreadable-outside-its-tenant under a per-tenant key that does
+not exist.
+
+**And the ruling I gave in round 1 is unchanged and does not reopen:** the D3 invert-branch is
+**PERMITTED**. The construction standard this ADR now adopts (`anchor_test.go:135-143`) is the
+reason, and it is the reason the branch's premise was false about *this* repo. Nothing in this
+round asks for in-app-only, nothing defers email, and Q2 remains product's.
+
+---
+
+#### Path to ACCEPT
+
+Changes **2**, **3**, **4**, **6**, **7** and **8** are one-or-two-sentence text changes — a
+sentence in rule 2 requiring a named recipient type, a fourth guard row plus its blindness check,
+one word at `:243`, one sentence on `schema_name` validation, one sentence on counter
+independence, and two locator fixes. Change **1** is a decision, not a sentence: name Phase B's
+key, and either assign it an owner or restate the differentiator honestly. **None of the eight
+requires overturning a ruling's direction**, and I will return plain `ACCEPT` on the folded text
+once they are in. **The ADR stays `draft`; this review does not flip the status line.**
