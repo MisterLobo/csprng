@@ -1,6 +1,6 @@
 # ADR-030: Notification subsystem — domain model, channel set, recipient resolution, and the timer home
 
-- **Status:** draft
+- **Status:** reviewed
 - **Tags:** architecture, security, backend
 - **Date:** 2026-10-05
 - **Author:** architect
@@ -1009,6 +1009,37 @@ The Go sketch in `ADR-007:412-435` stays in the file as the historical record of
 - **`architect`** (this author) — structural review performed by the author per explicit user ruling recorded in `ADR-028:3`, so the author is **not** the sole reviewer of this ADR.
 
 No agent sets `accepted` (`docs/adr/README.md:13`); the user does, out of band.
+
+### Verdict of record — both summoned reviewers returned plain, unconditional ACCEPT
+
+`reviewed` is earned, not asserted. It is promoted here, by the author, on the two blocks below and
+on nothing else (`docs/adr/README.md:12-13`: step 4 of the review loop is *"On ACCEPT, promote the ADR
+to `reviewed` and record the reviewer verdicts with their date in the ADR"*; `accepted` remains the
+user's decision alone, and **no reviewer and no author may set it**).
+
+| Reviewer | Summoned by | Verdict | Date | Round | Recorded at | Conditional? |
+| --- | --- | --- | --- | --- | --- | --- |
+| `security` | the `security` tag (`docs/adr/README.md:10`) — D3 (Q1), D8, D10, D6 log hygiene | **`ACCEPT`** — "plain and unconditional, on the security surface I own … I found **no blocking finding**" | 2026-10-06 | **5** (rounds 1–4 each returned `CHANGES-REQUESTED`; all five round-3 items closed on substance) | [round-5 `ACCEPT` block](#security--round-5--2026-10-06--accept) at `:3893`, verdict line `:3899` | **No** — zero blocking findings; eight non-blocking observations recorded |
+| `backend-lead` | the `backend` tag — buildability against the live surface | **`ACCEPT`** — "plain and unconditional, on the whole document and not conditional on a further fold … **Zero blocking findings**" | 2026-10-06 | **7** (rounds 1–6 each returned `CHANGES-REQUESTED`, B1–B9, F1–F4, B2′, B3, B5′, B6′, B7 all dispositioned) | [round-7 `ACCEPT` block](#backend-lead--round-7--2026-10-06--accept) at `:4541`, verdict line `:4547` | **No** — zero blocking findings; four non-blocking observations (N12–N15) recorded |
+
+Neither reviewer is the author: `- **Author:** architect` (`:6`), and both blocks say so in their own
+words (`security` `:3895-3897`; `backend-lead` `:4543-4544`). **Ten reviewer blocks** are appended in
+total and **all ten are byte-untouched** by this promotion — verified by hashing the whole
+`## Review verdicts` region (`## Review verdicts` `:1552` → EOF) against the pre-edit blob: identical.
+The author edited the status line and this summary only, and recorded the earlier acceptance of
+`security` in this file's `## Response to review` sections rather than in any reviewer block.
+**Line numbers in this table are as of this promotion**; the heading anchors do not drift, the bare
+numbers do, which is N11's lesson applied to this row rather than restated.
+
+**Two present-tense status paragraphs below are superseded at their lines, without editing them.**
+`:1496` (round-4 fold) and `:1551` (round-5 fold) each end with *"**`ACCEPT` from `backend-lead` has
+not been returned, so the status line stays `draft` and AC9 and AC10 stay unchecked** … Promoting on a
+conditional would be the one way to make this document's own central claim false, so it is not done
+here."* **Both were true when written** — they are the record of what was known on 2026-10-06, before
+round 7 returned, and they are the reason this promotion is not a promotion on a conditional. They are
+left standing for the same reason a decision-log row is: rewriting them would destroy the only record
+that the author held the line at the time. The condition they name has since been met **without
+condition**, by [`:4547`](#backend-lead--round-7--2026-10-06--accept).
 
 ## Evidence and references
 
