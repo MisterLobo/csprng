@@ -3732,3 +3732,391 @@ itself a small argument for the fold's quality.
 `ADR-030:881`; B6′ at `ADR-030:423` against `ADR-030:429`), **4 non-blocking** (N5, N6, N7, N8),
 **0 out-of-range citations**, and **0 citations whose claim the cited line does not carry** — including
 the two the fold corrected, both of which I confirmed exact.
+
+### security — round 5 — 2026-10-06 — ACCEPT
+
+- **Reviewer:** `security`, fifth round, on the round-4 folded text (`c287b868`). Same remit as rounds 1–4: the
+  ADR's `security` tag and the routing rule at `docs/adr/README.md:10`. Not the author
+  (`- **Author:** architect`, `:6`).
+- **Stamp:** `2026-10-06T02:58:01+08:00`, the exact system clock at the moment of writing (`date -Iseconds`).
+- **Verdict:** **`security: ACCEPT`**, plain and unconditional, on the security surface I own. **All five
+  round-3 items are closed on substance.** One guard I was told to try to break **held**, and one invariance I
+  was told to test for completeness **is complete for the tenant-readable metric span**. I found **no blocking
+  finding**, and I record eight non-blocking observations with `file:line` because a clean verdict with no
+  defects recorded would misrepresent the fold.
+- **What this round is, in one sentence:** the architect's own warning predicted defects in "the guard-(d)
+  enumeration and the D9 invariance argument, the two places I rewrote most" — **the enumeration survived my
+  break attempt intact, and the invariance argument is sound, but the prose *about* the invariance still carries
+  three self-disclosed errors the fold says it corrected.** I reached the same three independently before reading
+  `backend-lead`'s round-5 block, which independently reports them as N5 and as non-blocking; I concur with that
+  grading and say why below, because the reason is the whole verdict.
+- **Scope of verification (round 5, re-derived from source, not from the disposition tables):**
+  `apps/core/internal/authz/{pii.go,bun_repo.go}`, `apps/core/internal/models/{membership.go,tenant.go,tenant_identity.go,anchor_test.go}`,
+  `apps/core/internal/booking/bun_store.go`, `apps/core/internal/availability/bun_store.go`,
+  `apps/core/internal/availability/counter_test.go`, `apps/core/internal/cache/contract_test.go`,
+  `apps/core/internal/journey/service.go`, `apps/core/internal/bookingconfig/allowlist.go`,
+  `apps/core/migrations/{000003_rbac_membership.up.sql,000009_pii_blind_indexes.up.sql,000025_tenant_identity.up.sql}`,
+  `docs/adr/{ADR-007-booking-scheduling-engine.md,ADR-025-tenant-isolated-identity.md}`, `docs/adr/README.md`.
+  **Twenty distinct code/document locators re-read against the line they cite; twenty carried the claim.** I did
+  not re-verify the architect's 288-pair sweep or the 89-point probe (see observation 8 — the probe is not a
+  tracked artefact, so its pass count is a claim and I spot-checked its *conclusions* instead).
+- **No file was modified by this review except this block and the ticket's decision log.** All six earlier
+  reviewer blocks — mine at `:1589`, `:2325`, `:2808`, and `backend-lead`'s three — are byte-untouched. I
+  appended **after** the concurrently-landed `backend-lead` round-5 block rather than in front of it.
+
+---
+
+#### 1. My round-3 checklist, rebuilt from my own block and re-verified item by item
+
+Built from the four "Changes requested" in my round-3 block plus B2′ from `backend-lead`'s, not from the fold's
+disposition table. **Five of five closed on substance.**
+
+| # | My round-3 item | Verdict | What I verified, and how |
+| --- | --- | --- | --- |
+| **S-a** | Guard (d)'s FAIL predicate did not cover `WithSearchPath(ctx,"public")` + `email_lookup`, so the builder I named could resolve the wrong recipient silently | **CLOSED — and this is the strongest result in the fold** | I wrote my round-3 bypass again and walked it against all five forms; it trips **three** of them, including the enabler I named. Full trace in §2 below. The scoping-by-meaning fix does **not** re-open the false positive — I checked the sanctioned Phase-B read against all five forms individually. Guard (d) is now closed over two surfaces, the fixture is the chain, and it is a **Phase-B precondition** (`:321`), which closes the "already handled under Phase A" misreading |
+| **S-b** | D9's oracle closure was asserted and refuted by the ADR's own arithmetic | **CLOSED AS A SHAPE. The closure is genuinely established; three prose errors about it remain (observations 1–3)** | Re-derived the tenant-readable set from D9's own label sets and the D5 table: **no tenant-readable series contains `c3`, `c4`, `c3+c4` or `D`**, so my round-3 subtraction is **dead** — `attempt_total` has no suppression outcome at all, and `failure_total` has no `suppressed` reason. Dropping rather than renaming was the right call and I say so. See §3 for completeness and for the one route the span test cannot cover |
+| **S-c** | `decrypt-failed` sat in no visibility bucket, and the split did not determine the implementation | **CLOSED, and total** | Assigned operator-only on my reasoning, adopted without softening (`:718`). I derived the partition **by hand from D5's table rather than from the split table**: D5 has 4 `TERMINAL` + 2 `RETRYABLE` + 4 `SUPPRESSED` = **ten**; the split is **3 tenant + 7 operator**; the union is all ten and the intersection is empty. **No gap, no overlap**, and totality is now required by a failing build rather than asserted (`:720`) — the class fixed, not the instance |
+| **S-d** | Three locators named lines that exist and say something else | **CLOSED — all three corrections verified exact against source** | `ADR-025:75` is §6's body and carries every clause attributed to it. `tenant.go:89-108` is exactly `type Booking struct {` … `}` with no index declared. `journey/service.go:129-130` is the quoted comment with the word *decrypt* on `:129`, **and `:128` is a blank line** — the fold did not "correct" a good locator into a worse one this time. The verbatim quote at `:265` is byte-exact against source. Full table in §6 |
+| **B2′** | `morning_of` is a day-anchored tier, so `slot_start >= now()` dropped it permanently and silently | **ANSWERED IN THE REQUIRED FORM — the property is now required, not asserted** | The requirement is a **MUST on the vocabulary** with a refuse / count / alert path and an explicit "not silently dropped and not clamped", mirrored in R9's owner table, and D4's disjointness proof now reads "right *conditional on* the requirement". I verified `morning_of`'s premise from source and tested the day-anchor formula on three cases in §4. **One contradiction remains inside the requirement** — `backend-lead`'s B6′, which I confirm independently and which is theirs; see §4 |
+
+**And the fold's own standard was met where it matters.** Every one of the four round-3 changes that asked for a
+*property* rather than a *sentence* got a property: guard (d) is a closed enumeration with a chain fixture and a
+Phase-B precondition; the oracle closure is a span test that fails the build; the visibility split is total by a
+failing test; the tier requirement is a MUST with a named refusal path. **This is the first round in which I
+found no defect in text written in response to my own findings** — and that is the specific thing I have tested
+for since round 2, so I am recording it rather than leaving it implied.
+
+---
+
+#### 2. Guard (d) — I tried to break it and could not
+
+My round-3 bypass, verbatim from my own block, against the new five-form enumeration:
+
+```go
+db.WithSearchPath(ctx, "public", func(tx *sql.Tx) error {          // → form 2
+    row := tx.QueryRow(`SELECT encrypted_email FROM users
+                        WHERE email_lookup = $1`, tag)             // → form 3
+    ...
+})
+tag, _ := blindIndex.BlindIndexEmailLookup(ctx, invEmail)           // → form 4
+```
+
+**It trips three of the five forms, and the third is the enabler I named last round.** Form 2 fires on the
+`"public"` schema string; form 3 fires on `email_lookup` *unconditionally*, which is the fix that matters because
+the statement carries no anchor token at all; form 4 fires on the tag producer, which the first version omitted
+precisely because its doc comment reads as a hash rather than a read. I verified that doc comment from source:
+`apps/core/internal/authz/pii.go:63-64` says "**BlindIndexEmailLookup returns HMAC-SHA256(email) for the
+public.users / public.invitations email_lookup columns**" — so form 4's justification is textually exact, not a
+characterisation, and the first version's omission was the predictable error of reading a doc comment for intent
+instead of for what it names.
+
+**Four variants I tried to get through, and why each fails:**
+
+1. **`SET LOCAL search_path TO public` instead of `WithSearchPath`.** Form 2 names `SET search_path`, not `SET
+   LOCAL search_path`, so a substring-matching implementation would miss it. It does not survive the *scope* of
+   form 2, which is "**anywhere on the notification path**" — and I verified that scope is load-bearing rather
+   than decorative, because the repo's own sanctioned idiom is string concatenation, not a literal:
+   `apps/core/internal/booking/bun_store.go:305` reads `"SET LOCAL search_path TO "+quoted`. A literal-walk over
+   the whole package finds the non-`tenant_*` schema string wherever it is produced. **This is why "anywhere"
+   is the operative word, and the enumeration has it.**
+2. **An ORM builder instead of a SQL literal** (`bun.NewSelect().Table("users").Where("email_lookup = ?", tag)`).
+   Form 3 covers the routing column "**anywhere on the notification path, qualified or not**", and the token
+   still appears in a string literal. Caught.
+3. **Qualified with the tenant schema** (`tenant_5.users WHERE email_lookup = $1`). Form 3 is unconditional and
+   form 5 covers anchor-only tables "qualified or not", so the qualification does not launder it. Caught. This is
+   the case the architect's self-audit finding 3 caught in the *other* direction, and its fix is right for it:
+   I confirmed `apps/core/internal/models/tenant_identity.go:114` is `bun:"table:users"` on the tenant-side
+   `TenantUser` — unqualified, under a tenant search path — so the carve-out it removed protected a qualification
+   **this codebase never uses**. I re-derived that claim independently: `booking/bun_store.go` contains five
+   unqualified `FROM/UPDATE/DELETE/INSERT` statements against tenant tables and zero `tenant_*`-qualified ones.
+4. **A locally re-implemented keyed hash instead of `authz.BlindIndexer`.** Not a bypass of the enumeration but
+   a *sixth form*, and the ADR already governs that case explicitly: "**Widening the enumeration is an ADR-level
+   decision, not a code tweak**" (`:352`, quoting `anchor_test.go:33-36`, which I verified carries that sentence
+   verbatim). The frozen-set rule is the right answer here and it is now stated.
+
+**The must-not-flag half admits the sanctioned resolution — checked form by form, because getting this wrong is
+what would have cost a build.** The architect's self-audit finding 3 is right that its first enumeration forbade
+`encrypted_email` and `users`, both of which appear in the sanctioned read, and that the guard would have failed
+its own second half on the first Phase-B build. Against the fold as it now stands:
+
+| Form | Sanctioned Phase-B read contains it? |
+| --- | --- |
+| 1 — anchor objects (`public.users`, `models.User`, …) | **No.** It passes `models.SchemaName(kid)`, and form 1 names *anchor* types, not the `models` package |
+| 2 — non-`tenant_*` schema string | **No.** `models.SchemaName` composes `tenant_{tid}`; I verified `tenant.go:244-249` returns `"tenant_" + tenantID` **after** `ValidateTenantID`, and the call produces no literal for a literal-walk to reject |
+| 3 — routing columns `email_lookup` / `sub_lookup` | **No.** `encrypted_email` is excluded from form 3, with the reason stated |
+| 4 — blind-index tag producer | **No.** No `authz` import on the resolution leg |
+| 5 — anchor-only tables | **No.** `users` is excluded from form 5, with the reason stated |
+
+**So the fix is genuine in both directions: my chain is caught and the sanctioned resolution is not.** That is
+the check the fold was rewritten for and it now passes. Two scoping decisions I endorse specifically: excluding
+`users` from form 5 is *required* (it is simultaneously the anchor and the Phase-B destination —
+`membership.go:93` and `tenant_identity.go:114`), and including `invitations` is *reasoned* rather than arbitrary
+(a tenant-schema invitations read is legitimate in general, but R10 puts notices about invites out of scope, so
+the notification path has no business naming it — a stated reason, not a name list).
+
+**Implementability: yes, in the idiom the ADR names, and I verified every precedent citation exactly.**
+`counter_test.go:5` is `"go/parser"` and `:138-139` is `parser.ParseFile(fset, "counter.go", nil,
+parser.ImportsOnly)`; `contract_test.go:4-5` is `"go/ast"`, `"go/parser"` and `:76-81` is the `ast.Inspect`
+walk over a package's files; `anchor_test.go:33-36` carries "Widening this set is an ADR-level decision, not a
+code tweak" verbatim and `:37-43` is the frozen allowlist; `:128-143` is the mutation check. **Ten of ten exact.**
+Forms 1, 3, 4 are import/literal/`reflect` walks — the `models_test.go` shape. Form 2 is the same literal-walk
+comparing a schema *string* to a list rather than a table reference to a list, which is one step out from form 1,
+exactly as `:350` says. **The guard is writable, and `backend-lead`'s point that two of three sources need an AST
+walk is right and does not weaken it.**
+
+---
+
+#### 3. The D9 invariance — complete for the metric span, and one route outside it
+
+**I re-derived the closure from D9's own label sets and D5's table, not from the argument.** Tenant-readable:
+`d` = `attempt_total{outcome=DELIVERED}`, `f` = `attempt_total{outcome=FAILED}`, `t` =
+`failure_total{reason=transient}`, `c1` = `suppressed_total{reason=consent-withdrawn}`, `c2` =
+`suppressed_total{reason=kill-switch-off}`, plus a per-channel backlog gauge. Operator-only: `c3` =
+`recipient-absent`, `c4` = `recipient-unresolvable`, and `D = c1+c2+c3+c4`.
+
+- **`c3` reachable?** No series contains it. **`c4`?** No. **`c3+c4`?** No. **`D`?** No —
+  `attempt_total` has no suppression outcome to over-total it, `failure_total` has no `suppressed` reason, and
+  `suppressed_total` is split rather than aggregated. **My round-3 reconstruction
+  `attempt_total{outcome=OTHER-SUPPRESSED} − c1 − c2` is dead, and it is dead structurally rather than by
+  renaming**, because the series it subtracted *from* no longer exists. **That is the property I asked for and
+  the fold delivered it.**
+- **Is the enumeration complete?** The 2⁵ × 2⁵ sign sweep over the five suppression-relevant values covers every
+  `±1` linear combination, and I checked the two classes it cannot: **arbitrary integer coefficients** cannot help
+  because `c3`/`c4` appear in *no* tenant vector at all, so no coefficient isolates them; and **per-`channel` and
+  per-`template_id` decomposition** adds dimensions but no new suppression-bearing label, since `outcome ∈
+  {DELIVERED, FAILED}` and `reason = transient` are the only tenant-visible values on those axes. **The gauge
+  carries no `reason` and contributes nothing to any combination** — the exclusion the fold says it made and
+  did not (observation 1). **For the metric span the enumeration is complete.**
+- **One route it does not cover, stated because I can construct it and it is not the shape's fault.** A tenant can
+  count notices **out of band**: D4 defines the due set as *CONFIRMED bookings with a due tier*, which lives in
+  the tenant's own schema and is therefore the tenant's own permitted data. `(# due bookings the tenant can
+  enumerate itself) − d − f − c1 − c2` = `c3 + c4`. The same quantity is reachable from the gauge, which
+  `:707` declares tenant-visible and "explicitly FINE": a tenant polling `notification_pending_gauge{channel}`
+  closely enough counts *handled* notices, and handled = delivered + failed + suppressed.
+  **No label-set change closes either route**, because the first reads the tenant's own bookings and the second
+  reads a level over time rather than a scalar. This is precisely my round-3 **option (a)** — record it as an
+  **accepted, bounded residual** — which the fold declined in favour of option (b) on the reasonable ground that
+  (b) is testable. **I am not re-opening the shape**: it is correct, it is tested, and the residual is a per-tenant
+  aggregate with no per-subject resolution, which I characterised as weak in round 3 and which is **predictable
+  under Phase A** because the steady-state class is `recipient-unresolvable` by rule. **Recorded as an accepted
+  residual, in the honest sentence, because a document that knows the price is better than one that believes the
+  price was never charged.** This is a strengthening, not a blocker, and I am not requesting it as a change.
+
+**A correction to the fold's own history, since the disposition is mine.** `:727-731` prints the round-2
+arithmetic and `:741` is the new argument; **the `OTHER-SUPPRESSED` label set still exists at `:706`?** No — I
+checked: `:706` reads `{DELIVERED, FAILED}` with the suppression outcome dropped, exactly as ruled. **The fold
+is internally consistent on the shape**, which is not something I expected to be able to say after round 3.
+
+---
+
+#### 4. B2′'s required property — required, not asserted; the formula is sound on the cases I tested, and it contradicts itself once
+
+**The property is genuinely required, and that is the fix.** It is a **MUST on the vocabulary** (not a claim about
+it), it carries a refusal / count / alert path, it is mirrored in R9's owner table as a constraint on `product`'s
+values rather than a ruling about them, and D4's disjointness proof and the "late, never absent" headline are
+both explicitly made conditional on it. **A requirement with a named non-schedulable path cannot be satisfied by
+believing it**, which was my round-3 standard.
+
+**The premise is verified from source, not accepted.** `ADR-007:727` carries
+`{"24h": true, "1h": true, "15min": true, "morning_of": true}`; `:729-735` is `DefaultReminderTiers` with
+`morning_of` in four of five industries; `:709` is the rationale "same-day **morning** reminder"; and §3.5 spells
+offsets only (`:297` "24h before + 1h before", `:410` `reminder_type = "24h" | "1h"`). **`rg -i morning` over
+ADR-007 returns the tier names and that rationale and nothing else — the firing instant is defined nowhere**, so
+B2′ is a real defect and not a misreading. `bookingconfig/allowlist.go:38` confirms `reminder_tiers` is a
+writable allowlisted key with no reader, so a tenant admin can write one today that is silently ignored.
+
+**The day-anchor formula `min(<wall-clock fire time on the booking's local date>, slot_start − 1s)` — three cases:**
+
+1. **A booking whose local date differs from the fire date.** *Cannot arise, and this is the right way round.* The
+   anchor is the instant **on the booking's own local date**, so the fire instant and `slot_start` are on the same
+   local calendar day by construction. There is no cross-date case to handle, which is why anchoring on the
+   booking's date rather than on "today" is the sound choice and I endorse it.
+2. **DST fall-back (a local wall-clock time that occurs twice).** The instant is not uniquely defined. `min`
+   resolves it **safely in the permissive direction**: whichever occurrence is taken, the value is clamped at
+   `slot_start − 1s`, so an ambiguous instant cannot produce a fire at or after `slot_start`. **Sound.**
+3. **DST spring-forward (a local wall-clock time that does not exist).** The instant is undefined and `min` over
+   an undefined operand is undefined. The requirement's own escape covers it — a tier "whose window cannot close
+   before `slot_start` at all" is **refused, counted and alerted** — and a nonexistent instant is not schedulable.
+   **The refusal path absorbs it**, which is why I record this as an observation (7) and not a defect: the branch
+   exists, and it fails **closed** and **loudly**, which is the direction that matters.
+
+**One contradiction, inside the requirement, which I confirm independently: `backend-lead`'s B6′.** `:423` says a
+tier whose window would open at or after `slot_start` is "**not schedulable** … **it is not clamped**"; `:429`
+says such an anchor "is **clamped** to `slot_start − 1s`, which is its last schedulable moment", and then, in the
+next sentence, "A tier whose window cannot close before `slot_start` at all is **refused, not clamped**". **The
+same predicate gets both dispositions in one subsection, six lines apart, and `:429` refutes its own clamp** —
+a window clamped to open at `slot_start − 1s` closes at `slot_start − 1s + lead`, which is **at or after
+`slot_start` for any `lead ≥ 1s`**, so its own next sentence fires on its own clamp. **The two outcomes are not
+cosmetically different**: under refusal the reminder is **absent**, the exact failure class `:427` exists to
+eliminate and which `:435` makes conditional on this very requirement; under the clamp the tenant receives a
+"morning_of" reminder **one second before the appointment**. **I record this as `backend-lead`'s item, which it
+already carries as blocking in its round-5 block — I am confirming it, not duplicating it, and it does not change
+my verdict.** Their judgement that the clamp is the better engineering answer is, in my view, right, and the
+resolution belongs to the architect as the author.
+
+---
+
+#### 5. `decrypt-failed` operator-only, and the total partition — verified by hand
+
+D5's ten canonical slugs, read off `:489-498`: `cross-tenant`, `template-unknown`, `ciphertext-null`,
+`backpressure-exhausted` (four `TERMINAL`); `decrypt-failed`, `transient` (two `RETRYABLE → FAILED_TERMINAL`);
+`recipient-absent`, `recipient-unresolvable`, `consent-withdrawn`, `kill-switch-off` (four `SUPPRESSED`).
+
+D9's split, read off `:717-718`: tenant-visible `transient`, `consent-withdrawn`, `kill-switch-off` (**3**);
+operator-only the other **7**.
+
+**Union = all ten. Intersection = ∅. No gap, no overlap.** `decrypt-failed` is on the operator side, on my
+reasoning, which the fold adopts without softening — a per-subject count of a ciphertext that exists and did not
+unseal answers "did it decrypt?", which the underlying rule forbids outright, and it is a *different*
+identity-row property from `transient`. **S-c is discharged, and the totality is required by a failing build
+rather than asserted, which is what fixes the class.**
+
+---
+
+#### 6. The corrected locators, re-derived from source — twenty read, twenty carry the claim
+
+| Cited as | Source says | Result |
+| --- | --- | --- |
+| `ADR-025:75` — S-d's correction, now load-bearing for guard (d) form 1 | §6's body: "routing table", "blind-index **exact-match** (equality only, no plaintext)", "never accrete profile/verifier/`sub`", the operator residual | **exact** |
+| `tenant.go:89-108` — S-d's correction | `type Booking struct {` … `}`, declaring no index | **exact** |
+| `journey/service.go:129-130` — S-d's correction | the quoted comment, *decrypt* on `:129`; **`:128` is blank** | **exact** |
+| `journey/service.go:129-130` quoted verbatim at `:265-268` | byte-identical to source | **exact** |
+| `000025:119` | `email TEXT NOT NULL` (form 3's plaintext-availability claim) | **exact** |
+| `000025:120` | `email_lookup TEXT UNIQUE` — **the self-audit's claim that this table *does* carry `email_lookup`** | **exact** |
+| `000025:41-44` | "duplicating the tag per tenant would persist a cross-tenant correlator; no stored anchor↔tenant join exists by design" | **exact** |
+| `000025:15-16` | "no RLS policies (**the schema IS the boundary**)" | **exact** |
+| `000009:63` | `ADD COLUMN IF NOT EXISTS sub_lookup TEXT` on `public.bootstrap_sessions` | **exact** |
+| `authz/pii.go:62-66` | `type BlindIndexer interface` + `BlindIndexEmailLookup` | **exact** (see observation 5) |
+| `authz/pii.go:63-64` | "returns HMAC-SHA256(email) for the public.users / public.invitations email_lookup columns" | **exact** — form 4's justification |
+| `models/membership.go:93` | `bun:"table:public.users"` | **exact** |
+| `models/membership.go:96` | `EmailLookup *string \`bun:"email_lookup,nullzero"\`` | **exact** |
+| `models/tenant_identity.go:114` | `bun:"table:users"` on tenant-side `TenantUser` — the Phase-B destination | **exact** |
+| `models/tenant.go:244-249` | `SchemaName` → `ValidateTenantID` first, then `"tenant_" + tenantID` | **exact** |
+| `booking/bun_store.go:305` | `"SET LOCAL search_path TO "+quoted` | **exact** (see §2 case 1) |
+| `bookingconfig/allowlist.go:38` | `"industry": {}, "reminder_tiers": {}` | **exact** |
+| `availability/counter_test.go:5,138-139` | `"go/parser"`; `parser.ParseFile(…, parser.ImportsOnly)` | **exact** |
+| `cache/contract_test.go:4-5,76-81` | `"go/ast"`, `"go/parser"`; the `ast.Inspect` walk | **exact** |
+| `models/anchor_test.go:33-36,37-43,128-143` | the "ADR-level decision" rule, the frozen allowlist, the mutation check | **exact** |
+
+---
+
+#### 7. Non-blocking observations — eight, recorded because a clean verdict with no defects would misrepresent the fold
+
+**None of these is blocking, and I say why in each case rather than asserting it.**
+
+1. **`:741` — the fold records three corrections to this paragraph that are not in it.** `:1360` says the text
+   "now names the five suppression-relevant values … and says why the gauge is excluded"; `:741` lists **six**
+   values (`d`, `f`, `transient`, `c1`, `c2`, `pending_gauge`) and says "hold **all five** fixed", with no
+   sentence about the gauge. **Not blocking** because the gauge carries no `reason` and contributes to no
+   combination (§3), so the invariance holds on either reading. **This is the counting defect the architect
+   itself disclosed as its own finding 5, and the disposition record says it landed when it did not.**
+2. **`:741` — the paragraph still ends "and `D` is the `S`",** asserting the `S − S = 0` form, while `:1361`
+   says the opposite is now the text ("the subtraction is not zero, it is **undefined** … 'the subtraction is
+   zero' is the weaker claim and the one this would regress to") and says "The text now says so". **Not blocking**
+   because the operative control is the **span test at `:747`**, which asserts the strong form and fails the
+   build; `:741` is its prose summary. But a future editor simplifying this subsection reads the weaker claim.
+3. **`:741` — "`FAILED`, over `transient` + **both** terminal classes + `decrypt-failed`".** D5's table has
+   **four** `TERMINAL` rows, so `FAILED` is **six** slugs; `:1362` calls this a factual error and says it is
+   "Corrected, with the arithmetic now stated". **Not blocking** because `f`'s composition does not change which
+   slugs are operator-only — the split table (`:717-718`) and D5's table both say that correctly, and I verified
+   both — and `f` is tenant-visible as a scalar either way. It **is** the exact wording `:1362` identifies.
+4. **`:1381` — the probe description says "**7 tenant + 7 operator = 10 distinct**", and 7 + 7 = 14.** The split
+   it describes is **3 tenant + 7 operator = 10** (§5). **Not blocking** on the check, which I re-derived by hand
+   and which is total. It is the fourth instance of the descriptive layer asserting something the text does not
+   carry.
+5. **Form 4's "i.e. `BlindIndexEmailLookup` / `BlindIndexOpaqueSub`" with the citation `authz/pii.go:62-66`.**
+   That interface declares **only** `BlindIndexEmailLookup`; `BlindIndexOpaqueSub` is a method on
+   `*openbao.BlindIndexService` (`openbao/blind_index.go:171`), so a guard written literally against the interface
+   would not see it. **Not blocking** because reaching `opaque_records` still trips form 3 (`sub_lookup`) and form 5
+   (`opaque_records`), so the chain is closed by two other forms. Worth one clause for precision.
+6. **`bun_store.go:144,151,179` at `:1357` is a bare basename with no directory, and two tracked files have it.**
+   Under `apps/core/internal/booking/` the three lines are `FROM bookings`, `FROM bookings`,
+   `SELECT id FROM bookings`; under `apps/core/internal/availability/` they are unrelated. And **no line is
+   `UPDATE bookings`**, which the sentence claims. **Not blocking** because the conclusion — every tenant-scoped
+   query in this repo is unqualified — is **true**, and I re-derived it independently (§2 case 3). This is the
+   S-d class on a bare-basename citation, which a range sweep cannot catch because the path does not resolve.
+7. **`:429`'s `[slot_start − Δ, slot_start − Δ + lead)` for an offset tier "holds by arithmetic" only if
+   `lead < Δ`**, and `lead` is not a value in the tier vocabulary. **Not blocking** because the requirement is a
+   MUST and the refusal path catches a window that cannot close; the sentence over-claims rather than the property
+   being wrong. Same class as N3, where the fold correctly replaced a characterisation with a stated number.
+8. **The consistency probe is not a tracked artefact.** `scripts/` holds only `check-ports.sh`, `gate-atomic-commit.mjs`,
+   `gate-doc-integrity.mjs`, `gate-pristine.sh`, `dev-native.sh`, `a.mjs` — **no probe**, and `git ls-files`
+   returns nothing matching. So "87/87 PASS" and the 89-point figure **cannot be re-run or inspected by a
+   reviewer**, which matters more than usual here because the architect's own disclosure is that two earlier
+   probe checks "asserted the properties they were checking". I therefore spot-checked the probe's
+   *conclusions* instead: the form-3/form-5 exclusions hold (§2), the partition is total (§5), the span
+   conclusion holds (§3) — and the probe's own description at `:1381` is wrong (observation 4). **A pass count
+   from an untracked script is a claim about the world in the same shape as the defect the fold names at
+   `:1357`**: "a negative result from a tool is a claim about the world only if the tool could have found the
+   thing".
+
+**Plus one item already blocking elsewhere, recorded so the two verdicts agree:** `backend-lead`'s **B6′**, the
+`:423`/`:429` clamp-versus-refuse contradiction, which I confirm from source and analysis in §4. **It is theirs
+and it does not change my verdict.**
+
+---
+
+#### 8. The security surface, re-read for D1–D11 — what four rounds have not caught
+
+- **Unlinkability — passes, and it is independent of the key question.** A per-tenant notice row keyed
+  `(TenantScope, subject-ref)` introduces no correlator, because `sub` is tenant-local and never recycled. I
+  re-verified the two load-bearing records: `000025:41-44` ("**no stored anchor↔tenant join exists by design**")
+  and `models/tenant_identity.go:43-51`. Key separation and join-absence are independent properties and this
+  design only ever needed the second, so deleting the false confidentiality claim removed an assertion the code
+  could not support rather than a capability it had. **Phase B still delivers a real, tenant-scoped resolution.**
+- **Phase A ship-dark plus guard (d) — the posture is right and the guard now makes it mechanical.** An address's
+  blind index cannot be computed from a `sub` (every relevant function takes the plaintext address), so under
+  Phase A the bypass is unreachable **for a reason that is not a control**, and shipping dark converts a missing
+  capability into no new capability. `:321` now states this correctly and makes guard (d) a **Phase-B
+  precondition**, which is the sentence that stops the Phase-B slice assuming it is already handled. **This is
+  the item I have raised every round since round 2 and it is finally closed in the required form.**
+- **Phase B is L3-only — ratified, not reopened.** `openbao/email_encrypt.go`'s single `pii-email` key with no
+  tenant segment and no AAD means the deleted claim was false, and the L2 reading is *unavailable* (a new L2
+  purpose, a DEK-based helper, and a new enrollment write path are each absent, not merely unwired).
+- **The fact map and its retention — pass.** Closed enumerated field set per `template_id`, field-level refusal
+  of anything derived from a person other than the recipient, machine-valued, no rendered prose on the bus, and a
+  **stated** 30-day bound with a named owner (`backend-lead`), with the failure directions named: a **late** purge
+  is safe, an **absent** one is dangerous because D7's inequality is stated against it. The bound is a requirement
+  with an owner, which is the difference between a bound and an aspiration.
+- **Consent (D10) — passes, with the disclosure intact.** Templates declare a purpose or are refused;
+  promotional sends require a per-`(tenant, subject)` record in the tenant schema; transactional sends carry no
+  consent gate **on classification, not on a claim that consent is irrelevant**, and the cost is recorded.
+  `docs/architecture/mfa.md`, `signup-fields.md` and `compliance-readiness.md` are confirmed untracked and no
+  load-bearing ruling rests on any of them.
+- **The sweep — bounded on all five axes I asked for.** `public.tenants` for enumeration, non-PII, with
+  `schema_name` **validated against `SchemaName(tid)` and the row refused** rather than trusted; a worker
+  credential scoped to notice tables with no platform role; exactly one `WithSearchPath` per tenant, never a
+  value carried across tenants and never a parameter; and batching two tenants into one transaction forbidden and
+  structurally forbidden by `SET LOCAL`. **The residual I raised in round 2 is closed, and it is closed as a
+  required rule rather than a note.**
+- **Tenant-scope mechanism — named, with its consequence recorded.** `SET LOCAL search_path` as the first
+  statement plus `set_config('app.current_tenant', …)`, which is why intent write, resolution read and attempt
+  write **cannot** share one transaction — the same thing D1's at-least-once model requires, recorded as a fact of
+  the mechanism instead of left to be rediscovered. Notices carry no `tenant_id` column and no RLS policy, and the
+  one-winner mechanism is enforced on the **write**.
+- **No bearer capability on a notice — passes.** The invitation carve-out is preserved and is not extended.
+
+---
+
+#### AC8 — satisfied
+
+**AC8 is satisfied on the ticket's own pass bar** (`TKT-229` AC8: "the ADR contains `security:` with a date and
+an `ACCEPT` verdict, and the `security` reviewer is **not** the author"): this block is dated
+`2026-10-06`, records a plain `ACCEPT`, and the author line (`:6`) is `architect`.
+
+**AC9 is not, and the ADR stays `draft`.** `backend-lead` returned `CHANGES-REQUESTED` this round with two
+blocking items (B5′, B6′). Per `docs/adr/README.md:12`, `reviewed` is earned **only when every summoned reviewer
+has returned `ACCEPT`**, and per `:13` `accepted` is the user's act alone — **no reviewer may set it, and this
+review does not flip the status line.** The architecture is converged on my side; the remaining work is
+`backend-lead`'s two items and the architect's fold of them.
+
+**One note on the tree, because it is how this commit was made and a reviewer should be able to check it.** Another
+lane had **395 uncommitted lines appended to this ADR and a decision-log row appended to `TKT-229`**
+(`backend-lead`'s round-5 verdict) while I was reviewing, and it committed as `0a1af11d` **part way through this
+review** — after I had read the text and before I staged. I appended **after** that block, so the file order is
+`… backend-lead round 5`, then this block, and this block is last in `## Review verdicts`. The staged set is
+**384 insertions and 0 deletions across exactly two files**, and I verified the committed prefix directly:
+**all 3,734 lines preceding my block are byte-identical to `HEAD`** (`diff` of the worktree's first 3,734 lines
+against `git show HEAD:docs/adr/ADR-030-notification-subsystem.md`, empty). No other lane's hunk was staged,
+modified, reordered or absorbed, and `git status --short` was inspected before staging. `docs/sessions/` is a
+distinct scope root and my session section there is **left unstaged**.
