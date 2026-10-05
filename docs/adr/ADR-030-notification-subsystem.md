@@ -109,7 +109,7 @@ Rejected:
 | **Email** (transactional, per-tenant sender identity) | **MVP** | `EmailSender` exists (`journey/email.go:53-54`), one call site (`journey/service.go:767`); the shape is pinned by two tickets | `TKT-144:28-31`, `TKT-151:21-25`; the only channel with landed code and a specified sender contract |
 | **In-app notice store** (server half) | **deferred** — contract specified here (D1, D8), build deferred | none — no table, no route, no UI | `TKT-155d:26,51,61` presupposes it while `TKT-155d:33` disclaims the server; the mechanism is channel-agnostic so deferring costs no rework. **OPEN — see below** |
 | **SMS** | **deferred** | none | `docs/architecture/mfa.md:49-50` — the only admitted second factor is a WebAuthn credential; "No TOTP, no email OTP, no SMS, no push approval" |
-| **Push / mobile** | **deferred** | none | `docs/architecture/chat-messaging.md:181` — "No push. A chat client would poll." No push plane exists and [R1](#r11--adr-022-is-draft-so-the-realtime-plane-is-not-an-available-dependency) rules push out of scope |
+| **Push / mobile** | **deferred** | none | `docs/architecture/chat-messaging.md:181` — "No push. A chat client would poll." No push plane exists and [R1](#r1--adr-022-is-draft-so-the-realtime-plane-is-not-an-available-dependency) rules push out of scope |
 | **WhatsApp / other IM** | **deferred** | none | No vendor, no credential posture, no license clearance — out of scope by `docs/tickets/TKT-207`'s identical exclusion (a pin is an ADR decision, a vendor is an adoption decision with a license check, `docs/architecture/license-policy.md`) |
 | **Outbound webhook** | **deferred** | none | A different contract class: durable retry, backpressure, signed payloads, replay, and per-endpoint secret custody. It would need its own ADR, and `TKT-144`'s scope is the sender, not a fan-out protocol |
 
@@ -172,7 +172,7 @@ The recipient anchor is `(TenantScope, subject-ref)`, and it rests on three acce
 - **It is tenant-scoped, so two tenants enrolling the same human get two unlinkable rows.** `ADR-025`'s per-tenant B2/C-side posture is the authority; a global `sub` as a notice key would be the cross-tenant join this repo refuses to make.
 - **No notice carries a bearer capability.** ADR-017:64 rejects email-link credential reset as account-takeover-by-email, so a booking notice references an authenticated surface and never grants one. The invitation class keeps its already-accepted capability (`ADR-025:69`, `apps/core/migrations/000025_tenant_identity.up.sql:117`) and is out of scope.
 
-For a pre-identity notice — an invite, before any `sub` exists (`apps/core/internal/models/tenant_identity.go:166`, "No code populates this table yet") — the anchor is the row id, which is why [R10](#r10--pending_admin_invites-has-no-consumed-state-columns) matters: a row that is **destroyed at accept** (`apps/core/migrations/000026_pending_admin_invites.up.sql:49-50`) leaves no anchor to de-duplicate against.
+For a pre-identity notice — an invite, before any `sub` exists (`apps/core/internal/models/tenant_identity.go:166`, "No code populates this table yet") — the anchor is the row id, which is why [R10](#r10--publicpendingadmininvites-has-no-consumed-state-columns) matters: a row that is **destroyed at accept** (`apps/core/migrations/000026_pending_admin_invites.up.sql:49-50`) leaves no anchor to de-duplicate against.
 
 Rejected:
 
