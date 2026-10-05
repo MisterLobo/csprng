@@ -285,3 +285,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-220](TKT-220-internal-journey-durable-venue-default.md) | `internal/journey` tests default to the DURABLE cluster — arm the venue or refuse | bugfix   | database, backend               | open        | P2       |
 | [TKT-221](TKT-221-append-only-format-defect-ruling.md)        | Append-only conflict ruling — house-rules wins on log format defects  | docs     | process, docs                   | done        | P6       |
 | [TKT-222](TKT-222-session-log-coverage.md)                 | Session-log coverage — Supervisor owns it, gate probes it              | docs     | process, docs                   | done        | P6       |
+| [TKT-223](TKT-223-settlement-merchant-of-record-adr.md)   | ADR-029 — settlement merchant of record (two-MoR, tenant keeps booking fee, dispute window) | docs | architecture, security, backend | in-progress | P3       |
