@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, security
-- **Status:** draft
+- **Status:** done
 - **Responsible agent:** backend-auth
 - **Agents (lifecycle):** project-manager (author/cutter); backend-auth (implementer, landed `929c2b35`); backend-testing (testing, GREEN); backend-qa (QA, GREEN); security (acceptor, verdict ACCEPT 2026-10-05 on build `929c2b35` as the non-author acceptor — `done` unblocked, close still owned by backend-lead with the Supervisor mirroring the index cell); backend-lead (closer, close-out recorded, `done` withheld pending that verdict)
 - **Created:** 2026-10-05
@@ -203,6 +203,62 @@ workdir). Nothing below is transcribed on trust:
   1. The header flip is therefore inseparable from the index status cell,
   which is why it is handed over rather than committed here.
 
+### Post-ACCEPT close re-run (backend-lead, 2026-10-05)
+
+Independent re-run taken after the acceptor verdict landed, from `apps/core`
+(owning workdir). Pasted verbatim; nothing below is transcribed on trust.
+
+- **AC state, measured from the file rather than assumed:** every AC box in
+  this ticket already reads `- [x]`, AC1 through AC12, so **no AC box was
+  open** and the acceptor verdict discharged nothing further to tick. AC12's
+  tick is not mine either — `git log -L 89,89` on this file attributes that
+  line to `929c2b35`, and its pass bar (audit-verify green) is evidenced
+  above by `TestSudoAuditVerify` and, independently, by the acceptor's own
+  run recorded in the decision log.
+- Walkthrough, run once — `go test ./internal/authz/ -run
+  TestSudoWalkthroughGestures -count=1 -v`:
+
+  ```
+  === RUN   TestSudoWalkthroughGestures
+      sudo_test.go:335: walkthrough gestures = [0 0 0 0 1 1] (four silent Tier-1, reload one-touch, expiry full step-up)
+  --- PASS: TestSudoWalkthroughGestures (0.00s)
+  PASS
+  ok  	github.com/csprng/core/internal/authz	0.005s
+  ```
+
+  AC7 re-hit exactly: four silent operations then two step-ups, no more, no
+  fewer — the same `[0 0 0 0 1 1]` the implementer, backend-testing and the
+  acceptor each measured.
+- `go vet ./...` (from `apps/core`):
+
+  ```
+  EXIT=0
+  ```
+
+  no output, exit 0, no findings.
+- **Acceptor row verified in place, not adopted.** `git cat-file -t
+  2ce46782` → `commit`. The decision log carries two dated `2026-10-05` rows
+  written by the acceptor: the verdict row (`**ACCEPT** ... `done` is
+  UNBLOCKED by this verdict`, checks (a)–(f) each resting on the acceptor's
+  own runs and out-of-tree probe) and the advisories row (`ACCEPT with six
+  measured advisories, none blocking`, items 1–6). The acceptor is
+  non-author, and the file scope proves it rather than asserting it:
+  `git show --stat 2ce46782` is one file, `docs/tickets/TKT-227-sudo-mode-
+  implementation.md`, +3/-1, no code touched.
+- SHA presence, all three resolving as commits: `929c2b35` (dev),
+  `17470878` (held close-out), `2ce46782` (acceptor).
+- Doc-integrity gate — `node scripts/gate-doc-integrity.mjs --quiet` from
+  the repo root. Baseline BEFORE this close edit: exit 0, `TOTALS
+  REGRESSION=0 HISTORICAL-DISCLOSED=234 PLACEHOLDER=1 UNDATED=0`, `VERDICT:
+  PASS`. Re-run after the `draft` → `done` flip and the Audit/Verification
+  edits: `TOTALS REGRESSION=1`, `VERDICT: FAIL`, exit 1, whose SOLE finding
+  is `[L2/C13] docs/tickets/README.md:300 — index status 'draft' does not
+  mirror the ticket header 'done'`. That is this lane's own authorized header
+  flip landing one commit ahead of the Supervisor's index mirror — the
+  expected transient, reported and not absorbed. `docs/tickets/README.md`
+  is outside this lane's authorized pathspec: not read for staging
+  purposes, not staged, not edited. No finding names TKT-227.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -213,6 +269,7 @@ workdir). Nothing below is transcribed on trust:
 | 2026-10-05 | backend-lead | Lead close-out (this commit): 12/12 ACs re-verified from the load-bearing bars, SHAs confirmed present, gate re-run | 12/12 ACs verified with the re-run evidence in Verification; commits on record — `5c247011` (cut), `929c2b35` (implementation, 5 files +1397/-13), `d4e61735` (implementer session); both QA verdicts cited in the two rows above. `Status` HELD at `draft`: the evidenced target is `qa`, and `done` is blocked on the acceptor (next row) |
 | 2026-10-05 | backend-lead | Acceptor check against the header `- **Acceptor:** security` and the 2026-10-05 acceptor decision row | OUTSTANDING — no security ACCEPT for this build is on record. Security's dated 2026-10-05 verdicts name the ADR-026 (K) sudo-MODEL adoption and TKT-224 `cred_ref`; neither is an acceptor verdict on this ticket's ACs, and the ADR-level ACCEPT predates the build. `done` stays unavailable; the `qa` transition needs the PM-owned index status cell in the same commit, so both edits are handed to the Supervisor verbatim |
 | 2026-10-05 | backend-lead | Foreign-file disposition (Supervisor-adjudicated at the 22:49 session section — noted, not re-proved) | `apps/core/internal/audit/keypair_test.go` (untracked, `TestGenerateKeypair*`, non-sudo) is DISPOSITIONED with zero verdict impact: the `TestSudo*` enumerations are exact at 8/8 + 4/4 with or without it, the coverage delta is trivial, and vet is clean either way. Status check at close-out: still untracked and unowned — NOT staged by this lane, left for its owner |
+| 2026-10-05 | backend-lead | **CLOSE VERDICT — `Status` `draft` → `done`** on the back of the acceptor verdict: dev `929c2b35`, this lane's held close-out `17470878`, acceptor ACCEPT `2ce46782`. Walkthrough and `go vet` re-run once each from `apps/core`, pasted in Verification | 12/12 ACs ticked and **no AC box was open** for this verdict to discharge — every box already read `- [x]`, AC12 included, and that tick belongs to `929c2b35`, not to this close. QA evidence, independent of the implementer: **backend-testing GREEN** — `ok authz coverage 78.56%` and `ok audit coverage 61.71%`, both above the 60% `internal/` floor, `TestSudo*` 8/8 authz + 4/4 audit PASS, walkthrough quoted `[0 0 0 0 1 1]`, every negative leg PASS; **backend-qa GREEN** — `go vet ./...` exit 0 twice, rotation-path isolation proven by stat/name-only/diff, independent 15-pattern key-material/PII probe all NO-HIT, deny emitters reason-free by signature. **The `qa` state was never written as a cell, and this row does not pretend otherwise:** it is satisfied IN SUBSTANCE by those two independent QA verdicts plus the non-author acceptor verdict `2ce46782` — disclosed on the frontend-lead precedent rather than asserted as a flip that never happened. **SUPERSEDES** the two rows above that read "Close-out HELD at `draft`" and "Acceptor check: OUTSTANDING"; both are left unedited as the record of what was true before `2ce46782`. Closed as **WORK-COMPLETE, NOT risk-free** — the acceptor's SIX non-blocking advisories are inherited as follow-ups and NONE is fixed in this commit: (1) in-process fabricated-record authorization (`Authorize` verifies no seal; `Grant` is exported and takes no ceremony proof) and (2) plain Tier-3 `Authorize` does not consume, with single-use living only in `AuthorizeTier3Op` — one call-site obligation, route every Tier-2/Tier-3 decision through `Load` + `AuthorizeTier3Op` and take `now`/`sessionValid` from server time and token verification — owner **backend-auth**; (3) `(*SudoLimiter)(nil).Allow` returns true, failing OPEN on a brute-force guard and inconsistent with `VerifySudoCSRF` — deny on a nil limiter or make it a required constructor argument — owner **backend-auth**; (6) `AuthorizeTier3Op` loads outside the consume lock, inherent check-then-act so one in-flight operation can span a concurrent `RevokeSession` — owner **backend-auth**; (4) in-memory store, no durability, no cross-replica sharing, sealing key not sourced from OpenBao/KMS — the deny direction is safe, but a per-process key makes each replica deny every other replica's grants, so a shared store and a KMS-backed key are owed before multi-replica wiring — owner **architect + backend-lead** (durability posture); (5) `SessionFP`/`Actor.ID` validated only non-empty, so "the resource id is never the stable user id" is prose not enforcement, and sudo denies pass no `WithActorIPHash`, leaving a stuffing attempt unattributable — owner **architect + backend-lead** with **backend-auth** at wiring. Disclosed header staleness, deliberately NOT edited: the `Agents (lifecycle)` cell still reads backend-lead "`done` withheld pending that verdict"; that phrase is superseded by this row, and it sits outside this lane's authorized edit set (AC boxes, Verification, Audit, Status). The `docs/tickets/README.md` status-cell mirror is handed to the Supervisor verbatim |
 
 ## Risks / open questions
 
@@ -223,3 +280,4 @@ workdir). Nothing below is transcribed on trust:
 - The TKT-126 sink must exist before AC6 can go green — if the sink is not ready, record the missing path and stop; never improvise a parallel audit path.
 - Index ownership: PM owns row create/delete and column schema; a status CELL may be flipped by the evidencing lane in the same commit as the ticket flip (TKT-228 index status-cell rule). This lane's authorized pathspec excludes `docs/tickets/README.md`, so both edits are handed over verbatim; if the README changed under this lane, stop and re-read before staging.
 - Formatting: ticket files are prettier-ignored — never run formatters over this file; a reflowed decision table is a broken table.
+- **SUPERSEDED 2026-10-05 (backend-lead, close commit; originals above left unedited):** the `Blocker (acceptor, gates done)` bullet above is **discharged** — security ACCEPT on build `929c2b35` is on record at `2ce46782`, dated 2026-10-05, non-author, with `done` explicitly declared unblocked by it, and `Status` is now `done`. It stays in place as the history of what was true before that verdict. The `Blocker (mechanical, gates the flip)` bullet above is **discharged for the header** — the `draft` → `done` flip is committed in the same commit as this bullet — and its only residual is the single `L2/C13` finding at `docs/tickets/README.md:300`, the index status cell the Supervisor mirrors; reported, never absorbed, and `README.md` is not staged by this lane. The TKT-126 conditional above is **satisfied in fact** (AC6 is green on the `audit/sudo.go` emitters over the TKT-126 `AuditLogger`) and is likewise left unedited. **Still standing, inherited as follow-ups from the acceptor's six advisories:** advisories 1, 2, 3 and 6 (call-site wiring for the fabricated-record and non-consuming-Tier-3 paths, the nil-limiter fail-open, the load-outside-the-consume-lock race) to **backend-auth**; advisories 4 and 5 (in-memory store without durability, replica sharing or a KMS-backed sealing key; `SessionFP`/`Actor.ID` non-empty-only validation making the never-stable-user-id rule prose rather than enforcement) to **architect + backend-lead**. None is fixed by this close — see the CLOSE VERDICT Audit row for the full inherited text and the reasoning.
