@@ -1,0 +1,85 @@
+# Ticket: ADR-026 amendment bundle: L1 hierarchy gaps
+
+- **Type:** docs
+- **Priority:** P4
+- **Tags:** architecture, crypto, docs
+- **Status:** draft
+- **Responsible agent:** architect
+- **Agents (lifecycle):** project-manager (author/cutter)
+- **Created:** 2026-10-05
+
+## Goal
+
+ADR-026 becomes the complete L1 pin source: the root leg is completed, registry rows cover the dangling wraps, open postures are decided, and the hierarchy-integration statement, recovery scoping, media-key custody section, and unlock-lifecycle section are all recorded — the deliverable is the accepted ADR delta, design only, no implementation bytes.
+
+## Background / context
+
+- ADR-026 was accepted 2026-09-26. This bundle amends it; it does not revisit anything already accepted.
+- Depends: ADR-026 (accepted 2026-09-26); TKT-125 (open, consumer of the pins this bundle proposes); TKT-181 (done, registry precedent — the TKT-204 pattern this bundle follows for new rows); TKT-189 (draft, downstream consumer only — explicitly NOT the scope owner per the 2026-10-04 ownership correction).
+- Priority P4 per the README band: live security and crypto hardening with no current exposure — a ruled control, key pin, structural gate, or encryption-layer decision that exists and is unenforced, with no live exposure and no data at risk. Beethoven: ruled controls unenforced.
+- Design-only ticket per the 2026-09-30 exception: the deliverable is the accepted ADR delta itself, so no subtickets are cut.
+- User-directed and supervisor-dispatched 2026-10-05. The architect drafts in a parallel lane under this same ticket number — this ticket text is the contract between the lanes.
+- Wave note: wave-1 scope sign-off was already proposed under TKT-125 at d424db12; this bundle is wave-2.
+
+## Scope
+
+- In scope (7 items, each PROPOSED, none accepted by any lane):
+  - (B) rootKEK length 256-bit plus AAD credential-identifier requirements. The identifier value itself remains architect-drafted, under three constraints: tenant-bound, no person correlator, credential-change-stable.
+  - (C) Registry rows in the TKT-204 pattern for the provider-LT wrap plus the consumer own-data wrap and token.
+  - (D) sign_key_p posture decision: wrapped-with-row versus device-local-with-rotation-story. Supervisor recommendation on record: wrap.
+  - (E) Hierarchy-integration statement: which keys hang from the section 2 chain, plus CRK-deletion semantics for non-CRK-wrapped keys.
+  - (F) Recovery scoping per person-tenant pair plus R5c completion. Mechanics already live in key-hierarchy-auth.md section 4.1.
+  - (G) Media-key section: name the live keys (session seed, room and peer keys, frame DEKs); custody (Temporal activities mint and hold); boundary (SFU sees headers plus KID, never frame-content keys); ratchet stays OPEN and deferred.
+  - (L) Unlock-lifecycle section (page-memory-only hold, discard triggers including refresh interaction, re-obtain path) plus tenancy terminology (tenancy means per person-tenant pair, account means per human).
+- Out of scope / non-goals:
+  - (H) Booking-leg verify-before-DH mechanism — parked author-plus-security choice, not reopened here.
+  - (I) Rotation re-mint-versus-rewrap contradiction — owns its own ADR-level ruling, not this bundle.
+  - Any implementation bytes. No code, no migration, no config change.
+  - Any Status or acceptance change on ADR-026 — user-only, never set by a lane.
+
+## Plan
+
+1. Architect drafts (B): rootKEK 256-bit length plus AAD credential-identifier requirements as PROPOSED, identifier value drafted under the three stated constraints.
+2. Architect drafts (C): provider-LT wrap and consumer own-data wrap and token as TKT-204-pattern registry rows, all PROPOSED.
+3. Architect drafts (D): sign_key_p posture decision with rotation story for the losing option, PROPOSED.
+4. Architect drafts (E): hierarchy-integration statement with CRK-deletion semantics, PROPOSED.
+5. Architect drafts (F): per-pair recovery scoping plus R5c completion against key-hierarchy-auth.md section 4.1, PROPOSED.
+6. Architect drafts (G): media-key section with live key names, Temporal custody, SFU boundary, and ratchet recorded OPEN, PROPOSED.
+7. Architect drafts (L): unlock-lifecycle section plus tenancy terminology, PROPOSED.
+8. Architect lands items B through L on ADR-026 as an additive PROPOSED delta only — zero edits to accepted pin values, zero in-place rewrites of accepted sections.
+9. Security reviews the delta and files an ACCEPT or REQUEST-CHANGES verdict on this ticket; resubmit until ACCEPT.
+10. Prompt the user for sign-off. Only recorded user sign-off flips PROPOSED to accepted. No lane sets accepted.
+11. QA gate (owners: testing plus QA agents): the scoped suite is irrelevant for a docs ticket — record the doc-integrity gate as the gate by running `node scripts/gate-doc-integrity.mjs` and pasting exit code plus REGRESSION count into `## Audit`.
+12. Lead close-out (owner: team lead): verify 100 percent ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict plus commit SHAs in `## Audit` and flip `Status` in the same commit.
+
+## Decision log (reasoning required)
+
+The responsible agent must record every material decision here WITH its reasoning.
+A decision without reasoning is incomplete — explain the why, not just the what.
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ------------ | -------- | --------- | ------------------------------- |
+| 2026-10-05 | Ticket cut as a single design ticket per user plus supervisor direction, carrying scope items B C D E F G L as PROPOSED with H and I parked | One ADR amendment bundle is already phase-sized under the 2026-09-30 design-only exception, so subtickets would be bureaucracy rather than decomposition; wave-1 scope sign-off was already proposed under TKT-125 at d424db12 and this bundle is wave-2, which keeps the two waves separately reviewable | Splitting into per-item subtickets (rejected: each item closes on the same accepted-delta bar, so separate tickets share one close condition and violate one ticket one close bar); folding H and I into this bundle (rejected: H is a parked author-plus-security choice and I owns its own ADR-level ruling — absorbing either reopens a settled routing) |
+
+## Acceptance criteria
+
+- [ ] AC1 — the doc-integrity gate is green. Pass bar: `node scripts/gate-doc-integrity.mjs` exits 0.
+- [ ] AC2 — the decision-log table is structurally intact. Pass bar: `awk -F'|' '/^\|/{print NF}' docs/tickets/TKT-224-adr026-l1-gaps-bundle.md | sort -u | wc -l` prints 1 and every decision-log row is a contiguous pipe-prefixed line with no blank-line split.
+- [ ] AC3 — every new ADR-026 section from this bundle is titled PROPOSED and no accepted pin value is altered. Pass bar: `git diff <land-base> -- docs/adr/ADR-026-recording-key-hierarchy.md` shows added lines only on PROPOSED sections with zero deletions and zero changed pin-value lines.
+- [ ] AC4 — security ACCEPT verdict is filed. Pass bar: `rg 'security.*ACCEPT' docs/tickets/TKT-224-adr026-l1-gaps-bundle.md` exits 0 with a dated decision-log hit.
+- [ ] AC5 — user sign-off is recorded, and only then does PROPOSED become accepted. Pass bar: `rg 'user sign-off' docs/tickets/TKT-224-adr026-l1-gaps-bundle.md` exits 0 with a dated hit naming the accepted delta.
+
+## Verification
+
+_(filled at close — commands and outputs pasted here and in `## Audit`)_
+
+## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| pending | pending | QA gate: `node scripts/gate-doc-integrity.mjs` | pending — docs ticket, scoped suite irrelevant, doc-integrity gate is the gate |
+
+## Risks / open questions
+
+- Same-file ADR appends must land one lane at a time and sequential — the architect owns the ADR-026 delta while drafting; no lane edits ADR-026 in parallel with the drafting lane.
+- This ticket stays draft until the architect drafting pass and the security review pass are both complete; security ACCEPT plus user sign-off are separate gates and neither implies the other.
