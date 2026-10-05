@@ -50,7 +50,7 @@ The purpose-specific KEKs (identity, session, storage, audit) wrap DEKs under L2
 | Property                      | Implication                                                                                                                     |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | **Auth-method agnostic**      | OPAQUE, Passkey, or future methods (biometric, hardware key) all unlock `rootKEK`. Swap the auth method; do not re-derive keys. |
-| **rootKEK is account-scoped** | Created once at onboarding, persists until account deletion. Never exported in plaintext.                                       |
+| **rootKEK is per-(person,tenant)-scoped** | Created once per tenancy at enrollment, persists until tenancy deletion. Never exported in plaintext (2026-10-05 per-(person,tenant) ruling, ADR-026:404-411, PROPOSED pending acceptance). |
 | **Key separation by purpose** | Each purpose has its own KEK. Compromise of one has limited blast radius; the others are unaffected.                            |
 | **Forward secrecy for media** | Live media uses ephemeral session keys, not the persistent identity key. Past sessions are unreadable after key discard.        |
 
