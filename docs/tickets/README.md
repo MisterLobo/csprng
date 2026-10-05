@@ -287,3 +287,4 @@ Tags use a shared area vocabulary (max 3 per ticket, most-specific first): `arch
 | [TKT-222](TKT-222-session-log-coverage.md)                 | Session-log coverage — Supervisor owns it, gate probes it              | docs     | process, docs                   | done        | P6       |
 | [TKT-223](TKT-223-settlement-merchant-of-record-adr.md)   | ADR-029 — settlement merchant of record (two-MoR, tenant keeps booking fee, dispute window) | docs | architecture, security, backend | in-progress | P3       |
 | [TKT-224](TKT-224-adr026-l1-gaps-bundle.md)               | ADR-026 amendment bundle: L1 hierarchy gaps                                                | docs     | architecture, crypto, docs      | open        | P4       |
+| [TKT-225](TKT-225-crk-wrap-consumer-slice.md)            | TKT-204 consumer code slice — wire the accepted `wrapped-crk` token                        | patch    | frontend, security, crypto      | draft       | P3       |
