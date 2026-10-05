@@ -1,0 +1,384 @@
+# ADR-030: Notification subsystem — domain model, channel set, recipient resolution, and the timer home
+
+- **Status:** draft
+- **Tags:** architecture, security, backend
+- **Date:** 2026-10-05
+- **Author:** architect
+- **Linked tickets:** `docs/tickets/TKT-229-notification-subsystem-adr.md` (this ADR's ticket, design-only)
+- **Depends on (accepted, unmodified by this ADR):** ADR-002 (Temporal, history privacy), ADR-004 (RBAC/RLS), ADR-007 (booking + scheduling), ADR-009 (transactional outbox), ADR-017 (`sub` lifecycle, email-link reset refusal), ADR-024 (audit storage + JetStream mirroring), ADR-025 (tenant-isolated identity)
+- **Supersedes / amends:** see [Supersedes and Amends](#supersedes-and-amends) — `ADR-007:405-407` and `ADR-007:412-435` are superseded **by reference**; `ADR-002:22` is upheld for reminders and annotated as stale for slot-hold expiry. Neither file's body is edited.
+- **License posture:** **no new dependency, tool, infra, or runtime.** No vendor, SMTP provider, queue product, or client library is named. Nothing here requires a row in `docs/architecture/license-policy.md`.
+- **Naming collision, defused up front:** this ADR's "notification" is a **notice about a booking lifecycle event**. It is not `TKT-103b`'s tenant-admin **verification inbox** (`docs/tickets/TKT-103b-console-inbox.md:1`), which is a queue of pending policy approvals with no user-facing notice surface; and it is not `TKT-155d`'s **display**, which is the client half of the contract this ADR defines. Three artifacts, three names — a notice row, a verification inbox row, and a rendered notification — and they are never interchangeable.
+
+## Purpose
+
+Give the repository its **first** notification architecture. Today no notification design exists at any lifecycle state: ADR-007 §3.5 is a code sketch, not a design, and two `accepted` ADRs contradict each other on where a reminder is scheduled. This ADR decides what a notification **is**, which channels exist, how a recipient is resolved without quietly widening the single PII decrypt site, where a reminder timer lives, and how delivery fails — and it does so additively against its accepted predecessors.
+
+**Audience** (`docs/adr/README.md:3` — the Audience is what review routing resolves against):
+
+| Agent | Acts on what here |
+| --- | --- |
+| `security` | D3 (the PII decrypt boundary ruling), D8 (tenant isolation), D10 (consent/basis), D6 (rendering and log/trace hygiene) |
+| `backend-lead` | D1 (domain model and port shape), D2 (channel mechanism), D4 (timer home), D5 (failure semantics), D7 (transport), D9 (observability) |
+| `backend-dev` / the build lanes | every D-ruling, as the normative contract for the build ticket cut after acceptance |
+| `database-lead` | D8 (the isolation rule for any notice state) and the two-invitation-table disagreement recorded there |
+| `frontend-dev` | D2 (channel set), D11/R1 (arrival is polled, not pushed — and the live-region point) |
+| `devops-lead` | D9 (alerts, counters), D3 (the kill switch), D11 (what must be running before any of it is observable) |
+| `product` | D2's OPEN item — which channels are in the MVP set |
+| `PM` | the handoffs in D11 and the tracking debt recorded in D10 |
+
+## Context
+
+### Four load-bearing problems
+
+**P1 — two `accepted` ADRs contradict on where a reminder is scheduled, and both name reminders.**
+
+`docs/adr/ADR-002-temporal-workflows.md:22` (accepted): "Lightweight delayed actions (reminder pings, slot-hold expiry, retry backoff) use **NATS JetStream** — Temporal is not used for these." `docs/adr/ADR-007-booking-scheduling-engine.md:405` (accepted): "Reminders are scheduled as separate workflow runs triggered by **Temporal timers**," with `ADR-007:407` fixing a workflow ID of `{tenant_id}:booking:remind:{booking_id}:{reminder_type}`. ADR-007 itself records the conflict as unruled — "Temporal-vs-NATS timer home — needs architect ruling" (`ADR-007:825`) — and two build tickets are blocked on it (`docs/tickets/TKT-188-booking-crud-saga.md:40`, `docs/tickets/TKT-155d-notifications-e2e.md:74`). A third problem sits inside it: `ADR-007:407` keys on `{tenant_id}`, while ADR-007's own A6 rule says "Workflow IDs use the opaque `tid`, never the tenant slug" (`ADR-007:812`) and rejects "human-readable keys embedding emails/user-ids" (`ADR-007:813`). **The line that must be superseded is internally inconsistent with its own appendix**, independently of which timer home wins.
+
+**P2 — the only existing notification "design" is fail-open.** ADR-007 §3.5 (`ADR-007:412-435`) builds the body as an inline Go ternary (`ADR-007:428`) and, on send error, logs and returns nil (`ADR-007:431`) — a dropped notice with a zero exit code. `docs/tickets/TKT-144-booking-notification-channel.md:48` already ruled the opposite and gave the reason: "A dropped reminder is recoverable and visible; a wrongly-sent cross-tenant notice is a disclosure incident", rejecting "Fail-open with best-effort logging".
+
+**P3 — two `draft` tickets named "notification" specify two different subsystems, and the server half of one is unowned.** `TKT-144-booking-notification-channel.md:28-31` and `TKT-151-notification-transport-build.md:21-25` specify a single pinned **email sender**. `TKT-155d-notifications-e2e.md:26` specifies a **notification display UI** with channel-bound rendering, "read/unread + empty states", and `:61` a "live-region for new arrivals" — while `:33` disclaims the server entirely ("No backend scope: contracts consumed, not built"). The `channel` attribute, the read state, and the live-arrival surface are owned by nobody, and no existing ticket's notion of "notification" contains them.
+
+**P4 — recipient resolution collides with the repo's single documented PII decrypt boundary.** `BookingEvent` carries "deliberately no PII field" by design (`apps/core/internal/booking/saga.go:524-529`) and its `TenantScope` is an opaque kid whose "consumers must not read the event without applying it" (`apps/core/internal/booking/saga.go:537-539`). A notification consumer must therefore resolve an address **downstream of the bus**, from `encrypted_email`. But the standing invariant is decrypt-at-the-SMTP-boundary-only: "decrypt only at the SMTP boundary, never cache or log" (`apps/core/internal/journey/service.go:129-130`), restated at `docs/architecture/signup-fields.md:147` and `docs/architecture/prod-hardening-full-stack.md:271-273`. **Is a notification worker a permitted second boundary?** That is [Q1](#d3--recipient-resolution-and-the-second-pii-decrypt-boundary-q1), and it is the hardest ruling in this document.
+
+### What exists to build on (re-verified in code, not quoted from ticket prose)
+
+| Thing | State, as verified 2026-10-05 | Evidence |
+| --- | --- | --- |
+| `EmailSender` | exists, **too narrow**: `Send(ctx, to, subject, body string) error` — four positional strings, no channel, no template id, no dedup key, no priority, no recipient object | `apps/core/internal/journey/email.go:53-54` |
+| Its implementations | exactly two — `NoopEmailSender` (`:71-76`), `SilentEmailSender` (`:83`). **Under the prod profile the resolver returns the silent one** unless `CSPRNG_EMAIL_NOOP_FORCE=1`, and `SilentEmailSender.Send` returns `nil` unconditionally | `apps/core/internal/journey/email.go:83,92` |
+| `EmailSender` call sites | **exactly one** — post-insert in `CreateInvitation`; body assembled inline at `:746-750`, recipient from a three-branch fail-closed decrypt dance, `Send` at `:767` | `apps/core/internal/journey/service.go:767` |
+| Delivery semantics there | **best-effort**: send failure writes stderr and the 201 is still returned | `apps/core/internal/journey/service.go:768-770` |
+| Second SMTP site | **none** — no `net/smtp`, no mail client, no mail library in any `go.mod` | probed repo-wide |
+| `BookingEventSink` | a **port**, not an implementation: "notification fan-out is TKT-144/TKT-151 and the audit sink mechanism is TKT-150, and this slice owns neither" | `apps/core/internal/booking/saga.go:553-563` |
+| Its six emission sites | `saga.go:488-501` (Timer-B `HELD → EXPIRED`), `saga.go:1130-1142` (Timer-A `PENDING → EXPIRED`), `saga.go:1301-1312` (system `PENDING → CANCELLED` compensation), `cancel.go:203-217` (`cancelFromPending`), `cancel.go:285-298` (`cancelFromHeld`), `service.go:848-861` (provider confirm/reject) | as cited |
+| Its failure posture | at-least-once with `EventID` dedup; **errors alerted and swallowed** (`event-sink-failed` at `saga.go:1195`, `event-sink-unavailable` at `:1191`), nil sink survivable, both reported as `EventPending` | `apps/core/internal/booking/saga.go:1184-1199` |
+| Notice table | **none exists** — no `notifications`/`inbox`/`messages` table in any migration | probed all `apps/core/migrations/*.up.sql` |
+| Reminder emitter | **does not exist**. `service.go:643-646` defers it to TKT-144/TKT-151 by name | `apps/core/internal/booking/service.go:643-646` |
+| `AUDIT` stream | configured **for audit retention**: `MaxAge` 7d default, `MaxBytes` 5GB, `Discard: DiscardOld`, `Duplicates: 2m`, subjects `audit.>` | `apps/core/internal/audit/relay/stream.go:11,15,25-38` |
+| Subject roots | `audit.` and `audit.platform.` are the **only** two in the repo | `apps/core/internal/audit/relay/nats.go:95,102` |
+| A running consumer | **none.** `grep -rn "worker.New\|RegisterWorkflow\|RegisterActivity" apps/core` returns `booking/timer_test.go:113,117` and a doc comment `booking/workflow.go:76-78`; `cmd/core/serve.go` is 12 lines | as cited |
+| `reminder_tiers` | a **writable, allowlisted, zero-reader** config key — accepted for `org_booking_policies`, mentioned in a surface comment, read by nothing outside its own allowlist test | `apps/core/internal/bookingconfig/allowlist.go:38`, `apps/core/internal/bookingconfig/config.go:63` |
+| Realtime plane | Socket.IO v5 on the Rust signal runtime exists (`docs/architecture/webrtc-sfu.md:134-137`), **but ADR-022 is `draft`** | `docs/adr/README.md:42` |
+| Notification UI / API route | **none** — no inbox, toast, `EventSource`, WebSocket, or socket.io client in `apps/web`; the only polling is onboarding status at `POLL_INTERVAL_MS = 3000` (`apps/web/src/app/onboarding/complete/page.tsx:43`); no notification route in the gateway (controllers are `v1`, `v1/audit`, `v1/auth`) | as cited |
+
+### Design consequences of that surface
+
+Three facts drive most of what follows, and each is load-bearing:
+
+1. **`EmailSender` cannot express a notification.** Four positional strings cannot carry a channel, a template id, a dedup key, or a recipient object, and `TKT-151:23` requires "unknown template → refuse" — which needs a template id. The interface must widen, and because a widening interface is a breaking change to every implementor, this is a `backend-lead` build item with an owner, not an implementation detail of this ADR.
+2. **The landed prod posture is not merely fail-open — it is silent.** `SilentEmailSender.Send` returns `nil` for every call (`email.go:83`) and the prod profile selects it (`email.go:92`), so a notification sent through today's sender in production **succeeds, unobservably, having gone nowhere**. That is a stronger statement than "stderr only" and it is why [D5](#d5--failure-semantics-fail-closed-at-the-notice-fail-open-at-the-domain) cannot adopt either landed posture unchanged.
+3. **Nothing is deployed.** No Temporal worker, no `BookingEventSink` consumer, no notice store. Any ruling here is a contract for code that does not exist yet, and the design must not assume a running pipeline — nor may it assume the bus is reliable enough to be the source of truth.
+
+## Decision
+
+### D1 — What a notification is
+
+**Ruling.** A notification is a **derived, tenant-scoped, recipient-addressed, template-keyed dispatch record**. It is not a copy of domain state, not an inbox, and not a workflow. Three separable layers, and only the first two exist at MVP:
+
+| Layer | What it is | Owner | Lifetime |
+| --- | --- | --- | --- |
+| **Trigger** | one of the saga's six `BookingEvent` emission sites | `booking` (already landed) | instant, at-least-once, deduped on `EventID` |
+| **Intent** | `(tenant, recipient-anchor, channel, template_id, fact-map)` — the notification proper | this ADR (new) | durable; the only server state MVP requires |
+| **Attempt** | one delivery attempt for one (intent, channel) | this ADR (new) | durable; the reason nothing is lost silently |
+| **Notice** | a user-visible stored item with a read flag | **deferred with D2's in-app channel** | — |
+
+**Identity.** `(TenantScope, TriggerEventID, Channel, TemplateID)` — with `TriggerEventID` being the saga's existing namespaced dedup key (`booking:{id}:expired`, `booking:{id}:cancelled`; `saga.go:531-535`, `:1145-1148`). A notice row is therefore **not** a fresh UUID with a `channel` column: the event id is already the idempotency key the producer minted, and reusing it is what makes replay a no-op instead of a duplicate mail. A business key, not a surrogate.
+
+**The design keys off the saga's emission sites, never off audit rows — and this is load-bearing.** Two of the six sites emit an event while emitting **no** audit record: `cancelFromHeld` (`apps/core/internal/booking/cancel.go:285-298`) is `HELD → CANCELLED`, the paid cancellation, and `apps/core/internal/booking/audit_seam.go:66-77` names both it and the system-driven `PENDING → CANCELLED` as edges with **no matrix row to emit into** — the seam is still *called*, so the miss is refused and alerted (`alertAuditSeamUnmapped`) rather than silently absent. **A design keyed off audit rows would silently miss every paid cancellation**, which is the single most consequential event a customer can receive. Concretely: `cancel.go:285-298` transitions the row, refunds through the payment port, and emits a `BookingCancelled` with `Refunded: true` and a `RefundID` — the exact event a customer most needs to hear about, and the exact event with no audit row behind it. The trigger layer is therefore bound to `BookingEvent`, and `emit`'s existing `EventPending` outcome (`saga.go:1184-1199`) is the designated detector for a trigger that never arrived.
+
+**Server-side state: yes, and it is the point.** Two durable records, both keyed by the identity above. Without them the system has the one property it must not have — a notice that nobody can tell was sent, was not sent, or was sent twice. This is what replaces ADR-007 §3.5's `log.Error(...) → return nil`: that sketch leaves no way to distinguish "delivered" from "dropped", which is why it is fail-open in substance and not only in shape.
+
+**What a notification is not.** It is not a credential and carries none. A booking reminder or confirmation may reference an authenticated surface; it must never carry a bearer capability, because a notice that grants authority is a credential-delivery channel, and `ADR-017:64` rejects exactly that shape ("email-link reset is rejected as account-takeover-by-email"). This does **not** reach invitations: a tenant-scoped, single-use, time-bounded invitation token is a separately settled class (`ADR-025:69` — tenant-bound invites live in the tenant's own `invitations` row; `apps/core/migrations/000025_tenant_identity.up.sql:117`) and is out of this ADR's scope. The line drawn here is: **booking notices carry no capability; invitation notices carry the already-accepted capability, unchanged.**
+
+Rejected:
+
+| Alternative | Why rejected |
+| --- | --- |
+| Notification = a `BookingEvent` consumer with no state (bus in, mail out) | Nothing survives a worker crash, so a dropped notice is indistinguishable from a delivered one — the exact defect D5 exists to remove. The saga can afford this because it reports `EventPending` to a caller; a worker has no caller. |
+| Notification = an audit consumer | Two of six emission sites emit no audit record (`audit_seam.go:66-77`); the design would miss every paid cancellation. Ruled out on evidence, not on preference. |
+| Notification = a durable inbox row from day one | It presupposes a UI and a read-state surface that D2 defers, and it makes MVP carry the PII-storage burden of a store nobody reads. The dispatch record delivers the durability that is actually needed; the inbox is separable later. |
+| Key the intent on the recipient's email address | Repeats the design that already collided once under pressure — `email_lookup` had to be re-shaped from global-unique to per-tenant-partial after live incident 23505 (`apps/core/migrations/000013_invitation_email_lookup_per_tenant.up.sql:1-21`). Also puts PII in a dedup key, which `ADR-007:813` rejects. |
+
+### D2 — The channel set
+
+**Ruling.** Channels are an **extension point behind one interface**, and the MVP set is decided here except for one OPEN product item, named as such. A channel is added by implementing one interface and declaring one purpose — never by branching inside a sender.
+
+| Channel | Decision | Carrier today | Basis |
+| --- | --- | --- | --- |
+| **Email** (transactional, per-tenant sender identity) | **MVP** | `EmailSender` exists (`journey/email.go:53-54`), one call site (`journey/service.go:767`); the shape is pinned by two tickets | `TKT-144:28-31`, `TKT-151:21-25`; the only channel with landed code and a specified sender contract |
+| **In-app notice store** (server half) | **deferred** — contract specified here (D1, D8), build deferred | none — no table, no route, no UI | `TKT-155d:26,51,61` presupposes it while `TKT-155d:33` disclaims the server; the mechanism is channel-agnostic so deferring costs no rework. **OPEN — see below** |
+| **SMS** | **deferred** | none | `docs/architecture/mfa.md:49-50` — the only admitted second factor is a WebAuthn credential; "No TOTP, no email OTP, no SMS, no push approval" |
+| **Push / mobile** | **deferred** | none | `docs/architecture/chat-messaging.md:181` — "No push. A chat client would poll." No push plane exists and [R1](#r11--adr-022-is-draft-so-the-realtime-plane-is-not-an-available-dependency) rules push out of scope |
+| **WhatsApp / other IM** | **deferred** | none | No vendor, no credential posture, no license clearance — out of scope by `docs/tickets/TKT-207`'s identical exclusion (a pin is an ADR decision, a vendor is an adoption decision with a license check, `docs/architecture/license-policy.md`) |
+| **Outbound webhook** | **deferred** | none | A different contract class: durable retry, backpressure, signed payloads, replay, and per-endpoint secret custody. It would need its own ADR, and `TKT-144`'s scope is the sender, not a fan-out protocol |
+
+#### Q2 — the MVP set is a product call, presented not invented
+
+Two coherent MVP sets exist. This ADR does **not** choose between them.
+
+| | **Option A — email only** | **Option B — email + in-app store** |
+| --- | --- | --- |
+| MVP ships | transactional email for the six saga sites | the same, plus a server-held notice store with read state |
+| Server state added | dispatch record only (D1) | dispatch record + notice store (both need D8's isolation rule) |
+| PII surface | one decrypt boundary (D3) | unchanged — the store is keyed on `(tenant, sub)`, never an address (D3, D8) |
+| What it unblocks | `TKT-144` + `TKT-151` as written | `TKT-155d:26,51,61` in full, incl. read/unread |
+| What it defers | the whole display question, and `TKT-155d`'s ACs stay unimplementable | nothing on display |
+| Cost of choosing it | if product later wants B, the notice store is additive to A — no rewrite | if product never wants B, the store is a PII-holding table nobody reads, and D8's rule has to hold for nothing |
+
+**Ruling on the parts that are mine, deferral on the part that is not.** The in-app row is marked **`deferred`** because deferral is this ADR's own reversible call and it is the repo's demonstrated default: `chat-messaging.md:181` and `mfa.md:49-50` both refuse channels on exactly this reasoning, and `TKT-229`'s own decision log records that designing the union is rejected because "MVP scope is not the ADR's to invent". **What product must rule** is whether the in-app store is promoted into the MVP set. Promoting it is a **one-line amendment to this table plus a build ticket**; nothing in D1, D3, D5, D6, D7, D8, or D9 has to change, because all of them are stated per-channel rather than for a single channel. That property — the ruling is stable under either answer — is the reason the deferral is safe to record now.
+
+**What is settled regardless of Q2**, so neither answer leaves a hole: the channel interface's required members (D1 identity, D5 attempt outcome, D6 template, D9 metrics), consent/basis per template (D10), and the isolation rule for any channel that keeps state (D8).
+
+Rejected:
+
+| Alternative | Why rejected |
+| --- | --- |
+| Email **and** in-app, decided here | Q2 is product's. Inventing it here is the exact "ADR silently picks a side" failure `TKT-229` P3 exists to prevent. |
+| Email only, stated as final | Ignores `TKT-155d`'s presuppositions and leaves two of its tickets unbuildable with no recorded reason — the status-quo defect. |
+| The union of all six rows as "MVP" | Six channels means six consent bases (D10), six sets of failure semantics (D5), and six retention stories, for a product that has no notice surface at all (`apps/web` has none). |
+| A generic "channel string" on one record with a per-channel JSON blob | Reintroduces the ambiguity D1 removes: the blob is where tenant isolation, dedup, and read state go to become unenforced. Each channel gets a typed port; the union lives in the code, not in a JSON column. |
+
+### D3 — Recipient resolution and the second PII decrypt boundary (Q1)
+
+**The plain answer to Q1.** **Yes — a notification worker may resolve and decrypt a recipient, and it is permitted to do so precisely because doing so does not make it a second boundary. There is exactly one PII decrypt boundary in this system, and the notification worker's SMTP handoff _is_ it.** The invariant is not "one component may decrypt"; it is "plaintext email exists only at the SMTP socket, and nowhere else" (`apps/core/internal/journey/service.go:129-130`). A worker whose only plaintext operation is handing an address to the SMTP transport satisfies that invariant exactly as the invitation path already does at `apps/core/internal/journey/service.go:767`. **The worker gets its own kill switch** — `CSPRNG_PII_NOTIFY_DECRYPT_ENABLED`, default off under the prod profile, fail-closed when off — and does **not** inherit `CSPRNG_PII_SMTP_DECRYPT_ENABLED` ([why](#why-the-switch-is-its-own-and-not-inherited)).
+
+#### What the invariant actually protects, read rather than assumed
+
+`journey/service.go:129-130` says "decrypt only at the SMTP boundary, never cache or log", and the surrounding fail-closed reasoning at `docs/architecture/prod-hardening-full-stack.md:271-273` records the two rejected alternatives — "skip" (masks a real operational gap behind a false success) and "`inv.Email` fallback" (couples SMTP to the legacy plaintext column and "retains plaintext retention site"). Both rejections are about **retention and false success**, not about component count. So the boundary is a property of the *dataflow shape*, and the test a design must pass is:
+
+> Does any plaintext address outlive the call that passes it to the transport, reach a struct field, a log line, a metric label, an error message, a trace attribute, or a durable row? If no, the decrypt happened at the boundary.
+
+The notification design passes that test by construction ([the shape below](#the-shape-that-keeps-it-one-boundary)), and fails it in every design where a recipient address or a rendered body is stored, logged, or handed to the caller. That is why the alternative "no second boundary at all" was rejected as the *default* rather than accepted as the *rule*: it is stricter, and it is the correct answer **only** if product declines email as well as in-app — which is not this ADR's to decide (Q2). Both readings are recorded below so the choice is visible rather than assumed.
+
+#### The shape that keeps it one boundary
+
+Four rules, and the build ticket's tests are written against them:
+
+1. **Recipient resolution yields an opaque handle, never an address.** The handle is `(TenantScope, subject-ref)` for a booking notice and `(TenantScope, row-id)` for a pre-identity notice. An email address is not a value any caller of the resolver receives.
+2. **One function owns the decrypt, and its return type is the transport, not a string.** It resolves `encrypted_email` *inside the tenant scope*, decrypts through the L3 `pii-email` Transit key (`apps/core/internal/journey/service.go:121`), and passes the plaintext directly to the transport. The plaintext's live range is one call. It is never returned to the caller, never assigned to a struct field, never cached, and never logged.
+3. **Errors never carry the address.** Failures propagate as closed reason codes (`decrypt-failed`, `ciphertext-null`, `recipient-absent`), never as a wrapped value that could format the address into a string. `journey/service.go:756-759` is the precedent: a NULL `encrypted_email` is a **fail-closed skip with a stderr note that names the invite id and not the address**, and the row remains the source of truth so delivery converges when the backfill does.
+4. **A tenant-boundary violation aborts, alerts, and does not retry.** If resolution would cross a tenant scope, the send is refused — never "best effort in the wrong scope". This is the mis-delivery that `TKT-144:48` ranks above a dropped reminder, and it is the one error class D5 treats as terminal rather than retryable.
+
+#### Why the switch is its own and not inherited
+
+`CSPRNG_PII_SMTP_DECRYPT_ENABLED` is documented with a specific, narrow blast radius: "SMTP stops sending invitation emails; invitation creation (`201`) continues" (`docs/architecture/prod-hardening-full-stack.md:361-362`). A booking notification is not an invitation. Inheriting the bit would fuse two independent rollback actions onto one switch: an emergency PII incident (which wants **every** decrypt off) and a mail-transport outage (which wants **only one channel** off, without touching the PII posture or stopping tenant onboarding). One bit that can only turn two unrelated subsystems on or off together is not an incident control. So: **own switch, default off under the prod profile, fail-closed when off** — the same posture as `NewNoopEmailSenderFromEnv` selecting the silent sender unless forced (`apps/core/internal/journey/email.go:92`), except fail-closed means *no send plus an alert plus a dispatch record in FAILED*, not a silent success (D5).
+
+#### Recipient identity semantics
+
+The recipient anchor is `(TenantScope, subject-ref)`, and it rests on three accepted facts:
+
+- **`sub` is stable and never recycled** (`docs/adr/ADR-017-auth-constructions.md:49,69`), which makes `(tenant, sub)` a durable, non-recyclable anchor — the right property for dedup, and precisely what an email address is not.
+- **It is tenant-scoped, so two tenants enrolling the same human get two unlinkable rows.** `ADR-025`'s per-tenant B2/C-side posture is the authority; a global `sub` as a notice key would be the cross-tenant join this repo refuses to make.
+- **No notice carries a bearer capability.** ADR-017:64 rejects email-link credential reset as account-takeover-by-email, so a booking notice references an authenticated surface and never grants one. The invitation class keeps its already-accepted capability (`ADR-025:69`, `apps/core/migrations/000025_tenant_identity.up.sql:117`) and is out of scope.
+
+For a pre-identity notice — an invite, before any `sub` exists (`apps/core/internal/models/tenant_identity.go:166`, "No code populates this table yet") — the anchor is the row id, which is why [R10](#r10--pending_admin_invites-has-no-consumed-state-columns) matters: a row that is **destroyed at accept** (`apps/core/migrations/000026_pending_admin_invites.up.sql:49-50`) leaves no anchor to de-duplicate against.
+
+Rejected:
+
+| Alternative | Why rejected |
+| --- | --- |
+| **No second boundary — the worker may not decrypt at all** | Correct *only* if no channel ever reaches a human outside an authenticated in-app session. That forecloses email, which two tickets specify and which has landed code, before Q2 is answered. Retained as the recorded fallback if Q2 resolves to in-app-only; then this ADR is amended and the SMTP-only invariant stands alone. |
+| Decrypt in the saga / widen `BookingEvent` to carry an address | `saga.go:524-529` states the no-PII field as a **design decision** ("an event is not the place to anticipate them"). Widening it to make a downstream job convenient reverses that decision for a convenience, and it would put an address in a message that `ADR-002:26` and `:30` constrain histories against. |
+| Broad decrypt in the worker; hydrate the recipient into the notice record | Makes a durable notice store a PII store. That is the "plaintext retention site" `prod-hardening-full-stack.md:271-273` refuses, re-introduces the `email_lookup` collision class (R4), and inverts `ADR-001:133,167`'s no-plaintext-in-headers posture for a record that does not need it. |
+| Inherit `CSPRNG_PII_SMTP_DECRYPT_ENABLED` | Fuses two rollback actions with different blast radii onto one bit ([above](#why-the-switch-is-its-own-and-not-inherited)); a PII incident response could not disable notification decrypt without also stopping invitations, and vice versa. |
+| One decrypt, but pass the address up to the worker and let it send | Two components hold plaintext, which is a second boundary by any honest reading, and it is the shape that makes the next feature request ("let the notice store show the address") incremental instead of architectural. |
+
+**For `security`'s review specifically:** the load-bearing claim is that rule 2's "return type is the transport, not a string" is what makes this one boundary rather than two. If `security` judges that a decrypt helper returning a `string` cannot be structurally prevented from leaking (log call, error wrap, debugger, heap capture) at the discipline this repo enforces by convention rather than by type system, then the ruling inverts: the notification path is **denied** a decrypt, email is deferred with it, and Q2 is forced to in-app-only. That is a legitimate outcome of this review and it is recorded here as the branch to take rather than a reason to hedge.
+
+### D4 — Timer home: NATS JetStream for reminders; Temporal stays for saga-step timers
+
+**Ruling.** Two timer classes, one test between them:
+
+> **A timer belongs to Temporal iff its firing drives a state transition carrying money or compensation, or its lifetime is a saga's lifetime. Otherwise it belongs to JetStream.**
+
+| Class | Instances | Home | Authority |
+| --- | --- | --- | --- |
+| **Saga-step timer** | Timer-A (`PENDING → EXPIRED`, releases a slot), Timer-B (`HELD → EXPIRED`, refunds through the payment port), compensation | **Temporal** — unchanged | ADR-002:18 reserves Temporal for saga-with-compensation; `TKT-188b:93` already built and tested these there |
+| **Reminder timer** | ADR-007 §3.5 / §8.4 reminder pings | **NATS JetStream delayed delivery** — `ADR-007:405-407` superseded by reference | `ADR-002:22` (upheld); this section |
+| **Retry backoff inside a saga step** | activity retry | **Temporal SDK retry** | `ADR-002:22`'s `retry backoff` example, read (not superseded) |
+| **Retry backoff outside a saga** | — | unclassified | left open; no consumer exists to classify it |
+
+**Why the reminder is JetStream, on the merits:**
+
+1. **It is not a saga step.** A reminder has no compensation, no child workflow, and no human-in-the-loop; it reads a booking that already exists and acts on what it finds. `ADR-002:18` reserves Temporal for "Saga with compensation" and `ADR-002:22` for nothing — which is what makes the two accepted lines a genuine contradiction rather than a compatible reading.
+2. **A Temporal reminder buys durable history it does not need.** Histories persist payloads, retries, and sleeps and must never carry plaintext PII (`ADR-002:26,30`). A reminder produces one fire per (booking, tier) whose history outlives the notice's usefulness, for a job whose correctness D4 makes independent of the timer anyway ([level-triggered](#level-triggered-reminders-the-source-of-truth-is-a-query-not-a-message)).
+3. **JetStream is the substrate that exists.** `ADR-002:22` is accepted and its stream-config path has landed (`apps/core/internal/audit/relay/stream.go:25-38`, adapted per D7), and ADR-009's outbox→publish chain is `accepted`. Temporal has **no deployed worker at all** — `grep -rn "worker.New\|RegisterWorkflow\|RegisterActivity" apps/core` returns only `apps/core/internal/booking/timer_test.go:113,117` and the doc comment at `apps/core/internal/booking/workflow.go:76-78`, and `cmd/core/serve.go` is 12 lines. Ruling reminders to Temporal means standing up a production worker fleet before the first mail; ruling them to JetStream does not.
+4. **The reminder has no need for a workflow identity at all.** `ADR-007:407`'s `{tenant_id}:booking:remind:{booking_id}:{reminder_type}` is superseded, and it is superseded for a reason independent of the transport: it keys on `{tenant_id}` while `ADR-007:812` requires "the opaque `tid`, never the tenant slug", and `ADR-007:813` rejects human-readable keys outright. The replacement identity is `(TenantScope, booking_id, template_id)`, resolved inside the tenant scope — a business key, no slug, no PII, nothing that needs a workflow ID to be unique.
+
+#### Level-triggered reminders: the source of truth is a query, not a message
+
+This is what makes the ruling cheap to be wrong about, and it is the design's main contribution:
+
+> A reminder timer exists only to make a **due** reminder visible at the right moment. It is never the source of truth. The source of truth is the query — *CONFIRMED bookings with a due tier and no dispatch row for `(booking, template)`* — run periodically.
+
+So a lost timer, a message purged by stream retention, a crashed worker, or a deploy that skipped the schedule all degrade to **late**, never to **absent**: the reconciliation query finds the missing `(booking, template)` pair and produces the dispatch row. `notification_reconcile_gap_total` (D9) is the alert that fires when the query finds work, so the gap is visible rather than inferred. This is why D7's stream-retention objection is survivable and why D4 does not have to be right about delivery guarantees.
+
+**What this ruling does NOT do.** It does not overturn Timer-A/Timer-B. They fire transitions — one of them refunds money — and `TKT-188b:93` is landed, tested, and explicitly conditioned on "§3's design (Temporal) governs **until an architect rules**". Ruling for them now would be a rewrite of working code for no security or correctness gain, so this ADR ratifies the landed position and records `ADR-002:22`'s `slot-hold expiry` example as stale **by landed code** rather than by this decision ([Supersedes and Amends](#amends--adr-00222)). The cost of that choice is stated: a repo reader comparing `ADR-002:22` to `TKT-188b:93` finds a disagreement, and this section is where the disagreement is resolved.
+
+Rejected:
+
+| Alternative | Why rejected |
+| --- | --- |
+| **Temporal for everything** (ADR-007:405 as written) | Pays durable-history cost and a worker-fleet dependency for a job with no compensation, and leaves a key (`{tenant_id}`) that its own appendix forbids. Would also invalidate landed, tested Timer-A/Timer-B code. |
+| **JetStream for everything** (ADR-002:22 read literally, including slot-hold expiry) | Moves a **money-bearing, transition-firing** timer off the engine that already runs it and whose compensation semantics the saga relies on, for no gain. Literal maximalism is not the class test. |
+| Temporal for reminders, deferred until a worker exists | Leaves P1 open, leaves `TKT-188:40` and `TKT-155d:74` blocked, and buys nothing: with level-triggered reconciliation the choice is reversible and cheap, whereas leaving it open is the status quo this ADR exists to end. |
+| Schedule reminders with the saga as a child workflow | Makes a reminder's lifetime the booking saga's lifetime, so an open saga accumulates a reminder history per tier per booking, and a workflow that outlives its own purpose is the retention problem `ADR-002:26` exists to prevent. |
+| An in-process ticker, no bus | Per-pod timers with no shared state: two pods schedule the same reminder and the dedup window is a race, not a guarantee. Rejected — and it is also `TKT-188b:93`'s recorded rejection for the same reason. |
+| Store the scheduled instant in the booking row and let a reader compute "due" | That **is** level-triggering, and it is the reconciliation half of this ruling rather than an alternative to it. Recorded because it is the cheapest possible implementation and the one a builder should recognise as already-ruled. |
+
+## Consequences
+
+**Positive**
+
+- The P1 contradiction is closed with a supersession that names the stale line, and the supersession is narrow: booking-saga lifecycle timers are untouched, so no landed code is invalidated ([D4](#d4--timer-home-nats-jetstream-for-reminders-temporal-stays-for-saga-step-timers)).
+- The channel mechanism is channel-agnostic, so the Q2 product answer changes scope and nothing else.
+- The design keys off `BookingEvent`, so it cannot miss a paid cancellation (D1), and it is **level-triggered**, so a lost timer or a purged message degrades to *late*, never to *absent* (D4).
+- The PII boundary stays exactly one boundary with its own kill switch, and the blast radius of each rollback is separable (D3).
+- Every non-delivered notice is countable and alertable, and the landed silent-sender posture is ruled out rather than inherited (D5).
+- The P4 collision is resolved **without** widening the decrypt surface: one boundary, one function, an opaque handle instead of an address, and a switch an incident responder can pull on the notification path alone (D3).
+- Reminder correctness does not depend on the bus being reliable. A lost timer or a purged message becomes *late*, not *absent* (D4), which is why the P1 ruling is cheap and reversible.
+
+**Negative / accepted cost**
+
+- Two durable records and a widened `EmailSender` interface land before any mail is sent. The widening is a breaking change to both implementors (`journey/email.go:71,83`) and to the one call site (`journey/service.go:767`) — owned by the build ticket, named here so it is not discovered late.
+- Level-triggered reconciliation adds a periodic query over due reminders, against the missing `bookings` index already recorded in `ADR-028` D8's residual ("no provider-leading index"; `apps/core/internal/models/tenant.go:59-75` declares no index on `Booking`). Accepted: the query is bounded by the tenant's own CONFIRMED bookings, and it is the price of not depending on the bus for correctness.
+- D8's isolation rule means any notice state is a `TenantModels()` member, which excludes the `public.*` + RLS route some readers will expect from the two existing invitation tables. Justified per-channel in [D8](#d8--tenant-isolation-schema-scoped-not-column-scoped-not-rls) and recorded as a disagreement the ADR does not settle repo-wide.
+- Deferring in-app leaves `TKT-155d`'s display ACs unimplementable until Q2 is answered. That is the deferral's honest cost and it is recorded rather than absorbed.
+- **The notification path must ship its own kill switch before it ships.** Until `CSPRNG_PII_NOTIFY_DECRYPT_ENABLED` exists and defaults off in prod, D3's boundary is a code convention rather than an operable control, and the honest reading is that the notification worker is **not yet permitted to decrypt**. Recorded as a precondition on the build ticket, not a nice-to-have.
+- **A second email capability now exists alongside the invitation one.** Today there is exactly one `Send` call site and no second SMTP client; D3 requires a second decrypt site. Both are behind the same L3 key, but "one decrypt boundary" is a claim a reviewer must be able to check by grep, and after the build it is a claim about two code paths — so the build ticket owes a test that enumerates them and fails if a third appears.
+
+## Alternatives rejected
+
+Per-ruling alternatives are stated inline at each `D`. The cross-cutting alternatives — the ones that would have avoided writing this ADR at all — are:
+
+| Alternative | Why rejected |
+| --- | --- |
+| Amend ADR-007 §3.5 in place and leave the timer contradiction to TKT-188 | ADR-007's body is byte-frozen and cited by line from five places; editing it breaks every one of those citations. The append-only amendment method is the repo's recorded precedent (`docs/adr/README.md:52,54`). |
+| Ship email first and design the notification subsystem after something breaks | No live consumer and no live sender path exist, so nothing is "broken" — but the P4 decrypt question would then be decided by whichever component happened to be written first, which is the inversion `TKT-229`'s third decision-log row exists to prevent. |
+| Key notifications off the audit pipeline to reuse ADR-009 + ADR-024 | Ruled out on evidence: two of six emission sites emit no audit record (`audit_seam.go:66-77`). |
+| Treat the P4 question as an implementation detail of TKT-151 | It is a security-posture decision with tenant-isolation and unlinkability consequences — the class ADR-024/ADR-025 exist to govern. Deferring it makes the code the de-facto decision. |
+
+## Supersedes and Amends
+
+Append-only and by reference. **Neither `docs/adr/ADR-007-booking-scheduling-engine.md` nor `docs/adr/ADR-002-temporal-workflows.md` is edited**; both are byte-frozen and cited by line across the corpus (`TKT-188b:93`, `TKT-142`, `TKT-143`, `docs/architecture/crypto-layers.md:345`, `docs/architecture/rating-and-reviews.md:79,111`). A reader of a stale line discovers the supersession through three paths: this section, the note appended to `docs/adr/README.md`, and the index row's status.
+
+### Supersedes — `ADR-007:405-407`
+
+| Stale line | Stale because | Replaced by |
+| --- | --- | --- |
+| `ADR-007:405` — "Reminders are scheduled as separate workflow runs triggered by Temporal timers." | [D4](#d4--timer-home-nats-jetstream-for-reminders-temporal-stays-for-saga-step-timers) rules the reminder timer home to NATS JetStream | [D4](#d4--timer-home-nats-jetstream-for-reminders-temporal-stays-for-saga-step-timers)'s class test + JetStream delayed delivery |
+| `ADR-007:407` — "**Workflow ID:** `{tenant_id}:booking:remind:{booking_id}:{reminder_type}`" | Superseded, **and** internally inconsistent with its own appendix: `ADR-007:812` requires "the opaque `tid`, never the tenant slug", so `{tenant_id}` in a workflow-ID key is already the slug ADR-007's A6 forbids | reminder identity `(TenantScope, booking_id, template_id)` resolved inside the tenant scope; no workflow ID, no slug, no PII in any key |
+| `ADR-007:412-435` — the whole §3.5 sketch | Its body construction ([D6](#d6--template-and-rendering-ownership-server-owned-closed-vocabulary)) is an inline ternary (`:428`) and its failure path is `log.Error` → `return nil` (`:430-435`), i.e. fail-open | [D5](#d5--failure-semantics-fail-closed-at-the-notice-fail-open-at-the-domain) + [D6](#d6--template-and-rendering-ownership-server-owned-closed-vocabulary) |
+
+The Go sketch in `ADR-007:412-435` stays in the file as the historical record of what was believed on 2026-09-xx; it authorizes nothing after this ADR reaches `reviewed`.
+
+### Amends — `ADR-002:22`
+
+| Line | Disposition | Why |
+| --- | --- | --- |
+| `ADR-002:22` "Lightweight delayed actions (**reminder pings**, slot-hold expiry, retry backoff) use NATS JetStream — Temporal is not used for these" | **UPHELD for reminder pings.** This ADR adopts it rather than superseding it | [D4](#d4--timer-home-nats-jetstream-for-reminders-temporal-stays-for-saga-step-timers) finds this the correct rule on the merits; the cheaper fact that ADR-002 got it right does not enter the argument |
+| the same line's **`slot-hold expiry`** example | **ANNOTATED as stale — by landed code, not by this ADR.** `TKT-188b:93` built Timer-A and Timer-B on Temporal's in-process test environment, conditioned on "the Temporal-vs-NATS timer-home ruling is outstanding … §3's design (Temporal) governs **until an architect rules**" | Timer-A/Timer-B fire **transitions with money** (`HELD → EXPIRED` refunds via the payment port; `cancel.go:285-298` shares that idempotency key), so [D4](#d4--timer-home-nats-jetstream-for-reminders-temporal-stays-for-saga-step-timers)'s class test puts them in Temporal. This ADR **declines to overturn landed, tested code** for a rule with no security or correctness gain, and records the residual disagreement instead |
+| the same line's `retry backoff` example | **READ, not superseded** — read as backoff *inside* a saga step, where Temporal's SDK retry is native. Backoff outside a saga is unclassified and remains open | avoids superseding more of an accepted line than the evidence requires |
+
+### Does not touch
+
+`ADR-007 §4` and its 2026-10-04 amendment (single-winner slot booking, `ADR-007:831`); ADR-007's §8.4 tiered-reminder **values** (`ADR-007:721-737`, out of scope per `TKT-144:34` and `TKT-151:27`); ADR-009's outbox **tables** (this ADR reuses the *pattern*, per `TKT-229`'s own constraint); `docs/architecture/*`, which "authorize nothing by existing" (`docs/adr/README.md:15`).
+
+## Reviewers summoned by these tags
+
+`docs/adr/README.md:10` routes `security`/`crypto` to `security`, structural decisions to `architect`, and a domain's own decisions to that domain's lead. This ADR's tags are `architecture`, `security`, `backend`, which summons:
+
+- **`security`** — required. Owns the interrogation of [D3](#d3--recipient-resolution-and-the-second-pii-decrypt-boundary-q1) (Q1), [D8](#d8--tenant-isolation-schema-scoped-not-column-scoped-not-rls), [D10](#d10--consent-and-basis-consent-gates-the-promotional-class-only), and the log/trace hygiene in [D6](#d6--template-and-rendering-ownership-server-owned-closed-vocabulary). Verdict recorded as `security: ACCEPT (YYYY-MM-DD)`.
+- **`backend-lead`** — required. Owns buildability against the live surface: the six emission sites, the widened `EmailSender`, the two-invitation-table disagreement, [D7](#d7--transport-a-notify-root-and-its-own-stream-never-audit)'s stream, and the fact that **no consumer is deployed anywhere**. Verdict recorded as `backend-lead: ACCEPT (YYYY-MM-DD)`.
+- **`architect`** (this author) — structural review performed by the author per explicit user ruling recorded in `ADR-028:3`, so the author is **not** the sole reviewer of this ADR.
+
+No agent sets `accepted` (`docs/adr/README.md:13`); the user does, out of band.
+
+## Evidence and references
+
+Every load-bearing claim in this ADR resolves to a `path:line` or an accepted-ADR line. The load-bearing set:
+
+**Notification source of truth and its emissions**
+
+| Claim | Citation |
+| --- | --- |
+| `BookingEvent` carries no PII by design | `apps/core/internal/booking/saga.go:524-529` |
+| `TenantScope` must be applied by consumers | `apps/core/internal/booking/saga.go:537-539` |
+| `EventID` is the consumer's dedup key; delivery is at-least-once | `apps/core/internal/booking/saga.go:531-535` |
+| The sink is a port; notification fan-out is TKT-144/TKT-151 and owned by neither | `apps/core/internal/booking/saga.go:553-560` |
+| Sink errors are alerted and swallowed, and nil is survivable | `apps/core/internal/booking/saga.go:1184-1199` (`event-sink-unavailable` `:1191`, `event-sink-failed` `:1195`) |
+| `cancelFromHeld` is `HELD → CANCELLED`, refunds, and emits with no audit row | `apps/core/internal/booking/cancel.go:285-298` |
+| The two unmapped audit edges are named in the code itself | `apps/core/internal/booking/audit_seam.go:66-77` |
+| `confirm` explicitly defers the reminders to TKT-144/TKT-151 | `apps/core/internal/booking/service.go:643-646` |
+| No consumer is deployed anywhere | `apps/core/internal/booking/timer_test.go:113,117`; `apps/core/internal/booking/workflow.go:76-78` (doc comment) |
+
+**PII boundary and recipient identity**
+
+| Claim | Citation |
+| --- | --- |
+| Decrypt at the SMTP boundary only; never cached or logged | `apps/core/internal/journey/service.go:129-130` |
+| The one landed `Send` call site and its fail-closed decrypt dance | `apps/core/internal/journey/service.go:767` (body `:746-750`, stderr-only failure `:768`) |
+| `SilentEmailSender.Send` returns nil unconditionally | `apps/core/internal/journey/email.go:83` |
+| The prod profile selects the silent sender | `apps/core/internal/journey/email.go:92` |
+| `EmailSender`'s four-positional-string shape | `apps/core/internal/journey/email.go:53-54` |
+| The SMTP decrypt kill switch and its documented blast radius | `docs/architecture/prod-hardening-full-stack.md:361-362` |
+| The fail-closed reasoning over skip and over `inv.Email` fallback | `docs/architecture/prod-hardening-full-stack.md:271-273` |
+| `kid` + scope labels only; never plaintext PII in logs/metrics/traces | `docs/architecture/signup-fields.md:147` |
+| `sub` is stable and never reassigned or recycled | `docs/adr/ADR-017-auth-constructions.md:49,69` |
+| Email-link reset is rejected as account-takeover-by-email | `docs/adr/ADR-017-auth-constructions.md:64` |
+| Invitations are a separately settled tenant-bound class | `docs/adr/ADR-025-tenant-isolated-identity.md:69` |
+| No plaintext/AAD PII in envelope headers | `docs/adr/ADR-001-e2ee-key-hierarchy.md:133,167` |
+| Session metadata is outside E2EE — the server sees it | `docs/adr/ADR-001-e2ee-key-hierarchy.md:20` |
+
+**Timer home**
+
+| Claim | Citation |
+| --- | --- |
+| Lightweight delayed actions (reminder pings, …) use JetStream | `docs/adr/ADR-002-temporal-workflows.md:22` |
+| Temporal is reserved for saga-with-compensation | `docs/adr/ADR-002-temporal-workflows.md:18` |
+| Histories must never contain plaintext PII or session content | `docs/adr/ADR-002-temporal-workflows.md:26` |
+| Only opaque envelopes in workflow arguments/results | `docs/adr/ADR-002-temporal-workflows.md:30` |
+| Reminders as Temporal timer workflow runs — the superseded line | `docs/adr/ADR-007-booking-scheduling-engine.md:405` |
+| The superseded workflow-ID key, and its slug/`tid` inconsistency | `docs/adr/ADR-007-booking-scheduling-engine.md:407` vs `:812` |
+| Human-readable keys embedding emails/user-ids are rejected | `docs/adr/ADR-007-booking-scheduling-engine.md:813` |
+| ADR-007 records the timer-home conflict as unruled | `docs/adr/ADR-007-booking-scheduling-engine.md:825` |
+| Build lanes are blocked on the ruling | `docs/tickets/TKT-188-booking-crud-saga.md:40`; `docs/tickets/TKT-155d-notifications-e2e.md:74` |
+| TKT-188b's landed Temporal timers, conditioned on the ruling | `docs/tickets/TKT-188b-creation-saga-timers.md:93` |
+
+**Transport, tenant isolation, consent**
+
+| Claim | Citation |
+| --- | --- |
+| `AUDIT` stream config: 7d `MaxAge`, 5GB, `DiscardOld`, 2m dedup, `audit.>` | `apps/core/internal/audit/relay/stream.go:11,15,25-38` |
+| `audit.` and `audit.platform.` are the only subject roots | `apps/core/internal/audit/relay/nats.go:95,102` |
+| NATS carries events and signals, not domain data | `docs/architecture/architecture.md:130` |
+| Tenant isolation is by schema, not a `tenant_id` column | `apps/core/internal/models/doc.go:5-9` |
+| `SchemaName` composes `tenant_{tid}` | `apps/core/internal/models/tenant.go:244-249` |
+| Tenant-scoped tables must not carry `tenant_id` (enforced by test) | `apps/core/internal/models/models_test.go:69-71` |
+| `public.invitations` is column-scoped, retrofitted with RLS | `apps/core/migrations/000003_rbac_membership.up.sql:275`; `apps/core/migrations/000011_rls_enforcement.up.sql:94-95` |
+| `tenant_template.invitations` is schema-scoped with **no** policy by design | `apps/core/migrations/000025_tenant_identity.up.sql:15-16,117` |
+| Nothing populates the tenant invitations table yet | `apps/core/internal/models/tenant_identity.go:166` |
+| `email_lookup` collided once and was re-shaped | `apps/core/migrations/000013_invitation_email_lookup_per_tenant.up.sql:1-21` |
+| `pending_admin_invites` is destroyed at accept — no consumed-state columns | `apps/core/migrations/000026_pending_admin_invites.up.sql:49-50` |
+| L2 operational PII is stored by necessity, **not by opt-in** | `docs/architecture/tenancy-data.md:89` |
+| Precedent: an opinion record is "stored by necessity and not by opt-in" | `docs/architecture/rating-and-reviews.md:273` |
+| Basis attaches to the processing, not the readability | `docs/architecture/content-moderation.md:983` |
+| The channel restraint this ADR follows | `docs/architecture/chat-messaging.md:181`; `docs/architecture/mfa.md:49-50` |
+| ADR-022 is `draft`, so the realtime plane is not a dependency | `docs/adr/README.md:42`; `docs/architecture/webrtc-sfu.md:134-137` |
+
+**Governance**
+
+| Claim | Citation |
+| --- | --- |
+| `accepted` is user-only; no agent may set it | `docs/adr/README.md:13` |
+| Architecture docs authorize nothing by existing | `docs/adr/README.md:15` |
+| The review loop and who reviews which tag | `docs/adr/README.md:10` |
+| The append-only amendment precedent for ADR-007 and ADR-023 | `docs/adr/README.md:52,54` |
+| Hand-written dev SQL is forbidden; Go-first + `migrate diff` | `docs/architecture/migration-policy.md:9,24` |
+| TKT-155d disclaims the server half it presupposes | `docs/tickets/TKT-155d-notifications-e2e.md:26,33,51,61` |
+| TKT-144's fail-closed ruling and its reasoning | `docs/tickets/TKT-144-booking-notification-channel.md:29,31,48` |
+| TKT-151's send-time allowlist refusal | `docs/tickets/TKT-151-notification-transport-build.md:23` |
+| ADR-030 is the next free ADR number | `docs/adr/README.md:21-49` (`001`–`029` taken) |
+
+**Evidence-status disclosure — one cited source is untracked.** `docs/research/compliance-readiness.md` exists in this working tree but is **not committed**: `git ls-files --error-unmatch docs/research/compliance-readiness.md` → "did not match any file(s) known to git", and `git ls-files docs/research/` returns only `session-durations.md`. `ADR-001:206` already records the same three-file disclosure, including this one. [D10](#d10--consent-and-basis-consent-gates-the-promotional-class-only) therefore rests its binding rule on **tracked** sources (`tenancy-data.md:89`, `rating-and-reviews.md:273`, `content-moderation.md:983`) and does not rest any ruling on the untracked document's claims. **Owed:** track it, or re-cite its consent content from a tracked home. Owner: PM — the same debt `ADR-001:206` names.
