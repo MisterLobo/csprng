@@ -299,7 +299,6 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-219b](TKT-219b-commit-time-enforcement-gate.md)      | Commit-time enforcement gate + pre-commit wiring                           | feature  | devops, process, architecture   | done        | P5       |
 | [TKT-219c](TKT-219c-agent-prompt-clause.md)               | Propagate the clause to all 36 agent prompt files                           | docs     | process, docs, dx              | done        | P5       |
 | [TKT-220](TKT-220-internal-journey-durable-venue-default.md) | `internal/journey` tests default to the DURABLE cluster — arm the venue or refuse | bugfix   | database, backend               | open        | P2       |
-| [TKT-230](TKT-230-link-dont-just-cite-convention.md) | Link, don't just cite — ADR/doc/ticket references resolve to the actual file                | docs     | docs, process                   | open        | P4       |
 | [TKT-221](TKT-221-append-only-format-defect-ruling.md)        | Append-only conflict ruling — house-rules wins on log format defects  | docs     | process, docs                   | done        | P6       |
 | [TKT-222](TKT-222-session-log-coverage.md)                 | Session-log coverage — Supervisor owns it, gate probes it              | docs     | process, docs                   | done        | P6       |
 | [TKT-223](TKT-223-settlement-merchant-of-record-adr.md)   | ADR-029 — settlement merchant of record (two-MoR, tenant keeps booking fee, dispute window) | docs | architecture, security, backend | in-progress | P3       |
@@ -308,3 +307,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-226](TKT-226-own-data-pins.md)                     | S5.1/S5.2 successor pins — own-data KEK label + wrap purpose token                         | docs     | crypto, security, architecture  | done        | P3       |
 | [TKT-227](TKT-227-sudo-mode-implementation.md)         | sudo-mode implementation — tiers, TTL, ceremony, enforcement, audit                         | feature  | backend, security               | done        | P3       |
 | [TKT-228](TKT-228-evidence-gated-lifecycle.md)         | Evidence-gated lifecycle + fast-lane hallucination guards                                   | docs     | process, docs                   | done        | P4       |
+| [TKT-230](TKT-230-link-dont-just-cite-convention.md) | Link, don't just cite — ADR/doc/ticket references resolve to the actual file                | docs     | docs, process                   | open        | P4       |
