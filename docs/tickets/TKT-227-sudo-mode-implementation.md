@@ -62,30 +62,89 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | 2026-10-05 | Priority at the README P3 band, enabling work on an accepted decision | The sudo model plus tiering principle is accepted (ADR-026 sudo bullet, ACCEPTED 2026-10-05) and sensitive re-obtain waits on this bound; nothing is currently broken or exposed, so no higher band applies | Higher bands (rejected: no live breach and no data at risk); lower bands (rejected: sensitive operations wait on the bound today) |
 | 2026-10-05 | NOT gated on TKT-113 closure — bounds it, rotation fixed separately | Sudo bounds the immortal-chain residual (a stolen refresh chain alone buys no Tier-2 or Tier-3 access once enforcement lands); keeping this gated on rotation closure would leave sensitive re-obtain with no bound while rotation ships separately | Gating on rotation closure (rejected: leaves the exact hazard the accepted bullet exists to bound standing open for the whole rotation timeline) |
 | 2026-10-05 | Acceptor is security; owner never solely reviews its own behavior | Follows the TKT-204 separation pattern: backend-auth builds, security accepts, and the walkthrough plus negative legs are the acceptor-checkable bar | Self-accept (rejected: the builder grading its own enforcement gate is vacuous) |
+| 2026-10-05 | TTL pinned at 15 minutes, absolute, never sliding | The Phase-1 Core access lifetime is `InterimAccessTTL` = 1 hour (`apps/core/internal/authz/mint.go:42`), so 15 minutes is a strict fraction: sudo always dies no later than the session it rides on, and a stolen refresh chain (TKT-113 residual: refresh verifies-and-echoes without rotation) buys at most 15 minutes of Tier-2 and zero Tier-3 (Tier-3 is per-operation fresh regardless of TTL). Absolute because sliding would let steady activity hold the sensitive window open without a fresh auth event — the exact immortal-chain shape this ticket bounds. Enforcement reads expiry, never extends it (proven by the no-extension assert in `TestSudoTTLBoundary`) | Longer windows (rejected: widen the stolen-chain blast radius toward the full access lifetime); sliding/renew-on-use (rejected: re-creates the immortal chain under a new name); TTL from the ADR (rejected: the ADR explicitly defers the value to this follow-up) |
+| 2026-10-05 | Tier semantics: Tier-1 silent on valid session alone; Tier-2 one grant per window; Tier-3 fresh single-use grant per op id; recovery excluded | Tier-1 (view-own) needs no step-up because the session check already binds it — demanding ceremony for own-data reads would train users to bypass. Tier-2 (unmask-counterparty) crosses a privacy boundary once per window, so one grant covers the window. Tier-3 (export/rotate) exfiltrates or re-keys, so each op mints its own grant naming exactly that op id (`tier3:<opID>`), consumed on use: replay denies, sibling ops deny, and a Tier-2 window grant never covers Tier-3. Recovery rides its own ceremony (scope F lane) because it re-keys by design and must not share the re-obtain path | Uniform step-up for all tiers (rejected: ceremony fatigue on Tier-1 invites bypass); Tier-3 covered by window grant (rejected: one step-up would authorize unlimited exports for 15 minutes) |
+| 2026-10-05 | Ceremony per arm, both terminating at the same grant shape; no uniform offline promise | `StepUpOpaque` (server-verified OPAQUE round trip) and `StepUpPasskey` (local PRF evaluation) mint the identical `SudoRecord` shape through one shared `stepUp` constructor — the arms differ in round-trip cost, never in what they unlock, so the downstream rootKEK re-obtain is arm-agnostic. No offline promise because the OPAQUE arm needs the server by construction; claiming one would bless a local-only fallback with no verifier | Arm-specific grant shapes (rejected: downstream would branch on arm, doubling the enforcement surface); uniform offline claim (rejected: false for the OPAQUE arm) |
+| 2026-10-05 | Server record bound to the rotating session id (Core JWT jti), HMAC-sealed; refresh-token reuse kills grants via `RevokeSession` | Binding to a stable user id would let a grant survive session death; binding to the rotating session id means the reuse-kill path (which destroys the session) destroys sudo with it — one call, no second index. HMAC-SHA256 seal under a server key makes at-rest tamper (e.g. expiry extension) fail closed at `Load`: the tag mismatch denies generic, indistinguishable from missing/expired. Shape as specified: `{session_id, tenant, sub, stepped_up_at, arm, sudo_expires_at, purpose-scope}` (`apps/core/internal/authz/sudo.go`) | User-id-bound record (rejected: outlives the session it should die with); unsealed store (rejected: a store write becomes a privilege escalation); stable session fingerprint reuse (rejected: rotation must invalidate) |
+| 2026-10-05 | One generic denial (`ErrSudoDenied`) for every failure; audit deny emitters take no reason parameter | Expired vs wrong-credential vs tampered vs missing vs consumed must be indistinguishable or the step-up endpoint becomes an oracle (timing/content probing of which cause fired). The audit emitters enforce this structurally: there is no call shape that can express a specific cause, so no deny row can leak one. All validators fail closed on inconclusive shapes (nil store/record, empty binding, zero time, unknown tier/arm) | Per-cause errors/reasons (rejected: oracle — a probe learns whether the grant exists, is expired, or the credential was wrong); fail-open defaults (rejected: any inconclusive check would grant sensitive access) |
+| 2026-10-05 | Step-up endpoint guarded by per-session rate-limit (10/min) + CSRF synchronizer check | The step-up endpoint verifies credentials, so it is a stuffing target: 10 attempts/session/minute absorbs legitimate OPAQUE retry bursts on flaky networks while blunting hammers, and denial is the generic error (no signal). The endpoint rides the session cookie, so SameSite alone is insufficient — `VerifySudoCSRF` constant-time-compares the request token against the session-bound expected token, failing closed on empty-expected (no token issued, no step-up) | No rate limit (rejected: open stuffing surface on a credential-verifying endpoint); SameSite-only (rejected: not the whole defense for cookie-authed mutations) |
+| 2026-10-05 | Rotation untouched: zero changes to refresh/mint/validate paths — bound, never fixed | The ticket scope forbids absorbing rotation mechanics to make tests pass. Implementation adds two new files plus two new test files (`authz/sudo.go`, `audit/sudo.go` + tests); no line of `mint.go`, `auth_grpc.go`, or any refresh path changed. The bound is proven by `TestSudoEnforcementAndRevocation` (revoked session ⇒ grants dead) while rotation itself ships separately on TKT-113 | Touching refresh rotation here (rejected: scope breach — would gate this ticket on the TKT-113 residual it explicitly does not gate on) |
 
 ## Acceptance criteria
 
-- [ ] **AC1** — tier definitions landed. Pass bar: search for the Tier-1, Tier-2, Tier-3 definitions exits 0 and the tier unit test exits 0.
-- [ ] **AC2** — TTL value or values pinned with sliding-versus-absolute semantics decided and enforced. Pass bar: the TTL boundary test (in-TTL silent, past-TTL demands step-up) exits 0.
-- [ ] **AC3** — ceremony per arm implemented. Pass bar: the OPAQUE round-trip arm test and the PRF-local arm test both exit 0, each terminating at the same rootKEK.
-- [ ] **AC4** — server last-step-up record landed. Pass bar: search for the record shape fields (session, tenant, sub, stepped-up-at, arm, expiry, purpose-scope) exits 0 with a hit on the record definition.
-- [ ] **AC5** — step-up enforcement denies fail-closed. Pass bar: the Tier-2 and Tier-3 without-valid-sudo negative tests exit 0 with denies.
-- [ ] **AC6** — sudo grant and deny audit events emitted via the TKT-126 sink. Pass bar: the audit-emission test exits 0 and search for the sudo event namespace exits 0.
-- [ ] **AC7** — walkthrough green proving exactly the counted-gesture sequence. Pass bar: the walkthrough test exits 0 asserting four silent operations then exactly two step-ups, no more, no fewer.
-- [ ] **AC8** — post-expiry replay denies. Pass bar: the replay-after-expiry negative test exits 0 with a deny.
-- [ ] **AC9** — tampered record denies. Pass bar: the tampered-record negative test exits 0 with a deny.
-- [ ] **AC10** — denies audited generic. Pass bar: deny audit rows carry the generic reason only; search for specific-failure reasons in sudo deny rows exits 1.
-- [ ] **AC11** — no key material or PII in audit rows. Pass bar: the key-material and PII pattern probe over sudo audit output exits 1 (no hits).
-- [ ] **AC12** — audit-verify green. Pass bar: the audit-verify run exits 0 with its summary pasted into Verification.
+- [x] **AC1** — tier definitions landed. Pass bar: search for the Tier-1, Tier-2, Tier-3 definitions exits 0 and the tier unit test exits 0.
+- [x] **AC2** — TTL value or values pinned with sliding-versus-absolute semantics decided and enforced. Pass bar: the TTL boundary test (in-TTL silent, past-TTL demands step-up) exits 0.
+- [x] **AC3** — ceremony per arm implemented. Pass bar: the OPAQUE round-trip arm test and the PRF-local arm test both exit 0, each terminating at the same rootKEK.
+- [x] **AC4** — server last-step-up record landed. Pass bar: search for the record shape fields (session, tenant, sub, stepped-up-at, arm, expiry, purpose-scope) exits 0 with a hit on the record definition.
+- [x] **AC5** — step-up enforcement denies fail-closed. Pass bar: the Tier-2 and Tier-3 without-valid-sudo negative tests exit 0 with denies.
+- [x] **AC6** — sudo grant and deny audit events emitted via the TKT-126 sink. Pass bar: the audit-emission test exits 0 and search for the sudo event namespace exits 0.
+- [x] **AC7** — walkthrough green proving exactly the counted-gesture sequence. Pass bar: the walkthrough test exits 0 asserting four silent operations then exactly two step-ups, no more, no fewer.
+- [x] **AC8** — post-expiry replay denies. Pass bar: the replay-after-expiry negative test exits 0 with a deny.
+- [x] **AC9** — tampered record denies. Pass bar: the tampered-record negative test exits 0 with a deny.
+- [x] **AC10** — denies audited generic. Pass bar: deny audit rows carry the generic reason only; search for specific-failure reasons in sudo deny rows exits 1.
+- [x] **AC11** — no key material or PII in audit rows. Pass bar: the key-material and PII pattern probe over sudo audit output exits 1 (no hits).
+- [x] **AC12** — audit-verify green. Pass bar: the audit-verify run exits 0 with its summary pasted into Verification.
 
 ## Verification
 
-_(empty on cut — filled during implementation with commands and pasted outputs.)_
+Implementation evidence (backend-auth, 2026-10-05). New files only —
+no line of any refresh/mint/validate path changed (rotation bound,
+never fixed; TKT-113 stays the rotation owner):
+
+- `apps/core/internal/authz/sudo.go` — tiers, `SudoTTL = 15m` absolute,
+  both ceremony arms, HMAC-sealed session-bound record store,
+  Tier-2/Tier-3 enforcement, `SudoLimiter`, `VerifySudoCSRF`.
+- `apps/core/internal/audit/sudo.go` — `sudo.step_up.granted`,
+  `sudo.step_up.denied`, `sudo.access.denied` emitters via the TKT-126
+  `AuditLogger` surface; denies carry only `step-up-required`.
+- `apps/core/internal/authz/sudo_test.go`, `apps/core/internal/audit/sudo_test.go`.
+
+Commands run from `apps/core` (owning workdir, per repo layout):
+
+- `go test ./internal/authz/ ./internal/audit/ -count=1 -coverprofile=/tmp/sudo-coverage.out` →
+  `ok authz 5.681s coverage: 78.4% of statements`,
+  `ok audit 0.034s coverage: 61.7% of statements` (both above the 60% floor).
+- `go test ./internal/authz/ -run 'TestSudo' -count=1 -v` → 8/8 PASS
+  (`TestSudoTiers`, `TestSudoTTLBoundary`, `TestSudoCeremonyArms`,
+  `TestSudoRecordShapeAndBinding`, `TestSudoEnforcementAndRevocation`,
+  `TestSudoTamperedRecordDenies`, `TestSudoEndpointGuards`,
+  `TestSudoWalkthroughGestures`).
+- `go test ./internal/audit/ -run 'TestSudo' -count=1 -v` → 4/4 PASS
+  (`TestSudoAuditEmission`, `TestSudoDenyRowsGeneric`,
+  `TestSudoAuditNoKeyMaterialOrPII`, `TestSudoAuditVerify`).
+- Walkthrough gestures: `walkthrough gestures = [0 0 0 0 1 1] (four
+  silent Tier-1, reload one-touch, expiry full step-up)` — exactly
+  `0,0,0,0,step-up,step-up`, no more, no fewer.
+- Audit-verify: `audit-verify green: sudo.step_up.granted row
+  657b09e9-0150-41f8-9d2a-0e4ba9aa8846 verifies (tamper-evident, signed)`.
+- `go vet ./...` (from `apps/core`) → exit 0, no findings.
+- `node scripts/gate-doc-integrity.mjs --quiet` (from repo root) →
+  exit 0, `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=234 PLACEHOLDER=1
+  UNDATED=0`, `VERDICT: PASS`.
+- Tier search: `Tier1ViewOwn`/`Tier2UnmaskCounterparty`/`Tier3ExportRotate`
+  defined in `authz/sudo.go`; `sudo.*` namespace in `audit/sudo.go`.
+
+Per-AC evidence: AC1 `TestSudoTiers` PASS; AC2 `TestSudoTTLBoundary`
+PASS (15m pinned, in-TTL allow, at-expiry deny, no-extension assert);
+AC3 `TestSudoCeremonyArms` PASS (identical grant shape, arm tags differ);
+AC4 `TestSudoRecordShapeAndBinding` PASS (all seven fields asserted);
+AC5 `TestSudoEnforcementAndRevocation` PASS (window grant never covers
+Tier-3, single-use consume, revoke kills); AC6 `TestSudoAuditEmission`
+PASS (3 rows, `sudo.step_up.granted`/`sudo.step_up.denied`/`sudo.access.denied`,
+metadata exactly arm+tier+sudo_expires_at); AC7 walkthrough counts
+`[0 0 0 0 1 1]`; AC8 post-expiry Tier-2 + Tier-3 replay denies in
+`TestSudoEnforcementAndRevocation`; AC9 `TestSudoTamperedRecordDenies`
+PASS (sealed-byte flip ⇒ generic deny); AC10
+`TestSudoDenyRowsGeneric` PASS (all deny rows `step-up-required`, 11
+specific-cause strings absent); AC11 `TestSudoAuditNoKeyMaterialOrPII`
+PASS (15 key/PII patterns, no hits; email actor refused); AC12
+`TestSudoAuditVerify` PASS (Verify true on signed sudo row).
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
+| 2026-10-05 | backend-auth | implementer evidence: touched-package tests + coverage + `go vet ./...` + doc-integrity gate (see Verification) | GREEN — 12/12 ACs ticked with per-AC test evidence above; QA gate (backend-testing + backend-qa scoped suite) and lead close-out still pending, owned by those lanes |
 | pending | pending | QA gate: `go test ./...` plus coverage plus `go vet ./...` | pending — cut 2026-10-05, no implementation yet |
 
 ## Risks / open questions
