@@ -4193,3 +4193,263 @@ review** — after I had read the text and before I staged. I appended **after**
 against `git show HEAD:docs/adr/ADR-030-notification-subsystem.md`, empty). No other lane's hunk was staged,
 modified, reordered or absorbed, and `git status --short` was inspected before staging. `docs/sessions/` is a
 distinct scope root and my session section there is **left unstaged**.
+
+### backend-lead — round 6 — 2026-10-06 — CHANGES-REQUESTED
+
+- **Reviewer:** `backend-lead` (buildability against the live surface), sixth round. Not the author
+  (`- **Author:** architect`, `:6`).
+- **Stamp:** `2026-10-06`. All eight earlier reviewer blocks and both `## Response to review` sections are
+  **byte-untouched**; this block is appended only. Verified before and after the append.
+- **Verdict:** **`backend-lead: CHANGES-REQUESTED`** — **one** blocking item (**B7**) and three
+  non-blocking observations (N9–N11). **AC9 stays unchecked** and AC10 with it. The status line stays
+  `draft`; `reviewed` is not earned and `accepted` remains the user's act alone
+  (`docs/adr/README.md:12-13`).
+
+I opened this round willing to return `ACCEPT` and saying so, and I want the record to show that I got
+further than I expected to before stopping: **both of round 5's blocking items are discharged on the
+merits, my refusal recommendation was declined on an argument that I verified is arithmetically sound,
+and the two surfaces `security`'s `ACCEPT` rides on are byte-identical — I recomputed both hashes myself.**
+The one item I am raising is not in either of the passages I was told to check hardest; it is **three
+lines downstream of one of them**, in the sentence the N6 carrier fix added, and I found it by
+implementing `:436-438` and `:441` and `:445` together and watching them contradict each other.
+
+#### Round-5 checklist — DISCHARGED, all six items
+
+| Round-5 item | Verdict | What I verified this round, from source |
+| --- | --- | --- |
+| **B5′** (the `CounterKey` literal denied 100 % of dispatch) | **DISCHARGED** — the fix is correct and complete, and the pinned value is the right one | `:901` now names all three fields: `CounterKey{Tenant: kid, Subject: "notice-dispatch", Target: ""}` on `Window{Name: "", TTL: time.Minute}`. I re-derived the whole shape against source rather than against the disposition row: `cache/counter.go:56` and `availability/counter.go:186` both reject an empty `Subject` **before any wire is touched**; `availability/counter.go:49-51` is the port contract ("ANY error means 'counter unavailable' and the consumer MUST deny"); `availability/counter_test.go:111` pins `"empty subject"` as an error. So the previous literal's failure direction was exactly as I said, and the port is not widened — `:880`'s prohibition survives and rule 1 now explains why that prohibition is what makes the pinned `Subject` load-bearing rather than cosmetic. **The bucket claim holds by construction, not by assertion:** `cache/counter.go:59` is `RateLimitKeyForTarget(slug, IdentityHash(key.Tenant, key.Subject), key.Target, window.Name)`, so with `Target: ""` and `Window.Name: ""` on both charges the **only** discriminating segment between a notice charge and an availability charge is `IdentityHash(kid, subject)` — and `subject` differs, so the keys differ. `availability/counter.go:105` is `windowNameRegex = ^([a-z0-9-]{1,32})?$` and `:115-121` `ValidateWindowName` accepts the empty string; `:125-127` `ValidateCounterTarget` accepts `""` as the caller tier. **"notice-dispatch" is 15 characters of `[a-z0-9-]`** — segment-safe under that charset, as claimed, and it survives a future tightening of `Subject` validation. **The `Target`-smuggling prohibition is respected structurally:** `Target: ""` is kept on its own field, where ADR-028's own comment gives it the meaning it has. **The one objection a builder could raise against `"notice-dispatch"` is that ADR-028:63 documents `Subject` as "authenticated subject (sub)" — a constant is not a `sub`.** I considered this and it does not block: ADR-028's rule at `:99` constrains `Subject` only by being non-empty and by carrying no key material (it is hashed by the adapter, `cache/counter.go:59`), and the port already selects buckets by sentinel on two of its three fields — `Target: ""` means the caller tier and `Window.Name: ""` means the sustained window. Rule 2 states the adaptation and its reason (the dispatch path has no human caller; the caller is the tenant), so a builder implements what the ADR says rather than reconciling two fields. What the constant must **not** become is a place to smuggle a target, and the shape respects that. **The residual is real and correctly bounded:** `authz/context.go:18-19` calls `UserID` "the stable opaque subject from the validated claims", with no shape constraint, so an IdP *could* issue that literal; the consequence is one subject's availability traffic sharing one bucket inside one tenant, and it cannot cross tenants because `Tenant` is the tenant id on both charges. I agree that is the right size of disclosure |
+| **B6′** (two contradictory dispositions) | **DISCHARGED** — one disposition, stated once, with the arithmetic deciding it | `:423` is now a single MUST plus a single disposition ("**Refusal is the only disposition this ADR states**" — correctly scoped to *this ADR* rather than to correctness, which is the precise hedge). `:429-439` states `opening`/`closing`/`schedulable` as one test with both branches. `:441` is the only disposition paragraph; `:443` explains the clamp's refutation; `:453` states the guarantee at its true width and names the weakening as one. The R9 mirror at `:858` carries the same MUST, the same `min()`/`closing` formula, the same single refusal, and the same `lead ≥ 1s` refutation — **I compared the two side by side and they agree.** Nothing anywhere states a clamp that fires. **B7 is separate and does not reopen this** |
+| **N5** (three `:741` corrections) | **DISCHARGED** | `:761` now names **five** suppression-relevant values (`d`, `f`, `transient`, `c1`, `c2`) and **explicitly excludes and explains** `pending_gauge` ("it carries no `reason` label and contributes to no combination, so it is neither held nor varied — counting it as a sixth held value is the wrong count, and so is dropping it from the enumeration without saying why"). `f` is "the four `TERMINAL` slugs + `transient` + `decrypt-failed` — **six slugs**", stated as the complement of the four `SUPPRESSED` slugs, so it is checkable against D5's table rather than trusted. And the paragraph now says "**there is no `S` in this shape** … the subtraction is not `S − S = 0`, it is **undefined**". All three landed. Round 3's rows were deliberately left unrewritten and a new row carries the correction, which is the right call — the false "corrected" claims are now evidence rather than decoration |
+| **N6** (the refusal had no carrier) | **DISCHARGED, and the carrier is placed correctly** | `notification_tier_unschedulable_total` exists in both D9 tables (`:712` inventory, `:729` visibility), `:703` says "**Six named signals**", `:441` names it in the disposition, `:447` rules why the tier id is not a label. `kid` + scope only, no `reason`, operator-only — so it is outside D5's closed ten and outside the split's domain **by construction**, exactly as required. **The label set is the one thing about it that is unambiguously right, and that is why B7 does not touch the security surface** (see below) |
+| **N7** (the D9 partition, my confirmation) | **DISCHARGED as recorded** | The 3 + 7 = 10 derivation still holds from D5's table, and `security`'s independent derivation agrees. Nothing to re-verify beyond what I did last round; recorded as a confirmation, which is what a confirmation is for |
+| **N8** (`7 + 7 = 14`) | **DISCHARGED** | `:1401` now reads "the partition is **3 tenant + 7 operator = 10 distinct**", with the note that the *check* was total and only the description was wrong. Correct, and correctly attributed to N5's class |
+
+**Nothing from rounds 1–5 regressed.** Six rounds of findings and the surface they landed on is stable.
+
+#### B7 — BLOCKING: `:445`'s increment frequency for the new counter is unsatisfiable together with the test at `:436-438` and the counting obligation at `:441`, for the one tier class this section exists for
+
+The N6 fix named the carrier. Three lines later, the sentence that tells the builder **how often to
+increment it** makes a claim that is true for offset tiers and false for day-anchored tiers, and the ADR
+gives the builder no way to resolve the difference:
+
+- `:436-438` — the test: `opening = min(<the tier's wall-clock instant on the booking's local date>, slot_start − 1s)`; `closing = opening + lead`; `schedulable ⟺ closing < slot_start`.
+- `:441` — the obligation: the refusal "is **counted and alerted** on `notification_tier_unschedulable_total`".
+- `:445` — the frequency: "**The check runs on the tier value, not per booking**, so the counter reports a configuration defect rather than a volume. The reconciler validates the tenant's `org_booking_policies.reminder_tiers` when it loads the value, so an unschedulable tier increments the counter **once per load per tier** and **never once per booking** — otherwise a single bad value would produce a counter proportional to the tenant's booking volume."
+- `:712` and `:1428` restate the same premise: the counter's trigger is "**a tier value** the reconciler refuses to schedule — a reminder-tier window that cannot close before `slot_start`", and it "is evaluated when the reconciler loads the value, **not per booking**".
+
+**For a day-anchored tier, `schedulable` is a function of the booking, not of the value.** `slot_start`
+is a property of the booking and the deciding input in `:436-438`. One tier value, two opposite
+verdicts, both reachable:
+
+| Tier value (`morning_of`, `lead` = 1 h) | Booking | `opening` | `closing` | `schedulable` |
+| --- | --- | --- | --- | --- |
+| fires 08:00 local | A: `slot_start` = **12:00** local | 08:00 (instant < 11:59) | 09:00 < 12:00 | **YES** |
+| *the same value* | B: `slot_start` = **07:30** local | 07:29:59 (the `min()` fires) | 08:29:59 ≥ 07:30 | **NO** |
+
+Booking B is the ADR's own 07:30 case (`:427`), reachable because `min_booking_notice_minutes` defaults to
+60 (`ADR-007:747`). **So there is no tenant-level verdict for a day-anchored tier at all** — and
+therefore no load-time instant at which `:445`'s "once per load per tier" could be evaluated. The value
+is not malformed: `08:00` is a perfectly well-formed instant. What is unschedulable is the **booking**,
+late relative to the tier.
+
+`:445` is **correct for an offset tier** — the predicate there is `lead < Δ` (`:431`), a pure function of
+the value, so a load-time verdict exists. It is **unsatisfiable for a day-anchored tier**, which is the
+only tier class B2′ and B6′ exist to handle.
+
+**Why this blocks rather than improves.** I wrote the reconciler's inner loop from the three sentences
+and they do not compose:
+
+- Honour `:441` + `:436-438`, and the increment lands in the per-booking loop — **a counter proportional to booking volume**, which `:445` itself names as "the alert-storm shape D5's terminal classes exist to prevent". One bad `morning_of` value against a tenant with 10<sup>5</sup> bookings is 10<sup>5</sup> increments, all collapsing into a single `kid`-labelled series because D9 correctly forbids a tier or reason label.
+- Honour `:445`, and you need a tenant-level verdict that **does not exist**, so you must invent a dedup rule — an increment key and a lifetime (per tick? per `(kid, tier, booking-local-date)`? per `reminder_tiers` revision?) — that the ADR does not state anywhere. I grepped `per load`, `per booking`, `once per load`, `configuration defect`, `configuration refusal` across the architect's text: `:445` is the only statement of the rule and nothing qualifies or reconciles it.
+
+Either way a builder **invents something this ADR does not say**, which is the test I have applied for
+five rounds and the same test that made B5′ blocking. It is a build obstruction inside a Phase-A
+deliverable, with a named bad outcome in each direction — an alert storm, or a refusal that `:441` says
+is counted and is not. And it is the same defect class as B6′ itself: **one predicate, two sentences, no
+precedence** — which is this ADR's own maxim at `:713`, "a control whose enforcement depends on which of
+two sentences in the same cell the implementer reads is not a control."
+
+**The fix is narrow and I am not dictating it.** Pick one and say it: (a) state an increment key and its
+lifetime so the counter is bounded per `(kid, tier)` rather than per booking; (b) drop "**never once per
+booking**" and accept a per-booking increment with a stated bound and a stated alert posture; or (c) split
+the two cases explicitly — a per-load verdict for offset tiers (`lead < Δ`), a per-booking verdict for
+day-anchored ones — and let the counter be incremented at most once per `(kid, tier)` per tick with the
+per-booking verdicts served by the reconciler's log, which `:447` already says is where *which* tier is
+answered. Any of the three closes it. What cannot stand is `:441` and `:445` together.
+
+**Where it lives is worth recording.** `:441`–`:447` is the text the round-5 fold added, and this is the
+second time three successive rounds have found the error in the sentence *written to record the previous
+round's fix* — N5 and the architect's own `:1133` both, and now the N6 carrier's frequency. The descriptive
+layer is not the fragile part any more; the **specification sentences that describe an observer's
+behaviour** are. They are written after the decision rather than with it, and they assert a property of
+the thing they observe without re-deriving what the thing's inputs actually are. That is a pattern worth
+naming once, and I am naming it rather than filing it as a process note against the author: it is the same
+metamorphic failure this document keeps identifying in *passes* — "a probe that greps for the shape of a fix
+cannot tell a working fix from a stated one" — now occurring in prose a human wrote.
+
+#### N9 — two rows in `TKT-229`'s own Verification table are still malformed (non-blocking; it is in my ticket, and the architect's self-audit did not catch it)
+
+The architect fixed the malformed **Audit** row (`47f33213^:287` had three cells against a four-cell
+header and no closing pipe; it is now four cells and closed — I diffed both blobs). The adjacent defect
+class is **not** fixed. `docs/tickets/TKT-229-notification-subsystem-adr.md:324` and `:325` each render
+**four** cells against a three-cell header, because the command contains an unescaped pipe inside an inline
+code span:
+
+```
+| `ls docs/adr/ | grep -c '^ADR-0'` | 29 | `001`–`029` taken; ADR-030 is the next free number |
+| `ls docs/tickets/ | grep -c 'TKT-229'` | 0 | number free at cut |
+```
+
+Both need `\|` on the shell pipe. Not blocking: it is a display defect in an evidence table, it predates
+this fold, and it changes no ruling. It is in my ticket, so I am recording it here for the slice that
+owns the fix rather than editing another lane's line inside this commit.
+
+#### N10 — the gate covers table shape inside `## Decision log` and nowhere else (non-blocking; `devops-qa`'s scope, recorded because the brief asked and because N9 is the proof)
+
+The architect's self-audit called the Audit-row defect "one no gate check covers". I tested it, and the
+gap is real and precisely characterisable. `scripts/gate-doc-integrity.mjs` implements D1/D2/D3 for
+**decision-log tables only** (`// decision-log table structure (D1 continuity, D2 cell count, D3 row
+order)`, and D2's own scope line reads "decision-log-row-cell-count"); L1–L7 cover lifecycle *fields*,
+never table geometry. I ran the gate: it reports `[D2] docs/tickets/TKT-231-…:61` and `:62` as
+**REGRESSION** — two malformed rows, escape-aware counting working correctly — and that is a
+decision-log table. **So D2 is a working, blocking check on one section and there is no equivalent for
+`## Audit`, `## Verification`, or any other table in the corpus.** N9's two surviving rows and the Audit
+row that was just fixed are both outside D2's reach.
+
+I judge this **worth a follow-up ticket for `devops-qa`, not a gate change from me**: D2's splitter is
+already escape-aware and already blocks, so extending its scope to `## Audit` and `## Verification` is a
+small change to a check that is known to work. It needs a baseline decision, because widening a blocking
+check onto 262 tickets' worth of history would surface a large HISTORICAL-DISCLOSED set — exactly the
+adoption problem the gate already solved once with `GATE_ADOPTED_FROM`, and the same trade-off. It is
+**not** this ADR's blocker and not mine to land.
+
+#### N11 — a stale locator in **my own** round-5 block, corrected here by addition (non-blocking)
+
+My round-5 block cites "AC9's pass bar (`TKT-229:303`)". In the tree this block is committed against,
+AC9 is at **`TKT-229:310`**; `:304` is **AC3**. (Both pointers drifted by one while this block was being
+written — the decision-log row this review appends sits above them — which is itself the smallest possible
+demonstration of why a bare line pointer into an append-only file is a fragile citation. The verdict is
+unaffected: AC9's pass bar is the ADR carrying `backend-lead:` with a date and an `ACCEPT` from a
+non-author, which this block does not carry.) The pointer is wrong and I am not editing an append-only
+reviewer block to fix it. This is the fourth instance in this document of a descriptive-layer claim the
+text does not carry, and the first I have found **in my own** prose rather than the architect's.
+Recording it on the same terms I applied to N5.
+
+#### B6′ — the question the brief told me to press hardest: was refusal right, or did the architect decline a correct fix?
+
+**The arithmetic objection is sound and I withdraw my clamp recommendation.** Re-derived independently: a
+clamped window is `[slot_start − 1s, slot_start − 1s + lead)`, so `schedulable ⟺ lead < 1s`, which fails
+for every `lead ≥ 1s` — and `:443` states `lead` is measured in minutes or hours, so it is never below a
+second. The clamp does not satisfy the MUST it was written to satisfy. My round-5 preference ranked the
+delivery advantage above that, and on re-derivation it does not: **a clamp that fires would violate a
+normative requirement in the same paragraph.** I would not have accepted it from a builder and should not
+have proposed it in review.
+
+**Shift-the-window was technically sound, and the architect was right to decline it — for a reason I
+accept.** `opening = min(<instant>, slot_start − 1s − lead)` does satisfy the MUST (`closing ≤ slot_start − 1s
+< slot_start`) and does deliver. So this *is* a delivery regression relative to a fix that exists, and I
+am not going to pretend otherwise: under refusal, a 07:30-booking tenant receives **no** `morning_of`
+reminder until `product` changes the value. Three reasons I accept it rather than press a seventh round:
+
+1. **It was not declined to avoid scope.** The cost is **named in the ADR**, not hidden — `:453` states that the reminder is "**absent** — counted on `notification_tier_unschedulable_total`, alerted, and named in the reconciler's log, so **loudly** absent rather than silently", names the remedy ("a one-value change to `reminder_tiers`, owned by `product` (R9)"), and states that "no operator action on a notice is required, because no notice was ever produced". `:423` frames the ruling as "the only disposition **this ADR states**", not as the only correct one. That is a scope-scoped claim, not a correctness claim, and it is accurate.
+2. **The decision belongs to the owner, and the owner has not ruled.** R9 hands the vocabulary **and the values** to `product` (`ADR-007` §8.4 is "a proposal, not a decision", `:425`). Choosing a firing instant, and therefore choosing what a malformed instant should do, is a value decision. Adopting shift-the-window would also have required amending `:435`'s guarantee and keeping an alert path for a still-malformed value — three changes to the headline, on a value nobody has chosen yet.
+3. **The refusal is the more honest failure.** Under a shift-and-fire rule, a tenant whose config is wrong gets a stale "morning" reminder 61 minutes before a 07:30 appointment and **nothing alerts**, because the value is still wrong — `:443` names that as "the same **silent** defect class in a new costume, with a stronger appearance of working". Refusal converts a silent wrong notice into a counted, alerted, tenant-actionable one. That is the whole point of this section.
+
+I record one residual honestly: **a tenant on a day-anchored tier gets no reminder for the value's whole unschedulable range**, and the ADR routes that to `product` rather than bounding it. If `product` rules an instant that is unschedulable for a large share of bookings, the fix is not in this ADR. That is a `product` acceptance-criteria item, and R9's owner table is where it belongs.
+
+#### Implementability of D1–D11 after this fold — D4 unblocked as I predicted, then re-blocked one step downstream
+
+| Ruling | Verdict | The load-bearing check |
+| --- | --- | --- |
+| **D1** | **Buildable** | Unchanged. One closed `TriggerRef` union, `{from}` on all four booking arms, count reconciliation stated |
+| **D2** | **Buildable** | Unchanged. Per-channel rows carry decision + basis; both OPEN items named with owners; the SMS row's own non-stability stated |
+| **D3** | **Buildable** | Unchanged. Guard (d) is byte-identical (hash verified above) and implementable as specified |
+| **D4** | **B6′ is discharged — and D4 is now blocked on B7 instead** | I said last round that D4 was blocked on B6′ alone and that everything else was buildable. That was right about B6′ and it no longer holds for the ruling as a whole: the tier predicate is now single and testable, and the **counter's increment frequency is not implementable for the day-anchored case** (B7). Every other part of D4 — the two clocks, the three honest limits, the materialization precondition with R13 — is unchanged and buildable |
+| **D5** | **Buildable** | Unchanged. Ten slugs with class, bound, recoverability; the bound is a number; the one-interface/two-contracts resolution keeps the port uniform |
+| **D6** | **Buildable** | Unchanged. Four rules, a closed fact schema with registration-time refusal, a retention number **with an owner**, scope-term obligations rather than a query filter |
+| **D7** | **Buildable** | Unchanged. Every stream parameter named; the two-sided `MaxAge` bound; the worker runtime named against a real precedent; the seam's placement ruled with the reversal justified |
+| **D8** | **Buildable** | Unchanged. `TenantModels()` membership is mechanical; all five sweep items named including the `schema_name` runtime assertion and the one-`WithSearchPath`-per-tenant invariant |
+| **D9** | **Buildable** | "Six named signals" is consistent across the ruling and both tables; the new counter is `kid` + scope only, no `reason`, operator-only, and outside the split's domain by construction — **so the split is still 3 + 7 over D5's ten and the span test's input set is unchanged.** `:761`'s three corrections make the prose say what the test already enforces |
+| **D10** | **Buildable** | Unchanged. Two classes with tracked authority, the untracked source disclosed, every template declaring a purpose, the declined question named as `product`'s with its cost |
+| **D11** | **Buildable** | Unchanged. Every deferral has an owner and a trigger; R11/R11b/R12/R13/R14/R15 are distinct; rate and queue bounds are both numbers with the arithmetic shown |
+
+**The ordering question is unchanged and still answered: coherent.** The two constraints that bind are
+both still stated in the ADR (R13 before the worker or reconciler starts; guard (d) as a Phase-B
+precondition), Phase A still builds and tests under every attempt terminating `SUPPRESSED`, and B7 does not
+create a cycle — it is a one-clause amendment inside a Phase-A deliverable, not a reordering.
+
+#### `security`'s ACCEPT survives this fold — YES, and I say so explicitly because the brief requires it
+
+**Yes. I did not find anything that reopens it, and I am not reopening a settled verdict.** My reasoning,
+so it is checkable rather than a wave:
+
+- **Both load-bearing surfaces are byte-identical, and I recomputed the digests myself** rather than accepting the reported ones. Guard (d) `:305-355` → `ed345778fb089541790c0a8d9e600291a79a3466a6774e23ad58f75f2e1a1498` ✓. The D9 span test (pre-fold `47f33213^:747`, now `:767`) → `4e630ac9edbb95fdb4bebde9011dcf001ec3a603048bb44a4cc9808f58d82071` ✓ — and I confirmed the "before" side against the **pre-fold blob**, not against a file that has since moved, which is the check that matters.
+- **I ruled on the two things the fold says it touched inside D9, and I agree neither re-opens the surface.** The inventory gained one **operator-only** row per table, carrying `kid` + scope labels and **no `reason` label** — so it contributes **no tenant-readable vector**, and `:729` says so and names the span test as unchanged. The `:761` prose edit replaced three self-disclosed errors with what the test already enforced; the **operative control is the test**, and the edit's direction is toward it. Both are genuinely non-surface, and I reached that from the label sets rather than from the disposition row.
+- **B7 does not touch the security surface either, and I checked it against the label set rather than assuming.** My finding is about a counter's **increment frequency**. Frequency does not change a counter's label set, does not add a tenant-readable series, and cannot add or remove a dimension the differencing attack spans over. The new counter is `kid`-labelled and operator-only, so it is not an input the span test reads. `security`'s `ACCEPT` rests on the tenant-readable span and on the Phase-B guard, and neither is moved by how often an operator-only counter ticks.
+- What I am raising is **operational observability and buildability** — an alert-storm shape and a builder's forced invention. That is my remit (`docs/adr/README.md:10`, the `backend` tag), not the security surface.
+
+#### `TKT-144` / `TKT-151` / `TKT-155d` — fifth confirmation: **both SURVIVE**, unchanged
+
+Unchanged from rounds 1–4; the fold re-cut none of them. `TKT-144`: survives in substance, **re-cut
+required** — its five in-scope bullets are adopted unchanged and its fail-open rejection at `:48` is D5's
+governing asymmetry; what dies is its build surface, because both the TKT-099 interface and the sender
+implementation are invalidated, and it still lacks the `- **Priority:**` and `- **Agents (lifecycle):**`
+fields `AGENTS.md` requires. `TKT-151`: survives in substance, **re-cut required and still unbuildable
+from ADR-030 alone** — every AC is an implementation AC against a sender that does not exist; `rg
+'"net/smtp"'` across all Go sources still returns no matches, so its "exactly one send path" AC is
+trivially true today and stays trivially true because adopting a transport creates the first SMTP site.
+`TKT-155d`: **no re-cut required** (I concur, fifth time). **Phase A discharges none of either ticket's
+ACs** — it ships no mail to an enrolled subject, so it builds the machinery they wait on.
+
+**Fifth re-verification, as required — `git diff --stat` AND `git status --porcelain` on all three:**
+
+```
+docs/tickets/TKT-144-booking-notification-channel.md   git diff --stat → empty   git status --porcelain → empty
+docs/tickets/TKT-151-notification-transport-build.md   git diff --stat → empty   git status --porcelain → empty
+docs/tickets/TKT-155d-notifications-e2e.md             git diff --stat → empty   git status --porcelain → empty
+```
+
+No Go source, no migration, no `docs/architecture/` file, no `ADR-007`/`ADR-002` body, and **no status
+line** was modified by this review. This determination is mine as owner.
+
+#### The gate, reported honestly because it is red and the reason is not my slice
+
+`node scripts/gate-doc-integrity.mjs` exits **1** with **2 REGRESSION** findings — `[D2]
+docs/tickets/TKT-231-scoped-migrate-subcommands.md:61` and `:62`, malformed rows in another lane's ticket,
+which is **modified in the working tree** by a lane that owns it. That is the gate working: D2 caught two
+malformed decision-log rows and blocked. **It is not my slice, I did not stage it, and I am not fixing
+another lane's lines inside this commit.** Recorded so nobody reads my commit as the cause. **On my own two
+files the gate reports nothing at all** — `TKT-229` appears in neither the REGRESSION nor the
+HISTORICAL-DISCLOSED list, and ADR files are outside the gate's ticket/session scope by design.
+
+#### AC9 — **not satisfied**
+
+AC9's pass bar (`TKT-229:310` — **not** `:304`, see N11) is a recorded `backend-lead:` verdict carrying
+`ACCEPT`, from a reviewer who is not the author. This verdict is `CHANGES-REQUESTED`, so **AC9 remains
+unchecked**, and AC10 with it. **The path to a clean verdict is one item, and it is one clause:** state
+how often `notification_tier_unschedulable_total` increments, or drop "never once per booking" and state
+the bound you accept instead (B7). Everything else I have raised across five rounds is folded.
+
+I am recording explicitly that I looked for a second blocking defect and did not find one. B5′ I re-derived
+field by field against both landed adapters and the port contract; B6′ I re-derived arithmetically and
+**withdrew my own recommendation**; the descriptive layer around both rewritten passages I read cell by
+cell, including the R9 mirror, both D9 tables, the Evidence row and the probe description; and D1–D11 I
+re-read adversarially. **The defect I did find is three lines from one of the two passages I was told to
+press hardest, in a sentence written to record the previous round's fix** — which is where the brief told
+me an error would now be, and it was.
+
+#### Evidence run (read-only, 2026-10-06)
+
+`cache/counter.go:56,59` · `availability/counter.go:49-51,105,115-121,125-127,186` ·
+`availability/counter_test.go:111` · `ADR-028:63,66-70,77-80,99,636` · `authz/context.go:18-19` ·
+`ADR-007:709,727,747` · `bookingconfig/allowlist.go:38` · `TKT-229:279` (this round's decision-log row, 4 cells) · `:281,283` (`## Audit` and its header) · `:288,292` (the `backend-lead` Audit row and the architect's round-4 row) · `:304` (AC3) · `:310` (AC9) · `:324,325` (N9's two malformed rows) ·
+`ADR-030:{3,6,10-13,116-120}` (status, author, tags) · `ADR-030:{421-453,431,436-438,441,443,445,447,453,703,712,729,761,767,858,901,1133,1401,1425-1430,1440-1449}` ·
+`docs/adr/README.md:10-13` · `scripts/gate-doc-integrity.mjs` (D1/D2/D3 scope) ·
+`TKT-231-scoped-migrate-subcommands.md` (gate output only; **not modified**).
+
+**Twenty-one files' worth of citation targets re-resolved, 40+ `path:line` pairs.** Findings: **1
+blocking** (B7, `ADR-030:445` against `:436-438` and `:441`), **3 non-blocking** (N9, N10, N11),
+**0 out-of-range citations** among the ones I re-resolved, and **0 citations whose claim the cited line
+does not carry** — with the one exception being **a stale pointer in my own round-5 block** (N11),
+disclosed rather than fixed, because reviewer blocks are append-only. The two reported hashes were
+recomputed from the blobs rather than trusted, and both match.
