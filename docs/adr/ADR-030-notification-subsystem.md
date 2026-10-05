@@ -52,10 +52,10 @@ Give the repository its **first** notification architecture. Today no notificati
 | Second SMTP site | **none** — no `net/smtp`, no mail client, no mail library in any `go.mod` | probed repo-wide |
 | `BookingEventSink` | a **port**, not an implementation: "notification fan-out is TKT-144/TKT-151 and the audit sink mechanism is TKT-150, and this slice owns neither" | `apps/core/internal/booking/saga.go:553-563` |
 | Its six emission sites | `saga.go:488-501` (Timer-B `HELD → EXPIRED`), `saga.go:1130-1142` (Timer-A `PENDING → EXPIRED`), `saga.go:1301-1312` (system `PENDING → CANCELLED` compensation), `cancel.go:203-217` (`cancelFromPending`), `cancel.go:285-298` (`cancelFromHeld`), `service.go:848-861` (provider confirm/reject) | as cited |
-| Its failure posture | at-least-once with `EventID` dedup; **errors alerted and swallowed** (`event-sink-failed` at `saga.go:1195`, `event-sink-unavailable` at `:1191`), nil sink survivable, both reported as `EventPending` | `apps/core/internal/booking/saga.go:1184-1199` |
+| Its failure posture | at-least-once with `EventID` dedup; **errors alerted and swallowed** (`event-sink-failed` at `saga.go:1195`, `event-sink-unavailable` at `:1191`), nil sink survivable, both reported as `EventPending` | `apps/core/internal/booking/saga.go:1189-1199` |
 | Notice table | **none exists** — no `notifications`/`inbox`/`messages` table in any migration | probed all `apps/core/migrations/*.up.sql` |
 | Reminder emitter | **does not exist**. `service.go:643-646` defers it to TKT-144/TKT-151 by name | `apps/core/internal/booking/service.go:643-646` |
-| `AUDIT` stream | configured **for audit retention**: `MaxAge` 7d default, `MaxBytes` 5GB, `Discard: DiscardOld`, `Duplicates: 2m`, subjects `audit.>` | `apps/core/internal/audit/relay/stream.go:11,15,25-38` |
+| `AUDIT` stream | configured **for audit retention**: `MaxAge` 7d default, `MaxBytes` 5GB, `Discard: DiscardOld`, `Duplicates: 2m`, subjects `audit.>` | `apps/core/internal/audit/relay/stream.go:11,15,23-38` |
 | Subject roots | `audit.` and `audit.platform.` are the **only** two in the repo | `apps/core/internal/audit/relay/nats.go:95,102` |
 | A running consumer | **none.** `grep -rn "worker.New\|RegisterWorkflow\|RegisterActivity" apps/core` returns `booking/timer_test.go:113,117` and a doc comment `booking/workflow.go:76-78`; `cmd/core/serve.go` is 12 lines | as cited |
 | `reminder_tiers` | a **writable, allowlisted, zero-reader** config key — accepted for `org_booking_policies`, mentioned in a surface comment, read by nothing outside its own allowlist test | `apps/core/internal/bookingconfig/allowlist.go:38`, `apps/core/internal/bookingconfig/config.go:63` |
@@ -203,7 +203,7 @@ Rejected:
 
 1. **It is not a saga step.** A reminder has no compensation, no child workflow, and no human-in-the-loop; it reads a booking that already exists and acts on what it finds. `ADR-002:18` reserves Temporal for "Saga with compensation" and `ADR-002:22` for nothing — which is what makes the two accepted lines a genuine contradiction rather than a compatible reading.
 2. **A Temporal reminder buys durable history it does not need.** Histories persist payloads, retries, and sleeps and must never carry plaintext PII (`ADR-002:26,30`). A reminder produces one fire per (booking, tier) whose history outlives the notice's usefulness, for a job whose correctness D4 makes independent of the timer anyway ([level-triggered](#level-triggered-reminders-the-source-of-truth-is-a-query-not-a-message)).
-3. **JetStream is the substrate that exists.** `ADR-002:22` is accepted and its stream-config path has landed (`apps/core/internal/audit/relay/stream.go:25-38`, adapted per D7), and ADR-009's outbox→publish chain is `accepted`. Temporal has **no deployed worker at all** — `grep -rn "worker.New\|RegisterWorkflow\|RegisterActivity" apps/core` returns only `apps/core/internal/booking/timer_test.go:113,117` and the doc comment at `apps/core/internal/booking/workflow.go:76-78`, and `cmd/core/serve.go` is 12 lines. Ruling reminders to Temporal means standing up a production worker fleet before the first mail; ruling them to JetStream does not.
+3. **JetStream is the substrate that exists.** `ADR-002:22` is accepted and its stream-config path has landed (`apps/core/internal/audit/relay/stream.go:23-38`, adapted per D7), and ADR-009's outbox→publish chain is `accepted`. Temporal has **no deployed worker at all** — `grep -rn "worker.New\|RegisterWorkflow\|RegisterActivity" apps/core` returns only `apps/core/internal/booking/timer_test.go:113,117` and the doc comment at `apps/core/internal/booking/workflow.go:76-78`, and `cmd/core/serve.go` is 12 lines. Ruling reminders to Temporal means standing up a production worker fleet before the first mail; ruling them to JetStream does not.
 4. **The reminder has no need for a workflow identity at all.** `ADR-007:407`'s `{tenant_id}:booking:remind:{booking_id}:{reminder_type}` is superseded, and it is superseded for a reason independent of the transport: it keys on `{tenant_id}` while `ADR-007:812` requires "the opaque `tid`, never the tenant slug", and `ADR-007:813` rejects human-readable keys outright. The replacement identity is `(TenantScope, booking_id, template_id)`, resolved inside the tenant scope — a business key, no slug, no PII, nothing that needs a workflow ID to be unique.
 
 #### Level-triggered reminders: the source of truth is a query, not a message
@@ -244,7 +244,7 @@ Rejected:
 
 | Landed posture | Where | Verdict |
 | --- | --- | --- |
-| `BookingEventSink` — alert on error, swallow, report `EventPending` | `apps/core/internal/booking/saga.go:1184-1199` | **Adopted as the shape, extended.** It is the better of the two because the failure is *observable and correlated to a caller-visible outcome*. What it lacks is durability: `EventPending` is an in-memory struct field, so it dies with the process |
+| `BookingEventSink` — alert on error, swallow, report `EventPending` | `apps/core/internal/booking/saga.go:1189-1199` | **Adopted as the shape, extended.** It is the better of the two because the failure is *observable and correlated to a caller-visible outcome*. What it lacks is durability: `EventPending` is an in-memory struct field, so it dies with the process |
 | `EmailSender.Send` — write stderr, keep the 201 | `apps/core/internal/journey/service.go:768-770` | **Rejected as a notification posture.** Stderr is not an alert, not a counter, and not correlated with a notice identity |
 | `SilentEmailSender.Send` — return `nil` for everything, selected under the prod profile | `apps/core/internal/journey/email.go:83,92` | **Rejected outright, and this is the strongest single argument for D5.** Under the prod profile every send **succeeds, unobservably, having gone nowhere**. That is fail-open *and* silent: no error to alert, no counter to move, and a caller that checked the return value would conclude delivery happened |
 
@@ -298,13 +298,13 @@ Rejected:
 
 **Ruling.** The notification intent rides a **new subject root `notify.`** on **its own JetStream stream**. It does not ride `audit.` and does not ride the `AUDIT` stream. The saga keeps calling the `BookingEventSink` port unchanged (`saga.go:553-563`); the notification worker is that port's first real implementation, which is the layering `apps/core/internal/booking/audit_seam.go:22-42` already argues for ("This package CALLS, TKT-150 SIGNS") — `booking` must not learn what a bus subject is.
 
-**Why `AUDIT` is the wrong stream, item by item.** `apps/core/internal/audit/relay/stream.go:25-38` is configured for audit retention and every one of its parameters is wrong for a user-facing notice:
+**Why `AUDIT` is the wrong stream, item by item.** `apps/core/internal/audit/relay/stream.go:23-38` is configured for audit retention and every one of its parameters is wrong for a user-facing notice:
 
 | `AUDIT` config | Value | Why it is wrong for a notice |
 | --- | --- | --- |
-| `Duplicates: 2 * time.Minute` | `:35` | The dedup window is shorter than any plausible retry horizon, and it is shorter than a reminder's lead time. A re-published notice is re-delivered — the mail the customer receives twice — while a real retry at +5 min is treated as a distinct message |
-| `MaxAge` (7d default) | `:28-30` | A notice whose delivery is pending across a weekend is purged before anyone retries it. Correct for a rolling audit window, wrong for a queue |
-| `MaxBytes` 5GB + `Discard: DiscardOld` | `:32,34` | Under pressure the stream **silently drops the oldest** — a silent-loss path, which R6 exists to eliminate. An audit record losing a race is tolerable; a customer's refund notice losing one is not |
+| `Duplicates: 2 * time.Minute` | `:36` | The dedup window is shorter than any plausible retry horizon, and it is shorter than a reminder's lead time. A re-published notice is re-delivered — the mail the customer receives twice — while a real retry at +5 min is treated as a distinct message |
+| `MaxAge` (7d default) | `:24-26,32` | A notice whose delivery is pending across a weekend is purged before anyone retries it. Correct for a rolling audit window, wrong for a queue |
+| `MaxBytes` 5GB + `Discard: DiscardOld` | `:33,35` | Under pressure the stream **silently drops the oldest** — a silent-loss path, which R6 exists to eliminate. An audit record losing a race is tolerable; a customer's refund notice losing one is not |
 | `Subjects: audit.>` | `:15` | Reusing the root makes every `audit.`-scoped consumer, ACL, dashboard, and cross-tenant mirror ingest notices. ADR-024's storage decision is per-tenant audit tables with JetStream **cross-tenant mirroring** — a user-facing notice must not inherit that retention and mirroring posture |
 | `StreamName = "AUDIT"` | `:11` | The stream is named for its purpose. A notice in a stream called `AUDIT` is a lie an operator will read six months later |
 
@@ -478,7 +478,7 @@ Two reasons, and the second one is the useful finding:
 | R4 | An index on `bookings` to make D4's reconciliation query cheap | `database-lead` | Already recorded as an open residual in `ADR-028` D8; this ADR makes it load-bearing for notifications |
 | R5 | Tracking `docs/research/compliance-readiness.md` (or re-citing its consent content) | `PM` | Same debt `ADR-001:206` names; D10 does not depend on it |
 | R7 | Retention values for the `notify.` stream | `devops-lead` | Configuration, not architecture; it must exceed the longest retry horizon and D4 makes a purge a latency event |
-| R8 | `apps/signal` declares `async-nats = { version = "0.50.0", features = ["jetstream"] }` (`Cargo.toml:36`) and never imports it | `devops-lead` + `security` | Recorded so no one assumes a Rust-side consumer exists. If a later slice wires the Rust runtime to the bus it becomes a second publisher with no contract to conform to — it must conform to D7's root, not invent one |
+| R8 | `apps/signal` declares `async-nats = { version = "0.50.0", features = ["jetstream"] }` (`apps/signal/Cargo.toml:36`) and never imports it | `devops-lead` + `security` | Recorded so no one assumes a Rust-side consumer exists. If a later slice wires the Rust runtime to the bus it becomes a second publisher with no contract to conform to — it must conform to D7's root, not invent one |
 | — | An outbox row for `BookingEvent` in the booking transaction | `backend-lead` | D7 names the bounded window; closing it is ADR-009's pattern applied to the saga |
 | — | The `EmailSender` widening + the test that enumerates every decrypt site and fails on a third | `backend-lead` | Named in Consequences; it is the mechanical check on D3's "one boundary" claim |
 | — | `CSPRNG_PII_NOTIFY_DECRYPT_ENABLED` landing | `backend-lead` | **A precondition, not a nice-to-have**: until it exists and defaults off, the notification path is not permitted to decrypt (Consequences, Negative) |
@@ -508,7 +508,7 @@ Two reasons, and the second one is the useful finding:
 
 **Negative / accepted cost**
 
-- Two durable records and a widened `EmailSender` interface land before any mail is sent. The widening is a breaking change to both implementors (`journey/email.go:71,83`) and to the one call site (`journey/service.go:767`) — owned by the build ticket, named here so it is not discovered late.
+- Two durable records and a widened `EmailSender` interface land before any mail is sent. The widening is a breaking change to both implementors (`journey/email.go:68,83`) and to the one call site (`journey/service.go:767`) — owned by the build ticket, named here so it is not discovered late.
 - Level-triggered reconciliation adds a periodic query over due reminders, against the missing `bookings` index already recorded in `ADR-028` D8's residual ("no provider-leading index"; `apps/core/internal/models/tenant.go:59-75` declares no index on `Booking`). Accepted: the query is bounded by the tenant's own CONFIRMED bookings, and it is the price of not depending on the bus for correctness.
 - D8's isolation rule means any notice state is a `TenantModels()` member, which excludes the `public.*` + RLS route some readers will expect from the two existing invitation tables. Justified per-channel in [D8](#d8--tenant-isolation-schema-scoped-not-column-scoped-not-rls) and recorded as a disagreement the ADR does not settle repo-wide.
 - Deferring in-app leaves `TKT-155d`'s display ACs unimplementable until Q2 is answered. That is the deferral's honest cost and it is recorded rather than absorbed.
@@ -598,7 +598,7 @@ Every load-bearing claim in this ADR resolves to a `path:line` or an accepted-AD
 | `TenantScope` must be applied by consumers | `apps/core/internal/booking/saga.go:537-539` |
 | `EventID` is the consumer's dedup key; delivery is at-least-once | `apps/core/internal/booking/saga.go:531-535` |
 | The sink is a port; notification fan-out is TKT-144/TKT-151 and owned by neither | `apps/core/internal/booking/saga.go:553-560` |
-| Sink errors are alerted and swallowed, and nil is survivable | `apps/core/internal/booking/saga.go:1184-1199` (`event-sink-unavailable` `:1191`, `event-sink-failed` `:1195`) |
+| Sink errors are alerted and swallowed, and nil is survivable | `apps/core/internal/booking/saga.go:1189-1199` (`event-sink-unavailable` `:1191`, `event-sink-failed` `:1195`) |
 | `cancelFromHeld` is `HELD → CANCELLED`, refunds, and emits with no audit row | `apps/core/internal/booking/cancel.go:285-298` |
 | The two unmapped audit edges are named in the code itself | `apps/core/internal/booking/audit_seam.go:66-77` |
 | `confirm` explicitly defers the reminders to TKT-144/TKT-151 | `apps/core/internal/booking/service.go:643-646` |
@@ -612,7 +612,7 @@ Every load-bearing claim in this ADR resolves to a `path:line` or an accepted-AD
 | The one landed `Send` call site and its fail-closed decrypt dance | `apps/core/internal/journey/service.go:767` (body `:746-750`, stderr-only failure `:768`) |
 | `SilentEmailSender.Send` returns nil unconditionally | `apps/core/internal/journey/email.go:83` |
 | The prod profile selects the silent sender | `apps/core/internal/journey/email.go:92` |
-| `EmailSender`'s four-positional-string shape | `apps/core/internal/journey/email.go:53-54` |
+| `EmailSender`'s four-positional-string shape | `apps/core/internal/journey/email.go:53-54`; its two implementors at `:68,83` |
 | The SMTP decrypt kill switch and its documented blast radius | `docs/architecture/prod-hardening-full-stack.md:361-362` |
 | The fail-closed reasoning over skip and over `inv.Email` fallback | `docs/architecture/prod-hardening-full-stack.md:271-273` |
 | `kid` + scope labels only; never plaintext PII in logs/metrics/traces | `docs/architecture/signup-fields.md:147` |
@@ -641,7 +641,7 @@ Every load-bearing claim in this ADR resolves to a `path:line` or an accepted-AD
 
 | Claim | Citation |
 | --- | --- |
-| `AUDIT` stream config: 7d `MaxAge`, 5GB, `DiscardOld`, 2m dedup, `audit.>` | `apps/core/internal/audit/relay/stream.go:11,15,25-38` |
+| `AUDIT` stream config: 7d `MaxAge`, 5GB, `DiscardOld`, 2m dedup, `audit.>` | `apps/core/internal/audit/relay/stream.go:11,15,23-38` |
 | `audit.` and `audit.platform.` are the only subject roots | `apps/core/internal/audit/relay/nats.go:95,102` |
 | NATS carries events and signals, not domain data | `docs/architecture/architecture.md:130` |
 | Tenant isolation is by schema, not a `tenant_id` column | `apps/core/internal/models/doc.go:5-9` |

@@ -298,6 +298,86 @@ absence) were re-derived by two independent read-only passes over `apps/core`, `
 with each other and at least one is known to carry stale text (`TKT-207` records the same
 decay pattern for its own rows).
 
+## Verification — ADR-030 authoring pass (appended 2026-10-05, architect)
+
+Author-run evidence for the slices in this ticket's commits. **No AC box is ticked here** — QA and the
+closer own the verdicts; this records what was run and what it printed. Commits, in order:
+`293d7909` (D1-D4), `cddd2a3d` (D5-D8), `3ff85577` (D9-D11 + alternatives appendix), `0c0ef629`
+(`docs/adr/README.md` index row + supersession note), plus the citation-correction commit recorded
+last in the list below.
+
+| Command | Exit | Output |
+| --- | --- | --- |
+| `rg -F '**Status:** draft' docs/adr/ADR-030-notification-subsystem.md` | **0** | `- **Status:** draft` (AC1) |
+| `rg -F '**Status:** accepted' docs/adr/ADR-030-notification-subsystem.md` | **1** | no output — **no agent set `accepted`** (AC11) |
+| `rg -i '^#+.*(supersede\|amend)' docs/adr/ADR-030-notification-subsystem.md` | **0** | `## Supersedes and Amends` · `### Supersedes — \`ADR-007:405-407\`` · `### Amends — \`ADR-002:22\`` (AC2) |
+| `git diff --stat -- docs/adr/ADR-007-booking-scheduling-engine.md docs/adr/ADR-002-temporal-workflows.md` | 0 | **empty — no hunks.** Both files are byte-identical to their committed state (AC3) |
+| `git log -1 --format='%h %an %ad %s' -- docs/adr/ADR-007-…` / `…ADR-002-…` | 0 | `72a067a7 MisterLobo 2026-10-04 docs(adr-007): record single-winner slot booking as a table invariant` · `2d29e3bf MisterLobo 2026-09-06 feat: add 4 ADRs and update index` — **neither is an ADR-030 commit**, so no ADR-030 commit touched either file |
+| `git diff --stat -- docs/tickets/TKT-144-booking-notification-channel.md docs/tickets/TKT-151-notification-transport-build.md docs/tickets/TKT-155d-notifications-e2e.md` | 0 | **empty — no hunks** from this slice (AC6) |
+| `rg -c 'TKT-144-booking-notification-channel\.md\|TKT-151-notification-transport-build\.md\|TKT-155d-notifications-e2e.md' docs/adr/ADR-030-notification-subsystem.md` | 0 | **10** — all three filenames appear by name in ADR-030 D11 (AC6) |
+| `node scripts/gate-doc-integrity.mjs` | **0** | `TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=234  PLACEHOLDER=1  UNDATED=0` / `VERDICT: PASS — no REGRESSION-class finding` (AC12) |
+
+**AC7 spot-check — three cited locations re-resolved** (the author's choice, per AC7). Each is a claim
+whose failure would invalidate a ruling, so the pick is deliberate rather than convenient:
+
+1. **`apps/core/internal/booking/saga.go:524-529`** — the basis of P4 (and of D3's ruling that a
+   second decrypt site is needed rather than avoidable):
+   ```
+   // BookingEvent is one lifecycle event this saga emits. It carries opaque
+   // references, the state machine's own vocabulary, money, and stable reason
+   // codes — the shape a notification or audit consumer needs and nothing
+   // else. There is deliberately no PII field: Phase-0 PII column names are TBD
+   // and owned by the TKT-125 Phase-0 builder, and an event is not the place
+   // to anticipate them.
+   ```
+2. **`apps/core/internal/booking/audit_seam.go:66-77`** — the basis of R2 and of D1's "key off the
+   saga's emission sites, never off audit rows". This is the single strongest piece of evidence for
+   D1, because it is the code naming its own blind spot:
+   ```
+   // # THE TWO UNMAPPED EDGES, NAMED
+   //
+   //   - `HELD → CANCELLED` (the paid cancellation TKT-188c built): ADR-007 §2.3
+   //     has no row for it and TKT-143's matrix has none either. Emitting
+   //     `booking.cancelled` for it would claim a `PENDING → CANCELLED` edge
+   //     (TKT-143:101, TKT-143:92) with the wrong from-state.
+   //   - `PENDING → CANCELLED` driven by the SYSTEM (§3.1 step-4's slot-lost
+   //     compensation): row 3 exists, but it permits a `user` actor only
+   //     (TKT-143:92). A system-driven cancellation has no row to emit into.
+   //
+   // Both are gaps in the emitter matrix and the ADR's §2.3 table, owned by the
+   // ADR/matrix lane — NOT gaps this package may close by inventing a row.
+   ```
+3. **`apps/core/internal/journey/email.go:83` + `:92`** — the basis of D5's rejection of the landed
+   prod posture (the strongest single argument that fail-open here is *unobservable*, not merely
+   silent):
+   ```
+   83:  func (SilentEmailSender) Send(_ context.Context, _, _, _ string) error { return nil }
+   92:  	if isProdProfile() && strings.TrimSpace(os.Getenv("CSPRNG_EMAIL_NOOP_FORCE")) != "1" {
+   ```
+   Two bonuses, same method: `apps/core/internal/audit/relay/stream.go:35,36` (`Discard:
+   nats.DiscardOld, // drop oldest when full` / `Duplicates: 2 * time.Minute`) — D7's two decisive
+   parameters; and `apps/core/internal/booking/cancel.go:295-298`, the refunded `BookingCancelled`
+   event that has no audit row behind it.
+
+**A citation error was found by the spot-check and corrected — recorded rather than quietly fixed.**
+The AC7 re-resolution of `stream.go` initially returned `Discard` at `:35` and `Duplicates` at `:36`,
+where ADR-030 had cited `:34` and `:35`. The stream-config block had been read from a `sed` window
+whose first line was off by one. All four affected citations (D7's table rows and two Evidence-table
+rows) were corrected to the measured values, `apps/signal/Cargo.toml:36` was qualified from a bare
+`Cargo.toml:36`, and a mechanical sweep then confirmed **69 backticked `path:line` citations resolve
+to existing files with the cited line in range** (0 out of range). Recorded because a citation that
+was *in range but off by one* is exactly the defect AC7 exists to catch, and because the correction
+is a fact about this pass rather than an internal edit.
+
+**Verification honesty.** AC1, AC2, AC3, AC6, AC7 and AC11 are satisfied by the evidence above. **AC4,
+AC5, AC8, AC9, AC10 and AC12's reviewer half are not closed by this pass**: AC4/AC5 are satisfied
+structurally by D3's and D2's text (a `pii|recipient|boundary|decrypt` heading exists, and the channel
+table has six rows of which five are `deferred`) but the *verdicts* belong to `security` and
+`backend-lead`; AC8/AC9 need dated `ACCEPT` verdicts from reviewers who are not the author; **AC10
+requires status `reviewed`, which no agent may set before those verdicts exist**; AC12 is green now but
+is the final gate and is re-run by `devops-qa` after the review loop's edits. Ticking any of those is
+not this lane's act.
+
 ## Risks / open questions
 
 - **R1 — ADR-022 is `draft`, so the realtime plane is not an available dependency.** If ADR-030
