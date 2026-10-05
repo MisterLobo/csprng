@@ -317,4 +317,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-228](TKT-228-evidence-gated-lifecycle.md)         | Evidence-gated lifecycle + fast-lane hallucination guards                                   | docs     | process, docs                   | done        | P4       |
 | [TKT-229](TKT-229-notification-subsystem-adr.md)       | Notification subsystem architecture (ADR-030)                                               | docs     | architecture, backend, security | draft       | P3       |
 | [TKT-230](TKT-230-link-dont-just-cite-convention.md) | Link, don't just cite — ADR/doc/ticket references resolve to the actual file                | docs     | docs, process                   | done        | P4       |
-| [TKT-231](TKT-231-scoped-migrate-subcommands.md) | Scoped migrate subcommands (`one`/`up-to`), flag-parsing fix, 000014 disposition | feature | backend, database, dev-tooling | in-progress | P2 |
+| [TKT-231](TKT-231-scoped-migrate-subcommands.md) | Scoped migrate subcommands (`one`/`up-to`), flag-parsing fix, 000014 disposition | feature | backend, database, dev-tooling | done | P2 |
