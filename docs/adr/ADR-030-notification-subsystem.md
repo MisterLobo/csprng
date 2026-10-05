@@ -356,6 +356,144 @@ Rejected:
 | Per-tenant notification *schema*, not table | Rejected: the schema is the tenant, so a per-notification schema is a third isolation axis nobody has a model for. `models/tenant.go:244-249` composes exactly one schema per tenant. |
 | A notice store keyed on `(tenant, email)` | R4, twice over — the collision class and PII-in-a-key. |
 
+### D9 — Observability and the no-silent-loss rule
+
+**Ruling.** Every notice is countable, and a notice nobody knows was lost is a defect of the subsystem, not an operational surprise. Five named signals, each on `kid` + scope labels only — never a rendered body, never an address, never a template-substituted string (`docs/architecture/signup-fields.md:147`).
+
+| Signal | Shape | Answers |
+| --- | --- | --- |
+| `notification_attempt_total{channel, template_id, outcome}` | counter, `kid` label | how many sends happened, and how they ended |
+| `notification_failure_total{channel, reason}` | counter, closed `reason` vocabulary | *why* they ended badly — the only way a burst is triaged |
+| `notification_pending_gauge{channel}` | gauge | is a worker stuck? A backlog with no counter move is invisible otherwise |
+| `notification_reconcile_gap_total` | counter | **the only signal that catches a purged bus message.** D4's reconciliation query finds a due, undispatched `(booking, template)`; if this counter is ever non-zero, the timer path lost something and the work is being recovered. Non-zero is an alert, not a curiosity |
+| `notification_suppressed_total{reason}` | counter | consent-withdrawn and kill-switch-off sends are visible instead of silent |
+
+**The rule, stated as one sentence:** *no attempt may terminate without incrementing exactly one of the counters above.* That is the mechanical form of R6, and it is testable — an attempt record whose outcome is not represented in a counter is a defect.
+
+**The posture inherited, and the one rejected.** Alert names follow the saga's existing outward-channel vocabulary (`event-sink-failed`, `event-sink-unavailable`; `saga.go:1191,1195`) with notice-scoped names. `journey/service.go:768`'s stderr write is **not** observability: it is unstructured, uncounted, uncorrelated to a notice identity, and absent from every dashboard. D5 already rules it out as a posture; D9 records why it cannot be the observability story either.
+
+**On retention of the observability surface.** Counters are the durable record; the dispatch row is the per-notice record (D1). Neither carries PII, so neither participates in R4's collision class. What *is* recorded as a cost: `notification_reconcile_gap_total` is the load-bearing signal of the whole design (D4), and it is a **query-side** observation — if the reconciliation job is the thing that breaks, the counter that reports the break is downstream of the break. That asymmetry is why the job's own liveness is also on the pending gauge rather than trusted to its own query.
+
+Rejected:
+
+| Alternative | Why rejected |
+| --- | --- |
+| Structured logs only, no counters | Log volume is not a control. "Can an operator see that 40 notices were suppressed last hour" needs a counter, not grep. |
+| Alert on every failure attempt | Every transient blip becomes an alert, and alert fatigue is how the one real cross-tenant abort gets missed. Counters carry volume; alerts carry the classes that are terminal (D5) and a non-zero reconcile gap. |
+| No `reconcile_gap` counter because "the timer works" | The timer is the one component whose failure the system is designed to absorb (D4), which is exactly why its failure must be visible. A counter that only fires when things work is not an observability signal. |
+| Reuse the saga's `EventPending` as the signal | In-memory, per-process, dies with the crash it would report on (D5). |
+| Metrics labelled by template id and tenant | `template_id` is safe (a closed server-owned vocabulary). Tenant via `kid` is safe (a scope label). Anything finer is an enumeration surface, and the repo's rule is `kid` + scope only. |
+
+### D10 — Consent and basis: consent gates the promotional class only
+
+**Ruling.** Two classes, and the distinction is not a convenience — it is the repo's own already-ratified position:
+
+| Class | Examples | Basis | Consent gate |
+| --- | --- | --- | --- |
+| **Transactional / operational** | booking confirmation, reminder, expiry, cancellation, refund notice | **contract, by necessity** — the notice is about an operation the subject initiated | **none**, and a notice in this class that is suppressed for lack of consent is a *bug*, not a policy |
+| **Promotional / non-transactional** | anything the tenant sends that is not about a specific operation the subject took | **consent, per recipient** | **required**, per tenant and per purpose, recorded and queryable |
+
+**The authority for the first row is tracked, and it is the repo's own words.** `docs/architecture/tenancy-data.md:89`: "Opt-in storage applies to L1 artifacts (recordings, transcripts, AI prompts, confidential docs) with owner-set scope and retention under L2 envelope once consented; **L2 operational PII (bookings, directories) is stored by necessity under tenant keys, NOT by opt-in.**" A booking notice is an L2 operational artifact about a booking the subject already created, so it is stored and sent by necessity, on contract — and it is **not** consent-gated. Two further tracked sources say the same thing in the same register: `docs/architecture/rating-and-reviews.md:273` classifies an opinion record as "stored by necessity and not by opt-in", and `docs/architecture/content-moderation.md:983` states that "basis attaches to the processing, not the readability" and that contract basis is "Already settled and **must not be reopened** as a consent question" for accounts and bookings.
+
+#### R5's evidence-status caution, answered by construction
+
+`TKT-229` R5 records that `docs/research/compliance-readiness.md` is cited for launch-blocking email-notification consent rules but is **untracked**. Verified in this pass, and it is a real disclosure, not a formality:
+
+```
+$ git ls-files --error-unmatch docs/research/compliance-readiness.md
+error: pathspec 'docs/research/compliance-readiness.md' did not match any file(s) known to git
+$ git ls-files docs/research/
+docs/research/session-durations.md
+```
+
+So: **no ruling in this ADR rests on that document.** D10's binding rule comes from `tenancy-data.md:89`, `rating-and-reviews.md:273`, and `content-moderation.md:983` — all tracked — and the untracked document's "launch-blocking" framing is recorded as **unverified input**, not as authority. `ADR-001:206` already discloses the same three-file untracked set including this one, so this is a known debt, not a new discovery. **Owed:** track it, or re-cite its consent content from a tracked home. **Owner: PM**, the same debt `ADR-001:206` names.
+
+The right response to an uncitable compliance claim is not to drop the concern and not to lean on it. It is to make the design **consent-ready** while the classification question is open: the consent record for the promotional class is a first-class artifact of the tenant schema (D8), and every template **declares its purpose**, because a template with no declared purpose cannot be classified into either row of the table above.
+
+#### The gate itself
+
+- **Every template declares a purpose**; a template with no declared purpose is **refused at registration** — the same refuse-unknown discipline as D6, applied to the classification instead of the id. A template whose purpose is not one of the closed vocabulary is refused at send time (`TKT-151:23`'s discipline, D5's terminal class).
+- **Promotional sends require a per-`(tenant, subject)` consent record**, stored in the tenant schema, tenant-scoped so a tenant can never see or set another tenant's consent state (D8). The tenant admin is the controller for promotional sends to their own tenant's subjects.
+- **Transactional sends carry no consent requirement** — and the practical consequence is recorded, because it is the thing a reviewer will otherwise assume is missing: a booking notice cannot be suppressed by a "do not email me" preference without breaking a payment and refund path. If product wants transactional notices suppressible, that is a **product** decision with a cost (a suppressed cancellation notice is a support incident), and it needs its own ruling. **Not decided here.**
+- **Suppression is visible, never silent** (D9): `notification_suppressed_total{reason}` exists precisely so a promotional suppression is a countable fact rather than a mystery.
+
+Rejected:
+
+| Alternative | Why rejected |
+| --- | --- |
+| Gate ALL notifications on consent | Contradicts a tracked, already-ratified posture (`tenancy-data.md:89`; `content-moderation.md:983` calls it settled and "must not be reopened"), and it would make a refund notice suppressible — a support and liability outcome, not a privacy improvement. |
+| Gate none of them, "email is not personal data processing" | A tenant's promotional mail to a named subject is processing about a person, and the tracked sources treat contract basis as a real basis rather than as an exemption. The refusal to gate transactional notices rests on their classification, not on a claim that consent is irrelevant. |
+| Lean on `compliance-readiness.md` as launch-blocking authority | It is untracked (`git ls-files --error-unmatch` fails; `git ls-files docs/research/` returns only `session-durations.md`). `ADR-001:206` records the same disclosure. Citing it as authority would put a load-bearing claim on non-committed state. |
+| Consent as a boolean on the user row | One boolean cannot express per-purpose, per-tenant state, and it would need a `tenant_id`-bearing consent table — which is exactly the column D8 and R4 rule out for a shared table. |
+| Let the tenant set consent for its own subjects by default-on | A default-on consent record is not consent. `content-moderation.md:576` rejects the per-tenant-flag version of exactly this ("a per-tenant flag makes 'your recording is private' a setting, and the claim unverifiable per tenant") and the reasoning transfers unchanged. |
+
+### D11 — Explicit deferrals, their owners, and the meta-fact that nothing runs
+
+#### The meta-fact, stated first
+
+**No consumer of `BookingEvent` exists anywhere in this repository, no Temporal worker is deployed, and `cmd/core/serve.go` is 12 lines.** `grep -rn "worker.New\|RegisterWorkflow\|RegisterActivity" apps/core` returns exactly four hits — `apps/core/internal/booking/timer_test.go:113,117` and the doc comment at `apps/core/internal/booking/workflow.go:76-78`. Every ruling in this ADR is therefore a **contract for code that does not exist**, and none of them may be read as describing a running pipeline. Two consequences the build tickets inherit:
+
+- **The dispatch record, the `notify.` stream, and the reconciliation query must be landed and *running* together.** A partial landing has no correctness property: without the reconciliation query the level-triggered design (D4) degrades to edge-triggered, which is the fragility this ADR exists to avoid.
+- **Timer- and e2e-dependent evidence stays backend-gated until then**, on `TKT-155d:74`'s own disposition ("may require explicit backend-gated skip with follow-up, per TKT-108 precedent"). This ADR does not unblock that; it removes the *architectural* blocker that `TKT-155d:74` was waiting on.
+
+#### R1 — ADR-022 is `draft`, so the realtime plane is not an available dependency
+
+**Ruling: arrival is polled, not pushed.** If and when the in-app channel is built (Q2), new notices reach the client by **polling the notice store over the existing authenticated API** — not over Socket.IO, not over `EventSource`.
+
+Two reasons, and the second one is the useful finding:
+
+1. Socket.IO on the Rust signal runtime exists (`docs/architecture/webrtc-sfu.md:134-137`) but **ADR-022 is `draft`** (`docs/adr/README.md:42`), so it is not an accepted dependency. Ruling for socket delivery would mean ruling against a draft ADR, and this ADR will not do that. `docs/architecture/chat-messaging.md:181` already records the repo's own position on the same question: "No push. A chat client would poll."
+2. **`TKT-155d:61`'s "live-region for new arrivals" is an a11y affordance, not a transport.** A live region is satisfied by any re-render that moves a new notice into the DOM — which a poll does. So `TKT-155d`'s a11y AC does **not** create a dependency on a realtime plane, and `frontend-dev` does not need to wait for ADR-022 to satisfy it. Recorded because the natural reading of "live-region" implies push, and that reading would stall a ticket on an ADR that has nothing to do with a11y.
+
+**Owner if this ever changes:** ADR-022's author, then `architect` to amend D11. **Trigger:** ADR-022 reaching `accepted`.
+
+#### R9 — `reminder_tiers` has zero readers, and the verified state is stronger than "reserved"
+
+`TKT-229` R9 describes the key as "already reserved with zero readers". Re-verified, and the state is **worse than reserved**: it is a **writable, allowlisted key with no consumer**. It is in the `org_booking_policies` writable set (`apps/core/internal/bookingconfig/allowlist.go:38`), it is named in the S3 surface comment (`apps/core/internal/bookingconfig/config.go:63`), and `rg -n 'reminder_tiers' --glob '*.go' apps/core` returns **only those two lines plus two test fixtures** — nothing reads the value. So a tenant admin can today write a `reminder_tiers` value that is accepted (200), persisted, and then **silently ignored by every reminder path**.
+
+**Owner assignment (values remain out of scope, per `TKT-144:34` and `TKT-151:27`):**
+
+| | |
+| --- | --- |
+| **DRI (owns the vocabulary and the values)** | `product` — the tiers a vertical needs is a product judgement, and ADR-007 §8.4's tier table (`ADR-007:721-737`) is a proposal, not a decision |
+| **Acceptor** | `architect` (structure and its relation to D1's identity and D4's level-triggering) |
+| **Implementer** | `backend-lead` |
+| **Evidence required before the vocabulary is pinned** | at least one vertical's actual reminder needs, and the reconciliation query's read of the key (D4) — not a guess |
+| **Rule** | the key's meaning is derived from what the reminder *is*, never the reverse; a value shape is accepted only once D4's reconciliation query can consume it, because a shape nothing consumes is exactly today's defect |
+
+#### R10 — `public.pending_admin_invites` has no consumed-state columns
+
+`apps/core/migrations/000026_pending_admin_invites.up.sql:49-50`: "NO `accepted_at` / `accepted_by`: the row is DESTROYED at accept, so there is no consumed-state column to keep in sync." A notification about such an invite therefore has **no durable anchor row** to de-duplicate against, and none to reconcile against.
+
+**Ruling.** A notice about a platform-global, pre-identity invite is **out of ADR-030's scope**, and it is the one case that **cannot** use D4's level-triggering: there is no row to re-derive it from, because the row is destroyed on accept. It is therefore a one-shot at issuance and must carry its **own** durable dispatch row — which is D1's attempt record doing the job the anchor row cannot.
+
+**Owner:** the invite lane that owns `pending_admin_invites` (not this ADR's), with `architect` consulted on the dispatch-row shape because D1's identity tuple is what it must use. **Trigger for revisiting:** if Q2 promotes in-app and a notice must survive the invite's destruction, the notice store's anchor has to change — a larger question than this ADR answers.
+
+#### Remaining deferrals, with owners
+
+| # | Deferred | Owner | Trigger / note |
+| --- | --- | --- | --- |
+| R2 | The six audit-matrix gaps (`HELD → CANCELLED`, system `PENDING → CANCELLED`; `audit_seam.go:66-77`) | `backend-lead` + `architect` (matrix/ADR lane) | **Not deferred by this ADR — designed around.** D1 keys notifications off `BookingEvent`, so the gap cannot cause a missed notice. Closing the *audit* gap is separate work this ADR does not own |
+| R3 | The `public.invitations` vs `tenant_template.invitations` convergence | `database-lead` | D8 applies its own rule to notice state and takes no position on theirs |
+| R4 | An index on `bookings` to make D4's reconciliation query cheap | `database-lead` | Already recorded as an open residual in `ADR-028` D8; this ADR makes it load-bearing for notifications |
+| R5 | Tracking `docs/research/compliance-readiness.md` (or re-citing its consent content) | `PM` | Same debt `ADR-001:206` names; D10 does not depend on it |
+| R7 | Retention values for the `notify.` stream | `devops-lead` | Configuration, not architecture; it must exceed the longest retry horizon and D4 makes a purge a latency event |
+| R8 | `apps/signal` declares `async-nats = { version = "0.50.0", features = ["jetstream"] }` (`Cargo.toml:36`) and never imports it | `devops-lead` + `security` | Recorded so no one assumes a Rust-side consumer exists. If a later slice wires the Rust runtime to the bus it becomes a second publisher with no contract to conform to — it must conform to D7's root, not invent one |
+| — | An outbox row for `BookingEvent` in the booking transaction | `backend-lead` | D7 names the bounded window; closing it is ADR-009's pattern applied to the saga |
+| — | The `EmailSender` widening + the test that enumerates every decrypt site and fails on a third | `backend-lead` | Named in Consequences; it is the mechanical check on D3's "one boundary" claim |
+| — | `CSPRNG_PII_NOTIFY_DECRYPT_ENABLED` landing | `backend-lead` | **A precondition, not a nice-to-have**: until it exists and defaults off, the notification path is not permitted to decrypt (Consequences, Negative) |
+| — | MVP channel-set membership (Q2) | `product` | One-line amendment to D2's table; no D-ruling changes either way |
+| — | Whether transactional notices are suppressible by preference | `product` | D10 declines to decide; a suppressed cancellation notice is a support incident, not a privacy win |
+| — | `TKT-144` / `TKT-151` / `TKT-155d` re-cut or close | `backend-lead` / `frontend-dev` | **Not this ticket's** (`TKT-229` Out of scope). Recorded as handoffs below |
+
+#### Recorded relationship to the three `draft` tickets — handoffs, not edits
+
+| Ticket | Owner | Status | Relationship to ADR-030 |
+| --- | --- | --- | --- |
+| `TKT-144-booking-notification-channel.md` | `backend-lead` | `draft`, not modified by this slice | **Amended by reference.** Its transport pin (`:28`), template allowlist (`:29`), per-tenant sender identity (`:30`), fail-closed semantics (`:31`), and its fail-open rejection (`:48`) are all adopted into D5/D6 unchanged and are now backed by an accepted-or-at-least-reviewed ADR. It gains D1's widened-port obligation and D3's kill switch. **Handoff: `backend-lead` re-cuts it against ADR-030 once the ADR is `reviewed`.** |
+| `TKT-151-notification-transport-build.md` | `backend-lead` | `draft`, not modified by this slice | **Amended by reference.** Its send-time allowlist refusal (`:23`) becomes D5's terminal class and D6's refusal rule. It gains the widened `EmailSender` implementation, the unlinkability tests, and the decrypt-site enumeration test. **Handoff: `backend-lead` re-cuts it against ADR-030.** |
+| `TKT-155d-notifications-e2e.md` | `frontend-dev` | `draft`, not modified by this slice | **Named, and its server half is now specified rather than unowned.** Its channel-bound rendering (`:26`) and per-tenant sender display (`:51`) are satisfied by D2's per-channel contract; its read/unread states (`:26`) and live-region (`:61`) depend on the in-app channel, which D2 defers — so its ACs stay unimplementable until Q2 is answered, and **nothing about its a11y AC requires a realtime plane** (R1). **Handoff: `frontend-dev` + `product`** — the ACs stay as written; they become buildable when Q2 is ruled. |
+
 ## Consequences
 
 **Positive**
@@ -380,9 +518,28 @@ Rejected:
 - **A `notify.` root means a new subject namespace, so every bus-scoped grant, ACL, and dashboard that currently assumes `audit.>` is the whole bus must be revisited.** This is `devops-lead` work the ADR creates and names rather than hides — the root is the point (D7's rejected-alternatives table is the reasoning for why sharing the root was not cheaper).
 - **D8's rule forecloses `public.*` + RLS for notice state**, which is the shape a reader arriving from `public.invitations` will expect. That friction is the ruling working as intended — one isolation mechanism, test-enforced — and the two-invitation-table convergence it implies is handed to `database-lead` rather than absorbed here.
 
-## Alternatives rejected
+## Appendix A — alternatives rejected, indexed by ruling
 
-Per-ruling alternatives are stated inline at each `D`. The cross-cutting alternatives — the ones that would have avoided writing this ADR at all — are:
+Every ruling carries its own rejected-alternatives table inline at the point of the decision, because a rejected alternative separated from its ruling is a rejected alternative nobody re-reads. This appendix is the index and the cross-cutting set.
+
+| Ruling | Alternatives rejected, summarised | Where the full table is |
+| --- | --- | --- |
+| **D1** domain model | state-less bus consumer · audit-keyed · inbox-from-day-one · email-keyed | [D1](#d1--what-a-notification-is) |
+| **D2** channel set | the union of all six · email-only as final · unstated · generic `channel` string + JSON blob | [D2](#d2--the-channel-set) |
+| **D2 / Q2** MVP membership | invent the answer · leave the table undecided · ask the user inside the ticket | [D2](#d2--the-channel-set) |
+| **D3** PII boundary (Q1) | no second boundary at all · decrypt in the saga / widen `BookingEvent` · broad decrypt into the notice record · inherit the SMTP switch · decrypt once and pass the address up | [D3](#d3--recipient-resolution-and-the-second-pii-decrypt-boundary-q1) |
+| **D3** recipient identity | global `sub` · email-derived anchor · notice carries a token · `sub` with no tenant | [D3](#d3--recipient-resolution-and-the-second-pii-decrypt-boundary-q1) |
+| **D4** timer home | Temporal for everything · JetStream read literally · defer until a worker exists · saga child workflow · in-process ticker · "store the instant and read it" (that **is** level-triggering) | [D4](#d4--timer-home-nats-jetstream-for-reminders-temporal-stays-for-saga-step-timers) |
+| **D5** failure semantics | ADR-007 fail-open · saga posture unchanged · stderr-only · `SilentEmailSender` as prod default · fail closed at the domain · retry everything · queue indefinitely | [D5](#d5--failure-semantics-fail-closed-at-the-notice-fail-open-at-the-domain) |
+| **D5** terminal classes | retry mis-delivery · fail-open template fallback | [D5](#d5--failure-semantics-fail-closed-at-the-notice-fail-open-at-the-domain) |
+| **D6** templates | inline ternary · client-side rendering · per-tenant authorable templates · one generic slot-mapped template · default-template fallback | [D6](#d6--template-and-rendering-ownership-server-owned-closed-vocabulary) |
+| **D7** transport | `audit.` on `AUDIT` · `audit.<tenant>.` · no bus, direct send · Temporal transport · at-most-once · reuse `AUDIT` with tuned retention | [D7](#d7--transport-a-notify-root-and-its-own-stream-never-audit) |
+| **D8** tenant isolation | `public.*` + RLS · platform-global + `tenant_id` · tenant-scoped plus RLS · reuse `public.invitations` · per-notification schema · `(tenant, email)` key | [D8](#d8--tenant-isolation-schema-scoped-not-column-scoped-not-rls) |
+| **D8** the two invitation tables | rule `public.invitations` must migrate · rule RLS is the general strategy · leave it silent | [D8](#d8--tenant-isolation-schema-scoped-not-column-scoped-not-rls) |
+| **D9** observability | logs only · alert on every attempt · no reconcile-gap counter · `EventPending` as the signal · fine-grained metric labels | [D9](#d9--observability-and-the-no-silent-loss-rule) |
+| **D10** consent/basis | consent-gate everything · consent-gate nothing · lean on the untracked compliance document · boolean on the user row · per-tenant default-on | [D10](#d10--consent-and-basis-consent-gates-the-promotional-class-only) |
+
+### Cross-cutting alternatives — the ones that would have avoided writing this ADR
 
 | Alternative | Why rejected |
 | --- | --- |
@@ -390,6 +547,8 @@ Per-ruling alternatives are stated inline at each `D`. The cross-cutting alterna
 | Ship email first and design the notification subsystem after something breaks | No live consumer and no live sender path exist, so nothing is "broken" — but the P4 decrypt question would then be decided by whichever component happened to be written first, which is the inversion `TKT-229`'s third decision-log row exists to prevent. |
 | Key notifications off the audit pipeline to reuse ADR-009 + ADR-024 | Ruled out on evidence: two of six emission sites emit no audit record (`audit_seam.go:66-77`). |
 | Treat the P4 question as an implementation detail of TKT-151 | It is a security-posture decision with tenant-isolation and unlinkability consequences — the class ADR-024/ADR-025 exist to govern. Deferring it makes the code the de-facto decision. |
+| One ADR per channel, so each can be accepted independently | Rejected after weighing it: it re-creates the P3 ambiguity (a reader of one channel ADR cannot see the identity, isolation, or boundary rules the others depend on), and it multiplies the supersession surface across byte-frozen ADRs. The channel mechanism here is stated per-channel precisely so a channel ADR can be cut later without re-opening D1, D3, D5, D6, D7, D8, or D9. |
+| Make this a `docs/architecture/` document instead of an ADR | An architecture doc "authorize[s] nothing by existing" (`docs/adr/README.md:15`) and carries no acceptance gate. P1 is a contradiction between two `accepted` ADRs; only an ADR can amend one, by reference. |
 
 ## Supersedes and Amends
 
