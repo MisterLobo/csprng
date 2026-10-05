@@ -4506,3 +4506,338 @@ blocking** (B7, `ADR-030:445` against `:436-438` and `:441`), **3 non-blocking**
 does not carry** — with the one exception being **a stale pointer in my own round-5 block** (N11),
 disclosed rather than fixed, because reviewer blocks are append-only. The two reported hashes were
 recomputed from the blobs rather than trusted, and both match.
+
+### backend-lead — round 7 — 2026-10-06 — ACCEPT
+
+- **Reviewer:** `backend-lead` (buildability against the live surface), seventh round. Not the author
+  (`- **Author:** architect`, `:6`).
+- **Stamp:** `2026-10-06`. All nine earlier reviewer blocks and all five `## Response to review` sections are
+  **byte-untouched**; this block is appended only. Verified by per-block `sha256` before and after the append.
+- **Verdict:** **`backend-lead: ACCEPT`** — plain and unconditional, on the whole document and not conditional
+  on a further fold. **Zero blocking findings.** Four non-blocking observations (N12–N15) are recorded, because
+  a clean verdict with an empty list would misrepresent what I read.
+- **AC9 is satisfied.** AC10 becomes the architect's and the Supervisor's to complete; the status line is
+  promoted `draft` → `reviewed` by the architect, and `accepted` remains the user's act alone
+  (`docs/adr/README.md:12-13`). **I set no status line and no AC box.**
+
+I am going to record the shape of this round honestly rather than as a formality. **Round 6 found one blocking
+item in a sentence written to record round 5's fix.** This round I went looking for a seventh in the same class
+— the specification sentences that describe an observer's behaviour rather than the rulings — and I read every
+one of them cell by cell against the source, and I did not find it. That is not a prediction I would have made
+after round 6, and it is the first round in which the descriptive layer came back clean. **Two folds in a row
+moving a mirror, plus one fold that withdrew a claim by name rather than deleting it, is what convergence looks
+like from the inside**, and the record should say so plainly instead of manufacturing a seventh round of work to
+match the sixth.
+
+#### Round-6 checklist — DISCHARGED, all four items
+
+| Round-6 item | Verdict | What I verified this round, from source and from the fold's own diff |
+| --- | --- | --- |
+| **B7** (`:445`'s increment frequency unsatisfiable together with `:436-438` and `:441` for a day-anchored tier) | **DISCHARGED — and the fix is the one I preferred, for the reason I gave** | Option (c), the explicit split. `:445` now separates *where* the verdict is decided from *how often* it is counted, states the evaluation site, states the bound as a bound with its arithmetic, states what the counter counts, and **withdraws all three superseded clauses by name with their reasons** — "The check runs on the tier value, not per booking", "once per load per tier", "never once per booking". See [the ruling below](#the-three-part-b7-fix--sound-stated-once-and-the-withdrawal-propagated) for the three parts I pressed |
+| **N9** (two malformed `## Verification` rows in this ticket) | **DISCHARGED** | Two correcting rows appended at `TKT-229:334` and `:335`, each carrying the figure at cut **and** now (29→30, 0→1) with `\|` on the shell pipe. The originals at `:324`/`:325` are byte-untouched, which is the right call: they are rows of committed evidence about a specific run, and re-rendering one destroys the only record that it was ever malformed. **The correction is itself well-formed** — I checked cell counts against the three-cell header on both new rows |
+| **N10** (the gate checks table shape inside `## Decision log` and nowhere else) | **DISCHARGED as recorded** | FU-1 is named, greppable, and owned by `devops-qa`, with the baseline-decision precondition stated and the reason the author did not widen a blocking check across 262 tickets of history. **Not fixed here is correct, twice over**: it is not this ADR's blocker, and a gate-widening baseline is not a notice-design decision. The gate's scope is confirmed in source — `scripts/gate-doc-integrity.mjs` implements D1/D2/D3 for decision-log tables and L1–L7 for lifecycle fields, and nothing for `## Audit` or `## Verification` |
+| **N11** (a stale locator in **my own** round-5 block) | **DISCHARGED as recorded** | Recorded, not edited — reviewer blocks are append-only, and the architect declined to touch my prose, which is correct. N11's own lesson is the useful residue: a bare `path:line` pointer into an append-only file drifts every time a dated row lands above it |
+
+#### The three-part B7 fix — sound, stated once, and the withdrawal propagated
+
+**I pressed all three parts and I rule each of them sound.**
+
+**Part 1 — *where* the verdict lives: correct, and forced rather than chosen.** The split is not a preference
+between two dispositions; it is what the deciding input permits. An **offset** tier's predicate reads `Δ` and
+`lead` (`lead` is named as a **notice parameter, not a tier value**, at `:429`), both properties of the loaded
+configuration, so a load-time verdict exists. A **day-anchored** tier's deciding input is the booking's
+`slot_start` (`:436`), so no tenant-level verdict exists — the same `08:00`/`lead 1 h` value is schedulable
+against a 12:00 booking and not against a 07:30 one, which I re-derived against the formula rather than against
+the disposition row. `:445` states this in one paragraph with no second answer anywhere, which is the test B6′
+and B7 were both raised against. **The author's reason for preferring (c) over (a) and (b) also holds:** both
+alternatives leave the sentence asserting that the **check** runs on the tier value, which is false for the one
+class the section exists for, so each would re-decorate an unsatisfiable premise rather than remove it.
+
+**Part 2 — *where the per-booking verdict is reached*: this is the part that was genuinely missing, and the
+one-second-window claim is CORRECT. I verified it against the formula and the due filter rather than against
+the sentence asserting it.**
+
+| Tier value (`morning_of`, `lead` = 1 h) | Booking | `opening = min(anchor, slot_start − 1s)` | `closing` | in scope? | due? | `schedulable` |
+| --- | --- | --- | --- | --- | --- | --- |
+| fires 08:00 local | **A**: `slot_start` = 12:00 | `min(08:00, 11:59:59)` = **08:00** | 09:00 | `12:00 >= now()` ✓ | from 08:00 | 09:00 < 12:00 → **YES** |
+| *the same value* | **B**: `slot_start` = 07:30 | `min(08:00, 07:29:59)` = **07:29:59** | 08:29:59 | until 07:30 | **from 07:29:59** | 08:29:59 ≥ 07:30 → **NO** |
+
+Booking B is reachable (`min_booking_notice_minutes` defaults to 60, `ADR-007:747`, cited at `:427`), and in the
+`min()`-fires case the window is due from `slot_start − 1s` while the scope term `slot_start >= now()` (`:416`)
+drops the booking at `slot_start`. **So the due-and-in-scope window is exactly one second wide, and any sweep
+with a coarser cadence observes it with probability ≈ cadence/1 s — which for a minute tick is ~1.7 %.** The
+requirement at `:423` and the "loudly absent" guarantee at `:453` are both about *detecting* that refusal, so a
+detection path that a realistic sweep would miss would make both false. **The added
+"evaluate the predicate for every CONFIRMED booking inside its own scope term, not only for those whose window
+has already opened" is therefore necessary, not thoroughness.**
+
+**On the question the brief told me to press — does it introduce an invocation path with its own cost or rate
+problem? No, and here is the accounting:**
+
+- **No new rows outside the stated scope term.** The evaluation happens *inside* the sweep's own scope term and
+  adds no scope. The one thing it changes is the **candidate set within** the scope: due-filtered rows become
+  all in-scope CONFIRMED bookings. That sits inside the bound D4 limit 1 already states at `:459` ("bounded by
+  the tenant's own CONFIRMED bookings", cost `N schemas per tick`, owner `database-lead`) — so the widening is
+  within a cost envelope the ADR has already declared, not a new envelope. See **N12** for the one sentence that
+  characterises this loosely.
+- **No new alert path.** A refusal still increments exactly one counter, still `kid`-labelled and operator-only,
+  and "non-zero is an alert" is unchanged (`:445`, on the precedent at `:710`). The added evaluation changes how
+  *early* the refusal is found, which is the point.
+- **No unbounded metric.** See part 3.
+- **No false refusal introduced.** The predicate evaluated for detection is the identical predicate the dispatch
+  path uses, so a schedulable-but-not-due pair is skipped exactly as before and a schedulable-and-due pair
+  dispatches exactly as before. The evaluation is read-only with respect to the dispatch decision.
+- **One consequence the fold states rather than absorbs:** the reconciler's structured log line is now the
+  per-booking record, so a tenant with a bad value and 100,000 in-scope bookings writes a proportionate number
+  of log lines. That is *proportional to bookings by design* — `:445` says the counter counts `(tenant, tier)`
+  pairs and the log answers how many bookings — and log volume is not an alert, so it does not recreate the storm
+  the bound exists to prevent. D6's hygiene rule is satisfied: the counter carries no tier id, and the log is
+  precisely where `:447` puts *which* tier.
+
+**Part 3 — *how often*, once for both classes: the bound is REAL. I tried three ways to break it and could not.**
+
+| Attack on the bound | Result |
+| --- | --- |
+| **One tick, one replica, 100,000 bookings in scope, one bad `morning_of`** | **One increment.** The dedup set is local to the tick, so the first `(kid, tier)` hit wins and every later per-booking evaluation for that tier is already in the set. This is the case `:445` states and it holds |
+| **Three replicas** | **Three increments per tick**, which is exactly the stated `… × reconciler replicas` term. Per-replica local state cannot de-duplicate across replicas, and the ADR does not pretend it can — it puts the replica count **in** the bound rather than claiming an invariance it cannot have. Declining to pin cadence or replica count is correct for the same reason: the claim is *independence from booking volume*, which holds for any value of either |
+| **Tick N+1 starts before tick N finishes** (overlapping ticks on one replica) | **Still once per tick.** The set is scoped to *a* tick, so two overlapping ticks are two ticks and each contributes its own increment. The bound `tiers × ticks × replicas` already counts them. No violation, and no new rate class: the quantity is a function of ticks, which is the unit the operator controls |
+
+Three properties make this a bound rather than an adjective, and I re-derived each: the dedup key is
+**`(kid, tier)`**, and a tick is defined as **one sweep of one tenant's scoped query** (`:445`, citing `:459`), so
+`kid` is fixed within a tick and the set need only hold tier ids — **no cross-tenant bleed and no cross-tenant
+counter mixing**. The rule is **normative** ("increments **at most** once per `(kid, tier)` per reconciliation
+tick"), so a builder who validated `reminder_tiers` on some other schedule would be violating a MUST rather than
+misreading a comment — which is the difference that made B5′ blocking and this one not. And **no §1 migration
+item arises**: the dedup state is a local variable, so `reminder_tiers` stays a value-shape decision on an
+existing allowlisted `JSONB` key and R9's no-migration argument survives intact, as `:858` now says.
+
+**Did the withdrawal propagate? Yes — I swept for it, because a fixed rule surviving verbatim in a mirror is the
+one failure this ADR has now served four times.** I grepped the whole file for `once per load`, `per booking`,
+`never once per booking`, `runs on the tier value`, `loads the value`, `load-time`, `configuration defect`,
+`configuration refusal`, and `notification_tier_unschedulable_total`, and classified every hit by whether it sits
+in the architect's prose, in a reviewer block, or in a disposition row:
+
+| Location | Old frequency claim present? | Disposition |
+| --- | --- | --- |
+| `:445` (the ruling) | **withdrawn by name**, all three clauses, each with its reason — and the paragraph closes by restating that the disposition, label set, operator-only visibility and the span test's input set are unchanged | **corrected** |
+| `:712` (D9 inventory) | **corrected in place** — "a tier **value**" → "a tier … for some booking", plus "for a day-anchored tier the refused thing is the `(tier, booking)` pair, not the value", and the frequency pointer | **corrected** (see N13 on one clause of it) |
+| `:858` (R9's owner-table mirror) | **corrected** — the load-time premise is replaced by "the check runs wherever the deciding input lives — at load for an offset tier, per booking for a day-anchored one", naming B7 as the reason | **corrected** |
+| `:1428` (round-5 N6 disposition row) | **corrected by addition, in place in the cell** — the cell now quotes its own superseded clause and says so ("is corrected in round 6: … the load-time premise was true only of an *offset* tier") | **corrected, append-only inside the cell** — the right discipline, and the only one available |
+| `:1449`, `:1501` (round-4 / round-5 self-audit rows) | none — they are historical records of earlier folds and correctly describe them | **correct as history** |
+| `:4290`, `:4291`, `:4304`, `:4309`, `:4316`, `:4483` | **yes, verbatim** — in **my own round-6 block**, where they are the quotation of the defect being raised | **append-only, correct** |
+
+**Five of ten prose occurrences carried the old claim; all five now carry the correction, and no mirror, evidence
+row, disposition row or alternative row retains the refuted premise.** I checked the mirror specifically because
+my round-6 review is on record as having compared it against D4 on four things, found four agreements, and missed
+the fifth — and `:858` now agrees with D4 on the fifth as well as the four.
+
+#### `security`'s ACCEPT survives — YES, and I recomputed both digests from the blobs rather than trusting the report
+
+**Yes, it survives, and I did not reopen it.** The reasoning, so a reader can check it rather than take it:
+
+- **Both surfaces reproduce exactly, and I derived the "before" side from the pre-fold blob** — not from a file
+  that has since moved, which is the check that matters:
+
+  | Surface | Range | `sha256` at `HEAD` | `sha256` at `47f33213^` (pre-fold blob) | Result |
+  | --- | --- | --- | --- | --- |
+  | **Guard (d)** | `:305-355` | `ed345778fb089541790c0a8d9e600291a79a3466a6774e23ad58f75f2e1a1498` | `ed345778fb089541790c0a8d9e600291a79a3466a6774e23ad58f75f2e1a1498` | **byte-identical** |
+  | **The D9 span test** | `:767` (was `:747` at `c287b868`) | `4e630ac9edbb95fdb4bebde9011dcf001ec3a603048bb44a4cc9808f58d82071` | `4e630ac9edbb95fdb4bebde9011dcf001ec3a603048bb44a4cc9808f58d82071` | **byte-identical** |
+
+- **The span test's input set is unchanged, and I reached that from the label sets rather than from the
+  disposition row.** The fold's only touch inside D9 is one clause in `:712`'s "Answers" cell. I extracted that
+  cell from the pre-fold blob and from `HEAD` and diffed them: **the shape cell is byte-identical** —
+  ``counter, `kid` + scope labels only, **no `reason` label`` — and `:729`'s visibility row is byte-identical too.
+  So the counter gains **no tenant-readable vector**, the invariant's five held values (`d`, `f`, `transient`,
+  `c1`, `c2`) are untouched, and the span test is byte-identical rather than merely still-true. Nothing in this
+  fold touches a label set, so the differencing attack's span cannot have grown.
+- **B7's fix cannot move the surface either, and I checked it against the labels rather than by assertion.** The
+  fix changes an increment **frequency** and an **evaluation site**. Neither creates a series, a label, or a
+  dimension the span ranges over; the counter remains `kid`-labelled, `reason`-free and operator-only, so it is
+  not an input the span test reads. This is the same reasoning I gave in round 6 and it has not changed.
+- **Nine of nine reviewer blocks byte-intact.** I hashed each block by heading across `47f33213` and `HEAD`:
+  the eight blocks that existed at the round-5 fold are byte-identical, and my round-6 block is the ninth,
+  appended. The two apparent mismatches I hit on the way were my own extraction artifacts, not edits — the
+  security ACCEPT block diffs empty at 387 lines / 36,061 bytes, and the other was the known EOF-newline
+  artifact (see the concurrency note at the end of this block).
+
+#### Is the recorded citation-sweep method reproducible? My ruling — partly, and that is **not** blocking
+
+I ran the method at `:1195` against both blobs rather than reasoning about it, because a reproducibility claim
+is either reproducible or it is not.
+
+| Figure | ADR's table | My run, recorded method | Verdict |
+| --- | --- | --- | --- |
+| Occurrences, architect's prose (HEAD) | **378** | **378** | **reproduces exactly** |
+| Occurrences, whole file (HEAD) | **884** | **884** | **reproduces exactly** |
+| Headings / link occurrences / distinct targets (HEAD) | **174 / 172 / 43** | **174 / 172 / 43** | **reproduces exactly** |
+| Out of range, prose and whole file | **0** | **0** | **reproduces** |
+| Cited but untracked | **2** (`signup-fields.md`, `mfa.md`) | **2** — the same two | **reproduces** |
+| Occurrences against `c287b868`, prose / whole | **359 / 756** | **359 / 756** | **reproduces exactly — including the disclosure's own numbers** |
+| Distinct pairs, HEAD prose | **242** | 242 on a literal key; **210** if a uniquely-resolvable bare basename is canonicalised into `file` first | **implementation-sensitive — see N14** |
+| Distinct pairs, `c287b868` prose | **227** (disclosed as not comparable to the old 195) | 233 literal / 201 resolved | **implementation-sensitive — see N14** |
+| Unresolved bare basenames, prose / whole | **4 / 9** | 6 / 14 under my resolver, which assigns the two untracked files to the untracked column instead and additionally finds `README.md`, `store.go`, `main.go` | **the ADR undercounts by a few; every form it does list is a bare basename, exactly as it says** |
+
+**My ruling, in three parts.**
+
+1. **The author's disclosure is CORRECT, and it is a disclosure against the author's own earlier figures.** The
+   recorded method run against `c287b868`'s blob returns **359** occurrences where the round-3 table said **353**
+   — I reproduced the disclosed figure to the digit. So the round-3 numbers genuinely were not reproducible by
+   any recorded method, which is precisely what `:1195` says, and the author's stated conclusion — *"a count
+   whose method is unrecorded is a claim about a pass, not evidence about the file"* — is the right one. Writing
+   down the method **and disclosing against your own prior table** is the behaviour the evidence chain needs.
+2. **The method is sound for the results the sweep gates, and those results reproduce exactly.** Out-of-range 0,
+   untracked 2, all unresolved forms bare basenames, anchors 0 broken: I re-derived every one from source rather
+   than from the table, including a separate resolution pass that reports **0 unresolved in-document anchor
+   targets** once slug-algorithm differences are normalised. **A sweep whose distinct-pair count is
+   implementation-sensitive still produces a trustworthy range check**, because the range check does not depend on
+   the distinct-pair count.
+3. **The residual is real and is N14: the method does not record two choices that move a number it reports.** It
+   does not say how a *uniquely-resolvable* bare basename is canonicalised into the `file` component of the
+   `(file, start, end)` triple, and it does not say how a comma-list like `stream.go:11,15,24-26` is tokenised.
+   Those two unrecorded choices are the whole difference between 242 and 210, and between 227 and 233. **This is a
+   finding about the completeness of a method disclosure, not about the soundness of the evidence chain**, and it
+   is non-blocking on a specific ground: a reviewer reproducing the sweep gets **a different count of the same
+   set of resolved locators**, not a different verdict on any of them. No out-of-range, untracked, or unresolved
+   result moves.
+
+#### Non-blocking observations
+
+**N12 — `:445`'s cost sentence characterises its own change loosely, in the one sentence written to justify it.**
+"Evaluating before the due filter costs a predicate over rows the sweep already reads (`:416`)" — `:416` describes
+the query as *"CONFIRMED bookings whose slot has not yet passed **with a due tier** and no dispatch row"*, so the
+sweep as specified reads **due** rows. The new requirement widens the candidate set within the scope term from
+due-filtered to **every in-scope CONFIRMED booking**, which is a real increase in rows read, not only in predicates
+evaluated. **Not blocking**, on two grounds: the widened set is inside the bound D4 limit 1 already publishes at
+`:459` ("bounded by the tenant's own CONFIRMED bookings … `N schemas per tick`", owner `database-lead`), and the
+requirement itself is stated unambiguously, so a builder is told exactly what to evaluate over exactly which set —
+the imprecise sentence is the cost rationale, not the instruction. Recorded because it is the descriptive layer in
+a newly written sentence, which is where this document's last two defects were.
+
+**N13 — `:712` says in one sentence that the frequency is not restated there, and then restates it.** The cell
+reads "Its increment frequency is stated once, in that requirement, and **not restated here**: at most once per
+`(kid, tier)` per reconciliation tick." The bound is correct, identical to `:445`'s, and correctly attributed to
+B7; only the "not restated here" clause contradicts what the same sentence does. Dropping those four words (or
+dropping the restatement) resolves it. **Not blocking** — two consistent statements of the same number cannot
+produce two implementations.
+
+**N14 — the sweep method does not record two choices that move one of the figures it reports.** Detailed in the
+ruling above. **Not blocking**, on the ground stated there: the affected figure (distinct pairs) gates nothing,
+every gated result reproduces exactly, and the untracked-file disclosure — the reason the bare-basename pass
+exists — reproduces exactly. It is recorded because the whole point of writing the method down was to make the
+numbers reproducible rather than trustworthy, and the honest completion of that intent is to pin these two.
+
+**N15 — a stale range pointer in **my own** round-6 block, recorded here by addition rather than edited.** My
+round-6 block's evidence line cites `ADR-030:… 1440-1449` for the round-4 guard/span verification range. This fold
+deleted one **blank line** at (pre-fold) `:1450` — the missing blank line before
+`### My own round-5 self-audit`, a heading-spacing fix in the author's own prose, not in a reviewer block — so that
+range is now `:1440-1448`. **The substantive claim is unaffected**: I recomputed both digests from the blobs this
+round and both match. This is N11's class one round later, in the same append-only file, and I am recording it on
+exactly the terms N11 was recorded on. It is also the reason I would not treat a bare line pointer into an
+append-only file as durable evidence in either direction.
+
+#### Implementability of D1–D11 — everything buildable, **D4 unblocked**
+
+| Ruling | Verdict | The load-bearing check, and what regressed (nothing) |
+| --- | --- | --- |
+| **D1** | **Buildable** | Unchanged. One closed `TriggerRef` union, `{from}` on all four booking arms, `Reason` as the discriminator, D4's competing tuple still deleted |
+| **D2** | **Buildable** | Unchanged. Per-channel rows carry decision + basis; both OPEN items named with owners |
+| **D3** | **Buildable** | Unchanged. Guard (d) byte-identical (digest recomputed above) and implementable as specified |
+| **D4** | **BUILDABLE — unblocked.** B7 is the last item that touched it, and B6′ was discharged last round | `:423`'s MUST, `:436-438`'s single test, `:441`'s single disposition, `:445`'s split verdict/frequency with a real bound, and `:453`'s guarantee at its true width all agree with each other and with R9's mirror at `:858`. **A builder can now write the reconciler's tier check end to end without inventing anything** — which is the test, and which was false for three rounds. The three honest limits at `:459-461` and the materialization precondition with R13 are unchanged |
+| **D5** | **Buildable** | Unchanged. Ten canonical slugs with class, bound and recoverability; I re-read the table and D9's partition against each other again this round: **4 `TERMINAL` + 2 `RETRYABLE→FAILED_TERMINAL` + 4 `SUPPRESSED` = 10; split 3 tenant + 7 operator = 10, union all ten, intersection ∅** |
+| **D6** | **Buildable** | Unchanged. Four rules, closed fact schema with registration-time refusal, the 30-day bound **with an owner**, the `MaxAge` inequality in its corrected direction, scope-term obligations rather than a query filter |
+| **D7** | **Buildable** | Unchanged. Every stream parameter named; the two-sided `MaxAge` bound; `Replicas: 3` on a real precedent; the seam's placement ruled with the reversal justified |
+| **D8** | **Buildable** | Unchanged. `TenantModels()` membership is mechanical; all five sweep items named including the `schema_name` runtime assertion and the one-`WithSearchPath`-per-tenant invariant |
+| **D9** | **Buildable** | "Six named signals" is consistent across the ruling and both tables (`:703` "Six"; `:441`/`:712`/`:1428` correctly say "D9's **original** five"/"D9 named five", which is history, not a stale count). The new counter is `kid` + scope only, no `reason`, operator-only, outside the split's domain by construction — **so the split is still 3 + 7 over D5's ten and the span test's input set is unchanged** |
+| **D10** | **Buildable** | Unchanged. Two classes with tracked authority, the untracked source disclosed, every template declaring a purpose, the declined question named as `product`'s with its cost |
+| **D11** | **Buildable** | Unchanged. Every deferral has an owner and a trigger; R11/R11b/R12/R13/R14/R15 distinct; rate and queue bounds both numbers with the arithmetic shown; FU-1 recorded with an owner |
+
+**The ordering question is unchanged and still coherent.** The two binding constraints are both still stated (R13
+before the worker or reconciler starts; guard (d) as a Phase-B precondition), Phase A still builds and tests under
+every attempt terminating `SUPPRESSED`, and **B7's fix created no cycle** — it is a paragraph in a Phase-A
+deliverable, and the evaluation site it adds sits inside D4's existing scope term, so it moves no ruling's
+scheduling. **`docs/architecture/migration-policy.md` §1 remains untouched:** the dedup state is a local variable
+and `reminder_tiers` is an existing allowlisted `JSONB` key with no reader today, so no model, no column and no
+`migrate diff` item arises from this fold.
+
+#### `TKT-144` / `TKT-151` / `TKT-155d` — sixth confirmation: **both SURVIVE**, unchanged
+
+Unchanged from rounds 1–5, and this fold re-cut none of them. `TKT-144`: survives in substance, **re-cut
+required** — its five in-scope bullets are adopted unchanged and its fail-open rejection at `:48` is D5's governing
+asymmetry; what dies is its build surface, because both the TKT-099 interface and the sender implementation are
+invalidated, and it still lacks `- **Priority:**` and `- **Agents (lifecycle):**`. `TKT-151`: survives in
+substance, **re-cut required and still unbuildable from ADR-030 alone** — every AC is an implementation AC
+against a sender that does not exist, and `rg '"net/smtp"'` across all Go sources still returns no matches, so
+its "exactly one send path" AC is trivially true today and stays trivially true **because adopting a transport
+creates the first SMTP site**; the mechanical check with real content is **exactly one *decrypt* site**.
+`TKT-155d`: **no re-cut required** (I concur, sixth time). **Phase A discharges none of either ticket's ACs** — it
+ships no mail to an enrolled subject, so it builds the machinery they wait on. **This determination is mine as
+owner.**
+
+**Sixth re-verification, as required — `git diff --stat` AND `git status --porcelain` on all three, both empty:**
+
+```
+docs/tickets/TKT-144-booking-notification-channel.md   git diff --stat → empty   git status --porcelain → empty
+docs/tickets/TKT-151-notification-transport-build.md   git diff --stat → empty   git status --porcelain → empty
+docs/tickets/TKT-155d-notifications-e2e.md             git diff --stat → empty   git status --porcelain → empty
+```
+
+I also re-checked the two byte-frozen predecessors: `git diff --stat` over `ADR-007-booking-scheduling-engine.md`
+and `ADR-002-temporal-workflows.md` is **empty**. No Go source, no migration, no `docs/architecture/` file, no
+`ADR-007`/`ADR-002` body, and **no status line** was modified by this review or by the fold it accepts.
+
+#### The gate is GREEN, and it went green without my slice
+
+`node scripts/gate-doc-integrity.mjs` exits **0**: `TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=235  PLACEHOLDER=1
+UNDATED=0` / `VERDICT: PASS — no REGRESSION-class finding`. **This is a change from round 6**, where the gate was
+red on two malformed decision-log rows in `TKT-231` — another lane's file, which I recorded rather than fixed and
+did not stage. That lane has since corrected its own rows; **the gate moved because of their commit, not because
+of anything in this ADR, and I want that on the record so nobody reads this verdict as having cleared it.**
+`TKT-229` appears in neither the REGRESSION nor the HISTORICAL-DISCLOSED list. The gate remains `devops-qa`'s
+final, read-only step at close, and I have not run it as a substitute for that step.
+
+#### AC9 — **satisfied**
+
+AC9's pass bar (`TKT-229:317`; note `:310` in my round-6 block was AC9 before the fold's decision-log rows landed,
+and `:303` in my round-5 block was AC3 — see N11 and N15) is a recorded `backend-lead:` verdict carrying `ACCEPT`
+from a reviewer who is not the author. **This verdict is plain, unconditional, and carries no outstanding
+condition, no follow-up that gates the artifact, and no "accept subject to".** It therefore satisfies AC9, and
+**AC9 is satisfied.**
+
+**What the architect may do next, and what nobody may:** promote the status line `draft` → `reviewed`
+(`docs/adr/README.md:12` — `reviewed` is earned once every summoned reviewer has returned plain `ACCEPT`, which
+is now the case: `security` in round 5, `backend-lead` in round 7), record the promotion, and hand the artifact
+to the user for the `accepted` decision. **No agent may set `accepted`** (`:13`), and I set no status line and
+ticked no AC box in either file — AC8, AC9, AC10, AC11 and AC12 are QA's and the closer's to record, not a
+reviewer's.
+
+**Two things I am deliberately leaving on the table, so the next reader knows they were considered.** **N12** and
+**N13** are both one-clause wording corrections in the descriptive layer, **N14** is a one-sentence completion of
+a method disclosure, and **N15** is a pointer in prose that is append-only by rule. I could have held
+`CHANGES-REQUESTED` for any of them and the fold would have cost another round. **None of them blocks**, on the
+specific ground recorded against each: the first two change no number a builder implements, the third changes no
+result the sweep gates, and the fourth is in a file whose append-only rule is the whole point. A seventh round
+spent on preferences would be a worse outcome for the artifact than an `ACCEPT` with four recorded observations,
+and that is the judgement this verdict is making.
+
+#### Evidence run (read-only, 2026-10-06)
+
+`sha256` of `ADR-030:305-355` at `HEAD` **and** at `47f33213^` (`ed345778…a1498`, identical) · `sha256` of
+`ADR-030:767` at `HEAD` **and** at `47f33213^:747` (`4e630ac9…2071`, identical) · per-block `sha256` over all nine
+`## Review verdicts` blocks at `47f33213` vs `HEAD` (8/8 common blocks byte-identical; the security ACCEPT block
+additionally diffed empty at 387 lines / 36,061 bytes) · `git diff -U0 181ec995 HEAD` hunk headers
+(`445`, `712`, `858`, `1191-1193`, `1195`, `1428`, one blank-line deletion at pre-fold `1450`, and the appended
+response section — **no hunk inside any reviewer block**) · `:712`'s shape cell and `:729` extracted from
+`47f33213` and `HEAD` and diffed (identical) · `ADR-030:{416,423,429,436-441,445,447,453,459,710,712,729,737-738,
+767,858,1191-1195,1428,1501}` · `TKT-229:{324-325,334-335,317}` · `ADR-007:747`, `:721-737`, `:709`
+(`apps/core/cmd/core/serve.go` line count unchanged at 12) · `bookingconfig/allowlist.go:38` ·
+`migration-policy.md` §1 · `scripts/gate-doc-integrity.mjs` D1/D2/D3 scope · four independent citation-sweep and
+anchor-resolution passes against `HEAD` and `c287b868` · `node scripts/gate-doc-integrity.mjs` (exit 0) ·
+`git diff --stat` + `git status --porcelain` on `TKT-144`, `TKT-151`, `TKT-155d`, `ADR-007`, `ADR-002` (all empty).
+
+**Thirty-one citation targets re-resolved across twelve files, plus two blob digests recomputed from the
+pre-fold side.** Findings: **0 blocking**, **4 non-blocking** (N12–N15), **0 out-of-range citations** among the
+ones I re-resolved, **0 citations whose claim the cited line does not carry** on the fold's own changed lines
+(`:445`, `:712`, `:858`, `:1428`, `:1191-1193`, `:1195` — each read against the source and the formula, not
+against its own disposition row), and **2 stale pointers, both in my own append-only blocks** (N11, N15),
+disclosed rather than fixed. The two digests `security`'s `ACCEPT` rides on were recomputed from the blobs rather
+than trusted, and both match.
