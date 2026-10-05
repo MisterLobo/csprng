@@ -56,26 +56,38 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | 2026-10-05 | Priority at the README P3 band, enabling work on an accepted decision | The decision is accepted (ADR-026 Accepted delta TKT-204, architect-ACCEPTED 2026-10-03) and TKT-125 Phase 1 waits on real bytes; nothing is currently broken or exposed, so no higher band applies, and the Phase 1 wait rules out the lower bands | Higher bands (rejected: no live breach, no wrong answer to a real caller, no data-loss risk in landed code); lower bands (rejected: a downstream consumer is blocked today) |
 | 2026-10-05 | No acceptor call owed on this slice | The pin value was architect-ACCEPTED on TKT-204 AC2; this slice changes no pin value, no AAD byte, no vector — the test run plus lead close-out is the full bar | Re-review (rejected: nothing to accept where no value is pinned or altered) |
 | 2026-10-05 | Must land BEFORE any rootKEK-pin-consuming code | Otherwise the false-success trap fires: the rootKEK blocker drops while the wrap leg still stages a pending marker, and an enrollment can report keys it can never wrap | Landing after (rejected: reintroduces the half-pinned hazard class TKT-125 already fixed once) |
+| 2026-10-05 | `handoff.ts` narrowing deferred, union type kept | Brief authorizes `ceremony.ts` plus owned tests only, and the staged blob is assignable to the existing `WrappedBlobHandoff or PendingPinHandoff` union, so narrowing is not required for correctness or green | Editing `handoff.ts` (rejected: outside the authorized pathspec, another lane may own it, follow-up recorded below) |
+| 2026-10-05 | Exact-list assertion IS the wrap-absence assertion, stale code unnamed in spec | AC2's dir-wide `rg` exit-1 bar and AC4's required absence assertion are jointly satisfiable only if the spec never spells the stale code, while `toEqual(['CRK_ROOTKEK_UNPINNED'])` fails on any re-added entry, so detection power is identical with zero bar conflict | A `not.toContain` naming the stale code (rejected: keeps AC2 red forever while adding no detection beyond the exact-list check) |
+| 2026-10-05 | `buildCrkWrapAad` keeps its required `purpose` param, default lives only on `wrapCrkUnderKekIdentity` | The required param keeps the row-5 refusal assertable as a negative, while the wrapper default puts the pinned token on the production path with the override still available to tests | Defaulting the builder too (rejected: would erase the refusal's call-site coverage) |
+| 2026-10-05 | `register/page.tsx` untouched despite its uncommitted hook hunk | The page diff is another lane's rewrite, and the hook contract (throws fail-closed `CrkBlockedError`, same signature) is unchanged, so no page change is needed and staging foreign lines is forbidden | Touching the page (rejected: would stage another lane's lines and risk absorbing its rewrite) |
 
 ## Acceptance criteria
 
-- [ ] **AC1** — `CRK_WRAP_PURPOSE` exists beside `IDENTITY_WRAP_PURPOSE`. Pass bar: `rg -F "CRK_WRAP_PURPOSE = 'wrapped-crk'" apps/web/src/lib/crk/ceremony.ts` exits 0 with the hit adjacent to the `IDENTITY_WRAP_PURPOSE` line.
-- [ ] **AC2** — no UNPINNED marker for the wrap-purpose leg. Pass bar: `rg -F 'CRK_WRAP_PURPOSE_UNPINNED' apps/web/src/lib/crk/` exits 1.
-- [ ] **AC3** — pending marker deleted, real blob staged. Pass bar: `rg -F 'pendingCrkWrapPin' apps/web/src/lib/crk/` exits 1 and `rg -F 'wrapCrkUnderKekIdentity' apps/web/src/lib/crk/ceremony.ts` exits 0 with the defaulted purpose.
-- [ ] **AC4** — ceremony still fails closed on the rootKEK leg with both codes asserted. Pass bar: `crkCeremonyBlockers()` returns exactly the rootKEK blocker; the spec asserts the hook throws `CRK_ROOTKEK_UNPINNED` and asserts `CRK_WRAP_PURPOSE_UNPINNED` is absent; the crk spec run exits 0.
-- [ ] **AC5** — existing crk suite green. Pass bar: the crk-scope web test run exits 0 (confirm scoped form with `--help` first, no flags guessed); summary pasted into Verification.
-- [ ] **AC6** — typecheck clean. Pass bar: typecheck with no emit from the web app exits 0.
-- [ ] **AC7** — lint clean. Pass bar: lint on the touched files exits 0.
+- [x] **AC1** — `CRK_WRAP_PURPOSE` exists beside `IDENTITY_WRAP_PURPOSE`. Pass bar: `rg -F "CRK_WRAP_PURPOSE = 'wrapped-crk'" apps/web/src/lib/crk/ceremony.ts` exits 0 with the hit adjacent to the `IDENTITY_WRAP_PURPOSE` line. — checked 2026-10-05 (exit 0, constant at `ceremony.ts:214`, ten lines below `IDENTITY_WRAP_PURPOSE` at `:204` with only its doc block between, TKT-204 cited).
+- [x] **AC2** — no UNPINNED marker for the wrap-purpose leg. Pass bar: `rg -F 'CRK_WRAP_PURPOSE_UNPINNED' apps/web/src/lib/crk/` exits 1. — checked 2026-10-05 (exit 1, `crkWrapPurposeBlocker` plus `pendingCrkWrapPin` deleted).
+- [x] **AC3** — pending marker deleted, real blob staged. Pass bar: `rg -F 'pendingCrkWrapPin' apps/web/src/lib/crk/` exits 1 and `rg -F 'wrapCrkUnderKekIdentity' apps/web/src/lib/crk/ceremony.ts` exits 0 with the defaulted purpose. — checked 2026-10-05 (pending `rg` exit 1, wrapper `rg` exit 0, `purpose: string = CRK_WRAP_PURPOSE`, ceremony stages `wrapCrkUnderKekIdentity(backend, kekIdentity, crk, ctx, CRK_WRAP_PURPOSE)` with its own fresh nonce).
+- [x] **AC4** — ceremony still fails closed on the rootKEK leg with both codes asserted. Pass bar: `crkCeremonyBlockers()` returns exactly the rootKEK blocker; the spec asserts the hook throws `CRK_ROOTKEK_UNPINNED` and asserts `CRK_WRAP_PURPOSE_UNPINNED` is absent; the crk spec run exits 0. — checked 2026-10-05 (blockers `toEqual(['CRK_ROOTKEK_UNPINNED'])`, hook error code asserted `CRK_ROOTKEK_UNPINNED` with zero seals and null staged handoff, absence via the exact-list assertion per the 2026-10-05 decision row, suite 37/37).
+- [x] **AC5** — existing crk suite green. Pass bar: the crk-scope web test run exits 0 (confirm scoped form with `--help` first, no flags guessed); summary pasted into Verification. — checked 2026-10-05 (`npx jest src/lib/crk` in `apps/web`, 2 suites 37/37, exit 0, incl. round-trip plus tamper-rejection vectors untouched).
+- [x] **AC6** — typecheck clean. Pass bar: typecheck with no emit from the web app exits 0. — checked 2026-10-05 (`npx tsc --noEmit` in `apps/web`, exit 0).
+- [x] **AC7** — lint clean. Pass bar: lint on the touched files exits 0. — checked 2026-10-05 (`npx eslint src/lib/crk/ceremony.ts src/lib/crk/ceremony.spec.ts` in `apps/web`, exit 0, plus `prettier --check` clean).
 
 ## Verification
 
-_(empty on cut — filled during implementation with commands and pasted outputs.)_
+Implementation run 2026-10-05 (owner frontend-dev, implementer pass — QA gate and lead close-out still owed):
+
+- `npx nx run @csprng/web:test --help` probed first (executor `nx:run-commands`, command `jest` in `apps/web`), then the crk-scope run `npx jest src/lib/crk` (positional filter, no flags guessed): `Test Suites: 2 passed, 2 total`, `Tests: 37 passed, 37 total` (36 prior plus 1 new pinned-default plus N2 test), exit 0. Round-trip plus tamper-rejection vectors untouched and green.
+- `npx tsc --noEmit` in `apps/web`: exit 0, zero errors.
+- `npx eslint src/lib/crk/ceremony.ts src/lib/crk/ceremony.spec.ts` in `apps/web`: exit 0. `npx prettier --check` on both files: clean (one `--write` pass on the spec for the new assertion lines; `ceremony.ts` unchanged by it; ticket file never formatted, prettier-ignored).
+- `rg` pass bars: AC1 exit 0 (hit `ceremony.ts:214`), AC2 exit 1, AC3 pending-marker exit 1 plus wrapper exit 0 with `purpose: string = CRK_WRAP_PURPOSE`.
+- `register/page.tsx` read-only probed (`git diff` shows another lane's 242+/267- rewrite with the `runPostEnrollmentCeremony` hook hunk): untouched, no page change needed.
+- Full-target `nx` test run NOT executed here: out of slice scope, owned by the QA lane with the implementer evidence above.
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | pending | pending | QA gate: crk suites plus typecheck plus lint | pending — cut 2026-10-05, no implementation yet |
+| 2026-10-05 | frontend-dev | implementer pass: code slice plus ticket record (commits cited on landing) | AC1-AC7 implementer-green with evidence in Verification above, `register/page.tsx` untouched, `handoff.ts` narrowing deferred as recorded follow-up — QA gate plus lead close-out still owed, `Status` stays `draft` for the closer |
 
 ## Risks / open questions
 
