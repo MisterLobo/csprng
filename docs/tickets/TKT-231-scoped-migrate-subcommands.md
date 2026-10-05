@@ -82,7 +82,7 @@ Coverage venue (backend-testing, 2026-10-06): full-module gate run with the disp
 | ---- | ----- | ------------- | ------------- |
 | 2026-10-06 | Supervisor | Cut (author/cutter) | Ticket cut from TEMPLATE.md; backend-dev implement, testing plus QA gate, backend-lead closes — pending |
 | 2026-10-06 | backend-testing | QA gate: `go test ./... -coverprofile=/tmp/tkt231-coverage.out` (venue armed: `CSPRNG_RLS_TEST_DATABASE_URL=postgres://csprngtest_app:…@localhost:15432/csprngtest?sslmode=disable`, `CSPRNG_RLS_ALLOW_CUSTOM_DATABASE_URL=1`) | exit 0 — full module green, no failures on final run; `go tool cover -func` total 63.7% of statements; internal/ statements 66.1% (10397/15722) — above the 60% floor. First armed run showed one transient failure, `TestBunStoreItest_ReservePendingElectsOneWinner` (duplicate key on `pg_extension_name_index`, parallel `btree_gist` create race), which passed on immediate isolated rerun (`ok internal/booking 4.438s`) and on the full rerun — flake, not TKT-231 regression |
-| — | backend-qa | Static gate: `go vet ./...` | pending |
+| 2026-10-06 | backend-qa | Static gate: `go vet ./...` | exit 0, zero lines of output (run from `apps/core`) |
 | — | devops-qa | Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs` | pending |
 | — | backend-lead | Close verdict + commits | pending |
 | 2026-10-06 | backend-dev | Static gate (apps/core): `go vet ./...` | exit 0, zero lines of output |
