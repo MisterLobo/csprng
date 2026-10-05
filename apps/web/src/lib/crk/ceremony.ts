@@ -19,13 +19,12 @@
  * - CRK = fresh random-256 per (person, tenant), wrapped DIRECTLY under
  *   `KEK_identity` (ADR-026 §2 collapsed — no `lt` layer). BOTH the AAD
  *   purpose token and the `wrap_kid` `{purpose}` segment for THIS wrap are
- *   unpinned (acceptor notes (1) + (2): row-5 `identity-crk-wrap` names the
- *   KEK_identity wrap itself and its `identity` segment must not label a
- *   second blob that needs a different unwrap key), so the mechanism ships
- *   with an explicit caller-supplied `purpose` (no default, and the row-5
- *   token is refused in code) while the enrollment entrypoint stages a
- *   pending-pin marker instead of bytes (owner: security, TKT-181
- *   follow-on). Test vectors use an explicitly TEST-ONLY token.
+ *   PINNED to `wrapped-crk` (TKT-204 P3 row 6, accepted; acceptor notes
+ *   (1) + (2): row-5 `identity-crk-wrap` names the KEK_identity wrap
+ *   itself and its `identity` segment must not label a second blob that
+ *   needs a different unwrap key), so the enrollment entrypoint stages a
+ *   real `wrappedCrk` blob with its own fresh nonce. Test vectors use the
+ *   pinned token.
  * - Purpose KEKs session / storage / audit: NO TKT-181 registry rows exist
  *   (row 2 `user_KEK` is a recording-ephemeral label, not the L1 session
  *   purpose KEK — confusing them is the exact failure class), so those
@@ -204,6 +203,16 @@ export const LABEL_BOOKING_KEY = 'csprng-booking-key-v1';
  */
 export const IDENTITY_WRAP_PURPOSE = 'identity-crk-wrap';
 
+/**
+ * Pinned AAD purpose token + `wrap_kid` `{purpose}` segment for the
+ * `wrapped_crk`-under-`KEK_identity` construction (TKT-204 P3 row 6,
+ * architect-ACCEPTED 2026-10-03; ADR-026 Accepted delta). One token fills
+ * both slots per acceptor note (2) (per-wrap label, not a canonical-purpose
+ * registration), so a kid/AAD drift between the two slots is structurally
+ * impossible. Never `identity-crk-wrap` (row 5 names a different wrap).
+ */
+export const CRK_WRAP_PURPOSE = 'wrapped-crk';
+
 export const INFO_VERSION = 'v1';
 
 /**
@@ -355,8 +364,8 @@ export function buildIdentityWrapAad(
  * `wrap_kid || purpose || version || tenant || sub`.
  *
  * BOTH the AAD purpose token AND the `wrap_kid` `{purpose}` segment are
- * UNPINNED for this construction, so both come from ONE explicit caller
- * token with NO default and NO canonical value here:
+ * PINNED to {@link CRK_WRAP_PURPOSE} (TKT-204 P3 row 6, accepted) and fill
+ * both slots with that one token:
  *
  * - §6 defines `wrap_kid` as the kid of the WRAPPING key. For `wrapped_crk`
  *   the wrapping key is `KEK_identity`, whereas row 5's pinned kid
@@ -366,14 +375,15 @@ export function buildIdentityWrapAad(
  *   longer "select the right derivation and reconstruct the AAD" (§6), and
  *   TKT-181 P5's REUSE recommendation ("bump the `wrap_kid` version") would
  *   name an ambiguous label.
- * - The AAD purpose token is unpinned for the same construction (acceptor
+ * - The AAD purpose token is pinned for the same construction (acceptor
  *   note (1): row 5's `identity-crk-wrap` "names the CRK" and MUST NOT be
  *   reused here), and is REFUSED below so the two can never alias.
  *
  * `{purpose}` is a per-wrap label, not a canonical-purpose registration
- * (acceptor note (2)), so one token legitimately fills both slots. Tests
- * use an explicitly TEST-ONLY token; the enrollment entrypoint stages a
- * pending-pin marker and never calls this.
+ * (acceptor note (2)), so one token legitimately fills both slots. The
+ * parameter stays explicit (no default here) so the row-5 refusal stays
+ * assertable as a negative; {@link wrapCrkUnderKekIdentity} supplies the
+ * pinned default for production.
  */
 export function buildCrkWrapAad(
   tenantId: string,
@@ -447,41 +457,18 @@ function rootKekBlocker(): CrkBlockedError {
 }
 
 /**
- * Named blocker for the `wrapped_crk` AAD purpose token + `wrap_kid`
- * `{purpose}` segment. Security owns the pin (TKT-181 follow-on).
- */
-function crkWrapPurposeBlocker(): CrkBlockedError {
-  return new CrkBlockedError(
-    'CRK_WRAP_PURPOSE_UNPINNED',
-    'security',
-    'TKT-181 follow-on (ADR-026 acceptor notes (1) + (2))',
-    'wrapped_crk AAD purpose token + wrap_kid purpose segment unpinned; ceremony deferred',
-  );
-}
-
-/**
  * Every unpinned step the enrollment ceremony depends on, as named
  * blockers, in dependency order. The production hook throws the FIRST
  * entry, so the ceremony fails closed while ANY pin is missing.
  *
- * Both entries are load-bearing, not belt-and-braces: if only the
- * export→`rootKEK` pin landed, the hook would mint a `KEK_identity` and a
- * CRK whose only recovery path (the export key) is gone by then, and could
- * not even wrap the CRK — an enrollment that silently achieves nothing
- * while reporting success. Each pin must delete its own entry here.
+ * One entry remains: the export→`rootKEK` pin. The `wrapped_crk` purpose
+ * entry was deleted by TKT-225 when the TKT-204 pin landed, per the
+ * contract below — each pin deletes its own entry here. If only the
+ * export→`rootKEK` pin lands, nothing changes here; if a future pin lands,
+ * it deletes its own entry the same way.
  */
 export function crkCeremonyBlockers(): CrkBlockedError[] {
-  return [rootKekBlocker(), crkWrapPurposeBlocker()];
-}
-
-/** Pending-pin marker for the `wrapped_crk` canonical purpose token. */
-export function pendingCrkWrapPin(): PendingPinHandoff {
-  return {
-    status: 'pending-pin',
-    item: 'wrapped_crk AAD purpose token + wrap_kid purpose segment (must differ from the row-5 identity wrap)',
-    owner: 'security',
-    via: 'TKT-181 follow-on (ADR-026 acceptor notes (1) + (2))',
-  };
+  return [rootKekBlocker()];
 }
 
 /** Pending-pin marker for the `wrapped_rootKEK` export wrap. */
@@ -545,9 +532,10 @@ export interface CrkCeremonyResult {
 /**
  * Enrollment ceremony from `rootKEK` down (all pinnable steps):
  * generate CRK + `KEK_identity` (random-256 each), wrap `KEK_identity`
- * under `rootKEK` per row 5, stage the handoff (no network). The
- * `wrapped_crk` and `wrapped_rootKEK` slots stage pending-pin markers
- * (named blockers above) — never invented labels.
+ * under `rootKEK` per row 5, wrap the CRK under `KEK_identity` per row 6
+ * (pinned `wrapped-crk` token, its own fresh nonce), stage the handoff
+ * (no network). The `wrapped_rootKEK` slot still stages a pending-pin
+ * marker (named blocker above) — never an invented KDF.
  */
 export async function runCrkCeremony(
   backend: CryptoBackend,
@@ -573,7 +561,13 @@ export async function runCrkCeremony(
     tenantId: ctx.tenantId,
     sub: ctx.sub,
     wrappedKekIdentity: toBlob(wrapKid, nonce, ct),
-    wrappedCrk: pendingCrkWrapPin(),
+    wrappedCrk: wrapCrkUnderKekIdentity(
+      backend,
+      kekIdentity,
+      crk,
+      ctx,
+      CRK_WRAP_PURPOSE,
+    ),
     wrappedRootKek: pendingRootKekWrapPin(),
   };
   stageCrkHandoff(handoff);
@@ -582,17 +576,17 @@ export async function runCrkCeremony(
 
 /**
  * Wrap CRK under `KEK_identity` (ADR-026 §2 collapsed direct wrap;
- * committing AEAD per §6, fresh nonce per wrap). Mechanism + tests only
- * until the AAD purpose token + `wrap_kid` `{purpose}` segment are pinned —
- * callers pass an explicit `purpose` (no default, no canonical value) and
- * the row-5 token is refused; production use waits on the follow-on.
+ * committing AEAD per §6, fresh nonce per wrap). The AAD purpose token +
+ * `wrap_kid` `{purpose}` segment default to the pinned {@link CRK_WRAP_PURPOSE}
+ * (TKT-204 P3 row 6); the parameter stays so the row-5 refusal stays
+ * assertable as a negative, and the row-5 token is still refused.
  */
 export function wrapCrkUnderKekIdentity(
   backend: CryptoBackend,
   kekIdentity: Uint8Array,
   crk: Uint8Array,
   ctx: CrkCeremonyContext,
-  purpose: string,
+  purpose: string = CRK_WRAP_PURPOSE,
   nonce?: Uint8Array,
 ): WrappedBlobHandoff {
   assertKey32('kekIdentity', kekIdentity);

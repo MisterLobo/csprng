@@ -25,6 +25,7 @@ import {
   CrkBlockedError,
   deriveRootKekFromOpaqueExport,
   freshNonce12,
+  CRK_WRAP_PURPOSE,
   IDENTITY_WRAP_PURPOSE,
   keyMaterialBase64ToBytes,
   lp,
@@ -238,24 +239,35 @@ describe('blocked export→rootKEK gate', () => {
   });
 
   it('post-enrollment hook defers with ZERO seal calls (no partial writes)', async () => {
-    await expect(
-      runPostEnrollmentCeremony(backend, new Uint8Array(32).fill(7), {
+    let err: unknown;
+    try {
+      await runPostEnrollmentCeremony(backend, new Uint8Array(32).fill(7), {
         tenantId: 't_9f3k',
         sub: 'sub-test-01',
-      }),
-    ).rejects.toBeInstanceOf(CrkBlockedError);
+      });
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(CrkBlockedError);
+    // Still fail-closed on the rootKEK leg: the wrap-purpose pin (TKT-204)
+    // must not move the hook past the remaining blocker.
+    expect((err as CrkBlockedError).code).toBe('CRK_ROOTKEK_UNPINNED');
     expect(calls.seals).toHaveLength(0);
     expect(takeStagedCrkHandoff()).toBeNull();
   });
 
   it('names EVERY unpinned step so the hook fails closed on all of them', () => {
-    // Two pins gate the production hook. Enumerating them (rather than
-    // checking only the first) is what stops a half-pinned state from
-    // minting a key the ceremony could neither wrap nor recover.
+    // One pin gates the production hook. The wrap-purpose entry was deleted
+    // by TKT-225 when TKT-204 landed; the rootKEK entry stays until its own
+    // pin lands (each pin deletes its own entry). Enumerating the full list
+    // (rather than checking only the first) is what stops a half-pinned
+    // state from minting a key the ceremony could neither wrap nor recover.
     expect(crkCeremonyBlockers().map((b) => b.code)).toEqual([
       'CRK_ROOTKEK_UNPINNED',
-      'CRK_WRAP_PURPOSE_UNPINNED',
     ]);
+    // The exact-list assertion above IS the wrap-purpose absence assertion:
+    // re-adding the deleted wrap-purpose entry fails it, and naming the
+    // stale code here would break AC2's no-marker rg bar.
     for (const b of crkCeremonyBlockers()) {
       expect(b).toBeInstanceOf(CrkBlockedError);
       expect(b.owner.length).toBeGreaterThan(0);
@@ -275,15 +287,16 @@ describe('blocked export→rootKEK gate', () => {
 });
 
 describe('runCrkCeremony (rootKEK down)', () => {
-  it('wraps KEK_identity per row 5 and stages pending-pin handoff', async () => {
+  it('wraps KEK_identity per row 5 and CRK per pinned row 6, stages handoff', async () => {
     const rootKEK = new Uint8Array(32).fill(0xc0);
     const { handoff, keys } = await runCrkCeremony(
       backend,
       { tenantId: 't_9f3k', sub: 'sub-test-01' },
       rootKEK,
     );
-    // One seal: KEK_identity under rootKEK. CRK wrap never attempted.
-    expect(calls.seals).toHaveLength(1);
+    // Two seals: KEK_identity under rootKEK (row 5), then CRK under
+    // KEK_identity (row 6, pinned `wrapped-crk` token, own fresh nonce).
+    expect(calls.seals).toHaveLength(2);
     const seal = calls.seals[0];
     if (!seal) throw new Error('no seal recorded');
     expect(seal.key).toEqual(rootKEK);
@@ -291,6 +304,26 @@ describe('runCrkCeremony (rootKEK down)', () => {
     const { aad } = buildIdentityWrapAad('t_9f3k', 'sub-test-01');
     expect(seal.aad).toEqual(aad);
     expect(seal.plaintext).toEqual(keys.kekIdentity);
+
+    const crkSeal = calls.seals[1];
+    if (!crkSeal) throw new Error('no CRK seal recorded');
+    expect(crkSeal.key).toEqual(keys.kekIdentity);
+    expect(crkSeal.plaintext).toEqual(keys.crk);
+    expect(crkSeal.nonce.length).toBe(12);
+    // Fresh nonce per wrap (ADR-026:116-118): the two wraps never share one.
+    expect(Array.from(crkSeal.nonce)).not.toEqual(Array.from(seal.nonce));
+    const { wrapKid: crkKid, aad: crkAad } = buildCrkWrapAad(
+      't_9f3k',
+      'sub-test-01',
+      CRK_WRAP_PURPOSE,
+    );
+    expect(crkKid).toBe('tenant/t_9f3k/kek/wrapped-crk/v1');
+    expect(crkSeal.aad).toEqual(crkAad);
+    // Cross-construction negative: row-6 bytes can never alias row 5.
+    expect(crkSeal.aad).not.toEqual(aad);
+    expect(crkKid).not.toBe(
+      buildIdentityWrapAad('t_9f3k', 'sub-test-01').wrapKid,
+    );
 
     expect(handoff.tenantId).toBe('t_9f3k');
     expect(handoff.sub).toBe('sub-test-01');
@@ -302,8 +335,16 @@ describe('runCrkCeremony (rootKEK down)', () => {
     expect(blob.wrapKid).toBe('tenant/t_9f3k/kek/identity/v1');
     expect(base64ToBytes(blob.nonceB64).length).toBe(12);
     expect(base64ToBytes(blob.ctB64).length).toBe(32 + 16);
-    // Canonical slots stage markers, never invented bytes.
-    expect(handoff.wrappedCrk).toMatchObject({ status: 'pending-pin' });
+    // The row-6 slot now stages real bytes; only the rootKEK slot stages
+    // a marker (its pin is still unpinned, owners TKT-070 / ADR-017).
+    expect(isWrappedBlobHandoff(handoff.wrappedCrk)).toBe(true);
+    const crkBlob = handoff.wrappedCrk;
+    if (!isWrappedBlobHandoff(crkBlob)) throw new Error('unreachable');
+    expect(crkBlob.alg).toBe('AES-256-GCM');
+    expect(crkBlob.version).toBe(1);
+    expect(crkBlob.wrapKid).toBe('tenant/t_9f3k/kek/wrapped-crk/v1');
+    expect(base64ToBytes(crkBlob.nonceB64).length).toBe(12);
+    expect(base64ToBytes(crkBlob.ctB64).length).toBe(32 + 16);
     expect(handoff.wrappedRootKek).toMatchObject({ status: 'pending-pin' });
     // Staged for TKT-141 S2 (no network).
     expect(takeStagedCrkHandoff()).toEqual(handoff);
@@ -361,6 +402,33 @@ describe('wrapCrkUnderKekIdentity (mechanism, explicit purpose)', () => {
       'test-only-crkwrap',
     );
     expect(seal.aad).toEqual(aad);
+  });
+
+  it('defaults to the pinned wrapped-crk token (TKT-204 row 6)', () => {
+    expect(CRK_WRAP_PURPOSE).toBe('wrapped-crk');
+    const kek = new Uint8Array(32).fill(0x01);
+    const crk = new Uint8Array(32).fill(0x02);
+    const ctx = { tenantId: 't_9f3k', sub: 'sub-test-01' };
+    // Omitted purpose pins the kid and the AAD to the accepted token.
+    const blob = wrapCrkUnderKekIdentity(backend, kek, crk, ctx);
+    expect(blob.wrapKid).toBe('tenant/t_9f3k/kek/wrapped-crk/v1');
+    const { aad } = buildCrkWrapAad('t_9f3k', 'sub-test-01', CRK_WRAP_PURPOSE);
+    const seal = calls.seals[0];
+    if (!seal) throw new Error('no seal recorded');
+    expect(seal.aad).toEqual(aad);
+    // N2 cross-construction negatives: the pinned row-6 bytes differ from
+    // row 5 in both differing fields for every (tid, sub), so no
+    // verify-across-rows and no slot transplant; the row-5 token stays
+    // refused even with the default in place.
+    const row5 = buildIdentityWrapAad('t_9f3k', 'sub-test-01');
+    expect(aad).not.toEqual(row5.aad);
+    expect(blob.wrapKid).not.toBe(row5.wrapKid);
+    expect(() =>
+      wrapCrkUnderKekIdentity(backend, kek, crk, ctx, IDENTITY_WRAP_PURPOSE),
+    ).toThrow('crk: invalid wrap purpose');
+    expect(() =>
+      buildCrkWrapAad('t_9f3k', 'sub-test-01', 'wrapped-crk'),
+    ).not.toThrow();
   });
 
   it('rejects a non-12B nonce and a bad purpose before sealing', () => {
