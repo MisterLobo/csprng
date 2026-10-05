@@ -2617,3 +2617,536 @@ independence, and two locator fixes. Change **1** is a decision, not a sentence:
 key, and either assign it an owner or restate the differentiator honestly. **None of the eight
 requires overturning a ruling's direction**, and I will return plain `ACCEPT` on the folded text
 once they are in. **The ADR stays `draft`; this review does not flip the status line.**
+
+### security — round 3 — 2026-10-06 — CHANGES-REQUESTED
+
+- **Reviewer:** `security`, third round, on the round-3 folded text. Same remit as rounds 1 and 2: the
+  ADR's `security` tag and the routing rule at `docs/adr/README.md:10`. Not the author
+  (`- **Author:** architect`).
+- **Stamp:** `2026-10-06T01:49:47+08:00`, the exact system clock at the moment of writing
+  (`date -Iseconds`).
+- **Verdict:** **`security: CHANGES-REQUESTED`**. **The D3 invert-branch stays PERMITTED and does not
+  fire**; Q2 is not forced to in-app-only; no ruling's *direction* is overturned by anything below.
+  Four items. **Three of the four are residuals inside the folds of my own round-2 items**, and one is
+  a locator class that two prior rounds each half-caught.
+- **What this round is, in one sentence:** the architect's fold is *substantively* right and I have
+  verified it against source rather than against the disposition table — but a fold that lands in the
+  right direction and then asserts a closure its own arithmetic contradicts is the exact shape I named
+  in my round-2 preamble ("**three of these are defects in the text written *in response to* my
+  round-1 findings, which is exactly where a second pass earns its keep**"). Applying my own test a
+  second time, without softening it, is what produces this verdict.
+- **Scope of verification (round 3, re-derived from source):**
+  `apps/core/internal/openbao/{email_encrypt.go,blind_index.go,transit.go,kek.go,kid.go}`,
+  `apps/core/internal/authz/{pii.go,b1.go,enrollment_bun.go,bun_repo.go}`,
+  `apps/core/internal/models/{anchor_test.go,tenant.go,tenant_identity.go,public.go,models_test.go}`,
+  `apps/core/internal/db/doc.go`, `apps/core/internal/journey/{email.go,service.go}`,
+  `apps/core/migrations/{000025_tenant_identity.up.sql,000026_pending_admin_invites.up.sql}`,
+  `docs/architecture/crypto-layers.md`, `docs/adr/{ADR-025-tenant-isolated-identity.md,ADR-026-recording-key-hierarchy.md}`,
+  `apps/signal/src/lib.rs`. Tracked-ness re-verified with `git ls-files --error-unmatch`.
+  **No file was modified by this review except this block and the ticket's decision log.** My round-1
+  (`:1589`) and round-2 (`:2325`) blocks, `backend-lead`'s two, and both `## Response to review`
+  sections are byte-untouched.
+- **Citation discipline, per the remap's own rule:** I cite the architect's prose **by heading**, not
+  by line, because those numbers are mutable and the remap says so. Every code locator is `path:line`
+  against a file that is not under revision.
+
+---
+
+#### My round-2 checklist, rebuilt from my own block and verified item by item
+
+Built from the eight numbered "Changes requested" in my round-2 block, not from the disposition table —
+including the two items the delegation brief to the architect dropped (**change 2**, guard (b)'s
+unsatisfiability, and **change 4**, the `:243` `FAILED`-vs-`SUPPRESSED` contradiction). The architect
+recovered both by reading my block instead of the summary, and I confirm all thirteen of its rows were
+folded.
+
+| # | My round-2 item | Discharge verdict | What I verified, and how |
+| --- | --- | --- | --- |
+| **1** | Phase B's key class is self-contradictory; the "not readable outside its tenant" differentiator is false. **Name the key; assign an owner or restate honestly.** | **DISCHARGED IN FULL — and the ruling is correct** | All four records re-read: `openbao/email_encrypt.go:14-15` (`emailEncryptMount = "pii"`, `emailEncryptKeyName = "pii-email"`), `:21-23` (`EmailEncryptKeyPath`, no tenant segment); `:59-75` (`EncryptEmail` posts `{"plaintext": …}` and nothing else — **no `context`, therefore no tenant AAD**), contrast `openbao/transit.go:200-208` and `openbao/kek.go:99`/`:136` which do bind `kid.String()` as Transit `context`. Doc comments: `authz/pii.go:81-83` ("computes **L3** AES-GCM ciphertext…"), `cmd/admin/b1.go:187-188` ("seals the folded email to **L3**…"). Schema record: `migrations/000026_pending_admin_invites.up.sql:45-47` ("ciphertext = the **L3 `pii-email` payload**"). The L2 reading is genuinely **unavailable, not merely unbuilt**: `crypto-layers.md:44` fixes L2's purposes at four and email is not among them; `openbao/kek.go:89`/`:126`/`:171` wrap/unwrap/read but never encrypt data, `rg 'EncryptWithDEK\|DecryptWithDEK\|EncryptData\|DecryptData' apps/core` → **no matches**, and `openbao/transit.go:314`'s tenant-TRK `Encrypt` is forbidden as a data path by `crypto-layers.md:46-47` and has only a `_test.go` caller; the sole producer of a sealed address is `authz/enrollment_bun.go:217`. `kid.go:207`'s `DeriveDEKWrappingKey` has no production caller (definition + one `_test.go` copy). Ownership is re-assigned: **R11b → `security`**, R11 scoped to the column. **Fully discharged** |
+| **2** *(brief dropped)* | **Guard (b) is unsatisfiable in Go reflection** — flag `string` params or don't; four `string`s in one list, nothing distinguishes the address from the subject. Required: a named recipient type. | **DISCHARGED IN FULL, and it closes the hole** | Rule 2 now names `notify.Recipient` — a struct with unexported fields and **no `String()`** — and the narrative states the mechanism as a **type-identity allowlist**, which is `models/anchor_test.go:37-43`'s exact shape (I re-read it: `anchorAllowedColumns` is the five-column list, compared against reflected Bun tags). **Satisfiable in Go reflection: yes**, and I traced why. The guard's FAIL condition degenerates from "detect a semantic property" to "detect a deviation from a frozen expectation": with the recipient's type pinned to `notify.Recipient`, a widened `Send(ctx, to string, …)` **cannot be a legal signature**, so the guard compares reflected signatures against the allowlist — `anchor_test.go:37-43` verbatim — and the blindness check's two halves become simultaneously satisfiable (a synthetic type carrying a `string` where a `notify.Recipient` belongs deviates and **must** flag; `subject`/`body` are *in* the allowlist and **must not**). `additionally, no String()` means an address cannot be laundered back into a `string` at all. **This is the check I ran and it passes.** See §"guard (b) satisfiability" below for the one caveat |
+| **3** | **Rule 5's anchor-read prohibition must become a build-failing guard** with its own blindness check. | **PARTIALLY DISCHARGED — the guard exists and the blindness check is real; the FAIL predicate is incomplete. Change 1 below** | Guard (d) exists as the fourth row of the construction table, with the ruling recorded as mine rather than the author's. **Writable in the repo's `reflect`-scan idiom: yes** — the mechanism is a scan over `internal/notify`'s models, SQL literals and imports, which is `models/models_test.go:69-71`'s shape (I re-read `:69`), and the blindness check is `anchor_test.go:135-143`'s shape verbatim (`withSub := append(…, "sub")` **must** flag; a legitimate shape **must not**). **But the four reference forms it enumerates are not exhaustive, and I found the bypass — change 1** |
+| **4** *(brief dropped)* | **`:243` says `FAILED`; `:247`/`:345` say `SUPPRESSED{kill-switch-off}`. `FAILED` is retried under D5's own table, so the off-state was a small fail-open.** | **DISCHARGED IN FULL** | Every site now reads `SUPPRESSED{kill-switch-off}`: the switch section ("no send plus an alert plus a dispatch record in **`SUPPRESSED{kill-switch-off}`**… **`FAILED` is not the word here, and the first revision used it at this site alone**"), the day-one consequence ("every prod notice is `SUPPRESSED{kill-switch-off}`"), and D5's classification table's `kill-switch-off` row ("deliberately **not** retried, which is why the off-state is `SUPPRESSED` rather than `FAILED`"). I grepped the whole architect prose for the word: the only two remaining occurrences of the old reading are inside **reviewer blocks** — my own round-2 text quoting the defect — which are append-only and correctly describe the pre-fold text. **It was a fail-open and it is now fail-closed** |
+| **5** | `subject-ref` is not covered by D6's hygiene rule, and it is the value most likely to be logged (operator replay). | **DISCHARGED IN FULL** | The rule is extended and names both paths explicitly: **`subject-ref` never appears in any log, metric label, trace, span or error, in the operator replay path included**, with replay re-keyed on D1's opaque four-part tuple; plus a named obligation on D4's reconciliation query ("a gap is reported per `(booking, template)`, never per subject"). Both supporting citations verified: `ADR-026:109` ("`{kref}` is random **precisely so the kid carries no per-person correlator**") and `ADR-025:89` ("`signer_kid` is routing-only, never an identity correlator") |
+| **6** | D8's sweep derives `search_path` from a stored `schema_name` nobody validates against `SchemaName`. | **DISCHARGED IN FULL** | "**Required: the sweep MUST assert `schema_name == SchemaName(tid)` and refuse the row otherwise** — not log-and-continue." Verified the ground truth: `models/public.go:64` is `SchemaName string`, `:63` is `Name string`; `db/doc.go:20-31` is the caller-supplied-schema contract ("the schema the caller named"); `models/tenant.go:244-249` is `SchemaName` with `ValidateTenantID` first. Recorded as defence-in-depth and explicitly not a live exploit, which is the correct severity |
+| **7** | **D9's oracle re-opens by differencing two counters.** Required: state they are not independently readable, **or** fold `SUPPRESSED` out of the tenant-visible `outcome` set. | **PARTIALLY DISCHARGED — the fold is applied; the closure it claims is false on the ADR's own arithmetic. Change 2 below** | The label fold is in place and `notification_suppressed_total`'s split is unchanged. The two lines that justify it do not hold. Full enumeration and refutation below |
+| **8** | Two off-by-one citations (`public.go` `schema_name` `:63`→`:64`, `deleted_at` `:74`→`:73`) plus one D10 framing clause. | **DISCHARGED IN FULL for what it named** | `models/public.go:64` = `SchemaName string` and `:73` = `DeletedAt` — both confirmed by reading the lines, and the range tightened to `:57-74` which brackets `type Tenant struct { … }` exactly. D10 now says **in the text** that its three sources are "internal architecture documents, **not compliance authority**". **But a *third* wrong locator of the same class surfaced that this item did not name — change 4, and it is mine** |
+
+**Summary: 6 of 8 fully discharged, 2 partially (items 3 and 7).** Both partials are in text written *this
+round in response to those items*, which is the test my round-2 preamble set and which I am not
+softening now.
+
+---
+
+#### Phase B's key class: I accept the deleted confidentiality claim
+
+**Ruling: the claim was false, deleting it is correct, and this is not the architect escaping a hard
+problem — I checked for that specifically.** The question a deletion-only fix invites is whether a
+*true* claim was removed to avoid building an L2 path. Three things answer it:
+
+1. **The claim was false against the tree, four times over.** One key, no tenant segment in its path,
+   and `EncryptEmail` sends no `context`, so there is no tenant AAD to bind. A ciphertext that one
+   platform key reads for every tenant cannot be "not readable outside its tenant". Every record that
+   described it agreed, including the migration that stores the payload verbatim.
+2. **The L2 reading is unavailable, not deferred.** It needs three artifacts, and I verified each is
+   absent rather than merely unwired: a new L2 **purpose** (`crypto-layers.md:44` fixes four, email not
+   among them); a **DEK-based encrypt/decrypt helper** (`kek.go` wraps and unwraps only — the grep for
+   any such helper returns nothing, and the nearest existing thing, `transit.go:314`, is forbidden as a
+   data path by the layer doc itself); and a **new enrollment write path** (the sole sealed-address
+   writer today is `enrollment_bun.go:217`). "Unavailable" is the honest word, and it is why R11b is a
+   named deferral with an owner rather than a scope line in someone else's ticket.
+3. **The surviving claim is true, and it is the one that matters.** Unlinkability rests on the
+   **absence of a stored anchor↔tenant join**, not on key separation — `migrations/000025_tenant_identity.up.sql:41-44`
+   ("duplicating the tag per tenant would persist a cross-tenant correlator; **no stored anchor↔tenant
+   join exists by design**") and `models/tenant_identity.go:43-51` ("**the absence of the link IS the
+   unlinkability property**"), reinforced by `ADR-026:125` (every `user_id` is the tenant-local `sub`;
+   "global/email identifiers correlate tenancies at rest (backups included)") and `ADR-025:89`. **Key
+   separation and join-absence are independent properties, and this design only ever needed the
+   second.** Deleting the first claim removes an assertion the code cannot support; it does not remove
+   a capability the code had. **Phase B still delivers something real** — a tenant-schema read inside
+   the tenant's own transaction, which is what makes "the worker is not a second boundary" true by
+   construction instead of by assertion, and that reason needs no key.
+
+**On `tenant_template.invitations.encrypted_email` as precedent — I agree with `backend-lead`'s split,
+and the split is the whole answer.** It is precedent for **the column only**. I re-verified all three
+legs: `migrations/000025_tenant_identity.up.sql:121` is `encrypted_email BYTEA` on
+`tenant_template.invitations`; `models/tenant_identity.go:166` says "**No code populates this table yet
+— model + table only**", and `:173` mirrors it in the model; and the **only** invitation-address writer
+in the tree is `authz/bun_repo.go:290`, whose `INSERT` names `public.invitations` under the platform L3
+key. A column with no writer and a key with one writer are different objects, and "precedent for the
+column, aspiration for the key" is exactly right. The ADR's own sentence lands it correctly: "the
+precedent licenses DDL and nothing about custody."
+
+---
+
+#### Guard (b) satisfiability — the trace, and the one caveat
+
+Because this was the item the delegation brief dropped, I traced it rather than accepting the label.
+The mechanism is a **frozen expectation**, not a semantic detector, and that is what makes it work:
+
+- The recipient's type is pinned to `notify.Recipient` with **unexported fields and no `String()`**.
+  So the set of ways an address can cross a signature is closed by the type system, and the guard's job
+  is to check that nothing has widened away from the frozen set — reflect each exported function,
+  compare its parameter types against an allowlist. That is `anchor_test.go:37-43`'s shape exactly.
+- **Blindness check, both halves, simultaneously satisfiable.** The synthetic type carrying a `string`
+  where a `notify.Recipient` belongs is a *deviation from the allowlist* — flagged by comparison, not by
+  guesswork. The permitted non-address `string` parameters (`subject`, `body`) are *entries in* the
+  allowlist — not flagged, because they were never candidates. **Both halves are true at once, which is
+  what was impossible under the string-parameter version.**
+- **It closes my hole.** My round-2 complaint was that a widened port keeping `to string` survives any
+  predicate. Under the frozen-allowlist form it cannot: `Send(ctx, to notify.Recipient, subject, body string)`
+  is legal, `Send(ctx, to string, subject, body string)` is a diff against the allowlist and fails the
+  build. And `journey/service.go:126`'s existing seam — `DecryptEmail func(ctx, ciphertext string) (string, error)`,
+  which I re-read and which is exactly the shape rule 2 forbids — is inside the boundary the guard
+  polices.
+- **The one caveat, stated because a guard with an unstated limit is the defect I keep raising:**
+  a *frozen allowlist* is a maintenance obligation, not a proof. Adding a legitimate exported function
+  to `internal/notify` requires touching the allowlist, and the ADR does not say the widening must be
+  an ADR-level decision the way `anchor_test.go`'s own comment says it is. **One clause** ("widening the
+  frozen set is an ADR-level decision, not a code tweak", quoted from the precedent) closes it. **I am
+  not requesting this as a change** — it is a strengthening, the guard is specified well enough to build,
+  and withholding an ACCEPT over it would be the theatre I object to in others.
+
+---
+
+#### The metrics enumeration: the oracle survives the fold
+
+The brief asked me to enumerate the metrics myself and try to break the closure. I enumerated the
+**tenant-readable label space** as D9 defines it, then tried every linear combination.
+
+| Signal | Tenant-readable labels after the fold |
+| --- | --- |
+| `notification_attempt_total{channel, template_id, outcome}` | `outcome ∈ {DELIVERED, FAILED, OTHER-SUPPRESSED}` |
+| `notification_failure_total{channel, reason}` | `reason ∈ {transient, suppressed}` |
+| `notification_pending_gauge{channel}` | tenant-visible, no `reason` |
+| `notification_suppressed_total{reason}` | `reason ∈ {consent-withdrawn, kill-switch-off}` |
+| `notification_reconcile_gap_total` | operator-only |
+
+`notification_pending_gauge` carries no `reason`, so it contributes nothing to any combination;
+`reconcile_gap_total` is operator-only, so the combination space is the four rows above. The only
+identity-shaped quantities a tenant can form are these:
+
+```
+R := attempt_total{outcome=OTHER-SUPPRESSED}
+      − suppressed_total{reason=consent-withdrawn}
+      − suppressed_total{reason=kill-switch-off}
+```
+
+**`R` is well-formed, and it is a count of identity-row-shaped suppressions.** The fold does not change
+this by one unit. `OTHER-SUPPRESSED` is *defined* by the ADR as "a single coarse suppression bucket that
+is the sum of **all** suppression classes", and the two reasons subtracted from it remain tenant-visible
+by the `suppressed_total` split row. Renaming the label value preserves the quantity exactly — which is
+precisely why the ticket's own rejected-alternatives cell says the coarse bucket was chosen because
+"**the coarse bucket preserves the arithmetic**". Preserving the arithmetic is what keeps the subtraction
+well-formed. So the three sentences that justify the fold do not hold:
+
+- "**the tenant-visible label set is closed so the subtraction is not well-formed**" — it is well-formed.
+- "**no combination of tenant-readable labels isolates a class the visibility rule keeps operator-only**"
+  — the remainder is the *sum* of the two classes the rule keeps operator-only (`recipient-absent` +
+  `recipient-unresolvable`), which is the same leak I named, arrived at by the same subtraction.
+- The cost analysis ("a tenant admin loses the ability to distinguish its own consent suppressions from
+  platform suppressions") describes a bucket that is already two-thirds decomposable by the tenant's
+  own counters. That is not a cost; it is the residual.
+
+**Severity, stated honestly so this is not over-read.** `R` is a **per-tenant aggregate with no
+per-subject resolution**, exactly as I said in round 2 — a tenant learns "some fraction of my notices
+hit subjects with a missing or NULL-encrypted address", not "subject X is absent". Under Phase A it is
+also near-worthless to an attacker, because every enrolled-recipient booking notice emits
+`recipient-unresolvable` by rule and the tenant already knows how many notices it caused. **So the leak
+is weak; what is not weak is that the ADR records it as closed.** A reviewer, an operator, and a future
+builder all read that subsection as the oracle-closure proof, and it is a closure the ADR's own numbers
+refute. Two honest fixes exist and both are one sentence: either record `R` as an **accepted, bounded
+residual** and say why a per-tenant aggregate is not an identity-row fact (and note that under Phase A it
+is predictable), or make the tenant's suppression view genuinely non-decomposable — drop the suppression
+bucket from the tenant-visible `outcome` set, or expose `suppressed_total` to tenants as **one
+undifferentiated bucket with no `reason` label**. The second makes the subtraction `S − S = 0` and is the
+only form that survives a test.
+
+**And a second, independent gap in the same split, which the fold did not touch.**
+`notification_failure_total`'s visibility cell states a rule and an enumeration that disagree about
+exactly one code. The rule: "**Terminal-class reasons are operator-only** (`cross-tenant`,
+`template-unknown`, `ciphertext-null`, `backpressure-exhausted`)". The enumeration: "**the tenant sees
+`{transient, suppressed}`**". D5's canonical vocabulary is ten slugs. `decrypt-failed` is in **neither**
+set — it is `RETRYABLE → FAILED_TERMINAL`, so it is not terminal and therefore not operator-only by the
+stated rule, and it is neither `transient` nor `suppressed`. **The split does not determine the
+implementation for that code, and the two readings differ enormously:** implement the rule literally and
+`decrypt-failed` is tenant-visible; implement the enumeration and it is silently withheld. That code is
+not a neutral leftover — `:662`'s own rule forbids a label that answers "**did it decrypt?**", and
+`decrypt-failed` per subject answers precisely that, about a *different* identity-row property from
+`transient` (a ciphertext that exists and did not unseal, versus a transport that refused). **Name it:
+operator-only, or aggregated into `transient`.** One clause.
+
+---
+
+#### Changes requested
+
+**1. Guard (d)'s FAIL predicate does not cover the bypass the repo's own idiom makes easiest, so the
+builder I named in round 2 can still resolve the wrong recipient — silently and successfully.**
+
+Guard (d) fails the build when `internal/notify` (or any package outside the decrypt owner) references
+**`public.users`**, **`public.opaque_records`**, the **`models.User`** anchor type, or an **`authz`** anchor
+reader — in a model, a SQL string literal, or an import. Four forms. **The bypass names none of them:**
+
+```go
+// a builder's minimal edit — the repo's own tenant-scoping idiom, pointed at public
+db.WithSearchPath(ctx, "public", func(tx *sql.Tx) error {
+    row := tx.QueryRow(`SELECT encrypted_email FROM users WHERE email_lookup = $1`, tag)
+    ...
+})
+```
+
+No `public.users` in the literal, no `models.User`, no `authz` import. It trips nothing in the predicate
+as written, and the guard's blindness check would not catch it either — the synthetic case in the check
+is an *anchor reference*, and this is an anchor read that contains no reference the predicate recognises.
+This is not a contrived shape: `WithSearchPath` is the seam every tenant-scoped handler in the repo uses,
+and "point it at `public`" is the smallest possible edit to it. The ADR itself identifies that property
+as the security-sensitive one — D8's sweeping-actor rule: "`WithSearchPath` takes a **caller-supplied**
+schema string, so its structural property is 'every query in the tx resolves under **the schema the caller
+named**' … **authorisation-by-named-schema is exactly the shape a sweep exercises**".
+
+**And it is reachable, not merely syntactic.** `BlindIndexEmailLookup(ctx, email string)` takes a
+plaintext address and returns the anchor's routing tag — so a builder holding *any* plaintext address
+can produce a valid `email_lookup`. `tenant_template.invitations.email` is `TEXT NOT NULL`, plaintext,
+inside the tenant's own schema and therefore inside a permitted tenant read. The chain is: tenant-schema
+read of an invitation row (permitted) → `BlindIndexEmailLookup` on it → `WithSearchPath(ctx, "public")` →
+anchor ciphertext, with **no guard-(d) reference anywhere in the diff**. Guard (d)'s stated purpose is to
+make rule 5 mechanical precisely because "the counter fires when no recipient resolves and **stays silent
+when a builder resolves the wrong one successfully**". This is that builder.
+
+**Required, one clause:** guard (d)'s FAIL condition also fires on **a `public` schema passed to
+`WithSearchPath` / `SET search_path` on the notification path**, and on a SQL literal naming an
+anchor-routing column (`email_lookup`, `sub_lookup`) on the notify path. That is the same
+`anchor_test.go:37-43` move one step out — compare against a list of *schema strings* rather than a list
+of table references.
+
+**2. The D9 oracle closure is asserted, and the ADR's own subtraction refutes the assertion. Either
+record the residual as accepted and bounded, or make the tenant's suppression view non-decomposable.**
+
+The full derivation is above. The short form: `OTHER-SUPPRESSED` is defined as the sum of all suppression
+classes, `suppressed_total{consent-withdrawn}` and `suppressed_total{kill-switch-off}` stay tenant-visible,
+and their difference from `attempt_total{outcome=OTHER-SUPPRESSED}` is a well-formed count of
+`recipient-absent + recipient-unresolvable`. The ADR writes that subtraction out itself, three lines above
+the sentence claiming it no longer works, and its own ticket row records that the coarse bucket was chosen
+because it "**preserves the arithmetic**". **Required:** the honest sentence is worth more than the
+comfortable one. Either (a) drop the closure claim and state `R` as an accepted per-tenant aggregate with
+the Phase-A predictability noted, or (b) close it mechanically — one bucket, no tenant-visible `reason`
+on `suppressed_total`, or no suppression bucket in the tenant-visible `outcome` set. **(b) is
+testable and (a) is not**, so if the fold's own rationale is to be preferred over prose, (b) is the
+consistent choice.
+
+**3. `decrypt-failed` is in no visibility bucket, and the split therefore does not determine the
+implementation for the one code whose exposure `:662` names.**
+
+See the enumeration above. `decrypt-failed` is `RETRYABLE`, so the rule "terminal-class reasons are
+operator-only" excludes it; it is neither `transient` nor `suppressed`, so the enumeration excludes it
+too. **Required:** name it — operator-only (my recommendation, because it answers "did it decrypt?", which
+`:662` forbids outright) or aggregated into `transient` — and make the split **total**, so no future slug
+can land in the same hole. A security control whose enforcement depends on which of two sentences in the
+same cell the implementer reads is not a control.
+
+**4. Three locators point at lines that exist and say something else. Two of the three are mine.**
+
+This is the same class as my round-2 item 8, which I put on the Path to ACCEPT on the reasoning that "the
+sweep did not catch them because the *lines* exist". That reasoning applies here with full force, and the
+ADR now says twice that "an out-of-range-only sweep is necessary and not sufficient" — so the standard is
+the document's own:
+
+| Cited as | What is actually there | Correct locator |
+| --- | --- | --- |
+| `ADR-025:63` — **cited 8×** (five in architect prose, three in reviewer blocks) | a `provider_schedules` row in the birth-inventory table | `ADR-025:75` (§6 heading at `:73`) |
+| `apps/core/internal/models/tenant.go:59-75` — Consequences, Negative | the `SessionID`-nullability comment block | `:89-108` — which the same document already cites **correctly** in D4's limit 1 |
+| `apps/core/internal/journey/service.go:128-130`, with "the word *decrypt* is on `:128`" | `:128` is a **blank line**; the quoted comment is `:129-130` and the word `decrypt` is on `:129` | `:129-130` |
+
+**I must own the first one.** `ADR-025:63` appears in **my own round-1 block** (paired, there, with "§6
+Shared anchor doctrine"), in my round-2 block, and in the architect's evidence table. I checked all three
+versions of `ADR-025` in git history (`84f4f8d5`, `3fc71e34`, `2abfc36a`): line 63 is a
+`provider_schedules` table row in **every one**. It was never a valid locator; I propagated it for two
+rounds without reading the target line, which is the exact failure the sweep exists to catch and the one I
+criticised others for. **The claim itself is true** — `ADR-025:75` says verbatim that `public.users` is a
+routing table to be used for "blind-index **exact-match** (equality only, no plaintext)", must "never
+accrete profile/verifier/`sub` columns", and names the residual: "B1/operators with anchor access can map
+email→tenancies … unlinkability binds product surfaces and the holder's own observability". **So nothing
+load-bearing is false; ten citations point at the wrong line.** Fixing it is a find-and-replace, and it is
+the cheapest of the four.
+
+---
+
+#### Substantive re-checks on the folded text — what passes
+
+Stated so the next reader knows these were re-derived rather than assumed:
+
+- **Unlinkability of the notice row — passes, and it is independent of the key question.** A per-tenant
+  notice row keyed `(TenantScope, subject-ref)` introduces no correlator, because `sub` is tenant-local by
+  construction and never recycled. Verified `ADR-026:125` (every `user_id` is the tenant-local `sub`;
+  "global/email identifiers correlate tenancies at rest") and `ADR-025:89` (audit actor resolves never to
+  `public.users` or a global `sub`; `signer_kid` is routing-only). The Phase-B ciphertext's *confidentiality*
+  profile is unchanged by the ruling and is now honestly stated; the *unlinkability* claim never rested on it.
+- **Phase A "ship dark" plus its guard — the posture is right; the guard is item 1.** The reasoning holds:
+  an address's blind index cannot be computed from a `sub` (every relevant function takes the plaintext
+  address as an input), so the anchor read is unreachable rather than merely inadvisable, and shipping dark
+  converts a missing capability into no new capability. What degrades it into theatre is an unenforced
+  prohibition — which is exactly why I ruled the guard into existence, and exactly what item 1 is about.
+- **D5's reason-code table — complete and consistent with D9, on the codes D5 owns.** Ten canonical slugs,
+  each classified exactly once with a bound, a recoverability verdict, and an "emitted when" definition;
+  `backpressure-exhausted` is present and its operator-only assignment is reconciled. The three prose rows
+  are now real rows and D9's enumerations match. **The two `recipient-*` codes are distinguishable to a
+  builder without reading the ADR:** `recipient-unresolvable` = the subject exists, the column does not
+  (the Phase-A schema gate); `recipient-absent` = the subject's row itself is gone (R10's destroyed
+  invite). Same class, same visibility, different emission condition, and the ADR says conflating them
+  "would report a schema gate as a data-loss event". **Verified.** The residual in this section's sibling
+  is item 3, which is a visibility assignment, not a classification.
+- **D4's `slot_start >= now()` reconciliation scope — the inversion is right, and I checked the direction
+  deliberately, because an inverted retention relation is where a mistake becomes permanent data loss.**
+  The disjointness argument is sound and it is the argument that makes it safe: **every tier is a
+  pre-booking lead**, so a booking whose `slot_start` has passed can never be due for any tier, so a notice
+  dispatched at `slot_start − 24h` purges 30 days later at roughly `slot_start − 29 days` — outside the
+  query horizon by construction, not by luck. The failure mode this prevents is the bad one: without the
+  scope term the "no dispatch row" predicate becomes **true again** after the purge and the reconciler
+  re-derives a reminder the customer already received, once per 30 days, indefinitely. It is also the
+  correct reading of the obligation — "the query must never read a purged row" protects the *query* from the
+  purge, not the notice from re-derivation, and the ADR says so.
+- **D7's inverted `MaxAge` — the direction is right for the reason stated.** With explicit-ack at-least-once,
+  any message the stream can still redeliver must be **younger than its own dedup row**, or it dedups
+  against nothing and mails a real person twice. So `retry horizon < MaxAge ≤ purge bound` is the sound
+  direction; the first revision's `MaxAge > 30 days` guaranteed the opposite. The **cost is named rather
+  than absorbed** (an outage longer than `MaxAge` loses the message outright, and a saga-triggered notice
+  has no reconciler at all — operator replay within the same 30 days), and `AUDIT`'s 7-day default is noted
+  as already inside both bounds. **This is the right way to record an inverted retention bound**, and I
+  would rather see the cost written out than a silent flip.
+- **D6's 30-day retention bound and fact-map no-PII rule — pass.** Closed enumerated per-`template_id`
+  schema, field-level refusal of anything derived from a person other than the recipient, machine-valued
+  payload, an explicit number, and **purge named as design** with the consumer-side obligation attached.
+- **D10's consent — passes, with the untracked-source disclosure intact and now correctly scoped.** All
+  three re-grounding sources are tracked (`git ls-files` confirms `crypto-layers.md`, `tenancy-data.md`,
+  `rating-and-reviews.md`, `content-moderation.md` are in the index) and the section now says in the text
+  that they are internal architecture documents, not compliance authority. `docs/architecture/mfa.md` and
+  `docs/architecture/signup-fields.md` are confirmed **untracked** (`git ls-files --error-unmatch` fails
+  for both), and no ruling rests on either — `signup-fields.md:147`'s clause is now cited alongside two
+  tracked restatements, and `mfa.md` survives only inside the correction note. **The disclosure is
+  accurate and complete.** Establishing internal consistency and consent-readiness is the right scope for
+  a design document.
+- **No bearer capability on a booking notice — passes.** `ADR-017` rejects email-link reset as
+  account-takeover-by-email, and the invitation carve-out is preserved against
+  `migrations/000025_tenant_identity.up.sql:117` and `ADR-025:69`.
+- **Rate limiting — passes.** A tenant-controlled volume charged to the existing `Counter` port with no
+  port widening, a named window with a TTL (so the bound is expressible through an un-widened `Incr`), a
+  numeric depth, and overflow as a counted terminal state rather than a silent drop.
+
+---
+
+#### Path to ACCEPT
+
+**Three of the four are one-clause changes; the fourth is a find-and-replace.** Specifically: (1) add the
+`public` schema and the anchor-routing columns to guard (d)'s FAIL condition — one clause, plus one line
+in its blindness check; (2) in D9's oracle subsection, either replace the closure claim with an honest
+accepted-residual sentence or make the tenant's suppression view a single unlabelled bucket — one
+sentence, or one label-set change; (3) name `decrypt-failed`'s visibility and make the split total — one
+clause; (4) `ADR-025:63` → `:75` (eight occurrences), `tenant.go:59-75` → `:89-108`,
+`service.go:128-130` → `:129-130` with the `decrypt` note corrected — three mechanical edits.
+
+**None of the four requires overturning a ruling's direction**, none touches the D3 invert-branch, and
+**I will return plain `ACCEPT` on the folded text once they are in.** For the avoidance of doubt, since
+this is the fourth review block: I am not asking for a re-derivation of anything in
+`## Response to review — round 2`, I am not asking for a second self-audit, and I am not reopening
+Phase B's key class — that ruling is mine now and I have ratified it on the evidence above.
+
+**AC8 is NOT satisfied by this block.** The architect's summary is right that AC8 needs *both* summoned
+reviewers at plain `ACCEPT`, and `security` has not returned one. **Per `docs/adr/README.md:12-13`, no
+reviewer may set `accepted`** — that is the user's act alone, and `reviewed` is earned only after every
+summoned reviewer has returned plain `ACCEPT`. **The ADR stays `draft`; this review does not flip the
+status line.**
+
+### backend-lead — round 3 — 2026-10-06 — CHANGES-REQUESTED
+
+- **Reviewer:** `backend-lead` (buildability against the live surface), third round. Not the author
+  (`- **Author:** architect`).
+- **Stamp:** `2026-10-06`, RFC 3339 local stamp in the session log for this round. All four
+  earlier blocks are **byte-untouched** — `backend-lead` rounds 1 and 2 and `security` rounds 1
+  and 2 — and the two `## Response to review` sections are byte-untouched. This block is
+  appended only.
+- **Verdict:** **`backend-lead: CHANGES-REQUESTED`** — **one** blocking item, **B2′**, plus four
+  non-blocking observations N1–N4. **This does not flip the status line**; the ADR stays `draft`.
+  Every round-2 item is **discharged**: B1′ accepted, F1 accepted, F4 accepted, F3 accepted, and
+  F2 accepted **in half** (the bus leg is right and I confirm it; the reconciler leg is
+  re-raised below). **AC9 stays unchecked** — it asks for an `ACCEPT`, and this is not one.
+
+I want to be explicit about what this round is, because rounds 1 and 2 each found real defects and
+the architect has now folded both and self-audited. **The fold is real.** I verified all three of
+the architect's own self-audit findings as genuinely fixed (§ self-audit below), and the key-class
+ruling I attacked in round 2 is correct on every leg I could test. **The blocking item below is
+not a rediscovered round-1/2 finding** — it is a consequence of the F2 fix itself, and it exists
+only *because* the fix was applied. It is the one place where "verify, don't rediscover" produced
+something new.
+
+#### Per-item discharge
+
+| Item | Discharge verdict | What I verified, independently |
+| --- | --- | --- |
+| **B1′** (Phase B key class) | **ACCEPTED IN FULL — and the ruling is right.** I withdraw nothing; there is nothing left to withdraw | Re-derived all four records: `email_encrypt.go:14-15` is exactly `emailEncryptMount = "pii"` / `emailEncryptKeyName = "pii-email"` (the `const (` opens at `:13`, so the two-line citation is exact); `:59-75` is `EncryptEmail` and its `data` map carries `{"plaintext": …}` **and nothing else** — no `context`, so no Transit AAD binding to a tenant; contrast `transit.go:200-208` and `kek.go:99`/`:136`, which do pass a `context`, both at the exact lines cited. `pii.go:81-83` and `b1.go:187-188` both say **L3** on the exact lines cited. `000026:45-46` reads "ciphertext = the **L3 `pii-email` payload** decrypted at the send call". `crypto-layers.md:26-27` is the L2/L3 layer table verbatim, and `:43-44`'s "purposes fixed and few (identity, storage, audit, booking" is the enumeration R11b cites. The three "unavailable, not unbuilt" artifacts are all verified absent: `rg 'EncryptWithDEK\|DecryptWithDEK\|EncryptData\|DecryptData' apps/core` → **no matches**; `kek.go:89`/`:126`/`:171` are `WrapDEKForPurpose`/`UnwrapDEKForPurpose`/`ReadTRK`, and the first two carry `"context": EncodeBase64([]byte(kid.String()))` at `:99` and `:136` exactly; `rg '\.Encrypt\(' --glob '!*_test.go' apps/core` → **no matches**, so `transit.go:314`'s tenant-TRK `Encrypt` is caller-less and is the wrong layer anyway (`crypto-layers.md:46-47`: per-purpose KEKs "wrap DEKs and **never wrap data directly**"); the sole sealed-address producer is `enrollment_bun.go:217` (`d.Encryptor.EncryptEmail(ctx, email)`), writing `public.users`. **The "column, not key" precedent distinction also holds**: `tenant_identity.go:166` reads "No code populates this table yet — model + table only" on the exact line, and `:173` is the `EncryptedEmail []byte` field |
+| **B1′ ownership** | **R11b → `security` is correct, and `database-lead` alone would have been wrong** | The split the architect drew is the only coherent one. `database-lead` genuinely can add the column and register the model — under L3 `pii-email` that *is* the whole job, and `:251` says so. What `database-lead` cannot own is the custody question, because the custody question is not a schema question: R11b's three artifacts are a new L2 **purpose** (an ADR/layer-doc change, `crypto-layers.md:44`), a **DEK data-encrypt helper** (a new `openbao` primitive that no owner currently has scope for), and a **new enrollment write path** (a `security` ceremony concern, since it changes what the enrollment ceremony writes). So: `database-lead` keeps the column (R11), `security` takes the key (R11b), and the architect is right that Phase B "does not wait on it and must not be re-scoped to include it". **I would not add `architect`**: no ADR-030 ruling rests on a KEK grammar (see the kid-grammar note below), so the layer-doc change R11b implies is a consequence of a future decision, not a decision this ADR makes |
+| **F1** (union not injective) | **ACCEPTED IN FULL — and `{from}` is the right fix, on the producer's own reasoning** | Full re-derivation below. 7/7 distinct with `{from}`; the single collision without it is the pair I named; `{from}` separates exactly that pair; `RefundID` is carried and `From` is the field that determines it |
+| **F2** (retention vs reconciliation) | **HALF ACCEPTED, HALF RE-RAISED AS B2′ (blocking)** | **Bus leg: accepted and correct** — I re-derived the clock argument independently and the inverted inequality is not merely tolerable, it is *sufficient*; see below. **Reconciler leg: rejected as specified** — the scope term rests on a property of `ADR-007`'s tier vocabulary that is **not established and is not the ADR's to establish**, and the natural implementation of the one tier that fails it **silently drops the reminder**. This is the blocking item |
+| **F3** (rate-limit bounds) | **ACCEPTED IN FULL — both bounds now stated, and the vocabulary is right** | `ADR-028:66-70` is the `CounterKey` struct, `:77-80` the `Window` struct with `Name string // "" = the sustained caller window` on `:78`, `:91` the `Incr` signature — so `CounterKey{Tenant: kid, Target: ""}` with `Window{Name: "", TTL: time.Minute}` is expressible through the un-widened port, exactly as `:795` states. `:99` independently confirms `""` is the named default and **not** a wildcard, which is the half a builder could get wrong. **A single shared window across all actions is correct, and ADR-028's counter-dimension ruling does not require per-action dimensions**: `Target` is defined as the provider id (`:64-65`), and a non-empty `Target` selects the **L2 caller×target** bucket — the bucket that exists to model *provider* load, not tenant-configured notice volume. Charging notice fan-out to the caller tier is the faithful reading. Burst windows are likewise not required: ADR-028 has two because a sustained rate and an instantaneous burst are different failure modes, and rule 4 already governs the retry leg. One cosmetic note, N3 |
+| **F4** (two locators) | **ACCEPTED — both now `:756-760`, and that range is exactly right** | Re-resolved: `:756` is `} else if len(cipher) == 0 {`, `:757-759` is the comment block, `:760` is the `fmt.Fprintf` naming `inv.ID`. So `:756-760` is the tightest correct range for the claim, at **both** sites (D3 rule 4 and D5's `ciphertext-null` row). This is the first locator of mine that survived a fold intact, and it is worth saying so |
+
+#### F1 — my injectivity re-derivation, done from the producers rather than from the ADR
+
+I enumerated the emissions from the code, not from the table, then compared. `rg -n "BookingEvent\{" apps/core --glob '!*_test.go'` returns **exactly six** construction sites, and `rg -n "providerAction\{"` returns **exactly two** values — so the six-sites/seven-events claim is structurally true, not an assertion: `service.go:848` is one site reached by two action values.
+
+| # | Site (verified) | `From` | `To` | `Reason` | `Refunded`/`RefundID` |
+| --- | --- | --- | --- | --- | --- |
+| 1 | [saga.go](/apps/core/internal/booking/saga.go) `:488-501` | `StatusHeld` `:493` | `EXPIRED` `:494` | `hold-expiry` `:496` | `out.Refunded`/`out.RefundID` `:498-499` |
+| 2 | [saga.go](/apps/core/internal/booking/saga.go) `:1130-1142` | `StatusPending` `:1135` | `EXPIRED` `:1136` | `pending-expiry` `:1138` | deliberately false `:1140` |
+| 3 | [saga.go](/apps/core/internal/booking/saga.go) `:1301-1312` | `StatusPending` `:1306` | `CANCELLED` `:1307` | `slot-lost` `:1309` | none carried |
+| 4 | [cancel.go](/apps/core/internal/booking/cancel.go) `:203-217` | `action.from` `:208` | `CANCELLED` `:209` | `ReasonCancelByConsumer` `:211` | stays false/empty `:213-215` |
+| 5 | [cancel.go](/apps/core/internal/booking/cancel.go) `:285-298` | `action.from` `:290` | `CANCELLED` `:291` | `ReasonConsumerCancel` `:293` | `out.Refund.Refunded`/`RefundID` `:295-296` |
+| 6a | [service.go](/apps/core/internal/booking/service.go) `:848-861` (`confirmAction` `:703-708`) | `StatusHeld` | `CONFIRMED` | `provider-approved` | `out.Refund.*` `:858-859` |
+| 6b | [service.go](/apps/core/internal/booking/service.go) `:848-861` (`rejectAction` `:709-715`) | `StatusHeld` | `RELEASED` | `provider-rejected` | `out.Refund.*` `:858-859` |
+
+**With `{from}` — 7/7 distinct**, as claimed. Every row's string is unique: rows 1/2 differ in arm, `{from}`, *and* `{reason}`; rows 3/4 share `cancelled:PENDING` and are separated by `{reason}` (`slot-lost` vs `consumer-cancelled`); rows 4/5 share **both** arm and `{reason}` and are separated **only** by `{from}` (`PENDING` vs `HELD`); rows 6a/6b differ in arm. **Without `{from}` — 6/7**, and the single collision is rows 4 and 5, which is exactly the pair I named: `cancelFromPending` (`cancel.go:81`, `refunds: false`) and `cancelFromHeld` (`cancel.go:83`, `refunds: true`), both carrying `ReasonConsumerCancel` because `settlement.go:82` is `ReasonCancelByConsumer = ReasonConsumerCancel` and `settlement.go:62` is `ReasonConsumerCancel = "consumer-cancelled"` — both exact.
+
+**On `RefundID` specifically, since I flagged it as the distinguishing fact.** It is carried, on both sites — `cancel.go:295-296` and `saga.go:498-499` — and it is in D7's bus field list and D6's fact map. But `RefundID` is *not* in `TriggerRef`, and it **does not need to be**, and this is the part worth stating because it is the reasoning the fix rests on: the producer itself documents that the money effect is a function of the **origin state**, not of the reason code — [settlement.go](/apps/core/internal/booking/settlement.go) `:60-61`: "The money effect depends on the **ORIGIN state, not on this code**: out of `PENDING` there is nothing to refund, out of `HELD` there is a full one." So `{from}` is a *lossless* discriminator for `RefundID` on this pair by the producer's own contract, and putting a mutable payment identifier into a durable dedup key would have been the worse design. The architect quoted `:58-60`; the quoted sentence is on `:60-61` — see N2. I also checked the case that would break the equivalence: `cancelFromHeld` reads `out.Refund.Refunded`, which *could* be false if the payment port did not settle. That does not collide, because the key is `From=HELD`, and no other emission has `HELD → CANCELLED`.
+
+**One more property I verified because the fix's value depends on it:** `{from}` costs no new field. `From` is already on `BookingEvent` (`cancel.go:208`, `:290`; `saga.go:493`, `:1135`, `:1306`; `service.go:853`) and is already named in D7's bus field list. **F1 is fully discharged.**
+
+#### F2 — the retention/reconciliation ruling, and the one place it is wrong
+
+**(b) The inverted `MaxAge` is right, and I re-derived the clock argument rather than accepting it.** The question is whether a message the stream can still redeliver always finds its dedup row. Two clocks: stream retention runs from **publish**; the purge clock runs from **terminal attempt state**, which cannot begin before the first delivery attempt, which cannot precede publish. So
+
+> last possible redelivery ≤ `publish + MaxAge`
+> purge instant ≥ `publish + (first-delivery + retry horizon) + 30d`
+
+`MaxAge ≤ 30d` is therefore **sufficient**, and conservatively so — the terminal-state clock starts strictly later than the publish clock, so the bound holds with margin and does not even depend on the retry horizon being inside it. The first revision's `MaxAge > 30d` was indeed the wrong direction: it guarantees a redeliverable message **outlives** its own dedup row, which is the duplicate-mail case. **`:552`'s `retry horizon < MaxAge ≤ purge bound` and `:560`'s stated cost (a saga-triggered notice lost to a long outage is operator-replay-only, within the same 30-day window) are correct and correctly priced.** This half of F2 is discharged.
+
+**(c) Is there a re-derivation window for offset tiers? No.** A reminder dispatched at `slot_start − 24h` reaches terminal immediately and purges 30 days later, by which point `slot_start` is ~29 days past and the scope term excludes it. Confirmed arithmetically; the disjointness argument is sound **for tiers that are offsets from `slot_start`**.
+
+**(a) Is every tier a pre-booking lead? No — and this is the blocking item.** `ADR-007:721-737` is the tier source, and I re-read it rather than trusting the summary. Three of the four tiers are offsets and are provably pre-booking: `24h`, `1h`, `15min`. **`morning_of` is not an offset.** It is a *calendar-day* anchor: `ADR-007:727` gives the value shape `{"24h": true, "1h": true, "15min": true, "morning_of": true}`, `:730-734` uses it exactly that way, and `:709` gives its intent — "same-day **morning** reminder". Its firing instant is a wall-clock time on the booking's local date, **and it is defined nowhere in this repository.** `rg -i "morning" docs/adr/ADR-007-booking-scheduling-engine.md` returns the tier names and that one rationale line — no instant, no offset, no rule. ADR-007's own §3.5, the only place that ever spelled a reminder schedule out, uses offsets exclusively: `:297` `scheduleReminders(ctx, booking) // 24h before + 1h before` and `:410` `reminder_type = "24h" | "1h"`.
+
+So the load-bearing claim at `:370` — "Every tier in `ADR-007:721-737` is a **pre-booking lead** … so a booking whose `slot_start` has passed can never be due for any tier", offered as the proof that "the purge bound and the query horizon therefore cannot overlap" — is established for three tiers and **assumed** for the fourth. And the fourth is precisely the one whose definition is not this ADR's: R9 hands the tier vocabulary to `product` as DRI and calls `ADR-007` §8.4's table "a proposal, not a decision", and `rg -n 'reminder_tiers' --glob '*.go' apps/core` returns only `bookingconfig/allowlist.go:38` (the writable set), `bookingconfig/config.go:63` (a comment), and two fixtures — **nothing reads the value.**
+
+**The failure mode, stated exactly, because it is worse than a lost message.** Take a booking whose `slot_start` is **07:30 local** — reachable, since `min_booking_notice_minutes` defaults to `60` (`ADR-007:747`, `:706`), so it is bookable from 06:30 the same day. Under the only reading its name supports, `morning_of` fires at, say, 08:00 local that morning — **after** `slot_start`. D4's predicate now requires `slot_start >= now()`, so at 08:05 the reconciler evaluates the scope term as **false** and never derives the reminder. It is not late. It is **never sent**, and:
+
+- it is **silent** — `notification_reconcile_gap_total` "fires when the query finds work" (`:629`), and this booking is not work the query can see; it is out of scope by construction, so the one signal D9 names as the guarantee's evidence reports a healthy system;
+- it contradicts D4's headline guarantee in the ADR's own words (`:374`): a lost timer, a purged message, a crashed worker, and a skipped schedule "all degrade to **late**, never to **absent**". Under the folded predicate one tier is **absent**;
+- it is the class D9 exists to eliminate ("a notice nobody knows was lost is a defect of the subsystem, not an operational surprise", `:621`).
+
+And it is invisible to review in the way that matters: the ADR presents `morning_of` in a list of four numeric-looking offsets, so a reader — and a builder — has every reason to read it as one.
+
+**Required (one clause, and it is the same shape as the rest of F2's fix).** Do not assert the property; **require** it, on the vocabulary that is already assigned an owner. Something to this effect, in D4 next to the disjointness argument and mirrored in R9's owner table:
+
+> Every tier's due window MUST close **strictly before** `slot_start`. A day-anchored tier is `min(<its wall-clock fire time on the booking's local date>, slot_start − 1)`; a tier whose window would open at or after `slot_start` is not schedulable and is refused by the reconciler rather than silently dropped.
+
+With that, the disjointness argument becomes true **by construction** instead of by assumption, the scope term is sound for every tier including future ones, and the reconciler has a stated rule for a tier that cannot fire pre-booking. The alternative fix is also one clause and equally sound: scope the predicate on **the tier's own due window** rather than on `slot_start`, and state that a tier whose window has not closed is not due. Either discharges it; what cannot stand is a proof step that asserts an undecided value is a fact.
+
+#### The two security-owned guards — are they things a Go developer can actually write?
+
+**Yes, both — and I checked for the repo idiom rather than assuming it, because `security`'s argument was that this is trivial in this repo's shape.**
+
+**Guard (b), via `notify.Recipient`.** `security`'s round-2 finding was correct and the fold resolves it: with the recipient crossing as a **named type with unexported fields and no `String()`**, the guard stops being a predicate over `string` and becomes a **type-identity allowlist**, which is [anchor_test.go](/apps/core/internal/models/anchor_test.go) `:37-43` verbatim — compare type identities against an allowlist, not names against a list. The blindness check is now satisfiable for the reason `security` predicted: a synthetic type carrying a `string` where a `notify.Recipient` belongs is detectable **by type**, and a permitted non-address `string` is not flagged, because the guard enumerates the **declared port interfaces** and inspects the recipient **position** rather than every `string` in the signature. One precision note for `security`, non-blocking: the guard must be stated as enumerating *declared port interfaces plus the exported surface of `internal/notify`*, or a widened helper that is not on a declared interface slips past it. The rule is normative and checkable either way; this is a sentence, not a re-ruling.
+
+**Guard (d), the anchor-read prohibition.** Also implementable, and **better supported than `security` claimed** — I expected a gap here and did not find one. The three sources the guard must cover are each mechanically enumerable in idioms this repo already uses:
+
+- **SQL string literals and imports** → an AST walk. Precedent exists twice, and I had assumed it did not: [availability/counter_test.go](/apps/core/internal/availability/counter_test.go) `:5,138-139` does `parser.ParseFile(fset, "counter.go", nil, parser.ImportsOnly)` (an import-discipline AST scan), and [cache/contract_test.go](/apps/core/internal/cache/contract_test.go) `:4-5,76-81` does `ast.Inspect(f, …)` over a package's files. Guard (d)'s "SQL string literal" and "import" sources are the second of those, generalised.
+- **The `models.User` anchor type** → `reflect` over `TenantModels()`, which is [models_test.go](/apps/core/internal/models/models_test.go) `:68-80` exactly (`TestTenantTableHasNoTenantIDColumn`, `hasFieldNamed`).
+- **The blindness check** → [anchor_test.go](/apps/core/internal/models/anchor_test.go) `:128-143` `TestAnchorGuardFlagsAccretion`, which asserts the checker **must** flag a scratch shape and fails if it does not. Guard (d)'s synthetic-anchor-reference check is the same three lines with a different fixture.
+
+So the correction I owe `security` is the reverse of the one I expected: **two of guard (d)'s three sources need an AST walk rather than a `reflect` scan**, so it is not literally the repo's existing idiom — but the idiom it needs is present in two files, so the argument that "a guard that is easy to write and omitted is worse than one that is hard to write and demanded" holds with more force than `security` claimed. **Both guards are buildable as specified.**
+
+#### Re-verification of my round-2 confirmations, after the fold
+
+All five still hold. I did not take any of them from the fold's disposition table.
+
+- **Phase A is real work, not a shell Phase B rewrites.** Re-checked by section rather than by assertion. D1's three `recipient` mentions are the **anchor**, not resolution: `:80` "recipient-addressed" (the domain-model adjective), `:85` `(tenant, recipient-anchor, channel, template_id, fact-map)`, and `:143` the *rejected* alternative "key the intent on the recipient's email address". D5's four are the `SUPPRESSED` vocabulary (`:418`, `:434-435`, `:439`). D6's two are the handle-hygiene rule and the no-PII field rule; D7's is "**never** across: a recipient address"; D8's is the R4 collision paragraph; D9's is the counter split. **Not one of D1, D5, D6, D7, D8, D9 resolves a recipient.** Resolution appears in D3 alone. Phase A remains the majority of the build.
+- **`cmd/notify-relay` has a saga to consume, structurally.** Verified again at [saga.go](/apps/core/internal/booking/saga.go) `:1189-1199`: `emit` calls `s.events.EmitBookingEvent(ctx, ev)` **inline**, alerts `event-sink-unavailable` at `:1191` / `event-sink-failed` at `:1195` on the two failure paths, and returns `(emitted, pending)`. So `notify-relay` is to be that port's first implementation and consumes the saga's own emissions — **no deployed Temporal worker is required**, which is what makes D7's separate binary viable at all.
+- **The meta-fact still holds after the fold.** `rg -n "worker\.New|RegisterWorkflow|RegisterActivity" apps/core` returns **exactly four** hits — `workflow.go:76,77,78` (a doc comment) and `timer_test.go:113,117` — and `wc -l apps/core/cmd/core/serve.go` → **12**.
+- **The single-interface / two-failure-contracts answer is unchanged and still right.** `:445` keeps the port uniform ("every attempt is recorded") and makes the invitation path's best-effort posture an explicit **call-site** carve-out, forbidding the port from acquiring a mode. The landed carve-out is real: `journey/service.go:767-768` calls `s.mailer().Send(...)` and swallows the error into a stderr `Fprintf`. `TKT-099:52`'s four-positional-string rejection is still not violated — I re-read `TKT-099:52` and it rejects `inviteURL` ("bakes invite semantics into a generic seam"), which is not what the widening adds.
+- **N2 is *substantively* exact and its locator is one line off — see N2 below.** The quoted invariant at `:267-268` reproduces `journey/service.go:129-130` word for word, and the word *decrypt* is present, as claimed.
+
+#### The architect's self-audit — all three findings verified as genuinely fixed
+
+I checked each against source rather than against the disposition table, because a self-audit finds what its author looked for.
+
+1. **The incomplete D5 reason-code table — FIXED.** Ten canonical slugs at `:426-437`, and the three codes that were missing are all present with a class, a bound, and a recoverability column: `backpressure-exhausted` at `:431` (`TERMINAL` + alert, "Under Phase A the ceiling is unreachable"), `consent-withdrawn` at `:436`, `kill-switch-off` at `:437`. The prose/slug mismatch is gone too — D9's operator-only terminal list at `:642` names exactly `cross-tenant`, `template-unknown`, `ciphertext-null`, `backpressure-exhausted`, which is precisely the table's four `TERMINAL` rows; D9's `suppressed_total` split at `:646` names exactly the table's four `SUPPRESSED` rows. The `recipient-absent` vs `recipient-unresolvable` distinction is stated at `:439` and a builder can choose between them. **Verified fixed.**
+2. **The one-winner locator — FIXED, and the correction is right.** [bun_store.go](/apps/core/internal/booking/bun_store.go) `:199-206` is `updateStatusQuery` — a conditional `UPDATE bookings SET … WHERE id = ? AND status = ? RETURNING id, status`, whose own comment at `:188-189` reads "`WHERE status = ?` is what makes a double-apply impossible without a lock: the loser of any race matches zero rows". The superseded locator really is a different thing: [saga.go](/apps/core/internal/booking/saga.go) `:1176-1182` is `expirySkip`, whose body is `s.store.Get(ctx, …)` at `:1172` and a comparison `rec.Status == out.To` at `:1177` — a **read-back** on the expiry path only, which does not cover `cancel`. Both the new locator and the reasoning for it are correct, and my round-2 severity argument survives on a stronger footing (a write-side guard beats a read-side one).
+3. **The stale sweep count — FIXED.** `:1063-1068` now reports two populations instead of one: architect's prose **304** locator occurrences / **175** distinct pairs / **0** out of range / 2 untracked; whole file **579** / **250** / **0** / 2. The counts match what was reported to me, and restating a self-measurement as two populations — with the reason they differ — is the right treatment of a measurement that can go stale.
+
+**The out-of-scope `kid`-grammar rot: real, correctly scoped, and it touches no ADR-030 ruling.** Verified both sides: `crypto-layers.md:48` gives the L2 KEK grammar as `tenant/{tid}/kek/{purpose}/v{n}`, while [kid.go](/apps/core/internal/openbao/kid.go) `:44` gives it as `tenant/{tid}/kek/v{n}` — the purpose is carried in the Transit key *name* instead (`kek.go:13-15`, `PerPurposeKeyName` → `<slug>-<purpose>`). That is a genuine inconsistency between an architecture doc and code. **It affects no ADR-030 ruling**, and I checked rather than assumed: ADR-030 names no KEK grammar, R11b's three missing artifacts are a *purpose*, a *helper*, and a *write path* — none of which is a `kid` string — and D3's boundary argument turns on AAD binding, not on path shape. The architect was right to record it rather than fix it under a review round's cover, and right that it belongs to whoever owns those two files. **It does, however, become R11b's problem the moment R11b is actioned**, because the first of R11b's three artifacts is a new L2 purpose and a new purpose is exactly what the two grammars disagree about. Worth carrying into R11b's text; not blocking.
+
+#### Non-blocking observations
+
+**N1 — D9's differencing defence is complete on one counter and re-opened on the other, in the same row.** This is `security`'s round-2 item 7, and the fold genuinely fixed the counter it named: `attempt_total`'s tenant-visible `outcome` is now the closed set `{DELIVERED, FAILED, OTHER-SUPPRESSED}` (`:660`), which is a shape and not a sentence, and the reasoning for preferring a shape is right. But `:642` leaves `notification_failure_total{channel, reason}` **tenant-visible over the aggregate `{transient, suppressed}`**, while `:646` exposes only `{consent-withdrawn, kill-switch-off}` of `suppressed_total`'s four slugs. So
+
+```
+failure_total{reason=suppressed}              // all four SUPPRESSED classes
+  − suppressed_total{consent-withdrawn}         // tenant-visible
+  − suppressed_total{kill-switch-off}           // tenant-visible
+= a count of {recipient-absent, recipient-unresolvable}
+```
+
+which is the same arithmetic `:650-658` identifies, relocated from `attempt_total` to `failure_total`, and it violates `:662`'s own rule ("**and so does a set of labels whose linear combination answers it**"). It is the weaker leak class the ADR already characterises — an aggregate, not a per-subject oracle — so it is not blocking. The same row also leaves **`decrypt-failed`'s tenant-visible mapping unassigned**: it is retryable, so it belongs to neither `{transient}` nor `{suppressed}`, and the row does not say where it lands. One clause fixes both: state that the tenant-visible aggregate carries **no** `SUPPRESSED` slugs at all (or fold `SUPPRESSED` out of `failure_total`'s tenant view), and say which tenant-visible bucket `decrypt-failed` rolls into. Route to `security`, which owns the D9 oracle ruling.
+
+**N2 — two locator slips in text the fold touched, and the first of them is mine.** The invariant quote at `:265` cites `journey/service.go:128-130` and says "the word *decrypt* is on `:128`". **`journey/service.go:128` is a blank line**; the quoted comment is `:129-130` and the word is on `:129`. The correct range is `:129-130`. **This one originates in my own round-2 block**, which asserted "`:128` … verbatim, independently" and was wrong by one — my error, inherited by the fold, and recorded here rather than left standing, because it is the one citation two reviewers called *verbatim confirmed*. My round-2 block is byte-untouched per the append-only rule and is not corrected in place. The second is `settlement.go:58-60`, cited at `:110` for a sentence that is on **`:60-61`**; `:58-60` is in range and contains the start of it. Same class as F4, same fold round, both cosmetic — but the ADR's own `:917`-class sweep is scoped to *in-range*, which is weaker than *the cited line says what the claim says*, and I have now made that point three times.
+
+**N3 — rule 5's arithmetic is loose, and the rule is otherwise right.** `:798` reasons that 10,000 "must be an order of magnitude above a minute of dispatch at rule 2's ceiling (20 × 60 = 1,200)". 10,000 / 1,200 ≈ **8.3×**, which is roughly but not an order of magnitude — the backlog reaches its ceiling in about 83 minutes at the ceiling rate, not 10. **The finding F3 raised was that the bound was asserted rather than stated, and it is now stated, with its reasoning and the "may be tuned, its existence may not" rule.** Only the adjective is off; no builder is left inventing anything.
+
+**N4 — one completeness note, not a defect.** D6 part 3 bounds Intent and attempt retention at 30 days and says "both are then purged", but names no purge mechanism or owner, while D7's `MaxAge` soundness argument depends on the purge actually happening. A late purge is in the **safe** direction (the dedup row outliving its bound still dedups), so this cannot produce a duplicate mail; an absent purge would violate the stated bound, not the invariant. One clause naming the purge's owner alongside R14/R15 would close it. The bound itself — which was the finding — is stated.
+
+#### Standing determination for `TKT-144` / `TKT-151`: **both SURVIVE — confirmed, not revised**
+
+**Unchanged from round 2, and the fold re-cut neither.** `TKT-144` **SURVIVES IN SUBSTANCE — RE-CUT REQUIRED**; `TKT-151` **SURVIVES IN SUBSTANCE — RE-CUT REQUIRED, and currently UNBUILDABLE from ADR-030 alone.** Neither is superseded. The reasoning is identical after the fold and I re-checked why Phase A does not re-cut them *again*: Phase A ships no mail to any enrolled subject, so it discharges **none** of either ticket's ACs — it builds the machinery they wait on. `TKT-151`'s condition is if anything sharper now, since D5/R12 confirm no transport exists and D3 rule 2 has fixed the port shape its ACs are written against; `:806`'s observation that its `:44` AC is **already trivially true today** and stays trivially true after the build, because adopting a transport creates the *first* SMTP site, is exact — I re-verified `rg '"net/smtp"'` returns no matches. The handoff rows at `:805`/`:806` are accurate as written, including their attribution ("it is the owner's determination rather than this ADR's"), which is correct and is mine to own, not the ADR's.
+
+**Re-verified for the third time, as required:** `git status --porcelain` on `docs/tickets/TKT-144-booking-notification-channel.md` and `docs/tickets/TKT-151-notification-transport-build.md` → **empty**; `git diff --stat` on both → **empty**. Neither ticket was edited by this slice. No Go source, no migration, no `docs/architecture/` file, and no status line was modified by this review.
+
+#### AC9 — **not satisfied**
+
+AC9's pass bar is a recorded `backend-lead:` verdict carrying `ACCEPT`. This verdict is `CHANGES-REQUESTED`, so **AC9 remains unchecked**, and with it AC10. The path to a clean verdict is **one clause**: state the tier-due requirement on `morning_of` (and on the vocabulary generally) so that D4's disjointness argument is true by construction. Everything else I raised in three rounds is now folded. I am recording explicitly that I looked for a blocking defect beyond this one and did not find one — I checked the D1–D11 rulings adversarially for implementability and the only place a builder must invent something without a stated rule is the tier-due predicate.
+
+#### Evidence run (read-only)
+
+`email_encrypt.go:14-15,21-23,59-75` · `kek.go:15,89,99,126,136,171` · `transit.go:200-208,314` · `kid.go:44,45,207` ·
+`authz/pii.go:81-83` · `cmd/admin/b1.go:187-188` · `migrations/000026:45-47` · `migrations/000025:41-44,77-83,117,121` ·
+`authz/enrollment_bun.go:217` · `models/{tenant_identity.go:166,173,public.go:57-74,tenant.go:244-249,399-407,anchor_test.go:33-48,105-145,models_test.go:60-80}` ·
+`booking/{settlement.go:58-62,80-86,cancel.go:70-84,203-217,285-298,saga.go:70-92,488-501,1130-1158,1170-1200,1298-1315,bun_store.go:185-215,service.go:588-625,700-720,845-865}` ·
+`journey/service.go:120-160,750-775` · `audit/relay/stream.go:10-40` · `db/doc.go:18-33` ·
+`bookingconfig/allowlist.go:36-40` · `availability/counter_test.go:5,138-139` · `cache/contract_test.go:4-5,76-81` ·
+`crypto-layers.md:20-50` · `ADR-007:{297,410,700-760}` · `ADR-028:{55-100}` · `TKT-099:{51,52}` · `TKT-229:279-298` (AC9's bar).
+**Every citation above was re-resolved in this pass — 21 files, 70+ `path:line` pairs. Findings: 2 locators off (N2), 1 blocking defect (B2′), 3 non-blocking observations (N1, N3, N4), 0 out-of-range citations, and 0 citations whose claim the cited line does not carry beyond N2.**
