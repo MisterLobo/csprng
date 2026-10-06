@@ -111,7 +111,7 @@ What Phases 1/3/4 may build now (under the interim-build rule only): Core mint/v
 
 What is forbidden: production verifier stores or production key material before §§1/2/5 ratify; production value pins (lifetimes, KDF params, thresholds, cadences); any public Signal surface; Core PAKE, or Signal persistent verifier storage (Core verifier storage proceeds only under the §0 A-narrow gates); password strings server-side; `tenant_id`-column auth tables; any ceremony exporting recoverable credential secrets (migration backdoor); claiming §1 compliance for single-secret HS256; treating status edits as acceptance gates.
 
-Gate note: this ADR is `draft` — per the index lifecycle, implementation tickets may start only when it is `accepted`. TKT-070 is already `in-progress`, so its interim builds proceed SOLELY under the interim-build rule (non-production stores, ephemeral values, fail-closed defaults); production wiring waits for `accepted`. If this ADR is still `draft` at the 2026-10-12 review expiry, the reviewers either extend with recorded reasoning or narrow the OPEN items — values do not leak into production by silence.
+Gate note: this ADR is `accepted` (2026-09-12). The OPEN items above carry named evidence artefacts and a 2026-10-12 review expiry. If the evidence does not land by the expiry, the reviewers either extend with recorded reasoning or narrow the OPEN items — values do not leak into production by silence.
 
 ## References
 
