@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P4
 - **Tags:** crypto, frontend, security
-- **Status:** draft
+- **Status:** in-progress
 - **Responsible agent:** frontend-dev
 - **Agents (lifecycle):** project-manager (author/cutter); frontend-dev (implementer, pending); frontend-testing (testing, pending); security (QA/acceptor for the pinned vectors, pending); devops-qa (doc-integrity, pending); frontend-lead (closer, pending)
 - **Per-phase owners:** client-side crypto (HKDF derivation, AES-256-GCM wrap, the named-refusal unblock) → frontend-dev, matching TKT-125's own per-phase header, which routes client-side keygen/wrap/KDF/WASM to frontend-dev. The provider privkey wrap pin is ACCEPTED (parent decision log 2026-10-07 row, line 254), so this slice consumes a landed pin — it does not propose one. QA → security (the vector acceptor may never be the author) + devops-qa; close → frontend-lead
