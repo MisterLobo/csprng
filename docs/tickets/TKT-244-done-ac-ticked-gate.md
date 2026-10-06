@@ -140,6 +140,7 @@ Implementer run 2026-10-07 (owner devops-qa, implementer pass — QA gate and le
 | ---- | ----- | ------------- | ------------- |
 | 2026-10-07 | project-manager | cut: scope, ACs and baseline measured | Filed 2026-10-07 with the live corpus measured (151 `done`, 9 offenders, 59 unticked boxes). QA gate and lead close-out owed. |
 | 2026-10-07 | devops-qa | implementer pass: gate script, TEMPLATE block, pre-commit wiring, README entry | AC1-AC14 implementer-green with evidence in Verification above; self-test 12/12, live corpus exit 0 with 9 pinned, pin non-vacuity proven on the real corpus both ways. QA gate plus lead close-out owed; `Status` set to `qa` for the verifiers. |
+| 2026-10-07 | devops-qa | landing commit | `d1c59b3` `feat(scripts): add done-ticket AC gate TKT-244` — 6 files, 1112 insertions: `scripts/gate-done-ac-ticked.mjs`, `scripts/README.md`, `.husky/pre-commit`, `docs/tickets/TEMPLATE.md`, `docs/tickets/README.md`, `docs/tickets/TKT-244-done-ac-ticked-gate.md`. Committed via the repo's `Gate-Override` waiver (one logical change spanning `scripts/` · `.husky/` · `docs/`), reason greppable with `git log --grep=Gate-Override`. |
 
 ## Risks / open questions
 
