@@ -33,11 +33,11 @@
  *   ticket's decision log.
  *
  * **NOT in this file, deliberately:**
- * - The provider long-term PRIVKEY is generated and its pubkey derived, but
- *   the privkey is NOT wrapped: registry row 7 is accepted POSTURE only and
- *   its derivation label and `{purpose}` token are both UNPINNED
- *   (ADR-026:427). {@link wrapProviderLongTermPrivkey} is a named refusal,
- *   not a stub that invents a label.
+ * - The provider long-term PRIVKEY is generated and its pubkey derived, and
+ *   the privkey IS wrapped under the derived provider KEK (registry row 7,
+ *   TKT-125d — parent decision log line 254, ACCEPTED). The wrap is
+ *   implemented in {@link wrapProviderLongTermPrivkey} and delegates to
+ *   `provider-kek.ts` for the derivation and AEAD.
  * - `ciphertext_lt` is never produced here (its own-data key is row 8, also
  *   unpinned) and never dropped: it is carried through the flow untouched as
  *   the recovery copy TKT-146 R1 protects.
@@ -59,6 +59,7 @@ import {
   freshNonce12,
   utf8Bytes,
 } from './ceremony';
+import { deriveProviderKek, wrapProviderPrivkey } from './provider-kek';
 
 /**
  * AEAD + handoff identifiers. `AES-256-GCM` is the ADR-026:210 final and the
@@ -215,42 +216,34 @@ export function freshDhSalt(backend: CryptoBackend): Uint8Array {
 }
 
 /* ------------------------------------------------------------------ */
-/* 2. Provider long-term privkey WRAP — named refusal, not a stub       */
+/* 2. Provider long-term privkey WRAP — registry row 7 (TKT-125d)       */
 /* ------------------------------------------------------------------ */
 
 /**
- * Registry row 7 (ADR-026:427) is accepted POSTURE only: the wrapping KEK's
- * derivation label is UNPINNED and the `{purpose}` token is UNPINNED. Wrapping
- * the provider privkey therefore needs a pin that does not exist.
+ * Wrap the provider long-term privkey under the derived provider KEK
+ * (registry row 7, TKT-125d — parent decision log line 254, ACCEPTED).
  *
- * This throws a named refusal instead of inventing a label. Inventing one
- * would produce a blob that no future pin can match, and — worse — a label
- * that a future implementer could mistake for a pinned value.
+ * The provider KEK is derived via `HKDF-SHA256(IKM = CRK, salt = kekSalt,
+ * info = LP("csprng-provider-kek-v1") || LP(tenant) || LP(sub), L=32)` and
+ * the privkey is wrapped via `AES-256-GCM` with a fresh 96-bit CSPRNG nonce
+ * and the pinned AAD. The `kekSalt` is a 32 B CSPRNG per provider (drawn
+ * by {@link freshKekSalt}), and the nonce is returned as a first-class value.
+ *
+ * The `crk` is the client root key (32 B, in-memory only). The `kekSalt` is
+ * non-secret and is stored in `tenant_{id}.providers.kek_salt` (TKT-141
+ * follow-on). The returned nonce is stored in
+ * `tenant_{id}.providers.wrapped_privkey_nonce` (same TKT-141 follow-on).
  */
 export function wrapProviderLongTermPrivkey(
-  _privkey: Uint8Array,
-  _wrapKid: string,
-): never {
-  throw new BookingUnpinnedError(
-    'BOOKING_PROVIDER_PRIVKEY_WRAP_UNPINNED',
-    'ADR-026 registry row 7 (posture accepted; derivation label + {purpose} token UNPINNED)',
-    'docs/adr/ADR-026-recording-key-hierarchy.md:427',
-    'provider-privkey wrap needs a pinned derivation label and {purpose} token',
-  );
-}
-
-/** A construction whose pin does not exist yet — never an invented value. */
-export class BookingUnpinnedError extends Error {
-  readonly code: string;
-  readonly owner: string;
-  readonly via: string;
-  constructor(code: string, owner: string, via: string, detail: string) {
-    super(`booking: blocked (${code}) — ${detail}`);
-    this.name = 'BookingUnpinnedError';
-    this.code = code;
-    this.owner = owner;
-    this.via = via;
-  }
+  backend: CryptoBackend,
+  crk: Uint8Array,
+  kekSalt: Uint8Array,
+  privkey: Uint8Array,
+  tenantId: string,
+  sub: string,
+): { ct: Uint8Array; nonce: Uint8Array; wrapKid: string } {
+  const providerKek = deriveProviderKek(backend, crk, kekSalt, tenantId, sub);
+  return wrapProviderPrivkey(backend, providerKek, privkey, tenantId, sub);
 }
 
 /* ------------------------------------------------------------------ */

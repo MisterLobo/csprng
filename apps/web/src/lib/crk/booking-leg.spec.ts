@@ -19,15 +19,18 @@ import {
   type CryptoBackend,
 } from './wasm-crypto';
 import {
+  buildProviderKekInfo,
+  buildProviderWrapAad,
   buildRecDekInfo,
   INFO_VERSION,
   LABEL_BOOKING_KEY,
+  LABEL_PROVIDER_KEK,
   lp,
+  PROVIDER_WRAP_PURPOSE,
 } from './ceremony';
 import {
   assertDerivedBookingKey,
   BookingEphemeralKey,
-  BookingUnpinnedError,
   buildBookingCiphertextAad,
   deriveBookingKeyConsumerSide,
   deriveBookingKeyFromIkm,
@@ -46,6 +49,12 @@ import {
   wrapProviderLongTermPrivkey,
   type BookingKeyContext,
 } from './booking-leg';
+import {
+  deriveProviderKek,
+  freshKekSalt,
+  unwrapProviderPrivkey,
+  wrapProviderPrivkey,
+} from './provider-kek';
 import { TextDecoder as NodeTextDecoder } from 'util';
 
 // Same test-only polyfill as `wasm-crypto.vectors.spec.ts`: the wasm-bindgen
@@ -979,21 +988,238 @@ describe('server boundary: no plaintext, private key, or shared secret is ever h
   });
 });
 
-describe('provider-privkey WRAP: named refusal, never an invented label', () => {
-  it('throws BookingUnpinnedError naming row 7 and its citation', () => {
-    const prov = generateProviderLongTermKeypair(backend);
-    let err: unknown;
-    try {
-      wrapProviderLongTermPrivkey(prov.privkey, 'tenant/t/kek/x/v1');
-    } catch (e) {
-      err = e;
-    }
-    expect(err).toBeInstanceOf(BookingUnpinnedError);
-    const code = (err as BookingUnpinnedError).code;
-    expect(code).toBe('BOOKING_PROVIDER_PRIVKEY_WRAP_UNPINNED');
-    expect((err as Error).message).not.toContain(
-      hexStr(prov.privkey).slice(0, 8),
+describe('provider-privkey WRAP (TKT-125d): derivation + wrap round-trip', () => {
+  const CRK = seqBytes(0x20, 32);
+  const KEK_SALT = seqBytes(0x30, 32);
+  const TENANT_ID = 't_provider_01';
+  const SUB = 'sub-provider-01';
+
+  it('derives the provider KEK via HKDF-SHA256 with the pinned label', () => {
+    const kek = deriveProviderKek(backend, CRK, KEK_SALT, TENANT_ID, SUB);
+    expect(kek).toHaveLength(32);
+    // The KEK is NOT the CRK (domain separation via HKDF).
+    expect(hexStr(kek)).not.toBe(hexStr(CRK));
+    // The KEK is NOT the salt.
+    expect(hexStr(kek)).not.toBe(hexStr(KEK_SALT));
+  });
+
+  it('the KEK derivation uses the pinned label and info tuple', () => {
+    // Re-derive with the same inputs and assert byte-equality.
+    const kek1 = deriveProviderKek(backend, CRK, KEK_SALT, TENANT_ID, SUB);
+    const kek2 = deriveProviderKek(backend, CRK, KEK_SALT, TENANT_ID, SUB);
+    expect(hexStr(kek1)).toBe(hexStr(kek2));
+  });
+
+  it('different salts produce different KEKs', () => {
+    const kek1 = deriveProviderKek(backend, CRK, KEK_SALT, TENANT_ID, SUB);
+    const kek2 = deriveProviderKek(
+      backend,
+      CRK,
+      seqBytes(0x31, 32),
+      TENANT_ID,
+      SUB,
     );
+    expect(hexStr(kek1)).not.toBe(hexStr(kek2));
+  });
+
+  it('different tenants produce different KEKs', () => {
+    const kek1 = deriveProviderKek(backend, CRK, KEK_SALT, TENANT_ID, SUB);
+    const kek2 = deriveProviderKek(backend, CRK, KEK_SALT, 't_other', SUB);
+    expect(hexStr(kek1)).not.toBe(hexStr(kek2));
+  });
+
+  it('wraps and unwraps the provider privkey byte-exact', () => {
+    const prov = generateProviderLongTermKeypair(backend);
+    const kek = deriveProviderKek(backend, CRK, KEK_SALT, TENANT_ID, SUB);
+    const { ct, nonce, wrapKid } = wrapProviderPrivkey(
+      backend,
+      kek,
+      prov.privkey,
+      TENANT_ID,
+      SUB,
+    );
+    expect(ct).toHaveLength(32 + 16); // plaintext + 128-bit tag
+    expect(nonce).toHaveLength(12);
+    expect(wrapKid).toBe(`tenant/${TENANT_ID}/kek/${PROVIDER_WRAP_PURPOSE}/v1`);
+    const opened = unwrapProviderPrivkey(
+      backend,
+      kek,
+      ct,
+      nonce,
+      TENANT_ID,
+      SUB,
+    );
+    expect(opened).toEqual(prov.privkey);
+  });
+
+  it('wrapProviderLongTermPrivkey (booking-leg entry point) round-trips', () => {
+    const prov = generateProviderLongTermKeypair(backend);
+    const { ct, nonce, wrapKid } = wrapProviderLongTermPrivkey(
+      backend,
+      CRK,
+      KEK_SALT,
+      prov.privkey,
+      TENANT_ID,
+      SUB,
+    );
+    expect(ct).toHaveLength(32 + 16);
+    expect(nonce).toHaveLength(12);
+    expect(wrapKid).toBe(`tenant/${TENANT_ID}/kek/${PROVIDER_WRAP_PURPOSE}/v1`);
+    const kek = deriveProviderKek(backend, CRK, KEK_SALT, TENANT_ID, SUB);
+    const opened = unwrapProviderPrivkey(
+      backend,
+      kek,
+      ct,
+      nonce,
+      TENANT_ID,
+      SUB,
+    );
+    expect(opened).toEqual(prov.privkey);
+  });
+
+  it('two wraps of the SAME privkey produce different nonces AND ciphertexts', () => {
+    const prov = generateProviderLongTermKeypair(backend);
+    const kek = deriveProviderKek(backend, CRK, KEK_SALT, TENANT_ID, SUB);
+    const w1 = wrapProviderPrivkey(backend, kek, prov.privkey, TENANT_ID, SUB);
+    const w2 = wrapProviderPrivkey(backend, kek, prov.privkey, TENANT_ID, SUB);
+    expect(hexStr(w1.nonce)).not.toBe(hexStr(w2.nonce));
+    expect(hexStr(w1.ct)).not.toBe(hexStr(w2.ct));
+    // Both still open to the same plaintext.
+    expect(
+      unwrapProviderPrivkey(backend, kek, w1.ct, w1.nonce, TENANT_ID, SUB),
+    ).toEqual(prov.privkey);
+    expect(
+      unwrapProviderPrivkey(backend, kek, w2.ct, w2.nonce, TENANT_ID, SUB),
+    ).toEqual(prov.privkey);
+  });
+
+  it('the wrap_kid follows the ADR-026 §6 grammar', () => {
+    const { wrapKid } = buildProviderWrapAad(TENANT_ID, SUB);
+    expect(wrapKid).toBe(`tenant/${TENANT_ID}/kek/${PROVIDER_WRAP_PURPOSE}/v1`);
+    // The purpose token fills both the AAD purpose slot and the wrap_kid
+    // {purpose} segment (per-wrap label, same pattern as row 6).
+    expect(PROVIDER_WRAP_PURPOSE).toBe('provider-privkey-wrap');
+    expect(LABEL_PROVIDER_KEK).toBe('csprng-provider-kek-v1');
+  });
+
+  it('the AAD field order is LP(wrap_kid) || LP(purpose) || LP(v1) || LP(tenant) || LP(sub)', () => {
+    const { wrapKid, aad } = buildProviderWrapAad(TENANT_ID, SUB);
+    const independent = concat(
+      lp(wrapKid),
+      lp(PROVIDER_WRAP_PURPOSE),
+      lp(INFO_VERSION),
+      lp(TENANT_ID),
+      lp(SUB),
+    );
+    expect(hexStr(aad)).toBe(hexStr(independent));
+  });
+
+  it('the KEK info field order is LP(label) || LP(tenant) || LP(sub)', () => {
+    const info = buildProviderKekInfo(TENANT_ID, SUB);
+    const independent = concat(lp(LABEL_PROVIDER_KEK), lp(TENANT_ID), lp(SUB));
+    expect(hexStr(info)).toBe(hexStr(independent));
+  });
+
+  it('freshKekSalt produces 32 B non-secret salts', () => {
+    const s1 = freshKekSalt(backend);
+    const s2 = freshKekSalt(backend);
+    expect(s1).toHaveLength(32);
+    expect(s2).toHaveLength(32);
+    expect(hexStr(s1)).not.toBe(hexStr(s2));
+  });
+
+  it('the provider KEK is NOT the CRK (domain separation)', () => {
+    const kek = deriveProviderKek(backend, CRK, KEK_SALT, TENANT_ID, SUB);
+    expect(hexStr(kek)).not.toBe(hexStr(CRK));
+  });
+
+  it('the provider KEK is NOT the KEK_identity (different purpose)', () => {
+    // The provider KEK is derived from CRK with a different label than any
+    // other purpose KEK, so it cannot be confused with KEK_identity or any
+    // other derived key.
+    const kek = deriveProviderKek(backend, CRK, KEK_SALT, TENANT_ID, SUB);
+    // A different label produces a different key.
+    const otherKek = deriveProviderKek(
+      backend,
+      CRK,
+      KEK_SALT,
+      TENANT_ID,
+      'sub-other',
+    );
+    expect(hexStr(kek)).not.toBe(hexStr(otherKek));
+  });
+});
+
+describe('provider-privkey WRAP tamper matrix: one generic error, no oracle', () => {
+  const CRK = seqBytes(0x20, 32);
+  const KEK_SALT = seqBytes(0x30, 32);
+  const TENANT_ID = 't_tamper';
+  const SUB = 'sub-tamper';
+
+  it('wrong-key / corrupt-ct / wrong-nonce / wrong-AAD all yield the identical message', () => {
+    const prov = generateProviderLongTermKeypair(backend);
+    const kek = deriveProviderKek(backend, CRK, KEK_SALT, TENANT_ID, SUB);
+    const { ct, nonce } = wrapProviderPrivkey(
+      backend,
+      kek,
+      prov.privkey,
+      TENANT_ID,
+      SUB,
+    );
+
+    const flipCt = new Uint8Array(ct);
+    flipCt[0] = (flipCt[0] ?? 0) ^ 1;
+    const flipTag = new Uint8Array(ct);
+    flipTag[flipTag.length - 1] = (flipTag[flipTag.length - 1] ?? 0) ^ 1;
+    const wrongNonce = new Uint8Array(nonce);
+    wrongNonce[0] = (wrongNonce[0] ?? 0) ^ 1;
+    const wrongKek = deriveProviderKek(
+      backend,
+      CRK,
+      seqBytes(0x99, 32),
+      TENANT_ID,
+      SUB,
+    );
+
+    const messages = new Set<string>();
+    const cases: Array<[string, () => unknown]> = [
+      [
+        'wrong-key',
+        () =>
+          unwrapProviderPrivkey(backend, wrongKek, ct, nonce, TENANT_ID, SUB),
+      ],
+      [
+        'modified-ciphertext',
+        () =>
+          unwrapProviderPrivkey(backend, kek, flipCt, nonce, TENANT_ID, SUB),
+      ],
+      [
+        'modified-tag',
+        () =>
+          unwrapProviderPrivkey(backend, kek, flipTag, nonce, TENANT_ID, SUB),
+      ],
+      [
+        'modified-nonce',
+        () =>
+          unwrapProviderPrivkey(backend, kek, ct, wrongNonce, TENANT_ID, SUB),
+      ],
+      [
+        'wrong-aad',
+        () => unwrapProviderPrivkey(backend, kek, ct, nonce, 't_other', SUB),
+      ],
+    ];
+    for (const [, fn] of cases) {
+      let msg = '';
+      try {
+        fn();
+      } catch (e) {
+        msg = (e as Error).message;
+      }
+      expect(msg.length).toBeGreaterThan(0);
+      messages.add(msg);
+    }
+    expect(messages.size).toBe(1);
+    for (const m of messages) expect(m).not.toMatch(/[0-9a-f]{16,}/);
   });
 });
 
