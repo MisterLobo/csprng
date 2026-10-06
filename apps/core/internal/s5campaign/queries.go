@@ -92,6 +92,15 @@ const setScopeSQL = `SET LOCAL app.current_tenant = '`
 // converges on re-run instead of leaving rows gone with no entry.
 const auditInsertOnceSQL = `INSERT INTO audit_log (id, occurred_at, version, action, actor_type, actor_id, resource_type, resource_id, outcome, metadata, signature, signer_kid) SELECT ?, ?, '1', ?, ?, ?, ?, ?, 'success', ?::jsonb, ?, ? WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE action = ? AND resource_id = ?)`
 
+// currentScopeSQL reads the transaction's pinned tenant scope back out.
+// The census reader uses it to PROVE its own SET LOCAL took effect rather
+// than assuming it: on the campaign's operator handle the opaque_records
+// probes carry the operator bypass (000011), so a scope change is
+// invisible to them, and the memberships probe is structurally zero under
+// any scope — which is exactly why the F4/F5 vacuous shape would
+// otherwise be undetectable here.
+const currentScopeSQL = `SELECT current_setting('app.current_tenant')`
+
 // normalizeJSONBSQL reads the engine's own normalization of the audit
 // metadata document back out, so the signed bytes are the STORED bytes
 // (jsonb reorders keys and spacing; signing our own spelling would

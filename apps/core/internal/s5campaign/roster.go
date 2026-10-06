@@ -104,6 +104,27 @@ func (s *ScopedCensusReader) Census(ctx context.Context, tenantID uuid.UUID, _ s
 	if err := setScope(ctx, tx, tenantID); err != nil {
 		return ClosingCensus{}, err
 	}
+	// Assert the pin took, rather than trusting it. This is not
+	// ceremony: a mutation that dropped the setScope call above leaves
+	// every probe reading whatever the HANDLE's default scope is, and on
+	// this venue that default is the nil-tenant GUC — so the membership
+	// probe would still read zero and the census would still be
+	// structurally zero. That is precisely TKT-218b's F4/F5 shape, and
+	// it is why the reader now refuses instead of reporting a number it
+	// cannot vouch for.
+	//
+	// The check is what makes the scope pin observable at all: the
+	// opaque_records probes carry the operator bypass (000011), so on the
+	// campaign's operator handle a scope change is invisible to them, and
+	// the memberships probe is structurally zero under ANY scope. Reading
+	// back the GUC is the only place the pin is actually testable.
+	pinned, err := currentScope(ctx, tx)
+	if err != nil {
+		return ClosingCensus{}, err
+	}
+	if pinned != tenantID {
+		return ClosingCensus{}, fmt.Errorf("s5campaign: census for tenancy %s ran under scope %s — refusing to report a census taken outside the tenancy it belongs to", tenantID, pinned)
+	}
 	var out ClosingCensus
 	for _, probe := range []struct {
 		sql string
@@ -119,6 +140,21 @@ func (s *ScopedCensusReader) Census(ctx context.Context, tenantID uuid.UUID, _ s
 		}
 	}
 	return out, nil
+}
+
+// currentScope reads back the transaction's pinned tenant scope. It is
+// how the census reader proves its own SET LOCAL took effect rather than
+// assuming it.
+func currentScope(ctx context.Context, tx bun.Tx) (uuid.UUID, error) {
+	var raw string
+	if err := tx.QueryRowContext(ctx, currentScopeSQL).Scan(&raw); err != nil {
+		return uuid.Nil, fmt.Errorf("s5campaign: read pinned tenant scope: %v", err)
+	}
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("s5campaign: pinned tenant scope %q is not a uuid: %v", raw, err)
+	}
+	return id, nil
 }
 
 // setScope pins the transaction's tenant scope. It MUST run inside a
