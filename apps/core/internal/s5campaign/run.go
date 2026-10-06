@@ -184,9 +184,14 @@ func runTenantCut(ctx context.Context, d Deps, o Order, cut TenantCut, res *Resu
 	if blocked {
 		record.ContactsPlanned = 0
 		record.TerminalState = TerminalBlockedPendingTKT103a
-		// Census fields stay zero by construction — the struct's zero
-		// values. Nothing ran, so nothing is measured; a non-zero here
-		// would claim the campaign measured a tenancy it never cut.
+		// The census is NOT MEASURED here, and it says so. The window
+		// never opened, so no probe ran; reporting zeros would be a
+		// measurement nobody took wearing the same zero as a measured
+		// one — the defect the AC-6 vacuity row found, on the one
+		// tenancy whose population AC-6 calls zero. MultiTenantCensus's
+		// zero value is Measured=false, and finishRecord refuses any
+		// record whose measured flag disagrees with its terminal state,
+		// so the two states cannot be confused by reading a number.
 		if err := finishRecord(d, &record); err != nil {
 			return TenantResult{}, err
 		}
@@ -276,7 +281,7 @@ func runTenantCut(ctx context.Context, d Deps, o Order, cut TenantCut, res *Resu
 		record.LegacyRowsRetained = retained + expectedLegacyRows(cutOnlyProviders(cut))
 	}
 
-	census, err := d.Census.Census(ctx, cut.TenantID, cut.Slug)
+	census, err := d.Census.Census(ctx, censusRequest(o, cut))
 	if err != nil {
 		return TenantResult{}, err
 	}
@@ -530,6 +535,63 @@ func cutScopes(cut TenantCut) []uuid.UUID {
 	return []uuid.UUID{cut.TenantID}
 }
 
+// censusRequest is the closing census's explicit inventory: THIS cut's
+// named members, sampled under every tenancy the order names.
+//
+// The scope list is the order's own tenancies plus its machine scopes,
+// deduplicated in first-seen order. It is deliberately broader than the
+// single tenancy being cut, because the property AC-6 states is
+// cross-tenant: a member holding grants in a tenancy the campaign has not
+// reached yet is exactly the state the census has to be able to SEE, and a
+// census that only sampled the tenancy under test could not distinguish
+// "clean" from "blind".
+//
+// Both lists come from the published order. Nothing here discovers a
+// tenancy or a member: an order that named nothing was already refused,
+// and a tenancy the order does not name is not sampled, so this read
+// cannot become the map ADR-025 §8 forbids.
+func censusRequest(o Order, cut TenantCut) CensusRequest {
+	return CensusRequest{
+		TenantID: cut.TenantID,
+		Slug:     cut.Slug,
+		Anchors:  anchorIDs(cut.Members),
+		Scopes:   censusScopeIDs(o),
+	}
+}
+
+// anchorIDs is a cut's named inventory as plain ids, in contact order.
+func anchorIDs(members []MemberSplit) []uuid.UUID {
+	out := make([]uuid.UUID, 0, len(members))
+	for _, m := range members {
+		out = append(out, m.AnchorID)
+	}
+	return out
+}
+
+// censusScopeIDs is every tenancy the order names — its cuts plus its
+// machine scopes — deduplicated, in first-seen order. Machine scopes are
+// included because a legacy grant sitting in a tenancy that is machine-only
+// is still a cross-tenant holding, and the census that cannot see it
+// cannot report it.
+func censusScopeIDs(o Order) []uuid.UUID {
+	var out []uuid.UUID
+	seen := map[uuid.UUID]bool{}
+	add := func(ids []uuid.UUID) {
+		for _, id := range ids {
+			if id == uuid.Nil || seen[id] {
+				continue
+			}
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	add(o.MachineScopes)
+	for _, t := range o.Tenancies {
+		add([]uuid.UUID{t.TenantID})
+	}
+	return out
+}
+
 // unresponsiveRows is the number of legacy grant rows the window-close
 // arm is expected to release for these members: one per legacy sub they
 // hold, doubled for a multi-tenant grant pair. It is the baseline the
@@ -589,6 +651,32 @@ func finishRecord(_ Deps, r *CutoverRecord) error {
 	if r.ContactsCompleted+r.ContactsUnresponsive > r.ContactsPlanned {
 		return fmt.Errorf("%w: record for %q counts %d completed + %d unresponsive against %d planned",
 			ErrOrderRefused, r.TenantSlug, r.ContactsCompleted, r.ContactsUnresponsive, r.ContactsPlanned)
+	}
+	// The census's measured flag must agree with the rest of the record,
+	// because "not measured" and "measured zero" are different claims and
+	// a record that cannot tell them apart is evidence of nothing. A
+	// DEFERRED tenancy ran no window, so nothing is known; every other
+	// terminal state closed a window, so a census was taken and its
+	// population is this tenancy's own inventory.
+	deferred := r.TerminalState == TerminalBlockedPendingTKT103a
+	measured := r.ClosingCensus.MultiTenantUserIDs.Measured
+	if deferred && measured {
+		return fmt.Errorf("%w: record for %q is deferred but reports a measured census — nothing ran, so nothing is measured", ErrOrderRefused, r.TenantSlug)
+	}
+	if !deferred && !measured {
+		return fmt.Errorf("%w: record for %q closes %q with no census measurement — a cut tenancy's closing census is the record's own evidence", ErrOrderRefused, r.TenantSlug, r.TerminalState)
+	}
+	if !r.ClosingCensus.MultiTenantUserIDs.Valid() {
+		return fmt.Errorf("%w: record for %q reports a measured census over %d anchor(s) — a census with no population measures nothing", ErrOrderRefused, r.TenantSlug, r.ClosingCensus.MultiTenantUserIDs.AnchorsSampled)
+	}
+	// The sampled population IS the named inventory, so the census and the
+	// contact counters have to agree. This is what stops a census from
+	// quietly measuring a different population than the record accounts
+	// for — and, with the AC-6 vacuity in mind, what makes
+	// "contacts_planned = 2, anchors sampled = 0" impossible rather than
+	// merely unlikely.
+	if measured && r.ClosingCensus.MultiTenantUserIDs.AnchorsSampled != r.ContactsPlanned {
+		return fmt.Errorf("%w: record for %q sampled %d anchor(s) against %d planned — the census measured a different population than the record accounts for", ErrOrderRefused, r.TenantSlug, r.ClosingCensus.MultiTenantUserIDs.AnchorsSampled, r.ContactsPlanned)
 	}
 	return nil
 }

@@ -106,18 +106,107 @@ var noticeOffsets = [NoticeAttemptsMax]time.Duration{0, 7 * 24 * time.Hour, 14 *
 
 // --- the cutover record: sixteen fields, no seventeenth -------------
 
-// ClosingCensus is the four-int census, every field run SCOPED to the
-// one tenancy this record belongs to. An unscoped public.memberships
-// count reads zero whether or not rows survive (TKT-218b F4), and a
-// cross-scope total is the first aggregate over tenancies in the record
-// — which is the first correlator in it.
+// MultiTenantCensus is AC-6's first measurement — the one that had to be
+// REWRITTEN, because the probe it was named after cannot fail on this
+// venue (Supervisor DRI, 2026-10-06, on backend-testing's measured
+// finding).
+//
+// The measured defect. The quoted probe
+//
+//	select user_id, count(distinct tenant_id) from public.memberships
+//	group by user_id having count(distinct tenant_id) > 1
+//
+// returned ZERO ROWS with a known multi-tenant user_id seeded, in every
+// session state the venue offers. 000011 gives public.memberships
+// `USING (tenant_id = current_setting('app.current_tenant')::uuid)` with
+// no is_b1_admin bypass (contrast public.opaque_records, which has one),
+// so under isolation every visible row carries the scope's own
+// tenant_id and the HAVING is unsatisfiable. Only a BYPASSRLS or superuser
+// role could ever see a row — and the venue posture assertion forbids
+// both — so the read was STRUCTURALLY ZERO, and a test asserting it zero
+// was enforcing a vacuity as an invariant.
+//
+// What replaces it. The same question, asked per ANCHOR and sampled under
+// EACH tenancy's own SET LOCAL, with the union computed OUTSIDE SQL. A
+// union computed inside one statement is still one scope, so the sampling
+// is genuinely per-scope and the arithmetic is the caller's; each sample
+// is one transaction, one scope, read back and asserted (see
+// ScopedCensusReader.Census).
+//
+// Three properties this type must preserve, each of which is why it is a
+// struct and not an int:
+//
+//  1. It must be able to say NOT MEASURED. A tenancy whose window never
+//     opened was never censused, and a record that renders that as "0"
+//     asserts a measurement nobody took — the deferred tenancy's four
+//     zeros were exactly that. `Measured` is therefore false on such a
+//     record and finishRecord refuses any record whose measured flag and
+//     terminal state disagree, so the two states cannot be confused by a
+//     reader (or by a test) reading a zero.
+//  2. It must carry a reading that CAN be non-zero, so a zero on a clean
+//     fixture is a fact about the fixture. MaxAnchorTenancies is that
+//     reading: the deepest tenancy spread any sampled anchor showed. A
+//     census reader that regressed to the single-scope probe reports it
+//     as 0 forever; the positive control seeds a cross-tenant anchor and
+//     reads 2, then removes it and reads 0.
+//  3. It must NOT carry the map. No anchor id, no tenancy id, no tenant
+//     set — only three integers about a population this tenancy's own
+//     inventory names. The union is counted and discarded inside the
+//     reader; what survives is how DEEP it went, not who went where.
+type MultiTenantCensus struct {
+	// Measured is false when the campaign took no census for this
+	// tenancy at all — the deferral path, where nothing ran and
+	// therefore nothing is known. True means the reader sampled every
+	// named anchor under every named scope.
+	Measured bool `json:"measured"`
+
+	// AnchorsSampled is how many of this tenancy's NAMED anchors were
+	// sampled. It is bound to contacts_planned by finishRecord, so a
+	// census claiming to have measured a population the record does not
+	// account for is refused.
+	AnchorsSampled int `json:"anchors_sampled"`
+
+	// AnchorsMultiTenancy counts the sampled anchors holding grants in
+	// MORE THAN ONE tenancy — AC-6's property, measured rather than
+	// assumed. Zero on every record in a green campaign, non-zero on the
+	// first one that leaves a cross-tenant grant behind.
+	AnchorsMultiTenancy int `json:"anchors_multi_tenancy"`
+
+	// MaxAnchorTenancies is the deepest tenancy spread any single
+	// sampled anchor showed, saturating at 2 (past which the property is
+	// already violated and the exact width buys nothing). It is the field
+	// that makes the census falsifiable: the old probe reported 0 for
+	// every anchor at every instant, this one reports 2 for an anchor
+	// holding grants in two tenancies.
+	MaxAnchorTenancies int `json:"max_anchor_tenancies"`
+}
+
+// Valid reports whether the measurement is internally coherent: either it
+// sampled at least one anchor, or it claims no measurement at all.
+func (m MultiTenantCensus) Valid() bool {
+	return m.Measured == (m.AnchorsSampled > 0)
+}
+
+// CensusDepthLimit is the spread at which an anchor's tenancy count stops
+// being interesting: the property AC-6 states is "more than one", and
+// carrying the exact width of a wider spread would be carrying a tenancy
+// count for no additional evidence.
+const CensusDepthLimit = 2
+
+// ClosingCensus is the census of one cut: AC-6's cross-tenant
+// measurement plus the three remaining probes, each run under a scope.
+//
+// The three ints are run inside one tenancy's SET LOCAL, and they are
+// intentionally NOT unioned across scopes: they are counts of rows, not of
+// tenancies a human holds, and a per-scope reading is the honest scope for
+// them. An unscoped public.memberships count reads zero whether or not
+// rows survive (TKT-218b F4), which is why MultiTenantUserIDs is a real
+// measurement and not a scoped aggregate.
 type ClosingCensus struct {
-	// MultiTenantUserIDs is AC-6's first probe, scoped. Under 000011 a
-	// scoped read can only observe one tenancy, so this field is
-	// STRUCTURALLY zero; the cross-tenant property is proven by the
-	// harness joining per-scope reads in Go. Stated here so no reader
-	// mistakes the zero for evidence of a sweep.
-	MultiTenantUserIDs int `json:"multi_tenant_user_ids"`
+	// MultiTenantUserIDs is AC-6's first probe, re-measured: per anchor,
+	// per scope, unioned outside SQL. See MultiTenantCensus for why the
+	// quoted global probe could not answer it and what replaced it.
+	MultiTenantUserIDs MultiTenantCensus `json:"multi_tenant_user_ids"`
 
 	// SharedSubs is AC-6's second probe, scoped.
 	SharedSubs int `json:"shared_subs"`
@@ -528,9 +617,50 @@ type RosterReader interface {
 	Read(ctx context.Context, tenantID uuid.UUID, slug string) ([]RosterMember, error)
 }
 
-// CensusReader runs the four scoped census probes for ONE tenancy.
+// CensusRequest names what a census may read: the tenancy the census
+// BELONGS to, the anchors this cut's inventory names, and the scopes the
+// samples are drawn under.
+//
+// Both lists are NAMED, never discovered. The anchors come from the
+// order's own inventory for the tenancy under test, and the scopes from
+// the tenancies the same order names (its cuts plus its machine scopes),
+// so a census discovers nothing about a tenancy the campaign was not
+// already told about. That is the line TKT-218b drew — "a discovery read
+// IS the correlator" — and the census stays on the named side of it.
+//
+// The scopes are deliberately MORE than one, and that is the whole change
+// from the reader's previous single-scope form: a cross-tenant property
+// cannot be observed from inside any one tenancy's isolation, so the
+// samples have to come from each tenancy's own scope and be joined by the
+// caller.
+type CensusRequest struct {
+	// TenantID is the tenancy this census belongs to — the record's own
+	// tenancy, and the scope its three scoped probes run under. It is
+	// never taken from the sample list's contents: a census taken under
+	// another tenancy's scope is not this tenancy's census.
+	TenantID uuid.UUID
+
+	// Slug is that tenancy's slug, carried for error messages that must
+	// stay tenancy-local. It is never interpolated into SQL.
+	Slug string
+
+	// Anchors are this cut's named members. Empty is REFUSED by the
+	// reader rather than reported as a census of nothing: a measurement
+	// with no population is a measured zero wearing a suit.
+	Anchors []uuid.UUID
+
+	// Scopes are the tenancies to sample under, each in its own
+	// transaction. Empty is refused for the same reason. Duplicates are
+	// collapsed by the caller; the reader trusts the order it is given
+	// and asserts every sampled tenant_id equals the scope it was taken
+	// under.
+	Scopes []uuid.UUID
+}
+
+// CensusReader runs the closing census for ONE tenancy: the cross-tenant
+// measurement sampled per scope, plus the three scoped probes.
 type CensusReader interface {
-	Census(ctx context.Context, tenantID uuid.UUID, slug string) (ClosingCensus, error)
+	Census(ctx context.Context, req CensusRequest) (ClosingCensus, error)
 }
 
 // ApprovalProbe answers TKT-103a's unblock condition for one tenancy:

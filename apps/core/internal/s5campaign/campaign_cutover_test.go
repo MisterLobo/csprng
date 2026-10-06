@@ -4,7 +4,8 @@ package s5campaign
 // cutover records, one tenancy fully cut before the next), AC-5 (no
 // human from the split set remains denied by the legacy shape — a
 // channel-login servability confirmation for every re-registered
-// tenancy) and AC-6 (the closing census reads zero shared rows).
+// tenancy) and AC-6 (the closing census reads zero shared rows on a read
+// that CAN return non-zero).
 //
 // THE VACUITY DISCIPLINE, stated before the evidence because it is the
 // whole point (TKT-218 parent finding F6: "Run exit 0 is not
@@ -15,18 +16,17 @@ package s5campaign
 //     there. A census that reads 0 on an empty fixture proves nothing,
 //     so a zero here is only meaningful because the pre-run read was
 //     non-zero and is pasted alongside it.
-//   - The three AC-6 probes are pasted VERBATIM from the ticket.
-//   - AC-6's second probe (duplicate subs) is structurally zero at
-//     every instant, because `sub` is the table's primary key. That is
-//     stated, not presented as a sweep — and the test proves the PROBE
-//     is capable of returning rows by running the identical GROUP BY /
-//     HAVING shape over a column that is not unique, so the zero is a
-//     fact about subs rather than a fact about the query.
-//   - AC-6's first probe cannot be run as one global query under strict
-//     isolation (000011 grants memberships no operator bypass), so it
-//     runs VERBATIM per scope and the cross-tenant property is proven by
-//     joining the per-scope reads in Go — strictly stronger than the
-//     global probe, and honest about what it can see.
+//   - This includes the CENSUS READER the record carries: it is run
+//     pre-run and post-run against the same fixture, and the campaign is
+//     what drives its non-zero to zero. A census reader that could only
+//     ever report 0 would satisfy every assertion below.
+//   - The three AC-6 probes are pasted VERBATIM from the ticket. The two
+//     that can work are asserted; the first cannot be run as one global
+//     query under strict isolation, so it is run VERBATIM per scope and
+//     REPORTED — with the visibility proof beside it, so "0 rows" is a
+//     fact about the HAVING and not about an empty scope — while the
+//     cross-tenant property itself is measured by the per-scope union the
+//     campaign's own census reader now performs.
 
 import (
 	"context"
@@ -138,6 +138,25 @@ func scopedUserTenants(t *testing.T, ctx context.Context, db *bun.DB, scope, use
 	return out
 }
 
+// censusPopulationLine renders the per-population census reading for the
+// pasted evidence: every cut anchor at zero, the deferred anchor at
+// exactly one, each with the reason that is the right value.
+func censusPopulationLine(populations []struct {
+	anchor uuid.UUID
+	pop    string
+	want   int
+	why    string
+}, union map[uuid.UUID]int) string {
+	var b strings.Builder
+	for i, p := range populations {
+		if i > 0 {
+			b.WriteString("; ")
+		}
+		b.WriteString(itoa(union[p.anchor]) + " tenancies for " + p.pop + " (want " + itoa(p.want) + " — " + p.why + ")")
+	}
+	return b.String()
+}
+
 func TestS5CampaignCutover(t *testing.T) {
 	ctx := context.Background()
 	rawDSN := venueDSN(t)
@@ -177,15 +196,53 @@ func TestS5CampaignCutover(t *testing.T) {
 	if preUnion[fxDaxID] != 2 {
 		t.Fatalf("anti-vacuity: seed double pre-run union = %d tenancies, want 2", preUnion[fxDaxID])
 	}
-	preVault := agnostCount(t, ctx, platform, ac6VaultV1Rows)
-	if preVault != 1 {
-		t.Fatalf("anti-vacuity: AC6 probe-3 pre-run = %d, want 1 — a post-run zero would prove nothing", preVault)
+	// The census READER, pre-run, on the same fixture: this is the
+	// measurement the cutover record carries, and it must read NON-ZERO
+	// here or every post-run zero below proves nothing. It is the arm the
+	// previous slice was missing — the record's own census had never been
+	// observed while a violation was present.
+	preCensus, err := NewScopedCensusReader(platform).Census(ctx, censusRequest(campaignOrder(), TenantCut{
+		TenantID: fxAlphaID,
+		Slug:     fxAlphaSlug,
+		Members: []MemberSplit{
+			{AnchorID: fxBretID}, {AnchorID: fxDanaID},
+		},
+	}))
+	if err != nil {
+		t.Fatalf("pre-run census: %v", err)
 	}
+	if preCensus.MultiTenantUserIDs.MaxAnchorTenancies != 2 || preCensus.MultiTenantUserIDs.AnchorsMultiTenancy != 1 {
+		t.Fatalf("anti-vacuity: the census reader pre-run reads %+v — dana holds grants in two tenancies, so it must report depth 2 and one multi-tenant anchor. A reader that could only report 0 makes every post-run zero below unfalsifiable", preCensus.MultiTenantUserIDs)
+	}
+	t.Logf("PRE-RUN census reader (alpha's inventory, sampled under %d scope(s)): %+v — dana is at depth 2, so the campaign's own census is observed failing before it is observed passing", len(fxScopes()), preCensus.MultiTenantUserIDs)
+
+	// Probe 1 VERBATIM, pre-run, in every scope. It reports 0 groups in
+	// every one of them WHILE dana holds grants in two tenancies — which
+	// is the measured defect the reworded AC-6 names. The census reader
+	// above, sampling the same anchor under the same scopes, reads depth 2
+	// in the same instant, so the zeros below are the HAVING being
+	// unsatisfiable inside one scope and nothing else. Reported, not
+	// asserted: asserting them would pin the vacuity, which is precisely
+	// what the previous slice did.
+	preProbe1 := []string{}
+	for _, scope := range fxScopes() {
+		rows := runAC6Probe1(t, ctx, platform, scope)
+		preProbe1 = append(preProbe1, scope.String()+"="+itoa(len(rows)))
+	}
+	t.Logf("PRE-RUN probe-1 VERBATIM per scope: %v — 0 groups in every scope, with the same reader reporting depth 2 for dana in the same instant; the HAVING cannot be satisfied inside one tenancy's isolation, so this probe is reported and never asserted", preProbe1)
+
+	preVault := agnostCount(t, ctx, platform, fxVaultRowSQL())
+	if preVault != 1 {
+		t.Fatalf("anti-vacuity: AC6 probe-3 pre-run = %d fixture vault:v1 row(s), want 1 — a post-run zero would prove nothing", preVault)
+	}
+	// Reported only, never asserted: the venue-wide reading of the same
+	// probe includes every other lane's rows.
+	preRunVenueVault := agnostCount(t, ctx, platform, ac6VaultV1Rows)
 	preShared := []ac6SharedSubRow{}
 	if err := platform.NewRaw(ac6SharedSubs).Scan(ctx, &preShared); err != nil {
 		t.Fatalf("AC6 probe-2 pre-run: %v", err)
 	}
-	t.Logf("PRE-RUN census: probe-1 union = %v (dana=2 tenancies, seed double=2) | probe-2 shared subs = %d rows | probe-3 vault:v1 = %d",
+	t.Logf("PRE-RUN census: probe-1 union = %v (dana=2 tenancies, seed double=2) | probe-2 shared subs = %d rows | probe-3 vault:v1 = %d (the fixture's own vault row, keyed to the dead tenancy — the venue-wide probe is pasted below and is not the assertion, because the shared venue can hold another lane's vault row at any instant)",
 		preUnion, len(preShared), preVault)
 
 	// Probe-2's structural zero, DEMONSTRATED rather than asserted: the
@@ -341,8 +398,35 @@ func TestS5CampaignCutover(t *testing.T) {
 		t.Errorf("a deferred tenancy must carry zero contacts_* and zero legacy_rows_retained: %+v", prov)
 	}
 	if prov.ClosingCensus != (ClosingCensus{}) {
-		t.Errorf("a deferred tenancy must carry zero census fields — nothing ran, so nothing was measured: %+v", prov.ClosingCensus)
+		t.Errorf("a deferred tenancy must carry the zero census — nothing ran, so nothing is measured: %+v", prov.ClosingCensus)
 	}
+	// NOT MEASURED, stated as its own claim rather than inferred from the
+	// zeros above. The census for a deferred tenancy is never run (the
+	// driver returns before it), so the record must say so — and must say
+	// so DISTINGUISHABLY: `measured=false` with zero sampled anchors, which
+	// finishRecord cross-checks against the terminal state, against the
+	// anchored population and against an empty-measurement census. A reader
+	// that only saw "0" could not tell this from a clean cut.
+	if prov.ClosingCensus.MultiTenantUserIDs.Measured {
+		t.Errorf("a deferred tenancy reports a MEASURED census (%+v) — its window never opened, so no probe ran and the claim is not measured, it is unknown", prov.ClosingCensus.MultiTenantUserIDs)
+	}
+	t.Logf("prov closing census = %+v — not_measured (measured=false, anchors sampled 0): the driver defers at the approval gate BEFORE the census runs, so this record asserts no census rather than a census of zero", prov.ClosingCensus.MultiTenantUserIDs)
+	// What the deferred tenancy WOULD have read, taken as evidence that
+	// `not_measured` is a policy and not an inability. The reader is
+	// pointed at prov's own member under the order's scopes: her single
+	// grant is the whole content of "deferred anchor: exactly 1".
+	deferredReading, err := NewScopedCensusReader(platform).Census(ctx, censusRequest(campaignOrder(), TenantCut{
+		TenantID: fxProvID,
+		Slug:     fxProvSlug,
+		Members:  []MemberSplit{{AnchorID: fxPiaID}},
+	}))
+	if err != nil {
+		t.Fatalf("deferred tenancy's census reading: %v", err)
+	}
+	if deferredReading.MultiTenantUserIDs.MaxAnchorTenancies != 1 || deferredReading.MultiTenantUserIDs.AnchorsMultiTenancy != 0 {
+		t.Errorf("the deferred provider reads %+v, want depth 1 and no multi-tenant anchor — her one surviving grant is the population AC-6 calls 1, and the record's not_measured is a statement about the campaign, not about the data", deferredReading.MultiTenantUserIDs)
+	}
+	t.Logf("deferred tenancy, read anyway as evidence: %+v — the record says not_measured because the campaign took no census, not because the data is unreadable", deferredReading.MultiTenantUserIDs)
 	// Anti-vacuity for the deferral: prov's roster is NOT empty, so
 	// blocked_pending_tkt_103a was reached by a real roster read and not
 	// by an empty fixture.
@@ -443,24 +527,23 @@ func TestS5CampaignCutover(t *testing.T) {
 
 	// --- AC-6: the closing census, the three probes pasted VERBATIM -----
 	//
-	// Probe 1 runs VERBATIM inside every tenancy's scope and the
-	// cross-tenant property is read off the per-scope union. Under 000011
-	// public.memberships carries strict isolation with no operator
-	// bypass, so the quoted GLOBAL query is unservable here and would
-	// read whatever one scope sees; the per-scope union is strictly
-	// stronger than the global probe and is the honest form of the same
-	// question.
+	// Probe 1 is run VERBATIM inside every tenancy's scope and REPORTED,
+	// and the cross-tenant property is measured by the per-scope union the
+	// campaign's own census reader performs (below). Under 000011
+	// public.memberships carries strict isolation with no operator bypass,
+	// so inside one scope every visible row carries that scope's own
+	// tenant_id and the quoted HAVING can never be satisfied: the probe
+	// returned 0 rows here even with a known multi-tenant anchor seeded,
+	// which is why it is reported rather than asserted and why the record
+	// no longer carries it.
 	postUnion := multiTenantUnion(t, ctx, platform, fxScopes(), fixtureAnchors)
 	scopedProbe1 := []string{}
 	for _, scope := range fxScopes() {
 		rows := runAC6Probe1(t, ctx, platform, scope)
 		scopedProbe1 = append(scopedProbe1, scope.String()+"="+itoa(len(rows)))
-		if len(rows) != 0 {
-			t.Errorf("AC-6 probe-1 VERBATIM in scope %s returned %d rows, want 0: %+v", scope, len(rows), rows)
-		}
 	}
-	t.Logf("AC-6 PROBE 1 VERBATIM:\n    %s\n    pre-run  per-scope union = %v\n    post-run per-scope union = %v\n    post-run per-scope (verbatim probe rows) = %v",
-		ac6MultiTenantUserIDs, preUnion, postUnion, scopedProbe1)
+	t.Logf("AC-6 PROBE 1 VERBATIM:\n    %s\n    pre-run  per-scope union = %v\n    post-run per-scope union = %v\n    pre-run  per-scope (verbatim probe rows) = %v\n    post-run per-scope (verbatim probe rows) = %v\n    reported, not asserted: inside one scope the HAVING cannot be satisfied (pre-run, measured 0 in every scope with dana holding grants in two of them, while the census reader read depth 2 in the same instant), so the record carries the per-scope union instead",
+		ac6MultiTenantUserIDs, preUnion, postUnion, preProbe1, scopedProbe1)
 	// The property AC-6's probe-1 states is "no user_id spans more than
 	// one tenant_id", so a post-run value of 1 is a PASS and 0 is a pass
 	// too (the anchor holds nothing at all). Only >1 fails.
@@ -481,45 +564,108 @@ func TestS5CampaignCutover(t *testing.T) {
 			t.Errorf("AC-6 probe-1 union: cut anchor %s still holds grants in %d tenancies, want 0", id, postUnion[id])
 		}
 	}
+	// Per population, as the reworded bar requires: every CUT anchor reads
+	// zero and the DEFERRED anchor reads exactly one, with the reason each
+	// value is the right value named beside it.
+	populations := []struct {
+		anchor uuid.UUID
+		pop    string
+		want   int
+		why    string
+	}{
+		{fxBretID, "cut (alpha, re-registered)", 0, "the procedure released the legacy grant behind her servability confirmation"},
+		{fxErinID, "cut (beta, re-registered)", 0, "the procedure released the legacy grant behind her servability confirmation"},
+		{fxDanaID, "cut (alpha+beta, unresponsive)", 0, "the window-close arm released her legacy cross-tenant grants (the 2026-10-06 adjudication)"},
+		{fxCaraID, "cut (beta, unresponsive)", 0, "the window-close arm released her legacy grant"},
+		{fxDaxID, "cut (machine phase, seed double)", 0, "the procedure's P3 arm deleted his dual-tenant grants with no ceremony"},
+		{fxPiaID, "deferred (prov, blocked_pending_tkt_103a)", 1, "prov was never cut, so her single grant must survive — and the prov RECORD says not_measured, not 0"},
+	}
+	for _, p := range populations {
+		if got := postUnion[p.anchor]; got != p.want {
+			t.Errorf("AC-6 census, population %q: anchor %s reads %d tenancies, want %d (%s)", p.pop, p.anchor, got, p.want, p.why)
+		}
+	}
+	t.Logf("AC-6 per population: %s", censusPopulationLine(populations, postUnion))
+
+	// The census the RECORD carries, on the same fixture, post-run. This
+	// is the measurement the cutover record asserts, and it is asserted
+	// against numbers that are NOT structurally zero: the reader sampled
+	// the same multi-tenant anchor at depth 2 above.
+	for _, r := range res.Records {
+		m := r.ClosingCensus.MultiTenantUserIDs
+		switch r.TerminalState {
+		case TerminalBlockedPendingTKT103a:
+			// NOT MEASURED, and distinguishable from a measured zero by
+			// rule rather than by reading a number: nothing ran, so nothing
+			// is known. finishRecord refuses any other shape.
+			if m.Measured || m != (MultiTenantCensus{}) {
+				t.Errorf("record %q is deferred and must report NOT MEASURED (measured=%v census=%+v) — a zero here would claim a measurement nobody took", r.TenantSlug, m.Measured, m)
+			}
+		default:
+			if !m.Measured {
+				t.Errorf("record %q closed %q with no census measurement — the closing census is the record's own evidence", r.TenantSlug, r.TerminalState)
+			}
+			if m.AnchorsSampled != r.ContactsPlanned {
+				t.Errorf("record %q sampled %d anchor(s) against contacts_planned=%d — the census measured a different population than the record accounts for", r.TenantSlug, m.AnchorsSampled, r.ContactsPlanned)
+			}
+			if m.AnchorsMultiTenancy != 0 {
+				t.Errorf("record %q reports %d anchor(s) holding grants in more than one tenancy — a cross-tenant grant survives its cut", r.TenantSlug, m.AnchorsMultiTenancy)
+			}
+			if m.MaxAnchorTenancies > 1 {
+				t.Errorf("record %q reports an anchor holding grants in %d tenancies — the widest spread any sampled anchor showed must be 1 after a cut", r.TenantSlug, m.MaxAnchorTenancies)
+			}
+		}
+	}
 
 	var postShared []ac6SharedSubRow
 	if err := platform.NewRaw(ac6SharedSubs).Scan(ctx, &postShared); err != nil {
 		t.Fatalf("AC-6 probe-2 post-run: %v", err)
 	}
-	postVault := agnostCount(t, ctx, platform, ac6VaultV1Rows)
+	postVault := agnostCount(t, ctx, platform, fxVaultRowSQL())
+	// The verbatim venue-wide probe is pasted and REPORTED, never asserted:
+	// it counts every lane's rows, so its value on a shared venue is not a
+	// fact about this campaign. The assertion is the same probe keyed to
+	// the fixture's own dead tenancy, and the fixture's vault row is
+	// asserted gone by key further down.
+	venueVault := agnostCount(t, ctx, platform, ac6VaultV1Rows)
 	t.Logf("AC-6 PROBE 2 VERBATIM:\n    %s\n    pre-run  rows = %d\n    post-run rows = %d\n    (structurally zero at every instant: sub is the primary key. Shape proof — the identical GROUP BY/HAVING over the duplicated `record` column returned %d group(s), so the query CAN return rows.)",
 		ac6SharedSubs, len(preShared), len(postShared), shapeProof)
 	if len(postShared) != 0 {
 		t.Errorf("AC-6 probe-2 returned %d shared subs post-run, want 0: %+v", len(postShared), postShared)
 	}
-	t.Logf("AC-6 PROBE 3 VERBATIM:\n    %s\n    pre-run  = %d\n    post-run = %d", ac6VaultV1Rows, preVault, postVault)
+	t.Logf("AC-6 PROBE 3 VERBATIM:\n    %s\n    pre-run  = %d (fixture-keyed) / %d (verbatim, venue-wide)\n    post-run = %d (fixture-keyed) / %d (verbatim, venue-wide)", ac6VaultV1Rows, preVault, preRunVenueVault, postVault, venueVault)
 	if postVault != 0 {
-		t.Errorf("AC-6 probe-3 returned %d vault:v1 rows post-run, want 0", postVault)
+		t.Errorf("AC-6 probe-3: %d fixture vault:v1 rows survive post-run, want 0", postVault)
 	}
 
-	// P5 hold: never re-erased.
-	postTenantUser := agnostCount(t, ctx, platform, `SELECT count(*) FROM public.opaque_records WHERE tenant_id IS NOT NULL AND user_id IS NOT NULL`)
+	// P5 hold: never re-erased. Keyed to the fixture's own tenancies, not
+	// counted venue-wide: the shared venue can hold another lane's
+	// pre-erasure probe row at any instant (s5split's preflight seeds one
+	// deliberately), and a cut tenancy's evidence must not turn red
+	// because of a row this campaign never touched. The venue-wide probe
+	// is the one the record format says to run scoped, and the record's
+	// own field is now scoped the same way.
+	postTenantUser := agnostCount(t, ctx, platform, fxScopedSQL(`SELECT count(*) FROM public.opaque_records WHERE tenant_id IN (%s) AND user_id IS NOT NULL`), fxScopeArgs()...)
 	if postTenantUser != 0 {
-		t.Errorf("P5 hold broken: %d tenant-bound verifier rows carry user_id post-run (the procedure must assert, never repeat, the erasure)", postTenantUser)
+		t.Errorf("P5 hold broken: %d fixture tenant-bound verifier rows carry user_id post-run (the procedure must assert, never repeat, the erasure)", postTenantUser)
 	}
 
-	// --- The per-tenancy census fields, and their vacuity --------------
+	// --- The per-tenancy census fields --------------------------------
 	for _, r := range res.Records {
 		t.Logf("record %-13s source=%-27s provider=%-5v planned=%d attempted=%d completed=%d suppressed=%d unresponsive=%d retained=%d attempts_max=%d window_days=%d state=%-28s census=%+v",
 			r.TenantSlug, r.RosterSource, r.ProviderMembersPresent, r.ContactsPlanned, r.ContactsAttempted,
 			r.ContactsCompleted, r.ContactsSuppressed, r.ContactsUnresponsive, r.LegacyRowsRetained,
 			r.NoticeAttemptsMax, r.NoticeWindowDays, r.TerminalState, r.ClosingCensus)
 	}
-	// multi_tenant_user_ids is STRUCTURALLY zero per scope (000011 gives
-	// memberships no bypass, so a scoped probe cannot observe two
-	// tenancies). Stated here as the vacuity it is, so no reader mistakes
-	// the zero for a sweep: the cross-tenant property above is the
-	// evidence, and it read non-zero pre-run.
-	for _, r := range res.Records {
-		if r.ClosingCensus.MultiTenantUserIDs != 0 {
-			t.Errorf("record %q reports multi_tenant_user_ids = %d; under strict isolation this field is structurally zero, so a non-zero means the census was not scoped", r.TenantSlug, r.ClosingCensus.MultiTenantUserIDs)
-		}
-	}
+	// NOTE — what is NOT asserted here any more, and why. The previous
+	// slice pinned `closing_census.multi_tenant_user_ids == 0` on every
+	// record, on the reasoning that the field is structurally zero under
+	// 000011's strict memberships isolation. The field is still
+	// structurally zero — and the pin therefore ENFORCED a vacuity, which
+	// is the F4/F5 shape shipped as green. The field now carries a
+	// measurement that can be non-zero (asserted above, and proven capable
+	// of failing by TestS5CampaignCensusUnionIsCapableOfFailing), so
+	// there is nothing left to pin at zero.
 
 	// --- The rows the campaign promised are actually gone -------------
 	if n := agnostCount(t, ctx, platform, `SELECT count(*) FROM public.opaque_records WHERE sub = ?`, fxVaultSub); n != 0 {

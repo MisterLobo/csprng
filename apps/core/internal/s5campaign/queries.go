@@ -1,5 +1,11 @@
 package s5campaign
 
+import (
+	"strings"
+
+	"github.com/google/uuid"
+)
+
 // Every SQL string the campaign issues lives here, and nowhere else.
 //
 // That locality is load-bearing, not stylistic. AC-2's pass bar is a
@@ -23,9 +29,11 @@ package s5campaign
 //   - No LIKE sweep and no discovery query over the shared tables: the
 //     campaign's inventory is named by the order (TKT-218b's rule —
 //     "a discovery read IS the correlator").
-//   - No query groups across tenancies. The census probes are the
-//     ticket's own, run verbatim INSIDE one scope; the cross-tenant
-//     join lives in the test harness in Go, never in SQL.
+//   - No query groups across tenancies, and none can: the cross-tenant
+//     census is assembled from PER-SCOPE samples by joining their results
+//     in Go (ScopedCensusReader.Census), because a union computed inside
+//     one statement is still one scope. The remaining census probes are
+//     the ticket's own, run inside one scope.
 
 // rosterSQL reads ONE tenancy's roster. Pinned by scope, so it cannot
 // see — and therefore cannot leak — another tenancy's rows. The
@@ -44,26 +52,44 @@ const membershipsForAnchorSQL = `SELECT count(*) FROM public.memberships WHERE u
 // without a SET LOCAL for the scope it is deleting in.
 const deleteMembershipsForAnchorSQL = `DELETE FROM public.memberships WHERE user_id = ?`
 
-// --- the closing census, one probe per field, each scoped -----------
+// --- the closing census ---------------------------------------------
 
-// CensusMultiTenantSQL is AC-6's first probe verbatim in shape, run
-// INSIDE one tenant's scope. Under 000011 a scoped run can only ever
-// observe one tenancy, so this field is STRUCTURALLY zero by
-// construction — the honest reading, and the vacuity the F4/F5 lesson
-// demands be stated rather than presented as evidence. The
-// cross-tenant property is proven by the test harness joining per-scope
-// reads in Go, never by a global SQL census (which reads zero whether
-// or not rows survive).
-const censusMultiTenantSQL = `SELECT count(*) FROM (SELECT user_id FROM public.memberships GROUP BY user_id HAVING count(DISTINCT tenant_id) > 1) multi_tenant`
+// CensusAnchorTenantsSQL samples, INSIDE ONE SCOPE, the tenant ids that
+// hold grants for the campaign's NAMED anchors. It is the constituent of
+// the cross-tenant measurement: one row per (anchor, tenant) pair visible
+// in this scope, and the union across scopes happens in the CALLER,
+// because a union computed inside one statement is still one scope — which
+// is precisely the shape the AC-6 vacuity took.
+//
+// The IN list is closed by censusAnchorList, which renders the plan's
+// anchor ids — typed UUIDs, never raw input — so the statement names the
+// population instead of reading the whole shared table: a discovery read
+// across tenancies IS the correlator TKT-218b ruled is the thing this
+// migration exists to destroy. Under 000011 every row it can see carries
+// the scope's own tenant_id, which the reader asserts and refuses on — the
+// engine pins the read, and the assertion makes that pin observable rather
+// than assumed (the M7 lesson).
+const censusAnchorTenantsSQL = `SELECT user_id, tenant_id FROM public.memberships WHERE user_id IN (`
 
 // CensusSharedSubsSQL is AC-6's second probe in shape, scoped.
-const censusSharedSubsSQL = `SELECT count(*) FROM (SELECT sub FROM public.opaque_records GROUP BY sub HAVING count(*) > 1) shared_subs`
+//
+// The tenant filter is load-bearing, not decoration. 000011 gives
+// public.opaque_records an is_b1_admin BYPASS, so on the campaign's
+// operator handle a SET LOCAL scope changes nothing for this table: an
+// unscoped count is a VENUE-WIDE count wearing a scope, it reads whatever
+// any other lane's fixture happens to hold, and it makes a cut tenancy's
+// record carry numbers about tenancies it never touched. Naming the
+// record's own tenancy is what makes the field mean what the record format
+// says it means ("all four census ints run SCOPED to this one tenant").
+const censusSharedSubsSQL = `SELECT count(*) FROM (SELECT sub FROM public.opaque_records WHERE tenant_id = ? GROUP BY sub HAVING count(*) > 1) shared_subs`
 
-// CensusVaultV1SQL is AC-6's third probe in shape, scoped.
-const censusVaultV1SQL = `SELECT count(*) FROM public.opaque_records WHERE sub LIKE 'vault:v1:%'`
+// CensusVaultV1SQL is AC-6's third probe in shape, scoped the same way.
+const censusVaultV1SQL = `SELECT count(*) FROM public.opaque_records WHERE sub LIKE 'vault:v1:%' AND tenant_id = ?`
 
-// CensusTenantBoundUserIDsSQL is the P5 erasure-hold probe, scoped.
-const censusTenantBoundUserIDsSQL = `SELECT count(*) FROM public.opaque_records WHERE tenant_id IS NOT NULL AND user_id IS NOT NULL`
+// CensusTenantBoundUserIDsSQL is the P5 erasure-hold probe, scoped the same
+// way. It counts rows in THIS tenancy whose user_id survived 000027 —
+// never re-erased by the campaign.
+const censusTenantBoundUserIDsSQL = `SELECT count(*) FROM public.opaque_records WHERE tenant_id = ? AND user_id IS NOT NULL`
 
 // --- the machine phase ----------------------------------------------
 
@@ -91,6 +117,17 @@ const setScopeSQL = `SET LOCAL app.current_tenant = '`
 // discipline the procedure uses, so a crash between audit and delete
 // converges on re-run instead of leaving rows gone with no entry.
 const auditInsertOnceSQL = `INSERT INTO audit_log (id, occurred_at, version, action, actor_type, actor_id, resource_type, resource_id, outcome, metadata, signature, signer_kid) SELECT ?, ?, '1', ?, ?, ?, ?, ?, 'success', ?::jsonb, ?, ? WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE action = ? AND resource_id = ?)`
+
+// censusAnchorList renders a census sample's anchor IN list and closes it.
+// It is the same discipline as setScopeSQL below: typed UUIDs rendered by
+// String, never raw input, so interpolation cannot be steered.
+func censusAnchorList(anchors []uuid.UUID) string {
+	quoted := make([]string, 0, len(anchors))
+	for _, a := range anchors {
+		quoted = append(quoted, "'"+a.String()+"'")
+	}
+	return strings.Join(quoted, ",") + ")"
+}
 
 // currentScopeSQL reads the transaction's pinned tenant scope back out.
 // The census reader uses it to PROVE its own SET LOCAL took effect rather

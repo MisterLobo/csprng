@@ -74,20 +74,24 @@ var crossTenantShapes = []struct {
 }
 
 // scopedProbeExemptions are the census probes the record format requires
-// verbatim. They are exempted from the shape scan by EXACT literal
-// match, and only because every one of them runs inside a transaction
-// pinned to one tenancy (ScopedCensusReader.Census calls setScope before
-// any probe), so under 000011 they structurally cannot observe two
-// tenancies — the point the test asserts as its own vacuity note rather
-// than relying on the exemption to be harmless.
+// in shape. They are exempted from the shape scan by EXACT literal match,
+// and each earns its exemption because of what it CANNOT do: the three
+// opaque_records probes name ONE tenancy and count ROWS there (000011 gives
+// that table an operator bypass, so the tenant filter in the query is what
+// scopes them, not the SET LOCAL), and the memberships sampling read is one
+// anchor in one scope — a per-anchor, per-scope read whose union lives in
+// the census reader, never in one statement. A census that could collect
+// tenant ids across scopes would be the map, which is why the scan above
+// refuses `array_agg(tenant_id)` and `count(distinct tenant_id)` in this
+// package at all.
 //
-// The exemption is by exact string, deliberately: a MODIFIED census
-// probe stops matching and goes straight back under the scan.
+// The exemption is by exact string, deliberately: a MODIFIED census probe
+// stops matching and goes straight back under the scan.
 var scopedProbeExemptions = map[string]string{
-	censusMultiTenantSQL:        "AC-6 probe 1, run inside one tenancy's SET LOCAL scope (structurally zero there)",
-	censusSharedSubsSQL:         "AC-6 probe 2, run inside one tenancy's SET LOCAL scope",
-	censusVaultV1SQL:            "AC-6 probe 3, run inside one tenancy's SET LOCAL scope",
-	censusTenantBoundUserIDsSQL: "P5 erasure-hold probe, run inside one tenancy's SET LOCAL scope",
+	censusAnchorTenantsSQL:      "per-anchor, per-scope membership sample; the cross-scope union happens in Go (a union inside one statement is still one scope)",
+	censusSharedSubsSQL:         "AC-6 probe 2, scoped to the record's own tenancy",
+	censusVaultV1SQL:            "AC-6 probe 3, scoped to the record's own tenancy",
+	censusTenantBoundUserIDsSQL: "P5 erasure-hold probe, scoped to the record's own tenancy",
 }
 
 // scanSourcesForMapShapes walks the given Go sources and returns one

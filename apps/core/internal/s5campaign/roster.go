@@ -68,15 +68,33 @@ func (s *ScopedRosterReader) Read(ctx context.Context, tenantID uuid.UUID, _ str
 	return rows, nil
 }
 
-// ScopedCensusReader runs the four closing-census probes, each inside
-// one tenancy's scope.
+// ScopedCensusReader runs the closing census: the cross-tenant
+// measurement sampled under EACH named scope and joined in Go, plus the
+// three probes that belong to the record's own tenancy.
 //
-// The scoping is load-bearing twice over. It is required, because 000011
-// gives public.memberships no operator bypass and an unscoped count
-// reads zero whether or not rows survive — the vacuous-census shape
-// TKT-218b recorded as F4. And it is what makes a cross-scope total
-// unrepresentable here: the reader returns four ints for ONE tenancy and
-// has no way to express a sum across them.
+// Why the sampling is per scope and the arithmetic is here. 000011 gives
+// public.memberships strict isolation and NO operator bypass, so a read
+// inside one tenancy's scope can only ever see that tenancy's rows. The
+// quoted global probe (`... group by user_id having count(distinct
+// tenant_id) > 1`) therefore returns zero rows at every instant — it was
+// measured at zero with a known multi-tenant anchor seeded, in every
+// lawful session state — and asserting it zero enforced a vacuity as an
+// invariant. The only non-vacuous form on this venue is per-anchor
+// samples taken under each tenancy's own SET LOCAL and joined outside
+// SQL, which is what this reader does.
+//
+// What it refuses, and why each refusal is a property rather than
+// defensiveness:
+//
+//   - A request naming no anchor or no scope measures nothing, so it is
+//     refused instead of reported as a census of zero.
+//   - A sample taken under the wrong scope is refused (the M7 kill): the
+//     pin is READ BACK, not trusted.
+//   - A sampled tenant_id that is not the scope it was read under is
+//     refused. Isolation guarantees it, so this is the assertion that
+//     turns "isolation pins the read" into "the sample provably belongs to
+//     the scope it was taken in" — and it is what would fire if the RLS
+//     policy on this table ever gained a bypass.
 type ScopedCensusReader struct {
 	Platform *bun.DB
 }
@@ -91,11 +109,124 @@ func NewScopedCensusReader(db *bun.DB) *ScopedCensusReader {
 
 var _ CensusReader = (*ScopedCensusReader)(nil)
 
+// anchorTenantRow is one (anchor, tenancy) grant pair observed inside a
+// single scope.
+type anchorTenantRow struct {
+	UserID   uuid.UUID `bun:"user_id"`
+	TenantID uuid.UUID `bun:"tenant_id"`
+}
+
 // Census implements CensusReader.
-func (s *ScopedCensusReader) Census(ctx context.Context, tenantID uuid.UUID, _ string) (ClosingCensus, error) {
-	if tenantID == uuid.Nil {
+func (s *ScopedCensusReader) Census(ctx context.Context, req CensusRequest) (ClosingCensus, error) {
+	if req.TenantID == uuid.Nil {
 		return ClosingCensus{}, fmt.Errorf("s5campaign: census for a nil tenancy")
 	}
+	if len(req.Anchors) == 0 {
+		return ClosingCensus{}, fmt.Errorf("s5campaign: census for tenancy %s names no anchor — refusing to report a census that measured no population", req.TenantID)
+	}
+	if len(req.Scopes) == 0 {
+		return ClosingCensus{}, fmt.Errorf("s5campaign: census for tenancy %s names no scope — a cross-tenant reading needs at least one scope to sample", req.TenantID)
+	}
+
+	// The cross-tenant measurement. Each anchor's spread counts how many
+	// DISTINCT tenancies hold a grant for it, sampled one scope at a time
+	// and joined here in Go. It saturates at CensusDepthLimit: past
+	// "more than one" the property is already violated and the exact
+	// width would be carrying a tenancy count for nothing.
+	spread := make(map[uuid.UUID]int, len(req.Anchors))
+	for _, a := range req.Anchors {
+		spread[a] = 0
+	}
+	for _, scope := range req.Scopes {
+		seenHere, err := s.scopeAnchorTenants(ctx, scope, req.Anchors)
+		if err != nil {
+			return ClosingCensus{}, err
+		}
+		for a := range seenHere {
+			if spread[a] < CensusDepthLimit {
+				spread[a]++
+			}
+		}
+	}
+	multi := MultiTenantCensus{Measured: true, AnchorsSampled: len(req.Anchors)}
+	for _, a := range req.Anchors {
+		n := spread[a]
+		if n > 1 {
+			multi.AnchorsMultiTenancy++
+		}
+		// The widest spread ANY sampled anchor showed, not only a
+		// violating one: AC-6 reports per population, and "deferred
+		// anchor: exactly 1" is the reading of a clean anchor. A max
+		// taken over violators only would report 0 for every green
+		// campaign and could not tell a held-single grant from a blind
+		// sample.
+		if n > multi.MaxAnchorTenancies {
+			multi.MaxAnchorTenancies = n
+		}
+	}
+
+	// The record's own three probes, under the record's own scope. These
+	// are row counts rather than tenancy spreads, so a per-scope reading
+	// is their honest scope and they are deliberately NOT unioned.
+	out, err := s.scopedProbes(ctx, req.TenantID)
+	if err != nil {
+		return ClosingCensus{}, err
+	}
+	out.MultiTenantUserIDs = multi
+	return out, nil
+}
+
+// scopeAnchorTenants samples the named anchors under ONE scope and
+// returns the set of them that hold a grant there.
+//
+// The returned SET is per-scope on purpose: the union across scopes is
+// counted by the caller and never materialized as a tenant list, so the
+// reader's whole working state is "this anchor, or not" per scope.
+func (s *ScopedCensusReader) scopeAnchorTenants(ctx context.Context, scope uuid.UUID, anchors []uuid.UUID) (map[uuid.UUID]bool, error) {
+	tx, err := s.Platform.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("s5campaign: begin scoped census sample: %v", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := setScope(ctx, tx, scope); err != nil {
+		return nil, err
+	}
+	// Assert the pin took, rather than trusting it. A mutation that drops
+	// the setScope call above leaves every sample reading whatever the
+	// HANDLE's default scope is (here the nil-tenant GUC), and a census
+	// taken outside the scope it claims is worse than no census at all.
+	// This check is what makes the pin observable: the opaque_records
+	// probes carry the operator bypass (000011), so on the campaign's
+	// operator handle a scope change is invisible to them.
+	pinned, err := currentScope(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if pinned != scope {
+		return nil, fmt.Errorf("s5campaign: census sample ran under scope %s, want %s — refusing to union a sample taken outside the tenancy it was taken in", pinned, scope)
+	}
+	var rows []anchorTenantRow
+	if err := tx.NewRaw(censusAnchorTenantsSQL+censusAnchorList(anchors)).Scan(ctx, &rows); err != nil {
+		return nil, fmt.Errorf("s5campaign: census sample over %d anchor(s) in scope %s: %v", len(anchors), scope, err)
+	}
+	seen := map[uuid.UUID]bool{}
+	for _, r := range rows {
+		// Isolation guarantees every sampled row carries the scope's own
+		// tenant_id. Asserting it is what makes the sample provably
+		// scoped: if the policy on public.memberships ever gained a
+		// bypass, this refuses instead of silently unioning a foreign
+		// tenancy into a tenancy's census.
+		if r.TenantID != scope {
+			return nil, fmt.Errorf("s5campaign: census sample under scope %s returned tenant_id %s for anchor %s — refusing to union a foreign tenancy into this scope", scope, r.TenantID, r.UserID)
+		}
+		seen[r.UserID] = true
+	}
+	return seen, nil
+}
+
+// scopedProbes runs the record's own three census probes under the
+// record's own scope, with the pin read back.
+func (s *ScopedCensusReader) scopedProbes(ctx context.Context, tenantID uuid.UUID) (ClosingCensus, error) {
 	tx, err := s.Platform.BeginTx(ctx, nil)
 	if err != nil {
 		return ClosingCensus{}, fmt.Errorf("s5campaign: begin scoped census: %v", err)
@@ -104,20 +235,6 @@ func (s *ScopedCensusReader) Census(ctx context.Context, tenantID uuid.UUID, _ s
 	if err := setScope(ctx, tx, tenantID); err != nil {
 		return ClosingCensus{}, err
 	}
-	// Assert the pin took, rather than trusting it. This is not
-	// ceremony: a mutation that dropped the setScope call above leaves
-	// every probe reading whatever the HANDLE's default scope is, and on
-	// this venue that default is the nil-tenant GUC — so the membership
-	// probe would still read zero and the census would still be
-	// structurally zero. That is precisely TKT-218b's F4/F5 shape, and
-	// it is why the reader now refuses instead of reporting a number it
-	// cannot vouch for.
-	//
-	// The check is what makes the scope pin observable at all: the
-	// opaque_records probes carry the operator bypass (000011), so on the
-	// campaign's operator handle a scope change is invisible to them, and
-	// the memberships probe is structurally zero under ANY scope. Reading
-	// back the GUC is the only place the pin is actually testable.
 	pinned, err := currentScope(ctx, tx)
 	if err != nil {
 		return ClosingCensus{}, err
@@ -130,12 +247,11 @@ func (s *ScopedCensusReader) Census(ctx context.Context, tenantID uuid.UUID, _ s
 		sql string
 		dst *int
 	}{
-		{censusMultiTenantSQL, &out.MultiTenantUserIDs},
 		{censusSharedSubsSQL, &out.SharedSubs},
 		{censusVaultV1SQL, &out.VaultV1Rows},
 		{censusTenantBoundUserIDsSQL, &out.TenantBoundUserIDs},
 	} {
-		if err := tx.QueryRowContext(ctx, probe.sql).Scan(probe.dst); err != nil {
+		if err := tx.QueryRowContext(ctx, probe.sql, tenantID).Scan(probe.dst); err != nil {
 			return ClosingCensus{}, fmt.Errorf("s5campaign: census probe %q: %v", probe.sql, err)
 		}
 	}

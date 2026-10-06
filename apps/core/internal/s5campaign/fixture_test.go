@@ -50,6 +50,7 @@ package s5campaign
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -109,6 +110,41 @@ func fxScopes() []uuid.UUID {
 
 func fxSlugs() []string {
 	return []string{fxAlphaSlug, fxBetaSlug, fxProvSlug, fxDeadSlug}
+}
+
+// fxVaultRowSQL is AC-6's third probe keyed to the FIXTURE's own dead
+// tenancy.
+//
+// The verbatim probe (`... where sub like 'vault:v1:%'`) counts every
+// lane's rows on a shared venue, so its value is not a fact about this
+// campaign and asserting it would make a green run turn red on another
+// lane's fixture — s5split's rehearsal seeds a vault:v1 sub of its own,
+// and this lane saw exactly that fail under concurrency. The probe is
+// still pasted and reported verbatim in the AC-6 evidence; the ASSERTION
+// is keyed, which is the same discipline every residue assertion in this
+// file already follows.
+func fxVaultRowSQL() string {
+	return `SELECT count(*) FROM public.opaque_records WHERE sub LIKE 'vault:v1:%' AND tenant_id = '` + fxDeadID.String() + `'`
+}
+
+// fxScopedSQL renders a fixture-scoped probe over the fixture's own
+// tenancy ids, as an IN list of typed UUIDs (never raw input).
+func fxScopedSQL(shape string) string {
+	quoted := make([]string, 0, len(fxScopes()))
+	for _, id := range fxScopes() {
+		quoted = append(quoted, "'"+id.String()+"'")
+	}
+	return strings.Replace(shape, "%s", strings.Join(quoted, ", "), 1)
+}
+
+// fxScopeArgs is the argument list matching fxScopedSQL's placeholders,
+// for probes that bind their tenancy ids instead of rendering them.
+func fxScopeArgs() []any {
+	args := make([]any, 0, len(fxScopes()))
+	for _, id := range fxScopes() {
+		args = append(args, id)
+	}
+	return args
 }
 
 // fixtureVerifiers are the FRESH ceremony envelopes, synthetic and

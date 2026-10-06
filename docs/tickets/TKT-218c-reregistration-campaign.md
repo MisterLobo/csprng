@@ -85,6 +85,11 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | 2026-10-06 | **(backend-auth) The named inventory is cross-checked against the tenancy's own scoped roster and the cut REFUSES on any disagreement in EITHER direction** — a named anchor the tenancy does not hold, an omitted anchor it does, or a stale role | Naming a stranger would contact someone through a tenancy they were never a member of, which is a tenancy disclosure delivered to the wrong person; omitting a member would close the tenancy `complete` with a person uncounted, which is the half-migration the whole tenant-by-tenant order exists to prevent. Both are silent if unchecked, and both are cheaper to catch before the window opens than after | Trusting the operator's inventory (rejected: the roster is the tenancy's own truth and is one scoped read — the cheapest possible check against the two most damaging bookkeeping errors); refusing only the "named but absent" direction (rejected: the omission is the more likely operator error and the worse outcome); discovering the population instead of naming it (rejected: a discovery read across the shared table IS the correlator TKT-218b ruled is the thing this migration exists to destroy) |
 | 2026-10-06 | **(backend-auth) `s5split` and `s5campaign` must be run SERIALIZED (`go test -p 1`) when both suites execute on the shared 15432 venue.** `s5split`'s `TestS5SplitPreflight` snapshots `SELECT count(*) FROM public.opaque_records` and `public.users` VENUE-WIDE to prove a refused run touched zero rows, so a concurrently-seeding suite changes those totals mid-test and turns a correct proof red | Measured, not theorised: `go test ./internal/s5campaign/ ./internal/s5split/` in one command fails `TestS5SplitPreflight` with `refused run touched rows: before=map[memberships:1 opaque:8 users:7] after=map[memberships:1 opaque:7 users:7]`, and the same command under `-p 1` passes both. `go test` runs package binaries concurrently by default | Serialising inside either suite with an advisory lock (rejected: it only helps if BOTH sides take it, and `s5split` is a closed lane); narrowing the snapshot to the fixture's own keys (rejected: that is the right fix, but it belongs to the closed lane and rewriting its rehearsal here is exactly the inline-patch the 2026-10-04 row bans — recorded as a finding instead). The ticket's own AC-2/AC-3 bars are unaffected: `-run` matches no `s5split` test, so that binary runs nothing |
 | 2026-10-06 | **(Supervisor, DRI — AC-6 AND AC-7 ARE BOTH REWORDED; NEITHER IS TICKABLE AS WRITTEN. backend-testing measured the vacuity, so this is a bar correction, not a scope change.)** **(a) AC-6's first probe is structurally incapable of failing.** `select user_id, count(distinct tenant_id) from public.memberships group by user_id having count(distinct tenant_id) > 1` returned **0 rows with a KNOWN multi-tenant `user_id` seeded** (`…0ac6ff` holding grants in `…0ac601` and `…0ac602`), in every session state the venue offers: `app.current_tenant`=A / =B / =chain-zero-uuid, and the operator handle `is_b1_admin=true`+tenant=A. In the two unscoped states it does not return 0 — it ERRORS (`unrecognized configuration parameter "app.current_tenant"`, and `invalid input syntax for type uuid: ""`). Cause is 000011: `memberships` carries `USING (tenant_id = current_setting('app.current_tenant')::uuid)` with `rolforcerowsecurity=t` and **no `is_b1_admin` bypass** (contrast `opaque_records`, which has one), so `HAVING count(distinct tenant_id) > 1` is unsatisfiable under isolation; only `BYPASSRLS`/superuser could see rows, and the venue posture assertion forbids both. **Worse, the vacuity is PINNED as an invariant** — `campaign_cutover_test.go:519-521` asserts `MultiTenantUserIDs == 0` on every record, so the suite currently enforces the meaningless read. **(b) The deferred tenancy's zeros are `not measured` wearing the same zero as `measured zero`.** The provider tenancy `s5camp-prov` defers at `run.go`'s `if blocked` BEFORE `Census.Census` is called, so its four zeros are unmeasured — and would have read zero anyway. This is the population AC-6 calls zero. **(c) AC-7's bar is unsatisfiable as written.** Unarmed `go test ./...` fails 4 packages including `internal/s5campaign` (which was omitted from the known-red list), and armed WITHOUT `-p 1` the documented race reds both suites — so the named command cannot pass in either state. | **WHY THIS IS A BAR CORRECTION AND NOT A RELAXATION.** A census that reads zero because isolation makes its `HAVING` unsatisfiable is not a weaker bar — it is a bar measuring nothing, and this repo's F4/F5/F6 lineage is exactly that failure shipped as green. backend-testing ran the positive control the ticket never ran: the harness's per-scope union returns **2** for the same seeded user (scope A sees `…0ac601`, scope B sees `…0ac602`), proving a genuine cross-tenant read exists and is simply not what AC-6 names. **THE REPLACEMENT IS THE UNION THE HARNESS ALREADY COMPUTES AND THE RECORD DOES NOT CARRY:** per anchor, `DISTINCT tenant_id` read under EACH tenancy's own `SET LOCAL` and unioned OUTSIDE SQL (union-in-SQL is still one scope), reported per population (`cut anchor: 0`; `deferred anchor: exactly 1`), with the record distinguishing `not_measured` from `measured_zero` on a deferred tenancy, plus a positive control proving the read can fail. **AC-7 becomes:** scoped `-p 1` suite green + `go vet` clean + the `internal/` aggregate at or above 60% — the bar names what this slice owns instead of a module-wide command that reaches 5432 through `internal/journey`'s unguarded DSN and races itself without `-p 1`. **PROCEDURE DEFECT, NOT PATCHED HERE:** `s5split` hardcodes `AudienceConsumer`, so a provider ceremony is inexpressible and a provider's legacy grants must be RETAINED — which is in direct tension with this ticket's adjudication above. Per the 2026-10-04 row, procedure defects route back to TKT-218b and are never patched inline; backend-auth recorded it (`:81`) and the tension is carried here unresolved for the closer and the user, NOT silently reconciled | Rewording AC-6's probe to something that can fail (rejected: that is what this row does); keeping AC-6 and recording the vacuity only in `## Audit` (rejected: an AC a later reader reads as verified while it measures nothing is precisely the defect class this repo documents as F4/F5); relaxing AC-6 to the two probes that DO work (shared `sub` and `vault:v1`) (rejected: those two are structurally near-zero too — `sub` is the PK — so dropping the one probe with real content makes the census weaker, not stronger); bumping AC-7 to a module-wide green (rejected: it cannot pass, and chasing it would mean editing `internal/journey`'s venue guard — another lane's slice, and unrelated to this ticket) |
+| 2026-10-06 | **(backend-auth, fix round) The census reader's first field becomes a MEASUREMENT, not an int: `closing_census.multi_tenant_user_ids` is `MultiTenantCensus{measured, anchors_sampled, anchors_multi_tenancy, max_anchor_tenancies}`, and `CensusReader.Census` now takes a `CensusRequest{tenant, anchors, scopes}`.** The measurement is per ANCHOR: for each anchor the order names, `DISTINCT tenant_id` is sampled under EACH tenancy's own `SET LOCAL` and the samples are joined in Go. The old single-scope probe constant is DELETED, and `campaign_cutover_test.go`'s `MultiTenantUserIDs == 0` pin is REMOVED (it enforced the vacuity) | The DRI's measured defect is that the quoted probe is structurally incapable of failing, so the alternative to replacing the measurement was deleting the assertion and keeping a field that can only ever read 0 — which is F4/F5 with the comment removed. A field that can be non-zero is what makes a zero mean something: `max_anchor_tenancies` is 2 for a seeded two-tenancy anchor and 0 after removal, so a green campaign's zero is a fact about the campaign. The record stays at exactly SIXTEEN top-level fields (the census sub-struct is one of them); the JSON key `multi_tenant_user_ids` is kept so the ruled field name survives, and the change of type is recorded here and in the field's doc comment. `max_anchor_tenancies` takes the max over ALL sampled anchors, not only violators, because AC-6 reports per population and "deferred anchor: exactly 1" is the reading of a clean anchor | Keeping the probe and asserting 0 (rejected: that is the vacuity the DRI row forbids, and the pin is exactly what made it survive review); asserting the probe returns 0 as an anti-vacuity arm (rejected: it is a vacuous read asserted as a fact, and the reader's own depth reading beside it is the honest form); computing the union inside one SQL statement over switched scopes (rejected: a union inside a statement is still one scope — that IS the shape the vacuity took); dropping the field and keeping the number only in the test harness (rejected: then the record's census is three ints and the campaign's own evidence is not on the artefact the campaign writes) |
+| 2026-10-06 | **(backend-auth, fix round) `not_measured` is a FLAG cross-checked against the terminal state, and a census that measures nothing is REFUSED rather than reported as zero.** `MultiTenantCensus.Measured=false` with zero sampled anchors is what a deferred tenancy's record carries; `finishRecord` refuses a deferred record that claims a measurement, refuses a cut record that claims none, refuses a measured census over no anchors, and binds `anchors_sampled` to `contacts_planned` | A sentinel int (`-1`) would be indistinguishable from a real reading at every reader that formats the field, and the record outlives the code that wrote it; a boolean alone cannot say WHICH population was measured, which is why `anchors_sampled` rides with it and is bound to the record's own denominator. The four identities are the fail-closed form of the DRI's "not measured rather than a measured zero": a reader that only saw numbers could not tell the two states apart, and a test asserting either state alone would pass on the other | A sentinel integer (rejected: see above — a magic number in signed evidence is a fact a later reader cannot check); running the census for a deferred tenancy anyway and recording the result (rejected: the tenancy's window never opened, so a census would assert the campaign measured a tenancy it never cut; the data being READABLE is exactly why this must be a policy and not an accident); leaving the distinction to prose in the ticket (rejected: the record is the artefact an operator reads) |
+| 2026-10-06 | **(backend-auth, fix round) The census samples the order's WHOLE named scope list — its tenancies plus its machine scopes — not only the tenancy being cut, and the census reader REFUSES a sample whose rows carry a tenant_id other than the scope it was read under.** | A cross-tenant property cannot be observed from inside the tenancy under test: sampling only the cut's own scope is the exact blind spot the DRI measured, and a member who also holds a grant in a tenancy the campaign has not reached yet is precisely the state the census must be able to see. The scopes come from the published order, never from discovery, so this stays on the named side of TKT-218b's "a discovery read IS the correlator". The `tenant_id == scope` assertion is what turns 000011's isolation from an assumption into a check: if the policy on `public.memberships` ever gained a bypass, the census refuses instead of unioning a foreign tenancy into a tenancy's record | Sampling only the record's own scope (rejected: it is the vacuous read this round exists to delete); discovering the tenancy set from `public.memberships` (rejected: forbidden by the same row, and it would make the census the map); trusting isolation without asserting it (rejected: M7 already showed a pin nothing can observe is a comment — the assertion is the observation); refusing the census when a foreign tenant_id appears without saying which anchor (rejected: the anchor id is needed to make the refusal actionable and it stays in the error, never in the record) |
+| 2026-10-06 | **(backend-auth, fix round) The three remaining census probes are scoped BY TENANCY in SQL, and this lane's venue-wide assertions are keyed to the fixture's own keys — because 000011's `is_b1_admin` bypass made "scoped" a fiction on `public.opaque_records`.** `shared_subs`, `vault_v1_rows` and `tenant_bound_user_ids` now carry `tenant_id = ?`; the AC-6 test still pastes and reports the verbatim venue-wide probes but asserts the fixture-keyed forms | The record format says "all four census ints run SCOPED to this one tenant", and on this venue the `SET LOCAL` scope had no effect on that table at all: the numbers on a cut tenancy's record were venue-wide totals wearing a scope, which makes a foreign lane's fixture rows part of this campaign's evidence and makes the field mean something other than what the format says. Keying the test's own vault and P5 probes follows the same reasoning and the fixture's existing residue discipline | Relying on `SET LOCAL` alone (rejected: measured — the bypass makes it a no-op for this table); keeping the record's probes venue-wide (rejected: a cut record carrying another tenancy's rows is a tenancy disclosure in a different encoding); dropping the tenant filter because `sub` is the primary key anyway (rejected: two of the three probes are not about `sub` at all, and the third still has to say whose rows it counted) |
+| 2026-10-06 | **(backend-auth, fix round) `-p 1` is STILL REQUIRED for the pair, the race is BIDIRECTIONAL as backend-testing measured, and BOTH halves are `s5split`-side venue-wide reads — so the reachable half of the fix is this lane's own assertions, which are now keyed.** Measured on the sanctioned venue: three unarmed runs of `go test ./internal/s5campaign/ ./internal/s5split/ -count=1` produced red 3/3; direction A (`s5split` red on its venue-wide `opaque_records`/`users` snapshot against this lane's fixture rows) 3/3; direction B (`s5campaign` red inside `s5split.Preflight`'s venue-wide P5 erasure-hold assertion, tripped by `s5split`'s OWN pre-erasure probe row inside our machine phase) 1/3, with the exact message `s5split: preflight refused: 1 tenant-bound opaque_records rows still carry user_id (demotion erasure does not hold)` | Both directions are reads that `s5split` performs VENUE-WIDE on purpose — its snapshot exists to prove a refused run touched zero rows, and its P5 assertion exists to prove 000027's erasure holds estate-wide — and both rows and both assertions belong to a CLOSED lane. Per the 2026-10-04 row a procedure defect routes back to TKT-218b and is never patched inline, so full order-independence is unreachable from here and pretending otherwise would be a false claim. What IS reachable was done: this lane's own venue-wide assertions no longer exist, so a foreign lane's vault row or pre-erasure row cannot turn a `s5campaign` assertion red | A PostgreSQL advisory lock in `s5campaign` (rejected: it only serialises if BOTH sides take it, and `s5split` takes none — the same reasoning as the 2026-10-06 row that first measured `-p 1`); narrowing `s5split`'s snapshot (rejected: the closed lane's rehearsal, and the fix belongs in TKT-218b); making `s5campaign` skip its fixtures when it detects a concurrent suite (rejected: a lane that runs nothing to avoid a race asserts nothing); re-timing the seed to miss the snapshot window (rejected: unmeasurable timing as a correctness argument) |
 
 
 ## Acceptance criteria
@@ -94,7 +99,7 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 - [x] Every campaign notice keeps unlinkability — pass bar: behavioral negatives (`go test` in `apps/core`, `-run S5CampaignUnlinkability`, `-count=1`) exit 0 exercising notice, error, and recovery flows with no tenancy disclosure.
 - [x] Re-registered providers land in approval states with zero self-asserted bookable supply — pass bar: TKT-103 state query over re-registered providers shows none bookable without a recorded tenant-admin approval.
 - [x] No human from the split set remains denied by the legacy shape — pass bar: each cutover record carries a channel-login servability confirmation for every re-registered tenancy.
-- [ ] Closing census reads zero shared rows **on a read that is capable of returning non-zero** — per anchor, `DISTINCT tenant_id` sampled under EACH tenancy's own `SET LOCAL` and unioned OUTSIDE SQL (a union computed inside SQL is still one scope), reported per population (`cut anchor: 0`, `deferred anchor: exactly 1`), with a deferred tenancy's result recorded as `not_measured` rather than as a measured zero. **Pass bar:** the AC-6 vacuity row dated 2026-10-06 names the measured basis — the old probe `select user_id, count(distinct tenant_id) from public.memberships group by user_id having count(distinct tenant_id) > 1` returns **0 rows with a known multi-tenant user seeded**, because 000011 isolates `memberships` with `USING (tenant_id = current_setting('app.current_tenant')::uuid)` and no `is_b1_admin` bypass, making its `HAVING` unsatisfiable. The bar therefore requires: (1) the per-anchor union above reads **0** for every `cut` anchor and **exactly the deferred count** for `deferred` anchors, with `not_measured` set on every deferred record; (2) the two remaining probes still hold — `select sub, count(*) from public.opaque_records group by sub having count(*) > 1` returns 0 rows and `select count(*) from public.opaque_records where sub like 'vault:v1:%'` returns 0; (3) **a positive control proving the union read CAN fail** — seed one anchor holding grants in two tenancies, show the union reports 2, remove it, show 0; (4) `campaign_cutover_test.go:519-521`'s assertion that `MultiTenantUserIDs == 0` on every record is REMOVED, because it currently pins the vacuous read as an invariant. All four outputs pasted in `## Verification`.
+- [x] Closing census reads zero shared rows **on a read that is capable of returning non-zero** — per anchor, `DISTINCT tenant_id` sampled under EACH tenancy's own `SET LOCAL` and unioned OUTSIDE SQL (a union computed inside SQL is still one scope), reported per population (`cut anchor: 0`, `deferred anchor: exactly 1`), with a deferred tenancy's result recorded as `not_measured` rather than as a measured zero. **Pass bar:** the AC-6 vacuity row dated 2026-10-06 names the measured basis — the old probe `select user_id, count(distinct tenant_id) from public.memberships group by user_id having count(distinct tenant_id) > 1` returns **0 rows with a known multi-tenant user seeded**, because 000011 isolates `memberships` with `USING (tenant_id = current_setting('app.current_tenant')::uuid)` and no `is_b1_admin` bypass, making its `HAVING` unsatisfiable. The bar therefore requires: (1) the per-anchor union above reads **0** for every `cut` anchor and **exactly the deferred count** for `deferred` anchors, with `not_measured` set on every deferred record; (2) the two remaining probes still hold — `select sub, count(*) from public.opaque_records group by sub having count(*) > 1` returns 0 rows and `select count(*) from public.opaque_records where sub like 'vault:v1:%'` returns 0; (3) **a positive control proving the union read CAN fail** — seed one anchor holding grants in two tenancies, show the union reports 2, remove it, show 0; (4) `campaign_cutover_test.go:519-521`'s assertion that `MultiTenantUserIDs == 0` on every record is REMOVED, because it currently pins the vacuous read as an invariant. All four outputs pasted in `## Verification`.
 - [ ] Gates green **on what this slice owns**, coverage recorded — pass bar: `go test -p 1 ./internal/s5campaign/ ./internal/s5split/ -count=1` exits 0 with its matched test count pasted, `go vet ./...` exits 0 with no output, and the `internal/` aggregate reported by `go test ./... -coverprofile=coverage.out -count=1` + `go tool cover -func=coverage.out` is at or above 60%, with `internal/s5campaign` and `internal/s5split` named individually and every package below 60% listed. **Why the bar moved (AC-6 DRI row, 2026-10-06):** the previous bar was a bare `go test ./...` exit 0, which is UNSATISFIABLE in both states — unarmed it fails 4 packages including `internal/s5campaign`; armed it races itself without `-p 1` (`s5split`'s venue-wide snapshot against a seeding suite) and reds both suites, bidirectionally. The module-wide run also reaches the DURABLE 5432 cluster through `internal/journey`'s hardcoded DSN with no skip guard, leaving a `test-integ-%` tenant row per run — a venue side effect no ticket in this lane should be buying. The coverage AGGREGATE is still measured module-wide, because that is what the 60% floor is defined against; only the green/red claim is narrowed to the slice.
 - [ ] Doc-integrity gate green as the final gate — pass bar: `node scripts/gate-doc-integrity.mjs` exit 0 with zero REGRESSION findings on this ticket, pasted in `## Audit`.
 
@@ -535,6 +540,212 @@ over migrated pairs plus a named, counted, permanently exceptional residue); the
 AC-6 box text is not product's to edit and is left untouched. Flagged, not
 papered over.
 
+### FIX ROUND 2026-10-06 (backend-auth) — the census made capable of failing
+
+The AC-6 vacuity row (Supervisor DRI, 2026-10-06) required a bar
+correction: the census had to read PER ANCHOR, `DISTINCT tenant_id`
+sampled under EACH tenancy's own `SET LOCAL`, unioned OUTSIDE SQL,
+reported per population, with a deferred tenancy recorded as
+`not_measured`, the `MultiTenantUserIDs == 0` pin removed, and a positive
+control proving the read can fail. Everything above this subsection is
+the PREVIOUS round's evidence and is left standing; where it described
+`closing_census.multi_tenant_user_ids` as structurally zero it is
+SUPERSEDED — the field is now a measurement that reads non-zero on a
+violation (M8 below proves it can).
+
+**What changed.** `CensusReader.Census` takes a
+`CensusRequest{TenantID, Slug, Anchors, Scopes}`. The reader samples
+`SELECT user_id, tenant_id FROM public.memberships WHERE user_id IN (…)`
+once per named scope, each in its own transaction with the pin READ BACK,
+asserts every sampled `tenant_id` equals the scope it was read under, and
+counts each anchor's spread in Go, saturating at 2. The record's first
+census field is now
+`MultiTenantCensus{measured, anchors_sampled, anchors_multi_tenancy, max_anchor_tenancies}`;
+the other three probes stay scoped and are now scoped BY TENANCY in SQL
+(000011's `is_b1_admin` bypass made "scoped" a fiction on
+`public.opaque_records`). `finishRecord` cross-checks the measurement
+against the record: a deferred record may not claim a measurement, a cut
+record may not lack one, a measurement may not claim an empty population,
+and `anchors_sampled` must equal `contacts_planned`.
+
+#### AC-6 requirement (1) — the per-anchor union, per population, with `not_measured`
+
+```
+$ go test ./internal/s5campaign/ -run TestS5CampaignCutover -count=1 -v
+    PRE-RUN census reader (alpha's inventory, sampled under 4 scope(s)): {Measured:true AnchorsSampled:2 AnchorsMultiTenancy:1 MaxAnchorTenancies:2} — dana is at depth 2, so the campaign's own census is observed failing before it is observed passing
+    AC-6 PROBE 1 VERBATIM:
+        select user_id, count(distinct tenant_id) from public.memberships group by user_id having count(distinct tenant_id) > 1;
+        pre-run  per-scope union = map[…016:2 …012:1 …013:1 …014:2 …015:1 …017:1]
+        post-run per-scope union = map[…016:0 …012:0 …013:0 …014:0 …015:1 …017:0]
+        pre-run  per-scope (verbatim probe rows) = [alpha=0 beta=0 prov=0 dead=0]
+        post-run per-scope (verbatim probe rows) = [alpha=0 beta=0 prov=0 dead=0]
+        reported, not asserted: inside one scope the HAVING cannot be satisfied (pre-run, measured 0 in every scope with dana holding grants in two of them, while the census reader read depth 2 in the same instant), so the record carries the per-scope union instead
+    AC-6 per population: 0 tenancies for cut (alpha, re-registered) (want 0 — the procedure released the legacy grant behind her servability confirmation); 0 tenancies for cut (beta, re-registered) (want 0 — …); 0 tenancies for cut (alpha+beta, unresponsive) (want 0 — the window-close arm released her legacy cross-tenant grants (the 2026-10-06 adjudication)); 0 tenancies for cut (beta, unresponsive) (want 0 — …); 0 tenancies for cut (machine phase, seed double) (want 0 — the procedure's P3 arm deleted his dual-tenant grants with no ceremony); 1 tenancies for deferred (prov, blocked_pending_tkt_103a) (want 1 — prov was never cut, so her single grant must survive — and the prov RECORD says not_measured, not 0)
+    prov closing census = {Measured:false AnchorsSampled:0 AnchorsMultiTenancy:0 MaxAnchorTenancies:0} — not_measured (measured=false, anchors sampled 0): the driver defers at the approval gate BEFORE the census runs, so this record asserts no census rather than a census of zero
+    deferred tenancy, read anyway as evidence: {Measured:true AnchorsSampled:1 AnchorsMultiTenancy:0 MaxAnchorTenancies:1} — the record says not_measured because the campaign took no census, not because the data is unreadable
+    record s5camp-alpha  … state=complete                 census={MultiTenantUserIDs:{Measured:true AnchorsSampled:2 AnchorsMultiTenancy:0 MaxAnchorTenancies:1} SharedSubs:0 VaultV1Rows:0 TenantBoundUserIDs:0}
+    record s5camp-beta   … state=complete                 census={MultiTenantUserIDs:{Measured:true AnchorsSampled:3 AnchorsMultiTenancy:0 MaxAnchorTenancies:0} SharedSubs:0 VaultV1Rows:0 TenantBoundUserIDs:0}
+    record s5camp-prov   … state=blocked_pending_tkt_103a  census={MultiTenantUserIDs:{Measured:false AnchorsSampled:0 AnchorsMultiTenancy:0 MaxAnchorTenancies:0} SharedSubs:0 VaultV1Rows:0 TenantBoundUserIDs:0}
+--- PASS: TestS5CampaignCutover (1.31s)
+```
+
+Every `cut` anchor reads **0**, the `deferred` anchor reads **exactly 1**,
+and the deferred RECORD reads `not_measured`. The census reader itself
+read depth 2 pre-run in the same test, so the post-run zeros are a fact
+about the campaign and not about the read. alpha reads `max 1` because
+its census runs before beta's cut, while dana still holds her beta grant
+at that instant — the honest reading of a tenancy-by-tenancy campaign,
+and precisely why the per-anchor union is reported rather than summed.
+
+#### AC-6 requirement (2) — the two remaining probes still hold
+
+```
+    AC-6 PROBE 2 VERBATIM:
+        select sub, count(*) from public.opaque_records group by sub having count(*) > 1;
+        pre-run  rows = 0
+        post-run rows = 0
+        (structurally zero at every instant: sub is the primary key. Shape proof — the identical GROUP BY/HAVING over the duplicated `record` column returned 1 group(s), so the query CAN return rows.)
+    AC-6 PROBE 3 VERBATIM:
+        select count(*) from public.opaque_records where sub like 'vault:v1:%';
+        pre-run  = 1 (fixture-keyed) / 1 (verbatim, venue-wide)
+        post-run = 0 (fixture-keyed) / 0 (verbatim, venue-wide)
+```
+
+The vault probe is asserted on its FIXTURE-KEYED form and the verbatim
+venue-wide form is reported only: the shared venue can hold another
+lane's `vault:v1:` row at any instant (`s5split`'s rehearsal seeds one),
+so a venue-wide value is not a fact about this campaign. The fixture's own
+vault row is separately asserted gone by key.
+
+#### AC-6 requirement (3) — THE POSITIVE CONTROL (new test)
+
+```
+$ go test ./internal/s5campaign/ -run S5CampaignCensusUnionIsCapableOfFailing -count=1 -v
+    positive control, seeded: anchor a8a8a8a8-0000-4000-8000-000000000018 holds grants in a1000000-…-0001 and b2000000-…-0002 -> census reads {Measured:true AnchorsSampled:1 AnchorsMultiTenancy:1 MaxAnchorTenancies:2}
+    positive control, inside alpha's own inventory: census reads {Measured:true AnchorsSampled:3 AnchorsMultiTenancy:2 MaxAnchorTenancies:2} (dana and the control are both multi-tenant, bret is not)
+    positive control, removed: census reads {Measured:true AnchorsSampled:1 AnchorsMultiTenancy:0 MaxAnchorTenancies:0}
+    refused as required (no anchor named): s5campaign: census for tenancy a1000000-…-0001 names no anchor — refusing to report a census that measured no population
+    refused as required (no scope named): s5campaign: census for tenancy a1000000-…-0001 names no scope — a cross-tenant reading needs at least one scope to sample
+    refused as required (a nil tenancy): s5campaign: census for a nil tenancy
+    campaign population before the window-close arm: {Measured:true AnchorsSampled:3 AnchorsMultiTenancy:2 MaxAnchorTenancies:2} (dana holds grants in alpha+beta, dax in alpha+beta)
+    campaign population after the window-close arm: {Measured:true AnchorsSampled:3 AnchorsMultiTenancy:0 MaxAnchorTenancies:1} — the campaign drove the reading to zero; the deepest spread left is bret's single surviving grant, which is what a clean anchor reads as
+    deferred tenancy read anyway: {Measured:true AnchorsSampled:1 AnchorsMultiTenancy:0 MaxAnchorTenancies:1} — the record's not_measured is about the campaign not asking, not about unreadable data
+--- PASS: TestS5CampaignCensusUnionIsCapableOfFailing (1.20s)
+```
+
+Seed one anchor holding grants in two tenancies -> the union reports
+**2**; remove it -> **0**. The violation is also visible from INSIDE the
+real order's inventory (not only from a census pointed at the control), and
+the campaign's OWN population is read at depth 2 before the window-close
+arm and at 0 after it — so the zero is produced by the campaign's own
+code path, not by a hand-written delete.
+
+#### AC-6 requirement (4) — the pin is removed
+
+`campaign_cutover_test.go`'s old lines 519-521 asserted
+`r.ClosingCensus.MultiTenantUserIDs != 0` on every record. That loop is
+GONE, replaced by the measured assertions above (measured flag, sampled
+population against `contacts_planned`, `anchors_multi_tenancy`, `max ≤ 1`
+on a cut record, `measured=false` on a deferred one) plus this comment
+naming what is deliberately no longer asserted.
+
+#### Vacuity mutations — this round (M7', M8, M9, M12, M13)
+
+| # | Mutation | Test | Observed failure |
+| - | -------- | ---- | ---------------- |
+| M7' | the census SAMPLE's `SET LOCAL` removed | `S5CampaignCensusUnionIsCapableOfFailing`, `S5CampaignCutover` | both FAIL — "census sample ran under scope 00000000-0000-0000-0000-000000000000, want a1000000-…-0001 — refusing to union a sample taken outside the tenancy it was taken in". Re-verified after this round's refactor: the M7 kill survives |
+| M8 | the union collapsed to the FIRST scope only (the old single-scope read) | same two tests | both FAIL, 4 findings — "POSITIVE CONTROL FAILED: … max_anchor_tenancies = 1, want 2 — this read cannot observe a cross-tenant grant, so a zero anywhere in this package proves nothing"; "census reports 0 multi-tenant anchor(s), want exactly 1"; "anti-vacuity: the census reader pre-run reads {… MaxAnchorTenancies:1} — dana holds grants in two tenancies" |
+| M9 | the deferral path reports a MEASURED census instead of `not_measured` | `S5CampaignCutover`, `S5CampaignProviderApproval` | both FAIL — "record for \"s5camp-prov\" is deferred but reports a measured census — nothing ran, so nothing is measured", plus 2 approval subtests |
+| M12 | the reader's refusal of a request naming no anchor removed | `S5CampaignCensusUnionIsCapableOfFailing` | FAIL — "the census reader answered a request with no anchor named — a census with no population or no scope measures nothing and must be refused, not reported as zero" |
+| M13 | the vault probe un-keyed back to the venue-wide verbatim form | pair run WITHOUT `-p 1`, 3 attempts | **did NOT kill (0/3)** — `s5campaign` stayed green every time. Recorded as not proven: the keyed form is kept on the structural argument (a venue-wide count on a shared venue is not a fact about this campaign), not on a measured red |
+
+Every revert is byte-identical to the pre-mutation file —
+`sha256sum roster.go` `407a5b4e…` before and after M8/M7'/M12,
+`b1656d67…` before and after M9, `git diff --stat` for M13 showing only
+this round's intended 36 added lines in `fixture_test.go`.
+
+#### AC-7 — `-p 1` re-measured, and the race is bidirectional
+
+```
+$ go test ./internal/s5campaign/ ./internal/s5split/ -count=1     # NO -p 1
+attempt 1 (pre-change baseline): s5campaign RED — TestS5CampaignProviderApproval/deferred_under_a_self-asserting_hook
+                                 "machine phase: s5split: preflight refused: 1 tenant-bound opaque_records rows still carry user_id (demotion erasure does not hold)"
+                                 s5split RED 3 tests — "refused run touched rows: before=map[memberships:1 opaque:7 users:7] after=map[memberships:1 opaque:8 users:7]"
+attempt 2: s5campaign ok (14.4s) · s5split RED 2 subtests — "before=map[… opaque:4 …] after=map[… opaque:8 …]"
+attempt 3: s5campaign ok (14.2s) · s5split RED 1 subtest  — "before=map[… opaque:11 …] after=map[… opaque:10 …]"
+$ go test -p 1 ./internal/s5campaign/ ./internal/s5split/ -count=1 -v
+ok  	github.com/csprng/core/internal/s5campaign	18.080s
+ok  	github.com/csprng/core/internal/s5split	3.138s
+15 top-level + 17 subtest = 32 matched PASS, 0 FAIL, 0 SKIP
+```
+
+`-p 1` is still REQUIRED: 3 of 3 unarmed attempts red. The race is
+BIDIRECTIONAL — backend-testing's 1-in-3 observation of `s5campaign`
+going red reproduced on attempt 1, and its cause is measured here: the
+red came from INSIDE `s5split.Preflight`, whose venue-wide P5
+erasure-hold assertion counts `public.opaque_records` rows still carrying
+a `user_id`, tripped by `s5split`'s OWN pre-erasure probe fixture while
+`S5Campaign`'s machine phase ran. **Both directions are `s5split`-side
+venue-wide reads** (its `opaque_records`/`users` snapshot, and that P5
+assertion), both exist on purpose there, and both belong to a closed lane,
+so full order-independence is unreachable from this lane and is recorded
+rather than claimed. What WAS reachable was done: this lane no longer has
+a venue-wide assertion at all, so a foreign lane's rows cannot turn a
+`S5Campaign` assertion red — the remaining direction-B trigger is
+`S5split` refusing `S5Campaign`'s run, which no change here can prevent.
+
+#### Gates owned by this slice, this round
+
+```
+$ gofmt -l internal/s5campaign/ internal/s5split/     # (no output)
+$ go build ./...                                        # exit 0
+$ go vet ./...                                          # exit 0, no output
+$ go test -p 1 ./internal/s5campaign/ ./internal/s5split/ -count=1 -v
+ok  github.com/csprng/core/internal/s5campaign  18.080s
+ok  github.com/csprng/core/internal/s5split      3.138s
+15 top-level + 17 subtests = 32 matched PASS · 0 FAIL · 0 SKIP
+```
+
+Matched counts per `-run` (a `-run` matching nothing also exits 0):
+
+```
+-run S5CampaignNoCrossTenantMap                 -> 1 top-level, 0 subtests
+-run S5CampaignUnlinkability                     -> 1 top-level, 0 subtests
+-run S5CampaignProviderApproval                  -> 1 top-level, 8 subtests
+-run S5CampaignCutover                           -> 1 top-level, 0 subtests
+-run S5CampaignServabilityInterlock              -> 1 top-level, 5 subtests
+-run S5CampaignBlindIndexerBranch                -> 1 top-level, 2 subtests
+-run S5CampaignProcedureCannotSelfAssertProviderSupply -> 1 top-level, 0 subtests
+-run S5CampaignCensusUnionIsCapableOfFailing     -> 1 top-level, 0 subtests
+whole pair, serialized (-p 1)                    -> 15 top-level + 17 subtests
+```
+
+#### Venue posture and residue, this round
+
+```
+BEFORE/AFTER  csprngtest | user=csprngtest_app | rolsuper=false | rolbypassrls=false
+              (asserted in every test before use and again in cleanup;
+               inet_server_port() reports 5432 because 15432 is a host-side
+               port-forward — the DSN's port is what disambiguates)
+              total migrations=31 · ledger 000027 rows=1
+              memberships policy qual=(tenant_id = (current_setting('app.current_tenant'::text))::uuid)
+              opaque_records policy carries the is_b1_admin bypass = true   (the contrast 000011 makes load-bearing)
+
+RESIDUE       opaque fixture rows=0 (7 fixture subs) · any opaque row in the venue=0
+              fixture user rows=0 (7 anchors, including the control a8a8a8a8-…-018)
+              campaign tenant rows=0 · campaign tenant schemas=0
+              memberships summed across all four fixture scopes = 0, 0, 0, 0
+              No database was created or dropped. csprng_s5scratch on 5432 untouched.
+```
+
+**The `s5split` procedure defect is left unresolved on purpose.**
+`runPersonSplit` still hardcodes `Audience: authz.AudienceConsumer`, so a
+provider ceremony is inexpressible and a provider's legacy grants are
+retained, in tension with the Supervisor's adjudication that unresponsive
+members' rows are deleted at window close. That is recorded at the
+decision row above and stays routed to TKT-218b; nothing in this round
+touched `s5split` or weakened the census to accommodate it.
+
 ## Audit
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -542,6 +753,7 @@ papered over.
 | 2026-10-06 | backend-auth | Implement (dev role) | Commits `38e86ec` (N1 + N6 residuals), `e6a1e2b`–`6eeac83` range: campaign driver + tenant order + census, the four AC gates + the N3 blind-index branch, the census scope-pin fix. Gates owned and green: `gofmt -l` (no output), `go build ./...` exit 0, `go vet ./...` exit 0, `go test -p 1 ./internal/s5campaign/ ./internal/s5split/ -count=1` exit 0 with 31 matched PASS lines. Matched per-bar counts, the three AC-6 census outputs with their non-zero pre-run readings, the N1/N6 kills and the M1–M7 mutation table are all pasted in `## Verification`. AC-1..AC-6 ticked with dated evidence; **AC-7 and AC-8 deliberately NOT ticked** — they are `backend-testing`/`backend-qa` and `devops-qa`'s rows. `Status` not flipped (closer owns it). Procedure defects found mid-campaign routed back to TKT-218b per the 2026-10-04 row, none patched inline |
 | 2026-10-04 | database-lead | Cut (author/cutter) | Ticket cut from TEMPLATE.md consuming the 218a disposition design via TKT-218b; backend-auth plus product implement, testing plus QA gate, backend-lead closes — all pending |
 | 2026-10-06 | backend-testing | Test gate (step 2 of the QA workflow): scoped suites + module-wide coverage. `go test -p 1 ./internal/s5campaign/ ./internal/s5split/ -count=1 -v` **exit 0, 31 matched PASS** (14 top-level + 17 subtests, 0 FAIL, 0 SKIP) | **VERDICT: PASS on the suites and coverage; AC-6 IS VACUOUS AS WRITTEN — measured, not inferred.** AC-6's first probe, seeded with a KNOWN multi-tenant `user_id` holding grants in two tenancies (both rows asserted visible per scope), returned **0 rows in every lawful session state**: `current_tenant`=A (0), =B (0), =chain zero-uuid (0), `is_b1_admin=true` + `current_tenant`=A (0); with the GUC unset it does not read 0 but **errors** (`unrecognized configuration parameter "app.current_tenant"`; `RESET` → `invalid input syntax for type uuid: ""`). 000011 gives `public.memberships` `USING (tenant_id = current_setting('app.current_tenant')::uuid)` with `rolforcerowsecurity=t` and **no `is_b1_admin` bypass** (read from `pg_policies`; contrast `opaque_records`, which does carry one), so `HAVING count(distinct tenant_id) > 1` is unsatisfiable and only a `BYPASSRLS`/superuser role could see rows — forbidden by `assertVenuePosture`. **No session state on this venue makes it fail.** The census reader's field form read 0 in both scopes too. Positive control (the ticket runs none): the harness's per-scope union returns **2** for the same seeded user (scope A sees `…0ac601`, scope B sees `…0ac602`), so the union is a real cross-tenant read and it is specifically probe 1 + `multi_tenant_user_ids` that are structurally zero. `…015=1`: **excluded by DESIGN (the provider deferral), not hidden by RLS** — pia reads 1 pre-run and 1 post-run, her tenancy `s5camp-prov` was never cut, and the union's scope list includes `fxProvID` so her row is seen truthfully; **but the deferred path returns before `Census.Census` is ever called, so its four zeros mean *not measured* wearing the same zero as *measured zero*, and `campaign_cutover_test.go:519-521` ASSERTS `MultiTenantUserIDs == 0` on every record** — the vacuity is pinned as an invariant, and running that census would have read 0 anyway. Scoped AC bars, matched counts (a `-run` matching nothing also exits 0): `-run S5CampaignNoCrossTenantMap` → 1 top-level; `-run S5CampaignUnlinkability` → 1; `-run S5CampaignServabilityInterlock` → 1 top-level + 5 subtests. **`-p 1` genuinely required, reproduced 3/3**: without it `s5split` goes red on `refused run touched rows: before=map[… opaque:4 …] after=map[… opaque:5 …]`; **ticket correction — on 1 of 3 attempts `s5campaign` ALSO went red** (`TestS5CampaignProviderApproval/deferred_under_a_self-asserting_hook`), so the race is bidirectional, not solely `s5split`'s. **Five mutations reproduced independently, five killed, every revert byte-identical (sha256 before == after, `git diff` empty):** M3 interlock swallowed → *"the campaign accepted a cut whose procedure refused — the interlock guarding an irreversible delete is open"*; M6 window-close arm off → *"AC-6 probe-1 union post-run reports a6a6a6a6-…-000000000016 holding grants in 2 tenancies"*; M1 suppression never consulted → 9 notices vs 6, 6-at-one-anchor vs 3, `contacts_suppressed = 0, want 1`; M4 roster `SET LOCAL` removed → anti-vacuity fired first (*"a scoped roster read returned nothing"*); **M7 KILLED** → *"census for tenancy a1000000-…-000000000001 ran under scope 00000000-0000-0000-0000-000000000000 — refusing to report a census taken outside the tenancy it belongs to"*. **M7 verdict: killed, but the fix covers the PIN, not the VACUITY** — the read-back makes `SET LOCAL` observable; it does not make the census measure anything, and the refusal detects only "wrong scope", never "zero because isolation". **N1** (`bindAnchors` after `runMachinePass`) → both N1 tests red, *"refused run purged vault:v1 dead-tenant row … the machine pass ran before the binding gate"*; **N6** (`ALTER POLICY` granting `memberships` a bypass on the live venue) → rehearsal red via the live pin *"gained an operator bypass … while the suite stayed green"* **with the 000011 FILE pin green through the same mutation**, N6's gap demonstrated as claimed; policy restored verbatim (`qual` sha256 `8f48590a…` unchanged, `with_check` NULL, count 1, suite green again). **Coverage: `internal/` statement-weighted 66.63% (10813/16229) — the ≥60% bar is MET; `internal/s5campaign` 82.05% (416/507); `internal/s5split` 78.27% (299/382). Below 60%: `internal/audit/relay` 16.19% (34/210), genuinely below and pre-existing, plus six generated `internal/grpc/pb/**` stubs at 0.00%. CORRECTION to a pre-existing attribution: "`internal/s5split` ~15.4%, pre-existing below the floor" is an artifact of the UNARMED env — measured unarmed it is exactly 15.4% (fail-closed *"no rehearsal venue named"*, only the pure-Go `validate_test.go` runs); armed on 15432 it is 78.27%, above the floor. AC-7's bar is nonetheless UNSATISFIABLE as written: unarmed `go test ./...` fails 4 packages on fail-closed venue refusals — `internal/db`, `internal/s5split`, **`internal/s5campaign`** (same harness; omitted from the known-red list) — plus `internal/models`; armed but WITHOUT `-p 1`, `./...` re-runs the documented race and `s5campaign`+`s5split` go red again. Exit 0 needs `-p 1` + the armed pair and the bar text names neither. Pre-existing reds attributed, not re-litigated: `internal/models` `TestBookingSlotExclusionOnTemplateWhenChainApplied` → `read the template exclusion constraint: sql: no rows in result set` (the `tenant_template` drift of TKT-216); `internal/db`/`internal/s5split` unarmed → fail-closed venue refusals. **5432 `test-integ-%` delta 6 → 9 (+3, one per module-wide `go test ./...`; rows `test-integ-7bb559b9`, `test-integ-59857792`, `test-integ-b6833fef`) — NOT deleted, because deleting is a further write to a venue I was told never to touch; `internal/journey`'s `TestBunAdapterIntegration` hardcodes `localhost:5432/csprng` with no skip guard, so the module-wide command writes to the DURABLE cluster by design.** Venue: `csprngtest` @ **15432** only, `rolsuper=false rolbypassrls=false` before and after; no database created or dropped; `csprng_s5scratch` on 5432 untouched; my anti-vacuity rows removed with **zero residue** (`gate218c` tenants 0, fixture tenants 0, `opaque_records` 0, `users` 0, `memberships` 0 across all six scopes); `coverage.out` deleted; tree byte-identical to session start, HEAD `e208ba4d`. **No AC ticked, no `Status` flip, no `*.go`/`*.sql`/`README.md`/ADR touched, `go vet` not run (backend-qa's row). What a non-vacuous census would need (REPORT ONLY — AC wording is the DRI's and closer's call): the per-scope union the harness already computes and the record does not carry — for each tenancy in the order, for each anchor, `DISTINCT tenant_id` under that tenancy's `SET LOCAL`, unioned outside SQL — reported per population (`each cut anchor: 0`, `each deferred anchor: exactly 1`), with the deferred tenancy's record distinguishing *not measured* from *measured zero*; and a positive control proving that read CAN fail, which is the control I ran and the ticket does not |
+| 2026-10-06 | backend-auth | Fix round (dev role, in response to the AC-6 DRI row) | Commit message `fix(s5campaign): make the closing census capable of failing`. **AC-6 re-ticked, all four requirements evidenced** in `## Verification` under the "FIX ROUND 2026-10-06" subsection: (1) the per-anchor `DISTINCT tenant_id` union, sampled under EACH tenancy's own `SET LOCAL` and joined in Go, reads 0 for every `cut` anchor and exactly 1 for the `deferred` anchor, with `not_measured` on the deferred record (cross-checked against the terminal state inside `finishRecord`); (2) probes 2 and 3 still hold (0 duplicate `sub` rows, 0 `vault:v1:` rows, each with its pre-run non-zero beside it); (3) the POSITIVE CONTROL — a seeded anchor holding grants in two tenancies makes the union report 2, and removing it reports 0 (new `TestS5CampaignCensusUnionIsCapableOfFailing`, plus the campaign's own population read at depth 2 before the window-close arm and 0 after it); (4) the `MultiTenantUserIDs == 0` pin is REMOVED. Vacuity mutations M8 (union collapsed to one scope), M9 (deferred record claiming a measured census), M12 (empty-request refusal removed) and M7-prime (the sample's `SET LOCAL` removed) all KILLED, every revert byte-identical by `sha256sum`; M13 (un-keying the vault probe) did NOT kill in 3 attempts and is recorded as not proven. AC-7's `-p 1` requirement re-measured (3 of 3 unarmed attempts red) and the race's BIDIRECTIONALITY confirmed with BOTH halves located in `s5split`'s venue-wide reads — recorded precisely, not patched, per the 2026-10-04 row. Gates owned: `gofmt -l` no output, `go build ./...` exit 0, `go vet ./...` exit 0 with no output, `go test -p 1 ./internal/s5campaign/ ./internal/s5split/ -count=1` exit 0 with 32 matched PASS (15 top-level + 17 subtests, 0 FAIL, 0 SKIP). Venue `csprngtest` @ 15432 only, `rolsuper=false rolbypassrls=false` before and after, zero residue. AC-7, AC-8 and `Status` untouched — they belong to backend-qa, devops-qa and the closer |
 | — | backend-qa | Static gate: `go vet ./...` | pending |
 | — | devops-qa | Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs` | pending |
 | — | backend-lead | Close verdict + commits | pending |

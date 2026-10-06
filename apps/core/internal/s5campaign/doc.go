@@ -37,12 +37,26 @@
 //     query text, no roster snapshot. The only value appearing in more
 //     than one record is the campaign run id, so two records cannot be
 //     aligned into a human-to-tenancies map (ADR-025 §8).
+//   - THE CLOSING CENSUS MEASURES, IT DOES NOT ASSUME. AC-6's cross-
+//     tenant property cannot be read from inside one tenancy's isolation
+//     (000011 gives public.memberships no operator bypass, so the quoted
+//     global probe reads zero at every instant — measured, with a known
+//     multi-tenant anchor seeded). The census therefore samples DISTINCT
+//     tenant ids per NAMED anchor under EACH tenancy's own SET LOCAL and
+//     joins the samples OUTSIDE SQL, and the cutover record carries that
+//     measurement. A tenancy whose window never opened records
+//     `not_measured`, which is a different claim from a measured zero and
+//     is cross-checked against the terminal state before a record is
+//     accepted. The reader refuses rather than answering when it cannot
+//     take a census at all (no anchor, no scope, wrong scope), and a
+//     positive control proves the read can fail.
 //   - PROVIDER TENANTS DEFER. A tenant whose OWN roster names a
 //     provider-kind membership is not cut while the approval seam would
 //     self-assert an active (therefore bookable) membership: its
-//     terminal state is blocked_pending_tkt_103a, its contact counters
-//     and census fields are all zero, and the published order places
-//     provider tenancies LAST so they never block the others.
+//     terminal state is blocked_pending_tkt_103a, its contact counters are
+//     all zero and its census reads not_measured (nothing ran, so nothing
+//     is known), and the published order places provider tenancies LAST so
+//     they never block the others.
 //   - SERVABILITY BEFORE DELETION. A legacy row is released only after
 //     the fresh triple serves a channel login. The campaign's own gate
 //     is that only members holding a completed ceremony enter the
