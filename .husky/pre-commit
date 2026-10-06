@@ -39,3 +39,8 @@ npx --no -- lint-staged
 # deliberately; the gate reports E1/E4 UNEVALUATED rather than judging the last
 # commit, and both are judged for real in commit-msg.
 node scripts/gate-atomic-commit.mjs --advisory
+
+# Session stamp order gate — asserts session-log timestamps are in
+# chronological order. Runs on every commit; read-only, never blocks on
+# another lane's uncommitted work (it checks committed state only).
+node scripts/gate-session-stamp-order.mjs
