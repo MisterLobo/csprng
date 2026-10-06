@@ -116,7 +116,21 @@ CREATE TABLE tenant_{tid}.bookings (
     confirmed_at    TIMESTAMPTZ,
     cancelled_at    TIMESTAMPTZ,
     cancel_reason   TEXT,
-    created_by      TEXT NOT NULL            -- actor who created (user ID or system)
+    created_by      TEXT NOT NULL,           -- actor who created (user ID or system)
+    -- L1 booking-leg crypto columns (TKT-125a, ADR-026 S2 :264-283).
+    -- ALL nullable BYTEA: NULL is the truthful value until Phase 3 blinds
+    -- the row — a Phase-0 booking is legitimately plaintext, and
+    -- ADR-026:283 rejects NOT NULL because it would force a fabricated
+    -- ciphertext or block that row. No default: a fabricated-empty value
+    -- would defeat the scan that proves no plaintext is at rest.
+    ciphertext_lt   BYTEA,                   -- own-data-key AES-256-GCM blob
+    ciphertext_lt_nonce BYTEA,               -- 12 B CSPRNG per wrap, non-secret
+    dh_salt         BYTEA,                   -- 32 B CSPRNG per booking, non-secret (HKDF-SHA256 salt)
+    ephemeral_consumer_pubkey BYTEA,         -- per-booking X25519 consumer ephemeral
+    ephemeral_consumer_wrapped_privkey BYTEA,
+    ephemeral_consumer_wrapped_privkey_nonce BYTEA,  -- 12 B, non-secret
+    ciphertext_ephemeral BYTEA,             -- DHKE-blinded PII
+    ciphertext_ephemeral_nonce BYTEA         -- 12 B CSPRNG per blob, non-secret
 );
 
 CREATE INDEX ON tenant_{tid}.bookings (provider_id, slot_start);
@@ -167,11 +181,70 @@ CREATE INDEX ON tenant_{tid}.providers (org_id);
 
 ### Consumers
 
+> **Placement note (TKT-125a, ADR-026:306-311).** Per-(person,tenant) L1 KEY
+> MATERIAL does NOT live on `consumers` or `bookings`: it lives on the tenant
+> **identity row**, `tenant_{tid}.users` (below). `consumers` has no writer on
+> the enrollment path and no stored join back to `users.id`. Public peer
+> material (a provider's `pubkey`) sits on the party row; private owner
+> material sits on the identity row — that is the rule.
+
 ```sql
 CREATE TABLE tenant_{tid}.consumers (
-    id              TEXT PRIMARY KEY,
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     display_name    TEXT NOT NULL,
     status          TEXT NOT NULL DEFAULT 'active',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+```
+
+### Users (tenant identity row — ADR-025 §5–6; L1 home per ADR-026:306-311)
+
+One row per enrollment **in this tenant**. No `users` row, credential, or `sub`
+is shared across tenants, even for the same human — B1 platform staff keep the
+`public.users` anchor instead, which holds routing + SMTP keying ONLY and must
+never accrete any column below.
+
+```sql
+CREATE TABLE tenant_{tid}.users (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    display_name TEXT NOT NULL,
+    wrapped_crk BYTEA,           -- NULL = enrolled, CRK not yet wrapped
+    -- L1 identity-row crypto columns (TKT-125a, ADR-026 S3 :298-304).
+    -- All nullable BYTEA. wrapped_crk_nonce was deliberately WITHHELD by
+    -- migration 000025 ("ADR-026 unaccepted — TKT-181 owns the pin",
+    -- 000025_tenant_identity.up.sql:48-49); both preconditions are now met
+    -- (ADR-026 accepted, TKT-181 done), so the column is owed.
+    wrapped_crk_nonce BYTEA,         -- 12 B CSPRNG per wrap, non-secret
+    wrapped_own_data_key BYTEA,      -- NULL = enrolled, own-data key not yet wrapped
+    wrapped_own_data_key_nonce BYTEA,-- 12 B CSPRNG per wrap, non-secret
+    own_data_kek_salt BYTEA,         -- 32 B CSPRNG per (person,tenant), non-secret (HKDF-SHA256 salt)
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+```
+
+Each nonce is a first-class COLUMN and the normative location: a copy inside an
+envelope is a derived cache where the column wins and a mismatch aborts with a
+generic error (ADR-026:122/:281).
+
+### Provider Schedules (Coexistence Only)
+
+`availability_blocks` + `availability_overrides` are the normative write
+model. `provider_schedules` remains temporarily for the R5 backfill/retirement
+contract; it is synchronized to the entity-key rule but is not a second
+current write path.
+
+```sql
+CREATE TABLE tenant_{tid}.provider_schedules (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    provider_id     UUID NOT NULL,
+    name            TEXT NOT NULL DEFAULT 'Default',
+    description     TEXT NOT NULL DEFAULT '',
+    is_default      BOOLEAN NOT NULL DEFAULT false,
+    weekly_schedule JSONB NOT NULL DEFAULT '[]',
+    valid_from      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    valid_until     TIMESTAMPTZ,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );

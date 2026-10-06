@@ -105,6 +105,61 @@ type Booking struct {
 	CancelReason   *string    `bun:"cancel_reason,nullzero,type:text"`
 	CreatedBy      string     `bun:"created_by,notnull,type:text"`
 	CreatedAt      time.Time  `bun:"created_at,notnull,default:now()"`
+
+	// ---- L1 booking-leg crypto columns (TKT-125a, ADR-026 S2 :264-283) ----
+	//
+	// Every column below is additive, tenant-scoped, BYTEA, and NULLABLE.
+	// NULL is the truthful value until Phase 3 blinds the row: a Phase-0
+	// booking is legitimately plaintext, and ADR-026:283 records NOT NULL as
+	// rejected for exactly this reason (a NOT NULL ciphertext column forces
+	// a fabricated blob — a lie that also defeats the very scan which proves
+	// no plaintext is at rest). There is NO default:'[]': the fabricated-empty
+	// default on providers.pubkey/wrapped_privkey is the shape NOT to copy
+	// here (ADR-026 S7 :353). Nullability is GATED — the parity test
+	// TestTenantModelsParityWithTenantTemplate compares nullability, so a
+	// NOT NULL slip fails loudly rather than reaching production.
+	//
+	// NULL semantics, per ADR-026 S2 column table (:268-279), verbatim:
+	//
+	//   - CiphertextLT: NULL = Phase-0 plaintext booking row (ADR-026 S2 :272,
+	//     citing TKT-125:144 "booking flow works with plaintext PII"). Phase 3
+	//     writes the L1 own-data-key AES-256-GCM blob; the column is the
+	//     normative location and any envelope copy is a derived cache
+	//     (ADR-026 :281/:124).
+	//   - CiphertextLTNonce: 12 B CSPRNG per wrap, non-secret (ADR-026 S2 :273);
+	//     NULL together with CiphertextLT. The nonce is a first-class column,
+	//     never derived from a stable input, never reused under one wrapping
+	//     key — GCM reuse is a hard abort, not a warning (ADR-026 :116).
+	//   - DHSalt: 32 B CSPRNG per booking, non-secret (ADR-026 registry row 4
+	//     :217; recorded as "already pinned, un-migrated" at :274). NULL until
+	//     a booking key is derived by HKDF-SHA256 over raw X25519 DH bytes.
+	//   - EphemeralConsumerPubkey / EphemeralConsumerWrappedPrivkey / …Nonce:
+	//     the per-booking X25519 consumer ephemeral (ADR-026 S2 :275-277), NULL
+	//     until Phase 3 mints it. The wrapped private key's nonce is 12 B,
+	//     non-secret — "a wrapping AEAD with no nonce column is exactly the gap
+	//     §6's nonce bullet closes for the recording leg" (ADR-026:277).
+	//   - CiphertextEphemeral / CiphertextEphemeralNonce: the DHKE-blinded PII
+	//     blob and its 12 B per-blob nonce (ADR-026 S2 :278-279), NULL until
+	//     Phase 3.
+	//
+	// Reads are owner-authorized by the consumer's own tenant-local `sub`
+	// (ADR-026 :310); there is no stored join from users.id to consumers.id,
+	// so nothing here is resolvable server-side by a peer — the non-unwrap
+	// posture of ADR-026 §3.
+	//
+	// Phase-0 plaintext PII home is RULED elsewhere: see this slice's decision
+	// log for the ruling. Those columns are deliberately NOT here — the ruling
+	// places them on the SAME row (bookings) as a named, erasable set, so no
+	// PII field is invented ad hoc by whoever writes the first booking
+	// endpoint.
+	CiphertextLT                         []byte `bun:"ciphertext_lt,nullzero,type:bytea"`
+	CiphertextLTNonce                    []byte `bun:"ciphertext_lt_nonce,nullzero,type:bytea"`
+	DHSalt                               []byte `bun:"dh_salt,nullzero,type:bytea"`
+	EphemeralConsumerPubkey              []byte `bun:"ephemeral_consumer_pubkey,nullzero,type:bytea"`
+	EphemeralConsumerWrappedPrivkey      []byte `bun:"ephemeral_consumer_wrapped_privkey,nullzero,type:bytea"`
+	EphemeralConsumerWrappedPrivkeyNonce []byte `bun:"ephemeral_consumer_wrapped_privkey_nonce,nullzero,type:bytea"`
+	CiphertextEphemeral                  []byte `bun:"ciphertext_ephemeral,nullzero,type:bytea"`
+	CiphertextEphemeralNonce             []byte `bun:"ciphertext_ephemeral_nonce,nullzero,type:bytea"`
 }
 
 // Session is tenant.sessions.

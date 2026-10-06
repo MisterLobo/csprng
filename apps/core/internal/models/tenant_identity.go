@@ -118,6 +118,66 @@ type TenantUser struct {
 	WrappedCRK  []byte    `bun:"wrapped_crk,nullzero,type:bytea"`
 	CreatedAt   time.Time `bun:"created_at,notnull,default:now()"`
 	UpdatedAt   time.Time `bun:"updated_at,notnull,default:now()"`
+
+	// ---- L1 identity-row crypto columns (TKT-125a, ADR-026 S3 :298-304) ----
+	//
+	// Additive, tenant-scoped, BYTEA, NULLABLE — same nullability argument as
+	// WrappedCRK above, restated because the pin itself arrived late: 000025
+	// deliberately withheld WrappedCRKNonce with the comment "ADR-026
+	// unaccepted — TKT-181 owns the pin" (000025_tenant_identity.up.sql:48-49).
+	// Both preconditions are now met (ADR-026 accepted; TKT-181 done), so the
+	// column is OWED, not undecided — ADR-026 S3 :304 says so verbatim.
+	//
+	// NULL semantics, per ADR-026 S3 column table (:300-304):
+	//
+	//   - WrappedCRKNonce: 12 B CSPRNG per wrap, non-secret; NULL with
+	//     WrappedCRK. §5 row 1 + §6:118 make the COLUMN the normative
+	//     location — a nonce copy inside an envelope is a derived cache where
+	//     "on conflict the column wins and a mismatch aborts with a generic
+	//     error" (ADR-026 :122/:281). Never reused under one wrapping key:
+	//     GCM reuse is a hard abort, not a warning (ADR-026 :116).
+	//   - WrappedOwnDataKey: NULL = "enrolled, own-data key not yet wrapped".
+	//     The S3 table records the identical two-step-ceremony reasoning used
+	//     for WrappedCRK (:302) — NOT NULL would force a dummy wrap value or
+	//     couple the auth ceremony to the key ceremony. No default:'[]' (see
+	//     ADR-026 S7 :353 on why the providers.pubkey shape is not copied).
+	//   - WrappedOwnDataKeyNonce: 12 B CSPRNG per wrap, non-secret (ADR-026:481
+	//     registry row 8; purpose token `wrapped-own-data-key`, reserved).
+	//   - OwnDataKEKSalt: 32 B CSPRNG per (person,tenant), non-secret — the
+	//     HKDF-SHA256 salt for S5.1's own-data KEK, additive BYTEA NULL on
+	//     this row (ADR-026:480, accepted 2026-10-05).
+	//
+	// WHY the identity row and not consumers or bookings — ADR-026:306-311,
+	// which is the reasoning a reviewer needs here:
+	//   - Doctrine + precedent: §5 row 1 places per-(person,tenant) key
+	//     material at identity-row scope, and §6:125 fixes the binding
+	//     referent as the tenant-local `sub`, never a global id or email.
+	//   - `consumers` has no writer on the enrollment path (it is created only
+	//     by the seed plan), so a key there would need a new row-creating
+	//     path and would sit unlinkable to the identity that must authorize
+	//     its read (ADR-026:309).
+	//   - There is NO stored join from users.id to consumers.id, and
+	//     bookings.consumer_id resolves to consumers.id, so a booking row
+	//     cannot reference an identity-scoped key even if we wanted it to.
+	//     Resolution is client-side by the authenticated tenant-local `sub`
+	//     (ADR-026:310).
+	//   - Counter-precedent addressed: the Provider's long-term key sits on
+	//     the *profile* row because it is PUBLIC-FACING DH material peers fetch
+	//     by handle; the consumer's own-data key is private to its owner and
+	//     never fetched by a peer. "Public peer material on the party row,
+	//     private owner material on the identity row" (ADR-026:311).
+	//
+	// Naming is `wrapped_own_data_key`, NOT `wrapped_consumer_lt_key`: §2
+	// deleted every `lt_*` artifact token and its collapse is justified by the
+	// TOTAL ABSENCE of such tokens; minting a new `lt_`-named key artifact
+	// partially invalidates that evidence (ADR-026:312). `ciphertext_lt`'s
+	// `lt` survives because it is a purpose label on a ciphertext column, not
+	// a key-artifact name — different classes, and conflating them is the
+	// confusion §7 exists to prevent (ADR-026:312).
+	WrappedCRKNonce        []byte `bun:"wrapped_crk_nonce,nullzero,type:bytea"`
+	WrappedOwnDataKey      []byte `bun:"wrapped_own_data_key,nullzero,type:bytea"`
+	WrappedOwnDataKeyNonce []byte `bun:"wrapped_own_data_key_nonce,nullzero,type:bytea"`
+	OwnDataKEKSalt         []byte `bun:"own_data_kek_salt,nullzero,type:bytea"`
 }
 
 // TenantIdent is tenant.ident — OPAQUE verifier records for this
