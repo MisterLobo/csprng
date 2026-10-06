@@ -42,9 +42,38 @@ END $$;
 CREATE UNIQUE INDEX IF NOT EXISTS users_email_lookup_uidx
   ON public.users (email_lookup) WHERE email_lookup IS NOT NULL;
 
+-- ---------------------------------------------------------------------------
+-- Restore the plaintext email column FIRST — TKT-232.
+-- ---------------------------------------------------------------------------
+--
+-- It must precede the partial-unique index restored below, because that
+-- index names public.users(email) and this migration's own up DROPS the
+-- column (up:42 `ALTER TABLE public.users DROP COLUMN IF EXISTS email`).
+-- Nothing later in the chain re-adds it — 000003 creates it, only 000014
+-- removes it — so at rollback time the column does NOT exist and an index
+-- naming it fails:
+--
+--     ERROR: column "email" does not exist (SQLSTATE 42703)
+--
+-- Bun's Rollback aborts on the first failing statement
+-- (bun/migrate/migrator.go:301-337), so one mis-ordered statement makes
+-- `migrate down` unusable — measured, not theoretical: with this file at
+-- its old order, `migrate down` stops dead at 000014 with exactly that
+-- error on a fully-applied chain.
+--
+-- IF NOT EXISTS is kept so this is a no-op on a database that somehow
+-- still carries the column, matching how every other statement in this
+-- file guards.
+--
+-- REJECTED: making the index conditional on the column existing (a
+-- silently skipped restore hides the very divergence it papers over);
+-- dropping IF NOT EXISTS (this file's statements are all conditional, so
+-- an unconditional add would fail on such a database).
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS email TEXT;
+
 -- Restore versioned partial-unique index (000003) — never the stray.
+-- MUST stay BELOW the ADD COLUMN above: it indexes public.users(email),
+-- which this migration's up dropped. Reordering these two statements
+-- reinstates SQLSTATE 42703 on every `migrate down`.
 CREATE UNIQUE INDEX IF NOT EXISTS users_email_uidx
   ON public.users (email) WHERE email IS NOT NULL;
-
--- Plaintext email column restored (nullable; empty by rollback).
-ALTER TABLE public.users ADD COLUMN IF NOT EXISTS email TEXT;
