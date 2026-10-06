@@ -40,10 +40,12 @@ import type { CryptoBackend } from './wasm-crypto';
 import {
   CRK_HANDOFF_ALG,
   CRK_HANDOFF_VERSION,
+  fromBlob,
   stageCrkHandoff,
   type CrkEnrollmentHandoff,
   type WrappedBlobHandoff,
 } from './handoff';
+import { deriveProviderKek, unwrapProviderPrivkey } from './provider-kek';
 
 /* ------------------------------------------------------------------ */
 /* Byte helpers (isomorphic: no Buffer, no btoa — works in Jest + DOM) */
@@ -801,4 +803,269 @@ export async function runPostEnrollmentCeremony(
   // Wrap rootKEK under the derived wrapping key (R5a pin).
   const wrappedRootKek = wrapRootKek(backend, wrappingKey, rootKEK, ctx);
   return runCrkCeremony(backend, ctx, rootKEK, wrappedRootKek);
+}
+
+/* ------------------------------------------------------------------ */
+/* Unwrap counterparts (TKT-125e)                                      */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Unwrap rootKEK under the OPAQUE-export-derived wrapping key (R5a pin,
+ * parent decision log line 251). Counterpart of {@link wrapRootKek}.
+ *
+ * `AES-256-GCM(wrapping_key, rootKEK, nonce, AAD)` where the AAD is built
+ * by the EXISTING `buildRootKekWrapAad` function.
+ *
+ * Every failure (wrong key, corrupt ciphertext/tag, wrong nonce, wrong AAD)
+ * returns the SAME generic message — no oracle.
+ */
+export function unwrapRootKek(
+  backend: CryptoBackend,
+  wrappingKey: Uint8Array,
+  blob: WrappedBlobHandoff,
+  ctx: CrkCeremonyContext,
+): Uint8Array {
+  assertKey32('wrappingKey', wrappingKey);
+  const { aad } = buildRootKekWrapAad(ctx.tenantId, ctx.sub);
+  const { ct, nonce } = fromBlob(blob);
+  let out: Uint8Array;
+  try {
+    out = backend.aeadOpen(wrappingKey, nonce, ct, aad);
+  } catch {
+    throw new Error('crk: unwrap failed');
+  }
+  assertKey32('rootKEK', out);
+  return out;
+}
+
+/**
+ * Unwrap KEK_identity under rootKEK (registry row 5). Counterpart of the
+ * KEK_identity wrap in {@link runCrkCeremony}.
+ *
+ * `AES-256-GCM(rootKEK, KEK_identity, nonce, AAD)` where the AAD is built
+ * by the EXISTING `buildIdentityWrapAad` function.
+ *
+ * Every failure returns the SAME generic message — no oracle.
+ */
+export function unwrapKekIdentity(
+  backend: CryptoBackend,
+  rootKEK: Uint8Array,
+  blob: WrappedBlobHandoff,
+  ctx: CrkCeremonyContext,
+): Uint8Array {
+  assertKey32('rootKEK', rootKEK);
+  const { aad } = buildIdentityWrapAad(ctx.tenantId, ctx.sub);
+  const { ct, nonce } = fromBlob(blob);
+  let out: Uint8Array;
+  try {
+    out = backend.aeadOpen(rootKEK, nonce, ct, aad);
+  } catch {
+    throw new Error('crk: unwrap failed');
+  }
+  assertKey32('kekIdentity', out);
+  return out;
+}
+
+/**
+ * Unwrap CRK under KEK_identity (registry row 6). Counterpart of
+ * {@link wrapCrkUnderKekIdentity}.
+ *
+ * `AES-256-GCM(KEK_identity, CRK, nonce, AAD)` where the AAD is built
+ * by the EXISTING `buildCrkWrapAad` function with the pinned `wrapped-crk`
+ * purpose token.
+ *
+ * Every failure returns the SAME generic message — no oracle.
+ */
+export function unwrapCrkUnderKekIdentity(
+  backend: CryptoBackend,
+  kekIdentity: Uint8Array,
+  blob: WrappedBlobHandoff,
+  ctx: CrkCeremonyContext,
+): Uint8Array {
+  assertKey32('kekIdentity', kekIdentity);
+  const { aad } = buildCrkWrapAad(ctx.tenantId, ctx.sub, CRK_WRAP_PURPOSE);
+  const { ct, nonce } = fromBlob(blob);
+  let out: Uint8Array;
+  try {
+    out = backend.aeadOpen(kekIdentity, nonce, ct, aad);
+  } catch {
+    throw new Error('crk: unwrap failed');
+  }
+  assertKey32('crk', out);
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
+/* Login unwrap orchestration (TKT-125e)                               */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Input for {@link loginUnwrap}. The caller provides the OPAQUE export key
+ * (obtained from the OPAQUE login ceremony), the salts, and a fetch function
+ * that retrieves the wrapped blobs from the server.
+ */
+export interface LoginUnwrapInput {
+  /** OPAQUE export key from the login ceremony. */
+  exportKey: Uint8Array;
+  /** 32 B CSPRNG per tenant, non-secret (stored in `rootKEK_wrap_salt`). */
+  rootKekWrapSalt: Uint8Array;
+  /** 32 B CSPRNG per provider, non-secret (stored in `kek_salt`). */
+  providerKekSalt: Uint8Array;
+  /** Fetch wrapped blobs from the server (mocked in tests). */
+  fetchWrappedBlobs: (ctx: CrkCeremonyContext) => Promise<{
+    wrappedRootKek: WrappedBlobHandoff;
+    wrappedKekIdentity: WrappedBlobHandoff;
+    wrappedCrk: WrappedBlobHandoff;
+    wrappedProviderPrivkey: WrappedBlobHandoff;
+  }>;
+}
+
+/**
+ * The full key hierarchy recovered by {@link loginUnwrap}, held in memory
+ * only (never staged, never logged, never put in React state).
+ */
+export interface LoginUnwrapResult {
+  rootKEK: Uint8Array;
+  kekIdentity: Uint8Array;
+  crk: Uint8Array;
+  providerKek: Uint8Array;
+  providerPrivkey: Uint8Array;
+}
+
+/**
+ * Login unwrap orchestration (TKT-125e).
+ *
+ * Fetches wrapped blobs from the server and unwraps the full key hierarchy:
+ * rootKEK → KEK_identity → CRK → provider KEK → provider privkey.
+ *
+ * The OPAQUE export key is consumed as an IKM input to HKDF; the function
+ * does not derive rootKEK itself (that step is UNPINNED — TKT-070 / ADR-017).
+ *
+ * Every failure throws a generic error — no partial key hierarchy is
+ * returned.
+ */
+export async function loginUnwrap(
+  backend: CryptoBackend,
+  ctx: CrkCeremonyContext,
+  input: LoginUnwrapInput,
+): Promise<LoginUnwrapResult> {
+  assertKey32('exportKey', input.exportKey);
+  if (
+    !(input.rootKekWrapSalt instanceof Uint8Array) ||
+    input.rootKekWrapSalt.length !== 32
+  ) {
+    throw new Error('crk: invalid rootKEK_wrap_salt');
+  }
+  if (
+    !(input.providerKekSalt instanceof Uint8Array) ||
+    input.providerKekSalt.length !== 32
+  ) {
+    throw new Error('crk: invalid provider_kek_salt');
+  }
+
+  // Derive the rootKEK wrapping key from the OPAQUE export key (R5a pin).
+  const wrappingKey = deriveRootKekWrapKek(
+    backend,
+    input.exportKey,
+    input.rootKekWrapSalt,
+    ctx.tenantId,
+    ctx.sub,
+  );
+
+  // Fetch wrapped blobs from the server.
+  const blobs = await input.fetchWrappedBlobs(ctx);
+
+  // Unwrap rootKEK → KEK_identity → CRK → provider KEK → provider privkey.
+  const rootKEK = unwrapRootKek(
+    backend,
+    wrappingKey,
+    blobs.wrappedRootKek,
+    ctx,
+  );
+  const kekIdentity = unwrapKekIdentity(
+    backend,
+    rootKEK,
+    blobs.wrappedKekIdentity,
+    ctx,
+  );
+  const crk = unwrapCrkUnderKekIdentity(
+    backend,
+    kekIdentity,
+    blobs.wrappedCrk,
+    ctx,
+  );
+  const providerKek = deriveProviderKek(
+    backend,
+    crk,
+    input.providerKekSalt,
+    ctx.tenantId,
+    ctx.sub,
+  );
+  const providerPrivkey = unwrapProviderPrivkey(
+    backend,
+    providerKek,
+    fromBlob(blobs.wrappedProviderPrivkey).ct,
+    fromBlob(blobs.wrappedProviderPrivkey).nonce,
+    ctx.tenantId,
+    ctx.sub,
+  );
+
+  return { rootKEK, kekIdentity, crk, providerKek, providerPrivkey };
+}
+
+/* ------------------------------------------------------------------ */
+/* Recovery unwrap (TKT-125e)                                          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Recovery unwrap orchestration (TKT-125e).
+ *
+ * Unwraps a rootKEK backup from a recovery key. The recovery key is a
+ * separate construction — this function implements the unwrap ceremony,
+ * not the recovery key generation.
+ *
+ * The recovery key is used directly as the AES-256-GCM key. The AAD is
+ * empty (the recovery key construction is unpinned — a follow-on slice
+ * will pin the recovery key generation and the backup wrap).
+ *
+ * Every failure returns the SAME generic message — no oracle.
+ */
+export function recoverRootKek(
+  backend: CryptoBackend,
+  recoveryKey: Uint8Array,
+  blob: WrappedBlobHandoff,
+): Uint8Array {
+  assertKey32('recoveryKey', recoveryKey);
+  const { ct, nonce } = fromBlob(blob);
+  const aad = new Uint8Array(0); // Empty AAD (recovery key construction unpinned)
+  let out: Uint8Array;
+  try {
+    out = backend.aeadOpen(recoveryKey, nonce, ct, aad);
+  } catch {
+    throw new Error('crk: recovery unwrap failed');
+  }
+  assertKey32('rootKEK', out);
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
+/* Multi-device sync (TKT-125e)                                        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Multi-device sync orchestration (TKT-125e).
+ *
+ * Downloads wrapped blobs on a new device and unwraps them locally,
+ * producing the same key hierarchy as the login unwrap flow.
+ *
+ * This is essentially the same as {@link loginUnwrap}, but called on a new
+ * device. The new device obtains the OPAQUE export key from the user's
+ * credentials (e.g., by running the OPAQUE login ceremony again).
+ */
+export async function multiDeviceSync(
+  backend: CryptoBackend,
+  ctx: CrkCeremonyContext,
+  input: LoginUnwrapInput,
+): Promise<LoginUnwrapResult> {
+  return loginUnwrap(backend, ctx, input);
 }

@@ -125,3 +125,71 @@ export function takeStagedCrkHandoff(): CrkEnrollmentHandoff | null {
 export function __resetStagedCrkHandoffForTests(): void {
   stagedHandoff = null;
 }
+
+/* ------------------------------------------------------------------ */
+/* fromBlob — inverse of the private toBlob in ceremony.ts            */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Parse a {@link WrappedBlobHandoff} back into `{ ct, nonce, wrapKid }`
+ * components. Inverse of the private `toBlob` in `ceremony.ts`.
+ *
+ * Validates the `alg`, `version`, and `wrapKid` fields. Every failure
+ * throws the same generic error — no oracle.
+ *
+ * The base64 decoding is a local implementation (same algorithm as
+ * `base64ToBytes` in `ceremony.ts`) to avoid a circular import: `ceremony.ts`
+ * already imports the constants from this module.
+ */
+export function fromBlob(blob: WrappedBlobHandoff): {
+  ct: Uint8Array;
+  nonce: Uint8Array;
+  wrapKid: string;
+} {
+  if (blob.alg !== CRK_HANDOFF_ALG) {
+    throw new Error('crk: invalid blob');
+  }
+  if (blob.version !== CRK_HANDOFF_VERSION) {
+    throw new Error('crk: invalid blob');
+  }
+  if (typeof blob.wrapKid !== 'string' || blob.wrapKid.length === 0) {
+    throw new Error('crk: invalid blob');
+  }
+  const nonce = base64Decode(blob.nonceB64);
+  const ct = base64Decode(blob.ctB64);
+  return { ct, nonce, wrapKid: blob.wrapKid };
+}
+
+/** Alias for {@link fromBlob}. */
+export const parseWrappedBlob = fromBlob;
+
+/**
+ * Local base64 decoder (same algorithm as `base64ToBytes` in `ceremony.ts`).
+ * Duplicated here to avoid a circular import.
+ */
+function base64Decode(b64: string): Uint8Array {
+  const clean = b64.replace(/\s+/g, '');
+  if (clean.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) {
+    throw new Error('crk: invalid blob');
+  }
+  const ALPHABET =
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const table = new Map<string, number>();
+  for (let i = 0; i < 64; i++) table.set(ALPHABET[i] ?? '', i);
+  const out: number[] = [];
+  for (let i = 0; i < clean.length; i += 4) {
+    const c = [clean[i], clean[i + 1], clean[i + 2], clean[i + 3]].map((ch) =>
+      ch === '=' ? 0 : (table.get(ch ?? '') ?? -1),
+    );
+    if (c.some((v) => v < 0)) throw new Error('crk: invalid blob');
+    const n =
+      ((c[0] ?? 0) << 18) |
+      ((c[1] ?? 0) << 12) |
+      ((c[2] ?? 0) << 6) |
+      (c[3] ?? 0);
+    out.push((n >> 16) & 255);
+    if (clean[i + 2] !== '=') out.push((n >> 8) & 255);
+    if (clean[i + 3] !== '=') out.push(n & 255);
+  }
+  return new Uint8Array(out);
+}

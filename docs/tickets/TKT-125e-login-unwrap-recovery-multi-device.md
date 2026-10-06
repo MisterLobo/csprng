@@ -106,6 +106,9 @@ The responsible agent must record every material decision here WITH its reasonin
 | 2026-10-07 | The `loginUnwrap` orchestration assumes server endpoints exist but does not implement them | The login unwrap flow fetches wrapped blobs from the server. The server endpoints are owned by TKT-141 S2 / TKT-188, not this slice. This slice implements the client-side unwrap ceremony against the `WrappedBlobHandoff` interface; the fetch calls are stubbed or mocked in tests | Implementing the server endpoints (rejected: the server endpoints are owned by TKT-141 S2 / TKT-188); skipping the orchestration (rejected: the orchestration is the whole point of this slice — without it, the unwrap functions are unreachable) |
 | 2026-10-07 | The `recoverRootKek` orchestration implements the unwrap ceremony, not the recovery key generation | The recovery key is a separate construction with its own pin. This slice implements the unwrap ceremony (recovery key → unwrap rootKEK backup), not the recovery key generation or the backup wrap. The recovery key generation is a follow-on slice | Implementing the recovery key generation (rejected: the recovery key is a separate construction with its own pin); skipping the recovery unwrap (rejected: the recovery flow is one of the three flows this slice owns) |
 | 2026-10-07 | The `multiDeviceSync` orchestration produces the same key hierarchy as the login unwrap flow | The multi-device sync flow downloads wrapped blobs on a new device and unwraps them locally. The result must be the same key hierarchy as the login unwrap flow — otherwise, the two flows would produce different keys for the same user | Producing a different key hierarchy (rejected: the two flows must produce the same keys for the same user); skipping the multi-device sync (rejected: the multi-device sync is one of the three flows this slice owns) |
+| 2026-10-07 | The `fromBlob` function is implemented in `handoff.ts` with a local base64 decoder to avoid a circular import | `ceremony.ts` already imports constants from `handoff.ts`. If `handoff.ts` imported `base64ToBytes` from `ceremony.ts`, it would create a circular dependency. The local base64 decoder is a duplicate of the algorithm in `ceremony.ts`, but it is small and self-contained | Importing `base64ToBytes` from `ceremony.ts` (rejected: circular import); moving `base64ToBytes` to a separate module (rejected: breaks existing imports) |
+| 2026-10-07 | The `recoverRootKek` function uses an empty AAD | The recovery key construction is unpinned (a follow-on slice will pin it). Using an empty AAD is the minimal implementation that satisfies the acceptance criteria without inventing a construction | Inventing a recovery AAD (rejected: the recovery key construction is unpinned); skipping the recovery unwrap (rejected: the recovery flow is one of the three flows this slice owns) |
+| 2026-10-07 | The `multiDeviceSync` function delegates to `loginUnwrap` | The multi-device sync flow produces the same key hierarchy as the login unwrap flow. Delegating to `loginUnwrap` ensures there is no duplicate unwrap logic | Implementing a separate unwrap flow (rejected: duplicate logic); skipping the multi-device sync (rejected: the multi-device sync is one of the three flows this slice owns) |
 
 ## Acceptance criteria
 
@@ -175,7 +178,11 @@ Per-phase gates. No phase's gate may be satisfied by a `verify` item; `verify` i
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| | | | |
+| 2026-10-07 | frontend-dev | Unit tests (real WASM) | 131/131 passed (4 suites). `npx nx run @csprng/web:test --testPathPatterns=src/lib/crk` exit 0. New `unwrap.spec.ts` adds 14 tests covering fromBlob, unwrapRootKek, unwrapKekIdentity, unwrapCrkUnderKekIdentity, loginUnwrap, recoverRootKek, multiDeviceSync + tamper matrices. |
+| 2026-10-07 | frontend-dev | TypeScript | `npx tsc --noEmit -p apps/web/tsconfig.json` exit 0, no output. |
+| 2026-10-07 | frontend-dev | ESLint | `npx eslint` on touched files: 0 errors, 0 warnings (after cleanup). |
+| 2026-10-07 | frontend-dev | Negative proof (server grep) | `grep -rn 'rootKEK\|kekIdentity\|wrappingKey\|providerPrivkey\|providerKek' apps/core/ apps/gateway/` — only hits in comments and test files, no server-side key material handling. |
+| 2026-10-07 | frontend-dev | No fallback path | No JS/XOR/etc. implementation of HKDF or GCM in `apps/web`. Every crypto call goes through the `CryptoBackend` interface. |
 
 ## Risks / open questions
 
