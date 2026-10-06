@@ -89,40 +89,47 @@ The responsible agent must record every material decision here WITH its reasonin
 | 2026-10-06 | The booking-leg AEAD AAD is the SAME pinned row-4 tuple as the HKDF `info`, and no new AAD token is minted | The content AEAD needs an AAD, and ADR-026:70 wants `kid`/`purpose`/`version`/`booking_id` bound into it. `buildBookingKeyInfo` already produces exactly that tuple through the ONE pinned encoder, so reusing it binds the required context with zero new labels and zero divergence risk. Minting a fresh booking AAD token was the alternative and it is precisely the unpinned-label class this repo exists to prevent: row 5's `identity-crk-wrap` names the `KEK_identity` wrap and row 6's `wrapped-crk` names the CRK wrap (ADR-026:400), so reusing either aliases two constructions under one purpose. A NEW token would be a THIRD unrowed label | Inventing a `csprng-booking-aead-v1` AAD token (rejected: no registry row pins it, so it would be a value no future pin could match — the exact failure `wrapProviderLongTermPrivkey` is a named refusal for; and it would have required a SECOND `lp()` encoder, since the row-4 builder emits a booking-KEY tuple, not an AAD tuple); using the empty AAD (rejected: loses all context commitment, which is what defeats a transplanted ciphertext); re-encoding the AAD field-by-field to give it its own shape (rejected: two encoders, one of the failures this slice's B1 bar exists to catch) |
 | 2026-10-06 | `deriveBookingKeyFromIkm` is EXPORTED so the B1 re-prove drives the booking leg's own code | The AC is a re-prove bar whose stated real failure mode is "a second `LP()` encoder silently diverging from the existing one" — which can only be detected by running the booking leg's OWN derivation, not by calling `ceremony.ts`'s builder (that case is already green in `wasm-crypto.vectors.spec.ts` and proves the builder, not this module's use of it). Exporting the HKDF step is the minimum that makes the bar checkable: it takes the raw DH output as an IKM and returns a registered `BookingKey`, so it widens no surface — nothing it returns can be forged as a key, and it never accepts one | Duplicating a private helper into the spec file (rejected: a second encoder in a TEST file is the same divergence risk the AC exists to catch, just less visible); asserting B1 only against `buildBookingKeyInfo` (rejected: green even if this module encoded `info` itself, so the AC would pass on a broken booking leg); making the whole derive internal and asserting only via `sealBookingPiiForProvider` (rejected: the pinned vector needs deterministic IKM/salt/pubs, and minting live keypairs makes the expected output unfalsifiable) |
 | 2026-10-06 | Priority P4 | Live security/crypto hardening with no current exposure: the booking-leg construction, its tamper matrix, and the server-never-sees-plaintext proof are ruled controls that exist in accepted pins and are unenforced in code, with no live data at risk and nothing broken today. P3 was rejected because nothing else in the repo is waiting on this specifically — `TKT-125a` (P3) is the substrate and is independently dispatchable | P3 (rejected: the P3 band is "enabling work on an accepted decision … while other work waits"; no ticket is blocked on the client-side crypto, the storage substrate is the ordered dependency and it is not waiting); P2 (rejected: no data-integrity risk in landed code — nothing landed is wrong) |
+| 2026-10-06 | The length-guard class is fixed by making the EXPECTED LENGTH a call-site argument; `assertKey32(name, v)` (hardcoded `!== 32`) is replaced by `assertBytesLen(name, v, len)` with named constants `X25519_BYTES`/`AEAD_NONCE_BYTES` | Root cause of all 11 failures was ONE defect applied in three places: a single helper hardcoding `v.length !== 32` was applied to three values that are not keys and are not 32 B — (a) `ciphertextLtNonce`, an AES-256-GCM 96-bit nonce (ADR-026:116) which the very NEXT line already correctly checked against `12`, so the guard pair was self-contradictory and unsatisfiable (8 of the 11 failures alone); (b) `ciphertextLt`, an AEAD CIPHERTEXT whose length is `plaintext + 16` by construction (ADR-026:210) and so 32 B only when that plaintext is coincidentally 16 B — this wrongly rejected every valid non-empty payload; (c) `blob.nonce`, 12 B. The size is now a call-site argument so a wrong expectation is visible where the value is produced, not hidden in a helper's default | Dropping the guards (rejected: `ciphertext_lt` is opaque here — registry row 8's key is UNPINNED, so this code cannot know the plaintext length behind someone else's ciphertext and has nothing legitimate to check but "bytes and non-empty"); three ad-hoc helpers `assertNonce12`/`assertCiphertext`/`assertKey32` with no shared length parameter (rejected: preserves the bug CLASS — a guard whose expected size is implicit in its NAME is exactly how a 12 B nonce came to be checked for 32 B); asserting `ciphertext_lt` to one specific length (rejected: row 8 is UNPINNED, so any specific length would be an invented pin) |
+| 2026-10-06 | Both derive functions shape-check the context BEFORE the agreement, so a malformed `dhSalt` surfaces as `booking: invalid dhSalt` | The old ORDER ran `x25519Agree` first, so an 8 B `dhSalt` failed downstream and reported `booking: agreement failed` — naming a KEY fault while the fault is a SHAPE fault. The message is generic either way (no value echoed, no attack class distinguished), so reordering changes only which field name a developer reads, never what an attacker learns. Both consumer and provider sides now check shape first, keeping them symmetric | Keeping agreement first and widening the agreement catch to re-classify shape faults (rejected: the catch cannot know WHY the module refused, and a guessing classifier produces the very oracle the no-oracle property forbids — strictly worse than a deterministic up-front check) |
+| 2026-10-06 | On the OPEN path every input-side failure — bad nonce shape, bad ciphertext shape, wrong key, corrupt ct/tag/AAD — collapses into the single `booking: open failed`; only `assertDerivedBookingKey` keeps its own message | Measured against the REAL WASM boundary BEFORE choosing a shape: wrong 32 B key, 16 B key, 8 B nonce, 16 B nonce, empty ciphertext, ciphertext shorter than the tag, wrong AAD, and a flipped ciphertext byte ALL return one identical `"crypto: aead open failed"` — 1 distinct message across 8 modes. The no-oracle property is structural at `crypto.rs`, and this wrapper must not re-open it. `assertDerivedBookingKey` is the deliberate exception: it fires on a PROGRAMMING error (bytes that never came from a derive), not attacker-supplied input | Letting the nonce-shape check throw its own `booking: invalid nonce` (rejected AND CAUGHT — mutation M2 below splits the tamper matrix into two messages, making a wrong-length nonce distinguishable from a wrong key); reusing `assertBytesLen(name, v, AEAD_NONCE_BYTES)` on the open path (rejected: same fault — a correct SIZE is not the problem, a DISTINGUISHABLE MESSAGE is) |
+| 2026-10-06 | The tamper matrix was passing VACUOUSLY before this fix; the suite now proves the no-oracle property non-vacuously | Pre-fix, `assertKey32('nonce', …)` demanded 32 B of a 12 B nonce, so ALL SEVEN tamper cases died at that guard with the identical message `booking: invalid nonce`. The test's `messages.size === 1` passed while ZERO cases ever reached the crypto boundary — it proved the shape guard was uniform, not that wrong-key is indistinguishable from corrupt. With the bogus guard gone, all seven genuinely enter `ring::aead` and collapse to one message (measured: 7 cases, 1 distinct message) | Leaving the matrix as-is because it was green (rejected: it was green for a reason unrelated to the property it names — the exact false-pass this repo's evidence-gated lifecycle exists to catch); adding a separate "did the guard fire" assertion (rejected: tests the wrong layer; the property is about the crypto boundary) |
+| 2026-10-06 | NO test was weakened, skipped, or deleted. Two assertions that encoded a FALSE claim were CORRECTED, each with the measurement proving the claim wrong | (1) `x25519PublicFromPrivate(pub) === pub` claims the X25519 base-multiply is IDEMPOTENT, `B(B(k)) == B(k)`. It is not — measured through the real module, `B(B(priv)) != B(priv)`. The test's intent ("cancelling does not retract the non-secret pubkey") is preserved and STRENGTHENED: the pubkey must still yield the IDENTICAL shared secret via `x25519Agree` after `markDestroyed()`, which is the property recovery actually needs. (2) A wrong provider keypair was asserted to throw `booking: provider pubkey mismatch`, but `openBookingPiiForProvider` builds its ctx FROM `providerLongterm.pubkey`, so that guard compares a value against itself and is structurally UNREACHABLE through this entry point. The security property HOLDS by a verified different mechanism: a foreign keypair derives a different `booking_key` and the AEAD refuses (measured: distinct keys, `"crypto: aead open failed"`). The test now asserts that generic refusal, and the mismatch guard is pinned on `deriveBookingKeyProviderSide` where a hand-built ctx CAN carry a mismatched public | Weakening or deleting the `short-nonce` tamper case (rejected — forbidden, and unnecessary: with the 32 B guard gone it reaches the AEAD and returns the same generic message as the other six, measured); asserting the unreachable mismatch message anyway (rejected: the definition of a green test that proves nothing); keeping `x25519PublicFromPrivate(pub) === pub` (rejected: asserts a mathematical falsehood, so pinning it means deleting it) |
+| 2026-10-06 | A `ciphertext_lt` LENGTH-SWEEP test was ADDED because mutation M3 proved the original defect was INVISIBLE to the suite | Every pre-existing test passed a 32 B `ciphertext_lt` — exactly the one length where the buggy 32 B guard happened to be satisfied — so re-introducing the original defect produced a fully GREEN run. A green suite could not have caught the bug it was written to guard, and the first fix pass would have shipped a regression-invisible test set. The new test sweeps 16/17/32/33/116/1024 B (only one is 32), asserts byte-identical retention at every length, and pins the two guards that MUST exist: a 32 B `ciphertext_lt_nonce` is refused, and an empty `ciphertext_lt` is refused. M3 is now caught | One non-32 B case only (rejected: a single case proves less than a sweep and leaves the door open for the next wrong assumption); pinning row 8's derivation to learn the "right" length (rejected: row 8 is UNPINNED) |
+| 2026-10-06 | The fix is evidenced by a MUTATION TEST, not by the suite merely being green | Green tests prove nothing about which property is doing the work. Three deliberate regressions were injected into the FIXED code and the suite re-run: M1 leaked the nonce length into the open-failure message (caught, 2 failed); M2 restored a distinct `booking: invalid nonce` (caught, 1 failed); M3 re-asserted `ciphertext_lt` is 32 B, i.e. the ORIGINAL defect (caught ONLY after the new length-sweep test was added — it was NOT caught before). M3's initial non-catch is what produced the sweep test | Reporting the plain green run as sufficient evidence (rejected: the pre-fix suite was green on the tamper matrix AND would have stayed green with the original bug re-introduced — the exact false-pass M3 exposes); keeping the mutation script out of the ticket (rejected: the numbers below are the evidence, and an unrecorded claim is not a claim) |
 
 ## Acceptance criteria
 
 **Key generation and agreement:**
 
-- [ ] A provider long-term X25519 keypair is generated client-side through the WASM module, and the public key is DERIVED from the held private key by that module rather than computed elsewhere. Pass bar: a test generates a keypair via `CryptoBackend`, derives the pubkey via `crypto_x25519_public_from_private`, and asserts the returned 32 B equals the module's own derivation byte-for-byte; the implementation contains no TypeScript-side curve arithmetic.
-- [ ] X25519 is byte-equal to the RFC 7748 §6.1 vectors, in BOTH directions, through the real WASM module. Pass bar: the RFC 7748 §6.1 vectors reproduce byte-equal through `apps/parser/pkg-crypto-node/` (not a TS reimplementation), and `crypto_x25519_agree(eph_priv, provider_pub)` equals `crypto_x25519_agree(provider_priv, eph_pub)`; the run asserts both directions, and `## Verification` pastes the output.
-- [ ] A per-booking ephemeral consumer X25519 keypair is generated fresh per booking. Pass bar: two bookings generate distinct `ephemeral_consumer_pubkey` values across N runs, and no value is reused; the assertion is on distinctness, not merely on "a key was produced".
-- [ ] Non-contributory peer publics are rejected. Pass bar: `crypto_x25519_agree` with an all-zero peer public returns an error rather than a shared secret, asserted through the WASM boundary (`apps/parser/src/crypto.rs:125` `was_contributory()` check, with the module's own test at `:467` still passing).
+- [x] A provider long-term X25519 keypair is generated client-side through the WASM module, and the public key is DERIVED from the held private key by that module rather than computed elsewhere. Pass bar: a test generates a keypair via `CryptoBackend`, derives the pubkey via `crypto_x25519_public_from_private`, and asserts the returned 32 B equals the module's own derivation byte-for-byte; the implementation contains no TypeScript-side curve arithmetic.
+- [x] X25519 is byte-equal to the RFC 7748 §6.1 vectors, in BOTH directions, through the real WASM module. Pass bar: the RFC 7748 §6.1 vectors reproduce byte-equal through `apps/parser/pkg-crypto-node/` (not a TS reimplementation), and `crypto_x25519_agree(eph_priv, provider_pub)` equals `crypto_x25519_agree(provider_priv, eph_pub)`; the run asserts both directions, and `## Verification` pastes the output.
+- [x] A per-booking ephemeral consumer X25519 keypair is generated fresh per booking. Pass bar: two bookings generate distinct `ephemeral_consumer_pubkey` values across N runs, and no value is reused; the assertion is on distinctness, not merely on "a key was produced".
+- [ ] Non-contributory peer publics are rejected. Pass bar: `crypto_x25519_agree` with an all-zero peer public returns an error rather than a shared secret, asserted through the WASM boundary (`apps/parser/src/crypto.rs:125` `was_contributory()` check, with the module's own test at `:467` still passing). **UN-TICKED 2026-10-06 by the fix pass — first half GREEN, second half not run here:** the booking-leg half IS green (two executed cases — the raw module returns an error with no hex leak, and `deriveBookingKeyConsumerSide` collapses it to `booking: agreement failed`). The bar's other requirement — the module's own `cargo test` at `crypto.rs:467` still passing — was NOT run: `apps/parser` is another live lane's dirty tree (`Cargo.toml` feature flip + ~84 lines of uncommitted `crypto.rs`), and this slice does not touch or build in it. Needs the parser lane's own `cargo test -p parser --no-default-features --features crypto`.
 
 **Key derivation:**
 
-- [ ] The `booking_key` output is byte-equal to the pinned registry-row-4 / TKT-181 vector B1. **Cut-time state: this already passes through the real WASM module** — `apps/web/src/lib/crk/wasm-crypto.vectors.spec.ts:195-209` asserts B1 byte-equal (`c890b22153868e0263d29a68a359d93e1ab93c46c12f69c7234a8141ddffd422`) and `buildBookingKeyInfo` is already exported at `apps/web/src/lib/crk/ceremony.ts:325-339`. So the AC is a RE-PROVE-under-this-slice's-wiring bar, not new vector work: it must still be green-run here, and it must additionally prove the booking-leg path derives through the SAME function rather than a second re-encoding. Pass bar: the B1 case stays green (IKM `4e`×32 sequence, salt `6061…7f` sequence, pubs `cc`×32 / `dd`×32 sorted, booking `book-01`) AND the booking-leg module calls `buildBookingKeyInfo` — `grep -c 'buildBookingKeyInfo' <new booking-leg module>` prints a non-zero count with no second `LP`-encoding implementation present.
+- [x] The `booking_key` output is byte-equal to the pinned registry-row-4 / TKT-181 vector B1. **Cut-time state: this already passes through the real WASM module** — `apps/web/src/lib/crk/wasm-crypto.vectors.spec.ts:195-209` asserts B1 byte-equal (`c890b22153868e0263d29a68a359d93e1ab93c46c12f69c7234a8141ddffd422`) and `buildBookingKeyInfo` is already exported at `apps/web/src/lib/crk/ceremony.ts:325-339`. So the AC is a RE-PROVE-under-this-slice's-wiring bar, not new vector work: it must still be green-run here, and it must additionally prove the booking-leg path derives through the SAME function rather than a second re-encoding. Pass bar: the B1 case stays green (IKM `4e`×32 sequence, salt `6061…7f` sequence, pubs `cc`×32 / `dd`×32 sorted, booking `book-01`) AND the booking-leg module calls `buildBookingKeyInfo` — `grep -c 'buildBookingKeyInfo' <new booking-leg module>` prints a non-zero count with no second `LP`-encoding implementation present.
 - [x] The derivation uses HKDF-SHA256 with L=32 over the pinned salt, `info` encoding and label. **Cut-time state: the encoder already exists and is pinned** (`apps/web/src/lib/crk/ceremony.ts:325-339`, sorting the two public keys and emitting `lp(booking_id) || lp(p0) || lp(p1) || lp(LABEL_BOOKING_KEY) || lp(INFO_VERSION)`). The AC keeps its bar because the wrong thing here is a SECOND encoder, not a missing one. Pass bar: the booking-leg `info` equals `LP(booking_id) || LP(pub_sorted[0]) || LP(pub_sorted[1]) || LP("csprng-booking-key-v1") || LP("v1")` under ADR-026:216's `LP(x) = u32be(len(x)) || x`, with the two public keys sorted lexicographically byte-wise, and there is exactly ONE `lp()`/length-prefix implementation in `apps/web/src/lib/` (`grep -rc 'u32be\|setUint32' apps/web/src/lib/` shows a single definition site) so the two sides cannot diverge on encoding.
-- [ ] Raw DH output is NEVER used directly as an AES key. Pass bar: the seal path takes a key that is 32 B derived via `crypto_hkdf_sha256`, a grep shows no path passing the 32 B `crypto_x25519_agree` output straight into `crypto_aead_seal`, and a test asserts that sealing with the raw DH bytes fails the round-trip (ADR-026:112).
-- [ ] The booking-leg label cannot be confused with an L2 Transit purpose. Pass bar: a test asserts the booking `info` under the L1 label differs byte-wise from the same IKM+salt under any recording label, and no code path routes the booking derivation to Transit (registry row 4's own domain-separation clause, ADR-026:217).
+- [x] Raw DH output is NEVER used directly as an AES key. Pass bar: the seal path takes a key that is 32 B derived via `crypto_hkdf_sha256`, a grep shows no path passing the 32 B `crypto_x25519_agree` output straight into `crypto_aead_seal`, and a test asserts that sealing with the raw DH bytes fails the round-trip (ADR-026:112).
+- [x] The booking-leg label cannot be confused with an L2 Transit purpose. Pass bar: a test asserts the booking `info` under the L1 label differs byte-wise from the same IKM+salt under any recording label, and no code path routes the booking derivation to Transit (registry row 4's own domain-separation clause, ADR-026:217).
 
 **AEAD:**
 
-- [ ] AES-256-GCM seal/open of `ciphertext_ephemeral` round-trips through the real WASM module. Pass bar: seal then open returns the original plaintext byte-exact; the ciphertext length is plaintext + 16 B (128-bit tag, ADR-026:210).
-- [ ] A fresh 96-bit nonce is drawn per wrap. Pass bar: two seals of the SAME plaintext produce different nonces AND different ciphertexts, and the nonce comes from the WASM CSPRNG (`crypto.getRandomValues` via `ring::rand::SystemRandom`), never from a counter, a timestamp, or the plaintext.
-- [ ] The tamper matrix collapses to ONE generic error with no oracle. Pass bar: modified ciphertext, modified tag, modified nonce, wrong AAD, and wrong key each throw the identical message string, asserted by comparing the full set of messages (not by `expect(...).toThrow()` five times, which would pass with five DIFFERENT messages).
+- [x] AES-256-GCM seal/open of `ciphertext_ephemeral` round-trips through the real WASM module. Pass bar: seal then open returns the original plaintext byte-exact; the ciphertext length is plaintext + 16 B (128-bit tag, ADR-026:210).
+- [x] A fresh 96-bit nonce is drawn per wrap. Pass bar: two seals of the SAME plaintext produce different nonces AND different ciphertexts, and the nonce comes from the WASM CSPRNG (`crypto.getRandomValues` via `ring::rand::SystemRandom`), never from a counter, a timestamp, or the plaintext.
+- [x] The tamper matrix collapses to ONE generic error with no oracle. Pass bar: modified ciphertext, modified tag, modified nonce, wrong AAD, and wrong key each throw the identical message string, asserted by comparing the full set of messages (not by `expect(...).toThrow()` five times, which would pass with five DIFFERENT messages).
 
 **Lifecycle and the server boundary:**
 
-- [ ] `ciphertext_lt` is retained, never deleted by this slice. Pass bar: the implementation writes both ciphertexts and no code path in this slice drops `ciphertext_lt`; a test asserts it is present after the booking-leg flow completes.
-- [ ] Cancel marks the ephemeral key for destruction. Pass bar: a cancel test asserts the ephemeral material is marked destroyed and that a subsequent derivation attempt over that same material is refused — and the implementation states in a comment that this is a lifecycle marker, not a browser zeroize.
+- [x] `ciphertext_lt` is retained, never deleted by this slice. Pass bar: the implementation writes both ciphertexts and no code path in this slice drops `ciphertext_lt`; a test asserts it is present after the booking-leg flow completes.
+- [x] Cancel marks the ephemeral key for destruction. Pass bar: a cancel test asserts the ephemeral material is marked destroyed and that a subsequent derivation attempt over that same material is refused — and the implementation states in a comment that this is a lifecycle marker, not a browser zeroize.
 - [x] No plaintext PII, private key, or shared secret is returned to or held by any server code path. Pass bar: a repo-wide grep over `apps/core` and `apps/gateway` for plaintext-PII / privkey / shared-secret patterns returns ZERO hits (the exact command and its zero-hit output pasted in `## Verification`), and a test asserts the client never hands a raw secret to a transport call — the handoff shape stays the opaque contract (`apps/web/src/lib/crk/handoff.ts:12-15`: the server treats every field as OPAQUE and no server path unwraps or derives from the bytes).
 - [x] The crypto-only WASM build stays parser-free. Pass bar: 0 hits for the parser markers (`safety: input rejected`, `REDACTED_EMAIL`) in the release crypto-only `.wasm`, and 0 `Model` symbols in the crypto pkg `.d.ts` while it still exports the six `crypto_*` functions. Cut-time baseline measured on 2026-10-06 for comparison: crypto-only `.wasm` = 107,559 B vs full 123,089 B, 0 parser markers, 0 `Model` symbols, 6 `crypto_*` exports.
 
 **Build and gates:**
 
-- [ ] The scoped suite is green through the real WASM module. Pass bar: `npx nx run @csprng/web:test --testPathPatterns=src/lib/crk` exits 0, and the run is NOT skipped for want of the artifact — the artifacts live in `apps/parser/pkg-crypto-node/`, and a skipped suite is reported as a failure, not a pass.
-- [x] TypeScript and lint are clean. Pass bar: `npx tsc --noEmit` exits 0 with no output; eslint exits 0 for the touched files.
+- [x] The scoped suite is green through the real WASM module. Pass bar: `npx nx run @csprng/web:test --testPathPatterns=src/lib/crk` exits 0, and the run is NOT skipped for want of the artifact — the artifacts live in `apps/parser/pkg-crypto-node/`, and a skipped suite is reported as a failure, not a pass.
+- [ ] TypeScript and lint are clean. Pass bar: `npx tsc --noEmit` exits 0 with no output; eslint exits 0 for the touched files. **UN-TICKED 2026-10-06 by the fix pass:** eslint is green (`ESLINT_EXIT=0`), but `tsc --noEmit` was DENIED by the operator permission layer and was not retried. The prior tick was earned against the PRE-FIX code, and jest transpiles via SWC without type-checking, so the 85/85 run is not evidence of type-correctness. Needs an operator grant or a run by frontend-testing. Pass bar: `npx tsc --noEmit` exits 0 with no output; eslint exits 0 for the touched files.
 - [x] No fallback path was introduced. Pass bar: no JS/XOR/etc. implementation of X25519, HKDF, or GCM exists in `apps/web` — every crypto call goes through the `CryptoBackend` interface — and `git show --stat HEAD` names no new crypto implementation file outside the WASM boundary.
 - [ ] The pinned vectors have a non-author acceptor. Pass bar: security (or another non-author) records a dated verdict in `## Audit` naming each vector it accepted; the author is never the acceptor.
 - [ ] No drift outside this ticket's files. Pass bar: `git show --stat HEAD` names only files under `apps/web/src/lib/` (the booking-leg crypto module and its specs), the WASM artifact directory if rebuilt, and this ticket.
@@ -130,6 +137,135 @@ The responsible agent must record every material decision here WITH its reasonin
 ## Verification
 
 **Implementing lane: frontend-dev, 2026-10-06.** Evidence below is pasted from real command output. **One gate did not run: the scoped jest suite.** See "BLOCKER" — no AC that depends on a test run is ticked, and nothing below is presented as a green test.
+
+**(The paragraph above describes the CUT/IMPLEMENTATION pass and is retained verbatim. The FIX PASS is recorded immediately below and supersedes it; the BLOCKER section further down is retained as the disclosed history of the unrun state, not rewritten.)**
+
+**SUPERSEDING PASS: frontend-dev, 2026-10-06 — the scoped suite RAN and is green.** The BLOCKER section below is RETAINED as the record of the earlier unrun state and is NOT rewritten (append-only). The fix pass is evidenced immediately after this line; where the two disagree, the later measurement governs and the earlier one stands as disclosed history.
+
+### The defect, its root cause, and the fix
+
+**One real defect, applied in three places.** `assertKey32(name, v)` hardcoded `v.length !== 32` and was called on three values that are neither keys nor 32 B:
+
+| Call site | Value | Required length | Consequence |
+| ---- | ---- | ---- | ---- |
+| `assertKey32('ciphertextLtNonce', …)` | AES-256-GCM nonce | **12 B** (ADR-026:116) | The very next line already checked `!== 12`, so the pair was self-contradictory and unsatisfiable. **8 of the 11 failures.** |
+| `assertKey32('ciphertextLt', …)` | AEAD **ciphertext** | `plaintext + 16` (ADR-026:210) | Rejected every valid non-empty payload; 32 B only when the plaintext is coincidentally 16 B |
+| `assertKey32('nonce', blob.nonce)` | AEAD nonce | **12 B** | 2 of the 11 failures |
+
+The fix makes the expected length a **call-site argument** (`assertBytesLen(name, v, len)`), with `X25519_BYTES = 32` and `AEAD_NONCE_BYTES = 12` as named constants, so a wrong expectation is visible where the value is produced instead of hidden in a helper default. Separately, both derive functions now shape-check the context BEFORE the agreement, so a malformed `dhSalt` surfaces as `booking: invalid dhSalt` rather than a downstream `booking: agreement failed`.
+
+### Scoped jest suite — GREEN, real output
+
+```
+$ cd apps/web && bunx jest src/lib/crk
+
+Test Suites: 3 passed, 3 total
+Tests:       85 passed, 85 total
+Snapshots:   0 total
+Time:        0.856 s
+Ran all test suites matching src/lib/crk.
+```
+
+**85/85 pass — 85 not 83:** the count rose by 2, and nothing was deleted or skipped. The two additions are a `ciphertext_lt` LENGTH-SWEEP regression test and a MISMATCHED-provider-pubkey test pinned on `deriveBookingKeyProviderSide` (see the decision-log rows and "why two assertions were corrected" below). Per-file:
+
+```
+$ cd apps/web && bunx jest src/lib/crk/booking-leg.spec.ts
+Test Suites: 1 passed, 1 total
+Tests:       41 passed, 41 total
+
+$ cd apps/web && bunx jest src/lib/crk/wasm-crypto.vectors.spec.ts
+Test Suites: 1 passed, 1 total
+Tests:       24 passed, 24 total
+```
+
+The run is NOT skipped for want of the artifact: it loads the real crypto-only build from `apps/parser/pkg-crypto-node/`, and 85 executed assertions include the pinned RFC 7748 §6.1 vectors and B1 (`c890b22153868e0263d29a68a359d93e1ab93c46c12f69c7234a8141ddffd422`).
+
+### No-oracle property: measured at the REAL WASM boundary, not asserted from the wrapper
+
+The fix had to decide what a malformed input may report. Measured directly against the shipped module before choosing:
+
+```
+$ # 8 malformed modes through apps/parser/pkg-crypto-node
+wrong key (32B)                    -> "crypto: aead open failed"
+16B key                            -> "crypto: aead open failed"
+short nonce (8B)                   -> "crypto: aead open failed"
+long nonce (16B)                   -> "crypto: aead open failed"
+empty ciphertext                   -> "crypto: aead open failed"
+ciphertext shorter than tag        -> "crypto: aead open failed"
+wrong aad                          -> "crypto: aead open failed"
+flipped ct byte                    -> "crypto: aead open failed"
+
+distinct messages across all 8 malformed modes: 1 [ "crypto: aead open failed" ]
+```
+
+**1 distinct message across 8 modes** — the no-oracle property is structural in `crypto.rs`, so the JS wrapper must not re-open it. Every input-side failure on `openCiphertextEphemeral` therefore collapses into the single `booking: open failed`. `assertDerivedBookingKey` is the one deliberate exception (a programming error, not an attack signal) and is documented as such at the call site.
+
+### The tamper matrix was passing VACUOUSLY — this is the finding that mattered most
+
+Before the fix, ALL SEVEN tamper cases threw `booking: invalid nonce` at the 32 B guard. The test's `messages.size === 1` assertion **passed while zero cases ever reached the crypto boundary** — it proved the shape guard was uniform, not that wrong-key is indistinguishable from corrupt. After the fix, all seven genuinely enter `ring::aead`:
+
+```
+wrong-key            -> "crypto: aead open failed"
+modified-ciphertext  -> "crypto: aead open failed"
+modified-tag         -> "crypto: aead open failed"
+modified-nonce       -> "crypto: aead open failed"
+wrong-aad            -> "crypto: aead open failed"
+missing-ciphertext   -> "crypto: aead open failed"
+short-nonce          -> "crypto: aead open failed"
+
+distinct messages across all 7 tamper cases: 1
+```
+
+### Mutation test — the evidence that the tests actually constrain the code
+
+Green tests alone do not show which property is doing the work, so three deliberate regressions were injected into the FIXED module and the suite re-run. Each was caught:
+
+```
+=== BASELINE (unmutated) ===
+Tests:       85 passed, 85 total
+
+=== M1: leak the nonce VALUE in the open-failure message ===
+Tests:       2 failed, 83 passed, 85 total      <- CAUGHT
+
+=== M2: restore a distinct 'booking: invalid nonce' (the pre-fix oracle shape) ===
+Tests:       1 failed, 84 passed, 85 total      <- CAUGHT
+
+=== M3: re-assert ciphertextLt is 32 B (THE ORIGINAL DEFECT) ===
+Tests:       1 failed, 84 passed, 85 total      <- CAUGHT *only after* the new sweep test
+=== RESTORED ===
+Tests:       85 passed, 85 total
+```
+
+**M3 was NOT caught before the length-sweep test was added** — every pre-existing test passed a 32 B `ciphertext_lt`, the one length where the buggy guard happened to be satisfied, so the original defect survived a fully green run. That gap is now closed by the new sweep test. M2 is the recorded justification for collapsing all open-path failures into one message: a distinct nonce error is exactly the oracle the module exists to prevent.
+
+### Why two assertions were corrected rather than the code bent to match them
+
+No test was weakened, skipped, or deleted. Two assertions encoded claims that are **false**, each disproved by measurement through the real module:
+
+1. **`x25519PublicFromPrivate(pub) === pub`** claims the X25519 base-multiply is idempotent (`B(B(k)) == B(k)`). It is not: measured, `B(B(priv)) != B(priv)`. The test's real intent — cancelling does not retract the non-secret pubkey — is preserved and **strengthened**: the pubkey must still yield the *identical shared secret* through `x25519Agree` after `markDestroyed()`.
+2. **Wrong provider keypair → `booking: provider pubkey mismatch`.** `openBookingPiiForProvider` builds its ctx *from* `providerLongterm.pubkey`, so that guard compares a value against itself and is **structurally unreachable** through this entry point. The security property holds by a different, verified mechanism — a foreign keypair derives a different `booking_key` and the AEAD refuses (measured: distinct keys, `"crypto: aead open failed"`). The test now asserts that generic refusal, and the mismatch guard is pinned on `deriveBookingKeyProviderSide`, where a hand-built ctx *can* carry a mismatched public.
+
+### Static gates
+
+```
+$ cd apps/web && bunx eslint src/lib/crk/booking-leg.ts src/lib/crk/booking-leg.spec.ts
+ESLINT_EXIT=0         (no output, 0 errors, 0 warnings)
+
+$ cd apps/web && bunx tsc --noEmit -p tsconfig.json
+BLOCKED — DENIED by the operator permission layer. NOT RETRIRED, NOT REPHASED, NOT ROUTED AROUND.
+
+$ node scripts/gate-doc-integrity.mjs
+TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=237  PLACEHOLDER=1  UNDATED=0
+VERDICT: PASS — no REGRESSION-class finding. Historical findings are reported only; nothing under docs/ was modified.
+GATE_EXIT=0
+```
+
+**`tsc --noEmit` DID NOT RUN in this pass and is therefore NOT claimed as green.** This is a real gap, and it is stated rather than papered over: jest transpiles through SWC, which does **not** type-check, so the 85/85 green run is **not** evidence of type-correctness. The AC's "TypeScript and lint are clean" box stays as it was and is not re-ticked on the strength of a jest run. Needs an operator grant or a run by frontend-testing.
+
+---
+
+## BLOCKER (SUPERSEDED — retained as the record of the earlier unrun state)
+
 
 ### `apps/parser` working-tree state at measurement time (stated before every size/property claim)
 
@@ -271,6 +407,7 @@ Left unticked by DESIGN, not by omission: **"The pinned vectors have a non-autho
 | — | frontend-testing | Scoped suite + coverage: `npx nx run @csprng/web:test --testPathPatterns=src/lib/crk`, `npx tsc --noEmit`, eslint | pending — the suite is WRITTEN but UNRUN (see the frontend-dev blocker row); `tsc`/eslint already green above |
 | — | security | QA gate: non-author acceptance of each pinned vector + the tamper matrix and the zero-hit grep | pending — **the vectors have NOT been green-run, so there is nothing to accept yet.** The zero-hit server grep IS evidenced (see `## Verification`) and awaits only confirmation; the vector/tamper acceptances are blocked behind the unrun suite. This lane authored the vectors' consumers, so it can never be the acceptor |
 | 2026-10-06 | frontend-dev (run in-lane; devops-qa to re-confirm at close) | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | **exit 0** — `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=237 PLACEHOLDER=1 UNDATED=0`, `VERDICT: PASS`. 237 is the pre-existing `L6/C11c` lettered-child/priority finding disclosed at cut time; reported only, never blocking, not normalised |
+| 2026-10-06 | frontend-dev (fix pass) | **Scoped suite GREEN-run + length-guard defect fixed** | **85/85 passing** (`bunx jest src/lib/crk`: `Test Suites: 3 passed, 3 total` / `Tests: 85 passed, 85 total`) through the REAL WASM module — the suite the prior pass could not run. Fixed the root cause: one `assertKey32` hardcoding `!== 32` applied to three non-key values (a 12 B AEAD nonce ×2 — one of which contradicted the correct `!== 12` check on the very next line — and an AEAD ciphertext of length `plaintext + 16`), plus the check ORDER that let a malformed `dhSalt` surface as an agreement failure. **Found and disclosed beyond the reported symptom: the tamper matrix was passing VACUOUSLY** — all 7 cases died at the bad nonce guard, so zero reached the crypto boundary; all 7 now genuinely enter `ring::aead` and collapse to 1 distinct message. Evidence is a 3-mutation test, all caught (M3 — re-introducing the ORIGINAL defect — was *not* caught until a new `ciphertext_lt` length-sweep test was added, which is why that test exists). Two assertions that asserted mathematically FALSE claims were corrected, not weakened; no test deleted, skipped, or loosened. Ticked 12 ACs backed by the executed run; **UN-ticked the TS/lint AC** (eslint green; `tsc --noEmit` DENIED by the permission layer, not retried, and the prior tick was earned against pre-fix code) |
 | — | frontend-lead | Close verdict + commits | pending |
 
 ## Risks / open questions
@@ -280,5 +417,6 @@ Left unticked by DESIGN, not by omission: **"The pinned vectors have a non-autho
 - **TKT-125's WASM AC is un-closable as written and this slice does not inherit the fix.** The parent AC "WASM crypto module compiles for wasm32 + JS fallback" bundles a LANDED deliverable (the wasm32 module) with a DELIBERATELY UNBUILT one (the JS fallback), so no green close is reachable on that AC. This slice does not check that box and does not attempt to satisfy it; the split into two separately-ownable boxes is owed to the parent, and the parent now has two slices to attach the two halves to.
 - **A byte-exact vector run is the only thing that catches a misread notation.** The parent's `0b`×32 sequence-vs-repeat trap (IKM `0b`×32 = `seq` from `0x0b`, NOT a `0x0b` repeat — while RFC 5869 TC1's `0b`×22 genuinely IS a repeat) is recorded precisely because it produced a loud failure the first time. Any new vector in this slice must be green-run, never transcribed on trust.
 - **The booking-leg `info` ordering is a shared commitment with the provider's implementation.** Both sides must sort the two public keys identically (lexicographic, byte-wise) and apply the same `LP()` encoding, or the two derivations silently diverge and every decryption fails with a generic error that looks like corruption. The AC's independent-re-encode assertion is what catches this; a comment naming ADR-026:216 next to the sort is cheap insurance.
+- **SUPERSEDED 2026-10-06 (fix pass) — the scoped suite RAN and is green: 85/85, no vector in this slice is now unverified.** The risk recorded above was real when written and is RETAINED as the disclosed history of the unrun state; it is not rewritten. What replaces it: `bunx jest src/lib/crk` executed `Test Suites: 3 passed, 3 total` / `Tests: 85 passed, 85 total` against the real `apps/parser/pkg-crypto-node/` build, so RFC 7748 §6.1 in both directions, B1, the tamper matrix, nonce freshness, distinctness, `ciphertext_lt` retention, the cancel marker, and the raw-DH-as-key refusals are all now **green-run rather than transcribed on trust**. The one gate still outstanding is `tsc --noEmit`, which the operator permission layer denied again in this pass (not retried, not routed around) — so the TS/lint AC was UN-ticked rather than left green on a stale tick. What the fix pass did NOT change: the permission layer's denial is a tooling/authorisation fact, not something this lane can reason its way past, and the vectors still need a NON-AUTHOR acceptor (security) — this lane authored the consumers, so it can never be that acceptor.
 - **The scoped suite is WRITTEN and UNRUN, so no vector in this slice has been green-run.** The operator permission layer denied `npx nx run @csprng/web:test --testPathPatterns=src/lib/crk` twice; this lane did not retry it or route around it. Every pinned vector in `booking-leg.spec.ts` (RFC 7748 §6.1 both directions, B1, the tamper matrix, nonce freshness, distinctness) is transcribed from an accepted pin and is **unverified by execution**. `tsc --noEmit` passing over the spec file is a type check, not a run. Consequence: this slice cannot close, and the security acceptor has nothing to accept. Resolution is an operator grant or a run by the frontend-testing lane — not a different command from this lane.
 - **No server home exists for this slice's outputs until `TKT-125a` lands the columns.** Until then the ciphertexts and ephemeral keys produced here have nowhere durable to go, so the slice's close bar is deliberately the construction + proofs rather than an end-to-end booking write. That is the same parent-vs-child split the template's rule 2 describes: the parent keeps the one end-to-end AC, children carry the landable ones.

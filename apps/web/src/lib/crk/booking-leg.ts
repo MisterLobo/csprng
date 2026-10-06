@@ -73,9 +73,72 @@ export const BOOKING_CIPHERTEXT_VERSION = 1 as const;
 /* Shape guards — generic errors, never an echo of any value            */
 /* ------------------------------------------------------------------ */
 
-function assertKey32(name: string, v: Uint8Array): void {
-  if (!(v instanceof Uint8Array) || v.length !== 32) {
+/** X25519 scalars, publics, the `dh_salt`, and every HKDF/AEAD key: 32 B. */
+const X25519_BYTES = 32;
+/** AES-256-GCM nonce: 96 bits (ADR-026:116, ADR-026:210). */
+const AEAD_NONCE_BYTES = 12;
+
+/**
+ * Shape guard: the value is bytes at all.
+ *
+ * **Every failure message in this file is generic** — it names the FIELD,
+ * never the value, and never distinguishes wrong-key from corrupt from
+ * missing. That is the no-oracle property this module exists for, and it is
+ * why no guard here reports a length, an offset, or a comparison result.
+ */
+function assertBytes(name: string, v: unknown): asserts v is Uint8Array {
+  if (!(v instanceof Uint8Array)) {
     throw new Error(`booking: invalid ${name}`);
+  }
+}
+
+/**
+ * Shape guard: bytes of EXACTLY `len`.
+ *
+ * The expected length is a PARAMETER, never an assumed one. A single
+ * "assert this is 32 B" helper was previously applied to three values that
+ * are not keys and are not 32 B — a 12 B AEAD nonce, and an AEAD *ciphertext*
+ * whose length is `plaintext + 16` by construction (ADR-026:210). Every valid
+ * non-empty payload was therefore rejected, and the guard directly above the
+ * correct 12-byte nonce check contradicted it. Sizes now live at the call
+ * site with a named constant, so a wrong expectation is visible where the
+ * value is produced rather than hidden inside a helper's default.
+ */
+function assertBytesLen(
+  name: string,
+  v: unknown,
+  len: number,
+): asserts v is Uint8Array {
+  assertBytes(name, v);
+  if (v.length !== len) {
+    throw new Error(`booking: invalid ${name}`);
+  }
+}
+
+/**
+ * Guard the shared DH context BEFORE any agreement happens.
+ *
+ * ORDER matters here, and it is load-bearing: a malformed `dh_salt` used to
+ * reach `x25519Agree` first, which then failed with `booking: agreement
+ * failed` — a message that reads like a key problem while the actual fault is
+ * a shape problem. Checking the context up front makes a bad salt surface as
+ * a bad salt. The message is still generic (the field name only), so nothing
+ * about *which* check failed in a way that separates attack classes leaks.
+ */
+function assertBookingKeyContext(ctx: BookingKeyContext): void {
+  assertBytesLen('dhSalt', ctx.dhSalt, X25519_BYTES);
+  assertBytesLen(
+    'consumerEphemeralPubkey',
+    ctx.consumerEphemeralPubkey,
+    X25519_BYTES,
+  );
+  assertBytesLen(
+    'providerLongtermPubkey',
+    ctx.providerLongtermPubkey,
+    X25519_BYTES,
+  );
+  if (typeof ctx.bookingId !== 'string' || ctx.bookingId.length === 0) {
+    throw new Error('booking: invalid bookingId');
   }
 }
 
@@ -109,7 +172,7 @@ export interface Keypair {
  */
 export function mintX25519Keypair(backend: CryptoBackend): Keypair {
   const privkey = backend.random32();
-  assertKey32('privkey', privkey);
+  assertBytesLen('privkey', privkey, X25519_BYTES);
   let pubkey: Uint8Array;
   try {
     pubkey = backend.x25519PublicFromPrivate(privkey);
@@ -118,7 +181,7 @@ export function mintX25519Keypair(backend: CryptoBackend): Keypair {
     // half-derived pair that a caller might treat as usable.
     throw new Error('booking: keypair generation failed');
   }
-  assertKey32('pubkey', pubkey);
+  assertBytesLen('pubkey', pubkey, X25519_BYTES);
   return { privkey, pubkey };
 }
 
@@ -147,7 +210,7 @@ export function generateEphemeralConsumerKeypair(
  */
 export function freshDhSalt(backend: CryptoBackend): Uint8Array {
   const salt = backend.random32();
-  assertKey32('dhSalt', salt);
+  assertBytesLen('dhSalt', salt, X25519_BYTES);
   return salt;
 }
 
@@ -215,7 +278,7 @@ export interface BookingKey {
 const derivedBookingKeys = new WeakSet<object>();
 
 function registerBookingKey(bytes: Uint8Array): BookingKey {
-  assertKey32('bookingKey', bytes);
+  assertBytesLen('bookingKey', bytes, X25519_BYTES);
   const key: BookingKey = { bytes };
   derivedBookingKeys.add(key);
   return key;
@@ -268,10 +331,11 @@ export function deriveBookingKeyFromIkm(
   ctx: BookingKeyContext,
   rawDhOutput: Uint8Array,
 ): BookingKey {
-  assertKey32('dhSalt', ctx.dhSalt);
-  assertKey32('consumerEphemeralPubkey', ctx.consumerEphemeralPubkey);
-  assertKey32('providerLongtermPubkey', ctx.providerLongtermPubkey);
-  assertKey32('sharedSecret', rawDhOutput);
+  assertBookingKeyContext(ctx);
+  // The raw DH output is the IKM. 32 B by X25519 construction, and it is the
+  // one value here that must never be a key (ADR-026:112) — so it is guarded
+  // by shape and then used only as IKM.
+  assertBytesLen('sharedSecret', rawDhOutput, X25519_BYTES);
   // The pinned encoder, called with the two publics in a fixed argument
   // order — it sorts them itself (`sortPubs`, ADR-026:216), so the consumer
   // and provider sides produce identical `info` bytes without either side
@@ -304,6 +368,12 @@ export function deriveBookingKeyConsumerSide(
   // Refuses a DESTROYED ephemeral before any DH happens, and hands back the
   // private half through the one accessor that gates on the same guard.
   const privkey = ephemeral.privateHalfForDerivation();
+  // ORDER: the context is shape-checked BEFORE the agreement. A malformed
+  // `dh_salt` (or public) must surface as `booking: invalid dhSalt`, not as a
+  // downstream `booking: agreement failed` — the latter reads like a key
+  // problem while the fault is a shape problem, and it hides which of the two
+  // actually went wrong from anyone debugging the shape.
+  assertBookingKeyContext(ctx);
   if (!sameBytes(ephemeral.pubkey, ctx.consumerEphemeralPubkey)) {
     throw new Error('booking: ephemeral pubkey mismatch');
   }
@@ -336,6 +406,8 @@ export function deriveBookingKeyProviderSide(
   ctx: BookingKeyContext,
   providerLongterm: Keypair,
 ): BookingKey {
+  // Same ORDER as the consumer side: shape first, then agreement.
+  assertBookingKeyContext(ctx);
   if (!sameBytes(providerLongterm.pubkey, ctx.providerLongtermPubkey)) {
     throw new Error('booking: provider pubkey mismatch');
   }
@@ -451,12 +523,32 @@ export function openCiphertextEphemeral(
   ctx: BookingKeyContext,
 ): Uint8Array {
   assertDerivedBookingKey(key);
-  assertKey32('nonce', blob.nonce);
-  const aad = buildBookingCiphertextAad(ctx);
+  // The nonce is 12 B (ADR-026:116) and the ciphertext is `plaintext + 16` B
+  // (ADR-026:210) — neither is a 32 B key, and neither may be guarded as one.
+  //
+  // These shape checks deliberately DO NOT throw their own message. The
+  // `assertDerivedBookingKey` guard above is the one exception and keeps its
+  // own message because it is a *programming* error (a caller handing over
+  // bytes that never came from a derive), not an attack signal; every
+  // INPUT-side failure below collapses into `booking: open failed`, which is
+  // the whole point of this function. A wrong-length nonce must be
+  // indistinguishable from a wrong key or a corrupt ciphertext — verifying
+  // against the real WASM boundary shows it returns one identical message for
+  // all of them, so the shape check here is belt-and-braces, never a new
+  // distinguishable branch.
   let out: Uint8Array;
   try {
+    if (!(blob.nonce instanceof Uint8Array)) {
+      throw new Error('nonce shape');
+    }
+    if (!(blob.ct instanceof Uint8Array)) {
+      throw new Error('ct shape');
+    }
+    const aad = buildBookingCiphertextAad(ctx);
     out = backend.aeadOpen(key.bytes, blob.nonce, blob.ct, aad);
   } catch {
+    // ONE message for every mode: wrong key, corrupt ct, corrupt tag, wrong
+    // nonce, wrong AAD, missing/short/odd-length nonce, missing ciphertext.
     throw new Error('booking: open failed');
   }
   if (!(out instanceof Uint8Array)) {
@@ -540,11 +632,23 @@ export function sealBookingPiiForProvider(
   input: SealBookingPiiInput,
 ): SealBookingPiiResult {
   const { ctx } = input;
-  assertKey32('ciphertextLt', input.ciphertextLt);
-  assertKey32('ciphertextLtNonce', input.ciphertextLtNonce);
-  if (input.ciphertextLtNonce.length !== 12) {
-    throw new Error('booking: invalid ciphertextLtNonce');
+  // `ciphertext_lt` is an AEAD CIPHERTEXT carried through untouched — its
+  // length is its own plaintext + 16 B tag (ADR-026:210), so it is NOT 32 B
+  // in general and was never guardable as a key. Only "it is bytes, and it is
+  // not empty" is checkable here: this slice does not own row 8's key, so it
+  // cannot know the plaintext length behind someone else's ciphertext.
+  assertBytes('ciphertextLt', input.ciphertextLt);
+  if (input.ciphertextLt.length === 0) {
+    throw new Error('booking: invalid ciphertextLt');
   }
+  // The lt nonce is a 12 B AES-256-GCM nonce (ADR-026:116), exactly like the
+  // ephemeral one. Previously guarded as 32 B by one line and as 12 B by the
+  // next — the pair could never both be satisfied.
+  assertBytesLen(
+    'ciphertextLtNonce',
+    input.ciphertextLtNonce,
+    AEAD_NONCE_BYTES,
+  );
   const ephemeral = BookingEphemeralKey.mint(backend, ctx.bookingId);
   const salt = freshDhSalt(backend);
   const bookingKey = deriveBookingKeyConsumerSide(

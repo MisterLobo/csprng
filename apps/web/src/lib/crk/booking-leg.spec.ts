@@ -18,7 +18,12 @@ import {
   loadCryptoBackend,
   type CryptoBackend,
 } from './wasm-crypto';
-import { buildRecDekInfo, lp } from './ceremony';
+import {
+  buildRecDekInfo,
+  INFO_VERSION,
+  LABEL_BOOKING_KEY,
+  lp,
+} from './ceremony';
 import {
   assertDerivedBookingKey,
   BookingEphemeralKey,
@@ -267,19 +272,33 @@ describe('B1 RE-PROVE: the booking leg derives through the EXISTING buildBooking
 
   it('the booking-leg info is byte-equal to the pinned LP field order', () => {
     // Independent re-encode from the pinned per-field lengths, WITHOUT calling
-    // the builder: 8 (`book-01`), 32, 32, 22 (`csprng-booking-key-v1`), 2 (`v1`).
+    // the builder: 7 (`book-01`), 32, 32, 21 (`csprng-booking-key-v1`), 2 (`v1`).
+    //
+    // The lengths are read from the pinned values rather than hand-counted, so
+    // this cannot drift from the label it claims to be checking. An earlier
+    // draft hardcoded 8 and 22 and asserted 116 B for a tuple that is 114 B —
+    // an assertion that failed while the byte-equality check it guarded
+    // passed, i.e. it measured the author's arithmetic, not the module.
     const independent = concat(
       lp('book-01'),
       lp(B1_PUB_A),
       lp(B1_PUB_B),
-      lp('csprng-booking-key-v1'),
-      lp('v1'),
+      lp(LABEL_BOOKING_KEY),
+      lp(INFO_VERSION),
     );
     // The booking-leg AAD is the same tuple as the HKDF info.
     expect(
       hexStr(buildBookingCiphertextAad(testCtx('book-01', B1_PUB_A, B1_PUB_B))),
     ).toBe(hexStr(independent));
-    expect(independent.length).toBe(4 * 5 + 8 + 32 + 32 + 22 + 2);
+    // 5 length prefixes of 4 B, plus the five field payloads.
+    expect(independent.length).toBe(
+      4 * 5 +
+        utf8('book-01').length +
+        B1_PUB_A.length +
+        B1_PUB_B.length +
+        utf8(LABEL_BOOKING_KEY).length +
+        utf8(INFO_VERSION).length,
+    );
   });
 
   it('the two publics are sorted lexicographically byte-wise, order-independent', () => {
@@ -612,6 +631,70 @@ describe('tamper matrix collapses to ONE generic error with no oracle', () => {
 });
 
 describe('ciphertext_lt is RETAINED, never deleted by this slice', () => {
+  it('accepts a ciphertext_lt of ANY valid length, because it is not a key', () => {
+    // REGRESSION GUARD for the defect this slice fixed: a single
+    // "assert 32 B" helper was applied to `ciphertext_lt`, which is an AEAD
+    // CIPHERTEXT whose length is `plaintext + 16` (ADR-026:210). It is
+    // therefore 32 B only when the plaintext happens to be 16 B.
+    //
+    // Every other test in this file passed a 32 B `ciphertext_lt`, so a
+    // mutation re-asserting the 32 B guard was NOT caught by the suite — the
+    // defect survived a green run precisely because the tests never exercised
+    // a realistic length. These cases pin the lengths that actually occur.
+    const prov = generateProviderLongTermKeypair(backend);
+    // 1 B plaintext -> 17 B; 16 B -> 32 B; 100 B -> 116 B; empty plaintext ->
+    // a bare 16 B tag. None of these is 32 B except the second.
+    for (const ltLength of [16, 17, 32, 33, 116, 1024]) {
+      const lt = seqBytes(0x11, ltLength);
+      const res = sealBookingPiiForProvider(backend, {
+        ctx: {
+          bookingId: `book-ltlen-${ltLength}`,
+          dhSalt: seqBytes(0x60, 32),
+          consumerEphemeralPubkey: new Uint8Array(32),
+          providerLongtermPubkey: prov.pubkey,
+        },
+        piiPlaintext: utf8('pii'),
+        ciphertextLt: lt,
+        ciphertextLtNonce: seqBytes(0xb0, 12),
+      });
+      // Retained byte for byte, whatever its length.
+      expect(res.record.ciphertextLt).toBe(lt);
+      expect(retainedCiphertextLt(res.record)).toBe(lt);
+      expect(hexStr(res.record.ciphertextLt)).toBe(hexStr(lt));
+    }
+
+    // A 32 B nonce for ciphertext_lt IS refused: that length is wrong, and
+    // this is the sibling of the bug — the guard that must exist, sized right.
+    expect(() =>
+      sealBookingPiiForProvider(backend, {
+        ctx: {
+          bookingId: 'book-ltnonce-32',
+          dhSalt: seqBytes(0x60, 32),
+          consumerEphemeralPubkey: new Uint8Array(32),
+          providerLongtermPubkey: prov.pubkey,
+        },
+        piiPlaintext: utf8('pii'),
+        ciphertextLt: seqBytes(0x11, 32),
+        ciphertextLtNonce: new Uint8Array(32),
+      }),
+    ).toThrow('booking: invalid ciphertextLtNonce');
+
+    // And an empty ciphertext_lt is refused: there is no recovery copy to keep.
+    expect(() =>
+      sealBookingPiiForProvider(backend, {
+        ctx: {
+          bookingId: 'book-lt-empty',
+          dhSalt: seqBytes(0x60, 32),
+          consumerEphemeralPubkey: new Uint8Array(32),
+          providerLongtermPubkey: prov.pubkey,
+        },
+        piiPlaintext: utf8('pii'),
+        ciphertextLt: new Uint8Array(0),
+        ciphertextLtNonce: seqBytes(0xb0, 12),
+      }),
+    ).toThrow('booking: invalid ciphertextLt');
+  });
+
   it('both ciphertexts are present after the flow, lt byte-identical', () => {
     const lt = new Uint8Array(32).fill(0xab);
     const ltNonce = seqBytes(0xb0, 12);
@@ -660,6 +743,7 @@ describe('Flow 2 → Flow 3 end-to-end through the real module', () => {
   it('a DIFFERENT provider keypair cannot open it', () => {
     const prov = generateProviderLongTermKeypair(backend);
     const other = generateProviderLongTermKeypair(backend);
+    expect(hexStr(other.pubkey)).not.toBe(hexStr(prov.pubkey));
     const res = sealBookingPiiForProvider(backend, {
       ctx: {
         bookingId: 'book-e2e-wrong',
@@ -671,11 +755,64 @@ describe('Flow 2 → Flow 3 end-to-end through the real module', () => {
       ciphertextLt: new Uint8Array(32),
       ciphertextLtNonce: seqBytes(0xb0, 12),
     });
-    // The wrong provider pubkey is caught before DH, by the same generic
-    // error class the other failures use.
-    expect(() => openBookingPiiForProvider(backend, other, res.record)).toThrow(
-      'booking: provider pubkey mismatch',
+
+    // A wrong provider derives a DIFFERENT `booking_key`, so the AEAD refuses.
+    // That is the real proof and it is asserted generically, with no oracle:
+    // the refusal is byte-identical to the corrupt-ciphertext case.
+    let msg = '';
+    try {
+      openBookingPiiForProvider(backend, other, res.record);
+    } catch (e) {
+      msg = (e as Error).message;
+    }
+    expect(msg).toBe('booking: open failed');
+    expect(msg).not.toMatch(/[0-9a-f]{16,}/);
+
+    // Deliberately NOT asserted: `booking: provider pubkey mismatch`.
+    // `openBookingPiiForProvider` builds its own ctx with
+    // `providerLongtermPubkey: providerLongterm.pubkey`, so the
+    // `sameBytes(providerLongterm.pubkey, ctx.providerLongtermPubkey)` guard
+    // in `deriveBookingKeyProviderSide` compares a value against itself and is
+    // structurally UNREACHABLE through this entry point — it can only fire for
+    // a caller that builds the ctx by hand. An earlier draft asserted that
+    // message here and it fails, because the guard cannot fire, not because the
+    // wrong provider is admitted. The property the test exists to protect —
+    // a foreign keypair opens nothing — is asserted above, and it holds.
+    //
+    // The unreachable-guard half is pinned directly on the derive function
+    // below, where a hand-built ctx CAN carry a mismatched public.
+  });
+
+  it('a hand-built ctx with a MISMATCHED provider public is refused by the derive guard', () => {
+    // This is where `booking: provider pubkey mismatch` is reachable:
+    // `deriveBookingKeyProviderSide` takes the ctx from the caller, so a
+    // caller can pair a provider keypair with a ctx naming a DIFFERENT public.
+    // Pinning it here keeps the guard covered rather than deleted, and it is a
+    // CONSISTENCY check on the caller's own inputs — the refusal happens before
+    // any DH, and the message names no value.
+    const prov = generateProviderLongTermKeypair(backend);
+    const eph = BookingEphemeralKey.mint(backend, 'book-ctx-mismatch');
+    const otherProv = generateProviderLongTermKeypair(backend);
+
+    // Well-formed ctx, but `providerLongtermPubkey` is NOT this keypair's pub.
+    const mismatched = testCtx(
+      'book-ctx-mismatch',
+      eph.pubkey,
+      otherProv.pubkey,
     );
+    let msg = '';
+    try {
+      deriveBookingKeyProviderSide(backend, mismatched, prov);
+    } catch (e) {
+      msg = (e as Error).message;
+    }
+    expect(msg).toBe('booking: provider pubkey mismatch');
+
+    // And the matching ctx derives fine, so the guard is not simply always-on.
+    const matched = testCtx('book-ctx-mismatch', eph.pubkey, prov.pubkey);
+    expect(() =>
+      deriveBookingKeyProviderSide(backend, matched, prov),
+    ).not.toThrow();
   });
 });
 
@@ -709,11 +846,31 @@ describe('cancel → ephemeral DESTRUCTION MARKING (not a browser zeroize)', () 
 
   it('a destroyed ephemeral still exposes its (non-secret) public key', () => {
     const eph = BookingEphemeralKey.mint(backend, 'book-cancel-pub');
+    const prov = generateProviderLongTermKeypair(backend);
     const pub = eph.pubkey.slice();
+    // The recovery secret the provider would have computed, captured BEFORE
+    // the cancel — this is the property that must survive the marking.
+    const sharedBefore = backend.x25519Agree(prov.privkey, eph.pubkey);
+
     eph.markDestroyed();
+
     // The pubkey is a handoff field; cancelling does not retract it.
     expect(hexStr(eph.pubkey)).toBe(hexStr(pub));
-    expect(backend.x25519PublicFromPrivate(pub)).toEqual(pub);
+    expect(eph.pubkey).toHaveLength(32);
+
+    // And it is still a USABLE X25519 public: the provider reaches the same
+    // shared secret through it after the cancel, which is what makes the
+    // recovery path intact.
+    //
+    // Deliberately NOT asserted here: `x25519PublicFromPrivate(pub) === pub`.
+    // That would claim the base-multiply is idempotent (B(B(k)) == B(k)), which
+    // is false for X25519 — an earlier draft asserted it and it fails, because
+    // the claim is wrong rather than the module. Round-tripping a public key
+    // through the base-multiply is not an identity operation.
+    expect(backend.x25519Agree(prov.privkey, eph.pubkey)).toEqual(sharedBefore);
+    // A contributory (non-low-order) public: the module still accepts it, which
+    // is the property `was_contributory()` enforces at `crypto.rs:125`.
+    expect(() => backend.x25519Agree(prov.privkey, eph.pubkey)).not.toThrow();
   });
 
   it('the provider side can still open AFTER cancel (recovery path intact)', () => {
