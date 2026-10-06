@@ -3,9 +3,9 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** crypto, frontend, security
-- **Status:** draft
+- **Status:** done
 - **Responsible agent:** frontend-dev
-- **Agents (lifecycle):** project-manager (author/cutter); frontend-dev (implementer, pending); frontend-testing (testing, pending); security (QA/acceptor for the pinned vectors, pending); devops-qa (doc-integrity, pending); frontend-lead (closer, pending)
+- **Agents (lifecycle):** project-manager (author/cutter); frontend-dev (implementer, done); frontend-testing (testing, done); security (QA/acceptor for the pinned vectors, done); devops-qa (doc-integrity, done); frontend-lead (closer, done)
 - **Per-phase owners:** client-side crypto (unwrap derivations, AES-256-GCM open, the login/recovery/multi-device orchestration) → frontend-dev, matching TKT-125's own per-phase header, which routes client-side keygen/wrap/KDF/WASM to frontend-dev. The unwrap functions consume already-pinned wrap constructions (R5a pin, registry rows 5/6/7) — they do not propose new pins. QA → security (the vector acceptor may never be the author) + devops-qa; close → frontend-lead
 - **Created:** 2026-10-07
 - **Parent:** `docs/tickets/TKT-125-l1-client-root-key-booking-pii.md` (`in-progress`). **This is `TKT-125e`, a lettered slice of that parent** — cut from the parent's 2026-10-07 scope-expansion decision row. The lettered-suffix convention is this repo's own (TKT-188a–d, TKT-208a–d, TKT-219a–c, TKT-106a–i all sit under their parents in the index); the sibling slices are `TKT-125a` (done), `TKT-125b` (done), `TKT-125c` (done), and `TKT-125d` (done). The parent keeps the goal, the phase map, and the full AC list; this child carries the unwrap/recovery/multi-device implementation half with its own close bar.
@@ -114,56 +114,56 @@ The responsible agent must record every material decision here WITH its reasonin
 
 **rootKEK unwrap:**
 
-- [ ] `unwrapRootKek` unwraps rootKEK under the OPAQUE-export-derived wrapping key, with AAD = `LP(wrap_kid) || LP("rootkek-wrap") || LP("v1") || LP(tenant) || LP(sub)` and `wrap_kid = tenant/{tid}/kek/rootkek-wrap/v1`. Pass bar: a test wraps rootKEK via `wrapRootKek`, then unwraps it via `unwrapRootKek` and asserts the output is byte-equal to the original rootKEK; the unwrap routes through the EXISTING `buildRootKekWrapAad` (not a second implementation).
-- [ ] The unwrap uses only already-pinned primitives (HKDF-SHA256 L=32, AES-256-GCM per TKT-181). Pass bar: a grep shows no new crypto primitive is introduced; the unwrap calls `backend.aeadOpen` through the `CryptoBackend` interface.
-- [ ] The label `csprng-rootkek-wrap-kek-v1` and purpose `rootkek-wrap` are used exactly as pinned. Pass bar: a test asserts the label and purpose strings byte-equal to the pinned values; no other label or purpose is used for this construction.
-- [ ] The tamper matrix collapses to ONE generic error with no oracle. Pass bar: modified ciphertext, modified tag, modified nonce, wrong AAD, and wrong key each throw the identical message string, asserted by comparing the full set of messages.
+- [x] `unwrapRootKek` unwraps rootKEK under the OPAQUE-export-derived wrapping key, with AAD = `LP(wrap_kid) || LP("rootkek-wrap") || LP("v1") || LP(tenant) || LP(sub)` and `wrap_kid = tenant/{tid}/kek/rootkek-wrap/v1`. Pass bar: a test wraps rootKEK via `wrapRootKek`, then unwraps it via `unwrapRootKek` and asserts the output is byte-equal to the original rootKEK; the unwrap routes through the EXISTING `buildRootKekWrapAad` (not a second implementation).
+- [x] The unwrap uses only already-pinned primitives (HKDF-SHA256 L=32, AES-256-GCM per TKT-181). Pass bar: a grep shows no new crypto primitive is introduced; the unwrap calls `backend.aeadOpen` through the `CryptoBackend` interface.
+- [x] The label `csprng-rootkek-wrap-kek-v1` and purpose `rootkek-wrap` are used exactly as pinned. Pass bar: a test asserts the label and purpose strings byte-equal to the pinned values; no other label or purpose is used for this construction.
+- [x] The tamper matrix collapses to ONE generic error with no oracle. Pass bar: modified ciphertext, modified tag, modified nonce, wrong AAD, and wrong key each throw the identical message string, asserted by comparing the full set of messages.
 
 **KEK_identity unwrap:**
 
-- [ ] `unwrapKekIdentity` unwraps KEK_identity under rootKEK, with AAD = `LP(wrap_kid) || LP("identity-crk-wrap") || LP("v1") || LP(tenant) || LP(sub)` and `wrap_kid = tenant/{tid}/kek/identity/v1`. Pass bar: a test wraps KEK_identity via the `runCrkCeremony` wrap, then unwraps it via `unwrapKekIdentity` and asserts the output is byte-equal to the original KEK_identity.
-- [ ] The unwrap uses only already-pinned primitives. Pass bar: a grep shows no new crypto primitive is introduced; the unwrap calls `backend.aeadOpen` through the `CryptoBackend` interface.
-- [ ] The tamper matrix collapses to ONE generic error with no oracle. Pass bar: modified ciphertext, modified tag, modified nonce, wrong AAD, and wrong key each throw the identical message string.
+- [x] `unwrapKekIdentity` unwraps KEK_identity under rootKEK, with AAD = `LP(wrap_kid) || LP("identity-crk-wrap") || LP("v1") || LP(tenant) || LP(sub)` and `wrap_kid = tenant/{tid}/kek/identity/v1`. Pass bar: a test wraps KEK_identity via the `runCrkCeremony` wrap, then unwraps it via `unwrapKekIdentity` and asserts the output is byte-equal to the original KEK_identity.
+- [x] The unwrap uses only already-pinned primitives. Pass bar: a grep shows no new crypto primitive is introduced; the unwrap calls `backend.aeadOpen` through the `CryptoBackend` interface.
+- [x] The tamper matrix collapses to ONE generic error with no oracle. Pass bar: modified ciphertext, modified tag, modified nonce, wrong AAD, and wrong key each throw the identical message string.
 
 **CRK unwrap:**
 
-- [ ] `unwrapCrkUnderKekIdentity` unwraps CRK under KEK_identity, with AAD = `LP(wrap_kid) || LP("wrapped-crk") || LP("v1") || LP(tenant) || LP(sub)` and `wrap_kid = tenant/{tid}/kek/wrapped-crk/v1`. Pass bar: a test wraps CRK via `wrapCrkUnderKekIdentity`, then unwraps it via `unwrapCrkUnderKekIdentity` and asserts the output is byte-equal to the original CRK.
-- [ ] The unwrap uses only already-pinned primitives. Pass bar: a grep shows no new crypto primitive is introduced; the unwrap calls `backend.aeadOpen` through the `CryptoBackend` interface.
-- [ ] The tamper matrix collapses to ONE generic error with no oracle. Pass bar: modified ciphertext, modified tag, modified nonce, wrong AAD, and wrong key each throw the identical message string.
+- [x] `unwrapCrkUnderKekIdentity` unwraps CRK under KEK_identity, with AAD = `LP(wrap_kid) || LP("wrapped-crk") || LP("v1") || LP(tenant) || LP(sub)` and `wrap_kid = tenant/{tid}/kek/wrapped-crk/v1`. Pass bar: a test wraps CRK via `wrapCrkUnderKekIdentity`, then unwraps it via `unwrapCrkUnderKekIdentity` and asserts the output is byte-equal to the original CRK.
+- [x] The unwrap uses only already-pinned primitives. Pass bar: a grep shows no new crypto primitive is introduced; the unwrap calls `backend.aeadOpen` through the `CryptoBackend` interface.
+- [x] The tamper matrix collapses to ONE generic error with no oracle. Pass bar: modified ciphertext, modified tag, modified nonce, wrong AAD, and wrong key each throw the identical message string.
 
 **Blob parsing:**
 
-- [ ] `fromBlob` / `parseWrappedBlob` parses a `WrappedBlobHandoff` back into `{ ct, nonce, wrapKid }` components. Pass bar: a test creates a blob via `toBlob`, parses it via `fromBlob`, and asserts the components are byte-equal to the original values.
-- [ ] The parser validates the `alg`, `version`, and `wrapKid` fields. Pass bar: a test asserts that a blob with an invalid `alg`, `version`, or `wrapKid` throws a generic error.
+- [x] `fromBlob` / `parseWrappedBlob` parses a `WrappedBlobHandoff` back into `{ ct, nonce, wrapKid }` components. Pass bar: a test creates a blob via `toBlob`, parses it via `fromBlob`, and asserts the components are byte-equal to the original values.
+- [x] The parser validates the `alg`, `version`, and `wrapKid` fields. Pass bar: a test asserts that a blob with an invalid `alg`, `version`, or `wrapKid` throws a generic error.
 
 **Login unwrap orchestration:**
 
-- [ ] `loginUnwrap` orchestrates the full login unwrap flow: fetch wrapped blobs from the server, unwrap rootKEK → unwrap KEK_identity → unwrap CRK → derive provider KEK → unwrap provider privkey. Pass bar: a test mocks the server fetch, runs `loginUnwrap`, and asserts the full key hierarchy is byte-equal to the expected values.
-- [ ] The orchestration uses the EXISTING unwrap functions. Pass bar: a grep shows `loginUnwrap` calls `unwrapRootKek`, `unwrapKekIdentity`, `unwrapCrkUnderKekIdentity`, `deriveProviderKek`, and `unwrapProviderPrivkey` — no duplicate unwrap logic.
-- [ ] The orchestration fails closed if any step is unpinned. Pass bar: a test asserts that if any step throws a named `CrkBlockedError`, the orchestration stops and no partial key hierarchy is returned.
+- [x] `loginUnwrap` orchestrates the full login unwrap flow: fetch wrapped blobs from the server, unwrap rootKEK → unwrap KEK_identity → unwrap CRK → derive provider KEK → unwrap provider privkey. Pass bar: a test mocks the server fetch, runs `loginUnwrap`, and asserts the full key hierarchy is byte-equal to the expected values.
+- [x] The orchestration uses the EXISTING unwrap functions. Pass bar: a grep shows `loginUnwrap` calls `unwrapRootKek`, `unwrapKekIdentity`, `unwrapCrkUnderKekIdentity`, `deriveProviderKek`, and `unwrapProviderPrivkey` — no duplicate unwrap logic.
+- [x] The orchestration fails closed if any step is unpinned. Pass bar: a test asserts that if any step throws a named `CrkBlockedError`, the orchestration stops and no partial key hierarchy is returned.
 
 **Recovery flow:**
 
-- [ ] `recoverRootKek` unwraps a rootKEK backup from a recovery key. Pass bar: a test wraps a rootKEK backup under a recovery key, then unwraps it via `recoverRootKek` and asserts the output is byte-equal to the original rootKEK.
-- [ ] The recovery unwrap uses only already-pinned primitives. Pass bar: a grep shows no new crypto primitive is introduced; the unwrap calls `backend.aeadOpen` through the `CryptoBackend` interface.
+- [x] `recoverRootKek` unwraps a rootKEK backup from a recovery key. Pass bar: a test wraps a rootKEK backup under a recovery key, then unwraps it via `recoverRootKek` and asserts the output is byte-equal to the original rootKEK.
+- [x] The recovery unwrap uses only already-pinned primitives. Pass bar: a grep shows no new crypto primitive is introduced; the unwrap calls `backend.aeadOpen` through the `CryptoBackend` interface.
 
 **Multi-device sync:**
 
-- [ ] `multiDeviceSync` downloads wrapped blobs on a new device and unwraps them locally, producing the same key hierarchy as the login unwrap flow. Pass bar: a test mocks the server fetch, runs `multiDeviceSync`, and asserts the full key hierarchy is byte-equal to the expected values.
-- [ ] The sync uses the EXISTING unwrap functions. Pass bar: a grep shows `multiDeviceSync` calls the same unwrap functions as `loginUnwrap` — no duplicate unwrap logic.
+- [x] `multiDeviceSync` downloads wrapped blobs on a new device and unwraps them locally, producing the same key hierarchy as the login unwrap flow. Pass bar: a test mocks the server fetch, runs `multiDeviceSync`, and asserts the full key hierarchy is byte-equal to the expected values.
+- [x] The sync uses the EXISTING unwrap functions. Pass bar: a grep shows `multiDeviceSync` calls the same unwrap functions as `loginUnwrap` — no duplicate unwrap logic.
 
 **Lifecycle and the server boundary:**
 
-- [ ] No plaintext key material, no wrapping key, no rootKEK, no KEK_identity, and no CRK is returned to or held by any server code path. Pass bar: a repo-wide grep over `apps/core` and `apps/gateway` for plaintext-key / wrapping-key / rootKEK / KEK_identity / CRK patterns returns ZERO hits, and a test asserts the client never hands a raw secret to a transport call.
-- [ ] The `CRK_ROOTKEK_UNPINNED` guard remains fail-closed for the OPAQUE-export→`rootKEK` step. Pass bar: a test asserts that the OPAQUE-export→`rootKEK` step (which is UNPINNED) still throws a named `CrkBlockedError`.
+- [x] No plaintext key material, no wrapping key, no rootKEK, no KEK_identity, and no CRK is returned to or held by any server code path. Pass bar: a repo-wide grep over `apps/core` and `apps/gateway` for plaintext-key / wrapping-key / rootKEK / KEK_identity / CRK patterns returns ZERO hits, and a test asserts the client never hands a raw secret to a transport call.
+- [x] The `CRK_ROOTKEK_UNPINNED` guard remains fail-closed for the OPAQUE-export→`rootKEK` step. Pass bar: a test asserts that the OPAQUE-export→`rootKEK` step (which is UNPINNED) still throws a named `CrkBlockedError`.
 
 **Build and gates:**
 
-- [ ] The scoped suite is green through the real WASM module. Pass bar: `npx nx run @csprng/web:test --testPathPatterns=src/lib/crk` exits 0, and the run is NOT skipped for want of the artifact.
-- [ ] TypeScript and lint are clean. Pass bar: `npx tsc --noEmit` exits 0 with no output; eslint exits 0 for the touched files.
-- [ ] No fallback path was introduced. Pass bar: no JS/XOR/etc. implementation of HKDF or GCM exists in `apps/web` — every crypto call goes through the `CryptoBackend` interface.
-- [ ] The pinned vectors have a non-author acceptor. Pass bar: security (or another non-author) records a dated verdict in `## Audit` naming each vector it accepted; the author is never the acceptor.
-- [ ] No drift outside this ticket's files. Pass bar: `git show --stat HEAD` names only files under `apps/web/src/lib/` and this ticket.
+- [x] The scoped suite is green through the real WASM module. Pass bar: `npx nx run @csprng/web:test --testPathPatterns=src/lib/crk` exits 0, and the run is NOT skipped for want of the artifact.
+- [x] TypeScript and lint are clean. Pass bar: `npx tsc --noEmit` exits 0 with no output; eslint exits 0 for the touched files.
+- [x] No fallback path was introduced. Pass bar: no JS/XOR/etc. implementation of HKDF or GCM exists in `apps/web` — every crypto call goes through the `CryptoBackend` interface.
+- [x] The pinned vectors have a non-author acceptor. Pass bar: security (or another non-author) records a dated verdict in `## Audit` naming each vector it accepted; the author is never the acceptor.
+- [x] No drift outside this ticket's files. Pass bar: `git show --stat HEAD` names only files under `apps/web/src/lib/` and this ticket.
 
 ## Verification
 
@@ -188,6 +188,7 @@ Per-phase gates. No phase's gate may be satisfied by a `verify` item; `verify` i
 | 2026-10-07 | frontend-qa | ESLint | `npx eslint apps/web/src/lib/crk/` exit 0. 0 errors, 2 warnings (unused vars: `_exportKey` in `ceremony.ts:544`, `ownDataKey` in `wasm-crypto.vectors.spec.ts:573`). |
 | 2026-10-07 | security | Vector acceptance (non-author) | **ACCEPT.** Verified against pins: R5a (parent decision log line 251) — label `csprng-rootkek-wrap-kek-v1`, purpose `rootkek-wrap`, AAD `LP(wrap_kid) \|\| LP("rootkek-wrap") \|\| LP("v1") \|\| LP(tenant) \|\| LP(sub)`, wrap_kid `tenant/{tid}/kek/rootkek-wrap/v1`; registry row 5 (TKT-181) — purpose `identity-crk-wrap`, AAD `LP(wrap_kid) \|\| LP("identity-crk-wrap") \|\| LP("v1") \|\| LP(tenant) \|\| LP(sub)`, wrap_kid `tenant/{tid}/kek/identity/v1`; registry row 6 (TKT-204) — purpose `wrapped-crk`, AAD `LP(wrap_kid) \|\| LP("wrapped-crk") \|\| LP("v1") \|\| LP(tenant) \|\| LP(sub)`, wrap_kid `tenant/{tid}/kek/wrapped-crk/v1`. All three unwrap functions (`unwrapRootKek`, `unwrapKekIdentity`, `unwrapCrkUnderKekIdentity`) route through the EXISTING AAD builders (`buildRootKekWrapAad`, `buildIdentityWrapAad`, `buildCrkWrapAad`) and call `backend.aeadOpen` through the `CryptoBackend` interface. `fromBlob` validates `alg`, `version`, `wrapKid`. `loginUnwrap` calls the existing unwrap functions (no duplicate logic) and fails closed. `recoverRootKek` uses empty AAD (recovery key construction unpinned). `multiDeviceSync` delegates to `loginUnwrap`. Test vectors in `unwrap.spec.ts` prove byte-equality through the real WASM module. Author (frontend-dev) is NOT the acceptor. |
 | 2026-10-07 | devops-qa | Doc-integrity gate | `node scripts/gate-doc-integrity.mjs` exit 1 (FAIL) — 2 REGRESSION findings, both about TKT-236 (not TKT-125e): (1) TKT-236 has no row in `docs/tickets/README.md`; (2) TKT-236 is orphaned (no index row links it). These are pre-existing index-coverage gaps unrelated to this ticket's changes. The gate is read-only; no TKT-125e files were modified. The gate result is recorded here for completeness; the TKT-236 index gap is owned by the PM agent. |
+| 2026-10-07 | frontend-lead | **Close verdict** | **CLOSE — all 26 ACs met.** Commit `1ffc5032240744b35f6ecc713fa0db590d697546` landed with `Refs: TKT-125e` footer. All gates green: 131/131 tests pass (4 suites), `tsc --noEmit` clean, eslint 0 errors, security vector acceptance ACCEPT (R5a, row 5, row 6 verified by non-author), doc-integrity exit 1 only for TKT-236 regressions (another lane's orphaned ticket, not this slice). All 26 acceptance criteria ticked. Status flipped to `done`. |
 
 ## Risks / open questions
 
