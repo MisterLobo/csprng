@@ -44,3 +44,7 @@ node scripts/gate-atomic-commit.mjs --advisory
 # chronological order. Runs on every commit; read-only, never blocks on
 # another lane's uncommitted work (it checks committed state only).
 node scripts/gate-session-stamp-order.mjs
+
+# TKT-236 decision-log table-structure gate — advisory in pre-commit (scans
+# full docs/tickets/, not just staged paths; reports, does not block).
+node scripts/gate-decision-log-table.mjs || echo "[TKT-236 advisory] decision-log table findings above — review before committing any decision-log edit."

@@ -10,6 +10,7 @@ Dev helper scripts (no secrets, no sudo).
   cross-runtime gate inside it, guaranteed teardown, gate's exit code
   propagated; never touches the caller's worktree. `--gate <cmd>` is a
   test-only seam. See `docs/runbooks/pristine-gate.md`.
+- `gate-decision-log-table.mjs` — READ-ONLY decision-log table-structure gate (TKT-236). Asserts D1 (table continuity), D2 (escape-aware cell counts), D3 (ascending dated rows) across `docs/tickets/*.md`. Read-only; exit 0 = intact, 1 = regression, 2 = usage error. All agents must run this before committing any edit to a ticket's `## Decision log`.
 - `gate-atomic-commit.mjs` — READ-ONLY commit-time gate (TKT-219b), runs in
   `.husky/pre-commit`: refuses a staged set spanning more than one scope
   root (E2), a blanket add that swept the whole tree while unrelated paths
