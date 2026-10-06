@@ -1,10 +1,10 @@
 # DB Schema ERD (current, Mermaid)
 
-- **Generated:** 2026-10-04
+- **Generated:** 2026-10-06
 - **Ground truth:** Bun structs in `apps/core/internal/models/*.go`
   (`PublicModels()` / `TenantModels()` registration) intersected with
   effective `CREATE TABLE`/`ALTER TABLE` evidence in
-  `apps/core/migrations/000001–000030` `*.up.sql`, plus the tag-inexpressible
+  `apps/core/migrations/000001–000031` `*.up.sql`, plus the tag-inexpressible
   constraint/index descriptors Bun cannot render
   (`models.AvailabilityChecks` / `AvailabilityIndexes` /
   `BookingSlotExclusions`).
@@ -240,6 +240,14 @@ erDiagram
         TEXT cancel_reason
         TEXT created_by "NN"
         TIMESTAMPTZ created_at "NN"
+        BYTEA ciphertext_lt "NULL until Phase 3"
+        BYTEA ciphertext_lt_nonce "NULL with ciphertext_lt"
+        BYTEA dh_salt "NULL until booking-key HKDF"
+        BYTEA ephemeral_consumer_pubkey "NULL until Phase 3"
+        BYTEA ephemeral_consumer_wrapped_privkey "NULL until Phase 3"
+        BYTEA ephemeral_consumer_wrapped_privkey_nonce "NULL until Phase 3"
+        BYTEA ciphertext_ephemeral "NULL until Phase 3"
+        BYTEA ciphertext_ephemeral_nonce "NULL until Phase 3"
     }
     tenant_payment_events {
         TEXT event_id PK "opaque provider event id"
@@ -394,6 +402,10 @@ erDiagram
         BYTEA wrapped_crk "NULL=enrolled-unwrapped"
         TIMESTAMPTZ created_at "NN"
         TIMESTAMPTZ updated_at "NN"
+        BYTEA wrapped_crk_nonce "NULL with wrapped_crk"
+        BYTEA wrapped_own_data_key "NULL=enrolled-unwrapped"
+        BYTEA wrapped_own_data_key_nonce
+        BYTEA own_data_kek_salt
     }
     tenant_ident {
         TEXT sub PK "per-tenant fresh"
@@ -534,6 +546,20 @@ DEFAULT 15` is the §7 literal pending the timeout ruling — no other seeds.
   equivalent of the 000013 per-tenant partial-unique precedent.
   `public.memberships` keeps B1/operator grants; `public.users`
   stays the routing-only anchor (no join column exists by design).
+- `tenant_bookings` L1 booking-leg columns + `tenant_users` L1
+  identity-row columns (TKT-125a, 000031_l1_ciphertext_columns; ADR-026
+  S2 :264-283, S3 :298-304, TKT-226 appendix :480-481): twelve additive
+  BYTEA columns, ALL NULLABLE under the recorded ADR-026:283 rejection of
+  NOT NULL (it would force a fabricated ciphertext or block the Phase-0
+  plaintext row) and all WITHOUT DEFAULT — the fabricated-empty
+  `default:'[]'` shape on `tenant_providers.pubkey`/`wrapped_privkey` is
+  the one NOT to copy (ADR-026 S7 :353). NULL is the truthful value until
+  Phase 3 blinds the row. The Phase-0 plaintext PII home is a RULED
+  NON-COLUMN home (TKT-125a's decision log): the existing party rows
+  `tenant_consumers.display_name` / `tenant_providers.display_name`, per
+  TKT-208a Q3's one-home-per-party ruling — so no plaintext-PII column
+  appears on `tenant_bookings` itself. No RLS policy: schema-per-tenant,
+  the schema IS the boundary (ADR-004, ADR-026:100).
 
 ## Footnotes (ERD-relevant discrepancies)
 

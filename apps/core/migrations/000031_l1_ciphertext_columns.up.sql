@@ -25,19 +25,36 @@
 -- fields are the Go-first source of truth this repo binds
 -- (apps/core/internal/models/tenant.go Booking, tenant_identity.go TenantUser).
 --
--- The full Bun output contained 23 statements. Eleven were RETAINED here as
--- verbatim transcriptions; twelve were DROPPED, each for a stated mechanical
+-- The full Bun output contained 21 statements. Twelve were RETAINED here as
+-- verbatim transcriptions; nine were DROPPED, each for a stated mechanical
 -- reason — they are diff-engine artifacts, not schema drift, and this repo's
 -- parity gate (TestTenantModelsParityWithTenantTemplate) is what already
 -- decides shape equivalence:
+--   [corrected 2026-10-06, TKT-125a QA defect 3] this sentence originally
+--   read "23 statements. Eleven were RETAINED … twelve were DROPPED": the
+--   retained count was off by one (the file carries 12 ALTERs) and 11+12=23
+--   was irreconcilable with 12 retained. The restated counts are REPRODUCED
+--   from primary evidence — bun v1.2.18's
+--   migrate.NewAutoMigrator(...).CreateSQLMigrations was re-run per-model
+--   against the chain-state tenant_template on the sanctioned pgtest venue
+--   (15432) on 2026-10-06 and emitted byte-shape-identical statements for
+--   exactly the nine enumerated below, while the twelve retained columns
+--   already exist there and diff to zero. One further detector artifact is
+--   NOT countable: bun's inspector reads recording_artifacts.consent_seq's
+--   schema-qualified sequence default as non-serial (its is_serial heuristic
+--   matches only an unqualified nextval('<table>_<column>_seq')), and
+--   pgdialect's changeColumnType renderer panics on the resulting op, so no
+--   verbatim statement exists to count; same artifact class, recorded here
+--   and excluded.
 --   - ADD CONSTRAINT "bookings_session_id_key" UNIQUE (session_id) — 000028
---     already creates it as a PARTIAL UNIQUE INDEX
---     (000028_bookings_session_nullable.up.sql:83-84,
---     `CREATE UNIQUE INDEX … WHERE session_id IS NOT NULL`, which is the
---     deliberate shape: a plain UNIQUE constraint is behaviourally
---     equivalent here because Postgres treats NULLs as distinct either way,
---     but re-adding it would DUPLICATE an existing object, and 000028's own
---     header records the partial-index choice as a stated decision).
+--     already creates the equivalent object as a plain UNIQUE INDEX
+--     (000028_bookings_session_nullable.up.sql:83-84). Its own header
+--     (:20-31) records the partial-index form `WHERE session_id IS NOT NULL`
+--     as considered and REJECTED — a plain UNIQUE is behaviourally
+--     equivalent because Postgres treats NULLs as distinct either way — so
+--     re-adding the constraint would DUPLICATE the existing object.
+--     [corrected 2026-10-06, same QA pass: this bullet originally described
+--     000028's index as "PARTIAL" and its stated decision backwards.]
 --   - ADD CONSTRAINT "providers_slug_key" UNIQUE (slug) and the two
 --     providers ALTER COLUMN … SET DEFAULT [] — providers.pubkey /
 --     wrapped_privkey already carry `default:'[]'` in the template

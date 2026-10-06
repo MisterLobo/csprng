@@ -148,10 +148,13 @@ type Booking struct {
 	// posture of ADR-026 §3.
 	//
 	// Phase-0 plaintext PII home is RULED elsewhere: see this slice's decision
-	// log for the ruling. Those columns are deliberately NOT here — the ruling
-	// places them on the SAME row (bookings) as a named, erasable set, so no
-	// PII field is invented ad hoc by whoever writes the first booking
-	// endpoint.
+	// log for the ruling. NO plaintext PII column is added to this row (or to
+	// any table): the plaintext PII lives on the EXISTING party rows —
+	// consumers.display_name (000001_init.up.sql:151-158) and
+	// providers.display_name — a NON-COLUMN home, because TKT-208a Q3 already
+	// ruled ONE home per party, and it is the party row. The retirement
+	// condition is Phase 3 blinding the booking PII into ciphertext_lt /
+	// ciphertext_ephemeral — the columns above.
 	CiphertextLT                         []byte `bun:"ciphertext_lt,nullzero,type:bytea"`
 	CiphertextLTNonce                    []byte `bun:"ciphertext_lt_nonce,nullzero,type:bytea"`
 	DHSalt                               []byte `bun:"dh_salt,nullzero,type:bytea"`

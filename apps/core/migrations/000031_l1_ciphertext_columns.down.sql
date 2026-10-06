@@ -10,7 +10,8 @@
 -- state against the reviewed chain 000001..000030 applied to a throwaway schema
 -- on the pgtest venue, 2026-10-06. See the paired
 -- 000031_l1_ciphertext_columns.up.sql header for the full generation record
--- and for the twelve artifact statements excluded from both directions.
+-- and for the nine artifact statements excluded from both directions (count
+-- corrected 2026-10-06, TKT-125a QA defect 3 — see the paired up.sql header).
 --
 -- The down direction drops each column in the reverse of the order the up
 -- added them, which is Bun's own reverse changeset ordering.
