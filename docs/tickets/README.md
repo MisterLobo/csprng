@@ -323,3 +323,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-232](TKT-232-migrate-down-ledger-self-drop.md)           | `migrate down` cannot complete — 000001 down drops the ledger mid-rollback      | bugfix  | database, backend               | open        | P2       |
 | [TKT-233](TKT-233-migrate-cli-pgx-driver.md)                  | `cmd/migrate` runs on this cluster — open pgx instead of Bun pgdriver          | patch   | backend, dev-tooling            | open        | P5       |
 | [TKT-234](TKT-234-mini-lockdown-regulated-verticals.md)      | Mini-lockdown lifecycle for regulated verticals (parent)                       | feature | backend, security, database     | draft       | P3 |
+| [TKT-235](TKT-235-platform-audit-log-down-migration.md)      | `000019_platform_audit_log` has no `.down.sql` — rollback orphans two tables   | bugfix  | database, backend               | open        | P2 |
