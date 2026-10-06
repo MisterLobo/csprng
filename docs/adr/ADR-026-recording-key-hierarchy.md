@@ -482,3 +482,482 @@ Section placed at EOF. It edits no line of §§1–11, no line of References, no
 - **Vector R5:** IKM `seq(0x90,32)`, salt `seq(0x80,32)`, info as above over `t_9f3k` / `sub-test-01` → `7ef7677466f83ecd6520ab34e7cc2d209b1ac0fa8985a8514d5d2d861a5c3682`; cross-label negatives DISTINCT. **Vector W3:** wrapping key `seq(0xd0,32)`, plaintext `seq(0x98,32)`, nonce `seq(0xc8,12)`, AAD 100 bytes (41 / 20 / 2 / 6 / 11) → `24066a05e50fc7948c3a4a49902d11ac29430cdbbec6e91e5500590d1922f29adc78ac889ac990d6f69bd2038b2e1ac7`; round-trip PASS, tamper matrix (wrong key, corrupt CT/tag, corrupt nonce, wrong AAD) collapses to one generic error PASS, cross-construction negatives vs rows 5/6 PASS. Generators: node:crypto plus manual HMAC (agreeing) cross-checked byte-exact against Go stdlib plus `x/crypto/hkdf` (agreeing); R1, R2, R3, B1, A1, W1, W2 re-verified byte-exact in the same WASM run.
 - **S5.3 extension (rides with this appendix):** the §6:115 "exactly four wrapping AEADs" enumeration is superseded for the own-data wrap by the same invariant — fresh CSPRNG 96-bit nonce per wrap operation, never derived from a stable input, never reused under the same wrapping key, reuse is a hard abort not a warning, a retried wrap draws a new nonce, the nonce column is the normative location per `:122`. The numeral `four` is not edited in place (content pin `009acef3`); this appendix carries the extension, and records that the enumeration already omits registry row 5 — the `KEK_identity`-under-`rootKEK` wrap, whose own pinned nonce rule is `:217` (row 5, token `identity-crk-wrap`) and whose exact column placement is the `verify` residual tracked at §9 item 1 (`:376`) — so a future pass should restate the full wrap list rather than bump the numeral (`docs/tickets/TKT-125-l1-client-root-key-booking-pii.md:240` Item-5, which states the omission in the singular; §6:115's own list names `wrapped_crk` under `KEK_identity` first, which is registry row 6, so exactly one row is omitted).
 - **Consumption:** TKT-125 Phase 2 may consume S5.1 plus row 8 plus R5/W3 under the same fail-closed proviso as rows 1, 2, 5 and 6 — the leg above `rootKEK` stays unpinned, so `CRK_ROOTKEK_UNPINNED` still gates production bytes. Token reservation: `wrapped-own-data-key` is reserved for this construction; CRK rotation re-wraps (REWRAP-not-REMINT per ADR-026:347, ratification TKT-183's) under the same token with a bumped `wrap_kid` version. Consumer code slice is a named follow-up with its own test run and commit, not part of this landing.
+
+## Proposed delta — Key-encapsulating WASM wrapper for L1 client key material (2026-10-07, architect; REVISED 2026-10-07 per security review; **PROPOSED** — no acceptor sign-off)
+
+Section placed at EOF. It edits no line of §§1–11, no line of References, no line of the `Accepted delta — TKT-181` appendix, no line of the `Accepted delta — TKT-204` appendix, no line of the `Accepted delta — rootKEK per-(person,tenant) scope ruling` appendix, no line of the `Accepted delta — ADR-026 L1 gaps bundle` appendix, no line of the `Accepted delta — TKT-226 own-data pins S5.1/S5.2` appendix, no line of any preceding Proposed delta section, so content pin `009acef3` and appendix blob `3045c2e` continue to cover exactly what they covered. It alters **no existing pin value** — registry rows 1–8, the `csprng-*-v1` label set, the `tenant/{tid}/kek/{purpose}/v{n}` grammar, the `LP(x)` length-prefix rule, the nonce discipline, the AAD purpose tokens, and vectors R1–R5/W1–W3/B1/A1/N1 are all untouched. It is titled **Proposed**, not **Accepted**, because it carries no acceptor sign-off. **Owner: architect. Acceptor required: security.**
+
+---
+
+### K1 — The security concern: JS holds raw private key bytes
+
+The current WASM crypto module (`apps/parser/src/crypto.rs`) exposes six stateless, byte-in/byte-out primitives:
+
+| WASM function | Signature | Purpose |
+| --- | --- | --- |
+| `crypto_random_32()` | `() → Uint8Array(32)` | CSPRNG |
+| `crypto_x25519_public_from_private(privkey)` | `(Uint8Array(32)) → Uint8Array(32)` | RFC 7748 §6 |
+| `crypto_x25519_agree(my_privkey, peer_pubkey)` | `(Uint8Array(32), Uint8Array(32)) → Uint8Array(32)` | DH shared secret |
+| `crypto_hkdf_sha256(salt, ikm, info)` | `(Uint8Array, Uint8Array, Uint8Array) → Uint8Array(32)` | HKDF-SHA256 |
+| `crypto_aead_seal(key, nonce, plaintext, aad)` | `(Uint8Array(32), Uint8Array(12), Uint8Array, Uint8Array) → Uint8Array` | AES-256-GCM seal |
+| `crypto_aead_open(key, nonce, ct_and_tag, aad)` | `(Uint8Array(32), Uint8Array(12), Uint8Array, Uint8Array) → Uint8Array` | AES-256-GCM open |
+
+The `CryptoBackend` TypeScript interface (`apps/web/src/lib/crk/wasm-crypto.ts:23-40`) mirrors this exactly: every method takes and returns `Uint8Array`. The JS ceremony code (`ceremony.ts`, `booking-leg.ts`) orchestrates the full CRK ceremony and booking DHKE by:
+
+1. Calling `backend.random32()` to generate private key bytes into a JS `Uint8Array`.
+2. Passing those bytes to `backend.x25519PublicFromPrivate(privkey)` to derive the public key.
+3. Passing those bytes to `backend.x25519Agree(myPrivkey, peerPubkey)` to compute DH.
+4. Passing derived key bytes to `backend.aeadSeal(key, nonce, plaintext, aad)` to wrap.
+5. Holding the resulting `Keypair` object (with `privkey: Uint8Array`) in JS memory for the session lifetime.
+
+**The security concern:** WASM memory is not a security boundary. The JS engine's heap is the actual memory where private key bytes reside, and JS has no reliable zeroization primitive — `Uint8Array.fill(0)` is best-effort (the GC may have copied the bytes, and the engine is not required to overwrite the original allocation). Private key bytes in JS are vulnerable to:
+
+- **XSS exfiltration:** any script running in the same origin can read `window` state, React component state, or intercept `Uint8Array` values passed through function calls.
+- **Memory dumps:** browser crash dumps, heap snapshots, and debugging tools can capture JS heap contents including private key bytes.
+- **No zeroization guarantee:** the `BookingEphemeralKey.markDestroyed()` method (`booking-leg.ts:791-798`) explicitly documents that `this.privkey.fill(0)` is "best-effort" and "a consumer of this class must not report it as zeroization" — an honest admission that JS cannot deliver the guarantee.
+
+This is a structural concern, not a bug in the current code. The current design is correct for what it does — it performs the right crypto operations with the right pins — but it places private key bytes in a memory domain (JS heap) that cannot protect them.
+
+---
+
+### K2 — The proposed design: a key-encapsulating wrapper layer
+
+The proposal introduces a **higher-level, stateful, handle-based wrapper** around the existing core primitives. The core primitives remain unchanged and usable outside WASM. The wrapper is an **optional security enhancement for the browser context**, not a constraint on the core primitives.
+
+#### K2.1 — Two-layer architecture
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│  Layer 2: Key-encapsulating wrapper (WASM-specific, NEW)     │
+│  ─ Stateful, handle-based                                    │
+│  ─ Holds private key bytes internally in WASM linear memory  │
+│  ─ Performs full crypto operations (wrap, unwrap, DH, sign)   │
+│  ─ Returns only ciphertext, results, and public keys         │
+│  ─ Private key bytes never cross the WASM→JS boundary        │
+│  ─ Uses Rust `zeroize` crate for secure memory wiping        │
+│  ─ Optional: callers can use core primitives directly        │
+├─────────────────────────────────────────────────────────────┤
+│  Layer 1: Core primitives (UNCHANGED)                       │
+│  ─ Stateless, byte-in/byte-out                               │
+│  ─ Usable anywhere: WASM, native Rust, server-side, other    │
+│  ─ Current crypto_* functions                               │
+│  ─ No key state, no handles, no zeroization responsibility   │
+│  ─ The wrapper calls INTO this layer                        │
+└─────────────────────────────────────────────────────────────┘
+```
+
+**The core primitives are not replaced.** They remain the foundation. The wrapper is a new module that calls the same `ring` and `x25519-dalek` operations but manages key lifetime internally.
+
+#### K2.2 — What the wrapper holds internally
+
+The wrapper maintains a private key store inside WASM linear memory:
+
+```rust
+// Conceptual — not a final API
+struct KeyStore {
+    // Private key bytes live here, in WASM linear memory
+    // Never exposed to JS
+    entries: HashMap<KeyHandle, Zeroizing<Vec<u8>>>,
+}
+
+struct KeyHandle(u32);  // Opaque integer, returned to JS
+```
+
+When JS requests key generation, the wrapper:
+1. Generates random bytes using `crypto_random_32()` (the core primitive).
+2. Stores them in the WASM-side `KeyStore` wrapped in `Zeroizing`.
+3. Returns a `KeyHandle` (an opaque `u32`) to JS.
+
+JS holds only the `KeyHandle` — a non-secret reference, analogous to a file descriptor. The private key bytes never enter JS memory.
+
+#### K2.3 — What the wrapper performs
+
+The wrapper exposes higher-level operations that compose the core primitives:
+
+| Wrapper operation | Core primitives composed | JS-visible output |
+| --- | --- | --- |
+| `generateKeypair() → KeyHandle` | `crypto_random_32()` + `crypto_x25519_public_from_private()` | `KeyHandle` + `Uint8Array(32)` (public key only) |
+| `derivePublic(handle) → Uint8Array(32)` | `crypto_x25519_public_from_private()` | Public key bytes |
+| `dhAgree(handle, peerPubkey) → Uint8Array(32)` | `crypto_x25519_agree()` | Raw DH output (still not a key — ADR-026:112) |
+| `hkdfDerive(handle, salt, info) → KeyHandle` | `crypto_hkdf_sha256()` | New `KeyHandle` for derived key |
+| `aeadSeal(handle, nonce, plaintext, aad) → Uint8Array` | `crypto_aead_seal()` | Ciphertext + tag |
+| `aeadOpen(handle, nonce, ct_and_tag, aad) → Uint8Array` | `crypto_aead_open()` | Plaintext |
+| `wrapKey(handleToWrap, handleWrappingKey, aad) → WrapResult` | `crypto_aead_seal()` | Ciphertext + nonce + wrap_kid |
+| `unwrapKey(handleWrappingKey, blob) → KeyHandle` | `crypto_aead_open()` | New `KeyHandle` for unwrapped key |
+| `destroyKey(handle) → void` | `zeroize::Zeroize::zeroize()` | (nothing — key is wiped) |
+
+**Key invariant:** private key bytes never cross the WASM→JS boundary. JS receives:
+- `KeyHandle` (opaque `u32`) — a non-secret reference
+- Public keys (`Uint8Array(32)`) — not secret
+- Ciphertext (`Uint8Array`) — not secret
+- Plaintext results (`Uint8Array`) — the output of a decryption, which the caller already has the right to see
+
+JS never receives:
+- Private key bytes
+- Derived symmetric key bytes (as raw `Uint8Array`)
+- DH shared secret bytes (as raw `Uint8Array` — these go through HKDF inside the wrapper)
+
+---
+
+### K3 — API changes: CryptoBackend becomes handle-based
+
+The current `CryptoBackend` interface (`wasm-crypto.ts:23-40`) is byte-based. The proposed wrapper introduces a parallel handle-based interface:
+
+```typescript
+// Current (byte-based) — UNCHANGED, still usable
+interface CryptoBackend {
+  random32(): Uint8Array;
+  x25519PublicFromPrivate(privkey: Uint8Array): Uint8Array;
+  x25519Agree(myPrivkey: Uint8Array, peerPubkey: Uint8Array): Uint8Array;
+  hkdfSha256(salt: Uint8Array, ikm: Uint8Array, info: Uint8Array): Uint8Array;
+  aeadSeal(key: Uint8Array, nonce: Uint8Array, plaintext: Uint8Array, aad: Uint8Array): Uint8Array;
+  aeadOpen(key: Uint8Array, nonce: Uint8Array, ciphertextAndTag: Uint8Array, aad: Uint8Array): Uint8Array;
+}
+
+// NEW (handle-based) — key-encapsulating wrapper
+interface KeyEncapsulatingBackend {
+  // Key lifecycle
+  generateKeypair(): KeyHandle;
+  derivePublic(handle: KeyHandle): Uint8Array;
+  destroyKey(handle: KeyHandle): void;
+
+  // DH operations (private key stays in WASM)
+  dhAgree(handle: KeyHandle, peerPubkey: Uint8Array): Uint8Array;
+
+  // Key derivation (derived key stays in WASM)
+  hkdfDerive(handle: KeyHandle, salt: Uint8Array, info: Uint8Array): KeyHandle;
+
+  // AEAD operations (key stays in WASM)
+  aeadSeal(handle: KeyHandle, nonce: Uint8Array, plaintext: Uint8Array, aad: Uint8Array): Uint8Array;
+  aeadOpen(handle: KeyHandle, nonce: Uint8Array, ciphertextAndTag: Uint8Array, aad: Uint8Array): Uint8Array;
+
+  // Key wrap/unwrap (wrapped key stays in WASM)
+  wrapKey(handleToWrap: KeyHandle, handleWrappingKey: KeyHandle, aad: Uint8Array): WrapResult;
+  unwrapKey(handleWrappingKey: KeyHandle, blob: WrapResult): KeyHandle;
+}
+
+// Opaque handle — a non-secret reference to a WASM-side key
+type KeyHandle = number;
+
+interface WrapResult {
+  ciphertext: Uint8Array;
+  nonce: Uint8Array;
+  wrapKid: string;
+}
+```
+
+**The two interfaces coexist.** The byte-based `CryptoBackend` remains for:
+- Server-side / native Rust use (no WASM, no JS heap concern)
+- Test vectors and conformance testing (byte-level control)
+- Any future non-browser consumer
+
+The handle-based `KeyEncapsulatingBackend` is for:
+- Browser JS ceremony code (the security-sensitive path)
+- Any context where private key bytes should not enter JS memory
+
+---
+
+### K4 — The entire ceremony lives in Rust: JS is a thin binding layer
+
+**This is the central design correction.** The current ceremony (`ceremony.ts`, `booking-leg.ts`) holds `crk: Uint8Array` and `kekIdentity: Uint8Array` in `CrkCeremonyResult.keys` (`ceremony.ts:636`). The booking leg (`booking-leg.ts`) holds `Keypair` objects with `privkey: Uint8Array` fields. The JS code orchestrates the full ceremony: it calls the WASM primitives, holds the intermediate key bytes, constructs the AAD, builds the `wrap_kid`, and manages the label registry.
+
+**The proposed design moves the entire ceremony into Rust.** The ceremony — key generation, wrapping, DH, HKDF, AEAD, wrap/unwrap, AAD construction, LP-encoding, label registry, and `wrap_kid` grammar — all live in Rust. JS is a thin binding layer that calls into the Rust ceremony via a handle-based API. JS never holds key material, never constructs AADs, never builds `wrap_kid`s, and never manages the label registry.
+
+#### K4.1 — What moves into Rust
+
+The following ceremony components move from JS into Rust:
+
+| Component | Current location | Proposed location |
+| --- | --- | --- |
+| Key generation (CRK, KEK_identity, ephemeral, provider-LT) | JS (`ceremony.ts`, `booking-leg.ts`) | Rust (wrapper) |
+| Key wrapping (CRK under KEK_identity, KEK_identity under rootKEK, provider-LT under provider-KEK, own-data key under own-data-KEK) | JS (`ceremony.ts`, `provider-kek.ts`) | Rust (wrapper) |
+| Key unwrapping (all wrap paths) | JS (`ceremony.ts`, `provider-kek.ts`) | Rust (wrapper) |
+| DH agreement (booking leg, both directions) | JS (`booking-leg.ts`) | Rust (wrapper) |
+| HKDF derivation (booking_key, provider-KEK, own-data-KEK) | JS (`ceremony.ts`, `provider-kek.ts`) | Rust (wrapper) |
+| AEAD seal/open (all wraps and content encryption) | JS (`ceremony.ts`, `booking-leg.ts`) | Rust (wrapper) |
+| AAD construction (all wrap AADs) | JS (`ceremony.ts`, `provider-kek.ts`) | Rust (wrapper) |
+| LP-encoding (`LP(x) = u32be(len(x)) || x`) | JS (`ceremony.ts:179-185`) | Rust (wrapper) |
+| Label registry (`csprng-*-v1` labels) | JS (`ceremony.ts:192-196`) | Rust (wrapper) |
+| `wrap_kid` grammar (`tenant/{tid}/kek/{purpose}/v{n}`) | JS (`ceremony.ts:235-239`) | Rust (wrapper) |
+| Nonce generation (fresh 96-bit CSPRNG per wrap) | JS (`ceremony.ts:588-594`) | Rust (wrapper) |
+| Purpose token registry (`identity-crk-wrap`, `wrapped-crk`, `provider-privkey-wrap`, `wrapped-own-data-key`, `rootkek-wrap`) | JS (`ceremony.ts:205-226`) | Rust (wrapper) |
+
+#### K4.2 — What JS does after the move
+
+JS becomes a thin binding layer. After the move, JS:
+
+1. **Calls** `keyBackend.runEnrollmentCeremony(tenantId, sub, rootKEKHandle)` — the Rust wrapper generates CRK and KEK_identity, wraps KEK_identity under rootKEK, wraps CRK under KEK_identity, constructs all AADs, builds all `wrap_kid`s, and returns a `CeremonyResult` containing only handles and ciphertext.
+
+2. **Calls** `keyBackend.runBookingLeg(bookingId, providerPubkey)` — the Rust wrapper generates the ephemeral keypair, performs DH, derives booking_key, seals the PII, and returns a `BookingResult` containing only ciphertext, nonces, and public keys.
+
+3. **Calls** `keyBackend.openBookingPii(providerLongtermHandle, bookingRecord)` — the Rust wrapper performs DH, derives booking_key, and opens the ciphertext.
+
+4. **Calls** `keyBackend.destroyKey(handle)` — the Rust wrapper zeroizes the key bytes.
+
+JS never:
+- Holds private key bytes
+- Constructs AADs
+- Builds `wrap_kid`s
+- Manages the label registry
+- Performs LP-encoding
+- Generates nonces
+
+#### K4.3 — The ceremony flow after the move
+
+```typescript
+// Current (byte-based) — JS holds private key bytes, constructs AADs, builds wrap_kids
+const crk = backend.random32();                    // Uint8Array in JS
+const kekIdentity = backend.random32();             // Uint8Array in JS
+const aad = buildCrkWrapAad(tenantId, sub, purpose); // JS constructs AAD
+const wrapKid = buildWrapKid(tenantId, purpose);     // JS builds wrap_kid
+const ct = backend.aeadSeal(kekIdentity, nonce, crk, aad);  // bytes in JS
+
+// Proposed (handle-based) — JS holds only handles, Rust does everything
+const ceremonyResult = await keyBackend.runEnrollmentCeremony(
+  tenantId,
+  sub,
+  rootKEKHandle,  // KeyHandle (number) in JS
+);
+// ceremonyResult contains:
+//   - wrappedKekIdentity: { ciphertext, nonce, wrapKid }  (ciphertext in JS, not key material)
+//   - wrappedCrk: { ciphertext, nonce, wrapKid }           (ciphertext in JS, not key material)
+//   - crkHandle: KeyHandle                                (opaque reference, not key material)
+//   - kekIdentityHandle: KeyHandle                        (opaque reference, not key material)
+// JS never sees the CRK or KEK_identity bytes.
+```
+
+The ceremony flow becomes:
+
+1. **Enrollment:** JS calls `keyBackend.runEnrollmentCeremony(tenantId, sub, rootKEKHandle)`. The Rust wrapper generates CRK and KEK_identity, wraps KEK_identity under rootKEK (registry row 5, `identity-crk-wrap` token), wraps CRK under KEK_identity (registry row 6, `wrapped-crk` token), constructs all AADs, builds all `wrap_kid`s, and returns a `CeremonyResult`. JS holds only handles and ciphertext.
+
+2. **Booking (Flow 2):** JS calls `keyBackend.runBookingLeg(bookingId, providerPubkey)`. The Rust wrapper generates the ephemeral keypair, performs DH, derives booking_key (registry row 4, `csprng-booking-key-v1` label), seals the PII, and returns a `BookingResult`. JS holds only ciphertext, nonces, and public keys.
+
+3. **Provider decrypt (Flow 3):** JS passes the provider's long-term `KeyHandle` and the booking's ephemeral public key to `keyBackend.openBookingPii()`. The Rust wrapper performs DH, derives booking_key, and opens the ciphertext. JS never sees the provider's private key bytes.
+
+4. **Recovery (Flow 4):** JS passes the consumer long-term `KeyHandle` and the wrapped ephemeral blob to `keyBackend.unwrapKey()`. The Rust wrapper returns a new `KeyHandle` for the ephemeral private key, used immediately for DH and then destroyed.
+
+**The JS ceremony code changes structurally:** it orchestrates the same flow with the same pins, but the `Uint8Array` key variables become `KeyHandle` numbers, and the AAD construction, LP-encoding, label registry, and `wrap_kid` grammar all move into the Rust wrapper. JS is a thin binding layer.
+
+---
+
+### K4.4 — Explicit non-goals: CRK_ROOTKEK_UNPINNED and KEK_identity construction gap
+
+**The wrapper does NOT solve the CRK_ROOTKEK_UNPINNED blocker.** The wrapper is a memory-domain enhancement, not a pin-resolution mechanism. The `CRK_ROOTKEK_UNPINNED` blocker remains until the OPAQUE-export→rootKEK construction is pinned (R5a: ADR-017 §2 ratification; R5b: PRF-eval pin; R5c: recovery-arm closure). The wrapper does not invent a KDF over the hierarchy root, does not resolve the scope ambiguity, and does not unblock production `wrapped_crk` bytes.
+
+**The wrapper does NOT solve the KEK_identity construction gap.** The KEK_identity construction gap remains until TKT-181 follow-on pins the construction. The wrapper does not invent a construction for KEK_identity, does not resolve the wrap-vs-KDF question, and does not unblock the identity leg.
+
+**The wrapper is a memory-domain enhancement, not a construction-resolution mechanism.** It changes where key bytes live (JS heap → WASM memory), not what constructions are pinned. The wrapper consumes the same pins (HKDF-SHA256, AES-256-GCM, X25519, CSPRNG) and produces byte-identical ciphertext. It does not introduce new primitives, new pins, or new constructions.
+
+---
+
+### K4.5 — Consistency statements for existing pins
+
+The wrapper must be consistent with the following existing pins and rulings. These are not new decisions; they are consistency requirements the wrapper must satisfy.
+
+#### K4.5.1 — rootKEK scope ruling (per-(person,tenant))
+
+**Ruling:** `rootKEK` is scoped per-(person,tenant) (ADR-026:404-411, user directive 2026-10-05, security ACCEPT + user sign-off 2026-10-05). Each tenancy's `rootKEK` is a distinct secret bound to that enrollment; no `rootKEK` value is shared or reused across tenants for the same human.
+
+**Wrapper consistency:** The wrapper must respect this ruling. The wrapper must not create any cross-tenant key material. The wrapper must not cache or reuse `rootKEK` across tenancies. The wrapper must treat each tenancy's `rootKEK` as a distinct secret.
+
+#### K4.5.2 — sign_key_p posture (wrapped-with-row)
+
+**Ruling:** `sign_key_p` ships as a wrapped row, not as device-local-only material (ADR-026:431-435, accepted 2026-10-05). The wrapped row is `tenant_{id}.users.wrapped_sign_priv` + `wrapped_sign_priv_nonce`, parent is `KEK_identity` (sibling of `wrapped_crk`).
+
+**Wrapper consistency:** The wrapper must support the wrapped-with-row posture for `sign_key_p`. The wrapper must be able to wrap and unwrap `sign_key_p` under `KEK_identity`, with the wrapped blob stored in the database. The wrapper must not treat `sign_key_p` as device-local-only material.
+
+#### K4.5.3 — own-data key (distinct per-(person,tenant) symmetric client secret)
+
+**Ruling:** The own-data key is a distinct per-(person,tenant) symmetric client secret, distinct from the CRK (ADR-026:285-296, S3 ruling). Its only server-side representation is a wrapped blob on the consumer's own tenant identity row (`tenant_{id}.users.wrapped_own_data_key`).
+
+**Wrapper consistency:** The wrapper must support the own-data key as a distinct per-(person,tenant) symmetric client secret. The wrapper must be able to wrap and unwrap the own-data key under the own-data KEK (registry row 8). The wrapper must not conflate the own-data key with the CRK.
+
+#### K4.5.4 — provider-LT wrap (registry row 7)
+
+**Ruling:** The provider long-term key is wrapped under a CRK-derived KEK (registry row 7, ADR-026:427, accepted posture). The derivation label is UNPINNED (TKT-181 follow-on). The wrap uses AES-256-GCM with a fresh 96-bit CSPRNG nonce per wrap.
+
+**Wrapper consistency:** The wrapper must support the provider-LT wrap under a CRK-derived KEK. The wrapper must use the same derivation label (once pinned) and the same wrap construction. The wrapper must not invent a derivation label or a wrap construction.
+
+#### K4.5.5 — consumer own-data wrap (registry row 8)
+
+**Ruling:** The consumer own-data key is wrapped under the own-data KEK (registry row 8, ADR-026:481, TKT-226 accepted 2026-10-05). The derivation label is `csprng-own-data-kek-v1` (S5.1 pin). The wrap uses AES-256-GCM with a fresh 96-bit CSPRNG nonce per wrap. The purpose token is `wrapped-own-data-key`.
+
+**Wrapper consistency:** The wrapper must support the consumer own-data wrap under the own-data KEK. The wrapper must use the pinned derivation label (`csprng-own-data-kek-v1`) and the pinned purpose token (`wrapped-own-data-key`). The wrapper must not invent a derivation label or a purpose token.
+
+#### K4.5.6 — wrapped_crk purpose token
+
+**Ruling:** The `wrapped_crk` wrap under `KEK_identity` uses the purpose token `wrapped-crk` (registry row 6, ADR-026:400, TKT-204 accepted 2026-10-03). The token fills both the `wrap_kid` `{purpose}` segment and the AAD `purpose` field.
+
+**Wrapper consistency:** The wrapper must use the pinned `wrapped-crk` purpose token for the CRK wrap under `KEK_identity`. The wrapper must not reuse the row-5 `identity-crk-wrap` token or invent a new token. The wrapper must use the same AAD construction (`LP(wrap_kid) || LP("wrapped-crk") || LP("v1") || LP(tenant) || LP(sub)`).
+
+---
+
+### K5 — Zeroize guarantees
+
+The Rust `zeroize` crate provides a `Zeroize` trait that overwrites memory with zeros when a value is dropped. The wrapper uses it for all internally-held key material:
+
+```rust
+use zeroize::Zeroizing;
+
+struct KeyStore {
+    entries: HashMap<KeyHandle, Zeroizing<Vec<u8>>>,
+}
+
+impl Drop for KeyStore {
+    fn drop(&mut self) {
+        // All remaining keys are zeroized when the store is dropped
+        for (_, key) in self.entries.drain() {
+            key.zeroize();
+        }
+    }
+}
+```
+
+**What this guarantees:**
+
+- When `destroyKey(handle)` is called, the key bytes are zeroized immediately.
+- When the WASM module is unloaded (page navigation, tab close), the `KeyStore` drop impl zeroizes all remaining keys.
+- The `Zeroizing` wrapper ensures that even if a key is moved or copied within Rust, the original is zeroized.
+
+**What this does not guarantee:**
+
+- WASM linear memory is not encrypted at rest. A compromised browser process with direct memory access could read WASM memory. This is the same threat model as any browser crypto — the wrapper raises the bar from "JS heap is readable by any script" to "WASM memory is readable only by code with direct memory access."
+- The `zeroize` crate is a best-effort wipe. The Rust compiler may optimize away zeroization in some cases (though `zeroize` uses volatile writes to prevent this). This is the same guarantee that Rust's `secrecy` crate and similar tools provide.
+
+**Comparison to JS zeroization:**
+
+| Property | JS `Uint8Array.fill(0)` | Rust `zeroize` |
+| --- | --- | --- |
+| Guaranteed by spec | No | Yes (volatile write) |
+| GC may have copied bytes | Yes (untracked) | No (Rust ownership) |
+| Compiler may optimize away | Yes | No (volatile) |
+| Works on WASM linear memory | N/A | Yes |
+| Threat model | Any same-origin script | Direct memory access only |
+
+The wrapper does not claim to be a hardware security module. It claims to be strictly better than the current JS-heap design, and to bring the browser client closer to the "keys never leave the client" property that ADR-001 and ADR-026 already assert.
+
+---
+
+### K6 — Migration path
+
+The migration is incremental and backward-compatible. The core primitives are unchanged. The wrapper is a new module that can be adopted slice by slice.
+
+#### Phase A — Ship the wrapper (no ceremony changes)
+
+1. Add the key-encapsulating wrapper to `apps/parser/src/crypto.rs` (or a new `apps/parser/src/key_store.rs` in the same crate).
+2. Expose new `#[wasm_bindgen]` functions for the handle-based API.
+3. Add the `KeyEncapsulatingBackend` TypeScript interface to `wasm-crypto.ts`.
+4. Write conformance tests: the wrapper's operations must produce byte-identical results to the core primitives for the same inputs (RFC 7748 §6.1 vectors, RFC 5869 TC1, existing R1–R5/W1–W3/B1 vectors).
+5. The existing byte-based `CryptoBackend` and all ceremony code remain unchanged.
+
+#### Phase B — Migrate the booking leg
+
+1. Replace `mintX25519Keypair(backend)` with `keyBackend.generateKeypair()` in `booking-leg.ts`.
+2. Replace `backend.x25519Agree(privkey, peerPub)` with `keyBackend.dhAgree(handle, peerPub)`.
+3. Replace `backend.aeadSeal(key.bytes, nonce, plaintext, aad)` with `keyBackend.aeadSeal(handle, nonce, plaintext, aad)`.
+4. Replace `backend.aeadOpen(key.bytes, nonce, ct, aad)` with `keyBackend.aeadOpen(handle, nonce, ct, aad)`.
+5. The `BookingEphemeralKey` class changes from holding `privkey: Uint8Array` to holding `handle: KeyHandle`.
+6. The `markDestroyed()` method calls `keyBackend.destroyKey(handle)` instead of `this.privkey.fill(0)`.
+
+#### Phase C — Migrate the CRK ceremony
+
+1. Replace `backend.random32()` for CRK/KEK_identity generation with `keyBackend.generateKeypair()`.
+2. Replace `backend.aeadSeal(kekIdentity, nonce, crk, aad)` with `keyBackend.wrapKey(crkHandle, kekIdentityHandle, aad)`.
+3. Replace `backend.aeadSeal(rootKEK, nonce, kekIdentity, aad)` with `keyBackend.wrapKey(kekIdentityHandle, rootKEKHandle, aad)`.
+4. The `CrkCeremonyResult.keys` field changes from `{ crk: Uint8Array; kekIdentity: Uint8Array }` to `{ crkHandle: KeyHandle; kekIdentityHandle: KeyHandle }`.
+5. The caller destroys the handles after use.
+
+#### Phase D — Migrate the provider long-term key
+
+1. Replace `generateProviderLongTermKeypair(backend)` with `keyBackend.generateKeypair()`.
+2. Replace `wrapProviderLongTermPrivkey(backend, crk, kekSalt, privkey, ...)` with a wrapper-internal operation that takes the `crkHandle` and produces a `WrapResult`.
+3. The provider's `Keypair` changes from `{ privkey: Uint8Array; pubkey: Uint8Array }` to `{ handle: KeyHandle; pubkey: Uint8Array }`.
+
+#### Migration invariants
+
+- **No pin changes.** All registry rows, labels, AAD constructions, and vectors remain the same. The wrapper produces byte-identical ciphertext.
+- **No server changes.** The server sees the same wrapped blobs, the same `wrap_kid` values, the same ciphertext columns.
+- **No protocol changes.** The DHKE flow, the HKDF derivation, and the AEAD constructions are identical. Only the memory domain of the key bytes changes.
+- **Rollback is possible.** If the wrapper has a bug, the ceremony can fall back to the byte-based `CryptoBackend` until the bug is fixed. The two interfaces are independent.
+
+---
+
+### K7 — Tradeoffs
+
+| Tradeoff | Assessment |
+| --- | --- |
+| **Testability** | The wrapper is harder to test than byte-based primitives. Byte-based tests can assert exact intermediate values (e.g., "the CRK is `0x4e...`"). Handle-based tests can only assert round-trip properties (seal then open returns the original plaintext). Mitigation: the wrapper's internals are tested via the core primitives (which are byte-based and fully testable). The wrapper's conformance is tested by comparing its outputs to the core primitives' outputs for the same inputs. |
+| **API complexity** | The handle-based API is more complex than byte-based. JS must manage handle lifetimes (calling `destroyKey` when done). Forgetting to destroy a handle leaks key material in WASM memory (until the module is unloaded). Mitigation: the wrapper's `Drop` impl zeroizes all remaining keys on module unload, so a leaked handle is bounded by page lifetime. |
+| **Migration effort** | The migration touches `wasm-crypto.ts`, `ceremony.ts`, `booking-leg.ts`, and `provider-kek.ts`. The changes are mechanical (replace `Uint8Array` key variables with `KeyHandle`, replace `backend.aeadSeal(key.bytes, ...)` with `keyBackend.aeadSeal(handle, ...)`). The AAD construction, label registry, and `wrap_kid` grammar move into the Rust wrapper. Estimated: 1–2 slices per file. |
+| **WASM bundle size** | The `zeroize` crate adds ~2KB to the WASM bundle. The `KeyStore` HashMap adds ~1KB. Total impact: ~3KB, negligible compared to the existing `ring` + `x25519-dalek` footprint. |
+| **Performance** | The wrapper adds a HashMap lookup per operation (to resolve `KeyHandle` → key bytes). This is O(1) and negligible compared to the crypto operations themselves (X25519, HKDF, AES-GCM). The wrapper does not add any crypto operations — it composes the same core primitives. |
+| **Security gain** | The wrapper eliminates the JS-heap private-key exposure. This is the primary threat the design addresses: XSS exfiltration of private key bytes, memory dump capture, and the lack of JS zeroization. The gain is real and structural — it is not a policy change but a memory-domain change. |
+| **Scope creep risk** | The wrapper must not become a general-purpose key management system. It should do exactly what the ceremony needs: generate, derive, wrap, unwrap, DH, and destroy. Any additional operations (signing, key agreement protocols, etc.) should be added only when a ticket requires them. |
+
+---
+
+### K8 — Relationship to existing ADRs and tickets
+
+- **ADR-001 (E2EE scope):** The wrapper strengthens the L1 client-side E2EE claim. ADR-001 states "server never requests unwrap of L1 key material" — the wrapper makes this structurally true on the client side as well, by ensuring private key bytes never enter JS memory where they could be exfiltrated.
+- **ADR-026 (recording key hierarchy):** The wrapper does not change the key hierarchy, the registry rows, or the escrow model. It changes only the memory domain of the key bytes during client-side operations. The `wrapped_crk`, `wrapped_srk`, `wrapped_eph_priv`, and `ciphertext_lt` blobs are byte-identical under the wrapper.
+- **ADR-001 exceptions (a)/(b)/(c):** The escrow exceptions are unchanged. The wrapper affects only the client-side key handling, not the server-side storage model.
+- **TKT-125:** The wrapper is a Phase 1+ security enhancement. It does not gate any existing AC — the current byte-based design already satisfies the functional ACs. The wrapper is a hardening measure that addresses the security concern recorded in this amendment.
+- **TKT-181 (crypto pins):** The wrapper consumes the same pins (HKDF-SHA256, AES-256-GCM, X25519, CSPRNG). It does not introduce new primitives or new pins.
+- **TKT-204 (CRK wrap purpose token):** The wrapper uses the same `wrapped-crk` purpose token and AAD construction. The wrap operation is byte-identical.
+- **TKT-226 (own-data pins S5.1/S5.2):** The wrapper uses the same `csprng-own-data-kek-v1` derivation label and `wrapped-own-data-key` purpose token. The wrap operation is byte-identical.
+- **rootKEK scope ruling (ADR-026:404-411):** The wrapper respects the per-(person,tenant) scope ruling. The wrapper does not create cross-tenant key material.
+- **sign_key_p posture (ADR-026:431-435):** The wrapper supports the wrapped-with-row posture for `sign_key_p`. The wrapper does not treat `sign_key_p` as device-local-only material.
+- **CRK_ROOTKEK_UNPINNED blocker:** The wrapper does NOT solve this blocker. The wrapper is a memory-domain enhancement, not a pin-resolution mechanism. The blocker remains until the OPAQUE-export→rootKEK construction is pinned.
+- **KEK_identity construction gap:** The wrapper does NOT solve this gap. The wrapper is a memory-domain enhancement, not a construction-resolution mechanism. The gap remains until TKT-181 follow-on pins the construction.
+
+---
+
+### K9 — Acceptor condition / what would lift this
+
+**Owner: architect. Acceptor: security.** The architect cannot accept their own security claim. A security read would confirm:
+
+1. The threat model is correctly stated (JS heap exposure is a real concern; WASM memory is a meaningful improvement).
+2. The `zeroize` guarantees are correctly characterized (best-effort wipe, not a hardware security module).
+3. The wrapper does not introduce new attack surface (e.g., handle enumeration, timing side channels in the HashMap).
+4. The migration path is sound (no pin changes, no protocol changes, rollback is possible).
+5. The wrapper is consistent with the existing pins and rulings (rootKEK scope, sign_key_p posture, own-data key, provider-LT wrap, consumer own-data wrap, wrapped_crk purpose token).
+6. The wrapper does NOT solve the CRK_ROOTKEK_UNPINNED blocker or the KEK_identity construction gap.
+
+**What would change this amendment:**
+
+- If security rules that WASM memory is not a meaningful improvement over JS heap (e.g., because a compromised browser process can read both), the wrapper's security claim is weakened but the design may still be worth shipping for defense-in-depth.
+- If security rules that the `zeroize` crate is insufficient (e.g., because the Rust compiler may optimize away the volatile writes in some configurations), an alternative zeroization strategy is needed.
+- If security rules that the handle-based API introduces unacceptable complexity (e.g., because handle leaks are likely in practice and the `Drop` bound is not sufficient), a simpler design may be preferred.
+- If security rules that the wrapper should solve the CRK_ROOTKEK_UNPINNED blocker or the KEK_identity construction gap, the wrapper's scope must be expanded (but this would require a new ADR amendment, not just a wrapper).
+
+**This amendment does not:**
+
+- Change any existing pin value, registry row, label, AAD construction, or vector.
+- Change the server-side storage model or the escrow exceptions.
+- Change the core primitives or their byte-based API.
+- Gate any existing ticket or AC.
+- Introduce new dependencies beyond `zeroize` (which is already in the Rust ecosystem and has a compatible license).
+- Solve the CRK_ROOTKEK_UNPINNED blocker.
+- Solve the KEK_identity construction gap.
+
+---
+
+### K10 — Summary
+
+| Question | Answer |
+| --- | --- |
+| What is the security concern? | JS holds raw private key bytes in heap memory, vulnerable to XSS and memory dumps, with no reliable zeroization. |
+| What is the proposed design? | A handle-based wrapper around the core primitives, holding keys internally in WASM memory, returning only ciphertext/results. The entire ceremony lives in Rust. |
+| What are the API changes? | New `KeyEncapsulatingBackend` interface with `KeyHandle`-based operations. The byte-based `CryptoBackend` remains unchanged. |
+| What are the ceremony changes? | The entire ceremony (key generation, wrapping, DH, HKDF, AEAD, wrap/unwrap, AAD construction, LP-encoding, label registry, wrap_kid grammar) moves into Rust. JS is a thin binding layer. |
+| What are the zeroize guarantees? | Rust `zeroize` crate wipes key memory on `destroyKey()` and on module unload. Best-effort, not a hardware security module. |
+| What is the migration path? | Incremental: ship the wrapper, migrate the booking leg, migrate the CRK ceremony, migrate the provider key. Rollback is possible. |
+| What are the tradeoffs? | Reduced testability (round-trip only), increased API complexity (handle lifetime management), ~3KB bundle size, negligible performance impact, real security gain. |
+| What is the scope? | Browser client-side key handling only. Core primitives are unchanged and usable outside WASM. |
+| Does the wrapper solve CRK_ROOTKEK_UNPINNED? | No. The wrapper is a memory-domain enhancement, not a pin-resolution mechanism. |
+| Does the wrapper solve the KEK_identity construction gap? | No. The wrapper is a memory-domain enhancement, not a construction-resolution mechanism. |
+| Is the wrapper consistent with existing pins? | Yes. The wrapper respects the rootKEK scope ruling, sign_key_p posture, own-data key, provider-LT wrap, consumer own-data wrap, and wrapped_crk purpose token. |
+
+---
+
+*End of proposed delta.*
