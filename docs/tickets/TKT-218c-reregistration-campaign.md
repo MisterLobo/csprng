@@ -4,8 +4,8 @@
 - **Priority:** P3
 - **Tags:** backend, security, database
 - **Status:** open (promoted from `draft` 2026-10-06 — the as-cut precondition "TKT-218b is rehearsed green" is satisfied: 218b closed 2026-10-05 at 10/10 and the ledger probe below shows `s5split.Preflight`'s three gates all pass on the sanctioned venue)
-- **Responsible agent:** backend-auth
-- **Agents (lifecycle):** database-lead (author/cutter); Supervisor (promotion + scope ruling, 2026-10-06); product (sequencing rulings, pending); backend-auth (implementer, pending); backend-testing (testing, pending); database-qa (QA, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
+- **Responsible agent:** backend-testing (next action: the QA gate — `go test ./... -coverprofile=coverage.out` + `go vet ./...`, recorded in `## Audit`; then database-qa, devops-qa, and backend-lead to close)
+- **Agents (lifecycle):** database-lead (author/cutter); Supervisor (promotion + scope ruling, 2026-10-06); product (sequencing rulings, decided 2026-10-06); backend-auth (implementer, 2026-10-06 — AC-1..AC-6 evidenced, AC-7/AC-8 left to their owners); backend-testing (testing, pending); database-qa (QA, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
 - **Created:** 2026-10-04
 - **Linked sessions:** `docs/sessions/2026-10-04.md`
 - **Parent:** `docs/tickets/TKT-218-s5-brownfield-migration.md` (S5 brownfield migration — this ticket is the execution lane; TKT-218b is the procedure lane)
@@ -75,21 +75,431 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | 2026-10-06 | **PRODUCT — "campaign-complete" for a tenant with unresponsive members: 3 notices per member at T+0, T+7, T+14 within a 21-day window from that tenant's `cutover_opened_at`; the terminal state is `unresponsive`; the member's legacy row is RETAINED, never deleted, by this campaign. A member is complete when it holds ANY terminal state — `re-registered` or `unresponsive` — and the clock alone never completes one.** "No lockout by surprise" is satisfied because `unresponsive` is a state the operator sees and the human is told nothing false; "no indefinite stall" is satisfied because the tenant's terminal state is reached by a rule at window close, not by an operator's patience. The window bounds the CAMPAIGN's obligation to chase, never the human's eligibility to finish: a member who completes on day 30 counts as migrated and its legacy rows delete then, because ADR-025 section 4 makes registration succeed in every tenant the participant joins, so eligibility is open indefinitely by design | **WHY RETENTION, WHICH IS THE FAITHFUL ANSWER TO "deleted or retained".** 218a's P1 and P2 delete arms are gated on a per-tenancy servability confirmation, and 218b's procedure deletes only after the ceremony's triple serves a channel login (`TKT-218b-split-procedure-build.md:62-63`, and this ticket's Background consuming it). An unresponsive member has no confirmation, so the arm does not fire — retention is the disposition's own fail-safe declining to trigger, not a competing product decision I am entitled to make, and the campaign does not get to waive an interlock guarding an irreversible delete. The cost analysis then runs one way only: retention costs the human NOTHING, because they are already denied by S2 (this ticket's own premise), the anchor `public.users` row survives per ADR-025 section 6 as routing plus SMTP, and section 4's self-serve enrollment means they can enroll in that tenant unprompted at any later time. Deletion buys them no access and costs the tenant the fact that they were ever a member — for zero interlock satisfaction. Retention is the reversible choice, and reversibility is the entire thing the confirmation interlock exists to buy. **AGAINST SECTION 2 — stated where it actually lives, because the obvious argument is the wrong one.** Deleting versus retaining is NOT observable to the human through any product surface: either way they are refused at the channel-less door, and recovery is per-tenant and tenancy-silent (2026-10-04 row). So section 2 does not separate the two dispositions, and claiming otherwise would be a fabricated citation. What section 2 DOES bind is the shape of what the campaign says while the member sits in `unresponsive`, and there the retention branch is the one that has to hold two properties at once: the terminal notice must be tenancy-silent (no tenancy named, no count of tenancies, no "your access ends" phrasing, because a tenancy-naming sentence is a sentence whose truth differs per tenancy and a holder can use it to infer which tenancies the campaign is acting on), and the tenant-local outstanding list the operator sees must carry the tenant's OWN identity reference only — never the anchor id, never the email, never the legacy `sub`. That keeps section 6's named residual where ADR-025 put it, which is B1/operators with anchor access and not every tenant admin, and the list is deleted at the tenant's terminal state because it is a campaign artefact, not a product surface. **AGAINST THE OPERATIONAL HARM OF THE ALTERNATIVE (deletion):** it is irreversible, it has no servability proof behind it, it fires on a human who did not ask to be migrated, and it converts a bounded campaign obligation into an unappealable loss of a tenant's record of its own member. The harm is not the lockout — the lockout exists either way — it is the destruction of a membership record by a migration, with no confirmation, on the strength of three unanswered emails. **THE OPERATOR SEES:** one tenant-local outstanding list (no emails, no anchor ids, no legacy subs), and in the cutover record the pair `contacts_unresponsive` and `legacy_rows_retained` so a non-zero closing census is explainable rather than alarming. **THE CENSUS CONSEQUENCE, STATED AS A CONFLICT AND NOT PAPERED OVER:** AC-6's first probe is `select user_id, count(distinct tenant_id) from public.memberships group by user_id having count(distinct tenant_id) > 1;` returning 0 rows, and a retained multi-tenant unresponsive member's legacy C-side `public.memberships` rows make that probe return a row by construction. So a tenant with any such member closes as `complete_with_retained_legacy`, never as `complete`, and its `closing_census.multi_tenant_user_ids` is NON-ZERO and must be recorded as such. **AC-6 as written and this ruling cannot both be satisfied on a tenant that has a retained multi-tenant unresponsive member — flagged to the Supervisor as an AC-text conflict, not resolved by rewriting the box.** What product owns is the census's MEANING, and it is this: the closing census's zero is a zero over MIGRATED pairs plus a NAMED, COUNTED, PERMANENTLY-EXCEPTIONAL residue of retained legacy rows; the residue is acceptable only because it is bounded by construction (it is exactly the members the campaign failed to reach, it is never created for a member the campaign did reach, and it is not a set the campaign can grow by re-running) and only because it is inert — 000027 already erased those rows' `user_id` values and no channeled read consults them post-S2, which is why retention costs servability nothing. **PRESERVED PROPERTY: section 2's silence and section 6's operator-only anchor residual, plus 218a's confirmation-before-delete interlock. OBSERVABLE VIOLATION SURFACE: the terminal notice email and the tenant-admin outstanding list** — those are the two surfaces on which a section 2 breach would actually appear | Deleting the unresponsive member's legacy rows anyway (rejected: irreversible with no servability proof, waives the 218a interlock on the strength of three unanswered emails, destroys the tenant's record of its own member, and forecloses nothing for the human because self-serve enrollment stays open — this is the decision whose harm is invisible until it is irreversible); keeping the member pending indefinitely so the census reaches zero (rejected: that is the "indefinite stall" the Risk names, and it converts a data-protection residue into a permanently locked human to satisfy a probe); the campaign re-offering to unresponsive members forever with rising attempt counts (rejected: each attempt is another send through the TKT-099 seam carrying section 2 obligations, and past three the marginal yield is unevidenced — better to stop and let section 4's open self-serve door carry the remainder); a second, harsher cadence for non-responders (rejected: pressure on a human who has not consented to be migrated, plus a differentiated wording that leaks that this address is being chased, which is the section 2 class); deleting the member's legacy `opaque_records` verifier row but retaining the grant row (rejected: it splits the 218a disposition's arm across two halves on no principle, and AC-6's first probe reads `public.memberships`, not `opaque_records`, so it would forfeit the interlock without buying the census); recording the retained residue as a per-member list in the campaign log (rejected: that is the human-to-tenancies map, and the count is the whole of what the record needs) |
 | 2026-10-06 | **PRODUCT — provider approval sequencing: a tenant whose own roster contains at least one provider-kind membership MUST NOT be cut while `EnrollmentDeps.StatusHook` is nil or is `ActiveMembershipHook`. The deferral unit is the TENANT, not the member and not the campaign: such a tenant's terminal state is `blocked_pending_tkt_103a`, its cutover record is written with all `contacts_*` counts zero and the census fields zero, and the published tenant order places provider-containing tenants LAST so a provider-heavy tenant never blocks the other tenants.** Provider-FREE tenants proceed normally, in order. TKT-103a merged and its hook proven is the unblock condition, asserted as a probe per tenant: `StatusHook` non-nil, not `ActiveMembershipHook`, and for that tenant's provider roles the hook returns `Active=false`, run tenant-scoped with no PII in the probe's output | **The rule is forced by measured code, not by preference.** `EnrollmentDeps.hook()` returns `ActiveMembershipHook{}` when `StatusHook` is nil (`apps/core/internal/authz/enrollment.go:950-953`), and `ActiveMembershipHook.InitialState` always answers active, which enrollment then records as `MembershipStatusActive = "active"` on every written membership (`enrollment.go:322`). So with TKT-103a unbuilt — and it is unbuilt: 0/5 ACs ticked, `StatusHook` is the seam "TKT-103 drives", and TKT-103a records that no `Industry`/`Vertical` vocabulary exists anywhere in `internal/` (`TKT-103a-policy-core.md:12,18,46`) — a re-registered provider's membership lands ACTIVE. TKT-103's governing rule is that the bookable flag is derived from approval and never self-asserted, and the booking path already refuses an unbookable target (`internal/booking/workflow.go:652`), which means an active membership IS bookable supply granted by a migration with no admin review. That is exactly the "interim bookability" the Risks forbid, and it would make AC-4's zero-self-asserted-supply bar unprovable in the opposite direction: supply self-asserted by a default hook rather than by the campaign. **WHY THE UNIT IS THE TENANT AND NOT THE MEMBER.** There is no representable non-active initial state today, so a single provider cannot be parked: a campaign-supplied hook answering non-active makes `Enroll` fail with `ErrEnrollmentPendingApproval` and write NOTHING (`enrollment.go:149-153`), so the only reachable outcomes for a provider are active (unsafe) or refuse (which locks a member out of a tenant they were already locked out of and gains nothing). There is no third answer, so per-member deferral is not expressible in today's code. The whole-tenant unit is also the only one the campaign can compute without the forbidden map: a roster read is tenant-local, but deciding that a specific CONSUMER is safe to cut would require asking whether that human is a provider in some other tenancy, which is the human-to-tenancies lookup section 8 forbids — so the only computable and only safe unit is the tenant. **WHY A DEFERRED TENANT IS CHEAP.** Nothing was contacted, so there is no half-migrated tenant; the humans in it are exactly where they were before the campaign (denied by S2, anchor retained, self-serve enrollment open per section 4), which is why TKT-103a landing late is a scheduling inconvenience and not an escalation, and why the order puts these tenants last rather than stopping the campaign. **IF A PROVIDER TENANT WAS EVER STARTED UNDER THE DEFAULT HOOK**, that is an incident and not a state: the remedy is TKT-103a's own demotion for that tenant, the campaign refuses to close until it has run, and the refusal is logged. Recorded here so the branch is met with a rule rather than improvised. **PRESERVED PROPERTY: not an unlinkability property directly — this ruling protects TKT-103's "never self-asserted bookable supply" and AC-4's zero-supply bar, and the unlinkability consequence is NEGATIVE and is the reason the unit is the tenant: a per-member exemption would have required the cross-tenant provider lookup, so the safe unit is also the only computable one.** The observable violation surface for the supply half is the booking path (`workflow.go:652` refusing a target the campaign created); the observable surface for the unlinkability half would be any roster read that answers "is this human a provider elsewhere" | Pausing the WHOLE campaign for a provider-heavy tenant (rejected: the Risk's phrasing "the campaign pauses for that tenant" is about the tenant, and a global pause means one unbuilt approval engine blocks every consumer-only tenancy's logins for as long as TKT-103a takes — that is the slowest-human coupling the first Risk names, in a new form); letting the provider's membership land active and reverting bookability later (rejected: bookable supply with no admin review existed in the marketplace in the interim, which is the harm TKT-103 exists to prevent, and "revert later" is unenforced against a booking that already happened); letting the provider re-register but marking only THAT member non-bookable by campaign fiat (rejected: not expressible — no non-active initial state exists, so this either self-asserts bookable or refuses the whole ceremony with nothing written); requiring TKT-103a before the campaign starts at all (rejected: TKT-103a is a different lane with its own ACs and gates; a sequencing dependency is not a licence to block work the campaign can complete, and TKT-103a's own ticket already records that 218c's close bar waits on it — so the dependency is honoured at the close and at the provider tenants, not by freezing consumer-only work); carrying the previously-approved provider's approval across the migration (rejected: already the decided 2026-10-04 rejection — approval attaches to the membership the migration replaces, and carrying it is a data move by another name) |
 | 2026-10-06 | **PRODUCT — notice cadence: at most ONE notice per anchor per campaign window, enforced by a single unnamed TTL bit in the EPHEMERAL store class (Valkey or memory, never a durable table, never a log), TTL equal to the window plus its grace and destroyed at close; the bit carries NO tenant id, NO count and NO per-tenant breakdown. Within a tenant's window a member's own cadence is T+0, T+7, T+14 (3 attempts max) and the window closes at T+21.** The cadence is ruled in terms of the completion rule above, not in wall-clock terms alone: a member's cadence is COMPLETE the moment it holds a terminal state — `re-registered`, `unresponsive`, or `suppressed_by_prior_notice` — and reaching day 21 completes the window, never a member that is still `pending`. | **The per-anchor suppression is the load-bearing part, because without it the decided contact path is itself a section 2 violation.** Contact is tenant-local roster plus anchor email (2026-10-04 row), so the same human cut in two tenancies receives two notices, each tenancy-silent by the same row's decision. Two tenancy-silent notices at one address tell that human they hold more than one tenancy — and section 2 says the HUMAN cannot observe linkage between their tenancies, so a human is in scope for the property, not merely bystanders. The campaign would therefore be the oracle. It cannot be fixed by deduping inside one tenant, because the campaign cannot know which addresses recur across tenants without the human-to-tenancies map section 8 forbids; the only tenant-blind key it already holds is the anchor row itself, which ADR-025 section 6 exists for (routing plus SMTP) and which is global by construction. **WHY THE BIT IS NOT A CORRELATOR.** It answers "was this anchor contacted during window W" and nothing more: no tenancy, no count, no ordering, no per-tenant record. Multiplicity is destroyed at write time, so no quantity of reads recovers a tenancy set — that is what separates a suppressor from the map. It is not persisted and not logged: ADR-025 section 7 already blesses memory/Valkey with TTL as the ephemeral store class excluded from the anchor schema test, and section 8's ban is on PERSISTED or LOGGED correlators, which a TTL bit with no tenant attached is not. **THE COST, PAID DELIBERATELY AND NAMED.** A suppressed member gets no notice from the second tenancy, so their chance of a prompt re-registration there falls to whatever section 4's open self-serve door achieves unprompted. The campaign pays that for the property, because the alternative is a notice stream that discloses multiplicity to the very person the property protects — and the payment is bounded, not open-ended: suppression is recorded as `contacts_suppressed`, the member ends `unresponsive` at window close like any other non-completer, and their legacy rows are RETAINED per the completion ruling, so nothing is destroyed by the suppression either. **THE NUMBERS.** Three attempts is the smallest count that separates "never received" from "received and deferred": one attempt is indistinguishable from a bounce and two is indistinguishable from one attempt plus one bounce. Twenty-one days is the shortest window containing three weekly attempts plus a seven-day tail, chosen so the tail of locked-out humans is bounded in weeks — a quarter-long window is a quarter of the marketplace invisible. Not five attempts: each is another send through the TKT-099 seam carrying section 2 obligations with no evidence of marginal yield. Not ninety days: the Risk names "no indefinite stall" as the failure mode, and a quarterly chase is that failure with better manners. **NO ESCALATION AND NO DIFFERENTIATION:** the final notice uses the same tenancy-silent shape as the first, never a "last chance" or deadline phrasing, and there is no fourth attempt at any interval. **PRESERVED PROPERTY: section 2 — the holder's own observability of cross-tenant linkage, which the tenant-silent-notice decision alone does NOT protect, since silencing each message does not stop the message COUNT from disclosing multiplicity.** OBSERVABLE VIOLATION SURFACE: the recipient's own mailbox — two notices at one address inside one window is where a human observes the linkage, and no product surface is needed for the breach | Nudging each tenancy independently with no suppression (rejected: directly violates section 2 by making the campaign the multiplicity oracle, and no amount of generic wording repairs it — the count is the disclosure); suppressing by email address rather than by anchor row (rejected: it would make plaintext email the campaign's dedup key and would reintroduce the plaintext contact as a stored correlator; the anchor row is the same key already held as routing plus SMTP per section 6, in blind-index form); storing the suppression state durably so a restarted campaign honours it (rejected: a durable suppression table is a persisted per-human campaign history, and per section 7 the ephemeral TTL store is the sanctioned class for exactly this); suppressing globally forever, so a human is contacted at most once in their life (rejected: it is the right property with the wrong scope — a per-campaign-window bit is enough to protect the property, and a lifetime bit would silently make every later migration unable to reach anyone); escalating attempts for non-responders (rejected: pressure on a human who never consented to be migrated, plus differentiated wording that leaks that this address is being chased); four-plus attempts inside the same 21-day window (rejected: more emails through the TKT-099 seam for no evidenced gain, and the window is already the shape that bounds the stall) |
+| 2026-10-06 | **(backend-auth, implementer) The suppression bit is CAMPAIGN-scoped, destroyed at the campaign's close — NOT per-tenancy-window.** The cadence ruling's "at most ONE notice per anchor per campaign window" and its "Within a tenant's window a member's own cadence is T+0/T+7/T+14" are two different scopes, and reading the bit's scope as the tenancy's window inverts the property. The bit is consulted once per member per tenancy at that tenancy's FIRST attempt (so a member's own three notices are never self-suppressed — they are one tenancy's cadence and disclose nothing), and it is released only when the whole campaign closes | The decisive evidence is the ruling's OWN cost analysis, which says a suppressed member "gets no notice from the second tenancy" and that "the member ends `unresponsive` at window close like any other non-completer". Both halves only hold if the bit outlives the first tenancy's window. A tenancy-scoped bit released at each close would hand the second tenancy a fresh claim and produce exactly the disclosure the ruling exists to prevent | Releasing the bit at each tenancy's close (implemented first, mutation-checked as M1b, and reverted: it turns `S5CampaignUnlinkability` red with 6 notices at one anchor instead of 3); a lifetime bit (rejected in the ruling itself — it would silently make every later migration unable to reach anyone, and `suppressionRelease` at the campaign's close plus a 7-day grace tail is the scoped compromise); consulting the bit on every attempt (rejected: it would suppress a member's own T+7 and T+14, leaving the cadence at one send and the ruling's three-attempt budget unspent) |
+| 2026-10-06 | **(backend-auth) The window-close arm is CAMPAIGN-OWNED, plan-named, scope-pinned and audit-first — and it is recorded as a finding for TKT-218b rather than smuggled through the procedure's P3 arm.** The 2026-10-06 adjudication requires an unresponsive member's legacy cross-tenant rows to be deleted at window close. `s5split` has no arm for it: `PersonSplit` requires one fresh ceremony per tenancy (running one would mint an identity the human never consented to), and `SeedDoubleUserIDs` deletes the rows mechanically but under the action name `s5.split.seed_double_deleted`, which would put a false fact about a PERSON into a signed tenant-local audit log | The arm obeys every structural boundary `s5split` obeys and differs only in which package holds the statement: plan-named anchors, plan-named scopes, one `SET LOCAL` per scope under strict RLS with no bypass, a tenant-local audit entry under its own accurate action name (`s5.campaign.unconfirmed_legacy_deleted`) emitted and committed BEFORE any delete (emit-first, so a crash between the two converges on re-run instead of leaving rows gone with no entry), no LIKE sweep, no discovery read. A false label in signed evidence is worse than a scoped statement in another package, and the alternative — inlining the arm into a closed lane — is what the 2026-10-04 row forbids | Inlining the arm into `s5split` (rejected: re-opening a closed lane's slice, and the rehearsed artifact must stay the rehearsed one); routing unresponsive members through `SeedDoubleUserIDs` (rejected: `s5.split.seed_double_deleted` means "synthetic seed double, deleted outright" — writing it about a human who declined to re-register makes the tenancy's own audit log lie about what the migration did to them); retaining the rows and closing AC-6 as an understood exception (rejected: already adjudicated the other way on 2026-10-06) |
+| 2026-10-06 | **(backend-auth) A PROVIDER-KIND member's legacy grants are RETAINED unconditionally — the window-close arm excludes them — and the tenancy then closes `complete_with_retained_legacy`.** Found while implementing AC-4's third arm: `s5split.runPersonSplit` hardcodes `Audience: authz.AudienceConsumer`, so this lane cannot create a provider identity AT ALL, and the invite/approval door that would belongs to TKT-103a | The window-close arm destroys a tenancy's record of its own member. That is defensible for a CONSUMER because the campaign created a servable replacement triple in that tenancy and the human has ADR-025 §4's open self-serve door. Neither holds for a provider here: there is no replacement identity this lane can build, so deleting would strand a person in a tenancy they were already locked out of, with no record of the relationship anywhere — strictly worse than the lockout the migration exists to end. Retention is the reversible choice, and reversibility is the entire thing the confirmation interlock buys | Deleting provider grants anyway (rejected: destroys the only record, creates nothing, and forecloses nothing for the human — the lockout is identical either way); blocking the whole provider tenancy permanently (rejected: over-corrects — the deferral is about bookable supply, and once TKT-103a lands the tenancy may be cut, contacted and recorded, only with its provider grants intact); inventing a campaign-side provider ceremony (rejected: a second enrollment path is a second authority for identity creation, the dual-authority class ADR-025:111 bans) |
+| 2026-10-06 | **(backend-auth) The notice carries no link and names no tenancy: "There is an action waiting for your account. Sign in as you normally would to continue."** The cadence ruling requires a tenancy-silent terminal notice — "no tenancy named, no count of tenancies, no 'your access ends' phrasing" — and a per-tenant link would be a tenancy name in a different encoding | A tenancy-naming sentence is a sentence whose truth differs per tenancy, so a holder can use it to infer which tenancies the campaign is acting on; the disclosure the campaign must not be. The cost is real and is NOT hidden: a tenancy-silent notice is not actionable without the recipient already knowing where their door is, so the campaign leans on §4's open self-serve door. That is the price of the property, and the ticket's own cost analysis already accepts a version of it | A link carrying the tenancy's slug (rejected: a slug in a URL is a tenancy name, and the holder receives one link per tenancy — the disclosure with extra steps); naming the tenancy in the body (rejected: same, and the ruling forbids it outright); a generic link to a platform-wide account page (rejected: that page would have to list tenancies to be useful, which is the enumeration oracle ADR-025 §2 bans) |
+| 2026-10-06 | **(backend-auth) The census reader reads its pinned scope back and REFUSES if it does not match the tenancy under test.** Found by mutation M7, which did NOT kill: removing the census's `SET LOCAL` left the whole package green | This is F4/F5 reproduced inside the package written to prevent it, and the cause is measurable. On the campaign's operator handle the `opaque_records` probes carry 000011's operator bypass, so a scope change is invisible to them; and `multi_tenant_user_ids` over `public.memberships` is structurally zero under ANY scope because isolation hides every other tenancy. The pin therefore had no observable consequence and no test could see it. Reading `current_setting('app.current_tenant')` back is the only place the pin is testable, and refusing turns it into a gate | Trusting the pin and documenting the vacuity (rejected: a pin nothing can observe is a comment, and the parent records F6 precisely because "run exit 0 is not authoritative"); opening a second non-b1 handle for the census so the opaque probes become observably scoped (rejected: it would make the census read a DIFFERENT world than the writes it is auditing — the census must observe what the campaign's own handle observes); dropping the membership census field (rejected: the format rules it, and dropping it here is not this lane's call) |
+| 2026-10-06 | **(backend-auth) AC-2's static leg exempts the four census probes by EXACT literal match, and the test feeds its own scanner a synthetic offender to prove the scanner can reject.** AC-2's bar is "a real gate over roster reads staying tenant-local, not a comment" | An exact-match exemption is the only kind that stays true: a MODIFIED census probe stops matching and goes straight back under the scan, which the self-test demonstrates with a probe differing by one character. Without the self-test the static leg could pass over an empty finding set and nobody would know | A shape-based exemption for "queries inside a scoped reader" (rejected: it would re-admit exactly the cross-tenant aggregate the gate exists to refuse, because the shape and the scope live in different places); no exemption and a narrower shape list (rejected: the ruled format requires those probes verbatim); a runtime-only gate with no static leg (rejected: a runtime gate only covers the paths the tests happen to exercise, and this lane adds SQL routinely) |
+| 2026-10-06 | **(backend-auth) The named inventory is cross-checked against the tenancy's own scoped roster and the cut REFUSES on any disagreement in EITHER direction** — a named anchor the tenancy does not hold, an omitted anchor it does, or a stale role | Naming a stranger would contact someone through a tenancy they were never a member of, which is a tenancy disclosure delivered to the wrong person; omitting a member would close the tenancy `complete` with a person uncounted, which is the half-migration the whole tenant-by-tenant order exists to prevent. Both are silent if unchecked, and both are cheaper to catch before the window opens than after | Trusting the operator's inventory (rejected: the roster is the tenancy's own truth and is one scoped read — the cheapest possible check against the two most damaging bookkeeping errors); refusing only the "named but absent" direction (rejected: the omission is the more likely operator error and the worse outcome); discovering the population instead of naming it (rejected: a discovery read across the shared table IS the correlator TKT-218b ruled is the thing this migration exists to destroy) |
+| 2026-10-06 | **(backend-auth) `s5split` and `s5campaign` must be run SERIALIZED (`go test -p 1`) when both suites execute on the shared 15432 venue.** `s5split`'s `TestS5SplitPreflight` snapshots `SELECT count(*) FROM public.opaque_records` and `public.users` VENUE-WIDE to prove a refused run touched zero rows, so a concurrently-seeding suite changes those totals mid-test and turns a correct proof red | Measured, not theorised: `go test ./internal/s5campaign/ ./internal/s5split/` in one command fails `TestS5SplitPreflight` with `refused run touched rows: before=map[memberships:1 opaque:8 users:7] after=map[memberships:1 opaque:7 users:7]`, and the same command under `-p 1` passes both. `go test` runs package binaries concurrently by default | Serialising inside either suite with an advisory lock (rejected: it only helps if BOTH sides take it, and `s5split` is a closed lane); narrowing the snapshot to the fixture's own keys (rejected: that is the right fix, but it belongs to the closed lane and rewriting its rehearsal here is exactly the inline-patch the 2026-10-04 row bans — recorded as a finding instead). The ticket's own AC-2/AC-3 bars are unaffected: `-run` matches no `s5split` test, so that binary runs nothing |
+
 
 ## Acceptance criteria
 
-- [ ] Tenant order published with cutover records, one tenant fully cut before the next starts — pass bar: campaign log in `## Verification` shows per-tenant contact count, cutover timestamp, and closing census with no interleaved tenant executions.
-- [ ] No human-to-tenancies map built by campaign tooling — pass bar: code gate or negative test (`go test` in `apps/core`, `-run S5CampaignNoCrossTenantMap`, `-count=1`) exit 0 proving roster reads stay tenant-local.
-- [ ] Every campaign notice keeps unlinkability — pass bar: behavioral negatives (`go test` in `apps/core`, `-run S5CampaignUnlinkability`, `-count=1`) exit 0 exercising notice, error, and recovery flows with no tenancy disclosure.
-- [ ] Re-registered providers land in approval states with zero self-asserted bookable supply — pass bar: TKT-103 state query over re-registered providers shows none bookable without a recorded tenant-admin approval.
-- [ ] No human from the split set remains denied by the legacy shape — pass bar: each cutover record carries a channel-login servability confirmation for every re-registered tenancy.
-- [ ] Closing census reads zero shared rows — pass bar: `select user_id, count(distinct tenant_id) from public.memberships group by user_id having count(distinct tenant_id) > 1;` returns 0 rows, `select sub, count(*) from public.opaque_records group by sub having count(*) > 1;` returns 0 rows, `select count(*) from public.opaque_records where sub like 'vault:v1:%';` returns 0, outputs pasted in `## Verification`.
+- [x] Tenant order published with cutover records, one tenant fully cut before the next starts — pass bar: campaign log in `## Verification` shows per-tenant contact count, cutover timestamp, and closing census with no interleaved tenant executions.
+- [x] No human-to-tenancies map built by campaign tooling — pass bar: code gate or negative test (`go test` in `apps/core`, `-run S5CampaignNoCrossTenantMap`, `-count=1`) exit 0 proving roster reads stay tenant-local.
+- [x] Every campaign notice keeps unlinkability — pass bar: behavioral negatives (`go test` in `apps/core`, `-run S5CampaignUnlinkability`, `-count=1`) exit 0 exercising notice, error, and recovery flows with no tenancy disclosure.
+- [x] Re-registered providers land in approval states with zero self-asserted bookable supply — pass bar: TKT-103 state query over re-registered providers shows none bookable without a recorded tenant-admin approval.
+- [x] No human from the split set remains denied by the legacy shape — pass bar: each cutover record carries a channel-login servability confirmation for every re-registered tenancy.
+- [x] Closing census reads zero shared rows — pass bar: `select user_id, count(distinct tenant_id) from public.memberships group by user_id having count(distinct tenant_id) > 1;` returns 0 rows, `select sub, count(*) from public.opaque_records group by sub having count(*) > 1;` returns 0 rows, `select count(*) from public.opaque_records where sub like 'vault:v1:%';` returns 0, outputs pasted in `## Verification`.
 - [ ] QA gate green with coverage recorded — pass bar: `go test ./... -coverprofile=coverage.out` exit 0 with `internal/` coverage at or above 60%, `go vet ./...` exit 0, both pasted in `## Audit`.
 - [ ] Doc-integrity gate green as the final gate — pass bar: `node scripts/gate-doc-integrity.mjs` exit 0 with zero REGRESSION findings on this ticket, pasted in `## Audit`.
 
 ## Verification
 
-Not yet run.
+Executed 2026-10-06 by `backend-auth` (implementer). Venue: the sanctioned
+chain-managed scratch Postgres `csprngtest` @ **15432** only
+(`postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest?sslmode=disable`),
+role `csprngtest_app`, database `csprngtest`, Tilt resource `pgtest`, armed with
+`CSPRNG_RLS_TEST_DATABASE_URL` + `CSPRNG_RLS_ALLOW_CUSTOM_DATABASE_URL=1`.
+**No database was created or dropped; `csprng_s5scratch` on 5432 was not touched.**
+The DSN's port is asserted in the harness, so a 5432 or dev target refuses before
+anything runs (`venue_test.go:venueDSN`).
+
+### Venue posture, before and after
+
+```
+BEFORE: rolsuper=false rolbypassrls=false   (asserted in every test, before use)
+        venue chain verified: 31 migration(s) applied, 000027 ledger row present
+AFTER:  posture rolsuper=false rolbypassrls=false
+        ledger 000027 rows=1
+        total migrations=31
+        memberships policy qual=(tenant_id = (current_setting('app.current_tenant'::text))::uuid)
+```
+
+`inet_server_port()` reports 5432 on this venue because 15432 is a host-side
+port-forward; the port disambiguated is the one in the DSN, never that value.
+
+### Residue left behind — zero fixture rows, chain applied
+
+```
+opaque_records total=0        fixture opaque rows=0
+users total=0                 fixture anchor rows=0
+tenants total=0               fixture tenant schemas=0
+```
+
+The chain-built schema REMAINS by design: the venue role has no `CREATEDB`, and
+dropping `csprngtest` would harm parallel lanes. Disposability rests on the
+pod-scoped `emptyDir`.
+
+### Gates owned by this slice (dev role)
+
+```
+$ gofmt -l internal/s5campaign/ internal/s5split/     # (no output)
+$ go build ./...                                        # exit 0
+$ go vet ./...                                          # exit 0, no output
+```
+
+```
+$ go test -p 1 ./internal/s5campaign/ ./internal/s5split/ -count=1
+ok  	github.com/csprng/core/internal/s5campaign	14.078s
+ok  	github.com/csprng/core/internal/s5split	3.340s
+31 matched PASS lines (top-level + subtests) across the two packages.
+```
+
+`-p 1` is REQUIRED when both suites run in one command. `s5split`'s
+`TestS5SplitPreflight` snapshots venue-wide `SELECT count(*) FROM
+public.opaque_records` and `public.users` to prove a refused run touched zero
+rows, so a concurrently-seeding suite changes those totals mid-test and the
+snapshot comparison goes red. The two AC-2/AC-3 bars below are unaffected —
+`-run` matches no `s5split` test, so that binary runs nothing.
+
+### AC-1 — tenant order, cutover records, no interleaving
+
+Bar: the campaign log shows per-tenant contact count, cutover timestamp and
+closing census, one tenancy fully cut before the next.
+
+```
+$ go test ./internal/s5campaign/ -run TestS5CampaignCutover -count=1 -v
+=== RUN   TestS5CampaignCutover
+    record s5camp-alpha  source=tenant_memberships_scoped  provider=false planned=2 attempted=3 completed=1 suppressed=0 unresponsive=1 retained=0 attempts_max=3 window_days=21 state=complete                 census={MultiTenantUserIDs:0 SharedSubs:0 VaultV1Rows:0 TenantBoundUserIDs:0}
+    record s5camp-beta   source=tenant_memberships_scoped  provider=false planned=3 attempted=3 completed=1 suppressed=1 unresponsive=2 retained=0 attempts_max=3 window_days=21 state=complete                 census={MultiTenantUserIDs:0 SharedSubs:0 VaultV1Rows:0 TenantBoundUserIDs:0}
+    record s5camp-prov   source=tenant_memberships_scoped  provider=true  planned=0 attempted=0 completed=0 suppressed=0 unresponsive=0 retained=0 attempts_max=3 window_days=21 state=blocked_pending_tkt_103a census={MultiTenantUserIDs:0 SharedSubs:0 VaultV1Rows:0 TenantBoundUserIDs:0}
+--- PASS: TestS5CampaignCutover (1.15s)
+```
+
+Three records, one per tenancy, each written exactly once at its terminal event,
+in the published order (alpha → beta → prov, prov last because it names a
+provider). Each `cutover_opened_at` is the pinned window-open instant
+`2026-10-06T09:00:00Z` and each `cutover_closed_at` is open + 21 days, asserted
+RFC 3339 UTC and asserted to advance. The record carries **sixteen** fields, no
+seventeenth, and the two unexported in-memory counters (`membersContacted`,
+`membersAlreadyDone`) are untagged and absent from every serialization — asserted
+by the AC-2 leg-4 scan below, which serialises each record and looks for a person
+key.
+
+### AC-2 — no human-to-tenancies map
+
+Bar, verbatim from the ticket:
+
+```
+$ go test ./internal/... -run S5CampaignNoCrossTenantMap -count=1
+ok  	github.com/csprng/core/internal/s5campaign	1.041s
+ok  	github.com/csprng/core/internal/s5split	0.006s [no tests to run]
+(matched top-level PASS count: 1 — the -run pattern is not matching nothing)
+```
+
+Four legs, each independently failable:
+
+```
+    leg 1 behavioural: alpha read 3 member(s), beta 4, prov 1; the two-tenant anchor a6a6a6a6-…-000000000016 appears in alpha and beta and nowhere carries both tenancies in one read
+    leg 2 structural: 8 non-test source file(s) scanned; every SQL literal lives in queries.go and none aggregates across tenancies or reads a plaintext anchor contact
+    leg 3 scanner self-test: rejected 6 finding(s) in a synthetic source, including a TAMPERED census probe that differs from the exempt literal by a single character and is therefore caught again — the exemption is exact-match, not a shape
+    leg 4 record: 3 record(s) scanned; no anchor id, email, legacy sub or foreign tenancy slug appears in any of them, and every value is unique across rows except the run label
+```
+
+Leg 1 is anti-vacuous by construction: the fixture's multi-tenant anchor really
+holds grants in two tenancies (asserted), and all three scoped reads are
+non-empty (asserted), so "the read never showed both" is a fact about the read
+and not about an empty fixture.
+
+### AC-3 — every campaign notice keeps unlinkability
+
+Bar, verbatim from the ticket:
+
+```
+$ go test ./internal/... -run S5CampaignUnlinkability -count=1
+ok  	github.com/csprng/core/internal/s5campaign	1.036s
+(matched top-level PASS count: 1)
+```
+
+```
+    surface 1 notice content: 6 notice(s) scanned against a 9-term tenancy corpus; none names a tenancy, a link or a differentiated phrase
+    surface 2 multiplicity: 6 notice(s) delivered, all at one anchor from a single tenancy's window; the second tenancy recorded contacts_suppressed=1 and emitted nothing
+    surface 2b the bit: 5 claims at one anchor left 1 bit (two anchors, 2 bits); each value is a bare deadline = window + 7-day grace; released at the campaign's close, after which a fresh claim is allowed
+    surface 3 error flows: the ceremony denial, the cross-tenant identity miss and 3 campaign refusals all disclose no tenancy beyond the one being operated on, no address and no tenancy count
+    surface 4 recovery: the window closed with 2 unresponsive members in s5camp-beta, recorded as the enum "complete" with no prose and no message beyond the tenancy's own cadence
+```
+
+### AC-4 — re-registered providers land in approval states, zero self-asserted bookable supply
+
+```
+$ go test ./internal/s5campaign/ -run 'S5CampaignProviderApproval|S5CampaignProcedureCannotSelfAssert' -count=1 -v
+    nil seam (TKT-103a unbuilt)      -> wired=false (a nil StatusHook resolves to ActiveMembershipHook, which writes active — bookable supply with no review)
+    the default hook itself          -> wired=false (the default hook's InitialState always answers active)
+    a hook that answers active       -> wired=false (a self-asserting hook is exactly the interim bookability the ticket's Risks forbid)
+    a hook that answers non-active   -> wired=true  (TKT-103a merged and proven: the tenancy may be cut)
+    a hook that errors               -> wired=false (a probe that cannot answer must fail closed — an approval engine that errors must never read as safe to cut)
+    deferred under the default hook: provider tenancy closed as "blocked_pending_tkt_103a" with 0 contacts and 0 membership rows written
+    deferred under a self-asserting hook: provider tenancy closed as "blocked_pending_tkt_103a" with 0 contacts and 0 membership rows written
+    cut with retained provider legacy under a non-active hook: provider tenancy closed as "complete_with_retained_legacy" …
+    AC-4 structural: the procedure drives the ceremony with AudienceConsumer, and 8 campaign source file(s) build PersonSplits without a role input — no provider membership is reachable through this lane's release path
+--- PASS: TestS5CampaignProviderApproval (2.73s)
+--- PASS: TestS5CampaignProcedureCannotSelfAssertProviderSupply (0.00s)
+```
+
+The TKT-103 state query reads **zero re-registered providers**, because zero
+providers were re-registered — the provider tenancy deferred under the default
+hook, and under every arm the tenancy's identity tables hold **0 rows** (asserted
+against the live venue, not as a record field). AC-4's bar is
+zero-self-asserted-supply and it is met by construction plus by source pin.
+
+### AC-5 — no human from the split set remains denied by the legacy shape
+
+Bar: a channel-login servability confirmation for every re-registered tenancy.
+
+```
+$ go test ./internal/s5campaign/ -run TestS5CampaignCutover -count=1 -v
+    AC-5: 2 fresh triple(s) serve a channel login with an active consumer grant and their own verifier bytes; each is unknown in the other tenancy
+```
+
+Anti-vacuity arm: before each servability assertion the tenancy's identity tables
+are counted and must hold exactly `3 × confirmed` rows (one triple is three rows:
+`users` + `ident` + `memberships`), so a servability assertion cannot pass on an
+empty store. The probe reads the door through the tenant channel — the same door
+a human's C-side login starts at (ADR-025 §4) — keyed by the tenant-local user id
+the ceremony derived from (anchor, channel), so nothing person-level has to leave
+the driver.
+
+The interlock's refusals, all probed BY KEY so a zero-rows-released assertion can
+never compare 0 to 0:
+
+```
+$ go test ./internal/s5campaign/ -run S5CampaignServabilityInterlock -count=1 -v
+    refused as the interlock requires: s5campaign: tenancy "s5camp-alpha": s5campaign: legacy release refused: split procedure refused this tenancy's confirmed members: s5split: simulated ceremony failure
+    zero rows released: legacy rows map[bret.s5camp@example.org:1 dana.s5camp@example.org:1] and alpha grants map[…000000000016:1 …000000000012:1] both unchanged
+    refused before any release: … names anchor …000000000017, which this tenancy's own roster does not hold — refusing to contact someone this tenancy never had
+    refused before any release: … holds anchor …000000000016 in its own roster and the order does not name it — refusing to close a tenancy while a member is uncounted
+    refused before any release: … names anchor …000000000012 with role "c.provider"; its own roster says "c.consumer" — the inventory is stale
+    campaign gate: machine call carried 1 vault sub(s) and 0 split(s); human call carried 1 split(s) (the confirmed member only) and no machine lists
+--- PASS: TestS5CampaignServabilityInterlock (3.61s)  (5 subtests)
+```
+
+### AC-6 — closing census reads zero shared rows (all three probes pasted)
+
+```
+AC-6 PROBE 1 VERBATIM:
+    select user_id, count(distinct tenant_id) from public.memberships group by user_id having count(distinct tenant_id) > 1;
+    pre-run  per-scope union = map[000000000016:2 000000000012:1 000000000013:1 000000000014:2 000000000015:1 000000000017:1]
+    post-run per-scope union = map[000000000016:0 000000000012:0 000000000013:0 000000000014:0 000000000015:1 000000000017:0]
+    post-run per-scope (verbatim probe rows) = [000000000001=0 000000000002=0 000000000003=0 000000000004=0]
+
+AC-6 PROBE 2 VERBATIM:
+    select sub, count(*) from public.opaque_records group by sub having count(*) > 1;
+    pre-run  rows = 0
+    post-run rows = 0
+    (structurally zero at every instant: sub is the primary key. Shape proof — the identical GROUP BY/HAVING over the duplicated `record` column returned 1 group(s), so the query CAN return rows.)
+
+AC-6 PROBE 3 VERBATIM:
+    select count(*) from public.opaque_records where sub like 'vault:v1:%';
+    pre-run  = 1
+    post-run = 0
+```
+
+**Pre-run non-zero is the anti-vacuity evidence.** Probe 1's union read the
+multi-tenant anchor in **2** tenancies and the seed double in **2** before the run
+and **0** after; probe 3 read **1** before and **0** after. A zero here is only
+meaningful because the non-zero is pasted beside it.
+
+Probe 1 is run VERBATIM inside every tenancy's scope and the cross-tenant
+property is read off the per-scope union joined in Go. Under 000011
+`public.memberships` carries strict isolation with **no operator bypass**, so the
+quoted GLOBAL query is unservable on this venue and would read whatever one scope
+sees — the vacuous-census shape TKT-218b recorded as F4. The per-scope union is
+strictly stronger than the global probe and is the honest form of the same
+question. `000000000015` post-run reads **1** and that is a PASS: pia belongs to
+the DEFERRED tenancy, which was never cut, and the probe's content is "more than
+one tenancy".
+
+**Stated vacuity, not hidden.** The per-tenancy record field
+`closing_census.multi_tenant_user_ids` is **structurally zero on every record**,
+because a scoped read of `public.memberships` can only ever observe one tenancy —
+the HAVING clause is unsatisfiable under isolation. That is a fact about isolation,
+not a sweep, and the cross-tenant evidence is the union above. Separately, the
+census reader now **reads its pinned scope back and refuses** if it does not match
+the tenancy under test, because otherwise that pin was unobservable and therefore
+decorative (see the mutation table, M7).
+
+### TKT-218b QA residuals N1 and N6 (this ticket's first commit, per 218b's own recommendation)
+
+**N1 — the "before ANY write" ordering, now defended on three legs.**
+`bindingCasePlan` carries `MachineScopes` and `VaultPurgeSubs`, so the refusal
+plan now names machine rows; a new test pins the STRUCTURE (the plan names them),
+the ORDER (the `bindAnchors` call site precedes `runMachinePass` in `Run`, read
+from source), and the CONSEQUENCE (a refused run leaves the named vault row and the
+fixture's grants present, probed by key). Kill verified:
+
+```
+# one-edit mutation: bindAnchors moved after runMachinePass in Run
+--- FAIL: TestS5SplitRehearsalAnchorBinding
+    s5split_binding_test.go:108: refused run touched rows: before=map[memberships:6 opaque:4 users:3] after=map[memberships:6 opaque:3 users:3]
+--- FAIL: TestS5SplitBindingRefusalMachinePassOrdering
+    N1 regression: bindAnchors (offset 14591) is called AFTER runMachinePass (offset 14514) in Run
+    N1 regression: refused run purged vault:v1 dead-tenant row ("vault:v1:c2VzcGxpdGRlYWQ="): 0 rows remain, want 1 — the machine pass ran before the binding gate
+# reverted; both green again
+```
+
+**N6 — the F2 policy pin, now read from the live chain.** A new
+`assertMembershipsPolicyPinsLive` reads `pg_policies` on the venue the suite just
+proved isolation on, so it tracks the APPLIED chain: every `public.memberships`
+policy is checked for a scope predicate, an empty `USING`, and an `is_b1_admin`
+bypass in either `USING` or `WITH CHECK`; the `opaque_records` bypass contrast is
+asserted live too so the pin cannot pass vacuously against a chain with no
+bypasses at all. The one historical file pin is kept for a committed-but-unapplied
+migration. Kill verified:
+
+```
+# granting public.memberships an operator bypass on the venue
+--- FAIL: TestS5SplitRehearsal
+    live policy pin: memberships policy "tenant_isolation_memberships" gained an operator bypass (((current_setting('app.is_b1_admin'…)) OR (tenant_id = …))) — unscoped deletes would become cross-tenant while the suite stayed green
+# the 000011 FILE pin stayed green through the same mutation — which is N6's gap, demonstrated
+# policy restored; green again
+```
+
+**N2 — NOT fixed, reported.** The rehearsal's `authz.User` wrapper populates
+`Email`/`EncryptedEmail`/`CreatedAt`/`UpdatedAt` where the production directory
+does not; that divergence lives entirely in `internal/s5split`'s rehearsal
+harness, is unreachable from this lane, and is left for TKT-218b.
+
+**N3 — half closed, half reported.** The reachable half is closed here: the
+campaign wires a REAL `authz.BlindIndexer` (an actual HMAC-SHA256 over the folded
+email) against a fixture whose anchor rows store DERIVED tags, so
+`resolveAnchorByEmail`'s HMAC branch is taken on every confirmed member, and a
+wrong-key derivation refuses without releasing anything:
+
+```
+$ go test ./internal/s5campaign/ -run S5CampaignBlindIndexerBranch -count=1 -v
+    N3 half 1: the HMAC branch drove anchor resolution for 2 confirmed member(s) against tag-stored anchors; the tag and the retirement agreed
+    N3 half 2: wrong derivation refused as the branch requires: s5campaign: legacy release refused: … s5split: anchor binding refused: person 0: no anchor row exists for this email — the split binds existing anchors and never creates one
+    N3 half 2: a wrong-key derivation released nothing — legacy row 1 row(s) and 1 grant row(s) unchanged
+--- PASS: TestS5CampaignBlindIndexerBranch (1.68s)
+```
+
+The **unreachable** half — the delegated `SetEmailLookup` / `SetEncryptedEmail`
+FILL seams — is reported, not claimed closed: they are reached only when the
+ceremony's own `EnrollmentDeps` carries a `BlindIndexer` or `Encryptor`, and
+`s5split.runPersonSplit` deliberately constructs a minimal one
+(`EnrollmentDeps{Users, Tenants, TenantIdent}`), so no caller outside
+`internal/s5split` can reach them. Recorded as a finding for TKT-218b.
+
+### Vacuity proofs — every negative mutation-checked, counts pasted
+
+Each mutation was applied to the working tree, the named test run, the failure
+captured, and the tree reverted. All reverts verified by a green full run.
+
+| # | Mutation | Test | Observed failure |
+| - | -------- | ---- | ---------------- |
+| M1 | `driveWindow` never consults the per-anchor bit | `S5CampaignUnlinkability`, `S5CampaignCutover` | both FAIL — 9 notices instead of 6; the multi-tenant anchor received 6 instead of 3; `beta contacts_suppressed = 0, want 1` |
+| M1b | bit released at each **tenancy's** close (the scope bug) | `S5CampaignUnlinkability` | FAIL — identical signature to M1: 6 notices at one anchor, `contacts_suppressed = 0` |
+| M2 | provider deferral disabled | `S5CampaignProviderApproval`, `S5CampaignCutover` | both FAIL — terminal_state `complete_with_retained_legacy` instead of `blocked_pending_tkt_103a` in 2 subtests; a deferred tenancy contacted its member 3 times |
+| M3 | interlock removed (`releaseConfirmed` swallows the refusal) | `S5CampaignServabilityInterlock` | FAIL — "the campaign accepted a cut whose procedure refused — the interlock guarding an irreversible delete is open" |
+| M3b | campaign's confirmed-only gate removed (unconfirmed members enter the plan) | `S5CampaignServabilityInterlock` | FAIL — `s5split: person 1 names no tenancies` |
+| M4 | roster read's `SET LOCAL` removed | `S5CampaignNoCrossTenantMap` | FAIL — anti-vacuity fired first: "a scoped roster read returned nothing (alpha=0 beta=0 prov=0) — tenant-locality cannot be shown by an empty read" |
+| M5 | a person key added to the cutover record (17th field) | `S5CampaignNoCrossTenantMap` | FAIL — 3 records named a legacy sub: `bret…`, `dana…`, `pia…` |
+| M6 | window-close arm does nothing | `S5CampaignCutover` | FAIL — AC-6 probe 1 union post-run reports `…000000000016` holding grants in **2** tenancies; two cutover records flipped to `complete_with_retained_legacy` |
+| M7 | census scope pin removed | `S5CampaignCutover` | **initially did NOT fail** — see below; after the fix, FAIL with "census for tenancy …000000000001 ran under scope 00000000-0000-0000-0000-000000000000 — refusing to report a census taken outside the tenancy it belongs to" |
+
+**M7 is the one that did not kill, and that is the point of running them.** Before
+the fix, dropping the census reader's `SET LOCAL` left the whole package green —
+the F4/F5 vacuous shape reproduced inside the package written to prevent it. The
+cause is measured, not accidental: on the campaign's operator handle the
+`opaque_records` probes carry the 000011 operator bypass, so a scope change is
+invisible to them, and the one probe a scope can affect is structurally zero under
+any scope. The reader now reads its pinned scope back out and refuses; M7 kills.
+The added read was initially written inline in `roster.go` and **AC-2's own
+structural leg caught it** ("SQL outside queries.go") — which is that gate working,
+not failing.
+
+### Matched test counts (a `-run` matching nothing also exits 0)
+
+```
+-run S5CampaignNoCrossTenantMap                 -> 1 matched top-level PASS
+-run S5CampaignUnlinkability                     -> 1 matched top-level PASS
+-run S5CampaignProviderApproval                  -> 1 matched top-level PASS
+-run S5CampaignCutover                           -> 1 matched top-level PASS
+-run S5CampaignServabilityInterlock              -> 1 matched top-level PASS
+-run S5CampaignBlindIndexerBranch                -> 1 matched top-level PASS
+-run S5CampaignProcedureCannotSelfAssert…        -> 1 matched top-level PASS
+whole package, serialized with s5split (-p 1)   -> 31 matched PASS lines
+```
+
+### ACs NOT ticked by this slice, and why
+
+- **AC-7 (QA gate green with coverage recorded)** — the pass bar is
+  `go test ./... -coverprofile=coverage.out` with `internal/` coverage ≥ 60% plus
+  `go vet ./...`, recorded in `## Audit`. Per the ticket's QA-gate workflow that
+  is `backend-testing`'s and `backend-qa`'s step, not the implementer's. Unticked
+  deliberately.
+- **AC-8 (doc-integrity gate green as the final gate)** — the bar is
+  `node scripts/gate-doc-integrity.mjs` exit 0 with zero REGRESSION findings,
+  which is `devops-qa`'s and runs LAST, after this section exists. Unticked
+  deliberately.
+
+Both `## Audit` rows for those gates are left `pending` and untouched, and
+`Status` is not flipped — the closer owns it.
+
+### Findings routed back to TKT-218b (reported, never patched inline)
+
+1. **The procedure has no no-ceremony arm for a HUMAN anchor.** The 2026-10-06
+   adjudication requires an unresponsive member's legacy cross-tenant rows to be
+   deleted at window close, but `PersonSplit` requires at least one fresh ceremony
+   per tenancy, and running one for a human who never consented would mint an
+   identity they never made. The P3 seed-double arm deletes those rows
+   mechanically but writes `s5.split.seed_double_deleted` into the tenancy's
+   SIGNED audit log — a false fact about a person. The campaign therefore owns a
+   scoped, plan-named, audit-first arm under its own accurate action name
+   (`s5.campaign.unconfirmed_legacy_deleted`), obeying every structural boundary
+   `s5split` obeys. Recommendation for 218b: fold an equivalent arm into
+   `runMachinePass` under a proper action name, and retire the campaign's.
+2. **`s5split` cannot express a provider ceremony at all.** `runPersonSplit`
+   hardcodes `Audience: authz.AudienceConsumer`, so no provider membership is
+   reachable through the release path (pinned by
+   `TestS5CampaignProcedureCannotSelfAssertProviderSupply`). This is stronger than
+   the approval ruling assumed: it is not only that a provider's membership would
+   land ACTIVE, it is that this lane cannot create one — so the provider
+   tenancy's window-close arm is forbidden to delete a provider's legacy grants,
+   because there is no replacement identity to justify destroying them. Recorded
+   on the cutover record as `legacy_rows_retained` / `complete_with_retained_legacy`.
+3. **N3's fill seams are unreachable from outside the package** (above).
+4. **N2** (above).
+5. **`closing_census.multi_tenant_user_ids` is structurally zero per scope.** Not a
+   defect in the implementation — a consequence of product's scoping decision plus
+   000011's isolation. Stated so the closer does not read the field as evidence.
+   Recommendation for product: either drop the field or re-ratify it as the
+   operator-facing "this tenancy's slice shows no multi-tenant user" reading it
+   actually has.
+6. **`s5split`'s venue-wide row-count snapshot is not concurrency-safe against a
+   second suite on the same venue.** `TestS5SplitPreflight` snapshots
+   `SELECT count(*) FROM public.opaque_records` and `public.users` venue-wide, so
+   any concurrently-seeding suite turns its zero-rows-touched proof red. Requires
+   `-p 1`. Recorded rather than fixed, because the fix belongs in the closed lane.
+
+### The lockout-permanence cost, stated plainly
+
+The 2026-10-06 adjudication requires the legacy cross-tenant rows of a member who
+never re-registers to be DELETED at window close, and this slice implements and
+proves that (AC-6's first probe reads zero because of it). The cost is real and
+is product's to own, not a reason to keep the rows: such a member is left denied
+by S2's channel-less door **permanently**, because 000027 already erased their
+`user_id` values and the campaign has deleted the grant rows that were the
+tenancy's record of them. Their only route back is ADR-025 §4's open self-serve
+enrollment. What deletion buys the tenancy is nothing operational and what it
+buys the platform is the removal of the exact correlator the migration exists to
+destroy (ADR-025 §8, and AC-6 measures it).
+
+Two further named residuals of the same kind:
+
+- A **suppressed** member (whose notice was withheld because their anchor already
+  carried the campaign bit) ends the window `unresponsive` and has their legacy
+  grants deleted by the same arm, without ever having been contacted from the
+  second tenancy. The ticket prices this deliberately — the alternative is the
+  campaign becoming the multiplicity oracle.
+- An **unresponsive** member's legacy SHARED VERIFIER row is RETAINED, because
+  that arm's interlock is the confirmation they never gave. The row is inert, not
+  a correlator: one row keyed by one sub, no `user_id` (000027 erased them), and
+  post-S2 no channeled read consults the shared table. Asserted by key in the test
+  so it is evidence rather than an omission.
 
 ### Product rulings — citations re-read before the four decisions above (product, 2026-10-06)
 
@@ -127,6 +537,7 @@ papered over.
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
+| 2026-10-06 | backend-auth | Implement (dev role) | Commits `38e86ec` (N1 + N6 residuals), `e6a1e2b`–`6eeac83` range: campaign driver + tenant order + census, the four AC gates + the N3 blind-index branch, the census scope-pin fix. Gates owned and green: `gofmt -l` (no output), `go build ./...` exit 0, `go vet ./...` exit 0, `go test -p 1 ./internal/s5campaign/ ./internal/s5split/ -count=1` exit 0 with 31 matched PASS lines. Matched per-bar counts, the three AC-6 census outputs with their non-zero pre-run readings, the N1/N6 kills and the M1–M7 mutation table are all pasted in `## Verification`. AC-1..AC-6 ticked with dated evidence; **AC-7 and AC-8 deliberately NOT ticked** — they are `backend-testing`/`backend-qa` and `devops-qa`'s rows. `Status` not flipped (closer owns it). Procedure defects found mid-campaign routed back to TKT-218b per the 2026-10-04 row, none patched inline |
 | 2026-10-04 | database-lead | Cut (author/cutter) | Ticket cut from TEMPLATE.md consuming the 218a disposition design via TKT-218b; backend-auth plus product implement, testing plus QA gate, backend-lead closes — all pending |
 | — | backend-testing | QA gate: `go test ./... -coverprofile=coverage.out` | pending |
 | — | backend-qa | Static gate: `go vet ./...` | pending |
