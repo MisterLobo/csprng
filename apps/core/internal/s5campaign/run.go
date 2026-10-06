@@ -47,7 +47,7 @@ func Run(ctx context.Context, d Deps, o Order) (*Result, error) {
 	if hasMachineWork(machine) {
 		mres, err := d.Split.Run(ctx, machine)
 		if err != nil {
-			return nil, fmt.Errorf("s5campaign: machine phase: %v", err)
+			return nil, fmt.Errorf("s5campaign: machine phase: %w", err)
 		}
 		if mres != nil {
 			res.MachinePurged = mres.LegacyRowsDeleted
@@ -58,7 +58,11 @@ func Run(ctx context.Context, d Deps, o Order) (*Result, error) {
 	for _, cut := range o.Tenancies {
 		tr, err := runTenantCut(ctx, d, o, cut, res)
 		if err != nil {
-			return nil, fmt.Errorf("s5campaign: tenancy %q: %v", cut.Slug, err)
+			// %w, not %v: the caller decides refusal on the SENTINEL
+			// (ErrOrderRefused / ErrLegacyReleaseRefused), so a tenancy
+			// wrap that breaks the chain would turn every interlock into
+			// an unexplained failure.
+			return nil, fmt.Errorf("s5campaign: tenancy %q: %w", cut.Slug, err)
 		}
 		res.Records = append(res.Records, tr.Record)
 	}
@@ -241,13 +245,36 @@ func runTenantCut(ctx context.Context, d Deps, o Order, cut TenantCut, res *Resu
 	// about the contact and not about the member's state: a suppressed
 	// member ends the window like any other non-completer, because the
 	// clock alone never completes one.
+	//
+	// EXCEPT a provider-kind member, whose legacy grants are RETAINED
+	// unconditionally. The campaign cannot build the replacement identity
+	// that would justify destroying them: the split procedure refuses
+	// provider audiences outright (it drives the ceremony with the
+	// CONSUMER audience by construction), and the invite/approval door
+	// that would create one belongs to TKT-103a's lane, not this one.
+	// Deleting a provider's only record of the tenancy's relationship
+	// with them, with no replacement identity anywhere, would strand
+	// them in a tenancy they were already locked out of — a strictly
+	// worse outcome than the lockout this migration exists to end.
+	//
+	// The residual this leaves is AC-6's first probe, and it is bounded
+	// and named: it can read non-zero only if a provider-kind member ALSO
+	// holds grants in a second tenancy, and the campaign cannot compute
+	// that without the forbidden map. It is recorded on the cutover
+	// record as legacy_rows_retained, which is precisely the field the
+	// record format added so a non-zero closing census is explainable.
 	unresponsive := nonConfirmedMembers(cut)
-	retained, err := releaseUnconfirmed(ctx, d, o.CampaignRunID, cut, unresponsive)
-	if err != nil {
-		return TenantResult{}, err
-	}
+	releaseable := nonProviderMembers(unresponsive)
 	record.ContactsUnresponsive = len(unresponsive)
-	record.LegacyRowsRetained = retained
+	if len(releaseable) == 0 {
+		record.LegacyRowsRetained = expectedLegacyRows(unresponsive)
+	} else {
+		retained, err := releaseUnconfirmed(ctx, d, o.CampaignRunID, cut, releaseable)
+		if err != nil {
+			return TenantResult{}, err
+		}
+		record.LegacyRowsRetained = retained + expectedLegacyRows(cutOnlyProviders(cut))
+	}
 
 	census, err := d.Census.Census(ctx, cut.TenantID, cut.Slug)
 	if err != nil {
@@ -256,7 +283,7 @@ func runTenantCut(ctx context.Context, d Deps, o Order, cut TenantCut, res *Resu
 	record.ClosingCensus = census
 
 	switch {
-	case retained > 0:
+	case record.LegacyRowsRetained > 0:
 		record.TerminalState = TerminalCompleteWithRetainedLegacy
 	default:
 		record.TerminalState = TerminalComplete
@@ -470,6 +497,29 @@ func nonConfirmedMembers(cut TenantCut) []MemberSplit {
 	var out []MemberSplit
 	for _, m := range cut.Members {
 		if len(m.Tenancies) == 0 {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// nonProviderMembers drops the provider-kind members from a release set.
+func nonProviderMembers(in []MemberSplit) []MemberSplit {
+	var out []MemberSplit
+	for _, m := range in {
+		if !ProviderRole(m.Role) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// cutOnlyProviders returns the provider-kind members of a cut that
+// completed no ceremony — the ones the window-close arm must not touch.
+func cutOnlyProviders(cut TenantCut) []MemberSplit {
+	var out []MemberSplit
+	for _, m := range cut.Members {
+		if len(m.Tenancies) == 0 && ProviderRole(m.Role) {
 			out = append(out, m)
 		}
 	}

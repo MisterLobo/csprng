@@ -98,6 +98,7 @@ var (
 	fxDaxSub   = "seed-s5camp-01@example.com"
 	fxDanaSub  = "dana.s5camp@example.org"
 	fxErinSub  = "erin.s5camp@example.org"
+	fxPiaSub   = "pia.s5camp@example.org"
 	fxVaultSub = "vault:v1:sGNwbXBlZA=="
 )
 
@@ -231,7 +232,7 @@ func campaignOrder() Order {
 						AnchorID:   fxPiaID,
 						Email:      fxPiaEmail,
 						Role:       string(authz.RoleProvider),
-						LegacySubs: []string{},
+						LegacySubs: []string{fxPiaSub},
 					},
 				},
 			},
@@ -323,6 +324,7 @@ func seedCampaign(t *testing.T, ctx context.Context, db *bun.DB, blindIndex auth
 		{Sub: fxCaraSub, TenantID: &fxBetaID, UserID: nil, Record: fixtureLegacyRecord(), CreatedAt: now, UpdatedAt: now},
 		{Sub: fxErinSub, TenantID: &fxBetaID, UserID: nil, Record: fixtureLegacyRecord(), CreatedAt: now, UpdatedAt: now},
 		{Sub: fxDaxSub, TenantID: &fxAlphaID, UserID: nil, Record: fixtureLegacyRecord(), CreatedAt: now, UpdatedAt: now},
+		{Sub: fxPiaSub, TenantID: &fxProvID, UserID: nil, Record: fixtureLegacyRecord(), CreatedAt: now, UpdatedAt: now},
 		{Sub: fxVaultSub, TenantID: &fxDeadID, UserID: nil, Record: fixtureLegacyRecord(), CreatedAt: now, UpdatedAt: now},
 	}
 	for i := range records {
@@ -339,7 +341,7 @@ func campaignFixtureEmails() []string {
 }
 
 func campaignFixtureSubs() []string {
-	return []string{fxBretSub, fxDanaSub, fxCaraSub, fxErinSub, fxDaxSub, fxVaultSub}
+	return []string{fxBretSub, fxDanaSub, fxCaraSub, fxErinSub, fxDaxSub, fxPiaSub, fxVaultSub}
 }
 
 func campaignFixtureAnchors() []uuid.UUID {
