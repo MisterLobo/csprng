@@ -54,13 +54,16 @@ core migrate status    # show applied/pending
 
 ## 4. The pgx + Bun split
 
-| Path                      | Tool                      | Why                                                               |
-| ------------------------- | ------------------------- | ----------------------------------------------------------------- |
-| **Runtime queries**       | Bun API on `pgxpool.Pool` | Typed query API, `searchPathHook`, `*bun.DB` abstraction          |
-| **Migration/schema code** | Bun ORM with `pgdriver`   | `migrate.NewMigrator`, `migrate.NewAutoMigrator` require pgdriver |
-| **Low-level tooling**     | `pgx.Connect` directly    | Admin/CLI tools that need raw access                              |
+| Path                      | Tool                          | Why                                                                                   |
+| ------------------------- | ----------------------------- | ------------------------------------------------------------------------------------- |
+| **Runtime queries**       | Bun API on `pgxpool.Pool`     | Typed query API, `searchPathHook`, `*bun.DB` abstraction                              |
+| **Migration/schema code** | Bun ORM over the **pgx** stdlib driver | `migrate.NewMigrator`, `migrate.NewAutoMigrator` take any `*bun.DB`; they do not require pgdriver |
+| **Low-level tooling**     | `pgx.Connect` directly        | Admin/CLI tools that need raw access                                                  |
 
-- `mellium.im/sasl` (transitive dep of pgdriver) is loaded only for migration/schema code, not for the runtime query path.
+> **[corrected 2026-10-06, TKT-233 (`9ff2241`)]** This row read "Bun ORM with `pgdriver` — `migrate.NewMigrator`, `migrate.NewAutoMigrator` require pgdriver". Both halves were false. `cmd/migrate` now opens `sql.Open("pgx", url)` and builds `bun.NewDB(sqldb, pgdialect.New())` (`apps/core/cmd/migrate/migrate.go:103,111`); and the parenthetical was over-stated independently of that swap — `migrate.NewMigrator` accepts any `*bun.DB`, so a Bun handle over the pgx stdlib driver satisfies it. The correction was needed because pgdriver's `checkParameterStatus` (`proto.go:1140-1166`) refuses any connection whose server reports `client_encoding != UTF8`, and every database in this repo's local clusters reports `SQL_ASCII`; the pgx swap is what makes the sanctioned CLI usable there.
+
+- `mellium.im/sasl` (transitive dep of pgdriver) is **no longer** loaded by the migration runner — it survives only through the `pgdriver` side-effect imports in `internal/models` and `internal/server`. It was never loaded on the runtime query path.
+- `pgdriver` itself remains a module dependency (`apps/core/go.mod`) while those side-effect imports stand; TKT-233 changed `cmd/migrate` only.
 - See [tech-stacks.md](./tech-stacks.md) §G for the full driver dependency chain.
 
 ## 5. Anti-patterns (rejected)
@@ -75,4 +78,4 @@ core migrate status    # show applied/pending
 
 ---
 
-_Last updated: 2026-09-22_
+_Last updated: 2026-10-06_
