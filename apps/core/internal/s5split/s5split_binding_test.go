@@ -34,6 +34,8 @@ package s5split
 import (
 	"context"
 	"errors"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -137,12 +139,142 @@ func TestS5SplitRehearsalAnchorBinding(t *testing.T) {
 	}
 }
 
+// TestS5SplitBindingRefusalMachinePassOrdering kills TKT-218b QA
+// residual N1 (LOW-MEDIUM): the "before ANY write" ordering was
+// undefended against the machine pass.
+//
+// The blind spot was structural, not behavioural. bindingCasePlan
+// named NO machine lists, so on the fixture the machine pass had
+// nothing to delete and moving `bindAnchors` after `runMachinePass`
+// left the entire package green — while on a REAL campaign plan (which
+// always carries MachineScopes + VaultPurgeSubs + seed doubles) the
+// same reordering purges vault and seed rows and only THEN refuses:
+// exactly the property F1 claims to establish, destroyed one line of
+// movement away.
+//
+// This test defends the ordering on three independent legs, each of
+// which can fail on its own:
+//
+//  1. STRUCTURE — bindingCasePlan really does name machine rows. A
+//     future edit that empties the machine lists silently re-opens the
+//     blind spot, so the shape is pinned.
+//  2. ORDER — the call site in split.go binds anchors BEFORE it runs
+//     the machine pass. This is the property itself, read from source.
+//  3. CONSEQUENCE — a refused run over the machine-bearing plan leaves
+//     the named vault row and seed rows present, probed BY KEY (not as
+//     an aggregate, which would compare 0 to 0 if the fixture were
+//     empty). Leg 3 is what makes legs 1-2 non-vacuous: it is the
+//     assertion that goes red under the N1 mutation.
+func TestS5SplitBindingRefusalMachinePassOrdering(t *testing.T) {
+	ctx := context.Background()
+	rawDSN := s5VenueDSN(t)
+	platform := openBun(t, s5ChainDSN(t, rawDSN))
+	assertVenuePosture(t, ctx, platform)
+
+	kp, err := audit.GenerateKeypair()
+	if err != nil {
+		t.Fatalf("generate rehearsal audit keypair: %v", err)
+	}
+	deps := openSplitDeps(t, rawDSN, platform, kp)
+
+	needPhase2 := ensureChainPhase1(t, ctx, platform)
+	seedFixture(t, ctx, platform, needPhase2)
+	t.Cleanup(func() {
+		wipeFixture(t, context.Background(), platform)
+		assertZeroResidue(t, context.Background(), platform)
+	})
+	if needPhase2 {
+		ensureChainPhase2(t, ctx, platform)
+	}
+
+	// Leg 1 — STRUCTURE: the refusal plan names machine rows.
+	plan := bindingCasePlan(fxSeedEmail, fxAliceID)
+	if len(plan.MachineScopes) == 0 {
+		t.Fatal("N1 blind spot re-opened: bindingCasePlan names no MachineScopes, so the machine pass has nothing to purge and the ordering is unobservable")
+	}
+	if len(plan.VaultPurgeSubs) == 0 {
+		t.Fatal("N1 blind spot re-opened: bindingCasePlan names no VaultPurgeSubs — the reordering would have nothing irreversible to destroy")
+	}
+
+	// Leg 2 — ORDER: bindAnchors is called before runMachinePass in Run.
+	body, err := os.ReadFile("split.go")
+	if err != nil {
+		t.Fatalf("read split.go for the ordering pin: %v", err)
+	}
+	bindAt := strings.Index(string(body), "bindings, err := bindAnchors(")
+	machineAt := strings.Index(string(body), "if err := runMachinePass(")
+	if bindAt < 0 || machineAt < 0 {
+		t.Fatalf("ordering pin cannot locate the call sites: bindAnchors=%d runMachinePass=%d", bindAt, machineAt)
+	}
+	if bindAt > machineAt {
+		t.Errorf("N1 regression: bindAnchors (offset %d) is called AFTER runMachinePass (offset %d) in Run — the machine pass would purge vault and seed rows before the binding gate refuses", bindAt, machineAt)
+	}
+
+	// Leg 3 — CONSEQUENCE, probed by key. Anti-vacuity first: the named
+	// machine rows must be PRESENT before the refused run, or "it
+	// survived" would compare zero to zero.
+	machineRows := map[string]string{
+		"vault:v1 dead-tenant row": fxVaultSub,
+		"seed-double verifier":     fxSeedSub,
+	}
+	for name, sub := range machineRows {
+		if n := tenantAgnosticCount(t, ctx, platform, `SELECT count(*) FROM public.opaque_records WHERE sub = ?`, sub); n != 1 {
+			t.Fatalf("anti-vacuity: %s (%q) reads %d rows before the refused run, want 1 — the surviving-rows assertion below would prove nothing", name, sub, n)
+		}
+	}
+	if _, err := Run(ctx, deps, plan); err == nil {
+		t.Fatalf("Run accepted the mis-targeted plan")
+	} else if !errors.Is(err, ErrAnchorBindingRefused) {
+		t.Fatalf("refusal is not an anchor-binding refusal: %v", err)
+	}
+	for name, sub := range machineRows {
+		if n := tenantAgnosticCount(t, ctx, platform, `SELECT count(*) FROM public.opaque_records WHERE sub = ?`, sub); n != 1 {
+			t.Errorf("N1 regression: refused run purged %s (%q): %d rows remain, want 1 — the machine pass ran before the binding gate", name, sub, n)
+		}
+	}
+	// The human leg of the same ordering: the grants the fixture
+	// actually seeds must all survive. The (user, scope) pairs are
+	// pinned to the fixture's own inventory so the assertion never
+	// compares a zero the fixture never wrote.
+	for _, pair := range []struct {
+		user  uuid.UUID
+		scope uuid.UUID
+	}{
+		{fxAliceID, fxAcmeID}, {fxAliceID, fxGlobexID}, {fxAliceID, fxUnnamedID},
+		{fxSeedID, fxAcmeID}, {fxSeedID, fxGlobexID},
+	} {
+		if n := scopedCount(t, ctx, platform, pair.scope, `SELECT count(*) FROM public.memberships WHERE user_id = ?`, pair.user); n != 1 {
+			t.Errorf("N1 regression: refused run swept the fixture's membership grant for %s in scope %s (%d rows remain, want 1) — the machine pass ran before the binding gate", pair.user, pair.scope, n)
+		}
+	}
+	t.Logf("N1 ordering defended: machine-bearing refusal plan left %d named machine rows and the fixture's grants untouched", len(machineRows))
+}
+
 // bindingCasePlan is the mis-targeted plan: one person whose Email and
 // AnchorID name different humans (or no human), the plan's legacy sub,
 // and the two tenancies whose grants the run would have retired.
+//
+// TKT-218c N1 (QA residual, LOW-MEDIUM): this plan NOW carries the
+// machine lists too — MachineScopes over the swept tenancies and the
+// dead tenant, plus the P4 vault row. Without them the "before ANY
+// write" ordering (bindAnchors before runMachinePass) was undefended:
+// this plan named no machine rows, so moving the binding AFTER the
+// machine pass left the whole package green, while on a REAL campaign
+// plan — which always carries machine lists — that same reordering
+// purges vault and seed rows and only THEN refuses, destroying rows
+// before the gate that exists to stop exactly that. With the machine
+// lists named here, the reordering is a mutation this test kills: the
+// vault row is gone and the zero-rows-touched assertion goes red.
+// The kill is exercised in TestS5SplitBindingRefusalMachinePassOrdering
+// (assert it refuses with zero rows touched), so the plan shape and
+// its consequence are asserted rather than merely present.
 func bindingCasePlan(email string, anchorID uuid.UUID) Plan {
 	return Plan{
-		RunID: "s5split-binding-refusal-001",
+		RunID:         "s5split-binding-refusal-001",
+		MachineScopes: []uuid.UUID{fxAcmeID, fxGlobexID, fxDeadID},
+		VaultPurgeSubs: []string{
+			fxVaultSub,
+		},
 		Splits: []PersonSplit{
 			{
 				Email:      email,

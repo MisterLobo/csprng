@@ -373,6 +373,15 @@ func TestS5SplitRehearsal(t *testing.T) {
 	// memberships policy, unscoped deletes become cross-tenant and this
 	// pin fails before the venue does.
 	assertMembershipsPolicyPins(t)
+	// TKT-218c N6 (QA residual, LOW-MEDIUM): the file pin above reads
+	// ONE historical migration (000011), so it cannot fail on a LATER
+	// migration granting public.memberships a bypass — which is
+	// precisely what its own comment claims. The live-venue pin is the
+	// whole-chain answer: it reads pg_policies on the venue the suite
+	// just proved isolation on, so it sees the effect of EVERY applied
+	// migration, present and future, and fails before the scope-survivor
+	// control's evidence becomes vacuous.
+	assertMembershipsPolicyPinsLive(t, ctx, platform)
 
 	// --- Servability per tenancy + unlinkability negatives ----------------
 	alice := res.Persons[0]
@@ -607,4 +616,77 @@ func assertMembershipsPolicyPins(t *testing.T) {
 	if !strings.Contains(opaque, "is_b1_admin") {
 		t.Errorf("opaque_records policy lost its bypass branch (%s): the memberships pin would be comparing against a chain with no bypasses at all", s5RLSMigrationFile)
 	}
+}
+
+// assertMembershipsPolicyPinsLive is the N6 remedy: the same two pins,
+// read from the LIVE VENUE's pg_policies instead of one migration file,
+// so the assertion tracks the applied CHAIN rather than the single file
+// the file pin happened to read. A later migration that grants
+// public.memberships an operator bypass — the exact change that turns
+// every unscoped membership delete into a cross-tenant delete while the
+// package stays green — now fails here, before the scope-survivor
+// control's isolation evidence becomes vacuous.
+//
+// Anti-vacuity: each table must actually carry its expected policy
+// name, or the qual scan below would inspect an empty set and pass
+// vacuously (the F4/F5 shape).
+func assertMembershipsPolicyPinsLive(t *testing.T, ctx context.Context, db bun.IDB) {
+	t.Helper()
+	type policyRow struct {
+		Table  string `bun:"tablename"`
+		Name   string `bun:"policyname"`
+		Qual   string `bun:"qual"`
+		Roles  string `bun:"roles"`
+		WithCh string `bun:"with_check"`
+	}
+	var rows []policyRow
+	const probe = `SELECT tablename, policyname, coalesce(qual, '') AS qual, roles::text AS roles, coalesce(with_check, '') AS with_check FROM pg_policies WHERE schemaname = 'public' AND tablename IN ('memberships', 'opaque_records')`
+	if err := db.NewRaw(probe).Scan(ctx, &rows); err != nil {
+		t.Fatalf("live policy pin: read pg_policies: %v", err)
+	}
+	byTable := map[string][]policyRow{}
+	for _, r := range rows {
+		byTable[r.Table] = append(byTable[r.Table], r)
+	}
+	members, ok := byTable["memberships"]
+	if !ok {
+		t.Fatalf("live policy pin: public.memberships carries no RLS policy on this venue — every membership read would be unscoped and the scope-survivor control vacuous")
+	}
+	for _, r := range members {
+		if r.Name != "tenant_isolation_memberships" {
+			t.Errorf("live policy pin: unexpected memberships policy %q — re-check the scope survivor's premise", r.Name)
+		}
+		if !strings.Contains(r.Qual, "current_setting('app.current_tenant'") {
+			t.Errorf("live policy pin: memberships policy %q lost its scope predicate: %s", r.Name, r.Qual)
+		}
+		// The N6 subject, checked on every memberships policy rather than
+		// on one named file: ANY bypass branch — is_b1_admin, an empty
+		// qual, or a permissive TO/FROM role — makes unscoped deletes
+		// cross-tenant.
+		if strings.Contains(r.Qual, "is_b1_admin") || strings.Contains(r.WithCh, "is_b1_admin") {
+			t.Errorf("live policy pin: memberships policy %q gained an operator bypass (%s) — unscoped deletes would become cross-tenant while the suite stayed green", r.Name, r.Qual)
+		}
+		if strings.TrimSpace(r.Qual) == "" {
+			t.Errorf("live policy pin: memberships policy %q has an empty USING — it matches every row", r.Name)
+		}
+		// NOTE on pg_policies.roles: every RLS policy applies to PUBLIC
+		// unless it names roles explicitly, so roles={public} is the
+		// ordinary shape and is NOT a widening signal — checking it
+		// would fail on a correct chain. What widens is the USING
+		// expression, checked above on EVERY memberships policy.
+	}
+	opaque, ok := byTable["opaque_records"]
+	if !ok {
+		t.Fatalf("live policy pin: public.opaque_records carries no RLS policy on this venue — the memberships pin would compare against a chain with no bypasses at all")
+	}
+	bypass := false
+	for _, r := range opaque {
+		if strings.Contains(r.Qual, "is_b1_admin") || strings.Contains(r.WithCh, "is_b1_admin") {
+			bypass = true
+		}
+	}
+	if !bypass {
+		t.Errorf("live policy pin: no public.opaque_records policy carries an operator bypass — the contrast the scope control rests on is gone")
+	}
+	t.Logf("live policy pin (N6): memberships policies=%d (no bypass), opaque_records policies=%d (bypass present)", len(members), len(opaque))
 }
