@@ -14,11 +14,50 @@ import (
 	"github.com/uptrace/bun/dialect/pgdialect"
 	"github.com/uptrace/bun/migrate"
 
-	// Side-effect import: pgdriver registers itself as the "pg"
-	// database/sql driver in its init() function. Without this
-	// blank import, sql.Open("pg", dsn) fails with "unknown
-	// driver". Bun's own examples use exactly this pattern.
-	_ "github.com/uptrace/bun/driver/pgdriver"
+	// Side-effect import: pgx's stdlib package registers itself as
+	// the "pgx" database/sql driver in its init(). Without this blank
+	// import, opening the "pgx" driver fails with "unknown driver".
+	//
+	// Why pgx and not Bun's pgdriver: pgdriver refuses to finish a
+	// connection whose SERVER reports anything other than
+	// client_encoding=UTF8 with standard_conforming_strings=on. The
+	// check is checkParameterStatus
+	// (pgdriver@v1.2.18/proto.go:1140-1166, the comparison at
+	// :1162-1163, the error value at error.go:79), called from the
+	// startup-message loop on every parameterStatusMsg
+	// (proto.go:181-195): it walks the ParameterStatus payload the
+	// server sends back and returns errRequiresParameter on a
+	// mismatch. So it is a SERVER-RESPONSE gate, not a DSN check —
+	// and that is measurable, because a bare DSN carrying no
+	// parameters at all produces the IDENTICAL refusal. (There is a
+	// second, unrelated check at driver.go:139-148 that does read the
+	// DSN's own params, but it only fires when a param is explicitly
+	// set to a wrong value, so a bare DSN cannot trip it.)
+	//
+	// Every database in this repo's local clusters reports
+	// server_encoding SQL_ASCII, so `cmd/migrate` could not run the
+	// committed chain here at all; lanes worked around it with a
+	// pgx-stdio route (TKT-218b) rather than through the sanctioned
+	// CLI. pgx's stdlib driver has no such gate, and it serves this
+	// posture correctly — measured: the server grants the
+	// client_encoding=UTF8 request against its SQL_ASCII encoding and a
+	// non-ASCII literal round-trips byte- and rune-exact.
+	//
+	// That request is load-bearing, not decorative: pgx does NOT
+	// default the session to UTF8, so a bare DSN lands the session on
+	// the server's SQL_ASCII. config.LoadConfig's default DSN carries
+	// client_encoding=UTF8 and must keep carrying it.
+	//
+	// TRADED AWAY, NOT SATISFIED: pgdriver's gate guards a real
+	// limitation — Bun's pgdriver cannot correctly handle a non-UTF8
+	// client encoding. This runner therefore no longer refuses a
+	// non-UTF8 database it used to refuse. That is acceptable for a
+	// DDL runner against an ASCII-compatible database, and the
+	// caller-visible change is deliberate: `migrate up` now works on
+	// these clusters instead of erroring. A future caller that relied
+	// on `cmd/migrate` refusing a non-UTF8 database has lost that
+	// check, not gained a passing one.
+	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/spf13/cobra"
 )
@@ -49,19 +88,19 @@ const migrationsTable = "schema_migrations"
 // uses when no explicit --migrations-dir flag is supplied.
 const defaultMigrationsDir = "migrations"
 
-// openDB opens a *bun.DB backed by pgdriver against the supplied
-// DATABASE_URL. The connection is opened eagerly: any connect error is
-// returned to the caller, which surfaces it as a CLI failure. The
-// caller is responsible for db.Close().
+// openDB opens a *bun.DB backed by pgx's database/sql driver against the
+// supplied DATABASE_URL. The connection is opened eagerly: any connect error
+// is returned to the caller, which surfaces it as a CLI failure. The caller
+// is responsible for db.Close().
 func openDB(ctx context.Context, url string) (*bun.DB, error) {
 	if url == "" {
 		return nil, errors.New("DATABASE_URL is not set")
 	}
-	// Use sql.Open rather than sql.OpenDB + pgdriver.WithDSN because
-	// WithDSN panics on a malformed DSN, while sql.Open defers the
+	// Use sql.Open rather than sql.OpenDB + a connector because the
+	// connector panics on a malformed DSN, while sql.Open defers the
 	// parse to the first connection — and PingContext surfaces the
 	// real error in a normal Go error return.
-	sqldb, err := sql.Open("pg", url)
+	sqldb, err := sql.Open("pgx", url)
 	if err != nil {
 		return nil, fmt.Errorf("open: %w", err)
 	}

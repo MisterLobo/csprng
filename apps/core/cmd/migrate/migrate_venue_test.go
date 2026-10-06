@@ -20,8 +20,16 @@ import (
 	"strings"
 	"testing"
 
-	_ "github.com/uptrace/bun/driver/pgdriver"
+	_ "github.com/jackc/pgx/v5/stdlib"
 )
+
+// The blank import above registers "pgx" — the SAME driver cmd/migrate
+// opens in production (TKT-233). The suite used to open pgdriver's "pg",
+// which meant it exercised different wiring from the command it guards and
+// could not reach a non-UTF8 venue at all: pgdriver refuses to finish a
+// connection whose server reports client_encoding != UTF8
+// (pgdriver@v1.2.18/proto.go:1140-1166). Every sql.Open below therefore
+// names "pgx".
 
 const migrateVenueEnv = "CSPRNG_MIGRATE_TEST_DATABASE_URL"
 
@@ -31,7 +39,7 @@ func migrateVenueDSN(t *testing.T) string {
 	if raw == "" {
 		t.Skipf("%s not set — skipping the TKT-231 sentinel venue suite; set it to a scratch-venue DSN (never the durable 5432 cluster, never the csprngtest venue) to run it", migrateVenueEnv)
 	}
-	db, err := sql.Open("pg", raw)
+	db, err := sql.Open("pgx", raw)
 	if err != nil {
 		t.Fatalf("%s is malformed (%v)", migrateVenueEnv, err)
 	}
@@ -48,7 +56,7 @@ func migrateVenueDSN(t *testing.T) string {
 // database, so it holds the needed rights on its own objects.
 func resetMigrationVenue(t *testing.T, dsn string) {
 	t.Helper()
-	db, err := sql.Open("pg", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open venue: %v", err)
 	}
@@ -138,7 +146,7 @@ func runBinaryWith(t *testing.T, cmd *exec.Cmd, env, extraEnv []string) (string,
 
 func schemaMigrationRowCount(t *testing.T, dsn string) int {
 	t.Helper()
-	db, err := sql.Open("pg", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -152,7 +160,7 @@ func schemaMigrationRowCount(t *testing.T, dsn string) int {
 
 func tableExists(t *testing.T, dsn string, table string) bool {
 	t.Helper()
-	db, err := sql.Open("pg", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
