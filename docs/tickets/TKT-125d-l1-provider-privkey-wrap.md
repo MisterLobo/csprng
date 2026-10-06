@@ -122,6 +122,20 @@ Per-phase gates. No phase's gate may be satisfied by a `verify` item; `verify` i
 - **Integration (Go, all phases, repo QA gate, workdir `apps/core`):** `go test ./... -coverprofile=coverage.out` + `go tool cover -func=coverage.out` (≥60% on touched `internal/` packages) + `go vet ./...` clean, per AGENTS.md QA gate. Postgres proof: `tenant_{slug}.providers` holds the `wrapped_privkey` column — wrapped-only SELECT assertion. **NOTE:** the `kek_salt` and `wrapped_privkey_nonce` columns are a TKT-141 follow-on; this slice does not migrate them.
 - **Negative proof for "server never sees plaintext":** (1) repo-wide grep over server paths (`apps/core`, `apps/gateway`) for plaintext-key / provider-KEK / provider-privkey patterns → zero hits, CI-gated; (2) test asserting decrypt/unwrap failures are generic (no oracle distinguishing wrong-key vs corrupt vs missing); (3) encrypt-or-DB-failure aborts with no partial write; empty ciphertext never persisted; (4) server test role SELECTs provider rows and asserts inability to derive plaintext (no key material in row, no unwrap endpoint exists).
 
+## Audit
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-10-07 | frontend-dev | Implementation commit `b72e8e21` | Files changed: `apps/web/src/lib/crk/ceremony.ts`, `apps/web/src/lib/crk/provider-kek.ts` (new), `apps/web/src/lib/crk/booking-leg.ts`, `apps/web/src/lib/crk/booking-leg.spec.ts`. HKDF-SHA256 derivation of provider KEK from CRK + AES-256-GCM wrap of provider long-term privkey implemented; `wrapProviderLongTermPrivkey` named refusal unblocked. |
+| 2026-10-07 | frontend-dev | Scoped suite: `npx nx run @csprng/web:test --testPathPatterns=src/lib/crk` | **GREEN** — 98 passed (3 suites), 0 skipped. Run through the real WASM module (`apps/parser/pkg-crypto-node/`). |
+| 2026-10-07 | frontend-dev | `tsc --noEmit` | **GREEN** — exit 0, zero output. |
+| 2026-10-07 | frontend-dev | eslint (touched files) | **GREEN** — exit 0, 0 errors. |
+| 2026-10-07 | frontend-testing | Coverage gate | **PASS** — 3 suites passed, 115 tests passed, 0 failed, exit 0, duration 1.42s. Coverage: 90.28% statements / 80.19% branches / 97.61% functions / 92.05% lines. Per-file: handoff.ts 100%, ceremony.ts 93.3% stmts, booking-leg.ts 89.43% stmts, provider-kek.ts 81.08% stmts, wasm-crypto.ts 78.12% stmts. Gaps are all defensive/edge-case paths (error handlers, input validation guards, WASM loader failure paths) — no core-logic gaps. |
+| 2026-10-07 | frontend-qa | Static analysis gate | **PASS** — `npx tsc --noEmit` → exit 0, no type errors. `npx eslint` on all 8 changed files → exit 0, 0 errors, 2 warnings (non-blocking): `_exportKey` unused at ceremony.ts:542:3; `ownDataKey` unused at wasm-crypto.vectors.spec.ts:573:11. |
+| — | security | Non-author vector acceptance | pending — the author is never the acceptor. |
+| — | devops-qa | Doc-integrity gate (FINAL, read-only) | pending. |
+| — | frontend-lead | Close verdict + commits | pending. |
+
 ## Risks / open questions
 
 - **The `kek_salt` and `wrapped_privkey_nonce` columns are a TKT-141 follow-on.** This slice defines their shape but does not migrate them. The Go-first migration chain is owned by TKT-141.

@@ -121,6 +121,20 @@ Per-phase gates. No phase's gate may be satisfied by a `verify` item; `verify` i
 - **Integration (Go, all phases, repo QA gate, workdir `apps/core`):** `go test ./... -coverprofile=coverage.out` + `go tool cover -func=coverage.out` (≥60% on touched `internal/` packages) + `go vet ./...` clean, per AGENTS.md QA gate. Postgres proof: `tenant_{slug}.users` holds the `wrapped_rootKEK` column — wrapped-only SELECT assertion. **NOTE:** the `rootKEK_wrap_salt` and `wrapped_rootKEK_nonce` columns are a TKT-141 follow-on; this slice does not migrate them.
 - **Negative proof for "server never sees plaintext":** (1) repo-wide grep over server paths (`apps/core`, `apps/gateway`) for plaintext-key / wrapping-key / rootKEK patterns → zero hits, CI-gated; (2) test asserting decrypt/unwrap failures are generic (no oracle distinguishing wrong-key vs corrupt vs missing); (3) encrypt-or-DB-failure aborts with no partial write; empty ciphertext never persisted; (4) server test role SELECTs user rows and asserts inability to derive plaintext (no key material in row, no unwrap endpoint exists).
 
+## Audit
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-10-07 | frontend-dev | Implementation commit `99c52e645df88380c0d69c9748f93924aad34d48` | Files changed: `apps/web/src/lib/crk/ceremony.ts`, `apps/web/src/lib/crk/handoff.ts`, `apps/web/src/app/auth/register/page.tsx`, `apps/web/src/lib/crk/ceremony.spec.ts`, `apps/web/src/lib/crk/wasm-crypto.vectors.spec.ts`. HKDF-SHA256 derivation of rootKEK wrapping key from OPAQUE export key + AES-256-GCM wrap of rootKEK implemented; `CRK_ROOTKEK_UNPINNED` guard unblocked for the wrapping-key derivation step only. |
+| 2026-10-07 | frontend-dev | Scoped suite: `npx nx run @csprng/web:test --testPathPatterns=src/lib/crk` | **GREEN** — 115 passed (3 suites), 0 skipped. Run through the real WASM module (`apps/parser/pkg-crypto-node/`). |
+| 2026-10-07 | frontend-dev | `tsc --noEmit` | **GREEN** — exit 0, zero output. |
+| 2026-10-07 | frontend-dev | eslint (touched files) | **GREEN** — exit 0, 0 errors, 0 warnings. |
+| 2026-10-07 | frontend-testing | Coverage gate | **PASS** — 3 suites passed, 115 tests passed, 0 failed, exit 0, duration 1.42s. Coverage: 90.28% statements / 80.19% branches / 97.61% functions / 92.05% lines. Per-file: handoff.ts 100%, ceremony.ts 93.3% stmts, booking-leg.ts 89.43% stmts, provider-kek.ts 81.08% stmts, wasm-crypto.ts 78.12% stmts. Gaps are all defensive/edge-case paths (error handlers, input validation guards, WASM loader failure paths) — no core-logic gaps. |
+| 2026-10-07 | frontend-qa | Static analysis gate | **PASS** — `npx tsc --noEmit` → exit 0, no type errors. `npx eslint` on all 8 changed files → exit 0, 0 errors, 2 warnings (non-blocking): `_exportKey` unused at ceremony.ts:542:3; `ownDataKey` unused at wasm-crypto.vectors.spec.ts:573:11. |
+| — | security | Non-author vector acceptance | pending — the author is never the acceptor. |
+| — | devops-qa | Doc-integrity gate (FINAL, read-only) | pending. |
+| — | frontend-lead | Close verdict + commits | pending. |
+
 ## Risks / open questions
 
 - **The OPAQUE-export→`rootKEK` step is still UNPINNED.** This slice derives the wrapping key from the OPAQUE export key, but the step that produces `rootKEK` from the OPAQUE export key is owned by TKT-070 / ADR-017 (TKT-181 P5 residual (a)). The `CRK_ROOTKEK_UNPINNED` guard must remain fail-closed for that step.

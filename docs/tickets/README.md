@@ -185,7 +185,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-122](TKT-122-audience-expert-false-positive.md)     | Audience false positive — "expert" matches professionals                       | bugfix   | frontend                         | qa          | — |
 | [TKT-123](TKT-123-price-urgency-subject-defaults.md)     | Price text, urgency normalization, and subject required field                  | feature  | frontend                         | open        | — |
 | [TKT-124](TKT-124-l2-tenant-root-key.md)                 | L2 — Tenant Root Key (TRK) infrastructure                                      | feature  | backend, security                | done        | — |
-| [TKT-125](TKT-125-l1-client-root-key-booking-pii.md)     | L1 — Client Root Key (CRK) and booking PII blinding                            | feature  | frontend, security, backend      | open        | — |
+| [TKT-125](TKT-125-l1-client-root-key-booking-pii.md)     | L1 — Client Root Key (CRK) and booking PII blinding                            | feature  | frontend, security, backend      | in-progress | — |
 | [TKT-125a](TKT-125a-l1-ciphertext-migrations.md)          | TKT-125a — Go-first ciphertext + nonce columns (L1 storage substrate)           | feature  | database, crypto, security      | done        | P3 |
 | [TKT-125b](TKT-125b-l1-booking-dhke-crypto.md)            | TKT-125b — client-side booking DHKE crypto (provider LT keypair + ephemeral)   | feature  | crypto, frontend, security      | done        | P4 |
 | [TKT-125c](TKT-125c-l1-rootkek-wrap-derivation.md)        | TKT-125c — R5a implementation (rootKEK wrapping key derivation + wrap)         | feature  | crypto, frontend, security      | in-progress | P3 |
