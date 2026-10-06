@@ -183,6 +183,9 @@ Per-phase gates. No phase's gate may be satisfied by a `verify` item; `verify` i
 | 2026-10-07 | frontend-dev | ESLint | `npx eslint` on touched files: 0 errors, 0 warnings (after cleanup). |
 | 2026-10-07 | frontend-dev | Negative proof (server grep) | `grep -rn 'rootKEK\|kekIdentity\|wrappingKey\|providerPrivkey\|providerKek' apps/core/ apps/gateway/` — only hits in comments and test files, no server-side key material handling. |
 | 2026-10-07 | frontend-dev | No fallback path | No JS/XOR/etc. implementation of HKDF or GCM in `apps/web`. Every crypto call goes through the `CryptoBackend` interface. |
+| 2026-10-07 | frontend-testing | Scoped suite + coverage | `npx nx run @csprng/web:test --testPathPatterns=src/lib/crk --coverage` exit 0. 131/131 tests passed, 4 suites, 0 failures. Coverage collected. |
+| 2026-10-07 | frontend-qa | TypeScript (tsc) | `npx tsc --noEmit -p apps/web/tsconfig.json` exit 0, no output. |
+| 2026-10-07 | frontend-qa | ESLint | `npx eslint apps/web/src/lib/crk/` exit 0. 0 errors, 2 warnings (unused vars: `_exportKey` in `ceremony.ts:544`, `ownDataKey` in `wasm-crypto.vectors.spec.ts:573`). |
 
 ## Risks / open questions
 
