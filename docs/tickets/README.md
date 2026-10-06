@@ -344,3 +344,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-241](TKT-241-hsm-custody-rehearsal.md)                 | ADR-017 §5 HSM custody rehearsal                                             | feature | security, devops, crypto        | draft       | P3 |
 | [TKT-242](TKT-242-passkey-device-matrix-recovery.md)        | ADR-017 §6 Passkey device-matrix + recovery-kit flow review                  | feature | frontend, security              | draft       | P3 |
 | [TKT-243](TKT-243-enrollment-revocation-sizing.md)          | ADR-017 §7 Enrollment-revocation sizing + offboard rehearsal                 | feature | backend, security               | draft       | P3 |
+| [TKT-244](TKT-244-done-ac-ticked-gate.md)                    | Done-ticket AC gate — no unticked AC without a recorded waiver               | feature  | process, devops                 | qa          | P6 |

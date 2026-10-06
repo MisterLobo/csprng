@@ -49,6 +49,15 @@ node scripts/gate-session-stamp-order.mjs
 # Lettered subtickets (TKT-125a, TKT-125b, …) are excluded from the check.
 node scripts/gate-ticket-uniqueness.mjs
 
+# TKT-244 done-ticket AC gate — asserts a `done` ticket carries no unticked
+# acceptance-criteria box unless it is waived (inline `WAIVED`/`DEFERRED`
+# token AND a `## AC waivers` row with reason, approver, date). Fail-closed:
+# the violation is created by exactly one act — a commit that flips Status to
+# `done` — and the gate is green at adoption (9 pre-existing offenders are
+# pinned HISTORICAL-DISCLOSED), so a block here is a real new violation.
+# Read-only. See scripts/gate-done-ac-ticked.mjs --help.
+node scripts/gate-done-ac-ticked.mjs
+
 # TKT-236 decision-log table-structure gate — advisory in pre-commit (scans
 # full docs/tickets/, not just staged paths; reports, does not block).
 node scripts/gate-decision-log-table.mjs || echo "[TKT-236 advisory] decision-log table findings above — review before committing any decision-log edit."

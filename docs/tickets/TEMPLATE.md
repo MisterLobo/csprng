@@ -229,6 +229,35 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 - [ ] ...
 - [ ] ...
 
+<!-- AC WAIVERS (user directive 2026-10-07, binding): a `done` ticket may not
+  carry an unticked AC box (`- [ ]`) unless the box is waived. A waiver is
+  recorded TWICE, and both halves are required — enforced by
+  `scripts/gate-done-ac-ticked.mjs` (fail-closed in `.husky/pre-commit`):
+  (1) an INLINE UPPERCASE token on the AC line itself:
+        `WAIVED`   — the criterion is not required for this ticket.
+        `DEFERRED` — the criterion is real, but its verification moved to a
+                     named follow-up (name it in the Reason cell).
+      Uppercase only: lowercase `deferred`/`waived` in ordinary AC prose is
+      NOT a waiver, so a sentence like "the ruling is deferred to TKT-999"
+      never marks a box waived.
+  (2) a row in the `## AC waivers` section below, naming the AC by the id it
+      carries on the line (AC1, AC2, …) with a reason, an approver and a date.
+  A half-waiver is refused: an inline token with no row is an unexplained
+  hole, and a row with no inline token is invisible to a reader scanning the
+  AC list. `closed` tickets are exempt — canceled, superseded and merged are
+  legitimate reasons for ACs to go unmet; only `done` is checked.
+-->
+
+## AC waivers
+
+<!-- Only for unticked ACs on a `done` ticket. Every row's AC cell must name
+  an AC whose box is unticked AND marked inline (see the block above). Leave
+  the table out entirely when there are no waivers — a row that names no
+  unticked box is a finding. -->
+
+| AC | Reason | Approver | Date |
+| --- | ------ | -------- | ---- |
+
 ## Verification
 
 <Commands run and their evidence, e.g. `npx nx run @csprng/web:test` — output summary.>
