@@ -188,6 +188,8 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-125](TKT-125-l1-client-root-key-booking-pii.md)     | L1 — Client Root Key (CRK) and booking PII blinding                            | feature  | frontend, security, backend      | open        | — |
 | [TKT-125a](TKT-125a-l1-ciphertext-migrations.md)          | TKT-125a — Go-first ciphertext + nonce columns (L1 storage substrate)           | feature  | database, crypto, security      | done        | P3 |
 | [TKT-125b](TKT-125b-l1-booking-dhke-crypto.md)            | TKT-125b — client-side booking DHKE crypto (provider LT keypair + ephemeral)   | feature  | crypto, frontend, security      | done        | P4 |
+| [TKT-125c](TKT-125c-l1-rootkek-wrap-derivation.md)        | TKT-125c — R5a implementation (rootKEK wrapping key derivation + wrap)         | feature  | crypto, frontend, security      | draft       | P3 |
+| [TKT-125d](TKT-125d-l1-provider-privkey-wrap.md)          | TKT-125d — Provider privkey wrap implementation                                  | feature  | crypto, frontend, security      | draft       | P4 |
 | [TKT-126](TKT-126-audit-trail.md)                        | Audit trail implementation                                                     | feature  | backend, security                | in-progress | — |
 | [TKT-127](TKT-127-pii-at-rest-restructure.md)            | PII-at-rest data model restructuring (Phase 1: Architecture)                   | feature  | backend, security, database      | in-progress | — |
 | [TKT-128](TKT-128-pii-at-rest-impl.md)                   | PII-at-rest data model restructuring (Phase 2: Implementation)                 | feature  | backend, security, database      | in-progress | — |
@@ -303,7 +305,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-218](TKT-218-s5-brownfield-migration.md)              | S5 brownfield migration — split legacy shared identities (parent)      | feature  | database, backend, security      | in-progress | P3       |
 | [TKT-218a](TKT-218a-disposition-design.md)             | S5 disposition design — per-population row fate + campaign order (design)   | research | database, backend, security      | done        | P3       |
 | [TKT-218b](TKT-218b-split-procedure-build.md)            | S5 split-procedure build — idempotent split, rehearsal, audit trail   | feature  | database, backend, security      | done        | P3       |
-| [TKT-218c](TKT-218c-reregistration-campaign.md)          | S5 re-registration campaign — tenant-by-tenant, unlinkable execution  | feature  | backend, security, database      | draft       | P3       |
+| [TKT-218c](TKT-218c-reregistration-campaign.md)          | S5 re-registration campaign — tenant-by-tenant, unlinkable execution  | feature  | backend, security, database      | open       | P3       |
 | [TKT-219](TKT-219-concurrent-atomic-commit-protocol.md) | Concurrency-safe autonomous atomic commits (parent)                        | patch    | process, devops, architecture    | done        | P5       |
 | [TKT-219a](TKT-219a-canonical-rule-text.md)               | Canonical protocol text in AGENTS.md / house-rules / dos-and-donts         | docs     | process, docs, architecture     | done        | P5       |
 | [TKT-219b](TKT-219b-commit-time-enforcement-gate.md)      | Commit-time enforcement gate + pre-commit wiring                           | feature  | devops, process, architecture   | done        | P5       |
