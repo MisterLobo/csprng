@@ -305,7 +305,7 @@ read-only (`SELECT`/`SHOW` counts and role attributes).
 | — | database-qa | Static gate: `go vet ./...`, `gofmt -l apps/core/cmd/migrate/` | pending |
 | — | devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | pending |
 | — | backend-lead | Close verdict + commits | pending |
-| 2026-10-06 | backend-dev | Implementation commit SHA (resolves the "commit SHA below" placeholder in the row above) | PENDING — see the row appended by this lane once the commit exists; the SHA is recorded in its own commit so the implementation commit stays a single logical change |
+| 2026-10-06 | backend-dev | Implementation commit SHA (resolves the "commit SHA below" placeholder in the row above) | `9ff224198ad750e9ec71fcd4d4dd97c2d9a0d904` — `fix(migrate): open pgx so cmd/migrate runs on SQL_ASCII venues` (3 files: `migrate.go`, `migrate_venue_test.go`, this ticket). The session section for this slice rides in a following `docs(sessions)` commit, so this row was resolved after the fact rather than guessing a SHA that did not exist yet. No other lane's path staged; the atomic-commit gate reported `PASS staged=3 roots=apps/core|docs/tickets`. Nothing pushed — `git push` stays forbidden |
 
 ## Risks / open questions
 
