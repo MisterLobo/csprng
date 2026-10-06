@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, devops, security
-- **Status:** draft — **no RTC code is admitted yet.** ADR-022 is `accepted` (2026-09-25) so building is *authorized*, but ADR-022's own pre-code gates still block code admission (`ADR-022:322-328`), and Phase A's own boxes (proto reconciliation, `buf` gate, `rtc-interim-deny`) are unchecked. Status moves to `open` when Phase A closes; no later phase may start before its recorded predecessor gate clears.
+- **Status:** draft — **no RTC code is admitted yet.** ADR-022 is `accepted` (2026-09-25) so building is *authorized*, but ADR-022's own pre-code gates still block code admission (`ADR-022:322-328`). This ticket is now a **parent** with independently-landable children (TKT-207a–TKT-207g); the monolithic phase map is superseded by the subticket table below.
 - **Responsible agent:** backend-lead (Rust — the implementation spine: SFU core, signaling, `Rtc` gRPC)
 - **Co-owners:** devops-deploy (coturn manifest + digest, k8s topology, `G-SIGNAL-BASE-IMAGE` — `ADR-022:356-357`), devops-ci (the `buf` gate and the `rtc-interim-deny` job — `ADR-022:362`), security (interim-E2EE enforcement approval + `G-TURN-LIFECYCLE` revocation/rotation approval — `ADR-022:249-255,362`), research-lead (`G-RTC-LICENSE-ROWS` — `ADR-022:359`), backend-auth (`G-SIGNAL-AUTH-PROVENANCE` numeric bounds — `ADR-022:363`)
 - **Created:** 2026-10-03
@@ -77,6 +77,18 @@ House rule "one ticket = one lane, one close bar" is deliberately **not** applie
 | **G** | backend-lead (loop close) + devops-qa | 1-1 end-to-end on a live venue | AC41–AC42 green |
 
 Phase order constrains **start**, never close, except where ADR-022 itself gates: **A gates B–F** (`ADR-022:322-328` admits no RTC code before the named gates clear), and **B gates C** (a signaling handler needs a Router to talk to), and **D gates E's revocation proof** (nothing revokes without `DestroyRoom`).
+
+## Subticket map (supersedes the phase map above — user directive 2026-10-07)
+
+| Child | Scope | Depends | Status |
+| ----- | ----- | ------- | ------ |
+| [TKT-207a](TKT-207a-precode-gates.md) | Pre-code gates (license rows, interim enforcement, auth provenance, base image, coturn image, TURN lifecycle, isolation, Renovate waiver, OpenBao provenance) | — | draft |
+| [TKT-207b](TKT-207b-signal-sfu-core.md) | SFU core (mediasoup Worker/Router/Transport, room→router map) | TKT-207a | draft |
+| [TKT-207c](TKT-207c-signal-socketio.md) | socket.io signaling (socketioxide, ticket auth, offer/answer, ICE) | TKT-207a, TKT-207b | draft |
+| [TKT-207d](TKT-207d-signal-rtc-grpc-turn.md) | Rtc gRPC service + TURN integration (CreateRoom/DestroyRoom, coturn credentials) | TKT-207a, TKT-207b | draft |
+| [TKT-207e](TKT-207e-web-client.md) | Web client (socket.io-client, mediasoup-client, Insertable Streams E2EE) | TKT-207a, TKT-207c, TKT-207d | draft |
+| [TKT-207f](TKT-207f-temporal-infrastructure.md) | Temporal + Infrastructure (Rtc gRPC client, k8s, coturn, ingress affinity) | TKT-207a, TKT-207d | draft |
+| [TKT-207g](TKT-207g-integration-loop-close.md) | Integration (end-to-end signaling, multi-pod adapter, loop close) | TKT-207b, TKT-207c, TKT-207d, TKT-207e, TKT-207f | draft |
 
 ## Prerequisites
 
