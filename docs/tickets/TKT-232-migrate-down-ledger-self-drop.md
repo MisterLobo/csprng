@@ -315,6 +315,7 @@ Left fully applied for the next lane. No hand-run SQL was ever used to work arou
 | — | database-qa | Static gate: `go vet ./...` | pending |
 | — | devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | pending |
 | — | backend-lead | Close verdict + commits | pending |
+| 2026-10-06 | database-lead | Implementation commit SHA (resolves the "commit SHA below" placeholder in the row above) | `3c2d665ca3278103da4665a21f8f497374d6ea04` — `fix(migrations): let migrate down complete without dropping the ledger` (4 files: the two `*.down.sql`, this ticket, and `docs/sessions/2026-10-06.md`). Committed alone; no other lane's path staged. Nothing pushed — `git push` stays forbidden |
 
 ## Risks / open questions
 
