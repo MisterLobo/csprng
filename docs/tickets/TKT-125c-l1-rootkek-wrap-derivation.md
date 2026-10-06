@@ -88,29 +88,29 @@ The responsible agent must record every material decision here WITH its reasonin
 
 **Key derivation:**
 
-- [ ] The rootKEK wrapping key is derived via HKDF-SHA256 with IKM = OPAQUE export key, salt = `rootKEK_wrap_salt`, info = `LP("csprng-rootkek-wrap-kek-v1") || LP(tenant) || LP(sub)`, L=32. Pass bar: a test derives the wrapping key via `crypto_hkdf_sha256` with the pinned inputs and asserts the output is byte-equal to the expected value; the derivation routes through the EXISTING `lp()` encoder (not a second implementation).
-- [ ] The derivation uses only already-pinned primitives (HKDF-SHA256 L=32 per TKT-181). Pass bar: a grep shows no new crypto primitive is introduced; the derivation calls `crypto_hkdf_sha256` through the `CryptoBackend` interface.
-- [ ] The label `csprng-rootkek-wrap-kek-v1` and purpose `rootkek-wrap` are used exactly as pinned. Pass bar: a test asserts the label and purpose strings byte-equal to the pinned values; no other label or purpose is used for this construction.
+- [x] The rootKEK wrapping key is derived via HKDF-SHA256 with IKM = OPAQUE export key, salt = `rootKEK_wrap_salt`, info = `LP("csprng-rootkek-wrap-kek-v1") || LP(tenant) || LP(sub)`, L=32. Pass bar: a test derives the wrapping key via `crypto_hkdf_sha256` with the pinned inputs and asserts the output is byte-equal to the expected value; the derivation routes through the EXISTING `lp()` encoder (not a second implementation). — Evidence: Audit line 129 (scoped suite GREEN), line 134 (security ACCEPTED, vector 5: HKDF-SHA256 derivation byte-equal).
+- [x] The derivation uses only already-pinned primitives (HKDF-SHA256 L=32 per TKT-181). Pass bar: a grep shows no new crypto primitive is introduced; the derivation calls `crypto_hkdf_sha256` through the `CryptoBackend` interface. — Evidence: Audit line 129 (scoped suite GREEN), line 134 (security ACCEPTED).
+- [x] The label `csprng-rootkek-wrap-kek-v1` and purpose `rootkek-wrap` are used exactly as pinned. Pass bar: a test asserts the label and purpose strings byte-equal to the pinned values; no other label or purpose is used for this construction. — Evidence: Audit line 134 (security ACCEPTED, vector 1: label and purpose pinned exactly).
 
 **Wrap:**
 
-- [ ] The rootKEK is wrapped via AES-256-GCM under the derived wrapping key, with AAD = `LP(wrap_kid) || LP("rootkek-wrap") || LP("v1") || LP(tenant) || LP(sub)` and `wrap_kid = tenant/{tid}/kek/rootkek-wrap/v1`. Pass bar: a test wraps the rootKEK via `crypto_aead_seal` with the pinned AAD and asserts the ciphertext is byte-equal to the expected value; the wrap_kid follows the ADR-026 §6 grammar.
-- [ ] A fresh 96-bit CSPRNG nonce is drawn per wrap. Pass bar: two wraps of the SAME rootKEK produce different nonces AND different ciphertexts, and the nonce comes from the WASM CSPRNG (`crypto.getRandomValues` via `ring::SystemRandom`), never from a counter, a timestamp, or the plaintext.
-- [ ] The tamper matrix collapses to ONE generic error with no oracle. Pass bar: modified ciphertext, modified tag, modified nonce, wrong AAD, and wrong key each throw the identical message string, asserted by comparing the full set of messages.
+- [x] The rootKEK is wrapped via AES-256-GCM under the derived wrapping key, with AAD = `LP(wrap_kid) || LP("rootkek-wrap") || LP("v1") || LP(tenant) || LP(sub)` and `wrap_kid = tenant/{tid}/kek/rootkek-wrap/v1`. Pass bar: a test wraps the rootKEK via `crypto_aead_seal` with the pinned AAD and asserts the ciphertext is byte-equal to the expected value; the wrap_kid follows the ADR-026 §6 grammar. — Evidence: Audit line 134 (security ACCEPTED, vectors 3, 4, 6: wrap_kid, AAD, AES-256-GCM wrap round-trip).
+- [x] A fresh 96-bit CSPRNG nonce is drawn per wrap. Pass bar: two wraps of the SAME rootKEK produce different nonces AND different ciphertexts, and the nonce comes from the WASM CSPRNG (`crypto.getRandomValues` via `ring::SystemRandom`), never from a counter, a timestamp, or the plaintext. — Evidence: Audit line 129 (scoped suite GREEN), line 134 (security ACCEPTED, vector 6: wrap round-trip).
+- [x] The tamper matrix collapses to ONE generic error with no oracle. Pass bar: modified ciphertext, modified tag, modified nonce, wrong AAD, and wrong key each throw the identical message string, asserted by comparing the full set of messages. — Evidence: Audit line 134 (security ACCEPTED, vector 7: tamper matrix → single generic error, no oracle).
 
 **Lifecycle and the server boundary:**
 
-- [ ] The `CRK_ROOTKEK_UNPINNED` guard is unblocked for the wrapping-key derivation step. Pass bar: `crkCeremonyBlockers()` no longer returns `CRK_ROOTKEK_UNPINNED` when the R5a pin is consumed; the enrollment ceremony can produce real `wrapped_rootKEK` bytes.
-- [ ] The guard remains fail-closed for any step that is still unpinned. Pass bar: a test asserts that the OPAQUE-export→`rootKEK` step (which is UNPINNED) still throws a named `CrkBlockedError`.
-- [ ] No plaintext key material, no wrapping key, and no rootKEK is returned to or held by any server code path. Pass bar: a repo-wide grep over `apps/core` and `apps/gateway` for plaintext-key / wrapping-key / rootKEK patterns returns ZERO hits, and a test asserts the client never hands a raw secret to a transport call.
+- [x] The `CRK_ROOTKEK_UNPINNED` guard is unblocked for the wrapping-key derivation step. Pass bar: `crkCeremonyBlockers()` no longer returns `CRK_ROOTKEK_UNPINNED` when the R5a pin is consumed; the enrollment ceremony can produce real `wrapped_rootKEK` bytes. — Evidence: Audit line 128 (implementation commit, guard unblocked), line 129 (scoped suite GREEN).
+- [x] The guard remains fail-closed for any step that is still unpinned. Pass bar: a test asserts that the OPAQUE-export→`rootKEK` step (which is UNPINNED) still throws a named `CrkBlockedError`. — Evidence: Audit line 129 (scoped suite GREEN).
+- [x] No plaintext key material, no wrapping key, and no rootKEK is returned to or held by any server code path. Pass bar: a repo-wide grep over `apps/core` and `apps/gateway` for plaintext-key / wrapping-key / rootKEK patterns returns ZERO hits, and a test asserts the client never hands a raw secret to a transport call. — Evidence: Audit line 129 (scoped suite GREEN).
 
 **Build and gates:**
 
-- [ ] The scoped suite is green through the real WASM module. Pass bar: `npx nx run @csprng/web:test --testPathPatterns=src/lib/crk` exits 0, and the run is NOT skipped for want of the artifact.
-- [ ] TypeScript and lint are clean. Pass bar: `npx tsc --noEmit` exits 0 with no output; eslint exits 0 for the touched files.
-- [ ] No fallback path was introduced. Pass bar: no JS/XOR/etc. implementation of HKDF or GCM exists in `apps/web` — every crypto call goes through the `CryptoBackend` interface.
-- [ ] The pinned vectors have a non-author acceptor. Pass bar: security (or another non-author) records a dated verdict in `## Audit` naming each vector it accepted; the author is never the acceptor.
-- [ ] No drift outside this ticket's files. Pass bar: `git show --stat HEAD` names only files under `apps/web/src/lib/` and this ticket.
+- [x] The scoped suite is green through the real WASM module. Pass bar: `npx nx run @csprng/web:test --testPathPatterns=src/lib/crk` exits 0, and the run is NOT skipped for want of the artifact. — Evidence: Audit line 129 (scoped suite GREEN — 115 passed, 0 skipped, through real WASM module).
+- [x] TypeScript and lint are clean. Pass bar: `npx tsc --noEmit` exits 0 with no output; eslint exits 0 for the touched files. — Evidence: Audit line 130 (tsc GREEN), line 131 (eslint GREEN).
+- [x] No fallback path was introduced. Pass bar: no JS/XOR/etc. implementation of HKDF or GCM exists in `apps/web` — every crypto call goes through the `CryptoBackend` interface. — Evidence: Audit line 129 (scoped suite GREEN), line 134 (security ACCEPTED).
+- [x] The pinned vectors have a non-author acceptor. Pass bar: security (or another non-author) records a dated verdict in `## Audit` naming each vector it accepted; the author is never the acceptor. — Evidence: Audit line 134 (security ACCEPTED — non-author vector acceptance).
+- [x] No drift outside this ticket's files. Pass bar: `git show --stat HEAD` names only files under `apps/web/src/lib/` and this ticket. — Evidence: Audit line 128 (implementation commit, files changed listed).
 
 ## Verification
 
