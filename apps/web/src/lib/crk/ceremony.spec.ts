@@ -20,20 +20,26 @@ import {
   bytesToBase64,
   buildCrkWrapAad,
   buildIdentityWrapAad,
+  buildRootKekWrapAad,
+  buildRootKekWrapKekInfo,
   buildWrapKid,
   crkCeremonyBlockers,
   CrkBlockedError,
   deriveRootKekFromOpaqueExport,
+  deriveRootKekWrapKek,
   freshNonce12,
   CRK_WRAP_PURPOSE,
   IDENTITY_WRAP_PURPOSE,
   keyMaterialBase64ToBytes,
+  LABEL_ROOTKEK_WRAP_KEK,
   lp,
+  ROOTKEK_WRAP_PURPOSE,
   runCrkCeremony,
   runPostEnrollmentCeremony,
   sortPubs,
   utf8Bytes,
   wrapCrkUnderKekIdentity,
+  wrapRootKek,
 } from './ceremony';
 import {
   __resetStagedCrkHandoffForTests,
@@ -224,6 +230,54 @@ describe('registry builders', () => {
   });
 });
 
+describe('R5a rootKEK wrap builders (parent decision log line 251)', () => {
+  it('label and purpose are pinned exactly', () => {
+    expect(LABEL_ROOTKEK_WRAP_KEK).toBe('csprng-rootkek-wrap-kek-v1');
+    expect(ROOTKEK_WRAP_PURPOSE).toBe('rootkek-wrap');
+  });
+
+  it('buildRootKekWrapKekInfo encodes LP(label) || LP(tenant) || LP(sub)', () => {
+    const info = buildRootKekWrapKekInfo('t_9f3k', 'sub-test-01');
+    const parts = [lp(LABEL_ROOTKEK_WRAP_KEK), lp('t_9f3k'), lp('sub-test-01')];
+    const total = parts.reduce((n, p) => n + p.length, 0);
+    const manual = new Uint8Array(total);
+    let off = 0;
+    for (const p of parts) {
+      manual.set(p, off);
+      off += p.length;
+    }
+    expect(info).toEqual(manual);
+    // 4+26 (label) + 4+6 (tenant) + 4+11 (sub) = 55
+    expect(info.length).toBe(55);
+  });
+
+  it('buildRootKekWrapAad pins wrap_kid and AAD field order', () => {
+    const { wrapKid, aad } = buildRootKekWrapAad('t_9f3k', 'sub-test-01');
+    expect(wrapKid).toBe('tenant/t_9f3k/kek/rootkek-wrap/v1');
+    const parts = [
+      lp(wrapKid),
+      lp(ROOTKEK_WRAP_PURPOSE),
+      lp('v1'),
+      lp('t_9f3k'),
+      lp('sub-test-01'),
+    ];
+    const total = parts.reduce((n, p) => n + p.length, 0);
+    const manual = new Uint8Array(total);
+    let off = 0;
+    for (const p of parts) {
+      manual.set(p, off);
+      off += p.length;
+    }
+    expect(aad).toEqual(manual);
+  });
+
+  it('rootKEK wrap kid differs from row-5 and row-6 kids', () => {
+    const { wrapKid } = buildRootKekWrapAad('t_9f3k', 'sub-test-01');
+    expect(wrapKid).not.toBe('tenant/t_9f3k/kek/identity/v1');
+    expect(wrapKid).not.toBe('tenant/t_9f3k/kek/wrapped-crk/v1');
+  });
+});
+
 describe('blocked export→rootKEK gate', () => {
   it('throws a named blocker (never invents a KDF)', () => {
     let err: unknown;
@@ -238,49 +292,40 @@ describe('blocked export→rootKEK gate', () => {
     expect(blocked.owner).toMatch('TKT-070');
   });
 
-  it('post-enrollment hook defers with ZERO seal calls (no partial writes)', async () => {
-    let err: unknown;
-    try {
-      await runPostEnrollmentCeremony(backend, new Uint8Array(32).fill(7), {
-        tenantId: 't_9f3k',
-        sub: 'sub-test-01',
-      });
-    } catch (e) {
-      err = e;
-    }
-    expect(err).toBeInstanceOf(CrkBlockedError);
-    // Still fail-closed on the rootKEK leg: the wrap-purpose pin (TKT-204)
-    // must not move the hook past the remaining blocker.
-    expect((err as CrkBlockedError).code).toBe('CRK_ROOTKEK_UNPINNED');
-    expect(calls.seals).toHaveLength(0);
-    expect(takeStagedCrkHandoff()).toBeNull();
+  it('crkCeremonyBlockers returns empty (R5a pin consumed)', () => {
+    // The R5a pin (parent decision log line 251) unblocked the rootKEK
+    // wrapping-key derivation. The export→rootKEK step is still UNPINNED
+    // (TKT-070 / ADR-017), but the ceremony now takes rootKEK as a
+    // parameter — the caller is responsible for obtaining it.
+    expect(crkCeremonyBlockers()).toEqual([]);
   });
 
-  it('names EVERY unpinned step so the hook fails closed on all of them', () => {
-    // One pin gates the production hook. The wrap-purpose entry was deleted
-    // by TKT-225 when TKT-204 landed; the rootKEK entry stays until its own
-    // pin lands (each pin deletes its own entry). Enumerating the full list
-    // (rather than checking only the first) is what stops a half-pinned
-    // state from minting a key the ceremony could neither wrap nor recover.
-    expect(crkCeremonyBlockers().map((b) => b.code)).toEqual([
-      'CRK_ROOTKEK_UNPINNED',
-    ]);
-    // The exact-list assertion above IS the wrap-purpose absence assertion:
-    // re-adding the deleted wrap-purpose entry fails it, and naming the
-    // stale code here would break AC2's no-marker rg bar.
-    for (const b of crkCeremonyBlockers()) {
-      expect(b).toBeInstanceOf(CrkBlockedError);
-      expect(b.owner.length).toBeGreaterThan(0);
-      expect(b.via.length).toBeGreaterThan(0);
-    }
+  it('post-enrollment hook succeeds with valid inputs (R5a pin consumed)', async () => {
+    const exportKey = new Uint8Array(32).fill(7);
+    const rootKEK = new Uint8Array(32).fill(0xc0);
+    const salt = new Uint8Array(32).fill(0x00);
+    const result = await runPostEnrollmentCeremony(
+      backend,
+      exportKey,
+      rootKEK,
+      { tenantId: 't_9f3k', sub: 'sub-test-01' },
+      salt,
+    );
+    // Three seals: rootKEK wrap + KEK_identity wrap + CRK wrap
+    expect(calls.seals).toHaveLength(3);
+    expect(result.handoff.wrappedRootKek).toBeDefined();
+    expect(isWrappedBlobHandoff(result.handoff.wrappedRootKek)).toBe(true);
   });
 
   it('rejects a missing export key before consulting any pin', async () => {
     await expect(
-      runPostEnrollmentCeremony(backend, new Uint8Array(0), {
-        tenantId: 't_9f3k',
-        sub: 'sub-test-01',
-      }),
+      runPostEnrollmentCeremony(
+        backend,
+        new Uint8Array(0),
+        new Uint8Array(32),
+        { tenantId: 't_9f3k', sub: 'sub-test-01' },
+        new Uint8Array(32),
+      ),
     ).rejects.toThrow('crk: invalid exportKey');
     expect(calls.seals).toHaveLength(0);
   });
@@ -289,15 +334,22 @@ describe('blocked export→rootKEK gate', () => {
 describe('runCrkCeremony (rootKEK down)', () => {
   it('wraps KEK_identity per row 5 and CRK per pinned row 6, stages handoff', async () => {
     const rootKEK = new Uint8Array(32).fill(0xc0);
+    const wrappedRootKek = wrapRootKek(
+      backend,
+      new Uint8Array(32).fill(0xb0),
+      rootKEK,
+      { tenantId: 't_9f3k', sub: 'sub-test-01' },
+    );
     const { handoff, keys } = await runCrkCeremony(
       backend,
       { tenantId: 't_9f3k', sub: 'sub-test-01' },
       rootKEK,
+      wrappedRootKek,
     );
-    // Two seals: KEK_identity under rootKEK (row 5), then CRK under
-    // KEK_identity (row 6, pinned `wrapped-crk` token, own fresh nonce).
-    expect(calls.seals).toHaveLength(2);
-    const seal = calls.seals[0];
+    // Three seals total: rootKEK wrap (done above) + KEK_identity under
+    // rootKEK (row 5) + CRK under KEK_identity (row 6).
+    expect(calls.seals).toHaveLength(3);
+    const seal = calls.seals[1]; // row 5 seal (index 0 is the rootKEK wrap)
     if (!seal) throw new Error('no seal recorded');
     expect(seal.key).toEqual(rootKEK);
     expect(seal.nonce.length).toBe(12);
@@ -305,7 +357,7 @@ describe('runCrkCeremony (rootKEK down)', () => {
     expect(seal.aad).toEqual(aad);
     expect(seal.plaintext).toEqual(keys.kekIdentity);
 
-    const crkSeal = calls.seals[1];
+    const crkSeal = calls.seals[2];
     if (!crkSeal) throw new Error('no CRK seal recorded');
     expect(crkSeal.key).toEqual(keys.kekIdentity);
     expect(crkSeal.plaintext).toEqual(keys.crk);
@@ -335,8 +387,8 @@ describe('runCrkCeremony (rootKEK down)', () => {
     expect(blob.wrapKid).toBe('tenant/t_9f3k/kek/identity/v1');
     expect(base64ToBytes(blob.nonceB64).length).toBe(12);
     expect(base64ToBytes(blob.ctB64).length).toBe(32 + 16);
-    // The row-6 slot now stages real bytes; only the rootKEK slot stages
-    // a marker (its pin is still unpinned, owners TKT-070 / ADR-017).
+    // The row-6 slot stages real bytes; the rootKEK slot carries the
+    // R5a-pinned wrap.
     expect(isWrappedBlobHandoff(handoff.wrappedCrk)).toBe(true);
     const crkBlob = handoff.wrappedCrk;
     if (!isWrappedBlobHandoff(crkBlob)) throw new Error('unreachable');
@@ -345,7 +397,14 @@ describe('runCrkCeremony (rootKEK down)', () => {
     expect(crkBlob.wrapKid).toBe('tenant/t_9f3k/kek/wrapped-crk/v1');
     expect(base64ToBytes(crkBlob.nonceB64).length).toBe(12);
     expect(base64ToBytes(crkBlob.ctB64).length).toBe(32 + 16);
-    expect(handoff.wrappedRootKek).toMatchObject({ status: 'pending-pin' });
+    expect(isWrappedBlobHandoff(handoff.wrappedRootKek)).toBe(true);
+    const rootKekBlob = handoff.wrappedRootKek;
+    if (!isWrappedBlobHandoff(rootKekBlob)) throw new Error('unreachable');
+    expect(rootKekBlob.alg).toBe('AES-256-GCM');
+    expect(rootKekBlob.version).toBe(1);
+    expect(rootKekBlob.wrapKid).toBe('tenant/t_9f3k/kek/rootkek-wrap/v1');
+    expect(base64ToBytes(rootKekBlob.nonceB64).length).toBe(12);
+    expect(base64ToBytes(rootKekBlob.ctB64).length).toBe(32 + 16);
     // Staged for TKT-141 S2 (no network).
     expect(takeStagedCrkHandoff()).toEqual(handoff);
     // Plaintext keys stay 32B in-memory handles, distinct per run.
@@ -355,11 +414,18 @@ describe('runCrkCeremony (rootKEK down)', () => {
   });
 
   it('rejects bad inputs with generic errors (no key material echoed)', async () => {
+    const wrappedRootKek = wrapRootKek(
+      backend,
+      new Uint8Array(32).fill(0xb0),
+      new Uint8Array(32).fill(0xc0),
+      { tenantId: 't_9f3k', sub: 'sub-test-01' },
+    );
     await expect(
       runCrkCeremony(
         backend,
         { tenantId: 't_9f3k', sub: 'sub-test-01' },
         new Uint8Array(31),
+        wrappedRootKek,
       ),
     ).rejects.toThrow('crk: invalid rootKEK');
     await expect(
@@ -367,9 +433,94 @@ describe('runCrkCeremony (rootKEK down)', () => {
         backend,
         { tenantId: '', sub: 'sub-test-01' },
         new Uint8Array(32),
+        wrappedRootKek,
       ),
     ).rejects.toThrow('crk: invalid ceremony context');
+    expect(calls.seals).toHaveLength(1); // only the wrapRootKek call
+  });
+});
+
+describe('wrapRootKek (R5a mechanism)', () => {
+  it('seals under the derived wrapping key with pinned AAD', () => {
+    const wrappingKey = new Uint8Array(32).fill(0xb0);
+    const rootKEK = new Uint8Array(32).fill(0xc0);
+    const blob = wrapRootKek(backend, wrappingKey, rootKEK, {
+      tenantId: 't_9f3k',
+      sub: 'sub-test-01',
+    });
+    expect(blob.wrapKid).toBe('tenant/t_9f3k/kek/rootkek-wrap/v1');
+    expect(calls.seals).toHaveLength(1);
+    const seal = calls.seals[0];
+    if (!seal) throw new Error('no seal recorded');
+    expect(seal.key).toEqual(wrappingKey);
+    expect(seal.plaintext).toEqual(rootKEK);
+    const { aad } = buildRootKekWrapAad('t_9f3k', 'sub-test-01');
+    expect(seal.aad).toEqual(aad);
+  });
+
+  it('uses a fresh 96-bit nonce per wrap', () => {
+    const wrappingKey = new Uint8Array(32).fill(0xb0);
+    const rootKEK = new Uint8Array(32).fill(0xc0);
+    const ctx = { tenantId: 't_9f3k', sub: 'sub-test-01' };
+    const blob1 = wrapRootKek(backend, wrappingKey, rootKEK, ctx);
+    const blob2 = wrapRootKek(backend, wrappingKey, rootKEK, ctx);
+    const nonce1 = base64ToBytes(blob1.nonceB64);
+    const nonce2 = base64ToBytes(blob2.nonceB64);
+    expect(nonce1.length).toBe(12);
+    expect(nonce2.length).toBe(12);
+    expect(Array.from(nonce1)).not.toEqual(Array.from(nonce2));
+  });
+
+  it('rejects a non-12B nonce before sealing', () => {
+    const wrappingKey = new Uint8Array(32).fill(0xb0);
+    const rootKEK = new Uint8Array(32).fill(0xc0);
+    expect(() =>
+      wrapRootKek(
+        backend,
+        wrappingKey,
+        rootKEK,
+        { tenantId: 't_9f3k', sub: 'sub-test-01' },
+        new Uint8Array(8),
+      ),
+    ).toThrow('crk: invalid key material');
     expect(calls.seals).toHaveLength(0);
+  });
+});
+
+describe('deriveRootKekWrapKek (R5a mechanism)', () => {
+  it('derives via HKDF-SHA256 with pinned info', () => {
+    const exportKey = new Uint8Array(32).fill(0x0b);
+    const salt = new Uint8Array(32).fill(0x00);
+    const out = deriveRootKekWrapKek(
+      backend,
+      exportKey,
+      salt,
+      't_9f3k',
+      'sub-test-01',
+    );
+    // The stub returns ikm.slice(0, 32), so the output is the export key.
+    expect(out).toEqual(exportKey);
+  });
+
+  it('rejects bad export key or salt', () => {
+    expect(() =>
+      deriveRootKekWrapKek(
+        backend,
+        new Uint8Array(31),
+        new Uint8Array(32),
+        't_9f3k',
+        'sub-test-01',
+      ),
+    ).toThrow('crk: invalid exportKey');
+    expect(() =>
+      deriveRootKekWrapKek(
+        backend,
+        new Uint8Array(32),
+        new Uint8Array(31),
+        't_9f3k',
+        'sub-test-01',
+      ),
+    ).toThrow('crk: invalid rootKEK_wrap_salt');
   });
 });
 

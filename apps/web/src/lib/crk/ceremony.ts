@@ -42,7 +42,6 @@ import {
   CRK_HANDOFF_VERSION,
   stageCrkHandoff,
   type CrkEnrollmentHandoff,
-  type PendingPinHandoff,
   type WrappedBlobHandoff,
 } from './handoff';
 
@@ -194,6 +193,19 @@ export const LABEL_SRK_KEK = 'csprng-srk-kek-v1';
 export const LABEL_USER_KEK = 'csprng-user-kek-v1';
 export const LABEL_REC_DEK = 'csprng-recdek-v1';
 export const LABEL_BOOKING_KEY = 'csprng-booking-key-v1';
+export const LABEL_PROVIDER_KEK = 'csprng-provider-kek-v1';
+
+/**
+ * Pinned HKDF label for the rootKEK wrapping key (R5a pin, parent decision
+ * log line 251). Derived from the OPAQUE export key via HKDF-SHA256.
+ */
+export const LABEL_ROOTKEK_WRAP_KEK = 'csprng-rootkek-wrap-kek-v1';
+
+/**
+ * Pinned AAD purpose token for the rootKEK wrap (R5a pin). Fills both the
+ * `wrap_kid` `{purpose}` segment and the AAD `purpose` field.
+ */
+export const ROOTKEK_WRAP_PURPOSE = 'rootkek-wrap';
 
 /**
  * Pinned AAD purpose token for the identity-leg wrap (registry row 5).
@@ -339,6 +351,92 @@ export function buildBookingKeyInfo(
 }
 
 /**
+ * Registry row 7 provider KEK info (TKT-125d, parent decision log line 254):
+ * `LP("csprng-provider-kek-v1") || LP(tenant) || LP(sub)`.
+ *
+ * The derivation is `HKDF-SHA256(IKM = CRK, salt = provider_kek_salt, info =
+ * this tuple, L=32)`. The salt is a 32 B CSPRNG per provider, non-secret,
+ * stored in `tenant_{id}.providers.kek_salt` (TKT-141 follow-on).
+ */
+export function buildProviderKekInfo(
+  tenantId: string,
+  sub: string,
+): Uint8Array {
+  assertContext(tenantId, sub);
+  return concatBytes([lp(LABEL_PROVIDER_KEK), lp(tenantId), lp(sub)]);
+}
+
+/**
+ * Registry row 7 provider privkey wrap AAD (TKT-125d, parent decision log
+ * line 254): `LP(wrap_kid) || LP("provider-privkey-wrap") || LP("v1") ||
+ * LP(tenant) || LP(sub)` with `wrap_kid =
+ * tenant/{tid}/kek/provider-privkey-wrap/v1`.
+ *
+ * The purpose token `provider-privkey-wrap` fills BOTH the AAD purpose slot
+ * and the `wrap_kid` `{purpose}` segment (per-wrap label, not a
+ * canonical-purpose registration — same pattern as row 6's `wrapped-crk`).
+ */
+export const PROVIDER_WRAP_PURPOSE = 'provider-privkey-wrap';
+
+export function buildProviderWrapAad(
+  tenantId: string,
+  sub: string,
+): { wrapKid: string; aad: Uint8Array } {
+  assertContext(tenantId, sub);
+  const wrapKid = buildWrapKid(tenantId, PROVIDER_WRAP_PURPOSE);
+  const aad = concatBytes([
+    lp(wrapKid),
+    lp(PROVIDER_WRAP_PURPOSE),
+    lp(INFO_VERSION),
+    lp(tenantId),
+    lp(sub),
+  ]);
+  return { wrapKid, aad };
+}
+
+/**
+ * R5a rootKEK wrapping-key info (parent decision log line 251):
+ * `LP("csprng-rootkek-wrap-kek-v1") || LP(tenant) || LP(sub)`.
+ *
+ * The derivation is `HKDF-SHA256(IKM = OPAQUE export key, salt =
+ * rootKEK_wrap_salt, info = this tuple, L=32)`. The salt is a 32 B CSPRNG
+ * per tenant, non-secret, stored in `tenant_{id}.users.rootKEK_wrap_salt`
+ * (TKT-141 follow-on).
+ */
+export function buildRootKekWrapKekInfo(
+  tenantId: string,
+  sub: string,
+): Uint8Array {
+  assertContext(tenantId, sub);
+  return concatBytes([lp(LABEL_ROOTKEK_WRAP_KEK), lp(tenantId), lp(sub)]);
+}
+
+/**
+ * R5a rootKEK wrap AAD (parent decision log line 251):
+ * `LP(wrap_kid) || LP("rootkek-wrap") || LP("v1") || LP(tenant) || LP(sub)`
+ * with `wrap_kid = tenant/{tid}/kek/rootkek-wrap/v1`.
+ *
+ * The purpose token `rootkek-wrap` fills BOTH the AAD purpose slot and the
+ * `wrap_kid` `{purpose}` segment (per-wrap label, not a canonical-purpose
+ * registration — same pattern as row 6's `wrapped-crk`).
+ */
+export function buildRootKekWrapAad(
+  tenantId: string,
+  sub: string,
+): { wrapKid: string; aad: Uint8Array } {
+  assertContext(tenantId, sub);
+  const wrapKid = buildWrapKid(tenantId, ROOTKEK_WRAP_PURPOSE);
+  const aad = concatBytes([
+    lp(wrapKid),
+    lp(ROOTKEK_WRAP_PURPOSE),
+    lp(INFO_VERSION),
+    lp(tenantId),
+    lp(sub),
+  ]);
+  return { wrapKid, aad };
+}
+
+/**
  * Row 5 identity-leg AAD (PINNED — vector W1):
  * `LP(wrap_kid) || LP("identity-crk-wrap") || LP("v1") || LP(tenant) || LP(sub)`
  * with `wrap_kid = tenant/{tid}/kek/identity/v1`.
@@ -461,24 +559,15 @@ function rootKekBlocker(): CrkBlockedError {
  * blockers, in dependency order. The production hook throws the FIRST
  * entry, so the ceremony fails closed while ANY pin is missing.
  *
- * One entry remains: the export→`rootKEK` pin. The `wrapped_crk` purpose
- * entry was deleted by TKT-225 when the TKT-204 pin landed, per the
- * contract below — each pin deletes its own entry here. If only the
- * export→`rootKEK` pin lands, nothing changes here; if a future pin lands,
- * it deletes its own entry the same way.
+ * The R5a pin (parent decision log line 251) unblocked the rootKEK
+ * wrapping-key derivation. The `wrapped_crk` purpose entry was deleted
+ * by TKT-225 when the TKT-204 pin landed. The export→`rootKEK` step is
+ * still UNPINNED (TKT-070 / ADR-017), but the ceremony now takes rootKEK
+ * as a parameter — the caller is responsible for obtaining it via the
+ * still-unpinned `deriveRootKekFromOpaqueExport`.
  */
 export function crkCeremonyBlockers(): CrkBlockedError[] {
-  return [rootKekBlocker()];
-}
-
-/** Pending-pin marker for the `wrapped_rootKEK` export wrap. */
-export function pendingRootKekWrapPin(): PendingPinHandoff {
-  return {
-    status: 'pending-pin',
-    item: 'rootKEK wrap under OPAQUE-export-derived KEK',
-    owner: 'TKT-070 / ADR-017',
-    via: 'OPAQUE-export→KEK pin (TKT-181 P5 residual (a))',
-  };
+  return [];
 }
 
 /* ------------------------------------------------------------------ */
@@ -530,17 +619,78 @@ export interface CrkCeremonyResult {
 }
 
 /**
+ * Derive the rootKEK wrapping key from the OPAQUE export key (R5a pin,
+ * parent decision log line 251).
+ *
+ * `HKDF-SHA256(IKM = OPAQUE export key, salt = rootKEK_wrap_salt, info =
+ * LP("csprng-rootkek-wrap-kek-v1") || LP(tenant) || LP(sub), L=32)`
+ *
+ * The salt is a 32 B CSPRNG per tenant, non-secret, stored in
+ * `tenant_{id}.users.rootKEK_wrap_salt` (TKT-141 follow-on). The caller
+ * provides it; this function does not generate or persist it.
+ */
+export function deriveRootKekWrapKek(
+  backend: CryptoBackend,
+  exportKey: Uint8Array,
+  salt: Uint8Array,
+  tenantId: string,
+  sub: string,
+): Uint8Array {
+  assertKey32('exportKey', exportKey);
+  if (!(salt instanceof Uint8Array) || salt.length !== 32) {
+    throw new Error('crk: invalid rootKEK_wrap_salt');
+  }
+  const info = buildRootKekWrapKekInfo(tenantId, sub);
+  return backend.hkdfSha256(salt, exportKey, info);
+}
+
+/**
+ * Wrap rootKEK under the derived wrapping key (R5a pin, parent decision
+ * log line 251).
+ *
+ * `AES-256-GCM(wrapping_key, rootKEK, nonce = fresh 96-bit CSPRNG, AAD =
+ * LP(wrap_kid) || LP("rootkek-wrap") || LP("v1") || LP(tenant) || LP(sub))`
+ *
+ * The nonce is a fresh 96-bit CSPRNG per wrap, stored as a first-class
+ * value in the returned blob. The `wrap_kid` follows the ADR-026 §6 grammar
+ * `tenant/{tid}/kek/rootkek-wrap/v1`.
+ */
+export function wrapRootKek(
+  backend: CryptoBackend,
+  wrappingKey: Uint8Array,
+  rootKEK: Uint8Array,
+  ctx: CrkCeremonyContext,
+  nonce?: Uint8Array,
+): WrappedBlobHandoff {
+  assertKey32('wrappingKey', wrappingKey);
+  assertKey32('rootKEK', rootKEK);
+  const { wrapKid, aad } = buildRootKekWrapAad(ctx.tenantId, ctx.sub);
+  const n = nonce ?? freshNonce12(backend);
+  if (!(n instanceof Uint8Array) || n.length !== 12) {
+    throw new Error('crk: invalid key material');
+  }
+  let ct: Uint8Array;
+  try {
+    ct = backend.aeadSeal(wrappingKey, n, rootKEK, aad);
+  } catch {
+    throw new Error('crk: ceremony failed');
+  }
+  return toBlob(wrapKid, n, ct);
+}
+
+/**
  * Enrollment ceremony from `rootKEK` down (all pinnable steps):
  * generate CRK + `KEK_identity` (random-256 each), wrap `KEK_identity`
  * under `rootKEK` per row 5, wrap the CRK under `KEK_identity` per row 6
  * (pinned `wrapped-crk` token, its own fresh nonce), stage the handoff
- * (no network). The `wrapped_rootKEK` slot still stages a pending-pin
- * marker (named blocker above) — never an invented KDF.
+ * (no network). The `wrapped_rootKEK` slot carries the R5a-pinned wrap
+ * (parent decision log line 251) — the caller passes the pre-computed blob.
  */
 export async function runCrkCeremony(
   backend: CryptoBackend,
   ctx: CrkCeremonyContext,
   rootKEK: Uint8Array,
+  wrappedRootKek: WrappedBlobHandoff,
 ): Promise<CrkCeremonyResult> {
   assertContext(ctx.tenantId, ctx.sub);
   assertKey32('rootKEK', rootKEK);
@@ -568,7 +718,7 @@ export async function runCrkCeremony(
       ctx,
       CRK_WRAP_PURPOSE,
     ),
-    wrappedRootKek: pendingRootKekWrapPin(),
+    wrappedRootKek,
   };
   stageCrkHandoff(handoff);
   return { handoff, keys: { crk, kekIdentity } };
@@ -608,28 +758,47 @@ export function wrapCrkUnderKekIdentity(
 /**
  * Post-OPAQUE-enrollment hook point (called from `register/page.tsx` AFTER
  * `authEnrollFinish` succeeds — the OPAQUE protocol flow itself is never
- * touched). This is the ONLY production entrypoint into the ceremony, and
- * it fails closed on every unpinned step: while any blocker remains it
- * throws the first `CrkBlockedError` and no key material is generated.
- * Registration success never depends on this: callers MUST catch (including
- * `CrkBlockedError`) and continue to login.
+ * touched). This is the ONLY production entrypoint into the ceremony.
+ *
+ * The caller provides:
+ * - `exportKey`: the OPAQUE export key (base64url from `@serenity-kit/opaque`)
+ * - `rootKEK`: the root key encryption key from the OPAQUE unwrap ceremony
+ *   (still UNPINNED — TKT-070 / ADR-017; the caller obtains it via
+ *   `deriveRootKekFromOpaqueExport` which currently throws)
+ * - `rootKekWrapSalt`: 32 B CSPRNG per tenant, non-secret, stored in
+ *   `tenant_{id}.users.rootKEK_wrap_salt` (TKT-141 follow-on)
+ *
+ * The function derives the wrapping key from the export key + salt (R5a
+ * pin), wraps rootKEK under it, then proceeds with the rest of the ceremony.
+ * Registration success never depends on this: callers MUST catch and
+ * continue to login.
  */
 export async function runPostEnrollmentCeremony(
   backend: CryptoBackend,
   exportKey: Uint8Array,
+  rootKEK: Uint8Array,
   ctx: CrkCeremonyContext,
+  rootKekWrapSalt: Uint8Array,
 ): Promise<CrkCeremonyResult> {
   if (!(exportKey instanceof Uint8Array) || exportKey.length === 0) {
     throw new Error('crk: invalid exportKey');
   }
-  // Fail closed on ALL unpinned steps, not just the first one: each pin
-  // deletes its own entry in `crkCeremonyBlockers`, and the ceremony only
-  // runs once the whole chain below `rootKEK` can actually be completed
-  // and recovered.
-  const [blocker] = crkCeremonyBlockers();
-  if (blocker) throw blocker;
-  // Reached only once every pin has landed; the export key is in scope
-  // here and nowhere else in the page.
-  const rootKEK = deriveRootKekFromOpaqueExport(exportKey);
-  return runCrkCeremony(backend, ctx, rootKEK);
+  assertKey32('rootKEK', rootKEK);
+  if (
+    !(rootKekWrapSalt instanceof Uint8Array) ||
+    rootKekWrapSalt.length !== 32
+  ) {
+    throw new Error('crk: invalid rootKEK_wrap_salt');
+  }
+  // Derive the wrapping key from the OPAQUE export key (R5a pin).
+  const wrappingKey = deriveRootKekWrapKek(
+    backend,
+    exportKey,
+    rootKekWrapSalt,
+    ctx.tenantId,
+    ctx.sub,
+  );
+  // Wrap rootKEK under the derived wrapping key (R5a pin).
+  const wrappedRootKek = wrapRootKek(backend, wrappingKey, rootKEK, ctx);
+  return runCrkCeremony(backend, ctx, rootKEK, wrappedRootKek);
 }

@@ -1,292 +1,288 @@
 'use client';
-import styles from './register.module.css';
-import WorkspaceSwitcher from '../../../components/WorkspaceSwitcher';
+
+import { useState, useEffect, useCallback } from 'react';
+import { useRouter } from 'next/navigation';
+import { ShieldCheck, User, Lock } from 'lucide-react';
 import {
-  setTenantCookie,
-  clearTenantCookie,
-} from '../../../lib/cookie-isolation';
+  initOpaque,
+  startOpaqueRegistration,
+  finishOpaqueRegistration,
+  extractEnrollmentExportKey,
+} from '@/lib/opaque-client';
+import { authApi } from '@/lib/auth/api';
+import { loadCryptoBackend } from '@/lib/crk/wasm-crypto';
+import { base64ToBytes, runPostEnrollmentCeremony } from '@/lib/crk/ceremony';
+
+type CeremonyState = 'idle' | 'ready' | 'deferred';
 
 export default function AuthRegisterPage() {
+  const router = useRouter();
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [success, setSuccess] = useState(false);
+  const [opaqueReady, setOpaqueReady] = useState(false);
+  const [ceremony, setCeremony] = useState<CeremonyState>('idle');
+
+  useEffect(() => {
+    initOpaque()
+      .then(() => setOpaqueReady(true))
+      .catch(() => {
+        // OPAQUE init failure is non-fatal; the register button stays disabled.
+      });
+  }, []);
+
+  const handleRegister = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      setError('');
+      setSuccess(false);
+      setCeremony('idle');
+      setLoading(true);
+
+      try {
+        if (!opaqueReady) {
+          throw new Error('Authentication module is still loading.');
+        }
+        if (!email.trim() || !password.trim() || !fullName.trim()) {
+          throw new Error('All fields are required.');
+        }
+
+        const { clientRegistrationState, registrationRequest } =
+          startOpaqueRegistration(password);
+
+        const startResult = await authApi.authEnrollStart(
+          email.trim(),
+          registrationRequest,
+        );
+
+        console.log(startResult);
+
+        const finishResult = finishOpaqueRegistration(
+          clientRegistrationState,
+          startResult.registration_response,
+          password,
+        );
+        if (!finishResult) {
+          throw new Error('Failed to complete registration.');
+        }
+
+        await authApi.authEnrollFinish(
+          email.trim(),
+          finishResult.registrationRecord,
+        );
+
+        // TKT-125 Phase 1: post-enrollment CRK ceremony hook (client-only).
+        // Runs AFTER OPAQUE enrollment succeeds; the protocol flow above is
+        // untouched. Registration success never depends on it: the tenant
+        // context comes from TKT-141 and the export→rootKEK step awaits the
+        // TKT-070/ADR-017 pin, so any failure degrades to `deferred` and the
+        // user still proceeds to login. No fetch is wired (no endpoint).
+        try {
+          const exportKeyB64 = extractEnrollmentExportKey(finishResult);
+          const backend = await loadCryptoBackend();
+          // OPAQUE payloads are base64 (standard or URL-safe alphabet).
+          const exportKey = base64ToBytes(
+            exportKeyB64.replace(/-/g, '+').replace(/_/g, '/'),
+          );
+          // Tenant context is server-assigned (TKT-141 substrate missing):
+          // empty values route to the deferred path via context validation.
+          // rootKEK derivation is still UNPINNED (TKT-070 / ADR-017), so
+          // the caller passes a placeholder; the ceremony will throw and
+          // the catch below defers to login.
+          await runPostEnrollmentCeremony(
+            backend,
+            exportKey,
+            new Uint8Array(32),
+            { tenantId: '', sub: '' },
+            new Uint8Array(32),
+          );
+          setCeremony('ready');
+        } catch {
+          setCeremony('deferred');
+        }
+
+        setSuccess(true);
+        router.replace('/auth/login');
+      } catch (err) {
+        console.error('error:', err);
+        setError(
+          'Registration failed. Please try again or contact support if the problem persists.',
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [email, password, fullName, opaqueReady, router],
+  );
+
   return (
-    <div className={styles.container} role="main">
-      <div style={{ position: 'absolute', top: 20, right: 20 }}>
-        <WorkspaceSwitcher />
-      </div>
-      <div className={styles.card}>
-        <div className={styles.header}>
-          <h1>Create Account</h1>
-          <p>Join the platform</p>
-        </div>
-        <div className={styles.formBody}>
-          <div
-            className={styles.oauthButtons}
-            role="group"
-            aria-label="Sign up with OAuth"
-          >
-            <button
-              className={styles.btnOauth}
-              aria-label="Continue with Google"
-              type="button"
-            >
-              <svg
-                viewBox="0 0 24 24"
-                fill="currentColor"
-                aria-hidden="true"
-                width="18"
-                height="18"
-              >
-                <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
-                <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
-                <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" />
-                <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
-              </svg>
-              Continue with Google
-            </button>
-            <button
-              className={styles.btnOauth}
-              aria-label="Continue with GitHub"
-              type="button"
-            >
-              <svg
-                viewBox="0 0 24 24"
-                fill="currentColor"
-                aria-hidden="true"
-                width="18"
-                height="18"
-              >
-                <path d="M12 2C6.477 2 2 6.477 2 12c0 4.42 2.865 8.166 6.839 9.489.5.092.682-.217.682-.482 0-.237-.008-.866-.013-1.7-2.782.604-3.369-1.34-3.369-1.34-.454-1.156-1.11-1.464-1.11-1.464-.908-.62.069-.608.069-.608 1.003.07 1.531 1.03 1.531 1.03.892 1.529 2.341 1.087 2.91.831.092-.646.35-1.086.636-1.336-2.22-.253-4.555-1.11-4.555-4.943 0-1.091.39-1.984 1.029-2.683-.103-.253-.446-1.27.098-2.647 0 0 .84-.269 2.75 1.025A9.578 9.578 0 0112 6.836c.85.004 1.705.114 2.504.336 1.909-1.294 2.747-1.025 2.747-1.025.546 1.377.203 2.394.1 2.647.64.699 1.028 1.592 1.028 2.683 0 3.842-2.339 4.687-4.566 4.935.359.309.678.919.678 1.852 0 1.336-.012 2.415-.012 2.743 0 .267.18.578.688.48C19.138 20.163 22 16.418 22 12c0-5.523-4.477-10-10-10z" />
-              </svg>
-              Continue with GitHub
-            </button>
+    <main className="min-h-screen bg-gradient-to-br from-violet-50 via-slate-50 to-violet-100 dark:from-violet-950 dark:via-slate-950 dark:to-violet-950 flex items-center justify-center px-4 py-12 sm:px-6 lg:px-8">
+      <div className="w-full max-w-md bg-white/80 dark:bg-slate-900/90 backdrop-blur-xl rounded-3xl shadow-2xl shadow-violet-900/10 dark:shadow-slate-950/20 border border-white/20 dark:border-slate-800/60 p-8 sm:p-10 relative overflow-hidden">
+        <div className="absolute -top-20 -right-20 w-48 h-48 rounded-full bg-gradient-to-br from-[#667eea]/20 to-[#764ba2]/10 dark:from-violet-400/20 dark:to-violet-600/10 blur-3xl pointer-events-none" />
+
+        <div className="relative z-10">
+          <div className="text-center mb-8">
+            <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-gradient-to-br from-[#667eea] to-[#764ba2] shadow-lg shadow-[#667eea]/20 mb-6">
+              <ShieldCheck className="w-8 h-8 text-white" />
+            </div>
+            <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 dark:text-slate-100 mb-2">
+              Create Account
+            </h1>
+            <p className="text-slate-500 dark:text-slate-400 text-base">
+              Join the platform with privacy-first authentication
+            </p>
           </div>
-          <div
-            className={styles.oauthDivider}
-            role="separator"
-            aria-hidden="true"
-          >
-            <span>or</span>
-          </div>
-          <form
-            aria-label="Registration form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              // Stub/demo auth flow: set isolated cookie to demonstrate
-              // cookie isolation (no backend fetch — deferred to Phase 3).
-              setTenantCookie('csprng_auth_token', 'mock-register-stub', {
-                maxAge: 3600,
-                secure: true,
-                sameSite: 'Lax',
-                domain: 'slug.brand.com',
-              });
-              // Show protocol flow state locally (stub — no backend fetch)
-              alert(
-                'Stub auth: cookie set (Domain=slug.brand.com). Registration deferred to Phase 3 gateway wiring.',
-              );
-            }}
-          >
-            <div className={styles.formGroup}>
-              <label htmlFor="fullName">Full name</label>
-              <input
-                type="text"
-                id="fullName"
-                name="fullName"
-                placeholder="Alex Rivera"
-                aria-required="true"
-              />
+
+          {error && (
+            <div
+              className="mb-6 rounded-xl bg-rose-50/80 border border-rose-200/60 px-4 py-3 text-sm text-rose-600 flex items-start gap-3"
+              role="alert"
+              aria-live="polite"
+            >
+              <Lock className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{error}</span>
             </div>
-            <div className={styles.formGroup}>
-              <label htmlFor="email">Email</label>
-              <input
-                type="email"
-                id="email"
-                name="email"
-                placeholder="alex@example.com"
-                autoComplete="email"
-                aria-required="true"
-              />
+          )}
+
+          {success && (
+            <div
+              className="mb-6 rounded-xl bg-emerald-50/80 border border-emerald-200/60 px-4 py-3 text-sm text-emerald-700 flex items-start gap-3"
+              role="status"
+              aria-live="polite"
+            >
+              <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>Registration successful! Redirecting to login…</span>
             </div>
-            <div className={styles.formGroup}>
-              <label htmlFor="password">Password</label>
-              <input
-                type="password"
-                id="password"
-                name="password"
-                placeholder="Create a password"
-                autoComplete="new-password"
-                aria-required="true"
-              />
+          )}
+
+          {ceremony === 'deferred' && (
+            <div
+              className="mb-6 rounded-xl bg-amber-50/80 border border-amber-200/60 px-4 py-3 text-sm text-amber-700 flex items-start gap-3"
+              role="status"
+              aria-live="polite"
+            >
+              <Lock className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                Account created. Secure key setup is deferred and will complete
+                in a later step — you can sign in normally.
+              </span>
             </div>
-            <div className={styles.formGroup}>
-              <label className={styles.checkboxGroup} htmlFor="terms">
-                <input type="checkbox" id="terms" name="terms" />
-                <span>I agree to the Terms of Service</span>
+          )}
+
+          <form onSubmit={handleRegister} className="space-y-4">
+            <div>
+              <label
+                htmlFor="fullName"
+                className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Full name
               </label>
+              <div className="relative">
+                <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-500" />
+                <input
+                  type="text"
+                  id="fullName"
+                  name="fullName"
+                  placeholder="Alex Rivera"
+                  autoComplete="name"
+                  aria-required="true"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  disabled={loading}
+                  className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#667eea]/20 dark:focus:ring-violet-500/30 focus:border-[#667eea] dark:focus:border-violet-400 transition-all text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                />
+              </div>
             </div>
+
+            <div>
+              <label
+                htmlFor="email"
+                className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Email
+              </label>
+              <div className="relative">
+                <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-500" />
+                <input
+                  type="email"
+                  id="email"
+                  name="email"
+                  placeholder="alex@example.com"
+                  autoComplete="email"
+                  aria-required="true"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  disabled={loading}
+                  className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#667eea]/20 dark:focus:ring-violet-500/30 focus:border-[#667eea] dark:focus:border-violet-400 transition-all text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="password"
+                className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Password
+              </label>
+              <div className="relative">
+                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-500" />
+                <input
+                  type="password"
+                  id="password"
+                  name="password"
+                  placeholder="Create a password"
+                  autoComplete="new-password"
+                  aria-required="true"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  disabled={loading}
+                  className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#667eea]/20 dark:focus:ring-violet-500/30 focus:border-[#667eea] dark:focus:border-violet-400 transition-all text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                />
+              </div>
+            </div>
+
+            <label className="flex items-start gap-2 text-slate-600 dark:text-slate-400 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                id="terms"
+                name="terms"
+                className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-[#667eea] focus:ring-[#667eea]/20 accent-violet-600 mt-0.5"
+              />
+              <span className="text-sm">I agree to the Terms of Service</span>
+            </label>
+
             <button
               type="submit"
-              className={`${styles.btn} ${styles.btnPrimary}`}
-              aria-label="Create account"
+              disabled={loading || !opaqueReady}
+              className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#667eea] to-[#764ba2] text-white font-semibold text-sm shadow-lg shadow-[#667eea]/20 hover:shadow-violet-600/30 hover:brightness-110 active:scale-[0.99] transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:brightness-100"
             >
-              Create Account
+              {loading ? 'Creating Account…' : 'Create Account'}
             </button>
           </form>
-          <div
-            aria-label="Cookie isolation demonstration"
-            style={{
-              marginTop: 20,
-              padding: 16,
-              border: '1px solid #e5e7eb',
-              borderRadius: 12,
-              background: '#fafafa',
-              fontSize: 12,
-            }}
-            role="region"
-          >
-            <strong style={{ color: '#667eea', fontSize: 13 }}>
-              Cookie Isolation Demo
-            </strong>
-            <p style={{ margin: '6px 0', color: '#666' }}>
-              Subdomain-isolated cookie demonstration (stub/mock only).
-            </p>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                onClick={() => {
-                  // Stub: set cookie with explicit subdomain isolation
-                  setTenantCookie('csprng_auth_token', 'mock-register-stub', {
-                    maxAge: 3600,
-                    secure: true,
-                    sameSite: 'Lax',
-                    domain: 'slug.brand.com',
-                  });
-                  alert('Mock cookie set with Domain=slug.brand.com');
-                }}
-                aria-label="Set isolated mock cookie on register"
-                style={{
-                  padding: '8px 12px',
-                  borderRadius: 6,
-                  border: '1px solid #667eea',
-                  background: '#fff',
-                  color: '#667eea',
-                  fontSize: 12,
-                  cursor: 'pointer',
-                  fontWeight: 500,
-                }}
-              >
-                Set Mock Cookie
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  // Stub: clear cookie with same isolated domain
-                  clearTenantCookie('csprng_auth_token', '/', 'slug.brand.com');
-                  alert('Mock cookie cleared (Domain=slug.brand.com)');
-                }}
-                aria-label="Clear isolated mock cookie on register"
-                style={{
-                  padding: '8px 12px',
-                  borderRadius: 6,
-                  border: '1px solid #ddd',
-                  background: '#fff',
-                  color: '#666',
-                  fontSize: 12,
-                  cursor: 'pointer',
-                  fontWeight: 500,
-                }}
-              >
-                Clear Mock Cookie
-              </button>
-            </div>
+
+          <div className="mt-6 text-center text-xs text-slate-400">
+            <span className="inline-flex items-center gap-1.5">
+              <Lock className="w-3 h-3" />
+              Your password never leaves your device — pure OPAQUE PAKE
+              authentication
+            </span>
           </div>
 
-          {/* WASM OPAQUE auth client stub — protocol demonstration only (TKT-070 Phase 4) */}
-          <div
-            aria-label="WASM OPAQUE protocol demonstration"
-            style={{
-              marginTop: 20,
-              padding: 16,
-              border: '1px solid #e5e7eb',
-              borderRadius: 12,
-              background: '#f8f6ff',
-              fontSize: 12,
-            }}
-            role="region"
-          >
-            <strong style={{ color: '#764ba2', fontSize: 13 }}>
-              WASM OPAQUE Auth Stub
-            </strong>
-            <p style={{ margin: '6px 0', color: '#555' }}>
-              Protocol flow demonstration — no backend fetch used.
-            </p>
-            <ol
-              style={{
-                paddingLeft: 16,
-                margin: '8px 0',
-                color: '#444',
-                lineHeight: 1.6,
-              }}
+          <div className="mt-6 pt-6 border-t border-slate-100 dark:border-slate-800 text-center text-sm text-slate-500 dark:text-slate-400">
+            <span>Already have an account? </span>
+            <a
+              href="/auth/login"
+              className="text-[#667eea] hover:text-[#5a3fa8] font-semibold hover:underline transition-colors"
             >
-              <li>
-                Client receives server public salt/params (stub — deferred to
-                Gateway).
-              </li>
-              <li>
-                Client computes proof locally via WASM (stub/mock — no real{' '}
-                <code>fetch</code> yet).
-              </li>
-              <li>
-                Proof sent to Gateway <code>/api/v1/auth/login</code> (stub —
-                placeholder comment only).
-              </li>
-              <li>Server verifies; JWT returned (stub — deferred).</li>
-            </ol>
-            <button
-              type="button"
-              onClick={() => {
-                const proofStub = {
-                  protocol: 'OPAQUE',
-                  stage: 'proof',
-                  payload: 'base64-enc-opaque-proof-stub',
-                  computedLocally: true,
-                };
-                alert(
-                  'WASM stub: proof computed locally. Would send: ' +
-                    JSON.stringify(proofStub),
-                );
-              }}
-              aria-label="Run WASM OPAQUE protocol stub"
-              style={{
-                marginTop: 8,
-                padding: '8px 12px',
-                borderRadius: 6,
-                border: '1px solid #764ba2',
-                background: '#fff',
-                color: '#764ba2',
-                fontSize: 12,
-                cursor: 'pointer',
-                fontWeight: 500,
-              }}
-            >
-              Run WASM Protocol Stub
-            </button>
-            <p
-              style={{
-                marginTop: 8,
-                fontSize: 10,
-                color: '#888',
-                fontStyle: 'italic',
-              }}
-            >
-              Note: WASM client connects to Gateway only (never Signal/Core
-              directly) per TKT-070.
-            </p>
-          </div>
-
-          <div className={styles.registerPrompt}>
-            Already have an account? <a href="/auth/login">Sign in</a>
+              Sign in
+            </a>
           </div>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

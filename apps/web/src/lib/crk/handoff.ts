@@ -88,11 +88,12 @@ export interface CrkEnrollmentHandoff {
    */
   wrappedCrk: WrappedBlobHandoff | PendingPinHandoff;
   /**
-   * `rootKEK` wrapped under the OPAQUE-export-derived KEK. The
-   * export→KEK step above `rootKEK` is unpinned (`verify`, owners
-   * TKT-070 / ADR-017), so this slot is pending until that pin lands.
+   * `rootKEK` wrapped under the OPAQUE-export-derived KEK (R5a pin, parent
+   * decision log line 251). The wrapping key is derived from the OPAQUE
+   * export key via HKDF-SHA256; the rootKEK itself is obtained from the
+   * OPAQUE unwrap ceremony (still UNPINNED — TKT-070 / ADR-017).
    */
-  wrappedRootKek: PendingPinHandoff;
+  wrappedRootKek: WrappedBlobHandoff;
 }
 
 /** Type guard: a produced blob (vs a pending-pin marker). */
