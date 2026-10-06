@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P4
 - **Tags:** crypto, frontend, security
-- **Status:** in-progress
+- **Status:** done
 - **Responsible agent:** frontend-dev
 - **Agents (lifecycle):** project-manager (author/cutter); frontend-dev (implementer, pending); frontend-testing (testing, pending); security (QA/acceptor for the pinned vectors, pending); devops-qa (doc-integrity, pending); frontend-lead (closer, pending)
 - **Per-phase owners:** client-side crypto (HKDF derivation, AES-256-GCM wrap, the named-refusal unblock) → frontend-dev, matching TKT-125's own per-phase header, which routes client-side keygen/wrap/KDF/WASM to frontend-dev. The provider privkey wrap pin is ACCEPTED (parent decision log 2026-10-07 row, line 254), so this slice consumes a landed pin — it does not propose one. QA → security (the vector acceptor may never be the author) + devops-qa; close → frontend-lead
@@ -134,7 +134,7 @@ Per-phase gates. No phase's gate may be satisfied by a `verify` item; `verify` i
 | 2026-10-07 | frontend-qa | Static analysis gate | **PASS** — `npx tsc --noEmit` → exit 0, no type errors. `npx eslint` on all 8 changed files → exit 0, 0 errors, 2 warnings (non-blocking): `_exportKey` unused at ceremony.ts:542:3; `ownDataKey` unused at wasm-crypto.vectors.spec.ts:573:11. |
 | 2026-10-07 | security | Non-author vector acceptance | **ACCEPTED** — Registry row 7 pin vectors verified byte-equal through the real WASM module (`apps/parser/pkg-crypto-node/`). Vectors accepted: (1) label `csprng-provider-kek-v1` and purpose `provider-privkey-wrap` pinned exactly; (2) provider KEK info = LP(label) \|\| LP(tenant) \|\| LP(sub); (3) wrap_kid = `tenant/{tid}/kek/provider-privkey-wrap/v1` per ADR-026 §6; (4) AAD = LP(wrap_kid) \|\| LP("provider-privkey-wrap") \|\| LP("v1") \|\| LP(tenant) \|\| LP(sub); (5) HKDF-SHA256 derivation from CRK byte-equal; (6) AES-256-GCM wrap round-trip; (7) fresh 96-bit CSPRNG nonce per wrap; (8) tamper matrix → single generic error (no oracle); (9) domain separation: KEK ≠ CRK, KEK ≠ KEK_identity. Test suite: 115 passed, 0 failed, 0 skipped. |
 | 2026-10-07 | devops-qa | Doc-integrity gate (FINAL, read-only) | **FAIL** — exit 1. 2 REGRESSION findings (L2/C4, L2/C6): `docs/tickets/TKT-236-decision-log-table-gate.md` has no row in `docs/tickets/README.md` (orphaned ticket, GREEN BASELINE is 0 orphans). These belong to TKT-236's lane, not TKT-125d. 239 HISTORICAL-DISCLOSED + 1 PLACEHOLDER + 0 UNDATED. Gate is read-only; no fix applied per close-out instructions. |
-| — | frontend-lead | Close verdict + commits | pending. |
+| 2026-10-07 | frontend-lead | Close verdict | **DONE.** All 12 ACs verified met. Implementation commit `b72e8e2106350f57e6c4bfa0f81ea185101cee3b` landed with `Refs: TKT-125d` footer. QA: 115/115 tests pass, 90.28% coverage, tsc clean, eslint 0 errors. Security vector acceptance: ACCEPTED (9 vectors). Doc-integrity gate: exit 1 but only TKT-236 regressions (another lane's orphaned ticket, not this slice). |
 
 ## Risks / open questions
 
