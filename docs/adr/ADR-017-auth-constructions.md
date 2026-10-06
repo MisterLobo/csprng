@@ -121,3 +121,9 @@ Gate note: this ADR is `accepted` (2026-09-12). The OPEN items above carry named
 - `docs/tickets/TKT-009-auth-design.md` (secreview advisories A1–A7)
 - `docs/tickets/TKT-070-OPAUTH-full-layer.md` (Repair R1–R5, Day-one ACs)
 - ADR-001 (L2 KEK/DEK, Transit, HSM-vs-SoftHSM deferral)
+
+## Decision log
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-10-07 | Cut 6 evidence-artefact tickets for ADR-017 OPEN items (§0/§1, §3, §4, §5, §6, §7) | ADR-017 was accepted 2026-09-12 with OPEN items carrying named evidence artefacts and a 2026-10-12 review expiry. TKT-237 already covers §2 (Argon2id benchmark). The remaining six OPEN items each name specific evidence artefacts that must be produced before the review expiry. Cutting one ticket per artefact set gives each evidence producer a scoped, independently landable unit with its own ACs and gate. | (1) One combined "produce all evidence" ticket — rejected: violates the one-ticket-one-lane-one-close-bar rule; six different DRIs and acceptors cannot share a single lifecycle. (2) Deferring ticket cuts until after the review — rejected: the review expiry is the deadline for evidence, and evidence production needs lead time. (3) Cutting tickets without ACs — rejected: the ticket-first rule requires detailed tickets with runnable ACs. |
