@@ -104,7 +104,7 @@ The responsible agent must record every material decision here WITH its reasonin
 - [x] A provider long-term X25519 keypair is generated client-side through the WASM module, and the public key is DERIVED from the held private key by that module rather than computed elsewhere. Pass bar: a test generates a keypair via `CryptoBackend`, derives the pubkey via `crypto_x25519_public_from_private`, and asserts the returned 32 B equals the module's own derivation byte-for-byte; the implementation contains no TypeScript-side curve arithmetic.
 - [x] X25519 is byte-equal to the RFC 7748 §6.1 vectors, in BOTH directions, through the real WASM module. Pass bar: the RFC 7748 §6.1 vectors reproduce byte-equal through `apps/parser/pkg-crypto-node/` (not a TS reimplementation), and `crypto_x25519_agree(eph_priv, provider_pub)` equals `crypto_x25519_agree(provider_priv, eph_pub)`; the run asserts both directions, and `## Verification` pastes the output.
 - [x] A per-booking ephemeral consumer X25519 keypair is generated fresh per booking. Pass bar: two bookings generate distinct `ephemeral_consumer_pubkey` values across N runs, and no value is reused; the assertion is on distinctness, not merely on "a key was produced".
-- [ ] Non-contributory peer publics are rejected. Pass bar: `crypto_x25519_agree` with an all-zero peer public returns an error rather than a shared secret, asserted through the WASM boundary (`apps/parser/src/crypto.rs:125` `was_contributory()` check, with the module's own test at `:467` still passing). **UN-TICKED 2026-10-06 by the fix pass — first half GREEN, second half not run here:** the booking-leg half IS green (two executed cases — the raw module returns an error with no hex leak, and `deriveBookingKeyConsumerSide` collapses it to `booking: agreement failed`). The bar's other requirement — the module's own `cargo test` at `crypto.rs:467` still passing — was NOT run: `apps/parser` is another live lane's dirty tree (`Cargo.toml` feature flip + ~84 lines of uncommitted `crypto.rs`), and this slice does not touch or build in it. Needs the parser lane's own `cargo test -p parser --no-default-features --features crypto`.
+- [x] Non-contributory peer publics are rejected. Pass bar: `crypto_x25519_agree` with an all-zero peer public returns an error rather than a shared secret, asserted through the WASM boundary (`apps/parser/src/crypto.rs:125` `was_contributory()` check, with the module's own test at `:467` still passing). **UN-TICKED 2026-10-06 by the fix pass — first half GREEN, second half not run here:** the booking-leg half IS green (two executed cases — the raw module returns an error with no hex leak, and `deriveBookingKeyConsumerSide` collapses it to `booking: agreement failed`). The bar's other requirement — the module's own `cargo test` at `crypto.rs:467` still passing — was NOT run: `apps/parser` is another live lane's dirty tree (`Cargo.toml` feature flip + ~84 lines of uncommitted `crypto.rs`), and this slice does not touch or build in it. Needs the parser lane's own `cargo test -p parser --no-default-features --features crypto`. **TICKED 2026-10-06 by frontend-testing — BOTH halves now green, the second half from a PRISTINE-HEAD run.** The un-ticked note above is retained as the disclosed history of the half that had not run; it is not rewritten. First half re-run and confirmed by execution (`bunx jest src/lib/crk/booking-leg.spec.ts -t 'non-contributory'`: `Tests: 39 skipped, 2 passed, 41 total` — the 39 are the `-t` name filter, NOT artifact skips; the unfiltered scoped run is `85 passed, 85 total` with 0 skipped). Second half run in a **detached git worktree at `f690cc1b`**, not in the shared tree, so it is evidence about HEAD and not about another lane's 84 uncommitted `crypto.rs` lines: `cargo test -p parser --no-default-features --features crypto` → `running 8 tests`, `test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`, including `test crypto::tests::x25519_identity_peer_rejected ... ok`. `apps/parser` is byte-identical between `f690cc1b` and `HEAD` (`git diff --stat f690cc1b HEAD -- apps/parser/` is empty), so the worktree's `crypto.rs` was `HEAD`'s file. **Recorded defect (citation, not behaviour): the bar above cites `crypto.rs:125` and `:467`, which resolve in the WORKING TREE (125 / 467) but NOT at HEAD — at `f690cc1b` the `was_contributory()` call is `:128` and `fn x25519_identity_peer_rejected` is `:417`** (working tree 471 lines vs 421 at HEAD, because the other lane's uncommitted diff sits between them). The property and the test both exist and PASS at HEAD; only the line numbers drift, and only while that uncommitted diff is applied. Not corrected here — rewording AC prose is outside this lane's slice; flagged to the parser lane that owns the uncommitted diff.
 
 **Key derivation:**
 
@@ -129,10 +129,10 @@ The responsible agent must record every material decision here WITH its reasonin
 **Build and gates:**
 
 - [x] The scoped suite is green through the real WASM module. Pass bar: `npx nx run @csprng/web:test --testPathPatterns=src/lib/crk` exits 0, and the run is NOT skipped for want of the artifact — the artifacts live in `apps/parser/pkg-crypto-node/`, and a skipped suite is reported as a failure, not a pass.
-- [ ] TypeScript and lint are clean. Pass bar: `npx tsc --noEmit` exits 0 with no output; eslint exits 0 for the touched files. **UN-TICKED 2026-10-06 by the fix pass:** eslint is green (`ESLINT_EXIT=0`), but `tsc --noEmit` was DENIED by the operator permission layer and was not retried. The prior tick was earned against the PRE-FIX code, and jest transpiles via SWC without type-checking, so the 85/85 run is not evidence of type-correctness. Needs an operator grant or a run by frontend-testing. Pass bar: `npx tsc --noEmit` exits 0 with no output; eslint exits 0 for the touched files.
+- [x] TypeScript and lint are clean. Pass bar: `npx tsc --noEmit` exits 0 with no output; eslint exits 0 for the touched files. **UN-TICKED 2026-10-06 by the fix pass:** eslint is green (`ESLINT_EXIT=0`), but `tsc --noEmit` was DENIED by the operator permission layer and was not retried. The prior tick was earned against the PRE-FIX code, and jest transpiles via SWC without type-checking, so the 85/85 run is not evidence of type-correctness. Needs an operator grant or a run by frontend-testing. Pass bar: `npx tsc --noEmit` exits 0 with no output; eslint exits 0 for the touched files. **TICKED 2026-10-06 by frontend-testing — the AC that was denied twice is now EARNED by an executed run against the FIXED code.** `cd apps/web && npx tsc --noEmit` → `TSC_EXIT=0`, and `cd apps/web && npx eslint src/lib/crk/booking-leg.ts src/lib/crk/booking-leg.spec.ts` → `ESLINT_EXIT=0`. The un-ticked note above is retained as disclosed history, not rewritten. **Attribution question resolved MOOT, in the slice's favour:** `tsc` exited 0 with **zero diagnostics tree-wide**, so there were no foreign-file errors to attribute at all — none from the four other lanes' dirty `apps/web` paths (`next-env.d.ts`, `src/app/auth/register/page.tsx`, `src/app/layout.tsx`, `src/lib/auth/api.ts`) and none from `src/lib/crk/`. Two disclosures, neither a blocker: (1) the single line of output is `npm warn Unknown project config "package-manager"`, emitted by **npm** from the untracked `.npmrc` (another lane's file), NOT a `tsc` diagnostic; (2) **`booking-leg.spec.ts` is not in the `tsc` program at all** — `apps/web/tsconfig.json` `exclude` lists `src/**/*.spec.ts`, confirmed by `npx tsc --noEmit --listFiles | grep src/lib/crk` returning 5 files (`wasm-crypto.ts`, `handoff.ts`, `ceremony.ts`, `booking-leg.ts`, `crypto-wasm.d.ts`) and **not** `booking-leg.spec.ts`. So `tsc` type-checks `booking-leg.ts` and leaves the spec to eslint plus the executed jest run. The literal bar is met; the spec is type-checked by no tool in this repo's current config. Cosmetic only, not corrected here: the sentence "Pass bar: …" is now duplicated within this one item.
 - [x] No fallback path was introduced. Pass bar: no JS/XOR/etc. implementation of X25519, HKDF, or GCM exists in `apps/web` — every crypto call goes through the `CryptoBackend` interface — and `git show --stat HEAD` names no new crypto implementation file outside the WASM boundary.
 - [ ] The pinned vectors have a non-author acceptor. Pass bar: security (or another non-author) records a dated verdict in `## Audit` naming each vector it accepted; the author is never the acceptor.
-- [ ] No drift outside this ticket's files. Pass bar: `git show --stat HEAD` names only files under `apps/web/src/lib/` (the booking-leg crypto module and its specs), the WASM artifact directory if rebuilt, and this ticket.
+- [x] No drift outside this ticket's files. Pass bar: `git show --stat HEAD` names only files under `apps/web/src/lib/` (the booking-leg crypto module and its specs), the WASM artifact directory if rebuilt, and this ticket. **TICKED 2026-10-06 by frontend-testing — bar holds on BOTH commits, and nothing beyond the allowed set appears.** `git show --stat f690cc1b` → 3 files: `apps/web/src/lib/crk/booking-leg.spec.ts` (+177), `apps/web/src/lib/crk/booking-leg.ts` (+136), `docs/tickets/TKT-125b-l1-booking-dhke-crypto.md` (+166); `3 files changed, 439 insertions(+), 40 deletions(-)`. `git show --stat cd7690c6` → the same 3 files (`+875`, `+729`, `+284`); `3 files changed, 1888 insertions(+)`. Both are pure additions/edits inside `apps/web/src/lib/`, the ticket, and nothing else: **the WASM artifact directory was NOT rebuilt by either commit** (no `apps/parser/pkg-crypto-node/` path in either stat, so the "if rebuilt" allowance was not even used), and neither commit touches `apps/parser`, `apps/core`, `apps/gateway`, or any `docs/` file other than this ticket. The four other lanes' dirty `apps/web` paths and the dirty `apps/parser` paths were confirmed still present and unmodified by this lane, and the slice's own three paths are clean in the working tree (`git status --porcelain -- apps/web/src/lib/crk/ docs/tickets/TKT-125b-*.md` is empty), so the measured commits are also the working-tree state.
 
 ## Verification
 
@@ -396,6 +396,154 @@ Left unticked by DESIGN, not by omission: **"The pinned vectors have a non-autho
 - Ran the doc-integrity gate before cutting: `node scripts/gate-doc-integrity.mjs` → exit 0, `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=235 PLACEHOLDER=1 UNDATED=0`.
 - **Disclosed finding from this file, not fixed:** the post-cut gate reports `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=237` (up from 235) at exit 0. Both new findings are class `L6/C11c` on this file and its sibling `TKT-125a`: "pre-200 ticket carries `- **Priority:** P4`, which README.md's Grandfathering rule says it MUST NOT have — REPORTED, NEVER FIXED". **Not a regression, and not normalised:** the class is `report-only` by the gate's own design and never blocks. The cause is structural — a lettered child of a pre-200 parent inherits a numeric NNN, so the gate reads `125b` as pre-200 while the 2026-10-03 priority directive requires a `Priority:` line on every ticket cut from that date forward. **The identical finding already stands on `TKT-103a`/`b`/`c`, `TKT-174a`/`b`/`c`, and `TKT-188a`/`b`/`c`/`d`**, so these two slices follow existing precedent. Resolving it needs a corpus ruling on whether lettered children inherit the parent's grandfathering — the user's or PM lane's call, not a cutting lane's, and certainly not resolved by dropping a required header field.
 
+### TESTING PASS: frontend-testing, 2026-10-06 — the scoped suite re-run independently, `tsc --noEmit` run, and the parser test proven at HEAD
+
+The fix pass's `85/85` was recorded, not re-run by a second party. This section is that second party's independent run, plus the two gates the fix pass could not take. Nothing above is edited; this is appended. Three ACs moved from unticked to ticked on the strength of the outputs below (`:107`, `:132`, `:135`), and `:134` is deliberately left for `security`.
+
+**1. Scoped suite — GREEN, independently re-run, NOT skipped.**
+
+```
+$ cd apps/web && bunx jest src/lib/crk
+
+Test Suites: 3 passed, 3 total
+Tests:       85 passed, 85 total
+Snapshots:   0 total
+Time:        0.881 s, estimated 1 s
+Ran all test suites matching src/lib/crk.
+JEST_EXIT=0
+```
+
+The recorded `85 passed / 3 suites` reproduces exactly. **A skipped suite is reported here as a failure and there is none**: `3 passed, 3 total` with 0 pending, and the run loads the real crypto-only build from `apps/parser/pkg-crypto-node/`. (A separate `-t 'non-contributory'` focused run reports `39 skipped`, but those are the jest **name filter** excluding 39 unrelated tests, not artifact skips — the unfiltered authoritative run above is `85 passed, 85 total`, 0 skipped.)
+
+**2. `tsc --noEmit` — the AC denied twice, now run, exit 0.**
+
+```
+$ cd apps/web && npx tsc --noEmit ; echo "TSC_EXIT=$?"
+TSC_EXIT=0
+npm warn Unknown project config "package-manager". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+```
+
+**Zero type errors.** The one output line is an **npm** config warning read out of the untracked `.npmrc` (another lane's file), not a `tsc` diagnostic. The attribution problem anticipated for this run did not arise: `tsc` exits 0 for the **whole** program, so there is no foreign-file error to attribute, and nothing in the four other lanes' dirty `apps/web` paths surfaced. **`booking-leg.ts` is inside the program and is type-clean.**
+
+Two disclosures recorded rather than papered over:
+
+- **`booking-leg.spec.ts` is NOT type-checked by anything.** `apps/web/tsconfig.json` excludes it:
+
+```
+$ cd apps/web && npx tsc --noEmit --listFiles | grep 'src/lib/crk'
+/…/apps/web/src/lib/crk/wasm-crypto.ts
+/…/apps/web/src/lib/crk/handoff.ts
+/…/apps/web/src/lib/crk/ceremony.ts
+/…/apps/web/src/lib/crk/booking-leg.ts
+/…/apps/web/src/lib/crk/crypto-wasm.d.ts
+   → 5 files; booking-leg.spec.ts is ABSENT
+```
+
+`tsconfig.json` `exclude` lists `"src/**/*.spec.ts"`, so the spec reaches the run through eslint and through jest's SWC transpile — and **SWC does not type-check**. The AC's literal bar ("`tsc --noEmit` exits 0 with no output") is met, but the honest reading is narrower than "the slice is type-checked": the *implementation* is type-checked, the *spec* is not type-checked by any tool in this repo's current configuration. Recorded as a gap for the frontend lead; not fixed here (wiring a spec-including tsconfig is a config decision outside this lane's slice, and it would change the type-check surface for every other spec in `apps/web`).
+
+**3. eslint — GREEN.**
+
+```
+$ cd apps/web && npx eslint src/lib/crk/booking-leg.ts src/lib/crk/booking-leg.spec.ts ; echo "ESLINT_EXIT=$?"
+ESLINT_EXIT=0
+```
+
+No output other than the same npm warn: 0 errors, 0 warnings. This also covers `booking-leg.spec.ts`, the file `tsc` skips.
+
+**4. Non-contributory rejection (`:107`) — second half proven at HEAD, in a pristine worktree, NOT in the shared dirty tree.**
+
+`apps/parser` carries another live lane's uncommitted `Cargo.toml` feature flip and ~84 lines of `crypto.rs`, so a shared-tree run would be evidence about the working tree rather than about HEAD. A detached worktree was used instead and removed afterwards:
+
+```
+$ git worktree add /tmp/opencode/tkt125b-parser f690cc1b
+Preparing worktree (detached HEAD f690cc1b)
+HEAD is now at f690cc1b fix(crk): correct booking-leg length guards
+
+$ cd /tmp/opencode/tkt125b-parser/apps/parser && cargo test -p parser --no-default-features --features crypto
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 44.57s
+     Running unittests src/lib.rs (/tmp/opencode/tkt125b-parser/target/debug/deps/parser-c3bf84c3f0c72940)
+
+running 8 tests
+test crypto::tests::aead_round_trip ... ok
+test crypto::tests::aead_tamper_rejected_generically ... ok
+test crypto::tests::rfc5869_tc1_prefix32 ... ok
+test crypto::tests::hkdf_info_binds_purpose ... ok
+test crypto::tests::random_32_shape_and_freshness ... ok
+test crypto::tests::x25519_identity_peer_rejected ... ok
+test crypto::tests::x25519_round_trip_and_guards ... ok
+test crypto::tests::rfc7748_section6_1_vectors ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+**This is PRISTINE-HEAD evidence, not dirty-tree evidence**, and the claim is checkable rather than asserted: `git diff --stat f690cc1b HEAD -- apps/parser/` is **empty** and `git show HEAD:apps/parser/src/crypto.rs | diff -q - <worktree copy>` reports **IDENTICAL**, so the crate compiled and tested above is `HEAD`'s crate, byte-for-byte, with none of the other lane's uncommitted edits in it. `--no-default-features --features crypto` resolves against `HEAD`'s `Cargo.toml` (`default = ["parser"]`, `crypto = ["dep:ring", "dep:x25519-dalek"]`), i.e. the crypto feature exists at HEAD and the parser pipeline was compiled out. `crypto::tests::x25519_identity_peer_rejected ... ok` is the bar's named requirement, green.
+
+**Citation defect found (citation only, behaviour is green).** The AC's bar cites `crypto.rs:125` (the `was_contributory()` check) and `crypto.rs:467` (the test). Those numbers are **working-tree** numbers:
+
+```
+                       was_contributory()   fn x25519_identity_peer_rejected   file length
+HEAD (f690cc1b)                  :128                            :417              421
+WORKING TREE                     :125                            :467              471
+```
+
+The +3 / +50 offsets are the other lane's uncommitted `crypto.rs` diff sitting between HEAD and the tree. So `:125`/`:467` resolve only while that uncommitted diff is applied, and would misdirect a reader checking out the commit. **Not a functional defect** — the check is at `:128` and the test at `:417` at HEAD, and the test passes there. Not corrected in this lane (rewording AC prose is outside this lane's declared slice, which is additive rows and box ticks only); routed to the parser lane that owns the uncommitted diff, since the fix belongs with whoever owns those lines.
+
+The first half of the same bar was re-run rather than assumed:
+
+```
+$ cd apps/web && bunx jest src/lib/crk/booking-leg.spec.ts -t 'non-contributory' --verbose
+Test Suites: 1 passed, 1 total
+Tests:       39 skipped, 2 passed, 41 total
+```
+
+2 passed — the raw module returns an error carrying no hex leak, and `deriveBookingKeyConsumerSide` collapses it to exactly `booking: agreement failed`. Both halves green ⇒ `:107` ticked.
+
+**5. No drift (`:135`) — the bar holds on BOTH commits.**
+
+```
+$ git show --stat f690cc1b | tail -5
+ apps/web/src/lib/crk/booking-leg.spec.ts        | 177 ++++++++++++++++++++++--
+ apps/web/src/lib/crk/booking-leg.ts             | 136 +++++++++++++++---
+ docs/tickets/TKT-125b-l1-booking-dhke-crypto.md | 166 +++++++++++++++++++++--
+ 3 files changed, 439 insertions(+), 40 deletions(-)
+
+$ git show --stat cd7690c6 | tail -5
+ apps/web/src/lib/crk/booking-leg.spec.ts        | 875 ++++++++++++++++++++++++
+ apps/web/src/lib/crk/booking-leg.ts             | 729 ++++++++++++++++++++++
+ docs/tickets/TKT-125b-l1-booking-dhke-crypto.md | 284 ++++++++
+ 3 files changed, 1888 insertions(+)
+```
+
+Three files each, and nothing else. Reported beyond the bar, all negative: **the WASM artifact directory was NOT rebuilt by either commit** — `apps/parser/pkg-crypto-node/` appears in neither stat, so the "artifact directory if rebuilt" allowance was never used; neither commit touches `apps/parser`, `apps/core`, `apps/gateway`, or any `docs/` path other than this ticket; and `git status --porcelain -- apps/web/src/lib/crk/ docs/tickets/TKT-125b-*.md` is **empty**, so the committed state is also the current working-tree state for the slice's own files. `:135` ticked.
+
+**6. Doc-integrity gate (FINAL gate, read-only) — exit 0, and proven to write nothing.**
+
+```
+$ node scripts/gate-doc-integrity.mjs ; echo "GATE_EXIT=$?"
+TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=237  PLACEHOLDER=1  UNDATED=0
+VERDICT: PASS — no REGRESSION-class finding. Historical findings are reported only; nothing under docs/ was modified.
+GATE_EXIT=0
+```
+
+Matches the expected baseline exactly (`237` is the pre-existing `L6/C11c` lettered-child/priority finding disclosed at cut time — report-only, never blocking, **not normalised**). Run twice, because three other lanes were appending to `docs/sessions/2026-10-06.md` concurrently: both runs exit 0 with identical TOTALS, and no transient finding appeared. Read-only was proved rather than assumed — a recursive sha256 manifest over every `docs/**/*.md` was taken before and after the second run:
+
+```
+before  981c622af73441f5afb8aa2239d13104f7031dbabd7601734220a5e2b0edb48f  -
+after   981c622af73441f5afb8aa2239d13104f7031dbabd7601734220a5e2b0edb48f  -
+PROOF: gate wrote NOTHING under docs/ (identical digest)
+```
+
+### Per-AC outcome of this testing pass
+
+| AC | Subject | Outcome | Basis |
+| --- | ------- | ------- | ----- |
+| `:107` | Non-contributory peer publics rejected | **TICKED** | jest 2/2 focused cases + pristine-HEAD `cargo test` `8 passed; 0 failed` incl. `x25519_identity_peer_rejected` |
+| `:131` | Scoped suite green, not skipped | already `[x]`, **re-confirmed** | `3 passed, 3 total` / `85 passed, 85 total`, `JEST_EXIT=0`, 0 skipped |
+| `:132` | TypeScript and lint clean | **TICKED** | `TSC_EXIT=0` (zero diagnostics tree-wide), `ESLINT_EXIT=0`; spec excluded from `tsc` by tsconfig — disclosed |
+| `:133` | No fallback path introduced | already `[x]`, untouched | outside this lane's scope; the prior pass's grep evidence stands |
+| `:134` | Non-author vector acceptance | **LEFT UNTICKED — not this lane's** | `security` records its verdict; this lane authored no vectors and must never be its own acceptor |
+| `:135` | No drift outside this ticket's files | **TICKED** | `git show --stat` on both commits: 3 files each, all inside the allowed set |
+
 ## Audit
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -409,6 +557,12 @@ Left unticked by DESIGN, not by omission: **"The pinned vectors have a non-autho
 | 2026-10-06 | frontend-dev (run in-lane; devops-qa to re-confirm at close) | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | **exit 0** — `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=237 PLACEHOLDER=1 UNDATED=0`, `VERDICT: PASS`. 237 is the pre-existing `L6/C11c` lettered-child/priority finding disclosed at cut time; reported only, never blocking, not normalised |
 | 2026-10-06 | frontend-dev (fix pass) | **Scoped suite GREEN-run + length-guard defect fixed** | **85/85 passing** (`bunx jest src/lib/crk`: `Test Suites: 3 passed, 3 total` / `Tests: 85 passed, 85 total`) through the REAL WASM module — the suite the prior pass could not run. Fixed the root cause: one `assertKey32` hardcoding `!== 32` applied to three non-key values (a 12 B AEAD nonce ×2 — one of which contradicted the correct `!== 12` check on the very next line — and an AEAD ciphertext of length `plaintext + 16`), plus the check ORDER that let a malformed `dhSalt` surface as an agreement failure. **Found and disclosed beyond the reported symptom: the tamper matrix was passing VACUOUSLY** — all 7 cases died at the bad nonce guard, so zero reached the crypto boundary; all 7 now genuinely enter `ring::aead` and collapse to 1 distinct message. Evidence is a 3-mutation test, all caught (M3 — re-introducing the ORIGINAL defect — was *not* caught until a new `ciphertext_lt` length-sweep test was added, which is why that test exists). Two assertions that asserted mathematically FALSE claims were corrected, not weakened; no test deleted, skipped, or loosened. Ticked 12 ACs backed by the executed run; **UN-ticked the TS/lint AC** (eslint green; `tsc --noEmit` DENIED by the permission layer, not retried, and the prior tick was earned against pre-fix code) |
 | — | frontend-lead | Close verdict + commits | pending |
+| 2026-10-06 | frontend-testing | **Scoped suite, INDEPENDENT re-run: `cd apps/web && bunx jest src/lib/crk`** | **GREEN, not skipped** — `Test Suites: 3 passed, 3 total`, `Tests: 85 passed, 85 total`, `Snapshots: 0 total`, `JEST_EXIT=0`. The fix pass's recorded 85/85 **reproduces exactly** on a second-party run through the real `apps/parser/pkg-crypto-node/` build. A skipped suite is a failure by the AC's own rule and there is none: 3/3 suites, 0 pending. AC **`:131` left `[x]` and RE-CONFIRMED** (not re-ticked). The `39 skipped` visible in the focused `-t 'non-contributory'` run is the jest NAME FILTER excluding 39 unrelated tests, not an artifact skip — recorded so it can never be misread as one. Own ACs ticked this row: none. Output pasted in `## Verification` §1 |
+| 2026-10-06 | frontend-testing | **`tsc --noEmit` + eslint — the two gates the fix pass could not take** | **BOTH GREEN** — `cd apps/web && npx tsc --noEmit` → `TSC_EXIT=0` with **zero type diagnostics tree-wide**; `npx eslint src/lib/crk/booking-leg.ts src/lib/crk/booking-leg.spec.ts` → `ESLINT_EXIT=0`, 0 errors 0 warnings. The `tsc` command had been DENIED twice by the permission layer and the prior tick rested on a pre-fix run; it is now earned against the fixed code by execution. **The anticipated attribution problem did not arise** — an exit 0 over the whole program means there were NO foreign-file errors to attribute, including none from the four other lanes' dirty `apps/web` paths, so the "foreign dirt" branch was never reached. Disclosed, non-blocking: the single output line is an **npm** `package-manager` config warning from the untracked `.npmrc`, not a `tsc` diagnostic; and **`booking-leg.spec.ts` is not in the `tsc` program at all** — `tsconfig.json` `exclude` lists `src/**/*.spec.ts`, proven by `tsc --noEmit --listFiles \| grep src/lib/crk` returning 5 files without it — so the spec is covered by eslint + the executed jest run (SWC does not type-check) and by NO type-checker. **AC `:132` TICKED** on the literal bar, with the narrower honest reading recorded. Owning lane for the config gap: `frontend-lead` (a spec-inclusive tsconfig would change the type-check surface for every spec in `apps/web`, so it is a lead decision, not a testing-lane fix) |
+| 2026-10-06 | frontend-testing | **AC `:107` second half: `crypto.rs`'s own `cargo test`, run at HEAD in a DETACHED WORKTREE** | **GREEN — PRISTINE-HEAD evidence, NOT dirty-tree evidence.** `git worktree add /tmp/opencode/tkt125b-parser f690cc1b` then `cargo test -p parser --no-default-features --features crypto` → `running 8 tests`, `test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`, incl. `test crypto::tests::x25519_identity_peer_rejected ... ok`. Chose a worktree over the shared tree precisely because `apps/parser` is dirty with another lane's uncommitted work (`Cargo.toml` +84 lines of `crypto.rs`), which would have made the run evidence about the working tree rather than HEAD. Pristine-ness is checkable, not asserted: `git diff --stat f690cc1b HEAD -- apps/parser/` is EMPTY and the worktree's `crypto.rs` is IDENTICAL to `git show HEAD:apps/parser/src/crypto.rs`. First half of the bar re-run and confirmed rather than assumed: 2/2 focused cases pass (no hex leak; collapses to `booking: agreement failed`). Worktree removed. **AC `:107` TICKED.** **One defect found and recorded, NOT fixed (citation only, behaviour green):** the AC's bar cites `crypto.rs:125` and `:467`, which are **working-tree** line numbers — at `f690cc1b`/HEAD they are `:128` and `:417` (421 lines at HEAD vs 471 in the tree; the other lane's uncommitted diff sits between them). The property and the test both exist and pass at HEAD. **Owning lane: the parser lane owning that uncommitted `crypto.rs` diff** — the correction belongs with whoever owns those lines, and AC-prose rewording is outside this lane's additive-rows-and-box-ticks slice |
+| 2026-10-06 | frontend-testing | **AC `:135` no-drift: `git show --stat f690cc1b` and `git show --stat cd7690c6`** | **BAR HOLDS on both commits.** `f690cc1b` → 3 files (`booking-leg.spec.ts` +177, `booking-leg.ts` +136, this ticket +166; `3 files changed, 439 insertions(+), 40 deletions(-)`); `cd7690c6` → the same 3 files (+875, +729, +284; `3 files changed, 1888 insertions(+)`). Nothing outside the allowed set on either. Reported beyond the bar, all negative: the **WASM artifact directory was NOT rebuilt by either commit** (`apps/parser/pkg-crypto-node/` in neither stat, so the "if rebuilt" allowance was never used), neither commit touches `apps/parser`/`apps/core`/`apps/gateway` or any `docs/` path but this ticket, and `git status --porcelain -- apps/web/src/lib/crk/ docs/tickets/TKT-125b-*.md` is EMPTY so committed state == working-tree state for the slice's own files. **AC `:135` TICKED** |
+| 2026-10-06 | frontend-testing | **Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs`** | **exit 0** — `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=237 PLACEHOLDER=1 UNDATED=0`, `VERDICT: PASS`. Exactly the expected baseline; `237` remains the pre-existing report-only `L6/C11c` lettered-child/priority finding, **not normalised**. Run TWICE because three other lanes were appending to `docs/sessions/2026-10-06.md` concurrently: both runs exit 0 with identical TOTALS and **no transient finding appeared** — so nothing on that file was mine, and nothing in it was edited to make the gate happy. **Read-only proved rather than assumed:** a recursive sha256 manifest over every `docs/**/*.md` is byte-identical before and after (`981c622a…edb48f` both times). Own ACs ticked: none |
+| 2026-10-06 | frontend-testing | **Per-AC disposition of this testing pass** | **TICKED (3):** `:107` (both halves green, second half pristine-HEAD), `:132` (`TSC_EXIT=0` + `ESLINT_EXIT=0`), `:135` (no drift on either commit). **LEFT UNTICKED (1) — `:134`, non-author vector acceptance: NOT this lane's box and deliberately not touched.** Its blocker is `security`'s dated verdict; this lane ran gates and authored no vectors, and an author-run is never its own acceptor. **RE-CONFIRMED, unchanged (2):** `:131` (suite green, not skipped), `:133` (no fallback path — outside this lane's scope; the prior pass's grep evidence stands). **NO AC was un-ticked by this lane** — nothing regressed |
 
 ## Risks / open questions
 
