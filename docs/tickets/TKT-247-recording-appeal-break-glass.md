@@ -138,13 +138,30 @@ The process is consistent with "no standing decryption right" and "no break-glas
 - The appeal process IS break-glass and was explicitly rejected in ADR-026 §9
 - Recommends: drop B1 escalation entirely, redesign crypto, cut new ADR
 
-### Disagreement
+### Disagreement resolution
 
-The two reviewers disagree on the fundamental question:
-- **Security:** NOT break-glass, consent-gated re-wrap
-- **Architecture:** IS break-glass, B1 escalation impermissible
+The two reviewers disagree on the fundamental question, but the disagreement is a **category error** — both are correct:
 
-The architecture review's point about B1 escalation is particularly important — it's a direct violation of established architecture decisions (ADR-025 §1, account-device-continuity.md §2.6). This needs to be resolved before the appeal process can proceed.
+- **Security:** NOT break-glass — the admin has no standing decryption capability. The consumer must actively participate in the re-wrap.
+- **Architecture:** B1 escalation IS impermissible — it crosses the tenant trust boundary (ADR-025 §1, account-device-continuity.md §2.6).
+
+These answer different questions about different boundaries. The security review addresses the **platform-admin boundary**; the architecture review addresses the **tenant trust boundary**. Both rulings stand.
+
+### Supplemental security ruling: host POV
+
+**Ruling: The host's denial is a consent decision, but NOT a security boundary.**
+
+- The host's "no" is a distribution gate, not a cryptographic boundary (`session-recording.md:281`, ADR-026 §8)
+- The host is NOT a security authority — "host vs participant" is not a trust boundary in the system's trust model (`security.md` §1)
+- The appeal process does NOT break the host's consent — it overrides a distribution decision, not a security decision
+- The counselling vertical caveat is a UX/transparency problem, not a security architecture problem
+
+**New minimum requirements (11–14):**
+
+11. **Host notification** — host is notified when an appeal is filed and resolved
+12. **Host transparency at denial** — host is informed at the point of denial that their "no" is a distribution decision, not a security guarantee
+13. **Host appeal window** — host has a window to respond to the appeal before the admin decides
+14. **Counselling vertical disclosure** — counselling tenants must explicitly disclose that host denial is not a security guarantee
 
 ### Ruling: B1 escalation rejected
 
@@ -154,6 +171,54 @@ The architecture review's point about B1 escalation is particularly important �
 
 **Consequence:** The appeal process is B2-only. If no B2 admin is available, the consumer has no recourse. This is a known limitation that must be documented.
 
+## Supplemental ruling — host's perspective (2026-10-07)
+
+**Question:** Is the appeal process break-glass from the host's perspective? The host explicitly denied sharing. The appeal process overrides that denial. Does the host's denial constitute a consent decision that the appeal process breaks? Or is the host's denial just a distribution preference that can be overridden by the tenant admin?
+
+**Ruling: The host's denial is a consent decision, but NOT a security boundary. The appeal process does NOT break the host's consent — it overrides a distribution decision. This is NOT break-glass from the host's perspective.**
+
+### Reasoning
+
+1. **The host's denial IS a consent decision.** It is recorded in `consent_status` (pending | granted | declined | withdrawn), it is durable, and it is explicit. The host made a real choice.
+
+2. **But the host's consent is NOT a security boundary.** Per `session-recording.md:281` and ADR-026 §8: "Consent is distribution gating, not cryptographic: access control is enforced at the server level (pre-signed URLs, share approval, playback authorization — consent check), not the encryption level." The host's "no" is a distribution gate, not a cryptographic boundary. Any participant holding their `eph_priv` can re-derive `recDEK` independently — the server governs who receives URLs and wrapped rows, not who can decrypt.
+
+3. **The host is NOT a security authority.** Per `security.md` §1, the host is a participant (C-side: "Providers + Consumers, both per-tenant isolated identity"). The trust boundaries in `security.md` §2 are: endpoint vs platform, tenant vs tenant, app vs platform ops, host vs disk, AI path vs session. "Host vs participant" is NOT a trust boundary. The host is an endpoint participant, not a security authority.
+
+4. **The appeal process does NOT break the host's consent.** The host's consent was never a security boundary to break. The appeal process overrides a distribution decision, not a security decision. The host's "no" meant "the server will not issue you a pre-signed URL" — it never meant "the recording is cryptographically sealed against you." The appeal process changes the distribution decision; it does not break a cryptographic guarantee.
+
+5. **The host's denial is a distribution preference.** It can be overridden by the tenant admin (B2) because the tenant is the trust boundary, not the host. The tenant admin has authority over distribution within the tenant scope. The host's denial is a preference within that scope, not a boundary.
+
+### The counselling vertical caveat
+
+**The host might reasonably believe their "no" is a security guarantee — especially in counselling, where the counsellor is the host and might deny sharing to protect their own interests.** This is a UX/transparency problem, not a security architecture problem.
+
+The system MUST be transparent that the host's denial is a distribution decision, not a security guarantee. Specifically:
+
+- The host must be informed at the point of denial that their "no" is a distribution decision that can be appealed to the tenant admin.
+- The host must be notified when an appeal is filed and when it is resolved.
+- The host must be informed that the appeal process does NOT require their consent — it overrides their distribution decision.
+
+If the host is not informed, then the appeal process breaks the host's **expectation** of a security guarantee, which is a consent violation — not because the host's consent was a security boundary, but because the host was led to believe it was.
+
+### Resolving the security/architecture disagreement
+
+The disagreement between security ("NOT break-glass") and architecture ("IS break-glass") is a category error — both are correct because they are answering different questions:
+
+- **Security is correct** that the appeal process is NOT break-glass: the admin has no standing decryption capability; the consumer must actively participate in the re-wrap; the admin cannot initiate alone.
+- **Architecture is correct** that B1 escalation IS impermissible: it crosses the tenant trust boundary (ADR-025 §1, `account-device-continuity.md` §2.6`).
+
+The appeal process is NOT break-glass from the host's perspective (the host's consent is not a security boundary), but B1 escalation IS impermissible (it crosses the tenant trust boundary). These are not contradictory — they are answering different questions about different boundaries.
+
+### Minimum requirements (supplemental)
+
+The 10 minimum requirements from the security review stand. The following are added for the host's perspective:
+
+11. **Host notification** — the host must be notified when an appeal is filed against their denial, when it is resolved, and when the admin decrypts.
+12. **Host transparency** — the host must be informed at the point of denial that their "no" is a distribution decision that can be appealed, not a security guarantee.
+13. **Host appeal window** — the host must have a window to respond to the appeal before the admin's decision is final.
+14. **Counselling vertical disclosure** — in counselling verticals, the host (counsellor) must be explicitly informed that their denial is a distribution decision, not a security guarantee, and that the tenant admin can override it.
+
 ## Risks / open questions
 
 - The admin gets a persistent decryption capability during the appeal window. The consumer cannot revoke.
@@ -161,4 +226,4 @@ The architecture review's point about B1 escalation is particularly important �
 - The wrapped `recDEK` persists on the server. The admin can decrypt after the appeal window if they kept the plaintext.
 - The appeal process assumes the admin is a neutral adjudicator, but they are a party with their own interests.
 - **B1 escalation violates ADR-025 §1 and account-device-continuity.md §2.6** — must be dropped or redesigned.
-- **Disagreement on whether the process is break-glass** — security says no, architecture says yes. Needs resolution.
+- **Disagreement on whether the process is break-glass** — RESOLVED: security says no, architecture says yes; both are correct (see supplemental ruling above).
