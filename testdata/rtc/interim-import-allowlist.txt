@@ -1,0 +1,16 @@
+# Interim RTC import allowlist (TKT-207a AC28-AC46)
+# Resolved module/dependency identities allowed in RTC source.
+# Every import or member access written by RTC source must match one of
+# these identities. Production OPAQUE/L1 key modules are absent.
+#
+# This list is initially empty until each import identity is explicitly
+# named and approved per ADR-022 D4. Add identities here only after
+# security review.
+#
+# Format: one resolved module/dependency identity per line.
+# Lines starting with # are comments and are ignored.
+#
+# Deny list (checked before this allowlist):
+#   csprng_crypto::l1
+#   @csprng/crypto/l1
+#   Any import that cannot be resolved fails closed.

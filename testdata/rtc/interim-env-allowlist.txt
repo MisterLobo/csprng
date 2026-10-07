@@ -1,0 +1,11 @@
+# Interim RTC environment allowlist (TKT-207a AC28-AC46)
+# Exact-name positive allowlist. No wildcards.
+# Every environment lookup or manifest key in the scanned RTC surface
+# (apps/signal/src/rtc/ and apps/web/src/.../rtc/) must be on this list.
+# Any unlisted or computed name fails.
+#
+# This list is initially empty until each RTC variable is explicitly named
+# and approved per ADR-022 D4. Add variables here only after security review.
+#
+# Format: one exact environment variable name per line.
+# Lines starting with # are comments and are ignored.

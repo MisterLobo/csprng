@@ -1,0 +1,45 @@
+{
+  "description": "Canonical non-secret interim RTC test vectors (TKT-207a AC28-AC46). No real secrets, no private key PEM blocks. Single source consumed by Rust and web fixtures.",
+  "version": "1.0.0",
+  "ticket": "TKT-207a",
+  "gate": "G-INTERIM-RTC-ENFORCEMENT",
+  "vectors": {
+    "room_id": "rtc-test-room-0001",
+    "peer_id": "rtc-test-peer-0001",
+    "session_id": "rtc-test-session-0001",
+    "tenant_id": "rtc-test-tenant-0001",
+    "jti": "rtc-test-jti-0001",
+    "kid": "rtc-test-kid-0001",
+    "sdp_offer": "v=0\r\no=- 0 0 IN IP4 0.0.0.0\r\ns=-\r\nc=IN IP4 0.0.0.0\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\na=setup:actpass\r\na=ice-ufrag:test\r\na=ice-pwd:testtesttesttesttesttesttest\r\na=fingerprint:sha-256 00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00\r\n",
+    "sdp_answer": "v=0\r\no=- 0 0 IN IP4 0.0.0.0\r\ns=-\r\nc=IN IP4 0.0.0.0\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\na=setup:active\r\na=ice-ufrag:test\r\na=ice-pwd:testtesttesttesttesttesttest\r\na=fingerprint:sha-256 00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00\r\n",
+    "ice_candidate": "candidate:1 1 UDP 2130706431 192.168.1.100 50000 typ host",
+    "turn_username": "rtc-test-turn-user-0001",
+    "turn_realm": "rtc-test-realm.example.com",
+    "turn_ttl_seconds": 300,
+    "turn_max_bps": 1000000,
+    "turn_total_quota": 10,
+    "ticket_payload": {
+      "sub": "rtc-test-peer-0001",
+      "aud": "rtc-test-room-0001",
+      "tenant": "rtc-test-tenant-0001",
+      "jti": "rtc-test-jti-0001",
+      "iat": 1700000000,
+      "exp": 1700003600
+    },
+    "opaque_setup_id": "rtc-test-opaque-setup-0001",
+    "opaque_envelope": "rtc-test-opaque-envelope-0001",
+    "l1_kid": "rtc-test-l1-kid-0001",
+    "l1_plaintext_frame": "rtc-test-plaintext-frame-0001",
+    "l1_ciphertext_frame": "rtc-test-ciphertext-frame-0001",
+    "sframe_key_id": 1,
+    "sframe_header": "rtc-test-sframe-header-0001"
+  },
+  "metadata": {
+    "created": "2026-10-07",
+    "created_by": "devops-ci",
+    "approved_by": "security",
+    "approval_date": "2026-10-07",
+    "approval_commit": "pending",
+    "notes": "All values are deterministic, non-secret test fixtures. No real credentials, no private keys, no production values. This file is the single source for Rust and web fixtures per ADR-022 D4."
+  }
+}
