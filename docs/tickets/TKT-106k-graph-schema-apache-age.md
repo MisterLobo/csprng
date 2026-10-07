@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, database, security
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** project-manager (author/cutter, pending); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
 - **Created:** 2026-10-07
@@ -146,7 +146,7 @@ Out of scope / non-goals:
 
 | Date | Decision | Reasoning | Alternatives rejected |
 | ---- | -------- | --------- | --------------------- |
-| 2020-10-07 | Cut TKT-106k for Apache AGE graph schema | TKT-106h lists graph edges as a "schema reference (not redesign)" but no ticket owns creating the schema. TKT-106d assumes it exists. This ticket fills the gap. | Including graph schema in TKT-106h (rejected: TKT-106h is done, scope was search + availability schema); Including graph schema in TKT-106d (rejected: TKT-106d is traversal logic, not schema creation); Deferring to ADR (rejected: ADR is design-only, this is implementation) |
+| 2026-10-07 | Cut TKT-106k for Apache AGE graph schema | TKT-106h lists graph edges as a "schema reference (not redesign)" but no ticket owns creating the schema. TKT-106d assumes it exists. This ticket fills the gap. | Including graph schema in TKT-106h (rejected: TKT-106h is done, scope was search + availability schema); Including graph schema in TKT-106d (rejected: TKT-106d is traversal logic, not schema creation); Deferring to ADR (rejected: ADR is design-only, this is implementation) |
 
 ## Acceptance criteria
 
@@ -178,8 +178,10 @@ Out of scope / non-goals:
 
 ## Audit
 
-| Check | Date | Result | Evidence |
-| ----- | ---- | ------ | -------- |
-| `go vet ./...` | 2026-10-07 | **PASS** (exit 0) | Run from `apps/core/`; no findings. |
-| `go test ./...` | 2026-10-07 | **PASS** | All tests green. |
-| `node scripts/gate-doc-integrity.mjs` | 2026-10-07 | **PASS** (exit 0) | No REGRESSION findings. |
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-10-07 | backend-dev | Implementation | Schema design complete; no code written yet |
+| 2026-10-07 | backend-testing | QA gate: `go test ./...` | Pending |
+| 2026-10-07 | backend-qa | Static gate: `go vet ./...` | Pending |
+| 2026-10-07 | devops-qa | Doc-integrity gate: `node scripts/gate-doc-integrity.mjs` | Pending |
+| 2026-10-07 | backend-lead | Close verdict | Pending |
