@@ -337,6 +337,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-233](TKT-233-migrate-cli-pgx-driver.md)                  | `cmd/migrate` runs on this cluster — open pgx instead of Bun pgdriver          | patch   | backend, dev-tooling            | done        | P5       |
 | [TKT-234](TKT-234-mini-lockdown-regulated-verticals.md)      | Mini-lockdown lifecycle for regulated verticals (parent)                       | feature | backend, security, database     | draft       | P3 |
 | [TKT-235](TKT-235-platform-audit-log-down-migration.md)      | `000019_platform_audit_log` has no `.down.sql` — rollback orphans two tables   | bugfix  | database, backend               | open        | P2 |
+| [TKT-236](TKT-236-decision-log-table-gate.md)                | Standalone decision-log table structure gate (D1/D2/D3)                        | feature | docs-integrity, gate           | in-progress | P5       |
 | [TKT-237](TKT-237-adr017-ksf-argon2id-pin.md)                | ADR-017 §2 Argon2id KSF parameter ratification                                | feature | security, crypto, backend       | draft       | P3 |
 | [TKT-238](TKT-238-opaque-client-eval-interop.md)           | ADR-017 §0/§1 OPAQUE client-library evaluation matrix + Signal↔Core interop  | research | security, backend, crypto      | draft       | P3 |
 | [TKT-239](TKT-239-jwt-validator-rotation-rehearsal.md)      | ADR-017 §3 JWT validator-rotation rehearsal log + dual-issuance runbook     | feature | security, backend               | draft       | P3 |
