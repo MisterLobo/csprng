@@ -193,7 +193,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-125e](TKT-125e-login-unwrap-recovery-multi-device.md) | TKT-125e — Login unwrap + recovery + multi-device sync                          | feature  | crypto, frontend, security      | done        | P3 |
 | [TKT-125f](TKT-125f-core-wrapped-key-fetch-endpoint.md) | TKT-125f — Core server endpoint for wrapped key fetch                           | feature  | backend, crypto, security       | done        | P3 |
 | [TKT-125g](TKT-125g-gateway-key-fetch-route.md) | TKT-125g — Gateway route for key fetch endpoint                                 | feature  | backend, crypto, security       | done        | P3 |
-| [TKT-125h](TKT-125h-signal-opaque-no-changes.md) | TKT-125h — Signal OPAQUE server changes (if needed)                              | feature  | backend, crypto, security       | draft       | P3 |
+| [TKT-125h](TKT-125h-signal-opaque-no-changes.md) | TKT-125h — Signal OPAQUE server changes (if needed)                              | feature  | backend, crypto, security       | qa          | P3 |
 | [TKT-126](TKT-126-audit-trail.md)                        | Audit trail implementation                                                     | feature  | backend, security                | in-progress | — |
 | [TKT-127](TKT-127-pii-at-rest-restructure.md)            | PII-at-rest data model restructuring (Phase 1: Architecture)                   | feature  | backend, security, database      | in-progress | — |
 | [TKT-128](TKT-128-pii-at-rest-impl.md)                   | PII-at-rest data model restructuring (Phase 2: Implementation)                 | feature  | backend, security, database      | in-progress | — |
