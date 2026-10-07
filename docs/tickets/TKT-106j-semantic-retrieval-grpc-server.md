@@ -117,3 +117,7 @@ Out of scope / non-goals:
 - **2026-10-07:** `go test ./... -coverprofile=coverage.out` — `internal/server` 80.1% coverage; pre-existing venue-dependent failures in `internal/db`, `internal/models`, `internal/s5campaign`, `internal/s5split` (all require `CSPRNG_RLS_TEST_DATABASE_URL`)
 - **2026-10-07:** `node scripts/gate-ticket-uniqueness.mjs` — PASS
 - **2026-10-07:** `node scripts/gate-doc-integrity.mjs` — 2 REGRESSION findings fixed (index status mismatch + missing `## Audit` section)
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-10-08 | backend-qa | Static gate: `go vet ./apps/core/internal/server/...` | exit 0, no findings |
