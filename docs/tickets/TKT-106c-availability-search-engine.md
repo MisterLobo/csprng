@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** backend, security, docs
-- **Status:** open
+- **Status:** in-progress
 - **Responsible agent:** backend-lead, backend-dev
 - **Created:** 2026-09-15
 - **Linked sessions:** `docs/sessions/2026-09-15.md`
@@ -16,7 +16,6 @@ Implement the server-side availability search engine — slot matching against t
 ## Scope
 
 - In scope:
-  - Server-side `P` runtime (Python 3.12 + FastAPI + vLLM): ANN retrieval over tenant-scoped pgvector index using `int8_vector` + `tenant_id` + `structured_envelope`
   - Go runtime (Stage 3): slot matching against tenant-scoped schedule data; time-window filtering
   - Tenant predicate `provider.tenant_visibility ⊇ tenant_id` applied at query time on both vector and slot reads
   - Fallback behavior: ANN unavailable → lexical/token matching on taxonomy tokens; schedule unavailable → proceed with all Stage 2 candidates (degraded, flagged)
@@ -63,3 +62,12 @@ Implement the server-side availability search engine — slot matching against t
 - **Tenant-scoped pgvector index** — per-tenant index vs partitioned shared index is an ADR decision (TKT-105 deferred #2); this ticket assumes per-tenant partitioning
 - **ANN parameters** (HNSW m, ef_construction, ef_search) are ADR decisions; this ticket assumes sensible defaults
 - **Workspace is dirty with other slices' work; stage only owned files.**
+
+## Audit
+
+- **Date:** 2026-10-07
+- **Auditor:** backend-qa
+- **Command:** `go vet ./apps/core/internal/schedule/...`
+- **Result:** PASS — exit code 0, no findings
+- **Scope:** `apps/core/internal/schedule/` (slot matching, availability search engine)
+- **Commit under test:** b6887a9
