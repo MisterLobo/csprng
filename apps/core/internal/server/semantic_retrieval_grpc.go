@@ -6,8 +6,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/csprng/core/internal/availability"
+	"github.com/csprng/core/internal/authz"
 	searchv1 "github.com/csprng/core/internal/grpc/pb/csprng/search/v1"
 	"github.com/csprng/core/internal/models"
+	"github.com/csprng/core/internal/schedule"
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
 	"go.uber.org/zap"
@@ -164,6 +167,106 @@ func (s *SemanticRetrievalGRPCServer) Retrieve(ctx context.Context, req *searchv
 		zap.String("tenant_id", tenantID),
 		zap.Int("candidates", len(resp.Candidates)),
 		zap.Bool("index_stale", resp.IndexStale),
+		zap.Int64("latency_ms", time.Since(start).Milliseconds()))
+
+	return resp, nil
+}
+
+// FilterByAvailability implements the SemanticRetrieval.FilterByAvailability
+// RPC (TKT-106c, Stage 5 of the AI search pipeline).
+//
+// It receives the candidate set from Stage 4 (semantic retrieval) plus
+// a time window from the structured envelope, and returns the subset of
+// candidates that have at least one available slot overlapping the
+// requested time window.
+//
+// Tenant isolation is structural: the tenant_id selects the schema, and
+// all schedule reads run inside that schema. There is no post-filter —
+// the schema IS the tenant predicate.
+//
+// Degraded mode: when schedule data is unavailable, all candidates are
+// returned with degraded=true (proceed with all Stage 2 candidates,
+// flagged).
+func (s *SemanticRetrievalGRPCServer) FilterByAvailability(ctx context.Context, req *searchv1.FilterByAvailabilityRequest) (*searchv1.FilterByAvailabilityResponse, error) {
+	start := time.Now()
+	if s == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	}
+
+	tenantID := strings.TrimSpace(req.GetTenantId())
+	if tenantID == "" {
+		return nil, status.Error(codes.InvalidArgument, "tenant_id is required")
+	}
+	if err := models.ValidateTenantID(tenantID); err != nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid tenant_id")
+	}
+
+	candidates := req.GetCandidates()
+	if len(candidates) == 0 {
+		return &searchv1.FilterByAvailabilityResponse{
+			Candidates: []*searchv1.Candidate{},
+		}, nil
+	}
+
+	timeWindow := req.GetTimeWindow()
+	if timeWindow == nil {
+		return nil, status.Error(codes.InvalidArgument, "time_window is required")
+	}
+
+	windowStart, windowEnd, err := schedule.ParseTimeWindow(timeWindow.GetStart(), timeWindow.GetEnd())
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid time_window")
+	}
+
+	// Open tenant-scoped DB
+	if s.TenantDBOpener == nil {
+		return nil, status.Error(codes.Unavailable, "database not configured")
+	}
+	tdb, err := s.TenantDBOpener(tenantID)
+	if err != nil {
+		authLogWarn("availability filter: tenant db open failed",
+			zap.String("tenant_id", tenantID),
+			zap.Error(err))
+		return nil, status.Error(codes.Unavailable, "database unavailable")
+	}
+	defer tdb.Close()
+
+	// Set the tenant context for the BunStore. The DB is already
+	// scoped to the tenant schema via search_path, but the BunStore
+	// also needs the tenant context for its withTenant method.
+	ctx = authz.WithTenantContext(ctx, &authz.TenantContext{
+		TenantID: tenantID,
+	})
+
+	// Create the schedule engine with a BunStore backed by the
+	// tenant-scoped DB. The BunStore enforces tenant isolation
+	// structurally: every query runs inside the tenant schema.
+	// The availability.BunStore implements schedule.Store directly.
+	bunStore := availability.NewBunStore(tdb)
+	engine := schedule.NewEngine(bunStore)
+
+	result, err := engine.Filter(ctx, candidates, windowStart, windowEnd)
+	if err != nil {
+		authLogWarn("availability filter: engine error",
+			zap.String("tenant_id", tenantID),
+			zap.Error(err))
+		return nil, status.Error(codes.Internal, "availability filter failed")
+	}
+
+	resp := &searchv1.FilterByAvailabilityResponse{
+		Candidates: result.Candidates,
+		Degraded:   result.Degraded,
+		Notice:     result.Notice,
+	}
+
+	authLogInfo("availability filter: completed",
+		zap.String("tenant_id", tenantID),
+		zap.Int("candidates_in", len(candidates)),
+		zap.Int("candidates_out", len(result.Candidates)),
+		zap.Bool("degraded", result.Degraded),
 		zap.Int64("latency_ms", time.Since(start).Milliseconds()))
 
 	return resp, nil

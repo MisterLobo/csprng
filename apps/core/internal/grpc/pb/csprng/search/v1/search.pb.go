@@ -387,6 +387,146 @@ func (x *Candidate) GetDisplayName() string {
 	return ""
 }
 
+// FilterByAvailabilityRequest carries the Stage 5 availability-filtering
+// inputs: the candidate set from Stage 4 plus the time window from the
+// structured envelope.
+//
+// Privacy: this message contains NO free-form text fields. The
+// tenant_id is injected by the gateway from the verified JWT session.
+type FilterByAvailabilityRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Candidate set from Stage 4 (semantic retrieval).
+	Candidates []*Candidate `protobuf:"bytes,1,rep,name=candidates,proto3" json:"candidates,omitempty"`
+	// Time window for availability filtering (from the structured envelope).
+	TimeWindow *TimeWindow `protobuf:"bytes,2,opt,name=time_window,json=timeWindow,proto3" json:"time_window,omitempty"`
+	// Tenant identifier (derived from verified session, never from request
+	// body — the gateway injects this from the JWT).
+	TenantId      string `protobuf:"bytes,3,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FilterByAvailabilityRequest) Reset() {
+	*x = FilterByAvailabilityRequest{}
+	mi := &file_csprng_search_v1_search_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FilterByAvailabilityRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FilterByAvailabilityRequest) ProtoMessage() {}
+
+func (x *FilterByAvailabilityRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_search_v1_search_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FilterByAvailabilityRequest.ProtoReflect.Descriptor instead.
+func (*FilterByAvailabilityRequest) Descriptor() ([]byte, []int) {
+	return file_csprng_search_v1_search_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *FilterByAvailabilityRequest) GetCandidates() []*Candidate {
+	if x != nil {
+		return x.Candidates
+	}
+	return nil
+}
+
+func (x *FilterByAvailabilityRequest) GetTimeWindow() *TimeWindow {
+	if x != nil {
+		return x.TimeWindow
+	}
+	return nil
+}
+
+func (x *FilterByAvailabilityRequest) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+// FilterByAvailabilityResponse carries the availability-filtered
+// candidate set.
+type FilterByAvailabilityResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Candidates that have at least one available slot overlapping the
+	// requested time window.
+	Candidates []*Candidate `protobuf:"bytes,1,rep,name=candidates,proto3" json:"candidates,omitempty"`
+	// Degraded mode: true if schedule data was unavailable and all
+	// candidates were returned without filtering (proceed with all
+	// Stage 2 candidates, flagged).
+	Degraded bool `protobuf:"varint,2,opt,name=degraded,proto3" json:"degraded,omitempty"`
+	// Consumer notice: present when the result set was widened or
+	// degraded (e.g. "no matching slots found; window widened", or
+	// "schedule data unavailable; returning all candidates").
+	Notice        string `protobuf:"bytes,3,opt,name=notice,proto3" json:"notice,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FilterByAvailabilityResponse) Reset() {
+	*x = FilterByAvailabilityResponse{}
+	mi := &file_csprng_search_v1_search_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FilterByAvailabilityResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FilterByAvailabilityResponse) ProtoMessage() {}
+
+func (x *FilterByAvailabilityResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_search_v1_search_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FilterByAvailabilityResponse.ProtoReflect.Descriptor instead.
+func (*FilterByAvailabilityResponse) Descriptor() ([]byte, []int) {
+	return file_csprng_search_v1_search_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *FilterByAvailabilityResponse) GetCandidates() []*Candidate {
+	if x != nil {
+		return x.Candidates
+	}
+	return nil
+}
+
+func (x *FilterByAvailabilityResponse) GetDegraded() bool {
+	if x != nil {
+		return x.Degraded
+	}
+	return false
+}
+
+func (x *FilterByAvailabilityResponse) GetNotice() string {
+	if x != nil {
+		return x.Notice
+	}
+	return ""
+}
+
 var File_csprng_search_v1_search_proto protoreflect.FileDescriptor
 
 const file_csprng_search_v1_search_proto_rawDesc = "" +
@@ -422,9 +562,23 @@ const file_csprng_search_v1_search_proto_rawDesc = "" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12\x14\n" +
 	"\x05score\x18\x02 \x01(\x01R\x05score\x12!\n" +
-	"\fdisplay_name\x18\x03 \x01(\tR\vdisplayName2f\n" +
+	"\fdisplay_name\x18\x03 \x01(\tR\vdisplayName\"\xb6\x01\n" +
+	"\x1bFilterByAvailabilityRequest\x12;\n" +
+	"\n" +
+	"candidates\x18\x01 \x03(\v2\x1b.csprng.search.v1.CandidateR\n" +
+	"candidates\x12=\n" +
+	"\vtime_window\x18\x02 \x01(\v2\x1c.csprng.search.v1.TimeWindowR\n" +
+	"timeWindow\x12\x1b\n" +
+	"\ttenant_id\x18\x03 \x01(\tR\btenantId\"\x8f\x01\n" +
+	"\x1cFilterByAvailabilityResponse\x12;\n" +
+	"\n" +
+	"candidates\x18\x01 \x03(\v2\x1b.csprng.search.v1.CandidateR\n" +
+	"candidates\x12\x1a\n" +
+	"\bdegraded\x18\x02 \x01(\bR\bdegraded\x12\x16\n" +
+	"\x06notice\x18\x03 \x01(\tR\x06notice2\xdd\x01\n" +
 	"\x11SemanticRetrieval\x12Q\n" +
-	"\bRetrieve\x12!.csprng.search.v1.RetrieveRequest\x1a\".csprng.search.v1.RetrieveResponseB\xc8\x01\n" +
+	"\bRetrieve\x12!.csprng.search.v1.RetrieveRequest\x1a\".csprng.search.v1.RetrieveResponse\x12u\n" +
+	"\x14FilterByAvailability\x12-.csprng.search.v1.FilterByAvailabilityRequest\x1a..csprng.search.v1.FilterByAvailabilityResponseB\xc8\x01\n" +
 	"\x14com.csprng.search.v1B\vSearchProtoP\x01ZAgithub.com/csprng/core/internal/grpc/pb/csprng/search/v1;searchv1\xa2\x02\x03CSX\xaa\x02\x10Csprng.Search.V1\xca\x02\x10Csprng\\Search\\V1\xe2\x02\x1cCsprng\\Search\\V1\\GPBMetadata\xea\x02\x12Csprng::Search::V1b\x06proto3"
 
 var (
@@ -439,25 +593,32 @@ func file_csprng_search_v1_search_proto_rawDescGZIP() []byte {
 	return file_csprng_search_v1_search_proto_rawDescData
 }
 
-var file_csprng_search_v1_search_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_csprng_search_v1_search_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_csprng_search_v1_search_proto_goTypes = []any{
-	(*StructuredEnvelope)(nil), // 0: csprng.search.v1.StructuredEnvelope
-	(*TimeWindow)(nil),         // 1: csprng.search.v1.TimeWindow
-	(*RetrieveRequest)(nil),    // 2: csprng.search.v1.RetrieveRequest
-	(*RetrieveResponse)(nil),   // 3: csprng.search.v1.RetrieveResponse
-	(*Candidate)(nil),          // 4: csprng.search.v1.Candidate
+	(*StructuredEnvelope)(nil),           // 0: csprng.search.v1.StructuredEnvelope
+	(*TimeWindow)(nil),                   // 1: csprng.search.v1.TimeWindow
+	(*RetrieveRequest)(nil),              // 2: csprng.search.v1.RetrieveRequest
+	(*RetrieveResponse)(nil),             // 3: csprng.search.v1.RetrieveResponse
+	(*Candidate)(nil),                    // 4: csprng.search.v1.Candidate
+	(*FilterByAvailabilityRequest)(nil),  // 5: csprng.search.v1.FilterByAvailabilityRequest
+	(*FilterByAvailabilityResponse)(nil), // 6: csprng.search.v1.FilterByAvailabilityResponse
 }
 var file_csprng_search_v1_search_proto_depIdxs = []int32{
 	1, // 0: csprng.search.v1.StructuredEnvelope.time_window:type_name -> csprng.search.v1.TimeWindow
 	0, // 1: csprng.search.v1.RetrieveRequest.envelope:type_name -> csprng.search.v1.StructuredEnvelope
 	4, // 2: csprng.search.v1.RetrieveResponse.candidates:type_name -> csprng.search.v1.Candidate
-	2, // 3: csprng.search.v1.SemanticRetrieval.Retrieve:input_type -> csprng.search.v1.RetrieveRequest
-	3, // 4: csprng.search.v1.SemanticRetrieval.Retrieve:output_type -> csprng.search.v1.RetrieveResponse
-	4, // [4:5] is the sub-list for method output_type
-	3, // [3:4] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	4, // 3: csprng.search.v1.FilterByAvailabilityRequest.candidates:type_name -> csprng.search.v1.Candidate
+	1, // 4: csprng.search.v1.FilterByAvailabilityRequest.time_window:type_name -> csprng.search.v1.TimeWindow
+	4, // 5: csprng.search.v1.FilterByAvailabilityResponse.candidates:type_name -> csprng.search.v1.Candidate
+	2, // 6: csprng.search.v1.SemanticRetrieval.Retrieve:input_type -> csprng.search.v1.RetrieveRequest
+	5, // 7: csprng.search.v1.SemanticRetrieval.FilterByAvailability:input_type -> csprng.search.v1.FilterByAvailabilityRequest
+	3, // 8: csprng.search.v1.SemanticRetrieval.Retrieve:output_type -> csprng.search.v1.RetrieveResponse
+	6, // 9: csprng.search.v1.SemanticRetrieval.FilterByAvailability:output_type -> csprng.search.v1.FilterByAvailabilityResponse
+	8, // [8:10] is the sub-list for method output_type
+	6, // [6:8] is the sub-list for method input_type
+	6, // [6:6] is the sub-list for extension type_name
+	6, // [6:6] is the sub-list for extension extendee
+	0, // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_csprng_search_v1_search_proto_init() }
@@ -471,7 +632,7 @@ func file_csprng_search_v1_search_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_csprng_search_v1_search_proto_rawDesc), len(file_csprng_search_v1_search_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   5,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

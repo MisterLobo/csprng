@@ -19,7 +19,8 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	SemanticRetrieval_Retrieve_FullMethodName = "/csprng.search.v1.SemanticRetrieval/Retrieve"
+	SemanticRetrieval_Retrieve_FullMethodName             = "/csprng.search.v1.SemanticRetrieval/Retrieve"
+	SemanticRetrieval_FilterByAvailability_FullMethodName = "/csprng.search.v1.SemanticRetrieval/FilterByAvailability"
 )
 
 // SemanticRetrievalClient is the client API for SemanticRetrieval service.
@@ -48,6 +49,20 @@ type SemanticRetrievalClient interface {
 	// candidates match (zero candidates → proceed to Stage 5 with empty
 	// set).
 	Retrieve(ctx context.Context, in *RetrieveRequest, opts ...grpc.CallOption) (*RetrieveResponse, error)
+	// Filter candidates by availability (Stage 5 of the AI search pipeline).
+	//
+	// Receives the candidate set from Stage 4 (semantic retrieval) plus
+	// a time window from the structured envelope. Returns the subset of
+	// candidates that have at least one available slot overlapping the
+	// requested time window.
+	//
+	// Privacy: this message contains NO free-form text fields. The
+	// tenant_id is injected by the gateway from the verified JWT session.
+	//
+	// Degraded mode: when schedule data is unavailable, all candidates
+	// are returned with degraded=true (proceed with all Stage 2
+	// candidates, flagged).
+	FilterByAvailability(ctx context.Context, in *FilterByAvailabilityRequest, opts ...grpc.CallOption) (*FilterByAvailabilityResponse, error)
 }
 
 type semanticRetrievalClient struct {
@@ -62,6 +77,16 @@ func (c *semanticRetrievalClient) Retrieve(ctx context.Context, in *RetrieveRequ
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(RetrieveResponse)
 	err := c.cc.Invoke(ctx, SemanticRetrieval_Retrieve_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *semanticRetrievalClient) FilterByAvailability(ctx context.Context, in *FilterByAvailabilityRequest, opts ...grpc.CallOption) (*FilterByAvailabilityResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FilterByAvailabilityResponse)
+	err := c.cc.Invoke(ctx, SemanticRetrieval_FilterByAvailability_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -94,6 +119,20 @@ type SemanticRetrievalServer interface {
 	// candidates match (zero candidates → proceed to Stage 5 with empty
 	// set).
 	Retrieve(context.Context, *RetrieveRequest) (*RetrieveResponse, error)
+	// Filter candidates by availability (Stage 5 of the AI search pipeline).
+	//
+	// Receives the candidate set from Stage 4 (semantic retrieval) plus
+	// a time window from the structured envelope. Returns the subset of
+	// candidates that have at least one available slot overlapping the
+	// requested time window.
+	//
+	// Privacy: this message contains NO free-form text fields. The
+	// tenant_id is injected by the gateway from the verified JWT session.
+	//
+	// Degraded mode: when schedule data is unavailable, all candidates
+	// are returned with degraded=true (proceed with all Stage 2
+	// candidates, flagged).
+	FilterByAvailability(context.Context, *FilterByAvailabilityRequest) (*FilterByAvailabilityResponse, error)
 	mustEmbedUnimplementedSemanticRetrievalServer()
 }
 
@@ -106,6 +145,9 @@ type UnimplementedSemanticRetrievalServer struct{}
 
 func (UnimplementedSemanticRetrievalServer) Retrieve(context.Context, *RetrieveRequest) (*RetrieveResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Retrieve not implemented")
+}
+func (UnimplementedSemanticRetrievalServer) FilterByAvailability(context.Context, *FilterByAvailabilityRequest) (*FilterByAvailabilityResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method FilterByAvailability not implemented")
 }
 func (UnimplementedSemanticRetrievalServer) mustEmbedUnimplementedSemanticRetrievalServer() {}
 func (UnimplementedSemanticRetrievalServer) testEmbeddedByValue()                           {}
@@ -146,6 +188,24 @@ func _SemanticRetrieval_Retrieve_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SemanticRetrieval_FilterByAvailability_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(FilterByAvailabilityRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SemanticRetrievalServer).FilterByAvailability(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SemanticRetrieval_FilterByAvailability_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SemanticRetrievalServer).FilterByAvailability(ctx, req.(*FilterByAvailabilityRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // SemanticRetrieval_ServiceDesc is the grpc.ServiceDesc for SemanticRetrieval service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -156,6 +216,10 @@ var SemanticRetrieval_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Retrieve",
 			Handler:    _SemanticRetrieval_Retrieve_Handler,
+		},
+		{
+			MethodName: "FilterByAvailability",
+			Handler:    _SemanticRetrieval_FilterByAvailability_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
