@@ -16,6 +16,7 @@ import {
   type CoreAuthBackend,
   type CoreToken,
   type SignalAuthBackend,
+  type WrappedKeysBlobs,
 } from './backends';
 import type { CallerContext } from '../tenant-journey/jwt-hook';
 import { extractBearerToken } from '../tenant-journey/jwt-hook';
@@ -420,6 +421,44 @@ export class AuthProxyService {
     } catch (err) {
       if (err instanceof BackendError) {
         this.translate('revoke_token', ctx, err, Date.now() - started);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * TKT-125g: fetch the caller's eight wrapped-key blobs from Core
+   * (`FetchWrappedKeys`, once) and return them verbatim. Thin-proxy
+   * discipline: identity rides the bearer metadata (Core resolves the
+   * tenant from the JWT claims), the Gateway holds no key material, never
+   * unwraps/derives/interprets the bytes (ADR-001 non-unwrap rule), and
+   * logs carry request_id/route/outcome/latency only — never blob bytes.
+   * Core UNAUTHENTICATED (missing/invalid JWT) surfaces as the generic 401
+   * `invalid_or_expired`; Core down surfaces as generic 503.
+   */
+  async fetchWrappedKeys(ctx: AuthForwardContext): Promise<WrappedKeysBlobs> {
+    const started = Date.now();
+    this.logger.log(`wrapped_keys.fetch request_id=${ctx.requestId}`);
+    if (!this.core) {
+      this.unavailable(
+        'wrapped_keys.fetch',
+        ctx,
+        'Core Auth backend unreachable (FetchWrappedKeys): gRPC client not wired',
+      );
+    }
+    try {
+      const out = await (this.core as CoreAuthBackend).fetchWrappedKeys(
+        {},
+        backendContext(ctx),
+      );
+      this.logger.log(
+        `wrapped_keys.fetch request_id=${ctx.requestId} outcome=ok ` +
+          `latency_ms=${Date.now() - started}`,
+      );
+      return out;
+    } catch (err) {
+      if (err instanceof BackendError) {
+        this.translate('wrapped_keys.fetch', ctx, err, Date.now() - started);
       }
       throw err;
     }

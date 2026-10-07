@@ -400,3 +400,83 @@ export function toAuthEnvelope(
 ): AuthErrorEnvelope {
   return { code, message, request_id: requestId };
 }
+
+/**
+ * TKT-125g wrapped-keys edge DTOs: `POST /api/v1/auth/wrapped-keys`.
+ *
+ * The request carries NO key material and NO identity fields — the caller
+ * authenticates with its Core JWT as the bearer token (forwarded as
+ * downstream gRPC metadata; Core resolves the tenant from the JWT claims).
+ * The body is therefore a boundary placeholder: it must be a JSON object
+ * (Nest always parses one for POST), anything else is a 400. Unknown
+ * fields are ignored, matching the other parsers' posture.
+ *
+ * The response carries the eight opaque wrapped blobs as standard base64
+ * (the `publicInfo` precedent — raw bytes on the RPC legs, base64 text at
+ * the HTTP edge, payloads verbatim). The Gateway never decodes, unwraps,
+ * or interprets these bytes; `toWrappedKeysResponse` only re-encodes.
+ */
+
+/** `POST /api/v1/auth/wrapped-keys` request: empty (identity is the bearer). */
+export interface WrappedKeysRequest {
+  kind: 'fetch';
+}
+
+/**
+ * Parse `POST /api/v1/auth/wrapped-keys`. Boundary check only: the body
+ * must be an object; there are no fields to validate because identity is
+ * the bearer token, not the body.
+ */
+export function parseWrappedKeysBody(
+  body: unknown,
+): { input: WrappedKeysRequest } | { failure: ValidationFailure } {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    return {
+      failure: { code: 'validation_failed', message: 'request body required' },
+    };
+  }
+  return { input: { kind: 'fetch' } };
+}
+
+/**
+ * `POST /api/v1/auth/wrapped-keys` response: the eight opaque wrapped
+ * blobs as base64 strings (lowercase snake_case keys per the gateway edge
+ * convention — `token_type`, `attempt_id`, `registration_response`).
+ */
+export interface WrappedKeysResponse {
+  wrapped_crk: string;
+  wrapped_crk_nonce: string;
+  wrapped_rootkek: string;
+  wrapped_rootkek_nonce: string;
+  rootkek_wrap_salt: string;
+  wrapped_privkey: string;
+  wrapped_privkey_nonce: string;
+  kek_salt: string;
+}
+
+/**
+ * Frame the eight opaque blobs for the HTTP edge (Buffer → base64, one
+ * field each, order-stable). Pure re-encoding: no unwrap, no derive, no
+ * interpretation, and the bytes are never logged here.
+ */
+export function toWrappedKeysResponse(blobs: {
+  wrappedCrk: Buffer;
+  wrappedCrkNonce: Buffer;
+  wrappedRootkek: Buffer;
+  wrappedRootkekNonce: Buffer;
+  rootkekWrapSalt: Buffer;
+  wrappedPrivkey: Buffer;
+  wrappedPrivkeyNonce: Buffer;
+  kekSalt: Buffer;
+}): WrappedKeysResponse {
+  return {
+    wrapped_crk: blobs.wrappedCrk.toString('base64'),
+    wrapped_crk_nonce: blobs.wrappedCrkNonce.toString('base64'),
+    wrapped_rootkek: blobs.wrappedRootkek.toString('base64'),
+    wrapped_rootkek_nonce: blobs.wrappedRootkekNonce.toString('base64'),
+    rootkek_wrap_salt: blobs.rootkekWrapSalt.toString('base64'),
+    wrapped_privkey: blobs.wrappedPrivkey.toString('base64'),
+    wrapped_privkey_nonce: blobs.wrappedPrivkeyNonce.toString('base64'),
+    kek_salt: blobs.kekSalt.toString('base64'),
+  };
+}

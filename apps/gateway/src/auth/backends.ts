@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { Metadata, status } from '@grpc/grpc-js';
 import { firstValueFrom, TimeoutError, timeout } from 'rxjs';
+import type { Observable } from 'rxjs';
 import type { ClientGrpc } from '@nestjs/microservices';
 import {
   AUTH_SERVICE_NAME,
@@ -134,6 +135,36 @@ export interface CoreAuthBackend {
     input: { token: Buffer },
     ctx: BackendCallContext,
   ): Promise<{ revoked: boolean }>;
+  /** TKT-125g: fetch the eight opaque wrapped-key blobs for the caller.
+   *  Identity comes from `ctx` bearer metadata (Core resolves the tenant
+   *  from the JWT claims); the request carries no fields. The blobs cross
+   *  as raw bytes and are NEVER unwrapped, derived from, or interpreted
+   *  here (ADR-001 non-unwrap rule) — forwarded verbatim, never logged. */
+  fetchWrappedKeys(
+    input: unknown,
+    ctx: BackendCallContext,
+  ): Promise<WrappedKeysBlobs>;
+}
+
+/**
+ * TKT-125g: the eight opaque wrapped-key blobs Core returns for one caller.
+ * Five live on the caller's `users` row (`wrappedCrk`, `wrappedCrkNonce`,
+ * `wrappedRootkek`, `wrappedRootkekNonce`, `rootkekWrapSalt`), three on the
+ * caller's `providers` row (`wrappedPrivkey`, `wrappedPrivkeyNonce`,
+ * `kekSalt`) — see TKT-125f for the Core endpoint that serves them. Every
+ * field is ciphertext or non-secret salt/nonce bytes; the Gateway treats
+ * all eight as opaque (never unwrapped, never logged, base64 only at the
+ * HTTP edge).
+ */
+export interface WrappedKeysBlobs {
+  wrappedCrk: Buffer;
+  wrappedCrkNonce: Buffer;
+  wrappedRootkek: Buffer;
+  wrappedRootkekNonce: Buffer;
+  rootkekWrapSalt: Buffer;
+  wrappedPrivkey: Buffer;
+  wrappedPrivkeyNonce: Buffer;
+  kekSalt: Buffer;
 }
 
 /** Core `ExchangeAssertion` result, forwarded to the client unchanged. */
@@ -426,4 +457,96 @@ export class CoreAuthGrpcBackend
       throw toBackendError('RevokeToken', ctx, err);
     }
   }
+
+  /**
+   * TKT-125g: Core `FetchWrappedKeys` thin client (opaque-bytes proxy).
+   *
+   * TEMP-STUB WIRING (TKT-125f owns the proto): the generated
+   * `AuthServiceClient` has no `fetchWrappedKeys` until TKT-125f lands the
+   * `FetchWrappedKeys` RPC in `proto/csprng/auth/v1/auth.proto` and the
+   * stubs are regenerated. The call goes through an extended client view;
+   * when the RPC is absent (today) it fails CLOSED as UNIMPLEMENTED —
+   * surfacing as a generic upstream error, never fabricated success.
+   * Field names assume TKT-125f's snake_case proto fields decoded with the
+   * gateway loader (`keepCase: false` → camelCase); TKT-125f owns the final
+   * names and this adapter is updated alongside regeneration.
+   */
+  async fetchWrappedKeys(
+    _input: unknown,
+    ctx: BackendCallContext,
+  ): Promise<WrappedKeysBlobs> {
+    const client = this.auth as AuthServiceClientWithWrappedKeys;
+    if (typeof client.fetchWrappedKeys !== 'function') {
+      throw new BackendError(
+        status.UNIMPLEMENTED,
+        'FetchWrappedKeys: Core AuthService exposes no FetchWrappedKeys RPC (TKT-125f pending)',
+      );
+    }
+    try {
+      const response: FetchWrappedKeysResponseStub = await firstValueFrom(
+        client
+          .fetchWrappedKeys({}, metadataFor(ctx))
+          .pipe(timeout({ each: ctx.deadlineMs })),
+      );
+      return {
+        wrappedCrk: stubBytesField(response, 'wrappedCrk'),
+        wrappedCrkNonce: stubBytesField(response, 'wrappedCrkNonce'),
+        wrappedRootkek: stubBytesField(response, 'wrappedRootkek'),
+        wrappedRootkekNonce: stubBytesField(response, 'wrappedRootkekNonce'),
+        rootkekWrapSalt: stubBytesField(response, 'rootkekWrapSalt'),
+        wrappedPrivkey: stubBytesField(response, 'wrappedPrivkey'),
+        wrappedPrivkeyNonce: stubBytesField(response, 'wrappedPrivkeyNonce'),
+        kekSalt: stubBytesField(response, 'kekSalt'),
+      };
+    } catch (err) {
+      if (err instanceof BackendError) {
+        throw err;
+      }
+      throw toBackendError('FetchWrappedKeys', ctx, err);
+    }
+  }
+}
+
+/**
+ * TKT-125g temp-stub response shape (TKT-125f owns the proto): the eight
+ * wrapped blobs as proto `bytes`, camelCased by the gateway loader.
+ * Deleted the day the regenerated `AuthServiceClient` carries the RPC.
+ */
+interface FetchWrappedKeysResponseStub {
+  wrappedCrk: Uint8Array;
+  wrappedCrkNonce: Uint8Array;
+  wrappedRootkek: Uint8Array;
+  wrappedRootkekNonce: Uint8Array;
+  rootkekWrapSalt: Uint8Array;
+  wrappedPrivkey: Uint8Array;
+  wrappedPrivkeyNonce: Uint8Array;
+  kekSalt: Uint8Array;
+}
+
+/** TKT-125g temp-stub client view: the generated client plus the pending
+ *  `FetchWrappedKeys` RPC (optional — absent until TKT-125f regenerates). */
+type AuthServiceClientWithWrappedKeys = AuthServiceClient & {
+  fetchWrappedKeys?: (
+    request: Record<string, never>,
+    metadata?: Metadata,
+  ) => Observable<FetchWrappedKeysResponseStub>;
+};
+
+/**
+ * Read one stub `bytes` field fail-closed: a Core that answers without a
+ * blob violates the seam contract, so the adapter raises a backend error
+ * (generic upstream, no oracle) instead of forwarding a half-shape.
+ */
+function stubBytesField(
+  response: FetchWrappedKeysResponseStub,
+  field: keyof FetchWrappedKeysResponseStub,
+): Buffer {
+  const value = response[field];
+  if (!(value instanceof Uint8Array) || value.length === 0) {
+    throw new BackendError(
+      status.INTERNAL,
+      `FetchWrappedKeys: Core response missing ${field}`,
+    );
+  }
+  return Buffer.from(value);
 }

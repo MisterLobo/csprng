@@ -16,7 +16,9 @@ import {
   parseRefreshBody,
   parseValidateBody,
   parseEnrollBody,
+  parseWrappedKeysBody,
   toAuthEnvelope,
+  toWrappedKeysResponse,
   type AuthErrorEnvelope,
 } from './dto';
 import { extractBearerToken } from '../tenant-journey/jwt-hook';
@@ -233,5 +235,36 @@ export class AuthController {
     const requestId = requestIdHeader?.trim() || randomUUID();
     const out = await this.auth.revokeToken(body, requestId, authorization);
     return { revoked: out.revoked };
+  }
+
+  /**
+   * TKT-125g: `POST /api/v1/auth/wrapped-keys` — fetch the caller's eight
+   * opaque wrapped-key blobs from Core (`FetchWrappedKeys`) and return them
+   * as base64 edge framing. Thin-proxy: boundary validation only (400),
+   * identity is the bearer token (Core resolves the tenant from the JWT
+   * claims — no bearer reaches Core as UNAUTHENTICATED → generic 401), the
+   * blobs are forwarded verbatim (never unwrapped/derived/logged), Core
+   * down surfaces as generic 503 `upstream_unavailable`.
+   */
+  @Post('wrapped-keys')
+  @HttpCode(200)
+  async wrappedKeys(
+    @Body() body: unknown,
+    @Headers('x-request-id') requestIdHeader?: string,
+    @Headers('authorization') authorization?: string,
+  ): Promise<Record<string, unknown>> {
+    const requestId = requestIdHeader?.trim() || randomUUID();
+    const ctx = authContext(requestId, extractBearerToken(authorization));
+    const parsed = parseWrappedKeysBody(body);
+    if ('failure' in parsed) {
+      this.fail(
+        parsed.failure.code,
+        parsed.failure.message,
+        requestId,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    const blobs = await this.auth.fetchWrappedKeys(ctx);
+    return { ...toWrappedKeysResponse(blobs) };
   }
 }

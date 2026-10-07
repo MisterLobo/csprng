@@ -52,6 +52,25 @@ const REGISTRATION_RESPONSE = Buffer.from('sentinel-registration-response');
 const ASSERTION = Buffer.from('sentinel-assertion-bytes');
 const CORE_JWT = Buffer.from('sentinel-core-jwt');
 
+/**
+ * TKT-125g fixture: the eight opaque wrapped-key blobs Core returns for a
+ * known tenant (mocked — TKT-125f unlanded, so no live Core serves
+ * `FetchWrappedKeys`; the mock stands in for Core's tenant-resolved rows).
+ * Distinct sentinel plaintexts per field so a field swap or a leak is
+ * visible; the never-log test asserts none of these (nor their base64)
+ * appear in any log line.
+ */
+const WRAPPED_BLOBS = {
+  wrappedCrk: Buffer.from('sentinel-wrapped-crk-7h2k'),
+  wrappedCrkNonce: Buffer.from('sentinel-wrapped-crk-nonce-3m9p'),
+  wrappedRootkek: Buffer.from('sentinel-wrapped-rootkek-5t4w'),
+  wrappedRootkekNonce: Buffer.from('sentinel-wrapped-rootkek-nonce-8f6d'),
+  rootkekWrapSalt: Buffer.from('sentinel-rootkek-wrap-salt-2q8s'),
+  wrappedPrivkey: Buffer.from('sentinel-wrapped-privkey-9v1n'),
+  wrappedPrivkeyNonce: Buffer.from('sentinel-wrapped-privkey-nonce-4b7x'),
+  kekSalt: Buffer.from('sentinel-kek-salt-6j3z'),
+};
+
 const STUB_TOKEN: CoreToken = {
   token: CORE_JWT,
   tokenType: 'Bearer',
@@ -67,6 +86,7 @@ interface StubCalls {
   startRegistration: Array<{ sub: string; registrationRequest: Buffer }>;
   finishRegistration: Array<{ sub: string; registrationUpload: Buffer }>;
   exchange: Array<{ assertion: Buffer }>;
+  fetchKeys: Array<{ bearer: string | undefined }>;
 }
 
 function makeStubs(
@@ -116,6 +136,29 @@ function makeStubs(
           ...STUB_TOKEN,
           token: Buffer.from(STUB_TOKEN.token),
           roles: [...STUB_TOKEN.roles],
+        };
+      },
+      fetchWrappedKeys: async (_input, ctx) => {
+        calls.fetchKeys.push({ bearer: ctx.bearerToken });
+        maybeFail('fetchWrappedKeys');
+        // The mock stands in for Core's JWT validation: no bearer means
+        // Core would deny UNAUTHENTICATED (the gateway forwards the bearer
+        // as metadata and translates Core's denial to the generic 401).
+        if (!ctx.bearerToken) {
+          throw new BackendError(
+            status.UNAUTHENTICATED,
+            'FetchWrappedKeys: missing credentials',
+          );
+        }
+        return {
+          wrappedCrk: Buffer.from(WRAPPED_BLOBS.wrappedCrk),
+          wrappedCrkNonce: Buffer.from(WRAPPED_BLOBS.wrappedCrkNonce),
+          wrappedRootkek: Buffer.from(WRAPPED_BLOBS.wrappedRootkek),
+          wrappedRootkekNonce: Buffer.from(WRAPPED_BLOBS.wrappedRootkekNonce),
+          rootkekWrapSalt: Buffer.from(WRAPPED_BLOBS.rootkekWrapSalt),
+          wrappedPrivkey: Buffer.from(WRAPPED_BLOBS.wrappedPrivkey),
+          wrappedPrivkeyNonce: Buffer.from(WRAPPED_BLOBS.wrappedPrivkeyNonce),
+          kekSalt: Buffer.from(WRAPPED_BLOBS.kekSalt),
         };
       },
     },
@@ -212,6 +255,7 @@ describe('Auth thin-proxy gateway slice', () => {
       startRegistration: [],
       finishRegistration: [],
       exchange: [],
+      fetchKeys: [],
     };
     const stubs = makeStubs(calls);
     const started = await startApp(stubs);
@@ -435,6 +479,121 @@ describe('Auth thin-proxy gateway slice', () => {
     });
   });
 
+  describe('TKT-125g wrapped-keys thin proxy', () => {
+    const BEARER = { authorization: 'Bearer core-jwt-for-known-tenant' };
+
+    it('returns the eight wrapped blobs base64-encoded for an authenticated caller', async () => {
+      const before = calls.fetchKeys.length;
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/wrapped-keys`,
+        {},
+        BEARER,
+      );
+      expect(code).toBe(200);
+      expect(body['wrapped_crk']).toBe(
+        WRAPPED_BLOBS.wrappedCrk.toString('base64'),
+      );
+      expect(body['wrapped_crk_nonce']).toBe(
+        WRAPPED_BLOBS.wrappedCrkNonce.toString('base64'),
+      );
+      expect(body['wrapped_rootkek']).toBe(
+        WRAPPED_BLOBS.wrappedRootkek.toString('base64'),
+      );
+      expect(body['wrapped_rootkek_nonce']).toBe(
+        WRAPPED_BLOBS.wrappedRootkekNonce.toString('base64'),
+      );
+      expect(body['rootkek_wrap_salt']).toBe(
+        WRAPPED_BLOBS.rootkekWrapSalt.toString('base64'),
+      );
+      expect(body['wrapped_privkey']).toBe(
+        WRAPPED_BLOBS.wrappedPrivkey.toString('base64'),
+      );
+      expect(body['wrapped_privkey_nonce']).toBe(
+        WRAPPED_BLOBS.wrappedPrivkeyNonce.toString('base64'),
+      );
+      expect(body['kek_salt']).toBe(WRAPPED_BLOBS.kekSalt.toString('base64'));
+      // The bearer rode along as downstream metadata (Core's identity input).
+      expect(calls.fetchKeys.length).toBe(before + 1);
+      expect(calls.fetchKeys[calls.fetchKeys.length - 1]?.bearer).toBe(
+        'core-jwt-for-known-tenant',
+      );
+    });
+
+    it('denies a missing bearer with the generic 401 denial', async () => {
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/wrapped-keys`,
+        {},
+      );
+      expect(code).toBe(401);
+      expect(body['code']).toBe('invalid_or_expired');
+      expect(typeof body['request_id']).toBe('string');
+    });
+
+    it('rejects an array body with 400 validation_failed', async () => {
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/wrapped-keys`,
+        [],
+        BEARER,
+      );
+      expect(code).toBe(400);
+      expect(body['code']).toBe('validation_failed');
+    });
+
+    it('fails 503 upstream_unavailable with no backend wired', async () => {
+      const { status: code, body } = await postJson(
+        `${baseUrl}/api/v1/auth/wrapped-keys`,
+        {},
+        BEARER,
+      );
+      expect(code).toBe(503);
+      expect(body['code']).toBe('upstream_unavailable');
+    });
+
+    it('maps a Core outage to the generic 503 upstream_unavailable', async () => {
+      const localCalls: StubCalls = {
+        startLogin: [],
+        finishLogin: [],
+        startRegistration: [],
+        finishRegistration: [],
+        exchange: [],
+        fetchKeys: [],
+      };
+      const stubs = makeStubs(localCalls, {
+        fail: new BackendError(status.UNAVAILABLE, 'FetchWrappedKeys: down'),
+        failOn: 'fetchWrappedKeys',
+      });
+      const { app: failingApp, baseUrl: failingUrl } = await startApp(stubs);
+      try {
+        const { status: code, body } = await postJson(
+          `${failingUrl}/api/v1/auth/wrapped-keys`,
+          {},
+          BEARER,
+        );
+        expect(code).toBe(503);
+        expect(body['code']).toBe('upstream_unavailable');
+        expect(localCalls.fetchKeys.length).toBe(1);
+      } finally {
+        await failingApp.close();
+      }
+    });
+
+    it('never logs blob bytes (plaintext sentinels nor their base64)', async () => {
+      const sentinels = Object.values(WRAPPED_BLOBS).flatMap((blob) => [
+        blob.toString('utf8'),
+        blob.toString('base64'),
+        blob.toString('base64url'),
+      ]);
+      const lines = await captureLogs(async () => {
+        await postJson(`${stubUrl}/api/v1/auth/wrapped-keys`, {}, BEARER);
+      });
+      for (const line of lines) {
+        for (const sentinel of sentinels) {
+          expect(line).not.toContain(sentinel);
+        }
+      }
+    });
+  });
+
   describe('TKT-127 PII-at-rest gateway contract', () => {
     // The gateway is a pure proxy: it performs NO local email/user lookup
     // and computes NO blind index. Raw `sub` (email-shaped) travels verbatim
@@ -532,6 +691,7 @@ describe('Auth thin-proxy gateway slice', () => {
         startRegistration: [],
         finishRegistration: [],
         exchange: [],
+        fetchKeys: [],
       };
       const stubs = makeStubs(localCalls, {
         fail: new BackendError(
@@ -567,6 +727,7 @@ describe('Auth thin-proxy gateway slice', () => {
         startRegistration: [],
         finishRegistration: [],
         exchange: [],
+        fetchKeys: [],
       };
       const revokedCalls: StubCalls = {
         startLogin: [],
@@ -574,6 +735,7 @@ describe('Auth thin-proxy gateway slice', () => {
         startRegistration: [],
         finishRegistration: [],
         exchange: [],
+        fetchKeys: [],
       };
       const reuseModule = await Test.createTestingModule({
         controllers: [AuthController],
