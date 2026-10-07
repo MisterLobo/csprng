@@ -159,7 +159,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-105](TKT-105-search-pipeline-model.md)              | Full AI search pipeline architecture model                                     | docs     | architecture, docs               | in-progress | — |
 | [TKT-106](TKT-106-search-pipeline-implementation.md)     | Full AI search pipeline implementation (phased, client-first)                  | feature  | backend, frontend, security      | in-progress | — |
 | [TKT-106a](TKT-106a-client-pipeline.md)                  | Client-side pipeline (on-device PII filter + intent parser + embedder)         | feature  | frontend, security               | in-progress | — |
-| [TKT-106b](TKT-106b-server-semantic-retrieval.md)        | Server-side semantic retrieval (pgvector ANN)                                  | feature  | backend, security                | draft       | — |
+| [TKT-106b](TKT-106b-server-semantic-retrieval.md)        | Server-side semantic retrieval (pgvector ANN)                                  | feature  | backend, security                | open        | — |
 | [TKT-106c](TKT-106c-availability-search-engine.md)       | Availability search engine (server-side slot matching)                         | feature  | backend                          | draft       | — |
 | [TKT-106d](TKT-106d-graph-relation-enrichment.md)        | Graph/relation enrichment (tenant-scoped Apache AGE)                           | feature  | backend, security                | draft       | — |
 | [TKT-106e](TKT-106e-rubric-ranking-composition.md)       | Rubric ranking composition (pure Go engine)                                    | feature  | backend                          | draft       | — |
@@ -193,7 +193,9 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-125e](TKT-125e-login-unwrap-recovery-multi-device.md) | TKT-125e — Login unwrap + recovery + multi-device sync                          | feature  | crypto, frontend, security      | done        | P3 |
 | [TKT-125f](TKT-125f-core-wrapped-key-fetch-endpoint.md) | TKT-125f — Core server endpoint for wrapped key fetch                           | feature  | backend, crypto, security       | done        | P3 |
 | [TKT-125g](TKT-125g-gateway-key-fetch-route.md) | TKT-125g — Gateway route for key fetch endpoint                                 | feature  | backend, crypto, security       | done        | P3 |
-| [TKT-125h](TKT-125h-signal-opaque-no-changes.md) | TKT-125h — Signal OPAQUE server changes (if needed)                              | feature  | backend, crypto, security       | qa          | P3 |
+| [TKT-125h](TKT-125h-signal-opaque-no-changes.md) | TKT-125h — Signal OPAQUE server changes (if needed) | feature | backend, crypto, security | qa | P3 |
+| [TKT-125i](TKT-125i-login-unwrap-wiring.md) | TKT-125i — Login unwrap wiring (client-side production call site) | feature | crypto, frontend, security | draft | P3 |
+| [TKT-125j](TKT-125j-login-unwrap-e2e-tests.md) | TKT-125j — Login unwrap e2e verification and tests | feature | crypto, frontend, testing | draft | P3 |
 | [TKT-126](TKT-126-audit-trail.md)                        | Audit trail implementation                                                     | feature  | backend, security                | in-progress | — |
 | [TKT-127](TKT-127-pii-at-rest-restructure.md)            | PII-at-rest data model restructuring (Phase 1: Architecture)                   | feature  | backend, security, database      | in-progress | — |
 | [TKT-128](TKT-128-pii-at-rest-impl.md)                   | PII-at-rest data model restructuring (Phase 2: Implementation)                 | feature  | backend, security, database      | in-progress | — |
