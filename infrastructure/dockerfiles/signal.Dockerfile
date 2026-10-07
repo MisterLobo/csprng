@@ -1,9 +1,9 @@
 # Build stage
-FROM rust:1.81-alpine AS builder
+FROM rust:1.94-alpine AS builder
 WORKDIR /app
 
 # Install build dependencies
-RUN apk add --no-cache musl-dev pkgconfig openssl-dev
+RUN apk add --no-cache musl-dev pkgconfig openssl-dev python3 make g++
 
 # Copy manifests
 COPY Cargo.toml Cargo.lock ./
