@@ -11,7 +11,7 @@
 
 ## Goal
 
-Security team ruling on whether the recording appeal process constitutes acceptable break-glass, and under what conditions.
+Security team ruling on whether the dispute appeal process constitutes acceptable break-glass, and under what conditions.
 
 ## Background / context
 
@@ -20,25 +20,32 @@ The recording feature (`docs/architecture/session-recording.md`) uses a two-tier
 - **Non-premium (Option A):** Host records, host controls distribution. Consumer must request a copy. Host can deny.
 - **Premium (Option B):** Each participant records their own POV. No host veto.
 
-The host veto is a real gap for non-premium users: the consumer paid for the session, the host recorded it, and the consumer has no path to access if the host denies sharing.
+The appeal process is a **general dispute resolution mechanism**, not just a recording access mechanism. Any participant (premium or non-premium) can appeal:
+
+- A consumer reporting a bad host (e.g., inappropriate behavior, no-show, harassment)
+- A host reporting a bad consumer (e.g., no-show, abusive behavior, non-payment)
+- Either party disputing what happened in the session
+- Refund disputes where the recording is evidence
+
+The recording is **evidence for the dispute**, not just content to be accessed. The admin reviews the recording to adjudicate the dispute, not just to grant access.
 
 An appeal process was discussed in conversation (not yet documented). The design:
 
-1. Consumer appeals to tenant admin
-2. Consumer performs step-up auth
-3. Consumer derives `recDEK` via DHKE (they have `eph_priv` + `host_pub`)
-4. Consumer derives `admin_secret` via DHKE with admin's public key
-5. Consumer wraps `recDEK` under `admin_secret`
-6. Admin can derive the same `admin_secret` via their `dh_priv` + `consumer_pub`
-7. Admin unwraps `recDEK` and decrypts the recording
+1. Participant appeals to tenant admin
+2. Participant performs step-up auth
+3. Participant derives `recDEK` via DHKE (they have `eph_priv` + `host_pub`)
+4. Participant derives `admin_secret` via DHKE with admin's public key
+5. Participant wraps `recDEK` under `admin_secret`
+6. Admin can derive the same `admin_secret` via their `dh_priv` + `participant_pub`
+7. Admin unwraps `recDEK` and decrypts the recording as evidence
 
-The appeal is queued until a B2 (tenant) admin takes it. If no B2 admin accepts within a set time, the appeal escalates to the platform (B1). In worst cases, a B1 (platform) admin does the final call. The consumer is notified and performs the re-wrap.
+The appeal is queued until a B2 (tenant) admin takes it. If no B2 admin accepts within a set time, the appeal expires (B1 escalation rejected per architecture review).
 
 **The security question:** Is this break-glass? And if so, is it acceptable?
 
 **The tradeoff:**
 
-- **Without appeal:** Host's denial is final. Consumer is stuck. No break-glass.
+- **Without appeal:** No dispute resolution mechanism. Participants have no recourse. No break-glass.
 - **With appeal:** Admin gets a time-limited decryption capability. This is break-glass.
 
 **The framing:** "No standing decryption right" applies to normal operations. Break-glass is the explicit, audited, time-limited exception for escalated situations. An appeal is an escalated situation.
@@ -53,9 +60,10 @@ The appeal is queued until a B2 (tenant) admin takes it. If no B2 admin accepts 
 ## Scope
 
 - In scope:
-  - Security ruling on the appeal process design
-  - Whether break-glass is acceptable for recording appeals
+  - Security ruling on the dispute appeal process design
+  - Whether break-glass is acceptable for dispute appeals
   - Minimum requirements for acceptable break-glass
+  - Least-privilege constraints on admin access (dispute-specific scoping)
 - Out of scope:
   - Implementation of the appeal process
   - Changes to the key hierarchy
@@ -77,6 +85,7 @@ The appeal is queued until a B2 (tenant) admin takes it. If no B2 admin accepts 
 | 2026-10-07 | Security review: NOT break-glass, consent-gated re-wrap | Admin has no standing decryption capability; consumer must actively participate in re-wrap | Break-glass (rejected: admin cannot initiate alone; consumer is key holder choosing to share access) |
 | 2026-10-07 | Architecture review: B1 escalation impermissible | B1 escalation violates ADR-025 §1 (tenant is trust boundary) and account-device-continuity.md §2.6 (platform:admin denied outright) | B1 escalation (rejected: crosses tenant trust boundary); no appeal (rejected: consumer stuck with no recourse) |
 | 2026-10-07 | Segment-only access vs fair adjudication tension | Least-privilege says give admin only the disputed segment, but a segment taken out of context can be misleading; tiered access (start with segment, escalate to more context if needed) is a possible middle ground | Full recording access (rejected: violates least-privilege); segment-only access (rejected: risks unfair adjudication due to lack of context) |
+| 2026-10-07 | Appeal process is a general dispute resolution mechanism | Any participant (premium or non-premium) can appeal: consumer reporting bad host, host reporting bad consumer, either party disputing what happened, refund disputes. Recording is evidence, not just content to access. | Recording-access-only appeal (rejected: too narrow, doesn't cover behavioral disputes, refund disputes, or host-side appeals) |
 
 ## Acceptance criteria
 
