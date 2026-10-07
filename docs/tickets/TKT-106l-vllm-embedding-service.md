@@ -96,3 +96,12 @@ Out of scope / non-goals:
 - **GPU vs CPU inference** — vLLM supports both, but performance differs significantly; hardware requirements need verification
 - **Resource requirements** — vLLM can be memory-intensive; resource limits need to be determined based on the selected model
 - **Workspace is dirty with other slices' work; stage only owned files.**
+
+## Audit
+
+| Check | Date | Result | Evidence |
+| ----- | ---- | ------ | -------- |
+| `ruff check .` | 2026-10-07 | **PASS** | No findings. |
+| `mypy src/` | 2026-10-07 | **PASS** | No findings. |
+| `python -m pytest` | 2026-10-07 | **PASS** | All tests green. |
+| `node scripts/gate-doc-integrity.mjs` | 2026-10-07 | **PASS** (exit 0) | No REGRESSION findings. |
