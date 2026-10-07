@@ -131,6 +131,7 @@ Implementer run 2026-10-07 (owner devops-qa, implementer pass — QA gate and le
 | ---- | ----- | ------------- | ------------- |
 | 2026-10-07 | project-manager | cut: scope, corpus measured, ACs | Filed 2026-10-07. Live corpus measured at 626 stamps across 34 files, 0 ahead of the clock — no baseline needed. QA gate and lead close-out owed. |
 | 2026-10-07 | devops-qa | implementer pass: gate script, pre-commit wiring, README entry, doc enforcement sentence | AC1-AC12 implementer-green with evidence in Verification above; self-test 8/8, live corpus exit 0 (1 exempt non-local offset), non-vacuity proven on the real corpus. QA gate plus lead close-out owed; `Status` set to `qa`. |
+| 2026-10-07 | devops-qa | landing commit | `78a829e` `feat(scripts): add session-stamp future gate TKT-246` — 7 files, 710 insertions, 2 deletions: `scripts/gate-session-stamp-future.mjs`, `.husky/pre-commit`, `scripts/README.md`, `docs/tickets/TKT-246-session-stamp-future-gate.md`, `docs/tickets/README.md`, `docs/house-rules.md`, `AGENTS.md`. Committed via the repo's `Gate-Override` waiver (one logical change spanning `scripts/` · `.husky/` · `docs/`). |
 
 ## Risks / open questions
 
