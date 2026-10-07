@@ -4,7 +4,8 @@
 # plugins, per the self-hosted posture. `go_package` is injected via managed
 # mode so the shared sources stay free of Go-specific options (byte-verbatim
 # move, TKT-058). Idiomatic package-per-proto layout: one local package per
-# proto package under internal/grpc/pb/ (all gitignored).
+# proto package under internal/grpc/pb/ (committed per user directive
+# 2026-10-07 — reverses the TKT-058 never-commit rule).
 version: v2
 managed:
   enabled: true
