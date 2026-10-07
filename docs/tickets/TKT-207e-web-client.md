@@ -4,8 +4,8 @@
 - **Priority:** P3
 - **Tags:** frontend, security
 - **Status:** draft
-- **Responsible agent:** frontend-dev
-- **Agents (lifecycle):** author/cutter (pending)
+- **Responsible agent:** frontend-lead
+- **Agents (lifecycle):** author/cutter: unnamed agent (`aff8e427`, its session section names no agent); author/cutter: backend-lead (2026-10-07 reconciliation); implementer: frontend-dev (pending); E2EE security review: security (pending); testing: frontend-testing (pending); QA: frontend-qa (pending); doc-integrity: devops-qa (pending); closer: frontend-lead (pending)
 - **Created:** 2026-10-07
 - **Linked sessions:** `docs/sessions/2026-10-07.md`
 - **Parent:** [TKT-207](TKT-207-live-session-connect.md)
@@ -18,6 +18,8 @@ The web client connects to the signal runtime's socket.io endpoint, negotiates m
 ## Background / context
 
 ADR-022 D4 establishes Insertable Streams for MVP E2EE (`ADR-022:215-237`). The client uses `socket.io-client =4.8.3` for signaling and `mediasoup-client =3.21.0` for media. This ticket implements the client-side RTC stack. It depends on TKT-207a (pre-code gates, especially `G-INTERIM-RTC-ENFORCEMENT`), TKT-207c (signaling server), and TKT-207d (gRPC service for room creation).
+
+_Added 2026-10-07:_ the ratchet/KDF primitives behind the ephemeral keys stay open as detail and are a `security`-owned crypto-layers decision ([TKT-207 decision-log row 6](TKT-207-live-session-connect.md#decision-log-reasoning-required)); this ticket fixes only the stance (ephemeral per-session keys, no production L1 provenance). security reviews the E2EE transform before the close.
 
 ## Scope
 
@@ -40,21 +42,23 @@ ADR-022 D4 establishes Insertable Streams for MVP E2EE (`ADR-022:215-237`). The 
 2. Implement `apps/web/src/lib/rtc/` with Device/Transport lifecycle.
 3. Implement Insertable Streams E2EE on send and receive.
 4. Enforce ephemeral per-session keys; no production L1 key-module import.
-5. QA gate: `npx nx run web:test`.
-6. Lead close-out.
+5. QA gate: `npx nx run @csprng/web:test` (Jest), `npx nx run @csprng/web:lint`; security E2EE review recorded in `## Audit`.
+6. Lead close-out; append the handoff line to the [parent Handoff log](TKT-207-live-session-connect.md) in the same commit as the last checked box (next: TKT-207g, once TKT-207f is also `done`).
 
 ## Decision log (reasoning required)
 
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-10-07 | Cut as TKT-207e child of TKT-207 | User directive 2026-10-07. The web client is a distinct runtime (TypeScript) with its own dependencies, E2EE logic, and test suite. | Keeping client inside TKT-207 Phase F (rejected: not independently landable; different runtime, different lane). |
+| 2026-10-07 | **Responsible agent changes from frontend-dev to frontend-lead; frontend-dev is the implementer and security is a named E2EE reviewer.** | Parent decision-log row 14 and the Supervisor ruling: the web client is the frontend lane with security review of the E2EE. `Responsible agent` is the dispatch pointer and the lead owns ticket close (house rules, Team Leads), so the lead is the accountable pointer while the dev implements. The parent's original Phase F named backend-lead with security review; the frontend lane owns `apps/web` UI-side code and its test runners. | (a) Keep frontend-dev as Responsible. Rejected: the implementer would also be the closer, collapsing role separation. (b) Keep backend-lead (parent Phase F). Rejected: Supervisor assigned the frontend lane. |
+| 2026-10-07 | **Test commands corrected:** `web:test --testPathPattern=…` becomes `@csprng/web:test --testPathPatterns=…`. | `apps/web/package.json:2` names the nx project `@csprng/web`, and the installed Jest is 30.3.0, which renamed `--testPathPattern` to `--testPathPatterns`; the cut commands could not run, so the boxes were not agent-verifiable (AC STANDARD rule 2). The test-path regexes and expected outputs are unchanged. Nx forwards the unrecognised flag to the inferred Jest target; the first run pastes the full output so the form is verified on use. | Leave the commands as cut. Rejected: unrunnable bar. |
 
 ## Acceptance criteria
 
 - [ ] **AC1** — RTC client exists at the specified path with pinned dependencies. Pass bar: `test -d apps/web/src/lib/rtc` exits 0, `rg -F '"mediasoup-client": "=3.21.0"' apps/web/package.json` exits 0, `rg -F '"socket.io-client": "=4.8.3"' apps/web/package.json` exits 0.
-- [ ] **AC2** — Frames encrypted before SRTP on send, decrypted after SRTP on receive. Pass bar: `npx nx run web:test --testPathPattern='rtc.*e2ee' --skip-nx-cache` exits 0 and its output shows the transform applied on outbound and inverse on inbound.
-- [ ] **AC3** — Client keys ephemeral per session; no production L1 key module reachable. Pass bar: `npx nx run web:test --testPathPattern='rtc.*interim' --skip-nx-cache` exits 0 and `rg -F '@csprng/crypto/l1' apps/web/src/lib/rtc/` exits 1.
-- [ ] **AC4** — SFU relays ciphertext; holds no L1 content key. Pass bar: `npx nx run web:test --testPathPattern='rtc.*sfu-observer' --skip-nx-cache` exits 0 and its output shows the SFU-observed payload body is ciphertext while the cleartext `kid` header remains readable.
+- [ ] **AC2** — Frames encrypted before SRTP on send, decrypted after SRTP on receive. Pass bar: `npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='rtc.*e2ee'` exits 0 and its output shows the transform applied on outbound and inverse on inbound. _(Command corrected 2026-10-07, decision-log row 3.)_
+- [ ] **AC3** — Client keys ephemeral per session; no production L1 key module reachable. Pass bar: `npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='rtc.*interim'` exits 0 and `rg -F '@csprng/crypto/l1' apps/web/src/lib/rtc/` exits 1. _(Command corrected 2026-10-07.)_
+- [ ] **AC4** — SFU relays ciphertext; holds no L1 content key. Pass bar: `npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='rtc.*sfu-observer'` exits 0 and its output shows the SFU-observed payload body is ciphertext while the cleartext `kid` header remains readable. _(Command corrected 2026-10-07.)_
 
 ## Verification
 

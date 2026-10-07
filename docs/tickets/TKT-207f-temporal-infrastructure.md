@@ -1,11 +1,13 @@
-# Ticket: Temporal + Infrastructure — Rtc gRPC client, room lifecycle, k8s, coturn, ingress affinity
+# Ticket: Infrastructure — coturn manifest, kustomization wiring, signaling ingress cookie affinity
+
+<!-- Retitled 2026-10-07 (decision-log row 2). Original title: "Temporal + Infrastructure — Rtc gRPC client, room lifecycle, k8s, coturn, ingress affinity". The filename is kept so every inbound link and the index row still resolve; the index title cell is a project-manager handoff. -->
 
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, devops
 - **Status:** draft
-- **Responsible agent:** backend-lead
-- **Agents (lifecycle):** author/cutter (pending)
+- **Responsible agent:** devops-deploy
+- **Agents (lifecycle):** author/cutter: unnamed agent (`aff8e427`, its session section names no agent); author/cutter: backend-lead (2026-10-07 reconciliation); implementer: devops-deploy (pending); testing: devops-qa (pending — manifest render + smoke); QA: devops-lead (pending — manifest review); doc-integrity: devops-qa (pending); closer: devops-lead (pending)
 - **Created:** 2026-10-07
 - **Linked sessions:** `docs/sessions/2026-10-07.md`
 - **Parent:** [TKT-207](TKT-207-live-session-connect.md)
@@ -13,54 +15,65 @@
 
 ## Goal
 
-Temporal drives room lifecycle via the `Rtc` gRPC client. The signal runtime is deployed on k8s with parent/worker CPU + memory reservations, cookie affinity on ingress, and coturn deployed with per-session HMAC credentials. The multi-pod adapter mesh is configured for cross-node signaling.
+~~Temporal drives room lifecycle via the `Rtc` gRPC client. The signal runtime is deployed on k8s with parent/worker CPU + memory reservations, cookie affinity on ingress, and coturn deployed with per-session HMAC credentials. The multi-pod adapter mesh is configured for cross-node signaling.~~ _(Superseded 2026-10-07, decision-log row 2 — original text kept struck for traceability.)_
+
+The single-replica dev venue that [TKT-207g](TKT-207g-integration-loop-close.md) runs the loop on has its RTC infrastructure: a coturn Deployment + Service at exact `coturn/coturn:4.18.0-r0` pinned to the digest [TKT-207a](TKT-207a-precode-gates.md) records under `G-COTURN-IMAGE`, wired into the base kustomization, and cookie affinity on the signaling Service/ingress (mandatory while socket.io polling is enabled — [ADR-022 Deployment impact](../adr/ADR-022-webrtc-sfu-signaling.md#deployment-impact)).
 
 ## Background / context
 
 ADR-022 D6 establishes Temporal as the orchestrator driving room lifecycle via `Rtc` gRPC (`ADR-022:264-279`). D5 establishes coturn with per-session HMAC credentials (`ADR-022:238-263`). The deployment impact section (`ADR-022:340-348`) specifies k8s topology, ingress affinity, and multi-pod adapter requirements. This ticket implements the Temporal client and infrastructure. It depends on TKT-207a (pre-code gates, especially `G-TURN-LIFECYCLE`, `G-COTURN-IMAGE`, `G-SIGNAL-BASE-IMAGE`, `G-RTC-ISOLATION`) and TKT-207d (the `Rtc` gRPC service Temporal calls).
 
+_Corrected 2026-10-07 (decision-log row 2):_ this ticket no longer implements any Temporal client — no `LiveSessionWorkflow` exists in the repo and it is a named follow-up outside TKT-207 ([parent decision-log row 10](TKT-207-live-session-connect.md#decision-log-reasoning-required)). The multi-pod adapter mesh and HPA are prod-hardening items ([webrtc-sfu.md §10.5](../architecture/webrtc-sfu.md#105-prod-hardening-checklist-deferred-from-mvp), parent row 11). `G-SIGNAL-BASE-IMAGE` and `G-RTC-ISOLATION` are proven in TKT-207a, not here. **ADR-022 forbids any coturn manifest before `G-COTURN-IMAGE` and `G-TURN-LIFECYCLE` clear** ([ADR-022 Deployment impact](../adr/ADR-022-webrtc-sfu-signaling.md#deployment-impact)), which is why this ticket starts only after TKT-207a is `done`.
+
+## Prerequisites + STOP LINE (carried from [TKT-207 Prerequisites](TKT-207-live-session-connect.md#prerequisites), 2026-10-07)
+
+- This ticket **writes the manifests** for the TKT-207g venue (signal pod, coturn Service, signaling affinity); every AC below is a hermetic file check, so none of them needs a live cluster.
+- Any live apply or smoke (`bash scripts/setup-local.sh`, Tilt, `kubectl`) happens only on the user's explicit instruction (`docs/house-rules.md` hard rule 5).
+- **STOP LINE:** if a live probe is attempted and the venue is unreachable, record it **not-run** with the exact missing path/port/credential and **stop** — never improvise access, never point a probe at a shared venue, never mark a box on it.
+
 ## Scope
 
 - In scope:
-  - Temporal `LiveSessionWorkflow` — Rtc gRPC client calling `CreateRoom`/`DestroyRoom`.
-  - coturn Deployment + Service at exact `coturn/coturn:4.18.0-r0` + committed digest.
-  - Signal runtime k8s Deployment with parent/worker CPU + memory reservations.
-  - Ingress cookie affinity for the signaling Service.
-  - `socketioxide-redis` adapter mesh for multi-pod signaling.
-  - HPA on mediasoup-worker CPU + active-session count; drain-on-scale-in (`preStop` + PDB).
+  - coturn Deployment + Service at exact `coturn/coturn:4.18.0-r0` + the digest recorded by TKT-207a (`G-COTURN-IMAGE`), as `infrastructure/kustomize/base/turn.yaml`.
+  - `turn.yaml` listed in `infrastructure/kustomize/base/kustomization.yaml`.
+  - Cookie affinity for the signaling Service/ingress.
+  - _Withdrawn 2026-10-07 (kept struck for traceability):_ ~~Temporal `LiveSessionWorkflow` — Rtc gRPC client calling `CreateRoom`/`DestroyRoom`.~~ ~~Signal runtime k8s Deployment with parent/worker CPU + memory reservations.~~ ~~`socketioxide-redis` adapter mesh for multi-pod signaling.~~ ~~HPA on mediasoup-worker CPU + active-session count; drain-on-scale-in (`preStop` + PDB).~~
 - Out of scope:
   - SFU core (TKT-207b).
   - socket.io signaling (TKT-207c).
   - `Rtc` gRPC service implementation (TKT-207d).
   - Web client (TKT-207e).
   - End-to-end loop close (TKT-207g).
+  - _Added 2026-10-07:_ Temporal `LiveSessionWorkflow` (parent Handoffs follow-up, backend-dev); signal base image (`G-SIGNAL-BASE-IMAGE`, TKT-207a); parent/worker isolation proof (`G-RTC-ISOLATION`, TKT-207a); recording the coturn digest (TKT-207a); HPA, PDB, multi-pod adapter mesh (prod-hardening follow-up, devops-deploy).
 
 ## Plan
 
-1. Implement Temporal `LiveSessionWorkflow` with Rtc gRPC client.
-2. Write coturn manifest at exact tag + digest.
-3. Write signal runtime k8s Deployment with parent/worker reservations.
-4. Configure ingress cookie affinity.
-5. Configure `socketioxide-redis` adapter mesh.
-6. Configure HPA + PDB + drain-on-scale-in.
-7. QA gate: `go test`, `go vet`, `kubectl apply --dry-run=client`.
-8. Lead close-out.
+1. Read the coturn digest from TKT-207a's `G-COTURN-IMAGE` decision-log record (do not re-resolve it here).
+2. Write `infrastructure/kustomize/base/turn.yaml` at exact tag + that digest; list it in the base kustomization.
+3. Configure cookie affinity for the signaling Service/ingress.
+4. QA gate: the hermetic AC greps below; a rendered-manifest check (`kubectl kustomize infrastructure/kustomize/base`) only on explicit user instruction; doc-integrity gate last.
+5. Lead close-out (devops-lead); append the handoff line to the [parent Handoff log](TKT-207-live-session-connect.md) in the same commit as the last checked box (next: TKT-207g, once TKT-207e is also `done`).
 
 ## Decision log (reasoning required)
 
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-10-07 | Cut as TKT-207f child of TKT-207 | User directive 2026-10-07. Temporal and infrastructure are distinct from the signal runtime implementation; they have their own Go code, k8s manifests, and deployment concerns. | Keeping Temporal+infra inside TKT-207 Phase E (rejected: not independently landable; different lane, different close bar). |
+| 2026-10-07 | **Scope narrowed to the coturn manifest, its kustomization wiring and cookie affinity; retitled; Responsible becomes devops-deploy.** AC1 (`LiveSessionWorkflow`), AC3 (base image), AC5 (reservations), AC6 (HPA) and AC7 (adapter mesh) are withdrawn — kept as non-box text below. AC8 (digest equals TKT-207a's record) and AC9 (kustomization wiring) are added. | (1) `LiveSessionWorkflow` does not exist and stays outside TKT-207 (parent row 10). (2) AC3 duplicated TKT-207a `G-SIGNAL-BASE-IMAGE`. (3) AC5's grep `rg -F 'resources' infrastructure/kustomize/base/signal.yaml` already passes at HEAD (`signal.yaml:45-49`), so it proved nothing, and per-process worker reservation cannot be expressed in a manifest — ADR-022 puts that proof in `G-RTC-ISOLATION` (TKT-207a). (4) AC6 HPA and AC7 adapter mesh are prod hardening H1/H2, contradicting the parent Out-of-scope and Risk R5 (parent row 11); AC7 also carried an "or" bar. (5) The parent Co-owners line names devops-deploy for the coturn manifest and k8s topology. (6) The security lane records the coturn digest in TKT-207a's decision log without a manifest, because ADR-022 forbids a manifest before `G-TURN-LIFECYCLE`; AC8 makes this ticket consume that one recorded value instead of resolving a second one. (7) AC9 closes a gap: a `turn.yaml` not listed in the kustomization would satisfy AC2 and deploy nothing. | (a) Keep AC1 and add a Go lane here. Rejected: parent row 10. (b) Keep AC5 with an eyeball "visibly distinct" bar. Rejected: vacuous at HEAD and not agent-verifiable. (c) Split AC7 into an infra grep and a Cargo grep. Rejected: the Cargo half is TKT-207c's crate pin and the infra half needs a config key nobody has defined for a mesh that is out of scope. (d) Rename the file to drop "temporal". Rejected: breaks inbound links and the index row; this lane does not edit the index. |
+| 2026-10-07 | **AC4's bar changed from `rg -F 'affinity: cookie' infrastructure/` to a controller-neutral regex over `infrastructure/kustomize/`.** | The literal `affinity: cookie` matches neither the quoted nginx annotation value (`affinity: "cookie"`) nor the Traefik form (`sticky.cookie`), and the ingress controller choice is devops-deploy's. The new regex covers both and exits 1 at HEAD (measured 2026-10-07), so the box starts red. | Keep the literal. Rejected: a correct manifest could fail it, or the implementer would shape YAML to the grep. |
+| 2026-10-07 | **Prerequisites + STOP LINE carried from the parent; ownership filled.** | Parent rows 13 and 14. | None material. |
 
 ## Acceptance criteria
 
-- [ ] **AC1** — Temporal `LiveSessionWorkflow` calls `CreateRoom`/`DestroyRoom` via Rtc gRPC. Pass bar: `go test ./... -run TestLiveSessionWorkflow` exits 0 and its output shows both RPCs called.
+- **AC1 (withdrawn 2026-10-07, decision-log row 2 — not a box)** — ~~Temporal `LiveSessionWorkflow` calls `CreateRoom`/`DestroyRoom` via Rtc gRPC. Pass bar: `go test ./... -run TestLiveSessionWorkflow` exits 0 and its output shows both RPCs called.~~ Now: parent Handoffs, `LiveSessionWorkflow` follow-up.
 - [ ] **AC2** — coturn manifest pins exact image tag + committed digest. Pass bar: `rg -F 'coturn/coturn:4.18.0-r0' infrastructure/kustomize/` exits 0, `rg -F '@sha256:' infrastructure/kustomize/base/turn.yaml` exits 0, `rg -F ':latest' infrastructure/kustomize/base/turn.yaml` exits 1.
-- [ ] **AC3** — Signal runtime image on Rust ≥1.94 Alpine base. Pass bar: `rg 'rust:1\.(9[4-9]|[1-9][0-9])' infrastructure/dockerfiles/signal.Dockerfile` exits 0 and `rg -F 'rust:1.81' infrastructure/dockerfiles/signal.Dockerfile` exits 1.
-- [ ] **AC4** — Signaling Service has cookie affinity. Pass bar: `rg -F 'affinity: cookie' infrastructure/` exits 0.
-- [ ] **AC5** — Deployment carries parent/worker CPU + memory reservations. Pass bar: `rg -F 'resources' infrastructure/kustomize/base/signal.yaml` exits 0 with worker reservation visibly distinct from parent share.
-- [ ] **AC6** — HPA configured on worker CPU + active-session count. Pass bar: `rg -F 'autoscaling' infrastructure/kustomize/base/signal.yaml` exits 0.
-- [ ] **AC7** — `socketioxide-redis` adapter mesh configured. Pass bar: `rg -F 'socketioxide-redis' infrastructure/` exits 0 or `rg -F 'adapter' apps/signal/Cargo.toml` exits 0.
+- **AC3 (withdrawn 2026-10-07 — not a box)** — ~~Signal runtime image on Rust ≥1.94 Alpine base. Pass bar: `rg 'rust:1\.(9[4-9]|[1-9][0-9])' infrastructure/dockerfiles/signal.Dockerfile` exits 0 and `rg -F 'rust:1.81' infrastructure/dockerfiles/signal.Dockerfile` exits 1.~~ Now: TKT-207a `G-SIGNAL-BASE-IMAGE`.
+- [ ] **AC4** — Signaling Service/ingress has cookie affinity. Pass bar: `rg -i 'sticky.*cookie|affinity:\s*"?cookie' infrastructure/kustomize/` exits 0 (exits 1 at HEAD, measured 2026-10-07). _(Bar amended 2026-10-07, decision-log row 3.)_
+- **AC5 (withdrawn 2026-10-07 — not a box)** — ~~Deployment carries parent/worker CPU + memory reservations. Pass bar: `rg -F 'resources' infrastructure/kustomize/base/signal.yaml` exits 0 with worker reservation visibly distinct from parent share.~~ Now: TKT-207a `G-RTC-ISOLATION`.
+- **AC6 (withdrawn 2026-10-07 — not a box)** — ~~HPA configured on worker CPU + active-session count. Pass bar: `rg -F 'autoscaling' infrastructure/kustomize/base/signal.yaml` exits 0.~~ Now: prod-hardening follow-up (H2).
+- **AC7 (withdrawn 2026-10-07 — not a box)** — ~~`socketioxide-redis` adapter mesh configured. Pass bar: `rg -F 'socketioxide-redis' infrastructure/` exits 0 or `rg -F 'adapter' apps/signal/Cargo.toml` exits 0.~~ Now: prod-hardening follow-up (H1).
+- [ ] **AC8** — The digest in the coturn manifest is the one TKT-207a recorded under `G-COTURN-IMAGE`. Pass bar: `d=$(rg -o -m1 'sha256:[0-9a-f]{64}' infrastructure/kustomize/base/turn.yaml) && test -n "$d" && rg -F "$d" docs/tickets/TKT-207a-precode-gates.md` exits 0 (run in `bash`; exits 1 while the manifest or the recorded digest is missing).
+- [ ] **AC9** — The coturn manifest is part of the base kustomization. Pass bar: `rg -F 'turn.yaml' infrastructure/kustomize/base/kustomization.yaml` exits 0 (exits 1 at HEAD).
 
 ## Verification
 
