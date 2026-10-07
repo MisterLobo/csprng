@@ -32,7 +32,7 @@ An appeal process was discussed in conversation (not yet documented). The design
 6. Admin can derive the same `admin_secret` via their `dh_priv` + `consumer_pub`
 7. Admin unwraps `recDEK` and decrypts the recording
 
-The appeal is queued until an admin takes it. The consumer is notified and performs the re-wrap.
+The appeal is queued until an admin takes it. If no admin accepts within a set time, the platform does the selection. The consumer is notified and performs the re-wrap.
 
 **The security question:** Is this break-glass? And if so, is it acceptable?
 
@@ -73,6 +73,7 @@ The appeal is queued until an admin takes it. The consumer is notified and perfo
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | --- | --- | --- | --- |
 | 2026-10-07 | Appeal process design proposed | Host veto is a real gap for non-premium users; appeal gives consumers a path to their recording | No appeal (rejected: consumer is stuck, no recourse); independent recDEK (rejected: consumer can't decrypt, appeal impossible) |
+| 2026-10-07 | Platform does admin selection on timeout | If no admin accepts within a set time, the platform selects an admin to prevent appeal from stalling | Admin-only selection (rejected: appeal stalls if no admin is available); consumer choice (rejected: consumer could select a colluding admin) |
 
 ## Acceptance criteria
 
