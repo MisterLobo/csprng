@@ -119,7 +119,7 @@ Temporal pre-session key-management activity obtains and holds the session seed,
 encrypts a per-peer copy under each peer's OPAQUE-derived L1 session key, and
 the signaling plane delivers it in the Socket.IO `roomReady` event carrying
 `session_seed_enc`, `epoch: 0`, and the existing peer list
-(`webrtc-group.md:348-366`); the Temporal lifecycle restates the pre-session
+(`webrtc-group.md:348-366`); on reconnect/rejoin the signaling plane delivers the *current* session epoch's `session_seed_enc` (not `epoch: 0`) so reconnecting peers can derive current `K_peer`. the Temporal lifecycle restates the pre-session
 key-distribution step at (`webrtc-group.md:660-664`). The source doc's stated
 security basis — per-peer ciphertexts under individual L1 session keys, which
 the SFU relays but cannot decrypt — is carried as the proposal's rationale
@@ -153,7 +153,7 @@ in the source doc's own summary is "**Limits exposure window**"
 (`webrtc-group.md:825`). Distribution is proposed as specified — Temporal
 derives and holds `K_room_new`, the signaling plane sends `roomKeyRatchet`
 (`epoch`, `reason`, `affected_peer_id`), peers derive-forward, zeroize the old
-key, re-derive peer keys, and ACK (`webrtc-group.md:459-478`) — with a 30-second
+key, re-derive peer keys, and ACK (`webrtc-group.md:459-478`). **Signal contract (added per review):** `roomKeyRatchetAck` is a client-side contract — peers must ACK within the 30-second dual-epoch grace; missing ACK does not eject the peer (no server-side timeout/retry defined), consistent with ADR-022 D2 reconnect/rejoin semantics (`ADR-022:182` adapter reliability noted). Adapter fan-out (`socketioxide-redis`) must broadcast `roomKeyRatchet` reliably; adapter failure semantics are deferred to ADR-022 D2 (`verify`). The dual-epoch grace is handled by clients via cleartext KID selection (no SFU parsing), preserving ADR-022 D4's zero-L1-key boundary. — with a 30-second
 dual-epoch grace during which clients accept both epochs by cleartext KID
 (`webrtc-group.md:480-484`). Forward secrecy (leave/tick) and backward secrecy
 (join) are proposed as the carried guarantees (`webrtc-group.md:636-638`).
@@ -227,8 +227,21 @@ not re-assert here. Whether the premise still holds is for the review round.
 
 ## Review record
 
-No review rounds have run. The review loop is pending explicit instruction —
-no reviewers summoned, no verdicts appended.
+No review rounds have run prior to 2026-10-08. The review loop was submitted 2026-10-08 (user instruction, option 1) to reviewers named by tags/Audience (`security`, `architect`, `backend-lead`, `frontend-dev`, `devops-deploy`) per `docs/house-rules.md` review-loop directive. No agent set `accepted` (user-only gate).
+
+| Date | Reviewer (domain) | Verdict | Reasoning (summary) | Changes requested |
+| ---- | ----------------- | ------- | ------------------- | ----------------- |
+| 2026-10-08 | `security` (crypto, security) | ACCEPT (as draft; D1 must resolve before `accepted`) | Deferred D1 (custody) correctly blocks D2/D4; D3/D4/D5 security properties properly scoped by ADR-022 D4; cross-doc tension (`chat-messaging.md:814`) carried not resolved; draft sound | None; prerequisite: D1 ruling by `security` |
+| 2026-10-08 | `architect` (architecture) | ACCEPT (draft structurally sound; status stays `draft`) | Framing, deferred D1/D6, cross-doc citations, alternatives, consequences, decision log all conformant; no `accepted` set; review record accurate | None |
+| 2026-10-08 | `backend-lead` (Rust / SFU-signal) | REQUEST-CHANGES | D3 aligns with ADR-022 D4; D2/D4 structurally sound; missing: (1) ACK/retry/reconnect contracts for `roomKeyRatchet`, (2) adapter reliability (`ADR-022:182`), (3) reconnect/rejoin epoch in `roomReady` | See detailed list below |
+| 2026-10-08 | `frontend-dev` (client / Insertable Streams) | REQUEST-CHANGES | `E2EEState` adequate in shape; `encode` missing null-guard/concurrency protection; `decode` fail-open (enqueues undecrypted ciphertext); replay check not visible in shown decode; `zeroizeKey` limitation unnoted; webinar/data-channel/replay protections missing | See detailed list below |
+| 2026-10-08 | `devops-deploy` (deployment / relay) | ACCEPT (with clarification) | "No keying impact" accurate; D4 ratchet is signaling event, not media-relay change; only capacity effect: 30s dual-epoch signaling spike; confirm no kustomize edits intended | Non-blocking: note dual-epoch signaling-spike in Consequences; confirm no kustomize edits |
+
+**Synthesis (Supervisor, 2026-10-08):** Status remains `draft`; `accepted` not set. Deferred D1 (custody) still OPEN — `security` must rule before ADR can be promoted. Two reviewers returned REQUEST-CHANGES: `backend-lead` (3 items: ACK/retry/reconnect contracts `ADR-031:155`; adapter reliability `ADR-031:155`; reconnect/rejoin epoch `ADR-031:122`) and `frontend-dev` (encode null-guard/concurrency `webrtc-group.md:598`; decode fail-closed/replay `webrtc-group.md:612-620`; sync/zeroization/webinar `webrtc-group.md:556-630`). These are requested fixes to `webrtc-group.md` / ADR D4/D5, not to the ADR draft itself. Once `security` rules D1 and requested changes are addressed and resubmitted, the ADR can be promoted to `reviewed` on user sign-off.
+
+**Requested-change detail (carried into resubmission):**
+- `backend-lead`: (a) Define `roomKeyRatchetAck` server-side contract (timeout, retry, peer-drop?) or state it is pure client-side; reference ADR-022 D2 reconnect/rejoin. (b) Note adapter fan-out reliability (`ADR-022:182`) for `roomKeyRatchet`. (c) Confirm `roomReady` on reconnect/rejoin carries current epoch/key material (not `epoch: 0` only). (d) Confirm dual-epoch grace is handled by clients via KID, preserving SFU zero-key.
+- `frontend-dev`: (a) `encode`: null-guard for missing `peerId`; document concurrent `ratchet` behavior or synchronization. (b) `decode`: fail-closed (drop/reject unknown `senderPeerId` or undecryptable payload) rather than enqueue unmodified. (c) Make replay check (`counter ≤ max_seen`) explicit; document `expectedCounter` advance. (d) Document `CryptoKey` `extractable: false`; note JS zeroization limitation; add data-channel replay mechanism; add webinar publish-only client-side enforcement.
 
 ## Decision log (append-only)
 

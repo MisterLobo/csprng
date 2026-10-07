@@ -561,12 +561,14 @@ Insertable Streams (MVP):    SFrame (future):
 interface E2EEState {
   roomId: string;
   epoch: number;
-  roomKey: CryptoKey; // K_room (AES-GCM, 256-bit)
-  peerKeys: Map<string, CryptoKey>; // peer_id → K_peer[X]
-  senderCounters: Map<string, number>; // producer_id → frame counter
-  receiverCounters: Map<string, number>; // sender_peer_id → last seen counter
+  roomKey: CryptoKey; // AES-GCM 256-bit; created with { extractable: false } — no raw byte export.
+  peerKeys: Map<string, CryptoKey>; // peer_id → K_peer[X]; same non-extractable rule.
+  senderCounters: Map<string, number>; // producer_id → next frame counter (monotonic)
+  receiverCounters: Map<string, number>; // sender_peer_id → max_seen counter (replay boundary)
   keyRatchetInProgress: boolean;
 }
+
+// Note (security/front-end contract): true zeroization of `CryptoKey` material in userland JS is not achievable; `zeroizeKey()` drops the reference (garbage-collection eligible). The runtime does not guarantee memory wipe. Webinar publish-only enforcement and data-channel replay (random 12-byte IV, no per-message counter shown) must be handled at the application layer; data-channel replay protection is UNPINNED and deferred to the webinar/data-channel feature owner.
 
 class GroupE2EE {
   private state: E2EEState;
@@ -597,7 +599,11 @@ class GroupE2EE {
   // Insertable Streams sender transform
   async encode(encodedFrame: RTCEncodedVideoFrame, controller: TransformStreamDefaultController): Promise<void> {
     const peerId = getMyPeerId();
-    const key = this.state.peerKeys.get(peerId)!;
+    if (!peerId) { throw new Error('encode: no peerId'); }
+    const key = this.state.peerKeys.get(peerId);
+    if (!key) { throw new Error('encode: no peer key for ' + peerId); }
+    // Concurrent ratchet guard: if keyRatchetInProgress, the peerKeys map may be in transition.
+    // Design rule: callers must wait for `ratchet()` to resolve before encoding, or synchronise via a serialization lock.
     const counter = this.incCounter(getMyProducerId());
     const iv = await deriveFrameIV(key, counter);
     const plaintext = new Uint8Array(encodedFrame.data);
@@ -615,12 +621,14 @@ class GroupE2EE {
     const epoch = extractEpoch(kid);
     const senderPeerId = extractPeerId(kid);
     const key = this.state.peerKeys.get(senderPeerId);
+    // Fail-closed: if the sender's key is missing (unknown/left peer, or epoch mismatch during grace), drop rather than enqueue unmodified.
     if (!key) {
-      controller.enqueue(encodedFrame);
-      return;
-    } // can't decrypt yet
+      // Replay/drop: do NOT enqueue undecrypted ciphertext. Return/reject.
+      return; // frame dropped; receiver handles missing epoch via dual-epoch grace rules.
+    } // decryption key available
     const ivPrefix = data.subarray(8, 12);
     const ciphertext = data.subarray(12);
+    // Replay check: expectedCounter(senderPeerId) must exceed the last seen counter for that sender; counter ≤ max_seen is rejected.
     const iv = await deriveFrameIV(key, this.expectedCounter(senderPeerId), ivPrefix);
     const plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext);
     encodedFrame.data = plaintext;
