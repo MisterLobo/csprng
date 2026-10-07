@@ -76,6 +76,7 @@ The appeal is queued until a B2 (tenant) admin takes it. If no B2 admin accepts 
 | 2026-10-07 | Escalation: B2 admin → B1 admin on timeout | If no B2 (tenant) admin accepts within a set time, the appeal escalates to B1 (platform) admin for final call | Admin-only selection (rejected: appeal stalls if no B2 admin is available); consumer choice (rejected: consumer could select a colluding admin) |
 | 2026-10-07 | Security review: NOT break-glass, consent-gated re-wrap | Admin has no standing decryption capability; consumer must actively participate in re-wrap | Break-glass (rejected: admin cannot initiate alone; consumer is key holder choosing to share access) |
 | 2026-10-07 | Architecture review: B1 escalation impermissible | B1 escalation violates ADR-025 §1 (tenant is trust boundary) and account-device-continuity.md §2.6 (platform:admin denied outright) | B1 escalation (rejected: crosses tenant trust boundary); no appeal (rejected: consumer stuck with no recourse) |
+| 2026-10-07 | Segment-only access vs fair adjudication tension | Least-privilege says give admin only the disputed segment, but a segment taken out of context can be misleading; tiered access (start with segment, escalate to more context if needed) is a possible middle ground | Full recording access (rejected: violates least-privilege); segment-only access (rejected: risks unfair adjudication due to lack of context) |
 
 ## Acceptance criteria
 
@@ -225,5 +226,7 @@ The 10 minimum requirements from the security review stand. The following are ad
 - The admin cannot verify the consumer's intent or the authenticity of the recording.
 - The wrapped `recDEK` persists on the server. The admin can decrypt after the appeal window if they kept the plaintext.
 - The appeal process assumes the admin is a neutral adjudicator, but they are a party with their own interests.
-- **B1 escalation violates ADR-025 §1 and account-device-continuity.md §2.6** — must be dropped or redesigned.
+- **B1 escalation violates ADR-025 §1 and account-device-continuity.md §2.6** — REJECTED per architecture review (see ruling above).
 - **Disagreement on whether the process is break-glass** — RESOLVED: security says no, architecture says yes; both are correct (see supplemental ruling above).
+- **Segment-only access vs fair adjudication** — least-privilege says give the admin only the disputed segment, but a segment taken out of context can be misleading. A 5-minute clip might look like harassment in isolation but be consensual in the full session, or vice versa. The admin might make a wrong decision without full context.
+- **Tiered access as possible middle ground** — admin sees only the segment first; if insufficient, they can request additional context (e.g., ±5 minutes around the segment); each escalation is audited and justified; the admin can never access the full recording. Question: is tiered access sufficient for fair adjudication, or does the admin need full context from the start?
