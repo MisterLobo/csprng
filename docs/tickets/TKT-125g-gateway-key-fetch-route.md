@@ -132,6 +132,13 @@ Per-phase gates. No phase's gate may be satisfied by a `verify` item; `verify` i
 | 2026-10-07 | backend-dev | `git show --stat HEAD` | PASS — only `apps/gateway/src/auth/` + this ticket |
 | 2026-10-07 | backend-dev | commit `452a746` `feat(gateway): add wrapped-keys thin proxy route` (`Refs: TKT-125g`) | Landed — 6 files, atomic-commit gate PASS; pre-commit lint-staged (eslint+prettier) applied formatting only, suite re-run green post-commit |
 | 2026-10-07 | supervisor | Status open→qa (landed commits are not open; pending items are verifier-owned) | Dev evidence complete: 8/8 routing ACs + suite + tsc/eslint + no-drift ticked. Named non-author verifiers: security (accept vectors + adjudicate the literal-vs-slice-scoped negative-proof deviation) + backend-lead (close with SHAs) |
+| 2026-10-07 | backend-testing | `NX_CLOUD=false npx nx run gateway:test` (project `gateway`) | PASS — 8 suites, 119 tests, 0 snapshots, exit 0, re-run 2026-10-07 ~15:33 +08:00, `Successfully ran target test for project gateway` |
+| 2026-10-07 | backend-testing | `npx tsc --noEmit -p apps/gateway/tsconfig.app.json` + `-p apps/gateway/tsconfig.spec.json` | PASS — both exit 0, no output |
+| 2026-10-07 | backend-testing | `npx eslint` on the 5 touched auth files | PASS — exit 0 |
+| 2026-10-07 | backend-testing | slice-scoped negative greps | PASS — `unwrap, derive, aead_open, hkdf`: 9 hits, all comments (8 rule-citing TKT-125g comments + 1 pre-existing `getPublicInfo` docblock), zero code tokens; `plaintext-key, wrapping-key, rootKEK, KEK_identity, CRK`: zero hits in `apps/gateway/src` |
+| 2026-10-07 | backend-testing | never-log-blob-bytes behavior | PASS — spec test `never logs blob bytes (plaintext sentinels nor their base64)` green inside the 119; impl logs `request_id, route, outcome, latency` only (`auth.service.ts` 441, 454-456), no logger call in the backend `fetchWrappedKeys` |
+| 2026-10-07 | backend-testing | typo finding 1: AC path `auth/controller.ts` | CONFIRMED TYPO — `apps/gateway/src/auth/controller.ts` does not exist (`ls` fails); real file `auth.controller.ts` carries `wrapped-keys` at lines 241, 249. AC text untouched (append-only); lead adjudicates |
+| 2026-10-07 | backend-testing | typo finding 2: AC target `@csprng/gateway:test` | CONFIRMED TYPO — `npx nx run @csprng/gateway:test` fails `NX Cannot find project '@csprng/gateway'` exit 1; nx project name is `gateway` (`project.json` name + `nx show project gateway`), npm package name is `@csprng/gateway`. AC text untouched (append-only); lead adjudicates |
 
 ## Risks / open questions
 
