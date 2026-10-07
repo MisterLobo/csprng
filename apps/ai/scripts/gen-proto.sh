@@ -45,6 +45,7 @@ uv run --with "$GRPCIO_TOOLS_PIN" --no-project -- python -m grpc_tools.protoc \
   "--python_out=$OUT_DIR" \
   "--grpc_python_out=$OUT_DIR" \
   "$PROTO_ROOT/csprng/signal/v1/signal.proto" \
+  "$PROTO_ROOT/csprng/search/v1/search.proto" \
   "$PROTO_ROOT/grpc/health/v1/health.proto"
 
 # The vendored grpc.health.v1 stubs land in a top-level `grpc/` tree that

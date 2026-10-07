@@ -1,5 +1,5 @@
 # FastAPI Application
-"""FastAPI HTTP server for AI service (TKT-060).
+"""FastAPI HTTP server for AI service (TKT-060, TKT-106b).
 
 Platform health contract parity with gateway/signal:
 - GET /healthz → "ok" (text/plain)
@@ -17,29 +17,38 @@ from fastapi.responses import PlainTextResponse
 
 from .config import config
 from .grpc_server import start_grpc_server, stop_grpc_server
+from .semantic_retrieval_proxy import SemanticRetrievalProxy
 from .signal_proxy import SignalProxy
 
 # Module-level state for lifespan management
 _grpc_server = None
 _signal_proxy = None
+_semantic_retrieval_proxy = None
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-    """Application lifespan: start/stop gRPC server and signal proxy."""
-    global _grpc_server, _signal_proxy
+    """Application lifespan: start/stop gRPC server and proxies."""
+    global _grpc_server, _signal_proxy, _semantic_retrieval_proxy
 
     # Initialize and start Signal proxy
     _signal_proxy = SignalProxy()
     await _signal_proxy.start()
 
+    # Initialize and start SemanticRetrieval proxy
+    _semantic_retrieval_proxy = SemanticRetrievalProxy()
+    await _semantic_retrieval_proxy.start()
+
     # Start gRPC server
-    _grpc_server = await start_grpc_server(_signal_proxy, config.grpc_port)
+    _grpc_server = await start_grpc_server(
+        _signal_proxy, _semantic_retrieval_proxy, config.grpc_port
+    )
 
     yield
 
-    # Shutdown: stop gRPC server then signal proxy
+    # Shutdown: stop gRPC server then proxies
     await stop_grpc_server(_grpc_server)
+    await _semantic_retrieval_proxy.stop()
     await _signal_proxy.stop()
 
 
@@ -61,12 +70,7 @@ async def healthz() -> str:
 
 @app.get("/readyz", response_class=PlainTextResponse)
 async def readyz() -> str:
-    """Readiness probe - returns ok (no downstream dependency probes yet).
-
-    Per gateway/signal parity: no downstream dependency probes yet.
-    Returns ok like signal's stub; per-dependency readiness is a follow-up
-    once clients land.
-    """
+    """Readiness probe - returns ok (no downstream dependency probes yet)."""
     return "ok"
 
 

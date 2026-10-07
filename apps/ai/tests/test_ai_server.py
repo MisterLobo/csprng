@@ -1,10 +1,11 @@
-# AI Service Tests (TKT-060)
+# AI Service Tests (TKT-060, TKT-106b)
 """Pytest suite for AI HTTP+gRPC server.
 
 Tests:
 - HTTP health endpoints return 200 with correct body
 - gRPC Health Check returns SERVING
 - Signal proxy is wired (reachability tested against running backend)
+- SemanticRetrieval proxy is wired (reachability tested against running backend)
 """
 
 import asyncio
@@ -20,11 +21,13 @@ from grpc_health.v1 import health_pb2, health_pb2_grpc
 # Ensure src is on path for imports
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
+from csprng.search.v1 import search_pb2, search_pb2_grpc
 from csprng.signal.v1 import signal_pb2, signal_pb2_grpc
 
 from src.app import app
 from src.config import config
 from src.grpc_server import create_grpc_server
+from src.semantic_retrieval_proxy import SemanticRetrievalProxy
 from src.signal_proxy import SignalProxy
 
 
@@ -46,9 +49,21 @@ async def signal_proxy() -> AsyncGenerator[SignalProxy, None]:
 
 
 @pytest_asyncio.fixture(scope="function")
-async def grpc_server(signal_proxy: SignalProxy) -> AsyncGenerator[grpc.aio.Server, None]:
+async def semantic_retrieval_proxy() -> AsyncGenerator[SemanticRetrievalProxy, None]:
+    """SemanticRetrieval proxy fixture (connects to CORE_GRPC_URL or default)."""
+    proxy = SemanticRetrievalProxy()
+    await proxy.start()
+    yield proxy
+    await proxy.stop()
+
+
+@pytest_asyncio.fixture(scope="function")
+async def grpc_server(
+    signal_proxy: SignalProxy,
+    semantic_retrieval_proxy: SemanticRetrievalProxy,
+) -> AsyncGenerator[grpc.aio.Server, None]:
     """In-process gRPC server fixture."""
-    server = await create_grpc_server(signal_proxy)
+    server = await create_grpc_server(signal_proxy, semantic_retrieval_proxy)
     port = server.add_insecure_port("[::]:0")
     await server.start()
     # Store port for test access
@@ -160,7 +175,6 @@ class TestSignalProxy:
     @pytest.mark.asyncio
     async def test_enrich_method_exists(self, signal_proxy: SignalProxy):
         """Signal proxy has Enrich method wired."""
-        # This tests the servicer interface is implemented
         assert hasattr(signal_proxy, "Enrich")
         import inspect
         assert inspect.iscoroutinefunction(signal_proxy.Enrich)
@@ -183,23 +197,64 @@ class TestSignalProxy:
     async def test_proxy_reachability_via_grpc(
         self, grpc_channel: grpc.aio.Channel
     ) -> None:
-        """Proxy reachability via gRPC: calls to signal backend return UNAVAILABLE when backend down.
-
-        This is the expected behavior when signal runtime is not running.
-        The proxy correctly maps backend failures to UNAVAILABLE.
-        """
+        """Proxy reachability via gRPC: calls to signal backend return UNAVAILABLE when backend down."""
         from grpc import StatusCode
 
         stub = signal_pb2_grpc.SignalStub(grpc_channel)
         request = signal_pb2.HealthCheckRequest()
 
-        # Call should fail with UNAVAILABLE since signal backend isn't running
         try:
             await stub.HealthCheck(request, timeout=2.0)
             pytest.fail("Expected UNAVAILABLE when signal backend is down")
         except grpc.RpcError as e:
             assert e.code() == StatusCode.UNAVAILABLE
             assert "signal backend unreachable" in e.details()
+
+
+class TestSemanticRetrievalProxy:
+    """SemanticRetrieval proxy wiring tests (TKT-106b)."""
+
+    @pytest.mark.asyncio
+    async def test_proxy_initialized(self, semantic_retrieval_proxy: SemanticRetrievalProxy):
+        """SemanticRetrieval proxy can be initialized."""
+        assert semantic_retrieval_proxy._stub is not None
+        assert semantic_retrieval_proxy._channel is not None
+
+    @pytest.mark.asyncio
+    async def test_retrieve_method_exists(self, semantic_retrieval_proxy: SemanticRetrievalProxy):
+        """SemanticRetrieval proxy has Retrieve method wired."""
+        assert hasattr(semantic_retrieval_proxy, "Retrieve")
+        import inspect
+        assert inspect.iscoroutinefunction(semantic_retrieval_proxy.Retrieve)
+
+    @pytest.mark.asyncio
+    async def test_retrieve_reachability_via_grpc(
+        self, grpc_channel: grpc.aio.Channel
+    ) -> None:
+        """Retrieve reachability via gRPC: calls to core backend return UNAVAILABLE when backend down."""
+        from grpc import StatusCode
+
+        stub = search_pb2_grpc.SemanticRetrievalStub(grpc_channel)
+        request = search_pb2.RetrieveRequest(
+            envelope=search_pb2.StructuredEnvelope(
+                service_type="math_tutoring",
+                subject_tags=["algebra"],
+                language="en",
+                audience="children",
+                urgency="immediate",
+            ),
+            int8_vector=[1, 2, 3, 4, 5],
+            model_version="BAAI/bge-base-en-v1.5",
+            tenant_id="t_test",
+            top_n=10,
+        )
+
+        try:
+            await stub.Retrieve(request, timeout=2.0)
+            pytest.fail("Expected UNAVAILABLE when core backend is down")
+        except grpc.RpcError as e:
+            assert e.code() == StatusCode.UNAVAILABLE
+            assert "core backend unreachable" in e.details()
 
 
 class TestConfig:
@@ -213,6 +268,10 @@ class TestConfig:
     def test_signal_grpc_url_default(self):
         """Default signal gRPC URL is localhost:50051."""
         assert config.signal_grpc_url == "localhost:50051"
+
+    def test_core_grpc_url_default(self):
+        """Default core gRPC URL is localhost:50052."""
+        assert config.core_grpc_url == "localhost:50052"
 
     def test_parse_port_valid(self):
         """parse_port accepts valid ports."""
