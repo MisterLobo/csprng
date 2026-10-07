@@ -71,3 +71,11 @@ Implement the server-side availability search engine — slot matching against t
 - **Result:** PASS — exit code 0, no findings
 - **Scope:** `apps/core/internal/schedule/` (slot matching, availability search engine)
 - **Commit under test:** b6887a9
+
+- **Date:** 2026-10-07
+- **Auditor:** backend-testing
+- **Command:** `go test ./apps/core/internal/schedule/... -v -coverprofile=coverage.out`
+- **Result:** PASS — 15 tests, 0 failures, 0.005s
+- **Coverage:** 100.0% of statements (engine.go: NewEngine, Filter, ParseTimeWindow)
+- **Scope:** `apps/core/internal/schedule/` (slot matching, availability search engine)
+- **Commit under test:** b6887a9
