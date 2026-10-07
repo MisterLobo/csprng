@@ -348,3 +348,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-244](TKT-244-done-ac-ticked-gate.md)                    | Done-ticket AC gate — no unticked AC without a recorded waiver               | feature  | process, devops                 | qa          | P6 |
 | [TKT-245](TKT-245-adr-017-evidence-artefacts.md)             | ADR-017 evidence artefacts — parent for §0–§7 OPEN-item evidence             | feature  | security, process, architecture | draft       | P3 |
 | [TKT-246](TKT-246-session-stamp-future-gate.md)              | Session-stamp future gate — no stamp ahead of the system clock                | feature  | process, devops                 | qa          | P6 |
+| [TKT-247](TKT-247-recording-appeal-break-glass.md)           | Recording appeal process — break-glass tradeoff ruling                        | research | security, architecture, crypto   | draft       | P3 |
