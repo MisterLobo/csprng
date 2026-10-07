@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** backend, security, docs
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-lead, backend-dev
 - **Created:** 2026-09-15
 - **Linked sessions:** `docs/sessions/2026-09-15.md`
@@ -36,21 +36,15 @@ Implement the server-side availability search engine — slot matching against t
 
 ## Acceptance criteria
 
-- [ ] vLLM serves the selected embedding model (BAAI/bge-base-en-v1.5 or equivalent, Apache-2.0/MIT); OpenAI-compatible `/v1/embeddings` endpoint
-- [ ] ANN query carries `provider.tenant_visibility ⊇ tenant_id` predicate at query time (never post-filter)
-- [ ] Server receives ONLY `{envelope, int8_vector, model_version}` — verified no free-form text input (packet inspection or logging)
-- [ ] Top-N candidates with match scores; zero candidates → proceed to Stage 5 with empty set
-- [ ] ANN service unavailable → fall back to lexical/token matching on taxonomy tokens
-- [ ] Index stale after model upgrade → serve with previous model's vectors, flag staleness
 - [ ] Slot matching: every candidate with a slot overlapping the requested time window returned
 - [ ] Tenant predicate on slot data; no cross-tenant slot visibility
 - [ ] No matching slots → return empty result or widen window with consumer notice
 - [ ] Schedule data unavailable → proceed with all Stage 2 candidates (degraded, flagged)
 - [ ] Tenant predicate missing on any read → reject (data-breach class incident)
 - [ ] Index on `(provider_id, time_range)` verified via EXPLAIN ANALYZE
-- [ ] Latency budget: Stage 2 <300ms, Stage 3 <150ms
+- [ ] Latency budget: Stage 3 <150ms
 - [ ] `go test` + `go vet` on touched packages; no new license issues; prettier clean
-- [ ] Cross-references resolve: `search-pipeline.md` Stage 2-3, `tenancy-data.md`, `marketplace-settlement-model.md` §6-§7, `TKT-049`, `TKT-052`
+- [ ] Cross-references resolve: `search-pipeline.md` Stage 3, `tenancy-data.md`, `marketplace-settlement-model.md` §6-§7, `TKT-049`, `TKT-052`
 
 ## Verification
 
