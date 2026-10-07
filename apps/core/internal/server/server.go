@@ -21,6 +21,7 @@ import (
 	"github.com/csprng/core/internal/config"
 	"github.com/csprng/core/internal/db"
 	authv1 "github.com/csprng/core/internal/grpc/pb/csprng/auth/v1"
+	searchv1 "github.com/csprng/core/internal/grpc/pb/csprng/search/v1"
 	signalv1 "github.com/csprng/core/internal/grpc/pb/csprng/signal/v1"
 	tenantv1 "github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1"
 	"github.com/csprng/core/internal/models"
@@ -855,6 +856,19 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// AuthService so bindings and validation never drift.
 	journeySvc := newJourneyService(authSvc.BootstrapSessions, cfg)
 	tenantv1.RegisterTenantJourneyServiceServer(grpcServer, &JourneyGRPCServer{Svc: journeySvc, Bootstrap: authSvc.Bootstrap, Audit: deps.PlatformAudit})
+
+	// TKT-106j: SemanticRetrieval (csprng.search.v1) on :50051,
+	// mesh-internal only (same ADR-005 trust boundary as AuthService
+	// above — never on the external HTTP probe port). The server
+	// receives {envelope, int8_vector, model_version} from the Python
+	// P runtime and runs ANN retrieval over the tenant-scoped pgvector
+	// index. Tenant isolation is structural: the tenant_id selects
+	// the schema, and the query runs inside that schema.
+	searchv1.RegisterSemanticRetrievalServer(grpcServer, &SemanticRetrievalGRPCServer{
+		TenantDBOpener: func(tenantID string) (*bun.DB, error) {
+			return models.NewTenantDB(cfg.DatabaseURL, tenantID)
+		},
+	})
 
 	go func() {
 		log.Info("gRPC server starting", zap.String("addr", grpcAddr))

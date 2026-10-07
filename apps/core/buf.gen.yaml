@@ -39,6 +39,9 @@ managed:
     - file_option: go_package
       value: github.com/csprng/core/internal/grpc/pb/csprng/rtc/v1;rtcv1
       path: csprng/rtc/v1/group.proto
+    - file_option: go_package
+      value: github.com/csprng/core/internal/grpc/pb/csprng/search/v1;searchv1
+      path: csprng/search/v1/search.proto
 inputs:
   - directory: ../../proto
 plugins:

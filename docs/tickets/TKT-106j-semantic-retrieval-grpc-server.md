@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, database, security
-- **Status:** open
+- **Status:** in-progress
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** project-manager (author/cutter, pending); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
 - **Created:** 2026-10-07
@@ -108,3 +108,12 @@ Out of scope / non-goals:
 - **Model selection** deferred to ADR (TKT-105 deferred #1) — this ticket uses the selected model
 - **ANN parameters** (HNSW m, ef_construction, ef_search) are ADR decisions; this ticket assumes sensible defaults
 - **Workspace is dirty with other slices' work; stage only owned files.**
+
+## Audit
+
+- **2026-10-07:** `go build ./...` — green
+- **2026-10-07:** `go vet ./...` — clean
+- **2026-10-07:** `go test ./internal/server/ -run TestSemanticRetrieval -v` — 14/14 pass
+- **2026-10-07:** `go test ./... -coverprofile=coverage.out` — `internal/server` 80.1% coverage; pre-existing venue-dependent failures in `internal/db`, `internal/models`, `internal/s5campaign`, `internal/s5split` (all require `CSPRNG_RLS_TEST_DATABASE_URL`)
+- **2026-10-07:** `node scripts/gate-ticket-uniqueness.mjs` — PASS
+- **2026-10-07:** `node scripts/gate-doc-integrity.mjs` — 2 REGRESSION findings fixed (index status mismatch + missing `## Audit` section)

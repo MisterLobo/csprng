@@ -1,0 +1,184 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	searchv1 "github.com/csprng/core/internal/grpc/pb/csprng/search/v1"
+	"github.com/csprng/core/internal/models"
+	"github.com/google/uuid"
+	"github.com/uptrace/bun"
+	"go.uber.org/zap"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+// ---------------------------------------------------------------------------
+// TKT-106j: SemanticRetrieval gRPC server (pgvector ANN)
+// ---------------------------------------------------------------------------
+//
+// Contract (proto/csprng/search/v1/search.proto):
+//
+//	Retrieve(RetrieveRequest{envelope, int8_vector, model_version,
+//	        tenant_id, top_n}) → RetrieveResponse{candidates,
+//	        index_stale, fallback_used}
+//
+// The server receives ONLY {envelope, int8_vector, model_version} from the
+// Python P runtime — zero free-form text crosses the wire (ADR-018 D2,
+// search-pipeline.md Stage 4). The tenant_id is injected by the gateway
+// from the verified JWT session, never from the request body.
+//
+// Tenant isolation is structural (schema-per-tenant): the tenant_id
+// selects the schema, and the ANN query runs inside that schema. There
+// is no post-filter — the schema IS the tenant predicate.
+//
+// Staleness: when the embedding model is upgraded, existing vectors are
+// flagged is_stale=true. The server still serves them (with
+// index_stale=true in the response) so the pipeline degrades gracefully.
+//
+// ANN unavailable → UNAVAILABLE error; the Python client handles lexical
+// fallback (TKT-106b).
+
+// SemanticRetrievalGRPCServer implements csprng.search.v1.SemanticRetrieval.
+type SemanticRetrievalGRPCServer struct {
+	searchv1.UnimplementedSemanticRetrievalServer
+
+	// TenantDBOpener opens a tenant-schema-scoped *bun.DB for the given
+	// tenant id. Required — a nil opener fails every call.
+	TenantDBOpener func(tenantID string) (*bun.DB, error)
+}
+
+// Retrieve implements the SemanticRetrieval.Retrieve RPC.
+func (s *SemanticRetrievalGRPCServer) Retrieve(ctx context.Context, req *searchv1.RetrieveRequest) (*searchv1.RetrieveResponse, error) {
+	start := time.Now()
+	if s == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	}
+
+	tenantID := strings.TrimSpace(req.GetTenantId())
+	if tenantID == "" {
+		return nil, status.Error(codes.InvalidArgument, "tenant_id is required")
+	}
+	if err := models.ValidateTenantID(tenantID); err != nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid tenant_id")
+	}
+
+	vector := req.GetInt8Vector()
+	if len(vector) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "int8_vector is required")
+	}
+
+	modelVersion := strings.TrimSpace(req.GetModelVersion())
+	if modelVersion == "" {
+		return nil, status.Error(codes.InvalidArgument, "model_version is required")
+	}
+
+	topN := req.GetTopN()
+	if topN <= 0 {
+		topN = 10
+	}
+	if topN > 100 {
+		topN = 100
+	}
+
+	// Open tenant-scoped DB
+	if s.TenantDBOpener == nil {
+		return nil, status.Error(codes.Unavailable, "database not configured")
+	}
+	tdb, err := s.TenantDBOpener(tenantID)
+	if err != nil {
+		authLogWarn("semantic retrieval: tenant db open failed",
+			zap.String("tenant_id", tenantID),
+			zap.Error(err))
+		return nil, status.Error(codes.Unavailable, "database unavailable")
+	}
+	defer tdb.Close()
+
+	// Format vector as pgvector literal
+	vectorLiteral := formatVectorLiteral(vector)
+
+	// Run ANN query: cosine distance via pgvector <=> operator.
+	// The query runs inside the tenant schema (opened above), so the
+	// tenant predicate is the schema itself — never a post-filter.
+	type resultRow struct {
+		ID             uuid.UUID `bun:"id"`
+		ProviderID     uuid.UUID `bun:"provider_id"`
+		ModelVersion   string    `bun:"model_version"`
+		ModelDimension int       `bun:"model_dimension"`
+		IsStale        bool      `bun:"is_stale"`
+		DisplayName    string    `bun:"display_name"`
+		Distance       float64   `bun:"distance"`
+	}
+
+	var rows []resultRow
+	err = tdb.NewRaw(
+		`SELECT pe.id, pe.provider_id, pe.model_version, pe.model_dimension, pe.is_stale,
+		        p.display_name,
+		        pe.embedding <=> ?::vector AS distance
+		 FROM provider_embeddings pe
+		 LEFT JOIN providers p ON p.id = pe.provider_id
+		 ORDER BY pe.embedding <=> ?::vector
+		 LIMIT ?`,
+		vectorLiteral, vectorLiteral, topN,
+	).Scan(ctx, &rows)
+
+	if err != nil {
+		authLogWarn("semantic retrieval: query failed",
+			zap.String("tenant_id", tenantID),
+			zap.Error(err))
+		return nil, status.Error(codes.Unavailable, "retrieval failed")
+	}
+
+	// Build response
+	resp := &searchv1.RetrieveResponse{
+		Candidates:   make([]*searchv1.Candidate, 0, len(rows)),
+		IndexStale:   false,
+		FallbackUsed: false,
+	}
+
+	for _, row := range rows {
+		if row.IsStale {
+			resp.IndexStale = true
+		}
+		// Cosine similarity = 1 - cosine distance
+		score := 1.0 - row.Distance
+		if score < 0 {
+			score = 0
+		}
+		if score > 1 {
+			score = 1
+		}
+		resp.Candidates = append(resp.Candidates, &searchv1.Candidate{
+			ProviderId:  row.ProviderID.String(),
+			Score:      score,
+			DisplayName: row.DisplayName,
+		})
+	}
+
+	authLogInfo("semantic retrieval: completed",
+		zap.String("tenant_id", tenantID),
+		zap.Int("candidates", len(resp.Candidates)),
+		zap.Bool("index_stale", resp.IndexStale),
+		zap.Int64("latency_ms", time.Since(start).Milliseconds()))
+
+	return resp, nil
+}
+
+// formatVectorLiteral formats an int8 vector as a pgvector literal string.
+func formatVectorLiteral(vector []int32) string {
+	var sb strings.Builder
+	sb.WriteByte('[')
+	for i, v := range vector {
+		if i > 0 {
+			sb.WriteByte(',')
+		}
+		fmt.Fprintf(&sb, "%d", v)
+	}
+	sb.WriteByte(']')
+	return sb.String()
+}
