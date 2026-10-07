@@ -1,0 +1,28 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: ci
+  namespace: csprng
+spec:
+  entrypoint: ci
+  templates:
+    - name: ci
+      dag:
+        tasks:
+          - name: rtc-interim-deny
+            template: rtc-interim-deny
+          - name: buf
+            template: buf
+    - name: rtc-interim-deny
+      script:
+        command: [bash]
+        image: debian:stable-slim
+        source: |
+          bash scripts/ci/rtc-interim-deny.sh
+    - name: buf
+      script:
+        command: [sh]
+        image: bufbuild/buf:latest
+        source: |
+          cd proto && buf lint
+          cd proto && buf breaking --against ../.git#branch=main,subdir=proto
