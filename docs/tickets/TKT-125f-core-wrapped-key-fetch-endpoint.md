@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, crypto, security
-- **Status:** in-progress
+- **Status:** qa
 - **Responsible agent:** backend-dev
 - **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); database-qa (QA, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
 - **Per-phase owners:** the gRPC endpoint + any missing column migrations → backend-dev, matching TKT-125's own per-phase header, which routes Postgres/endpoint work to backend-dev. QA → database-qa + backend-lead
@@ -148,6 +148,7 @@ Per-phase gates. No phase's gate may be satisfied by a `verify` item; `verify` i
 | 2026-10-07 | backend-dev | Negative-proof greps | **ZERO** — 5-token grep per-file over `apps/core/internal/server/` + `apps/gateway/src/`: every file 0 (baseline held); method-range `unwrap\|derive\|aead_open\|hkdf` count 0 (remaining file hits are pre-existing lines outside the method) |
 | 2026-10-07 | backend-dev | Migration-half commit | Landed `ac3a5c0` `feat(core): add L1 wrapped-key fetch columns (000033)` with `Refs: TKT-125f` + recorded `Gate-Override` (9 files, staged by explicit pathspec; table-schemas.md by hunk filter 10+/0-) |
 | 2026-10-07 | supervisor | Status open→in-progress | Green slices landed (`ac3a5c0`, `e3401c5e`) with gates green per the Audit rows above — landed commits are in-progress per the index lifecycle, not open |
+| 2026-10-07 | supervisor | Status in-progress→qa (supersedes the row above) | Dev evidence complete: all implementable ACs ticked, only closer-adjudicated items remain. Named non-author verifiers: security (adjudicate the unticked pinned-vectors AC — slice mints no vectors) + backend-lead (close with SHAs) |
 | 2026-10-07 | backend-dev | doc-integrity gate (FINAL, read-only) `node scripts/gate-doc-integrity.mjs` | **PASS** — exit 0, REGRESSION=0, HISTORICAL-DISCLOSED=243, PLACEHOLDER=1, UNDATED=0 (the TKT-236 orphan findings seen by sibling slices are resolved). Session-stamp gate also PASS (624 stamps, 0 violations) |
 
 ## Risks / open questions
