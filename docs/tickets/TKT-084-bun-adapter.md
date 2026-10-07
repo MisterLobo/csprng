@@ -31,6 +31,7 @@ The adapter must:
 ## Decision log
 
 | Date | Decision | Reasoning | Alternatives rejected |
+| --- | --- | --- | --- |
 | 2026-09-14 | Direct skeleton (ticket + session + migration skeleton) then delegate full adapter build | User instructed directly; adapter is large (3 interfaces + model mapping + tests) — skeleton records scope, full build delegated | Skip ticket (rejected: rules require ticket for feature/patch); implement fully here (rejected: adapter is multi-file, should be delegated to backend-dev) |
 
 ## Acceptance criteria
