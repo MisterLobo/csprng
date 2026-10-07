@@ -165,7 +165,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-106e](TKT-106e-rubric-ranking-composition.md)       | Rubric ranking composition (pure Go engine)                                    | feature  | backend                          | draft       | — |
 | [TKT-106f](TKT-106f-observability-audit.md)              | Observability + audit + encrypted result delivery                              | feature  | backend, devops, security        | draft       | — |
 | [TKT-106g](TKT-106g-e2e-integration.md)                  | End-to-end integration + live proof (search pipeline)                          | feature  | backend, frontend, security      | draft       | — |
-| [TKT-106h](TKT-106h-search-db-schema.md)                 | Database schema for search pipeline (pgvector + availability + refs)           | feature  | backend, database                | in-progress | — |
+| [TKT-106h](TKT-106h-search-db-schema.md)                 | Database schema for search pipeline (pgvector + availability + refs)           | feature  | backend, database                | done        | — |
 | [TKT-106i](TKT-106i-benchmark-spike.md)                  | Benchmark spike — embedding similarity intent accuracy + 5s threshold          | research | research, backend, frontend      | in-progress | — |
 | [TKT-107](TKT-107-auth-flow-browser-tests.md)            | Auth flow browser tests (login + register)                                     | feature  | frontend, testing, security      | open        | — |
 | [TKT-108](TKT-108-serenity-wasm-integration-test.md)     | Serenity opaque WASM client integration test                                   | feature  | frontend, testing, security      | in-progress | — |
