@@ -2,10 +2,10 @@
 
 - **Type:** feature
 - **Tags:** backend, database, docs
-- **Status:** draft
+- **Status:** in-progress
 - **Responsible agent:** backend-lead, database-lead
 - **Created:** 2026-09-15
-- **Linked sessions:** `docs/sessions/2026-09-15.md`
+- **Linked sessions:** `docs/sessions/2026-09-15.md`, `docs/sessions/2026-09-25.md`
 - **Parent ticket:** TKT-106 (full search pipeline implementation)
 - **References:** `docs/architecture/search-pipeline.md` (Stage 2-5), `docs/architecture/tech-stacks.md` (pgvector, Apache AGE, Percona), `docs/architecture/tenancy-data.md`, `docs/architecture/marketplace-settlement-model.md` §6-§7, `TKT-049` (tenant journey), `TKT-052` (RBAC+RLS), `TKT-026` (Bun ORM), `TKT-090` (tenant tables)
 
@@ -181,8 +181,46 @@ Note: Migration uses `IF NOT EXISTS` for idempotency; empty schemas fill on next
 - **Graph schema** — `Apache AGE` named graph schema (`tenancy-data.md`) is consumed but not redesigned here. The graph schema design is deferred to ADR / `TKT-049` / `tenancy-data.md` amendments.
 - **Workspace is dirty with other slices' work; stage only owned files.**
 
+## Audit
+
+| Check | Date | Result | Evidence |
+| ----- | ---- | ------ | -------- |
+| `go vet ./...` | 2026-10-07 | **PASS** (exit 0, no output) | Run from `apps/core/` (the only Go module in `go.work`). No findings. |
+
 ## Decision log
 
 | Date       | Decision                                                                                                                                                            | Reasoning                                                                                                                                                                                                                                                                                                                                                                          | Alternatives rejected                                                                                                                                  |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | 2026-09-22 | Reshape availability to ADR-007 recurring blocks; drop `tenant_scope`; `provider_id TEXT`; add `availability_overrides`; retire shared-providers verification lines | Supervisor-authorized reshape of this draft: blocks match provider mental model + ADR-007 write model; `tenant_scope` violates schema isolation; TEXT matches existing repo refs (UUID migration = PK-type sweep, separate ticket); overrides needed for full-day/blocking exceptions; shared-providers lines contradicted repo reality (tenant-scoped providers, no public table) | Instant-range shape (rejected: wrong mental model + isolation violation); keeping shared-providers lines (rejected: assert the opposite of the schema) |
+
+## TKT-148 factory/type refresh handoff (2026-09-25)
+
+This is a non-decisional execution note; decision authority and the complete
+inventory are in `docs/tickets/TKT-148-pk-type-template-sweep.md`. TKT-106h must
+consume TKT-154 rather than copy the current availability TEXT snippets.
+
+- TKT-142's blocks+overrides shape and no-`org_id` rule remain unchanged.
+- All provider entity keys converge to UUID. This agrees with the existing
+  `provider_embeddings.provider_id UUID` at line 40 and supersedes the draft
+  availability TEXT spelling at lines 58/74 and rationale at line 87 **for
+  build purposes only**.
+- Generate provider fixtures once with `uuid.New()` and bind them; keep values
+  such as `p_scope` only in `Provider.Slug`, never in an ID column.
+- Refresh the Bun factory/model, template DDL, schema docs, availability
+  fixtures, and both existing parity tests together. Exercise new/empty-schema
+  creation and re-run convergence; separately migrate pre-existing TEXT
+  columns because `CREATE TABLE IF NOT EXISTS` cannot retype them.
+- Keep the provider-leading availability indexes and prove a live UUID join
+  uses the provider PK/index path before TKT-153 removes its interim casts.
+
+### TKT-154 execution refresh (2026-09-25)
+
+The factory checklist was consumed rather than copied from the draft DDL:
+model-backed availability provider keys are UUID; the model/availability
+integration fixtures mint one `uuid.New()` provider and bind it to every row;
+the deterministic seeder passes the already-derived provider/consumer UUIDs
+directly; `EnsureTenantSchema` was exercised for new, repeated, legacy-TEXT,
+malformed, duplicate, orphan, and cross-provider-schedule cases; and the live
+provider equality plan used `providers_pkey`. TKT-106h's own unimplemented
+`provider_embeddings`/pipeline work remains draft and was not falsely marked
+implemented by this schema sweep.
