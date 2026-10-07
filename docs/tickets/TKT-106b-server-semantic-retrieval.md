@@ -50,7 +50,7 @@ Model selection deferred to ADR (TKT-105 deferred #1).
 
 ## Acceptance criteria
 
-- [ ] vLLM serves the selected embedding model; OpenAI-compatible `/v1/embeddings` endpoint
+- [ ] vLLM serves the selected embedding model; OpenAI-compatible `/v1/embeddings` endpoint `DEFERRED`
 - [ ] ANN query carries `provider.tenant_visibility ⊇ tenant_id` predicate at query time (never post-filter)
 - [ ] Server receives ONLY `{envelope, int8_vector, model_version}` — verified by packet inspection or logging (zero free-form text)
 - [ ] Top-N candidates with match scores; zero candidates → proceed to Stage 3 with empty set
@@ -61,6 +61,12 @@ Model selection deferred to ADR (TKT-105 deferred #1).
 - [ ] `go test` / `python -m pytest` on `apps/ai` — tests green; `go vet` / `python -m pytest` clean
 - [ ] No vendor/model pins leaked into docs; no raw-text server-side (verified via grep)
 - [ ] Cross-references resolve: `search-pipeline.md` Stage 2, `tech-stacks.md` (P runtime, vLLM, pgvector), `tenancy-data.md`
+
+## AC waivers
+
+| AC | Reason | Approver | Date |
+| -- | ------ | -------- | ---- |
+| AC1 | vLLM serving is a separate concern — cut as TKT-106l (vLLM embedding service). TKT-106b is the gRPC proxy only. | user | 2026-10-07 |
 
 ## Verification
 
