@@ -79,3 +79,18 @@ Model selection deferred to ADR (TKT-105 deferred #1).
 - **Per-tenant pgvector index** — per-tenant vs partitioned shared is an ADR decision (TKT-105 deferred #2); this ticket assumes per-tenant partitioning
 - **ANN parameters** (HNSW m, ef_construction, ef_search) are ADR decisions; this ticket assumes sensible defaults
 - **Workspace is dirty with other slices' work; stage only owned files.**
+
+## Audit
+
+### Static analysis (2026-10-07)
+
+| Tool | Command | Result |
+|------|---------|--------|
+| ruff | `cd apps/ai && .venv/bin/python -m ruff check .` | **PASS** — all checks passed (7 source files) |
+| mypy | `cd apps/ai && .venv/bin/python -m mypy src/` | **PASS** — no issues found in 7 source files |
+
+**Notes:**
+- `ruff` and `mypy` are not on the system PATH; invoked via the project venv at `apps/ai/.venv/bin/python`.
+- ruff emitted a deprecation warning about top-level linter settings (`ignore`/`select` should move to `[tool.ruff.lint]`), but this is non-blocking.
+- mypy config excludes `src/gen/` (generated protobuf/gRPC code) per `pyproject.toml`.
+- No code files were modified during this audit.
