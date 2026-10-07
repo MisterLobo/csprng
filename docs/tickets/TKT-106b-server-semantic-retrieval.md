@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** backend, security, docs
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-lead, backend-dev
 - **Created:** 2026-09-15
 - **Linked sessions:** `docs/sessions/2026-09-15.md`
