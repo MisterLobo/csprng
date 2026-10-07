@@ -146,6 +146,14 @@ The two reviewers disagree on the fundamental question:
 
 The architecture review's point about B1 escalation is particularly important — it's a direct violation of established architecture decisions (ADR-025 §1, account-device-continuity.md §2.6). This needs to be resolved before the appeal process can proceed.
 
+### Ruling: B1 escalation rejected
+
+**Decision:** B1 (platform) admin escalation is rejected per the architecture review. The appeal process must not escalate to B1 admins. If no B2 (tenant) admin accepts within the set time, the appeal expires — it does not escalate to B1.
+
+**Reasoning:** B1 escalation violates ADR-025 §1 (tenant is the trust boundary) and `account-device-continuity.md` §2.6 (platform:admin denied outright). These are established architecture decisions that cannot be overridden by the appeal process.
+
+**Consequence:** The appeal process is B2-only. If no B2 admin is available, the consumer has no recourse. This is a known limitation that must be documented.
+
 ## Risks / open questions
 
 - The admin gets a persistent decryption capability during the appeal window. The consumer cannot revoke.
