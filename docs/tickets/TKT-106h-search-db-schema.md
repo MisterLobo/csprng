@@ -213,6 +213,40 @@ consume TKT-154 rather than copy the current availability TEXT snippets.
 - Keep the provider-leading availability indexes and prove a live UUID join
   uses the provider PK/index path before TKT-153 removes its interim casts.
 
+## Audit
+
+**Date:** 2026-10-07
+**Agent:** backend-testing
+**Command:** `go test -v -coverprofile=coverage.out -covermode=atomic ./apps/core/internal/models/ ./apps/core/internal/provision/`
+**Exit code:** 1 (one pre-existing failure)
+
+### Test results
+
+| Package | Result | Coverage |
+|---------|--------|----------|
+| `apps/core/internal/models` | FAIL (1 pre-existing failure) | 81.6% |
+| `apps/core/internal/provision` | ok | 82.6% |
+
+### Failures
+
+| Test | Status | Notes |
+|------|--------|-------|
+| `TestBookingSlotExclusionOnTemplateWhenChainApplied` | FAIL | **Pre-existing** — venue state on durable 5432; not caused by TKT-106h changes |
+
+### `go vet`
+
+```
+go vet ./apps/core/internal/models/ ./apps/core/internal/provision/
+```
+Exit code: 0 (clean)
+
+### Summary
+
+- 1 pre-existing failure (`TestBookingSlotExclusionOnTemplateWhenChainApplied`) — venue state on durable 5432, unrelated to TKT-106h
+- All other tests pass
+- Coverage: 81.6% (models), 82.6% (provision)
+- `go vet` clean
+
 ### TKT-154 execution refresh (2026-09-25)
 
 The factory checklist was consumed rather than copied from the draft DDL:
