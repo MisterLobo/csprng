@@ -94,3 +94,34 @@ Model selection deferred to ADR (TKT-105 deferred #1).
 - ruff emitted a deprecation warning about top-level linter settings (`ignore`/`select` should move to `[tool.ruff.lint]`), but this is non-blocking.
 - mypy config excludes `src/gen/` (generated protobuf/gRPC code) per `pyproject.toml`.
 - No code files were modified during this audit.
+
+### Test suite with coverage (2026-10-07)
+
+| Tool | Command | Result |
+|------|---------|--------|
+| pytest + coverage | `cd apps/ai && .venv/bin/python -m pytest -v --cov=src --cov-report=term-missing` | **15 passed, 1 failed** |
+
+**Coverage summary:**
+
+| File | Stmts | Miss | Cover | Missing |
+|------|-------|------|-------|---------|
+| `src/__init__.py` | 1 | 0 | 100% | — |
+| `src/__main__.py` | 32 | 32 | 0% | 7-68 |
+| `src/app.py` | 33 | 9 | 73% | 35-52 |
+| `src/config.py` | 22 | 0 | 100% | — |
+| `src/grpc_server.py` | 37 | 16 | 57% | 34, 42, 72-77, 82-89 |
+| `src/semantic_retrieval_proxy.py` | 25 | 1 | 96% | 58 |
+| `src/signal_proxy.py` | 42 | 15 | 64% | 42-44, 50-60, 70-79, 90 |
+| **TOTAL** | **192** | **73** | **62%** | |
+
+**Failure detail:**
+
+- `tests/test_ai_server.py::TestConfig::test_default_ports` — **FAILED**
+  - Expected `config.http_port == 8081`, got `53002`
+  - Expected `config.grpc_port == 50053`, got `61666`
+  - Root cause: the local `.env` file sets `PORT=53002` and `GRPC_PORT=61666`, overriding the defaults. This is a test-environment configuration issue, not a code defect.
+
+**Notes:**
+- `pytest-cov` was not pre-installed; installed via `uv pip install pytest-cov` into the project venv.
+- 1 deprecation warning from `pytest-asyncio` about the `event_loop` fixture redefinition (non-blocking).
+- No code files were modified during this audit.
