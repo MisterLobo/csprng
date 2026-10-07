@@ -267,8 +267,23 @@ function splitRow(row) {
   let started = false;
   let leadingDelim = false;
   let trailingDelim = false;
+  let inCodeSpan = false;
   for (let i = 0; i < s.length; i += 1) {
     const ch = s[i];
+    // Code span: consume everything between backticks verbatim
+    if (ch === '`') {
+      inCodeSpan = !inCodeSpan;
+      cur += ch;
+      started = true;
+      trailingDelim = false;
+      continue;
+    }
+    if (inCodeSpan) {
+      cur += ch;
+      started = true;
+      trailingDelim = false;
+      continue;
+    }
     if (ch === '\\' && s[i + 1] === '\\') {
       cur += '\\';
       i += 1;
