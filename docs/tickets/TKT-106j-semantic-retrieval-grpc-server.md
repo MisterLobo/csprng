@@ -120,4 +120,5 @@ Out of scope / non-goals:
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
+| 2026-10-08 | backend-testing | QA gate: `go test ./apps/core/internal/server/... -v -coverprofile=coverage.out -run TestSemanticRetrieval` | exit 0 — 14/14 pass; `Retrieve` 36.0% coverage; `FilterByAvailability` 0.0%; `formatVectorLiteral` 0.0% |
 | 2026-10-08 | backend-qa | Static gate: `go vet ./apps/core/internal/server/...` | exit 0, no findings |
