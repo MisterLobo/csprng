@@ -1,0 +1,109 @@
+syntax = "proto3";
+
+package csprng.search.v1;
+
+// Semantic retrieval service (TKT-106b — Stage 4 of the AI search pipeline).
+//
+// The P runtime (Python AI authority) receives {structured_envelope,
+// int8_vector, model_version} from the client pipeline (TKT-106a) and runs
+// ANN retrieval over the tenant-scoped pgvector index. The server never
+// sees raw or PII-filtered query text — only the int8 vector and the
+// typed envelope.
+//
+// Privacy contract (ADR-018 D2, search-pipeline.md Stage 4):
+//   - Server receives ONLY {envelope, int8_vector, model_version}
+//   - Zero free-form text crosses the wire
+//   - Tenant predicate applied at query time (never post-filter)
+//   - Per-tenant pgvector index; no cross-tenant bleed
+service SemanticRetrieval {
+  // Retrieve top-N provider candidates by semantic similarity.
+  //
+  // The request carries the structured envelope, the int8-quantized
+  // embedding vector, and the model version. The response carries the
+  // top-N candidates with match scores, or an empty set when no
+  // candidates match (zero candidates → proceed to Stage 5 with empty
+  // set).
+  rpc Retrieve(RetrieveRequest) returns (RetrieveResponse);
+}
+
+// Structured intent envelope derived from PII-filtered text (Stage 3).
+//
+// This is the server-side contract: a typed, structured representation
+// of the consumer's search intent. No free-form text fields.
+message StructuredEnvelope {
+  // Service type (e.g. "math_tutoring", "language_learning").
+  string service_type = 1;
+
+  // Subject tags (e.g. ["algebra", "calculus"]).
+  repeated string subject_tags = 2;
+
+  // Time window for the search (ISO 8601 interval or structured range).
+  TimeWindow time_window = 3;
+
+  // Target language (ISO 639-1 code, e.g. "en", "es").
+  string language = 4;
+
+  // Target audience (e.g. "children", "adults", "beginners").
+  string audience = 5;
+
+  // Urgency level (e.g. "immediate", "flexible").
+  string urgency = 6;
+}
+
+// Time window for the search.
+message TimeWindow {
+  // Start time (ISO 8601).
+  string start = 1;
+
+  // End time (ISO 8601).
+  string end = 2;
+}
+
+// RetrieveRequest carries the semantic retrieval inputs.
+//
+// Privacy: this message contains NO free-form text fields. The
+// envelope is structured, the vector is int8-quantized, and the model
+// version is a version identifier.
+message RetrieveRequest {
+  // Structured intent envelope.
+  StructuredEnvelope envelope = 1;
+
+  // int8-quantized embedding vector (one component per dimension).
+  // The vector is derived from PII-filtered text on the client (TKT-106a).
+  repeated int32 int8_vector = 2;
+
+  // Embedding model version identifier.
+  string model_version = 3;
+
+  // Tenant identifier (derived from verified session, never from request
+  // body — the gateway injects this from the JWT).
+  string tenant_id = 4;
+
+  // Top-N candidates to return (default 10).
+  int32 top_n = 5;
+}
+
+// RetrieveResponse carries the retrieval results.
+message RetrieveResponse {
+  // Top-N candidates with match scores.
+  repeated Candidate candidates = 1;
+
+  // Whether the index is stale (model upgrade in progress).
+  bool index_stale = 2;
+
+  // Fallback mode: true if ANN service was unavailable and lexical
+  // fallback was used.
+  bool fallback_used = 3;
+}
+
+// A single candidate with match score.
+message Candidate {
+  // Provider identifier.
+  string provider_id = 1;
+
+  // Match score (cosine similarity, 0.0–1.0).
+  double score = 2;
+
+  // Provider display name.
+  string display_name = 3;
+}
