@@ -1,0 +1,125 @@
+-- 000033_l1_key_fetch_columns — TKT-125f: the fetch-endpoint storage
+-- substrate (ADR-026 §6 wrapping-AEAD pins, consumed by the TKT-125c R5a
+-- wrap and the TKT-125d registry-row-7 wrap).
+--
+-- WHY (naming the ADR-026 section per migration-policy §1): every column
+-- below is the storage half of a §6 wrapping-AEAD pin — the
+-- fresh-96-bit-nonce-per-wrap rule (ADR-026 §6:115-122, normative
+-- location :122 "first-class non-secret columns"), the committing-AEAD +
+-- AAD-binding mandate (§6:114), and the wrap_kid grammar (§6:107-108).
+-- The wraps themselves are TKT-125c (R5a pin, parent 2026-10-06 ACCEPTED
+-- row: HKDF-SHA256 wrapping key from the OPAQUE export key +
+-- AES-256-GCM wrap of the per-(person,tenant) rootKEK) and TKT-125d
+-- (registry row 7 pin, parent 2026-10-07 ACCEPTED row: HKDF-SHA256
+-- provider KEK from the per-provider salt + AES-256-GCM wrap of the
+-- provider long-term privkey). This slice stores and serves those blobs
+-- via the FetchWrappedKeys endpoint, never deriving or unwrapping
+-- (ADR-001 non-unwrap rule, ADR-026 §3). No byte is written by this
+-- migration and no column gains a population path here: this is storage
+-- substrate only.
+--
+-- GENERATION (migration-policy §1 Go-first chain, stage 4): the five
+-- statements below are transcribed VERBATIM from Bun's own schema-diff
+-- engine — migrate.NewAutoMigrator(...).CreateSQLMigrations (bun v1.2.18,
+-- migrate/auto.go:239) — run per model with models.TenantUser and
+-- models.Provider as the respective target states against their
+-- reviewed chain-state tables on the pgtest venue
+-- (postgres://…@localhost:15432/csprngtest), 2026-10-07. Nothing is
+-- hand-written: Bun emitted these exact strings, and the model fields
+-- are the Go-first source of truth this repo binds
+-- (apps/core/internal/models/tenant_identity.go TenantUser,
+-- apps/core/internal/models/tenant.go Provider).
+--
+-- Two runner-only scaffolds, both deleted after the run and neither
+-- staged (disclosed so the next reader can reproduce byte-identical
+-- output): (1) the chain state lived in per-model throwaway schemas
+-- (`t125f_users` from 000025 + 000031 `.users` statements, `t125f_prov`
+-- from 000001 + 000021 `.providers` statements), because Bun's
+-- model-side inspector filters models by t.Schema == SchemaName while
+-- untagged models carry the dialect default — pairing against the
+-- shared `tenant_template` name is mechanically impossible, so the
+-- runner re-rooted a pgdialect wrapper at each throwaway schema name;
+-- (2) the emitted statements are qualified `"t125f_users".` /
+-- `"t125f_prov".` in Bun's raw output — the ONLY transcription edit is
+-- the schema-qualifier remap to `tenant_template`, matching the
+-- executable template form (000020 header precedent: bare
+-- `tenant_template`, three-part names rejected by Postgres).
+--
+-- ARTIFACTS EXCLUDED (diff-engine noise, not schema drift — the same
+-- class 000031 documents): Bun additionally emitted, on the providers
+-- run, `ALTER COLUMN "wrapped_privkey" SET DEFAULT []`,
+-- `ALTER COLUMN "pubkey" SET DEFAULT []`, and
+-- `ADD CONSTRAINT "providers_slug_key" UNIQUE (slug)`. All three restate
+-- shape already live via the 000021 ALTER chain
+-- (000021_entity_id_uuid_convergence.up.sql:69-73 carries both defaults
+-- and the slug uniqueness); Bun re-asserts them because it cannot
+-- reconcile through that chain — 000031's header records the identical
+-- exclusion for the identical strings. Bun's own down-rendering proves
+-- the artifact class: it renders them as `DROP CONSTRAINT ""` (empty
+-- name) and `SET DEFAULT \x5b5d` (byte-literal `'[]'`), which are not
+-- well-formed reversals of anything live. The parity gate
+-- (TestTenantModelsParityWithTenantTemplate) is the backstop: a REAL
+-- default/uniqueness divergence would fail it.
+--
+-- SHAPE NOTES (the pins this implements, per column):
+--   - users.wrapped_rootKEK BYTEA NULL — the R5a-wrapped per-(person,
+--     tenant) rootKEK blob (TKT-125c); NULL = "enrolled, wrap not yet
+--     sealed".
+--   - users.wrapped_rootKEK_nonce BYTEA NULL — 12 B fresh CSPRNG per wrap,
+--     non-secret (ADR-026 §6:115-122). The COLUMN is normative (ADR-026
+--     :122/:281).
+--   - users.rootKEK_wrap_salt BYTEA NULL — 32 B CSPRNG per
+--     (person,tenant), non-secret HKDF-SHA256 salt for the R5a wrapping-key
+--     derivation (TKT-125c).
+--   - providers.wrapped_privkey_nonce BYTEA NULL — 12 B fresh CSPRNG per
+--     wrap, non-secret (ADR-026 §6:115-122, TKT-125d).
+--   - providers.kek_salt BYTEA NULL — 32 B CSPRNG per provider, non-secret
+--     HKDF-SHA256 salt for the registry-row-7 provider KEK derivation
+--     (TKT-125d).
+--
+-- NULLABILITY IS LOAD-BEARING AND GATED: no statement below carries NOT
+-- NULL — the identical argument apps/core/internal/models/
+-- tenant_identity.go:64-73 records for wrapped_crk (NOT NULL would force
+-- a dummy wrap value or couple the auth ceremony to the key ceremony).
+-- TestTenantModelsParityWithTenantTemplate compares nullability, so a
+-- NOT NULL slip fails the gate.
+--
+-- NO DEFAULT on any column, deliberately: ADR-026 S7 :353 names the
+-- fabricated `default:'[]'` on providers.pubkey/wrapped_privkey as the
+-- shape NOT to copy for a wrap that has not happened.
+--
+-- NO RLS POLICY, correctly: both tables are schema-per-tenant and the
+-- SCHEMA is the isolation boundary — ADR-004 §"Schema-Per-Tenant
+-- Isolation (Postgres)": "no tenant_id column, no RLS policies needed",
+-- with ADR-026:100 recording the same for this table set.
+-- internal/db/rls.go is untouched. A policy here would be unenforced
+-- theatre and a second, false isolation story.
+--
+-- IDEMPOTENCY: ADD COLUMN is not idempotent by itself and this chain's
+-- migrations run in order inside a transaction, so re-running the chain
+-- is not a scenario (the 000030 EXCLUDE precedent is the same shape).
+-- The established 000002/000003/000009 `IF EXISTS` pattern is not
+-- applicable to a column add and is not used here — silently skipping a
+-- missing column is worse than failing loudly on a partially-applied
+-- chain.
+--
+-- Naming note: the template schema is addressed as bare `tenant_template`
+-- (the executable form per the 000020 header; three-part names are
+-- rejected by Postgres).
+
+---------------------------------------------------------------------
+-- 1. users — ADR-026 §6 wrapping-AEAD pins, R5a wrap (TKT-125c)
+--    (Bun's own per-table statement order, transcribed verbatim)
+---------------------------------------------------------------------
+
+ALTER TABLE tenant_template.users ADD COLUMN "wrapped_rootKEK" bytea;
+ALTER TABLE tenant_template.users ADD COLUMN "rootKEK_wrap_salt" bytea;
+ALTER TABLE tenant_template.users ADD COLUMN "wrapped_rootKEK_nonce" bytea;
+
+---------------------------------------------------------------------
+-- 2. providers — ADR-026 §6 wrapping-AEAD pins, registry row 7
+--    wrap (TKT-125d) (Bun's own per-table statement order)
+---------------------------------------------------------------------
+
+ALTER TABLE tenant_template.providers ADD COLUMN "wrapped_privkey_nonce" bytea;
+ALTER TABLE tenant_template.providers ADD COLUMN "kek_salt" bytea;

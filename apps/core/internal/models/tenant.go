@@ -200,18 +200,79 @@ type Session struct {
 type Provider struct {
 	bun.BaseModel `bun:"table:providers"`
 
-	ID              uuid.UUID  `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
-	Slug            string     `bun:"slug,unique,notnull,type:text"`
-	OrgID           *string    `bun:"org_id,nullzero,type:text"` // NULL for independent providers
-	DisplayName     string     `bun:"display_name,notnull,type:text"`
-	Status          string     `bun:"status,notnull,type:text"` // active|inactive|suspended
-	KYCStatus       string     `bun:"kyc_status,notnull,default:'pending',type:text"`
-	Credentials     []byte     `bun:"credentials,notnull,default:'[]',type:jsonb"`
-	Pubkey          []byte     `bun:"pubkey,notnull,default:'[]'"`
-	WrappedPrivkey  []byte     `bun:"wrapped_privkey,notnull,default:'[]'"`
+	ID             uuid.UUID `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
+	Slug           string    `bun:"slug,unique,notnull,type:text"`
+	OrgID          *string   `bun:"org_id,nullzero,type:text"` // NULL for independent providers
+	DisplayName    string    `bun:"display_name,notnull,type:text"`
+	Status         string    `bun:"status,notnull,type:text"` // active|inactive|suspended
+	KYCStatus      string    `bun:"kyc_status,notnull,default:'pending',type:text"`
+	Credentials    []byte    `bun:"credentials,notnull,default:'[]',type:jsonb"`
+	Pubkey         []byte    `bun:"pubkey,notnull,default:'[]'"`
+	WrappedPrivkey []byte    `bun:"wrapped_privkey,notnull,default:'[]'"`
+
+	// ---- L1 provider wrap fetch columns (TKT-125f, ADR-026 §6) ----
+	//
+	// WHY (naming the ADR-026 section per migration-policy §1): these two
+	// columns are the storage half of the §6 wrapping-AEAD pins the
+	// registry-row-7 construction consumes — the fresh-96-bit-nonce-per-wrap
+	// rule (ADR-026 §6:115-122, normative location :122 "first-class
+	// non-secret columns"), the committing-AEAD + AAD-binding mandate
+	// (ADR-026 §6:114), and the wrap_kid grammar (ADR-026 §6:107-108). The
+	// wrap itself is TKT-125d (registry row 7 pin, parent 2026-10-07
+	// ACCEPTED row: HKDF-SHA256 provider KEK from the per-provider salt +
+	// AES-256-GCM wrap); this slice stores and serves its blobs, never
+	// deriving or unwrapping (ADR-001 non-unwrap rule, ADR-026 §3).
+	// Additive, tenant-scoped, BYTEA, NULLABLE — NULL = "provider row
+	// exists, privkey not yet wrapped". No default:'[]': ADR-026 S7 :353
+	// names the fabricated-empty default on pubkey/wrapped_privkey above as
+	// the shape NOT to copy for a wrap that has not happened. Column names
+	// follow the TKT-125d wrap-shape vocabulary.
+	WrappedPrivkeyNonce []byte `bun:"wrapped_privkey_nonce,nullzero,type:bytea"`
+	KEKSalt             []byte `bun:"kek_salt,nullzero,type:bytea"`
+
 	DefaultSchedule *uuid.UUID `bun:"default_schedule_id,nullzero,type:uuid"`
 	CreatedAt       time.Time  `bun:"created_at,notnull,default:now()"`
 	UpdatedAt       time.Time  `bun:"updated_at,notnull,default:now()"`
+}
+
+// ProviderFetchBundle is the opaque three-blob bundle the
+// FetchWrappedKeys transport serves from tenant.providers (TKT-125f).
+// Positions are fixed and documented here so the transport layer never
+// spells column identifiers: Priv is the wrapped long-term private blob
+// with its first-class nonce PrivNonce, and Salt is the non-secret
+// wrapping-key salt. Every position is ciphertext or non-secret salt
+// (ADR-026 §6) — nothing here is interpretable server-side, and no
+// server path unwraps, re-keys, or otherwise opens any position
+// (ADR-001 non-unwrap rule, ADR-026 §3).
+type ProviderFetchBundle struct {
+	Priv      []byte
+	PrivNonce []byte
+	Salt      []byte
+}
+
+// FetchBundle returns the row's opaque fetch bundle. It performs no
+// transformation on the positions — they travel exactly as stored.
+func (p *Provider) FetchBundle() ProviderFetchBundle {
+	if p == nil {
+		return ProviderFetchBundle{}
+	}
+	return ProviderFetchBundle{
+		Priv:      append([]byte(nil), p.WrappedPrivkey...),
+		PrivNonce: append([]byte(nil), p.WrappedPrivkeyNonce...),
+		Salt:      append([]byte(nil), p.KEKSalt...),
+	}
+}
+
+// SetFetchBundle stores the opaque fetch bundle positions onto the row.
+// Test/seed scaffolding only: production rows are written by the client
+// wrap ceremony (TKT-125d), never by the server.
+func (p *Provider) SetFetchBundle(b ProviderFetchBundle) {
+	if p == nil {
+		return
+	}
+	p.WrappedPrivkey = append([]byte(nil), b.Priv...)
+	p.WrappedPrivkeyNonce = append([]byte(nil), b.PrivNonce...)
+	p.KEKSalt = append([]byte(nil), b.Salt...)
 }
 
 // Consumer is tenant.consumers.

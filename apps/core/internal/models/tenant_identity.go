@@ -178,6 +178,73 @@ type TenantUser struct {
 	WrappedOwnDataKey      []byte `bun:"wrapped_own_data_key,nullzero,type:bytea"`
 	WrappedOwnDataKeyNonce []byte `bun:"wrapped_own_data_key_nonce,nullzero,type:bytea"`
 	OwnDataKEKSalt         []byte `bun:"own_data_kek_salt,nullzero,type:bytea"`
+
+	// ---- L1 root wrapping-key fetch columns (TKT-125f, ADR-026 §6) ----
+	//
+	// WHY (naming the ADR-026 section per migration-policy §1): these three
+	// columns are the storage half of the §6 wrapping-AEAD pins the R5a
+	// construction consumes — the fresh-96-bit-nonce-per-wrap rule
+	// (ADR-026 §6:115-122, normative location :122 "first-class non-secret
+	// columns"), the committing-AEAD + AAD-binding mandate (ADR-026 §6:114),
+	// and the wrap_kid grammar (ADR-026 §6:107-108). The wrap itself is
+	// TKT-125c (R5a pin, parent 2026-10-06 ACCEPTED row: HKDF-SHA256 wrapping
+	// key from the OPAQUE export key + AES-256-GCM wrap); this slice stores
+	// and serves its blobs, never deriving or unwrapping (ADR-001
+	// non-unwrap rule, ADR-026 §3). Additive, tenant-scoped, BYTEA,
+	// NULLABLE — the identical nullability argument as WrappedCRK above:
+	// NULL = "enrolled, wrap not yet sealed". No default:'[]' (ADR-026 S7
+	// :353 names the providers.pubkey fabricated-empty shape as the one NOT
+	// to copy). Column names follow the TKT-125c wrap-shape vocabulary.
+	WrappedRootKEK      []byte `bun:"wrapped_rootKEK,nullzero,type:bytea"`
+	WrappedRootKEKNonce []byte `bun:"wrapped_rootKEK_nonce,nullzero,type:bytea"`
+	RootKEKWrapSalt     []byte `bun:"rootKEK_wrap_salt,nullzero,type:bytea"`
+}
+
+// UserFetchBundle is the opaque five-blob bundle the FetchWrappedKeys
+// transport serves from tenant.users (TKT-125f). Positions are fixed and
+// documented here so the transport layer never spells column
+// identifiers: Crk is the identity-row wrapped blob with its first-class
+// nonce CrkNonce; RootKek is the R5a-wrapped per-(person,tenant) blob
+// with its nonce RootKekNonce and the wrapping-key salt RootKekSalt.
+// Every position is ciphertext or non-secret salt (ADR-026 §6) —
+// nothing here is interpretable server-side, and no server path
+// unwraps, re-keys, or otherwise opens any position (ADR-001
+// non-unwrap rule, ADR-026 §3).
+type UserFetchBundle struct {
+	Crk          []byte
+	CrkNonce     []byte
+	RootKek      []byte
+	RootKekNonce []byte
+	RootKekSalt  []byte
+}
+
+// FetchBundle returns the row's opaque fetch bundle. It performs no
+// transformation on the positions — they travel exactly as stored.
+func (u *TenantUser) FetchBundle() UserFetchBundle {
+	if u == nil {
+		return UserFetchBundle{}
+	}
+	return UserFetchBundle{
+		Crk:          append([]byte(nil), u.WrappedCRK...),
+		CrkNonce:     append([]byte(nil), u.WrappedCRKNonce...),
+		RootKek:      append([]byte(nil), u.WrappedRootKEK...),
+		RootKekNonce: append([]byte(nil), u.WrappedRootKEKNonce...),
+		RootKekSalt:  append([]byte(nil), u.RootKEKWrapSalt...),
+	}
+}
+
+// SetFetchBundle stores the opaque fetch bundle positions onto the row.
+// Test/seed scaffolding only: production rows are written by the client
+// wrap ceremonies (TKT-125c/TKT-125d), never by the server.
+func (u *TenantUser) SetFetchBundle(b UserFetchBundle) {
+	if u == nil {
+		return
+	}
+	u.WrappedCRK = append([]byte(nil), b.Crk...)
+	u.WrappedCRKNonce = append([]byte(nil), b.CrkNonce...)
+	u.WrappedRootKEK = append([]byte(nil), b.RootKek...)
+	u.WrappedRootKEKNonce = append([]byte(nil), b.RootKekNonce...)
+	u.RootKEKWrapSalt = append([]byte(nil), b.RootKekSalt...)
 }
 
 // TenantIdent is tenant.ident — OPAQUE verifier records for this

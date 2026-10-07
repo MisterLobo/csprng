@@ -172,6 +172,11 @@ CREATE TABLE tenant_{tid}.providers (
     status          TEXT NOT NULL,         -- active|inactive|suspended
     kyc_status      TEXT NOT NULL DEFAULT 'pending',
     credentials     JSONB NOT NULL DEFAULT '[]',
+    -- L1 provider wrap fetch columns (TKT-125f, ADR-026 §6; R5a-adjacent
+    -- registry row 7 wrap served by FetchWrappedKeys, never opened
+    -- server-side). All nullable BYTEA, no DEFAULT (ADR-026 S7 :353).
+    wrapped_privkey_nonce BYTEA,     -- 12 B CSPRNG per wrap, non-secret
+    kek_salt             BYTEA,     -- 32 B CSPRNG per provider, non-secret (HKDF-SHA256 salt)
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -219,6 +224,11 @@ CREATE TABLE tenant_{tid}.users (
     wrapped_own_data_key BYTEA,      -- NULL = enrolled, own-data key not yet wrapped
     wrapped_own_data_key_nonce BYTEA,-- 12 B CSPRNG per wrap, non-secret
     own_data_kek_salt BYTEA,         -- 32 B CSPRNG per (person,tenant), non-secret (HKDF-SHA256 salt)
+    -- L1 root wrap fetch columns (TKT-125f, ADR-026 §6; R5a wrap served by
+    -- FetchWrappedKeys, never opened server-side). All nullable BYTEA.
+    wrapped_rootKEK BYTEA,           -- NULL = enrolled, root wrap not yet sealed
+    wrapped_rootKEK_nonce BYTEA,     -- 12 B CSPRNG per wrap, non-secret
+    rootKEK_wrap_salt BYTEA,         -- 32 B CSPRNG per (person,tenant), non-secret (HKDF-SHA256 salt)
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );

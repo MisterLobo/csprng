@@ -1,10 +1,10 @@
 # DB Schema ERD (current, Mermaid)
 
-- **Generated:** 2026-10-06
+- **Generated:** 2026-10-07
 - **Ground truth:** Bun structs in `apps/core/internal/models/*.go`
   (`PublicModels()` / `TenantModels()` registration) intersected with
   effective `CREATE TABLE`/`ALTER TABLE` evidence in
-  `apps/core/migrations/000001–000031` `*.up.sql`, plus the tag-inexpressible
+  `apps/core/migrations/000001–000033` `*.up.sql`, plus the tag-inexpressible
   constraint/index descriptors Bun cannot render
   (`models.AvailabilityChecks` / `AvailabilityIndexes` /
   `BookingSlotExclusions`).
@@ -278,6 +278,8 @@ erDiagram
         JSONB credentials "NN"
         BYTEA pubkey "NN"
         BYTEA wrapped_privkey "NN"
+        BYTEA wrapped_privkey_nonce "NULL=privkey-unwrapped"
+        BYTEA kek_salt "NULL with wrapped_privkey"
         UUID default_schedule_id
         TIMESTAMPTZ created_at "NN"
         TIMESTAMPTZ updated_at "NN"
@@ -406,6 +408,9 @@ erDiagram
         BYTEA wrapped_own_data_key "NULL=enrolled-unwrapped"
         BYTEA wrapped_own_data_key_nonce
         BYTEA own_data_kek_salt
+        BYTEA wrapped_rootKEK "NULL=enrolled-unwrapped"
+        BYTEA wrapped_rootKEK_nonce
+        BYTEA rootKEK_wrap_salt
     }
     tenant_ident {
         TEXT sub PK "per-tenant fresh"
@@ -560,6 +565,14 @@ DEFAULT 15` is the §7 literal pending the timeout ruling — no other seeds.
   TKT-208a Q3's one-home-per-party ruling — so no plaintext-PII column
   appears on `tenant_bookings` itself. No RLS policy: schema-per-tenant,
   the schema IS the boundary (ADR-004, ADR-026:100).
+- `tenant_users` root-wrap + `tenant_providers` wrap fetch columns
+  (TKT-125f, 000033_l1_key_fetch_columns; ADR-026 §6 wrapping-AEAD pins
+  consumed by the TKT-125c R5a wrap and the TKT-125d registry-row-7
+  wrap, served by FetchWrappedKeys and never opened server-side): five
+  additive BYTEA columns, ALL NULLABLE under the same ADR-026:283
+  argument as the 000031 set, all WITHOUT DEFAULT per ADR-026 S7 :353.
+  (000032 `provider_embeddings` rides its own lane's refresh — the chain
+  line advances past it but its block is not this slice's to draw.)
 
 ## Footnotes (ERD-relevant discrepancies)
 

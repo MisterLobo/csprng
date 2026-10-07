@@ -224,6 +224,7 @@ func TestTenantModelsParityWithTenantTemplate(t *testing.T) {
 		"000030_bookings_slot_exclusion.up.sql",
 		"000031_l1_ciphertext_columns.up.sql",
 		"000032_provider_embeddings.up.sql",
+		"000033_l1_key_fetch_columns.up.sql",
 	} {
 		contents, err := os.ReadFile(filepath.Join(migrationsDir, name))
 		if err != nil {
