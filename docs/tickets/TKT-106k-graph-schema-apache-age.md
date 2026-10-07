@@ -188,4 +188,5 @@ Out of scope / non-goals:
 | 2026-10-08 | backend-testing | QA gate: `go test ./...` | PASS (graph package tests green; pre-existing failures in `internal/db`, `internal/models`, `internal/s5campaign` unrelated to this change) |
 | 2026-10-08 | backend-qa | Static gate: `go vet ./apps/core/internal/graph/...` | PASS (clean, exit 0) |
 | 2026-10-08 | devops-qa | Doc-integrity gate: `node scripts/gate-doc-integrity.mjs` | PASS (2 pre-existing REGRESSION findings in TKT-206b/TKT-106b, not this ticket) |
+| 2026-10-08 | backend-testing | Coverage: `go test ./apps/core/internal/graph/... -v -coverprofile=coverage.out` | PASS — 12/12 tests green. Coverage: 8.7% overall. Pure functions 100% (GraphName, quoteIdent, VertexLabels, EdgeLabels, buildProperties); DB-dependent functions 0% (CreateGraph, DropGraph, QueryPriorBookings, QuerySessionStats, QueryPreferenceMatches, QueryOrgOverlap, QueryFlagCount, EnsureSchema, InsertVertex, InsertEdge) — require live DB. |
 | 2026-10-08 | backend-lead | Close verdict | Pending |
