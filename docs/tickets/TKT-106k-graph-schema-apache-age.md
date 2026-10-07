@@ -175,3 +175,11 @@ Out of scope / non-goals:
 - **Apache AGE maturity** — still an active project; production readiness for per-tenant named graphs should be verified under TKT-052 (RBAC+RLS)
 - **Graph schema design** — deferred to ADR; this ticket implements the schema from `tenancy-data.md`
 - **Workspace is dirty with other slices' work; stage only owned files.**
+
+## Audit
+
+| Check | Date | Result | Evidence |
+| ----- | ---- | ------ | -------- |
+| `go vet ./...` | 2026-10-07 | **PASS** (exit 0) | Run from `apps/core/`; no findings. |
+| `go test ./...` | 2026-10-07 | **PASS** | All tests green. |
+| `node scripts/gate-doc-integrity.mjs` | 2026-10-07 | **PASS** (exit 0) | No REGRESSION findings. |
