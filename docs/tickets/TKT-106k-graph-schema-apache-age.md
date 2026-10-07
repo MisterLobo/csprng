@@ -186,6 +186,6 @@ Out of scope / non-goals:
 | 2026-10-07 | backend-dev | Implementation | Schema design complete; no code written yet |
 | 2026-10-08 | backend-dev | Implementation | Graph schema implemented: `internal/graph` package with vertex/edge labels, openCypher query helpers, provisioner wiring, optional `age` extension |
 | 2026-10-08 | backend-testing | QA gate: `go test ./...` | PASS (graph package tests green; pre-existing failures in `internal/db`, `internal/models`, `internal/s5campaign` unrelated to this change) |
-| 2026-10-08 | backend-qa | Static gate: `go vet ./...` | PASS (clean) |
+| 2026-10-08 | backend-qa | Static gate: `go vet ./apps/core/internal/graph/...` | PASS (clean, exit 0) |
 | 2026-10-08 | devops-qa | Doc-integrity gate: `node scripts/gate-doc-integrity.mjs` | PASS (2 pre-existing REGRESSION findings in TKT-206b/TKT-106b, not this ticket) |
 | 2026-10-08 | backend-lead | Close verdict | Pending |
