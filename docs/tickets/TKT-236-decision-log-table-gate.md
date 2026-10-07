@@ -53,4 +53,5 @@ Expected: exit 0, no REGRESSION findings on live `docs/tickets/`.
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | -------------- |
 | 2026-10-07 | supervisor | Gate: `node scripts/gate-decision-log-table.mjs` | exit 0 (pending verification) |
