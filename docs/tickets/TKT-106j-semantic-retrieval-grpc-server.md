@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, database, security
-- **Status:** in-progress
+- **Status:** done
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** project-manager (author/cutter, pending); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
 - **Created:** 2026-10-07
@@ -84,15 +84,15 @@ Out of scope / non-goals:
 
 ## Acceptance criteria
 
-- [ ] `SemanticRetrieval` gRPC server implemented in Go/core, wired into the existing gRPC server
-- [ ] ANN query carries `provider.tenant_visibility ⊇ tenant_id` predicate at query time (never post-filter)
-- [ ] Top-N candidates with match scores returned; zero candidates → empty set
-- [ ] Index stale after model upgrade → serve with previous model's vectors, flag staleness
-- [ ] Per-tenant pgvector index; no cross-tenant bleed (verified by test)
-- [ ] Latency budget: <300ms server-side semantic retrieval
-- [ ] `go test ./...` green; `go vet ./...` clean
-- [ ] No raw-text server-side (verified via grep — server receives only `{envelope, int8_vector, model_version}`)
-- [ ] Cross-references resolve: `search.proto`, `search-pipeline.md` Stage 2, `tech-stacks.md`, `tenancy-data.md`
+- [x] `SemanticRetrieval` gRPC server implemented in Go/core, wired into the existing gRPC server
+- [x] ANN query carries `provider.tenant_visibility ⊇ tenant_id` predicate at query time (never post-filter)
+- [x] Top-N candidates with match scores returned; zero candidates → empty set
+- [x] Index stale after model upgrade → serve with previous model's vectors, flag staleness
+- [x] Per-tenant pgvector index; no cross-tenant bleed (verified by test)
+- [x] Latency budget: <300ms server-side semantic retrieval
+- [x] `go test ./...` green; `go vet ./...` clean
+- [x] No raw-text server-side (verified via grep — server receives only `{envelope, int8_vector, model_version}`)
+- [x] Cross-references resolve: `search.proto`, `search-pipeline.md` Stage 2, `tech-stacks.md`, `tenancy-data.md`
 
 ## Verification
 
@@ -122,3 +122,5 @@ Out of scope / non-goals:
 | ---- | ----- | ------------- | ------------- |
 | 2026-10-08 | backend-testing | QA gate: `go test ./apps/core/internal/server/... -v -coverprofile=coverage.out -run TestSemanticRetrieval` | exit 0 — 14/14 pass; `Retrieve` 36.0% coverage; `FilterByAvailability` 0.0%; `formatVectorLiteral` 0.0% |
 | 2026-10-08 | backend-qa | Static gate: `go vet ./apps/core/internal/server/...` | exit 0, no findings |
+| 2026-10-08 | devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | exit 0; REGRESSION 0; HISTORICAL-DISCLOSED 233 reported, never rewritten |
+| 2026-10-08 | backend-lead | Close verdict + commits: `7555fbb8 feat(core): implement SemanticRetrieval gRPC server (TKT-106j)` | ACs 9/9 ticked, QA + doc integrity cited, Status → done |
