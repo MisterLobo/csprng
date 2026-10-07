@@ -197,7 +197,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-125f](TKT-125f-core-wrapped-key-fetch-endpoint.md) | TKT-125f — Core server endpoint for wrapped key fetch                           | feature  | backend, crypto, security       | done        | P3 |
 | [TKT-125g](TKT-125g-gateway-key-fetch-route.md) | TKT-125g — Gateway route for key fetch endpoint                                 | feature  | backend, crypto, security       | done        | P3 |
 | [TKT-125h](TKT-125h-signal-opaque-no-changes.md) | TKT-125h — Signal OPAQUE server changes (if needed) | feature | backend, crypto, security | qa | P3 |
-| [TKT-125i](TKT-125i-login-unwrap-wiring.md) | TKT-125i — Login unwrap wiring (client-side production call site) | feature | crypto, frontend, security | draft | P3 |
+| [TKT-125i](TKT-125i-login-unwrap-wiring.md) | TKT-125i — Login unwrap wiring (client-side production call site) | feature | crypto, frontend, security | in-progress | P3 |
 | [TKT-125j](TKT-125j-login-unwrap-e2e-tests.md) | TKT-125j — Login unwrap e2e verification and tests | feature | crypto, frontend, testing | draft | P3 |
 | [TKT-126](TKT-126-audit-trail.md)                        | Audit trail implementation                                                     | feature  | backend, security                | in-progress | — |
 | [TKT-127](TKT-127-pii-at-rest-restructure.md)            | PII-at-rest data model restructuring (Phase 1: Architecture)                   | feature  | backend, security, database      | in-progress | — |
@@ -321,7 +321,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-218](TKT-218-s5-brownfield-migration.md)              | S5 brownfield migration — split legacy shared identities (parent)      | feature  | database, backend, security      | done        | P3       |
 | [TKT-218a](TKT-218a-disposition-design.md)             | S5 disposition design — per-population row fate + campaign order (design)   | research | database, backend, security      | done        | P3       |
 | [TKT-218b](TKT-218b-split-procedure-build.md)            | S5 split-procedure build — idempotent split, rehearsal, audit trail   | feature  | database, backend, security      | done        | P3       |
-| [TKT-218c](TKT-218c-reregistration-campaign.md)          | S5 re-registration campaign — tenant-by-tenant, unlinkable execution  | feature  | backend, security, database      | open       | P3       |
+| [TKT-218c](TKT-218c-reregistration-campaign.md)          | S5 re-registration campaign — tenant-by-tenant, unlinkable execution  | feature  | backend, security, database      | done       | P3       |
 | [TKT-219](TKT-219-concurrent-atomic-commit-protocol.md) | Concurrency-safe autonomous atomic commits (parent)                        | patch    | process, devops, architecture    | done        | P5       |
 | [TKT-219a](TKT-219a-canonical-rule-text.md)               | Canonical protocol text in AGENTS.md / house-rules / dos-and-donts         | docs     | process, docs, architecture     | done        | P5       |
 | [TKT-219b](TKT-219b-commit-time-enforcement-gate.md)      | Commit-time enforcement gate + pre-commit wiring                           | feature  | devops, process, architecture   | done        | P5       |
