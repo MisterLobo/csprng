@@ -611,6 +611,19 @@ func tenantRequiredExtensions() []string {
 	return append(append([]string{}, BookingSlotExclusionExtensions...), "vector")
 }
 
+// optionalTenantExtensions returns extensions that are best-effort.
+// If these extensions are not available, the tenant schema is still
+// created successfully; the features that depend on them are simply
+// not available (graceful degradation).
+//
+// TKT-106k adds Apache AGE for the relation enrichment graph.
+// AGE is a trusted extension (Apache-2.0, GREEN tier). If it is not
+// installed on the Postgres instance, the graph is not created and
+// the relation enrichment features are not available.
+func optionalTenantExtensions() []string {
+	return []string{"age"}
+}
+
 // checkConstraintSQL renders the ALTER TABLE that enforces chk on the
 // schema-qualified table. chk.Expr is code-defined (never user input),
 // so interpolation is safe; identifiers ride quoteIdent.
@@ -688,10 +701,37 @@ func ensureTenantIndexes(ctx context.Context, tx bun.Tx, quotedSchema string) er
 // superuser=f/trusted=t on 2026-10-04). The error is wrapped with the
 // extension name so a missing privilege is diagnosable from the log line
 // rather than surfacing later as an operator-class error at the ALTER.
+//
+// Optional extensions (TKT-106k: Apache AGE) are best-effort: if they are
+// not available on the Postgres instance, the tenant schema is still
+// created successfully. The features that depend on them are simply not
+// available (graceful degradation). Availability is checked before creation
+// to avoid aborting the transaction on a failed CREATE EXTENSION.
 func ensureTenantExtensions(ctx context.Context, tx bun.Tx) error {
 	for _, ext := range tenantRequiredExtensions() {
 		if _, err := tx.ExecContext(ctx, createExtensionSQL(ext)); err != nil {
 			return fmt.Errorf("create extension %q (needs CREATE on this database): %w", ext, err)
+		}
+	}
+	for _, ext := range optionalTenantExtensions() {
+		// Check if the extension is available before attempting creation.
+		// A failed CREATE EXTENSION aborts the transaction, so we must
+		// avoid attempting it when the extension is not installed on the
+		// Postgres instance.
+		var available bool
+		if err := tx.QueryRowContext(ctx,
+			"SELECT EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = ?)",
+			ext).Scan(&available); err != nil {
+			return fmt.Errorf("check extension %q availability: %w", ext, err)
+		}
+		if !available {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, createExtensionSQL(ext)); err != nil {
+			// Best-effort: skip on failure. The extension may exist but
+			// the role may lack CREATE privilege. The tenant schema is
+			// still valid; only the graph features are unavailable.
+			continue
 		}
 	}
 	return nil

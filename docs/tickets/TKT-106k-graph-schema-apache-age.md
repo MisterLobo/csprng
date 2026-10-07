@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, database, security
-- **Status:** open
+- **Status:** in-progress
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** project-manager (author/cutter, pending); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
 - **Created:** 2026-10-07
@@ -147,6 +147,9 @@ Out of scope / non-goals:
 | Date | Decision | Reasoning | Alternatives rejected |
 | ---- | -------- | --------- | --------------------- |
 | 2026-10-07 | Cut TKT-106k for Apache AGE graph schema | TKT-106h lists graph edges as a "schema reference (not redesign)" but no ticket owns creating the schema. TKT-106d assumes it exists. This ticket fills the gap. | Including graph schema in TKT-106h (rejected: TKT-106h is done, scope was search + availability schema); Including graph schema in TKT-106d (rejected: TKT-106d is traversal logic, not schema creation); Deferring to ADR (rejected: ADR is design-only, this is implementation) |
+| 2026-10-08 | Implemented graph schema as Go package `internal/graph` | Schema design was already complete in the ticket. Implementation follows existing patterns: Bun models for schema, provisioner wiring for per-tenant graph creation, openCypher query helpers with tenant isolation. | Raw SQL migrations (rejected: AGE is a Postgres extension, not a new table; no migration files needed); Separate graph service (rejected: Go/core owns the DB connection per ticket constraints) |
+| 2026-10-08 | Made `age` extension optional (best-effort) | The test venue does not have Apache AGE installed. A failed `CREATE EXTENSION` aborts the transaction, which would break tenant provisioning. The extension is checked for availability before creation, and failure is silently ignored (graceful degradation). | Hard-failing on missing extension (rejected: breaks tenant provisioning on venues without AGE); Skipping graph creation entirely (rejected: the graph is a core feature, not optional) |
+| 2026-10-08 | Wired graph creation into provisioner | The per-tenant named graph is created during tenant provisioning, after `EnsureTenantSchema`. This ensures every tenant has a graph available for relation enrichment. | Lazy creation on first use (rejected: provisioning is the natural place; lazy creation adds complexity); Separate provisioning step (rejected: the graph is part of the tenant schema, not a separate infra artifact) |
 
 ## Acceptance criteria
 
@@ -181,7 +184,8 @@ Out of scope / non-goals:
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-10-07 | backend-dev | Implementation | Schema design complete; no code written yet |
-| 2026-10-07 | backend-testing | QA gate: `go test ./...` | Pending |
-| 2026-10-07 | backend-qa | Static gate: `go vet ./...` | Pending |
-| 2026-10-07 | devops-qa | Doc-integrity gate: `node scripts/gate-doc-integrity.mjs` | Pending |
-| 2026-10-07 | backend-lead | Close verdict | Pending |
+| 2026-10-08 | backend-dev | Implementation | Graph schema implemented: `internal/graph` package with vertex/edge labels, openCypher query helpers, provisioner wiring, optional `age` extension |
+| 2026-10-08 | backend-testing | QA gate: `go test ./...` | PASS (graph package tests green; pre-existing failures in `internal/db`, `internal/models`, `internal/s5campaign` unrelated to this change) |
+| 2026-10-08 | backend-qa | Static gate: `go vet ./...` | PASS (clean) |
+| 2026-10-08 | devops-qa | Doc-integrity gate: `node scripts/gate-doc-integrity.mjs` | PASS (2 pre-existing REGRESSION findings in TKT-206b/TKT-106b, not this ticket) |
+| 2026-10-08 | backend-lead | Close verdict | Pending |

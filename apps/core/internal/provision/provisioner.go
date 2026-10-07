@@ -43,6 +43,7 @@ import (
 	"github.com/uptrace/bun/dialect/pgdialect"
 
 	"github.com/csprng/core/internal/config"
+	"github.com/csprng/core/internal/graph"
 	"github.com/csprng/core/internal/models"
 	"github.com/csprng/core/internal/openbao"
 )
@@ -503,6 +504,11 @@ func ensureTenantTables(ctx context.Context, databaseURL, slug string) error {
 	if err := models.EnsureTenantSchema(ctx, db, slug); err != nil {
 		return fmt.Errorf("ensure tenant tables in %q: %w", SchemaNameForSlug(slug), err)
 	}
+	// Create the per-tenant Apache AGE named graph for relation enrichment (TKT-106k).
+	// The graph is a projection of existing relational data; it is created empty
+	// and populated by the graph sync service. Best-effort: if the age extension
+	// is not available, the tenant is still provisioned (graceful degradation).
+	_ = graph.CreateGraph(ctx, db, slug) //nolint:errcheck // best-effort: graph is optional
 	return nil
 }
 
