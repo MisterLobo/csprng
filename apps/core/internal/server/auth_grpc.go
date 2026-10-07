@@ -9,6 +9,9 @@ import (
 
 	"github.com/csprng/core/internal/authz"
 	authv1 "github.com/csprng/core/internal/grpc/pb/csprng/auth/v1"
+	"github.com/csprng/core/internal/models"
+	"github.com/google/uuid"
+	"github.com/uptrace/bun"
 	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -60,6 +63,16 @@ type AuthGRPCServer struct {
 	// derivation is possible, and C-side logins then fail exactly as they
 	// do today rather than being served a guessed tenant.
 	DefaultAppSlug string
+
+	// TenantDBOpener opens a tenant-schema-scoped *bun.DB for the given
+	// schema name (models.NewSchemaScopedDB shape: every connection is
+	// born with the schema as its search_path, so pooled use stays
+	// scoped without session-state races). Required for FetchWrappedKeys
+	// only — a nil opener fails that call closed as UNAVAILABLE, never
+	// as a denial, so a surface that cannot reach its tenant never reads
+	// as a rejected caller. Wired by the server composition root from
+	// the configured database DSN; tests inject fakes or venue handles.
+	TenantDBOpener func(schema string) (*bun.DB, error)
 }
 
 // grpcAuthDenied is the single generic denial for every invalid
@@ -312,6 +325,128 @@ func (a *AuthGRPCServer) RevokeToken(_ context.Context, req *authv1.RevokeTokenR
 // malformed user_id is INVALID_ARGUMENT (transport shape, not a
 // verdict); key misconfiguration is UNAVAILABLE (never a verdict
 // a probe could mistake for a denial).
+// fetchWrappedKeysMiss is the single generic miss for every row-level
+// absence on the FetchWrappedKeys surface: an unknown user row, an
+// unknown provider row, and an empty position all read identically, so
+// none of them is a row-existence oracle. Tenant-level misses use the
+// surface-wide grpcAuthDenied instead (see the method below).
+var fetchWrappedKeysMiss = status.Error(codes.NotFound, "not found")
+
+// FetchWrappedKeys serves the caller's tenant-scoped opaque bundles for
+// the login flow: five positions from the named identity row and three
+// from the named provider row, returned exactly as stored.
+//
+// The call is authenticated by the Core JWT in `authorization: Bearer`
+// metadata, validated exactly like RevokeToken: denylist before crypto,
+// signature/shape via authz.ValidateClaims, then the Core issuer
+// allowlist. The tenant comes from the JWT claims alone — the request
+// carries no tenancy, so a caller addresses exactly its own tenant
+// schema, resolved through the tenant directory's id-keyed seam (which
+// collapses unknown, inactive, and outage onto one error the caller
+// maps to the generic denial: no tenant-existence oracle). An operator
+// subject (no tenant in claims) is denied the same way.
+//
+// Row selection inside the tenant is by explicit ids; malformed ids are
+// INVALID_ARGUMENT (transport shape, not a verdict). Every position is
+// opaque bytes — the method copies stored bytes into the response and
+// performs no other operation on them. Logs carry fingerprints + sub
+// only (never raw tokens, never position bytes).
+func (a *AuthGRPCServer) FetchWrappedKeys(ctx context.Context, req *authv1.FetchWrappedKeysRequest) (*authv1.FetchWrappedKeysResponse, error) {
+	if a == nil || a.Svc == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	raw := journeyBearerFromMetadata(ctx)
+	if raw == "" {
+		return nil, grpcAuthDenied
+	}
+	if a.Svc.IsDenied(raw) {
+		return nil, grpcAuthDenied
+	}
+	claims, err := authz.ValidateClaims(raw, a.Svc.Validate)
+	if err != nil {
+		authLogWarn("auth grpc fetch: token denied",
+			zap.String("fingerprint", authz.TokenFingerprint(raw)))
+		return nil, grpcAuthDenied
+	}
+	if len(a.Svc.CoreIssuers) > 0 && !authz.IssuerAllowed(claims.Issuer, a.Svc.CoreIssuers) {
+		authLogWarn("auth grpc fetch: untrusted issuer",
+			zap.String("fingerprint", authz.TokenFingerprint(raw)))
+		return nil, grpcAuthDenied
+	}
+	if strings.TrimSpace(claims.TenantID) == "" {
+		return nil, grpcAuthDenied
+	}
+	tid, err := uuid.Parse(claims.TenantID)
+	if err != nil {
+		return nil, grpcAuthDenied
+	}
+	byID, ok := a.Tenants.(authz.TenantIDDirectory)
+	if !ok || byID == nil {
+		// The id-keyed seam is an optional capability: without it the
+		// call cannot address a tenant, so it fails closed on the same
+		// generic denial rather than falling back anywhere.
+		return nil, grpcAuthDenied
+	}
+	res, err := byID.ResolveTenantByID(ctx, tid)
+	if err != nil {
+		authLogWarn("auth grpc fetch: tenant unusable",
+			zap.String("fingerprint", authz.TokenFingerprint(raw)))
+		return nil, grpcAuthDenied
+	}
+	if strings.TrimSpace(res.SchemaName) == "" {
+		return nil, grpcAuthDenied
+	}
+	if a.TenantDBOpener == nil {
+		authLogWarn("auth grpc fetch: no tenant opener wired")
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	}
+	userID, err := uuid.Parse(strings.TrimSpace(req.GetUserId()))
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	}
+	providerID, err := uuid.Parse(strings.TrimSpace(req.GetProviderId()))
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	}
+	tdb, err := a.TenantDBOpener(res.SchemaName)
+	if err != nil || tdb == nil {
+		authLogWarn("auth grpc fetch: tenant handle failed")
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	defer func() { _ = tdb.Close() }()
+
+	var user models.TenantUser
+	if err := tdb.NewSelect().Model(&user).Where("id = ?", userID).Scan(ctx); err != nil {
+		return nil, fetchWrappedKeysMiss
+	}
+	var provider models.Provider
+	if err := tdb.NewSelect().Model(&provider).Where("id = ?", providerID).Scan(ctx); err != nil {
+		return nil, fetchWrappedKeysMiss
+	}
+	ub, pb := user.FetchBundle(), provider.FetchBundle()
+	if len(ub.Crk) == 0 || len(ub.CrkNonce) == 0 || len(ub.RootKek) == 0 ||
+		len(ub.RootKekNonce) == 0 || len(ub.RootKekSalt) == 0 ||
+		len(pb.Priv) == 0 || len(pb.PrivNonce) == 0 || len(pb.Salt) == 0 {
+		return nil, fetchWrappedKeysMiss
+	}
+	authLogInfo("auth grpc fetch: served",
+		zap.String("sub", claims.Subject),
+		zap.String("fingerprint", authz.TokenFingerprint(raw)))
+	return &authv1.FetchWrappedKeysResponse{
+		WrappedCrk:          ub.Crk,
+		WrappedCrkNonce:     ub.CrkNonce,
+		WrappedRootKek:      ub.RootKek,
+		WrappedRootKekNonce: ub.RootKekNonce,
+		RootKekWrapSalt:     ub.RootKekSalt,
+		WrappedPrivkey:      pb.Priv,
+		WrappedPrivkeyNonce: pb.PrivNonce,
+		KekSalt:             pb.Salt,
+	}, nil
+}
+
 func (a *AuthGRPCServer) MintBootstrapCredential(ctx context.Context, req *authv1.MintBootstrapCredentialRequest) (*authv1.MintBootstrapCredentialResponse, error) {
 	if a == nil || a.Svc == nil {
 		return nil, status.Error(codes.Unavailable, "internal error")

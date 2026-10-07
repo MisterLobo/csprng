@@ -58,6 +58,18 @@ service AuthService {
   // POST /v1/tenants success, and revokes when the SeedOrgAdmin
   // membership seeds.
   rpc MintBootstrapCredential(MintBootstrapCredentialRequest) returns (MintBootstrapCredentialResponse);
+
+  // Gateway→Core wrapped-blob fetch (TKT-125f): the login flow's
+  // transport for the L1 identity-row + provider opaque bundles.
+  // The caller presents its Core JWT as `authorization: Bearer`
+  // metadata; the tenant is read from the JWT claims only, never
+  // from the request, so a caller addresses exactly its own tenant
+  // schema. Positions are opaque bytes exactly as stored — wrapped
+  // blobs and non-secret salts — and the server never interprets
+  // them (ADR-001 non-unwrap rule, ADR-026 §3). Unknown tenant,
+  // missing rows, and empty positions collapse onto generic
+  // denials (no oracle).
+  rpc FetchWrappedKeys(FetchWrappedKeysRequest) returns (FetchWrappedKeysResponse);
 }
 
 // ---------------------------------------------------------------------------
@@ -172,4 +184,37 @@ message MintBootstrapCredentialResponse {
   // Credential id; binds to exactly one tenants.id at first
   // POST /v1/tenants success (single-use for the create).
   string jti = 5;
+}
+
+// ---------------------------------------------------------------------------
+// FetchWrappedKeys — TKT-125f: opaque L1 bundle fetch for the login flow.
+// ---------------------------------------------------------------------------
+//
+// The client opens every position locally; the server stores and serves
+// ciphertext only. Request names the two rows inside the JWT tenant;
+// the response carries the eight positions in a fixed order: five from
+// the identity row, three from the provider row.
+
+message FetchWrappedKeysRequest {
+  // Identity-row id (`users.id`, UUID string) inside the JWT tenant.
+  // Malformed ids are INVALID_ARGUMENT (transport shape, not a
+  // verdict); unknown ids collapse onto the generic miss with empty
+  // positions (no row-existence oracle).
+  string user_id = 1;
+  // Provider-row id (`providers.id`, UUID string) inside the JWT
+  // tenant. Same shape/miss contract as user_id.
+  string provider_id = 2;
+}
+
+message FetchWrappedKeysResponse {
+  // Identity-row bundle, positions 1–5, opaque bytes exactly as stored.
+  bytes wrapped_crk = 1;
+  bytes wrapped_crk_nonce = 2;
+  bytes wrapped_root_kek = 3;
+  bytes wrapped_root_kek_nonce = 4;
+  bytes root_kek_wrap_salt = 5;
+  // Provider bundle, positions 6–8, opaque bytes exactly as stored.
+  bytes wrapped_privkey = 6;
+  bytes wrapped_privkey_nonce = 7;
+  bytes kek_salt = 8;
 }
