@@ -85,7 +85,7 @@ func TestBookingSlotExclusionExtensionSet(t *testing.T) {
 			t.Errorf("extension entry %q is not a bare extension name; this list must never carry connection config (migration-policy §4)", ext)
 		}
 	}
-	if got, want := tenantRequiredExtensions(), []string{"btree_gist"}; len(got) != len(want) {
+	if got, want := tenantRequiredExtensions(), []string{"btree_gist", "vector"}; len(got) != len(want) {
 		t.Errorf("tenantRequiredExtensions() = %v, want %v", got, want)
 	}
 }

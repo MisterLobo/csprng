@@ -289,6 +289,10 @@ func TenantModels() []any {
 		(*TenantIdent)(nil),
 		(*TenantMembership)(nil),
 		(*TenantInvitation)(nil),
+		// TKT-106b: pgvector embedding index for semantic retrieval.
+		(*ProviderEmbeddings)(nil),
+		// TKT-106b: audit log for semantic retrieval queries.
+		(*SearchAuditLog)(nil),
 	}
 }
 
@@ -454,6 +458,14 @@ func EnsureTenantSchema(ctx context.Context, db *bun.DB, tenantID string) error 
 		if _, err := tx.ExecContext(ctx, "CREATE SCHEMA IF NOT EXISTS "+quotedSchema); err != nil {
 			return fmt.Errorf("create schema %q: %w", schema, err)
 		}
+		// Extensions must be installed BEFORE any table that depends on
+		// them is created. The provider_embeddings table uses the pgvector
+		// `vector` type, so the `vector` extension must exist before the
+		// table creation loop runs. btree_gist is needed for the EXCLUDE
+		// constraints applied later. Both are idempotent (IF NOT EXISTS).
+		if err := ensureTenantExtensions(ctx, tx); err != nil {
+			return err
+		}
 		for _, m := range TenantModels() {
 			qualified, err := qualifiedTenantTable(db, quotedSchema, m)
 			if err != nil {
@@ -485,13 +497,9 @@ func EnsureTenantSchema(ctx context.Context, db *bun.DB, tenantID string) error 
 		// Third tag-inexpressible seam (TKT-213): the EXCLUDE constraints
 		// in booking_slot_exclusion.go, which Bun v1.2.18 cannot render at
 		// all. Their operator classes must EXIST before the constraint is
-		// created, so the extension install runs FIRST and unconditionally
-		// — GiST has no native uuid opclass, and a missing btree_gist
+		// created — GiST has no native uuid opclass, and a missing btree_gist
 		// surfaces as an opaque "operator class uuid_ops does not exist"
 		// at the ALTER instead of as the actionable error it is.
-		if err := ensureTenantExtensions(ctx, tx); err != nil {
-			return err
-		}
 		if err := ensureTenantExclusions(ctx, tx, schema, quotedSchema); err != nil {
 			return err
 		}
@@ -534,8 +542,12 @@ func tenantExtraExclusions() []TableExclusion {
 // role needs CREATE on the target database — both stated on
 // BookingSlotExclusionExtensions, which is the single source this registry
 // forwards.
+//
+// TKT-106b adds pgvector for the semantic retrieval embedding index.
+// pgvector is a trusted extension (PostgreSQL Licence, GREEN tier) and
+// must be installed before the provider_embeddings table is created.
 func tenantRequiredExtensions() []string {
-	return append([]string{}, BookingSlotExclusionExtensions...)
+	return append(append([]string{}, BookingSlotExclusionExtensions...), "vector")
 }
 
 // checkConstraintSQL renders the ALTER TABLE that enforces chk on the
