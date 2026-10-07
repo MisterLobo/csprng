@@ -8,6 +8,7 @@
 - **Agents (lifecycle):** author/cutter
 - **Created:** 2026-10-07
 - **Linked sessions:** `docs/sessions/2026-10-07.md`
+- **Parent:** [TKT-245](TKT-245-adr-017-evidence-artefacts.md)
 
 ## Goal
 
