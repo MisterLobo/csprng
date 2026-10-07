@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, crypto, security
-- **Status:** open
+- **Status:** in-progress
 - **Responsible agent:** backend-dev
 - **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); database-qa (QA, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
 - **Per-phase owners:** the gRPC endpoint + any missing column migrations → backend-dev, matching TKT-125's own per-phase header, which routes Postgres/endpoint work to backend-dev. QA → database-qa + backend-lead
@@ -147,6 +147,7 @@ Per-phase gates. No phase's gate may be satisfied by a `verify` item; `verify` i
 | 2026-10-07 | backend-dev | `go vet ./...` + coverage + full-suite triage | **vet exit 0, zero output.** Coverage: server 82.0%, provision 82.6%, models 75.0% (skip past the blocker), authz 78.6% — all ≥60%. Full `go test ./...`: 20 packages ok; 4 fail environmentally (RLS/s5 suites refuse without venue env; models fails ONLY on the recorded pre-existing 5432-blocker) — none touches this slice's paths |
 | 2026-10-07 | backend-dev | Negative-proof greps | **ZERO** — 5-token grep per-file over `apps/core/internal/server/` + `apps/gateway/src/`: every file 0 (baseline held); method-range `unwrap\|derive\|aead_open\|hkdf` count 0 (remaining file hits are pre-existing lines outside the method) |
 | 2026-10-07 | backend-dev | Migration-half commit | Landed `ac3a5c0` `feat(core): add L1 wrapped-key fetch columns (000033)` with `Refs: TKT-125f` + recorded `Gate-Override` (9 files, staged by explicit pathspec; table-schemas.md by hunk filter 10+/0-) |
+| 2026-10-07 | supervisor | Status open→in-progress | Green slices landed (`ac3a5c0`, `e3401c5e`) with gates green per the Audit rows above — landed commits are in-progress per the index lifecycle, not open |
 | 2026-10-07 | backend-dev | doc-integrity gate (FINAL, read-only) `node scripts/gate-doc-integrity.mjs` | **PASS** — exit 0, REGRESSION=0, HISTORICAL-DISCLOSED=243, PLACEHOLDER=1, UNDATED=0 (the TKT-236 orphan findings seen by sibling slices are resolved). Session-stamp gate also PASS (624 stamps, 0 violations) |
 
 ## Risks / open questions
