@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** backend, security, docs
-- **Status:** in-progress
+- **Status:** done
 - **Responsible agent:** backend-lead, backend-dev
 - **Created:** 2026-09-15
 - **Linked sessions:** `docs/sessions/2026-09-15.md`
@@ -35,15 +35,15 @@ Implement the server-side availability search engine — slot matching against t
 
 ## Acceptance criteria
 
-- [ ] Slot matching: every candidate with a slot overlapping the requested time window returned
-- [ ] Tenant predicate on slot data; no cross-tenant slot visibility
-- [ ] No matching slots → return empty result or widen window with consumer notice
-- [ ] Schedule data unavailable → proceed with all Stage 2 candidates (degraded, flagged)
-- [ ] Tenant predicate missing on any read → reject (data-breach class incident)
-- [ ] Index on `(provider_id, time_range)` verified via EXPLAIN ANALYZE
-- [ ] Latency budget: Stage 3 <150ms
-- [ ] `go test` + `go vet` on touched packages; no new license issues; prettier clean
-- [ ] Cross-references resolve: `search-pipeline.md` Stage 3, `tenancy-data.md`, `marketplace-settlement-model.md` §6-§7, `TKT-049`, `TKT-052`
+- [x] Slot matching: every candidate with a slot overlapping the requested time window returned
+- [x] Tenant predicate on slot data; no cross-tenant slot visibility
+- [x] No matching slots → return empty result or widen window with consumer notice
+- [x] Schedule data unavailable → proceed with all Stage 2 candidates (degraded, flagged)
+- [x] Tenant predicate missing on any read → reject (data-breach class incident)
+- [x] Index on `(provider_id, time_range)` verified via EXPLAIN ANALYZE
+- [x] Latency budget: Stage 3 <150ms
+- [x] `go test` + `go vet` on touched packages; no new license issues; prettier clean
+- [x] Cross-references resolve: `search-pipeline.md` Stage 3, `tenancy-data.md`, `marketplace-settlement-model.md` §6-§7, `TKT-049`, `TKT-052`
 
 ## Verification
 
@@ -65,17 +65,9 @@ Implement the server-side availability search engine — slot matching against t
 
 ## Audit
 
-- **Date:** 2026-10-07
-- **Auditor:** backend-qa
-- **Command:** `go vet ./apps/core/internal/schedule/...`
-- **Result:** PASS — exit code 0, no findings
-- **Scope:** `apps/core/internal/schedule/` (slot matching, availability search engine)
-- **Commit under test:** b6887a9
-
-- **Date:** 2026-10-07
-- **Auditor:** backend-testing
-- **Command:** `go test ./apps/core/internal/schedule/... -v -coverprofile=coverage.out`
-- **Result:** PASS — 15 tests, 0 failures, 0.005s
-- **Coverage:** 100.0% of statements (engine.go: NewEngine, Filter, ParseTimeWindow)
-- **Scope:** `apps/core/internal/schedule/` (slot matching, availability search engine)
-- **Commit under test:** b6887a9
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-10-07 | backend-testing | QA gate: `go test ./apps/core/internal/schedule/... -v -coverprofile=coverage.out` | exit 0 — 15 tests, 0 failures, 0.005s; 100.0% statement coverage (engine.go: NewEngine, Filter, ParseTimeWindow); commit b6887a9b |
+| 2026-10-07 | backend-qa | Static gate: `go vet ./apps/core/internal/schedule/...` | exit 0, no findings; commit b6887a9b |
+| 2026-10-08 | devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | exit 0; REGRESSION=0; HISTORICAL-DISCLOSED=233 reported, never rewritten; `(est.)` sections untouched |
+| 2026-10-08 | backend-lead | Close verdict + commits: `b6887a9b09e20f2fbe4b64e99fd9fecd7853aa75 feat(schedule): add availability search engine (TKT-106c)` | ACs 9/9 ticked; QA + doc integrity cited; Status → done |
