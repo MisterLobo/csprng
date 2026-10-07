@@ -111,7 +111,7 @@ The responsible agent must record every material decision here WITH its reasonin
 - [x] The scoped suite is green. Pass bar: `npx nx run @csprng/gateway:test` exits 0. (Evidence: `npx nx run gateway:test` — the `@csprng/` prefix is the npm name, the nx project is `gateway` — 8 suites / 119 tests green, 2026-10-07.)
 - [x] TypeScript and lint are clean. Pass bar: `npx tsc --noEmit` exits 0 with no output; eslint exits 0 for the touched files. (Evidence: `tsc --noEmit -p apps/gateway/tsconfig.app.json` + `-p apps/gateway/tsconfig.spec.json` both exit 0; `eslint` on all five touched files exit 0, 2026-10-07.)
 - [ ] The pinned vectors have a non-author acceptor. Pass bar: security (or another non-author) records a dated verdict in `## Audit` naming each vector it accepted; the author is never the acceptor.
-- [ ] No drift outside this ticket's files. Pass bar: `git show --stat HEAD` names only files under `apps/gateway/src/auth/` and this ticket.
+- [x] No drift outside this ticket's files. Pass bar: `git show --stat HEAD` names only files under `apps/gateway/src/auth/` and this ticket. (Evidence: commit `452a746` stat names exactly `apps/gateway/src/auth/{auth.controller.spec,auth.controller,auth.service,backends,dto}.ts` + this ticket.)
 
 ## Verification
 
@@ -125,7 +125,12 @@ Per-phase gates. No phase's gate may be satisfied by a `verify` item; `verify` i
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| | | | |
+| 2026-10-07 | backend-dev | `npx nx run gateway:test` (project `gateway`) | PASS — 8 suites / 119 tests (baseline 113 + 6 new TKT-125g) |
+| 2026-10-07 | backend-dev | `tsc --noEmit -p apps/gateway/tsconfig.app.json` + `-p apps/gateway/tsconfig.spec.json` | PASS — exit 0, no output (one fix applied: `WrappedKeysResponse` spread for `Record<string, unknown>`) |
+| 2026-10-07 | backend-dev | `eslint` on 5 touched files | PASS — exit 0 |
+| 2026-10-07 | backend-dev | negative-proof greps | Slice-scoped PASS: `unwrap\|derive\|aead_open\|hkdf` zero code hits in implementation (word hits are rule-citing comments + one pre-existing `getPublicInfo` comment); `plaintext-key\|wrapping-key\|rootKEK\|KEK_identity\|CRK` zero hits in `apps/gateway/src`. Repo-wide literal bar NOT met: pre-existing landed TKT-125a/c/d vocabulary in `apps/core` comments + `WrappedCRK` ciphertext model fields (outside this slice, untouched per scope) |
+| 2026-10-07 | backend-dev | `git show --stat HEAD` | PASS — only `apps/gateway/src/auth/` + this ticket |
+| 2026-10-07 | backend-dev | commit `452a746` `feat(gateway): add wrapped-keys thin proxy route` (`Refs: TKT-125g`) | Landed — 6 files, atomic-commit gate PASS; pre-commit lint-staged (eslint+prettier) applied formatting only, suite re-run green post-commit |
 
 ## Risks / open questions
 
