@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, crypto, security
-- **Status:** open
+- **Status:** qa
 - **Responsible agent:** backend-dev
 - **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); database-qa (QA, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
 - **Per-phase owners:** the gateway routing (NestJS controller + service + backend adapter) → backend-dev, matching TKT-125's own per-phase header, which routes endpoint work to backend-dev. QA → database-qa + backend-lead
@@ -131,6 +131,7 @@ Per-phase gates. No phase's gate may be satisfied by a `verify` item; `verify` i
 | 2026-10-07 | backend-dev | negative-proof greps | Slice-scoped PASS: `unwrap\|derive\|aead_open\|hkdf` zero code hits in implementation (word hits are rule-citing comments + one pre-existing `getPublicInfo` comment); `plaintext-key\|wrapping-key\|rootKEK\|KEK_identity\|CRK` zero hits in `apps/gateway/src`. Repo-wide literal bar NOT met: pre-existing landed TKT-125a/c/d vocabulary in `apps/core` comments + `WrappedCRK` ciphertext model fields (outside this slice, untouched per scope) |
 | 2026-10-07 | backend-dev | `git show --stat HEAD` | PASS — only `apps/gateway/src/auth/` + this ticket |
 | 2026-10-07 | backend-dev | commit `452a746` `feat(gateway): add wrapped-keys thin proxy route` (`Refs: TKT-125g`) | Landed — 6 files, atomic-commit gate PASS; pre-commit lint-staged (eslint+prettier) applied formatting only, suite re-run green post-commit |
+| 2026-10-07 | supervisor | Status open→qa (landed commits are not open; pending items are verifier-owned) | Dev evidence complete: 8/8 routing ACs + suite + tsc/eslint + no-drift ticked. Named non-author verifiers: security (accept vectors + adjudicate the literal-vs-slice-scoped negative-proof deviation) + backend-lead (close with SHAs) |
 
 ## Risks / open questions
 
