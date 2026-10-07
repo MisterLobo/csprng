@@ -10,6 +10,9 @@ import {
 } from '@/lib/opaque-client';
 import { authApi } from '@/lib/auth/api';
 import { setCachedToken, getCachedToken } from '@/lib/token-store';
+import { loadCryptoBackend } from '@/lib/crk/wasm-crypto';
+import { loginUnwrap, base64ToBytes } from '@/lib/crk/ceremony';
+import type { WrappedBlobHandoff } from '@/lib/crk/handoff';
 import WorkspaceSwitcher from '../../../components/WorkspaceSwitcher';
 
 /**
@@ -62,6 +65,8 @@ async function clearServerSession(): Promise<void> {
   }
 }
 
+type CeremonyState = 'idle' | 'ready' | 'deferred';
+
 export default function AuthLoginPage() {
   const router = useRouter();
   const [sub, setSub] = useState('');
@@ -71,6 +76,7 @@ export default function AuthLoginPage() {
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
   const [opaqueReady, setOpaqueReady] = useState(false);
+  const [ceremony, setCeremony] = useState<CeremonyState>('idle');
 
   useEffect(() => {
     let cancelled = false;
@@ -91,6 +97,7 @@ export default function AuthLoginPage() {
       e.preventDefault();
       setError('');
       setSuccess(false);
+      setCeremony('idle');
       setLoading(true);
 
       try {
@@ -117,7 +124,7 @@ export default function AuthLoginPage() {
         if (!finishResult) {
           throw new Error('Failed to finalize OPAQUE login.');
         }
-        const { finishLoginRequest } = finishResult;
+        const { finishLoginRequest, exportKey: exportKeyB64 } = finishResult;
 
         const tokenResult = await authApi.authLoginFinish(
           loginStartResult.attempt_id,
@@ -126,6 +133,63 @@ export default function AuthLoginPage() {
 
         setCachedToken(tokenResult.token);
         await establishServerSession(tokenResult.token, tokenResult.expires_in);
+
+        // TKT-125i: post-login CRK unwrap ceremony (client-only).
+        // Runs AFTER OPAQUE login succeeds; the protocol flow above is
+        // untouched. Login success never depends on it: any failure
+        // degrades to `deferred` and the user still proceeds to dashboard.
+        try {
+          const backend = await loadCryptoBackend();
+          const wrappedKeys = await authApi.fetchWrappedKeys();
+
+          // Map WrappedKeysResponse → LoginUnwrapInput.fetchWrappedBlobs return type.
+          // wrappedKekIdentity is NOT in the Gateway response — placeholder
+          // causes loginUnwrap to throw, caught below as deferred.
+          const fetchWrappedBlobs = async () => {
+            const makeBlob = (
+              ctB64: string,
+              nonceB64: string,
+            ): WrappedBlobHandoff => ({
+              alg: 'AES-256-GCM' as const,
+              version: 1 as const,
+              wrapKid: 'placeholder',
+              nonceB64,
+              ctB64,
+            });
+            return {
+              wrappedRootKek: makeBlob(
+                wrappedKeys.wrapped_rootkek,
+                wrappedKeys.wrapped_rootkek_nonce,
+              ),
+              wrappedKekIdentity: makeBlob('', ''),
+              wrappedCrk: makeBlob(
+                wrappedKeys.wrapped_crk,
+                wrappedKeys.wrapped_crk_nonce,
+              ),
+              wrappedProviderPrivkey: makeBlob(
+                wrappedKeys.wrapped_privkey,
+                wrappedKeys.wrapped_privkey_nonce,
+              ),
+            };
+          };
+
+          await loginUnwrap(
+            backend,
+            {
+              tenantId: tokenResult.tenant_id,
+              sub: tokenResult.subject,
+            },
+            {
+              exportKey: base64ToBytes(exportKeyB64),
+              rootKekWrapSalt: base64ToBytes(wrappedKeys.rootkek_wrap_salt),
+              providerKekSalt: base64ToBytes(wrappedKeys.kek_salt),
+              fetchWrappedBlobs,
+            },
+          );
+          setCeremony('ready');
+        } catch {
+          setCeremony('deferred');
+        }
 
         setSuccess(true);
         // Session cookie is now readable by the proxy guard, so navigate
@@ -212,6 +276,20 @@ export default function AuthLoginPage() {
               <span>
                 <span className="font-semibold">Sign in successful!</span>{' '}
                 Redirecting to your dashboard...
+              </span>
+            </div>
+          )}
+
+          {ceremony === 'deferred' && (
+            <div
+              className="mb-6 rounded-xl bg-amber-50/80 border border-amber-200/60 px-4 py-3 text-sm text-amber-700 flex items-start gap-3"
+              role="status"
+              aria-live="polite"
+            >
+              <Lock className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                Signed in. Secure key setup is deferred and will complete in a
+                later step — you can use the dashboard normally.
               </span>
             </div>
           )}

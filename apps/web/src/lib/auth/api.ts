@@ -108,6 +108,18 @@ export interface RevokeResponse {
   revoked: boolean;
 }
 
+/** Wrapped key blobs returned by the Gateway (TKT-125i). */
+export interface WrappedKeysResponse {
+  wrapped_crk: string;
+  wrapped_crk_nonce: string;
+  wrapped_rootkek: string;
+  wrapped_rootkek_nonce: string;
+  rootkek_wrap_salt: string;
+  wrapped_privkey: string;
+  wrapped_privkey_nonce: string;
+  kek_salt: string;
+}
+
 export interface RequestOptions {
   method?: 'GET' | 'POST';
   body?: unknown;
@@ -257,6 +269,36 @@ export const authApi = {
       method: 'POST',
       body: { token },
       bearer: token,
+    });
+  },
+
+  /** Enroll step 1: start OPAQUE registration. */
+  async authEnrollStart(
+    sub: string,
+    registrationRequest: string,
+  ): Promise<{ registration_response: string }> {
+    return request<{ registration_response: string }>('/auth/enroll', {
+      method: 'POST',
+      body: { sub, registration_request: registrationRequest },
+    });
+  },
+
+  /** Enroll step 2: finish OPAQUE registration. */
+  async authEnrollFinish(
+    sub: string,
+    registrationUpload: string,
+  ): Promise<{ enrolled: boolean }> {
+    return request<{ enrolled: boolean }>('/auth/enroll', {
+      method: 'POST',
+      body: { sub, registration_upload: registrationUpload },
+    });
+  },
+
+  /** Fetch wrapped key blobs from the Gateway (TKT-125i). */
+  async fetchWrappedKeys(): Promise<WrappedKeysResponse> {
+    return request<WrappedKeysResponse>('/auth/wrapped-keys', {
+      method: 'POST',
+      bearer: getBearerToken(),
     });
   },
 };

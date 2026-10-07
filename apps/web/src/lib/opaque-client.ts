@@ -34,7 +34,8 @@ export function startOpaqueLogin(password: string) {
  * `clientLoginState` from startLogin, `loginResponse` from the Gateway
  * (credential_response), and the user's password.
  * Returns `finishLoginRequest` (base64) to send to the Gateway as
- * `credential_finalization`, plus derived keys.
+ * `credential_finalization`, plus the `exportKey` (base64url) needed by
+ * the login unwrap ceremony (TKT-125i).
  *
  * Fail-safe contract (TKT-110, no-enumeration): the WASM module returns
  * `undefined`/`null` instead of throwing for an unparseable `loginResponse`
@@ -67,7 +68,7 @@ export function finishOpaqueLogin(
   clientLoginState: string,
   loginResponse: string,
   password: string,
-) {
+): { finishLoginRequest: string; exportKey: string } {
   assertCredentialResponseShape(loginResponse);
   let result: ReturnType<typeof client.finishLogin>;
   try {
@@ -84,7 +85,10 @@ export function finishOpaqueLogin(
     console.error('client.finishLogin result:', result);
     throw new Error('Authentication failed.');
   }
-  return result;
+  return {
+    finishLoginRequest: result.finishLoginRequest,
+    exportKey: result.exportKey,
+  };
 }
 
 /**
