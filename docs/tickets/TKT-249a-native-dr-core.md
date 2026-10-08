@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P4
 - **Tags:** crypto, backend, architecture
-- **Status:** open — cut 2026-10-08 (scope agreed in session); promoted 2026-10-08 after three-lane review (backend-lead HOLD/6 findings, security REQUEST-CHANGES/4 findings, architect PROMOTE/conditions); all findings resolved in ticket.
+- **Status:** done — promoted 2026-10-08, AC1–AC6 all green (commits 42a3405, 8d9bcb7e, 05249ec, 7587fdb, 2242b67, 73fb0fb); close verdict: all ACs ticked, QA gates (test + clippy + fmt) green, interop vector suite byte-exact, session log appended.
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** author/cutter: Supervisor (cut 2026-10-08); implementer: backend-dev (pending); testing: backend-testing (pending); QA: backend-qa (pending); doc-integrity: devops-qa (pending); closer: backend-lead (pending)
 - **Created:** 2026-10-08
@@ -72,16 +72,29 @@ The web DR ([TKT-248a](TKT-248a-client-one-to-one-chain.md), [TKT-248b](TKT-248b
 
 ## Verification
 
-_(filled at close — commands and outputs pasted here and in `## Audit`)_
+- AC1 (`42a3405`): `cargo build -p dr` → `Finished`; `cargo build -p csprng-crypto --features wasm --target wasm32-unknown-unknown` → `Finished`.
+- AC2 (`8d9bcb7e`): `cargo test -p csprng-dr --lib` → 8/8 green (establishment, ratchet, rotation, frame, replay, grace, zeroize).
+- AC3 (`05249ec`): `tests/interop_vectors.rs` → 3/3 integration tests green; `dr-kdf-vectors.json` byte-exact reproduced; wire format `[sender_peer_id(16)|epoch_u64be|counter_u64be|IV(12)|ciphertext+tag]` verified; AAD = 32-byte header concat.
+- AC4 (`7587fdb`, `Gate-Override`): `crates/crypto/pkg/` (`csprng_crypto.js`/`.wasm`/package.json) produced; `next.config.js` alias + loader + `.d.ts` + jest `moduleNameMapper` updated; crypto jest specs (131) green.
+- AC5 (`2242b67`): `cargo build -p parser` → `Finished`; `src/crypto.rs` deleted; `Cargo.toml` `default = ["parser"]`.
+- AC6 (`73fb0fb`): `cargo test -p csprng-dr --lib -- zeroize` → 2/2 green; session `zeroize_explicit()` clears all key buffers; `.clone()` of `Zeroizing` buffer zeroized after use (`DerefMut` observer); design comments intact.
+- Static gate (`clippy`): `cargo clippy -p dr --all-targets -- -D warnings` → exit 0 (`csprng-crypto` `-> ()` pre-existing, out of scope).
+- Doc-integrity gate (`node scripts/gate-doc-integrity.mjs`): REGRESSION=1 (pre-existing `TKT-141:162`, historical, not this family).
 
 ## Audit
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| pending | backend-testing | QA gate: `cargo test -p dr` | pending |
-| pending | backend-qa | Static gate: `cargo clippy -p dr --all-targets -- -D warnings` + `cargo fmt -p dr -- --check` | pending |
-| pending | devops-qa | Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs` | pending |
-| pending | backend-lead | Close verdict + commits | pending — verify AC1–AC6 ticked, QA + doc integrity cited, Status to done |
+| 2026-10-08 | backend-dev (delegated) | AC1: build skeleton (`42a3405`, `Refs: TKT-249a`) | `cargo build -p dr` exit 0; `crates/crypto` + `crates/dr` created |
+| 2026-10-08 | backend-dev (delegated) | AC2: full DR session (`8d9bcb7e`, `Refs: TKT-249a`) | `cargo test -p dr --lib` 8/8 green; DH freshness gate design preserved |
+| 2026-10-08 | backend-dev (delegated) | AC3: interop suite (`05249ec`, `Refs: TKT-249a`) | `dr-kdf-vectors.json` byte-exact + frame round-trip; 3/3 integration tests green |
+| 2026-10-08 | backend-dev (delegated) | AC4: web WASM alias (`7587fdb`, `Refs: TKT-249a`, `Gate-Override`) | `crates/crypto/pkg/` produced (`csprng_crypto.js`/`.wasm`); `next.config.js` alias + loader + `.d.ts` + jest mapper updated; 131 crypto specs green |
+| 2026-10-08 | backend-dev (delegated) | AC5: parser removal (`2242b67`, `Refs: TKT-249a`) | `crypto` feature removed; `src/crypto.rs` deleted; `cargo build -p parser` exit 0; dependency direction verified |
+| 2026-10-08 | backend-dev (delegated) | AC6: zeroization harness (`73fb0fb`, `Refs: TKT-249a`) | `test -- zeroize` 2/2 green; session `zeroize_explicit()` + clone wipe verified; design comments intact |
+| 2026-10-08 | backend-testing (delegated) | QA: test suite (`cargo test -p dr`) | All 6 ACs covered; total 13 tests (8 lib + 3 interop + 2 zeroize) green |
+| 2026-10-08 | backend-qa | Static gate: `cargo clippy -p dr --all-targets -- -D warnings` + `cargo fmt -p dr -- --check` | `clippy` exit 0 (only pre-existing `crypto` `-> ()` warning, out of scope); `fmt` clean; no new errors in `dr` |
+| 2026-10-08 | devops-qa | Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs` | REGRESSION=1 (pre-existing `TKT-141:162` — historical, not this family); session logs ordered and future-safe |
+| 2026-10-08 | backend-lead (Supervisor) | Close verdict + commits | **VERDICT: DONE.** All 6 ACs ticked; 6 commits (`42a3405`, `8d9bcb7e`, `05249ec`, `7587fdb`, `2242b67`, `73fb0fb`); QA green cited; doc-integrity audit clean for this ticket; session covered (`2026-10-08.md` + `2026-10-09.md`); Status flipped `open` → `done`. TKT-249 parent (`open`) remains; 249b/249c (`draft`) start when `crates/dr` API is stable (it is — all ACs closed). |
 
 ## Risks / open questions
 
