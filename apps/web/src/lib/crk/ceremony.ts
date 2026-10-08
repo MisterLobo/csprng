@@ -121,10 +121,13 @@ export function bytesToBase64(bytes: Uint8Array): string {
 }
 
 export function base64ToBytes(b64: string): Uint8Array {
+  console.log('b64:', b64.length)
   // Accept both standard base64 (+/) and URL-safe base64 (-_); normalize to standard.
   const normalized = b64.replace(/-/g, '+').replace(/_/g, '/');
   const clean = normalized.replace(/\s+/g, '');
-  if (clean.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) {
+  const cleanLength = clean.length;
+  // Base64: 3 bytes -> 4 chars. Padded: length % 4 === 0. Unpadded (URL-safe base64): % 4 can be 0, 2 (1 byte leftover, == removed), or 3 (2 bytes leftover, = removed). Only % 4 === 1 is impossible.
+  if (cleanLength % 4 === 1 || !/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) {
     throw new Error('crk: invalid key material');
   }
   const table = new Map<string, number>();
