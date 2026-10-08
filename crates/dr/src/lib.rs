@@ -3,19 +3,9 @@
 //! Dependency direction: `crates/dr` → `crates/crypto` (primitives).
 //! Native-only (`#[cfg(not(target_arch = "wasm32"))]` — the web uses the TS DR.
 
-use std::collections::{HashMap, VecDeque};
-use zeroize::{Zeroize, Zeroizing};
 use csprng_crypto::constants::*;
-
-trait KeyRef {
-    fn key_ref(&self) -> &[u8; 32];
-}
-impl KeyRef for Zeroizing<[u8; 32]> {
-    fn key_ref(&self) -> &[u8; 32] {
-        &**self
-    }
-}
-
+use std::collections::{HashMap, VecDeque};
+use zeroize::Zeroizing;
 
 /// Bounded nonce cache (DH freshness gate — design comments preserved from skeleton).
 /// Cap: `DR_NONCE_CACHE_CAP` = 1024. Window: 5 min (`DR_DH_TIMESTAMP_WINDOW_MS`).
@@ -28,7 +18,9 @@ pub struct NonceCache {
 
 impl NonceCache {
     pub fn new() -> Self {
-        Self { entries: VecDeque::with_capacity(DR_NONCE_CACHE_CAP) }
+        Self {
+            entries: VecDeque::with_capacity(DR_NONCE_CACHE_CAP),
+        }
     }
 
     /// Check uniqueness; add if unique. Basic bounded eviction (pop oldest when over cap).
@@ -69,10 +61,8 @@ impl ReplayState {
     pub fn check(&mut self, sender_peer_id: &[u8; 16], epoch: u64, counter: u64) -> bool {
         let sender_str = hex_encode(sender_peer_id.as_slice());
         let k = (sender_str, epoch);
-        if let Some(last) = self.last_seen.get(&k) {
-            if counter <= *last {
-                return false; // replay
-            }
+        if let Some(last) = self.last_seen.get(&k) && counter <= *last {
+            return false; // replay
         }
         self.last_seen.insert(k, counter);
         true
@@ -89,7 +79,12 @@ impl ReplayState {
 
     /// Return media key for epoch: current (if matches session epoch) or previous-in-grace.
     /// For AC2: the session holds the current epoch; open_frame selects by comparing wire epoch to session epoch.
-    pub fn media_key_for_epoch(&self, target_epoch: u64, current_epoch: u64, current_media_key_bytes: &[u8; 32]) -> Option<[u8; 32]> {
+    pub fn media_key_for_epoch(
+        &self,
+        target_epoch: u64,
+        current_epoch: u64,
+        current_media_key_bytes: &[u8; 32],
+    ) -> Option<[u8; 32]> {
         if target_epoch == current_epoch {
             Some(*current_media_key_bytes)
         } else if Some(target_epoch) == self.previous_epoch {
@@ -127,10 +122,13 @@ const DR_IV_LEN: usize = 12;
 const DR_AAD_LEN: usize = 32;
 const DR_GRACE_EPOCHS: u64 = 1;
 const DR_NONCE_CACHE_CAP: usize = 1024;
+#[allow(dead_code)]
 const DR_DH_TIMESTAMP_WINDOW_MS: u64 = 5 * 60 * 1000;
+#[allow(dead_code)]
 const DR_DH_NONCE_LEN: usize = 16;
 
 /// State tracking constants.
+#[allow(dead_code)]
 const DR_INFO_ROOT: &str = "csprng-root-v1";
 const DR_INFO_CHAIN: &str = "csprng-chain-v1";
 const DR_INFO_EPOCH: &str = "csprng-epoch-v1";
@@ -189,6 +187,7 @@ pub struct DrSession {
     /// retained as routing state, not key material, for reconnect — Revised D9).
     /// Note: pinned keys are NON-KEY routing state and are evicted per the
     /// timestamp window + LRU cap; they are NOT zeroized as media keys are.
+    #[allow(dead_code)]
     pinned_sign_pub: Option<[u8; ED25519_PUBLIC_LEN]>,
 
     /// Nonce cache for DH freshness: bounded LRU (cap 1024, `DR_NONCE_CACHE_CAP`).
@@ -222,7 +221,8 @@ pub struct DrSession {
 
     /// Session destruction flag (fail-closed; session holds no key material after
     /// `drop()` completes — `ZeroizeOnDrop` enforces this by construction).
-    destroyed: bool,
+    /// Exposed for AC6 harness observation (tests/zeroize_harness.rs).
+    pub destroyed: bool,
 }
 
 impl DrSession {
@@ -235,11 +235,13 @@ impl DrSession {
         // Derive root_key_0 (ADR-033 Revised D1 step 7):
         // salt = session_id; ikm = shared_secret_0; info = "csprng-root-v1" || session_id.
         let info_root = concat_bytes(b"csprng-root-v1".as_slice(), sid_bytes);
-        let root_key_bytes = csprng_crypto::native::hkdf_sha256_32(sid_bytes, &initial_shared_secret, &info_root);
+        let root_key_bytes =
+            csprng_crypto::native::hkdf_sha256_32(sid_bytes, &initial_shared_secret, &info_root);
 
         // Derive chain_key (ADR-033 Revised D1 step 8):
         let info_chain = DR_INFO_CHAIN.as_bytes().to_vec();
-        let chain_key_bytes = csprng_crypto::native::hkdf_sha256_32(sid_bytes, &root_key_bytes, &info_chain);
+        let chain_key_bytes =
+            csprng_crypto::native::hkdf_sha256_32(sid_bytes, &root_key_bytes, &info_chain);
 
         // Initialize DH keypair for future rotation.
         let dh_priv_bytes = csprng_crypto::native::random_32();
@@ -259,7 +261,8 @@ impl DrSession {
             epoch: 0,
             frame_counters: ReplayState::new(),
             destroyed: false,
-        }.init_epoch_0()
+        }
+        .init_epoch_0()
     }
 
     /// Initialize epoch 0 keys from the current chain_key after construction or rotation.
@@ -269,16 +272,25 @@ impl DrSession {
 
         // Epoch key (ADR-033 Revised D2):
         let info_epoch = concat_bytes(DR_INFO_EPOCH.as_bytes(), &epoch_u64be);
-        let epoch_key_bytes = csprng_crypto::native::hkdf_sha256_32(sid_bytes, (*self.chain_key).as_slice(), &info_epoch);
+        let epoch_key_bytes = csprng_crypto::native::hkdf_sha256_32(
+            sid_bytes,
+            (*self.chain_key).as_slice(),
+            &info_epoch,
+        );
         self.epoch_key = Zeroizing::new(epoch_key_bytes);
 
         // Media key:
         let info_media = DR_INFO_MEDIA.as_bytes().to_vec();
-        let media_key_bytes = csprng_crypto::native::hkdf_sha256_32(sid_bytes, (*self.epoch_key).as_slice(), &info_media);
+        let media_key_bytes = csprng_crypto::native::hkdf_sha256_32(
+            sid_bytes,
+            (*self.epoch_key).as_slice(),
+            &info_media,
+        );
         self.media_key = Zeroizing::new(media_key_bytes);
 
         // Cache grace keys for previous epoch (empty initially; set after first advance).
-        self.frame_counters.install_epoch_keys(0, epoch_key_bytes, media_key_bytes);
+        self.frame_counters
+            .install_epoch_keys(0, epoch_key_bytes, media_key_bytes);
         self
     }
 
@@ -295,15 +307,24 @@ impl DrSession {
 
         // Derive next epoch key.
         let info_epoch = concat_bytes(DR_INFO_EPOCH.as_bytes(), &next_epoch_u64be);
-        let new_epoch_key_bytes = csprng_crypto::native::hkdf_sha256_32(sid_bytes, (*self.chain_key).as_slice(), &info_epoch);
+        let new_epoch_key_bytes = csprng_crypto::native::hkdf_sha256_32(
+            sid_bytes,
+            (*self.chain_key).as_slice(),
+            &info_epoch,
+        );
 
         // Derive next media key from new epoch key.
         let info_media = DR_INFO_MEDIA.as_bytes().to_vec();
-        let new_media_key_bytes = csprng_crypto::native::hkdf_sha256_32(sid_bytes, &new_epoch_key_bytes, &info_media);
+        let new_media_key_bytes =
+            csprng_crypto::native::hkdf_sha256_32(sid_bytes, &new_epoch_key_bytes, &info_media);
 
         // Advance chain key.
         let info_advance = DR_INFO_CHAIN_ADVANCE.as_bytes().to_vec();
-        let new_chain_key_bytes = csprng_crypto::native::hkdf_sha256_32(sid_bytes, (*self.chain_key).as_slice(), &info_advance);
+        let new_chain_key_bytes = csprng_crypto::native::hkdf_sha256_32(
+            sid_bytes,
+            (*self.chain_key).as_slice(),
+            &info_advance,
+        );
 
         // Zeroize old keys before replacing.
         use zeroize::Zeroize;
@@ -332,17 +353,24 @@ impl DrSession {
         }
         // Generate new DH private/public pair.
         let new_dh_priv_bytes = csprng_crypto::native::random_32();
-        let new_dh_pub_bytes = csprng_crypto::native::x25519_public_from_private(&new_dh_priv_bytes);
-        let new_shared_secret = csprng_crypto::native::x25519_agree(&new_dh_priv_bytes, &peer_dh_pub);
+        let new_dh_pub_bytes =
+            csprng_crypto::native::x25519_public_from_private(&new_dh_priv_bytes);
+        let new_shared_secret =
+            csprng_crypto::native::x25519_agree(&new_dh_priv_bytes, &peer_dh_pub);
 
         // Derive new root_key: salt = old root_key; ikm = new_shared_secret; info = "csprng-root-update-v1" || session_id.
         let sid_bytes = self.session_id.as_bytes();
         let info_root_update = concat_bytes(DR_INFO_ROOT_UPDATE.as_bytes(), sid_bytes);
-        let new_root_key_bytes = csprng_crypto::native::hkdf_sha256_32((*self.root_key).as_slice(), &new_shared_secret, &info_root_update);
+        let new_root_key_bytes = csprng_crypto::native::hkdf_sha256_32(
+            (*self.root_key).as_slice(),
+            &new_shared_secret,
+            &info_root_update,
+        );
 
         // Derive new chain_key from new root_key.
         let info_chain = DR_INFO_CHAIN.as_bytes().to_vec();
-        let new_chain_key_bytes = csprng_crypto::native::hkdf_sha256_32(sid_bytes, &new_root_key_bytes, &info_chain);
+        let new_chain_key_bytes =
+            csprng_crypto::native::hkdf_sha256_32(sid_bytes, &new_root_key_bytes, &info_chain);
 
         // Zeroize old DH private, root, chain.
         use zeroize::Zeroize;
@@ -360,11 +388,19 @@ impl DrSession {
         self.epoch = 0;
         let epoch_u64be = 0u64.to_be_bytes();
         let info_epoch = concat_bytes(DR_INFO_EPOCH.as_bytes(), &epoch_u64be);
-        let epoch_key_bytes = csprng_crypto::native::hkdf_sha256_32(sid_bytes, (*self.chain_key).as_slice(), &info_epoch);
+        let epoch_key_bytes = csprng_crypto::native::hkdf_sha256_32(
+            sid_bytes,
+            (*self.chain_key).as_slice(),
+            &info_epoch,
+        );
         self.epoch_key = Zeroizing::new(epoch_key_bytes);
 
         let info_media = DR_INFO_MEDIA.as_bytes().to_vec();
-        let media_key_bytes = csprng_crypto::native::hkdf_sha256_32(sid_bytes, (*self.epoch_key).as_slice(), &info_media);
+        let media_key_bytes = csprng_crypto::native::hkdf_sha256_32(
+            sid_bytes,
+            (*self.epoch_key).as_slice(),
+            &info_media,
+        );
         self.media_key = Zeroizing::new(media_key_bytes);
 
         // Update replay/grace tracking for new epoch 0.
@@ -377,7 +413,13 @@ impl DrSession {
     /// Frame seal (`seal_frame`): take `(sender_peer_id, media_key, epoch, counter)`,
     /// produce wire format with AAD = header concat.
     /// Note: `media_key` is taken from session state; `sender_peer_id` is 16 bytes.
-    pub fn seal_frame(&self, sender_peer_id: [u8; 16], epoch: u64, counter: u64, plaintext: &[u8]) -> Vec<u8> {
+    pub fn seal_frame(
+        &self,
+        sender_peer_id: [u8; 16],
+        epoch: u64,
+        counter: u64,
+        plaintext: &[u8],
+    ) -> Vec<u8> {
         // Build AAD: sender_peer_id(16) || epoch_u64be(8) || counter_u64be(8) = 32 bytes.
         let epoch_bytes = epoch.to_be_bytes();
         let counter_bytes = counter.to_be_bytes();
@@ -391,12 +433,8 @@ impl DrSession {
         let iv = &iv_full[..DR_IV_LEN];
 
         // AES-256-GCM seal (ciphertext + tag appended).
-        let ciphertext_and_tag = csprng_crypto::native::aead_seal(
-            (*self.media_key).as_slice(),
-            iv,
-            plaintext,
-            &aad[..],
-        );
+        let ciphertext_and_tag =
+            csprng_crypto::native::aead_seal((*self.media_key).as_slice(), iv, plaintext, &aad[..]);
 
         // Wire format: [aad(32) | iv(12) | ciphertext+tag].
         let mut wire = Vec::with_capacity(DR_AAD_LEN + DR_IV_LEN + ciphertext_and_tag.len());
@@ -421,29 +459,46 @@ impl DrSession {
         // Parse header / AAD (first 32 bytes).
         let mut aad = [0u8; DR_AAD_LEN];
         aad.copy_from_slice(&wire[..DR_AAD_LEN]);
-        let sender_peer_id = wire[..DR_SENDER_ID_LEN].try_into().expect("dr: bad sender id length");
-        let epoch_bytes = <[u8; DR_EPOCH_WIRE_LEN]>::try_from(&wire[DR_SENDER_ID_LEN..DR_SENDER_ID_LEN + DR_EPOCH_WIRE_LEN]).expect("dr: bad epoch");
-        let counter_bytes = <[u8; DR_COUNTER_WIRE_LEN]>::try_from(&wire[DR_SENDER_ID_LEN + DR_EPOCH_WIRE_LEN..DR_SENDER_ID_LEN + DR_EPOCH_WIRE_LEN + DR_COUNTER_WIRE_LEN]).expect("dr: bad counter");
+        let sender_peer_id = wire[..DR_SENDER_ID_LEN]
+            .try_into()
+            .expect("dr: bad sender id length");
+        let epoch_bytes = <[u8; DR_EPOCH_WIRE_LEN]>::try_from(
+            &wire[DR_SENDER_ID_LEN..DR_SENDER_ID_LEN + DR_EPOCH_WIRE_LEN],
+        )
+        .expect("dr: bad epoch");
+        let counter_bytes = <[u8; DR_COUNTER_WIRE_LEN]>::try_from(
+            &wire[DR_SENDER_ID_LEN + DR_EPOCH_WIRE_LEN
+                ..DR_SENDER_ID_LEN + DR_EPOCH_WIRE_LEN + DR_COUNTER_WIRE_LEN],
+        )
+        .expect("dr: bad counter");
         let epoch = u64::from_be_bytes(epoch_bytes);
         let counter = u64::from_be_bytes(counter_bytes);
 
         // Replay check: `<=` last seen for `(sender, epoch)` is rejected.
         let replay_ok = self.frame_counters.check(&sender_peer_id, epoch, counter);
         if !replay_ok {
-            panic!("dr: replay rejected — counter {} <= last seen for sender/epoch", counter);
+            panic!(
+                "dr: replay rejected — counter {} <= last seen for sender/epoch",
+                counter
+            );
         }
 
         // Select media key: current epoch or 1-epoch grace.
         let media_key_ref: &[u8] = if epoch == self.epoch {
             (*self.media_key).as_slice()
-        } else if Some(epoch) == self.frame_counters.previous_epoch && (self.epoch as i64 - epoch as i64).abs() <= DR_GRACE_EPOCHS as i64 {
+        } else if Some(epoch) == self.frame_counters.previous_epoch
+            && (self.epoch as i64 - epoch as i64).abs() <= DR_GRACE_EPOCHS as i64
+        {
             // Grace: previous epoch allowed (1 epoch backward).
             match self.frame_counters.previous_media_key.as_ref() {
                 Some(k) => (*k).as_slice(),
                 None => panic!("dr: grace epoch key missing"),
             }
         } else {
-            panic!("dr: epoch {} out of grace range (current {})", epoch, self.epoch);
+            panic!(
+                "dr: epoch {} out of grace range (current {})",
+                epoch, self.epoch
+            );
         };
 
         // Parse IV and ciphertext+tag.
@@ -453,12 +508,8 @@ impl DrSession {
         let ciphertext_and_tag = &wire[iv_end..];
 
         // AES-256-GCM open with AAD.
-        let plaintext = csprng_crypto::native::aead_open(
-            media_key_ref,
-            iv,
-            ciphertext_and_tag,
-            &aad,
-        );
+        let plaintext =
+            csprng_crypto::native::aead_open(media_key_ref, iv, ciphertext_and_tag, &aad);
 
         (sender_peer_id, epoch, counter, plaintext)
     }
@@ -495,8 +546,6 @@ impl Drop for DrSession {
 /// the reverse). The `DrSession` uses primitives through `csprng_crypto`.
 #[cfg(test)]
 mod dependency_check {
-    use super::*;
-
     /// The dependency direction is `dr` → `crypto`; this compile-time check
     /// confirms `csprng_crypto::ZeroizingKey` resolves through the dependency.
     #[test]
@@ -519,6 +568,7 @@ mod tests {
     }
 
     /// Helper: hex-encode 16 bytes for replay tracking comparison.
+    #[allow(dead_code)]
     fn hex_u8_16(b: [u8; 16]) -> String {
         b.iter().map(|byte| format!("{:02x}", byte)).collect()
     }
@@ -555,9 +605,15 @@ mod tests {
         s.advance_symmetric_ratchet();
 
         assert_eq!(s.epoch, epoch_before + 1);
-        assert_ne!(hex_encode_32((*s.media_key).as_slice()), hex_encode_32(media_before.as_slice()));
+        assert_ne!(
+            hex_encode_32((*s.media_key).as_slice()),
+            hex_encode_32(media_before.as_slice())
+        );
         // Root key stays the same under symmetric ratchet (only chain/epoch/media change).
-        assert_eq!(hex_encode_32((*s.root_key).as_slice()), hex_encode_32(root_before.as_slice()));
+        assert_eq!(
+            hex_encode_32((*s.root_key).as_slice()),
+            hex_encode_32(root_before.as_slice())
+        );
         // Chain key should also change.
         assert_ne!(hex_encode_32((*s.chain_key).as_slice()), "");
     }
@@ -637,5 +693,43 @@ mod tests {
         assert!(s.destroyed);
         // Key buffers are zeroized (Zeroizing fields drop to zero on zeroize).
         assert_eq!((*s.root_key).as_slice()[0], 0);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// AC6 — Zeroization harness observer (tests/zeroize_harness.rs uses these).
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// AC6 — Zeroization harness observer (tests/zeroize_harness.rs uses these).
+// ---------------------------------------------------------------------------
+
+impl DrSession {
+    /// Observer of the session's key buffers for zeroization harness tests.
+    /// Confirms the six key buffers exist and are accessible while the session
+    /// is live (before `zeroize_explicit()` is called).
+    #[allow(clippy::type_complexity)]
+    pub fn observe_buffers(&self) -> (
+        &[u8], &[u8], &[u8], &[u8], &[u8], &[u8],
+    ) {
+        (
+            (*self.root_key).as_slice(),
+            (*self.chain_key).as_slice(),
+            (*self.epoch_key).as_slice(),
+            (*self.media_key).as_slice(),
+            (*self.dh_priv).as_slice(),
+            (*self.signing_seed).as_slice(),
+        )
+    }
+
+    /// Confirm all six key buffers contain only zero bytes.
+    pub fn all_buffers_zero(&self) -> bool {
+        let (r, c, e, m, dh, ss) = self.observe_buffers();
+        r.iter().all(|b| *b == 0)
+            && c.iter().all(|b| *b == 0)
+            && e.iter().all(|b| *b == 0)
+            && m.iter().all(|b| *b == 0)
+            && dh.iter().all(|b| *b == 0)
+            && ss.iter().all(|b| *b == 0)
     }
 }

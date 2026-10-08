@@ -45,6 +45,7 @@ fn hex_encode(b: &[u8]) -> String {
 
 /// Struct mapping for the fixture JSON (subset used for AC3 reproduction).
 #[derive(serde::Deserialize, Debug)]
+#[allow(dead_code)]
 struct FixtureMeta {
     rfc5869_tc1_okm42_hex: String,
 }
@@ -83,6 +84,7 @@ struct FixtureChain {
 }
 
 #[derive(serde::Deserialize, Debug)]
+#[allow(dead_code)]
 struct Fixture {
     meta: FixtureMeta,
     chains: Vec<FixtureChain>,
@@ -196,7 +198,7 @@ fn ac3_reproduce_fixture_chain_0_byte_exact() {
 
         // 4. Per-epoch keys (epoch 0, 1) and chain advance.
         let mut cur_chain = chain_key;
-        for (_ep_idx, ep) in chain.epochs.iter().enumerate() {
+        for ep in chain.epochs.iter() {
             let epoch = ep.epoch;
             let ek = derive_epoch_key(cur_chain.as_slice(), &chain.session_id, epoch);
             assert_bytes_eq(
@@ -343,7 +345,7 @@ fn ac3_frame_roundtrip_rust_self_and_wire_format() {
 fn ac3_wire_format_matches_adr033_spec() {
     use csprng_dr::DrSession;
 
-    let mut session = DrSession::new("dr-fixture-session-01".to_string(), [0xc0; 32]);
+    let session = DrSession::new("dr-fixture-session-01".to_string(), [0xc0; 32]);
     let sender_id: [u8; 16] = [0xab; 16];
     let wire = session.seal_frame(sender_id, 42u64, 99u64, b"spec-check");
 

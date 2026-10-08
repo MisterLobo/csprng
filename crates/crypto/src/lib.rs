@@ -113,7 +113,7 @@ pub mod native {
     }
 
     /// Ed25519 strict verify (RFC 8032 §5.1.7; `verify_strict`).
-    pub fn ed25519_verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> () {
+    pub fn ed25519_verify(public_key: &[u8], message: &[u8], signature: &[u8]) {
         let pub_arr: [u8; ED25519_PUBLIC_LEN] = public_key.try_into().expect("crypto: ed25519 verify failed");
         let sig_arr: [u8; ED25519_SIG_LEN] = signature.try_into().expect("crypto: ed25519 verify failed");
         let vk = ed25519_dalek::VerifyingKey::from_bytes(&pub_arr).expect("crypto: ed25519 verify failed");
