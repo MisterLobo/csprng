@@ -52,7 +52,6 @@ cuda = ["llm", "candle-core/cuda"]
 # no waiver (TKT-125 license row, 2026-09-26); ed25519-dalek =2.2.0
 # BSD-3-Clause GREEN, no waiver (TKT-248a license row, 2026-10-08,
 # research-lead: default features only, no registry row owed).
-crypto = ["dep:ring", "dep:x25519-dalek", "dep:ed25519-dalek"]
 
 [dependencies]
 wasm-bindgen = "0.2"
