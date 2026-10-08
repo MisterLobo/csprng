@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, devops, security
-- **Status:** open (promoted from `draft` 2026-10-07 by the Supervisor on re-review — decision-log row 13)
+- **Status:** in-progress (gate slices landed: license rows `3c78b014`; interim enforcement vectors/allowlists/script `17ad678e`/`1f8620ed`/`e89a96e0`; auth bounds + TURN lifecycle values `b74bde5e`. Proof script `scripts/rtc/` landed uncommitted; approvals, digest re-verification, CI host bars and live TURN proofs pending — QA gate open)
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** author/cutter: unnamed agent (`aff8e427`, its session section names no agent); author/cutter: security (2026-10-07 gate rescope and pass-bar hardening); implementer: research-lead (pending — `G-RTC-LICENSE-ROWS`); implementer: devops-ci (pending — `G-INTERIM-RTC-ENFORCEMENT` vectors, allowlists, script, tests, CI job); implementer: backend-auth (pending — `G-SIGNAL-AUTH-PROVENANCE` values); implementer: devops-deploy (pending — `G-SIGNAL-BASE-IMAGE`, `G-COTURN-IMAGE`, `G-TURN-LIFECYCLE` values and proof script); approver: security (pending — `G-RTC-LICENSE-ROWS` flag, `G-INTERIM-RTC-ENFORCEMENT`, `G-SIGNAL-AUTH-PROVENANCE`, `G-TURN-LIFECYCLE`); approver: backend-lead (pending — `G-TURN-LIFECYCLE` credential contract); approver: product (pending — `G-TURN-LIFECYCLE` TTL/quota inputs); testing: backend-testing (pending); QA: backend-qa (pending); doc-integrity: devops-qa (pending); closer: backend-lead (pending)
 - **Created:** 2026-10-07
