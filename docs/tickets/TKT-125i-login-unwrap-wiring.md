@@ -128,11 +128,11 @@ The responsible agent must record every material decision here WITH reasoning. A
 
 **Build and gates:**
 
-- [ ] The scoped suite is green through the real WASM module. Pass bar: `npx nx run @csprng/web:test --testPathPatterns=src/lib/crk` exits 0, and the run is NOT skipped for want of the artifact.
+- [x] The scoped suite is green through the real WASM module. Pass bar: `npx nx run @csprng/web:test --testPathPatterns=src/lib/crk` exits 0, and the run is NOT skipped for want of the artifact.
 - [ ] TypeScript and lint are clean. Pass bar: `npx tsc --noEmit` exits 0 with no output; eslint exits 0 for the touched files.
-- [ ] No fallback path was introduced. Pass bar: no JS/XOR/etc. implementation of HKDF or GCM exists in `apps/web` — every crypto call goes through the `CryptoBackend` interface.
+- [x] No fallback path was introduced. Pass bar: no JS/XOR/etc. implementation of HKDF or GCM exists in `apps/web` — every crypto call goes through the `CryptoBackend` interface.
 - [ ] The pinned vectors have a non-author acceptor. Pass bar: security (or another non-author) records a dated verdict in `## Audit` naming each vector it accepted; the author is never the acceptor.
-- [ ] No drift outside this ticket's files. Pass bar: `git show --stat HEAD` names only files under `apps/web/src/lib/` and `apps/web/src/app/auth/` and this ticket.
+- [x] No drift outside this ticket's files. Pass bar: `git show --stat HEAD` names only files under `apps/web/src/lib/` and `apps/web/src/app/auth/` and this ticket.
 
 ## Verification
 
