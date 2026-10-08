@@ -89,3 +89,9 @@ export const DR_INFO_CHAIN_ADVANCE = 'csprng-chain-advance';
 
 /** HKDF info label: per-session Ed25519 signing seed from the CRK. */
 export const DR_INFO_DH_AUTH = 'csprng-dh-auth-v1';
+
+/** HKDF info label: small-group root key (suffixed with session_id; R3 parity). */
+export const DR_GROUP_INFO_ROOT = 'csprng-group-root-v1';
+
+/** HKDF info label: small-group chain key (R3 parity; mirrors the 1-1 chain row). */
+export const DR_GROUP_INFO_CHAIN = 'csprng-group-chain-v1';
