@@ -4,7 +4,7 @@
 // via bundler alias (not tsconfig `paths`) keeps `tsc` on the ambient
 // `declare module` types in `src/lib/auth/search-pipeline/parser-wasm.d.ts`
 // instead of pulling `pkg/*.js` under the `src` rootDir.
-const parserWasmPkg = '../parser/pkg/parser.js';
+const parserWasmPkg = './public/pkg/parser.js';
 // TKT-125 Phase 1: `@csprng/crypto-wasm` → crypto-only pkg (same crate,
 // separate out-dir `pkg-crypto/` so the two wasm-pack outputs never share
 // files — the crate name makes both emit `parser.js`/`parser_bg.wasm`, so
@@ -12,7 +12,7 @@ const parserWasmPkg = '../parser/pkg/parser.js';
 // with `wasm-pack build apps/parser --target web --no-default-features
 // --features crypto` into a scratch `pkg/`, then move it to `pkg-crypto/`
 // — wasm-pack 0.14 `--out-dir` is broken on stable).
-const cryptoWasmPkg = '../crates/crypto/pkg/csprng_crypto.js';
+const cryptoWasmPkg = 'public/pkg/csprng_crypto.js';
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
