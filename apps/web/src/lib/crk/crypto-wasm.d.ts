@@ -17,6 +17,11 @@
  * → 32B, AES-256-GCM seal/open. `Uint8Array` in/out on every boundary.
  * There are no parser (`Model`) exits here — parser and crypto pkgs coexist
  * via separate out-dirs, never shared files.
+ *
+ * TKT-248a micro-slice (2026-10-08): three additive Ed25519 fns
+ * (`crypto_ed25519_public_from_seed`, `crypto_ed25519_sign`,
+ * `crypto_ed25519_verify`) over the `ed25519-dalek =2.2.0` parser `crypto`
+ * feature (BSD-3-Clause GREEN, TKT-248a license row).
  */
 declare module '@csprng/crypto-wasm' {
   const init: (moduleOrPath?: unknown) => Promise<unknown>;
@@ -46,4 +51,14 @@ declare module '@csprng/crypto-wasm' {
     ciphertext_and_tag: Uint8Array,
     aad: Uint8Array,
   ): Uint8Array;
+  export function crypto_ed25519_public_from_seed(seed: Uint8Array): Uint8Array;
+  export function crypto_ed25519_sign(
+    seed: Uint8Array,
+    message: Uint8Array,
+  ): Uint8Array;
+  export function crypto_ed25519_verify(
+    public_key: Uint8Array,
+    message: Uint8Array,
+    signature: Uint8Array,
+  ): void;
 }

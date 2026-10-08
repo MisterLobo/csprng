@@ -40,15 +40,19 @@ llm = [
   "dep:web-sys",
 ]
 cuda = ["llm", "candle-core/cuda"]
-# L1 client crypto (TKT-125 Phases 1-4): `ring` (CSPRNG + HKDF-SHA256 +
-# AES-256-GCM) + `x25519-dalek` (stored-key RFC 7748 X25519 — ring exposes
-# X25519 only via an ephemeral-only API with no private-key import, so the
-# stored-key DH that Flows 2-4 need cannot be built on ring alone; see
-# `src/crypto.rs` + the TKT-125 decision row. No novel constructions: standard
-# primitives only, values pinned by TKT-181).
+# L1 client crypto (TKT-125 Phases 1-4 + TKT-248a Ed25519 micro-slice):
+# `ring` (CSPRNG + HKDF-SHA256 + AES-256-GCM) + `x25519-dalek` (stored-key
+# RFC 7748 X25519 — ring exposes X25519 only via an ephemeral-only API with
+# no private-key import, so the stored-key DH that Flows 2-4 need cannot be
+# built on ring alone; see `src/crypto.rs` + the TKT-125 decision row) +
+# `ed25519-dalek` (per-session DH-auth Ed25519, RFC 8032 — Revised D1 steps
+# 2/4/5, TKT-248a AC1/AC4). No novel constructions: standard primitives
+# only, values pinned by TKT-181).
 # License: ring Apache-2.0 AND ISC, x25519-dalek BSD-3-Clause — both GREEN,
-# no waiver (TKT-125 license row, 2026-09-26).
-crypto = ["dep:ring", "dep:x25519-dalek"]
+# no waiver (TKT-125 license row, 2026-09-26); ed25519-dalek =2.2.0
+# BSD-3-Clause GREEN, no waiver (TKT-248a license row, 2026-10-08,
+# research-lead: default features only, no registry row owed).
+crypto = ["dep:ring", "dep:x25519-dalek", "dep:ed25519-dalek"]
 
 [dependencies]
 wasm-bindgen = "0.2"
@@ -70,6 +74,16 @@ tsify = { version = "0.5.8", optional = true }
 #   here (keys come from `crypto_random_32` + `StaticSecret::from`).
 ring = { version = "0.17", optional = true, features = ["wasm32_unknown_unknown_js"] }
 x25519-dalek = { version = "=2.0.1", optional = true, features = ["static_secrets"] }
+# Per-session DH-auth Ed25519 (TKT-248a micro-slice, Revised D1 steps 2/4/5):
+# `ed25519-dalek =2.2.0`, DEFAULT features only (`fast`, `std`, `zeroize` —
+# constant-time signing + ZeroizeOnDrop serve Revised D9; `verify_strict`
+# serves the TKT-248a TOFU pin path). No `rand_core`/`getrandom` needed:
+# RFC 8032 signing is deterministic and key bytes come from the existing
+# ring CSPRNG via `crypto_random_32`, preserving the single-RNG discipline.
+# Shares curve25519-dalek v4 with the pinned x25519-dalek =2.0.1 (one curve
+# backend, no version split). Pure-Rust, wasm-compatible.
+# License: BSD-3-Clause GREEN, no waiver (TKT-248a license row, 2026-10-08).
+ed25519-dalek = { version = "=2.2.0", optional = true }
 
 # WASM-compatible LLM stack (TKT-106a LLM-parser slice, 2026-09-17; gated
 # behind `llm` by the deterministic-default slice, 2026-09-18): these crates

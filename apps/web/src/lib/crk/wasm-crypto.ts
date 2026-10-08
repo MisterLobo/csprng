@@ -18,6 +18,12 @@
  * Byte contract: `Uint8Array` in/out on every fn, mirroring the Rust
  * `&[u8] ↔ Uint8Array` boundary. Length guards live in Rust (bad lengths →
  * generic errors, no oracle); this module performs no crypto, only loading.
+ *
+ * TKT-248a micro-slice (2026-10-08): the `CryptoBackend`/`CryptoWasmPkg`
+ * surfaces below gain three additive Ed25519 fns (seed→pub, sign,
+ * strict-verify) over the `ed25519-dalek =2.2.0` parser `crypto` feature
+ * (BSD-3-Clause GREEN, TKT-248a license row). Additive only — no existing
+ * backend fn is restructured.
  */
 
 export interface CryptoBackend {
@@ -37,6 +43,20 @@ export interface CryptoBackend {
     ciphertextAndTag: Uint8Array,
     aad: Uint8Array,
   ): Uint8Array;
+  /** Ed25519 public key from 32 B seed (TKT-248a DH-auth verify key). */
+  ed25519PublicFromSeed(seed: Uint8Array): Uint8Array;
+  /** Ed25519 deterministic sign: `(seed32, message) → sig64`. */
+  ed25519Sign(seed: Uint8Array, message: Uint8Array): Uint8Array;
+  /**
+   * Ed25519 strict verify. Returns on success, THROWS a generic error on
+   * ANY failure (callers must not distinguish wrong-key vs corrupt vs
+   * malformed on the TOFU pin path).
+   */
+  ed25519Verify(
+    publicKey: Uint8Array,
+    message: Uint8Array,
+    signature: Uint8Array,
+  ): void;
 }
 
 /** Minimal structural view of the wasm-pack `--target web` crypto pkg. */
@@ -65,6 +85,13 @@ export interface CryptoWasmPkg {
     ciphertext_and_tag: Uint8Array,
     aad: Uint8Array,
   ): Uint8Array;
+  crypto_ed25519_public_from_seed(seed: Uint8Array): Uint8Array;
+  crypto_ed25519_sign(seed: Uint8Array, message: Uint8Array): Uint8Array;
+  crypto_ed25519_verify(
+    public_key: Uint8Array,
+    message: Uint8Array,
+    signature: Uint8Array,
+  ): void;
 }
 
 function defaultImportPkg(): Promise<CryptoWasmPkg> {
@@ -88,6 +115,10 @@ function adaptPkg(pkg: CryptoWasmPkg): CryptoBackend {
       pkg.crypto_aead_seal(key, nonce, plaintext, aad),
     aeadOpen: (key, nonce, ciphertextAndTag, aad) =>
       pkg.crypto_aead_open(key, nonce, ciphertextAndTag, aad),
+    ed25519PublicFromSeed: (seed) => pkg.crypto_ed25519_public_from_seed(seed),
+    ed25519Sign: (seed, message) => pkg.crypto_ed25519_sign(seed, message),
+    ed25519Verify: (publicKey, message, signature) =>
+      pkg.crypto_ed25519_verify(publicKey, message, signature),
   };
 }
 

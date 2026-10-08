@@ -1,0 +1,70 @@
+{
+  "meta": {
+    "ticket": "TKT-248a",
+    "ac": "AC6",
+    "generator": "apps/web/src/lib/rtc/fixtures/gen-dr-kdf-vectors.py",
+    "hkdf": "HKDF-SHA256 RFC 5869, L=32, pure-python stdlib (hmac/hashlib)",
+    "seeds": "TEST-ONLY fixed inputs \u2014 never real key material",
+    "rfc5869_tc1_okm42_hex": "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
+  },
+  "chains": [
+    {
+      "session_id": "dr-fixture-session-01",
+      "crk_hex": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0",
+      "shared_secret_0_hex": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0",
+      "signing_seed_hex": "9b892447b081cde6748883f476accb25ee5985b7a16b1f1c672f638ffc8ee479",
+      "root_key_0_hex": "bdc825408d79e3f95ebdf430eaf64c2f2aade5d4783cdd555872655b8cc3934d",
+      "chain_key_hex": "ec0c2d975a2bb02a1977c32030c2fe741699d10fc1125d64849cae80e72a07a8",
+      "epochs": [
+        {
+          "epoch": 0,
+          "epoch_key": "3844ed7d18dc8886a9739c0ce075e13987b2a0d048bd48353fbdeeae31c413fa",
+          "media_key": "fa04934e181080a876b10ce3e25b80ee31a7204dc48feda80d37185d965b9008"
+        },
+        {
+          "epoch": 1,
+          "epoch_key": "4093c6de8e1f6871612198f5570a30d51cc92061bf101a9c6d97b12f356df412",
+          "media_key": "ed68b96fe0670acf76b25439bbddd3a8b109712137b33eef7e41fdee676b2f26"
+        }
+      ],
+      "rotation": {
+        "new_shared_secret_hex": "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0",
+        "new_root_key_hex": "9098fd9b2675cd099b8c87be0c8d696240cf56ffbb1c4be168e3e683fb50a9a9",
+        "new_chain_key_hex": "87660362b781df21ceb114102f15ce967b20c0e1abf3f2825673efc309946c18",
+        "new_epoch_0": {
+          "epoch_key": "6bab0384206cf157549a531d75ef04332050cde427e585829f58bee2852a35c8",
+          "media_key": "aa33cf2bfc59b5bc0f75e22f89f625dc7ce5fc42327d7d63120934f0349ad822"
+        }
+      }
+    },
+    {
+      "session_id": "dr-fixture-session-02",
+      "crk_hex": "b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0",
+      "shared_secret_0_hex": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+      "signing_seed_hex": "1912acfb55e25a145492516bc35eb4c366ff97f1a5d1d2375b126f1caa11bb0b",
+      "root_key_0_hex": "b6549f747901c58b774e1792b3e627b9412c5432e4f0c260d6efbc3768d55997",
+      "chain_key_hex": "602cf74bf55c55859f2d2ee6d200462bc481e375937f52c8d21089d1d95e5c27",
+      "epochs": [
+        {
+          "epoch": 0,
+          "epoch_key": "2cc8f0839d4129129c96122821ec0c22e64fb1b5cfd89a41324e9505828ce48d",
+          "media_key": "dc23436e6027b5c2f25975b072236262ab3f83e99b27af0f982bf79f40716eaf"
+        },
+        {
+          "epoch": 1,
+          "epoch_key": "4da515007c8772ed653a90f1430958773b2d27a7986fc1dc5af3337b2a51d784",
+          "media_key": "db29da5e6159fc769330e30b569eb384e70a06fe70f21d6344671d433723d8ea"
+        }
+      ],
+      "rotation": {
+        "new_shared_secret_hex": "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0",
+        "new_root_key_hex": "0809e0ea7c04e06ed3a05c2f6544c4ec13dcf1a1b99156f4e8fbe7a19e74e8d1",
+        "new_chain_key_hex": "61547734a592b784e1448170bb9ee1ebccec8275e9d53397656d93216ff62b72",
+        "new_epoch_0": {
+          "epoch_key": "be39f75c2d782a733ddfb9a200ccd636bcde29accaef9dd3f1848966c5df7ab3",
+          "media_key": "e4be3211c89df40eadcc8116ed63c39f110fe792f21953914fc731fb256c9d6b"
+        }
+      }
+    }
+  ]
+}

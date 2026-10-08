@@ -10,6 +10,10 @@
 //!   derivation (raw DH bytes are NEVER used directly as an AES key, ADR-026:112)
 //! * AES-256-GCM seal/open, key/nonce/plaintext/AAD
 //!   ([`crypto_aead_seal`]/[`crypto_aead_open`]) — PII + key-wrap blobs
+//! * Ed25519 seed→pub, sign, strict-verify ([`crypto_ed25519_public_from_seed`],
+//!   [`crypto_ed25519_sign`], [`crypto_ed25519_verify`]) — TKT-248a
+//!   per-session DH-auth keys (ADR-033 Revised D1 steps 2/4/5; deterministic
+//!   RFC 8032, so the single-RNG discipline is untouched)
 //!
 //! # Primitive split (why two crates — TKT-125 deviation row, 2026-09-26)
 //!
@@ -72,6 +76,14 @@ pub const CRYPTO_KEY_LEN: usize = 32;
 pub const CRYPTO_NONCE_LEN: usize = 12;
 /// AES-256-GCM tag length: 16 bytes / 128 bits (TKT-181 P1).
 pub const CRYPTO_TAG_LEN: usize = 16;
+/// Ed25519 seed length: 32 bytes (RFC 8032 §5.1.5 private key; TKT-248a
+/// per-session DH-auth seed from `HKDF-SHA256(ikm = CRK, salt = session_id,
+/// info = "csprng-dh-auth-v1")`).
+pub const ED25519_SEED_LEN: usize = 32;
+/// Ed25519 public key length: 32 bytes (RFC 8032 §5.1.5).
+pub const ED25519_PUBLIC_LEN: usize = 32;
+/// Ed25519 signature length: 64 bytes (RFC 8032 §5.1.6).
+pub const ED25519_SIG_LEN: usize = 64;
 
 /// Single generic failure for seal (caller-bug class: bad key/nonce length,
 /// RNG failure). One message — nothing to distinguish.
@@ -80,6 +92,11 @@ const SEAL_ERR: &str = "crypto: aead seal failed";
 /// wrong nonce, wrong AAD, bad lengths — ALL identical, no oracle;
 /// TKT-125:249 item 2 + TKT-181 committing row mitigations).
 const OPEN_ERR: &str = "crypto: aead open failed";
+
+/// Single generic failure for Ed25519 verify (bad lengths, bad point,
+/// bad signature — ALL identical, no oracle; same discipline as OPEN_ERR.
+/// TKT-248a TOFU pin path, Revised D1 step 5).
+const ED_VERIFY_ERR: &str = "crypto: ed25519 verify failed";
 
 // ---------------------------------------------------------------------------
 // Pure inner functions (native-testable; `String` errors, no JS boundary)
@@ -116,10 +133,7 @@ pub fn x25519_public_from_private_inner(privkey: &[u8]) -> Result<[u8; 32], Stri
 /// ephemeral-consumer) directions. The raw 32B output is NEVER a key —
 /// callers MUST run it through [`hkdf_sha256_32_inner`] (ADR-026:112).
 /// Rejects non-contributory (all-zero) outputs per the RFC 7748 §6.1 note.
-pub fn x25519_agree_inner(
-    my_privkey: &[u8],
-    peer_pubkey: &[u8],
-) -> Result<[u8; 32], String> {
+pub fn x25519_agree_inner(my_privkey: &[u8], peer_pubkey: &[u8]) -> Result<[u8; 32], String> {
     let secret = static_secret_from(my_privkey)?;
     let peer_arr: [u8; CRYPTO_KEY_LEN] = peer_pubkey
         .try_into()
@@ -153,6 +167,52 @@ pub fn hkdf_sha256_32_inner(salt: &[u8], ikm: &[u8], info: &[u8]) -> Result<[u8;
     Ok(out)
 }
 
+fn signing_key_from_seed(seed: &[u8]) -> Result<ed25519_dalek::SigningKey, String> {
+    let arr: [u8; ED25519_SEED_LEN] = seed
+        .try_into()
+        .map_err(|_| "crypto: ed25519 seed must be 32 bytes".to_string())?;
+    Ok(ed25519_dalek::SigningKey::from_bytes(&arr))
+}
+
+/// Ed25519 public key from 32B seed (RFC 8032 §5.1.5 key generation;
+/// deterministic — the per-session DH-auth keypair re-derives byte-identical
+/// from the same CRK + session_id, which is what R1/AC7 reconnect asserts).
+pub fn ed25519_public_from_seed_inner(seed: &[u8]) -> Result<[u8; 32], String> {
+    Ok(signing_key_from_seed(seed)?.verifying_key().to_bytes())
+}
+
+/// Ed25519 sign (RFC 8032 §5.1.6; deterministic — no RNG involved, so the
+/// single-RNG discipline is untouched). The `SigningKey` zeroizes on drop
+/// (`zeroize` default-on per the TKT-248a license row, serving Revised D9);
+/// no key bytes escape except through the returned 64B signature.
+pub fn ed25519_sign_inner(seed: &[u8], message: &[u8]) -> Result<[u8; 64], String> {
+    use ed25519_dalek::Signer;
+    let key = signing_key_from_seed(seed)?;
+    Ok(key.sign(message).to_bytes())
+}
+
+/// Ed25519 strict verify (RFC 8032 §5.1.7 via `verify_strict` — rejects
+/// small-order/malleable-S signatures, which is what the TKT-248a TOFU pin
+/// path needs). EVERY failure (bad lengths, bad point, bad signature)
+/// returns the same generic [`ED_VERIFY_ERR`] — no oracle.
+pub fn ed25519_verify_inner(
+    public_key: &[u8],
+    message: &[u8],
+    signature: &[u8],
+) -> Result<(), String> {
+    let pub_arr: [u8; ED25519_PUBLIC_LEN] = public_key
+        .try_into()
+        .map_err(|_| ED_VERIFY_ERR.to_string())?;
+    let sig_arr: [u8; ED25519_SIG_LEN] = signature
+        .try_into()
+        .map_err(|_| ED_VERIFY_ERR.to_string())?;
+    let vk =
+        ed25519_dalek::VerifyingKey::from_bytes(&pub_arr).map_err(|_| ED_VERIFY_ERR.to_string())?;
+    let sig = ed25519_dalek::Signature::from_bytes(&sig_arr);
+    vk.verify_strict(message, &sig)
+        .map_err(|_| ED_VERIFY_ERR.to_string())
+}
+
 /// AES-256-GCM seal (TKT-181 P1): `key(32B) + nonce(12B) + plaintext + aad →`
 /// `ciphertext || tag(16B)`. Nonce uniqueness per key is the CALLER's contract
 /// (fresh 96-bit CSPRNG per wrap, TKT-181 P3 rows).
@@ -162,7 +222,7 @@ pub fn aead_seal_inner(
     plaintext: &[u8],
     aad: &[u8],
 ) -> Result<Vec<u8>, String> {
-    use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
+    use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
     let unbound = UnboundKey::new(&AES_256_GCM, key).map_err(|_| SEAL_ERR.to_string())?;
     let key = LessSafeKey::new(unbound);
     let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| SEAL_ERR.to_string())?;
@@ -181,7 +241,7 @@ pub fn aead_open_inner(
     ciphertext_and_tag: &[u8],
     aad: &[u8],
 ) -> Result<Vec<u8>, String> {
-    use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
+    use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
     let unbound = UnboundKey::new(&AES_256_GCM, key).map_err(|_| OPEN_ERR.to_string())?;
     let key = LessSafeKey::new(unbound);
     let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| OPEN_ERR.to_string())?;
@@ -220,6 +280,37 @@ pub fn crypto_x25519_agree(my_privkey: &[u8], peer_pubkey: &[u8]) -> Result<Vec<
     x25519_agree_inner(my_privkey, peer_pubkey)
         .map(|b| b.to_vec())
         .map_err(|e| JsError::new(&e))
+}
+
+/// Ed25519 public key from seed: `Uint8Array(32) → Uint8Array(32)`
+/// (TKT-248a per-session DH-auth verify key, Revised D1 step 2).
+#[wasm_bindgen]
+pub fn crypto_ed25519_public_from_seed(seed: &[u8]) -> Result<Vec<u8>, JsError> {
+    ed25519_public_from_seed_inner(seed)
+        .map(|b| b.to_vec())
+        .map_err(|e| JsError::new(&e))
+}
+
+/// Ed25519 sign: `(seed32, message) → Uint8Array(64)` (deterministic
+/// RFC 8032 — signs the DH-exchange payload, Revised D1 step 4).
+#[wasm_bindgen]
+pub fn crypto_ed25519_sign(seed: &[u8], message: &[u8]) -> Result<Vec<u8>, JsError> {
+    ed25519_sign_inner(seed, message)
+        .map(|b| b.to_vec())
+        .map_err(|e| JsError::new(&e))
+}
+
+/// Ed25519 strict verify: `(pubkey32, message, sig64) → undefined`
+/// (throws a generic error on ANY failure — callers must not distinguish
+/// wrong-key vs corrupt vs malformed on the TOFU pin path, Revised D1
+/// step 5).
+#[wasm_bindgen]
+pub fn crypto_ed25519_verify(
+    public_key: &[u8],
+    message: &[u8],
+    signature: &[u8],
+) -> Result<(), JsError> {
+    ed25519_verify_inner(public_key, message, signature).map_err(|e| JsError::new(&e))
 }
 
 /// HKDF-SHA256 → 32B: `(salt, ikm, info) → Uint8Array(32)`.
@@ -287,8 +378,14 @@ mod tests {
         let bob_pub = hex32("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f");
         let shared = hex32("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742");
 
-        assert_eq!(x25519_public_from_private_inner(&alice_priv).unwrap(), alice_pub);
-        assert_eq!(x25519_public_from_private_inner(&bob_priv).unwrap(), bob_pub);
+        assert_eq!(
+            x25519_public_from_private_inner(&alice_priv).unwrap(),
+            alice_pub
+        );
+        assert_eq!(
+            x25519_public_from_private_inner(&bob_priv).unwrap(),
+            bob_pub
+        );
         // DH both directions byte-equal (TKT-125 unit gate).
         let ab = x25519_agree_inner(&alice_priv, &bob_pub).unwrap();
         let ba = x25519_agree_inner(&bob_priv, &alice_pub).unwrap();
@@ -306,7 +403,9 @@ mod tests {
         let ikm = vec![0x0bu8; 22];
         let salt = hex("000102030405060708090a0b0c");
         let info = hex("f0f1f2f3f4f5f6f7f8f9");
-        let full_okm_42 = hex("3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865");
+        let full_okm_42 = hex(
+            "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865",
+        );
         let out = hkdf_sha256_32_inner(&salt, &ikm, &info).unwrap();
         assert_eq!(out, full_okm_42[..32]);
     }
@@ -356,21 +455,66 @@ mod tests {
         let mut flip_tag = ct.clone();
         let last = flip_tag.len() - 1;
         flip_tag[last] ^= 1;
-        cases.push(("flip-tag", key.clone(), nonce.clone(), flip_tag, aad.to_vec()));
-        cases.push(("truncate", key.clone(), nonce.clone(), ct[..ct.len() - 1].to_vec(), aad.to_vec()));
+        cases.push((
+            "flip-tag",
+            key.clone(),
+            nonce.clone(),
+            flip_tag,
+            aad.to_vec(),
+        ));
+        cases.push((
+            "truncate",
+            key.clone(),
+            nonce.clone(),
+            ct[..ct.len() - 1].to_vec(),
+            aad.to_vec(),
+        ));
         let mut wrong_key = key.clone();
         wrong_key[0] ^= 1;
-        cases.push(("wrong-key", wrong_key, nonce.clone(), ct.clone(), aad.to_vec()));
+        cases.push((
+            "wrong-key",
+            wrong_key,
+            nonce.clone(),
+            ct.clone(),
+            aad.to_vec(),
+        ));
         let mut wrong_nonce = nonce.clone();
         wrong_nonce[0] ^= 1;
-        cases.push(("wrong-nonce", key.clone(), wrong_nonce, ct.clone(), aad.to_vec()));
-        cases.push(("wrong-aad", key.clone(), nonce.clone(), ct.clone(), b"other-aad".to_vec()));
-        cases.push(("short-key", vec![0u8; 16], nonce.clone(), ct.clone(), aad.to_vec()));
-        cases.push(("short-nonce", key.clone(), vec![0u8; 8], ct.clone(), aad.to_vec()));
+        cases.push((
+            "wrong-nonce",
+            key.clone(),
+            wrong_nonce,
+            ct.clone(),
+            aad.to_vec(),
+        ));
+        cases.push((
+            "wrong-aad",
+            key.clone(),
+            nonce.clone(),
+            ct.clone(),
+            b"other-aad".to_vec(),
+        ));
+        cases.push((
+            "short-key",
+            vec![0u8; 16],
+            nonce.clone(),
+            ct.clone(),
+            aad.to_vec(),
+        ));
+        cases.push((
+            "short-nonce",
+            key.clone(),
+            vec![0u8; 8],
+            ct.clone(),
+            aad.to_vec(),
+        ));
 
         for (name, k, n, c, a) in &cases {
             let err = aead_open_inner(k, n, c, a).unwrap_err();
-            assert_eq!(&err, OPEN_ERR, "case {name} leaked a distinguishing message");
+            assert_eq!(
+                &err, OPEN_ERR,
+                "case {name} leaked a distinguishing message"
+            );
         }
 
         // Seal-side length misuse is a caller bug, still generic.
@@ -417,5 +561,88 @@ mod tests {
     fn x25519_identity_peer_rejected() {
         let priv_ = hex32("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
         assert!(x25519_agree_inner(&priv_, &[0u8; 32]).is_err());
+    }
+
+    /// RFC 8032 §7.1 TEST 1 + TEST 2 (Ed25519, transcribed from
+    /// https://www.rfc-editor.org/rfc/rfc8032.txt §7.1): seed→pub,
+    /// sign byte-equality, and verify acceptance. These vectors pin the
+    /// TKT-248a DH-auth primitive (AC1/AC4 sign against it).
+    #[test]
+    fn rfc8032_ed25519_test1_test2() {
+        // TEST 1 (empty message).
+        let seed1 = hex32("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60");
+        let pub1 = hex32("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
+        let sig1 = hex(
+            "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155\
+             5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",
+        );
+        // TEST 2 (1-byte message 0x72).
+        let seed2 = hex32("4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb");
+        let pub2 = hex32("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c");
+        let sig2 = hex(
+            "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da\
+             085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00",
+        );
+
+        assert_eq!(ed25519_public_from_seed_inner(&seed1).unwrap(), pub1);
+        assert_eq!(ed25519_public_from_seed_inner(&seed2).unwrap(), pub2);
+        assert_eq!(ed25519_sign_inner(&seed1, b"").unwrap(), sig1[..]);
+        assert_eq!(ed25519_sign_inner(&seed2, &[0x72]).unwrap(), sig2[..]);
+        ed25519_verify_inner(&pub1, b"", &sig1).unwrap();
+        ed25519_verify_inner(&pub2, &[0x72], &sig2).unwrap();
+    }
+
+    /// Ed25519 determinism (RFC 8032 §5.1.6 — no per-signature randomness):
+    /// the same seed + message signs byte-identical twice. This is what
+    /// makes R1 reconnect re-derivation well-defined.
+    #[test]
+    fn ed25519_sign_is_deterministic() {
+        let seed = hex32("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60");
+        let msg = b"dh-auth payload fixture";
+        assert_eq!(
+            ed25519_sign_inner(&seed, msg).unwrap(),
+            ed25519_sign_inner(&seed, msg).unwrap()
+        );
+    }
+
+    /// Ed25519 tamper matrix: EVERY verify failure returns the identical
+    /// generic message — no oracle distinguishing wrong-key vs corrupt vs
+    /// malformed (same discipline as the AEAD tamper test above).
+    #[test]
+    fn ed25519_tamper_rejected_generically() {
+        let seed = hex32("4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb");
+        let pub_ = ed25519_public_from_seed_inner(&seed).unwrap();
+        let msg = [0x72u8];
+        let sig = ed25519_sign_inner(&seed, &msg).unwrap();
+
+        let mut flip_sig = sig;
+        flip_sig[0] ^= 1;
+        let mut wrong_pub = pub_;
+        wrong_pub[0] ^= 1;
+        let cases: Vec<(&str, Vec<u8>, Vec<u8>, Vec<u8>)> = vec![
+            ("flip-sig", pub_.to_vec(), msg.to_vec(), flip_sig.to_vec()),
+            ("wrong-pub", wrong_pub.to_vec(), msg.to_vec(), sig.to_vec()),
+            ("wrong-msg", pub_.to_vec(), b"other".to_vec(), sig.to_vec()),
+            (
+                "cross-key",
+                hex32("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a").to_vec(),
+                msg.to_vec(),
+                sig.to_vec(),
+            ),
+            ("short-sig", pub_.to_vec(), msg.to_vec(), sig[..63].to_vec()),
+            ("short-pub", vec![0u8; 31], msg.to_vec(), sig.to_vec()),
+            ("all-zero-pub", vec![0u8; 32], msg.to_vec(), sig.to_vec()),
+        ];
+        for (name, p, m, s) in &cases {
+            let err = ed25519_verify_inner(p, m, s).unwrap_err();
+            assert_eq!(
+                &err, ED_VERIFY_ERR,
+                "case {name} leaked a distinguishing message"
+            );
+        }
+
+        // Seed length misuse is a caller bug, still length-guarded.
+        assert!(ed25519_public_from_seed_inner(&[0u8; 31]).is_err());
+        assert!(ed25519_sign_inner(&[0u8; 33], &msg).is_err());
     }
 }
