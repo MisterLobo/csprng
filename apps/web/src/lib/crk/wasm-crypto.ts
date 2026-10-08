@@ -95,7 +95,10 @@ export interface CryptoWasmPkg {
 }
 
 function defaultImportPkg(): Promise<CryptoWasmPkg> {
-  return import('@csprng/crypto-wasm') as unknown as Promise<CryptoWasmPkg>;
+  // Direct file-path import avoids alias-resolution failures when the build
+  // runs in a context (e.g. container/pod) where the Next.js alias does not
+  // resolve. The path is relative to this loader: repo-root/crates/crypto/pkg/.
+  return import('../../../../crates/crypto/pkg/csprng_crypto.js') as unknown as Promise<CryptoWasmPkg>;
 }
 
 let importer: () => Promise<CryptoWasmPkg> = defaultImportPkg;
