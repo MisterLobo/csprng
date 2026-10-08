@@ -316,8 +316,7 @@ fn scan_scope_covers_adr_roots() {
 
 #[test]
 fn scanner_has_no_bypass_switch() {
-    let script = std::fs::read_to_string(scanner_script())
-        .expect("failed to read scanner script");
+    let script = std::fs::read_to_string(scanner_script()).expect("failed to read scanner script");
 
     // Check for forbidden bypass patterns
     let forbidden_patterns = [
@@ -348,8 +347,7 @@ fn scanner_has_no_bypass_switch() {
 #[test]
 fn env_allowlist_has_no_wildcards() {
     let allowlist_path = repo_root().join("testdata/rtc/interim-env-allowlist.txt");
-    let content = std::fs::read_to_string(&allowlist_path)
-        .expect("failed to read env allowlist");
+    let content = std::fs::read_to_string(&allowlist_path).expect("failed to read env allowlist");
 
     for line in content.lines() {
         let trimmed = line.trim();
@@ -370,8 +368,7 @@ fn env_allowlist_has_no_wildcards() {
 #[test]
 fn vectors_file_has_no_private_key_pem() {
     let vectors_path = repo_root().join("testdata/rtc/interim-vectors.json");
-    let content = std::fs::read_to_string(&vectors_path)
-        .expect("failed to read vectors file");
+    let content = std::fs::read_to_string(&vectors_path).expect("failed to read vectors file");
 
     assert!(
         !content.contains("BEGIN PRIVATE KEY")
