@@ -1,0 +1,24 @@
+[package]
+name = "csprng-crypto"
+version = "0.1.0"
+edition = "2024"
+
+# Scoped crate name (TKT-249a review fix — avoids crates.io collision).
+# The directory is `crates/crypto`; the package is `csprng-crypto`.
+
+[features]
+default = []
+wasm = ["dep:wasm-bindgen"]
+
+# Zeroization: all key material must be zeroizable (ADR-033 Revised D9).
+[dependencies]
+ring = { version = "0.17", features = ["wasm32_unknown_unknown_js"] }
+x25519-dalek = { version = "=2.0.1", features = ["static_secrets", "zeroize"] }
+ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["zeroize", "std", "fast"] }
+zeroize = { version = "1.7", features = ["derive"] }
+
+# Gated to wasm32 only (TKT-249a AC4 / review fix).
+wasm-bindgen = { version = "0.2", optional = true }
+
+# The primitives moved from apps/parser/src/crypto.rs (crypto feature).
+# No parser dependency: this crate is library-only.

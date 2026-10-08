@@ -1,0 +1,17 @@
+[package]
+name = "csprng-dr"
+version = "0.1.0"
+edition = "2024"
+
+# Scoped crate name (TKT-249a review fix).
+# The directory is `crates/dr`; the package is `csprng-dr`.
+
+[features]
+default = []
+
+[dependencies]
+csprng-crypto = { path = "../crypto", default-features = false }
+zeroize = { version = "1.7", features = ["derive"] }
+
+# Native-only: no wasm32 support (ADR-033 Amendment 1 native-only DR; TKT-249a).
+# The `wasm-bindgen` dependency is absent entirely from this crate.
