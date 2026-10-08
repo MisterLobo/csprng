@@ -38,7 +38,7 @@ spec:
         # Secret volumes are mounted read-only by the kubelet, so we copy
         # the files to an emptyDir and set correct perms there.
         - name: fix-tls-perms
-          image: docker.io/percona/percona-distribution-postgresql:18.4-1
+          image: localhost:5002/csprng/pgtest:latest
           command:
             - sh
             - -c
@@ -56,7 +56,7 @@ spec:
               mountPath: /tls-copy
       containers:
         - name: postgres
-          image: docker.io/percona/percona-distribution-postgresql:18.4-1
+          image: localhost:5002/csprng/pgtest:latest
           ports:
             - containerPort: 5432
               name: postgres
@@ -108,6 +108,17 @@ spec:
               mountPath: /docker-entrypoint-initdb.d/10-app-role.sql
               subPath: role-init.sql
               readOnly: true
+            # Extension durability L1 (same mechanism as the role mount
+            # above): age/pgvector/pg_tde ship in the image but nothing
+            # created them in the database, so every cluster bring-up left
+            # `pg_available_extensions` listing them with installed_version
+            # NULL. Runs after 10-app-role.sql (alphabetical), fires only on
+            # empty PGDATA. Live re-assert for an existing PVC is step 6b of
+            # setup-local.sh (L2).
+            - name: postgres-ext-init
+              mountPath: /docker-entrypoint-initdb.d/20-extensions.sql
+              subPath: ext-init.sql
+              readOnly: true
       volumes:
         - name: postgres-data
           persistentVolumeClaim:
@@ -120,3 +131,6 @@ spec:
         - name: postgres-role-init
           configMap:
             name: postgres-role-init
+        - name: postgres-ext-init
+          configMap:
+            name: postgres-ext-init
