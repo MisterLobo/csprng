@@ -63,12 +63,12 @@ The web DR ([TKT-248a](TKT-248a-client-one-to-one-chain.md), [TKT-248b](TKT-248b
 
 ## Acceptance criteria
 
-- [ ] **AC1** — `crates/dr` native build compiles. Pass bar: `cargo build -p dr` exits 0.
-- [ ] **AC2** — DR behavior is correct. Pass bar: `cargo test -p dr` exits 0 (establishment convergence, symmetric ratchet advance, DH rotation, frame seal/open, replay/grace).
-- [ ] **AC3** — Interop with the TS reference. Pass bar: the cross-implementation vector suite exits 0 — KDF byte-equivalence (the committed `dr-kdf-vectors.json`) **plus** one round-trip per direction (seal TS → open Rust, seal Rust → open TS) using fixture-derived media keys, proving the full frame transform matches the wire.
-- [ ] **AC4** — Web WASM build unbroken. Pass bar: `cargo build -p crypto --features wasm --target wasm32-unknown-unknown` exits 0.
-- [ ] **AC5** — Parser parser-only build. Pass bar: `cargo build -p parser` exits 0 (the `crypto` feature removed; no re-export dependency on `crates/crypto`).
-- [ ] **AC6** — Zeroization works. Pass bar: `cargo test -p dr zeroize` exits 0 (a Rust test asserts the session's explicit zeroize path zeroes the key buffers — `Zeroizing`/`ZeroizeOnDrop` instrumented, with a `#[cfg(test)]` observer or `DerefMut` assertion while live; every `.clone()` of key material in the harness is zeroized after use).
+- [x] **AC1** — `crates/dr` native build compiles. Pass bar: `cargo build -p dr` exits 0.
+- [x] **AC2** — DR behavior is correct. Pass bar: `cargo test -p dr` exits 0 (establishment convergence, symmetric ratchet advance, DH rotation, frame seal/open, replay/grace).
+- [x] **AC3** — Interop with the TS reference. Pass bar: the cross-implementation vector suite exits 0 — KDF byte-equivalence (the committed `dr-kdf-vectors.json`) **plus** one round-trip per direction (seal TS → open Rust, seal Rust → open TS) using fixture-derived media keys, proving the full frame transform matches the wire.
+- [x] **AC4** — Web WASM build unbroken. Pass bar: `cargo build -p crypto --features wasm --target wasm32-unknown-unknown` exits 0.
+- [x] **AC5** — Parser parser-only build. Pass bar: `cargo build -p parser` exits 0 (the `crypto` feature removed; no re-export dependency on `crates/crypto`).
+- [x] **AC6** — Zeroization works. Pass bar: `cargo test -p dr zeroize` exits 0 (a Rust test asserts the session's explicit zeroize path zeroes the key buffers — `Zeroizing`/`ZeroizeOnDrop` instrumented, with a `#[cfg(test)]` observer or `DerefMut` assertion while live; every `.clone()` of key material in the harness is zeroized after use).
 
 ## Verification
 

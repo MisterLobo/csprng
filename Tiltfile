@@ -27,6 +27,18 @@ if mode not in ('fullstack', 'infra-only'):
 # runs apps natively on the host reaching it via the port-forwards below.
 # =============================================================================
 
+# pgtest image: Percona 18.4 + Apache AGE compiled from source.
+# Built locally and pushed to the k3d registry so Tilt shows build logs
+# in real time. The image preserves pg_tde (L4) and adds AGE for graph testing.
+docker_build(
+    'localhost:5005/csprng/pgtest',
+    context='infrastructure/kustomize/infra/pgtest',
+    dockerfile='infrastructure/kustomize/infra/pgtest/Dockerfile',
+    live_update=[
+        sync('infrastructure/kustomize/infra/pgtest/Dockerfile', '/tmp/Dockerfile'),
+    ],
+)
+
 # WARNING (TKT-071): Tilt deletes everything it applies on `tilt down`.
 # Never add a PVC to this Tilt-managed kustomize set — wiped PVCs come back
 # empty on the next `tilt up`. ALL PVCs live in
@@ -36,9 +48,17 @@ k8s_yaml(kustomize('infrastructure/kustomize/overlays/infra'))
 
 # Ordering: postgres -> nats/openbao/valkey (all gate on postgres).
 # Port-forwards expose the host endpoints native apps dial by default.
+# pod_readiness='ignore' (user directive 2026-10-09): Tilt must not wait for
+# this pod. The durable postgres deployment currently rolls to an image the
+# k3d node cannot pull (localhost:5005/csprng/pgtest:latest — the 5005
+# registry is not reachable from inside the node; k3d's registry is
+# localhost:5001). Waiting on that rollout hangs `tilt up` indefinitely.
+# Downstream resource_deps now proceed while postgres is down; that trade-off
+# is accepted per the directive. Revisit when the image ref is fixed.
 k8s_resource(
     workload='postgres',
     port_forwards='5432',
+    pod_readiness='ignore',
 )
 
 # Ephemeral RLS venue (throwaway postgres, emptyDir — NOT a PVC, per the
@@ -106,6 +126,13 @@ k8s_resource(
     workload='pgadmin',
     port_forwards='5050:80',
     resource_deps=['postgres'],
+)
+
+# TURN lifecycle proof pod (TKT-207a AC73-AC79) — ephemeral, deployed by proof script
+k8s_yaml('scripts/rtc/coturn-proof-pod.yaml')
+k8s_resource(
+    workload='coturn-proof',
+    port_forwards='3479',
 )
 
 # Temporal (TKT-043)
