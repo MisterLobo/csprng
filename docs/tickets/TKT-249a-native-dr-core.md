@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P4
 - **Tags:** crypto, backend, architecture
-- **Status:** draft — cut 2026-10-08 (scope agreed in session); ready to promote to `open` on review.
+- **Status:** open — cut 2026-10-08 (scope agreed in session); promoted 2026-10-08 after three-lane review (backend-lead HOLD/6 findings, security REQUEST-CHANGES/4 findings, architect PROMOTE/conditions); all findings resolved in ticket.
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** author/cutter: Supervisor (cut 2026-10-08); implementer: backend-dev (pending); testing: backend-testing (pending); QA: backend-qa (pending); doc-integrity: devops-qa (pending); closer: backend-lead (pending)
 - **Created:** 2026-10-08
@@ -22,10 +22,10 @@ The web DR ([TKT-248a](TKT-248a-client-one-to-one-chain.md), [TKT-248b](TKT-248b
 ## Scope
 
 - In scope:
-  - Create `crates/crypto`: extract the crypto primitives from `apps/parser`'s `crypto` feature (`ring` / `x25519-dalek` / `ed25519-dalek` / AES-256-GCM). Add a `wasm` feature gating the `#[wasm_bindgen]` exports (web). Native-capable.
+  - Create `crates/crypto`: extract the crypto primitives from `apps/parser`'s `crypto` feature (`ring` / `x25519-dalek` / `ed25519-dalek` / AES-256-GCM). Add a `wasm` feature; cfg-split: `#[cfg(all(target_arch = "wasm32", feature = "wasm"))]` wasm-bindgen exports, `#[cfg(not(target_arch = "wasm32"))]` native; gate the `wasm-bindgen` dep. Native-capable.
   - Create `crates/dr`: the native Rust DR session (stateful), depends on `crates/crypto`, native-only (`#[cfg(not(target_arch = "wasm32"))]`).
   - Update the web WASM build: `wasm-pack` builds `crates/crypto`; `next.config.js` alias and `wasm-crypto.ts` updated to the new pkg path.
-  - `apps/parser`: revert to parser-only (remove the `crypto` feature; keep a thin re-export only if needed for transition).
+  - `apps/parser`: revert to parser-only (remove the `crypto` feature; keep a thin re-export only if needed for transition, with a deprecation date for removal).
   - Host Rust test harness (`cargo test -p dr`) for the DR: establishment convergence, symmetric ratchet advance, DH rotation, frame seal/open, replay/grace, zeroization.
   - Cross-implementation vector suite: the Rust DR reproduces `apps/web/src/lib/rtc/fixtures/dr-kdf-vectors.json` byte-exact.
   - Zeroization: `zeroize::Zeroizing` / `ZeroizeOnDrop` for all key material; session `Drop` zeroizes.
@@ -41,10 +41,10 @@ The web DR ([TKT-248a](TKT-248a-client-one-to-one-chain.md), [TKT-248b](TKT-248b
 ## Plan
 
 1. Record the crates/ structure decision (crates/crypto + crates/dr vs keeping primitives in apps/parser).
-2. Extract `crates/crypto` from `apps/parser`'s `crypto` feature; add a `wasm` feature for `#[wasm_bindgen]`; gate those exports so native builds compile.
-3. Update the web WASM build: `wasm-pack build crates/crypto --target web ...`; update `next.config.js` alias and `wasm-crypto.ts`.
+2. Extract `crates/crypto` from `apps/parser`'s `crypto` feature; add a `wasm` feature; cfg-split the exports: `#[cfg(all(target_arch = "wasm32", feature = "wasm"))]` for wasm-bindgen, `#[cfg(not(target_arch = "wasm32"))]` for native; gate the `wasm-bindgen` dep in `Cargo.toml` so native builds compile.
+3. Update the web WASM build: `wasm-pack build crates/crypto --target web --out-dir pkg` (confirm out-dir); update `next.config.js` alias, `wasm-crypto.ts` loader, `crypto-wasm.d.ts` comment, and jest `moduleNameMapper`; re-run the RTC jest project green.
 4. `apps/parser` reverts to parser-only.
-5. Implement `crates/dr` `DrSession` per ADR-033 Revised D1/D2/D7/D8/D9 (establishment, symmetric ratchet, DH ratchet, frame transform, replay/grace, zeroization).
+5. Implement `crates/dr` `DrSession` per ADR-033 Revised D1/D2/D7/D8/D9 (establishment, symmetric ratchet, DH ratchet, frame transform, replay/grace, zeroization). **Must include the DH freshness gate**: per-sender nonce cache with LRU cap, 5-minute timestamp window, signature verification against pinned `sign_pub`, nonce uniqueness — owned by `DrSession`.
 6. Host test harness: `cargo test -p dr` (convergence, ratchet, rotation, frame, zeroization).
 7. Cross-implementation vector suite: Rust DR reproduces the committed TS fixture byte-exact.
 8. QA gate (owners: backend-testing + backend-qa): `cargo test -p dr`, `cargo clippy -p dr --all-targets -- -D warnings`, `cargo fmt -p dr -- --check`; record in `## Audit`.
@@ -65,9 +65,10 @@ The web DR ([TKT-248a](TKT-248a-client-one-to-one-chain.md), [TKT-248b](TKT-248b
 
 - [ ] **AC1** — `crates/dr` native build compiles. Pass bar: `cargo build -p dr` exits 0.
 - [ ] **AC2** — DR behavior is correct. Pass bar: `cargo test -p dr` exits 0 (establishment convergence, symmetric ratchet advance, DH rotation, frame seal/open, replay/grace).
-- [ ] **AC3** — Interop with the TS reference. Pass bar: the cross-implementation vector suite exits 0, showing the Rust DR reproduces `apps/web/src/lib/rtc/fixtures/dr-kdf-vectors.json` byte-exact.
-- [ ] **AC4** — Web WASM build unbroken. Pass bar: `cargo build -p crypto --features wasm --target wasm32-unknown-unknown` exits 0, and `apps/parser` builds parser-only (`cargo build -p parser` exits 0).
-- [ ] **AC5** — Zeroization works. Pass bar: `cargo test -p dr zeroize` exits 0 (a Rust test asserts the `zeroize` primitive wipes a buffer; the DR holds key material in `Zeroizing`/`ZeroizeOnDrop` by construction).
+- [ ] **AC3** — Interop with the TS reference. Pass bar: the cross-implementation vector suite exits 0 — KDF byte-equivalence (the committed `dr-kdf-vectors.json`) **plus** one round-trip per direction (seal TS → open Rust, seal Rust → open TS) using fixture-derived media keys, proving the full frame transform matches the wire.
+- [ ] **AC4** — Web WASM build unbroken. Pass bar: `cargo build -p crypto --features wasm --target wasm32-unknown-unknown` exits 0.
+- [ ] **AC5** — Parser parser-only build. Pass bar: `cargo build -p parser` exits 0 (the `crypto` feature removed; no re-export dependency on `crates/crypto`).
+- [ ] **AC6** — Zeroization works. Pass bar: `cargo test -p dr zeroize` exits 0 (a Rust test asserts the session's explicit zeroize path zeroes the key buffers — `Zeroizing`/`ZeroizeOnDrop` instrumented, with a `#[cfg(test)]` observer or `DerefMut` assertion while live; every `.clone()` of key material in the harness is zeroized after use).
 
 ## Verification
 
@@ -80,7 +81,7 @@ _(filled at close — commands and outputs pasted here and in `## Audit`)_
 | pending | backend-testing | QA gate: `cargo test -p dr` | pending |
 | pending | backend-qa | Static gate: `cargo clippy -p dr --all-targets -- -D warnings` + `cargo fmt -p dr -- --check` | pending |
 | pending | devops-qa | Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs` | pending |
-| pending | backend-lead | Close verdict + commits | pending — verify AC1–AC5 ticked, QA + doc integrity cited, Status to done |
+| pending | backend-lead | Close verdict + commits | pending — verify AC1–AC6 ticked, QA + doc integrity cited, Status to done |
 
 ## Risks / open questions
 
@@ -88,4 +89,5 @@ _(filled at close — commands and outputs pasted here and in `## Audit`)_
 - **wasm-bindgen gating.** The `#[wasm_bindgen]` exports must be gated to wasm32 (or the `wasm` feature) so native builds (Tauri/Flutter) compile. Verify early.
 - **ARM builds (Flutter follow-up).** aarch64 is well-supported by `ring`; armv7 is less mature. Cross-compile verification is a Flutter-ticket concern, noted here so it is not forgotten.
 - **Two DR codebases to keep in sync.** The Rust DR and TS DR must stay byte-equivalent; the interop harness is the guard. A pin change (N, M, wire format) touches both.
-- **crate naming.** `crypto` and `dr` are short; confirm they do not collide with existing names or conventions.
+- **crate naming.** `crates/crypto` is generic and risks a crates.io collision; confirm the crate name (recommend `csprng-crypto` or `dr-crypto`) before implementation starts. `dr` is short; confirm no collision.
+- **error-oracle discipline.** One generic error type for all verification/decryption failures; no distinguishing messages (matches TS boundary). Gate it in `cargo clippy -p dr --all-targets -- -D warnings`.
