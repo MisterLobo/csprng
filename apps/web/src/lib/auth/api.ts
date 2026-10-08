@@ -299,6 +299,7 @@ export const authApi = {
     return request<WrappedKeysResponse>('/auth/wrapped-keys', {
       method: 'POST',
       bearer: getBearerToken(),
+      body: { kind: 'fetch' },
     });
   },
 };
