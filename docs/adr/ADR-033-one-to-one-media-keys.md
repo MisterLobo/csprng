@@ -1,10 +1,10 @@
 # ADR-033: 1-1 media (WebRTC) keys — L1 session key, Insertable Streams frame E2EE, key-blind SFU relay
 
-- **Status:** reviewed
+- **Status:** accepted
 - **Tags:** crypto, security, architecture
 - **Date:** 2026-10-06 (revised 2026-10-08 to address security and architecture review findings)
 - **Linked ticket:** `docs/tickets/TKT-224-adr026-l1-gaps-bundle.md` (tracking vehicle for this arc — not an implementation ticket; no implementation is authorised by this draft)
-- **Author (DRI):** architect · **Acceptor:** user (pending — the review loop is explicitly not run in this slice: no reviewers summoned, no verdicts)
+- **Author (DRI):** architect · **Acceptor:** user (accepted 2026-10-08 — see Acceptance record below)
 
 <!-- ADR STRUCTURE (user directive 2026-10-02, binding on new ADRs):
   - Purpose and Audience below are required and may not be omitted or merged.
@@ -264,9 +264,9 @@ This posture is proposed for review.
 
 ## Amendment 1 — Double Ratchet Model (2026-10-08, revised 2026-10-08 to address security and architecture review findings)
 
-**Status:** draft (amendment to ADR-033)
+**Status:** accepted (amendment to ADR-033 — accepted 2026-10-08 by user)
 **Author:** architect
-**Acceptor:** user (pending)
+**Acceptor:** user (accepted 2026-10-08)
 **Supersedes:** D1, D2, D7, D8, D9 (replaced by the DR model below); Boundary and D4 retained (clarified, not superseded — see reconciliation sentence in Boundary)
 
 ### Purpose
@@ -1172,6 +1172,18 @@ No new blocking or medium issues. Non-blocking notes: (1) `:91` "does not replac
 ### Review-loop synthesis — fix revision accepted — 2026-10-08 (Supervisor)
 
 Two lanes (`security`, `architect`) re-reviewed the fix revision (`d5a11607`) research-only against the 2026-10-08 fresh findings. Overall loop verdict: **ACCEPT** (2 of 2 required reviewers; no BLOCKING/HIGH/MEDIUM open; LOW follow-ups R1–R3 + accepted residuals carried as future work, not re-review blocks). Backend-lead ACCEPT (implementability) stands — the frame format is unchanged. `Status` promoted `draft` → `reviewed` on these dated verdicts. `accepted` remains user-only: prompting the user for final acceptance is the next and only remaining gate; no implementation is authorised by this or any draft state (TKT-224 design-only vehicle).
+
+### Acceptance — 2026-10-08 (user)
+
+| Acceptor | Verdict | Scope |
+| -------- | ------- | ----- |
+| user | **ACCEPTED** | Amendment 1 (Double Ratchet model for the 1-1/small-group live-media leg) and ADR-033 as a whole. Operative: Amendment 1 (supersedes D1, D2, D7, D8, D9) plus base D3, D4, D5, D6 as reviewed. Historical: superseded base sections and all prior REQUEST-CHANGES rounds. |
+
+Basis: dual dated ACCEPTs on the fix revision (`d5a11607`) — `security` (convergence traced, HKDF map, freshness, tables verified) and `architect` (boundary, dedupe, consistency verified) — plus backend-lead standing ACCEPT (implementability, frame unchanged). This flip records the user's explicit acceptance of 2026-10-08; no agent set it.
+
+Effect: the construction is authorised. No implementation is authorised by this act alone — building it requires tickets cut against accepted ADR-033 (none exist yet). The TKT-207 family remains interim-scoped under accepted ADR-022 and is not rendered stale by this acceptance.
+
+Explicitly NOT decided here (carried as open follow-ups): (1) migration posture — interim-first 207 shipment with a later DR-migration ticket vs re-cutting 207e to DR now; (2) ADR-031 reverse pointer to the Amendment 1 media-leg root (ADR-031 owner lane); (3) LOW follow-ups R1 (reconnect rotate-vs-pin), R2 (ratchet tie-break), R3 (group-HKDF parity) and the TOFU/session_id-confirmation residuals — future `verify` pins at implementation.
 
 ## Decision log (append-only)
 
