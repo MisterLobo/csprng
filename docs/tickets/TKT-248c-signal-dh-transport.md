@@ -92,6 +92,7 @@ _(closer fills close evidence here — commands and outputs pasted here and in `
 | 2026-10-08 | backend-dev | Implementer suites (AC1, AC2, AC3, AC5) | green 14 of 14, exit 0 — see Verification |
 | 2026-10-08 | backend-dev | Implementer static probe (AC4 partial) | clippy exit 0 from clean rebuild; rustfmt clean on six slice files; crate-wide fmt check red on out-of-scope files only — see Verification |
 | 2026-10-08 | backend-dev | Implementer doc-integrity probe (pre-commit, not the final gate) | exit 1 with REGRESSION equal to 2, both pre-existing baseline; zero TKT-248c findings — see Verification |
+| 2026-10-08 | backend-dev | Slice commits | 0a8fb90 code (six files under apps/signal), 39fd143 ticket evidence — explicit pathspec, no push |
 
 ## Risks / open questions
 
