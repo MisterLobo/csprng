@@ -70,3 +70,13 @@ node scripts/gate-done-ac-ticked.mjs
 # TKT-236 decision-log table-structure gate — advisory in pre-commit (scans
 # full docs/tickets/, not just staged paths; reports, does not block).
 node scripts/gate-decision-log-table.mjs || echo "[TKT-236 advisory] decision-log table findings above — review before committing any decision-log edit."
+
+# Session stamp format gate — asserts every stamp heading matches the canonical
+# `## YYYY-MM-DDTHH:MM:SS±HH:MM — <topic>` shape (house-rules.md:36). The three
+# gates above assert ordering, future-ness and same-date; this one asserts the
+# heading's SHAPE — offset colon, em-dash separator, non-empty topic, valid
+# calendar timestamp (F1-F7, see the script header). Fail-closed on staged
+# session files; the 110 pre-existing violations measured 2026-10-09 are pinned
+# HISTORICAL-DISCLOSED at adoption, so the gate is green by construction and
+# catches NEW drift only. Read-only. See scripts/gate-session-stamp-format.mjs --help.
+node scripts/gate-session-stamp-format.mjs --staged
