@@ -121,7 +121,6 @@ export function bytesToBase64(bytes: Uint8Array): string {
 }
 
 export function base64ToBytes(b64: string): Uint8Array {
-  console.log('b64:', b64.length)
   // Accept both standard base64 (+/) and URL-safe base64 (-_); normalize to standard.
   const normalized = b64.replace(/-/g, '+').replace(/_/g, '/');
   const clean = normalized.replace(/\s+/g, '');
@@ -133,7 +132,8 @@ export function base64ToBytes(b64: string): Uint8Array {
   const table = new Map<string, number>();
   for (let i = 0; i < 64; i++) table.set(BASE64_ALPHABET[i] ?? '', i);
   const out: number[] = [];
-  for (let i = 0; i < clean.length; i += 4) {
+  const fullBlocks = Math.floor(clean.length / 4);
+  for (let i = 0; i < fullBlocks * 4; i += 4) {
     const c = [clean[i], clean[i + 1], clean[i + 2], clean[i + 3]].map((ch) =>
       ch === '=' ? 0 : (table.get(ch ?? '') ?? -1),
     );
@@ -146,6 +146,25 @@ export function base64ToBytes(b64: string): Uint8Array {
     out.push((n >> 16) & 255);
     if (clean[i + 2] !== '=') out.push((n >> 8) & 255);
     if (clean[i + 3] !== '=') out.push(n & 255);
+  }
+  // Handle unpadded base64: remaining 2 chars (1 byte) or 3 chars (2 bytes).
+  // Only % 4 === 2 or 3 are valid unpadded remainders; % 4 === 1 is impossible.
+  const remainder = clean.length % 4;
+  if (remainder === 2) {
+    const c = [clean[clean.length - 2], clean[clean.length - 1]].map((ch) =>
+      (table.get(ch ?? '') ?? -1),
+    );
+    if (c.some((v) => v < 0)) throw new Error('crk: invalid key material');
+    const n = ((c[0] ?? 0) << 6) | (c[1] ?? 0);
+    out.push(n >> 4);
+  } else if (remainder === 3) {
+    const c = [clean[clean.length - 3], clean[clean.length - 2], clean[clean.length - 1]].map(
+      (ch) => (table.get(ch ?? '') ?? -1),
+    );
+    if (c.some((v) => v < 0)) throw new Error('crk: invalid key material');
+    const n = ((c[0] ?? 0) << 12) | ((c[1] ?? 0) << 6) | (c[2] ?? 0);
+    out.push((n >> 10) & 255);
+    out.push((n >> 2) & 255);
   }
   return new Uint8Array(out);
 }
