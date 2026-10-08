@@ -354,3 +354,8 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-245](TKT-245-adr-017-evidence-artefacts.md)             | ADR-017 evidence artefacts — parent for §0–§7 OPEN-item evidence             | feature  | security, process, architecture | draft       | P3 |
 | [TKT-246](TKT-246-session-stamp-future-gate.md)              | Session-stamp future gate — no stamp ahead of the system clock                | feature  | process, devops                 | qa          | P6 |
 | [TKT-247](TKT-247-recording-appeal-break-glass.md)           | Recording appeal process — break-glass tradeoff ruling                        | research | security, architecture, crypto   | draft       | P3 |
+| [TKT-248](TKT-248-dr-media-keys-implementation.md)           | 1-1 DR media-keys implementation (Amendment 1, parent)                        | feature  | crypto, security, architecture   | draft       | P4 |
+| [TKT-248a](TKT-248a-client-one-to-one-chain.md)              | Client 1-1 DR chain — establishment, ratchet, frame crypto                    | feature  | crypto, frontend, security       | draft       | P4 |
+| [TKT-248b](TKT-248b-small-group-chain.md)                    | Small-group DR chain — group key, rotation, tie-break                         | feature  | crypto, frontend, security       | draft       | P4 |
+| [TKT-248c](TKT-248c-signal-dh-transport.md)                  | Signal DH transport — ticket-channel exchange + resync                        | feature  | crypto, backend, security        | draft       | P4 |
+| [TKT-248d](TKT-248d-207-integration-migration.md)            | 207 integration / migration to DR (posture-dependent)                         | feature  | backend, frontend, security      | draft       | P4 |
