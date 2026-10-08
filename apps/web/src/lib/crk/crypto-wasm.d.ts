@@ -3,16 +3,16 @@
  *
  * The bundler resolves this specifier via the `apps/web` `next.config.js`
  * alias to the gitignored crypto-only wasm-pack output
- * `apps/parser/pkg-crypto/parser.js` (rebuild with
- * `wasm-pack build apps/parser --target web --no-default-features
- * --features crypto` into a scratch `pkg/`, then move it to `pkg-crypto/` —
+ * `crates/crypto/pkg/csprng_crypto.js` (rebuild with
+ * `wasm-pack build crates/crypto --target web --features wasm --out-dir pkg` —
+ * the output filenames are crate-derived (`csprng_crypto.js` / `csprng_crypto_bg.wasm`);
  * wasm-pack 0.14 `--out-dir` is broken on stable, so the out-dir step is a
  * file move; see the TKT-125 loader/coexistence decision row). When
- * `pkg-crypto/` exists, its own `parser.d.ts` provides the authoritative
- * types at bundle time; this declaration is what `tsc` uses (the alias keeps
- * `tsc` from pulling `pkg-crypto/*.js` under the `src` rootDir).
+ * `pkg/` exists, its own `.d.ts` provides the authoritative types at bundle
+ * time; this declaration is what `tsc` uses (the alias keeps `tsc` from
+ * pulling the pkg `*.js` under the `src` rootDir).
  *
- * It mirrors the six `crypto_*` fns from `apps/parser/src/crypto.rs` only:
+ * It mirrors the crypto primitives from `crates/crypto` (`csprng-crypto`) only:
  * CSPRNG random-32B, stored-key X25519 (pub-from-priv + agree), HKDF-SHA256
  * → 32B, AES-256-GCM seal/open. `Uint8Array` in/out on every boundary.
  * There are no parser (`Model`) exits here — parser and crypto pkgs coexist

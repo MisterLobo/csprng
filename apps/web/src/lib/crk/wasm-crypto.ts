@@ -125,7 +125,7 @@ function adaptPkg(pkg: CryptoWasmPkg): CryptoBackend {
 /**
  * Load (and init) the crypto WASM backend, cached across calls.
  *
- * The `--target web` init fetches `parser_bg.wasm` relative to the module
+ * The `--target web` init fetches `csprng_crypto_bg.wasm` relative to the module
  * URL at runtime; callers MUST await this before any ceremony step. Failure
  * throws a generic error — never key material, never a partial key — so a
  * future fallback backend can catch it at exactly this boundary.

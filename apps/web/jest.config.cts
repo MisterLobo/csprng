@@ -11,6 +11,9 @@ const config = {
     '^(?!.*\\.(js|jsx|ts|tsx|css|json)$)': '@nx/react/plugins/jest',
   },
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx'],
+  moduleNameMapper: {
+    '^@csprng/crypto-wasm$': '<rootDir>/../../crates/crypto/pkg/csprng_crypto.js',
+  },
   coverageDirectory: '../../coverage/apps/web',
   testEnvironment: 'jsdom',
 };

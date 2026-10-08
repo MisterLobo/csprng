@@ -12,7 +12,7 @@ const parserWasmPkg = '../parser/pkg/parser.js';
 // with `wasm-pack build apps/parser --target web --no-default-features
 // --features crypto` into a scratch `pkg/`, then move it to `pkg-crypto/`
 // — wasm-pack 0.14 `--out-dir` is broken on stable).
-const cryptoWasmPkg = '../parser/pkg-crypto/parser.js';
+const cryptoWasmPkg = '../crates/crypto/pkg/csprng_crypto.js';
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
