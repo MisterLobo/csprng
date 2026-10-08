@@ -39,7 +39,7 @@ ADR-033 Amendment 1 was accepted 2026-10-08 after dual ACCEPT re-reviews closed 
 
 | Child | Scope | Depends | Status | Landing commit |
 | ----- | ----- | ------- | ------ | -------------- |
-| [TKT-248a](TKT-248a-client-one-to-one-chain.md) | Client 1-1 DR chain | ADR-033 accepted | draft | pending |
+| [TKT-248a](TKT-248a-client-one-to-one-chain.md) | Client 1-1 DR chain | ADR-033 accepted | done | a53ebb7 |
 | [TKT-248b](TKT-248b-small-group-chain.md) | Small-group DR chain | TKT-248a | draft | pending |
 | [TKT-248c](TKT-248c-signal-dh-transport.md) | Signal DH transport | ADR-033 accepted (pins direct; no 248a start-gate) | draft | pending |
 | [TKT-248d](TKT-248d-207-integration-migration.md) | 207 integration and migration (posture-dependent) | TKT-248a, TKT-248b, TKT-248c + user posture ruling | draft (blocked on ruling) | pending |
@@ -55,7 +55,7 @@ ADR-033 Amendment 1 was accepted 2026-10-08 after dual ACCEPT re-reviews closed 
 
 ### Handoff log (the closing lane appends one line per next ticket, in the same commit as its last checked box)
 
-_(no child has closed yet)_
+TKT-248a done 2026-10-08 (commit a53ebb7) → TKT-248b wave-2 start-gate satisfied; dispatch TKT-248b.
 
 ## Prerequisites
 

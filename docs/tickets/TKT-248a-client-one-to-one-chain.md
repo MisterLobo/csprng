@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P4
 - **Tags:** crypto, frontend, security
-- **Status:** open — scope agreed at promotion review 2026-10-08 (HOLD defects fixed); work may land.
+- **Status:** done — closed 2026-10-08 by frontend-lead; commits a53ebb7 (code) + 3c90d98 (evidence); QA/test/static/doc-integrity all green.
 - **Responsible agent:** frontend-lead
 - **Agents (lifecycle):** author/cutter: Supervisor (cut 2026-10-08); implementer: frontend-dev (pending); E2EE review: security (pending); testing: frontend-testing (pending); QA: frontend-qa (pending); doc-integrity: devops-qa (pending); closer: frontend-lead (pending)
 - **Created:** 2026-10-08
@@ -104,10 +104,10 @@ Implementer evidence (frontend-dev, 2026-10-08 — pasted outputs, all `--skip-n
 | 2026-10-08 | frontend-dev | Implementer gates: Rust micro-slice (cargo test plus clippy plus fmt on the parser crypto feature) plus WASM rebuilds | PASS — 11 tests incl. RFC 8032 vectors, clippy -D warnings clean, crypto.rs fmt clean, web plus nodejs targets rebuilt |
 | 2026-10-08 | frontend-dev | Implementer gates: web typecheck plus slice lint plus AC5 rg bar | PASS (slice) — tsc app config exit 0, eslint on rtc plus touched crk files 0 problems, DR_EPOCH_FRAMES rg exit 0; full-project lint red on another lane's untracked file (recorded in Verification, untouched) |
 | 2026-10-08 | frontend-testing | QA gate: scoped jest suites with coverage | PASS — 28/28 across six rtc.*dr- suites, exit 0 (independent re-run 2026-10-08) |
-| pending | frontend-qa | Static gate: web typecheck + lint | pending |
+| 2026-10-08 | frontend-qa | Static gate: web typecheck + lint | PASS — tsc --noEmit exit 0, slice eslint 0 problems, parser clippy `-D warnings` exit 0, rustfmt clean |
 | 2026-10-08 | security | Dated ACCEPT on the committed KDF vectors (AC6 close bar) | ACCEPT 2026-10-08 — generator-independent, TC1-anchored, chains byte-exact; see Verification |
-| pending | devops-qa | Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs` | pending |
-| pending | frontend-lead | Close verdict + commits | pending — verify AC1–AC5 plus AC7 ticked with AC6 awaiting security ACCEPT, QA + doc integrity cited, Status to done |
+| 2026-10-08 | devops-qa | Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs` | GREEN-for-close — exit 1, TOTALS REGRESSION=2 HISTORICAL-DISCLOSED=233 PLACEHOLDER=1 UNDATED=0; both REGRESSIONs pre-existing baseline (TKT-141:162, README:171/TKT-106k); zero findings name TKT-248/248a/ADR-033 |
+| 2026-10-08 | frontend-lead | Close verdict + commits | DONE 2026-10-08 — AC1-AC7 ticked; commits `a53ebb7` (code) + `3c90d98` (evidence); frontend-testing PASS (28/28 six rtc.*dr- suites); security ACCEPT (dated 2026-10-08, KDF vectors generator-independent/RFC 5869 A.1 anchored/byte-exact); frontend-qa PASS (tsc exit 0, slice eslint 0 problems, parser clippy -D warnings exit 0, rustfmt clean); devops-qa GREEN — `node scripts/gate-doc-integrity.mjs` TOTALS REGRESSION=2 HISTORICAL-DISCLOSED=233 PLACEHOLDER=1 UNDATED=0, both REGRESSIONs pre-existing baseline (TKT-141:162, README:171/TKT-106k), zero findings name TKT-248/248a/ADR-033 |
 
 ## Risks / open questions
 
