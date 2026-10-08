@@ -199,7 +199,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-125h](TKT-125h-signal-opaque-no-changes.md) | TKT-125h — Signal OPAQUE server changes (if needed) | feature | backend, crypto, security | qa | P3 |
 | [TKT-125i](TKT-125i-login-unwrap-wiring.md) | TKT-125i — Login unwrap wiring (client-side production call site) | feature | crypto, frontend, security | done | P3 |
 | [TKT-125j](TKT-125j-login-unwrap-e2e-tests.md) | TKT-125j — Login unwrap e2e verification and tests | feature | crypto, frontend, testing | draft | P3 |
-| [TKT-125k](TKT-125k-server-wrapped-key-store.md) | TKT-125k — Server wrapped-key store (RPC + writer + gateway route + enroll extension) | feature | backend, crypto, security | draft | P3 |
+| [TKT-125k](TKT-125k-server-wrapped-key-store.md) | TKT-125k — Server wrapped-key store (RPC + writer + gateway route + enroll extension) | feature | backend, crypto, security | open | P3 |
 | [TKT-125l](TKT-125l-client-ceremony-write-wiring.md) | TKT-125l — Client ceremony write wiring (staged handoff → store call) | feature | frontend, crypto | draft | P3 |
 | [TKT-126](TKT-126-audit-trail.md)                        | Audit trail implementation                                                     | feature  | backend, security                | in-progress | — |
 | [TKT-127](TKT-127-pii-at-rest-restructure.md)            | PII-at-rest data model restructuring (Phase 1: Architecture)                   | feature  | backend, security, database      | in-progress | — |
@@ -299,7 +299,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-206a](TKT-206a-rate-limit-narrowing-record.md)      | TKT-147 §2 rate-limit narrowing record + index/trace                           | docs     | docs, security, backend          | done        | P7 |
 | [TKT-206b](TKT-206b-counter-dimension-port-build.md)     | Counter dimension port build (L2 + burst window + truthful `Retry-After`)      | feature  | backend, security, architecture  | done        | P5 |
 | [TKT-207](TKT-207-live-session-connect.md)               | Live session connect — mediasoup SFU + socket.io signaling + coturn + E2EE     | feature  | backend, devops, security        | draft       | P3 |
-|| [TKT-207a](TKT-207a-precode-gates.md)                    | ADR-022 pre-code gates — license rows, interim enforcement, auth provenance     | feature  | backend, devops, security        | in-progress  | P3       |
+| [TKT-207a](TKT-207a-precode-gates.md)                    | ADR-022 pre-code gates — license rows, interim enforcement, auth provenance     | feature  | backend, devops, security        | in-progress  | P3       |
 | [TKT-207b](TKT-207b-signal-sfu-core.md)                  | Signal runtime — SFU core (mediasoup Worker/Router/Transport, room→router map) | feature  | backend, architecture            | draft       | P3 |
 | [TKT-207c](TKT-207c-signal-socketio.md)                  | Signal runtime — socket.io signaling (socketioxide, ticket auth, offer/answer) | feature  | backend, security                | draft       | P3 |
 | [TKT-207d](TKT-207d-signal-rtc-grpc-turn.md)             | Signal runtime — Rtc gRPC service + TURN integration (CreateRoom/DestroyRoom)  | feature  | backend, security                | draft       | P3 |
