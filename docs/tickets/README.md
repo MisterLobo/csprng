@@ -360,6 +360,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-248c](TKT-248c-signal-dh-transport.md)                  | Signal DH transport — ticket-channel exchange + resync                        | feature  | crypto, backend, security        | done        | P4 |
 | [TKT-248d](TKT-248d-207-integration-migration.md)            | 207 integration / migration to DR (posture-dependent)                         | feature  | backend, frontend, security      | draft       | P4 |
 | [TKT-249](TKT-249-native-dr-clients.md)                       | Native DR + clients (parent)                                                | feature  | crypto, backend, architecture     | draft       | P4 |
-| [TKT-249a](TKT-249a-native-dr-core.md)                        | Native Rust DR core in crates/ + harness + interop vectors                    | feature  | crypto, backend, architecture     | open        | P4 |
+| [TKT-249a](TKT-249a-native-dr-core.md)                        | Native Rust DR core in crates/ + harness + interop vectors                    | feature  | crypto, backend, architecture     | done        | P4 |
 | [TKT-249b](TKT-249b-tauri-desktop-client.md)                  | Tauri desktop client over the native DR core                                 | feature  | crypto, backend, architecture     | draft       | P4 |
 | [TKT-249c](TKT-249c-flutter-frb-mobile-client.md)            | Flutter + FRB mobile client over the native DR core                          | feature  | crypto, backend, architecture     | draft       | P4 |
+| [TKT-250](TKT-250-db-backups-pitr.md)                        | DB backups and point-in-time recovery (pgBackRest + WAL archiving)           | feature  | devops, database, security        | draft       | P2 |
