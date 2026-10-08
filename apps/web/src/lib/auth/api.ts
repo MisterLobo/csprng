@@ -296,7 +296,7 @@ export const authApi = {
 
   /** Fetch wrapped key blobs from the Gateway (TKT-125i). */
   async fetchWrappedKeys(): Promise<WrappedKeysResponse> {
-    return request<WrappedKeysResponse>('/auth/wrapped-keys', {
+    return request<WrappedKeysResponse>('/api/v1/auth/wrapped-keys', {
       method: 'POST',
       bearer: getBearerToken(),
     });
