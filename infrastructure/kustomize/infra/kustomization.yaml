@@ -38,6 +38,17 @@ configMapGenerator:
   - name: pgtest-role-init
     files:
       - pgtest/role-init.sql
+  # Extension durability L1: age/pgvector/pg_tde ship in the pgtest image but
+  # nothing created them in the `csprng` database — every cluster bring-up left
+  # `pg_available_extensions` listing them with installed_version NULL. Same
+  # ConfigMap-subPath mechanism as the role mounts above (nameReference
+  # transformer rewrites the volume's configMap name to the hashed one; the
+  # subPath key is unaffected). Mounted at 20-extensions.sql so it runs after
+  # 10-app-role.sql; fires only on empty PGDATA. Live re-assert on an existing
+  # PVC: setup-local.sh step 6b.
+  - name: postgres-ext-init
+    files:
+      - percona/ext-init.sql
 
 # TKT-040: `labels` with includeSelectors:false (NOT commonLabels) — the
 # environment marker stays on pods/services for consistency but is kept OUT
