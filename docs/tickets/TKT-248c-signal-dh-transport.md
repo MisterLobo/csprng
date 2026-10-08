@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P4
 - **Tags:** crypto, backend, security
-- **Status:** draft — cut 2026-10-08 with proposed scope and ACs; runs wave 1 beside TKT-248a; no code is authorised until open.
+- **Status:** open — scope agreed at promotion review 2026-10-08 (HOLD defects fixed); runs wave 1 beside TKT-248a; work may land.
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** author/cutter: Supervisor (cut 2026-10-08); implementer: backend-dev (pending, Rust); testing: backend-testing (pending); QA: backend-qa (pending); doc-integrity: devops-qa (pending); closer: backend-lead (pending)
 - **Created:** 2026-10-08
@@ -29,7 +29,7 @@ The Amendment 1 channel pin exists because the security argument assumes DH mate
   - Ticket validation per the claim set (tenant, room, peer, audience, expiry, unique jti) with forged, expired, and replayed tickets rejected.
   - Retry-exhaustion termination behavior on the server-visible side (no half-open sessions after the client terminates).
 - Out of scope / non-goals:
-  - Client key derivation and ratchet internals (TKT-248a/b own them; the payload contract is defined there).
+   - Client key derivation and ratchet internals (TKT-248a/b own them; the payload both tickets carry conforms to ADR-033 pins — neither ticket authors the contract, see decision log).
   - SFU media path changes (none — relay is untouched by handshake transport).
   - TURN and coturn (TKT-207f owns the deployment; handshake transport is independent of it).
   - Coverage tooling adoption (license-first, separate decision).
@@ -46,11 +46,13 @@ The Amendment 1 channel pin exists because the security argument assumes DH mate
 
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | ---- | -------- | --------- | ------------------------------- |
-| 2026-10-08 | Cut as the signal-transport lane of TKT-248 (backend Rust, four ACs, hermetic) running wave 1 with TKT-248a and no 248a start-gate | Payload format (248a) and transport (here) are both fully specified in accepted ADR-033, so neither lane waits on the other — sequencing them would serialize two independent builds for no reason. Their suites meet at TKT-248d, which is the single integration point (Refs: TKT-248) | Gating 248c on 248a done (rejected: pure serialization delay with no technical dependency); folding transport into 248a (rejected: Rust crate with a different QA gate inside a frontend ticket) |
+| 2026-10-08 | Cut as the signal-transport lane of TKT-248 (backend Rust, five ACs, hermetic) running wave 1 with TKT-248a and no 248a start-gate | Payload format (248a) and transport (here) are both fully specified in accepted ADR-033, so neither lane waits on the other — sequencing them would serialize two independent builds for no reason. Their suites meet at TKT-248d, which is the single integration point (Refs: TKT-248) | Gating 248c on 248a done (rejected: pure serialization delay with no technical dependency); folding transport into 248a (rejected: Rust crate with a different QA gate inside a frontend ticket) |
 | 2026-10-08 | Priority P4 | Same band as the family: accepted-but-unenforced crypto, no live exposure (see parent row) | Higher bands (rejected: nothing broken, nothing exposed) |
 | 2026-10-08 | SCTP refusal is a negative-test AC, not a prose assertion | The channel pin is load-bearing for the whole security argument (freshness and pinning assume the ticket path) — only a failing fixture proves the negative. A prose "we do not send DH over SCTP" would be exactly the eyeball-test class the AC standard forbids | Asserting the negative in prose (rejected: unverifiable and unreviewable) |
 | 2026-10-08 | Rust QA constraint carried from TKT-207 row 5 (cargo gates, coverage verify-not-run, doc-integrity final) | The Go QA gate cannot run against a Rust crate and asserting a coverage number with no tool is a fabricated bar. Stating the real gates keeps every box runnable on day one | Forcing go test and coverage numbers here (rejected: unproducible bars stall the close on tooling that was never adopted) |
 | 2026-10-08 | Hermetic suites only (doubles for channel and ticket store); no live infra | Handshake transport is provable without a cluster. The live proof belongs to the parent AC5 via TKT-248d | Live-cluster ACs here (rejected: venue weather as a close gate for deterministic relay logic) |
+| 2026-10-08 | Contract authorship call (promotion review D2): ADR-033 pins own the payload contract; wave-1 parallel stands | Same reasoning as the 248a-side row: one shared accepted source, no technical dependency between format and transport, hermetic doubles on both sides; re-sequencing would serialize two independent builds (Refs: promotion review 2026-10-08) | 248a-defines-contract (rejected: same reason — serialization without dependency) |
+| 2026-10-08 | Retry-exhaustion termination gets AC5 (was scoped behavior with no box) | Goal, Scope, and Plan all promised server-visible termination — a promised behavior with no pass bar is unclosable-or-unproven at close. New AC5 pins the rtc_dh_retry bar; audit and cut-row counts updated four to five (Refs: promotion review 2026-10-08) | Moving termination out of scope (rejected: the no-half-open-session property is the server half of the backoff contract, with no other owner) |
 
 ## Acceptance criteria
 
@@ -58,6 +60,7 @@ The Amendment 1 channel pin exists because the security argument assumes DH mate
 - [ ] **AC2** — reconnect emits epoch-0 resync. Pass bar: `cargo test -p signal --test rtc_dh_resync -- --nocapture` exits 0 and its output shows a reconnect emitting a resync signal carrying a fresh DH pub with epoch 0, consumable by the 248a payload contract.
 - [ ] **AC3** — tickets validate closed. Pass bar: `cargo test -p signal --test rtc_dh_ticket -- --nocapture` exits 0 and its output shows a valid ticket accepted plus forged, expired, and replayed-jti tickets each rejected with no room join.
 - [ ] **AC4** — static gates clean. Pass bar: `cargo clippy -p signal --all-targets -- -D warnings` exits 0 and `cargo fmt -p signal -- --check` exits 0, both pasted.
+- [ ] **AC5** — retry exhaustion terminates with no half-open session. Pass bar: `cargo test -p signal --test rtc_dh_retry -- --nocapture` exits 0 and its output shows the pinned retry budget exhausted then the session torn down with zero half-open state (asserted, not inferred).
 
 ## Verification
 
@@ -70,9 +73,10 @@ _(filled at close — commands and outputs pasted here and in `## Audit`)_
 | pending | backend-testing | QA gate: `cargo test -p signal` | pending |
 | pending | backend-qa | Static gate: clippy + fmt clean | pending |
 | pending | devops-qa | Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs` | pending |
-| pending | backend-lead | Close verdict + commits | pending — verify AC1–AC4 ticked, QA + doc integrity cited, Status to done |
+| pending | backend-lead | Close verdict + commits | pending — verify AC1–AC5 ticked, QA + doc integrity cited, Status to done |
 
 ## Risks / open questions
 
-- **Payload contract drift.** TKT-248a defines the payload this ticket carries — a format change there is routed here as a handoff from frontend-dev before either lane closes.
+- **Payload contract drift.** If the ADR pins move, the closing lane appends the change line to the parent Handoff log per SUBTICKET EXECUTION rule 4, and this lane reconciles before its own close.
+- **Shared seam with unbuilt TKT-207c.** This ticket builds ticket-channel carriage on doubles of the signal app route layer while TKT-207c (draft) will shape that same seam for real. Hermetic doubles insulate this close; any drift reconciles at TKT-248d before the composed proof.
 - **No live infra.** By design; the live proof is parent AC5 via TKT-248d.

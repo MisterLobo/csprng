@@ -3,13 +3,13 @@
 - **Type:** feature
 - **Priority:** P4
 - **Tags:** crypto, frontend, security
-- **Status:** draft — cut 2026-10-08 with proposed scope and ACs; starts only after TKT-248a is `done`; no code is authorised until open.
+- **Status:** open — scope agreed at promotion review 2026-10-08; starts only after TKT-248a is `done`; work may land.
 - **Responsible agent:** frontend-lead
 - **Agents (lifecycle):** author/cutter: Supervisor (cut 2026-10-08); implementer: frontend-dev (pending); E2EE review: security (pending); testing: frontend-testing (pending); QA: frontend-qa (pending); doc-integrity: devops-qa (pending); closer: frontend-lead (pending)
 - **Created:** 2026-10-08
 - **Linked sessions:** `docs/sessions/2026-10-08.md`
 - **Parent:** [TKT-248](TKT-248-dr-media-keys-implementation.md)
-- **Depends:** [TKT-248a](TKT-248a-client-one-to-one-chain.md) (`done` — the group chain extends its pairwise derivation and rotation machinery); `docs/adr/ADR-033-one-to-one-media-keys.md` (`accepted` — Revised D8 operative)
+- **Depends:** [TKT-248a](TKT-248a-client-one-to-one-chain.md) (requires 248a `done` as start-gate — the group chain extends its pairwise derivation and rotation machinery); `docs/adr/ADR-033-one-to-one-media-keys.md` (`accepted` — Revised D8 operative, plus Revised D7 resync behavior via 248a machinery for the BL-3 fixture)
 
 ## Goal
 
@@ -50,13 +50,14 @@ Revised D8 keeps the pairwise-DH-then-combine construction with a shared `group_
 | 2026-10-08 | Priority P4 | Same band as the family: accepted-but-unenforced crypto, no live exposure (see parent row) | Higher bands (rejected: nothing broken, nothing exposed) |
 | 2026-10-08 | R2 tie-break and R3 parity are recorded rows first, tests second | Both were LOW follow-ups precisely because the behavior was unspecified — specifying them in prose first makes the suites decisive instead of exploratory | Implementing then documenting (rejected: a test written against unspecified behavior proves only that code runs) |
 | 2026-10-08 | Hermetic suites only; up-to-8 scope enforced by fixture, not by a gate | Every group behavior is provable with three to eight fixtures. Beyond-8 is a different regime with a different ADR, so no AC spends scope defending a boundary the ADR already sets; fixtures simply never exceed it | Live multi-peer venue ACs (rejected: flaky, unproducible bars for deterministic key math) |
+| 2026-10-08 | R2 tie-break and R3 parity rows require dated security ACCEPT (added to AC3 and AC4 bars) | Fast-lane non-author-acceptor rule applied symmetrically with 248a AC6 vectors: consensus values with split-brain consequences must not close on author-verified only (Refs: promotion review 2026-10-08) | No acceptor (rejected: author-only close on normative consensus values); product acceptor (rejected: crypto-correctness bar — security is the owning reviewer) |
 
 ## Acceptance criteria
 
 - [ ] **AC1** — group derivation converges with canonical ordering. Pass bar: `npx nx run @csprng/web:test --testPathPatterns='rtc.*dr-group' --skip-nx-cache` exits 0 and its output shows three fixtures deriving byte-identical group root and chain keys regardless of DH-payload arrival order, with peer-id lexicographic ordering asserted.
 - [ ] **AC2** — rotation converges and membership changes cut cleanly. Pass bar: `npx nx run @csprng/web:test --testPathPatterns='rtc.*dr-group-rotation' --skip-nx-cache` exits 0 and its output shows a simultaneous rotation converging on all remaining fixtures, a departed fixture failing to decrypt post-rotation frames, and a joined fixture failing to decrypt pre-join frames.
-- [ ] **AC3** — R2 tie-break recorded and decisive. Pass bar: this ticket's decision log carries the R2 row (the concurrent-initiation winner rule); `npx nx run @csprng/web:test --testPathPatterns='rtc.*dr-group-tiebreak' --skip-nx-cache` exits 0 showing two simultaneous initiations resolving to one chain under the recorded rule with no split-brain frames accepted.
-- [ ] **AC4** — R3 parity and BL-3 ordering recorded and tested. Pass bar: this ticket's decision log carries the R3 row (group map in ikm, salt, info, 32-byte discipline) and the BL-3 row (resync-then-rotate); `npx nx run @csprng/web:test --testPathPatterns='rtc.*dr-group-order' --skip-nx-cache` exits 0 showing a coincident reconnect-plus-membership fixture resyncing first and rotating second over the resulting roster.
+- [ ] **AC3** — R2 tie-break recorded and decisive. Pass bar: this ticket's decision log carries the R2 row (the concurrent-initiation winner rule); `npx nx run @csprng/web:test --testPathPatterns='rtc.*dr-group-tiebreak' --skip-nx-cache` exits 0 showing two simultaneous initiations resolving to one chain under the recorded rule with no split-brain frames accepted; and the ticket carries a dated security ACCEPT on the R2 row.
+- [ ] **AC4** — R3 parity and BL-3 ordering recorded and tested. Pass bar: this ticket's decision log carries the R3 row (group map in ikm, salt, info, 32-byte discipline) and the BL-3 row (resync-then-rotate); `npx nx run @csprng/web:test --testPathPatterns='rtc.*dr-group-order' --skip-nx-cache` exits 0 showing a coincident reconnect-plus-membership fixture resyncing first and rotating second over the resulting roster; and the ticket carries a dated security ACCEPT on the R3 and BL-3 rows.
 
 ## Verification
 
