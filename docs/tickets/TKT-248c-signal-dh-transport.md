@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P4
 - **Tags:** crypto, backend, security
-- **Status:** open — scope agreed at promotion review 2026-10-08 (HOLD defects fixed); runs wave 1 beside TKT-248a; work may land.
+- **Status:** done — closed 2026-10-08 by backend-lead; commits 0a8fb90 (code) + 39fd143/75fb95af (evidence); c59bc80a (TKT-207a) unblocked AC4. Slice green; full-crate red attributed to foreign auth lane WIP.
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** author/cutter: Supervisor (cut 2026-10-08); implementer: backend-dev (pending, Rust); testing: backend-testing (pending); QA: backend-qa (pending); doc-integrity: devops-qa (pending); closer: backend-lead (pending)
 - **Created:** 2026-10-08
@@ -62,7 +62,7 @@ The Amendment 1 channel pin exists because the security argument assumes DH mate
 - [x] **AC1** — DH payloads travel the ticket channel only. Pass bar: `cargo test -p signal --test rtc_dh_transport -- --nocapture` exits 0 and its output shows a full handshake payload relayed over the ticket channel plus a fixture attempting SCTP carriage refused with no bytes forwarded. (Evidence: implementer run 2026-10-08, 3 passed — see Verification.)
 - [x] **AC2** — reconnect emits epoch-0 resync. Pass bar: `cargo test -p signal --test rtc_dh_resync -- --nocapture` exits 0 and its output shows a reconnect emitting a resync signal carrying a fresh DH pub with epoch 0, consumable by the 248a payload contract. (Evidence: implementer run 2026-10-08, 3 passed — see Verification.)
 - [x] **AC3** — tickets validate closed. Pass bar: `cargo test -p signal --test rtc_dh_ticket -- --nocapture` exits 0 and its output shows a valid ticket accepted plus forged, expired, and replayed-jti tickets each rejected with no room join. (Evidence: implementer run 2026-10-08, 5 passed — see Verification.)
-- [ ] **AC4** — static gates clean. Pass bar: `cargo clippy -p signal --all-targets -- -D warnings` exits 0 and `cargo fmt -p signal -- --check` exits 0, both pasted. (Implementer 2026-10-08: clippy exits 0 from a clean rebuild; slice files rustfmt-clean individually; crate-wide fmt check stays red on out-of-scope files — see Verification. NOT ticked: the pasted bar needs the crate-wide fmt exit 0, which needs the other lanes' files to land first.)
+- [x] **AC4** — static gates clean. Pass bar: `cargo clippy -p signal --all-targets -- -D warnings` exits 0 and `cargo fmt -p signal -- --check` exits 0, both pasted. (Closed 2026-10-08: clippy exit 0; crate-wide fmt check unblocked to exit 0 by `c59bc80a`, TKT-207a's rustfmt-only fix on `apps/signal/tests/rtc_interim_deny.rs` — see Verification.)
 - [x] **AC5** — retry exhaustion terminates with no half-open session. Pass bar: `cargo test -p signal --test rtc_dh_retry -- --nocapture` exits 0 and its output shows the pinned retry budget exhausted then the session torn down with zero half-open state (asserted, not inferred). (Evidence: implementer run 2026-10-08, 3 passed — see Verification.)
 
 ## Verification
@@ -81,14 +81,21 @@ The Amendment 1 channel pin exists because the security argument assumes DH mate
 
 _(closer fills close evidence here — commands and outputs pasted here and in `## Audit`)_
 
+### QA-gate evidence (backend-testing + backend-qa, 2026-10-08 close)
+
+- Slice suites: `cargo test -p signal` on the four `rtc_dh_*` files → **14/14 passed, exit 0** (transport 3, resync 3, ticket 5, retry 3).
+- Full-crate `cargo test -p signal` → 48 passed / 2 failed; the 2 failures are the pre-existing FOREIGN tests `auth::service::tests::{registration_login_round_trip_through_rpc_issues_assertion, replayed_finish_rejected_generically}` panicking in `apps/signal/src/auth/service.rs` (another lane's uncommitted `service.rs`/`token.rs`); NO slice file in any failure path. Red attributed to the foreign auth lane WIP, not TKT-248c.
+- AC4 static evidence: `cargo clippy -p signal --all-targets -- -D warnings` → **exit 0**; `cargo fmt -p signal -- --check` → **exit 0** crate-wide, unblocked by `c59bc80a` (TKT-207a, rustfmt-only on `apps/signal/tests/rtc_interim_deny.rs`); slice files rustfmt-clean.
+- Doc-integrity gate (devops-qa): `node scripts/gate-doc-integrity.mjs` → **exit 1**, TOTALS REGRESSION=2 HISTORICAL-DISCLOSED=233 PLACEHOLDER=1 UNDATED=0; both REGRESSIONs are the pre-existing baseline (`TKT-141:162` D2, `README:171` L2/C13 TKT-106k); ZERO findings name TKT-248c/248/ADR-033 → GREEN-for-close.
+
 ## Audit
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| pending | backend-testing | QA gate: `cargo test -p signal` | pending |
-| pending | backend-qa | Static gate: clippy + fmt clean | pending |
-| pending | devops-qa | Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs` | pending |
-| pending | backend-lead | Close verdict + commits | pending — verify AC1–AC5 ticked, QA + doc integrity cited, Status to done |
+| 2026-10-08 | backend-testing | QA gate: `cargo test -p signal` | PASS — slice 14/14, full-crate red only on foreign auth::service tests (attributed, not 248c) |
+| 2026-10-08 | backend-qa | Static gate: clippy + fmt clean | PASS — clippy exit 0, crate-wide fmt exit 0 (unblocked by c59bc80a) |
+| 2026-10-08 | devops-qa | Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs` | GREEN — exit 1, both REGRESSIONs pre-existing baseline, zero 248c findings |
+| 2026-10-08 | backend-lead | Close verdict + commits | CLOSED — AC1–AC5 ticked; gates green cited; commits 0a8fb90 (code), 39fd143 + 75fb95af (evidence), c59bc80a (TKT-207a fmt unblock); Status flipped to done |
 | 2026-10-08 | backend-dev | Implementer suites (AC1, AC2, AC3, AC5) | green 14 of 14, exit 0 — see Verification |
 | 2026-10-08 | backend-dev | Implementer static probe (AC4 partial) | clippy exit 0 from clean rebuild; rustfmt clean on six slice files; crate-wide fmt check red on out-of-scope files only — see Verification |
 | 2026-10-08 | backend-dev | Implementer doc-integrity probe (pre-commit, not the final gate) | exit 1 with REGRESSION equal to 2, both pre-existing baseline; zero TKT-248c findings — see Verification |
