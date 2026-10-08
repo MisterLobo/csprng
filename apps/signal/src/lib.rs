@@ -27,6 +27,8 @@ pub mod auth;
 
 pub mod controllers;
 
+pub mod dh_transport;
+
 pub mod initializers;
 
 pub mod services;
