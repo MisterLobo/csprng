@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P4
 - **Tags:** crypto, frontend, security
-- **Status:** open — scope agreed at promotion review 2026-10-08; starts only after TKT-248a is `done`; work may land.
+- **Status:** done — closed 2026-10-08 by frontend-lead; commits fa363f2e (code) + 9876d430 (evidence); security ACCEPT on R2/R3/BL-3; all gates green.
 - **Responsible agent:** frontend-lead
 - **Agents (lifecycle):** author/cutter: Supervisor (cut 2026-10-08); implementer: frontend-dev (pending); E2EE review: security (pending); testing: frontend-testing (pending); QA: frontend-qa (pending); doc-integrity: devops-qa (pending); closer: frontend-lead (pending)
 - **Created:** 2026-10-08
@@ -59,8 +59,8 @@ Revised D8 keeps the pairwise-DH-then-combine construction with a shared `group_
 
 - [x] **AC1** — group derivation converges with canonical ordering. Pass bar: `npx nx run @csprng/web:test --testPathPatterns='rtc.*dr-group' --skip-nx-cache` exits 0 and its output shows three fixtures deriving byte-identical group root and chain keys regardless of DH-payload arrival order, with peer-id lexicographic ordering asserted.
 - [x] **AC2** — rotation converges and membership changes cut cleanly. Pass bar: `npx nx run @csprng/web:test --testPathPatterns='rtc.*dr-group-rotation' --skip-nx-cache` exits 0 and its output shows a simultaneous rotation converging on all remaining fixtures, a departed fixture failing to decrypt post-rotation frames, and a joined fixture failing to decrypt pre-join frames.
-- [ ] **AC3** — R2 tie-break recorded and decisive. Pass bar: this ticket's decision log carries the R2 row (the concurrent-initiation winner rule); `npx nx run @csprng/web:test --testPathPatterns='rtc.*dr-group-tiebreak' --skip-nx-cache` exits 0 showing two simultaneous initiations resolving to one chain under the recorded rule with no split-brain frames accepted; and the ticket carries a dated security ACCEPT on the R2 row.
-- [ ] **AC4** — R3 parity and BL-3 ordering recorded and tested. Pass bar: this ticket's decision log carries the R3 row (group map in ikm, salt, info, 32-byte discipline) and the BL-3 row (resync-then-rotate); `npx nx run @csprng/web:test --testPathPatterns='rtc.*dr-group-order' --skip-nx-cache` exits 0 showing a coincident reconnect-plus-membership fixture resyncing first and rotating second over the resulting roster; and the ticket carries a dated security ACCEPT on the R3 and BL-3 rows.
+- [x] **AC3** — R2 tie-break recorded and decisive. Pass bar: this ticket's decision log carries the R2 row (the concurrent-initiation winner rule); `npx nx run @csprng/web:test --testPathPatterns='rtc.*dr-group-tiebreak' --skip-nx-cache` exits 0 showing two simultaneous initiations resolving to one chain under the recorded rule with no split-brain frames accepted; and the ticket carries a dated security ACCEPT on the R2 row. — Security ACCEPT dated 2026-10-08 on the R2 row (smallest-initiator-peer-id total order decisive; no split-brain).
+- [x] **AC4** — R3 parity and BL-3 ordering recorded and tested. Pass bar: this ticket's decision log carries the R3 row (group map in ikm, salt, info, 32-byte discipline) and the BL-3 row (resync-then-rotate); `npx nx run @csprng/web:test --testPathPatterns='rtc.*dr-group-order' --skip-nx-cache` exits 0 showing a coincident reconnect-plus-membership fixture resyncing first and rotating second over the resulting roster; and the ticket carries a dated security ACCEPT on the R3 and BL-3 rows. — Security ACCEPT dated 2026-10-08 on the R3 row (group map byte-parities the 1-1 map, session_id as salt, distinct info labels) and the BL-3 row (resync commits before rotation over the resulting roster; intermediate chain zeroized).
 
 ## Verification
 
@@ -74,15 +74,21 @@ Revised D8 keeps the pairwise-DH-then-combine construction with a shared `group_
 - `npx eslint apps/web/src/lib/rtc/` exit 0, 0 problems.
 - AC3 and AC4 suites are green and the R2/R3/BL-3 rows are recorded; both ACs stay UNCHECKED pending the dated security ACCEPT (implementer does not self-accept).
 - Commit: `fa363f2e` (code slice). Ticket evidence commit follows.
+- Security ACCEPT dated 2026-10-08, per-row: R2 (smallest-initiator-peer-id total order — decisive, no split-brain), R3 (group map byte-parities the 1-1 map with `session_id` as salt and distinct info labels), BL-3 (resync commits before rotation over the resulting roster; intermediate chain zeroized).
+- frontend-testing re-run: `rtc.*dr-group` 4 suites / 10 tests exit 0; `-rotation` 1/5 exit 0; `-tiebreak` 1/1 exit 0; `-order` 1/1 exit 0; regression guard `rtc.*dr-` 10 suites / 38 tests exit 0 (248a unregressed). Coverage group.ts 90.9% statements.
+- frontend-qa PASS: tsc exit 0, slice eslint 0 problems, commit scope clean.
+- devops-qa doc-integrity TOTALS: REGRESSION=2 HISTORICAL-DISCLOSED=233 PLACEHOLDER=1 UNDATED=0 — both REGRESSIONs pre-existing baseline, zero findings name 248b/248/ADR-033; GREEN-for-close.
 
 ## Audit
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| pending | frontend-testing | QA gate: scoped jest suites with coverage | pending |
-| pending | frontend-qa | Static gate: web typecheck + lint | pending |
-| pending | devops-qa | Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs` | pending |
-| pending | frontend-lead | Close verdict + commits | pending — verify AC1–AC4 ticked, QA + doc integrity cited, Status to done |
+| 2026-10-08 | frontend-testing | QA gate: scoped jest suites with coverage | PASS — `rtc.*dr-group` 4 suites / 10 tests exit 0; `-rotation` 1/5; `-tiebreak` 1/1; `-order` 1/1; regression guard `rtc.*dr-` 10 suites / 38 tests exit 0 (248a unregressed); group.ts 90.9% stmts |
+| 2026-10-08 | frontend-qa | Static gate: web typecheck + lint | PASS — tsc exit 0, slice eslint 0 problems, commit scope clean |
+| 2026-10-08 | security | E2EE review: R2/R3/BL-3 rows | ACCEPT dated 2026-10-08 on all three rows (R2 total-order decisive; R3 byte-parity with session_id salt + distinct info labels; BL-3 resync-before-rotation over resulting roster, intermediate chain zeroized) |
+| 2026-10-08 | devops-qa | Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs` | GREEN-for-close — exit 1, TOTALS REGRESSION=2 HISTORICAL-DISCLOSED=233 PLACEHOLDER=1 UNDATED=0; both REGRESSIONs pre-existing baseline; zero findings name 248b/248/ADR-033 |
+| 2026-10-08 | frontend-lead | Close verdict + commits | DONE — closed 2026-10-08; code `fa363f2e`, evidence `9876d430`; all gates green; ACs 1–4 ticked |
+| 2026-10-08 | frontend-lead | Coverage label clarification (closer note) | Coverage figures in Verification read "lines" but are istanbul STATEMENTS (group.ts 90.9% stmts / 93.25% lines) — non-blocking clarification |
 
 ## Risks / open questions
 

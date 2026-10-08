@@ -40,7 +40,7 @@ ADR-033 Amendment 1 was accepted 2026-10-08 after dual ACCEPT re-reviews closed 
 | Child | Scope | Depends | Status | Landing commit |
 | ----- | ----- | ------- | ------ | -------------- |
 | [TKT-248a](TKT-248a-client-one-to-one-chain.md) | Client 1-1 DR chain | ADR-033 accepted | done | a53ebb7 |
-| [TKT-248b](TKT-248b-small-group-chain.md) | Small-group DR chain | TKT-248a | draft | pending |
+| [TKT-248b](TKT-248b-small-group-chain.md) | Small-group DR chain | TKT-248a | done | fa363f2e |
 | [TKT-248c](TKT-248c-signal-dh-transport.md) | Signal DH transport | ADR-033 accepted (pins direct; no 248a start-gate) | done | 0a8fb90 |
 | [TKT-248d](TKT-248d-207-integration-migration.md) | 207 integration and migration (posture-dependent) | TKT-248a, TKT-248b, TKT-248c + user posture ruling | draft (blocked on ruling) | pending |
 
@@ -57,6 +57,7 @@ ADR-033 Amendment 1 was accepted 2026-10-08 after dual ACCEPT re-reviews closed 
 
 TKT-248a done 2026-10-08 (commit a53ebb7) → TKT-248b wave-2 start-gate satisfied; dispatch TKT-248b.
 TKT-248c done 2026-10-08 (commit 0a8fb90) → wave 1 complete (248a + 248c); 248d remains gated on the user posture ruling.
+TKT-248b done 2026-10-08 (commit fa363f2e) → wave 2 complete; only TKT-248d remains (draft, posture-gated).
 
 ## Prerequisites
 
