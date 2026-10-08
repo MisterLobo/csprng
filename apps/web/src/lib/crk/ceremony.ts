@@ -121,7 +121,9 @@ export function bytesToBase64(bytes: Uint8Array): string {
 }
 
 export function base64ToBytes(b64: string): Uint8Array {
-  const clean = b64.replace(/\s+/g, '');
+  // Accept both standard base64 (+/) and URL-safe base64 (-_); normalize to standard.
+  const normalized = b64.replace(/-/g, '+').replace(/_/g, '/');
+  const clean = normalized.replace(/\s+/g, '');
   if (clean.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) {
     throw new Error('crk: invalid key material');
   }
