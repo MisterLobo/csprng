@@ -662,7 +662,9 @@ export function deriveRootKekWrapKek(
   tenantId: string,
   sub: string,
 ): Uint8Array {
-  assertKey32('exportKey', exportKey);
+  if (!(exportKey instanceof Uint8Array) || exportKey.length !== 64) {
+    throw new Error('crk: invalid exportKey');
+  }
   if (!(salt instanceof Uint8Array) || salt.length !== 32) {
     throw new Error('crk: invalid rootKEK_wrap_salt');
   }
