@@ -1,6 +1,6 @@
 # ADR-033: 1-1 media (WebRTC) keys — L1 session key, Insertable Streams frame E2EE, key-blind SFU relay
 
-- **Status:** draft
+- **Status:** reviewed
 - **Tags:** crypto, security, architecture
 - **Date:** 2026-10-06 (revised 2026-10-08 to address security and architecture review findings)
 - **Linked ticket:** `docs/tickets/TKT-224-adr026-l1-gaps-bundle.md` (tracking vehicle for this arc — not an implementation ticket; no implementation is authorised by this draft)
@@ -1112,6 +1112,66 @@ The Consequences section (lines 578-595) still states: "The no-ratchet posture m
 No other new issues found. All crypto constructions are sound, domain-separated, and consistent with the existing CRK hierarchy. The key hierarchy (CRK → session_root_key → root_key → chain_key → epoch_key → media_key) is correct. The symmetric ratchet and DH ratchet are standard constructions. The frame format is appropriate. The reconnection flow is correct. The small-group key sharing is correct. The key zeroization is correct. The epoch counter caching is safe.
 
 **Verdict: ACCEPT**
+
+### Security re-review — Amendment 1 fix revision (shared-secrets-only chain) — 2026-10-08
+
+| Reviewer | Verdict | Basis |
+| -------- | ------- | ----- |
+| security | **ACCEPT** | The BLOCKING divergent-root defect is fixed: CRK is auth-only and the shared 1-1 chain is DH-derived only, so both peers converge; DH-auth is verifiable via session-bound pinned Ed25519 keys; HKDF map, freshness, tables, reconnect, Consequences/D1/D9 LOWs all verify as claimed. Three LOW follow-ups + accepted residuals; no new HIGH/MEDIUM/BLOCKING. |
+
+#### Fix verification (claim → evidence)
+
+| Author claim | Status | Evidence |
+| ------------ | ------ | -------- |
+| Hierarchy CRK-auth-only, DH-only chain | Confirmed | ADR-033:323-328, :350, :274, :288, :311-312 |
+| Pinned HKDF arg map (32B, salts, infos, ratchet salt=old root) | Confirmed (`verify` honestly flagged) | ADR-033:339, :342-347, :378, :350 |
+| Establishment: CRK-derived Ed25519 seed, sign_pub in first payload, TOFU pin per (session_id, sender_peer_id) | Confirmed (`verify` on seed) | ADR-033:356, :358-362, :363 |
+| Freshness (pinned-key verify, 5-min, nonce cache window+LRU) | Confirmed (`verify` on LRU cap) | ADR-033:366, :391-392 |
+| Auth algorithm + DH-ratchet via ticket channel + channel pin | Confirmed (`verify` on algorithm, M, channel pin) | ADR-033:368, :390-398, :400-401, :404, :406 |
+| Reconnect shared-secrets-only; durability CRK-auth-root | Confirmed (R1 ambiguity noted) | ADR-033:450-464, :434-437, :439, :444-445 |
+| Small-group kept shared-secrets-only | Confirmed unchanged-in-derivation | ADR-033:470-480, :482, :484 |
+| Tables CRK-authenticated; auth-only corrections | Confirmed | ADR-033:535, :539-541, :274, :288, :311-312 |
+| LOWs: Consequences KID; Deferred D1 re-scope; D9 signing key + nonce eviction, session_root_key removed | Confirmed | ADR-033:577-591 (:581-584, :589-591), :604, :492-510 (:492, :504-509) |
+| `verify` items honestly flagged (HKDF-32B, LRU, N, M) | Confirmed | ADR-033:339, :356, :366, :375, :400, :404, :414, :420, :506, :556-557 |
+
+#### Convergence trace (Alice/Bob)
+
+Establishment: same `shared_secret_0` (X25519) + same `session_id` → same `root_key_0`/`chain_key`, no per-person input. DH ratchet: shared `old root_key` + same `new_shared_secret` → same `root_key_new` (salt=old root_key) + `chain_key_new`. Reconnect: common `new_shared_secret` → same fresh `root_key` (salt=session_id), epoch/counter 0, resync signal.
+
+#### Residuals and new findings (all LOW, non-blocking)
+
+- TOFU residual (accepted, LOW): first-exchange active signaling MITM pre-pin can substitute `sign_pub`+`dh_pub` for the session lifetime; requires defeating the ticket-validated channel. No OOB fingerprint in draft. Future: OOB `sign_pub` confirmation and/or signed root-key confirmation hash.
+- R1 (LOW): reconnect "(or rotate)" vs pin-reject — pin deterministic re-derivation only; rotation needs a new `session_id`.
+- R2 (LOW): concurrent DH-ratchet initiation has no tie-break — pin winner/ordering rule (`verify`).
+- R3 (LOW): group HKDF map informal vs pinned 1-1 map — future parity pin (`verify`).
+- Residual (LOW): no key-confirmation for `session_id` agreement — mismatch is DoS, not compromise; future signed fingerprint (`verify`).
+
+**Verdict: ACCEPT**
+
+### Architecture re-review — Amendment 1 fresh-review fixes — 2026-10-08 (post-revision)
+
+| Reviewer | Verdict | Basis |
+| -------- | ------- | ----- |
+| architect | **ACCEPT** | All claimed fixes from the 2026-10-08 fresh review (MEDIUM N1 boundary reconciliation, MEDIUM N2 dedupe, LOWs Consequences/Deferred-D1/D9/DH-channel, backend BL-2 AAD wire pin, BL-3 ordering) verified present at the cited lines and structurally coherent from the architecture lens. No new blocking or medium issues. Crypto soundness is security's lane; implementability per backend-lead standing ACCEPT. |
+
+#### Finding-by-finding verification
+
+| Finding | Severity | Status | Evidence |
+| ------- | -------- | ------ | -------- |
+| N1 — Boundary `session_seed` vs Amendment CRK root unreconciled; supersede list silent | MEDIUM | **Resolved** | Reconciliation sentence at `:91` (`session_seed` = L1 session/room-identity root; Amendment 1 `root_key` = distinct DH-derived media-chain root, CRK auth-only); supersede line at `:270` explicitly retains Boundary/D4. Coherent with hierarchy `:323` and pinned HKDF map `:339-350`. |
+| N2 — Duplicate Alternatives + stale outer open-questions | MEDIUM | **Resolved** | Single Amendment-1-scope Alternatives list `:543-552` + consolidated open questions `:554-562` (4 live proposed-not-pinned + 3 PINNED-for-traceability) + labelled base-scope Alternatives `:564-573`. Tables disjoint; stale outer list removed. |
+| N3–N6 LOWs + BL-2/BL-3 pins | LOW | **Resolved** | Consequences Amendment-frame/no-KID `:582-584`, `:590-591`; Deferred D1 re-scoped `:604`; Revised D9 `:492-510`; DH-pub channel pin `:404`; BL-2 AAD wire pin `:414-420`; BL-3 resync-then-rotate `:484`. |
+| Append-only / status discipline | — | **Held (with count correction)** | Decision log rows byte-identical to parent except the two appended rows; prior review sections spot-checked byte-stable by content. All `verify`-tagged items flagged, not asserted. |
+
+#### New issues check
+
+No new blocking or medium issues. Non-blocking notes: (1) `:91` "does not replace `session_seed`" reads strictly as room-identity scope — future polish could state the media-source replacement explicitly; (2) decision-log claim corrected (two rows added in `d5a11607`, discipline itself held); (3) L1-legs diagram (`:281-288`) could gain a `session_seed` room-identity footnote — optional.
+
+**Verdict: ACCEPT**
+
+### Review-loop synthesis — fix revision accepted — 2026-10-08 (Supervisor)
+
+Two lanes (`security`, `architect`) re-reviewed the fix revision (`d5a11607`) research-only against the 2026-10-08 fresh findings. Overall loop verdict: **ACCEPT** (2 of 2 required reviewers; no BLOCKING/HIGH/MEDIUM open; LOW follow-ups R1–R3 + accepted residuals carried as future work, not re-review blocks). Backend-lead ACCEPT (implementability) stands — the frame format is unchanged. `Status` promoted `draft` → `reviewed` on these dated verdicts. `accepted` remains user-only: prompting the user for final acceptance is the next and only remaining gate; no implementation is authorised by this or any draft state (TKT-224 design-only vehicle).
 
 ## Decision log (append-only)
 
