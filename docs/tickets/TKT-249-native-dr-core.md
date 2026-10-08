@@ -1,0 +1,90 @@
+# Ticket: Native Rust Double-Ratchet core in crates/ + host harness + interop vectors
+
+- **Type:** feature
+- **Priority:** P4
+- **Tags:** crypto, backend, architecture
+- **Status:** draft — cut 2026-10-08 (scope agreed in session); ready to promote to `open` on review.
+- **Responsible agent:** backend-lead
+- **Agents (lifecycle):** author/cutter: Supervisor (cut 2026-10-08); implementer: backend-dev (pending); testing: backend-testing (pending); QA: backend-qa (pending); doc-integrity: devops-qa (pending); closer: backend-lead (pending)
+- **Created:** 2026-10-08
+- **Linked sessions:** `docs/sessions/2026-10-08.md`
+- **Depends:** `docs/adr/ADR-033-one-to-one-media-keys.md` (`accepted` 2026-10-08 — the spec); [TKT-248a](TKT-248a-client-one-to-one-chain.md) + [TKT-248b](TKT-248b-small-group-chain.md) (`done` — the TS reference implementation the Rust DR must match byte-exact); TKT-125e (`done` — CRK unwrap, if the native establishment path needs it)
+
+## Goal
+
+A portable native Rust Double-Ratchet library in `crates/dr` (depending on `crates/crypto`), plus a host test harness and a cross-implementation vector suite proving the Rust DR and the TS DR derive identical keys — the shared core that Tauri (desktop) and Flutter+FRB (mobile) will import.
+
+## Background / context
+
+The web DR ([TKT-248a](TKT-248a-client-one-to-one-chain.md), [TKT-248b](TKT-248b-small-group-chain.md)) is TypeScript + WASM primitives, with the primitives hosted in `apps/parser`'s `crypto` feature. For portability — the crate's stated purpose, and the path to mobile/desktop via Tauri and Flutter+FRB — the DR must be a native Rust library, not TS. The repo has an apps/libs split opportunity: `apps/` for applications, `crates/` for reusable libraries. Today the crypto primitives live in `apps/parser` (an app crate, and a cdylib for WASM), which is the wrong home for a portable library and would force `crates/dr` into a lib-depends-on-app-crate dependency. This ticket creates the clean foundation: extract the primitives to `crates/crypto`, add the DR to `crates/dr`, and prove byte-equivalence with the TS reference.
+
+## Scope
+
+- In scope:
+  - Create `crates/crypto`: extract the crypto primitives from `apps/parser`'s `crypto` feature (`ring` / `x25519-dalek` / `ed25519-dalek` / AES-256-GCM). Add a `wasm` feature gating the `#[wasm_bindgen]` exports (web). Native-capable.
+  - Create `crates/dr`: the native Rust DR session (stateful), depends on `crates/crypto`, native-only (`#[cfg(not(target_arch = "wasm32"))]`).
+  - Update the web WASM build: `wasm-pack` builds `crates/crypto`; `next.config.js` alias and `wasm-crypto.ts` updated to the new pkg path.
+  - `apps/parser`: revert to parser-only (remove the `crypto` feature; keep a thin re-export only if needed for transition).
+  - Host Rust test harness (`cargo test -p dr`) for the DR: establishment convergence, symmetric ratchet advance, DH rotation, frame seal/open, replay/grace, zeroization.
+  - Cross-implementation vector suite: the Rust DR reproduces `apps/web/src/lib/rtc/fixtures/dr-kdf-vectors.json` byte-exact.
+  - Zeroization: `zeroize::Zeroizing` / `ZeroizeOnDrop` for all key material; session `Drop` zeroizes.
+  - Workspace `members` += `crates/crypto`, `crates/dr`.
+- Out of scope / non-goals:
+  - Tauri desktop client (follow-up ticket).
+  - Flutter+FRB mobile client (follow-up ticket).
+  - Web/TS DR changes (done in TKT-248a/b).
+  - SFrame migration (ADR-033 D6 deferred).
+  - The full media/signaling stack.
+  - ARM cross-compilation verification (a Flutter-ticket concern; noted as a risk).
+
+## Plan
+
+1. Record the crates/ structure decision (crates/crypto + crates/dr vs keeping primitives in apps/parser).
+2. Extract `crates/crypto` from `apps/parser`'s `crypto` feature; add a `wasm` feature for `#[wasm_bindgen]`; gate those exports so native builds compile.
+3. Update the web WASM build: `wasm-pack build crates/crypto --target web ...`; update `next.config.js` alias and `wasm-crypto.ts`.
+4. `apps/parser` reverts to parser-only.
+5. Implement `crates/dr` `DrSession` per ADR-033 Revised D1/D2/D7/D8/D9 (establishment, symmetric ratchet, DH ratchet, frame transform, replay/grace, zeroization).
+6. Host test harness: `cargo test -p dr` (convergence, ratchet, rotation, frame, zeroization).
+7. Cross-implementation vector suite: Rust DR reproduces the committed TS fixture byte-exact.
+8. QA gate (owners: backend-testing + backend-qa): `cargo test -p dr`, `cargo clippy -p dr --all-targets -- -D warnings`, `cargo fmt -p dr -- --check`; record in `## Audit`.
+9. Lead close-out (owner: backend-lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit` and flip `Status` in the same commit.
+
+## Decision log (reasoning required)
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-10-08 | Put the DR library in `crates/`, not `apps/` | The repo has an apps/libs split opportunity: `apps/` for applications, `crates/` for reusable libraries. The DR is a library consumed by Tauri/Flutter/web, not an app. `apps/` for it would mix concerns and set a precedent that libs live in app crates | Keeping the DR in `apps/parser` (rejected: the parser crate is an app crate and a cdylib for WASM; a lib belongs in `crates/`) |
+| 2026-10-08 | Extract the crypto primitives to `crates/crypto` as part of this ticket | The DR needs the primitives; leaving them in `apps/parser` would force `crates/dr` into a lib-depends-on-app-crate dependency, and `apps/parser` is a cdylib for WASM (wrong dependency direction). Extracting gives a clean `crates/dr` → `crates/crypto` → primitives layering and stops the parser crate being a crypto grab-bag | `crates/dr` depends on `apps/parser`'s crypto feature (rejected: lib-depends-on-app-crate smell, and the WASM cdylib makes the dependency awkward); duplicating the primitives (rejected: two sources of truth for the same crypto) |
+| 2026-10-08 | `crates/dr` is native-only (`#[cfg(not(target_arch = "wasm32"))]`) | The web uses the TS DR; the native DR is for Tauri/Flutter. Compiling it for wasm32 would be dead code and risk wasm-bindgen friction with a stateful session type | A single cross-target DR (rejected: the web path is TS today; a wasm DR is unused and adds boundary complexity for no current consumer) |
+| 2026-10-08 | Zeroization by construction: `Zeroizing`/`ZeroizeOnDrop` for all key material, session `Drop` zeroizes | Rust-grade zeroization is the main security argument for the native DR (the TS `fill(0)` is best-effort against GC/JIT copies). `ZeroizeOnDrop` gives a compiler-fenced, ownership-based wipe with no GC. Runtime assertion of owned-buffer zeroization post-drop is not feasible in safe Rust (the buffer is gone), so the guarantee is by construction + a primitive-level test | Runtime zeroization assertion (rejected: not feasible for an owned buffer after drop); keeping the TS `fill(0)` approach (rejected: that is the weaker guarantee we are moving away from) |
+| 2026-10-08 | Interop via the committed TS fixture: the Rust DR reproduces `dr-kdf-vectors.json` byte-exact | Native (Tauri/Flutter) and web (TS) clients in the same session must derive identical keys. The committed fixture is the shared contract; the Rust DR must match it byte-exact, with a cross-implementation harness kept green | A separate Rust-only vector set (rejected: two vector sets can drift; the committed TS fixture is the interop contract) |
+| 2026-10-08 | Priority P4 | Same band as the TKT-248 family: accepted-but-unenforced crypto, no live exposure, no data at risk. The native core is not yet deployed; it enables a future product. Priority orders selection only and never overrides ACs or gates | P3 enabling-work (rejected: nothing is currently blocked on it — the web is done; it is forward-looking crypto with no live exposure, matching P4) |
+
+## Acceptance criteria
+
+- [ ] **AC1** — `crates/dr` native build compiles. Pass bar: `cargo build -p dr` exits 0.
+- [ ] **AC2** — DR behavior is correct. Pass bar: `cargo test -p dr` exits 0 (establishment convergence, symmetric ratchet advance, DH rotation, frame seal/open, replay/grace).
+- [ ] **AC3** — Interop with the TS reference. Pass bar: the cross-implementation vector suite exits 0, showing the Rust DR reproduces `apps/web/src/lib/rtc/fixtures/dr-kdf-vectors.json` byte-exact.
+- [ ] **AC4** — Web WASM build unbroken. Pass bar: `cargo build -p crypto --features wasm --target wasm32-unknown-unknown` exits 0, and `apps/parser` builds parser-only (`cargo build -p parser` exits 0).
+- [ ] **AC5** — Zeroization works. Pass bar: `cargo test -p dr zeroize` exits 0 (a Rust test asserts the `zeroize` primitive wipes a buffer; the DR holds key material in `Zeroizing`/`ZeroizeOnDrop` by construction).
+
+## Verification
+
+_(filled at close — commands and outputs pasted here and in `## Audit`)_
+
+## Audit
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| pending | backend-testing | QA gate: `cargo test -p dr` | pending |
+| pending | backend-qa | Static gate: `cargo clippy -p dr --all-targets -- -D warnings` + `cargo fmt -p dr -- --check` | pending |
+| pending | devops-qa | Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs` | pending |
+| pending | backend-lead | Close verdict + commits | pending — verify AC1–AC5 ticked, QA + doc integrity cited, Status to done |
+
+## Risks / open questions
+
+- **Web build breakage.** Extracting `crates/crypto` moves the wasm-pack output; `next.config.js`, `wasm-crypto.ts`, and the jest config must be updated in lockstep or the web crypto breaks. The web jest suites must be re-run to confirm (coordination with the web lane).
+- **wasm-bindgen gating.** The `#[wasm_bindgen]` exports must be gated to wasm32 (or the `wasm` feature) so native builds (Tauri/Flutter) compile. Verify early.
+- **ARM builds (Flutter follow-up).** aarch64 is well-supported by `ring`; armv7 is less mature. Cross-compile verification is a Flutter-ticket concern, noted here so it is not forgotten.
+- **Two DR codebases to keep in sync.** The Rust DR and TS DR must stay byte-equivalent; the interop harness is the guard. A pin change (N, M, wire format) touches both.
+- **crate naming.** `crypto` and `dr` are short; confirm they do not collide with existing names or conventions.
