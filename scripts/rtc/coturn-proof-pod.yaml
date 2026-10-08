@@ -1,0 +1,42 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: csprng-turn-proof
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coturn-config
+  namespace: csprng-turn-proof
+data:
+  turnserver.conf: |
+    listening-port=3479
+    listening-ip=0.0.0.0
+    use-auth-secret
+    static-auth-secret=test-static-auth-secret-0001
+    realm=localhost
+    total-quota=10
+    max-bps=1000000
+    no-tls
+    no-dtls
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: coturn-proof
+  namespace: csprng-turn-proof
+spec:
+  containers:
+    - name: coturn
+      image: coturn/coturn:4.18.0-r0@sha256:bbefd3e1fdfdc0d58770fe01b581fd8b00d9f3a5580d00acb77cf719a6bc78e3
+      command: ['turnserver', '-c', '/etc/turnserver.conf', '-v']
+      ports:
+        - containerPort: 3479
+      volumeMounts:
+        - name: config
+          mountPath: /etc/turnserver.conf
+          subPath: turnserver.conf
+  volumes:
+    - name: config
+      configMap:
+        name: coturn-config
