@@ -3,12 +3,13 @@
 - **Type:** feature
 - **Priority:** P4
 - **Tags:** crypto, backend, architecture
-- **Status:** draft — cut 2026-10-08; depends on [TKT-249](TKT-249-native-dr-core.md) (`crates/dr`).
+- **Status:** draft — cut 2026-10-08; depends on [TKT-249a](TKT-249a-native-dr-core.md) (`crates/dr`).
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** author/cutter: Supervisor (cut 2026-10-08); implementer: backend-dev (pending, Rust/FRB); implementer: frontend-dev (pending, Flutter/Dart); testing: backend-testing (pending); QA: backend-qa (pending); doc-integrity: devops-qa (pending); closer: backend-lead (pending)
 - **Created:** 2026-10-08
 - **Linked sessions:** `docs/sessions/2026-10-08.md`
-- **Depends:** [TKT-249](TKT-249-native-dr-core.md) (`crates/dr` — the native DR core; this ticket consumes it); [TKT-248a](TKT-248a-client-one-to-one-chain.md) + [TKT-248b](TKT-248b-small-group-chain.md) (`done` — the web/TS reference the mobile client must interop with)
+- **Parent:** [TKT-249](TKT-249-native-dr-clients.md)
+- **Depends:** [TKT-249a](TKT-249a-native-dr-core.md) (`crates/dr` — the native DR core; this ticket consumes it); [TKT-248a](TKT-248a-client-one-to-one-chain.md) + [TKT-248b](TKT-248b-small-group-chain.md) (`done` — the web/TS reference the mobile client must interop with)
 
 ## Goal
 
@@ -16,7 +17,7 @@ A Flutter mobile client that imports `crates/dr` via flutter_rust_bridge, exposi
 
 ## Background / context
 
-[TKT-249](TKT-249-native-dr-core.md) creates the native Rust DR core in `crates/dr`. This ticket builds the mobile client on top of it. flutter_rust_bridge (FRB) generates Dart bindings over the Rust DR: the stateful `DrSession` is an `#[frb(opaque)]` type Dart holds by handle, and its `Drop` finalizer zeroizes. The mobile client must derive identical keys and produce identical frames to the web client (same DR, same wire format), so the two interoperate in one session. ARM build verification is in scope (the crate's portability purpose is the reason this client exists).
+[TKT-249a](TKT-249a-native-dr-core.md) creates the native Rust DR core in `crates/dr`. This ticket builds the mobile client on top of it. flutter_rust_bridge (FRB) generates Dart bindings over the Rust DR: the stateful `DrSession` is an `#[frb(opaque)]` type Dart holds by handle, and its `Drop` finalizer zeroizes. The mobile client must derive identical keys and produce identical frames to the web client (same DR, same wire format), so the two interoperate in one session. ARM build verification is in scope (the crate's portability purpose is the reason this client exists).
 
 ## Scope
 
@@ -25,11 +26,11 @@ A Flutter mobile client that imports `crates/dr` via flutter_rust_bridge, exposi
   - The Rust side imports `crates/dr` (and `crates/crypto`); expose the DR via `#[frb]` bindings (opaque `DrSession`).
   - FRB codegen produces the Dart bindings.
   - ARM cross-compilation verification: `aarch64-linux-android`, `aarch64-apple-ios`, and `armv7-unknown-linux-gnueabihf` build.
-  - Mobile ↔ web interop: the mobile DR reproduces the committed TS fixture byte-exact (via the [TKT-249](TKT-249-native-dr-core.md) vector suite).
+  - Mobile ↔ web interop: the mobile DR reproduces the committed TS fixture byte-exact (via the [TKT-249a](TKT-249a-native-dr-core.md) vector suite).
 - Out of scope / non-goals:
   - The full media/signaling stack (WebRTC, SFU, signaling) — product integration is a later ticket.
-  - The DR core itself ([TKT-249](TKT-249-native-dr-core.md)).
-  - Desktop ([TKT-250](TKT-250-tauri-desktop-client.md)).
+  - The DR core itself ([TKT-249a](TKT-249a-native-dr-core.md)).
+  - Desktop ([TKT-249b](TKT-249b-tauri-desktop-client.md)).
   - SFrame migration (ADR-033 D6 deferred).
 
 ## Plan
@@ -38,7 +39,7 @@ A Flutter mobile client that imports `crates/dr` via flutter_rust_bridge, exposi
 2. Import `crates/dr`; wire the `#[frb]` bindings over the DR (opaque `DrSession`).
 3. Run FRB codegen; confirm the Dart bindings compile.
 4. ARM cross-compilation verification (aarch64 + armv7).
-5. Interop verification: run the [TKT-249](TKT-249-native-dr-core.md) vector suite against the mobile DR.
+5. Interop verification: run the [TKT-249a](TKT-249a-native-dr-core.md) vector suite against the mobile DR.
 6. QA gate (owners: backend-testing + backend-qa): `cargo build` (Rust side), FRB codegen, clippy + fmt; record in `## Audit`.
 7. Lead close-out (owner: backend-lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit` and flip `Status` in the same commit.
 
@@ -55,7 +56,7 @@ A Flutter mobile client that imports `crates/dr` via flutter_rust_bridge, exposi
 - [ ] **AC1** — The Flutter app builds with the DR wired in. Pass bar: FRB codegen succeeds and `cargo build` (Rust side) exits 0.
 - [ ] **AC2** — The DR works through the FRB binding layer. Pass bar: a test (Rust or Dart) exits 0, covering establish, advance epoch, DH rotation, and frame seal/open via the bindings.
 - [ ] **AC3** — ARM cross-compilation. Pass bar: `cargo build --target aarch64-linux-android` exits 0, and `cargo build --target armv7-unknown-linux-gnueabihf` exits 0.
-- [ ] **AC4** — Mobile ↔ web interop. Pass bar: the cross-implementation vector suite (from [TKT-249](TKT-249-native-dr-core.md)) exits 0 against the mobile DR, showing it reproduces `apps/web/src/lib/rtc/fixtures/dr-kdf-vectors.json` byte-exact.
+- [ ] **AC4** — Mobile ↔ web interop. Pass bar: the cross-implementation vector suite (from [TKT-249a](TKT-249a-native-dr-core.md)) exits 0 against the mobile DR, showing it reproduces `apps/web/src/lib/rtc/fixtures/dr-kdf-vectors.json` byte-exact.
 
 ## Verification
 
@@ -75,4 +76,4 @@ _(filled at close — commands and outputs pasted here and in `## Audit`)_
 - **armv7 ring support.** `ring`'s armv7 support is less mature than aarch64. AC3 gates on it; if a specific operation (AES-GCM/HKDF) misbehaves on armv7, that is a real portability finding to resolve, not waive.
 - **FRB codegen in the build.** The generated Dart/Rust glue must be produced and kept in sync; the codegen step is part of the build.
 - **Mobile toolchain.** Flutter + Android SDK + Xcode are heavier than the web toolchain; the first build is the slow part.
-- **Interop depends on [TKT-249](TKT-249-native-dr-core.md).** The vector suite and the `crates/dr` API must be stable before AC4 is runnable.
+- **Interop depends on [TKT-249a](TKT-249a-native-dr-core.md).** The vector suite and the `crates/dr` API must be stable before AC4 is runnable.

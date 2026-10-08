@@ -8,6 +8,7 @@
 - **Agents (lifecycle):** author/cutter: Supervisor (cut 2026-10-08); implementer: backend-dev (pending); testing: backend-testing (pending); QA: backend-qa (pending); doc-integrity: devops-qa (pending); closer: backend-lead (pending)
 - **Created:** 2026-10-08
 - **Linked sessions:** `docs/sessions/2026-10-08.md`
+- **Parent:** [TKT-249](TKT-249-native-dr-clients.md)
 - **Depends:** `docs/adr/ADR-033-one-to-one-media-keys.md` (`accepted` 2026-10-08 — the spec); [TKT-248a](TKT-248a-client-one-to-one-chain.md) + [TKT-248b](TKT-248b-small-group-chain.md) (`done` — the TS reference implementation the Rust DR must match byte-exact); TKT-125e (`done` — CRK unwrap, if the native establishment path needs it)
 
 ## Goal
