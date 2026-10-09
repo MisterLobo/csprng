@@ -86,6 +86,15 @@ spec:
             - name: pgtest-role-init
               mountPath: /docker-entrypoint-initdb.d/10-venue-role.sql
               subPath: role-init.sql
+            # Extension install L1 (TKT-251, same mechanism as the role mount
+            # above and percona's 20-extensions.sql): AGE ships in the image
+            # but nothing created it in `csprngtest`. Runs after
+            # 10-venue-role.sql (alphabetical), fires only on empty PGDATA.
+            # Restart = full reset (emptyDir) = reinstall.
+            - name: pgtest-ext-init
+              mountPath: /docker-entrypoint-initdb.d/20-extensions.sql
+              subPath: ext-init.sql
+              readOnly: true
           # pg_isready, not a TCP probe: the port accepts connections before
           # postgres is ready to serve them, and a premature "ready" lets a
           # suite connect to a database still running initdb.
@@ -116,6 +125,9 @@ spec:
         - name: pgtest-role-init
           configMap:
             name: pgtest-role-init
+        - name: pgtest-ext-init
+          configMap:
+            name: pgtest-ext-init
 ---
 # ClusterIP Service — stable in-cluster DNS for anything running inside the
 # cluster: postgres.csprng.svc.cluster.local for the durable instance,

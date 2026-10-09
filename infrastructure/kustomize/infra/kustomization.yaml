@@ -49,6 +49,14 @@ configMapGenerator:
   - name: postgres-ext-init
     files:
       - percona/ext-init.sql
+  # Ephemeral-venue extension install (TKT-251) — same mechanism as
+  # postgres-ext-init above, separate venue DB. Installs Apache AGE in
+  # `csprngtest` so a fresh pgtest pod self-qualifies for the graph-isolation
+  # negative. No L2 re-assert: the venue is emptyDir, so recycle IS the
+  # re-assert (restart = full reset = reinstall).
+  - name: pgtest-ext-init
+    files:
+      - pgtest/ext-init.sql
 
 # TKT-040: `labels` with includeSelectors:false (NOT commonLabels) — the
 # environment marker stays on pods/services for consistency but is kept OUT
