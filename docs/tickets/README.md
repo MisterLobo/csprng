@@ -371,3 +371,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-249b](TKT-249b-tauri-desktop-client.md)                  | Tauri desktop client over the native DR core                                 | feature  | crypto, backend, architecture     | draft       | P4 |
 | [TKT-249c](TKT-249c-flutter-frb-mobile-client.md)            | Flutter + FRB mobile client over the native DR core                          | feature  | crypto, backend, architecture     | draft       | P4 |
 | [TKT-250](TKT-250-db-backups-pitr.md)                        | DB backups and point-in-time recovery (pgBackRest + WAL archiving)           | feature  | devops, database, security        | draft       | P2 |
+| [TKT-251](TKT-251-pgtest-age-image.md)                     | pgtest-with-AGE image for the P4 cross-tenant negative                       | feature  | devops, database                  | draft       | P5 |
