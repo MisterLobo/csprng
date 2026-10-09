@@ -174,7 +174,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-106j](TKT-106j-semantic-retrieval-grpc-server.md)   | Go/core SemanticRetrieval gRPC server (pgvector ANN)                           | feature  | backend, database, security      | done       | P3 |
 | [TKT-106k](TKT-106k-graph-schema-apache-age.md)          | Apache AGE graph schema for relation enrichment                              | feature  | backend, database, security      | done        | P3 |
 | [TKT-106l](TKT-106l-vllm-embedding-service.md)           | vLLM embedding service (P runtime)                                           | feature  | backend, devops                  | open        | P3 |
-| [TKT-106m](TKT-106m-c2-search-wiring.md)                 | C2 discovery ↔ ranked-pipeline wiring (NL search box)                      | feature  | frontend, backend                | draft       | P3 |
+| [TKT-106m](TKT-106m-c2-search-wiring.md)                 | C2 discovery ↔ ranked-pipeline wiring (NL search box)                      | feature  | frontend, backend                | open        | P3 |
 | [TKT-107](TKT-107-auth-flow-browser-tests.md)            | Auth flow browser tests (login + register)                                     | feature  | frontend, testing, security      | open        | — |
 | [TKT-108](TKT-108-serenity-wasm-integration-test.md)     | Serenity opaque WASM client integration test                                   | feature  | frontend, testing, security      | in-progress | — |
 | [TKT-109](TKT-109-how-to-run-tests.md)                   | How to run tests guide (unit, e2e, per-runtime, nx)                            | docs     | docs, dx                         | done        | — |
