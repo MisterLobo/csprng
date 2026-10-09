@@ -447,6 +447,150 @@ func (a *AuthGRPCServer) FetchWrappedKeys(ctx context.Context, req *authv1.Fetch
 	}, nil
 }
 
+// StoreWrappedKeys persists the enrollment ceremony's five opaque L1
+// positions onto the caller's tenant users row (TKT-125k — the writer
+// the parent's risk list records as missing until this slice).
+//
+// The call is authenticated by the TKT-080 bootstrap credential in
+// `authorization: Bearer` metadata, validated on the dedicated path
+// (never ValidateClaims/DeriveTenancy): denylist before crypto, then
+// authz.ValidateBootstrapCredential (purpose tenant-bootstrap,
+// dedicated aud, issuer, expiry, jti), then the Core issuer allowlist
+// checked against the mint's own issuer (Repair R5, like the fetch
+// surface). A Core JWT carries no purpose and denies here; a forged,
+// expired, revoked, or otherwise invalid credential reads exactly
+// like no bearer (the surface's single generic denial — no oracle).
+//
+// The tenant comes from the credential's tenant binding alone — the
+// request carries no tenancy, so a caller addresses exactly the
+// tenant its wizard row belongs to. An unbound credential (the
+// wizard's tenant step has not run yet) authorizes no write and reads
+// as the same generic denial (binding state is never disclosed).
+// Directory, schema, opener, and write failures are UNAVAILABLE
+// (infra, never a verdict — the ticket's explicit split from the
+// fetch surface's tenant-denial, recorded in TKT-125k: the caller is
+// already tenant-bound-authenticated, and a surface that cannot reach
+// its tenant must fail loud, never read as a rejected caller).
+//
+// Row selection inside the tenant is by explicit user id; a malformed
+// id and any empty position are INVALID_ARGUMENT (transport shape,
+// not a verdict — checked before any I/O, so a shape failure cannot
+// be a connect failure in disguise). A missing row reads as the
+// generic denial (no row-existence oracle): the UPDATE reports rows
+// affected with no preceding existence read. Every position is opaque
+// bytes — the method copies request bytes into the store and performs
+// no other operation on them. Logs carry fingerprints + sub only
+// (never raw tokens, never position bytes).
+func (a *AuthGRPCServer) StoreWrappedKeys(ctx context.Context, req *authv1.StoreWrappedKeysRequest) (*authv1.StoreWrappedKeysResponse, error) {
+	if a == nil || a.Svc == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	raw := journeyBearerFromMetadata(ctx)
+	if raw == "" {
+		return nil, grpcAuthDenied
+	}
+	if a.Svc.IsDenied(raw) {
+		return nil, grpcAuthDenied
+	}
+	sess, err := authz.ValidateBootstrapCredential(raw, a.Svc.Bootstrap, a.Svc.BootstrapSessions)
+	if err != nil {
+		authLogWarn("auth grpc store: bootstrap denied",
+			zap.String("fingerprint", authz.TokenFingerprint(raw)))
+		return nil, grpcAuthDenied
+	}
+	// Issuer allowlist on the store path (Repair R5): the mint's own
+	// issuer must appear in the Core allowlist — Validate enforced the
+	// configured issuer above; this pins the configured issuer itself
+	// against rotation drift, exactly like the fetch surface does.
+	issuer := a.Svc.Bootstrap.Issuer
+	if issuer == "" {
+		issuer = authz.DefaultCoreIssuer
+	}
+	if len(a.Svc.CoreIssuers) > 0 && !authz.IssuerAllowed(issuer, a.Svc.CoreIssuers) {
+		authLogWarn("auth grpc store: untrusted issuer",
+			zap.String("fingerprint", authz.TokenFingerprint(raw)))
+		return nil, grpcAuthDenied
+	}
+	if strings.TrimSpace(sess.BoundTenantID) == "" {
+		// Unbound credential: the wizard's tenant step has not run, so
+		// no tenant write is authorized. Reads as the generic denial —
+		// binding state is never disclosed (no binding oracle).
+		return nil, grpcAuthDenied
+	}
+	tid, err := uuid.Parse(strings.TrimSpace(sess.BoundTenantID))
+	if err != nil {
+		authLogWarn("auth grpc store: tenant unusable",
+			zap.String("fingerprint", authz.TokenFingerprint(raw)))
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	byID, ok := a.Tenants.(authz.TenantIDDirectory)
+	if !ok || byID == nil {
+		// The id-keyed seam is an optional capability: without it the
+		// call cannot address a tenant, so it fails loud as
+		// UNAVAILABLE rather than reading as a rejected caller.
+		authLogWarn("auth grpc store: no tenant directory wired")
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	res, err := byID.ResolveTenantByID(ctx, tid)
+	if err != nil {
+		authLogWarn("auth grpc store: tenant unusable",
+			zap.String("fingerprint", authz.TokenFingerprint(raw)))
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	if strings.TrimSpace(res.SchemaName) == "" {
+		authLogWarn("auth grpc store: tenant unusable",
+			zap.String("fingerprint", authz.TokenFingerprint(raw)))
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	if a.TenantDBOpener == nil {
+		authLogWarn("auth grpc store: no tenant opener wired")
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	}
+	userID, err := uuid.Parse(strings.TrimSpace(req.GetUserId()))
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	}
+	bundle := models.UserFetchBundle{
+		Crk:          append([]byte(nil), req.GetWrappedCrk()...),
+		CrkNonce:     append([]byte(nil), req.GetWrappedCrkNonce()...),
+		RootKek:      append([]byte(nil), req.GetWrappedRootKek()...),
+		RootKekNonce: append([]byte(nil), req.GetWrappedRootKekNonce()...),
+		RootKekSalt:  append([]byte(nil), req.GetRootKekWrapSalt()...),
+	}
+	if len(bundle.Crk) == 0 || len(bundle.CrkNonce) == 0 || len(bundle.RootKek) == 0 ||
+		len(bundle.RootKekNonce) == 0 || len(bundle.RootKekSalt) == 0 {
+		// An empty position is a shape failure, not a verdict — and a
+		// store must never clobber a sealed position with an empty one.
+		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	}
+	tdb, err := a.TenantDBOpener(res.SchemaName)
+	if err != nil || tdb == nil {
+		authLogWarn("auth grpc store: tenant handle failed")
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	defer func() { _ = tdb.Close() }()
+
+	rows, err := authz.UpdateTenantUserWrappedKeys(ctx, tdb, userID, bundle)
+	if err != nil {
+		authLogWarn("auth grpc store: tenant write failed")
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	if rows == 0 {
+		// No such row in this tenant: the generic denial, so a caller
+		// cannot probe row existence by user id (no oracle). No
+		// preceding existence read was spent — the UPDATE count is the
+		// only signal.
+		return nil, grpcAuthDenied
+	}
+	authLogInfo("auth grpc store: stored",
+		zap.String("sub", sess.Subject),
+		zap.String("fingerprint", authz.TokenFingerprint(raw)))
+	return &authv1.StoreWrappedKeysResponse{Stored: true}, nil
+}
+
 func (a *AuthGRPCServer) MintBootstrapCredential(ctx context.Context, req *authv1.MintBootstrapCredentialRequest) (*authv1.MintBootstrapCredentialResponse, error) {
 	if a == nil || a.Svc == nil {
 		return nil, status.Error(codes.Unavailable, "internal error")

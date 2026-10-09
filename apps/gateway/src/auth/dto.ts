@@ -417,15 +417,43 @@ export function toAuthEnvelope(
  * or interprets these bytes; `toWrappedKeysResponse` only re-encodes.
  */
 
-/** `POST /api/v1/auth/wrapped-keys` request: empty (identity is the bearer). */
-export interface WrappedKeysRequest {
+/** `POST /api/v1/auth/wrapped-keys` fetch leg: empty (identity is the bearer). */
+export interface WrappedKeysFetchRequest {
   kind: 'fetch';
 }
 
 /**
+ * TKT-125k `POST /api/v1/auth/wrapped-keys` store leg: the row id inside
+ * the credential-bound tenant plus the five opaque sealed positions.
+ * No tenancy field — the tenant comes from the caller's bootstrap
+ * credential binding server-side, never from the body.
+ */
+export interface WrappedKeysStoreRequest {
+  kind: 'store';
+  userId: string;
+  wrappedCrk: Buffer;
+  wrappedCrkNonce: Buffer;
+  wrappedRootkek: Buffer;
+  wrappedRootkekNonce: Buffer;
+  rootkekWrapSalt: Buffer;
+}
+
+/** `POST /api/v1/auth/wrapped-keys` request: fetch or store leg. */
+export type WrappedKeysRequest =
+  | WrappedKeysFetchRequest
+  | WrappedKeysStoreRequest;
+
+/** UUID shape (boundary-only; Core re-validates with `uuid.Parse`). */
+const UUID_RE =
+  /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+/**
  * Parse `POST /api/v1/auth/wrapped-keys`. Boundary check only: the body
- * must be an object; there are no fields to validate because identity is
- * the bearer token, not the body.
+ * must be an object; without a `kind` it is the fetch leg (TKT-125g
+ * back-compat — identity is the bearer token, not the body);
+ * `kind: 'store'` carries the row id plus the five opaque blobs as
+ * base64 (edge keys mirror the fetch response keys, lowercase
+ * snake_case per the gateway edge convention). Anything else is a 400.
  */
 export function parseWrappedKeysBody(
   body: unknown,
@@ -435,7 +463,64 @@ export function parseWrappedKeysBody(
       failure: { code: 'validation_failed', message: 'request body required' },
     };
   }
-  return { input: { kind: 'fetch' } };
+  const record = body as Record<string, unknown>;
+  const kind = record['kind'];
+  if (kind === undefined || kind === 'fetch') {
+    return { input: { kind: 'fetch' } };
+  }
+  if (kind !== 'store') {
+    return {
+      failure: {
+        code: 'validation_failed',
+        message: "kind must be 'fetch' or 'store'",
+      },
+    };
+  }
+  const userId = record['user_id'];
+  if (
+    typeof userId !== 'string' ||
+    userId.length === 0 ||
+    !UUID_RE.test(userId)
+  ) {
+    return {
+      failure: {
+        code: 'validation_failed',
+        message: 'user_id must be a UUID',
+      },
+    };
+  }
+  const wrappedCrk = decodeBase64Field(record['wrapped_crk']);
+  const wrappedCrkNonce = decodeBase64Field(record['wrapped_crk_nonce']);
+  const wrappedRootkek = decodeBase64Field(record['wrapped_rootkek']);
+  const wrappedRootkekNonce = decodeBase64Field(
+    record['wrapped_rootkek_nonce'],
+  );
+  const rootkekWrapSalt = decodeBase64Field(record['rootkek_wrap_salt']);
+  if (
+    !wrappedCrk ||
+    !wrappedCrkNonce ||
+    !wrappedRootkek ||
+    !wrappedRootkekNonce ||
+    !rootkekWrapSalt
+  ) {
+    return {
+      failure: {
+        code: 'validation_failed',
+        message: 'wrapped key blobs must be base64 bytes',
+      },
+    };
+  }
+  return {
+    input: {
+      kind: 'store',
+      userId,
+      wrappedCrk,
+      wrappedCrkNonce,
+      wrappedRootkek,
+      wrappedRootkekNonce,
+      rootkekWrapSalt,
+    },
+  };
 }
 
 /**

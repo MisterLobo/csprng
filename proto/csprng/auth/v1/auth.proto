@@ -70,6 +70,15 @@ service AuthService {
   // missing rows, and empty positions collapse onto generic
   // denials (no oracle).
   rpc FetchWrappedKeys(FetchWrappedKeysRequest) returns (FetchWrappedKeysResponse);
+
+  // Enrollment→Core wrapped-blob store (TKT-125k): the enrollment
+  // ceremony's five identity-row positions, authenticated by the
+  // registration bootstrap credential bound at the wizard's tenant
+  // step. Mesh-internal only, like the rest of this service. The
+  // UPDATE targets the named `users` row inside the credential-bound
+  // tenant; a missing row reads as the generic denial (no
+  // row-existence oracle).
+  rpc StoreWrappedKeys(StoreWrappedKeysRequest) returns (StoreWrappedKeysResponse);
 }
 
 // ---------------------------------------------------------------------------
@@ -217,4 +226,43 @@ message FetchWrappedKeysResponse {
   bytes wrapped_privkey = 6;
   bytes wrapped_privkey_nonce = 7;
   bytes kek_salt = 8;
+}
+
+// ---------------------------------------------------------------------------
+// StoreWrappedKeys — TKT-125k: opaque L1 bundle store for the enrollment flow.
+// ---------------------------------------------------------------------------
+//
+// The client seals every position locally (TKT-125c/TKT-125d wraps); the
+// server stores ciphertext only. The caller presents its TKT-080 bootstrap
+// credential as `authorization: Bearer` metadata; the tenant is read from
+// the credential's tenant binding only, never from the request, so a caller
+// addresses exactly the tenant its wizard row belongs to. Positions are
+// opaque bytes exactly as sealed — wrapped blobs and non-secret salts —
+// and the server never interprets them (ADR-001 non-unwrap rule,
+// ADR-026 §3). Every credential failure reads as the single generic denial
+// (no oracle); malformed ids and empty positions are INVALID_ARGUMENT
+// (transport shape, not a verdict); an unusable tenant or DB is UNAVAILABLE
+// (never a denial).
+
+message StoreWrappedKeysRequest {
+  // Identity-row id (`users.id`, UUID string) inside the credential-bound
+  // tenant. Malformed ids are INVALID_ARGUMENT (transport shape, not a
+  // verdict); unknown ids collapse onto the generic denial (no
+  // row-existence oracle).
+  string user_id = 1;
+  // Identity-row bundle, positions 1–5, opaque bytes exactly as sealed by
+  // the client ceremony. Every position must be non-empty — an empty
+  // position is INVALID_ARGUMENT, so a store can never clobber a sealed
+  // position with an empty one.
+  bytes wrapped_crk = 2;
+  bytes wrapped_crk_nonce = 3;
+  bytes wrapped_root_kek = 4;
+  bytes wrapped_root_kek_nonce = 5;
+  bytes root_kek_wrap_salt = 6;
+}
+
+message StoreWrappedKeysResponse {
+  // Idempotent ack: re-storing the same positions still returns true, so
+  // client retries are safe.
+  bool stored = 1;
 }

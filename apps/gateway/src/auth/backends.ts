@@ -144,6 +144,22 @@ export interface CoreAuthBackend {
     input: unknown,
     ctx: BackendCallContext,
   ): Promise<WrappedKeysBlobs>;
+  /** TKT-125k: store the five opaque sealed positions onto the caller's
+   *  `users` row. Identity comes from `ctx` bearer metadata (the
+   *  registration bootstrap credential — Core resolves the tenant from
+   *  its binding); the request carries the row id plus the blobs, never
+   *  any tenancy. Same opaque discipline as the fetch leg. */
+  storeWrappedKeys(
+    input: { userId: string; blobs: StoreWrappedKeysBlobs },
+    ctx: BackendCallContext,
+  ): Promise<{ stored: boolean }>;
+  /** TKT-125k: mint the registration-session credential for a freshly
+   *  enrolled subject (Core `MintBootstrapCredential`, once). The Gateway
+   *  mints nothing itself — the bytes ride back verbatim, never logged. */
+  mintBootstrapCredential(
+    input: { userId: string },
+    ctx: BackendCallContext,
+  ): Promise<{ token: Buffer; expiresIn: number; subject: string }>;
 }
 
 /**
@@ -165,6 +181,23 @@ export interface WrappedKeysBlobs {
   wrappedPrivkey: Buffer;
   wrappedPrivkeyNonce: Buffer;
   kekSalt: Buffer;
+}
+
+/**
+ * TKT-125k: the five opaque sealed positions the client ceremony posts
+ * for one `users` row (`wrappedCrk`, `wrappedCrkNonce`,
+ * `wrappedRootkek`, `wrappedRootkekNonce`, `rootkekWrapSalt`) — the
+ * identity-row half of `WrappedKeysBlobs`, with no provider positions
+ * (no column target — out of scope). Every field is ciphertext or
+ * non-secret salt/nonce bytes; the Gateway treats all five as opaque
+ * (never unwrapped, never logged, base64 only at the HTTP edge).
+ */
+export interface StoreWrappedKeysBlobs {
+  wrappedCrk: Buffer;
+  wrappedCrkNonce: Buffer;
+  wrappedRootkek: Buffer;
+  wrappedRootkekNonce: Buffer;
+  rootkekWrapSalt: Buffer;
 }
 
 /** Core `ExchangeAssertion` result, forwarded to the client unchanged. */
@@ -503,6 +536,69 @@ export class CoreAuthGrpcBackend
         throw err;
       }
       throw toBackendError('FetchWrappedKeys', ctx, err);
+    }
+  }
+
+  /**
+   * TKT-125k: Core `StoreWrappedKeys` thin client (opaque-bytes proxy).
+   *
+   * The row id plus the five sealed positions cross as raw bytes and are
+   * NEVER unwrapped, derived from, or interpreted here (ADR-001
+   * non-unwrap rule) — forwarded verbatim, never logged. Identity rides
+   * the bearer metadata (the registration bootstrap credential; Core
+   * resolves the tenant from its binding).
+   */
+  async storeWrappedKeys(
+    input: { userId: string; blobs: StoreWrappedKeysBlobs },
+    ctx: BackendCallContext,
+  ): Promise<{ stored: boolean }> {
+    try {
+      const response = await firstValueFrom(
+        this.auth
+          .storeWrappedKeys(
+            {
+              userId: input.userId,
+              wrappedCrk: toProtoBytes(input.blobs.wrappedCrk),
+              wrappedCrkNonce: toProtoBytes(input.blobs.wrappedCrkNonce),
+              wrappedRootKek: toProtoBytes(input.blobs.wrappedRootkek),
+              wrappedRootKekNonce: toProtoBytes(
+                input.blobs.wrappedRootkekNonce,
+              ),
+              rootKekWrapSalt: toProtoBytes(input.blobs.rootkekWrapSalt),
+            },
+            metadataFor(ctx),
+          )
+          .pipe(timeout({ each: ctx.deadlineMs })),
+      );
+      return { stored: response.stored };
+    } catch (err) {
+      throw toBackendError('StoreWrappedKeys', ctx, err);
+    }
+  }
+
+  /**
+   * TKT-125k: Core `MintBootstrapCredential` thin client. The minted
+   * registration-session credential crosses as raw bytes and is NEVER
+   * interpreted here — forwarded verbatim, never logged. The Gateway
+   * mints nothing itself (Core is the sole mint authority).
+   */
+  async mintBootstrapCredential(
+    input: { userId: string },
+    ctx: BackendCallContext,
+  ): Promise<{ token: Buffer; expiresIn: number; subject: string }> {
+    try {
+      const response = await firstValueFrom(
+        this.auth
+          .mintBootstrapCredential({ userId: input.userId }, metadataFor(ctx))
+          .pipe(timeout({ each: ctx.deadlineMs })),
+      );
+      return {
+        token: Buffer.from(response.token),
+        expiresIn: response.expiresIn,
+        subject: response.subject,
+      };
+    } catch (err) {
+      throw toBackendError('MintBootstrapCredential', ctx, err);
     }
   }
 }

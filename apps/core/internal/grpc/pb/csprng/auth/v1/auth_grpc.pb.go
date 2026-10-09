@@ -23,6 +23,7 @@ const (
 	AuthService_RevokeToken_FullMethodName             = "/csprng.auth.v1.AuthService/RevokeToken"
 	AuthService_MintBootstrapCredential_FullMethodName = "/csprng.auth.v1.AuthService/MintBootstrapCredential"
 	AuthService_FetchWrappedKeys_FullMethodName        = "/csprng.auth.v1.AuthService/FetchWrappedKeys"
+	AuthService_StoreWrappedKeys_FullMethodName        = "/csprng.auth.v1.AuthService/StoreWrappedKeys"
 )
 
 // AuthServiceClient is the client API for AuthService service.
@@ -94,6 +95,14 @@ type AuthServiceClient interface {
 	// missing rows, and empty positions collapse onto generic
 	// denials (no oracle).
 	FetchWrappedKeys(ctx context.Context, in *FetchWrappedKeysRequest, opts ...grpc.CallOption) (*FetchWrappedKeysResponse, error)
+	// Enrollment→Core wrapped-blob store (TKT-125k): the enrollment
+	// ceremony's five identity-row positions, authenticated by the
+	// registration bootstrap credential bound at the wizard's tenant
+	// step. Mesh-internal only, like the rest of this service. The
+	// UPDATE targets the named `users` row inside the credential-bound
+	// tenant; a missing row reads as the generic denial (no
+	// row-existence oracle).
+	StoreWrappedKeys(ctx context.Context, in *StoreWrappedKeysRequest, opts ...grpc.CallOption) (*StoreWrappedKeysResponse, error)
 }
 
 type authServiceClient struct {
@@ -138,6 +147,16 @@ func (c *authServiceClient) FetchWrappedKeys(ctx context.Context, in *FetchWrapp
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(FetchWrappedKeysResponse)
 	err := c.cc.Invoke(ctx, AuthService_FetchWrappedKeys_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *authServiceClient) StoreWrappedKeys(ctx context.Context, in *StoreWrappedKeysRequest, opts ...grpc.CallOption) (*StoreWrappedKeysResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StoreWrappedKeysResponse)
+	err := c.cc.Invoke(ctx, AuthService_StoreWrappedKeys_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -213,6 +232,14 @@ type AuthServiceServer interface {
 	// missing rows, and empty positions collapse onto generic
 	// denials (no oracle).
 	FetchWrappedKeys(context.Context, *FetchWrappedKeysRequest) (*FetchWrappedKeysResponse, error)
+	// Enrollment→Core wrapped-blob store (TKT-125k): the enrollment
+	// ceremony's five identity-row positions, authenticated by the
+	// registration bootstrap credential bound at the wizard's tenant
+	// step. Mesh-internal only, like the rest of this service. The
+	// UPDATE targets the named `users` row inside the credential-bound
+	// tenant; a missing row reads as the generic denial (no
+	// row-existence oracle).
+	StoreWrappedKeys(context.Context, *StoreWrappedKeysRequest) (*StoreWrappedKeysResponse, error)
 	mustEmbedUnimplementedAuthServiceServer()
 }
 
@@ -234,6 +261,9 @@ func (UnimplementedAuthServiceServer) MintBootstrapCredential(context.Context, *
 }
 func (UnimplementedAuthServiceServer) FetchWrappedKeys(context.Context, *FetchWrappedKeysRequest) (*FetchWrappedKeysResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method FetchWrappedKeys not implemented")
+}
+func (UnimplementedAuthServiceServer) StoreWrappedKeys(context.Context, *StoreWrappedKeysRequest) (*StoreWrappedKeysResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StoreWrappedKeys not implemented")
 }
 func (UnimplementedAuthServiceServer) mustEmbedUnimplementedAuthServiceServer() {}
 func (UnimplementedAuthServiceServer) testEmbeddedByValue()                     {}
@@ -328,6 +358,24 @@ func _AuthService_FetchWrappedKeys_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AuthService_StoreWrappedKeys_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StoreWrappedKeysRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AuthServiceServer).StoreWrappedKeys(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AuthService_StoreWrappedKeys_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AuthServiceServer).StoreWrappedKeys(ctx, req.(*StoreWrappedKeysRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AuthService_ServiceDesc is the grpc.ServiceDesc for AuthService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -350,6 +398,10 @@ var AuthService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "FetchWrappedKeys",
 			Handler:    _AuthService_FetchWrappedKeys_Handler,
+		},
+		{
+			MethodName: "StoreWrappedKeys",
+			Handler:    _AuthService_StoreWrappedKeys_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

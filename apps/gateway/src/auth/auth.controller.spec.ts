@@ -18,6 +18,7 @@ import {
   type CoreAuthBackend,
   type CoreToken,
   type SignalAuthBackend,
+  type StoreWrappedKeysBlobs,
 } from './backends';
 import { extractBearerToken } from '../tenant-journey/jwt-hook';
 import { AuthModule } from './auth.module';
@@ -80,6 +81,13 @@ const STUB_TOKEN: CoreToken = {
   roles: ['member'],
 };
 
+/**
+ * TKT-125k fixture: the bootstrap credential Core mints at enroll finish
+ * (mocked — no live Core serves `MintBootstrapCredential` in this suite).
+ * The never-log test asserts neither this nor its base64 appears in logs.
+ */
+const MINTED_BOOTSTRAP = Buffer.from('sentinel-bootstrap-credential-1a2b');
+
 interface StubCalls {
   startLogin: Array<{ sub: string; credentialRequest: Buffer }>;
   finishLogin: Array<{ attemptId: Buffer; credentialFinalization: Buffer }>;
@@ -87,6 +95,12 @@ interface StubCalls {
   finishRegistration: Array<{ sub: string; registrationUpload: Buffer }>;
   exchange: Array<{ assertion: Buffer }>;
   fetchKeys: Array<{ bearer: string | undefined }>;
+  storeKeys: Array<{
+    userId: string;
+    blobs: StoreWrappedKeysBlobs;
+    bearer: string | undefined;
+  }>;
+  mintBootstrap: Array<{ userId: string }>;
 }
 
 function makeStubs(
@@ -159,6 +173,38 @@ function makeStubs(
           wrappedPrivkey: Buffer.from(WRAPPED_BLOBS.wrappedPrivkey),
           wrappedPrivkeyNonce: Buffer.from(WRAPPED_BLOBS.wrappedPrivkeyNonce),
           kekSalt: Buffer.from(WRAPPED_BLOBS.kekSalt),
+        };
+      },
+      storeWrappedKeys: async (input, ctx) => {
+        calls.storeKeys.push({
+          userId: input.userId,
+          blobs: {
+            wrappedCrk: Buffer.from(input.blobs.wrappedCrk),
+            wrappedCrkNonce: Buffer.from(input.blobs.wrappedCrkNonce),
+            wrappedRootkek: Buffer.from(input.blobs.wrappedRootkek),
+            wrappedRootkekNonce: Buffer.from(input.blobs.wrappedRootkekNonce),
+            rootkekWrapSalt: Buffer.from(input.blobs.rootkekWrapSalt),
+          },
+          bearer: ctx.bearerToken,
+        });
+        maybeFail('storeWrappedKeys');
+        // Same mock-Core validation posture as the fetch leg: no bearer
+        // means Core would deny UNAUTHENTICATED (generic 401 upstream).
+        if (!ctx.bearerToken) {
+          throw new BackendError(
+            status.UNAUTHENTICATED,
+            'StoreWrappedKeys: missing credentials',
+          );
+        }
+        return { stored: true };
+      },
+      mintBootstrapCredential: async (input) => {
+        calls.mintBootstrap.push({ userId: input.userId });
+        maybeFail('mintBootstrapCredential');
+        return {
+          token: Buffer.from(MINTED_BOOTSTRAP),
+          expiresIn: 1800,
+          subject: input.userId,
         };
       },
     },
@@ -256,6 +302,8 @@ describe('Auth thin-proxy gateway slice', () => {
       finishRegistration: [],
       exchange: [],
       fetchKeys: [],
+      storeKeys: [],
+      mintBootstrap: [],
     };
     const stubs = makeStubs(calls);
     const started = await startApp(stubs);
@@ -557,6 +605,8 @@ describe('Auth thin-proxy gateway slice', () => {
         finishRegistration: [],
         exchange: [],
         fetchKeys: [],
+        storeKeys: [],
+        mintBootstrap: [],
       };
       const stubs = makeStubs(localCalls, {
         fail: new BackendError(status.UNAVAILABLE, 'FetchWrappedKeys: down'),
@@ -585,6 +635,230 @@ describe('Auth thin-proxy gateway slice', () => {
       ]);
       const lines = await captureLogs(async () => {
         await postJson(`${stubUrl}/api/v1/auth/wrapped-keys`, {}, BEARER);
+      });
+      for (const line of lines) {
+        for (const sentinel of sentinels) {
+          expect(line).not.toContain(sentinel);
+        }
+      }
+    });
+  });
+
+  describe('TKT-125k wrapped-keys store leg', () => {
+    const STORE_BEARER = { authorization: 'Bearer bootstrap-for-bound-tenant' };
+    const STORE_USER = '123e4567-e89b-12d3-a456-426614174000';
+    const STORE_BLOBS = {
+      wrapped_crk: B64('store-wrapped-crk-2h8k'),
+      wrapped_crk_nonce: B64('store-wrapped-crk-nonce-5m1p'),
+      wrapped_rootkek: B64('store-wrapped-rootkek-9t3w'),
+      wrapped_rootkek_nonce: B64('store-wrapped-rootkek-nonce-4f7d'),
+      rootkek_wrap_salt: B64('store-rootkek-wrap-salt-6q2s'),
+    };
+    const storeBody = (override: Record<string, unknown> = {}) => ({
+      kind: 'store',
+      user_id: STORE_USER,
+      ...STORE_BLOBS,
+      ...override,
+    });
+
+    it('stores the five sealed positions verbatim for a bound caller', async () => {
+      const before = calls.storeKeys.length;
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/wrapped-keys`,
+        storeBody(),
+        STORE_BEARER,
+      );
+      expect(code).toBe(200);
+      expect(body).toEqual(expect.objectContaining({ stored: true }));
+      // The row id plus blobs rode to Core verbatim (base64 edge in,
+      // decoded bytes on the RPC leg, byte-identical).
+      expect(calls.storeKeys.length).toBe(before + 1);
+      const last = calls.storeKeys[calls.storeKeys.length - 1];
+      expect(last?.userId).toBe(STORE_USER);
+      expect(last?.bearer).toBe('bootstrap-for-bound-tenant');
+      expect(
+        last?.blobs.wrappedCrk.equals(Buffer.from('store-wrapped-crk-2h8k')),
+      ).toBe(true);
+      expect(
+        last?.blobs.wrappedCrkNonce.equals(
+          Buffer.from('store-wrapped-crk-nonce-5m1p'),
+        ),
+      ).toBe(true);
+      expect(
+        last?.blobs.wrappedRootkek.equals(
+          Buffer.from('store-wrapped-rootkek-9t3w'),
+        ),
+      ).toBe(true);
+      expect(
+        last?.blobs.wrappedRootkekNonce.equals(
+          Buffer.from('store-wrapped-rootkek-nonce-4f7d'),
+        ),
+      ).toBe(true);
+      expect(
+        last?.blobs.rootkekWrapSalt.equals(
+          Buffer.from('store-rootkek-wrap-salt-6q2s'),
+        ),
+      ).toBe(true);
+    });
+
+    it('denies a missing bearer with the generic 401 denial', async () => {
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/wrapped-keys`,
+        storeBody(),
+      );
+      expect(code).toBe(401);
+      expect(body['code']).toBe('invalid_or_expired');
+      expect(typeof body['request_id']).toBe('string');
+    });
+
+    it("rejects kind:'store' with a non-UUID user_id (400)", async () => {
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/wrapped-keys`,
+        storeBody({ user_id: 'not-a-uuid' }),
+        STORE_BEARER,
+      );
+      expect(code).toBe(400);
+      expect(body['code']).toBe('validation_failed');
+    });
+
+    it("rejects kind:'store' with a bad blob (400)", async () => {
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/wrapped-keys`,
+        storeBody({ wrapped_crk: '!!!not-base64!!!' }),
+        STORE_BEARER,
+      );
+      expect(code).toBe(400);
+      expect(body['code']).toBe('validation_failed');
+    });
+
+    it('rejects an unknown kind (400)', async () => {
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/wrapped-keys`,
+        { kind: 'delete' },
+        STORE_BEARER,
+      );
+      expect(code).toBe(400);
+      expect(body['code']).toBe('validation_failed');
+    });
+
+    it('fails 503 upstream_unavailable with no backend wired', async () => {
+      const { status: code, body } = await postJson(
+        `${baseUrl}/api/v1/auth/wrapped-keys`,
+        storeBody(),
+        STORE_BEARER,
+      );
+      expect(code).toBe(503);
+      expect(body['code']).toBe('upstream_unavailable');
+    });
+
+    it('maps a Core outage to the generic 503 upstream_unavailable', async () => {
+      const localCalls: StubCalls = {
+        startLogin: [],
+        finishLogin: [],
+        startRegistration: [],
+        finishRegistration: [],
+        exchange: [],
+        fetchKeys: [],
+        storeKeys: [],
+        mintBootstrap: [],
+      };
+      const stubs = makeStubs(localCalls, {
+        fail: new BackendError(status.UNAVAILABLE, 'StoreWrappedKeys: down'),
+        failOn: 'storeWrappedKeys',
+      });
+      const { app: failingApp, baseUrl: failingUrl } = await startApp(stubs);
+      try {
+        const { status: code, body } = await postJson(
+          `${failingUrl}/api/v1/auth/wrapped-keys`,
+          storeBody(),
+          STORE_BEARER,
+        );
+        expect(code).toBe(503);
+        expect(body['code']).toBe('upstream_unavailable');
+        expect(localCalls.storeKeys.length).toBe(1);
+      } finally {
+        await failingApp.close();
+      }
+    });
+
+    it('never logs blob bytes (plaintext sentinels nor their base64)', async () => {
+      const sentinels = Object.values({
+        a: Buffer.from('store-wrapped-crk-2h8k'),
+        b: Buffer.from('store-wrapped-crk-nonce-5m1p'),
+        c: Buffer.from('store-wrapped-rootkek-9t3w'),
+        d: Buffer.from('store-wrapped-rootkek-nonce-4f7d'),
+        e: Buffer.from('store-rootkek-wrap-salt-6q2s'),
+      }).flatMap((blob) => [
+        blob.toString('utf8'),
+        blob.toString('base64'),
+        blob.toString('base64url'),
+      ]);
+      const lines = await captureLogs(async () => {
+        await postJson(
+          `${stubUrl}/api/v1/auth/wrapped-keys`,
+          storeBody(),
+          STORE_BEARER,
+        );
+      });
+      for (const line of lines) {
+        for (const sentinel of sentinels) {
+          expect(line).not.toContain(sentinel);
+        }
+      }
+    });
+  });
+
+  describe('TKT-125k enroll-finish extension', () => {
+    it('returns sub + tenant_id + bootstrap credential alongside enrolled:true', async () => {
+      const regFinishBefore = calls.finishRegistration.length;
+      const mintBefore = calls.mintBootstrap.length;
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/enroll`,
+        { sub: 'alice@example.com', registration_upload: B64('reg-upload') },
+      );
+      expect(code).toBe(200);
+      expect(body['enrolled']).toBe(true);
+      // The enrolled sub echoes the request identifier.
+      expect(body['sub']).toBe('alice@example.com');
+      // No tenant exists at registration: the credential is unbound and
+      // the tenant id is empty until the wizard's tenant step binds it.
+      expect(body['tenant_id']).toBe('');
+      // The bootstrap credential rides the edge as base64, verbatim.
+      expect(body['bootstrap_credential']).toBe(
+        MINTED_BOOTSTRAP.toString('base64'),
+      );
+      expect(body['expires_in']).toBe(1800);
+      // Signal stored the record once; Core minted once for a
+      // server-assigned UUID subject (never the email identifier).
+      expect(calls.finishRegistration.length).toBe(regFinishBefore + 1);
+      expect(calls.mintBootstrap.length).toBe(mintBefore + 1);
+      const minted = calls.mintBootstrap[calls.mintBootstrap.length - 1];
+      expect(minted?.userId).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+      );
+      expect(minted?.userId).not.toBe('alice@example.com');
+    });
+
+    it('enroll finish fails 503 upstream_unavailable with no backend wired', async () => {
+      const { status: code, body } = await postJson(
+        `${baseUrl}/api/v1/auth/enroll`,
+        { sub: 'alice@example.com', registration_upload: B64('reg-upload') },
+      );
+      expect(code).toBe(503);
+      expect(body['code']).toBe('upstream_unavailable');
+    });
+
+    it('never logs the minted credential (plaintext nor base64)', async () => {
+      const sentinels = [
+        MINTED_BOOTSTRAP.toString('utf8'),
+        MINTED_BOOTSTRAP.toString('base64'),
+        MINTED_BOOTSTRAP.toString('base64url'),
+      ];
+      const lines = await captureLogs(async () => {
+        await postJson(`${stubUrl}/api/v1/auth/enroll`, {
+          sub: 'alice@example.com',
+          registration_upload: B64('reg-upload'),
+        });
       });
       for (const line of lines) {
         for (const sentinel of sentinels) {
@@ -692,6 +966,8 @@ describe('Auth thin-proxy gateway slice', () => {
         finishRegistration: [],
         exchange: [],
         fetchKeys: [],
+        storeKeys: [],
+        mintBootstrap: [],
       };
       const stubs = makeStubs(localCalls, {
         fail: new BackendError(
@@ -728,6 +1004,8 @@ describe('Auth thin-proxy gateway slice', () => {
         finishRegistration: [],
         exchange: [],
         fetchKeys: [],
+        storeKeys: [],
+        mintBootstrap: [],
       };
       const revokedCalls: StubCalls = {
         startLogin: [],
@@ -736,6 +1014,8 @@ describe('Auth thin-proxy gateway slice', () => {
         finishRegistration: [],
         exchange: [],
         fetchKeys: [],
+        storeKeys: [],
+        mintBootstrap: [],
       };
       const reuseModule = await Test.createTestingModule({
         controllers: [AuthController],

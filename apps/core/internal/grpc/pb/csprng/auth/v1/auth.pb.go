@@ -603,6 +603,144 @@ func (x *FetchWrappedKeysResponse) GetKekSalt() []byte {
 	return nil
 }
 
+type StoreWrappedKeysRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Identity-row id (`users.id`, UUID string) inside the credential-bound
+	// tenant. Malformed ids are INVALID_ARGUMENT (transport shape, not a
+	// verdict); unknown ids collapse onto the generic denial (no
+	// row-existence oracle).
+	UserId string `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	// Identity-row bundle, positions 1–5, opaque bytes exactly as sealed by
+	// the client ceremony. Every position must be non-empty — an empty
+	// position is INVALID_ARGUMENT, so a store can never clobber a sealed
+	// position with an empty one.
+	WrappedCrk          []byte `protobuf:"bytes,2,opt,name=wrapped_crk,json=wrappedCrk,proto3" json:"wrapped_crk,omitempty"`
+	WrappedCrkNonce     []byte `protobuf:"bytes,3,opt,name=wrapped_crk_nonce,json=wrappedCrkNonce,proto3" json:"wrapped_crk_nonce,omitempty"`
+	WrappedRootKek      []byte `protobuf:"bytes,4,opt,name=wrapped_root_kek,json=wrappedRootKek,proto3" json:"wrapped_root_kek,omitempty"`
+	WrappedRootKekNonce []byte `protobuf:"bytes,5,opt,name=wrapped_root_kek_nonce,json=wrappedRootKekNonce,proto3" json:"wrapped_root_kek_nonce,omitempty"`
+	RootKekWrapSalt     []byte `protobuf:"bytes,6,opt,name=root_kek_wrap_salt,json=rootKekWrapSalt,proto3" json:"root_kek_wrap_salt,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *StoreWrappedKeysRequest) Reset() {
+	*x = StoreWrappedKeysRequest{}
+	mi := &file_csprng_auth_v1_auth_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StoreWrappedKeysRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StoreWrappedKeysRequest) ProtoMessage() {}
+
+func (x *StoreWrappedKeysRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_auth_v1_auth_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StoreWrappedKeysRequest.ProtoReflect.Descriptor instead.
+func (*StoreWrappedKeysRequest) Descriptor() ([]byte, []int) {
+	return file_csprng_auth_v1_auth_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *StoreWrappedKeysRequest) GetUserId() string {
+	if x != nil {
+		return x.UserId
+	}
+	return ""
+}
+
+func (x *StoreWrappedKeysRequest) GetWrappedCrk() []byte {
+	if x != nil {
+		return x.WrappedCrk
+	}
+	return nil
+}
+
+func (x *StoreWrappedKeysRequest) GetWrappedCrkNonce() []byte {
+	if x != nil {
+		return x.WrappedCrkNonce
+	}
+	return nil
+}
+
+func (x *StoreWrappedKeysRequest) GetWrappedRootKek() []byte {
+	if x != nil {
+		return x.WrappedRootKek
+	}
+	return nil
+}
+
+func (x *StoreWrappedKeysRequest) GetWrappedRootKekNonce() []byte {
+	if x != nil {
+		return x.WrappedRootKekNonce
+	}
+	return nil
+}
+
+func (x *StoreWrappedKeysRequest) GetRootKekWrapSalt() []byte {
+	if x != nil {
+		return x.RootKekWrapSalt
+	}
+	return nil
+}
+
+type StoreWrappedKeysResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Idempotent ack: re-storing the same positions still returns true, so
+	// client retries are safe.
+	Stored        bool `protobuf:"varint,1,opt,name=stored,proto3" json:"stored,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StoreWrappedKeysResponse) Reset() {
+	*x = StoreWrappedKeysResponse{}
+	mi := &file_csprng_auth_v1_auth_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StoreWrappedKeysResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StoreWrappedKeysResponse) ProtoMessage() {}
+
+func (x *StoreWrappedKeysResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_auth_v1_auth_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StoreWrappedKeysResponse.ProtoReflect.Descriptor instead.
+func (*StoreWrappedKeysResponse) Descriptor() ([]byte, []int) {
+	return file_csprng_auth_v1_auth_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *StoreWrappedKeysResponse) GetStored() bool {
+	if x != nil {
+		return x.Stored
+	}
+	return false
+}
+
 var File_csprng_auth_v1_auth_proto protoreflect.FileDescriptor
 
 const file_csprng_auth_v1_auth_proto_rawDesc = "" +
@@ -651,12 +789,23 @@ const file_csprng_auth_v1_auth_proto_rawDesc = "" +
 	"\x12root_kek_wrap_salt\x18\x05 \x01(\fR\x0frootKekWrapSalt\x12'\n" +
 	"\x0fwrapped_privkey\x18\x06 \x01(\fR\x0ewrappedPrivkey\x122\n" +
 	"\x15wrapped_privkey_nonce\x18\a \x01(\fR\x13wrappedPrivkeyNonce\x12\x19\n" +
-	"\bkek_salt\x18\b \x01(\fR\akekSalt2\xb2\x03\n" +
+	"\bkek_salt\x18\b \x01(\fR\akekSalt\"\x8b\x02\n" +
+	"\x17StoreWrappedKeysRequest\x12\x17\n" +
+	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x1f\n" +
+	"\vwrapped_crk\x18\x02 \x01(\fR\n" +
+	"wrappedCrk\x12*\n" +
+	"\x11wrapped_crk_nonce\x18\x03 \x01(\fR\x0fwrappedCrkNonce\x12(\n" +
+	"\x10wrapped_root_kek\x18\x04 \x01(\fR\x0ewrappedRootKek\x123\n" +
+	"\x16wrapped_root_kek_nonce\x18\x05 \x01(\fR\x13wrappedRootKekNonce\x12+\n" +
+	"\x12root_kek_wrap_salt\x18\x06 \x01(\fR\x0frootKekWrapSalt\"2\n" +
+	"\x18StoreWrappedKeysResponse\x12\x16\n" +
+	"\x06stored\x18\x01 \x01(\bR\x06stored2\x99\x04\n" +
 	"\vAuthService\x12h\n" +
 	"\x11ExchangeAssertion\x12(.csprng.auth.v1.ExchangeAssertionRequest\x1a).csprng.auth.v1.ExchangeAssertionResponse\x12V\n" +
 	"\vRevokeToken\x12\".csprng.auth.v1.RevokeTokenRequest\x1a#.csprng.auth.v1.RevokeTokenResponse\x12z\n" +
 	"\x17MintBootstrapCredential\x12..csprng.auth.v1.MintBootstrapCredentialRequest\x1a/.csprng.auth.v1.MintBootstrapCredentialResponse\x12e\n" +
-	"\x10FetchWrappedKeys\x12'.csprng.auth.v1.FetchWrappedKeysRequest\x1a(.csprng.auth.v1.FetchWrappedKeysResponseB\xb8\x01\n" +
+	"\x10FetchWrappedKeys\x12'.csprng.auth.v1.FetchWrappedKeysRequest\x1a(.csprng.auth.v1.FetchWrappedKeysResponse\x12e\n" +
+	"\x10StoreWrappedKeys\x12'.csprng.auth.v1.StoreWrappedKeysRequest\x1a(.csprng.auth.v1.StoreWrappedKeysResponseB\xb8\x01\n" +
 	"\x12com.csprng.auth.v1B\tAuthProtoP\x01Z=github.com/csprng/core/internal/grpc/pb/csprng/auth/v1;authv1\xa2\x02\x03CAX\xaa\x02\x0eCsprng.Auth.V1\xca\x02\x0eCsprng\\Auth\\V1\xe2\x02\x1aCsprng\\Auth\\V1\\GPBMetadata\xea\x02\x10Csprng::Auth::V1b\x06proto3"
 
 var (
@@ -671,7 +820,7 @@ func file_csprng_auth_v1_auth_proto_rawDescGZIP() []byte {
 	return file_csprng_auth_v1_auth_proto_rawDescData
 }
 
-var file_csprng_auth_v1_auth_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_csprng_auth_v1_auth_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_csprng_auth_v1_auth_proto_goTypes = []any{
 	(*ExchangeAssertionRequest)(nil),        // 0: csprng.auth.v1.ExchangeAssertionRequest
 	(*ExchangeAssertionResponse)(nil),       // 1: csprng.auth.v1.ExchangeAssertionResponse
@@ -681,18 +830,22 @@ var file_csprng_auth_v1_auth_proto_goTypes = []any{
 	(*MintBootstrapCredentialResponse)(nil), // 5: csprng.auth.v1.MintBootstrapCredentialResponse
 	(*FetchWrappedKeysRequest)(nil),         // 6: csprng.auth.v1.FetchWrappedKeysRequest
 	(*FetchWrappedKeysResponse)(nil),        // 7: csprng.auth.v1.FetchWrappedKeysResponse
+	(*StoreWrappedKeysRequest)(nil),         // 8: csprng.auth.v1.StoreWrappedKeysRequest
+	(*StoreWrappedKeysResponse)(nil),        // 9: csprng.auth.v1.StoreWrappedKeysResponse
 }
 var file_csprng_auth_v1_auth_proto_depIdxs = []int32{
 	0, // 0: csprng.auth.v1.AuthService.ExchangeAssertion:input_type -> csprng.auth.v1.ExchangeAssertionRequest
 	2, // 1: csprng.auth.v1.AuthService.RevokeToken:input_type -> csprng.auth.v1.RevokeTokenRequest
 	4, // 2: csprng.auth.v1.AuthService.MintBootstrapCredential:input_type -> csprng.auth.v1.MintBootstrapCredentialRequest
 	6, // 3: csprng.auth.v1.AuthService.FetchWrappedKeys:input_type -> csprng.auth.v1.FetchWrappedKeysRequest
-	1, // 4: csprng.auth.v1.AuthService.ExchangeAssertion:output_type -> csprng.auth.v1.ExchangeAssertionResponse
-	3, // 5: csprng.auth.v1.AuthService.RevokeToken:output_type -> csprng.auth.v1.RevokeTokenResponse
-	5, // 6: csprng.auth.v1.AuthService.MintBootstrapCredential:output_type -> csprng.auth.v1.MintBootstrapCredentialResponse
-	7, // 7: csprng.auth.v1.AuthService.FetchWrappedKeys:output_type -> csprng.auth.v1.FetchWrappedKeysResponse
-	4, // [4:8] is the sub-list for method output_type
-	0, // [0:4] is the sub-list for method input_type
+	8, // 4: csprng.auth.v1.AuthService.StoreWrappedKeys:input_type -> csprng.auth.v1.StoreWrappedKeysRequest
+	1, // 5: csprng.auth.v1.AuthService.ExchangeAssertion:output_type -> csprng.auth.v1.ExchangeAssertionResponse
+	3, // 6: csprng.auth.v1.AuthService.RevokeToken:output_type -> csprng.auth.v1.RevokeTokenResponse
+	5, // 7: csprng.auth.v1.AuthService.MintBootstrapCredential:output_type -> csprng.auth.v1.MintBootstrapCredentialResponse
+	7, // 8: csprng.auth.v1.AuthService.FetchWrappedKeys:output_type -> csprng.auth.v1.FetchWrappedKeysResponse
+	9, // 9: csprng.auth.v1.AuthService.StoreWrappedKeys:output_type -> csprng.auth.v1.StoreWrappedKeysResponse
+	5, // [5:10] is the sub-list for method output_type
+	0, // [0:5] is the sub-list for method input_type
 	0, // [0:0] is the sub-list for extension type_name
 	0, // [0:0] is the sub-list for extension extendee
 	0, // [0:0] is the sub-list for field type_name
@@ -709,7 +862,7 @@ func file_csprng_auth_v1_auth_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_csprng_auth_v1_auth_proto_rawDesc), len(file_csprng_auth_v1_auth_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   8,
+			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -137,14 +137,24 @@ export class AuthController {
         registration_response: out.registrationResponse.toString('base64url'),
       };
     }
-    await this.auth.enrollFinish(
+    // TKT-125k: the finish leg returns the enrolled sub, the (empty —
+    // unbound) tenant id, and the fresh bootstrap credential alongside
+    // the ack. The credential is opaque bytes at the edge (base64);
+    // like every credential here, it is never logged.
+    const out = await this.auth.enrollFinish(
       {
         sub: parsed.input.sub,
         registrationUpload: parsed.input.registrationUpload,
       },
       ctx,
     );
-    return { enrolled: true };
+    return {
+      enrolled: true,
+      sub: out.sub,
+      tenant_id: out.tenantId,
+      bootstrap_credential: out.credential.toString('base64'),
+      expires_in: out.expiresIn,
+    };
   }
 
   @Post('validate')
@@ -245,6 +255,13 @@ export class AuthController {
    * claims — no bearer reaches Core as UNAUTHENTICATED → generic 401), the
    * blobs are forwarded verbatim (never unwrapped/derived/logged), Core
    * down surfaces as generic 503 `upstream_unavailable`.
+   *
+   * TKT-125k: the same route multiplexes on `kind` — `kind: 'store'`
+   * persists the caller's five sealed positions via Core
+   * (`StoreWrappedKeys`). Identity is the bootstrap bearer (Core resolves
+   * the tenant from its binding); the row id plus blobs ride the body
+   * verbatim (never unwrapped/derived/logged), Core down surfaces as
+   * generic 503 `upstream_unavailable`.
    */
   @Post('wrapped-keys')
   @HttpCode(200)
@@ -263,6 +280,22 @@ export class AuthController {
         requestId,
         HttpStatus.BAD_REQUEST,
       );
+    }
+    if (parsed.input.kind === 'store') {
+      const out = await this.auth.storeWrappedKeys(
+        {
+          userId: parsed.input.userId,
+          blobs: {
+            wrappedCrk: parsed.input.wrappedCrk,
+            wrappedCrkNonce: parsed.input.wrappedCrkNonce,
+            wrappedRootkek: parsed.input.wrappedRootkek,
+            wrappedRootkekNonce: parsed.input.wrappedRootkekNonce,
+            rootkekWrapSalt: parsed.input.rootkekWrapSalt,
+          },
+        },
+        ctx,
+      );
+      return { stored: out.stored };
     }
     const blobs = await this.auth.fetchWrappedKeys(ctx);
     return { ...toWrappedKeysResponse(blobs) };

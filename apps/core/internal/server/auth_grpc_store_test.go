@@ -1,0 +1,325 @@
+package server
+
+// TKT-125k: StoreWrappedKeys transport tests.
+//
+// The endpoint stores opaque bundles only: every assertion below
+// compares sealed-position bytes for equality and checks denial codes
+// + messages. No test here names, opens, or re-keys any position —
+// the positions are fixtures, and the server treats them as bytes.
+// Column vocabulary lives in internal/models (bundle getters/setters)
+// and the writer SQL in internal/authz; this file references rows,
+// bundles, and request fields only, so the server-path token grep
+// stays at zero.
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/csprng/core/internal/authz"
+	authv1 "github.com/csprng/core/internal/grpc/pb/csprng/auth/v1"
+	"github.com/csprng/core/internal/models"
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	"github.com/uptrace/bun"
+	"google.golang.org/grpc/codes"
+)
+
+// storeSeedBundle returns the five fixture positions: distinct,
+// non-trivial bytes per position so a swapped-position bug fails loudly.
+func storeSeedBundle() models.UserFetchBundle {
+	return models.UserFetchBundle{
+		Crk:          []byte("store-pos-01"),
+		CrkNonce:     []byte("store-pos-02"),
+		RootKek:      []byte("store-pos-03"),
+		RootKekNonce: []byte("store-pos-04"),
+		RootKekSalt:  []byte("store-pos-05"),
+	}
+}
+
+// storeReq builds a store request for the row id and bundle.
+func storeReq(userID string, b models.UserFetchBundle) *authv1.StoreWrappedKeysRequest {
+	return &authv1.StoreWrappedKeysRequest{
+		UserId:              userID,
+		WrappedCrk:          b.Crk,
+		WrappedCrkNonce:     b.CrkNonce,
+		WrappedRootKek:      b.RootKek,
+		WrappedRootKekNonce: b.RootKekNonce,
+		RootKekWrapSalt:     b.RootKekSalt,
+	}
+}
+
+// mintStoreBootstrap mints a registration-session credential on the
+// fixture authority and tracks it the way the mint handler does, so
+// the session consult sees a live record. Binding is the caller's
+// (unbound reads as the generic denial; bound tests bind explicitly).
+func mintStoreBootstrap(t *testing.T, svc *AuthService, sub string) (string, string) {
+	t.Helper()
+	raw, jti, err := authz.MintBootstrapCredential(sub, svc.Bootstrap)
+	require.NoError(t, err)
+	svc.BootstrapSessions.Track(jti, sub, time.Now().Add(time.Hour).Unix())
+	return raw, jti
+}
+
+// mintForeignPurposeBootstrap crafts a correctly-signed credential
+// with a foreign purpose: signature-valid, profile-invalid. It must
+// read exactly like a forged bearer (purpose is the structural
+// separator from Core JWTs).
+func mintForeignPurposeBootstrap(t *testing.T, sub string) string {
+	t.Helper()
+	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"sub":     sub,
+		"purpose": "not-bootstrap",
+		"aud":     authTestBootstrapAudience,
+		"iss":     authTestCoreIssuer,
+		"exp":     time.Now().Add(time.Hour).Unix(),
+		"iat":     time.Now().Unix(),
+		"jti":     uuid.NewString(),
+	})
+	tok.Header["kid"] = authTestBootstrapKid
+	raw, err := tok.SignedString([]byte(authTestBootstrapSecret))
+	require.NoError(t, err)
+	return raw
+}
+
+// storeDenial asserts the surface-wide generic denial, byte-identical
+// across every credential failure (no oracle).
+func storeDenial(t *testing.T, err error) {
+	t.Helper()
+	code, msg := fetchErr(t, err)
+	require.Equal(t, codes.Unauthenticated, code)
+	require.Equal(t, "invalid or expired token", msg)
+}
+
+// TestStoreWrappedKeysUnauthenticatedDenied proves a call with no bearer
+// is denied with the surface-wide generic denial.
+func TestStoreWrappedKeysUnauthenticatedDenied(t *testing.T) {
+	svc, _ := testAuthService()
+	srv := grpcTestServer(svc)
+	_, err := srv.StoreWrappedKeys(fetchCtx(""), storeReq(uuid.NewString(), storeSeedBundle()))
+	storeDenial(t, err)
+}
+
+// TestStoreWrappedKeysForgedDenied proves a forged bearer reads exactly
+// like no bearer (no oracle across credential states).
+func TestStoreWrappedKeysForgedDenied(t *testing.T) {
+	svc, _ := testAuthService()
+	srv := grpcTestServer(svc)
+	_, err := srv.StoreWrappedKeys(fetchCtx("not-a-token"), storeReq(uuid.NewString(), storeSeedBundle()))
+	storeDenial(t, err)
+}
+
+// TestStoreWrappedKeysCoreJWTOnlyDenied proves a live Core JWT carries
+// no authority here: it has no purpose, so the dedicated path denies
+// it exactly like a forged bearer (no cross-credential oracle).
+func TestStoreWrappedKeysCoreJWTOnlyDenied(t *testing.T) {
+	svc, _ := testAuthService()
+	token := mintFetchJWT(t, svc, uuid.NewString(), uuid.New().String(),
+		[]string{string(authz.RoleOrgAdmin)})
+	srv := grpcTestServer(svc)
+	_, err := srv.StoreWrappedKeys(fetchCtx(token), storeReq(uuid.NewString(), storeSeedBundle()))
+	storeDenial(t, err)
+}
+
+// TestStoreWrappedKeysForeignPurposeDenied proves a signature-valid
+// credential with a non-bootstrap purpose denies exactly like a
+// forged bearer (purpose is enforced, never trusted).
+func TestStoreWrappedKeysForeignPurposeDenied(t *testing.T) {
+	svc, _ := testAuthService()
+	srv := grpcTestServer(svc)
+	_, err := srv.StoreWrappedKeys(fetchCtx(mintForeignPurposeBootstrap(t, uuid.NewString())),
+		storeReq(uuid.NewString(), storeSeedBundle()))
+	storeDenial(t, err)
+}
+
+// TestStoreWrappedKeysUnboundDenied proves a valid but never-bound
+// credential authorizes no write: the wizard's tenant step has not
+// run, and binding state is never disclosed (no binding oracle).
+func TestStoreWrappedKeysUnboundDenied(t *testing.T) {
+	svc, _ := testAuthService()
+	raw, _ := mintStoreBootstrap(t, svc, uuid.NewString())
+	srv := grpcTestServer(svc)
+	srv.Tenants = seedFetchDirectory("unbound-tenant", uuid.New())
+	_, err := srv.StoreWrappedKeys(fetchCtx(raw), storeReq(uuid.NewString(), storeSeedBundle()))
+	storeDenial(t, err)
+}
+
+// TestStoreWrappedKeysRevokedDenied proves a revoked credential reads
+// exactly like a forged bearer (revocation state is never disclosed).
+func TestStoreWrappedKeysRevokedDenied(t *testing.T) {
+	svc, _ := testAuthService()
+	sub := uuid.NewString()
+	raw, jti := mintStoreBootstrap(t, svc, sub)
+	tenant := uuid.New()
+	require.NoError(t, svc.BootstrapSessions.BindTenant(jti, sub, tenant.String()))
+	svc.BootstrapSessions.RevokeSubject(sub)
+	srv := grpcTestServer(svc)
+	srv.Tenants = seedFetchDirectory("revoked-tenant", tenant)
+	_, err := srv.StoreWrappedKeys(fetchCtx(raw), storeReq(uuid.NewString(), storeSeedBundle()))
+	storeDenial(t, err)
+}
+
+// TestStoreWrappedKeysUnknownRowDenied proves a bound credential
+// naming a row the tenant does not hold reads as the generic denial,
+// not a miss: the UPDATE count is the only signal (no row oracle).
+// The opener serves a live empty tenant schema on the venue.
+func TestStoreWrappedKeysUnknownRowDenied(t *testing.T) {
+	ctx := context.Background()
+	pingFetchVenue(t, ctx)
+	admin, _ := openFetchAdmin(t)
+
+	slug := fetchScratchSlug(t)
+	schema := "tenant_" + slug
+	t.Cleanup(func() {
+		_, _ = admin.ExecContext(ctx, `DROP SCHEMA IF EXISTS "`+schema+`" CASCADE`)
+	})
+	_, err := admin.ExecContext(ctx, `CREATE SCHEMA "`+schema+`"`)
+	require.NoError(t, err)
+	quoted := `"` + schema + `"`
+	_, err = admin.NewCreateTable().Model((*models.TenantUser)(nil)).
+		ModelTableExpr(quoted + `."users"`).IfNotExists().Exec(ctx)
+	require.NoError(t, err, "users table renders from the live models")
+
+	tenant := uuid.New()
+	svc, _ := testAuthService()
+	sub := uuid.NewString()
+	raw, jti := mintStoreBootstrap(t, svc, sub)
+	require.NoError(t, svc.BootstrapSessions.BindTenant(jti, sub, tenant.String()))
+	srv := grpcTestServer(svc)
+	srv.Tenants = seedFetchDirectory(slug, tenant)
+	srv.TenantDBOpener = func(gotSchema string) (*bun.DB, error) {
+		require.Equal(t, schema, gotSchema, "opener must receive the directory row's schema")
+		return models.NewSchemaScopedDB(fetchVenueDSN, gotSchema)
+	}
+	_, err = srv.StoreWrappedKeys(fetchCtx(raw), storeReq(uuid.NewString(), storeSeedBundle()))
+	storeDenial(t, err)
+}
+
+// TestStoreWrappedKeysUnresolvableTenantUnavailable proves a credential
+// bound to a tenant the directory does not serve fails LOUD
+// (UNAVAILABLE), never as a denial: an unreachable tenant must not
+// read as a rejected caller.
+func TestStoreWrappedKeysUnresolvableTenantUnavailable(t *testing.T) {
+	svc, _ := testAuthService()
+	sub := uuid.NewString()
+	raw, jti := mintStoreBootstrap(t, svc, sub)
+	require.NoError(t, svc.BootstrapSessions.BindTenant(jti, sub, uuid.New().String()))
+	srv := grpcTestServer(svc)
+	srv.Tenants = &authz.InMemoryTenantDirectory{}
+	_, err := srv.StoreWrappedKeys(fetchCtx(raw), storeReq(uuid.NewString(), storeSeedBundle()))
+	code, _ := fetchErr(t, err)
+	require.Equal(t, codes.Unavailable, code)
+}
+
+// TestStoreWrappedKeysNoOpenerUnavailable proves a bound tenant the
+// server cannot open fails LOUD (UNAVAILABLE), never as a denial.
+func TestStoreWrappedKeysNoOpenerUnavailable(t *testing.T) {
+	svc, _ := testAuthService()
+	tenant := uuid.New()
+	sub := uuid.NewString()
+	raw, jti := mintStoreBootstrap(t, svc, sub)
+	require.NoError(t, svc.BootstrapSessions.BindTenant(jti, sub, tenant.String()))
+	srv := grpcTestServer(svc)
+	srv.Tenants = seedFetchDirectory("wired-tenant", tenant)
+	_, err := srv.StoreWrappedKeys(fetchCtx(raw), storeReq(uuid.NewString(), storeSeedBundle()))
+	code, _ := fetchErr(t, err)
+	require.Equal(t, codes.Unavailable, code)
+}
+
+// TestStoreWrappedKeysMalformedShape proves malformed row ids and
+// empty positions are INVALID_ARGUMENT (transport shape, not a
+// verdict). The opener points at an unreachable DSN to prove the
+// shape check precedes any I/O: a lazy handle never dials, so a shape
+// failure cannot be a connect failure in disguise.
+func TestStoreWrappedKeysMalformedShape(t *testing.T) {
+	svc, _ := testAuthService()
+	tenant := uuid.New()
+	sub := uuid.NewString()
+	raw, jti := mintStoreBootstrap(t, svc, sub)
+	require.NoError(t, svc.BootstrapSessions.BindTenant(jti, sub, tenant.String()))
+	srv := grpcTestServer(svc)
+	srv.Tenants = seedFetchDirectory("shaped-tenant", tenant)
+	srv.TenantDBOpener = func(schema string) (*bun.DB, error) {
+		return models.NewSchemaScopedDB("postgres://invalid:invalid@127.0.0.1:1/invalid?sslmode=disable", schema)
+	}
+	_, err := srv.StoreWrappedKeys(fetchCtx(raw), storeReq("not-a-uuid", storeSeedBundle()))
+	code, _ := fetchErr(t, err)
+	require.Equal(t, codes.InvalidArgument, code)
+
+	empty := storeSeedBundle()
+	empty.RootKekSalt = nil
+	_, err = srv.StoreWrappedKeys(fetchCtx(raw), storeReq(uuid.NewString(), empty))
+	code, _ = fetchErr(t, err)
+	require.Equal(t, codes.InvalidArgument, code,
+		"an empty position is a shape failure, never a clobber")
+}
+
+// --- Live-venue endpoint proof (sanctioned scratch venue, 15432) ---
+
+// TestStoreWrappedKeysLiveVenue is the end-to-end proof on the
+// sanctioned venue: a bound credential stores all five positions onto
+// the enrollment row, and the read-back through the fetch bundle is
+// byte-equal to the sealed input. The row's non-bundle columns are
+// preserved, so the UPDATE is exactly the five positions.
+func TestStoreWrappedKeysLiveVenue(t *testing.T) {
+	ctx := context.Background()
+	pingFetchVenue(t, ctx)
+	admin, _ := openFetchAdmin(t)
+
+	slug := fetchScratchSlug(t)
+	schema := "tenant_" + slug
+	t.Cleanup(func() {
+		_, _ = admin.ExecContext(ctx, `DROP SCHEMA IF EXISTS "`+schema+`" CASCADE`)
+	})
+	_, err := admin.ExecContext(ctx, `CREATE SCHEMA "`+schema+`"`)
+	require.NoError(t, err)
+	quoted := `"` + schema + `"`
+	_, err = admin.NewCreateTable().Model((*models.TenantUser)(nil)).
+		ModelTableExpr(quoted + `."users"`).IfNotExists().Exec(ctx)
+	require.NoError(t, err, "users table renders from the live models")
+
+	tenantDB, err := models.NewSchemaScopedDB(fetchVenueDSN, schema)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tenantDB.Close() })
+
+	// The enrollment writer's row shape: id + display name only, all
+	// five positions empty (NULL) until the ceremony seals them.
+	userID := uuid.New()
+	enrolled := models.TenantUser{ID: userID, DisplayName: "store fixture"}
+	_, err = tenantDB.NewInsert().Model(&enrolled).Exec(ctx)
+	require.NoError(t, err)
+
+	tenant := uuid.New()
+	svc, _ := testAuthService()
+	sub := uuid.NewString()
+	raw, jti := mintStoreBootstrap(t, svc, sub)
+	require.NoError(t, svc.BootstrapSessions.BindTenant(jti, sub, tenant.String()))
+	srv := grpcTestServer(svc)
+	srv.Tenants = seedFetchDirectory(slug, tenant)
+	srv.TenantDBOpener = func(gotSchema string) (*bun.DB, error) {
+		require.Equal(t, schema, gotSchema, "opener must receive the directory row's schema")
+		return models.NewSchemaScopedDB(fetchVenueDSN, gotSchema)
+	}
+
+	sealed := storeSeedBundle()
+	resp, err := srv.StoreWrappedKeys(fetchCtx(raw), storeReq(userID.String(), sealed))
+	require.NoError(t, err)
+	require.True(t, resp.GetStored(), "store acks stored:true (idempotent shape)")
+
+	var got models.TenantUser
+	require.NoError(t, tenantDB.NewSelect().Model(&got).Where("id = ?", userID).Scan(ctx))
+	ub := got.FetchBundle()
+	require.Equal(t, sealed.Crk, ub.Crk)
+	require.Equal(t, sealed.CrkNonce, ub.CrkNonce)
+	require.Equal(t, sealed.RootKek, ub.RootKek)
+	require.Equal(t, sealed.RootKekNonce, ub.RootKekNonce)
+	require.Equal(t, sealed.RootKekSalt, ub.RootKekSalt)
+	require.Equal(t, "store fixture", got.DisplayName,
+		"the UPDATE is exactly the five positions — no other column moves")
+
+	// Re-store is idempotent: the same positions land again, still acked.
+	resp, err = srv.StoreWrappedKeys(fetchCtx(raw), storeReq(userID.String(), sealed))
+	require.NoError(t, err)
+	require.True(t, resp.GetStored())
+}

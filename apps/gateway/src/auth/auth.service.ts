@@ -7,6 +7,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { status } from '@grpc/grpc-js';
+import { randomUUID } from 'node:crypto';
 import {
   AUTH_FORWARD_DEADLINE_MS,
   BackendError,
@@ -16,6 +17,7 @@ import {
   type CoreAuthBackend,
   type CoreToken,
   type SignalAuthBackend,
+  type StoreWrappedKeysBlobs,
   type WrappedKeysBlobs,
 } from './backends';
 import type { CallerContext } from '../tenant-journey/jwt-hook';
@@ -362,7 +364,12 @@ export class AuthProxyService {
   async enrollFinish(
     input: { sub: string; registrationUpload: Buffer },
     ctx: AuthForwardContext,
-  ): Promise<void> {
+  ): Promise<{
+    sub: string;
+    tenantId: string;
+    credential: Buffer;
+    expiresIn: number;
+  }> {
     const started = Date.now();
     this.logger.log(`enroll.finish request_id=${ctx.requestId}`);
     if (!this.signal) {
@@ -372,15 +379,40 @@ export class AuthProxyService {
         'Signal OpaqueAuth backend unreachable (FinishRegistration): gRPC client not wired',
       );
     }
+    if (!this.core) {
+      this.unavailable(
+        'enroll.finish',
+        ctx,
+        'Core Auth backend unreachable (MintBootstrapCredential): gRPC client not wired',
+      );
+    }
     try {
       await (this.signal as SignalAuthBackend).finishRegistration(
         input,
         backendContext(ctx),
       );
+      // Server-assigned registration subject: Core's mint is shape-only
+      // but demands a UUID sub, and the enroll sub is an opaque login
+      // identifier (email-shaped today — never a UUID), so the Gateway
+      // assigns a fresh one. Confinement comes from the credential's own
+      // shape (purpose + dedicated aud + short TTL + jti) plus the
+      // single-use tenant binding at first create — not from sub
+      // provenance (TKT-080 D3). The credential is UNBOUND here (no
+      // tenant exists at registration); `tenantId` stays empty until the
+      // wizard's tenant step binds it (TKT-125k Risk ruling).
+      const credential = await (
+        this.core as CoreAuthBackend
+      ).mintBootstrapCredential({ userId: randomUUID() }, backendContext(ctx));
       this.logger.log(
         `enroll.finish request_id=${ctx.requestId} outcome=ok ` +
           `latency_ms=${Date.now() - started}`,
       );
+      return {
+        sub: input.sub,
+        tenantId: '',
+        credential: credential.token,
+        expiresIn: credential.expiresIn,
+      };
     } catch (err) {
       if (err instanceof BackendError) {
         this.translate('enroll.finish', ctx, err, Date.now() - started);
@@ -459,6 +491,48 @@ export class AuthProxyService {
     } catch (err) {
       if (err instanceof BackendError) {
         this.translate('wrapped_keys.fetch', ctx, err, Date.now() - started);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * TKT-125k: store the caller's five sealed positions via Core
+   * (`StoreWrappedKeys`, once) and return the idempotent ack verbatim.
+   * Thin-proxy discipline: the row id plus blobs ride the request (no
+   * tenancy — Core resolves it from the bootstrap bearer metadata), the
+   * Gateway holds no key material, never unwraps/derives/interprets the
+   * bytes (ADR-001 non-unwrap rule), and logs carry request_id/route/
+   * outcome/latency only — never blob bytes. Core UNAUTHENTICATED
+   * (missing/invalid/unbound credential) surfaces as the generic 401
+   * `invalid_or_expired`; Core down surfaces as generic 503.
+   */
+  async storeWrappedKeys(
+    input: { userId: string; blobs: StoreWrappedKeysBlobs },
+    ctx: AuthForwardContext,
+  ): Promise<{ stored: boolean }> {
+    const started = Date.now();
+    this.logger.log(`wrapped_keys.store request_id=${ctx.requestId}`);
+    if (!this.core) {
+      this.unavailable(
+        'wrapped_keys.store',
+        ctx,
+        'Core Auth backend unreachable (StoreWrappedKeys): gRPC client not wired',
+      );
+    }
+    try {
+      const out = await (this.core as CoreAuthBackend).storeWrappedKeys(
+        input,
+        backendContext(ctx),
+      );
+      this.logger.log(
+        `wrapped_keys.store request_id=${ctx.requestId} outcome=ok ` +
+          `latency_ms=${Date.now() - started}`,
+      );
+      return out;
+    } catch (err) {
+      if (err instanceof BackendError) {
+        this.translate('wrapped_keys.store', ctx, err, Date.now() - started);
       }
       throw err;
     }

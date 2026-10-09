@@ -105,6 +105,31 @@ VALUES (?, ?, NOW(), NOW())
 ON CONFLICT (id) DO NOTHING
 `
 
+	// updateTenantUserWrappedKeysSQL stores the enrollment ceremony's
+	// five opaque L1 positions onto one tenant.users row (TKT-125k,
+	// the StoreWrappedKeys writer). Exactly the five read-path
+	// positions (the FetchBundle set) — no other column, including
+	// updated_at, is touched: the ticket's "exactly the five" pin is
+	// literal, and a timestamp bump would be a sixth write no reader
+	// needs. Unqualified `users`: the handle carries the tenant
+	// search_path (scope discipline above). Every identifier is
+	// double-quoted: the mixed-case columns (`wrapped_rootKEK`,
+	// `rootKEK_wrap_salt`) are case-sensitive in the reviewed chain
+	// (TKT-125f: quoted identifiers preserve the case), and an
+	// unquoted reference would fold to lowercase and miss. Column
+	// vocabulary lives here and in models (bundle accessors) only —
+	// the server transport references rows and bundles, never
+	// identifiers.
+	updateTenantUserWrappedKeysSQL = `
+UPDATE users
+SET "wrapped_crk" = ?,
+    "wrapped_crk_nonce" = ?,
+    "wrapped_rootKEK" = ?,
+    "wrapped_rootKEK_nonce" = ?,
+    "rootKEK_wrap_salt" = ?
+WHERE id = ?
+`
+
 	// insertTenantIdentSQL carries the verifier envelope for THIS
 	// tenant only. ON CONFLICT (sub) DO NOTHING keeps a concurrent
 	// ceremony idempotent; the caller re-reads on conflict (the
@@ -189,6 +214,41 @@ DELETE FROM public.pending_admin_invites
 WHERE id = ? AND token = ?
 `
 )
+
+// UpdateTenantUserWrappedKeys stores the opaque L1 fetch-bundle
+// positions onto one tenant.users row (TKT-125k, the StoreWrappedKeys
+// writer). db is a tenant-scoped handle (its search_path IS the tenant
+// boundary — see the scope discipline above); the bundle travels
+// verbatim, never interpreted here (ADR-001 non-unwrap rule,
+// ADR-026 §3).
+//
+// It reports rows affected so the caller can collapse a missing row
+// onto its no-oracle denial without a preceding existence read (a
+// read-then-write would fork the verdict between absent and present
+// rows — the exact oracle the transport must not offer). Any exec
+// failure is wrapped as ErrTenancyUnavailable (infra, never a
+// verdict); a nil handle or nil user id is caller misuse and fails
+// the same closed way.
+func UpdateTenantUserWrappedKeys(ctx context.Context, db *bun.DB, userID uuid.UUID, bundle models.UserFetchBundle) (int64, error) {
+	if db == nil {
+		return 0, fmt.Errorf("%w: wrapped-key store has no tenant handle", ErrTenancyUnavailable)
+	}
+	if userID == uuid.Nil {
+		return 0, fmt.Errorf("%w: wrapped-key store needs a user id", ErrEnrollmentInvalid)
+	}
+	res, err := db.NewRaw(updateTenantUserWrappedKeysSQL,
+		bundle.Crk, bundle.CrkNonce, bundle.RootKek, bundle.RootKekNonce, bundle.RootKekSalt,
+		userID,
+	).Exec(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("%w: store wrapped keys: %v", ErrTenancyUnavailable, err)
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("%w: store wrapped keys count: %v", ErrTenancyUnavailable, err)
+	}
+	return rows, nil
+}
 
 // BunTenantIdentityStore is the production TenantIdentityStore +
 // PendingAdminInviteStore.
