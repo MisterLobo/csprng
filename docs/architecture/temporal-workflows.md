@@ -53,7 +53,7 @@ Key saga steps:
 ### 1.5 Consumer Discovery Pipeline (Sequential) — ✅ Good fit
 
 **Workflow type**: Sequential pipeline (fan-out/fan-in)  
-**Stages**: Semantic search (P) → Schedule filter (G) → Graph enrichment (R) → EST ranking (P) → Core ranking (G) → Audit (G) → Encrypt result (G)  
+**Stages**: Semantic search (P) → Schedule filter (G) → Graph enrichment (Go module) → EST ranking (folded into G rubric stage per ADR-018a D1a) → Core ranking (G) → Audit (G) → Encrypt result (G)  
 **Temporal fit**: High — sequential stages with data passing, timeout handling per stage, retry on transient failure
 
 The discovery pipeline is already defined as sequential in `consumer-discovery.md` §2.2. Temporal fits well because:
@@ -79,7 +79,8 @@ The discovery pipeline is already defined as sequential in `consumer-discovery.m
 
 **Workflow type**: Consent + processing saga  
 **Stages**: Session ends → Prompt consumer for recording consent → (if consented) process recording → (if declined) delete raw media → Notify provider  
-**Temporal fit**: High — clear state transitions, consent is a durable decision, recording processing can be async
+**Temporal fit**: High — clear state transitions, consent is a durable decision, recording processing can be async  
+**Architecture**: client-side capture, per-recording DEK, L2-wrapped storage, pre-signed URL playback. Documented in `docs/architecture/session-recording.md`.
 
 ---
 
