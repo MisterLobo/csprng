@@ -26,8 +26,12 @@ TURN_PORT=3479
 # TURN lifecycle values (from TKT-207a decision log; product-supplied inputs)
 TTL=600
 SKEW_ALLOWANCE=60
-REVOCATION_BOUND=600
-ROTATION_OVERLAP=600
+# Revocation completion bound and rotation overlap are TTL + skew: coturn
+# enforces the session window from its own clock (verified first-hand — the
+# embedded username timestamp is not enforced), so the runtime's mint-anchored
+# bookkeeping must cover coturn's enforcement under the full skew allowance.
+REVOCATION_BOUND=660
+ROTATION_OVERLAP=660
 MAX_BPS=1000000
 TOTAL_QUOTA=10
 
