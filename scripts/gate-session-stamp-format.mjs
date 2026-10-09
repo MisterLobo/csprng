@@ -57,10 +57,10 @@
 //   node scripts/gate-session-stamp-format.mjs <file.md>    # specific file(s)
 //
 // THE HISTORICAL-DISCLOSED BASELINE. The corpus is NOT clean at adoption:
-// measured 2026-10-09, 110 stamp-like headings in 8 files were already
+// measured 2026-10-09, 107 stamp-like headings in 7 files were already
 // non-canonical — the `+0800` offset form (2026-09-29 through 2026-10-03), a
-// hyphen separator (2026-09-21), and date-only stamps (2026-09-14,
-// 2026-10-09). `gate-doc-integrity.mjs` already classifies those same heading
+// hyphen separator (2026-09-21), and date-only stamps (2026-09-14).
+// `gate-doc-integrity.mjs` already classifies those same heading
 // forms as HISTORICAL-DISCLOSED, and both AGENTS.md and house-rules.md:36 bar
 // rewriting history to satisfy a new gate. So the adoption-day snapshot is
 // pinned per file (FORMAT_BASELINE below): the first N violations of a pinned
@@ -71,6 +71,21 @@
 // would hide a regression (or leave a fixed defect pinned forever), so the
 // counts are the adoption measurement and stay frozen unless the gate itself
 // is amended.
+//
+// CURRENT-DATE STRICTNESS (user directive 2026-10-09). A session file is only
+// ever written while its date is current, so every heading in TODAY's file
+// was written under the canonical rule — there is no adoption-era excuse for
+// it, and the pin must never cover it. The current date's file therefore gets
+// ZERO exemptions: every violation in it is REGRESSION. This also retires the
+// one case the baseline could never handle honestly: the 2026-10-09.md pin
+// covered three date-only headings written 2026-10-09 02:56 (commit
+// aa8aad40), three days AFTER house-rules.md:36 fixed the canonical shape
+// (commit 30454711, 2026-10-06) — post-rule violations laundered into
+// "historical" by a pin measured at GATE adoption rather than RULE adoption.
+// That file's pin is removed outright: the current-date rule governs it
+// today, and from tomorrow its three unfixed violations are REGRESSION in
+// their own right — the pressure house-rules.md:36 / TKT-221 (in-place
+// correction, content byte-preserved) intends.
 //
 // WHY `--staged` MATTERS. `.husky/pre-commit` runs this gate with `--staged`,
 // so a commit that touches no session file is never blocked by a historical
@@ -86,10 +101,13 @@ const TEMPLATE_FILE = 'TEMPLATE.md';
 
 // The adoption snapshot: every session file that already carried
 // non-canonical stamp headings on 2026-10-09, with the count measured that
-// day. FROZEN — see the header. Totals: 8 files, 110 headings. There is
-// deliberately no date guard here: the adoption-day file (2026-10-09.md)
-// carries violations that predate this gate, so gating the pin on the file
-// date would un-pin exactly the defects the snapshot exists to disclose.
+// day. FROZEN — see the header. Totals: 7 files, 107 headings. There is
+// deliberately no date guard on these pins: the historical files carry
+// violations that predate this gate, and a file-date guard would un-pin
+// exactly the defects the snapshot exists to disclose. The current date's
+// file is handled by a stricter rule instead — see CURRENT-DATE STRICTNESS in
+// the header — so the adoption-day file (2026-10-09.md) carries no pin at
+// all.
 const FORMAT_BASELINE = new Map([
   ['2026-09-14.md', 3],
   ['2026-09-21.md', 1],
@@ -98,7 +116,6 @@ const FORMAT_BASELINE = new Map([
   ['2026-10-01.md', 11],
   ['2026-10-02.md', 28],
   ['2026-10-03.md', 19],
-  ['2026-10-09.md', 3],
 ]);
 
 // A stamp-like heading: an H2 whose first character after '## ' is a digit.
@@ -106,6 +123,16 @@ const RE_STAMP_LIKE = /^## \d/;
 
 // The disclosed pre-rule estimate marker. Exempt — see THE `(est.)` EXEMPTION.
 const RE_EST = /\(est\.\)/;
+
+// The current local date, `YYYY-MM-DD`. Session logs are append-only and a
+// day's file is only ever written while that day is current, so strictness
+// on the current date costs nothing historically: every heading in today's
+// file was written under the canonical rule.
+const TODAY = (() => {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+})();
 
 // ---------------------------------------------------------------------------
 // classifier
@@ -270,7 +297,9 @@ function listSessionFiles(dir) {
  * Demote the first N findings of a pinned file, by line order, to
  * HISTORICAL-DISCLOSED; any excess stays REGRESSION. Files absent from the
  * baseline are never pinned — a NEW non-canonical heading in a clean file is
- * a real regression, which is the whole point of the gate.
+ * a real regression, which is the whole point of the gate. The CURRENT
+ * date's file is never pinned either: today's headings were all written
+ * under the canonical rule, so every violation in them is REGRESSION.
  */
 function applyBaseline(findings) {
   const byFile = new Map();
@@ -281,13 +310,15 @@ function applyBaseline(findings) {
   const observed = new Map();
   for (const [file, list] of byFile) {
     list.sort((a, b) => a.line - b.line);
-    const pin = FORMAT_BASELINE.get(basename(file));
+    const name = basename(file);
+    if (name === `${TODAY}.md`) continue;
+    const pin = FORMAT_BASELINE.get(name);
     if (pin === undefined) continue;
     const suppressed = Math.min(pin, list.length);
     for (let i = 0; i < suppressed; i += 1) {
       list[i].cls = 'HISTORICAL-DISCLOSED';
     }
-    observed.set(basename(file), { pinned: pin, suppressed });
+    observed.set(name, { pinned: pin, suppressed });
   }
   return observed;
 }

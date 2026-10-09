@@ -483,15 +483,29 @@ function checkSessionHeadings(files) {
         return;
       }
 
-      // No timestamp at all. Not a stamp defect: it is either a structural
-      // sub-heading or a pre-rule date-only form.
+      // No timestamp at all. Two shapes reach here: a date-only stamp (a
+      // real format violation, dated by its own date token — classify it
+      // against GATE_ADOPTED_FROM like every other dated finding) and a
+      // structural sub-heading carrying no date at all (not a stamp defect).
+      const dateOnly = /^(\d{4}-\d{2}-\d{2})\b/.exec(body);
+      if (dateOnly) {
+        addFinding(
+          'S1',
+          abs,
+          at,
+          classifyByDate(dateOnly[1]),
+          'heading carries a date-only stamp — no `THH:MM:SS±HH:MM` part ' +
+            '(canonical form: `## YYYY-MM-DDTHH:MM:SS±HH:MM — topic`)',
+        );
+        return;
+      }
       addFinding(
         'S1',
         abs,
         at,
         'HISTORICAL-DISCLOSED',
-        'heading carries no session stamp — structural sub-heading or ' +
-          'pre-rule date-only form, not a stamp violation',
+        'heading carries no session stamp — structural sub-heading, ' +
+          'not a stamp violation',
       );
     });
   }
