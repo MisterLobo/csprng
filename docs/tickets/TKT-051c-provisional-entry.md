@@ -1,0 +1,94 @@
+# Ticket: TKT-051c — Provisional entry (email-OTP-gated read-only discovery + ephemeral store + abuse controls)
+
+- **Type:** feature
+- **Priority:** P3
+- **Tags:** backend, security
+- **Status:** draft
+- **Responsible agent:** backend-lead
+- **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
+- **Created:** 2026-10-09
+- **Linked sessions:** `docs/sessions/2026-10-09.md`
+- **Parent:** [TKT-051 Client journey implementation](TKT-051-client-journey-impl.md) (`draft`, blocked by TKT-050 — this is `TKT-051c`, a lettered slice of that parent).
+- **Depends on:** none beyond platform auth primitives — stated explicitly: this slice consumes only the existing auth/email-sender surface and needs no TKT-050 supply, no TKT-051a endpoint, and no TKT-125 crypto to land; it starts as soon as it is opened.
+- **References:** [TKT-051](TKT-051-client-journey-impl.md) (parent goal + provisional-entry scope); [TKT-045 auth pages](TKT-045-auth-login-pages.md) (auth flows the Join upgrade reuses, never parallels).
+
+## Goal
+
+Front the client journey with "enter now, join later": email-OTP-gated read-only discovery sessions with no account and no persistent row, where a persistent Join CTA upgrades to full enrollment (password/passkey ceremony → tenant identity + membership) preserving search context, abandonment evaporates with zero residue, and abuse controls (per-email/IP rate limits, generic copy, short code TTL, max-attempt void) are verified in code.
+
+## Background / context
+
+Parent [TKT-051](TKT-051-client-journey-impl.md) (`draft`, blocked by TKT-050) adopted enter-now-join-later on 2026-09-23 (append-only row: defers identity to the transaction decision; weak factor for weak access, strong factor at booking). Grounding at cut time (verified by search, 2026-10-09): NO OTP/provisional substrate exists — no `apps/core/internal/provisional/` directory, no OTP issue/verify store, no ephemeral-session module (the only "otp"/"provisional" hits in `apps/core/internal` are incidental prose like "Adopt"/"Prose"). So the implementer creates the substrate named in the ACs, citing those paths as implementer-created, never as pre-existing. The Join upgrade reuses the [TKT-045](TKT-045-auth-login-pages.md) enrollment ceremony — this slice never invents parallel auth.
+
+## Scope
+
+- In scope:
+  - OTP issue/verify (implementer creates `apps/core/internal/provisional/otp.go` — no such file at cut time): short code TTL, max-attempt void, generic copy (no account enumeration).
+  - TTL'd ephemeral store with no persistent row pre-enrollment (implementer creates `apps/core/internal/provisional/store.go` — no such file at cut time); read-only discovery scope enforced in code, not policy.
+  - Join CTA upgrade to full enrollment preserving search context (password/passkey ceremony → tenant identity + membership via the existing auth surface).
+  - Abuse controls: per-email/IP rate limits, generic copy, short code TTL, max-attempt void — all verified by tests.
+  - Zero-residue proof: abandoned provisionals leave no users/anchor/membership rows.
+- Out of scope / non-goals:
+  - Full enrollment ceremony internals (existing auth surface per [TKT-045](TKT-045-auth-login-pages.md) — consumed, not rebuilt).
+  - C-pages (owned by [TKT-051b](TKT-051b-c-pages.md)); backend booking APIs (owned by [TKT-051a](TKT-051a-backend-apis.md)); PII wiring (owned by [TKT-051d](TKT-051d-pii-wiring.md)).
+  - Analytics/CRM capture of provisional sessions (excluded by design — provisionals are keyed on ephemeral session ID and excluded).
+
+## Plan
+
+1. backend-dev: implement OTP issue/verify (`apps/core/internal/provisional/otp.go`) with short TTL, max-attempt void, and generic copy throughout (no enumeration oracle).
+2. backend-dev: implement the TTL'd ephemeral store (`apps/core/internal/provisional/store.go`) — no persistent row pre-enrollment, read-only discovery scope enforced in code, context preserved for the Join upgrade.
+3. backend-dev: wire the Join CTA upgrade to the existing enrollment ceremony (context carried through; identity creation last, never a side effect) plus per-email/IP rate limits.
+4. backend-dev: add the zero-residue + abuse-control test suite in the new package; append the handoff line to the parent map (next: TKT-051b C1 entry wiring, entry state: provisional session + Join upgrade path).
+5. QA gate (owner: testing + QA agents): run the ticket's scoped suite with coverage (`go test ./... -coverprofile=coverage.out`, `go tool cover -func=coverage.out`) and static analysis (`go vet ./...`); record results in `## Audit`.
+6. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit` and flip `Status` in the same commit.
+
+## Decision log (reasoning required)
+
+| Date | Decision | Reasoning | Alternatives rejected |
+| ---- | -------- | --------- | --------------------- |
+| 2026-10-09 | Split provisional entry into 051c as its own one-lane ticket | Provisional sessions are an independent substrate (ephemeral store + OTP + abuse model) with no dependency on TKT-050 supply or 051a endpoints — it can start the moment it opens while the rest of the journey stays blocked. Folding it into an API or pages ticket would gate independent work behind blocked deps. | Keep provisional inside 051a/051b (rejected: couples unblocked work to blocked tickets, violates one-ticket-one-lane) |
+| 2026-10-09 | Status `draft`: hold for abuse-model review, not for supply | Unlike its siblings this slice has no TKT-050/051a dependency, but `open` would assert the OTP abuse model (TTL, attempt bounds, rate limits, enumeration posture) is settled — it is not, and that model needs a reviewer before code lands. Draft states honestly that the threat model is still open. | Status `open` (rejected: implies a settled abuse model, but TTL/attempt/rate-limit bounds are unreviewed) |
+| 2026-10-09 | Ephemeral store first, Join upgrade on the existing ceremony | Identity creation must be last, never a side effect (parent 2026-09-23 row: orphans unrepresentable). Building the evaporating session first and upgrading through the existing [TKT-045](TKT-045-auth-login-pages.md) ceremony keeps that ordering structural, not conventional. | Guest booking without enrollment (rejected in the parent row: identity-without-ceremony, unwinds the model) |
+
+## Acceptance criteria
+
+- [ ] AC1: OTP module exists at `apps/core/internal/provisional/otp.go` (implementer creates this file — verified absent at cut time: no `provisional/` directory exists). Pass bar: `test -f apps/core/internal/provisional/otp.go && echo EXISTS` → exit 0, output `EXISTS`.
+- [ ] AC2: ephemeral store exists at `apps/core/internal/provisional/store.go` (implementer creates this file — verified absent at cut time). Pass bar: `test -f apps/core/internal/provisional/store.go && echo EXISTS` → exit 0, output `EXISTS`.
+- [ ] AC3: provisional package suite green (issue/verify, TTL expiry, max-attempt void, zero-residue, rate limits). Pass bar: `go test ./internal/provisional/ -count=1` run from `apps/core` → exit 0, `ok`.
+- [ ] AC4: abuse copy is generic — no account-enumeration oracle in the OTP path. Pass bar: `grep -rEi "not found|no such|unknown email|unregistered" apps/core/internal/provisional/otp.go; test $? -eq 1 && echo GENERIC_COPY` → exit 0, output `GENERIC_COPY`.
+- [ ] AC5: static gate green on the new package. Pass bar: `go vet ./internal/provisional/` run from `apps/core` → exit 0, no findings.
+
+## AC waivers
+
+| AC | Reason | Approver | Date |
+| --- | ------ | -------- | ---- |
+
+## Verification
+
+Commands run and their evidence (implementer pastes outputs at close):
+
+```bash
+test -f apps/core/internal/provisional/otp.go && echo EXISTS
+test -f apps/core/internal/provisional/store.go && echo EXISTS
+go test ./internal/provisional/ -count=1
+grep -rEi "not found|no such|unknown email|unregistered" apps/core/internal/provisional/otp.go; test $? -eq 1 && echo GENERIC_COPY
+go test ./... -coverprofile=coverage.out
+go tool cover -func=coverage.out
+go vet ./...
+node scripts/gate-doc-integrity.mjs
+```
+
+## Audit
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| <YYYY-MM-DD> | backend-testing | QA gate: `go test ./internal/provisional/ -count=1` + full `go test ./... -coverprofile=coverage.out` (from `apps/core`) | <exit 0 + pass count, coverage %> |
+| <YYYY-MM-DD> | backend-qa | Static gate: `go vet ./...` (from `apps/core`) | <exit 0, no findings> |
+| <YYYY-MM-DD> | devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | <exit 0; REGRESSION 0; HISTORICAL-DISCLOSED N reported, never rewritten> |
+| <YYYY-MM-DD> | backend-lead | Close verdict + commits: `<full SHA> <subject>` | <ACs x/5 ticked, QA + doc integrity cited, Status → done> |
+
+## Risks / open questions
+
+- **Abuse-model review:** TTL length, max-attempt bound, and per-email/IP rate-limit values need a reviewer (security lane) before `open` — the draft status exists for exactly this. Enumeration posture (generic copy) is asserted by AC4 but the full threat model is not.
+- **Join-upgrade seam:** the upgrade must preserve search context into the existing enrollment ceremony without creating identity as a side effect — the implementer proves this in the package suite (AC3), not by inspection.
+- **Workspace is dirty with other slices' work; stage only owned files.**

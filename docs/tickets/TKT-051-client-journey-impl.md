@@ -8,11 +8,18 @@
 - **Created:** 2026-09-07
 - **Linked sessions:** `docs/sessions/2026-09-07.md`
 - **Linked ADRs:** [ADR-007 booking/scheduling engine](../adr/ADR-007-booking-scheduling-engine.md) §§1–7 (availability, state machine, workflows, conflicts, refunds, idempotency), [ADR-011 tenant provisioning](../adr/ADR-011-tenant-provisioning.md) (tenant scope)
-- **Linked tickets:** TKT-044 (mockups), TKT-045 (auth pages), TKT-049 (tenant journey), TKT-050 (provider journey — supply source)
+- **Linked tickets:** [TKT-044](TKT-044-onboarding-ux.md) (mockups), [TKT-045](TKT-045-auth-login-pages.md) (auth pages), [TKT-049](TKT-049-tenant-journey-impl.md) (tenant journey), [TKT-050](TKT-050-provider-journey-impl.md) (provider journey — supply source); children [TKT-051a](TKT-051a-backend-apis.md), [TKT-051b](TKT-051b-c-pages.md), [TKT-051c](TKT-051c-provisional-entry.md), [TKT-051d](TKT-051d-pii-wiring.md)
 
 ## Goal
 
 Ship a working client onboarding journey: self-registration → provider discovery → first booking with deposit and confirmation, all against real provider supply and the ADR-007 booking engine, so a client can complete a first booking end-to-end with no mock data.
+
+| Child | Slice | Status | Landing SHA |
+| ----- | ----- | ------ | ----------- |
+| [TKT-051a](TKT-051a-backend-apis.md) | Backend APIs (discovery + slots + booking create/confirm) | draft | to be filled at child close |
+| [TKT-051b](TKT-051b-c-pages.md) | C1–C4 pages (signup + discovery + booking + confirmation) | draft | to be filled at child close |
+| [TKT-051c](TKT-051c-provisional-entry.md) | Provisional entry (OTP + ephemeral store + abuse controls) | draft | to be filled at child close |
+| [TKT-051d](TKT-051d-pii-wiring.md) | Per-tenant PII wiring (gated on TKT-125 close) | draft | to be filled at child close |
 
 ## Background / context
 
@@ -23,16 +30,12 @@ Ship a working client onboarding journey: self-registration → provider discove
 
 ## Scope
 
-- In scope:
-  - Frontend: implement C1–C4 pages from mockups (`client-signup`, `client-discovery`, `client-booking` + mobile variant, confirmation state) as real app pages.
-  - Backend: client registration wired to real auth (per TKT-045 flows; role = Client), including the email-verification notice path from the mockup.
-  - Backend: discovery API (provider search/browse with availability indicators) reading TKT-050 supply.
-  - Backend: slot-generation query per ADR-007 §1.2 (blocks → slots, booked/held filtered, UTC times, ≤30-day window).
-  - Backend: booking creation → deposit → confirmation path per ADR-007 §§2–4/§6 (PENDING + hold lock, payment-captured → HELD, provider approve → CONFIRMED; idempotency keys; unique-constraint conflict handling with clean slot-taken UX).
-  - Backend + frontend: per-tenant once-only PII collection (adopted 2026-09-23): first booking in each tenant collects consumer PII into the tenant profile (L1-encrypted per TKT-125); subsequent bookings in the same tenant reuse it with per-booking consent display (what goes to which provider, redaction allowed); never reused across tenants.
-  - Frontend: slot picker + deposit step + confirmation UI (per mockup), including concurrent-taken and expiry states.
-  - Backend + frontend: provisional entry ("enter now, join later", adopted 2026-09-23): email-OTP-gated read-only discovery session with no account and no persistent row; persistent Join CTA upgrades to full enrollment (password/passkey ceremony → tenant identity + membership) preserving search context; abandonment evaporates with zero residue.
-  - QA gate per repo rules (`go test ./...`, `go vet ./...`, ≥60% coverage for touched `internal/` packages).
+- In scope (map — detail lives in the children; this parent keeps the goal + map + the single parent-owned e2e proof):
+  - Backend APIs (discovery + slots + booking create/confirm + idempotency + race) → [TKT-051a](TKT-051a-backend-apis.md).
+  - C1–C4 pages (signup, discovery cards, slot picker + deposit + confirmation, mobile booking) → [TKT-051b](TKT-051b-c-pages.md) (C2 renders into the [TKT-106m](TKT-106m-c2-search-wiring.md)-owned `apps/web/src/app/discovery/page.tsx`, no second surface).
+  - Provisional entry ("enter now, join later": OTP, ephemeral store, abuse controls, Join upgrade) → [TKT-051c](TKT-051c-provisional-entry.md).
+  - Per-tenant once-only PII wiring (collect-once, consent display, no cross-tenant reuse) → [TKT-051d](TKT-051d-pii-wiring.md), gated on [TKT-125](TKT-125-l1-client-root-key-booking-pii.md) close.
+  - Parent-owned: end-to-end first-booking proof on real supply (the single parent AC below) — children-closed never auto-closes this parent.
 - Out of scope / non-goals:
   - Tenant journey (wizard, provisioning) — TKT-049.
   - Provider journey (invite accept, profile, availability editing) — TKT-050.
@@ -42,14 +45,17 @@ Ship a working client onboarding journey: self-registration → provider discove
 
 ## Plan
 
-1. **backend-lead:** define discovery + slots + booking API contracts (filters, slot shape with UTC times, booking request with idempotency key, confirmation/cancel hooks) per ADR-007 §§1–4/§6.
-2. **backend-lead:** implement client registration against real auth (Client role), preserving TKT-045 privacy rules (generic errors, verification notice).
-3. **backend-lead:** implement discovery + slot-generation query over TKT-050 supply (active blocks minus booked/held, ≤30-day window).
-4. **backend-lead:** implement booking creation workflow (PENDING + hold lock + idempotency + unique-constraint conflict path), deposit-captured → HELD transition, and provider-approve → CONFIRMED hook (at least enough for first-booking confirmation; full saga hardening as needed).
-5. **frontend-lead:** build C1–C4 real pages (signup, discovery cards, slot picker + deposit + confirmation, mobile booking) wired to the APIs above.
-6. **backend-testing:** run `go test ./... -coverprofile=coverage.out` including a double-booking concurrency test, review coverage; **backend-qa:** run `go vet ./...`; fix until green.
-7. **backend-lead:** record payment live-vs-stubbed boundary + any ADR-007 deltas (timeouts, refund tiers) in Decision log; close out the three-journey sequence.
-8. **backend-lead + frontend-lead:** front the journey with provisional entry (OTP issue/verify against a TTL'd ephemeral store — no persistent row pre-enrollment; read-only discovery scope enforced in code, not policy; Join CTA upgrades to full enrollment preserving context; per-email/IP rate limits, generic copy, short code TTL, max-attempt void).
+1. **backend-lead:** land [TKT-051a](TKT-051a-backend-apis.md) — discovery + slots + booking create/confirm APIs on the ADR-007 engine (starts once the TKT-050 supply shapes are pinned).
+2. **frontend-lead:** land [TKT-051b](TKT-051b-c-pages.md) — C1–C4 pages wired to the 051a endpoints (starts when 051a endpoints exist; C2 renders into the 106m-owned discovery page).
+3. **backend-lead:** land [TKT-051c](TKT-051c-provisional-entry.md) — provisional entry with abuse controls (no supply dependency; may start first once opened).
+4. **backend-lead:** land [TKT-051d](TKT-051d-pii-wiring.md) — per-tenant PII wiring (starts ONLY when TKT-125 closes).
+5. QA gate (owner: testing + QA agents): run the ticket's scoped suite
+   with coverage (`go test ./... -coverprofile=coverage.out`,
+   `go tool cover -func=coverage.out`) and static analysis
+   (`go vet ./...`); record results in `## Audit`.
+6. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits
+   landed, QA green cited from `## Audit`; record the close verdict +
+   commit SHAs in `## Audit` and flip `Status` in the same commit.
 
 ## Decision log (reasoning required)
 
@@ -60,20 +66,22 @@ Ship a working client onboarding journey: self-registration → provider discove
 | 2026-09-07 | First booking proves PENDING → HELD → CONFIRMED only (full lifecycle deferred as needed) | The journey's shippable slice is a confirmed first booking; expiry/cancel/refund/reminder paths are ADR-007 follow-ups unless cheap to include. Scoping this way keeps the ticket closable while the engine matures.                                                                                                                                                                                                               | Full lifecycle in this ticket (rejected: balloons scope into payments/reminders/refund UX that have their own follow-ups)                                                                                                                                                       |
 | 2026-09-23 | Adopt enter-now-join-later as the C-side entry pattern                                   | Defers identity to the transaction decision: browse-grade provisional sessions (OTP, read-only, no persistent row) let consumers evaluate supply without enrolling, which dissolves the second-tenant dead end (nothing to cross-attach until enrollment exists) and makes orphans unrepresentable (identity creation is last, never a side effect). Risk-appropriate auth: weak factor for weak access, strong factor at booking. | Forced upfront registration (rejected: recreates the join dead end + orphan class); guest booking without enrollment (rejected: identity-without-ceremony, unwinds the model)                                                                                                   |
 | 2026-09-23 | Per-tenant once-only PII collection with per-booking consent display                     | Collecting once per tenancy removes repeat friction (the abandonment point); consent display per disclosure keeps reuse lawful (purpose attaches per disclosure); cross-tenant non-reuse follows unlinkability (TenantB must never read TenantA's profile). Profile crypto already TKT-125 `ciphertext_lt`; field requirements per vertical via TKT-103.                                                                           | Global reuse across tenants (rejected: cross-tenant PII sharing, violates unlinkability); silent reuse without display (rejected: dark pattern, regulatively fragile); re-collect every booking (rejected: friction without privacy gain — ciphertext reuse is already blinded) |
+| 2026-10-09 | Split TKT-051 into four one-lane children 051a–d (supervisor ruling 1, adopted not relitigated) | TKT-051 spans ≥4 lanes (backend APIs, C-pages, provisional OTP substrate, PII wiring) with independent substrates and gates; one ticket = one lane, one close bar. Provisional and PII split out separately because provisional has no supply dependency (starts first) while PII is gated on TKT-125 close (starts last) — merging either into an API/pages ticket couples independent timelines. | Keep one TKT-051 (rejected: multi-lane close bar, unreviewable QA gate, violates the decomposition rule) |
+| 2026-10-09 | Parent 051 + all children STAY draft — the 050/049 unblock condition is not met (supervisor ruling 2) | TKT-050 is `draft` (blocked by TKT-049) and TKT-049 is `open`-not-`done`: the supply shapes and tenant-scope trigger this journey consumes are both unsettled. `open` asserts dispatchable scope; nothing here is dispatchable yet, so draft states the honest position for parent and children alike. | Open parent or any child now (rejected: overclaims settled scope over moving upstream deps) |
+| 2026-10-09 | 106m's `discovery/page.tsx` IS the C2 page — 051b renders into it, no second surface (supervisor ruling 3) | [TKT-106m](TKT-106m-c2-search-wiring.md) creates `apps/web/src/app/discovery/page.tsx` for the C2 NL search box; a second 051b-owned discovery page would fork one journey step across two owners and collide on the path. One file, two coordinated slices: 106m owns the search-box wiring, 051b the direct-supply card render. | Separate 051b-owned C2 page (rejected: duplicate surface, page-path collision, split ownership of one step) |
 
 ## Acceptance criteria
 
-- [ ] C1 page live: client registration (email/password or SSO per mockup) creates a real account via auth APIs; email-verification notice shown per mockup; privacy rules hold (generic errors, no account enumeration).
-- [ ] C2 page live: discovery search/browse renders real TKT-050 providers with availability indicators from API (no mock cards); empty state when no supply.
-- [ ] C3 page live: slot picker shows slots generated from real provider blocks per ADR-007 §1.2 (UTC-backed, ≤30-day window); booked/held slots excluded.
-- [ ] First booking completes: slot select → PENDING (hold lock) → deposit step → HELD → provider approve → CONFIRMED, with confirmation state (date/time, provider, location/link) per mockup; all transitions visible via booking status API.
-- [ ] Idempotency: double-submit of booking creation with the same key returns the existing booking (no duplicate); same-key/different-payload returns conflict.
-- [ ] Concurrency: two clients racing the same slot yields exactly one booking; the loser gets a clean slot-taken message (no double-charge path).
-- [ ] Mobile booking flow (C3M) completes end-to-end at ≤480px.
-- [ ] No mock data anywhere in the client journey (providers, slots, bookings all from APIs).
-- [ ] Provisional entry: OTP-gated browse with no account; join upgrades to an enrolled session preserving context; abandoned provisionals leave zero residue (no users/anchor/membership rows); abuse controls (rate limits, generic copy, TTL, max-attempt void) verified.
-- [ ] Per-tenant once-only PII: first booking in a tenant collects profile PII once; later bookings reuse the consented subset with per-booking display + redaction; no PII reused across tenants; profile view/update/delete present.
-- [ ] `go test ./...` passes and `go vet ./...` is clean; coverage gate met for touched `internal/` packages.
+- [ ] [TKT-051a](TKT-051a-backend-apis.md) closed (`done`): discovery + slots + booking create/confirm APIs live with QA green cited in its `## Audit`. Pass bar: `grep -E "^- \*\*Status:\*\* done" docs/tickets/TKT-051a-backend-apis.md` → exit 0 (match printed).
+- [ ] [TKT-051b](TKT-051b-c-pages.md) closed (`done`): C1–C4 pages live on the 051a endpoints with no mock data, QA green cited in its `## Audit`. Pass bar: `grep -E "^- \*\*Status:\*\* done" docs/tickets/TKT-051b-c-pages.md` → exit 0 (match printed).
+- [ ] [TKT-051c](TKT-051c-provisional-entry.md) closed (`done`): provisional entry with abuse controls verified and zero residue, QA green cited in its `## Audit`. Pass bar: `grep -E "^- \*\*Status:\*\* done" docs/tickets/TKT-051c-provisional-entry.md` → exit 0 (match printed).
+- [ ] [TKT-051d](TKT-051d-pii-wiring.md) closed (`done`): per-tenant once-only PII wiring live behind the TKT-125 gate, QA green cited in its `## Audit`. Pass bar: `grep -E "^- \*\*Status:\*\* done" docs/tickets/TKT-051d-pii-wiring.md` → exit 0 (match printed).
+- [ ] Parent-owned e2e: first booking live on real supply — register → discover real provider → pick slot → deposit → CONFIRMED, proven by the runnable probe the implementer creates at `apps/web-e2e/src/client-journey/first-booking.spec.ts`. Pass bar: `npx playwright test src/client-journey/first-booking.spec.ts --reporter=line` run from `apps/web-e2e` → exit 0, all tests pass.
+
+## AC waivers
+
+| AC | Reason | Approver | Date |
+| --- | ------ | -------- | ---- |
 
 ## Verification
 
@@ -81,8 +89,17 @@ Ship a working client onboarding journey: self-registration → provider discove
 go test ./... -coverprofile=coverage.out
 go tool cover -func=coverage.out
 go vet ./...
-# manual: register → discover real provider → pick slot → deposit → confirm; then re-run same-key create (idempotent) and race-two-clients test (one wins)
+npx playwright test src/client-journey/first-booking.spec.ts --reporter=line
 ```
+
+## Audit
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| <YYYY-MM-DD> | <testing agent> | QA gate: `go test ./... -coverprofile=coverage.out` + parent e2e probe | <exit 0 + summary, coverage %> |
+| <YYYY-MM-DD> | <qa agent> | Static gate: `go vet ./...` | <exit 0, no findings> |
+| <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | <exit 0; REGRESSION 0; HISTORICAL-DISCLOSED N reported, never rewritten> |
+| <YYYY-MM-DD> | <team lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/5 ticked, QA + doc integrity cited, Status → done> |
 
 ## Risks / open questions
 
