@@ -374,3 +374,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-250](TKT-250-db-backups-pitr.md)                        | DB backups and point-in-time recovery (pgBackRest + WAL archiving)           | feature  | devops, database, security        | draft       | P2 |
 | [TKT-251](TKT-251-pgtest-age-image.md)                     | pgtest-with-AGE image for the P4 cross-tenant negative                       | feature  | devops, database                  | draft       | P5 |
 | [TKT-252](TKT-252-session-log-coordination.md)           | Session-log coordination — session-families rule + recovery skill            | docs     | process, docs, dx                 | open        | P6 |
+| [TKT-253](TKT-253-provider-embeddings-ingest-writer.md)   | provider-embeddings ingest writer (StoreEmbeddings RPC + Go writer)          | feature  | backend, database                 | draft       | P3 |
