@@ -1,6 +1,6 @@
 # ADR-018a — Search enrichment placement — R sits out the v1 request path
 
-- **Status:** reviewed
+- **Status:** accepted
 - **Created:** 2026-10-09
 - **Tags:** architecture, backend, security, database
 - **Amends (by reference; body untouched):** `ADR-018-discovery-search-pipeline.md` — Stage 6 graph/relation enrichment ownership (R → versioned Go module); ADR-018's text is cited, never rewritten
@@ -139,6 +139,7 @@ Non-blocking and non-normative: every row is tagged ADVISORY with a named owner 
 | 2026-10-09 | backend-lead | ACCEPT round 3 | Confirms the round-2 ACCEPT stands plus clears the product fold-in; no new items. Round-3 scope per brief. Loop history in brief: round 1 three REQUEST-CHANGES at 9/4/2 items per reviewer; round 2 two ACCEPTs plus database-lead 2-item REQUEST-CHANGES. |
 | 2026-10-09 | security | ACCEPT round 3 | Confirms the round-2 ACCEPT stands plus clears the product fold-in; no new items. Round-3 scope per brief. |
 | 2026-10-09 | database-lead | ACCEPT round 3 | Re-verifies its round-2 2 items (audit stored-shape DDL named plus chained; P4 negative venue pinned with owners plus block rule); no remaining items. Round-3 scope per brief. |
+| 2026-10-09 | user | ACCEPT (acceptance) | User accepted 2026-10-09: sit-out verdict operative — v1 request path N→P→G→N, enrichment as versioned Go module, R out of request path with recorded re-entry bar. Unlocks 106d rescope + pipeline doc syncs. Status -> accepted. |
 
 `reviewed` requires an ACCEPT row here from each summoned reviewer; `accepted` is the user's decision alone.
 
