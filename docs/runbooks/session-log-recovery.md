@@ -46,6 +46,30 @@ repo gates are `.mjs`, runbook-adjacent helpers are `.sh`
   inconsistent hunk arithmetic and left the file intact. Fail-closed worked —
   which is why every step below verifies mechanically instead of by eye.
 
+## 0. Dry-run rehearsal — the proven green bar
+
+Before any live use, prove the helper end-to-end on the hermetic fixture
+`docs/runbooks/fixtures/session-log-recovery-fixture.md` (three canonical
+sections, ascending same-date stamps, one distinct TKT ref each — a
+rehearsal payload, never a live session file). The helper `scripts/recover-session-log.sh`
+confines `--file` to `<root>/docs/sessions/`, so the rehearsal stages the
+fixture under a throwaway root and passes `--root` (the script's own
+hermetic mode, mirroring the gate `--root` precedent):
+
+```bash
+T="$(mktemp -d)"
+mkdir -p "$T/docs/sessions"
+cp docs/runbooks/fixtures/session-log-recovery-fixture.md "$T/docs/sessions/"
+bash scripts/recover-session-log.sh --dry-run \
+  --root "$T" --file docs/sessions/session-log-recovery-fixture.md
+rm -rf "$T"
+```
+
+Exit 0 with `VERDICT: DRY-RUN-OK`. The rehearsal proves the script's
+mechanics only — it relaxes nothing about the §1 trigger conditions: a live
+pile is still recovered only when the gates are red and the Supervisor has
+authorized break-glass.
+
 ## 1. Trigger conditions
 
 ALL of these must hold; otherwise this skill is NOT routine, keep appending:
@@ -79,11 +103,16 @@ Strict order: backup → hash-verify the copy → only then reset.
 Reset-before-verify is forbidden.
 
 ```bash
-BACKUP_DIR=/tmp/session-recovery   # OUTSIDE the repo. Never `*.bak` in-tree:
-mkdir -p -- "$BACKUP_DIR"          # a stray in-tree scope gets swept (see :1814).
+BACKUP_DIR=/var/tmp/session-recovery   # OUTSIDE the repo. Never `*.bak` in-tree:
+mkdir -p -- "$BACKUP_DIR"              # a stray in-tree scope gets swept (see :1814).
 cp -- "$FILE" "$BACKUP_DIR/$(basename "$FILE")"
 sha256sum -- "$FILE" "$BACKUP_DIR/$(basename "$FILE")"   # both hashes MUST match
 ```
+
+Venue is `/var/tmp/session-recovery`, not `/tmp`: on this machine `/tmp` is
+tmpfs (a reboot wipes the backup — one reboot from nonexistence), `/var/tmp`
+is reboot-persistent and still outside the repo (TKT-252 decision row,
+2026-10-10).
 
 Hash mismatch → stop. The backup is untrusted until the hashes match; do not
 proceed to §4.
@@ -166,7 +195,7 @@ Either carrier alone satisfies the audit; both is the default.
 
 | State when the verify failed                                                     | What is safe to leave                                                                                    | Next action                                                                                                                            |
 | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Backup exists, reset NOT yet run (quiesce drift, hash mismatch, dry-run finding) | File untouched; backup in `/tmp`. Safe.                                                                  | Re-announce freeze; fix the cause; re-run from §2. Escalate to the Supervisor if drift never settles.                                  |
+| Backup exists, reset NOT yet run (quiesce drift, hash mismatch, dry-run finding) | File untouched; backup in `/var/tmp/session-recovery`. Safe.                                             | Re-announce freeze; fix the cause; re-run from §2. Escalate to the Supervisor if drift never settles.                                  |
 | Reset already run, replay not started                                            | File at `HEAD`; backup holds every section. Safe — nothing is lost, only un-replayed.                    | Re-run replay from the backup (§5), or escalate to the Supervisor with the backup path + hash. Never re-append by hand.                |
 | Mid-replay (some lane commits landed)                                            | Landed commits name the backup hash in their bodies; `git log` shows exactly where replay stopped. Safe. | Continue from the next un-replayed block, or escalate to the Supervisor naming the last landed SHA. Never amend landed replay commits. |
 
