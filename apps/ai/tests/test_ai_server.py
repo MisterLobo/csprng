@@ -1,19 +1,21 @@
-# AI Service Tests (TKT-060, TKT-106b)
+# AI Service Tests (TKT-060, TKT-106b, TKT-106l)
 """Pytest suite for AI HTTP+gRPC server.
 
 Tests:
-- HTTP health endpoints return 200 with correct body
+- HTTP health endpoints return the model-load state contract (TKT-106l AC8)
 - gRPC Health Check returns SERVING
 - Signal proxy is wired (reachability tested against running backend)
 - SemanticRetrieval proxy is wired (reachability tested against running backend)
+- Configuration defaults are read from an explicit environment, never from an
+  ambient `.env` (TKT-106l: the local `.env` sets PORT=8082)
 """
 
-import asyncio
 import os
 import sys
 from collections.abc import AsyncGenerator
 
 import grpc
+import httpx
 import pytest
 import pytest_asyncio
 from grpc_health.v1 import health_pb2, health_pb2_grpc
@@ -21,22 +23,30 @@ from grpc_health.v1 import health_pb2, health_pb2_grpc
 # Ensure src is on path for imports
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
+import embedding_stubs
 from csprng.search.v1 import search_pb2, search_pb2_grpc
 from csprng.signal.v1 import signal_pb2, signal_pb2_grpc
 
 from src.app import app
-from src.config import config
+from src.config import Config
+from src.embedding_service import EmbeddingService
 from src.grpc_server import create_grpc_server
 from src.semantic_retrieval_proxy import SemanticRetrievalProxy
 from src.signal_proxy import SignalProxy
 
 
-@pytest.fixture(scope="session")
-def event_loop():
-    """Create event loop for async tests."""
-    loop = asyncio.new_event_loop()
-    yield loop
-    loop.close()
+@pytest_asyncio.fixture(scope="function")
+async def embedding_service() -> AsyncGenerator[EmbeddingService, None]:
+    """Embedding service with a ready stubbed upstream, installed on the app."""
+    previous = getattr(app.state, "embedding_service", None)
+    service = embedding_stubs.make_service(embedding_stubs.healthy_handler)
+    await service.start()
+    app.state.embedding_service = service
+    try:
+        yield service
+    finally:
+        app.state.embedding_service = previous
+        await service.stop()
 
 
 @pytest_asyncio.fixture(scope="function")
@@ -82,15 +92,24 @@ async def grpc_channel(grpc_server: grpc.aio.Server) -> AsyncGenerator[grpc.aio.
 
 
 class TestHttpHealth:
-    """HTTP health contract tests (platform parity)."""
+    """HTTP health contract tests (platform parity + model-load state)."""
 
     @pytest.mark.asyncio
-    async def test_healthz(self):
-        """GET /healthz → 200 'ok'."""
-        from httpx import ASGITransport, AsyncClient
+    async def test_healthz_not_loaded(self):
+        """GET /healthz → 503 while the pinned model is not loaded."""
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.get("/healthz")
+            assert response.status_code == 503
+            assert response.text == "model-unavailable"
+            assert response.headers["content-type"] == "text/plain; charset=utf-8"
 
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
+    @pytest.mark.asyncio
+    async def test_healthz(self, embedding_service: EmbeddingService):
+        """GET /healthz → 200 'ok' once the model is loaded."""
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
         ) as client:
             response = await client.get("/healthz")
             assert response.status_code == 200
@@ -98,12 +117,21 @@ class TestHttpHealth:
             assert response.headers["content-type"] == "text/plain; charset=utf-8"
 
     @pytest.mark.asyncio
-    async def test_readyz(self):
-        """GET /readyz → 200 'ok'."""
-        from httpx import ASGITransport, AsyncClient
+    async def test_readyz_not_loaded(self):
+        """GET /readyz → 503 while the pinned model is not loaded."""
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.get("/readyz")
+            assert response.status_code == 503
+            assert response.text == "model-unavailable"
+            assert response.headers["content-type"] == "text/plain; charset=utf-8"
 
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
+    @pytest.mark.asyncio
+    async def test_readyz(self, embedding_service: EmbeddingService):
+        """GET /readyz → 200 'ok' once the model is loaded."""
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
         ) as client:
             response = await client.get("/readyz")
             assert response.status_code == 200
@@ -113,10 +141,8 @@ class TestHttpHealth:
     @pytest.mark.asyncio
     async def test_metrics(self):
         """GET /metrics → 200 Prometheus stub."""
-        from httpx import ASGITransport, AsyncClient
-
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
         ) as client:
             response = await client.get("/metrics")
             assert response.status_code == 200
@@ -258,20 +284,33 @@ class TestSemanticRetrievalProxy:
 
 
 class TestConfig:
-    """Configuration tests."""
+    """Configuration tests.
+
+    Every default assertion reads `Config.from_env({})`: an explicit, empty
+    environment. Reading the module-level `config` instead would let the local
+    `.env` (PORT=8082) decide what a "default" is, which is the hermeticity
+    defect TKT-106l fixed here.
+    """
 
     def test_default_ports(self):
         """Default ports are collision-free (8081, 50053)."""
-        assert config.http_port == 8081
-        assert config.grpc_port == 50053
+        defaults = Config.from_env({})
+        assert defaults.http_port == 8081
+        assert defaults.grpc_port == 50053
 
     def test_signal_grpc_url_default(self):
         """Default signal gRPC URL is localhost:50051."""
-        assert config.signal_grpc_url == "localhost:50051"
+        assert Config.from_env({}).signal_grpc_url == "localhost:50051"
 
     def test_core_grpc_url_default(self):
         """Default core gRPC URL is localhost:50052."""
-        assert config.core_grpc_url == "localhost:50052"
+        assert Config.from_env({}).core_grpc_url == "localhost:50052"
+
+    def test_env_overrides_are_honoured(self):
+        """An explicit environment overrides the defaults."""
+        from_env = Config.from_env({"PORT": "9090", "GRPC_PORT": "50060"})
+        assert from_env.http_port == 9090
+        assert from_env.grpc_port == 50060
 
     def test_parse_port_valid(self):
         """parse_port accepts valid ports."""

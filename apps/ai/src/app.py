@@ -1,21 +1,39 @@
 # FastAPI Application
-"""FastAPI HTTP server for AI service (TKT-060, TKT-106b).
+"""FastAPI HTTP server for AI service (TKT-060, TKT-106b, TKT-106l).
 
 Platform health contract parity with gateway/signal:
-- GET /healthz → "ok" (text/plain)
-- GET /readyz → "ok" (text/plain)
+- GET /healthz → "ok" (text/plain) — 503 once the embedding model is not loaded
+- GET /readyz → "ok" (text/plain) — 503 until the model is loaded
 - GET /metrics → Prometheus stub (text/plain; version=0.0.4)
 
-All endpoints return 200, unauthenticated, mounted at root (no prefix).
+All endpoints are unauthenticated and mounted at root (no prefix); the two
+probes answer 200 only while the model is loaded.
+
+Health semantics (TKT-106l AC8): the app is an HTTP client of a separately
+launched serve process, so "is the model loaded" is a real question for this
+runtime and both probes answer it. `/healthz` answers 503 while the model is
+unavailable rather than reporting a liveness the process cannot back up.
+Operational caveat carried to TKT-254 (the deployment-probe mismatch ticket):
+a liveness probe pointed at `/healthz` will restart the pod while the serve
+process is still loading weights, so liveness and readiness must not share a
+path when that ticket wires the probes.
 """
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Response
+from fastapi import FastAPI, Request, Response
 from fastapi.responses import PlainTextResponse
 
 from .config import config
+from .embedding_service import (
+    EmbeddingConfig,
+    EmbeddingService,
+    service_from,
+)
+from .embedding_service import (
+    router as embedding_router,
+)
 from .grpc_server import start_grpc_server, stop_grpc_server
 from .semantic_retrieval_proxy import SemanticRetrievalProxy
 from .signal_proxy import SignalProxy
@@ -25,10 +43,24 @@ _grpc_server = None
 _signal_proxy = None
 _semantic_retrieval_proxy = None
 
+# Composition root: one embedding client for the process lifetime. Built AFTER
+# `.config` has been imported (it loads `.env` into the environment), so the
+# env-overridable knob surface sees the same values the rest of the app does.
+embedding_service = EmbeddingService(EmbeddingConfig.from_env())
+
+
+def _embedding_ready(request: Request) -> tuple[bool, str]:
+    """Model-load state for the health probes, safe when nothing composed one."""
+    service = service_from(request)
+    if service is None:
+        return False, "not-configured"
+    state = service.load_state()
+    return state.ready, state.reason
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-    """Application lifespan: start/stop gRPC server and proxies."""
+    """Application lifespan: start/stop gRPC server, proxies and embedding client."""
     global _grpc_server, _signal_proxy, _semantic_retrieval_proxy
 
     # Initialize and start Signal proxy
@@ -39,6 +71,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     _semantic_retrieval_proxy = SemanticRetrievalProxy()
     await _semantic_retrieval_proxy.start()
 
+    # Start the embedding client and probe the serve process. A failure to
+    # reach it must not stop the app from booting: /readyz reports it instead.
+    await embedding_service.start()
+
     # Start gRPC server
     _grpc_server = await start_grpc_server(
         _signal_proxy, _semantic_retrieval_proxy, config.grpc_port
@@ -46,8 +82,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     yield
 
-    # Shutdown: stop gRPC server then proxies
+    # Shutdown: stop gRPC server, proxies, then the embedding client
     await stop_grpc_server(_grpc_server)
+    await embedding_service.stop()
     await _semantic_retrieval_proxy.stop()
     await _signal_proxy.stop()
 
@@ -61,17 +98,31 @@ app = FastAPI(
     openapi_url=None,
 )
 
-
-@app.get("/healthz", response_class=PlainTextResponse)
-async def healthz() -> str:
-    """Liveness probe - always returns ok."""
-    return "ok"
+# The embedding route lives on its own router so the module stays testable.
+app.include_router(embedding_router)
+app.state.embedding_service = embedding_service
 
 
-@app.get("/readyz", response_class=PlainTextResponse)
-async def readyz() -> str:
-    """Readiness probe - returns ok (no downstream dependency probes yet)."""
-    return "ok"
+@app.get("/healthz")
+async def healthz(request: Request) -> Response:
+    """Liveness - 200 'ok' while serving, 503 once the model is not loaded."""
+    ready, reason = _embedding_ready(request)
+    if ready:
+        return PlainTextResponse("ok")
+    return PlainTextResponse(
+        "model-unavailable", status_code=503, headers={"X-CSPRNG-Model-Reason": reason}
+    )
+
+
+@app.get("/readyz")
+async def readyz(request: Request) -> Response:
+    """Readiness - 200 'ok' only once the pinned model is loaded upstream."""
+    ready, reason = _embedding_ready(request)
+    if ready:
+        return PlainTextResponse("ok")
+    return PlainTextResponse(
+        "model-unavailable", status_code=503, headers={"X-CSPRNG-Model-Reason": reason}
+    )
 
 
 @app.get(
