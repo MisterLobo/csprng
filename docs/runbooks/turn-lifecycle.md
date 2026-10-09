@@ -6,16 +6,16 @@
 
 ## Configuration values
 
-| Parameter                            | Value                                                          | Source                               |
-| ------------------------------------ | -------------------------------------------------------------- | ------------------------------------ |
-| Credential TTL                       | 600 seconds (10 minutes)                                       | TKT-207a decision log 2026-10-07     |
-| Clock-skew allowance                 | 60 seconds                                                     | TKT-207a decision log 2026-10-07     |
-| Revocation completion bound          | 660 seconds (= TTL + clock-skew allowance)                     | TKT-207a decision log 2026-10-09     |
-| Rotation overlap                     | 660 seconds (= TTL + clock-skew allowance)                     | TKT-207a decision log 2026-10-09     |
-| max-bps (per allocation)             | 1,000,000 bps (1 Mbps)                                         | TKT-207a decision log 2026-10-07     |
-| total-quota (concurrent allocations) | 10                                                             | TKT-207a decision log 2026-10-07     |
-| HMAC algorithm                       | HMAC-SHA1                                                      | coturn TURN REST API (RFC 5389/6062) |
-| Username grammar                     | `<expiry-unix>:<tenant-id>:<room-id>:<peer-id>:<room-jwt-jti>` | TKT-207a decision log 2026-10-07     |
+| Parameter                            | Value                                                                       | Source                               |
+| ------------------------------------ | --------------------------------------------------------------------------- | ------------------------------------ |
+| Credential TTL                       | 600 seconds (10 minutes)                                                    | TKT-207a decision log 2026-10-07     |
+| Clock-skew allowance                 | 60 seconds                                                                  | TKT-207a decision log 2026-10-07     |
+| Revocation completion bound          | 600 seconds (= TTL; the minted expiry already subtracts the skew allowance) | TKT-207a decision log 2026-10-09     |
+| Rotation overlap                     | 600 seconds (= TTL; the minted expiry already subtracts the skew allowance) | TKT-207a decision log 2026-10-09     |
+| max-bps (per allocation)             | 1,000,000 bps (1 Mbps)                                                      | TKT-207a decision log 2026-10-07     |
+| total-quota (concurrent allocations) | 10                                                                          | TKT-207a decision log 2026-10-07     |
+| HMAC algorithm                       | HMAC-SHA1                                                                   | coturn TURN REST API (RFC 5389/6062) |
+| Username grammar                     | `<expiry-unix>:<tenant-id>:<room-id>:<peer-id>:<room-jwt-jti>`              | TKT-207a decision log 2026-10-07     |
 
 ## Normal operations
 
@@ -23,7 +23,7 @@
 
 The signal runtime mints TURN credentials per session using the TURN REST API:
 
-1. Compute `expiry = now + 600` (TTL in unix seconds).
+1. Compute `expiry = now + TTL - skew` (unix seconds; 540 for TTL 600 / skew 60 — see the revocation note below for why the skew is subtracted).
 2. Build username: `<expiry>:<tenant>:<room>:<peer>:<room-jwt-jti>`.
 3. Compute password: `base64(HMAC-SHA1(static-auth-secret, username))`.
 4. Return the credential to the client via the signaling plane.
@@ -35,9 +35,9 @@ Credentials expire automatically when the unix timestamp in the username is reac
 ### Secret rotation
 
 1. Generate a new `static-auth-secret`.
-2. Configure coturn with **both** old and new secrets (dual-active window = 660 seconds = TTL + clock-skew allowance).
+2. Configure coturn with **both** old and new secrets (dual-active window = 600 seconds).
 3. Signal runtime mints new credentials under the new secret only.
-4. After the overlap window (660 seconds), remove the old secret from coturn config.
+4. After the overlap window (600 seconds), remove the old secret from coturn config.
 5. Credentials minted under the old secret expire naturally at their TTL.
 
 ## Rollback / Revocation
@@ -50,10 +50,10 @@ coturn TURN REST credentials are **stateless** — validated from `static-auth-s
 
 1. Call `Rtc.DestroyRoom` gRPC (D6) — this is the authoritative revocation trigger.
 2. The signal runtime stops minting credentials for the room.
-3. Outstanding credentials remain valid only until their TTL expires (maximum 600 seconds, plus the clock-skew allowance at the enforcement boundary — see the note below).
-4. The completion bound is **660 seconds** (= TTL + clock-skew allowance) — after this window, no credential for the room can validate.
+3. Outstanding credentials remain valid only until their embedded expiry passes (maximum 600 seconds of real time — see the note below).
+4. The completion bound is **600 seconds** (= TTL) — after this window, no credential for the room can validate.
 
-**Why the completion bound is TTL + skew, not TTL:** coturn enforces the credential window from **its own clock**, not from the timestamp embedded in the username — verified first-hand on the proof venue (2026-10-09): a username timestamp 660 s in the future was accepted, a timestamp 300 s in the past was still accepted, and coturn's log rewrote every session's expiry to its own clock + 600 regardless of the embedded value. The signal runtime's revocation bookkeeping is anchored at its own mint-time clock, so a runtime whose clock trails coturn's by up to the skew allowance retires the old secret (and declares credentials dead) up to 60 s before coturn's sessions actually end. Anchoring the bounds at TTL + skew (660 s) covers coturn's enforcement under any skew within the allowance; anchoring them at TTL (600 s) leaves the exact authentication gap D5 item 4 forbids.
+**Why the bound stays TTL even with a skew allowance:** coturn enforces the embedded username timestamp against **its own clock** — `use-auth-secret` sets `use_auth_secret_with_timestamp` and coturn's `get_user_key` rejects a username whose first colon field is in the past (`turn_time_before(ts, ctime)`) as `TURN_KEY_LOOKUP_EXPIRED` before any HMAC work. So the fix is at mint time, not at the bound: the signal runtime mints the credential with `expiry = now + TTL - skew` (540 seconds for TTL 600 / skew 60). A minting clock running up to the skew allowance ahead of coturn's then yields at most TTL of real-time validity, exactly — which is what makes the TTL-length completion bound and rotation overlap true. Verified first-hand on the proof venue (2026-10-09, backend-lead re-review): a username timestamped one hour in the past, sent verbatim, was refused 30 × error 401 / 0 allocations; a timestamp 600 s in the future was accepted. (An earlier reading of this note claimed the timestamp is not enforced — that reading was confounded by `turnutils_uclient -W`, which generates its own credential and ignores the supplied username; it is wrong and is corrected here.)
 
 **Important:** Deleting the room-to-Router map alone is **not** revocation (D5 item 2). The `DestroyRoom` gRPC call is required.
 
