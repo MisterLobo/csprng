@@ -8,6 +8,7 @@
 - **Linked sessions:** `docs/sessions/2026-09-15.md`
 - **Parent ticket:** TKT-106 (full search pipeline implementation)
 - **References:** `docs/architecture/search-pipeline.md` Stage 6, `docs/architecture/tech-stacks.md` (OTel, OpenBao, NATS), `docs/architecture/crypto-layers.md`
+- **Resolves per (flag dimension):** [ADR-018a](../adr/ADR-018a-search-enrichment-placement.md) (accepted 2026-10-09, commit `c847e39`)
 
 ## Goal
 
@@ -54,7 +55,7 @@ Implement privacy-preserving observability, audit hooks, and encrypted result de
 - [ ] No session keys on NATS; service traffic uses mTLS
 - [ ] Cache keys use `(tenant_id, envelope_hash, rubric_version)` — never `query_hash` alone
 - [ ] Retention per tenant config and regulation (policy stated; enforcement deferred to Audit ADR)
-- [ ] Per-stage latency histograms, candidate set size trajectories, fallback invocation counts logged
+- [ ] Per-stage latency histograms, candidate set size trajectories, fallback invocation counts logged (fallback counts REQUIRED dimensions: tenant-bucketed + `graph_fallback` flag + `rubric_version`; `envelope_hash` allowed; no query text — stored columns owned by the TKT-106d rescope commit per [TKT-106d](./TKT-106d-graph-relation-enrichment.md) AC5/AC6, referenced not duplicated here — pass: count-by-flag query exits 0 with per-flag rows, e.g. `SELECT graph_fallback, rubric_version, count(*) FROM tenant.search_audit_log GROUP BY graph_fallback, rubric_version` returns one row per flag value)
 - [ ] `go test` / `cargo test` / `npx jest` as applicable; `go vet` / `cargo clippy` clean; no new license issues; prettier clean
 - [ ] Cross-references resolve: `search-pipeline.md` Stage 6, `crypto-layers.md` §4-§5, `tech-stacks.md` (OTel, OpenBao, NATS), `auth.md` (session keys)
 
@@ -75,3 +76,9 @@ Implement privacy-preserving observability, audit hooks, and encrypted result de
 - **Tenant-scoped metric sampling** — sampling must preserve tenant distribution; the sampling strategy is an ADR decision
 - **Encrypted result delivery** — the session key lifecycle (derivation, rotation, revocation) is governed by `crypto-layers.md` L1; this ticket consumes that infrastructure without redefining it
 - **Workspace is dirty with other slices' work; stage only owned files.**
+
+## Decision log (reasoning required)
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-10-09 | Bind `graph_fallback` flag + `rubric_version` as required dimensions of the fallback-count AC per [ADR-018a](../adr/ADR-018a-search-enrichment-placement.md) acceptance (commit `c847e39`) + product CONTRACT-REQUIRED verdict | Per-search reconstructibility needs the dimension: metrics without it cannot answer disputed searches (which ranked set was degraded); tenant-bucketed counts + `envelope_hash` + `rubric_version` + flag, no query text | Stored-column DDL owned by the TKT-106d rescope commit ([TKT-106d](./TKT-106d-graph-relation-enrichment.md) AC5 flag-in-metadata, AC6 audit DDL), referenced not duplicated here; no new audit machinery on the 106f side |
