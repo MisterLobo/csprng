@@ -7,6 +7,7 @@
 - **Created:** 2026-09-15
 - **Linked sessions:** `docs/sessions/2026-09-15.md`
 - **Depends on:** TKT-105 (`docs/architecture/search-pipeline.md`, design ratified `eacd3f5`), TKT-011 (`docs/architecture/consumer-discovery.md`, five-rule contract)
+- **Topology resolved per:** [ADR-018a — Search enrichment placement](../adr/ADR-018a-search-enrichment-placement.md) (accepted 2026-10-09; v1 path N→P→G→N, enrichment as versioned Go module, R out of v1 request path)
 - **Sub-tickets:** TKT-106a (client pipeline), TKT-106b (server semantic retrieval), TKT-106c (availability search engine), TKT-106d (graph/relation enrichment), TKT-106e (rubric ranking composition), TKT-106f (observability + audit + delivery), TKT-106g (end-to-end integration + live proof), TKT-106h (database schema), TKT-106i (benchmark spike — embedding similarity accuracy, synthetic + real-user)
 
 ## Goal
@@ -23,7 +24,7 @@ The client runtime is `@csprng/web` (Next.js + React 19). The server runtime `P`
 
 The search pipeline MUST complete within **5 seconds** end-to-end. This is a hard UX threshold — beyond 5 seconds, the experience degrades. The current per-stage budgets (~1.5-2.0s sum) are well within this threshold, but the threshold must be enforced, not just targeted.
 
-**Enforcement mechanism: gRPC deadlines.** All inter-runtime communication (N → P, P → G, G → R, etc.) uses gRPC with explicit deadlines. Each stage's gRPC deadline is set to its per-stage budget. If a stage exceeds its deadline, the deadline triggers the stage's fallback behavior — no timeout ambiguity, no unbounded waiting. The 5-second threshold is enforced at the protocol level, not just documented as a budget.
+**Enforcement mechanism: gRPC deadlines.** All inter-runtime communication (N → P, P → G, etc.; freed G→R→G budget banked per ADR-018a D1b, enrichment inside G) uses gRPC with explicit deadlines. Each stage's gRPC deadline is set to its per-stage budget. If a stage exceeds its deadline, the deadline triggers the stage's fallback behavior — no timeout ambiguity, no unbounded waiting. The 5-second threshold is enforced at the protocol level, not just documented as a budget.
 
 **Why gRPC deadlines:** The architecture already uses gRPC (proto/protobuf, tonic in Rust, grpcio-tools in Python, Grpc.Net.Client in .NET). gRPC deadlines are a native, zero-addition mechanism for time-boxing inter-runtime calls. This is an ADR question (`ADR-018` #11, deferred) — the specific deadline values and fallback triggers need to be decided.
 
@@ -38,7 +39,7 @@ Implementation is phased, client-first:
 | **Phase 1 — Client pipeline**                                | PII/safety filter, intent parser, taxonomy-token extraction, embedder, quantizer — all on-device in `@csprng/web` | frontend-lead + research-lead | TKT-105 design; model selection ADR |
 | **Phase 2 — Server envelope ingestion + semantic retrieval** | Server receives `{envelope, vector, model_version}`, runs ANN over pgvector tenant-scoped index                   | backend-lead + backend-dev    | Phase 1; pgvector schema            |
 | **Phase 3 — Availability search engine**                     | Slot matching against tenant-scoped schedule data; time-window filtering; new query surface                       | backend-lead + backend-dev    | Phase 2; schedule data model        |
-| **Phase 4 — Graph/relation enrichment**                      | Apache AGE tenant-scoped graph traversal; per-candidate relation features                                         | backend-lead + backend-dev    | Phase 3; AGE graph schema           |
+| **Phase 4 — Graph/relation enrichment**                      | In-process versioned Go module per ADR-018a (enrichment inside G); Apache AGE tenant-scoped graph traversal; per-candidate relation features | backend-lead + database-lead  | Phase 3; AGE graph schema           |
 | **Phase 5 — Rubric ranking composition**                     | Pure Go rubric engine; EST + rubric + settlement-signal composition; cold-start handling                          | backend-lead + backend-dev    | Phase 4; rubric config schema       |
 | **Phase 6 — Database schema**                                | Per-tenant pgvector index + availability schema; references to AGE graph + settlement schemas                     | backend-lead + database-lead  | Phase 3-4; TKT-105 deferred #2      |
 | **Phase 7 — Observability + audit + delivery**               | Privacy-preserving logging, tenant-scoped metrics, encrypted result delivery                                      | backend-lead + devops         | Phase 5; OTel infra                 |
@@ -162,7 +163,7 @@ New server-side stage (Go runtime) — slot matching against tenant-scoped sched
 
 ### Scope
 
-Server-side stage (Rust RT Control Plane) — tenant-scoped graph traversal over Apache AGE (Postgres extension, Apache-2.0). Per-candidate relation features computed from the consumer's graph data.
+Server-side stage (in-process versioned Go module per ADR-018a; enrichment inside G, R out of v1 request path) — tenant-scoped graph traversal over Apache AGE (Postgres extension, Apache-2.0). Per-candidate relation features computed from the consumer's graph data.
 
 - **Inputs:** Availability-filtered candidate set + consumer graph data (prior bookings, session history, explicit opt-in preferences)
 - **Outputs:** Enriched candidate set with per-candidate relation features
@@ -229,7 +230,7 @@ Privacy-preserving observability, audit hooks, and encrypted result delivery.
 
 ### Acceptance criteria
 
-- [ ] OTel spans carry `kid` + scope labels only across all runtime boundaries (N → P → G → R)
+- [ ] OTel spans carry `kid` + scope labels only across all runtime boundaries (N → P → G; enrichment inside G per ADR-018a, R out of v1 request path)
 - [ ] No raw NL query, PII, key bytes in logs/metrics/traces/spans
 - [ ] Metrics bucketed by `tenant_id`; no `query_hash`-only keys
 - [ ] Audit records complete; failed audit write does not block result (best-effort for delivery, mandatory for compliance)

@@ -67,6 +67,6 @@ Implement the server-side rubric ranking composition stage — pure Go logic tha
 
 - **Rubric weight values** are configuration owned by product/legal — the engine reads them, doesn't define them. The weight values themselves are out of scope for this ticket.
 - **Settlement signal integration** links to `marketplace-settlement-model.md` §6-§7 — that model is still open (TKT-093), so settlement-aware signals may change before this ticket lands
-- **EST (Explicit Signal Trees)** — the consumer opt-in signal model needs a design pass; this ticket assumes EST inputs are available from the consumer's structured data
+- **EST (Explicit Signal Trees)** — the consumer opt-in signal model needs a design pass; this ticket assumes EST inputs are available from the consumer's structured data; EST computed in G as part of rubric composition per ADR-018a D1a (a P second hop would reintroduce the deleted hop class — see ADR-018a)
 - **Diversity re-ranker** — deliberate result diversification is a policy decision; the algorithm (random shuffle vs calibrated diversity) is deferred
 - **Workspace is dirty with other slices' work; stage only owned files.**

@@ -36,8 +36,8 @@ CLIENT (@csprng/web):
   raw NL → PII/safety filter → intent parser → taxonomy tokens → embedder → int8_vector
   → ship {envelope, int8_vector, model_version}
 
-SERVER (P runtime → G runtime → R runtime → G runtime → N gateway):
-  ANN retrieval → availability filter → graph enrichment → rubric ranking → audit → encrypt → client
+SERVER (N → P → G → N — enrichment as in-process Go module inside G per ADR-018a, R out of v1 request path):
+  ANN retrieval → availability filter → graph enrichment (Go module) → rubric ranking → audit → encrypt → client
 ```
 
 ## Acceptance criteria
