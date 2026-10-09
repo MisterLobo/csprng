@@ -120,6 +120,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-058](TKT-058-shared-proto-contracts.md)             | Shared protobuf contracts with per-runtime codegen                             | feature  | architecture, backend, devops    | done        | — |
 | [TKT-059](TKT-059-gateway-http-grpc-server.md)           | Gateway HTTP+gRPC server                                                       | feature  | architecture, backend            | done        | — |
 | [TKT-060](TKT-060-ai-http-grpc-server.md)                | AI HTTP+gRPC server                                                            | feature  | architecture, backend            | done        | — |
+| [TKT-060a](TKT-060a-p-runtime-health-probe-mismatch.md)  | P-runtime health probe mismatch (/health + 8080 vs /healthz + 8081)          | patch    | devops, backend                   | draft       | P1 |
 | [TKT-061](TKT-061-ops-http-grpc-server.md)               | Ops HTTP+gRPC server                                                           | feature  | architecture, backend            | done        | — |
 | [TKT-062](TKT-062-ai-grpc-server-coverage.md)            | AI server grpc_server.py coverage improvement                                  | patch    | backend, testing                 | open        | — |
 | [TKT-070](TKT-070-OPAUTH-full-layer.md)                  | Full OPAQUE Auth Layer End-to-End                                              | feature  | backend, security, frontend      | done        | — |
@@ -175,6 +176,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-106k](TKT-106k-graph-schema-apache-age.md)          | Apache AGE graph schema for relation enrichment                              | feature  | backend, database, security      | done        | P3 |
 | [TKT-106l](TKT-106l-vllm-embedding-service.md)           | vLLM embedding service (P runtime)                                           | feature  | backend, devops                  | open        | P3 |
 | [TKT-106m](TKT-106m-c2-search-wiring.md)                 | C2 discovery ↔ ranked-pipeline wiring (NL search box)                      | feature  | frontend, backend                | open        | P3 |
+| [TKT-106n](TKT-106n-provider-embeddings-ingest-writer.md) | provider-embeddings ingest writer (StoreEmbeddings RPC + Go writer)         | feature  | backend, database                 | draft       | P3 |
 | [TKT-107](TKT-107-auth-flow-browser-tests.md)            | Auth flow browser tests (login + register)                                     | feature  | frontend, testing, security      | open        | — |
 | [TKT-108](TKT-108-serenity-wasm-integration-test.md)     | Serenity opaque WASM client integration test                                   | feature  | frontend, testing, security      | in-progress | — |
 | [TKT-109](TKT-109-how-to-run-tests.md)                   | How to run tests guide (unit, e2e, per-runtime, nx)                            | docs     | docs, dx                         | done        | — |
@@ -374,5 +376,3 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-250](TKT-250-db-backups-pitr.md)                        | DB backups and point-in-time recovery (pgBackRest + WAL archiving)           | feature  | devops, database, security        | draft       | P2 |
 | [TKT-251](TKT-251-pgtest-age-image.md)                     | pgtest-with-AGE image for the P4 cross-tenant negative                       | feature  | devops, database                  | draft       | P5 |
 | [TKT-252](TKT-252-session-log-coordination.md)           | Session-log coordination — session-families rule + recovery skill            | docs     | process, docs, dx                 | open        | P6 |
-| [TKT-253](TKT-253-provider-embeddings-ingest-writer.md)   | provider-embeddings ingest writer (StoreEmbeddings RPC + Go writer)          | feature  | backend, database                 | draft       | P3 |
-| [TKT-254](TKT-254-p-runtime-health-probe-mismatch.md)     | P-runtime health probe mismatch (/health + 8080 vs /healthz + 8081)          | patch    | devops, backend                   | draft       | P1 |

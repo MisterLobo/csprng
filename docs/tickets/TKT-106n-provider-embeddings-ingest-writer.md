@@ -1,4 +1,4 @@
-# Ticket: TKT-253 — provider-embeddings ingest writer (StoreEmbeddings RPC + Go writer)
+# Ticket: TKT-106n — provider-embeddings ingest writer (StoreEmbeddings RPC + Go writer)
 
 - **Type:** feature
 - **Priority:** P3
@@ -8,7 +8,7 @@
 - **Agents (lifecycle):** Supervisor (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); devops-qa (doc-integrity, pending); backend-lead (closer — pending)
 - **Created:** 2026-10-10
 - **Linked sessions:** `docs/sessions/2026-10-10.md`
-- **Parent:** [TKT-106](TKT-106-search-pipeline-implementation.md) (`in-progress`).
+- **Parent:** [TKT-106](TKT-106-search-pipeline-implementation.md) (`in-progress`) — **TKT-106n, a lettered pipeline slice** of that parent (the write side of the embedding path; letters 106a–106m are taken, `n` is next).
 - **Depends on:** [TKT-106h](TKT-106h-search-db-schema.md) (`done` — `provider_embeddings` table, migration `000032`); [TKT-106l](TKT-106l-vllm-embedding-service.md) (`open`, implemented `e0d30209` — produces the `(vector, model_version)` contract this ticket persists); [ADR-019 D1](../adr/ADR-019-server-semantic-retrieval.md) (`accepted` — model pin `BAAI/bge-base-en-v1.5`, 768-dim, mean pooling).
 - **References:** [`apps/core/internal/models/provider_embeddings.go`](../../apps/core/internal/models/provider_embeddings.go) (the Go model — `Embedding []int32`, `ModelVersion`, `ModelDimension`, `IsStale`); [`proto/csprng/search/v1/search.proto`](../../proto/csprng/search/v1/search.proto) (the service that gains the ingest RPC); [`apps/core/internal/server/semantic_retrieval_grpc.go`](../../apps/core/internal/server/semantic_retrieval_grpc.go) (the 106j handler this ticket's code lands beside); [TKT-106b](TKT-106b-server-semantic-retrieval.md) (service contract precedent); [ADR-018 D6](../adr/ADR-018-discovery-search-pipeline.md) (`accepted` — P runtime uses FastAPI + vLLM).
 
@@ -17,6 +17,8 @@
 Land the write side of the embedding pipeline that [TKT-106l](TKT-106l-vllm-embedding-service.md) handed off by name: a `StoreEmbeddings`-style ingest RPC on the search service plus the Go writer that populates `tenant_{id}.provider_embeddings`, and the embed-and-store entry point the provider registration lane will invoke. Until this lands, the semantic retrieval stage built by [TKT-106j](TKT-106j-semantic-retrieval-grpc-server.md) queries a table nothing has ever written.
 
 ## Background / context
+
+**ID history:** cut as **TKT-253** (2026-10-10) and renumbered to **TKT-106n** the same day — the decomposition rule cuts feature slices as lettered children of their parent, and this ticket is a slice of the TKT-106 search-pipeline feature. The session log records the renumber; earlier commits' subjects keep the old ID.
 
 Verified gap at cut time (2026-10-10), HEAD-pinned during the promotion review:
 
@@ -72,6 +74,7 @@ Verified gap at cut time (2026-10-10), HEAD-pinned during the promotion review:
 | 2026-10-10 | The unresolved-to-resolved revision transition invalidates prior rows like any other version change | `bge-base-en-v1.5@unknown` is a legitimate value, but it carries no information about what produced it; when an operator later sets `EMBEDDING_MODEL_REVISION`, the stamp changes and prior rows must be treated as suspect under the same staleness rule — otherwise unresolved vectors are silently served as if pinned. | Treating `@unknown` as "never stale" (rejected: defeats the staleness rule exactly when it matters); refusing to persist unresolved vectors (rejected: registration would block on an operator setting nobody has promised to set). |
 | 2026-10-10 | No migration is owed | `000032` already carries `embedding`, `model_version`, `model_dimension`, and `is_stale`; the Go model mirrors them. Adding columns would duplicate the schema owner ([TKT-106h](TKT-106h-search-db-schema.md), `done`). | New migration (rejected: model≡SQL chain with nothing to add). |
 | 2026-10-10 | Priority P3 | Enabling work on accepted decisions (ADR-019 D1, ADR-018 D6) — the pipeline stage exists and has simply never been fed, so nothing that worked stopped working. | P2 (rejected: no committed code loses or corrupts data — the table is empty, not wrong); P4/P5 (rejected: not a hardening or venue/pipeline task). |
+| 2026-10-10 | Renumbered TKT-253 → TKT-106n, superseding the ID in the cut row above | The decomposition rule ([docs/tickets/README.md](../../README.md)) cuts feature slices as lettered children of their parent; this ticket's Depends, Scope, and ACs are all 106-family work, and it was numbered 253 by default at cut time without that argument ever being made. The 2026-10-09 TKT-251 → TKT-125k/l renumber is the on-disk precedent. | Keeping TKT-253 (rejected: a fresh number for family work orphans it from the parent's subticket map and the family discoverability the letters exist for). |
 
 ## Acceptance criteria
 

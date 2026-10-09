@@ -1,14 +1,14 @@
-# Ticket: TKT-254 — P-runtime health probe mismatch (/health + 8080 vs /healthz + 8081)
+# Ticket: TKT-060a — P-runtime health probe mismatch (/health + 8080 vs /healthz + 8081)
 
 - **Type:** patch
 - **Priority:** P1
 - **Tags:** devops, backend
 - **Status:** draft
 - **Responsible agent:** devops-lead
-- **Agents (lifecycle):** project-manager (author/cutter); backend-dev (implementer, pending); devops-deploy (implementer — manifest side, pending); backend-testing (testing, pending); backend-qa (QA, pending); devops-qa (doc-integrity, pending); devops-lead (closer — pending)
+- **Agents (lifecycle):** Supervisor (author/cutter); backend-dev (implementer, pending); devops-deploy (implementer — manifest side, pending); backend-testing (testing, pending); backend-qa (QA, pending); devops-qa (doc-integrity, pending); devops-lead (closer — pending)
 - **Created:** 2026-10-10
 - **Linked sessions:** `docs/sessions/2026-10-10.md`
-- **Parent:** none stated explicitly — lands under [TKT-106](TKT-106-search-pipeline-implementation.md) operationally (P runtime deployment hygiene); tracked here because the defect is in the P runtime's manifests, not in the pipeline logic.
+- **Parent:** [TKT-060](TKT-060-ai-http-grpc-server.md) (`done` — the AI HTTP+gRPC server whose delivered surface this defect lives in; **TKT-060a** is its first lettered child — the TKT-188 family is the precedent for lettering under a closed parent, and the cut was not a pipeline phase so it does not belong to the TKT-106 family).
 - **Depends on:** [TKT-106l](TKT-106l-vllm-embedding-service.md) (`open`, implemented `e0d30209` — its `/healthz` now returns 503 while the model is unloaded, which constrains how the probes must be wired).
 - **References:** [`apps/ai/src/app.py`](../../apps/ai/src/app.py); [`apps/ai/src/config.py`](../../apps/ai/src/config.py); [`infrastructure/kustomize/base/ai.yaml`](../../infrastructure/kustomize/base/ai.yaml); [`infrastructure/dockerfiles/ai.Dockerfile`](../../infrastructure/dockerfiles/ai.Dockerfile).
 
@@ -17,6 +17,8 @@
 Reconcile the P runtime's health signal so the deployment probes address a route the served app actually exposes, on a port it actually binds — and keep liveness and readiness on separate paths now that `/healthz` reports model load state.
 
 ## Background / context
+
+**ID history:** cut as **TKT-254** (2026-10-10) and renumbered to **TKT-060a** the same day — the defect lives in the surface [TKT-060](TKT-060-ai-http-grpc-server.md) delivered, so TKT-060 is its parent, and the TKT-188 family (parent `done`, children 188a–d) is the precedent for lettering under a closed parent. It is not a search-pipeline phase, so the TKT-106 family would be the wrong home.
 
 Verified defect at cut time (2026-10-10), every line read directly:
 
@@ -63,6 +65,7 @@ So the first real deployment's liveness and readiness probes — and the Docker 
 | 2026-10-10 | Cut TKT-254 rather than fixing the mismatch inline during TKT-106l | The defect spans two file families with two owners — app code (`apps/ai/src/`) and deployment manifests (`infrastructure/`). Fixing it inside 106l's implementer slice would have that lane edit infra files it was explicitly forbidden to touch, and would tie a deployment-correctness close bar to a serving-surface ticket. | Inline fix in TKT-106l (rejected: cross-owner scope sweep, and 106l's brief forbade infra edits); leaving it unfixed (rejected: the first real deployment's health signal is wrong by construction). |
 | 2026-10-10 | Liveness and readiness take separate paths | `/healthz` now returns 503 while the model is unloaded (106l's AC8, `e0d30209`); a shared path makes the kubelet kill the pod mid-load, turning a slow start into a restart loop. Liveness must answer "process alive" independent of model state. | One shared path (rejected: restart loop during weight load); readiness-only (rejected: a wedged-but-alive process would never be restarted). |
 | 2026-10-10 | Priority P1 | The committed manifests address a route the served app does not expose, so the deployment contract is wrong at HEAD for the first real cluster — a live-path correctness defect with no security or data consequence. | P0 (rejected: no exposure, no data at risk); P2 (rejected: nothing loses or corrupts data — the pod simply never becomes healthy); P3 (rejected: the manifests are committed and wrong, this is not merely unbuilt enabling work). |
+| 2026-10-10 | Renumbered TKT-254 → TKT-060a, superseding the ID in the cut row above | The defect is in the surface TKT-060 delivered — the AI HTTP+gRPC server's health contract and its deployment wiring — so TKT-060 is the parent. The TKT-188 family is the on-disk precedent for lettering under a closed parent. | Keeping TKT-254 (rejected: an orphan number with no family, breaking the handoff map); filing under the TKT-106 family (rejected: not a search-pipeline phase). |
 | 2026-10-10 | Canonical pair is pinned by the app's config surface, not by the manifests | The manifests already drifted from the app once; making the app's config the single source and the manifests consumers means the drift has one home, and a test can assert agreement mechanically. | Manifest-side constant (rejected: the app would still serve what it wants; drift recurs); duplicating the pair in both (rejected: the exact failure this ticket repairs). |
 
 ## Acceptance criteria
