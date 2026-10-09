@@ -1,6 +1,6 @@
 # ADR index
 
-Tracking for `docs/adr/`. Filename format: `ADR-NNN-<short-topic>.md` (NNN = zero-padded, sequential). New ADRs are written from `TEMPLATE.md`; **Purpose and Audience are required in every ADR** (Audience names each agent that acts on it and is what review routing resolves against). ADRs require review and acceptance before the relevant tickets may start; each ticket must link its ADR and record the acceptance.
+Tracking for `docs/adr/`. Filename format: `ADR-NNN-<short-topic>.md` (NNN = zero-padded, sequential). Verdict-level amendments to an accepted ADR take a lettered suffix under the parent number — `ADR-NNNa-<short-topic>.md`, then `b`, `c` in chronological order — each with its own lifecycle (the parent stays byte-frozen `accepted`; in-file `## Amendment N` sections, e.g. ADR-033 Amendment 1, are grandfathered as-is). New ADRs are written from `TEMPLATE.md`; **Purpose and Audience are required in every ADR** (Audience names each agent that acts on it and is what review routing resolves against). ADRs require review and acceptance before the relevant tickets may start; each ticket must link its ADR and record the acceptance.
 
 Status lifecycle: `draft` (being written) → `reviewed` (passed internal review; awaiting user acceptance) → `accepted` (approved by the user; implementation tickets may start) or `closed` (rejected, or accepted-but-never-implemented/superseded — closing always records the reasoning). `pending` and `in-review` are retired: review is one loop, not two states.
 
@@ -36,6 +36,7 @@ Tags use the shared area vocabulary (`backend`, `frontend`, `database`, `devops`
 | [ADR-016](ADR-016-delegated-authorization-ai.md)  | Delegated authorization for background AI services outside authenticated contexts                                   | backend, security, ai             | draft    |
 | [ADR-017](ADR-017-auth-constructions.md)          | Auth constructions — OPAQUE, JWT profile, passkeys, migration gates                                                 | security, crypto, backend         | accepted |
 | [ADR-018](ADR-018-discovery-search-pipeline.md)   | Discovery search pipeline architecture (client-side AI, structured envelope, sequential stages, 5-second threshold) | architecture, docs, backend       | accepted |
+| [ADR-018a](ADR-018a-search-enrichment-placement.md) | Search enrichment placement — R sits out the v1 request path (amends ADR-018)                                      | architecture, backend, security   | draft    |
 | [ADR-019](ADR-019-server-semantic-retrieval.md)   | Server-side semantic retrieval (pgvector ANN, embedding model, index construction)                                  | architecture, backend, security   | accepted |
 | [ADR-020](ADR-020-client-side-stt-wasm-parser.md) | Client-side STT as WASM parser input                                                                                | architecture, frontend, security  | draft    |
 | [ADR-021](ADR-021-encrypted-query-transport.md)   | Encrypted query text transport via ephemeral DHKE                                                                   | architecture, backend, security   | draft    |
