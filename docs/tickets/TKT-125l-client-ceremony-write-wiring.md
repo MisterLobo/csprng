@@ -3,13 +3,13 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** frontend, crypto
-- **Status:** draft
+- **Status:** open — promoted 2026-10-10 by the Supervisor after the promotion-review HOLD (a4ed391c) was repaired by the fix lane (db6258da): ceremony + store re-sequenced to the post-CreateTenant organization step, `user_id` provenance resolved (named backend surface, TKT-125n), salt carriage via the handoff, export-key survival via module staging. Four append-only decision rows; 8 ACs with runnable pass bars.
 - **Responsible agent:** frontend-dev
 - **Agents (lifecycle):** supervisor (author/cutter)
 - **Created:** 2026-10-09
 - **Linked sessions:** `docs/sessions/2026-10-09.md`
 - **Parent:** [TKT-125](TKT-125-l1-client-root-key-booking-pii.md)
-- **Depends on:** [TKT-125k](TKT-125k-server-wrapped-key-store.md) (`done` — the store route must exist before this slice starts) and a named follow-up identity-read surface (backend lane, to be cut) that exposes the caller's tenant users-row UUID under the tenant-bound bootstrap credential — the gap, the chosen client-side wiring, and the backend handoff are recorded in the Decision log and Risks.
+- **Depends on:** [TKT-125k](TKT-125k-server-wrapped-key-store.md) (`done` — the store route must exist before this slice starts) and [TKT-125n](TKT-125n-identity-read-surface.md) (the backend identity-read surface that exposes the caller's tenant users-row UUID under the tenant-bound bootstrap credential — the gap, the chosen client-side wiring, and the backend handoff are recorded in the Decision log and Risks; the client method + call-site wiring land in THIS slice, the surface itself is TKT-125n's build).
 
 ## Goal
 
