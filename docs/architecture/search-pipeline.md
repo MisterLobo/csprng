@@ -198,7 +198,7 @@ The composition is: `EST_score → rubric_weighted_axes → diversity_re_rank �
 | 3 — Intent Parsing & Validation     | <200ms (server)                                    | Structured envelope captures all intent fields; abuse/topic validation flags correctly                          | Moderate — Python AI authority; stateless parse                        |
 | 4 — Semantic Retrieval              | <300ms (server)                                    | Top-N candidates relevant to query; tenant predicate applied at query time                                      | ANN vector search; Python AI authority; index maintained per tenant    |
 | 5 — Schedule/Availability           | <150ms (server)                                    | All candidates with matching slots returned; no tenant bleed                                                    | Pure Go logic; tenant-scoped DB read                                   |
-| 6 — Graph/Relation                  | <200ms (server)                                    | Relation features computed for all surviving candidates; tenant scope enforced at every edge                    | Rust RT Control Plane; graph DB query                                  |
+| 6 — Graph/Relation                  | <200ms (server)                                    | Relation features computed for all surviving candidates; tenant scope enforced at every edge                    | Go in-process module per ADR-018a; AGE traversal via internal/graph                                  |
 | 7 — Rubric Ranking                  | <100ms (server)                                    | Final rank reflects rubric axes correctly; cold-start flagged; tenant override applied                          | Pure Go logic; no inference; versioned config lookup                   |
 | 8 — Audit & Delivery                | <100ms (server)                                    | Audit record complete; result encrypted before gateway                                                          | Go audit write; N routing; encryption under session key                |
 
@@ -239,7 +239,7 @@ Observability is shaped by the privacy contract: no raw text server-side, hashed
 - Never includes: raw NL query, PII, key bytes, wrapped DEKs.
 - Retention per tenant config and regulation (see `audit-trails.md`).
 
-**Cross-runtime observability:** OTel spans carry `kid` plus scope labels only across all runtime boundaries (N → P → G → R). No session keys on NATS. Service traffic uses mTLS (`architecture.md` §3).
+**Cross-runtime observability:** OTel spans carry `kid` plus scope labels only across all runtime boundaries (N → P → G → N). No session keys on NATS. Service traffic uses mTLS (`architecture.md` §3).
 
 ## 3. Boundaries
 
