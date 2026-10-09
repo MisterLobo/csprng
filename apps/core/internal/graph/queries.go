@@ -38,15 +38,20 @@ type SessionStats struct {
 
 // QuerySessionStats returns the last session date and average rating for a consumer-provider pair.
 // This is the second openCypher query pattern from the ticket.
+//
+// Rating aggregate (TKT-106d build correction): `rating` lives on the
+// ATTENDED EDGE (schema.go EdgeAttended properties), while the Session
+// vertex carries only session_id, tenant_id, ended_at — so the average
+// aggregates the bound edge variable, never a vertex property.
 func QuerySessionStats(ctx context.Context, db *bun.DB, tenantID, consumerID, providerID string) (*SessionStats, error) {
 	graphName := GraphName(tenantID)
 
 	query := fmt.Sprintf(`
 		SELECT * FROM cypher('%s', $$
 			MATCH (c:Consumer {consumer_id: $1, tenant_id: $2})
-			      -[:ATTENDED {tenant_id: $2}]-> (s:Session {tenant_id: $2})
+			      -[a:ATTENDED {tenant_id: $2}]-> (s:Session {tenant_id: $2})
 			      <-[:HOSTED {tenant_id: $2}]- (p:Provider {provider_id: $3, tenant_id: $2})
-			RETURN max(s.ended_at) AS last_session, avg(s.rating) AS avg_rating
+			RETURN max(s.ended_at) AS last_session, avg(a.rating) AS avg_rating
 		$$) as (last_session agtype, avg_rating agtype)
 	`, graphName)
 
@@ -65,6 +70,12 @@ func QuerySessionStats(ctx context.Context, db *bun.DB, tenantID, consumerID, pr
 
 // QueryPreferenceMatches returns the list of matched preferences between a consumer and provider.
 // This is the third openCypher query pattern from the ticket.
+//
+// Org columns (TKT-106d build correction): Org carries only org_id and
+// tenant_id (schema.go VertexLabels) — there is no name property — so
+// preference matching resolves against o.org_id. The list-comprehension
+// re-binds its own scope, so its vertices and edge carry the same
+// tenant_id predicates as every other read.
 func QueryPreferenceMatches(ctx context.Context, db *bun.DB, tenantID, consumerID, providerID string) ([]string, error) {
 	graphName := GraphName(tenantID)
 
@@ -74,7 +85,7 @@ func QueryPreferenceMatches(ctx context.Context, db *bun.DB, tenantID, consumerI
 			      -[:HAS_PREFERENCE {tenant_id: $2}]-> (pref:Preference {tenant_id: $2})
 			MATCH (p:Provider {provider_id: $3, tenant_id: $2})
 			      -[:BELONGS_TO {tenant_id: $2}]-> (org:Org {tenant_id: $2})
-			WHERE pref.category = 'language' AND pref.value IN [(p)-[:BELONGS_TO]->(o) | o.name]
+			WHERE pref.category = 'language' AND pref.value IN [(p2:Provider {provider_id: $3, tenant_id: $2})-[:BELONGS_TO {tenant_id: $2}]->(o:Org {tenant_id: $2}) | o.org_id]
 			RETURN collect(pref.value) AS matched_preferences
 		$$) as (matched_preferences agtype)
 	`, graphName)

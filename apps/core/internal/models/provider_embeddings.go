@@ -103,6 +103,33 @@ type SearchAuditLog struct {
 	// FallbackUsed indicates whether lexical fallback was used.
 	FallbackUsed bool `bun:"fallback_used,notnull,default:false"`
 
+	// GraphFallback marks a rubric-only ranked set: the graph/relation
+	// enrichment stage (TKT-106d, ADR-018a D2) was unavailable or its
+	// traversal budget was exceeded, so no affinity signal contributed
+	// to this ranking. Carries the machine layer of the contract-required
+	// two-layer flag (`degraded:graph-fallback` in result metadata).
+	// NULL = pre-flag rows written before the flag existed; no backfill
+	// (DB-2). New rows default FALSE. Additive and NULLABLE per the
+	// ADR-018a product verdict 2026-10-09.
+	//
+	// FallbackUsed above is untouched and keeps its lexical-retrieval
+	// semantics: it MUST NOT be read as the graph signal.
+	//
+	// rubric_version vs model_version (DB-1 disambiguation): RubricVersion
+	// below names the OPAQUE search-rubric config version that ranked the
+	// set (values stay opaque per SEC-R3-b; the module + rubric config
+	// move lockstep via a shared version string per TKT-106d), while
+	// ModelVersion above names the embedding model that produced the
+	// retrieval vector (TKT-106b). The two versions move on different
+	// clocks — a rubric upgrade never implies an embedding re-index.
+	GraphFallback bool `bun:"graph_fallback,default:false"`
+
+	// RubricVersion is the opaque rubric-config version that ranked the
+	// set, persisted alongside GraphFallback per the ADR-018a product
+	// verdict 2026-10-09. NULL = pre-flag rows; no backfill. See the
+	// rubric_version vs model_version note on GraphFallback (DB-1).
+	RubricVersion *string `bun:"rubric_version,nullzero,type:text"`
+
 	// IndexStale indicates whether the index was stale.
 	IndexStale bool `bun:"index_stale,notnull,default:false"`
 

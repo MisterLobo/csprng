@@ -7,7 +7,7 @@
 - **Created:** 2026-09-15
 - **Linked sessions:** `docs/sessions/2026-09-15.md`
 - **Parent ticket:** [TKT-106](./TKT-106-search-pipeline-implementation.md) (full search pipeline implementation, in-progress)
-- **Depends on:** parent [TKT-106](./TKT-106-search-pipeline-implementation.md) (in-progress) + [TKT-106k](./TKT-106k-graph-schema-apache-age.md) (done — AGE schema, 6 vertex + 8 edge labels, internal/graph) + [TKT-106h](./TKT-106h-search-db-schema.md) (done) + DEPENDS on the devops-owned pgtest-with-AGE image ticket (extends the existing pgtest image/manifest for the sanctioned 15432 path; AGE extension version + Apache-2.0 license pin named there; cut in parallel — number TBD at rescope time, reconciled into this line when cut; until it lands the AC4 isolation gate is BLOCKED per the block rule below)
+- **Depends on:** parent [TKT-106](./TKT-106-search-pipeline-implementation.md) (in-progress) + [TKT-106k](./TKT-106k-graph-schema-apache-age.md) (done — AGE schema, 6 vertex + 8 edge labels, internal/graph) + [TKT-106h](./TKT-106h-search-db-schema.md) (done) + DEPENDS on the devops-owned pgtest-with-AGE image ticket [TKT-251](./TKT-251-pgtest-age-image.md) (extends the existing pgtest image/manifest for the sanctioned 15432 path; AGE extension version + Apache-2.0 license pin named there; cut 2026-10-09 commit `ffc871e4`, reconciled into this line 2026-10-09 per BE-1; until it lands the AC4 isolation gate is BLOCKED per the block rule below)
 - **Resolves per:** [ADR-018a](../adr/ADR-018a-search-enrichment-placement.md) (accepted 2026-10-09, commit `c847e39`; D2 binds this rescope — the prior Go-server+R-client shape is SUPERSEDED, see Decision log)
 - **References:** [search-pipeline.md Stage 4](../architecture/search-pipeline.md), [tech-stacks.md §Shared infra](../architecture/tech-stacks.md), [tenancy-data.md](../architecture/tenancy-data.md), [TKT-049](./TKT-049-tenant-journey-impl.md), plus [TKT-106k](./TKT-106k-graph-schema-apache-age.md) and [TKT-106h](./TKT-106h-search-db-schema.md)
 
@@ -77,6 +77,10 @@ The responsible agent must record every material decision here WITH its reasonin
 | 2026-10-09 | D1b numbers pinned: traversal context timeout 750ms for the whole 20-candidate module call; per-query Postgres statement timeout 150ms on the AGE queries (BE-2) | The 150ms statement ceiling preserves the old p95-under-200ms server bar as a per-query ceiling with headroom; the 750ms context bounds the parallel 20-candidate fan-out well inside the banked 5s end-to-end envelope (D1b banks the freed `G→R→G` budget, never respents it) leaving the rubric/audit/encrypt stages their budgets untouched; the AC11 bench confirms the pairing at build | Reallocating the freed budget to looser timeouts (rejected: D1b banks it until bench data exists — unmeasured respacing of a known envelope); per-query bounding with no whole-call ceiling (rejected: a sequential fan-out could eat the 5s envelope before the fallback fires) |
 | 2026-10-09 | Deferred row 5 duration threshold PROPOSED (verify — NOT accepted, no sign-off invented): 180 seconds of continuous graph-fallback degradation; subtle inline notice below the bound, explicit banner + ops alert beyond; unit is seconds of continuous degraded operation; protects user awareness of degraded ranking + operator paging before subtle-only degradation becomes unbounded; owner product-confirm outstanding (BE-2, joint backend-lead+product) | The product round closed with the joint-pinning rule (threshold pinned JOINTLY in 106d's Decision log at rescope); this slice is SPEC-ONLY with no product lane summoned, so product confirm cannot be obtained here — a proposed value marked `verify` preserves the notice-shape contract without fabricating sign-off | Inventing product sign-off (rejected: fabrication — the value stands proposed until product confirms); shipping with no numeric proposal (rejected: leaves Deferred row 5 unpinned and the subtle-vs-banner notice shape unimplementable) |
 | 2026-10-09 | DEPENDS on the devops-owned pgtest-with-AGE image ticket (extends the existing pgtest image/manifest on the sanctioned 15432 path; AGE extension version + Apache-2.0 license pin named there, explicitly deferred there not waived; cut in parallel — number TBD, reconciled into the Depends line when cut; BE-1); block rule: image unavailable → AC4 isolation gate stays BLOCKED → enrichment does not ship without the negative green | ADR-018a P4 binds a NON-SKIPPABLE negative on exactly ONE pinned venue with named owners (backend-lead flips the 106k provisioner's best-effort `age` posture to REQUIRED on the test path; devops owns image + Tilt wiring); sanctioned 15432 has no AGE and an ownerless venue asserts nothing, so the gate fails closed instead of skipping | Best-effort skip-when-absent posture (rejected: a skipped negative satisfies nothing — struck per P4 fail-not-skip); an ownerless "AGE-capable CI venue" alternative (rejected: removed in ADR round 2 — single pinned primary with owners stands) |
+| 2026-10-09 | BE-1 reconciled at build: the devops image ticket is TKT-251 (cut 2026-10-09, commit `ffc871e4`); Depends line updated from TBD; AC4 harness (`apps/core/internal/graph/isolation_test.go`, package path pinned by the AC4 bar) implemented fail-not-skip and RUN — venue probed (15432 accepting), AGE available 1.8.0 but NOT installed, `CREATE EXTENSION age` refused (permission denied, needs superuser), so the test FAILS closed with a BLOCKED verdict citing TKT-251; AC4 recorded BLOCKED, never green-by-skip | The brief tasks the build with harness plus run plus BLOCKED recording when AGE is absent; a skip would satisfy nothing and the TKT-251 number is now known, so both the Depends line and the log carry it | Green-by-skip or deferring the harness to the image landing (rejected: the harness is buildable and runnable now, and its BLOCKED output is the evidence the gate needs) |
+| 2026-10-09 | DEGRADED_THRESHOLD_S=180 implemented as a NAMED CONST marked verify with product-confirm outstanding, plus a DegradedBeyondThreshold predicate giving the subtle-vs-banner notice shape an implementable form; no product sign-off invented | The brief pins the constant at the proposed value with verify status; a bare magic number at call sites would hide the unconfirmed state, while inventing sign-off would fabricate it — the const plus the verify marking plus the outstanding-confirm note keeps all three visible | Inventing product sign-off (rejected: fabrication); shipping with no numeric proposal (rejected: leaves Deferred row 5 unpinned and the notice shape unimplementable) |
+| 2026-10-09 | Go-first chain touchpoints ride the same commit: parity-list one-liner for 000034 in `apps/core/internal/provision/tenant_tables_test.go` (`ac3a5c07` precedent — the AC6 models/provision bar cannot go green without it); two-fragment Cypher correction in `apps/core/internal/graph/queries.go` only — `avg(s.rating)` on the Session vertex becomes `avg(a.rating)` on the bound ATTENDED edge, `o.name` becomes `o.org_id` with the list-comprehension re-scoped to labeled tenant-predicated patterns; AC4 harness in `internal/graph` per the AC4 bar path; SQL transcribed from Bun's diff engine via a throwaway runner (deleted after the run, never staged), verbatim save the disclosed qualifier remap plus BOOLEAN casing | The AC6 bar commands the parity gate green, which mechanically requires the list entry; the Architecture section directs the edge-rating correction and the real-Org-column resolution at build, and both bugs are proven by schema.go (rating on the ATTENDED edge, Org carrying org_id plus tenant_id only); duplicating the queries into the new module would fork schema knowledge from its 106k owner | New query implementations in the module (rejected: forks schema knowledge, contradicts the consume-don't-reimplement pin); hand-written SQL (rejected: migration-policy section 1 binds autogenerated SQL) |
+| 2026-10-09 | Enforcement design at build: no QueryHook gate — bun v1.2.18 hooks are observe-only (`BeforeQuery` returns a context, no error), and this repo already proved they cannot block (TKT-090 follow-up), so a hook gate would be unenforced theatre; instead the module enforces TenantContext-only resolution plus tenant-id propagation to every helper call (fake-asserted), the helper SQL carries the per-read predicates (asserted by AC3 capture tests over REAL helper SQL via a stub driver, mutation-style), and the AC4 venue negative is the backstop; fallback is whole-set on any traversal error or budget expiry (partial affinity would mislead), flagged candidates keep their row with zero affinity (flags are signal, not outage), neutral rows never flag; per-query bound enforced client-side via context cancel (pgx server-side cancel) with the pool GUC as a deploy note; RelationScore v1 weights versioned with ModuleVersion, zero equals neutral numerically with HasSignal telling them apart | Each choice keeps a failing test behind a real mechanism: propagation has the recording fake, predicates have the capture assertions plus the venue negative, bounds have the blocking-fake timeout test; whole-set fallback follows from the flag firing only on an actually-dropped set-level signal | Hook-based predicate gate (rejected: mechanically unable to block on this Bun version); per-candidate partial fallback (rejected: half-affinity ranking misleads the rubric); dropping flagged or missing candidates (rejected: the stage never filters, it only declines affinity) |
 
 ## Acceptance criteria
 
@@ -131,3 +135,95 @@ The responsible agent must record every material decision here WITH its reasonin
 - **Duration-threshold product confirm outstanding** — the 180-second proposal stands `verify` until product confirms; subtle-only degradation beyond an unconfirmed bound must not become the shipped steady state.
 - **Apache AGE maturity** — still an active project; production readiness for per-tenant named graphs verified under [TKT-052](./TKT-052-rbac-rls-implementation.md) (RBAC+RLS) as backstop.
 - **Workspace is dirty with other slices' work; stage only owned files.**
+
+## Verification evidence
+
+Implementation-slice evidence recorded 2026-10-09 by backend-dev (base
+`f44404c`). AC boxes above are NOT ticked and Status is NOT flipped here
+— close-out (AC ticking, Status flip, Audit QA rows) is downstream
+(backend-qa, database-qa, team lead). AC4 stands BLOCKED (image TKT-251
+pending); every other bar below is green with pasted outputs.
+
+- Venue probe: `pg_isready -h localhost -p 15432` →
+  `localhost:15432 - accepting connections` (exit 0). ALL DB work on
+  `postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest` only;
+  5432 never touched, no own venue improvised.
+- AGE posture on the venue: `age 1.8.0` in `pg_available_extensions`
+  with `installed_version` NULL (available, not installed);
+  `CREATE EXTENSION IF NOT EXISTS age` →
+  `ERROR: permission denied to create extension "age"` /
+  `HINT: Must be superuser to create this extension` (exit 1). The
+  NOSUPERUSER test role cannot install it — the pinned image (TKT-251)
+  is the only path, hence BLOCKED.
+- DDL chain: Bun model edit (`SearchAuditLog` gains `GraphFallback`
+  + `RubricVersion` with the DB-1 disambiguation comment;
+  `TenantModels()` already listed the model — verified, no change) →
+  SQL via throwaway `migrate.NewAutoMigrator` runner per-model against
+  the 000032 chain-state shape on 15432 (runner deleted after the run,
+  never staged; throwaway schema verified dropped) — Bun emitted exactly
+  two statements, both retained, transcription edits disclosed in the
+  000034 header (qualifier remap + BOOLEAN casing) → model+SQL+ERD in
+  this slice's commit; `fallback_used` untouched. Venue rehearsal of the
+  exact 000034 statements in a rolled-back transaction on PG18:
+  `graph_fallback boolean NULL DEFAULT false`, `rubric_version text
+  NULL`, `fallback_used` still `NOT NULL DEFAULT false`; residue check
+  `to_regclass('tenant_template.search_audit_log')` empty after
+  ROLLBACK. Down rehearsal: both columns dropped (count 0), rolled back.
+- `gofmt -l` on all slice files → clean (exit 0). Other lanes'
+  unformatted files left untouched.
+- `go vet` on `internal/enrich/...`, `internal/graph/...`,
+  `internal/models/...`, `internal/provision/...` → zero output
+  (exit 0).
+- AC-named enrich run (hermetic, no venue):
+  `go test ./internal/enrich/ -run
+  'TestGraphNameFromTenantContextOnly|TestCallerSuppliedGraphNameRejected|TestVertexReadRequiresTenantPredicate|TestEdgeReadRequiresTenantPredicate|TestFallbackEmitsDegradedFlag|TestFallbackEmitsRubricVersion|TestNeutralScoreEmitsNoFlag|TestUnavailableFallsBackToRubricOnly|TestContextTimeoutFallsBack|TestMissingEdgeScoresZero|TestNoHistoryScoresNeutral'
+  -v -count=1` → all 11 PASS (`ok ... 0.012s`).
+- Full enrich package: `go test ./internal/enrich/ -count=1` → ok,
+  coverage 90.0% of statements (coverprofile noted for Audit;
+  per-func: ResolveGraphName 100, validateTraversalQuery 85.7,
+  scoreRelation 82.4, DegradedBeyondThreshold 100, fallbackResult 100,
+  Enrich 95.3, enrichOne 93.3).
+- Bench: `go test ./internal/enrich/ -bench BenchmarkEnrich -benchtime
+  100x -run '^$'` → p95=146.159µs over 100 iters for 20 candidates
+  (budget 200ms) → PASS. Hermetic orchestration overhead; end-to-end
+  venue bench is a TKT-251 follow-up for the testing agent.
+- Parity: `go test ./internal/models/ ./internal/provision/ -count=1`
+  → both ok (AC6 bar green).
+- AC4: `CSPRNG_RLS_TEST_DATABASE_URL=postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest?sslmode=disable
+  go test ./internal/graph/ -run TestCrossTenantIsolation -v -count=1`
+  → `--- FAIL: TestCrossTenantIsolation` with
+  `BLOCKED: Apache AGE is not installed on the sanctioned venue — the
+  AC4 negative needs the devops-owned pgtest-with-AGE image (TKT-251);
+  failing closed per ADR-018a P4, never skipping`. No skip call exists
+  in the harness file (verified by grep — the only "skip" token is the
+  comment stating its absence).
+- AC1 bars: `rg -l "QueryPriorBookings" apps/core/internal/enrich/` →
+  exit 0 (enrich.go, enrich_test.go, bench_test.go);
+  `rg -ri "grpc.*enrich|enrich.*server|EnrichmentService" apps/core/
+  proto/` → exit 1; `rg -i "cypher\(|openCypher" apps/signal/src/` →
+  exit 1.
+- AC10: `rg -i "query_text|raw_query|search_query|email|phone"
+  apps/core/internal/graph/ apps/core/internal/enrich/` → exit 1.
+- AC6 bars: `rg "graph_fallback" apps/core/internal/models/` → exit 0;
+  `rg -l "graph_fallback" apps/core/migrations/*.up.sql` → exit 0
+  (exactly one new migration: 000034);
+  `rg -i "rubric_version.*model_version|model_version.*rubric_version"
+  apps/core/internal/models/` → exit 0 (disambiguation comment).
+- AC12 license: `go list -m all | rg -i "GPL|AGPL"` → exit 1;
+  `go.mod`/`go.sum` untouched (no new deps — stdlib plus existing
+  bun/authz/graph imports only).
+- Threshold: `DEGRADED_THRESHOLD_S=180` named const, verify-marked,
+  product-confirm outstanding — no sign-off invented or claimed.
+- Follow-ups for the testing agent (exact commands + venue): after
+  TKT-251 lands, re-run on
+  `postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest`
+  (port 15432, never 5432):
+  `CSPRNG_RLS_TEST_DATABASE_URL=... go test
+  ./apps/core/internal/graph/ -run TestCrossTenantIsolation -v
+  -count=1` (must go green — zero rows cross-tenant, one row
+  own-tenant); `go test ./apps/core/internal/enrich/ -bench
+  BenchmarkEnrich -benchtime 100x -run '^$'` (venue end-to-end p95);
+  full `go test ./... -coverprofile=coverage.out` +
+  `go tool cover -func=coverage.out` + `go vet ./...` for the QA gate;
+  database-qa owns the DDL gate row; devops-qa owns doc-integrity
+  (final, read-only).

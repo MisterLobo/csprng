@@ -1,10 +1,10 @@
 # DB Schema ERD (current, Mermaid)
 
-- **Generated:** 2026-10-07
+- **Generated:** 2026-10-09
 - **Ground truth:** Bun structs in `apps/core/internal/models/*.go`
   (`PublicModels()` / `TenantModels()` registration) intersected with
   effective `CREATE TABLE`/`ALTER TABLE` evidence in
-  `apps/core/migrations/000001–000033` `*.up.sql`, plus the tag-inexpressible
+  `apps/core/migrations/000001–000034` `*.up.sql`, plus the tag-inexpressible
   constraint/index descriptors Bun cannot render
   (`models.AvailabilityChecks` / `AvailabilityIndexes` /
   `BookingSlotExclusions`).
@@ -353,6 +353,19 @@ erDiagram
         TIMESTAMPTZ created_at "NN"
         TIMESTAMPTZ updated_at "NN"
     }
+    tenant_search_audit_log {
+        UUID id PK
+        TEXT envelope_hash "NN"
+        TEXT model_version "NN"
+        INT candidate_count_in "NN"
+        INT candidate_count_out "NN"
+        BOOL fallback_used "NN, DEFAULT false"
+        BOOL index_stale "NN, DEFAULT false"
+        BIGINT stage_duration_ms "NN"
+        TIMESTAMPTZ created_at "NN"
+        TEXT rubric_version "NULL=pre-flag"
+        BOOL graph_fallback "NULL=pre-flag, DEFAULT false"
+    }
     tenant_audit_log {
         UUID id PK
         TIMESTAMPTZ occurred_at "NN"
@@ -551,6 +564,17 @@ DEFAULT 15` is the §7 literal pending the timeout ruling — no other seeds.
   equivalent of the 000013 per-tenant partial-unique precedent.
   `public.memberships` keeps B1/operator grants; `public.users`
   stays the routing-only anchor (no join column exists by design).
+- `tenant_search_audit_log` (TKT-106b retrieval audit, 000032; TKT-106d
+  graph-fallback flag, 000034_search_audit_log_graph_fallback; ADR-018a
+  product verdict 2026-10-09): per-search retrieval/enrichment audit —
+  envelope hash, candidate counts, embedding model version, stage
+  duration, lexical `fallback_used`. The 000034 pair is the graph-leg
+  fallback marker: NULLABLE `graph_fallback` BOOLEAN DEFAULT FALSE +
+  `rubric_version` TEXT NULL carrying the machine layer
+  (`degraded:graph-fallback` + opaque rubric version) into the audit
+  record. `fallback_used` untouched with lexical semantics preserved;
+  NULL = pre-flag rows, no backfill. `rubric_version` (rubric config)
+  vs `model_version` (embedding model) move on different clocks.
 - `tenant_bookings` L1 booking-leg columns + `tenant_users` L1
   identity-row columns (TKT-125a, 000031_l1_ciphertext_columns; ADR-026
   S2 :264-283, S3 :298-304, TKT-226 appendix :480-481): twelve additive

@@ -1,0 +1,60 @@
+-- 000034_search_audit_log_graph_fallback — TKT-106d: the audit
+-- stored-shape half of the contract-required two-layer fallback flag
+-- (ADR-018a product verdict 2026-10-09, recorded in ADR-018a
+-- Consequences; TKT-106d rescope spec).
+--
+-- WHY (naming the ADR section per migration-policy §1): the product
+-- verdict requires every rubric-only fallback-ranked set to carry the
+-- machine-layer flag `degraded:graph-fallback` alongside an opaque
+-- `rubric_version` into the audit record — but the stored shape has no
+-- `rubric_version` column and `fallback_used` is BOOLEAN with lexical
+-- semantics (verified against models.SearchAuditLog + 000032), so the
+-- flag has nowhere to land without DDL. This migration is that landing:
+-- additive NULLABLE `graph_fallback` BOOLEAN DEFAULT FALSE +
+-- `rubric_version` TEXT NULL on tenant_template.search_audit_log.
+-- `fallback_used` is untouched with lexical semantics preserved.
+-- NULL = pre-flag rows, no backfill (DB-2).
+--
+-- GENERATION (migration-policy §1 Go-first chain, stage 4): the two
+-- statements below are transcribed from Bun's own schema-diff engine —
+-- migrate.NewAutoMigrator(...).CreateSQLMigrations (bun v1.2.18,
+-- migrate/auto.go:239) — run per-model with models.SearchAuditLog as
+-- the target state against the reviewed chain-state search_audit_log
+-- (000032 shape) in a throwaway schema on the pgtest venue
+-- (postgres://…@localhost:15432/csprngtest), 2026-10-09. The model
+-- fields are the Go-first source of truth this repo binds
+-- (apps/core/internal/models/provider_embeddings.go SearchAuditLog).
+--
+-- Bun emitted exactly two statements; both are RETAINED, none dropped.
+-- The ONLY transcription edits are mechanical, disclosed here:
+-- (1) the schema qualifier is remapped from the throwaway
+-- `"t106d_audit".` to `tenant_template` (000020 header precedent: bare
+-- `tenant_template`, three-part names rejected by Postgres);
+-- (2) `boolean` is normalised to the file convention `BOOLEAN` and the
+-- stray space before Bun's `;` is dropped. Column names, types,
+-- nullability, and defaults are byte-identical to Bun's output.
+--
+-- SHAPE NOTES (the pins this implements, per column):
+--   - search_audit_log.graph_fallback BOOLEAN NULL DEFAULT false —
+--     the graph-leg fallback marker. NULLABLE with DEFAULT FALSE kept
+--     together per DB-2: existing rows are not rewritten (no backfill
+--     UPDATE runs here), new rows default FALSE, and the parity gate
+--     (TestTenantModelsParityWithTenantTemplate) compares nullability
+--     so a NOT NULL slip fails loudly.
+--   - search_audit_log.rubric_version TEXT NULL — the opaque
+--     rubric-config version that ranked the set (SEC-R3-b: values stay
+--     opaque). NULL = pre-flag rows. Disambiguated from the embedding
+--     ModelVersion on the model itself (DB-1): rubric upgrades and
+--     embedding re-indexes move on different clocks.
+--
+-- NO RLS POLICY, correctly: the table is schema-per-tenant and the
+-- SCHEMA is the isolation boundary — ADR-004 §"Schema-Per-Tenant
+-- Isolation (Postgres)": "no tenant_id column, no RLS policies
+-- needed". internal/db/rls.go is untouched.
+--
+-- Naming note: the template schema is addressed as bare `tenant_template`
+-- (the executable form per the 000020 header; three-part names are
+-- rejected by Postgres).
+
+ALTER TABLE tenant_template.search_audit_log ADD COLUMN "rubric_version" text;
+ALTER TABLE tenant_template.search_audit_log ADD COLUMN "graph_fallback" BOOLEAN DEFAULT false;
