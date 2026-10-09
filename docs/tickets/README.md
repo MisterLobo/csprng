@@ -166,7 +166,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-106b](TKT-106b-server-semantic-retrieval.md)        | Server-side semantic retrieval (pgvector ANN)                                  | feature  | backend, security                | done        | — |
 | [TKT-106c](TKT-106c-availability-search-engine.md)       | Availability search engine (server-side slot matching)                         | feature  | backend                          | done        | — |
 | [TKT-106d](TKT-106d-graph-relation-enrichment.md)        | Graph/relation enrichment (tenant-scoped Apache AGE)                           | feature  | backend, security                | done        | — |
-| [TKT-106e](TKT-106e-rubric-ranking-composition.md)       | Rubric ranking composition (pure Go engine)                                    | feature  | backend                          | open        | — |
+| [TKT-106e](TKT-106e-rubric-ranking-composition.md)       | Rubric ranking composition (pure Go engine)                                    | feature  | backend                          | done        | — |
 | [TKT-106f](TKT-106f-observability-audit.md)              | Observability + audit + encrypted result delivery                              | feature  | backend, devops, security        | draft       | — |
 | [TKT-106g](TKT-106g-e2e-integration.md)                  | End-to-end integration + live proof (search pipeline)                          | feature  | backend, frontend, security      | draft       | — |
 | [TKT-106h](TKT-106h-search-db-schema.md)                 | Database schema for search pipeline (pgvector + availability + refs)           | feature  | backend, database                | done        | — |
