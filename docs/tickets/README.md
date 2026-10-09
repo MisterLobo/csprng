@@ -173,7 +173,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-106i](TKT-106i-benchmark-spike.md)                  | Benchmark spike — embedding similarity intent accuracy + 5s threshold          | research | research, backend, frontend      | in-progress | — |
 | [TKT-106j](TKT-106j-semantic-retrieval-grpc-server.md)   | Go/core SemanticRetrieval gRPC server (pgvector ANN)                           | feature  | backend, database, security      | done       | P3 |
 | [TKT-106k](TKT-106k-graph-schema-apache-age.md)          | Apache AGE graph schema for relation enrichment                              | feature  | backend, database, security      | done        | P3 |
-| [TKT-106l](TKT-106l-vllm-embedding-service.md)           | vLLM embedding service (P runtime)                                           | feature  | backend, ai, infrastructure      | draft       | P3 |
+| [TKT-106l](TKT-106l-vllm-embedding-service.md)           | vLLM embedding service (P runtime)                                           | feature  | backend, devops                  | open        | P3 |
 | [TKT-106m](TKT-106m-c2-search-wiring.md)                 | C2 discovery ↔ ranked-pipeline wiring (NL search box)                      | feature  | frontend, backend                | draft       | P3 |
 | [TKT-107](TKT-107-auth-flow-browser-tests.md)            | Auth flow browser tests (login + register)                                     | feature  | frontend, testing, security      | open        | — |
 | [TKT-108](TKT-108-serenity-wasm-integration-test.md)     | Serenity opaque WASM client integration test                                   | feature  | frontend, testing, security      | in-progress | — |
