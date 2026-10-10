@@ -120,6 +120,62 @@ export interface WrappedKeysResponse {
   kek_salt: string;
 }
 
+/**
+ * Enroll-finish response (TKT-125k): the ack plus the enrolled `sub`, the
+ * (empty — unbound) tenant id, and the fresh bootstrap credential. The
+ * credential is opaque base64 bytes at the edge; like every credential
+ * here it is NEVER logged.
+ *
+ * `tenant_id` is truthfully `''` at finish: no tenant exists yet, so the
+ * client sources the real tenantId from the validated login JWT
+ * (TKT-125l) and never uses this value as ceremony context.
+ */
+export interface EnrollFinishResponse {
+  enrolled: boolean;
+  /** The enrolled tenant-local `sub` echoed back by the gateway. */
+  sub: string;
+  /** Always `''` at finish — the credential is unbound until join. */
+  tenant_id: string;
+  /** Fresh registration-session token (TKT-080), opaque base64 bytes. */
+  bootstrap_credential: string;
+  expires_in: number;
+}
+
+/**
+ * Store-request body for `POST /auth/wrapped-keys` (`kind: 'store'`,
+ * TKT-125k). Edge key names are EXACTLY the gateway DTO's
+ * (`apps/gateway/src/auth/dto.ts:479-510`) — note the edge spells
+ * `wrapped_rootkek` / `rootkek_wrap_salt` WITHOUT the underscore between
+ * `root` and `kek`, even though the proto field is `wrapped_root_kek`.
+ *
+ * The client sends what the ceremony produced; the server decides
+ * placement (ADR-001/ADR-026 §3 opaque discipline) — no column names
+ * leak into the browser.
+ */
+export interface StoreWrappedKeysRequest {
+  /**
+   * The caller's tenant users-row UUID. On the C-side post-join path this
+   * is `LoginFinishResponse.subject` — the server-assigned id the login
+   * JWT carries, cross-checked equal to the JWT subject by the landed
+   * TKT-125k store leg. Never a literal, never client-derivable (it is a
+   * server-side v5 over the anchor id + tenant scope).
+   */
+  user_id: string;
+  /** CRK wrapped under `KEK_identity`, base64 (from the handoff). */
+  wrapped_crk: string;
+  wrapped_crk_nonce: string;
+  /** `rootKEK` wrapped under the OPAQUE-export-derived KEK, base64. */
+  wrapped_rootkek: string;
+  wrapped_rootkek_nonce: string;
+  /** The exact salt the ceremony consumed, base64 (non-secret). */
+  rootkek_wrap_salt: string;
+}
+
+/** Store-leg ack (TKT-125k): `{ stored: true }`. */
+export interface StoreWrappedKeysResponse {
+  stored: boolean;
+}
+
 export interface RequestOptions {
   method?: 'GET' | 'POST';
   body?: unknown;
@@ -287,19 +343,50 @@ export const authApi = {
   async authEnrollFinish(
     sub: string,
     registrationUpload: string,
-  ): Promise<{ enrolled: boolean }> {
-    return request<{ enrolled: boolean }>('/auth/enroll', {
+  ): Promise<EnrollFinishResponse> {
+    return request<EnrollFinishResponse>('/auth/enroll', {
       method: 'POST',
       body: { sub, registration_upload: registrationUpload },
     });
   },
 
-  /** Fetch wrapped key blobs from the Gateway (TKT-125i). */
-  async fetchWrappedKeys(): Promise<WrappedKeysResponse> {
+  /**
+   * Fetch wrapped key blobs from the Gateway (TKT-125i).
+   *
+   * `bearer` defaults to the cached Core JWT (every existing caller).
+   * The C-side post-join read-before-write passes the login JWT
+   * explicitly so BOTH legs of that flow authenticate on the same
+   * credential the store cross-checks (TKT-125l).
+   */
+  async fetchWrappedKeys(bearer?: string | null): Promise<WrappedKeysResponse> {
     return request<WrappedKeysResponse>('/auth/wrapped-keys', {
       method: 'POST',
-      bearer: getBearerToken(),
+      bearer: bearer ?? getBearerToken(),
       body: { kind: 'fetch' },
+    });
+  },
+
+  /**
+   * Store the caller's wrapped key blobs (TKT-125k `kind: 'store'`).
+   *
+   * `bearer` MUST be the post-login Core JWT on the C-side path: tenancy
+   * comes strictly from the validated token's tenant claim and the
+   * request's `user_id` is cross-checked equal to the JWT subject by the
+   * landed store leg — so the bearer passed here and the `user_id` in
+   * `input` must be the same login response's token/subject pair.
+   *
+   * The blobs and the salt are exactly what the ceremony produced: the
+   * salt MUST be the one the ceremony consumed — a different salt yields
+   * an unwrappable `wrapped_rootkek`.
+   */
+  async storeWrappedKeys(
+    input: StoreWrappedKeysRequest,
+    bearer: string | null,
+  ): Promise<StoreWrappedKeysResponse> {
+    return request<StoreWrappedKeysResponse>('/auth/wrapped-keys', {
+      method: 'POST',
+      bearer,
+      body: { kind: 'store', ...input },
     });
   },
 };
