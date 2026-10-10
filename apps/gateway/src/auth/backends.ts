@@ -12,7 +12,6 @@ import {
   AUTH_SERVICE_NAME,
   type AuthServiceClient,
   type ExchangeAssertionResponse,
-  type FetchWrappedKeysRequest,
   type FetchWrappedKeysResponse,
   type RevokeTokenResponse,
 } from '../proto/csprng/auth/v1/auth';
@@ -560,18 +559,14 @@ export class CoreAuthGrpcBackend
     try {
       const response: FetchWrappedKeysResponse = await firstValueFrom(
         this.auth
-          // The generated request type spells `providerId: string` because
-          // ts-proto renders a proto3 scalar as a required field; proto3
-          // itself has no `required` keyword and omits a default-valued
-          // field from the wire, so `provider_id` is OPTIONAL by
-          // construction (ruling (ii), proto comment at auth.proto:227-236).
-          // This assertion is the seam that expresses it: the literal
-          // carries `userId` and no `providerId` key at all, which is what
-          // AC3 pins and what the consumer caller structurally needs.
-          .fetchWrappedKeys(
-            { userId: input.userId } as FetchWrappedKeysRequest,
-            metadataFor(ctx),
-          )
+          // The generated request type spells `providerId?: string`
+          // (optional) because the proto declares `optional string
+          // provider_id = 2` (TKT-125o re-close): the declaration itself
+          // carries the presence, so the literal needs no assertion — it
+          // carries `userId` and no `providerId` key at all, which is
+          // what AC3 pins and what the consumer caller structurally
+          // needs.
+          .fetchWrappedKeys({ userId: input.userId }, metadataFor(ctx))
           .pipe(timeout({ each: ctx.deadlineMs })),
       );
       return {

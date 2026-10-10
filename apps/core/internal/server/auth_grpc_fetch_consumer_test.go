@@ -179,7 +179,7 @@ func TestFetchWrappedKeysConsumerLegMalformedProviderID(t *testing.T) {
 		return models.NewSchemaScopedDB("postgres://invalid:***@127.0.0.1:1/invalid?sslmode=disable", schema)
 	}
 	_, err := srv.FetchWrappedKeys(fetchCtx(token), &authv1.FetchWrappedKeysRequest{
-		UserId: userID, ProviderId: "not-a-uuid",
+		UserId: userID, ProviderId: providerIDPtr("not-a-uuid"),
 	})
 	code, _ := fetchErr(t, err)
 	require.Equal(t, codes.InvalidArgument, code)
@@ -259,7 +259,7 @@ func TestFetchWrappedKeysProviderLegRowResolution(t *testing.T) {
 	t.Run("explicit id resolves that row exactly as before", func(t *testing.T) {
 		resp, err := srv.FetchWrappedKeys(fetchCtx(providerToken),
 			&authv1.FetchWrappedKeysRequest{
-				UserId: userID.String(), ProviderId: providerA.ID.String(),
+				UserId: userID.String(), ProviderId: providerIDPtr(providerA.ID.String()),
 			})
 		require.NoError(t, err)
 		require.Equal(t, provBlobs.Priv, resp.GetWrappedPrivkey())
@@ -272,7 +272,7 @@ func TestFetchWrappedKeysProviderLegRowResolution(t *testing.T) {
 	t.Run("multi-role caller takes the provider leg", func(t *testing.T) {
 		resp, err := srv.FetchWrappedKeys(fetchCtx(multiToken),
 			&authv1.FetchWrappedKeysRequest{
-				UserId: userID.String(), ProviderId: providerA.ID.String(),
+				UserId: userID.String(), ProviderId: providerIDPtr(providerA.ID.String()),
 			})
 		require.NoError(t, err)
 		require.Equal(t, provBlobs.Priv, resp.GetWrappedPrivkey(),
@@ -326,7 +326,7 @@ func TestFetchWrappedKeysProviderLegRowResolution(t *testing.T) {
 	t.Run("unknown explicit provider id is the generic miss", func(t *testing.T) {
 		_, err := srv.FetchWrappedKeys(fetchCtx(providerToken),
 			&authv1.FetchWrappedKeysRequest{
-				UserId: userID.String(), ProviderId: uuid.NewString(),
+				UserId: userID.String(), ProviderId: providerIDPtr(uuid.NewString()),
 			})
 		code, msg := fetchErr(t, err)
 		require.Equal(t, codes.NotFound, code)
@@ -408,7 +408,7 @@ func TestFetchWrappedKeysSubjectMismatchIsDenied(t *testing.T) {
 		before := calls
 		_, err := srv.FetchWrappedKeys(fetchCtx(providerToken),
 			&authv1.FetchWrappedKeysRequest{
-				UserId: victimID.String(), ProviderId: victimID.String(),
+				UserId: victimID.String(), ProviderId: providerIDPtr(victimID.String()),
 			})
 		code, msg := fetchErr(t, err)
 		require.Equal(t, codes.Unauthenticated, code,

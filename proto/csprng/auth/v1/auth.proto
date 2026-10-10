@@ -233,7 +233,14 @@ message FetchWrappedKeysRequest {
   // first row, never an error). A malformed non-empty id is
   // INVALID_ARGUMENT before any I/O, on either leg; the field is inert
   // on the consumer leg. Same miss contract as user_id.
-  string provider_id = 2;
+  //
+  // Declared `optional`: the field is presence-tracked, so generated types
+  // distinguish absent from empty-string at the contract level (Go: *string
+  // with the unchanged getter; ts-proto: `providerId?: string`). The
+  // wire is unchanged — an unset field is simply not serialized — and
+  // Core still reads a trimmed empty string as "not named" (not
+  // malformed), per ruling (ii).
+  optional string provider_id = 2;
 }
 
 message FetchWrappedKeysResponse {

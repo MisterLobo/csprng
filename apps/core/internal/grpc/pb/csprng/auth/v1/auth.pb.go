@@ -460,7 +460,14 @@ type FetchWrappedKeysRequest struct {
 	// first row, never an error). A malformed non-empty id is
 	// INVALID_ARGUMENT before any I/O, on either leg; the field is inert
 	// on the consumer leg. Same miss contract as user_id.
-	ProviderId    string `protobuf:"bytes,2,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
+	//
+	// Declared `optional`: the field is presence-tracked, so generated types
+	// distinguish absent from empty-string at the contract level (Go: *string
+	// with the unchanged getter; ts-proto: `providerId?: string`). The
+	// wire is unchanged — an unset field is simply not serialized — and
+	// Core still reads a trimmed empty string as "not named" (not
+	// malformed), per ruling (ii).
+	ProviderId    *string `protobuf:"bytes,2,opt,name=provider_id,json=providerId,proto3,oneof" json:"provider_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -503,8 +510,8 @@ func (x *FetchWrappedKeysRequest) GetUserId() string {
 }
 
 func (x *FetchWrappedKeysRequest) GetProviderId() string {
-	if x != nil {
-		return x.ProviderId
+	if x != nil && x.ProviderId != nil {
+		return *x.ProviderId
 	}
 	return ""
 }
@@ -898,11 +905,12 @@ const file_csprng_auth_v1_auth_proto_rawDesc = "" +
 	"\n" +
 	"expires_in\x18\x03 \x01(\x03R\texpiresIn\x12\x18\n" +
 	"\asubject\x18\x04 \x01(\tR\asubject\x12\x10\n" +
-	"\x03jti\x18\x05 \x01(\tR\x03jti\"S\n" +
+	"\x03jti\x18\x05 \x01(\tR\x03jti\"h\n" +
 	"\x17FetchWrappedKeysRequest\x12\x17\n" +
-	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x1f\n" +
-	"\vprovider_id\x18\x02 \x01(\tR\n" +
-	"providerId\"\x83\x04\n" +
+	"\auser_id\x18\x01 \x01(\tR\x06userId\x12$\n" +
+	"\vprovider_id\x18\x02 \x01(\tH\x00R\n" +
+	"providerId\x88\x01\x01B\x0e\n" +
+	"\f_provider_id\"\x83\x04\n" +
 	"\x18FetchWrappedKeysResponse\x12\x1f\n" +
 	"\vwrapped_crk\x18\x01 \x01(\fR\n" +
 	"wrappedCrk\x12*\n" +
@@ -991,6 +999,7 @@ func file_csprng_auth_v1_auth_proto_init() {
 	if File_csprng_auth_v1_auth_proto != nil {
 		return
 	}
+	file_csprng_auth_v1_auth_proto_msgTypes[6].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

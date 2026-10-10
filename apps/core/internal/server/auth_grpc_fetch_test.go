@@ -56,6 +56,16 @@ func fetchCtx(raw string) context.Context {
 		metadata.Pairs("authorization", "Bearer "+raw))
 }
 
+// providerIDPtr wraps a fixture id for the presence-tracked
+// `optional string provider_id = 2` (TKT-125o re-close): the keyword
+// changed the generated field to *string, so a fixture that NAMES an id
+// wraps it. The getter is unchanged (GetProviderId() still returns the
+// string), so every assertion below reads exactly as before; an unwrapped
+// literal would simply not compile.
+func providerIDPtr(s string) *string {
+	return &s
+}
+
 // fetchErr splits a call error into its canonical code + message.
 func fetchErr(t *testing.T, err error) (codes.Code, string) {
 	t.Helper()
@@ -78,7 +88,7 @@ func TestFetchWrappedKeysUnauthenticatedDenied(t *testing.T) {
 	svc, _ := testAuthService()
 	srv := grpcTestServer(svc)
 	_, err := srv.FetchWrappedKeys(fetchCtx(""), &authv1.FetchWrappedKeysRequest{
-		UserId: uuid.NewString(), ProviderId: uuid.NewString(),
+		UserId: uuid.NewString(), ProviderId: providerIDPtr(uuid.NewString()),
 	})
 	code, msg := fetchErr(t, err)
 	require.Equal(t, codes.Unauthenticated, code)
@@ -91,7 +101,7 @@ func TestFetchWrappedKeysInvalidJWTDenied(t *testing.T) {
 	svc, _ := testAuthService()
 	srv := grpcTestServer(svc)
 	_, err := srv.FetchWrappedKeys(fetchCtx("not-a-token"), &authv1.FetchWrappedKeysRequest{
-		UserId: uuid.NewString(), ProviderId: uuid.NewString(),
+		UserId: uuid.NewString(), ProviderId: providerIDPtr(uuid.NewString()),
 	})
 	code, msg := fetchErr(t, err)
 	require.Equal(t, codes.Unauthenticated, code)
@@ -108,7 +118,7 @@ func TestFetchWrappedKeysUnknownTenantDenied(t *testing.T) {
 	token := mintFetchJWT(t, svc, uuid.NewString(), tenant.String(),
 		[]string{string(authz.RoleOrgAdmin)})
 	req := &authv1.FetchWrappedKeysRequest{
-		UserId: uuid.NewString(), ProviderId: uuid.NewString(),
+		UserId: uuid.NewString(), ProviderId: providerIDPtr(uuid.NewString()),
 	}
 
 	empty := grpcTestServer(svc)
@@ -137,7 +147,7 @@ func TestFetchWrappedKeysOperatorDenied(t *testing.T) {
 	srv := grpcTestServer(svc)
 	srv.Tenants = seedFetchDirectory("some-tenant", uuid.New())
 	_, err := srv.FetchWrappedKeys(fetchCtx(token), &authv1.FetchWrappedKeysRequest{
-		UserId: uuid.NewString(), ProviderId: uuid.NewString(),
+		UserId: uuid.NewString(), ProviderId: providerIDPtr(uuid.NewString()),
 	})
 	code, msg := fetchErr(t, err)
 	require.Equal(t, codes.Unauthenticated, code)
@@ -155,7 +165,7 @@ func TestFetchWrappedKeysNoOpenerUnavailable(t *testing.T) {
 	srv := grpcTestServer(svc)
 	srv.Tenants = seedFetchDirectory("wired-tenant", tenant)
 	_, err := srv.FetchWrappedKeys(fetchCtx(token), &authv1.FetchWrappedKeysRequest{
-		UserId: uuid.NewString(), ProviderId: uuid.NewString(),
+		UserId: uuid.NewString(), ProviderId: providerIDPtr(uuid.NewString()),
 	})
 	code, _ := fetchErr(t, err)
 	require.Equal(t, codes.Unavailable, code)
@@ -177,7 +187,7 @@ func TestFetchWrappedKeysMalformedIDs(t *testing.T) {
 		return models.NewSchemaScopedDB("postgres://invalid:invalid@127.0.0.1:1/invalid?sslmode=disable", schema)
 	}
 	_, err := srv.FetchWrappedKeys(fetchCtx(token), &authv1.FetchWrappedKeysRequest{
-		UserId: "not-a-uuid", ProviderId: uuid.NewString(),
+		UserId: "not-a-uuid", ProviderId: providerIDPtr(uuid.NewString()),
 	})
 	code, _ := fetchErr(t, err)
 	require.Equal(t, codes.InvalidArgument, code)
@@ -301,7 +311,7 @@ func TestFetchWrappedKeysLiveVenue(t *testing.T) {
 		[]string{string(authz.RoleProvider)})
 
 	resp, err := srv.FetchWrappedKeys(fetchCtx(token), &authv1.FetchWrappedKeysRequest{
-		UserId: userID.String(), ProviderId: providerID.String(),
+		UserId: userID.String(), ProviderId: providerIDPtr(providerID.String()),
 	})
 	require.NoError(t, err)
 	require.Equal(t, userBlobs.Crk, resp.GetWrappedCrk())
@@ -325,7 +335,7 @@ func TestFetchWrappedKeysLiveVenue(t *testing.T) {
 		fetchCtx(mintFetchJWT(t, svc, unknownUserID, tenant.String(),
 			[]string{string(authz.RoleProvider)})),
 		&authv1.FetchWrappedKeysRequest{
-			UserId: unknownUserID, ProviderId: providerID.String(),
+			UserId: unknownUserID, ProviderId: providerIDPtr(providerID.String()),
 		},
 	)
 	code, msg := fetchErr(t, err)
@@ -334,7 +344,7 @@ func TestFetchWrappedKeysLiveVenue(t *testing.T) {
 
 	// Unknown provider row: the same miss, no distinction.
 	_, err = srv.FetchWrappedKeys(fetchCtx(token), &authv1.FetchWrappedKeysRequest{
-		UserId: userID.String(), ProviderId: uuid.NewString(),
+		UserId: userID.String(), ProviderId: providerIDPtr(uuid.NewString()),
 	})
 	code, msg = fetchErr(t, err)
 	require.Equal(t, codes.NotFound, code)
@@ -352,7 +362,7 @@ func TestFetchWrappedKeysLiveVenue(t *testing.T) {
 		fetchCtx(mintFetchJWT(t, svc, emptyUserID.String(), tenant.String(),
 			[]string{string(authz.RoleProvider)})),
 		&authv1.FetchWrappedKeysRequest{
-			UserId: emptyUserID.String(), ProviderId: providerID.String(),
+			UserId: emptyUserID.String(), ProviderId: providerIDPtr(providerID.String()),
 		},
 	)
 	code, msg = fetchErr(t, err)
