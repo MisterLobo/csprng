@@ -14,8 +14,8 @@
 ## Goal
 
 The C-side login ceremony runs **fully end-to-end** for a consumer, proven by a test
-through the real gateway path — not just transport-fixed. Concretely: after the
-TKT-125o reopen lands (gateway response delivery), a consumer-role bearer's fetch
+through the real gateway path — not just transport-fixed. Concretely: since the
+TKT-125o reopen landed (gateway response delivery), a consumer-role bearer's fetch
 returns the ruled 11-position shape through the gateway to the web client; the
 read-before-write gate (`hasStoredBlobs`) reads correctly for every bundle state;
 and one end-to-end test exercises fetch → unwrap → store through the actual gateway
@@ -30,8 +30,9 @@ TKT-125g stub did.
   ceremony.
 - WASM crypto internals (candle/wasm-pack) and the pinned-vector acceptor itself —
   only its AC disposition is carried here (see Plan step 4).
-- The TKT-125o gateway fix itself — the reopen lane owns it; this ticket depends on
-  it landing first and does not duplicate it.
+- The TKT-125o gateway fix itself — the reopen lane owns it and it has LANDED
+  (`87c4de38`/`4e3fddf3`/`656ef22a`); this ticket rides on it and does not
+  duplicate it.
 
 ## Background
 
@@ -41,8 +42,11 @@ gateway hop. Supervisor verification of the live path then found the gateway sti
 routed `FetchWrappedKeys` through the TKT-125g temp stub (old 8 fields,
 `stubBytesField` fail-closed) and its generated TS proto was stale — so a
 consumer-leg response threw at the gateway before the web client saw it. The 125o
-reopen (in flight) fixes that transport hop. This ticket owns what remains for the
-ceremony to be *fully* unblocked and *proven* so:
+reopen has since LANDED (committed: `87c4de38` gateway e2e delivery,
+`4e3fddf3` provider_id optional, `656ef22a` multiplicity ruling superseded), fixing
+that transport hop. This ticket owns what remains for the ceremony to be *fully*
+unblocked and *proven* so, and its work still FOLLOWS the reopen — the reopen is
+the transport this rides on, not a dependency to wait on:
 
 1. **The ruling's named follow-up — `hasStoredBlobs` partial-bundle semantics.**
    TKT-125o's close row named it: a bundle can now arrive in states the old
@@ -62,9 +66,9 @@ ceremony to be *fully* unblocked and *proven* so:
    acceptor runs) or explicitly re-carries the waiver with its rationale.
 3. **TKT-125j (draft) — login unwrap e2e tests.** Drafted, never started. Its scope
    is the end-to-end test coverage that would have caught the TKT-125g stub gap.
-   This ticket absorbs its purpose (see AC3) — if the PM prefers 125j promoted
-   instead, this ticket's AC3 defers to it; either way one ticket must own the
-   e2e proof.
+   This ticket absorbs its purpose (see AC1, which carries the e2e proof the old
+   AC3 described) — if the PM prefers 125j promoted instead, this ticket's AC1
+   defers to it; either way one ticket must own the e2e proof.
 
 **What already works (verified):** the store leg (TKT-125k, UPDATE-only on `users`,
 subject-bound), the client ceremony write wiring (TKT-125l), the Core handler's
@@ -73,9 +77,10 @@ never read), and the read-before-write gate's 2-position check.
 
 ## Plan
 
-1. **Wait for the TKT-125o reopen to land** (gateway proto regen + stub→generated-
-   client swap + web client response type). This ticket's work depends on it; do
-   not start before it is committed.
+1. **The TKT-125o reopen is LANDED** (gateway proto regen + stub→generated-client
+   swap + web client response type: `87c4de38`, `4e3fddf3`, `656ef22a`). It was
+   committed before this ticket's implementing work started; the ordering holds —
+   125q's work still follows the reopen — but there is nothing left to wait for.
 2. **Pin the `hasStoredBlobs` semantics** for all bundle states with tests: sealed,
    consumer-sealed (empty 6-8), enrolled-unwrapped (empty 6-8 + empty 9-11) — the
    gate must birth exactly once, never re-birth a sealed row, and a partial read
@@ -92,31 +97,54 @@ never read), and the read-before-write gate's 2-position check.
 
 ## Acceptance criteria
 
-- [ ] **AC1** — the consumer fetch delivers end-to-end: driven through the real
-  gateway path, a consumer-role bearer's response reaches the web client with
-  positions 1-5 present, positions 6-8 empty (legal, no throw), and positions 9-11
-  present-or-empty (legal, no throw). Pass bar: the end-to-end test exits 0 (exact
-  command cited in `## Verification`); a regression to the old fail-closed stub
-  semantics fails it (proven RED before the fix, or against a reverted gateway).
-- [ ] **AC2** — `hasStoredBlobs` reads correctly for every bundle state: sealed →
-  no re-birth; consumer-sealed (empty 6-8) → no re-birth; enrolled-unwrapped (empty
-  6-8 AND empty 9-11) → birth proceeds; a failed/partial read → defer, never birth
-  into an unknown state. Pass bar: the gate's unit tests cover all four states and
-  exit 0.
-- [ ] **AC3** — the end-to-end ceremony test (TKT-125j's purpose): fetch → unwrap →
-  store exercised through the real gateway hop for a consumer bearer, with the
-  response shape asserted field-by-field. Pass bar: that test exits 0 and is
-  non-vacuous (single `=== RUN` per the convention).
-- [ ] **AC4** — TKT-125i's deferred pinned-vector AC is resolved (vector landed,
-  acceptor run, AC ticked there) OR carried forward here with an explicit
-  `## AC waivers` row naming the original rationale and the current evidence state.
-  Pass bar: `grep -c 'DEFERRED' docs/tickets/TKT-125i-login-unwrap-wiring.md`
-  reports the disposition, and this ticket's waivers table carries the row if
-  carried.
-- [ ] **AC5** — gates green: the gateway suite (52+ passes; the 3 foreign
-  login/validate/refresh failures from the `auth.controller.ts:61` hunk remain
-  excluded and are recorded as known-foreign), the web suite, and
-  `node scripts/gate-doc-integrity.mjs --quiet` exit 0.
+- [ ] **AC1** — the consumer fetch delivers end-to-end through the real gateway
+  hop (absorbs the old AC3, i.e. TKT-125j's purpose): a consumer-role bearer's
+  `POST /api/v1/auth/wrapped-keys` (fetch leg) is driven through the REAL gateway
+  path (gateway HTTP route → gRPC → Core) and the response reaches the web
+  client — positions 1-5 present, positions 6-8 empty (legal, no throw), and
+  positions 9-11 present (or empty-and-legal). Pass bar: the new spec
+  `apps/web/src/lib/auth/post-join-ceremony.spec.ts` exits 0 under the pinned
+  command `npx nx run @csprng/web:test --testPathPatterns='src/lib/auth/post-join-ceremony'`
+  (run from the repo root — the web jest config `apps/web/jest.config.cts` is
+  built with `nextJest({ dir: './' })`, so it must be reached through the nx
+  target or from `apps/web/`; invoking `npx jest --config apps/web/jest.config.cts`
+  from the repo root fails with "Couldn't find any `pages` or `app` directory"),
+  AND the spec's consumer-leg describe block runs (not skipped) at least one
+  passing test asserting positions 9-11 ARRIVE at the web client — 125o's AC6
+  proved them only to the gateway's edge DTO, and the web-client arrival is the
+  gap this AC owns; a regression to the old fail-closed stub semantics fails the
+  suite (proven RED before the fix, or against a reverted gateway).
+- [ ] **AC2** — `hasStoredBlobs` and the read-before-write defer are pinned,
+  level-correct, in the NEW spec file
+  `apps/web/src/lib/auth/post-join-ceremony.spec.ts` (the module currently has
+  no spec — `find apps/web/src -name '*.spec.ts'` returns 20 files, zero
+  post-join). (a) The predicate `hasStoredBlobs`
+  (`post-join-ceremony.ts:79-88`, exported to or reached through the module's
+  public test seam) is asserted on literal `WrappedKeysResponse` fixtures:
+  sealed (1-5 + 6-8 + 9-11 populated) → `true`; consumer-sealed (6-8 empty) →
+  `true`; enrolled-unwrapped (6-8 AND 9-11 empty) → `false`, so the birth
+  proceeds. (b) The failed-read state is asserted on
+  `runPostJoinCeremonyAndStore` with `authApi.fetchWrappedKeys` (the seam at
+  `post-join-ceremony.ts:125`) MOCKED TO REJECT: the birth ceremony does NOT
+  run and nothing is stored — the outer `catch {}` at `:178-183` defers, so the
+  gate never sees a partial object. Pass bar: every assertion above passes and
+  the spec exits 0 under the AC1 command.
+- [ ] **AC3** — TKT-125i's deferred pinned-vector AC is resolved or explicitly
+  carried. The count change is the bar: `grep -c 'DEFERRED'
+  docs/tickets/TKT-125i-login-unwrap-wiring.md` currently reports 3 (lines 6,
+  134, 161 in the working-tree copy — HEAD carries 0 because those are
+  TKT-125i's own uncommitted lane edits; that file is NOT touched here). This
+  AC closes when the count reports 0 — the deferred AC9 resolved there (pinned
+  vector landed, a non-author acceptor recorded in its `## Audit`, AC ticked) —
+  OR the count still reports 3 AND this ticket's `## AC waivers` carries a new
+  dated row naming the original rationale (the author is never the acceptor; no
+  non-author verdict is recorded) and the current evidence state. Either
+  outcome closes this AC; an undecided disposition does not.
+- [ ] **AC4** — gates green, cited by exact command: `npx nx run gateway:test`
+  (147 passed; the 3 login/validate/refresh failures from the
+  `auth.controller.ts:61` hunk remain known-foreign and recorded, not
+  regressions), `npx nx run @csprng/web:test` (262 passed; the 10 pre-existing
+  failures unchanged), and `node scripts/gate-doc-integrity.mjs --quiet` exit 0.
 
 ## AC waivers
 
@@ -141,3 +169,4 @@ never read), and the read-before-write gate's 2-position check.
 | Date | Decision | Reasoning | Rejected alternatives |
 | ---- | -------- | --------- | --------------------- |
 | 2026-10-11 | Cut this ticket rather than fold the remaining e2e work into TKT-125o's reopen | The 125o reopen owns the gateway transport hop (one logical change: stub→generated client + proto regen + web client type). The remaining work is different in kind — bundle-state semantics, the e2e proof, and 125i's deferred AC — and folding it would blur the reopen's single-purpose commit. The user's bar ("ceremony fully e2e unblocked") is met by the composition: 125o reopen for transport, this ticket for the proof and the semantics, with AC1 depending on the reopen landing first. | Fold everything into the 125o reopen (rejected: two logical changes in one slice — transport fix and e2e verification — against the one-logical-change-per-commit rule). Wait for TKT-208b/208c first (rejected: verified orthogonal — the consumer leg reads only the users identity row, never a party row; the 208 family covers party-row creation and PII, not key transport). Promote TKT-125j instead of cutting this (rejected: 125j is tests-only; this ticket also owns the bundle-state semantics and 125i's deferred-AC disposition, which 125j does not cover — though AC3 absorbs 125j's purpose so the PM may still prefer to promote 125j and slim this one). |
+| 2026-10-11 | Promotion review returned HOLD on AC2 and AC1/AC3; both bars rewritten and the ACs renumbered 5 → 4 | AC2 was unsatisfiable as written: `hasStoredBlobs` (`apps/web/src/lib/auth/post-join-ceremony.ts:79-88`) is a TWO-VALUE predicate over `wrapped_crk` + `wrapped_rootkek` only, so the four bundle states cannot map to four gate outcomes — sealed and consumer-sealed both yield true, enrolled-unwrapped yields false (birth proceeds), and a failed read NEVER REACHES the gate (`authApi.fetchWrappedKeys` rejects at `:125` and the outer `catch {}` at `:178-183` defers, so the gate never sees a partial object). No spec touches the module (`find apps/web/src -name '*.spec.ts'` → 20 files, zero post-join). AC1 and AC3 described the same test under two broken bars: AC1 deferred to `## Verification`, which still held the template placeholder (the cited command did not exist), and AC3's non-vacuity probe used `=== RUN`, a Go-test verbose marker (only corpus occurrence: TKT-021) that does not exist in jest. Fixes: AC2 now names the NEW spec `apps/web/src/lib/auth/post-join-ceremony.spec.ts` and splits by level — literal `WrappedKeysResponse` fixtures for the three gate-reaching states, plus `authApi.fetchWrappedKeys` MOCKED TO REJECT for the deferral asserted on `runPostJoinCeremonyAndStore`; AC1+AC3 collapse into one AC pinned to `npx nx run @csprng/web:test --testPathPatterns='src/lib/auth/post-join-ceremony'` (verified: the nx target resolves `apps/web/jest.config.cts`'s `nextJest({ dir: './' })`; the repo-root `npx jest --config apps/web/jest.config.cts` form fails with "Couldn't find any `pages` or `app` directory") with a jest-native non-vacuity probe — the consumer-leg describe block runs at least one passing test asserting positions 9-11 ARRIVE at the web client (125o's AC6 proved them only to the gateway's edge DTO). Renumbering: merged AC = AC1, fixed AC2 stays AC2, old AC4 → AC3, old AC5 → AC4; the Background's 125j cross-reference now points at AC1. Rode along: AC3 pins the `grep -c 'DEFERRED' docs/tickets/TKT-125i-login-unwrap-wiring.md` count (3 working-tree, 0 HEAD — another lane's uncommitted edits, untouched) with both closing outcomes stated; AC4 replaces the vague suite names with `npx nx run gateway:test` (147 passed / 3 known-foreign `auth.controller.ts:61` failures) and `npx nx run @csprng/web:test` (262 passed / 10 pre-existing); Background ~44 and Plan step 1 corrected from "reopen in flight" to LANDED (`87c4de38`, `4e3fddf3`, `656ef22a`) with the ordering kept true. Status stays draft. | Rejected: keep AC2's four-gate-states wording — it conflates a 2-value predicate with 4 states and asserts an outcome (gate sees a partial object) the verified code cannot produce. Rejected: keep the `=== RUN` probe — wrong runner convention for a jest/TS suite. Rejected: pin the repo-root `npx jest --config apps/web/jest.config.cts` command — verified to fail; the nx target is the working invocation. Rejected: keep the old AC numbering with AC3 "folded into AC1" — a folded marker leaves a dangling AC number every later reference must remember to special-case; a clean 5→4 renumber with the 125j pointer updated is self-consistent. |
