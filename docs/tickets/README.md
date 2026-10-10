@@ -206,7 +206,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-125h](TKT-125h-signal-opaque-no-changes.md) | TKT-125h — Signal OPAQUE server changes (if needed) | feature | backend, crypto, security | qa | P3 |
 | [TKT-125i](TKT-125i-login-unwrap-wiring.md) | TKT-125i — Login unwrap wiring (client-side production call site) | feature | crypto, frontend, security | done | P3 |
 | [TKT-125j](TKT-125j-login-unwrap-e2e-tests.md) | TKT-125j — Login unwrap e2e verification and tests | feature | crypto, frontend, testing | draft | P3 |
-| [TKT-125k](TKT-125k-server-wrapped-key-store.md) | TKT-125k — Server wrapped-key store (RPC + writer + gateway route + enroll extension) | feature | backend, crypto, security | done | P3 |
+| [TKT-125k](TKT-125k-server-wrapped-key-store.md) | TKT-125k — Server wrapped-key store (RPC + writer + gateway route + enroll extension) | feature | backend, crypto, security | open | P3 |
 | [TKT-125l](TKT-125l-client-ceremony-write-wiring.md) | TKT-125l — Client ceremony write wiring (staged handoff → store call) | feature | frontend, crypto | open | P3 |
 | [TKT-125m](TKT-125m-booking-ephemeral-dhke-wiring.md) | TKT-125m — Booking ephemeral DHKE call-site wiring (frontend booking flow) | feature | frontend, crypto | draft | P3 |
 | [TKT-125n](TKT-125n-identity-read-surface.md) | TKT-125n — Caller identity-read surface (Core RPC + gateway route) | feature | backend, crypto | open | P3 |
