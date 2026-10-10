@@ -43,6 +43,7 @@ erDiagram
         TEXT timezone
         TEXT currency
         TEXT website
+        TEXT admin_email "NULL=pre-column rows, seed input"
         TIMESTAMPTZ created_at "NN"
         TIMESTAMPTZ updated_at "NN"
         TIMESTAMPTZ deleted_at
@@ -453,9 +454,16 @@ erDiagram
         UUID created_by
         TIMESTAMPTZ created_at "NN"
     }
+    tenant_bootstrap_subject_links {
+        TEXT subject PK "credential sub, per-enrollment random"
+        UUID user_id "NN, logical"
+        TIMESTAMPTZ created_at "NN"
+        TIMESTAMPTZ updated_at "NN"
+    }
     tenant_users ||--o{ tenant_ident : "logical via user_id UUID UNIQUE, no FK"
     tenant_users ||--o{ tenant_memberships : "logical via user_id UUID, no FK"
     tenant_users ||--o{ tenant_invitations : "logical via accepted_by/created_by UUID, no FK"
+    tenant_users ||--o{ tenant_bootstrap_subject_links : "logical via user_id UUID, no FK"
 ```
 
 Notes on the tenant group:
@@ -597,6 +605,21 @@ DEFAULT 15` is the §7 literal pending the timeout ruling — no other seeds.
   argument as the 000031 set, all WITHOUT DEFAULT per ADR-026 S7 :353.
   (000032 `provider_embeddings` rides its own lane's refresh — the chain
   line advances past it but its block is not this slice's to draw.)
+- `tenant_bootstrap_subject_links` + `public_tenants.admin_email`
+  (TKT-125n, 000035_bootstrap_subject_link +
+  000036_tenant_admin_email): the subject-to-userID linkage the
+  founder-seed path writes and the caller-identity read consumes. Key =
+  the credential sub (per-enrollment random, never email- or
+  anchor-derived); the tenant half of the namespace is the schema (no
+  `tenant_id` column, `models_test.go:72` enforced) and no SQL FK (the
+  `user_id` reference to `tenant_users.id` is logical, like every other
+  tenant-table relation). No anchor, no email, no blind-index tag
+  persisted (ADR-025 §2/§8 — a stored email/tag would be a cross-tenant
+  correlator at rest); no linkage logging on any path. `admin_email`
+  TEXT NULL on `public_tenants` is the seed derivation input (NULL =
+  pre-column rows, no backfill — the email was dropped at create time
+  until this column); it never enters `ProvisionWorkflowInput` (TKT-008
+  — the tenants row is the rendezvous, not the history).
 
 ## Footnotes (ERD-relevant discrepancies)
 

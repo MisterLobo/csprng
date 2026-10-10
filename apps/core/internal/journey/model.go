@@ -27,6 +27,12 @@ type Tenant struct {
 	Timezone   string
 	Currency   string
 	Website    string
+	// AdminEmail is the wizard founder's contact address (000036,
+	// TKT-125n): validated at CreateTenant, persisted on the row, and
+	// carried onto the TenantRef seam by Complete/RetryTenant as the
+	// seed derivation input. It never enters ProvisionWorkflowInput
+	// (TKT-008: never PII in workflow history).
+	AdminEmail string
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
 }

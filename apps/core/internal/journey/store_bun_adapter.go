@@ -52,6 +52,7 @@ func toDBTenant(t *Tenant) *models.TenantBun {
 		Timezone:   t.Timezone,
 		Currency:   t.Currency,
 		Website:    t.Website,
+		AdminEmail: t.AdminEmail,
 		CreatedAt:  t.CreatedAt,
 		UpdatedAt:  t.UpdatedAt,
 	}
@@ -70,6 +71,7 @@ func fromDBTenant(dbT *models.TenantBun) *Tenant {
 		Timezone:   dbT.Timezone,
 		Currency:   dbT.Currency,
 		Website:    dbT.Website,
+		AdminEmail: dbT.AdminEmail,
 		CreatedAt:  dbT.CreatedAt,
 		UpdatedAt:  dbT.UpdatedAt,
 	}

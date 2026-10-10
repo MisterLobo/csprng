@@ -6,7 +6,8 @@ import (
 	"github.com/uptrace/bun"
 )
 
-// TenantBun — Bun-aware model for public.tenants (includes profile columns from 000006).
+// TenantBun — Bun-aware model for public.tenants (includes profile columns from 000006
+// and the wizard admin email from 000036).
 type TenantBun struct {
 	bun.BaseModel `bun:"table:tenants"`
 
@@ -21,6 +22,11 @@ type TenantBun struct {
 	Timezone   string     `bun:"timezone,nullzero"`
 	Currency   string     `bun:"currency,nullzero"`
 	Website    string     `bun:"website,nullzero"`
+	// AdminEmail is the wizard founder's contact address (000036,
+	// TKT-125n): the seed derivation input, persisted at CreateTenant
+	// and read by Complete/RetryTenant onto the TenantRef seam. NULL =
+	// pre-column rows. Never PII-indexed: no tenant table carries it.
+	AdminEmail string     `bun:"admin_email,nullzero,type:text"`
 	CreatedAt  time.Time  `bun:"created_at,notnull,default:now()"`
 	UpdatedAt  time.Time  `bun:"updated_at,notnull,default:now()"`
 	DeletedAt  *time.Time `bun:"deleted_at,soft_delete,nullzero"`

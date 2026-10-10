@@ -386,6 +386,10 @@ func (s *Service) CreateTenant(ctx context.Context, sess *authz.BootstrapSession
 		Timezone:   req.Timezone,
 		Currency:   req.Currency,
 		Website:    req.Website,
+		// TKT-125n: persist the validated wizard admin email — the
+		// seed derivation input the seed reads back at complete/retry
+		// time. It never enters ProvisionWorkflowInput (TKT-008).
+		AdminEmail: strings.TrimSpace(req.AdminEmail),
 		CreatedAt:  now,
 		UpdatedAt:  now,
 	}
@@ -609,7 +613,7 @@ func (s *Service) CompleteTenant(ctx context.Context, sess *authz.BootstrapSessi
 	if err := s.Tenants.Update(ctx, t); err != nil {
 		return empty, 0, err
 	}
-	if err := s.provisioner().StartProvisioning(ctx, TenantRef{ID: t.ID, Slug: t.Slug, SchemaName: t.SchemaName, CreatorUserID: sess.Subject}); err != nil {
+	if err := s.provisioner().StartProvisioning(ctx, TenantRef{ID: t.ID, Slug: t.Slug, SchemaName: t.SchemaName, CreatorUserID: sess.Subject, AdminEmail: t.AdminEmail}); err != nil {
 		t.Status = StatusProvisioningFailed
 		t.UpdatedAt = s.clock()
 		_ = s.Tenants.Update(ctx, t)
@@ -649,7 +653,7 @@ func (s *Service) RetryTenant(ctx context.Context, sess *authz.BootstrapSession,
 	if err := s.Tenants.Update(ctx, t); err != nil {
 		return empty, 0, err
 	}
-	if err := s.provisioner().StartProvisioning(ctx, TenantRef{ID: t.ID, Slug: t.Slug, SchemaName: t.SchemaName, CreatorUserID: sess.Subject}); err != nil {
+	if err := s.provisioner().StartProvisioning(ctx, TenantRef{ID: t.ID, Slug: t.Slug, SchemaName: t.SchemaName, CreatorUserID: sess.Subject, AdminEmail: t.AdminEmail}); err != nil {
 		t.Status = StatusProvisioningFailed
 		t.UpdatedAt = s.clock()
 		_ = s.Tenants.Update(ctx, t)

@@ -350,6 +350,9 @@ func TenantModels() []any {
 		(*TenantIdent)(nil),
 		(*TenantMembership)(nil),
 		(*TenantInvitation)(nil),
+		// TKT-125n: subject-to-userID linkage the founder-seed path
+		// writes and the caller-identity read consumes.
+		(*BootstrapSubjectLink)(nil),
 		// TKT-106b: pgvector embedding index for semantic retrieval.
 		(*ProviderEmbeddings)(nil),
 		// TKT-106b: audit log for semantic retrieval queries.

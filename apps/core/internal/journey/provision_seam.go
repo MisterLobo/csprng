@@ -21,12 +21,19 @@ import "context"
 // is the wizard founder (bootstrap session subject at POST
 // …/complete) receiving the Org-Admin grant — empty defers the seed
 // step visibly (SeedDeferred) instead of failing provisioning; the
-// invited-user path (TKT-050) never populates it.
+// invited-user path (TKT-050) never populates it. AdminEmail is the
+// wizard founder's contact address (000036, TKT-125n): the seed
+// derivation input, read from the persisted tenants row by
+// Complete/RetryTenant. It travels this non-history seam struct only —
+// it never enters ProvisionWorkflowInput (TKT-008: never PII in
+// workflow history). Empty defers the seed step visibly, like an
+// empty CreatorUserID.
 type TenantRef struct {
 	ID            string
 	Slug          string
 	SchemaName    string
 	CreatorUserID string
+	AdminEmail    string
 }
 
 // ProvisionStarter starts async provisioning for a tenant. It MUST

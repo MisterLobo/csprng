@@ -1,0 +1,41 @@
+-- 000036_tenant_admin_email — TKT-125n: persist the wizard founder's
+-- admin email on public.tenants (the seed derivation input).
+--
+-- WHY: the founder-seed path derives the tenant user id from the wizard
+-- admin email (validated at journey CreateTenant, carried on
+-- CreateTenantRequest.admin_email) via the blind-index anchor chain —
+-- email → anchor public.users.id → DeriveTenantUserID → tenant user id.
+-- The email is validated at create time and DROPPED today (no column
+-- holds it), so by complete time nobody holds the derivation input and
+-- the production seed can never derive. This column is that persistence:
+-- CreateTenant stores it, Complete/RetryTenant carry it onto the
+-- TenantRef seam, and the seed resolves the derivation from the row.
+-- It never enters ProvisionWorkflowInput (TKT-008: never PII in workflow
+-- history) — the tenants row is the rendezvous, not the history. It
+-- also unblocks the recorded T4 completion-notice follow-up
+-- (journey/email.go: "needs admin_email persistence first").
+--
+-- GENERATION (migration-policy §1 Go-first chain, stage 4): Go-first
+-- source of truth is apps/core/internal/models/tenants_bun.go
+-- (TenantBun.AdminEmail, `admin_email,nullzero,type:text`). The
+-- statement below follows the 000006 public.tenants pattern verbatim
+-- (ADD COLUMN IF NOT EXISTS, nullable TEXT, no backfill — NULL = rows
+-- created before this column). Bun's NewCreateTable render is not the
+-- transcription source here because the table predates the model by 35
+-- migrations; the single ALTER is the whole diff and it matches the
+-- model tag exactly (name `admin_email`, type TEXT, nullable).
+--
+-- SHAPE NOTES:
+--   - admin_email TEXT NULL — the wizard founder's contact address.
+--     NULL = pre-column rows and non-wizard rows. No backfill UPDATE
+--     runs here (a backfill would need a source that does not exist —
+--     the email was dropped at create time until this migration).
+--   - No CHECK on shape: ValidateEmail at the journey boundary is the
+--     single enforcement point (a SQL-only CHECK would drift from the
+--     Bun-built tables the same way the S1 notes record).
+--
+-- IDEMPOTENCY: ADD COLUMN IF NOT EXISTS (the 000006-established
+-- pattern for public.tenants wizard columns), so re-runs are no-ops.
+
+ALTER TABLE public.tenants
+    ADD COLUMN IF NOT EXISTS admin_email TEXT;
