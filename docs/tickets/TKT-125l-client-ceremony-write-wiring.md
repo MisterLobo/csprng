@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** frontend, crypto
-- **Status:** open — promoted 2026-10-10 by the Supervisor after the promotion-review HOLD (a4ed391c) was repaired by the fix lane (db6258da): ceremony + store re-sequenced to the post-CreateTenant organization step, `user_id` provenance resolved (named backend surface, TKT-125n), salt carriage via the handoff, export-key survival via module staging. Four append-only decision rows; 8 ACs with runnable pass bars.
+- **Status:** in-progress — frontend-dev build lane opened 2026-10-10 (Plan steps 1-7). The four promotion blockers were resolved before promotion (db6258da/00ef38ce); this slice now implements the wiring: register-page placeholder removal + export-key staging, handoff salt + export-key staging, authApi storeWrappedKeys + identity-read + enrollFinish type extension, the post-CreateTenant organization-step ceremony+store, and the jest suite. Status flip to `done` + `## Audit` close-out remain the lead/QA lane's.
 - **Responsible agent:** frontend-dev
 - **Agents (lifecycle):** supervisor (author/cutter)
 - **Created:** 2026-10-09
