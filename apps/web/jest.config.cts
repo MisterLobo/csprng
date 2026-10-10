@@ -12,12 +12,6 @@ const config = {
   },
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx'],
   moduleNameMapper: {
-    // Jest 30 + @nx/jest: the resolver's TypeScript-paths fallback is skipped
-    // entirely (resolver.js rethrows on jestMajorVersion >= 30), so the
-    // `@/*` paths from tsconfig.json never resolve. Map them explicitly —
-    // without this, any suite whose import graph touches a `@/` path fails
-    // to run (TKT-125l).
-    '^@/(.*)$': '<rootDir>/src/$1',
     '^@csprng/crypto-wasm$': '<rootDir>/../../crates/crypto/pkg/csprng_crypto.js',
   },
   coverageDirectory: '../../coverage/apps/web',

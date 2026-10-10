@@ -120,65 +120,6 @@ export interface WrappedKeysResponse {
   kek_salt: string;
 }
 
-/**
- * Enroll-finish response (TKT-125k): the ack plus the enrolled `sub`, the
- * (empty — unbound) tenant id, and the fresh bootstrap credential. The
- * credential is opaque base64 bytes at the edge; like every credential
- * here it is NEVER logged.
- *
- * `tenant_id` is truthfully `''` at finish: no tenant exists yet, so the
- * client sources the real tenantId from `CreateTenant` (TKT-125l) and
- * never uses this value as ceremony context.
- */
-export interface EnrollFinishResponse {
-  enrolled: boolean;
-  /** The enrolled tenant-local `sub` echoed back by the gateway. */
-  sub: string;
-  /** Always `''` at finish — the credential is unbound until T1. */
-  tenant_id: string;
-  /** Fresh registration-session token (TKT-080), opaque base64 bytes. */
-  bootstrap_credential: string;
-  expires_in: number;
-}
-
-/**
- * Identity-read response (TKT-125n): exactly one opaque users-row UUID.
- * The tenant comes strictly from the credential's binding, never the
- * request, so the client sends no tenancy and receives no other fields.
- */
-export interface CallerIdentityResponse {
-  user_id: string;
-}
-
-/**
- * Store-request body for `POST /auth/wrapped-keys` (`kind: 'store'`,
- * TKT-125k). Edge key names are EXACTLY the gateway DTO's
- * (`apps/gateway/src/auth/dto.ts:479-510`) — note the edge spells
- * `wrapped_rootkek` / `rootkek_wrap_salt` WITHOUT the underscore between
- * `root` and `kek`, even though the proto field is `wrapped_root_kek`.
- *
- * The client sends what the ceremony produced; the server decides
- * placement (ADR-001/ADR-026 §3 opaque discipline) — no column names
- * leak into the browser.
- */
-export interface StoreWrappedKeysRequest {
-  /** The caller's tenant users-row UUID (identity-read, TKT-125n). */
-  user_id: string;
-  /** CRK wrapped under `KEK_identity`, base64 (from the handoff). */
-  wrapped_crk: string;
-  wrapped_crk_nonce: string;
-  /** `rootKEK` wrapped under the OPAQUE-export-derived KEK, base64. */
-  wrapped_rootkek: string;
-  wrapped_rootkek_nonce: string;
-  /** The exact salt the ceremony consumed, base64 (non-secret). */
-  rootkek_wrap_salt: string;
-}
-
-/** Store-leg ack (TKT-125k): `{ stored: true }`. */
-export interface StoreWrappedKeysResponse {
-  stored: boolean;
-}
-
 export interface RequestOptions {
   method?: 'GET' | 'POST';
   body?: unknown;
@@ -346,27 +287,10 @@ export const authApi = {
   async authEnrollFinish(
     sub: string,
     registrationUpload: string,
-  ): Promise<EnrollFinishResponse> {
-    return request<EnrollFinishResponse>('/auth/enroll', {
+  ): Promise<{ enrolled: boolean }> {
+    return request<{ enrolled: boolean }>('/auth/enroll', {
       method: 'POST',
       body: { sub, registration_upload: registrationUpload },
-    });
-  },
-
-  /**
-   * Identity read (TKT-125n): the caller's own tenant users-row UUID.
-   *
-   * Identity is the credential, not the body — the request carries no
-   * tenancy and no identity fields; the tenant comes strictly from the
-   * bearer's binding server-side. `bearer` MUST be the tenant-bound
-   * bootstrap credential (TKT-080), never a Core JWT.
-   */
-  async fetchCallerIdentity(
-    bearer: string | null,
-  ): Promise<CallerIdentityResponse> {
-    return request<CallerIdentityResponse>('/auth/identity', {
-      method: 'POST',
-      bearer,
     });
   },
 
@@ -376,28 +300,6 @@ export const authApi = {
       method: 'POST',
       bearer: getBearerToken(),
       body: { kind: 'fetch' },
-    });
-  },
-
-  /**
-   * Store the caller's wrapped key blobs (TKT-125k `kind: 'store'`).
-   *
-   * `bearer` MUST be the tenant-bound bootstrap credential (TKT-080) —
-   * the store authenticates on the credential's binding, never on a
-   * Core JWT, and Core resolves the tenant from that binding. The
-   * `user_id` is the identity-read value (TKT-125n); the blobs and the
-   * salt are exactly what the ceremony produced (the salt MUST be the
-   * one the ceremony consumed — a different salt yields an unwrappable
-   * `wrapped_rootkek`).
-   */
-  async storeWrappedKeys(
-    input: StoreWrappedKeysRequest,
-    bearer: string | null,
-  ): Promise<StoreWrappedKeysResponse> {
-    return request<StoreWrappedKeysResponse>('/auth/wrapped-keys', {
-      method: 'POST',
-      bearer,
-      body: { kind: 'store', ...input },
     });
   },
 };

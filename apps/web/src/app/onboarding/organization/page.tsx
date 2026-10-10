@@ -4,15 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { JourneyApiError, tenantJourneyApi } from '@/lib/tenant-journey/api';
 import { getBootstrapCredential } from '@/lib/tenant-journey/bootstrap-credential';
-import { authApi } from '@/lib/auth/api';
-import { loadCryptoBackend } from '@/lib/crk/wasm-crypto';
-import { bytesToBase64, runPostEnrollmentCeremony } from '@/lib/crk/ceremony';
-import {
-  isWrappedBlobHandoff,
-  stageCrkHandoff,
-  takeEnrollmentExportKey,
-  takeStagedCrkHandoff,
-} from '@/lib/crk/handoff';
 import {
   isValidSlug,
   slugify,
@@ -86,104 +77,6 @@ function friendlySubmitError(err: unknown): string {
     return err.message;
   }
   return 'Something went wrong. Please try again — nothing was created.';
-}
-
-/**
- * Placeholder `rootKEK` for the enrollment ceremony (TKT-125l).
- *
- * The OPAQUE-export → `rootKEK` construction is still UNPINNED
- * (TKT-070 / ADR-017; `deriveRootKekFromOpaqueExport` throws
- * `CRK_ROOTKEK_UNPINNED`), so the caller passes a placeholder and the
- * server stores the resulting wrap opaquely. A placeholder-rootKEK wrap
- * is harmless to the server; the login unwrap failing on it is
- * TKT-125e/i's concern once the pin lands (ticket decision log,
- * 2026-10-09). Gating the wiring on the pin would strand it again.
- */
-const PLACEHOLDER_ROOT_KEK = new Uint8Array(32);
-
-/**
- * TKT-125l: run the CRK ceremony with the REAL tenant context and store
- * the wrapped bundle, after `CreateTenant` resolves.
- *
- * WHY here and not on the register page: at enroll-finish the bootstrap
- * credential is UNBOUND, the response carries `tenant_id: ''`, and no
- * tenant `users` row exists — the ceremony throws on empty context, a
- * store on an unbound credential reads as the generic denial, and the
- * writer is UPDATE-only so a missing row denies (TKT-125k RISK-1). The
- * real tenantId exists only after the wizard's tenant step
- * (`createTenant` → `res.id`), and by then the credential is bound
- * (`jti → tenants.id`, TKT-080).
- *
- * Every failure — missing staged export key, absent credential, identity
- * read, ceremony, store, network — is swallowed: the organization step's
- * success never depends on the write, and the user proceeds to the team
- * step. A failed write leaves the user able to log in and re-run later.
- */
-async function runPostTenantCeremonyAndStore(tenantId: string): Promise<void> {
-  try {
-    // The export key + `sub` staged at registration (in-memory only).
-    // Absent (reload, or enroll-finish carried no export key) → skip.
-    const stagedExportKey = takeEnrollmentExportKey();
-    if (!stagedExportKey) return;
-
-    const bearer = getBootstrapCredential();
-    if (!bearer) return;
-
-    // `user_id` comes from the named identity-read surface (TKT-125n) —
-    // never a literal, never derivable client-side (it is a server-side
-    // v5 over the anchor id + tenant scope).
-    const identity = await authApi.fetchCallerIdentity(bearer);
-
-    const backend = await loadCryptoBackend();
-
-    // Fresh 32 B CSPRNG salt per tenant (non-secret). The SAME value must
-    // reach the ceremony and the store — a different salt produces a
-    // `wrapped_rootkek` blob that cannot unwrap.
-    const rootKekWrapSalt = backend.random32();
-
-    await runPostEnrollmentCeremony(
-      backend,
-      stagedExportKey.exportKey,
-      PLACEHOLDER_ROOT_KEK,
-      { tenantId, sub: stagedExportKey.sub },
-      rootKekWrapSalt,
-    );
-
-    // The ceremony staged the handoff WITHOUT the salt (ceremony.ts is
-    // another lane's file). Compose the salt in and re-stage so
-    // `takeStagedCrkHandoff()` carries it to the store.
-    const handoff = takeStagedCrkHandoff();
-    if (!handoff) return;
-    stageCrkHandoff({
-      ...handoff,
-      rootKekWrapSalt: bytesToBase64(rootKekWrapSalt),
-    });
-
-    // Re-read the re-staged handoff so the POST carries the ceremony's
-    // blobs and the salt it actually consumed.
-    const salted = takeStagedCrkHandoff();
-    if (!salted?.rootKekWrapSalt) return;
-    // `wrappedCrk` is a union: a produced blob, or a `PendingPinHandoff`
-    // marker for a wrap whose AAD purpose token is still UNPINNED. A
-    // pending-pin slot carries no bytes — there is nothing storable, so
-    // the write is skipped rather than fabricated.
-    if (!isWrappedBlobHandoff(salted.wrappedCrk)) return;
-
-    await authApi.storeWrappedKeys(
-      {
-        user_id: identity.user_id,
-        wrapped_crk: salted.wrappedCrk.ctB64,
-        wrapped_crk_nonce: salted.wrappedCrk.nonceB64,
-        wrapped_rootkek: salted.wrappedRootKek.ctB64,
-        wrapped_rootkek_nonce: salted.wrappedRootKek.nonceB64,
-        rootkek_wrap_salt: salted.rootKekWrapSalt,
-      },
-      bearer,
-    );
-  } catch {
-    // Deferred: the write is best-effort until the rootKEK pin lands.
-    // The wizard continues to the team step regardless.
-  }
 }
 
 export default function OrganizationStep() {
@@ -295,12 +188,6 @@ export default function OrganizationStep() {
         name: res.name,
         adminEmail: adminEmail.trim(),
       });
-      // TKT-125l: the CRK ceremony + wrapped-key store run here, with
-      // the real tenantId from `CreateTenant` and the bound bootstrap
-      // credential. Best-effort — every failure is swallowed inside, so
-      // the organization step's success never depends on the write and
-      // the wizard continues to the team step either way.
-      await runPostTenantCeremonyAndStore(res.id);
       router.push(`/onboarding/team?slug=${encodeURIComponent(res.slug)}`);
     } catch (err) {
       setSubmitError(friendlySubmitError(err));

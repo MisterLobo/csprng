@@ -10,9 +10,10 @@ import {
   extractEnrollmentExportKey,
 } from '@/lib/opaque-client';
 import { authApi } from '@/lib/auth/api';
-import { base64ToBytes } from '@/lib/crk/ceremony';
-import { stageEnrollmentExportKey } from '@/lib/crk/handoff';
-import { setBootstrapCredential } from '@/lib/tenant-journey/bootstrap-credential';
+import { loadCryptoBackend } from '@/lib/crk/wasm-crypto';
+import { base64ToBytes, runPostEnrollmentCeremony } from '@/lib/crk/ceremony';
+
+type CeremonyState = 'idle' | 'ready' | 'deferred';
 
 export default function AuthRegisterPage() {
   const router = useRouter();
@@ -23,6 +24,7 @@ export default function AuthRegisterPage() {
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
   const [opaqueReady, setOpaqueReady] = useState(false);
+  const [ceremony, setCeremony] = useState<CeremonyState>('idle');
 
   useEffect(() => {
     initOpaque()
@@ -37,6 +39,7 @@ export default function AuthRegisterPage() {
       e.preventDefault();
       setError('');
       setSuccess(false);
+      setCeremony('idle');
       setLoading(true);
 
       try {
@@ -64,48 +67,39 @@ export default function AuthRegisterPage() {
           throw new Error('Failed to complete registration.');
         }
 
-        const enrollFinish = await authApi.authEnrollFinish(
+        await authApi.authEnrollFinish(
           email.trim(),
           finishResult.registrationRecord,
         );
 
-        // TKT-125l: the CRK ceremony + wrapped-key store now run on the
-        // wizard's organization step, AFTER `CreateTenant` resolves —
-        // at enroll-finish the bootstrap credential is UNBOUND, the
-        // response truthfully carries `tenant_id: ''`, and no tenant
-        // users row exists, so neither the ceremony (empty context) nor
-        // the store (generic denial on an unbound credential, UPDATE-only
-        // writer on a missing row) could succeed here (TKT-125k RISK-1).
-        //
-        // What this page stages instead, so the organization step can run
-        // the ceremony with the real context:
-        // - the bootstrap credential, via the existing TKT-049
-        //   `sessionStorage` helper (tab-scoped, attached verbatim as
-        //   Bearer, never logged) — by the organization step the
-        //   credential is bound (`jti → tenants.id`, TKT-080);
-        // - the OPAQUE export key + the enroll-finish echoed `sub`, in
-        //   the handoff module's in-memory area (NEVER persisted —
-        //   `handoff.ts`). The export key exists only at finish and
-        //   cannot be re-derived without the password, so a full page
-        //   reload before the organization step loses it and the store
-        //   degrades to the documented deferred posture.
-        //
-        // Staging is best-effort: registration success never depends on
-        // it, so any failure here is swallowed and the user proceeds to
-        // login with the deferred posture documented in the ticket.
+        // TKT-125 Phase 1: post-enrollment CRK ceremony hook (client-only).
+        // Runs AFTER OPAQUE enrollment succeeds; the protocol flow above is
+        // untouched. Registration success never depends on it: the tenant
+        // context comes from TKT-141 and the export→rootKEK step awaits the
+        // TKT-070/ADR-017 pin, so any failure degrades to `deferred` and the
+        // user still proceeds to login. No fetch is wired (no endpoint).
         try {
-          if (enrollFinish.bootstrap_credential) {
-            setBootstrapCredential(enrollFinish.bootstrap_credential);
-          }
           const exportKeyB64 = extractEnrollmentExportKey(finishResult);
+          const backend = await loadCryptoBackend();
           // OPAQUE payloads are base64 (standard or URL-safe alphabet).
           const exportKey = base64ToBytes(
             exportKeyB64.replace(/-/g, '+').replace(/_/g, '/'),
           );
-          stageEnrollmentExportKey(exportKey, enrollFinish.sub);
+          // Tenant context is server-assigned (TKT-141 substrate missing):
+          // empty values route to the deferred path via context validation.
+          // rootKEK derivation is still UNPINNED (TKT-070 / ADR-017), so
+          // the caller passes a placeholder; the ceremony will throw and
+          // the catch below defers to login.
+          await runPostEnrollmentCeremony(
+            backend,
+            exportKey,
+            new Uint8Array(32),
+            { tenantId: '', sub: '' },
+            new Uint8Array(32),
+          );
+          setCeremony('ready');
         } catch {
-          // Staging failed — the organization step finds nothing staged
-          // and skips the ceremony + store. The wizard still works.
+          setCeremony('deferred');
         }
 
         setSuccess(true);
@@ -159,6 +153,20 @@ export default function AuthRegisterPage() {
             >
               <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
               <span>Registration successful! Redirecting to login…</span>
+            </div>
+          )}
+
+          {ceremony === 'deferred' && (
+            <div
+              className="mb-6 rounded-xl bg-amber-50/80 border border-amber-200/60 px-4 py-3 text-sm text-amber-700 flex items-start gap-3"
+              role="status"
+              aria-live="polite"
+            >
+              <Lock className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                Account created. Secure key setup is deferred and will complete
+                in a later step — you can sign in normally.
+              </span>
             </div>
           )}
 
