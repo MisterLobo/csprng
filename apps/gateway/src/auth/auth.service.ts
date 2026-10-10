@@ -21,7 +21,10 @@ import {
   type WrappedKeysBlobs,
 } from './backends';
 import type { CallerContext } from '../tenant-journey/jwt-hook';
-import { extractBearerToken } from '../tenant-journey/jwt-hook';
+import {
+  extractBearerToken,
+  readCallerSubject,
+} from '../tenant-journey/jwt-hook';
 import { toAuthEnvelope } from './dto';
 
 /**
@@ -459,14 +462,25 @@ export class AuthProxyService {
   }
 
   /**
-   * TKT-125g: fetch the caller's eight wrapped-key blobs from Core
+   * TKT-125g: fetch the caller's wrapped-key blobs from Core
    * (`FetchWrappedKeys`, once) and return them verbatim. Thin-proxy
-   * discipline: identity rides the bearer metadata (Core resolves the
-   * tenant from the JWT claims), the Gateway holds no key material, never
+   * discipline: the Gateway holds no key material, never
    * unwraps/derives/interprets the bytes (ADR-001 non-unwrap rule), and
    * logs carry request_id/route/outcome/latency only — never blob bytes.
    * Core UNAUTHENTICATED (missing/invalid JWT) surfaces as the generic 401
    * `invalid_or_expired`; Core down surfaces as generic 503.
+   *
+   * TKT-125o AC3 (ruled shape): the outbound request carries `user_id`
+   * populated from the AUTHENTICATED identity — the presented Core JWT's
+   * `sub`, transcribed server-side (never a client-carried literal, never
+   * derived client-side) — and NO `provider_id` field at all. The provider
+   * row is resolved server-side by Core on the provider leg only; a
+   * consumer-shaped caller structurally cannot name one (no party row, no
+   * users→providers join, no provider claim), so the gateway never
+   * fabricates the field. Party determination stays Core's, read from the
+   * forwarded `roles[]` claim. A credential that carries no readable `sub`
+   * reads as the generic 401 (no oracle about which credential shape it
+   * was) — never a fabricated or empty id on the wire.
    */
   async fetchWrappedKeys(ctx: AuthForwardContext): Promise<WrappedKeysBlobs> {
     const started = Date.now();
@@ -478,9 +492,23 @@ export class AuthProxyService {
         'Core Auth backend unreachable (FetchWrappedKeys): gRPC client not wired',
       );
     }
+    const userId = readCallerSubject(ctx.caller.bearerToken);
+    if (!userId) {
+      // No readable identity on the presented credential: the generic
+      // denial, identical to a missing/invalid bearer (Core's own
+      // UNAUTHENTICATED surface) — never an invented id, never a 400.
+      throw new HttpException(
+        toAuthEnvelope(
+          'invalid_or_expired',
+          'Authentication failed',
+          ctx.requestId,
+        ),
+        HttpStatus.UNAUTHORIZED,
+      );
+    }
     try {
       const out = await (this.core as CoreAuthBackend).fetchWrappedKeys(
-        {},
+        { userId },
         backendContext(ctx),
       );
       this.logger.log(

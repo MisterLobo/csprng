@@ -97,13 +97,39 @@ const MINTED_BOOTSTRAP = Buffer.from('sentinel-bootstrap-credential-1a2b');
  */
 const IDENTITY_USER_ID = '123e4567-e89b-12d3-a456-426614174099';
 
+/**
+ * TKT-125o fixture: a Core-JWT-shaped bearer carrying the tenant
+ * users-row id as `sub`. The fetch leg transcribes `sub` into the
+ * outbound request (never verifies — the Gateway holds no key and Core
+ * is the sole JWT authority, ADR-017 — and never derives it), so the
+ * signature segment is a sentinel: only Core validates it.
+ */
+const FETCH_USER_ID = '123e4567-e89b-12d3-a456-426614174777';
+const FETCH_CORE_JWT = [
+  Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString(
+    'base64url',
+  ),
+  Buffer.from(
+    JSON.stringify({
+      sub: FETCH_USER_ID,
+      tenant_id: 'tenant-9',
+      roles: ['c.consumer'],
+    }),
+  ).toString('base64url'),
+  'sentinel-signature-not-verified-by-the-gateway',
+].join('.');
+
 interface StubCalls {
   startLogin: Array<{ sub: string; credentialRequest: Buffer }>;
   finishLogin: Array<{ attemptId: Buffer; credentialFinalization: Buffer }>;
   startRegistration: Array<{ sub: string; registrationRequest: Buffer }>;
   finishRegistration: Array<{ sub: string; registrationUpload: Buffer }>;
   exchange: Array<{ assertion: Buffer }>;
-  fetchKeys: Array<{ bearer: string | undefined }>;
+  fetchKeys: Array<{
+    userId: string;
+    request: Record<string, unknown>;
+    bearer: string | undefined;
+  }>;
   storeKeys: Array<{
     userId: string;
     blobs: StoreWrappedKeysBlobs;
@@ -162,8 +188,15 @@ function makeStubs(
           roles: [...STUB_TOKEN.roles],
         };
       },
-      fetchWrappedKeys: async (_input, ctx) => {
-        calls.fetchKeys.push({ bearer: ctx.bearerToken });
+      fetchWrappedKeys: async (input, ctx) => {
+        // TKT-125o AC3: capture the outbound gRPC request fields verbatim
+        // — the users-row id Core must resolve, and the absence of any
+        // provider-id field the consumer caller structurally cannot have.
+        calls.fetchKeys.push({
+          userId: String((input as { userId?: unknown }).userId ?? ''),
+          request: { ...(input as Record<string, unknown>) },
+          bearer: ctx.bearerToken,
+        });
         maybeFail('fetchWrappedKeys');
         // The mock stands in for Core's JWT validation: no bearer means
         // Core would deny UNAUTHENTICATED (the gateway forwards the bearer
@@ -553,7 +586,12 @@ describe('Auth thin-proxy gateway slice', () => {
   });
 
   describe('TKT-125g wrapped-keys thin proxy', () => {
-    const BEARER = { authorization: 'Bearer core-jwt-for-known-tenant' };
+    // TKT-125o AC3: the fetch leg reads the caller's users-row id off the
+    // presented credential, so the bearer must be JWT-shaped (the Core
+    // JWT the real client sends). A non-JWT sentinel carries no `sub`
+    // and now reads as the generic 401 — see the AC3 block below.
+    const BEARER = { authorization: `Bearer ${FETCH_CORE_JWT}` };
+    const FETCH_BEARER_RAW = FETCH_CORE_JWT;
 
     it('returns the eight wrapped blobs base64-encoded for an authenticated caller', async () => {
       const before = calls.fetchKeys.length;
@@ -588,7 +626,7 @@ describe('Auth thin-proxy gateway slice', () => {
       // The bearer rode along as downstream metadata (Core's identity input).
       expect(calls.fetchKeys.length).toBe(before + 1);
       expect(calls.fetchKeys[calls.fetchKeys.length - 1]?.bearer).toBe(
-        'core-jwt-for-known-tenant',
+        FETCH_BEARER_RAW,
       );
     });
 
@@ -667,6 +705,90 @@ describe('Auth thin-proxy gateway slice', () => {
           expect(line).not.toContain(sentinel);
         }
       }
+    });
+  });
+
+  /**
+   * TKT-125o AC3: the outbound `FetchWrappedKeys` request carries the
+   * users-row id taken from the AUTHENTICATED identity (the presented
+   * Core JWT's `sub`, transcribed server-side) and NO provider-id field.
+   *
+   * The consumer caller structurally cannot name a provider row (no
+   * party row, no users→providers join, no provider claim — see the
+   * ticket's Background), so the ruled shape resolves that row
+   * server-side in Core on the provider leg only. The gateway therefore
+   * never fabricates one, and never accepts one from the body either.
+   */
+  describe('TKT-125o consumer-leg fetch request shape', () => {
+    const JWT_BEARER = { authorization: `Bearer ${FETCH_CORE_JWT}` };
+
+    it('sends the JWT sub as user_id and carries no provider_id field', async () => {
+      const before = calls.fetchKeys.length;
+      const { status: code } = await postJson(
+        `${stubUrl}/api/v1/auth/wrapped-keys`,
+        {},
+        JWT_BEARER,
+      );
+      expect(code).toBe(200);
+      expect(calls.fetchKeys.length).toBe(before + 1);
+      const outbound = calls.fetchKeys[calls.fetchKeys.length - 1];
+      // The users-row id comes from the authenticated identity: the
+      // presented token's `sub`, never a literal in the source.
+      expect(outbound?.userId).toBe(FETCH_USER_ID);
+      // The provider row is resolved server-side by Core on the provider
+      // leg only — the request must not carry the field at all.
+      const keys = Object.keys(outbound?.request ?? {});
+      expect(keys).toContain('userId');
+      expect(keys).not.toContain('providerId');
+      expect(keys).not.toContain('provider_id');
+      expect(outbound?.request['providerId']).toBeUndefined();
+      expect(outbound?.request['provider_id']).toBeUndefined();
+      // The bearer still rides as downstream metadata (Core's identity
+      // input — it re-validates the token and cross-checks the subject).
+      expect(outbound?.bearer).toBe(FETCH_CORE_JWT);
+    });
+
+    it('ignores a client-carried user_id / provider_id in the body', async () => {
+      const before = calls.fetchKeys.length;
+      const { status: code } = await postJson(
+        `${stubUrl}/api/v1/auth/wrapped-keys`,
+        {
+          user_id: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+          provider_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        },
+        JWT_BEARER,
+      );
+      expect(code).toBe(200);
+      expect(calls.fetchKeys.length).toBe(before + 1);
+      const outbound = calls.fetchKeys[calls.fetchKeys.length - 1];
+      // The body cannot choose the row: the id is still the token's sub.
+      expect(outbound?.userId).toBe(FETCH_USER_ID);
+      expect(Object.keys(outbound?.request ?? {})).not.toContain('providerId');
+    });
+
+    it('never logs the users-row id', async () => {
+      const lines = await captureLogs(async () => {
+        await postJson(`${stubUrl}/api/v1/auth/wrapped-keys`, {}, JWT_BEARER);
+      });
+      for (const line of lines) {
+        expect(line).not.toContain(FETCH_USER_ID);
+      }
+    });
+
+    it('denies a credential with no readable sub as the generic 401', async () => {
+      const before = calls.fetchKeys.length;
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/wrapped-keys`,
+        {},
+        { authorization: 'Bearer not-a-jwt-sentinel' },
+      );
+      // Same envelope as a missing/invalid bearer (Core's own
+      // UNAUTHENTICATED surface) — never a fabricated or empty id on the
+      // wire, never a 400, and no oracle about which credential shape it
+      // was. No backend call is made at all.
+      expect(code).toBe(401);
+      expect(body['code']).toBe('invalid_or_expired');
+      expect(calls.fetchKeys.length).toBe(before);
     });
   });
 

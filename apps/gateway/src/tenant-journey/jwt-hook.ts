@@ -40,3 +40,44 @@ export function extractBearerToken(
   // today the token is only forwarded, never trusted for authorization.
   return { bearerToken: match[1], hasCredentials: true };
 }
+
+/**
+ * TKT-125o: read the caller's tenant users-row id (`sub`) out of a
+ * presented Core JWT, server-side.
+ *
+ * TRANSCRIPTION, NOT VERIFICATION. The Gateway holds no signing key and
+ * Core is the sole JWT authority (ADR-017 §0/§3) — this reads the `sub`
+ * claim off the presented credential so the outbound request can address
+ * the caller's own row, and Core re-validates the token and cross-checks
+ * the subject on arrival (the store leg's precedent, TKT-125k). A forged
+ * or foreign `sub` therefore buys nothing: it can only name a row inside
+ * a token Core already refuses to validate.
+ *
+ * The value is NEVER taken from the request body (a client-carried
+ * literal) and never derived from anything the caller chooses — it comes
+ * from the credential the caller itself presented, so it cannot address
+ * another tenant's row.
+ *
+ * Fail-closed: an absent bearer, a non-JWT-shaped value, or a payload
+ * with no string `sub` yields `undefined`, and the caller leg must treat
+ * that as the generic denial (no oracle about which of those it was).
+ * Never logs the token, and never logs the id.
+ */
+export function readCallerSubject(
+  bearerToken: string | undefined,
+): string | undefined {
+  if (!bearerToken) return undefined;
+  const segments = bearerToken.split('.');
+  if (segments.length !== 3) return undefined;
+  const payload = segments[1];
+  if (!payload) return undefined;
+  let claims: unknown;
+  try {
+    claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+  } catch {
+    return undefined;
+  }
+  if (typeof claims !== 'object' || claims === null) return undefined;
+  const sub = (claims as Record<string, unknown>)['sub'];
+  return typeof sub === 'string' && sub.length > 0 ? sub : undefined;
+}

@@ -135,13 +135,20 @@ export interface CoreAuthBackend {
     input: { token: Buffer },
     ctx: BackendCallContext,
   ): Promise<{ revoked: boolean }>;
-  /** TKT-125g: fetch the eight opaque wrapped-key blobs for the caller.
-   *  Identity comes from `ctx` bearer metadata (Core resolves the tenant
-   *  from the JWT claims); the request carries no fields. The blobs cross
-   *  as raw bytes and are NEVER unwrapped, derived from, or interpreted
-   *  here (ADR-001 non-unwrap rule) — forwarded verbatim, never logged. */
+  /** TKT-125g: fetch the caller's opaque wrapped-key blobs from Core.
+   *  TKT-125o AC3 (ruled shape): the request carries `userId` — the
+   *  caller's own tenant users-row id, taken from the authenticated
+   *  identity (the presented Core JWT's `sub`) and NEVER from a
+   *  client-carried field — and NO `providerId`. Core resolves the
+   *  provider row server-side on the provider leg only and determines
+   *  the party from the forwarded `roles[]` claim, so the gateway never
+   *  fabricates a provider id a consumer-shaped caller cannot have.
+   *  Identity also rides the bearer metadata (Core re-validates the
+   *  token and cross-checks the subject). The blobs cross as raw bytes
+   *  and are NEVER unwrapped, derived from, or interpreted here (ADR-001
+   *  non-unwrap rule) — forwarded verbatim, never logged. */
   fetchWrappedKeys(
-    input: unknown,
+    input: { userId: string },
     ctx: BackendCallContext,
   ): Promise<WrappedKeysBlobs>;
   /** TKT-125k: store the five opaque sealed positions onto the caller's
@@ -513,9 +520,18 @@ export class CoreAuthGrpcBackend
    * Field names assume TKT-125f's snake_case proto fields decoded with the
    * gateway loader (`keepCase: false` → camelCase); TKT-125f owns the final
    * names and this adapter is updated alongside regeneration.
+   *
+   * TKT-125o AC3 (ruled shape): the outbound request carries `userId` —
+   * the caller's own tenant users-row id from the authenticated identity,
+   * resolved by the service leg from the presented Core JWT's `sub` — and
+   * deliberately NO `providerId` field. The provider row is resolved
+   * server-side by Core on the provider leg only (party determination from
+   * the forwarded `roles[]` claim), so a consumer-shaped caller never
+   * needs one and the gateway never fabricates one. Identity also rides
+   * the bearer metadata, which Core re-validates and cross-checks.
    */
   async fetchWrappedKeys(
-    _input: unknown,
+    input: { userId: string },
     ctx: BackendCallContext,
   ): Promise<WrappedKeysBlobs> {
     const client = this.auth as AuthServiceClientWithWrappedKeys;
@@ -528,7 +544,7 @@ export class CoreAuthGrpcBackend
     try {
       const response: FetchWrappedKeysResponseStub = await firstValueFrom(
         client
-          .fetchWrappedKeys({}, metadataFor(ctx))
+          .fetchWrappedKeys({ userId: input.userId }, metadataFor(ctx))
           .pipe(timeout({ each: ctx.deadlineMs })),
       );
       return {
@@ -654,10 +670,15 @@ interface FetchWrappedKeysResponseStub {
 }
 
 /** TKT-125g temp-stub client view: the generated client plus the pending
- *  `FetchWrappedKeys` RPC (optional — absent until TKT-125f regenerates). */
+ *  `FetchWrappedKeys` RPC (optional — absent until TKT-125f regenerates).
+ *  TKT-125o AC3: the request shape is `{ userId }` ONLY — the caller's own
+ *  users-row id from the authenticated identity. There is deliberately no
+ *  `providerId` in this shape: the provider row is resolved server-side by
+ *  Core on the provider leg only, so the gateway cannot (and must not)
+ *  carry the field. */
 type AuthServiceClientWithWrappedKeys = AuthServiceClient & {
   fetchWrappedKeys?: (
-    request: Record<string, never>,
+    request: { userId: string },
     metadata?: Metadata,
   ) => Observable<FetchWrappedKeysResponseStub>;
 };
