@@ -591,6 +591,128 @@ func (a *AuthGRPCServer) StoreWrappedKeys(ctx context.Context, req *authv1.Store
 	return &authv1.StoreWrappedKeysResponse{Stored: true}, nil
 }
 
+// ReadCallerIdentity returns the caller's own tenant users-row id
+// under the tenant-bound registration bootstrap credential (TKT-125n —
+// the value the store leg consumes, resolved through the
+// subject-to-userID linkage the founder-seed path writes).
+//
+// The call is authenticated on the dedicated bootstrap path (never the
+// Core-JWT path): denylist before crypto, then
+// authz.ValidateBootstrapCredential (purpose tenant-bootstrap,
+// dedicated aud, issuer, expiry, jti), then the Core issuer allowlist
+// checked against the mint's own issuer (Repair R5, like the store
+// surface). A Core JWT carries no purpose and denies here; a forged,
+// expired, revoked, or otherwise invalid credential reads exactly
+// like no bearer (the surface's single generic denial — no oracle).
+//
+// The tenant comes from the credential's binding alone — the request
+// is empty, so a caller addresses exactly the tenant its wizard row
+// belongs to. An unbound credential authorizes no read and reads as
+// the same generic denial (binding state is never disclosed).
+// Directory, schema, opener, and read failures are UNAVAILABLE
+// (infra, never a verdict — a surface that cannot reach its tenant
+// must fail loud, never read as a rejected caller).
+//
+// The user id resolves through the linkage keyed by the credential
+// subject, read inside the bound tenant only: an unlinked subject —
+// including a subject linked in ANOTHER tenant — reads as the generic
+// denial (no row-existence oracle, never a foreign id). A nil request
+// is INVALID_ARGUMENT (transport shape, not a verdict). Logs carry
+// fingerprints + sub only (never the raw credential).
+func (a *AuthGRPCServer) ReadCallerIdentity(ctx context.Context, req *authv1.ReadCallerIdentityRequest) (*authv1.ReadCallerIdentityResponse, error) {
+	if a == nil || a.Svc == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	raw := journeyBearerFromMetadata(ctx)
+	if raw == "" {
+		return nil, grpcAuthDenied
+	}
+	if a.Svc.IsDenied(raw) {
+		return nil, grpcAuthDenied
+	}
+	sess, err := authz.ValidateBootstrapCredential(raw, a.Svc.Bootstrap, a.Svc.BootstrapSessions)
+	if err != nil {
+		authLogWarn("auth grpc identity: bootstrap denied",
+			zap.String("fingerprint", authz.TokenFingerprint(raw)))
+		return nil, grpcAuthDenied
+	}
+	// Issuer allowlist on the identity path (Repair R5): the mint's
+	// own issuer must appear in the Core allowlist — Validate enforced
+	// the configured issuer above; this pins the configured issuer
+	// itself against rotation drift, exactly like the store surface.
+	issuer := a.Svc.Bootstrap.Issuer
+	if issuer == "" {
+		issuer = authz.DefaultCoreIssuer
+	}
+	if len(a.Svc.CoreIssuers) > 0 && !authz.IssuerAllowed(issuer, a.Svc.CoreIssuers) {
+		authLogWarn("auth grpc identity: untrusted issuer",
+			zap.String("fingerprint", authz.TokenFingerprint(raw)))
+		return nil, grpcAuthDenied
+	}
+	if strings.TrimSpace(sess.BoundTenantID) == "" {
+		// Unbound credential: the wizard's tenant step has not run,
+		// so no tenant read is authorized. Reads as the generic
+		// denial — binding state is never disclosed (no oracle).
+		return nil, grpcAuthDenied
+	}
+	tid, err := uuid.Parse(strings.TrimSpace(sess.BoundTenantID))
+	if err != nil {
+		authLogWarn("auth grpc identity: tenant unusable",
+			zap.String("fingerprint", authz.TokenFingerprint(raw)))
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	byID, ok := a.Tenants.(authz.TenantIDDirectory)
+	if !ok || byID == nil {
+		// The id-keyed seam is an optional capability: without it the
+		// call cannot address a tenant, so it fails loud as
+		// UNAVAILABLE rather than reading as a rejected caller.
+		authLogWarn("auth grpc identity: no tenant directory wired")
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	res, err := byID.ResolveTenantByID(ctx, tid)
+	if err != nil {
+		authLogWarn("auth grpc identity: tenant unusable",
+			zap.String("fingerprint", authz.TokenFingerprint(raw)))
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	if strings.TrimSpace(res.SchemaName) == "" {
+		authLogWarn("auth grpc identity: tenant unusable",
+			zap.String("fingerprint", authz.TokenFingerprint(raw)))
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	if a.TenantDBOpener == nil {
+		authLogWarn("auth grpc identity: no tenant opener wired")
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	}
+	tdb, err := a.TenantDBOpener(res.SchemaName)
+	if err != nil || tdb == nil {
+		authLogWarn("auth grpc identity: tenant handle failed")
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	defer func() { _ = tdb.Close() }()
+
+	userID, err := authz.ReadBootstrapSubjectLink(ctx, tdb, sess.Subject)
+	if err != nil {
+		if errors.Is(err, authz.ErrTenantIdentityNotFound) {
+			// No linkage for this subject in this tenant — the
+			// generic denial, so a caller cannot probe linkage
+			// existence by subject (no oracle). A subject linked
+			// in another tenant lands here too: never a foreign
+			// id, since the read never leaves the bound tenant.
+			return nil, grpcAuthDenied
+		}
+		authLogWarn("auth grpc identity: linkage read failed")
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	authLogInfo("auth grpc identity: served",
+		zap.String("sub", sess.Subject),
+		zap.String("fingerprint", authz.TokenFingerprint(raw)))
+	return &authv1.ReadCallerIdentityResponse{UserId: userID.String()}, nil
+}
+
 func (a *AuthGRPCServer) MintBootstrapCredential(ctx context.Context, req *authv1.MintBootstrapCredentialRequest) (*authv1.MintBootstrapCredentialResponse, error) {
 	if a == nil || a.Svc == nil {
 		return nil, status.Error(codes.Unavailable, "internal error")
