@@ -411,7 +411,7 @@ export function toAuthEnvelope(
  * (Nest always parses one for POST), anything else is a 400. Unknown
  * fields are ignored, matching the other parsers' posture.
  *
- * The response carries the eight opaque wrapped blobs as standard base64
+ * The response carries the eleven opaque wrapped blobs as standard base64
  * (the `publicInfo` precedent — raw bytes on the RPC legs, base64 text at
  * the HTTP edge, payloads verbatim). The Gateway never decodes, unwraps,
  * or interprets these bytes; `toWrappedKeysResponse` only re-encodes.
@@ -528,6 +528,18 @@ export function parseWrappedKeysBody(
  * blobs as base64 strings (lowercase snake_case keys per the gateway edge
  * convention — `token_type`, `attempt_id`, `registration_response`).
  */
+/**
+ * TKT-125g/TKT-125o: the eleven opaque wrapped blobs the Gateway forwards
+ * for one caller. Positions 1-5 (identity row) are unconditional — Core's
+ * completeness gate guarantees them. Positions 6-8 (provider row) are
+ * served on the provider leg only, so a consumer-leg response carries them
+ * empty. Positions 9-11 (TKT-125o own-data bundle, identity row) ride both
+ * legs but sit outside the gate, so they are empty until the own-data key
+ * is wrapped. An absent position is encoded as `''` (Buffer → base64 of
+ * length 0) — the same "absent column" encoding the client already reads,
+ * never a fabricated blob. The Gateway never decodes, unwraps, or
+ * interprets these bytes; `toWrappedKeysResponse` only re-encodes.
+ */
 export interface WrappedKeysResponse {
   wrapped_crk: string;
   wrapped_crk_nonce: string;
@@ -537,12 +549,18 @@ export interface WrappedKeysResponse {
   wrapped_privkey: string;
   wrapped_privkey_nonce: string;
   kek_salt: string;
+  wrapped_own_data_key: string;
+  wrapped_own_data_key_nonce: string;
+  own_data_kek_salt: string;
 }
 
 /**
- * Frame the eight opaque blobs for the HTTP edge (Buffer → base64, one
+ * Frame the eleven opaque blobs for the HTTP edge (Buffer → base64, one
  * field each, order-stable). Pure re-encoding: no unwrap, no derive, no
- * interpretation, and the bytes are never logged here.
+ * interpretation, and the bytes are never logged here. An absent optional
+ * position (empty on the leg that does not serve it, or not yet wrapped)
+ * encodes as `''`, which is exactly how the client already reads an
+ * absent column — never an error, never a fabricated blob.
  */
 export function toWrappedKeysResponse(blobs: {
   wrappedCrk: Buffer;
@@ -550,19 +568,27 @@ export function toWrappedKeysResponse(blobs: {
   wrappedRootkek: Buffer;
   wrappedRootkekNonce: Buffer;
   rootkekWrapSalt: Buffer;
-  wrappedPrivkey: Buffer;
-  wrappedPrivkeyNonce: Buffer;
-  kekSalt: Buffer;
+  wrappedPrivkey?: Buffer;
+  wrappedPrivkeyNonce?: Buffer;
+  kekSalt?: Buffer;
+  wrappedOwnDataKey?: Buffer;
+  wrappedOwnDataKeyNonce?: Buffer;
+  ownDataKekSalt?: Buffer;
 }): WrappedKeysResponse {
+  const b64 = (value?: Buffer): string =>
+    value && value.length > 0 ? value.toString('base64') : '';
   return {
     wrapped_crk: blobs.wrappedCrk.toString('base64'),
     wrapped_crk_nonce: blobs.wrappedCrkNonce.toString('base64'),
     wrapped_rootkek: blobs.wrappedRootkek.toString('base64'),
     wrapped_rootkek_nonce: blobs.wrappedRootkekNonce.toString('base64'),
     rootkek_wrap_salt: blobs.rootkekWrapSalt.toString('base64'),
-    wrapped_privkey: blobs.wrappedPrivkey.toString('base64'),
-    wrapped_privkey_nonce: blobs.wrappedPrivkeyNonce.toString('base64'),
-    kek_salt: blobs.kekSalt.toString('base64'),
+    wrapped_privkey: b64(blobs.wrappedPrivkey),
+    wrapped_privkey_nonce: b64(blobs.wrappedPrivkeyNonce),
+    kek_salt: b64(blobs.kekSalt),
+    wrapped_own_data_key: b64(blobs.wrappedOwnDataKey),
+    wrapped_own_data_key_nonce: b64(blobs.wrappedOwnDataKeyNonce),
+    own_data_kek_salt: b64(blobs.ownDataKekSalt),
   };
 }
 

@@ -108,7 +108,23 @@ export interface RevokeResponse {
   revoked: boolean;
 }
 
-/** Wrapped key blobs returned by the Gateway (TKT-125i). */
+/**
+ * Wrapped key blobs returned by the Gateway (TKT-125i).
+ *
+ * Edge key names are EXACTLY the gateway DTO's — the Gateway encodes an
+ * absent position as `''` (Buffer → base64 of length 0), never omitting
+ * the key, so every field is present on every response.
+ *
+ * TKT-125o: positions 9-11 (`wrapped_own_data_key`,
+ * `wrapped_own_data_key_nonce`, `own_data_kek_salt`) are the identity
+ * row's own-data bundle, TRANSPORTED on both legs but served OUTSIDE
+ * Core's completeness gate — an empty value legitimately means
+ * "enrolled, own-data key not yet wrapped", so these three are OPTIONAL
+ * here and `''` is the legal pre-wrap state, NOT an error and NOT the
+ * generic miss. Positions 6-8 are likewise empty on the consumer leg
+ * (provider-leg only). Nothing here consumes the own-data key yet: the
+ * unwrap wiring is TKT-125i's lane.
+ */
 export interface WrappedKeysResponse {
   wrapped_crk: string;
   wrapped_crk_nonce: string;
@@ -118,6 +134,12 @@ export interface WrappedKeysResponse {
   wrapped_privkey: string;
   wrapped_privkey_nonce: string;
   kek_salt: string;
+  /** TKT-125o position 9; `''` until the own-data key is wrapped. */
+  wrapped_own_data_key?: string;
+  /** TKT-125o position 10; `''` until the own-data key is wrapped. */
+  wrapped_own_data_key_nonce?: string;
+  /** TKT-125o position 11; `''` until the own-data key is wrapped. */
+  own_data_kek_salt?: string;
 }
 
 /**

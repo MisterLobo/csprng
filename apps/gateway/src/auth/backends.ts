@@ -7,12 +7,13 @@ import {
 } from '@nestjs/common';
 import { Metadata, status } from '@grpc/grpc-js';
 import { firstValueFrom, TimeoutError, timeout } from 'rxjs';
-import type { Observable } from 'rxjs';
 import type { ClientGrpc } from '@nestjs/microservices';
 import {
   AUTH_SERVICE_NAME,
   type AuthServiceClient,
   type ExchangeAssertionResponse,
+  type FetchWrappedKeysRequest,
+  type FetchWrappedKeysResponse,
   type RevokeTokenResponse,
 } from '../proto/csprng/auth/v1/auth';
 import {
@@ -188,6 +189,18 @@ export interface CoreAuthBackend {
  * field is ciphertext or non-secret salt/nonce bytes; the Gateway treats
  * all eight as opaque (never unwrapped, never logged, base64 only at the
  * HTTP edge).
+ *
+ * TKT-125o: positions 9-11 (`wrappedOwnDataKey`, `wrappedOwnDataKeyNonce`,
+ * `ownDataKekSalt`) are the identity row's own-data bundle, TRANSPORTED on
+ * BOTH legs and deliberately OUTSIDE Core's completeness gate — an empty
+ * value legitimately means "enrolled, own-data key not yet wrapped", so
+ * these three are OPTIONAL here. Positions 6-8 are likewise optional at
+ * this seam: they are served on the provider leg only, so a consumer-leg
+ * response legitimately carries them empty (the consumer never reads
+ * `providers` and never receives provider-position bytes). Only positions
+ * 1-5 are unconditional — Core's gate guarantees them on every served
+ * leg — and their absence is the fail-closed case. Same opaque discipline:
+ * never unwrapped, never logged, base64 only at the HTTP edge.
  */
 export interface WrappedKeysBlobs {
   wrappedCrk: Buffer;
@@ -195,9 +208,12 @@ export interface WrappedKeysBlobs {
   wrappedRootkek: Buffer;
   wrappedRootkekNonce: Buffer;
   rootkekWrapSalt: Buffer;
-  wrappedPrivkey: Buffer;
-  wrappedPrivkeyNonce: Buffer;
-  kekSalt: Buffer;
+  wrappedPrivkey?: Buffer;
+  wrappedPrivkeyNonce?: Buffer;
+  kekSalt?: Buffer;
+  wrappedOwnDataKey?: Buffer;
+  wrappedOwnDataKeyNonce?: Buffer;
+  ownDataKekSalt?: Buffer;
 }
 
 /**
@@ -509,17 +525,13 @@ export class CoreAuthGrpcBackend
   }
 
   /**
-   * TKT-125g: Core `FetchWrappedKeys` thin client (opaque-bytes proxy).
+   * TKT-125g/TKT-125o: Core `FetchWrappedKeys` thin client (opaque-bytes
+   * proxy), routed through the GENERATED `AuthServiceClient`.
    *
-   * TEMP-STUB WIRING (TKT-125f owns the proto): the generated
-   * `AuthServiceClient` has no `fetchWrappedKeys` until TKT-125f lands the
-   * `FetchWrappedKeys` RPC in `proto/csprng/auth/v1/auth.proto` and the
-   * stubs are regenerated. The call goes through an extended client view;
-   * when the RPC is absent (today) it fails CLOSED as UNIMPLEMENTED —
-   * surfacing as a generic upstream error, never fabricated success.
-   * Field names assume TKT-125f's snake_case proto fields decoded with the
-   * gateway loader (`keepCase: false` → camelCase); TKT-125f owns the final
-   * names and this adapter is updated alongside regeneration.
+   * The RPC is served (TKT-125o landed positions 9-11 on the proto and
+   * Core serves both legs from the caller's `roles[]` claim), so the
+   * TKT-125g temp stub is gone: the call goes straight through the
+   * regenerated client, exactly like every other RPC on this backend.
    *
    * TKT-125o AC3 (ruled shape): the outbound request carries `userId` —
    * the caller's own tenant users-row id from the authenticated identity,
@@ -529,33 +541,60 @@ export class CoreAuthGrpcBackend
    * the forwarded `roles[]` claim), so a consumer-shaped caller never
    * needs one and the gateway never fabricates one. Identity also rides
    * the bearer metadata, which Core re-validates and cross-checks.
+   *
+   * PER-LEG EMPTY SEMANTICS (TKT-125o AC6). Core's completeness gate
+   * guarantees positions 1-5 on every served leg, and their absence is
+   * the fail-closed case (a generic upstream error, no oracle). Positions
+   * 6-8 are served on the PROVIDER leg only, so a consumer-leg response
+   * legitimately carries them empty — the consumer never reads `providers`
+   * and never receives provider-position bytes. Positions 9-11 ride BOTH
+   * legs but sit OUTSIDE the gate, so an empty value legitimately means
+   * "enrolled, own-data key not yet wrapped". Neither empty is malformed
+   * and neither throws here. Every position is opaque: never unwrapped,
+   * derived from, or logged (ADR-001 non-unwrap rule).
    */
   async fetchWrappedKeys(
     input: { userId: string },
     ctx: BackendCallContext,
   ): Promise<WrappedKeysBlobs> {
-    const client = this.auth as AuthServiceClientWithWrappedKeys;
-    if (typeof client.fetchWrappedKeys !== 'function') {
-      throw new BackendError(
-        status.UNIMPLEMENTED,
-        'FetchWrappedKeys: Core AuthService exposes no FetchWrappedKeys RPC (TKT-125f pending)',
-      );
-    }
     try {
-      const response: FetchWrappedKeysResponseStub = await firstValueFrom(
-        client
-          .fetchWrappedKeys({ userId: input.userId }, metadataFor(ctx))
+      const response: FetchWrappedKeysResponse = await firstValueFrom(
+        this.auth
+          // The generated request type spells `providerId: string` because
+          // ts-proto renders a proto3 scalar as a required field; proto3
+          // itself has no `required` keyword and omits a default-valued
+          // field from the wire, so `provider_id` is OPTIONAL by
+          // construction (ruling (ii), proto comment at auth.proto:227-236).
+          // This assertion is the seam that expresses it: the literal
+          // carries `userId` and no `providerId` key at all, which is what
+          // AC3 pins and what the consumer caller structurally needs.
+          .fetchWrappedKeys(
+            { userId: input.userId } as FetchWrappedKeysRequest,
+            metadataFor(ctx),
+          )
           .pipe(timeout({ each: ctx.deadlineMs })),
       );
       return {
-        wrappedCrk: stubBytesField(response, 'wrappedCrk'),
-        wrappedCrkNonce: stubBytesField(response, 'wrappedCrkNonce'),
-        wrappedRootkek: stubBytesField(response, 'wrappedRootkek'),
-        wrappedRootkekNonce: stubBytesField(response, 'wrappedRootkekNonce'),
-        rootkekWrapSalt: stubBytesField(response, 'rootkekWrapSalt'),
-        wrappedPrivkey: stubBytesField(response, 'wrappedPrivkey'),
-        wrappedPrivkeyNonce: stubBytesField(response, 'wrappedPrivkeyNonce'),
-        kekSalt: stubBytesField(response, 'kekSalt'),
+        wrappedCrk: requiredBytesField(response, 'wrappedCrk'),
+        wrappedCrkNonce: requiredBytesField(response, 'wrappedCrkNonce'),
+        wrappedRootkek: requiredBytesField(response, 'wrappedRootKek'),
+        wrappedRootkekNonce: requiredBytesField(
+          response,
+          'wrappedRootKekNonce',
+        ),
+        rootkekWrapSalt: requiredBytesField(response, 'rootKekWrapSalt'),
+        wrappedPrivkey: optionalBytesField(response, 'wrappedPrivkey'),
+        wrappedPrivkeyNonce: optionalBytesField(
+          response,
+          'wrappedPrivkeyNonce',
+        ),
+        kekSalt: optionalBytesField(response, 'kekSalt'),
+        wrappedOwnDataKey: optionalBytesField(response, 'wrappedOwnDataKey'),
+        wrappedOwnDataKeyNonce: optionalBytesField(
+          response,
+          'wrappedOwnDataKeyNonce',
+        ),
+        ownDataKekSalt: optionalBytesField(response, 'ownDataKekSalt'),
       };
     } catch (err) {
       if (err instanceof BackendError) {
@@ -654,43 +693,21 @@ export class CoreAuthGrpcBackend
 }
 
 /**
- * TKT-125g temp-stub response shape (TKT-125f owns the proto): the eight
- * wrapped blobs as proto `bytes`, camelCased by the gateway loader.
- * Deleted the day the regenerated `AuthServiceClient` carries the RPC.
+ * Read one MANDATORY `bytes` position fail-closed. Core's completeness
+ * gate guarantees positions 1-5 on every served leg, so a Core that
+ * answers without one violates the seam contract: the adapter raises a
+ * backend error (generic upstream, no oracle) instead of forwarding a
+ * half-shape. An EMPTY value is the same violation — a served leg never
+ * carries an empty position 1-5.
  */
-interface FetchWrappedKeysResponseStub {
-  wrappedCrk: Uint8Array;
-  wrappedCrkNonce: Uint8Array;
-  wrappedRootkek: Uint8Array;
-  wrappedRootkekNonce: Uint8Array;
-  rootkekWrapSalt: Uint8Array;
-  wrappedPrivkey: Uint8Array;
-  wrappedPrivkeyNonce: Uint8Array;
-  kekSalt: Uint8Array;
-}
-
-/** TKT-125g temp-stub client view: the generated client plus the pending
- *  `FetchWrappedKeys` RPC (optional — absent until TKT-125f regenerates).
- *  TKT-125o AC3: the request shape is `{ userId }` ONLY — the caller's own
- *  users-row id from the authenticated identity. There is deliberately no
- *  `providerId` in this shape: the provider row is resolved server-side by
- *  Core on the provider leg only, so the gateway cannot (and must not)
- *  carry the field. */
-type AuthServiceClientWithWrappedKeys = AuthServiceClient & {
-  fetchWrappedKeys?: (
-    request: { userId: string },
-    metadata?: Metadata,
-  ) => Observable<FetchWrappedKeysResponseStub>;
-};
-
-/**
- * Read one stub `bytes` field fail-closed: a Core that answers without a
- * blob violates the seam contract, so the adapter raises a backend error
- * (generic upstream, no oracle) instead of forwarding a half-shape.
- */
-function stubBytesField(
-  response: FetchWrappedKeysResponseStub,
-  field: keyof FetchWrappedKeysResponseStub,
+function requiredBytesField(
+  response: FetchWrappedKeysResponse,
+  field:
+    | 'wrappedCrk'
+    | 'wrappedCrkNonce'
+    | 'wrappedRootKek'
+    | 'wrappedRootKekNonce'
+    | 'rootKekWrapSalt',
 ): Buffer {
   const value = response[field];
   if (!(value instanceof Uint8Array) || value.length === 0) {
@@ -700,4 +717,36 @@ function stubBytesField(
     );
   }
   return Buffer.from(value);
+}
+
+/**
+ * Read one OPTIONAL `bytes` position. Positions 6-8 (provider leg only)
+ * and 9-11 (both legs, outside the gate) legitimately arrive EMPTY: a
+ * consumer-leg response carries no provider positions, and an
+ * enrolled-but-not-yet-wrapped identity row carries no own-data key. An
+ * empty value maps to `undefined` — absent, NOT an error, and never a
+ * fabricated blob. A malformed value (present but not bytes) is the same
+ * seam violation as a missing mandatory position and fails closed.
+ */
+function optionalBytesField(
+  response: FetchWrappedKeysResponse,
+  field:
+    | 'wrappedPrivkey'
+    | 'wrappedPrivkeyNonce'
+    | 'kekSalt'
+    | 'wrappedOwnDataKey'
+    | 'wrappedOwnDataKeyNonce'
+    | 'ownDataKekSalt',
+): Buffer | undefined {
+  const value = response[field];
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (!(value instanceof Uint8Array)) {
+    throw new BackendError(
+      status.INTERNAL,
+      `FetchWrappedKeys: Core response malformed ${field}`,
+    );
+  }
+  return value.length === 0 ? undefined : Buffer.from(value);
 }

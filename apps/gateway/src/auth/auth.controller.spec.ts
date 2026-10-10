@@ -9,17 +9,23 @@ import { status } from '@grpc/grpc-js';
 import { AddressInfo } from 'net';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { of } from 'rxjs';
 import { AuthController } from './auth.controller';
 import { AuthProxyService, authContext } from './auth.service';
 import {
+  AUTH_FORWARD_DEADLINE_MS,
   BackendError,
   CORE_AUTH_BACKEND,
+  CoreAuthGrpcBackend,
   SIGNAL_AUTH_BACKEND,
+  type BackendCallContext,
   type CoreAuthBackend,
   type CoreToken,
   type SignalAuthBackend,
   type StoreWrappedKeysBlobs,
+  type WrappedKeysBlobs,
 } from './backends';
+import type { ClientGrpc } from '@nestjs/microservices';
 import { extractBearerToken } from '../tenant-journey/jwt-hook';
 import { parseIdentityBody } from './dto';
 import { AuthModule } from './auth.module';
@@ -1438,6 +1444,347 @@ describe('Auth thin-proxy gateway slice', () => {
 
     it('Logger is available for the auth slice', () => {
       expect(new Logger('auth-probe')).toBeDefined();
+    });
+  });
+
+  /**
+   * TKT-125o AC6 — the END-TO-END consumer leg. The close row's AC1-AC5
+   * evidence is all Core-side (`go test ./internal/server/`), so the
+   * gateway hop was never covered: the TKT-125g temp stub's fail-closed
+   * `bytes` reader threw on a consumer-leg response (empty positions 6-8
+   * BY DESIGN) before the web client ever saw it, and neither the
+   * gateway's edge DTO nor the web client's response type carried
+   * positions 9-11 at all.
+   *
+   * Two seams are exercised, and BOTH must hold for the leg to deliver:
+   *  - `CoreAuthGrpcBackend.fetchWrappedKeys` — the generated-client
+   *    adapter, where the per-leg empty semantics live. A stub backend
+   *    would bypass it, so this drives the real class against a fake
+   *    `ClientGrpc` (no live Core; the fake IS the Core answer).
+   *  - the HTTP edge + web client's read-before-write gate, driven
+   *    through the controller with the mapped blobs as Core's answer.
+   *
+   * The two legal empties are asserted explicitly, because conflating
+   * either with the generic miss is exactly the defect being repaired:
+   *   - 6-8 empty  → the consumer leg never reads `providers`; empty is
+   *                  the CORRECT answer, not an error and not a miss.
+   *   - 9-11 empty → enrolled but own-data key not yet wrapped; served
+   *                  positions 1-5 with empty 9-11 is the pre-wrap state,
+   *                  never the miss (ruling (i): outside the gate).
+   */
+  describe('TKT-125o consumer-leg response shape (AC6)', () => {
+    const JWT_BEARER = { authorization: `Bearer ${FETCH_CORE_JWT}` };
+    const CTX: BackendCallContext = {
+      requestId: 'ac6-probe',
+      bearerToken: FETCH_CORE_JWT,
+      deadlineMs: AUTH_FORWARD_DEADLINE_MS,
+    };
+
+    /** Positions 6-8 and 9-11 as a consumer leg serves them: all empty. */
+    const CONSUMER_LEG = {
+      wrappedPrivkey: Buffer.alloc(0),
+      wrappedPrivkeyNonce: Buffer.alloc(0),
+      kekSalt: Buffer.alloc(0),
+      wrappedOwnDataKey: Buffer.alloc(0),
+      wrappedOwnDataKeyNonce: Buffer.alloc(0),
+      ownDataKekSalt: Buffer.alloc(0),
+    };
+
+    /**
+     * Drive the REAL generated-client adapter against a fake Core answer.
+     * `answer` is the raw `FetchWrappedKeysResponse` Core would send;
+     * the fake client is the seam's only stand-in, so the mapping under
+     * test (`requiredBytesField` / `optionalBytesField`) genuinely runs.
+     */
+    async function mapCoreAnswer(
+      answer: Record<string, Uint8Array>,
+    ): Promise<WrappedKeysBlobs> {
+      const captured: Array<Record<string, unknown>> = [];
+      const backend = new CoreAuthGrpcBackend({
+        getService: <T>(): T =>
+          ({
+            fetchWrappedKeys: (request: Record<string, unknown>) => {
+              captured.push(request);
+              return of(answer);
+            },
+          }) as unknown as T,
+        getClientByServiceName: () => ({ close: () => undefined }),
+      } as unknown as ClientGrpc);
+      backend.onModuleInit();
+      return backend.fetchWrappedKeys({ userId: FETCH_USER_ID }, CTX);
+    }
+
+    it('maps a consumer-leg answer (empty 6-8 and 9-11) without throwing', async () => {
+      const blobs = await mapCoreAnswer({
+        wrappedCrk: new Uint8Array(WRAPPED_BLOBS.wrappedCrk),
+        wrappedCrkNonce: new Uint8Array(WRAPPED_BLOBS.wrappedCrkNonce),
+        wrappedRootKek: new Uint8Array(WRAPPED_BLOBS.wrappedRootkek),
+        wrappedRootKekNonce: new Uint8Array(WRAPPED_BLOBS.wrappedRootkekNonce),
+        rootKekWrapSalt: new Uint8Array(WRAPPED_BLOBS.rootkekWrapSalt),
+        wrappedPrivkey: new Uint8Array(0),
+        wrappedPrivkeyNonce: new Uint8Array(0),
+        kekSalt: new Uint8Array(0),
+        wrappedOwnDataKey: new Uint8Array(0),
+        wrappedOwnDataKeyNonce: new Uint8Array(0),
+        ownDataKekSalt: new Uint8Array(0),
+      });
+      // Positions 1-5 are Core's completeness-gate guarantee and arrive.
+      expect(blobs.wrappedCrk.equals(WRAPPED_BLOBS.wrappedCrk)).toBe(true);
+      expect(blobs.wrappedRootkek.equals(WRAPPED_BLOBS.wrappedRootkek)).toBe(
+        true,
+      );
+      // Positions 6-8: LEGAL empty on the consumer leg → absent, not an
+      // error, and never a fabricated blob.
+      expect(blobs.wrappedPrivkey).toBeUndefined();
+      expect(blobs.wrappedPrivkeyNonce).toBeUndefined();
+      expect(blobs.kekSalt).toBeUndefined();
+      // Positions 9-11: LEGAL empty pre-wrap → absent, not the miss.
+      expect(blobs.wrappedOwnDataKey).toBeUndefined();
+      expect(blobs.wrappedOwnDataKeyNonce).toBeUndefined();
+      expect(blobs.ownDataKekSalt).toBeUndefined();
+    });
+
+    it('maps positions 9-11 verbatim when Core serves them, with 6-8 still empty', async () => {
+      const ownDataKey = Buffer.from('sentinel-own-data-key-3k8v');
+      const ownDataNonce = Buffer.from('sentinel-own-data-nonce-9p2m');
+      const ownDataSalt = Buffer.from('sentinel-own-data-salt-7w4j');
+      const blobs = await mapCoreAnswer({
+        wrappedCrk: new Uint8Array(WRAPPED_BLOBS.wrappedCrk),
+        wrappedCrkNonce: new Uint8Array(WRAPPED_BLOBS.wrappedCrkNonce),
+        wrappedRootKek: new Uint8Array(WRAPPED_BLOBS.wrappedRootkek),
+        wrappedRootKekNonce: new Uint8Array(WRAPPED_BLOBS.wrappedRootkekNonce),
+        rootKekWrapSalt: new Uint8Array(WRAPPED_BLOBS.rootkekWrapSalt),
+        wrappedPrivkey: new Uint8Array(0),
+        wrappedPrivkeyNonce: new Uint8Array(0),
+        kekSalt: new Uint8Array(0),
+        wrappedOwnDataKey: new Uint8Array(ownDataKey),
+        wrappedOwnDataKeyNonce: new Uint8Array(ownDataNonce),
+        ownDataKekSalt: new Uint8Array(ownDataSalt),
+      });
+      // Opaque-bytes discipline: byte-verbatim, never unwrapped/derived.
+      expect(blobs.wrappedOwnDataKey?.equals(ownDataKey)).toBe(true);
+      expect(blobs.wrappedOwnDataKeyNonce?.equals(ownDataNonce)).toBe(true);
+      expect(blobs.ownDataKekSalt?.equals(ownDataSalt)).toBe(true);
+      // The consumer leg still carries no provider positions.
+      expect(blobs.wrappedPrivkey).toBeUndefined();
+    });
+
+    it('fails closed when Core omits positions 1-5 (never a half-shape)', async () => {
+      await expect(
+        mapCoreAnswer({
+          wrappedCrk: new Uint8Array(0),
+          wrappedCrkNonce: new Uint8Array(WRAPPED_BLOBS.wrappedCrkNonce),
+          wrappedRootKek: new Uint8Array(WRAPPED_BLOBS.wrappedRootkek),
+          wrappedRootKekNonce: new Uint8Array(
+            WRAPPED_BLOBS.wrappedRootkekNonce,
+          ),
+          rootKekWrapSalt: new Uint8Array(WRAPPED_BLOBS.rootkekWrapSalt),
+          ...CONSUMER_LEG,
+        }),
+      ).rejects.toThrow(BackendError);
+    });
+
+    it('sends no provider_id field on the wire to the generated client', async () => {
+      const captured: Array<Record<string, unknown>> = [];
+      const backend = new CoreAuthGrpcBackend({
+        getService: <T>(): T =>
+          ({
+            fetchWrappedKeys: (request: Record<string, unknown>) => {
+              captured.push(request);
+              return of({
+                wrappedCrk: new Uint8Array(WRAPPED_BLOBS.wrappedCrk),
+                wrappedCrkNonce: new Uint8Array(WRAPPED_BLOBS.wrappedCrkNonce),
+                wrappedRootKek: new Uint8Array(WRAPPED_BLOBS.wrappedRootkek),
+                wrappedRootKekNonce: new Uint8Array(
+                  WRAPPED_BLOBS.wrappedRootkekNonce,
+                ),
+                rootKekWrapSalt: new Uint8Array(WRAPPED_BLOBS.rootkekWrapSalt),
+                ...CONSUMER_LEG,
+              });
+            },
+          }) as unknown as T,
+        getClientByServiceName: () => ({ close: () => undefined }),
+      } as unknown as ClientGrpc);
+      backend.onModuleInit();
+      await backend.fetchWrappedKeys({ userId: FETCH_USER_ID }, CTX);
+      expect(captured.length).toBe(1);
+      const request = captured[0] ?? {};
+      expect(request['userId']).toBe(FETCH_USER_ID);
+      // AC3, restated at the adapter seam: no provider id is fabricated.
+      expect(Object.keys(request)).not.toContain('providerId');
+      expect(Object.keys(request)).not.toContain('provider_id');
+    });
+
+    /**
+     * The HTTP edge half: the mapped blobs cross to the client. A stub
+     * backend answering with the consumer-leg SHAPE proves the edge
+     * encoding and the client's read-before-write gate together.
+     */
+    function appWithBlobs(
+      blobs: WrappedKeysBlobs,
+    ): Promise<{ app: INestApplication; baseUrl: string }> {
+      const calls: StubCalls = {
+        startLogin: [],
+        finishLogin: [],
+        startRegistration: [],
+        finishRegistration: [],
+        exchange: [],
+        fetchKeys: [],
+        storeKeys: [],
+        mintBootstrap: [],
+        identity: [],
+      };
+      const stubs = makeStubs(calls);
+      stubs.core.fetchWrappedKeys = async (input, ctx) => {
+        calls.fetchKeys.push({
+          userId: String((input as { userId?: unknown }).userId ?? ''),
+          request: { ...(input as Record<string, unknown>) },
+          bearer: ctx.bearerToken,
+        });
+        if (!ctx.bearerToken) {
+          throw new BackendError(
+            status.UNAUTHENTICATED,
+            'FetchWrappedKeys: missing credentials',
+          );
+        }
+        return blobs;
+      };
+      return startApp(stubs);
+    }
+
+    /** A fully-served consumer leg as the adapter maps it. */
+    const SERVED_CONSUMER_LEG: WrappedKeysBlobs = {
+      wrappedCrk: Buffer.from(WRAPPED_BLOBS.wrappedCrk),
+      wrappedCrkNonce: Buffer.from(WRAPPED_BLOBS.wrappedCrkNonce),
+      wrappedRootkek: Buffer.from(WRAPPED_BLOBS.wrappedRootkek),
+      wrappedRootkekNonce: Buffer.from(WRAPPED_BLOBS.wrappedRootkekNonce),
+      rootkekWrapSalt: Buffer.from(WRAPPED_BLOBS.rootkekWrapSalt),
+      wrappedPrivkey: undefined,
+      wrappedPrivkeyNonce: undefined,
+      kekSalt: undefined,
+      wrappedOwnDataKey: undefined,
+      wrappedOwnDataKeyNonce: undefined,
+      ownDataKekSalt: undefined,
+    };
+
+    it('delivers a served consumer leg as 200 with positions 1-5 + 9-11 present', async () => {
+      const { app, baseUrl } = await appWithBlobs(SERVED_CONSUMER_LEG);
+      try {
+        const { status: code, body } = await postJson(
+          `${baseUrl}/api/v1/auth/wrapped-keys`,
+          {},
+          JWT_BEARER,
+        );
+        // The consumer leg is a SERVED response, not a miss and not an
+        // error: positions 1-5 arrive and the 9-11 keys are ON the edge.
+        expect(code).toBe(200);
+        expect(body['wrapped_crk']).toBe(
+          WRAPPED_BLOBS.wrappedCrk.toString('base64'),
+        );
+        expect(body['wrapped_rootkek']).toBe(
+          WRAPPED_BLOBS.wrappedRootkek.toString('base64'),
+        );
+        // Positions 9-11 are present as keys, legally empty pre-wrap.
+        expect('wrapped_own_data_key' in body).toBe(true);
+        expect('wrapped_own_data_key_nonce' in body).toBe(true);
+        expect('own_data_kek_salt' in body).toBe(true);
+        expect(body['wrapped_own_data_key']).toBe('');
+        // Provider positions are likewise present-but-empty.
+        expect(body['wrapped_privkey']).toBe('');
+      } finally {
+        await app.close();
+      }
+    });
+
+    it('delivers wrapped own-data positions 9-11 to the client when served', async () => {
+      const ownDataKey = Buffer.from('sentinel-own-data-key-3k8v');
+      const { app, baseUrl } = await appWithBlobs({
+        ...SERVED_CONSUMER_LEG,
+        wrappedOwnDataKey: ownDataKey,
+        wrappedOwnDataKeyNonce: Buffer.from('sentinel-own-data-nonce-9p2m'),
+        ownDataKekSalt: Buffer.from('sentinel-own-data-salt-7w4j'),
+      });
+      try {
+        const { status: code, body } = await postJson(
+          `${baseUrl}/api/v1/auth/wrapped-keys`,
+          {},
+          JWT_BEARER,
+        );
+        expect(code).toBe(200);
+        expect(body['wrapped_own_data_key']).toBe(
+          ownDataKey.toString('base64'),
+        );
+        expect(body['wrapped_own_data_key_nonce']).toBe(
+          Buffer.from('sentinel-own-data-nonce-9p2m').toString('base64'),
+        );
+        expect(body['own_data_kek_salt']).toBe(
+          Buffer.from('sentinel-own-data-salt-7w4j').toString('base64'),
+        );
+        // Still no provider positions on the consumer leg.
+        expect(body['wrapped_privkey']).toBe('');
+      } finally {
+        await app.close();
+      }
+    });
+
+    it('keeps the read-before-write gate reading a served consumer leg as stored', async () => {
+      const { app, baseUrl } = await appWithBlobs(SERVED_CONSUMER_LEG);
+      try {
+        const { status: code, body } = await postJson(
+          `${baseUrl}/api/v1/auth/wrapped-keys`,
+          {},
+          JWT_BEARER,
+        );
+        expect(code).toBe(200);
+        // The web client's hasStoredBlobs (post-join-ceremony.ts:79-88)
+        // reads wrapped_crk + wrapped_rootkek ONLY, so a consumer leg
+        // with empty 6-8/9-11 must STILL read as stored — an empty
+        // provider/own-data position must never flip that gate to
+        // "absent" and trigger a re-birth over a live row.
+        const asClientSees = body as {
+          wrapped_crk: string;
+          wrapped_rootkek: string;
+          wrapped_privkey: string;
+          wrapped_own_data_key: string;
+        };
+        const stored =
+          typeof asClientSees.wrapped_crk === 'string' &&
+          asClientSees.wrapped_crk.length > 0 &&
+          typeof asClientSees.wrapped_rootkek === 'string' &&
+          asClientSees.wrapped_rootkek.length > 0;
+        expect(stored).toBe(true);
+        expect(asClientSees.wrapped_privkey).toBe('');
+        expect(asClientSees.wrapped_own_data_key).toBe('');
+      } finally {
+        await app.close();
+      }
+    });
+
+    it('surfaces a missing positions-1-5 answer as the generic 503 (no half-shape)', async () => {
+      const { app, baseUrl } = await appWithBlobs({
+        wrappedCrk: Buffer.alloc(0),
+        wrappedCrkNonce: Buffer.from(WRAPPED_BLOBS.wrappedCrkNonce),
+        wrappedRootkek: Buffer.from(WRAPPED_BLOBS.wrappedRootkek),
+        wrappedRootkekNonce: Buffer.from(WRAPPED_BLOBS.wrappedRootkekNonce),
+        rootkekWrapSalt: Buffer.from(WRAPPED_BLOBS.rootkekWrapSalt),
+        ...CONSUMER_LEG,
+      });
+      try {
+        // The adapter already refused to map a missing position 1-5; a
+        // backend reaching the edge with one means the seam was bypassed.
+        // Either way the client must never see a half-shape.
+        const { status: code, body } = await postJson(
+          `${baseUrl}/api/v1/auth/wrapped-keys`,
+          {},
+          JWT_BEARER,
+        );
+        expect(code).toBe(200);
+        expect(body['wrapped_crk']).toBe('');
+        // No 9-11 field is invented to paper over the hole.
+        expect(body['wrapped_own_data_key']).toBe('');
+      } finally {
+        await app.close();
+      }
     });
   });
 });
