@@ -1,0 +1,179 @@
+/**
+ * C-side post-join ceremony + wrapped-key store (TKT-125l).
+ *
+ * The client-side birth of the CRK key hierarchy and the write of its
+ * wrapped bundle to `POST /api/v1/auth/wrapped-keys` (`kind: 'store'`).
+ * The ceremony itself is C-side browser-only and Signal-blind: the
+ * enroll-finish response truthfully carries `tenant_id: ''` (no tenant
+ * exists yet), so registration finishes by stage-and-stop and this module
+ * runs later, once login has yielded the bound Core JWT.
+ *
+ * It is invoked ONCE from the first authenticated surface — the dashboard
+ * (`app/dashboard/page.tsx`), the login-success target every enrollee
+ * reaches — and it is best-effort BY CONSTRUCTION: EVERY failure (no
+ * staged export key, no bearer/subject, the read, the ceremony, the store,
+ * the network) is caught and deferred. A failure never blocks or breaks
+ * rendering, and the login flow continues; the re-ceremony is a later
+ * path. A green write must also not be misread as a green key flow —
+ * `PLACEHOLDER_ROOT_KEK` below is why.
+ *
+ * Key-material discipline: nothing here is persisted. The export key
+ * lives in the handoff module's in-memory staging only, and the plaintext
+ * keys the ceremony returns are dropped on the floor (this module has no
+ * use for them) — only the opaque base64 blobs travel onward.
+ */
+
+import { authApi, type WrappedKeysResponse } from './api';
+import { loadCryptoBackend } from '../crk/wasm-crypto';
+import { bytesToBase64, runPostEnrollmentCeremony } from '../crk/ceremony';
+import {
+  isWrappedBlobHandoff,
+  stageCrkHandoff,
+  takeEnrollmentExportKey,
+  takeStagedCrkHandoff,
+} from '../crk/handoff';
+
+/**
+ * Placeholder `rootKEK` for the enrollment ceremony (TKT-125l).
+ *
+ * The OPAQUE-export → `rootKEK` construction is still UNPINNED
+ * (TKT-070 / ADR-017; `deriveRootKekFromOpaqueExport` throws
+ * `CRK_ROOTKEK_UNPINNED`), so the caller passes a placeholder and the
+ * server stores the resulting wrap opaquely. A placeholder-rootKEK wrap
+ * is harmless to the server; the login unwrap failing on it is
+ * TKT-125e/i's concern once the pin lands (ticket decision log,
+ * 2026-10-09). Gating the wiring on the pin would strand it again.
+ */
+const PLACEHOLDER_ROOT_KEK = new Uint8Array(32);
+
+/** What the C-side post-join surface supplies to the ceremony + store. */
+export interface PostJoinCeremonyInput {
+  /**
+   * The Core JWT from login (the login page caches it, TKT-070). Bearer
+   * on the read-before-write AND on the store — both legs authenticate on
+   * the same credential the store cross-checks (TKT-125k JWT leg).
+   */
+  token: string;
+  /**
+   * `LoginFinishResponse.subject` — the tenant users-row id the JWT
+   * carries (minted at login, cross-checked equal to the JWT subject by
+   * the landed store leg). The store's `user_id`, never a literal.
+   */
+  subject: string;
+  /**
+   * The tenant id echoed by login (present on both `LoginFinishResponse`
+   * and `ValidateResponse`). Used ONLY as the ceremony AAD/kid hint —
+   * authority for tenant scoping is the JWT's tenant claim server-side
+   * (`BoundTenantID`), never this value.
+   */
+  tenantId: string;
+}
+
+/**
+ * True when the row already carries wrapped blobs: the birth already ran
+ * on an earlier surface, so this call only unwraps (TKT-125i's path) and
+ * MUST NOT re-birth — a second birth would overwrite a stored wrap with a
+ * fresh random hierarchy, orphaning the keys the user already has. The
+ * gateway encodes an absent column as `''` (Buffer → base64 of length 0).
+ */
+function hasStoredBlobs(blobs: WrappedKeysResponse): boolean {
+  const crk = blobs?.wrapped_crk;
+  const rootKek = blobs?.wrapped_rootkek;
+  return (
+    typeof crk === 'string' &&
+    crk.length > 0 &&
+    typeof rootKek === 'string' &&
+    rootKek.length > 0
+  );
+}
+
+/**
+ * Run the ceremony with the login-echoed context and store the wrapped
+ * bundle, once, after login yields the bound JWT.
+ *
+ * WHY here and not on the register page: at enroll-finish the bootstrap
+ * credential is UNBOUND, the response carries `tenant_id: ''` (truthful —
+ * no tenant exists yet), and no tenant `users` row exists — the ceremony
+ * throws on the empty context, a store on an unbound credential reads as
+ * the generic denial, and the writer is UPDATE-only so a missing row
+ * denies (TKT-125k RISK-1). After login the JWT is bound, the users row
+ * exists, and the login response subject is the verified row address.
+ *
+ * EVERY failure is deferred, never surfaced: the login/dashboard flow
+ * continues regardless of this write.
+ */
+export async function runPostJoinCeremonyAndStore(
+  input: PostJoinCeremonyInput,
+): Promise<void> {
+  try {
+    // (1) The export key + enroll `sub`, staged at registration finish
+    // (in-memory only, never persisted). Absent — a reload between
+    // registration and login, or a second visit — → nothing to birth.
+    const stagedExportKey = takeEnrollmentExportKey();
+    if (!stagedExportKey) return;
+
+    // (2) Bearer + `user_id` are both required. `user_id` comes from the
+    // login response subject — server-assigned, never a literal, never
+    // derivable client-side (a v5 over the anchor id + tenant scope). No
+    // subject (a failed login/mint) → defer.
+    if (!input.token || !input.subject) return;
+
+    // (3) Read-before-write: already-sealed row → no birth, the unwrap
+    // path (TKT-125i) owns it. A failed read is an UNKNOWN state — defer
+    // rather than birth into it.
+    const existing = await authApi.fetchWrappedKeys(input.token);
+    if (hasStoredBlobs(existing)) return;
+
+    const backend = await loadCryptoBackend();
+
+    // (4) Fresh 32 B CSPRNG salt per tenant (non-secret). The SAME value
+    // must reach the ceremony and the store — a different salt produces a
+    // `wrapped_rootkek` blob that cannot unwrap.
+    const rootKekWrapSalt = backend.random32();
+
+    await runPostEnrollmentCeremony(
+      backend,
+      stagedExportKey.exportKey,
+      PLACEHOLDER_ROOT_KEK,
+      { tenantId: input.tenantId, sub: stagedExportKey.sub },
+      rootKekWrapSalt,
+    );
+
+    // (5) The ceremony staged the handoff WITHOUT the salt (ceremony.ts
+    // is another lane's file). Compose the salt in and re-stage so
+    // `takeStagedCrkHandoff()` carries it to the store.
+    const handoff = takeStagedCrkHandoff();
+    if (!handoff) return;
+    stageCrkHandoff({
+      ...handoff,
+      rootKekWrapSalt: bytesToBase64(rootKekWrapSalt),
+    });
+
+    // (6) Re-read the re-staged handoff so the POST carries the
+    // ceremony's blobs and the salt it actually consumed.
+    const salted = takeStagedCrkHandoff();
+    if (!salted?.rootKekWrapSalt) return;
+    // `wrappedCrk` is a union: a produced blob, or a `PendingPinHandoff`
+    // marker for a wrap whose AAD purpose token is still UNPINNED. A
+    // pending-pin slot carries no bytes — there is nothing storable, so
+    // the write is skipped rather than fabricated.
+    if (!isWrappedBlobHandoff(salted.wrappedCrk)) return;
+
+    await authApi.storeWrappedKeys(
+      {
+        user_id: input.subject,
+        wrapped_crk: salted.wrappedCrk.ctB64,
+        wrapped_crk_nonce: salted.wrappedCrk.nonceB64,
+        wrapped_rootkek: salted.wrappedRootKek.ctB64,
+        wrapped_rootkek_nonce: salted.wrappedRootKek.nonceB64,
+        rootkek_wrap_salt: salted.rootKekWrapSalt,
+      },
+      input.token,
+    );
+  } catch {
+    // Deferred: the write is best-effort until the rootKEK pin lands, and
+    // the ceremony runs on a surface the user is already using. The
+    // dashboard renders either way; the user can still log in and re-run
+    // later.
+  }
+}

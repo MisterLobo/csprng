@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { authApi } from '@/lib/auth/api';
 import { getCachedToken, setCachedToken } from '@/lib/token-store';
+import { runPostJoinCeremonyAndStore } from '@/lib/auth/post-join-ceremony';
 import WorkspaceSwitcher from '../../components/WorkspaceSwitcher';
 
 function DashboardShell({
@@ -35,6 +36,7 @@ export default function DashboardPage() {
   const router = useRouter();
   const [username, setUsername] = useState<string | null>(null);
   const [roles, setRoles] = useState<string[]>([]);
+  const [tenantId, setTenantId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [authenticated, setAuthenticated] = useState(false);
@@ -48,6 +50,10 @@ export default function DashboardPage() {
 
         setUsername(result.subject);
         setRoles(result.roles);
+        // The tenant id echoed by login (the JWT's tenant claim) — the
+        // ceremony's AAD/kid HINT only (authority is the claim itself,
+        // enforced server-side).
+        setTenantId(result.tenant_id);
         setAuthenticated(true);
         return;
       }
@@ -90,6 +96,32 @@ export default function DashboardPage() {
   useEffect(() => {
     checkAuth();
   }, [checkAuth]);
+
+  // TKT-125l: the C-side CRK ceremony + wrapped-key store run ONCE, on
+  // this first authenticated surface, after the login JWT is validated.
+  //
+  // This is the login-success target every enrollee reaches, and it is the
+  // first point where all three preconditions coincide: the staged export
+  // key (staged at registration finish, in memory only), the login JWT
+  // (bearer + `user_id` = `LoginFinishResponse.subject`), and an empty
+  // FetchBundle (no wrapped blobs yet — the helper read-before-writes).
+  //
+  // Best-effort BY CONSTRUCTION: every failure is swallowed inside the
+  // helper, so the write is never awaited into the render path, never
+  // blocks rendering, and never breaks this page. A hard refresh wipes the
+  // in-memory token (TKT-070), the rehydrated session route exposes no
+  // token and no tenant id, and nothing is staged — so the trigger simply
+  // does not fire and the store stays deferred.
+  useEffect(() => {
+    if (!authenticated) return;
+    const token = getCachedToken();
+    if (!token || !username || !tenantId) return;
+    void runPostJoinCeremonyAndStore({
+      token,
+      subject: username,
+      tenantId,
+    });
+  }, [authenticated, username, tenantId]);
 
   const handleSignOut = useCallback(async () => {
     try {
