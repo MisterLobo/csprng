@@ -14,11 +14,24 @@ import (
 )
 
 // Integration contract test: Bun adapter against real DB (public schema).
-// Uses DATABASE_URL (localhost:5432/csprng) — requires DB connection.
-// Fails explicitly (not silently) if table or connection missing.
+// Uses the dedicated scratch venue on 15432 (house-rules "Test database
+// venues": port 15432, never 5432 — 5432 is the durable cluster and its
+// schema does not track the migration chain). Fails explicitly (not
+// silently) if a table or the connection is missing.
+//
+// TKT-125n: repointed from the hardcoded durable DSN
+// (postgres://csprng:csprng@localhost:5432/csprng) because the seed
+// slice's `tenants.admin_email` model change (000036) made the
+// adapter's column list require a venue that carries the current
+// migration chain — the sanctioned venue does, the durable dev DB
+// does not. The venue already provisions nothing for `tenants`
+// itself (000036 rides the chain there), and `idempotency_records`
+// stays self-provisioned below per the TKT-176 precedent.
+const journeyAdapterVenueDSN = "postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest?sslmode=disable"
+
 func TestBunAdapterIntegration(t *testing.T) {
 	ctx := context.Background()
-	dbURL := "postgres://csprng:csprng@localhost:5432/csprng?sslmode=require"
+	dbURL := journeyAdapterVenueDSN
 	sqldb, err := sql.Open("pgx", dbURL)
 	if err != nil {
 		t.Fatalf("open test DB: %v", err)
@@ -79,10 +92,18 @@ func TestBunAdapterIntegration(t *testing.T) {
 	rlsCtx := coredb.WithTenantContext(ctx, testTenantID, false)
 	inv := &Invitation{
 		ID: uuid.New().String(), TenantID: testTenantID.String(),
-		Email: "test@integ.app", Role: "Provider",
+		Email: "test@integ.app", Role: "c.provider",
 		Token: "token-" + testTenantID.String()[:8], ExpiresAt: time.Now().Add(24 * time.Hour),
 		CreatedAt: time.Now(),
 	}
+	// TKT-128 pass-through: the chain schema carries email_lookup and
+	// encrypted_email NOT NULL (the HMAC blind index plus the L3
+	// AES-GCM ciphertext), and the journey store never computes either
+	// — the caller supplies both. Deterministic fixture bytes keep the
+	// round-trip honest without any Transit/HMAC dependency.
+	emailLookup := "integ-lookup-" + testTenantID.String()[:8]
+	inv.EmailLookup = &emailLookup
+	inv.EncryptedEmail = []byte("integ-encrypted-email-fixture")
 	if err := invStore.Insert(rlsCtx, inv); err != nil {
 		t.Errorf("Insert invitation: %v", err)
 	}
