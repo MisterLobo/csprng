@@ -445,13 +445,21 @@ func (x *MintBootstrapCredentialResponse) GetJti() string {
 
 type FetchWrappedKeysRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Identity-row id (`users.id`, UUID string) inside the JWT tenant.
-	// Malformed ids are INVALID_ARGUMENT (transport shape, not a
-	// verdict); unknown ids collapse onto the generic miss with empty
-	// positions (no row-existence oracle).
+	// Identity-row id (`users.id`, UUID string) inside the JWT tenant —
+	// populated by the gateway from the bearer's `sub`. Malformed ids are
+	// INVALID_ARGUMENT (transport shape, not a verdict); unknown ids
+	// collapse onto the generic miss with empty positions (no
+	// row-existence oracle).
 	UserId string `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
 	// Provider-row id (`providers.id`, UUID string) inside the JWT
-	// tenant. Same shape/miss contract as user_id.
+	// tenant. OPTIONAL and provider-leg-only (TKT-125o): the caller's leg
+	// is selected by its forwarded `roles[]` grant, never by this field.
+	// On the provider leg an explicit well-formed id resolves that row
+	// exactly as before; an ABSENT id resolves only when the tenant holds
+	// exactly one `providers` row, otherwise the generic miss (never the
+	// first row, never an error). A malformed non-empty id is
+	// INVALID_ARGUMENT before any I/O, on either leg; the field is inert
+	// on the consumer leg. Same miss contract as user_id.
 	ProviderId    string `protobuf:"bytes,2,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -510,11 +518,23 @@ type FetchWrappedKeysResponse struct {
 	WrappedRootKekNonce []byte `protobuf:"bytes,4,opt,name=wrapped_root_kek_nonce,json=wrappedRootKekNonce,proto3" json:"wrapped_root_kek_nonce,omitempty"`
 	RootKekWrapSalt     []byte `protobuf:"bytes,5,opt,name=root_kek_wrap_salt,json=rootKekWrapSalt,proto3" json:"root_kek_wrap_salt,omitempty"`
 	// Provider bundle, positions 6–8, opaque bytes exactly as stored.
+	// Served on the provider leg only; empty on the consumer leg, which
+	// never reads `providers` and never receives provider-position bytes.
 	WrappedPrivkey      []byte `protobuf:"bytes,6,opt,name=wrapped_privkey,json=wrappedPrivkey,proto3" json:"wrapped_privkey,omitempty"`
 	WrappedPrivkeyNonce []byte `protobuf:"bytes,7,opt,name=wrapped_privkey_nonce,json=wrappedPrivkeyNonce,proto3" json:"wrapped_privkey_nonce,omitempty"`
 	KekSalt             []byte `protobuf:"bytes,8,opt,name=kek_salt,json=kekSalt,proto3" json:"kek_salt,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// Own-data bundle, positions 9–11 (TKT-125o): the identity row's
+	// wrapped own-data key with its first-class nonce and the own-data
+	// KEK salt, opaque bytes exactly as stored. Served on BOTH legs from
+	// the same `users` row, and deliberately OUTSIDE the completeness
+	// gate — NULL legitimately means "enrolled, own-data key not yet
+	// wrapped", so these positions may be empty while 1–5 are served
+	// rather than collapsing the caller onto the generic miss.
+	WrappedOwnDataKey      []byte `protobuf:"bytes,9,opt,name=wrapped_own_data_key,json=wrappedOwnDataKey,proto3" json:"wrapped_own_data_key,omitempty"`
+	WrappedOwnDataKeyNonce []byte `protobuf:"bytes,10,opt,name=wrapped_own_data_key_nonce,json=wrappedOwnDataKeyNonce,proto3" json:"wrapped_own_data_key_nonce,omitempty"`
+	OwnDataKekSalt         []byte `protobuf:"bytes,11,opt,name=own_data_kek_salt,json=ownDataKekSalt,proto3" json:"own_data_kek_salt,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *FetchWrappedKeysResponse) Reset() {
@@ -599,6 +619,27 @@ func (x *FetchWrappedKeysResponse) GetWrappedPrivkeyNonce() []byte {
 func (x *FetchWrappedKeysResponse) GetKekSalt() []byte {
 	if x != nil {
 		return x.KekSalt
+	}
+	return nil
+}
+
+func (x *FetchWrappedKeysResponse) GetWrappedOwnDataKey() []byte {
+	if x != nil {
+		return x.WrappedOwnDataKey
+	}
+	return nil
+}
+
+func (x *FetchWrappedKeysResponse) GetWrappedOwnDataKeyNonce() []byte {
+	if x != nil {
+		return x.WrappedOwnDataKeyNonce
+	}
+	return nil
+}
+
+func (x *FetchWrappedKeysResponse) GetOwnDataKekSalt() []byte {
+	if x != nil {
+		return x.OwnDataKekSalt
 	}
 	return nil
 }
@@ -861,7 +902,7 @@ const file_csprng_auth_v1_auth_proto_rawDesc = "" +
 	"\x17FetchWrappedKeysRequest\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x1f\n" +
 	"\vprovider_id\x18\x02 \x01(\tR\n" +
-	"providerId\"\xeb\x02\n" +
+	"providerId\"\x83\x04\n" +
 	"\x18FetchWrappedKeysResponse\x12\x1f\n" +
 	"\vwrapped_crk\x18\x01 \x01(\fR\n" +
 	"wrappedCrk\x12*\n" +
@@ -871,7 +912,11 @@ const file_csprng_auth_v1_auth_proto_rawDesc = "" +
 	"\x12root_kek_wrap_salt\x18\x05 \x01(\fR\x0frootKekWrapSalt\x12'\n" +
 	"\x0fwrapped_privkey\x18\x06 \x01(\fR\x0ewrappedPrivkey\x122\n" +
 	"\x15wrapped_privkey_nonce\x18\a \x01(\fR\x13wrappedPrivkeyNonce\x12\x19\n" +
-	"\bkek_salt\x18\b \x01(\fR\akekSalt\"\x8b\x02\n" +
+	"\bkek_salt\x18\b \x01(\fR\akekSalt\x12/\n" +
+	"\x14wrapped_own_data_key\x18\t \x01(\fR\x11wrappedOwnDataKey\x12:\n" +
+	"\x1awrapped_own_data_key_nonce\x18\n" +
+	" \x01(\fR\x16wrappedOwnDataKeyNonce\x12)\n" +
+	"\x11own_data_kek_salt\x18\v \x01(\fR\x0eownDataKekSalt\"\x8b\x02\n" +
 	"\x17StoreWrappedKeysRequest\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x1f\n" +
 	"\vwrapped_crk\x18\x02 \x01(\fR\n" +

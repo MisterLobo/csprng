@@ -200,12 +200,17 @@ type TenantUser struct {
 	RootKEKWrapSalt     []byte `bun:"rootKEK_wrap_salt,nullzero,type:bytea"`
 }
 
-// UserFetchBundle is the opaque five-blob bundle the FetchWrappedKeys
-// transport serves from tenant.users (TKT-125f). Positions are fixed and
+// UserFetchBundle is the opaque eight-blob bundle the FetchWrappedKeys
+// transport serves from tenant.users (TKT-125f, extended to positions
+// 6-8 of the identity row by TKT-125o). Positions are fixed and
 // documented here so the transport layer never spells column
 // identifiers: Crk is the identity-row wrapped blob with its first-class
 // nonce CrkNonce; RootKek is the R5a-wrapped per-(person,tenant) blob
-// with its nonce RootKekNonce and the wrapping-key salt RootKekSalt.
+// with its nonce RootKekNonce and the wrapping-key salt RootKekSalt;
+// OwnDataKey is the S5.1 own-data blob with its nonce OwnDataKeyNonce
+// and the own-data KEK salt OwnDataKEKSalt (the blob alone is
+// unopenable: the KEK is HKDF over the CRK with that salt, per TKT-226
+// and ADR-026:481, so the three own-data positions travel together).
 // Every position is ciphertext or non-secret salt (ADR-026 §6) —
 // nothing here is interpretable server-side, and no server path
 // unwraps, re-keys, or otherwise opens any position (ADR-001
@@ -216,6 +221,18 @@ type UserFetchBundle struct {
 	RootKek      []byte
 	RootKekNonce []byte
 	RootKekSalt  []byte
+
+	// ---- Own-data positions (TKT-125o, ADR-026 S3 :300-304 / S5.1) ----
+	//
+	// Served OUTSIDE the transport completeness gate by design: these
+	// columns are NULLABLE with NULL = "enrolled, own-data key not yet
+	// wrapped" (the same two-step-ceremony reasoning as WrappedCRK),
+	// so gating them would collapse a not-yet-wrapped caller onto the
+	// generic miss. The fetch transport copies them verbatim and never
+	// interprets them.
+	OwnDataKey      []byte
+	OwnDataKeyNonce []byte
+	OwnDataKEKSalt  []byte
 }
 
 // FetchBundle returns the row's opaque fetch bundle. It performs no
@@ -225,17 +242,24 @@ func (u *TenantUser) FetchBundle() UserFetchBundle {
 		return UserFetchBundle{}
 	}
 	return UserFetchBundle{
-		Crk:          append([]byte(nil), u.WrappedCRK...),
-		CrkNonce:     append([]byte(nil), u.WrappedCRKNonce...),
-		RootKek:      append([]byte(nil), u.WrappedRootKEK...),
-		RootKekNonce: append([]byte(nil), u.WrappedRootKEKNonce...),
-		RootKekSalt:  append([]byte(nil), u.RootKEKWrapSalt...),
+		Crk:             append([]byte(nil), u.WrappedCRK...),
+		CrkNonce:        append([]byte(nil), u.WrappedCRKNonce...),
+		RootKek:         append([]byte(nil), u.WrappedRootKEK...),
+		RootKekNonce:    append([]byte(nil), u.WrappedRootKEKNonce...),
+		RootKekSalt:     append([]byte(nil), u.RootKEKWrapSalt...),
+		OwnDataKey:      append([]byte(nil), u.WrappedOwnDataKey...),
+		OwnDataKeyNonce: append([]byte(nil), u.WrappedOwnDataKeyNonce...),
+		OwnDataKEKSalt:  append([]byte(nil), u.OwnDataKEKSalt...),
 	}
 }
 
 // SetFetchBundle stores the opaque fetch bundle positions onto the row.
 // Test/seed scaffolding only: production rows are written by the client
-// wrap ceremonies (TKT-125c/TKT-125d), never by the server.
+// wrap ceremonies (TKT-125c/TKT-125d), never by the server. Mirrors
+// FetchBundle over all eight identity-row positions (TKT-125o added the
+// own-data triple); a bundle that carries no own-data positions leaves
+// those columns NULL — the "enrolled, own-data key not yet wrapped"
+// state the fetch transport serves as empty positions 9-11.
 func (u *TenantUser) SetFetchBundle(b UserFetchBundle) {
 	if u == nil {
 		return
@@ -245,6 +269,9 @@ func (u *TenantUser) SetFetchBundle(b UserFetchBundle) {
 	u.WrappedRootKEK = append([]byte(nil), b.RootKek...)
 	u.WrappedRootKEKNonce = append([]byte(nil), b.RootKekNonce...)
 	u.RootKEKWrapSalt = append([]byte(nil), b.RootKekSalt...)
+	u.WrappedOwnDataKey = append([]byte(nil), b.OwnDataKey...)
+	u.WrappedOwnDataKeyNonce = append([]byte(nil), b.OwnDataKeyNonce...)
+	u.OwnDataKEKSalt = append([]byte(nil), b.OwnDataKEKSalt...)
 }
 
 // TenantIdent is tenant.ident — OPAQUE verifier records for this

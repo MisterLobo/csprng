@@ -68,6 +68,15 @@ func (r Role) IsB1Platform() bool {
 	return r == RoleB1PlatformAdmin
 }
 
+// IsProviderSide reports whether the role is a C-side provider-party
+// grant — `c.provider` or `c.independent` (§2.1). TKT-125o uses it as
+// the party signal on the FetchWrappedKeys surface: the caller's leg is
+// read from the forwarded JWT `roles[]` claim, never from a request
+// field, and a provider-side grant WINS for a caller holding both.
+func (r Role) IsProviderSide() bool {
+	return r == RoleProvider || r == RoleIndependent
+}
+
 // IsValid reports whether r is one of the defined roles. Unknown
 // roles resolve to deny by default in the permission matrix, but
 // callers can use IsValid to short-circuit earlier (e.g. to return a
