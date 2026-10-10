@@ -55,8 +55,6 @@ export default function AuthRegisterPage() {
           registrationRequest,
         );
 
-        console.log(startResult);
-
         const finishResult = finishOpaqueRegistration(
           clientRegistrationState,
           startResult.registration_response,
