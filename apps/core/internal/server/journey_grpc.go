@@ -12,6 +12,7 @@ import (
 	"github.com/csprng/core/internal/config"
 	tenantv1 "github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1"
 	"github.com/csprng/core/internal/journey"
+	"github.com/csprng/core/internal/models"
 	"github.com/csprng/core/internal/provision"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/uptrace/bun"
@@ -112,8 +113,37 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config) *j
 	} else {
 		provisioner.SetOpenBaoClient(trkClient)
 	}
+	// TKT-125n: the seed activity runs through the unblocked founder
+	// seeder (grant + subject linkage) instead of the deferred stub.
+	// Only the tenant opener and the email lookup are wired here: the
+	// opener is a thin handle over the configured database URL, and the
+	// email resolves from the tenants store the branches below assign
+	// (read at seed time, long after construction). Directory, blind
+	// indexer, and anchor repo stay nil until the server composition
+	// lane wires them — until then the seed defers visibly with the
+	// reason on the workflow step (the deferred stub's observable
+	// behavior, preserved exactly).
+	var tenants journey.TenantStore
+	founder := &journey.FounderSeeder{
+		OpenTenantDB: func(schema string) (*bun.DB, error) {
+			if cfg == nil || cfg.DatabaseURL == "" {
+				return nil, fmt.Errorf("founder seed: database URL not configured")
+			}
+			return models.NewSchemaScopedDB(cfg.DatabaseURL, schema)
+		},
+		EmailForTenant: func(ctx context.Context, tenantID string) (string, error) {
+			if tenants == nil {
+				return "", fmt.Errorf("founder seed: no tenant store wired")
+			}
+			t, err := tenants.FindByID(ctx, tenantID)
+			if err != nil {
+				return "", err
+			}
+			return t.AdminEmail, nil
+		},
+	}
 	deps := journey.ExecutorDepsFromProvisioner(
-		provisioner, provisioner, journey.DefaultRetryPolicy(),
+		provisioner, founder, journey.DefaultRetryPolicy(),
 	)
 	exec := journey.NewInProcessExecutor(deps)
 	// TKT-087 settle-back: terminal workflow results must settle the
@@ -141,7 +171,7 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config) *j
 		// would bind records that purge in 30m. Zero cfg value
 		// falls back to the prod default inside the resolver.
 		reg.SessionTTL = cfg.BootstrapSessionTTL
-		tenants := journey.NewBunTenantStore(db)
+		tenants = journey.NewBunTenantStore(db)
 		return &journey.Service{
 			Tenants:     tenants,
 			Invitations: journey.NewBunInvitationStore(db),
@@ -157,7 +187,7 @@ func newJourneyService(registry *authz.BootstrapRegistry, cfg *config.Config) *j
 		}
 	}
 
-	tenants := journey.NewMemTenantStore()
+	tenants = journey.NewMemTenantStore()
 	return &journey.Service{
 		Tenants:     tenants,
 		Invitations: journey.NewMemInvitationStore(),

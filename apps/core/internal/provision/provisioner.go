@@ -107,9 +107,18 @@ type ProvisionResult struct {
 // SeedRequest identifies the tenant creator to grant Org-Admin on the new
 // tenant. TenantID is the canonical public.tenants.id UUID (never the
 // subdomain); UserID identifies the creator.
+//
+// AdminEmail is the wizard founder's contact address (TKT-125n): the
+// seed derivation input. The unblocked SeedOrgAdmin implementation
+// resolves the tenant user id from it (blind-index anchor chain +
+// DeriveTenantUserID) and writes the subject→userID linkage keyed by
+// UserID. Empty defers the seed visibly (the derivation has no input);
+// it never enters ProvisionWorkflowInput (TKT-008 — the tenants row,
+// read via the seeder's email lookup, is the rendezvous).
 type SeedRequest struct {
-	TenantID string
-	UserID   string
+	TenantID   string
+	UserID     string
+	AdminEmail string
 }
 
 // Provisioner is the service port for tenant provisioning.
