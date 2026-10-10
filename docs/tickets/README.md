@@ -320,7 +320,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-207g](TKT-207g-integration-loop-close.md)           | Integration — end-to-end signaling, multi-pod adapter, loop close             | feature  | backend, devops, security        | draft       | P3 |
 | [TKT-208](TKT-208-consumer-provider-pii-rows.md)         | Consumer + provider PII entity rows — the party tables become the PII home     | feature  | database, security, backend      | in-progress | P3 |
 | [TKT-208a](TKT-208a-pii-row-linkage-ruling.md)           | PII-row linkage ruling + per-column encryption layer                           | research | architecture, security, database | done        | P4 |
-| [TKT-208b](TKT-208b-party-row-linkage-schema.md)         | Party-row linkage schema (minimal scope, no PII columns)                       | feature  | database, backend, security      | draft       | P3 |
+| [TKT-208b](TKT-208b-party-row-linkage-schema.md)         | Party-row linkage + ruled PII-column schema (one shared commit with TKT-208c)    | feature  | database, backend, security      | draft       | P3 |
 | [TKT-208c](TKT-208c-party-row-enrollment-writer.md)      | Party-row enrollment writer (both parties, same transaction)                    | feature  | backend, database, security      | draft       | P3 |
 | [TKT-208d](TKT-208d-party-row-docs-reconciliation.md)    | Party-row docs reconciliation (no schema, no writer)                           | docs     | docs, architecture, security     | draft       | P7 |
 | [TKT-209](TKT-209-ticket-priority-level.md)              | Ticket priority levels (P0–P10) + 200-and-up backfill                          | patch    | process, docs                    | done        | P7 |
