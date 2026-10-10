@@ -110,16 +110,53 @@ func TestStoreWrappedKeysForgedDenied(t *testing.T) {
 	storeDenial(t, err)
 }
 
-// TestStoreWrappedKeysCoreJWTOnlyDenied proves a live Core JWT carries
-// no authority here: it has no purpose, so the dedicated path denies
-// it exactly like a forged bearer (no cross-credential oracle).
-func TestStoreWrappedKeysCoreJWTOnlyDenied(t *testing.T) {
+// TestStoreWrappedKeysCoreJWTAcceptedLeg — the recorded SEMANTICS
+// CHANGE of the 2026-10-10 ruling. This case previously asserted that a
+// live Core JWT carried no authority on the store surface and denied
+// like a forged bearer; a Core JWT is now an ACCEPTED leg (the
+// post-login C-side population's credential), so the case asserts
+// acceptance-by-design instead. Every other leg of this matrix — no
+// bearer, forged, foreign-purpose, unbound, revoked, missing row —
+// stays byte-identical below and is unaffected.
+//
+// The proof is hermetic and self-contained: the tenant is seeded and
+// no opener is wired, so the shared write path returns UNAVAILABLE
+// (loud infra) the instant a credential clears the gate. A Core JWT
+// therefore reading as anything other than UNAVAILABLE would mean the
+// leg still denied; UNAVAILABLE is the observable signal that the
+// credential was ACCEPTED and the call reached its tenant.
+//
+// The same JWT then proves the ruling's cross-check: naming a row that
+// is not the token's own subject is the surface-wide generic denial,
+// byte-identical to a forged bearer, and it denies before any I/O (the
+// opener is never invoked).
+func TestStoreWrappedKeysCoreJWTAcceptedLeg(t *testing.T) {
 	svc, _ := testAuthService()
-	token := mintFetchJWT(t, svc, uuid.NewString(), uuid.New().String(),
-		[]string{string(authz.RoleOrgAdmin)})
+	tenant := uuid.New()
+	subject := uuid.New()
+	token := mintStoreJWT(t, svc, subject.String(), tenant.String())
 	srv := grpcTestServer(svc)
-	_, err := srv.StoreWrappedKeys(fetchCtx(token), storeReq(uuid.NewString(), storeSeedBundle()))
+	srv.Tenants = seedFetchDirectory("jwt-accepted-tenant", tenant)
+
+	openerCalls := 0
+	srv.TenantDBOpener = func(string) (*bun.DB, error) {
+		openerCalls++
+		return nil, nil
+	}
+	_, err := srv.StoreWrappedKeys(fetchCtx(token), storeReq(subject.String(), storeSeedBundle()))
+	code, _ := fetchErr(t, err)
+	require.Equal(t, codes.Unavailable, code,
+		"a Core JWT is an accepted leg: it must reach the tenant stage, not deny")
+	require.Equal(t, 1, openerCalls,
+		"the accepted leg reaches the tenant handle — no opener means UNAVAILABLE, not a denial")
+
+	// Cross-check: any other row id is the generic denial, and the
+	// denial happens before the opener is reached (no I/O, no write).
+	openerCalls = 0
+	_, err = srv.StoreWrappedKeys(fetchCtx(token), storeReq(uuid.NewString(), storeSeedBundle()))
 	storeDenial(t, err)
+	require.Zero(t, openerCalls,
+		"the subject cross-check denies before any I/O — no read, no write")
 }
 
 // TestStoreWrappedKeysForeignPurposeDenied proves a signature-valid

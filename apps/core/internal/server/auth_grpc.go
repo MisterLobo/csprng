@@ -451,26 +451,37 @@ func (a *AuthGRPCServer) FetchWrappedKeys(ctx context.Context, req *authv1.Fetch
 // positions onto the caller's tenant users row (TKT-125k — the writer
 // the parent's risk list records as missing until this slice).
 //
-// The call is authenticated by the TKT-080 bootstrap credential in
-// `authorization: Bearer` metadata, validated on the dedicated path
-// (never ValidateClaims/DeriveTenancy): denylist before crypto, then
-// authz.ValidateBootstrapCredential (purpose tenant-bootstrap,
-// dedicated aud, issuer, expiry, jti), then the Core issuer allowlist
-// checked against the mint's own issuer (Repair R5, like the fetch
-// surface). A Core JWT carries no purpose and denies here; a forged,
-// expired, revoked, or otherwise invalid credential reads exactly
-// like no bearer (the surface's single generic denial — no oracle).
+// The call accepts exactly two credential legs, discriminated
+// structurally and invisibly below (user-accepted ruling 2026-10-10,
+// recorded in TKT-125k's decision log):
 //
-// The tenant comes from the credential's tenant binding alone — the
-// request carries no tenancy, so a caller addresses exactly the
-// tenant its wizard row belongs to. An unbound credential (the
-// wizard's tenant step has not run yet) authorizes no write and reads
-// as the same generic denial (binding state is never disclosed).
-// Directory, schema, opener, and write failures are UNAVAILABLE
+//   - the pre-login TKT-080 bootstrap credential in `authorization:
+//     Bearer` metadata, the founder-window enrollment credential:
+//     denylist before crypto, then authz.ValidateBootstrapCredential
+//     (purpose tenant-bootstrap, dedicated aud, issuer, expiry, jti),
+//     then the Core issuer allowlist checked against the mint's own
+//     issuer (Repair R5, like the fetch surface). Tenancy is the
+//     credential's tenant binding.
+//   - the post-login Core JWT, the C-side population's credential:
+//     denylist before crypto, signature/shape via
+//     authz.ValidateClaims, then the Core issuer allowlist. Tenancy is
+//     strictly the token's tenant claim, and the request's `user_id`
+//     must equal the token subject (the tenant users-row id stamped at
+//     mint) — a mismatch reads as the generic denial with no write.
+//
+// Neither leg is ever chosen by the caller, and every failure on either
+// leg — absent, forged, expired, revoked, foreign-purpose, unbound, or
+// a subject/row mismatch — reads exactly like no bearer (the surface's
+// single generic denial, no credential-type oracle).
+//
+// The tenant is therefore never a request field: it comes from the
+// bootstrap credential's tenant binding or from the JWT's tenant claim,
+// so a caller addresses exactly the tenant it is already authenticated
+// into. Directory, schema, opener, and write failures are UNAVAILABLE
 // (infra, never a verdict — the ticket's explicit split from the
 // fetch surface's tenant-denial, recorded in TKT-125k: the caller is
-// already tenant-bound-authenticated, and a surface that cannot reach
-// its tenant must fail loud, never read as a rejected caller).
+// already authenticated, and a surface that cannot reach its tenant
+// must fail loud, never read as a rejected caller).
 //
 // Row selection inside the tenant is by explicit user id; a malformed
 // id and any empty position are INVALID_ARGUMENT (transport shape,
@@ -492,36 +503,88 @@ func (a *AuthGRPCServer) StoreWrappedKeys(ctx context.Context, req *authv1.Store
 	if a.Svc.IsDenied(raw) {
 		return nil, grpcAuthDenied
 	}
-	sess, err := authz.ValidateBootstrapCredential(raw, a.Svc.Bootstrap, a.Svc.BootstrapSessions)
-	if err != nil {
-		authLogWarn("auth grpc store: bootstrap denied",
+	// Credential discrimination: the two accepted legs, tried in
+	// order and collapsed onto one denial shape, so the attempt is
+	// never observable (no credential-type oracle). Each leg resolves
+	// to exactly one tenant id + subject, and everything below this
+	// point is leg-agnostic.
+	var (
+		tid     uuid.UUID
+		subject string
+	)
+	sess, berr := authz.ValidateBootstrapCredential(raw, a.Svc.Bootstrap, a.Svc.BootstrapSessions)
+	if berr == nil {
+		// Leg 1 — the pre-login TKT-080 bootstrap credential: issuer
+		// allowlist (Repair R5) on the mint's own issuer, then the
+		// credential's tenant binding (the wizard's tenant step).
+		issuer := a.Svc.Bootstrap.Issuer
+		if issuer == "" {
+			issuer = authz.DefaultCoreIssuer
+		}
+		if len(a.Svc.CoreIssuers) > 0 && !authz.IssuerAllowed(issuer, a.Svc.CoreIssuers) {
+			authLogWarn("auth grpc store: untrusted issuer",
+				zap.String("fingerprint", authz.TokenFingerprint(raw)))
+			return nil, grpcAuthDenied
+		}
+		if strings.TrimSpace(sess.BoundTenantID) == "" {
+			// Unbound credential: the wizard's tenant step has not
+			// run, so no tenant write is authorized. Reads as the
+			// generic denial — binding state is never disclosed (no
+			// binding oracle).
+			return nil, grpcAuthDenied
+		}
+		parsed, perr := uuid.Parse(strings.TrimSpace(sess.BoundTenantID))
+		if perr != nil {
+			authLogWarn("auth grpc store: tenant unusable",
+				zap.String("fingerprint", authz.TokenFingerprint(raw)))
+			return nil, status.Error(codes.Unavailable, "internal error")
+		}
+		tid, subject = parsed, sess.Subject
+	} else if claims, jerr := authz.ValidateClaims(raw, a.Svc.Validate); jerr != nil {
+		// A bearer that is neither a live bootstrap credential nor a
+		// live Core JWT: the same generic denial, so the failed
+		// attempt at the other leg leaves no trace.
+		authLogWarn("auth grpc store: credential denied",
 			zap.String("fingerprint", authz.TokenFingerprint(raw)))
 		return nil, grpcAuthDenied
-	}
-	// Issuer allowlist on the store path (Repair R5): the mint's own
-	// issuer must appear in the Core allowlist — Validate enforced the
-	// configured issuer above; this pins the configured issuer itself
-	// against rotation drift, exactly like the fetch surface does.
-	issuer := a.Svc.Bootstrap.Issuer
-	if issuer == "" {
-		issuer = authz.DefaultCoreIssuer
-	}
-	if len(a.Svc.CoreIssuers) > 0 && !authz.IssuerAllowed(issuer, a.Svc.CoreIssuers) {
-		authLogWarn("auth grpc store: untrusted issuer",
-			zap.String("fingerprint", authz.TokenFingerprint(raw)))
-		return nil, grpcAuthDenied
-	}
-	if strings.TrimSpace(sess.BoundTenantID) == "" {
-		// Unbound credential: the wizard's tenant step has not run, so
-		// no tenant write is authorized. Reads as the generic denial —
-		// binding state is never disclosed (no binding oracle).
-		return nil, grpcAuthDenied
-	}
-	tid, err := uuid.Parse(strings.TrimSpace(sess.BoundTenantID))
-	if err != nil {
-		authLogWarn("auth grpc store: tenant unusable",
-			zap.String("fingerprint", authz.TokenFingerprint(raw)))
-		return nil, status.Error(codes.Unavailable, "internal error")
+	} else {
+		// Leg 2 — the post-login Core JWT: validated exactly like the
+		// fetch surface (denylist before crypto, applied above;
+		// signature/shape via authz.ValidateClaims, then the Core
+		// issuer allowlist).
+		if len(a.Svc.CoreIssuers) > 0 && !authz.IssuerAllowed(claims.Issuer, a.Svc.CoreIssuers) {
+			authLogWarn("auth grpc store: untrusted issuer",
+				zap.String("fingerprint", authz.TokenFingerprint(raw)))
+			return nil, grpcAuthDenied
+		}
+		// The row id is verified, not trusted: it must BE the token
+		// subject, which is the tenant users-row id stamped at mint.
+		// A malformed id is transport shape (INVALID_ARGUMENT,
+		// decided before anything reads the token's semantics); a
+		// well-formed id that is not the subject authorizes no write
+		// and reads as the generic denial. Both are decided here,
+		// before any I/O: no directory query, no read, no write.
+		userID, uerr := uuid.Parse(strings.TrimSpace(req.GetUserId()))
+		if uerr != nil {
+			return nil, status.Error(codes.InvalidArgument, "invalid request")
+		}
+		if userID.String() != strings.TrimSpace(claims.Subject) {
+			authLogWarn("auth grpc store: subject mismatch",
+				zap.String("fingerprint", authz.TokenFingerprint(raw)))
+			return nil, grpcAuthDenied
+		}
+		// Tenancy is strictly the token's tenant claim — never a
+		// request field, never the bootstrap binding.
+		if strings.TrimSpace(claims.TenantID) == "" {
+			return nil, grpcAuthDenied
+		}
+		parsed, perr := uuid.Parse(strings.TrimSpace(claims.TenantID))
+		if perr != nil {
+			authLogWarn("auth grpc store: token tenant unusable",
+				zap.String("fingerprint", authz.TokenFingerprint(raw)))
+			return nil, grpcAuthDenied
+		}
+		tid, subject = parsed, claims.Subject
 	}
 	byID, ok := a.Tenants.(authz.TenantIDDirectory)
 	if !ok || byID == nil {
@@ -586,7 +649,7 @@ func (a *AuthGRPCServer) StoreWrappedKeys(ctx context.Context, req *authv1.Store
 		return nil, grpcAuthDenied
 	}
 	authLogInfo("auth grpc store: stored",
-		zap.String("sub", sess.Subject),
+		zap.String("sub", subject),
 		zap.String("fingerprint", authz.TokenFingerprint(raw)))
 	return &authv1.StoreWrappedKeysResponse{Stored: true}, nil
 }
