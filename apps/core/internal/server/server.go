@@ -486,6 +486,34 @@ func loadSignalAssertionKey(client signalAssertionKeySource) ([]byte, error) {
 	return client.EnsureAndReadSignalAssertionKey()
 }
 
+// newAuthGRPCServer is the SINGLE production composition of the
+// csprng.auth.v1 surface (TKT-070 / TKT-191 / TKT-202 / TKT-253).
+// The composition root (RunWithDeps) and the composition test both
+// call it, so the test pins the real wiring rather than a copy that
+// can silently drift from it.
+//
+// TenantDBOpener is the tenant-schema handle seam the fetch/store
+// legs (auth_grpc.go) resolve via the channel — without it both fail
+// closed UNAVAILABLE ("no tenant opener wired"). It mirrors the
+// semantic-retrieval wiring: models.NewTenantDB derives the schema
+// from the tenant id itself. A nil opener leaves every channel-less
+// flow untouched and fails a channeled one closed. cfg supplies the
+// configured DSN and may be nil for a channel-less caller.
+func newAuthGRPCServer(cfg *config.Config, authSvc *AuthService, tenantDir authz.TenantDirectory) *AuthGRPCServer {
+	dsn := ""
+	if cfg != nil {
+		dsn = cfg.DatabaseURL
+	}
+	return &AuthGRPCServer{
+		Svc:            authSvc,
+		Tenants:        tenantDir,
+		DefaultAppSlug: enrollmentDefaultSlug(),
+		TenantDBOpener: func(tenantID string) (*bun.DB, error) {
+			return models.NewTenantDB(dsn, tenantID)
+		},
+	}
+}
+
 // RunWithDeps starts the HTTP+gRPC server with injected cfg and
 // deps. A nil cfg loads from the environment. This is the
 // Seam 1 injection point: tests pass fake HealthCheckers (no
@@ -805,7 +833,12 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// wiring resolves `putrecord` with, so a channel-LESS C-side login
 	// derives the SAME tenant the write used — read and write agree by
 	// construction rather than by two configurations happening to match.
-	authv1.RegisterAuthServiceServer(grpcServer, &AuthGRPCServer{Svc: authSvc, Tenants: tenantDir, DefaultAppSlug: enrollmentDefaultSlug()})
+	// TKT-253: the whole surface — Svc, Tenants, DefaultAppSlug AND
+	// the TenantDBOpener seam the fetch/store legs (auth_grpc.go)
+	// resolve via the channel (without it both fail closed UNAVAILABLE,
+	// "no tenant opener wired") — is built by newAuthGRPCServer, so the
+	// composition test pins this exact wiring instead of a copy.
+	authv1.RegisterAuthServiceServer(grpcServer, newAuthGRPCServer(cfg, authSvc, tenantDir))
 
 	// TKT-070 A-narrow: OpaqueRecordService
 	// (csprng.signal.v1) on :50051, mesh-internal only (same
