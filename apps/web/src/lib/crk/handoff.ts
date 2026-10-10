@@ -1,10 +1,12 @@
 /**
  * Server-handoff contract for the L1 client ceremony (TKT-125 Phase 1).
  *
- * DEFINES the opaque payload the client will hand the server for
- * `tenant_{id}.users.wrapped_crk` persistence — it does NOT implement any
- * transport. No fetch calls are wired here (no endpoint exists); TKT-141 S2
- * implements against this interface.
+ * DEFINES the opaque payload the client hands the server for
+ * `tenant_{id}.users` wrapped-key persistence — it does NOT implement any
+ * transport itself. The transport now EXISTS: TKT-125k landed
+ * `POST /api/v1/auth/wrapped-keys` (`kind: 'store'`), and this file's
+ * `takeStagedCrkHandoff()` is consumed by the C-side post-join call-site
+ * (TKT-125l, `lib/auth/post-join-ceremony.ts`) to feed it.
  *
  * Server discipline (normative for the consumer of this contract): the
  * server treats every field below as OPAQUE — BYTEA blobs are stored
@@ -94,6 +96,20 @@ export interface CrkEnrollmentHandoff {
    * OPAQUE unwrap ceremony (still UNPINNED — TKT-070 / ADR-017).
    */
   wrappedRootKek: WrappedBlobHandoff;
+  /**
+   * The exact 32 B CSPRNG salt the ceremony consumed to derive the
+   * `rootKEK` wrapping key (base64, non-secret). The ceremony takes it
+   * as a caller-supplied parameter and the store POST must carry the
+   * SAME value — a different salt produces a `wrapped_rootkek` blob that
+   * cannot unwrap (TKT-125l decision log, 2026-10-10).
+   *
+   * OPTIONAL: `runCrkCeremony` (`ceremony.ts`, another lane's file)
+   * stages the handoff WITHOUT it — the call site composes the salt in
+   * after the ceremony and re-stages, so `takeStagedCrkHandoff()` carries
+   * it to the store. Absent means "the ceremony did not report a salt";
+   * a store call on a salt-less handoff refuses rather than guessing.
+   */
+  rootKekWrapSalt?: string;
 }
 
 /** Type guard: a produced blob (vs a pending-pin marker). */
@@ -111,12 +127,12 @@ export function isWrappedBlobHandoff(
  */
 let stagedHandoff: CrkEnrollmentHandoff | null = null;
 
-/** Stage the handoff after a successful ceremony (no network — no endpoint). */
+/** Stage the handoff after a successful ceremony (no network here). */
 export function stageCrkHandoff(handoff: CrkEnrollmentHandoff): void {
   stagedHandoff = handoff;
 }
 
-/** Read the staged handoff (TKT-141 S2 transport will consume this). */
+/** Read the staged handoff (consumed by the TKT-125l store call). */
 export function takeStagedCrkHandoff(): CrkEnrollmentHandoff | null {
   return stagedHandoff;
 }
@@ -124,6 +140,68 @@ export function takeStagedCrkHandoff(): CrkEnrollmentHandoff | null {
 /** Test-only: clear staged state between cases. */
 export function __resetStagedCrkHandoffForTests(): void {
   stagedHandoff = null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Enrollment export-key staging (TKT-125l)                            */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The OPAQUE enrollment export key + the enroll-finish echoed `sub`,
+ * staged client-side for the C-side post-join call-site.
+ *
+ * WHY in memory and never persisted: the export key is root-key material
+ * (it unwraps `rootKEK`) and exists ONLY at enrollment-finish
+ * (`extractEnrollmentExportKey`) — it cannot be re-derived without the
+ * password, and the post-join surface holds no password. It follows this
+ * file's own never-persisted discipline (`stagedHandoff` above): a full
+ * page reload between registration and the post-join call-site loses it,
+ * the ceremony cannot re-run, and the store degrades to the documented
+ * deferred posture while the flow continues. A `sessionStorage` copy (the
+ * TKT-049 precedent exists for the bootstrap credential) is deliberately
+ * NOT used here: persisting crown-jewel material would extend the at-rest
+ * XSS surface against the never-persisted discipline, and the failure it
+ * would fix (a reload mid-flow) is already covered by the deferred path.
+ */
+export interface StagedEnrollmentExportKey {
+  /** OPAQUE export key bytes (base64 at the edge, bytes in memory). */
+  exportKey: Uint8Array;
+  /**
+   * The tenant-local `sub` echoed by enroll-finish — the ceremony AAD
+   * input (TKT-125k line 73: "what the client knows; what ceremony AAD
+   * needs"). Never a global id or email (ADR-026:125).
+   */
+  sub: string;
+}
+
+let stagedExportKey: StagedEnrollmentExportKey | null = null;
+
+/**
+ * Stage the enrollment export key + `sub` after `authEnrollFinish`
+ * succeeds (no network here). In-memory only; survives SPA navigation
+ * (client-side routing keeps module state), never persisted.
+ */
+export function stageEnrollmentExportKey(
+  exportKey: Uint8Array,
+  sub: string,
+): void {
+  stagedExportKey = { exportKey, sub };
+}
+
+/**
+ * Read the staged export key + `sub` (consumed by the C-side post-join
+ * call-site's ceremony). Returns `null` when nothing was staged (a reload
+ * between registration and login, or enroll-finish carried no export key)
+ * — the caller treats that as "skip the ceremony + store; the flow
+ * continues".
+ */
+export function takeEnrollmentExportKey(): StagedEnrollmentExportKey | null {
+  return stagedExportKey;
+}
+
+/** Test-only: clear staged export-key state between cases. */
+export function __resetStagedEnrollmentExportKeyForTests(): void {
+  stagedExportKey = null;
 }
 
 /* ------------------------------------------------------------------ */
