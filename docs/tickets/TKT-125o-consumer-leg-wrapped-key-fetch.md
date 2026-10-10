@@ -3,9 +3,9 @@
 - **Type:** feature
 - **Priority:** P4
 - **Tags:** backend, frontend
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-lead
-- **Agents (lifecycle):** supervisor (author/cutter)
+- **Agents (lifecycle):** supervisor (author/cutter); backend-doc (guest doc lane — review-amendment edit, 9b174fa7)
 - **Created:** 2026-10-11
 - **Linked sessions:** `docs/sessions/2026-10-11.md`
 - **Parent:** [TKT-125](TKT-125-l1-client-root-key-booking-pii.md) — closes the transport-contract gap the TRANSPORT GAP row (`TKT-125:267`) left for the consumer leg: that row named the three blobs (wrapped_crk, wrapped_rootKEK, wrapped_privkey) and its children (TKT-125f Core endpoint, TKT-125g Gateway route) built the provider-leg contract only. Consumers ARE in the parent's design (Flow 1 "Consumer views own profile/data" at `TKT-125:46-52`; own-data encryption at `:28`), but no consumer key-transport slice was ever cut.
