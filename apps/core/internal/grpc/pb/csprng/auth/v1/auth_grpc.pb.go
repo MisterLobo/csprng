@@ -24,6 +24,7 @@ const (
 	AuthService_MintBootstrapCredential_FullMethodName = "/csprng.auth.v1.AuthService/MintBootstrapCredential"
 	AuthService_FetchWrappedKeys_FullMethodName        = "/csprng.auth.v1.AuthService/FetchWrappedKeys"
 	AuthService_StoreWrappedKeys_FullMethodName        = "/csprng.auth.v1.AuthService/StoreWrappedKeys"
+	AuthService_ReadCallerIdentity_FullMethodName      = "/csprng.auth.v1.AuthService/ReadCallerIdentity"
 )
 
 // AuthServiceClient is the client API for AuthService service.
@@ -103,6 +104,17 @@ type AuthServiceClient interface {
 	// tenant; a missing row reads as the generic denial (no
 	// row-existence oracle).
 	StoreWrappedKeys(ctx context.Context, in *StoreWrappedKeysRequest, opts ...grpc.CallOption) (*StoreWrappedKeysResponse, error)
+	// Caller-identity read (TKT-125n): the caller's own tenant users-row
+	// id under the tenant-bound registration bootstrap credential. The
+	// request carries no tenancy and no identity fields — identity is
+	// the credential, and the tenant comes from its binding alone, so a
+	// caller addresses exactly its own tenant. The response is one
+	// opaque users-row UUID; no other identity field crosses. Every
+	// credential failure and every unresolvable linkage reads as the
+	// single generic denial (no row-existence oracle); malformed
+	// transport shape is INVALID_ARGUMENT; an unreachable tenant or DB
+	// is UNAVAILABLE (never a denial).
+	ReadCallerIdentity(ctx context.Context, in *ReadCallerIdentityRequest, opts ...grpc.CallOption) (*ReadCallerIdentityResponse, error)
 }
 
 type authServiceClient struct {
@@ -157,6 +169,16 @@ func (c *authServiceClient) StoreWrappedKeys(ctx context.Context, in *StoreWrapp
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(StoreWrappedKeysResponse)
 	err := c.cc.Invoke(ctx, AuthService_StoreWrappedKeys_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *authServiceClient) ReadCallerIdentity(ctx context.Context, in *ReadCallerIdentityRequest, opts ...grpc.CallOption) (*ReadCallerIdentityResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReadCallerIdentityResponse)
+	err := c.cc.Invoke(ctx, AuthService_ReadCallerIdentity_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -240,6 +262,17 @@ type AuthServiceServer interface {
 	// tenant; a missing row reads as the generic denial (no
 	// row-existence oracle).
 	StoreWrappedKeys(context.Context, *StoreWrappedKeysRequest) (*StoreWrappedKeysResponse, error)
+	// Caller-identity read (TKT-125n): the caller's own tenant users-row
+	// id under the tenant-bound registration bootstrap credential. The
+	// request carries no tenancy and no identity fields — identity is
+	// the credential, and the tenant comes from its binding alone, so a
+	// caller addresses exactly its own tenant. The response is one
+	// opaque users-row UUID; no other identity field crosses. Every
+	// credential failure and every unresolvable linkage reads as the
+	// single generic denial (no row-existence oracle); malformed
+	// transport shape is INVALID_ARGUMENT; an unreachable tenant or DB
+	// is UNAVAILABLE (never a denial).
+	ReadCallerIdentity(context.Context, *ReadCallerIdentityRequest) (*ReadCallerIdentityResponse, error)
 	mustEmbedUnimplementedAuthServiceServer()
 }
 
@@ -264,6 +297,9 @@ func (UnimplementedAuthServiceServer) FetchWrappedKeys(context.Context, *FetchWr
 }
 func (UnimplementedAuthServiceServer) StoreWrappedKeys(context.Context, *StoreWrappedKeysRequest) (*StoreWrappedKeysResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method StoreWrappedKeys not implemented")
+}
+func (UnimplementedAuthServiceServer) ReadCallerIdentity(context.Context, *ReadCallerIdentityRequest) (*ReadCallerIdentityResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReadCallerIdentity not implemented")
 }
 func (UnimplementedAuthServiceServer) mustEmbedUnimplementedAuthServiceServer() {}
 func (UnimplementedAuthServiceServer) testEmbeddedByValue()                     {}
@@ -376,6 +412,24 @@ func _AuthService_StoreWrappedKeys_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AuthService_ReadCallerIdentity_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReadCallerIdentityRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AuthServiceServer).ReadCallerIdentity(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AuthService_ReadCallerIdentity_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AuthServiceServer).ReadCallerIdentity(ctx, req.(*ReadCallerIdentityRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AuthService_ServiceDesc is the grpc.ServiceDesc for AuthService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -402,6 +456,10 @@ var AuthService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "StoreWrappedKeys",
 			Handler:    _AuthService_StoreWrappedKeys_Handler,
+		},
+		{
+			MethodName: "ReadCallerIdentity",
+			Handler:    _AuthService_ReadCallerIdentity_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

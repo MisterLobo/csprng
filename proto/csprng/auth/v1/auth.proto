@@ -79,6 +79,18 @@ service AuthService {
   // tenant; a missing row reads as the generic denial (no
   // row-existence oracle).
   rpc StoreWrappedKeys(StoreWrappedKeysRequest) returns (StoreWrappedKeysResponse);
+
+  // Caller-identity read (TKT-125n): the caller's own tenant users-row
+  // id under the tenant-bound registration bootstrap credential. The
+  // request carries no tenancy and no identity fields — identity is
+  // the credential, and the tenant comes from its binding alone, so a
+  // caller addresses exactly its own tenant. The response is one
+  // opaque users-row UUID; no other identity field crosses. Every
+  // credential failure and every unresolvable linkage reads as the
+  // single generic denial (no row-existence oracle); malformed
+  // transport shape is INVALID_ARGUMENT; an unreachable tenant or DB
+  // is UNAVAILABLE (never a denial).
+  rpc ReadCallerIdentity(ReadCallerIdentityRequest) returns (ReadCallerIdentityResponse);
 }
 
 // ---------------------------------------------------------------------------
@@ -265,4 +277,26 @@ message StoreWrappedKeysResponse {
   // Idempotent ack: re-storing the same positions still returns true, so
   // client retries are safe.
   bool stored = 1;
+}
+
+// ---------------------------------------------------------------------------
+// ReadCallerIdentity — TKT-125n: the caller's own users-row id.
+// ---------------------------------------------------------------------------
+//
+// The request is empty on purpose: identity is the credential (the
+// TKT-080 bootstrap credential in `authorization: Bearer` metadata),
+// and tenancy is the credential's binding — never a request field, so
+// a caller cannot name the isolation boundary. The response is exactly
+// one opaque UUID. An unresolvable linkage reads as the generic
+// denial (never a miss code — a bound holder must not probe row
+// existence); malformed transport shape is INVALID_ARGUMENT; infra
+// is UNAVAILABLE.
+
+message ReadCallerIdentityRequest {
+}
+
+message ReadCallerIdentityResponse {
+  // The caller's tenant users-row id (`users.id`, UUID string) inside
+  // the credential-bound tenant — the value the store leg consumes.
+  string user_id = 1;
 }
