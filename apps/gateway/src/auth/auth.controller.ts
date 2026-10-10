@@ -17,6 +17,7 @@ import {
   parseValidateBody,
   parseEnrollBody,
   parseWrappedKeysBody,
+  parseIdentityBody,
   toAuthEnvelope,
   toWrappedKeysResponse,
   type AuthErrorEnvelope,
@@ -299,5 +300,36 @@ export class AuthController {
     }
     const blobs = await this.auth.fetchWrappedKeys(ctx);
     return { ...toWrappedKeysResponse(blobs) };
+  }
+
+  /**
+   * TKT-125n: `POST /api/v1/auth/identity` — return the caller's own
+   * tenant users-row id from Core (`ReadCallerIdentity`) as `{user_id}`.
+   * Thin-proxy: boundary validation only (400 — the body must be
+   * empty), identity is the bearer credential (Core resolves the
+   * tenant from its binding — a denial reads as the generic 401), the
+   * id is forwarded verbatim (never derived/logged), Core down
+   * surfaces as generic 503 `upstream_unavailable`.
+   */
+  @Post('identity')
+  @HttpCode(200)
+  async identity(
+    @Body() body: unknown,
+    @Headers('x-request-id') requestIdHeader?: string,
+    @Headers('authorization') authorization?: string,
+  ): Promise<Record<string, unknown>> {
+    const requestId = requestIdHeader?.trim() || randomUUID();
+    const ctx = authContext(requestId, extractBearerToken(authorization));
+    const parsed = parseIdentityBody(body);
+    if ('failure' in parsed) {
+      this.fail(
+        parsed.failure.code,
+        parsed.failure.message,
+        requestId,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    const out = await this.auth.readCallerIdentity(ctx);
+    return { user_id: out.userId };
   }
 }

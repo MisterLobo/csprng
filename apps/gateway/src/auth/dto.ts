@@ -565,3 +565,46 @@ export function toWrappedKeysResponse(blobs: {
     kek_salt: blobs.kekSalt.toString('base64'),
   };
 }
+
+/**
+ * TKT-125n identity edge DTO: `POST /api/v1/auth/identity`.
+ *
+ * The request carries NO identity fields and NO tenancy — identity is
+ * the bearer credential (forwarded as downstream gRPC metadata; Core
+ * resolves the tenant from its binding). The body is therefore a
+ * boundary placeholder that must be empty: an absent body or any
+ * non-empty value is a 400. The response carries the single opaque
+ * users-row UUID as `user_id` (edge key per the snake_case
+ * convention); the Gateway never derives, unwraps, or interprets it.
+ */
+
+/** `POST /api/v1/auth/identity` request: empty (identity is the bearer). */
+export interface IdentityRequest {
+  kind: 'identity';
+}
+
+/**
+ * Parse `POST /api/v1/auth/identity`. Boundary check only: the body
+ * must be an empty object (Nest always parses one for POST with a JSON
+ * payload). Absent (undefined/null), non-object, array, and non-empty
+ * bodies are all 400 `validation_failed` — identity rides the bearer,
+ * never the body.
+ */
+export function parseIdentityBody(
+  body: unknown,
+): { input: IdentityRequest } | { failure: ValidationFailure } {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    return {
+      failure: { code: 'validation_failed', message: 'request body required' },
+    };
+  }
+  if (Object.keys(body as Record<string, unknown>).length > 0) {
+    return {
+      failure: {
+        code: 'validation_failed',
+        message: 'request body must be empty',
+      },
+    };
+  }
+  return { input: { kind: 'identity' } };
+}

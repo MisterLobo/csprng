@@ -160,6 +160,16 @@ export interface CoreAuthBackend {
     input: { userId: string },
     ctx: BackendCallContext,
   ): Promise<{ token: Buffer; expiresIn: number; subject: string }>;
+  /** TKT-125n: read the caller's own tenant users-row id (Core
+   *  `ReadCallerIdentity`, once). Identity comes from `ctx` bearer
+   *  metadata (the registration bootstrap credential — Core resolves
+   *  the tenant from its binding); the request carries no fields. The
+   *  id is an opaque string the Gateway NEVER derives, unwraps, or
+   *  interprets — forwarded verbatim, never logged. */
+  readCallerIdentity(
+    input: unknown,
+    ctx: BackendCallContext,
+  ): Promise<{ userId: string }>;
 }
 
 /**
@@ -599,6 +609,30 @@ export class CoreAuthGrpcBackend
       };
     } catch (err) {
       throw toBackendError('MintBootstrapCredential', ctx, err);
+    }
+  }
+
+  /**
+   * TKT-125n: Core `ReadCallerIdentity` thin client (opaque-id proxy).
+   *
+   * The request carries no fields — identity rides the bearer metadata
+   * (the registration bootstrap credential; Core resolves the tenant
+   * from its binding). The returned id is NEVER derived, unwrapped, or
+   * interpreted here — forwarded verbatim, never logged.
+   */
+  async readCallerIdentity(
+    _input: unknown,
+    ctx: BackendCallContext,
+  ): Promise<{ userId: string }> {
+    try {
+      const response = await firstValueFrom(
+        this.auth
+          .readCallerIdentity({}, metadataFor(ctx))
+          .pipe(timeout({ each: ctx.deadlineMs })),
+      );
+      return { userId: response.userId };
+    } catch (err) {
+      throw toBackendError('ReadCallerIdentity', ctx, err);
     }
   }
 }

@@ -21,6 +21,7 @@ import {
   type StoreWrappedKeysBlobs,
 } from './backends';
 import { extractBearerToken } from '../tenant-journey/jwt-hook';
+import { parseIdentityBody } from './dto';
 import { AuthModule } from './auth.module';
 
 /**
@@ -88,6 +89,14 @@ const STUB_TOKEN: CoreToken = {
  */
 const MINTED_BOOTSTRAP = Buffer.from('sentinel-bootstrap-credential-1a2b');
 
+/**
+ * TKT-125n fixture: the opaque users-row UUID Core returns for a linked
+ * caller (mocked — no live Core serves `ReadCallerIdentity` in this
+ * suite). An opaque id, never interpreted here; the never-log test
+ * asserts the credential (not this log-safe id) stays out of logs.
+ */
+const IDENTITY_USER_ID = '123e4567-e89b-12d3-a456-426614174099';
+
 interface StubCalls {
   startLogin: Array<{ sub: string; credentialRequest: Buffer }>;
   finishLogin: Array<{ attemptId: Buffer; credentialFinalization: Buffer }>;
@@ -101,6 +110,7 @@ interface StubCalls {
     bearer: string | undefined;
   }>;
   mintBootstrap: Array<{ userId: string }>;
+  identity: Array<{ bearer: string | undefined }>;
 }
 
 function makeStubs(
@@ -207,6 +217,20 @@ function makeStubs(
           subject: input.userId,
         };
       },
+      readCallerIdentity: async (_input, ctx) => {
+        calls.identity.push({ bearer: ctx.bearerToken });
+        maybeFail('readCallerIdentity');
+        // Same mock-Core validation posture as the wrapped-keys legs:
+        // no bearer means Core would deny UNAUTHENTICATED (generic 401
+        // upstream).
+        if (!ctx.bearerToken) {
+          throw new BackendError(
+            status.UNAUTHENTICATED,
+            'ReadCallerIdentity: missing credentials',
+          );
+        }
+        return { userId: IDENTITY_USER_ID };
+      },
     },
   };
 }
@@ -304,6 +328,7 @@ describe('Auth thin-proxy gateway slice', () => {
       fetchKeys: [],
       storeKeys: [],
       mintBootstrap: [],
+      identity: [],
     };
     const stubs = makeStubs(calls);
     const started = await startApp(stubs);
@@ -607,6 +632,7 @@ describe('Auth thin-proxy gateway slice', () => {
         fetchKeys: [],
         storeKeys: [],
         mintBootstrap: [],
+        identity: [],
       };
       const stubs = makeStubs(localCalls, {
         fail: new BackendError(status.UNAVAILABLE, 'FetchWrappedKeys: down'),
@@ -761,6 +787,7 @@ describe('Auth thin-proxy gateway slice', () => {
         fetchKeys: [],
         storeKeys: [],
         mintBootstrap: [],
+        identity: [],
       };
       const stubs = makeStubs(localCalls, {
         fail: new BackendError(status.UNAVAILABLE, 'StoreWrappedKeys: down'),
@@ -859,6 +886,138 @@ describe('Auth thin-proxy gateway slice', () => {
           sub: 'alice@example.com',
           registration_upload: B64('reg-upload'),
         });
+      });
+      for (const line of lines) {
+        for (const sentinel of sentinels) {
+          expect(line).not.toContain(sentinel);
+        }
+      }
+    });
+  });
+
+  describe('TKT-125n identity thin proxy', () => {
+    // The bootstrap credential is the identity input: it rides the
+    // authorization header as downstream metadata and Core resolves the
+    // tenant from its binding — the request body stays empty.
+    const IDENTITY_BEARER = {
+      authorization: 'Bearer bootstrap-for-bound-tenant',
+    };
+
+    it('returns the caller users-row id as exactly {user_id} for a bound caller', async () => {
+      const before = calls.identity.length;
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/identity`,
+        {},
+        IDENTITY_BEARER,
+      );
+      expect(code).toBe(200);
+      // Exactly one field, the opaque users-row UUID, forwarded verbatim
+      // (the gateway derives nothing and echoes nothing else).
+      expect(body).toEqual({ user_id: IDENTITY_USER_ID });
+      // The bearer rode along as downstream metadata (Core's identity input).
+      expect(calls.identity.length).toBe(before + 1);
+      expect(calls.identity[calls.identity.length - 1]?.bearer).toBe(
+        'bootstrap-for-bound-tenant',
+      );
+    });
+
+    it('denies a missing bearer with the generic 401 denial', async () => {
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/identity`,
+        {},
+      );
+      expect(code).toBe(401);
+      expect(body['code']).toBe('invalid_or_expired');
+      expect(typeof body['request_id']).toBe('string');
+    });
+
+    it('treats an absent or null body as 400 validation_failed (DTO boundary)', () => {
+      // The DTO is the boundary contract: an absent (undefined) or null
+      // body is rejected before any backend call. At the HTTP edge
+      // express-5 body-parser shapes a truly body-less POST into `{}`
+      // (the empty-object body the 200 forward legitimately carries), so
+      // the absent shapes are pinned here at the parser they belong to.
+      for (const absent of [undefined, null] as const) {
+        const parsed = parseIdentityBody(absent);
+        expect('failure' in parsed).toBe(true);
+        if ('failure' in parsed) {
+          expect(parsed.failure.code).toBe('validation_failed');
+        }
+      }
+      // A non-object (string) is the same boundary failure.
+      expect('failure' in parseIdentityBody('identity')).toBe(true);
+    });
+
+    it('rejects a non-empty body with 400 validation_failed', async () => {
+      const before = calls.identity.length;
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/identity`,
+        { user_id: IDENTITY_USER_ID },
+        IDENTITY_BEARER,
+      );
+      expect(code).toBe(400);
+      expect(body['code']).toBe('validation_failed');
+      expect(calls.identity.length).toBe(before);
+    });
+
+    it('rejects an array body with 400 validation_failed', async () => {
+      const before = calls.identity.length;
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/identity`,
+        [],
+        IDENTITY_BEARER,
+      );
+      expect(code).toBe(400);
+      expect(body['code']).toBe('validation_failed');
+      expect(calls.identity.length).toBe(before);
+    });
+
+    it('fails 503 upstream_unavailable with no backend wired', async () => {
+      const { status: code, body } = await postJson(
+        `${baseUrl}/api/v1/auth/identity`,
+        {},
+        IDENTITY_BEARER,
+      );
+      expect(code).toBe(503);
+      expect(body['code']).toBe('upstream_unavailable');
+    });
+
+    it('maps a Core outage to the generic 503 upstream_unavailable', async () => {
+      const localCalls: StubCalls = {
+        startLogin: [],
+        finishLogin: [],
+        startRegistration: [],
+        finishRegistration: [],
+        exchange: [],
+        fetchKeys: [],
+        storeKeys: [],
+        mintBootstrap: [],
+        identity: [],
+      };
+      const stubs = makeStubs(localCalls, {
+        fail: new BackendError(status.UNAVAILABLE, 'ReadCallerIdentity: down'),
+        failOn: 'readCallerIdentity',
+      });
+      const { app: failingApp, baseUrl: failingUrl } = await startApp(stubs);
+      try {
+        const { status: code, body } = await postJson(
+          `${failingUrl}/api/v1/auth/identity`,
+          {},
+          IDENTITY_BEARER,
+        );
+        expect(code).toBe(503);
+        expect(body['code']).toBe('upstream_unavailable');
+        expect(localCalls.identity.length).toBe(1);
+      } finally {
+        await failingApp.close();
+      }
+    });
+
+    it('never logs the credential (plaintext nor base64)', async () => {
+      const raw = 'bootstrap-for-bound-tenant';
+      const sentinels = [raw, Buffer.from(raw, 'utf8').toString('base64')];
+      const lines = await captureLogs(async () => {
+        await postJson(`${stubUrl}/api/v1/auth/identity`, {}, IDENTITY_BEARER);
       });
       for (const line of lines) {
         for (const sentinel of sentinels) {
@@ -968,6 +1127,7 @@ describe('Auth thin-proxy gateway slice', () => {
         fetchKeys: [],
         storeKeys: [],
         mintBootstrap: [],
+        identity: [],
       };
       const stubs = makeStubs(localCalls, {
         fail: new BackendError(
@@ -1006,6 +1166,7 @@ describe('Auth thin-proxy gateway slice', () => {
         fetchKeys: [],
         storeKeys: [],
         mintBootstrap: [],
+        identity: [],
       };
       const revokedCalls: StubCalls = {
         startLogin: [],
@@ -1016,6 +1177,7 @@ describe('Auth thin-proxy gateway slice', () => {
         fetchKeys: [],
         storeKeys: [],
         mintBootstrap: [],
+        identity: [],
       };
       const reuseModule = await Test.createTestingModule({
         controllers: [AuthController],

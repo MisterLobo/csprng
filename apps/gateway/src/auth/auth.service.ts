@@ -537,4 +537,45 @@ export class AuthProxyService {
       throw err;
     }
   }
+
+  /**
+   * TKT-125n: read the caller's own tenant users-row id via Core
+   * (`ReadCallerIdentity`, once) and return it verbatim. Thin-proxy
+   * discipline: identity rides the bearer metadata (Core resolves the
+   * tenant from the bootstrap binding), the Gateway derives nothing,
+   * and logs carry request_id/route/outcome/latency only — never the
+   * credential and never the id. Core UNAUTHENTICATED
+   * (missing/invalid/unbound credential, unlinked subject) surfaces as
+   * the generic 401 `invalid_or_expired`; Core down surfaces as generic
+   * 503.
+   */
+  async readCallerIdentity(
+    ctx: AuthForwardContext,
+  ): Promise<{ userId: string }> {
+    const started = Date.now();
+    this.logger.log(`identity.read request_id=${ctx.requestId}`);
+    if (!this.core) {
+      this.unavailable(
+        'identity.read',
+        ctx,
+        'Core Auth backend unreachable (ReadCallerIdentity): gRPC client not wired',
+      );
+    }
+    try {
+      const out = await (this.core as CoreAuthBackend).readCallerIdentity(
+        {},
+        backendContext(ctx),
+      );
+      this.logger.log(
+        `identity.read request_id=${ctx.requestId} outcome=ok ` +
+          `latency_ms=${Date.now() - started}`,
+      );
+      return out;
+    } catch (err) {
+      if (err instanceof BackendError) {
+        this.translate('identity.read', ctx, err, Date.now() - started);
+      }
+      throw err;
+    }
+  }
 }
