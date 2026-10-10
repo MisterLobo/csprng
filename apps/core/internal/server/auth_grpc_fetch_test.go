@@ -217,15 +217,20 @@ func openFetchAdmin(t *testing.T) (*bun.DB, context.Context) {
 	return db, context.Background()
 }
 
-// fetchSeedBundles returns the eight fixture positions: distinct,
+// fetchSeedBundles returns the eleven fixture positions: distinct,
 // non-trivial bytes per position so a swapped-position bug fails loudly.
+// Positions 9-11 (own-data triple) ride the identity-row bundle so both
+// legs prove they are served from the same users row (TKT-125o).
 func fetchSeedBundles() (models.UserFetchBundle, models.ProviderFetchBundle) {
 	return models.UserFetchBundle{
-		Crk:          []byte("fixture-id-blob-01"),
-		CrkNonce:     []byte("fixture-id-nonce-02"),
-		RootKek:      []byte("fixture-root-blob-03"),
-		RootKekNonce: []byte("fixture-root-nonce-04"),
-		RootKekSalt:  []byte("fixture-root-salt-05"),
+		Crk:             []byte("fixture-id-blob-01"),
+		CrkNonce:        []byte("fixture-id-nonce-02"),
+		RootKek:         []byte("fixture-root-blob-03"),
+		RootKekNonce:    []byte("fixture-root-nonce-04"),
+		RootKekSalt:     []byte("fixture-root-salt-05"),
+		OwnDataKey:      []byte("fixture-own-blob-09"),
+		OwnDataKeyNonce: []byte("fixture-own-nonce-10"),
+		OwnDataKEKSalt:  []byte("fixture-own-salt-11"),
 	}, models.ProviderFetchBundle{
 		Priv:      []byte("fixture-pv-blob-06"),
 		PrivNonce: []byte("fixture-pv-nonce-07"),
@@ -289,8 +294,11 @@ func TestFetchWrappedKeysLiveVenue(t *testing.T) {
 		require.Equal(t, schema, gotSchema, "opener must receive the directory row's schema")
 		return models.NewSchemaScopedDB(fetchVenueDSN, gotSchema)
 	}
+	// Party is read from the forwarded roles[] claim (TKT-125o ruling
+	// (iii)), never from a request field: a provider-side grant selects
+	// the provider leg, so this provider-leg proof carries one.
 	token := mintFetchJWT(t, svc, userID.String(), tenant.String(),
-		[]string{string(authz.RoleOrgAdmin)})
+		[]string{string(authz.RoleProvider)})
 
 	resp, err := srv.FetchWrappedKeys(fetchCtx(token), &authv1.FetchWrappedKeysRequest{
 		UserId: userID.String(), ProviderId: providerID.String(),
@@ -304,6 +312,10 @@ func TestFetchWrappedKeysLiveVenue(t *testing.T) {
 	require.Equal(t, provBlobs.Priv, resp.GetWrappedPrivkey())
 	require.Equal(t, provBlobs.PrivNonce, resp.GetWrappedPrivkeyNonce())
 	require.Equal(t, provBlobs.Salt, resp.GetKekSalt())
+	// Positions 9-11 ride the same users row on the provider leg too.
+	require.Equal(t, userBlobs.OwnDataKey, resp.GetWrappedOwnDataKey())
+	require.Equal(t, userBlobs.OwnDataKeyNonce, resp.GetWrappedOwnDataKeyNonce())
+	require.Equal(t, userBlobs.OwnDataKEKSalt, resp.GetOwnDataKekSalt())
 
 	// Unknown user row: the single generic miss.
 	_, err = srv.FetchWrappedKeys(fetchCtx(token), &authv1.FetchWrappedKeysRequest{

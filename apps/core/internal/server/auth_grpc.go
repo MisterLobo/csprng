@@ -333,10 +333,11 @@ func (a *AuthGRPCServer) RevokeToken(_ context.Context, req *authv1.RevokeTokenR
 var fetchWrappedKeysMiss = status.Error(codes.NotFound, "not found")
 
 // FetchWrappedKeys serves the caller's tenant-scoped opaque bundles for
-// the login flow: five positions from the named identity row and three
-// from the named provider row, returned exactly as stored.
+// the login flow: positions 1-5 and 9-11 from the caller's identity row
+// on every call, and positions 6-8 from a `providers` row on the
+// provider leg only, returned exactly as stored.
 //
-// The call is authenticated by the Core JWT in `authorization: Bearer`
+// The call is authenticated by the Core JWT in `authorization: ***
 // metadata, validated exactly like RevokeToken: denylist before crypto,
 // signature/shape via authz.ValidateClaims, then the Core issuer
 // allowlist. The tenant comes from the JWT claims alone — the request
@@ -346,11 +347,34 @@ var fetchWrappedKeysMiss = status.Error(codes.NotFound, "not found")
 // maps to the generic denial: no tenant-existence oracle). An operator
 // subject (no tenant in claims) is denied the same way.
 //
-// Row selection inside the tenant is by explicit ids; malformed ids are
-// INVALID_ARGUMENT (transport shape, not a verdict). Every position is
-// opaque bytes — the method copies stored bytes into the response and
-// performs no other operation on them. Logs carry fingerprints + sub
-// only (never raw tokens, never position bytes).
+// PARTY DETERMINATION (TKT-125o, ruling (iii)): the caller's leg comes
+// from the forwarded JWT `roles[]` claim, never from a request field.
+// A provider-side grant (`c.provider` / `c.independent`) selects the
+// provider leg and WINS for a caller holding both; every other caller
+// takes the consumer leg, which never reads `providers` and never
+// receives provider-position bytes. One response message, one leg per
+// call.
+//
+// ROW RESOLUTION (ruling (ii)): `user_id` names the identity row; a
+// malformed id is INVALID_ARGUMENT (transport shape, not a verdict)
+// and an unknown row is the generic miss. `provider_id` is OPTIONAL and
+// provider-leg-only: an explicit well-formed id resolves that row
+// exactly as before, while an ABSENT id resolves only when the tenant
+// holds exactly one `providers` row — zero or many is the generic miss,
+// never the first row and never an error. A malformed non-empty
+// provider_id is INVALID_ARGUMENT before any I/O on either leg.
+//
+// COMPLETENESS (ruling (i)): positions 1-5 gate as before (an enrolled
+// row whose wrap is not yet sealed is indistinguishable from no row).
+// Positions 6-8 gate on the provider leg, where that row is read.
+// Positions 9-11 (own-data key, nonce, salt) sit OUTSIDE the gate:
+// NULL there legitimately means "enrolled, own-data key not yet
+// wrapped", so such a caller is served positions 1-5 with empty 9-11
+// rather than the generic miss.
+//
+// Every position is opaque bytes — the method copies stored bytes into
+// the response and performs no other operation on them. Logs carry
+// fingerprints + sub only (never raw tokens, never position bytes).
 func (a *AuthGRPCServer) FetchWrappedKeys(ctx context.Context, req *authv1.FetchWrappedKeysRequest) (*authv1.FetchWrappedKeysResponse, error) {
 	if a == nil || a.Svc == nil {
 		return nil, status.Error(codes.Unavailable, "internal error")
@@ -407,9 +431,27 @@ func (a *AuthGRPCServer) FetchWrappedKeys(ctx context.Context, req *authv1.Fetch
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, "invalid request")
 	}
-	providerID, err := uuid.Parse(strings.TrimSpace(req.GetProviderId()))
-	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	// provider_id is optional and provider-leg-only: an empty field is
+	// the absent case the exactly-one rule below resolves; a malformed
+	// non-empty field is transport shape, decided here before any I/O.
+	var providerID uuid.UUID
+	providerIDSet := false
+	if rawProviderID := strings.TrimSpace(req.GetProviderId()); rawProviderID != "" {
+		providerID, err = uuid.Parse(rawProviderID)
+		if err != nil {
+			return nil, status.Error(codes.InvalidArgument, "invalid request")
+		}
+		providerIDSet = true
+	}
+	// Party from the forwarded roles[] claim: a provider-side grant
+	// wins for a multi-role caller; consumer-only (and any role set
+	// without a provider-side grant) takes the consumer leg.
+	providerLeg := false
+	for _, role := range claims.Roles {
+		if parsed, perr := authz.ParseRole(role); perr == nil && parsed.IsProviderSide() {
+			providerLeg = true
+			break
+		}
 	}
 	tdb, err := a.TenantDBOpener(res.SchemaName)
 	if err != nil || tdb == nil {
@@ -422,28 +464,53 @@ func (a *AuthGRPCServer) FetchWrappedKeys(ctx context.Context, req *authv1.Fetch
 	if err := tdb.NewSelect().Model(&user).Where("id = ?", userID).Scan(ctx); err != nil {
 		return nil, fetchWrappedKeysMiss
 	}
-	var provider models.Provider
-	if err := tdb.NewSelect().Model(&provider).Where("id = ?", providerID).Scan(ctx); err != nil {
-		return nil, fetchWrappedKeysMiss
-	}
-	ub, pb := user.FetchBundle(), provider.FetchBundle()
+	ub := user.FetchBundle()
 	if len(ub.Crk) == 0 || len(ub.CrkNonce) == 0 || len(ub.RootKek) == 0 ||
-		len(ub.RootKekNonce) == 0 || len(ub.RootKekSalt) == 0 ||
-		len(pb.Priv) == 0 || len(pb.PrivNonce) == 0 || len(pb.Salt) == 0 {
+		len(ub.RootKekNonce) == 0 || len(ub.RootKekSalt) == 0 {
 		return nil, fetchWrappedKeysMiss
 	}
+	var pb models.ProviderFetchBundle
+	if providerLeg {
+		var provider models.Provider
+		if providerIDSet {
+			// Explicit well-formed id resolves that row exactly as
+			// before; an unknown id is the generic miss.
+			if err := tdb.NewSelect().Model(&provider).Where("id = ?", providerID).Scan(ctx); err != nil {
+				return nil, fetchWrappedKeysMiss
+			}
+		} else {
+			// Absent id: exactly one `providers` row in the tenant, or
+			// the generic miss — never the first row, never an error.
+			count, cerr := tdb.NewSelect().Model((*models.Provider)(nil)).Count(ctx)
+			if cerr != nil || count != 1 {
+				return nil, fetchWrappedKeysMiss
+			}
+			if err := tdb.NewSelect().Model(&provider).Limit(1).Scan(ctx); err != nil {
+				return nil, fetchWrappedKeysMiss
+			}
+		}
+		pb = provider.FetchBundle()
+		if len(pb.Priv) == 0 || len(pb.PrivNonce) == 0 || len(pb.Salt) == 0 {
+			return nil, fetchWrappedKeysMiss
+		}
+	}
+	// Positions 9-11 are served OUTSIDE the gate above: empty own-data
+	// positions mean "enrolled, not yet wrapped", not "no bundle".
 	authLogInfo("auth grpc fetch: served",
 		zap.String("sub", claims.Subject),
 		zap.String("fingerprint", authz.TokenFingerprint(raw)))
 	return &authv1.FetchWrappedKeysResponse{
-		WrappedCrk:          ub.Crk,
-		WrappedCrkNonce:     ub.CrkNonce,
-		WrappedRootKek:      ub.RootKek,
-		WrappedRootKekNonce: ub.RootKekNonce,
-		RootKekWrapSalt:     ub.RootKekSalt,
-		WrappedPrivkey:      pb.Priv,
-		WrappedPrivkeyNonce: pb.PrivNonce,
-		KekSalt:             pb.Salt,
+		WrappedCrk:             ub.Crk,
+		WrappedCrkNonce:        ub.CrkNonce,
+		WrappedRootKek:         ub.RootKek,
+		WrappedRootKekNonce:    ub.RootKekNonce,
+		RootKekWrapSalt:        ub.RootKekSalt,
+		WrappedPrivkey:         pb.Priv,
+		WrappedPrivkeyNonce:    pb.PrivNonce,
+		KekSalt:                pb.Salt,
+		WrappedOwnDataKey:      ub.OwnDataKey,
+		WrappedOwnDataKeyNonce: ub.OwnDataKeyNonce,
+		OwnDataKekSalt:         ub.OwnDataKEKSalt,
 	}, nil
 }
 
