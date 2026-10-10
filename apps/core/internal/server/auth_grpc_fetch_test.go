@@ -317,10 +317,17 @@ func TestFetchWrappedKeysLiveVenue(t *testing.T) {
 	require.Equal(t, userBlobs.OwnDataKeyNonce, resp.GetWrappedOwnDataKeyNonce())
 	require.Equal(t, userBlobs.OwnDataKEKSalt, resp.GetOwnDataKekSalt())
 
-	// Unknown user row: the single generic miss.
-	_, err = srv.FetchWrappedKeys(fetchCtx(token), &authv1.FetchWrappedKeysRequest{
-		UserId: uuid.NewString(), ProviderId: providerID.String(),
-	})
+	// Unknown user row: the single generic miss. The bearer's sub IS
+	// the unknown id (TKT-125o identity binding denies a foreign id
+	// before the read), so the miss is the row read's verdict.
+	unknownUserID := uuid.NewString()
+	_, err = srv.FetchWrappedKeys(
+		fetchCtx(mintFetchJWT(t, svc, unknownUserID, tenant.String(),
+			[]string{string(authz.RoleProvider)})),
+		&authv1.FetchWrappedKeysRequest{
+			UserId: unknownUserID, ProviderId: providerID.String(),
+		},
+	)
 	code, msg := fetchErr(t, err)
 	require.Equal(t, codes.NotFound, code)
 	require.Equal(t, "not found", msg)
@@ -334,14 +341,20 @@ func TestFetchWrappedKeysLiveVenue(t *testing.T) {
 	require.Equal(t, "not found", msg)
 
 	// Enrolled-but-unwrapped row (all positions empty): the same miss,
-	// so "no row" and "no positions yet" are indistinguishable.
+	// so "no row" and "no positions yet" are indistinguishable. The
+	// bearer's sub IS that row's id (identity binding), as the gateway
+	// transcribes it.
 	emptyUserID := uuid.New()
 	emptyUser := models.TenantUser{ID: emptyUserID, DisplayName: "empty fixture"}
 	_, err = tenantDB.NewInsert().Model(&emptyUser).Exec(ctx)
 	require.NoError(t, err)
-	_, err = srv.FetchWrappedKeys(fetchCtx(token), &authv1.FetchWrappedKeysRequest{
-		UserId: emptyUserID.String(), ProviderId: providerID.String(),
-	})
+	_, err = srv.FetchWrappedKeys(
+		fetchCtx(mintFetchJWT(t, svc, emptyUserID.String(), tenant.String(),
+			[]string{string(authz.RoleProvider)})),
+		&authv1.FetchWrappedKeysRequest{
+			UserId: emptyUserID.String(), ProviderId: providerID.String(),
+		},
+	)
 	code, msg = fetchErr(t, err)
 	require.Equal(t, codes.NotFound, code)
 	require.Equal(t, "not found", msg)

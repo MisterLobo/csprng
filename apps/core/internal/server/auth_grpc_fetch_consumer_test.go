@@ -129,10 +129,13 @@ func TestFetchWrappedKeysConsumerLegServesOwnDataKey(t *testing.T) {
 	require.Empty(t, resp.GetKekSalt())
 
 	// Outside the gate: own-data NULL still serves 1-5 with empty 9-11,
-	// NOT the generic miss.
-	resp, err = srv.FetchWrappedKeys(fetchCtx(token), &authv1.FetchWrappedKeysRequest{
-		UserId: unwrappedID.String(),
-	})
+	// NOT the generic miss. The bearer's sub is the row being read
+	// (TKT-125o identity binding), exactly as the gateway transcribes it.
+	resp, err = srv.FetchWrappedKeys(
+		fetchCtx(mintFetchJWT(t, srv.Svc, unwrappedID.String(), tenant.String(),
+			[]string{string(authz.RoleConsumer)})),
+		&authv1.FetchWrappedKeysRequest{UserId: unwrappedID.String()},
+	)
 	require.NoError(t, err, "an unwrapped own-data key is not a miss")
 	require.Equal(t, userBlobs.Crk, resp.GetWrappedCrk())
 	require.Equal(t, userBlobs.RootKekSalt, resp.GetRootKekWrapSalt())
@@ -141,10 +144,16 @@ func TestFetchWrappedKeysConsumerLegServesOwnDataKey(t *testing.T) {
 	require.Empty(t, resp.GetOwnDataKekSalt())
 
 	// No-oracle posture holds on the consumer leg: an unknown users row
-	// is still the single generic miss.
-	_, err = srv.FetchWrappedKeys(fetchCtx(token), &authv1.FetchWrappedKeysRequest{
-		UserId: uuid.NewString(),
-	})
+	// is still the single generic miss. The unknown row is named by a
+	// bearer whose sub IS that id (the identity binding only rejects a
+	// foreign id before the read), so the miss is the row read's own
+	// verdict, not the binding's denial.
+	unknownID := uuid.NewString()
+	_, err = srv.FetchWrappedKeys(
+		fetchCtx(mintFetchJWT(t, srv.Svc, unknownID, tenant.String(),
+			[]string{string(authz.RoleConsumer)})),
+		&authv1.FetchWrappedKeysRequest{UserId: unknownID},
+	)
 	code, msg := fetchErr(t, err)
 	require.Equal(t, codes.NotFound, code)
 	require.Equal(t, "not found", msg)
@@ -158,7 +167,11 @@ func TestFetchWrappedKeysConsumerLegServesOwnDataKey(t *testing.T) {
 func TestFetchWrappedKeysConsumerLegMalformedProviderID(t *testing.T) {
 	svc, _ := testAuthService()
 	tenant := uuid.New()
-	token := mintFetchJWT(t, svc, uuid.NewString(), tenant.String(),
+	// The bearer's sub IS the requested user_id (TKT-125o identity
+	// binding): a foreign id would now deny before the provider_id
+	// shape check, and this test is about the shape check.
+	userID := uuid.NewString()
+	token := mintFetchJWT(t, svc, userID, tenant.String(),
 		[]string{string(authz.RoleConsumer)})
 	srv := grpcTestServer(svc)
 	srv.Tenants = seedFetchDirectory("shaped-tenant", tenant)
@@ -166,7 +179,7 @@ func TestFetchWrappedKeysConsumerLegMalformedProviderID(t *testing.T) {
 		return models.NewSchemaScopedDB("postgres://invalid:***@127.0.0.1:1/invalid?sslmode=disable", schema)
 	}
 	_, err := srv.FetchWrappedKeys(fetchCtx(token), &authv1.FetchWrappedKeysRequest{
-		UserId: uuid.NewString(), ProviderId: "not-a-uuid",
+		UserId: userID, ProviderId: "not-a-uuid",
 	})
 	code, _ := fetchErr(t, err)
 	require.Equal(t, codes.InvalidArgument, code)
@@ -319,4 +332,97 @@ func TestFetchWrappedKeysProviderLegRowResolution(t *testing.T) {
 		require.Equal(t, codes.NotFound, code)
 		require.Equal(t, "not found", msg)
 	})
+}
+
+// TestFetchWrappedKeysSubjectMismatchIsDenied proves the fetch leg binds
+// the request's `user_id` to the validated token subject exactly like
+// the store leg (TKT-125k, auth_grpc.go post-login Core-JWT branch):
+// the subject is the tenant users-row id stamped at mint, so naming a
+// DIFFERENT well-formed id authorizes no read. A mismatch reads as the
+// surface's single generic denial (UNAUTHENTICATED "invalid or expired
+// token") — never the NotFound miss, never the other user's bundle —
+// decided before the tenant handle opens, so no row read and no
+// provider read is spent. RED against the unfixed handler: the call
+// below returned the victim's own bundle (or a provider-row read) with
+// exit code OK, i.e. the cross-user key-bundle read.
+func TestFetchWrappedKeysSubjectMismatchIsDenied(t *testing.T) {
+	ctx := context.Background()
+	pingFetchVenue(t, ctx)
+	admin, _ := openFetchAdmin(t)
+
+	slug := fetchScratchSlug(t)
+	schema := "tenant_" + slug
+	t.Cleanup(func() {
+		_, _ = admin.ExecContext(ctx, `DROP SCHEMA IF EXISTS "`+schema+`" CASCADE`)
+	})
+	_, err := admin.ExecContext(ctx, `CREATE SCHEMA "`+schema+`"`)
+	require.NoError(t, err)
+	quoted := `"` + schema + `"`
+	_, err = admin.NewCreateTable().Model((*models.TenantUser)(nil)).
+		ModelTableExpr(quoted + `."users"`).IfNotExists().Exec(ctx)
+	require.NoError(t, err, "users table renders from the live models")
+
+	tenantDB, err := models.NewSchemaScopedDB(fetchVenueDSN, schema)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tenantDB.Close() })
+
+	// Two fully sealed identity rows: the caller's own row (the happy
+	// path) and a victim row the cross-user request names.
+	userBlobs, _ := fetchSeedBundles()
+	callerID := uuid.New()
+	caller := models.TenantUser{ID: callerID, DisplayName: "caller fixture"}
+	caller.SetFetchBundle(userBlobs)
+	_, err = tenantDB.NewInsert().Model(&caller).Exec(ctx)
+	require.NoError(t, err)
+
+	victimID := uuid.New()
+	victim := models.TenantUser{ID: victimID, DisplayName: "victim fixture"}
+	victim.SetFetchBundle(userBlobs)
+	_, err = tenantDB.NewInsert().Model(&victim).Exec(ctx)
+	require.NoError(t, err)
+
+	// The opener counts handle opens: a denial decided before any I/O
+	// leaves the count untouched, proving no row read and no provider
+	// read was spent.
+	calls := 0
+	srv, tenant := fetchWireServer(t, ctx, slug, &calls)
+
+	consumerToken := mintFetchJWT(t, srv.Svc, callerID.String(), tenant.String(),
+		[]string{string(authz.RoleConsumer)})
+	providerToken := mintFetchJWT(t, srv.Svc, callerID.String(), tenant.String(),
+		[]string{string(authz.RoleProvider)})
+
+	t.Run("consumer bearer naming another user's id gets the generic denial", func(t *testing.T) {
+		before := calls
+		_, err := srv.FetchWrappedKeys(fetchCtx(consumerToken),
+			&authv1.FetchWrappedKeysRequest{UserId: victimID.String()})
+		code, msg := fetchErr(t, err)
+		require.Equal(t, codes.Unauthenticated, code,
+			"a subject mismatch reads exactly like an invalid token")
+		require.Equal(t, "invalid or expired token", msg)
+		require.Equal(t, before, calls,
+			"the denial precedes the tenant handle open — no row read")
+	})
+
+	t.Run("provider bearer naming another user's id gets the same denial with no provider read", func(t *testing.T) {
+		before := calls
+		_, err := srv.FetchWrappedKeys(fetchCtx(providerToken),
+			&authv1.FetchWrappedKeysRequest{
+				UserId: victimID.String(), ProviderId: victimID.String(),
+			})
+		code, msg := fetchErr(t, err)
+		require.Equal(t, codes.Unauthenticated, code,
+			"a subject mismatch reads exactly like an invalid token")
+		require.Equal(t, "invalid or expired token", msg)
+		require.Equal(t, before, calls,
+			"the denial precedes the tenant handle open — no provider read")
+	})
+
+	// The happy path is untouched: the subject matching the request
+	// user_id still serves the caller's own bundle.
+	resp, err := srv.FetchWrappedKeys(fetchCtx(consumerToken),
+		&authv1.FetchWrappedKeysRequest{UserId: callerID.String()})
+	require.NoError(t, err, "a subject match still serves the caller's own bundle")
+	require.Equal(t, userBlobs.Crk, resp.GetWrappedCrk())
+	require.Equal(t, userBlobs.OwnDataKey, resp.GetWrappedOwnDataKey())
 }

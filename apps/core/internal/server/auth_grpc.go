@@ -372,6 +372,22 @@ var fetchWrappedKeysMiss = status.Error(codes.NotFound, "not found")
 // wrapped", so such a caller is served positions 1-5 with empty 9-11
 // rather than the generic miss.
 //
+// IDENTITY BINDING (TKT-125o repair): the request's `user_id` must
+// EQUAL the token subject — the tenant users-row id stamped at mint —
+// mirroring the store leg's post-login Core-JWT check (the sibling in
+// this same file: "a mismatch reads as the generic denial with no
+// write"). A well-formed id that is not the subject is the cross-user
+// key-bundle read this check exists to kill: any authenticated caller
+// in the tenant could otherwise name another user's row and receive
+// their wrapped CRK / rootKEK / own-data bundle. The check is decided
+// BEFORE the tenant handle opens, so a mismatch spends no row read and
+// no provider read, and it reads as the surface's single generic
+// denial (grpcAuthDenied) — never the NotFound miss — so a mismatch is
+// indistinguishable from an invalid token (no enumeration by cause,
+// the no-oracle posture at proto/csprng/auth/v1/auth.proto:220-223).
+// A malformed id stays INVALID_ARGUMENT (transport shape, not a
+// verdict), decided first exactly as before.
+//
 // Every position is opaque bytes — the method copies stored bytes into
 // the response and performs no other operation on them. Logs carry
 // fingerprints + sub only (never raw tokens, never position bytes).
@@ -430,6 +446,18 @@ func (a *AuthGRPCServer) FetchWrappedKeys(ctx context.Context, req *authv1.Fetch
 	userID, err := uuid.Parse(strings.TrimSpace(req.GetUserId()))
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	}
+	// The row id is verified, not trusted: it must BE the token
+	// subject, which is the tenant users-row id stamped at mint —
+	// the store leg's identical binding (see its comment block).
+	// A well-formed id that is not the subject authorizes no read:
+	// the generic denial, decided here before the tenant handle
+	// opens, so no row read and no provider read is spent and the
+	// mismatch reads exactly like an invalid token.
+	if userID.String() != strings.TrimSpace(claims.Subject) {
+		authLogWarn("auth grpc fetch: subject mismatch",
+			zap.String("fingerprint", authz.TokenFingerprint(raw)))
+		return nil, grpcAuthDenied
 	}
 	// provider_id is optional and provider-leg-only: an empty field is
 	// the absent case the exactly-one rule below resolves; a malformed
