@@ -21,7 +21,7 @@ The contradictions this lane closes are evidenced in the parent's Background and
 ## Scope
 
 - In scope:
-  - Reconcile `docs/design/onboarding/signup-fields.md:70` to the ruled homes (party rows hold the name; anchor dual-write removed).
+  - Reconcile `docs/architecture/signup-fields.md:70` to the ruled homes (party rows hold the name; anchor dual-write removed).
   - Reconcile `docs/architecture/b2-tenant-analytics.md:70-76` metrics premises to a written table (metrics are structurally zero while unwritten).
   - Reconcile `docs/architecture/table-schemas.md`, `docs/architecture/rbac-rls.md:201`, `docs/architecture/schema-erd.md` to the linkage column + the `DROP`.
   - Record the `TKT-127:230-231` supersession row (append-only, in TKT-127's decision log, owning lane concurs) replacing the anchor hop with the tenant-local chain.
@@ -47,10 +47,11 @@ None. No live infra: this lane reads docs and tickets and produces prose correct
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-10-03 | Opened as prose-only reconciliation child that starts after the build lanes land | Docs must describe what exists: reconciling before TKT-208b/c land would document an unbuilt shape and repeat the signup-fields failure mode; one lane keeps the guest-edit surface narrow with owning-lane concurrence per file | Reconciling in parallel with the build (rejected: prose would outrun the schema it describes); splitting per-doc children (rejected: one close bar — all listed docs agree — split would trade one checklist for five ticket overheads) |
+| 2026-10-11 | **CORRECTION (promotion-HOLD finding): `docs/design/onboarding/signup-fields.md` — the path AC1's pass bar and Scope cite — DOES NOT EXIST.** `docs/design/onboarding/` holds only wireframes; verified against the live tree 2026-10-11. The file is `docs/architecture/signup-fields.md` (tracked, on disk); its `:70` carries the dual-home claim the ruling supersedes — `tenant_{tid}.consumers.display_name NOT NULL` + `public.users.display_name`. AC1's pass bar and Scope are amended to the real path. | A pass bar whose `rg` targets a nonexistent path cannot pass — it fails closed for the wrong reason (path not found, not dual-home removed), so an agent would read the failure as a missing file hunt instead of the reconciliation state. The correction keeps the reconciliation substance unchanged: the same `:70` row, the same ruled homes, the same owning-lane concurrence — only the path was wrong. | Keeping the `docs/design/onboarding/` path (rejected: the directory contains wireframes only; the citation would stay dead). Citing both paths (rejected: one is a phantom; citing it invites a future lane to "fix" a file that does not exist). |
 
 ## Acceptance criteria
 
-- [ ] `signup-fields.md:70` states the ruled homes — pass bar: `rg -n "display_name" docs/design/onboarding/signup-fields.md` shows party-row homes only, zero anchor dual-write lines
+- [ ] `signup-fields.md:70` states the ruled homes — pass bar: `rg -n "display_name" docs/architecture/signup-fields.md` shows party-row homes only, zero anchor dual-write lines
 - [ ] `b2-tenant-analytics.md:70-76` no longer premises metrics on an unwritten table without saying so — pass bar: `rg -n "consumers_total|consumers_new" docs/architecture/b2-tenant-analytics.md` shows the corrected premises with the writer cited
 - [ ] `table-schemas.md`, `rbac-rls.md:201`, `schema-erd.md` name the linkage and the `DROP` — pass bar: `rg -n "user_id" docs/architecture/table-schemas.md docs/architecture/schema-erd.md` prints the linkage lines and `rg -n "display_name" docs/architecture/rbac-rls.md` shows no surviving tenant-identity home claim
 - [ ] TKT-127 carries the append-only supersession row for `:230-231` — pass bar: `rg -n "208" docs/tickets/TKT-127-pii-at-rest-restructure.md` prints the dated superseding row with owning-lane concurrence, and no pre-existing TKT-127 row is reworded or reordered
