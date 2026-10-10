@@ -494,11 +494,21 @@ func loadSignalAssertionKey(client signalAssertionKeySource) ([]byte, error) {
 //
 // TenantDBOpener is the tenant-schema handle seam the fetch/store
 // legs (auth_grpc.go) resolve via the channel — without it both fail
-// closed UNAVAILABLE ("no tenant opener wired"). It mirrors the
-// semantic-retrieval wiring: models.NewTenantDB derives the schema
-// from the tenant id itself. A nil opener leaves every channel-less
-// flow untouched and fails a channeled one closed. cfg supplies the
-// configured DSN and may be nil for a channel-less caller.
+// closed UNAVAILABLE ("no tenant opener wired").
+//
+// The opener receives a SCHEMA NAME, not a tenant id: all three auth
+// call sites — fetch (auth_grpc.go:415), store (auth_grpc.go:633) and
+// identity (auth_grpc.go:754) — pass the tenant directory row's
+// res.SchemaName, which is `tenant_<slug>`. models.NewTenantDB would
+// re-derive that through SchemaName→ValidateTenantID, whose charset
+// rejects the underscore, so every production leg would fail closed
+// ("tenant handle failed") even with the opener wired. The
+// semantic-retrieval wiring passes an already-validated tenant id, so
+// it is a DIFFERENT contract and keeps NewTenantDB.
+//
+// A nil opener leaves every channel-less flow untouched and fails a
+// channeled one closed. cfg supplies the configured DSN and may be nil
+// for a channel-less caller.
 func newAuthGRPCServer(cfg *config.Config, authSvc *AuthService, tenantDir authz.TenantDirectory) *AuthGRPCServer {
 	dsn := ""
 	if cfg != nil {
@@ -508,8 +518,10 @@ func newAuthGRPCServer(cfg *config.Config, authSvc *AuthService, tenantDir authz
 		Svc:            authSvc,
 		Tenants:        tenantDir,
 		DefaultAppSlug: enrollmentDefaultSlug(),
-		TenantDBOpener: func(tenantID string) (*bun.DB, error) {
-			return models.NewTenantDB(dsn, tenantID)
+		// schema = tenant directory row's res.SchemaName
+		// (tenant_<slug>), NOT a tenant id — see the doc above.
+		TenantDBOpener: func(schema string) (*bun.DB, error) {
+			return models.NewSchemaScopedDB(dsn, schema)
 		},
 	}
 }
