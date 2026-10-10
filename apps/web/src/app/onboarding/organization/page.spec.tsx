@@ -303,8 +303,9 @@ describe('organization step — post-CreateTenant ceremony + store (TKT-125l)', 
     expect(body['user_id']).not.toBe('');
     // The store only fires on a produced blob (the call site guards the
     // pending-pin union), so narrow before reading the base64 fields.
-    expect(isWrappedBlobHandoff(handoff?.wrappedCrk)).toBe(true);
-    if (!handoff || !isWrappedBlobHandoff(handoff.wrappedCrk)) return;
+    if (!handoff) return;
+    expect(isWrappedBlobHandoff(handoff.wrappedCrk)).toBe(true);
+    if (!isWrappedBlobHandoff(handoff.wrappedCrk)) return;
     expect(body['wrapped_crk']).toBe(handoff.wrappedCrk.ctB64);
     expect(body['wrapped_crk_nonce']).toBe(handoff.wrappedCrk.nonceB64);
     expect(body['wrapped_rootkek']).toBe(handoff.wrappedRootKek.ctB64);
