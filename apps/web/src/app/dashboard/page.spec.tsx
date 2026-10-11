@@ -31,9 +31,10 @@
  * apps/web/src/lib/crk/` returns nothing) is the ticket's own grep, run
  * outside jest — this suite asserts the in-memory handoff instead.
  */
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 
 import DashboardPage from './page';
+import AuthLoginPage from '../auth/login/page';
 import {
   __resetStagedCrkHandoffForTests,
   __resetStagedEnrollmentExportKeyForTests,
@@ -49,6 +50,32 @@ import {
 import { bytesToBase64 } from '@/lib/crk/ceremony';
 import { runPostJoinCeremonyAndStore } from '@/lib/auth/post-join-ceremony';
 import { setCachedToken } from '@/lib/token-store';
+
+// ---------------------------------------------------------------------------
+// OPAQUE client mock (TKT-261) — the login page must run its REAL
+// post-`authLoginFinish` staging path, so `finishOpaqueLogin` returns a
+// deterministic export key: the SAME bytes `stageRegistrationExportKey()`
+// stages at register, making the login re-stage a same-bytes rebind of
+// `sub` only. The factory is self-contained (hoisting-safe — a jest.mock
+// factory runs at import time and cannot reference module consts that
+// initialise after the imports).
+// ---------------------------------------------------------------------------
+
+jest.mock('@/lib/opaque-client', () => {
+  const bytes = new Uint8Array(64);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = (i * 7 + 3) & 0xff;
+  return {
+    initOpaque: jest.fn().mockResolvedValue(undefined),
+    startOpaqueLogin: jest.fn().mockReturnValue({
+      clientLoginState: 'client-login-state',
+      startLoginRequest: 'start-login-request',
+    }),
+    finishOpaqueLogin: jest.fn().mockReturnValue({
+      finishLoginRequest: 'finish-login-request',
+      exportKey: Buffer.from(bytes).toString('base64'),
+    }),
+  };
+});
 
 // ---------------------------------------------------------------------------
 // Router mock — a router does not exist outside the App Router.
@@ -210,6 +237,30 @@ const mockFetch = jest.fn(
         roles: ['member'],
       });
     }
+    if (url.includes('/api/v1/auth/login')) {
+      // The login legs (start + finish) share the route; the body
+      // discriminates. Finish mints the Core JWT — the subject is the
+      // login-minted UUID the re-stage binds (TKT-261).
+      const body = captured(url, init).body;
+      if (body['attempt_id'] !== undefined) {
+        return jsonResponse(200, {
+          token: LOGIN_JWT,
+          token_type: 'Bearer',
+          expires_in: 3600,
+          subject: MOCK_LOGIN_SUBJECT,
+          tenant_id: MOCK_TENANT_ID,
+          roles: ['member'],
+        });
+      }
+      return jsonResponse(200, {
+        attempt_id: 'attempt-1',
+        credential_response: 'credential-response',
+      });
+    }
+    if (url.includes('/api/auth/session')) {
+      // establishServerSession (login) / session rehydration (dashboard).
+      return jsonResponse(200, { ok: true });
+    }
     if (url.includes('/auth/wrapped-keys')) {
       const kind = captured(url, init).body['kind'];
       if (kind === 'store') {
@@ -271,6 +322,38 @@ function stageRegistrationExportKey(): Uint8Array {
   return exportKey;
 }
 
+/**
+ * TKT-261 (AC1/AC2): drive the REAL login page through its
+ * post-`authLoginFinish` staging path — the email-bound export key staged
+ * as register does is re-staged with the login-minted UUID subject
+ * (`login/page.tsx:138`), the production order being register → login →
+ * dashboard. This is the only bar that catches removal of that re-stage:
+ * deleting `login/page.tsx:138` leaves the email-bound staging in place and
+ * the inverted AC1 assertion fails red.
+ *
+ * Harness cost, acknowledged: this suite previously imported nothing from
+ * `auth/login/page` and no login-page spec exists under `src/app`, so the
+ * opaque-client / authApi / router mocks above stand up the harness here.
+ */
+async function driveLoginThroughRealPage(): Promise<void> {
+  render(<AuthLoginPage />);
+  // The mocked OPAQUE module resolves `initOpaque` → the form unlocks.
+  await waitFor(() => {
+    const button = screen.getByRole('button', { name: /Sign In/ });
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+  });
+  fireEvent.change(screen.getByLabelText('Email'), {
+    target: { value: ENROLL_SUB },
+  });
+  fireEvent.change(screen.getByLabelText('Password'), {
+    target: { value: 'correct-horse-battery' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: /Sign In/ }));
+  await waitFor(() =>
+    expect(screen.getByText('Sign in successful!')).toBeTruthy(),
+  );
+}
+
 function storeRequest(): CapturedRequest | undefined {
   return mockStoreRequests[0];
 }
@@ -290,6 +373,19 @@ async function renderDashboardAuthenticated(): Promise<void> {
 describe('dashboard — C-side post-join ceremony + store (TKT-125l)', () => {
   it('(a) runs the ceremony with the login-echoed context and posts the wrapped bundle', async () => {
     const stagedExportKey = stageRegistrationExportKey();
+
+    // TKT-261: the production order is register → login → dashboard. Drive
+    // the REAL login page so its post-`authLoginFinish` re-stage
+    // (login/page.tsx:138) rebinds the staged `sub` to the login-minted
+    // UUID before the dashboard wrap ever runs. Deleting that re-stage
+    // fails the inverted AC1 assertion below (AC2's mutation check).
+    await driveLoginThroughRealPage();
+
+    // The login leg's own unwrap attempt is incidental to this case (it
+    // defers on the absent blobs); the assertions below are about the
+    // dashboard leg, so that phase starts from a clean request record.
+    mockReadRequests.length = 0;
+    mockHkdfCalls.length = 0;
 
     await renderDashboardAuthenticated();
 
@@ -316,12 +412,14 @@ describe('dashboard — C-side post-join ceremony + store (TKT-125l)', () => {
 
     // AC1: the staged handoff is consumed by production code, and it
     // carries the REAL context the ceremony ran with — the tenantId
-    // echoed by login (hint only) and the `sub` staged at registration,
-    // never the empty placeholder context.
+    // echoed by login (hint only) and the `sub` RE-STAGED at login
+    // (TKT-261: login/page.tsx:138 binds the minted JWT subject), never
+    // the email-bound staging from register that the re-stage overwrites.
     const handoff = takeStagedCrkHandoff();
     expect(handoff).not.toBeNull();
     expect(handoff?.tenantId).toBe(MOCK_TENANT_ID);
-    expect(handoff?.sub).toBe(ENROLL_SUB);
+    expect(handoff?.sub).toBe(MOCK_LOGIN_SUBJECT);
+    expect(handoff?.sub).not.toBe(ENROLL_SUB);
 
     // AC6: user_id is the login response subject — server-assigned, never
     // a literal, never the empty string.

@@ -20,7 +20,10 @@ import {
 import {
   CrkBlockedError,
   deriveRootKekFromOpaqueExport,
+  deriveRootKekWrapKek,
   loginUnwrap,
+  unwrapRootKek,
+  wrapRootKek,
   type CrkCeremonyContext,
   type LoginUnwrapInput,
 } from './ceremony';
@@ -359,6 +362,85 @@ describe('loginUnwrap deferred-failure pattern (TKT-125i)', () => {
 
     // loginUnwrap should throw because the wrappedKekIdentity blob is invalid
     await expect(loginUnwrap(backend, ctx, input)).rejects.toThrow();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// TKT-261 — the rootKEK wrap binds `sub` on BOTH the HKDF info and the AEAD
+// AAD, so the wrap and the unwrap must carry the SAME `sub`. These pins drive
+// the real WASM backend and prove the primitive honours the binding:
+//
+//   (AC3) wrap with the UUID-shaped sub the login mint carries, unwrap with
+//         the same UUID-shaped sub → the rootKEK round-trips byte-equal;
+//   (AC4) wrap with the email-shaped sub the register page stages, unwrap
+//         with the UUID-shaped sub → `crk: unwrap failed` (the production
+//         defect, reproduced as a test).
+//
+// PRIMITIVE-LEVEL ONLY (stated honestly per AC3/AC4): this drives
+// ceremony.ts's wrap/unwrap functions directly and never the two call sites
+// (post-join-ceremony.ts / login/page.tsx) whose divergence is the
+// production defect — it proves the primitive honours the binding, not the
+// wiring. The wiring itself is pinned at page level in
+// `src/app/dashboard/page.spec.tsx`.
+//
+// Each test uses its OWN sub constants: the shared `ctx` above is never
+// bound on a wrap side (see the file's shared-`ctx` blindness), so a shared
+// value would make these vacuous.
+// ---------------------------------------------------------------------------
+
+describe('rootKEK wrap/unwrap sub binding (TKT-261)', () => {
+  const TENANT_ID = 't_9f3k';
+  /** The minted Core JWT subject — a canonical UUID (login/page.tsx:218). */
+  const UUID_SUB = '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d';
+  /** The enroll email the register page stages (register/page.tsx:107). */
+  const EMAIL_SUB = 'enrollee@acme.test';
+
+  const ROOT_KEK = seqBytes(0xc0, 32);
+  const EXPORT_KEY = seqBytes(0x0b, 64);
+  const SALT = seqBytes(0x70, 32);
+
+  it('round-trips when the wrap and unwrap bind the same UUID-shaped sub', () => {
+    // The login re-stage (TKT-261 ruling B) makes the wrap consume the
+    // login-minted UUID subject — byte-for-byte the sub the unwrap binds.
+    const ctx: CrkCeremonyContext = { tenantId: TENANT_ID, sub: UUID_SUB };
+    const wrappingKey = deriveRootKekWrapKek(
+      backend,
+      EXPORT_KEY,
+      SALT,
+      TENANT_ID,
+      UUID_SUB,
+    );
+    const blob = wrapRootKek(backend, wrappingKey, ROOT_KEK, ctx);
+
+    const opened = unwrapRootKek(backend, wrappingKey, blob, ctx);
+
+    expect(opened).toEqual(ROOT_KEK);
+  });
+
+  it('fails closed when the wrap binds the enroll email and the unwrap the UUID', () => {
+    // The production defect, reproduced: the wrap side binds the enroll
+    // email (register staging) while the unwrap side binds the minted
+    // UUID — different HKDF info AND different AAD.
+    const wrapCtx: CrkCeremonyContext = { tenantId: TENANT_ID, sub: EMAIL_SUB };
+    const unwrapCtx: CrkCeremonyContext = {
+      tenantId: TENANT_ID,
+      sub: UUID_SUB,
+    };
+    const blob = wrapRootKek(
+      backend,
+      deriveRootKekWrapKek(backend, EXPORT_KEY, SALT, TENANT_ID, EMAIL_SUB),
+      ROOT_KEK,
+      wrapCtx,
+    );
+
+    expect(() =>
+      unwrapRootKek(
+        backend,
+        deriveRootKekWrapKek(backend, EXPORT_KEY, SALT, TENANT_ID, UUID_SUB),
+        blob,
+        unwrapCtx,
+      ),
+    ).toThrow('crk: unwrap failed');
   });
 });
 

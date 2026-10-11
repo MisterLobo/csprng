@@ -63,6 +63,19 @@ jest.mock('../crk/ceremony', () => ({
   runPostEnrollmentCeremony: jest.fn(),
 }));
 
+/**
+ * TKT-261: the staged `sub` and the login subject are DISTINCT literals —
+ * an email-shaped staged `sub` (what register stages at enroll-finish) and
+ * a UUID-shaped login subject (what the login mint carries). The file
+ * previously shared one value ('tenant-sub-123') between the staging
+ * fixture and the ceremony run, so a swap of the ceremony ctx source at
+ * `post-join-ceremony.ts:163` could not surface: now the ceremony handoff
+ * carries the email-shaped staged sub while the store carries the UUID,
+ * and the AC1 assertion below pins which one the ceremony consumed.
+ */
+const ENROLL_EMAIL_SUB = 'enrollee@acme.test';
+const LOGIN_SUBJECT_UUID = 'e4f1c2a0-3f6b-4c9e-8a1d-7b2c5d0e9f4a';
+
 /** Non-empty base64 placeholders standing in for real sealed blobs. */
 const BLOB_1_5 = {
   wrapped_crk: 'Y3JrLWJsb2Itc2VhbGVk',
@@ -211,7 +224,7 @@ describe('failed-read deferral (AC2b)', () => {
 
   it('fetchWrappedKeys rejects → birth does NOT run, nothing stored, flow continues', async () => {
     // Reach the read leg: staged export key + login token/subject present.
-    stageEnrollmentExportKey(new Uint8Array(32).fill(7), 'tenant-sub-123');
+    stageEnrollmentExportKey(new Uint8Array(32).fill(7), ENROLL_EMAIL_SUB);
     jest
       .spyOn(authApi, 'fetchWrappedKeys')
       .mockRejectedValue(new Error('gateway_unreachable'));
@@ -223,7 +236,7 @@ describe('failed-read deferral (AC2b)', () => {
     await expect(
       runPostJoinCeremonyAndStore({
         token: 'login-jwt',
-        subject: 'tenant-sub-123',
+        subject: LOGIN_SUBJECT_UUID,
         tenantId: 'tenant-abc',
       }),
     ).resolves.toBeUndefined();
@@ -292,13 +305,13 @@ describe('fetch-404 absence proceeds to birth (TKT-255)', () => {
   function runCeremony() {
     return runPostJoinCeremonyAndStore({
       token: 'login-jwt',
-      subject: 'tenant-sub-123',
+      subject: LOGIN_SUBJECT_UUID,
       tenantId: 'tenant-abc',
     });
   }
 
   it('fetchWrappedKeys 404 keys_not_found → birth runs and store called once (AC1)', async () => {
-    stageEnrollmentExportKey(new Uint8Array(32).fill(7), 'tenant-sub-123');
+    stageEnrollmentExportKey(new Uint8Array(32).fill(7), ENROLL_EMAIL_SUB);
     jest
       .spyOn(authApi, 'fetchWrappedKeys')
       .mockRejectedValue(
@@ -317,7 +330,7 @@ describe('fetch-404 absence proceeds to birth (TKT-255)', () => {
     expect(storeSpy).toHaveBeenCalledTimes(1);
     expect(storeSpy).toHaveBeenCalledWith(
       {
-        user_id: 'tenant-sub-123',
+        user_id: LOGIN_SUBJECT_UUID,
         wrapped_crk: FAKE_BLOB.ctB64,
         wrapped_crk_nonce: FAKE_BLOB.nonceB64,
         wrapped_rootkek: FAKE_BLOB.ctB64,
@@ -326,6 +339,12 @@ describe('fetch-404 absence proceeds to birth (TKT-255)', () => {
       },
       'login-jwt',
     );
+
+    // TKT-261: the ceremony ctx consumed the STAGED sub (email-shaped at
+    // register; re-bound to the login UUID by the login re-stage in
+    // production), never `input.subject` — a swap of the ctx source at
+    // post-join-ceremony.ts:163 fails this assertion.
+    expect(takeStagedCrkHandoff()?.sub).toBe(ENROLL_EMAIL_SUB);
   });
 
   const NON_404_CASES: Array<[string, JourneyApiError]> = [
@@ -346,7 +365,7 @@ describe('fetch-404 absence proceeds to birth (TKT-255)', () => {
   it.each(NON_404_CASES)(
     'fetchWrappedKeys %s → still defers: no birth, no store (AC3)',
     async (_label, err) => {
-      stageEnrollmentExportKey(new Uint8Array(32).fill(7), 'tenant-sub-123');
+      stageEnrollmentExportKey(new Uint8Array(32).fill(7), ENROLL_EMAIL_SUB);
       jest.spyOn(authApi, 'fetchWrappedKeys').mockRejectedValue(err);
       const storeSpy = jest
         .spyOn(authApi, 'storeWrappedKeys')
