@@ -381,3 +381,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-251](TKT-251-pgtest-age-image.md)                     | pgtest-with-AGE image for the P4 cross-tenant negative                       | feature  | devops, database                  | draft       | P5 |
 | [TKT-252](TKT-252-session-log-coordination.md)           | Session-log coordination — session-families rule + recovery skill            | docs     | process, docs, dx                 | open        | P6 |
 | [TKT-253](TKT-253-tenant-db-opener-composition.md)         | Wire TenantDBOpener into AuthGRPCServer composition root                     | bugfix   | backend                           | done        | P2 |
+| [TKT-254](TKT-254-wrapped-keys-502-miss-mapping.md)        | 502 on ceremony POST /wrapped-keys (fetch miss mistranslated)                | bugfix   | backend                           | draft       | P1 |
