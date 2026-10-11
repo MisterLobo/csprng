@@ -119,6 +119,8 @@ draft → open → in-progress → qa → done/closed
 - **Do NOT skip the qa state.** All code-change tickets must go through QA review before being marked done.
 - **Do NOT mark done without:** all ACs checked, QA review passed, and team lead sign-off.
 
+**Pre-flight gate before picking up any draft ticket (user directive, standing):** whenever a draft ticket is about to be picked up, the promotion review-loop in `references/ticket-promotion-review.md` runs FIRST as pre-flight checks — the two read-only lanes, every AC bar executed, fix → re-review until ACCEPT, **maximum 10 passes**. If all 10 passes reject, the ticket is **closed permanently** with the rejection reasoning recorded in its decision log and the index mirrored. No dev lane is dispatched against a draft ticket that has not cleared this loop.
+
 **Mechanism:** The ticket status reflects the team's progress and gates commits. The Supervisor observing and recording is not the same as the team lead certifying the work. Confusing these roles leads to unverified code being marked complete.
 
 ### Decision Log Completeness
