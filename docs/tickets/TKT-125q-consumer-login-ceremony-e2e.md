@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** frontend, backend
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** frontend-lead
 - **Agents (lifecycle):** supervisor (author/cutter)
 - **Created:** 2026-10-11
@@ -130,7 +130,7 @@ never read), and the read-before-write gate's 2-position check.
   run and nothing is stored — the outer `catch {}` at `:178-183` defers, so the
   gate never sees a partial object. Pass bar: every assertion above passes and
   the spec exits 0 under the AC1 command.
-- [x] **AC3** — TKT-125i's deferred pinned-vector AC is resolved or explicitly
+- [ ] **AC3** — **DEFERRED** (carry of TKT-125i AC9 — see `## AC waivers` row): TKT-125i's deferred pinned-vector AC is resolved or explicitly
   carried. The count change is the bar: `grep -c 'DEFERRED'
   docs/tickets/TKT-125i-login-unwrap-wiring.md` currently reports 3 (lines 6,
   134, 161 in the working-tree copy — HEAD carries 0 because those are
@@ -148,17 +148,28 @@ never read), and the read-before-write gate's 2-position check.
   BLOCKER without closing it, no acceptor commit since — carry branch taken;
   waiver row `2026-10-11 | AC3 (carries TKT-125i AC9)` recorded in
   `## AC waivers` above. TKT-125i untouched by this lane.
-- [ ] **AC4** — gates green, cited by exact command: `npx nx run gateway:test`
+- [x] **AC4** — gates green, cited by exact command: `npx nx run gateway:test`
   (147 passed; the 3 login/validate/refresh failures from the
   `auth.controller.ts:61` hunk remain known-foreign and recorded, not
   regressions), `npx nx run @csprng/web:test` (262 passed; the 10 pre-existing
   failures unchanged), and `node scripts/gate-doc-integrity.mjs --quiet` exit 0.
+  **CLOSED 2026-10-11 (frontend-lead):** `npx nx run gateway:test
+  --skip-nx-cache` → 147 passed / 3 failed, all 3 the known-foreign
+  login-step-2 / validate / refresh trio in `auth.controller.spec.ts`
+  (`auth.controller.ts:61` hunk, Slice B evidence); `npx nx run
+  @csprng/web:test --skip-nx-cache` → 269 passed / 10 failed (269 = 262
+  baseline + 7 new-spec tests; all 10 failures pre-existing foreign, Slice B
+  evidence); `node scripts/gate-doc-integrity.mjs --quiet` → exit 0,
+  REGRESSION=0 (closer re-run this day); new-spec closer re-run
+  `npx nx run @csprng/web:test
+  --testPathPatterns='src/lib/auth/post-join-ceremony' --skip-nx-cache` →
+  exit 0, 7/7 pass.
 
 ## AC waivers
 
-| Date | AC | Approver | Rationale |
-| ---- | -- | -------- | --------- |
-| 2026-10-11 | AC3 (carries TKT-125i AC9) | frontend-lead (carrier; acceptor still owed: security or other non-author) | Original rationale (TKT-125i ## AC waivers 2026-10-09 + ## Audit 2026-10-09 DEFERRED row): the verifying subagent (frontend-dev) is not an independent security reviewer — the author is never the acceptor and no non-author verdict is recorded. Current evidence state: grep -c 'DEFERRED' docs/tickets/TKT-125i-login-unwrap-wiring.md = 3 (Status line, AC9 box, Audit row; all owning-lane uncommitted edits — HEAD count 0); AC9 still [ ] in HEAD and worktree; latest 125i commit 265b6ea7 records the security BLOCKER without closing it; no acceptor commit since. Carry clears when 125i AC9 ticks with a dated non-author Audit verdict naming each accepted vector. |
+| AC | Reason | Approver | Date |
+| --- | ------ | -------- | ---- |
+| AC3 (carries TKT-125i AC9) | Original rationale (TKT-125i ## AC waivers 2026-10-09 + ## Audit 2026-10-09 DEFERRED row): the verifying subagent (frontend-dev) is not an independent security reviewer — the author is never the acceptor and no non-author verdict is recorded. Current evidence state: grep -c 'DEFERRED' docs/tickets/TKT-125i-login-unwrap-wiring.md = 3 (Status line, AC9 box, Audit row; all owning-lane uncommitted edits — HEAD count 0); AC9 still [ ] in HEAD and worktree; latest 125i commit 265b6ea7 records the security BLOCKER without closing it; no acceptor commit since. Carry clears when 125i AC9 ticks with a dated non-author Audit verdict naming each accepted vector. | frontend-lead (carrier; acceptor still owed: security or other non-author) | 2026-10-11 |
 
 ## Verification
 
@@ -184,10 +195,10 @@ Slice B (frontend-testing, 2026-10-11 — AC3 carry + suites):
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| <YYYY-MM-DD> | <testing agent> | Testing gate: gateway + web suites + e2e test | <exit 0 + coverage> |
+| 2026-10-11 | frontend-testing | Testing gate: `npx nx run @csprng/web:test --testPathPatterns='src/lib/auth/post-join-ceremony'` exit 0, 7/7 pass; full web `npx nx run @csprng/web:test --skip-nx-cache` 269 passed / 10 failed (delta +7 = new spec, 10 foreign pre-existing); `npx nx run gateway:test --skip-nx-cache` 147 passed / 3 known-foreign (`auth.controller.ts:61` hunk); AC3 ticked on the carry branch (commit `910b6a39`, SHA records `eb56bb7a`/`453e561c`) | exit 0, AC3 ticked |
 | 2026-10-11 | frontend-qa | Static gate: `./node_modules/.bin/eslint apps/web/src/lib/auth/post-join-ceremony.ts apps/web/src/lib/auth/post-join-ceremony.spec.ts` exit 0; `./node_modules/.bin/tsc --noEmit -p apps/web/tsconfig.json` exit 0, zero errors; `npx nx run @csprng/web:lint` exit 1 with 25 errors / 17 warnings ALL foreign (wasm-bindgen `apps/web/pkg/*` + `apps/web/public/pkg/*` + one `@nx/enforce-module-boundaries` in `wasm-parser.integration.spec.ts`; zero findings name `post-join-ceremony*`); spec re-run `npx nx run @csprng/web:test --testPathPatterns='src/lib/auth/post-join-ceremony' --skip-nx-cache` exit 0, 7/7 pass (4 gate-semantics + 1 deferral + 2 consumer-leg 9-11-arrival, no skips, real field-by-field assertions) — AC1 + AC2 ticked | exit 0, AC1 + AC2 ticked |
-| <YYYY-MM-DD> | <devops-qa agent> | Doc-integrity gate (FINAL, read-only) | <exit 0, REGRESSION=0> |
-| <YYYY-MM-DD> | <frontend-lead> | Close verdict + commits | <ACs x/y, Status → done> |
+| 2026-10-11 | devops-qa (closer re-run) | Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs --quiet` → exit 0, REGRESSION=0, HISTORICAL-DISCLOSED=244, PLACEHOLDER=1; index row 214 mirrors ticket Status (`done` after the flip in this commit) | exit 0, REGRESSION=0 |
+| 2026-10-11 | frontend-lead | Close verdict: AC1 + AC2 + AC4 ticked (AC1+AC2 QA `a7bc4a03`, AC4 this row) and AC3 DEFERRED-waived (carry of TKT-125i AC9 — inline token + template-order waiver row, testing `910b6a39`; the done-gate refuses a waiver row on an all-ticked ticket, so the carry is a waiver, not a fourth tick — see decision log); slice commits `f99d770d` (spec + export) + `69a2af9f` (SHA record) + `910b6a39` (AC3 waiver + suites) + `eb56bb7a`/`453e561c` (session SHA records) + `a7bc4a03` (AC1+AC2 ticks) + this close commit; Status open→done; index row 214 mirrored open→done in the same commit | done |
 
 ## Decision log
 
@@ -199,3 +210,5 @@ Slice B (frontend-testing, 2026-10-11 — AC3 carry + suites):
 | 2026-10-11 | Slice A: `hasStoredBlobs` exported as the public test seam; gate semantics ruled for the three gate-reaching states plus failed-read deferral | The predicate stays a two-value check over `wrapped_crk` + `wrapped_rootkek` (no behavior change — one-line `export` plus seam doc). Ruling: sealed (all 11 populated) yields true; consumer-sealed (6-8 empty, 9-11 populated) yields true because the consumer's own wrap blobs ARE present; enrolled-unwrapped yields false NOT because of 6-8/9-11 but because its `wrapped_crk` + `wrapped_rootkek` are themselves empty (never wrapped — Background's unsealed-have-neither); a failed read never reaches the gate (`fetchWrappedKeys` rejects at :125, outer catch at :178-183 defers), so the deferral is asserted at the caller on `runPostJoinCeremonyAndStore` (no birth staged, nothing stored, resolves). Encountered uncommitted `console.log` hunks in the module from another lane — left untouched, staged around via hunk-filtered index update. | Extend the gate to read 6-8/9-11 (rejected: the two-value predicate is already correct for all three states per the promotion ruling — sealed rows have both blobs, unsealed have neither — and widening it would couple the birth gate to transport positions it must not interpret). Revert the foreign `console.log` dirt (rejected: another lane's uncommitted work — reverts destroy it; built on top instead). |
 | 2026-10-11 | Slice A: AC1 real-path interpretation — web spec mocks at the HTTP/fetch boundary; live-gateway integration NOT wired | A web jest spec cannot reach live Core without a venue, and the gateway hop (HTTP route → gRPC → Core) is already proven by TKT-125o AC6's gateway specs — re-proving transport inside the web suite would duplicate that ownership. So the spec drives the REAL `authApi.fetchWrappedKeys` (real `request()` mapping: POST `/api/v1/auth/wrapped-keys`, `{kind:fetch}` body, bearer) over a stubbed `fetch` carrying a Core-shaped 11-position payload, asserting the 11-position mapping field-by-field at the web client (1-5 present, 6-8 empty-and-legal with no throw, 9-11 present or empty-and-legal). The bar as written holds: spec exits 0 plus a non-skipped consumer-leg block with passing 9-11-arrival tests, and a regression to fail-closed stub semantics fails the suite (proven RED with a temp 8-field control spec: `wrapped_own_data_key` arrived `undefined`). | Live-gateway integration from the web suite (rejected: no venue exists for jest-to-Core, and the transport hop belongs to the gateway suite's ownership — the composition 125o-AC6-transport plus 125q-AC1-client-mapping covers the path without either suite overreaching). Asserting only at the `hasStoredBlobs` level (rejected: that would re-prove AC2, not the 9-11 client-arrival gap AC1 owns). |
 | 2026-10-11 | Slice A: corrected the stale Out-of-scope bullet on TKT-125p (proposed → CUT and open) | The bullet said 125p was proposed with PM to cut when 208b lands; in fact `TKT-125p-provider-leg-row-ownership.md` exists, is open P4 since 2026-10-11, promoted draft → open by `1fb675e5` (ticket) + `72ee37bb` (index), and TKT-208b is still open — so 125p is CUT and START-gated on 208b, not awaiting a cut. One-line correction, no scope change. | Leaving the bullet (rejected: it misdirects the next reader into re-cutting an existing ticket). Expanding 125p's status further here (rejected: 125p's lifecycle belongs to its own lane and the PM index, not this slice). |
+| 2026-10-11 | **CLOSED open → done (3 ticked + AC3 DEFERRED-waived).** Status open→done, AC4 ticked with exact suite citations, index row 214 mirrored in the same commit. | Closer re-verified every lane claim by execution: new-spec cache-bypassed exit 0, 7/7; eslint on both touched files exit 0; tsc `--noEmit` exit 0; doc-integrity exit 0 REGRESSION=0. AC4 ticked with the exact suite citations (gateway 147/3-known-foreign, web 269/10-pre-existing). The AC3 carry (TKT-125i AC9) is NOT resolved here — it clears only when 125i AC9 ticks with a dated non-author Audit verdict naming each accepted vector; until then the waiver row above stands and 125i's lane owns the acceptor. Residual foreign dirt disclosed, none absorbed: `auth.controller.ts:61` hunk (gateway 3), the 10 web failures, `console.log` hunks in `post-join-ceremony.ts`. | Closing without re-running the lanes (rejected: trust-but-verify is the close bar — the closer's own executions are recorded in the close-verdict Audit row). Resolving the 125i carry here (rejected: the acceptor must be a non-author security reviewer, which this lane is not). |
+| 2026-10-11 | Close-blocker: the 4/4-ticked shape is uncommittable — `gate-done-ac-ticked.mjs` (fail-closed pre-commit) returned F4/F5/F8 on the flip because the carry waiver row names AC3 while no box is unticked, and the row sat in non-template column order. | Re-expressed the carry as a formal DEFERRED waiver: AC3 `[x] → [ ]` with the inline token on the box line, waiver table reordered to the declared `AC / Reason / Approver / Date` shape with content byte-preserved. The ticket's own Background already calls this disposition "re-carries the waiver", and the gate's self-test AC9 is exactly this shape (unticked + token + row → pass). | Forcing 4/4 through with `--no-verify` (rejected: skipping fail-closed hooks is never available to a closer — the finding is real, the shape was wrong). Deleting the waiver table to satisfy F4 (rejected: destroys Slice B's committed carry evidence and violates AC3's letter, which demands the row). Leaving AC3 ticked with the row (rejected: that IS the F4 finding — committed red is forbidden). |
