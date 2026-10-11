@@ -3,7 +3,7 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** frontend
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** frontend-dev
 - **Agents (lifecycle):** supervisor (author/cutter)
 - **Created:** 2026-10-11
@@ -136,3 +136,4 @@ orphan hazard does not apply: birth runs only when Core reported no bundle.
 | Date | Decision | Reasoning | Rejected alternatives |
 | ---- | -------- | --------- | --------------------- |
 | 2026-10-11 | Cut TKT-255 as the ceremony 404 follow-up (P1) rather than reopening 254 or 125q | TKT-254 owned the edge mapping (closed, 5/5 — rewriting it is forbidden) and its ruling explicitly deferred ceremony handling to this lane; 125q is done with defer-behavior evidence that stands for non-404 failures. P1: the routine first-login birth path is unreachable — onboarding seals nothing, with no self-heal after reload — a live-path correctness defect with no security/money consequence. | Reopen 254 (rejected: closed; different layer, different owner). Fold into 125q (rejected: done; its ACs cover deferral, this inverts one case of it). Treat every fetch failure as birth (rejected: 502/503/401 are genuinely unknown — birthing into an unreachable backend risks the exact overwrite hazard; only the affirmative 404 scopes safely). |
+| 2026-10-11 | PROMOTED draft→open: PM review PROMOTE zero findings | PM promotion review returned PROMOTE with zero findings — scope, ACs, and safety case verified against the TKT-254 ruling and TKT-125q defer-behavior evidence; ticket is actionable for the implementing lane. | Hold in draft (rejected: review complete, no findings to address). |
