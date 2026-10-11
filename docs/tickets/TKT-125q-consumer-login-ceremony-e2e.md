@@ -130,7 +130,7 @@ never read), and the read-before-write gate's 2-position check.
   run and nothing is stored — the outer `catch {}` at `:178-183` defers, so the
   gate never sees a partial object. Pass bar: every assertion above passes and
   the spec exits 0 under the AC1 command.
-- [ ] **AC3** — TKT-125i's deferred pinned-vector AC is resolved or explicitly
+- [x] **AC3** — TKT-125i's deferred pinned-vector AC is resolved or explicitly
   carried. The count change is the bar: `grep -c 'DEFERRED'
   docs/tickets/TKT-125i-login-unwrap-wiring.md` currently reports 3 (lines 6,
   134, 161 in the working-tree copy — HEAD carries 0 because those are
@@ -141,6 +141,13 @@ never read), and the read-before-write gate's 2-position check.
   dated row naming the original rationale (the author is never the acceptor; no
   non-author verdict is recorded) and the current evidence state. Either
   outcome closes this AC; an undecided disposition does not.
+  **CARRIED 2026-10-11 (frontend-testing):** `grep -c 'DEFERRED'
+  docs/tickets/TKT-125i-login-unwrap-wiring.md` = 3 in the worktree (Status
+  line :6, AC9 box :134 still `[ ]`, Audit row :161), `git show
+  HEAD:...` count = 0, latest 125i commit `265b6ea7` records the security
+  BLOCKER without closing it, no acceptor commit since — carry branch taken;
+  waiver row `2026-10-11 | AC3 (carries TKT-125i AC9)` recorded in
+  `## AC waivers` above. TKT-125i untouched by this lane.
 - [ ] **AC4** — gates green, cited by exact command: `npx nx run gateway:test`
   (147 passed; the 3 login/validate/refresh failures from the
   `auth.controller.ts:61` hunk remain known-foreign and recorded, not
@@ -151,6 +158,7 @@ never read), and the read-before-write gate's 2-position check.
 
 | Date | AC | Approver | Rationale |
 | ---- | -- | -------- | --------- |
+| 2026-10-11 | AC3 (carries TKT-125i AC9) | frontend-lead (carrier; acceptor still owed: security or other non-author) | Original rationale (TKT-125i ## AC waivers 2026-10-09 + ## Audit 2026-10-09 DEFERRED row): the verifying subagent (frontend-dev) is not an independent security reviewer — the author is never the acceptor and no non-author verdict is recorded. Current evidence state: grep -c 'DEFERRED' docs/tickets/TKT-125i-login-unwrap-wiring.md = 3 (Status line, AC9 box, Audit row; all owning-lane uncommitted edits — HEAD count 0); AC9 still [ ] in HEAD and worktree; latest 125i commit 265b6ea7 records the security BLOCKER without closing it; no acceptor commit since. Carry clears when 125i AC9 ticks with a dated non-author Audit verdict naming each accepted vector. |
 
 ## Verification
 
@@ -162,6 +170,15 @@ Slice A (frontend-dev, 2026-10-11 — AC1 + AC2 spec + seam export):
 - `./node_modules/.bin/tsc --noEmit -p apps/web/tsconfig.json` → zero errors referencing the touched files.
 - Slice-B territory untouched: `docs/tickets/TKT-125i-login-unwrap-wiring.md` not modified by this lane (`git status` shows only its pre-existing foreign dirt).
 - AC3 + AC4 (full web suite vs 10-failure baseline, gateway suite, doc-integrity gate) remain for the testing/QA lanes.
+
+Slice B (frontend-testing, 2026-10-11 — AC3 carry + suites):
+
+- `npx nx run @csprng/web:test --testPathPatterns='src/lib/auth/post-join-ceremony'` (repo root) → exit 0: 1 suite passed, 7/7 tests passed (consumer-leg block runs, 2 passing 9-11-arrival tests). AC1's command bar re-confirmed on the committed slice state.
+- `npx nx run @csprng/web:test --skip-nx-cache` (repo root) → 269 passed / 10 failed, 279 total, 24 suites (20 passed / 4 failed). Baseline per AC4: 262 passed / 10 pre-existing failures. Delta = +7 passed = exactly the new `post-join-ceremony.spec.ts` tests; failure count unchanged at 10 and all 10 sit in foreign files untouched by this ticket — `hf-intent-parser.spec.ts` (2: CET-timezone, price-tier), `unwrap.spec.ts` (4: full-hierarchy, fails-closed, existing-unwrap-fns, multiDeviceSync — all `crk: invalid exportKey` from `ceremony.ts:666`), `login-unwrap-wiring.spec.ts` (1: `{"kind":"fetch"}` body vs `toBeUndefined` — the `{kind:'fetch'}` body predates slice A, which never touched `fetchWrappedKeys`), `ceremony.spec.ts` (3: post-enrollment hook, HKDF pinned info, bad-salt message — same `ceremony.ts:666` guard). Reported, not fixed (foreign lanes own them).
+- `npx nx run gateway:test --skip-nx-cache` → 147 passed / 3 failed, 150 total, 8 suites (7 passed / 1 failed). The 3 failures are exactly the known-foreign login-step-2 / validate / refresh proxy-transparency trio in `auth.controller.spec.ts` (`:532`, `:555`, `:570` — `auth.controller.ts:61` hunk returns raw `sentinel-core-jwt` where the specs expect base64url), matching AC4's recorded exclusion. Reported, not fixed.
+- `grep -c 'DEFERRED' docs/tickets/TKT-125i-login-unwrap-wiring.md` → 3 (worktree `:6` Status line, `:134` AC9 box still `[ ]`, `:161` Audit row); `git show HEAD:docs/tickets/TKT-125i-login-unwrap-wiring.md | grep -c 'DEFERRED'` → 0; `git log --oneline -1 -- <that file>` → `265b6ea7` (security BLOCKER recorded, not closed). Carry branch of AC3 taken; waiver row added above; TKT-125i not modified (`git status` shows only its pre-existing foreign dirt).
+- `## AC waivers` table check: header + separator + 1 row, uniform 4 cells, no `|` inside cells — well-formed.
+- AC1/AC2 ticking left to frontend-qa per lane split — NOT ticked here. AC3 ticked `[ ] → [x]` on the carry branch (waiver row + `grep -c` evidence above).
 
 ## Audit (QA result + close-out)
 
