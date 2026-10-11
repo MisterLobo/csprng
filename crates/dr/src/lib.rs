@@ -245,7 +245,8 @@ impl DrSession {
 
         // Initialize DH keypair for future rotation.
         let dh_priv_bytes = csprng_crypto::native::random_32();
-        let dh_pub_bytes = csprng_crypto::native::x25519_public_from_private(&dh_priv_bytes);
+        let dh_pub_bytes = csprng_crypto::native::x25519_public_from_private(&dh_priv_bytes)
+            .expect("crypto: x25519 public derivation failed");
 
         Self {
             session_id,
@@ -354,9 +355,11 @@ impl DrSession {
         // Generate new DH private/public pair.
         let new_dh_priv_bytes = csprng_crypto::native::random_32();
         let new_dh_pub_bytes =
-            csprng_crypto::native::x25519_public_from_private(&new_dh_priv_bytes);
+            csprng_crypto::native::x25519_public_from_private(&new_dh_priv_bytes)
+                .expect("crypto: x25519 public derivation failed");
         let new_shared_secret =
-            csprng_crypto::native::x25519_agree(&new_dh_priv_bytes, &peer_dh_pub);
+            csprng_crypto::native::x25519_agree(&new_dh_priv_bytes, &peer_dh_pub)
+                .expect("crypto: x25519 agree failed");
 
         // Derive new root_key: salt = old root_key; ikm = new_shared_secret; info = "csprng-root-update-v1" || session_id.
         let sid_bytes = self.session_id.as_bytes();
@@ -434,7 +437,8 @@ impl DrSession {
 
         // AES-256-GCM seal (ciphertext + tag appended).
         let ciphertext_and_tag =
-            csprng_crypto::native::aead_seal((*self.media_key).as_slice(), iv, plaintext, &aad[..]);
+            csprng_crypto::native::aead_seal((*self.media_key).as_slice(), iv, plaintext, &aad[..])
+                .expect("dr: aead seal failed");
 
         // Wire format: [aad(32) | iv(12) | ciphertext+tag].
         let mut wire = Vec::with_capacity(DR_AAD_LEN + DR_IV_LEN + ciphertext_and_tag.len());
@@ -509,7 +513,8 @@ impl DrSession {
 
         // AES-256-GCM open with AAD.
         let plaintext =
-            csprng_crypto::native::aead_open(media_key_ref, iv, ciphertext_and_tag, &aad);
+            csprng_crypto::native::aead_open(media_key_ref, iv, ciphertext_and_tag, &aad)
+                .expect("dr: aead open failed");
 
         (sender_peer_id, epoch, counter, plaintext)
     }
