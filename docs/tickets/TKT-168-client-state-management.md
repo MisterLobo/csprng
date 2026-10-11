@@ -5,8 +5,8 @@
 - **Status:** draft
 - **Responsible agent:** frontend-lead
 - **Created:** 2026-09-24
-- **Linked sessions:** `docs/sessions/2026-09-24.md`
-- **Proposed ADR prerequisite:** ADR-027 — create and accept the client-state architecture ADR in a separate task before implementation; this ticket does not create or accept ADR-027.
+- **Linked sessions:** `docs/sessions/2026-09-24.md`, `docs/sessions/2026-10-08.md`
+- **Proposed ADR prerequisite:** ADR-034 — create and accept the client-state architecture ADR in a separate task before implementation; this ticket does not create or accept ADR-034.
 - **Linked tickets:** [TKT-140](TKT-140-resilience-all-runtimes.md) (web resilience overlap), [TKT-155](TKT-155-client-surface.md) and [TKT-155a](TKT-155a-provider-schedule-console.md), [TKT-155b](TKT-155b-consumer-booking-ux.md), [TKT-155c](TKT-155c-client-contracts.md), [TKT-155d](TKT-155d-notifications-e2e.md), [TKT-107](TKT-107-auth-flow-browser-tests.md), [TKT-108](TKT-108-serenity-wasm-integration-test.md), [TKT-112](TKT-112-login-redirect-dashboard.md), [TKT-115](TKT-115-dashboard-refresh-session.md), [TKT-070](TKT-070-OPAUTH-full-layer.md), [TKT-049](TKT-049-tenant-journey-impl.md), [TKT-050](TKT-050-provider-journey-impl.md), and [TKT-051](TKT-051-client-journey-impl.md).
 - **Numbering context:** [TKT-166](TKT-166-valkey-client-license-spike.md) is the completed Valkey license spike and is not a dependency. [TKT-167](TKT-167-form-api-input-validation.md) already exists in the worktree/index as the form/API validation ticket; it is context and a numbering collision only. TKT-167 is not renumbered, deleted, or edited by this ticket.
 
@@ -36,7 +36,7 @@ The following versions are a 2026-09-24 research snapshot only. The final versio
 ## Scope
 
 - In scope:
-  - A proposed ADR-027 prerequisite, with implementation blocked until that separate ADR is created, reviewed, and accepted.
+  - A proposed ADR-034 prerequisite, with implementation blocked until that separate ADR is created, reviewed, and accepted.
   - An exact-version, license-first adoption gate for `@tanstack/react-query` and `zustand`, including final primary-source evidence, registry/changelog rows, and a recorded package-manager decision before install.
   - A narrow client provider that keeps `apps/web/src/app/layout.tsx` a Server Component, creates a request-scoped `QueryClient` on the server, and creates one stable `QueryClient` for the browser. No module-global server client is permitted.
   - Feature-local typed query keys, explicit error handling, abort behavior, retry policy, and exact invalidation rules. Keys must not contain raw credentials, email addresses, subject values, or raw natural-language input. Future authenticated tenant queries require a server-established opaque tenant scope.
@@ -67,7 +67,7 @@ The following versions are a 2026-09-24 research snapshot only. The final versio
 
 ## Plan and milestones
 
-1. **Architecture gate — ADR-027:** In a separate task, create and review ADR-027 covering state ownership, App Router/SSR provider lifetime, key security, retry/invalidation, cache cleanup, and dependency adoption. Record acceptance in this ticket before implementation. Do not create ADR-027 in this task.
+1. **Architecture gate — ADR-034:** In a separate task, create and review ADR-034 covering state ownership, App Router/SSR provider lifetime, key security, retry/invalidation, cache cleanup, and dependency adoption. Record acceptance in this ticket before implementation. Do not create ADR-034 in this task.
 2. **Package-manager and license gate:** Decide whether Bun or npm is canonical. Re-verify both exact candidate versions and licenses at adoption, inspect the dependency closure, and append the required registry and changelog rows. Do not install, change either lockfile, or add a range before this decision.
 3. **Provider contract:** Define the server request factory and browser provider API, including request isolation, stable browser identity, and explicit cache cleanup. Confirm the contract against Next.js App Router and React 19 hydration behavior.
 4. **Query canary:** Add the feature-local typed availability key and migrate only the existing public slug-availability request. Preserve the 400 ms debounce, local form/validation state, latest-request-wins abort behavior, error/status copy, and a11y semantics. Keep the existing API client as the network boundary.
@@ -77,7 +77,7 @@ The following versions are a 2026-09-24 research snapshot only. The final versio
 
 ### Sequencing and critical path
 
-The critical path is ADR-027 acceptance → canonical package-manager/lockfile and license decision → provider/key contract → Query canary and Zustand canary → deterministic tests and web/repository gates → QA/close. ADR drafting and package/license research may proceed in parallel, but neither permits install or implementation before acceptance. The two canaries may be developed in parallel after the provider and dependency gates, while the final retry/cache/security review remains a shared critical-path gate.
+The critical path is ADR-034 acceptance → canonical package-manager/lockfile and license decision → provider/key contract → Query canary and Zustand canary → deterministic tests and web/repository gates → QA/close. ADR drafting and package/license research may proceed in parallel, but neither permits install or implementation before acceptance. The two canaries may be developed in parallel after the provider and dependency gates, while the final retry/cache/security review remains a shared critical-path gate.
 
 ## Decision log (reasoning required)
 
@@ -98,10 +98,11 @@ The responsible agent must record every material decision here WITH its reasonin
 | 2026-09-24 | Use deterministic tests for provider isolation, key/retry/abort/error behavior, sensitive-data exclusion, store reset/isolation, and logout/context cache cleanup              | Network timing and live auth services make nondeterministic tests flaky and can accidentally exercise production data. Fake query functions and injected signals can prove the race and lifecycle contracts exactly.                                                                                          | Manual verification only (rejected: cannot prove request isolation or latest-request-wins); live gateway tests as the primary gate (rejected: environmental dependency and possible mutation); persistence tests (rejected: forbidden by the scope)                                                            |
 | 2026-09-24 | Coordinate any TKT-140 retry/backoff/breaker expansion through an append-only superseding decision                                                                             | TKT-140's web phase mentions React Query resilience, so two independently growing policies would drift. This ticket can pin its canary behavior while leaving the cross-runtime resilience contract to TKT-140 and ADR-027.                                                                                   | Implement broad resilience here (rejected: duplicate ownership and scope expansion); silently change retry values later (rejected: hidden contract drift); ignore TKT-140 (rejected: known overlap would become a surprise)                                                                                    |
 | 2026-09-24 | Preserve TKT-167 and the existing dirty baseline; append TKT-168 without repairing unrelated index text                                                                        | TKT-167 is already the next numbered adjacent ticket and is present in the index/worktree. Renumbering or repairing it would destroy another slice's context and make the requested numbering ambiguous.                                                                                                      | Renumber or delete TKT-167 (rejected: explicit collision constraint); edit its row to normalize formatting (rejected: unrelated change); clean the worktree first (rejected: would overwrite user/other-slice work)                                                                                            |
+| 2026-10-11 | Renumber this ticket's proposed client-state ADR prerequisite from ADR-027 to ADR-034. Supersedes the ADR NUMBER as named in the 2026-09-24 TKT-140-coordination row above; that row's decision content stands unchanged. | ADR-027 is allocated to an unrelated topic — `docs/adr/ADR-027-b1-admin-surface-separation.md` (B1 admin web surface separation) — and no client-state ADR exists under any number, so the pointer named an artifact that will never be this ticket's prerequisite. The stale pointer was flagged on 2026-10-08 in `docs/sessions/2026-10-08.md` (line 82) and never fixed, leaving AC1's pass bar pointed at a nonexistent artifact. ADR-033 is the highest allocated number, so ADR-034 is the next free one. | Leave the pointer (rejected: an implementer would link the wrong ADR as acceptance evidence, or read ADR-027's draft status and conclude the prerequisite is satisfied); renumber or re-edit ADR-027 itself (rejected: another lane's in-flight ADR — forbidden) |
 
 ## Acceptance criteria
 
-- [ ] ADR-027 is created, reviewed, and accepted in a separate task; this ticket links the acceptance evidence, and no implementation or package installation begins before acceptance.
+- [ ] ADR-034 is created, reviewed, and accepted in a separate task; this ticket links the acceptance evidence, and no implementation or package installation begins before acceptance.
 - [ ] The canonical package manager and lockfile are recorded before install. After adoption, exactly one of `bun.lock` or `package-lock.json` is changed; the other lockfile is byte-identical to its pre-task baseline.
 - [ ] Both final package versions are exact pins, not ranges, and are re-verified at adoption against primary registry/repository license sources. The `docs/architecture/license-policy.md` registry and changelog rows include version, date, source, and clearance result.
 - [ ] `apps/web/src/app/layout.tsx` remains a Server Component; the narrow client provider creates a fresh server `QueryClient` per request and one stable browser `QueryClient`; tests prove no server request shares a client or cache.
@@ -117,7 +118,7 @@ The responsible agent must record every material decision here WITH its reasonin
 
 ## Verification
 
-**Not yet run.** This is a draft documentation ticket. No package install, code change, lint, test, typecheck, build, Nx command, or QA command was run for this ticket. The following are the planned commands after ADR-027 and the package-manager/license gates pass:
+**Not yet run.** This is a draft documentation ticket. No package install, code change, lint, test, typecheck, build, Nx command, or QA command was run for this ticket. The following are the planned commands after ADR-034 and the package-manager/license gates pass:
 
 ```bash
 # Nx/Bun convention; discover the resolved targets before running them.
@@ -143,7 +144,7 @@ After the canonical package manager is chosen, use only its frozen-lockfile work
 
 ## Risks / open questions
 
-- **ADR-027 is a hard blocker (owner: architect with frontend-lead):** it is proposed but not created or accepted here. If the ADR rejects the provider, key, or Zustand boundaries, stop before install and supersede this ticket's design rows with a new decision.
+- **ADR-034 is a hard blocker (owner: architect with frontend-lead):** it is proposed but not created or accepted here. If the ADR rejects the provider, key, or Zustand boundaries, stop before install and supersede this ticket's design rows with a new decision.
 - **Package-manager and lockfile ambiguity (owner: PM/architect):** `.npmrc` says Bun while both lockfiles exist. A wrong choice can create divergent dependency graphs. Decide and record the canonical manager first; change only one lockfile and preserve the other.
 - **TKT-140 overlap (owner: frontend-lead with TKT-140 owner):** TKT-140 may introduce web retry/backoff/breaker behavior. The `retry: 0` canary policy is intentionally narrow; any broader policy needs a cross-ticket decision and a superseding row.
 - **Auth and tenant cache boundary (owner: frontend-lead/security):** QueryClient lifetime can outlive a session or tenant context. No token, email, subject, raw natural language, or client-derived tenant authority may enter a key, and logout/context changes must clear cached data.
