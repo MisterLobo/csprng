@@ -185,7 +185,7 @@ reopen.
   login page's `fetchWrappedBlobs` mapping omits provider material the
   server did not send instead of fabricating blobs from empty strings
   (the 125i `wrappedKekIdentity` placeholder is untouched, per Scope).
-- [ ] **AC5** — gates green: full web suite `NX_CLOUD=false npx nx run
+- [x] **AC5** — gates green: full web suite `NX_CLOUD=false npx nx run
   @csprng/web:test --skip-nx-cache` vs the measured 273 passed / 10
   failed baseline (the TKT-255 close measurement: "273 passed / 10
   failed = baseline + exactly the 4 new tests, zero new"). Of those 10,
@@ -194,6 +194,17 @@ reopen.
   `login-unwrap-wiring.spec.ts:421` and the 2
   `auth/search-pipeline/hf-intent-parser.spec.ts` failures. Zero new
   failures. And `node scripts/gate-doc-integrity.mjs --quiet` exit 0.
+  **Evidence (2026-10-11, frontend-testing): SUITE HALF GREEN ONLY — the
+  doc-integrity half is NOT asserted by this lane.** Independently re-run,
+  cache-bypassed: `Test Suites: 2 failed, 22 passed, 24 total · Tests: 3 failed,
+  283 passed, 286 total` (exit 1 solely on the 3 named foreign) — identical to
+  the implementer's numbers and exactly the baseline arithmetic (273 + 7 owned
+  green + 3 new = 283; 10 − 7 = 3 foreign), zero new failures; the foreign
+  `login-unwrap-wiring.spec.ts:421` and the 2 `hf-intent-parser.spec.ts` failures
+  were reported, not fixed (TKT-255/search-pipeline lanes). The box's second
+  half — `node scripts/gate-doc-integrity.mjs --quiet` exit 0 — belongs to
+  devops-qa as the pipeline's final gate and remains UNTICKED-OWNED by that lane;
+  the team lead must not read this tick as covering it.
 
 ## AC waivers
 
@@ -290,11 +301,64 @@ GREEN run above is only reachable because of it.
 tampered/placeholder blobs do), so nothing is red — but the file belongs to the
 TKT-255/125i lanes and is named in Risks for that owner to re-shape to 64 B.
 
+**Testing lane re-run (2026-10-11, frontend-testing — independent, cache-bypassed):**
+
+```
+$ NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='src/lib/crk/(ceremony|unwrap)'
+Test Suites: 2 passed, 2 total
+Tests:       48 passed, 48 total
+```
+
+Exit 0 — identical to the implementer's recorded GREEN (48/48, 2 suites), zero
+deviation.
+
+Non-vacuity (same command, plus `--testNamePattern='32-byte export key|consumer-leg unwrap'`):
+
+```
+$ NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='src/lib/crk/(ceremony|unwrap)' --testNamePattern='32-byte export key|consumer-leg unwrap'
+Test Suites: 2 passed, 2 total
+Tests:       45 skipped, 3 passed, 48 total
+```
+
+Exit 0 — exactly 3 of the 48 match and pass: the AC2 32-byte negative pins
+(`unwrap.spec.ts:561` "rejects a 32-byte export key before any fetch (R5a gate is
+the only length authority)" — which also proves the gate fires BEFORE the blob
+fetch — and `ceremony.spec.ts:531` "rejects a 32-byte export key (64 B is the
+only accepted length)") and the AC3 consumer-leg test (`unwrap.spec.ts:579`
+"completes a consumer-leg unwrap with no provider material (TKT-257 AC3)"). Both
+ACs' discriminating tests RUN and pass — the bar is non-vacuous.
+
+Full web suite (AC5's suite half):
+
+```
+$ NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache
+Test Suites: 2 failed, 22 passed, 24 total
+Tests:       3 failed, 283 passed, 286 total
+```
+
+Exit 1 — solely on the 3 named foreign failures. **Diff vs the implementer's
+numbers (3 failed / 283 passed / 286 total, 2 failed suites): IDENTICAL, zero
+deviation.** Arithmetic vs the 273 passed / 10 failed baseline: 273 + the 7 owned
+taken green + the 3 this ticket adds = 283 passed; 10 − 7 = 3 failed. The 3
+failures are exactly the three named foreign ones: `login-unwrap-wiring.spec.ts`
+"fetchWrappedKeys does not include key material in request body" (`{kind:'fetch'}`
+body at `:421` — TKT-255's testing lane) and the 2
+`auth/search-pipeline/hf-intent-parser.spec.ts` failures (`:578` timezone-CET,
+`:637` price-tier). **Zero new failures. Reported, not fixed — foreign to this
+ticket.**
+
+**AC5 verdict (testing lane):** the suite half HOLDS — 283 passed / 3 failed with
+exactly the named foreign arithmetic, matching both the implementer's numbers and
+the baseline-derived expectation. The box's OTHER half
+(`node scripts/gate-doc-integrity.mjs --quiet` exit 0) belongs to devops-qa and is
+NOT asserted by this run; the doc-integrity gate stays with that lane as the
+pipeline's final gate.
+
 ## Audit
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| <YYYY-MM-DD> | <testing/qa agent> | QA gate: `<command>` | <exit 0 + summary> |
+| 2026-10-11 | frontend-testing | Full suite: `NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache` (+ scoped AC1-AC4 bar, cache-bypassed) | Scoped `--testPathPatterns='src/lib/crk/(ceremony|unwrap)'` → exit 0, `2 passed / 2 total` suites, `48 passed, 48 total` tests; non-vacuity via `--testNamePattern='32-byte export key|consumer-leg unwrap'` → `3 passed, 45 skipped, 48 total` (AC2 negatives + AC3 consumer-leg run). Full suite → exit 1 solely on the 3 named foreign failures: `3 failed, 283 passed, 286 total`, `2 failed, 22 passed, 24 total` suites — identical to the implementer's numbers, 273/10 baseline + 7 owned green + 3 new, zero new. Suite half of AC5 only; doc-integrity (devops-qa) untouched. |
 | <YYYY-MM-DD> | <qa agent> | Static gate: lint + typecheck | <exit 0, no findings> |
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only)** | <exit 0; REGRESSION 0> |
 | <YYYY-MM-DD> | <team lead> | Close verdict + commits | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
