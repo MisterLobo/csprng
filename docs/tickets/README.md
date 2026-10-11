@@ -384,3 +384,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-254](TKT-254-wrapped-keys-502-miss-mapping.md)        | 502 on ceremony POST /wrapped-keys (fetch miss mistranslated)                | bugfix   | backend                           | done        | P1 |
 | [TKT-255](TKT-255-ceremony-404-birth-trigger.md)           | post-join ceremony treats fetch 404 as defer, birth never runs               | bugfix   | frontend                          | done        | P1 |
 | [TKT-256](TKT-256-validate-framing-bounce.md)              | gateway validate DTO rejects raw-JWT framing, dashboard bounces to ?reason=unauthorized | bugfix   | backend                           | done        | P1 |
+| [TKT-257](TKT-257-login-unwrap-export-key-length.md)       | loginUnwrap rejects real export keys (32-vs-64) and fixates provider blobs   | bugfix   | frontend                          | draft       | P1 |
