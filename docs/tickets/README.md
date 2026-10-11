@@ -211,7 +211,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-125m](TKT-125m-booking-ephemeral-dhke-wiring.md) | TKT-125m — Booking ephemeral DHKE call-site wiring (frontend booking flow) | feature | frontend, crypto | draft | P3 |
 | [TKT-125n](TKT-125n-identity-read-surface.md) | TKT-125n — Caller identity-read surface (Core RPC + gateway route) | feature | backend, crypto | done | P3 |
 | [TKT-125o](TKT-125o-consumer-leg-wrapped-key-fetch.md) | TKT-125o — Consumer-leg wrapped-key fetch contract (provider_id made optional or split leg) | feature | backend, frontend | done | P4 |
-| [TKT-125q](TKT-125q-consumer-login-ceremony-e2e.md) | TKT-125q — Consumer login ceremony end-to-end unblocking (gateway delivery + bundle-state semantics + e2e proof) | feature | frontend, backend | draft | P3 |
+| [TKT-125q](TKT-125q-consumer-login-ceremony-e2e.md) | TKT-125q — Consumer login ceremony end-to-end unblocking (gateway delivery + bundle-state semantics + e2e proof) | feature | frontend, backend | open | P3 |
 | [TKT-125p](TKT-125p-provider-leg-row-ownership.md) | TKT-125p — Provider-leg row ownership on the fetch path (gated on TKT-208b linkage) | feature | backend | open | P4 |
 | [TKT-126](TKT-126-audit-trail.md)                        | Audit trail implementation                                                     | feature  | backend, security                | in-progress | — |
 | [TKT-127](TKT-127-pii-at-rest-restructure.md)            | PII-at-rest data model restructuring (Phase 1: Architecture)                   | feature  | backend, security, database      | in-progress | — |
@@ -320,9 +320,9 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-207g](TKT-207g-integration-loop-close.md)           | Integration — end-to-end signaling, multi-pod adapter, loop close             | feature  | backend, devops, security        | draft       | P3 |
 | [TKT-208](TKT-208-consumer-provider-pii-rows.md)         | Consumer + provider PII entity rows — the party tables become the PII home     | feature  | database, security, backend      | in-progress | P3 |
 | [TKT-208a](TKT-208a-pii-row-linkage-ruling.md)           | PII-row linkage ruling + per-column encryption layer                           | research | architecture, security, database | done        | P4 |
-| [TKT-208b](TKT-208b-party-row-linkage-schema.md)         | Party-row linkage + ruled PII-column schema (one shared commit with TKT-208c)    | feature  | database, backend, security      | draft       | P3 |
-| [TKT-208c](TKT-208c-party-row-enrollment-writer.md)      | Party-row enrollment writer (both parties, same transaction)                    | feature  | backend, database, security      | draft       | P3 |
-| [TKT-208d](TKT-208d-party-row-docs-reconciliation.md)    | Party-row docs reconciliation (no schema, no writer)                           | docs     | docs, architecture, security     | draft       | P7 |
+| [TKT-208b](TKT-208b-party-row-linkage-schema.md)         | Party-row linkage + ruled PII-column schema (one shared commit with TKT-208c)    | feature  | database, backend, security      | open        | P3 |
+| [TKT-208c](TKT-208c-party-row-enrollment-writer.md)      | Party-row enrollment writer (both parties, same transaction)                    | feature  | backend, database, security      | open        | P3 |
+| [TKT-208d](TKT-208d-party-row-docs-reconciliation.md)    | Party-row docs reconciliation (no schema, no writer)                           | docs     | docs, architecture, security     | open        | P7 |
 | [TKT-209](TKT-209-ticket-priority-level.md)              | Ticket priority levels (P0–P10) + 200-and-up backfill                          | patch    | process, docs                    | done        | P7 |
 | [TKT-210](TKT-210-burst-enforcement-hardening.md)      | Burst enforcement hardening — production burst turn-on (nil → live)            | feature  | backend, security                | draft       | P4 |
 | [TKT-211](TKT-211-gate-pristine-script.md)             | Gate pristine script — documented cross-runtime gate on a detached HEAD worktree | bugfix   | devops, process                  | done        | P5 |
