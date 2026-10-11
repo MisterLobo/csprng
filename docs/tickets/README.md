@@ -389,4 +389,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-258](TKT-258-draft-ticket-preflight-agent-clause.md)  | Draft-ticket pre-flight gate propagated to AGENTS.md + all agent briefs      | docs     | process, docs, dx                 | open        | P6 |
 | [TKT-259](TKT-259-adr026-kekidentity-reconciliation.md) | ADR-026 KEK identity wording reconciliation (derive → CSPRNG+wrap) | docs     | docs, security                      | open        | P6 |
 | [TKT-260](TKT-260-wasm-crypto-error-propagation.md) | wasm crypto primitives trap on caller-supplied input failures (RuntimeError: unreachable) | bugfix  | crypto, frontend                    | done        | P1 |
-| [TKT-261](TKT-261-ceremony-wrap-sub-mismatch.md) | login unwrap never succeeds: wrap side binds the enroll email, unwrap side binds the minted UUID | bugfix  | crypto, frontend                    | open        | P1 |
+| [TKT-261](TKT-261-ceremony-wrap-sub-mismatch.md) | login unwrap never succeeds: wrap side binds the enroll email, unwrap side binds the minted UUID | bugfix  | crypto, frontend                    | done        | P1 |
