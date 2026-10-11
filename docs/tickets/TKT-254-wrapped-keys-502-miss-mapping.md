@@ -112,12 +112,12 @@ the seam case ("fails closed as the generic 503" — actually 502).
 
 ## Acceptance criteria
 
-- [ ] **AC1** — the reported 502 is reproduced against its confirmed
+- [x] **AC1** — the reported 502 is reproduced against its confirmed
   leg+code and the failing call is named (route, `kind`, Core code, gateway
   HTTP). Pass bar: the discriminating log line / response body pasted in
   `## Verification` (gateway `outcome=backend_error code=<NAME>` +
   HTTP status + body `code`).
-- [ ] **AC2** — the fetch miss returns the ruled shape, not 502. Pass bar:
+- [x] **AC2** — the fetch miss returns the ruled shape, not 502. Pass bar:
   the new gateway miss-mapping test exits 0 under the pinned command
   `npx jest --config apps/gateway/jest.config.ts --rootDir apps/gateway --testPathPatterns='auth.controller.spec'`
   (run from the repo root — the invocation resolves: the config exists at
@@ -182,6 +182,40 @@ the seam case ("fails closed as the generic 503" — actually 502).
 - Still open: H1 (genuine miss — which of F17–F22?) vs H2 (infra collapse).
   Needs Core-side negative evidence: absence of `auth grpc fetch: served`
   for request_id `8058acc8` (both), or all-callers-502 / DB error (H2).
+- Implementing-lane confirmation (backend-lead, 2026-10-11): AC1 bar met —
+  the failing call (`POST /api/v1/auth/wrapped-keys`, fetch leg), the
+  discriminating gateway line (`outcome=backend_error code=NOT_FOUND`),
+  and the pre-fix body (`502 {code:'upstream_error'}` per `translate()`
+  default) are all pasted above; the RED run below re-proves the 502 on
+  demand against the unpatched code.
+
+## Verification (implementing lane, backend-lead, 2026-10-11)
+
+Pinned commands run from the repo root.
+
+- RED (unpatched `auth.service.ts`, new tests only):
+  `npx jest --config apps/gateway/jest.config.ts --rootDir apps/gateway --testPathPatterns='auth.controller.spec' -t 'TKT-254'`
+  → `Tests: 3 failed, 63 skipped, 3 passed, 69 total` — the three
+  404-asserting tests fail with `Expected: 404 / Received: 502`
+  (`auth.controller.spec.ts:878,902`); the store-leg-502, 401/400/503, and
+  log-line tests already pass (translate() default + log line pre-exist).
+- GREEN (patched, new block):
+  same command with `-t 'TKT-254'`
+  → `Test Suites: 1 passed, 1 total; Tests: 63 skipped, 6 passed, 69 total`.
+- GREEN (AC2 bar, full spec file):
+  `npx jest --config apps/gateway/jest.config.ts --rootDir apps/gateway --testPathPatterns='auth.controller.spec'`
+  → `Tests: 3 failed, 66 passed, 69 total` — 66 = 60 pre-existing
+  ([TKT-125o](TKT-125o-consumer-leg-wrapped-key-fetch.md) reopen baseline)
+  + 6 new TKT-254; the 3 failures are the known-foreign
+  login-step-2 / refresh / validate proxy-transparency tests
+  (`Expected: "c2VudGluZWwtY29yZS1qd3Q" / Received: "sentinel-core-jwt"`),
+  caused by another lane's uncommitted debug hunk at
+  `apps/gateway/src/auth/auth.controller.ts:61` (`.toString('base64url')`
+  commented out) — file left untouched, not this slice's scope.
+- NOT YET RUN by this lane (owners: testing/QA): AC3 full gateway suite
+  `npx nx run gateway:test --skip-nx-cache`; AC4 scoped suite `--coverage`;
+  AC5 `node scripts/gate-doc-integrity.mjs --quiet`. AC3/AC4/AC5 stay
+  unticked for testing/QA.
 
 ## Audit
 
@@ -211,3 +245,6 @@ the seam case ("fails closed as the generic 503" — actually 502).
 | 2026-10-11 | Cut TKT-254 as the 502 bug ticket (P1) instead of folding into 125o/125q | The 502 mistranslation is a distinct defect in the gateway mapping layer with its own ruling owner (architect/security) and its own RED/GREEN bar; 125o is closed (rewriting its ACs is forbidden) and 125q is done (its defer-behavior evidence stands — the ceremony correctly hides a status the gateway should not emit). P1: committed live path (first login hits the pre-store fetch routinely) returns the wrong status to a real caller, no security/money consequence — the P1 band definition. | Fold into 125o reopen (rejected: closed ticket, new scope forward). Fold into 125q (rejected: done ticket; symptom hidden correctly, status wrong upstream). P4 (rejected: not hardening-without-exposure — the wrong status fires on the routine path today). Absorb the store retry contract (rejected: different design question, different owner, would blur the one-logical-change slice). |
 | 2026-10-11 | HOLD fix pass (keep-draft): linkify refs, pin AC bars, split AC4, tag pending roles | Parent line and the :62-67 / :78-79 prose tokens are now repo-relative markdown links (the cut row stays byte-identical per the append-only exemption). AC2 pins the 125o-proven scoped jest invocation (`--testPathPatterns='auth.controller.spec'`, proven 52 passed) with an exit-0 + non-skipped-block bar; the `gateway:test` nx target resolves per `apps/gateway/project.json:28-34` and `apps/gateway/package.json` carries no `test` script, so nx-or-raw-jest is the honest invocation pair. AC3 pins the full-suite `npx nx run gateway:test --skip-nx-cache` with the 125o/125q numbers cited as expected-unless-drifted (52→60 spec, 147+3 gateway) for the lane to confirm at RED — no fresh run executed here, none fabricated. Old AC4 splits into AC4 (scoped suite `--coverage`; the gateway config sets `collectCoverageFrom` with no thresholds, so the bar is exit 0 + recorded summary, and the 60% `internal/` floor is Go-side N/A) + AC5 (doc-integrity exit 0, REGRESSION=0). Lifecycle roles tagged pending (architect, security, testing, QA) and the `coverage %` token restored to Audit row 1. Status stays draft per the verdict. | Run the suites to capture a fresh baseline (rejected: this pass executes nothing — bars are record-at-RED; execution belongs to the implementing lane). Invent gateway coverage thresholds (rejected: the repo config defines none; a threshold this slice authors would forge a gate). |
 | 2026-10-11 | PROMOTED draft→open: PM re-review PROMOTE zero residuals; architect RULED fetch-NOT_FOUND→404 leg-scoped; security ACCEPT C1-C6; START needs no venue gate | Promotion unblocks the implementing lane: scope/ACs/owners settled, no venue gate needed (gateway-only slice, no DB touch). | Hold in draft (rejected: all HOLD blockers cleared by re-review and rulings). |
+| 2026-10-11 | Architect ruling (landed): fetch-leg Core NOT_FOUND → HTTP 404 `keys_not_found`, leg-scoped in the fetchWrappedKeys catch (auth.service.ts:519-524) | The six fetchWrappedKeysMiss sites share one generic envelope byte-identically (C1); translate() stays byte-identical so every other leg keeps its mapping (C2); the outcome=backend_error code=NOT_FOUND log line is preserved on the 404 path (C3); the seam-violation INTERNAL stays 502 with only a prose correction of TKT-125o:111 (C4); the store leg stays byte-identical with any store-leg NOT_FOUND reading as 502 skew/misroute (C5). Leg-scoping (catch-block, not translate()) is the narrowest diff that covers the confirmed case without touching denial/down behavior. | Put the NOT_FOUND→404 branch inside translate() (rejected: translate() is shared by every leg — a global branch would remap store-leg NOT_FOUND too, violating C5; the leg-scoped catch keeps the blast radius on fetch). Keep 502 for the miss deliberately (rejected: the reporter evidence + H1 confirm a routine-path miss; a 5xx for a shaped miss is the defect, not a posture). |
+| 2026-10-11 | Security ACCEPT (2026-10-11): fetch-leg Core NOT_FOUND maps to HTTP 404 with one generic envelope shared byte-identically by all six fetchWrappedKeysMiss sites (auth_grpc.go:492,496,506,512-514,516,521), implemented leg-scoped in the wrapped_keys.fetch catch (auth.service.ts:519-524) with translate() byte-identical; the outcome=backend_error code=NOT_FOUND log line is preserved; the 404/503/401 split adds no oracle bit over today's 502/503/401 split because user_id==subject (auth_grpc.go:457-461) confines miss-vs-hit to the caller's own row and provider-leg cross-row disclosure pre-exists (TKT-125p, open); seam-violation INTERNAL stays 502 with a prose-only correction of TKT-125o:111; the store leg stays byte-identical with any store-leg NOT_FOUND reading as 502 (skew/misroute). Conditions C1–C6 bind this lane. | Recorded verbatim per the lane brief: the no-oracle analysis (user_id==subject confinement + pre-existing provider-leg disclosure under TKT-125p) is what permits the 404 without widening the miss-vs-hit oracle beyond the split the gateway already emits today. | Broaden the envelope per-site (rejected: per-site envelopes would hand the caller a which-miss oracle — C1's single envelope is the point). Gate on a fresh Core-side proof distinguishing H1 from H2 (rejected: H1-vs-H2 collapses gateway-visibly — C6 accepts the collapse for this slice, so the fix proceeds on the gateway-visible code regardless). |
+| 2026-10-11 | H1-vs-H2 note: both produce gateway NOT_FOUND; C6 accepts the collapse for this slice — implementation proceeds on the gateway-visible code regardless | H1 (genuine miss) and H2 (infra collapse into the miss sites) are indistinguishable at the gateway (identical code=NOT_FOUND line, identical 502-before / 404-after body). The ruled mapping is correct under either hypothesis: a genuine miss gets its shaped 404, and an infra collapse gets a 404-shaped miss instead of a 502 — with the Core/DB-log attribution (absence of `auth grpc fetch: served` for the request_id, all-callers-502 signal) remaining the venue/migration lane's discriminator, not this slice's. | Block the fix on Core-side H1-vs-H2 discrimination (rejected: C6 — the gateway-visible signature is the same either way, and holding a live-path status fix for a log the reporter cannot yet supply keeps the 502 firing on the routine path). |
