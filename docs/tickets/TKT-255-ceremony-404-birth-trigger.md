@@ -129,6 +129,36 @@ orphan hazard does not apply: birth runs only when Core reported no bundle.
   `apps/web/pkg/*`, `public/pkg/*`, other lanes' specs) — not this slice.
 - AC4 (full suite + doc-integrity) NOT run — owned by testing/QA.
 
+### frontend-testing (testing lane, 2026-10-11)
+
+- Targeted (pinned AC1 command, cache-bypassed):
+  `NX_CLOUD=false npx nx run @csprng/web:test
+  --testPathPatterns='src/lib/auth/post-join-ceremony' --skip-nx-cache`
+  → exit 0, 1 suite, **11/11 pass** (7 pre-existing incl. the AC2
+  generic-reject test unchanged + 4 new: AC1 404→birth+store-once at
+  `post-join-ceremony.spec.ts:300`, AC3 502/503/401→defer via
+  `it.each(NON_404_CASES)` at `:346`).
+- Non-vacuous: jest reports `11 passed, 11 total` with zero skipped;
+  spec grep for `.skip(`/`xit(`/`xdescribe(`/`.todo(`/`.only` → 0 matches;
+  the AC1 test asserts `runPostEnrollmentCeremony` called ×1 +
+  `storeWrappedKeys` called ×1 with the pinned `base64(32×0x09)` salt
+  literal, and each AC3 case asserts no backend/ceremony/store call.
+- Full: `NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache`
+  → exit 1 with `Test Suites: 4 failed, 20 passed, 24 total` /
+  `Tests: 10 failed, 273 passed, 283 total`. Delta vs the 269 passed /
+  10 pre-existing baseline: **+4 passed = exactly the 4 new TKT-255
+  tests; failures still 10, zero new.** The 10 sit in foreign files only
+  (`crk/unwrap.spec.ts` 4, `crk/ceremony.spec.ts` 3,
+  `crk/login-unwrap-wiring.spec.ts` 1 — `{kind:'fetch'}` body predates
+  this slice — `auth/search-pipeline/hf-intent-parser.spec.ts` 2);
+  nothing in `post-join-ceremony*`. Reported, not fixed.
+- Working-tree note: `post-join-ceremony.ts` carries another lane's
+  uncommitted `console.log` dirt (`:127`, `:160`, `:190` — diffed vs
+  HEAD, file untouched, not staged). The console noise in the targeted
+  run's output comes from that dirt, not this slice.
+- Open for their owners: AC4 tick (lead close-out after all gates),
+  `node scripts/gate-doc-integrity.mjs --quiet` (devops-qa, FINAL).
+
 ## Audit
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -137,6 +167,7 @@ orphan hazard does not apply: birth runs only when Core reported no bundle.
 | <YYYY-MM-DD> | <qa agent> | Static gate: lint + typecheck | <exit 0, no findings> |
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only)** | <exit 0; REGRESSION 0> |
 | <YYYY-MM-DD> | <team lead> | Close verdict + commits | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
+| 2026-10-11 | frontend-testing | QA gate: `npx nx run @csprng/web:test --skip-nx-cache` (plus targeted ceremony spec) | Targeted 11/11 exit 0 (non-vacuous, 0 skipped); full 273 passed / 10 failed = baseline 269/10 + exactly the 4 new tests, 0 new failures (10 foreign, reported not fixed). AC4 NOT ticked — close-out owns the tick after all gates. |
 
 ## Risks / open questions
 
