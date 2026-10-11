@@ -59,9 +59,10 @@ is dead code — `validateToken` swallows fetch-throws into `false`
     (`^[A-Za-z0-9-_]+\\.[A-Za-z0-9-_]+\\.[A-Za-z0-9-_]+$` → forward
     `Buffer.from(value,'utf8')`). Core then runs Signal-check → TKT-113
     echo → 200. Fetch leg and `translate()` untouched.
-  - Tests: raw-JWT assertion validates 200 (RED first); base64 still 200;
-    malformed-neither still 400; existing spec (`:548-560` base64-only)
-    extended to the dual contract.
+  - Tests (AC1–AC4, auth-spec slice): raw-JWT assertion validates 200
+    (RED first); base64 still 200; malformed-neither still 400; fetch-leg
+    block green; existing spec (`:548-560` base64-only) extended to the
+    dual contract.
 - Out of scope / non-goals:
   - Resolving the uncommitted `tokenBody` flip (commit vs revert per
     TKT-219) — owned by its lane; this fix is framing-agnostic and
@@ -75,11 +76,15 @@ is dead code — `validateToken` swallows fetch-throws into `false`
    (gateway-only, one function). STOP LINE: if the DTO is shared with
    other legs whose base64-strictness is load-bearing, record and stop —
    do not loosen shared validation.
-2. **RED→GREEN**: raw-JWT assertion test fails 400 pre-fix, passes 200
-   post-fix; base64 + malformed cases pinned.
-3. **QA gate (owner: testing + QA agents):** gateway auth suite vs
-   baseline; record results in `## Audit`.
-4. **Lead close-out (owner: team lead):** verify 100% ACs ticked, all
+2. **RED→GREEN (AC1)**: raw-JWT assertion test fails 400 pre-fix,
+   passes 200 post-fix under `npx nx run gateway:test
+   --testPathPatterns='auth.controller.spec'` (the auth-spec slice);
+   base64 (AC2) + malformed (AC3) + fetch-leg (AC4) cases pinned green by
+   the same command.
+3. **QA gate (owner: testing + QA agents):** full gateway suite
+   (`npx nx run gateway:test --skip-nx-cache`, incl. the `--coverage`
+   bar) vs baseline (AC5); record results in `## Audit`.
+4. **Lead close-out (owner: team lead):** verify AC1–AC7 all ticked, all
    commits landed, QA green cited from `## Audit`; record the close verdict
    + commit SHAs in `## Audit` and flip `Status` in the same commit.
 
@@ -87,19 +92,33 @@ is dead code — `validateToken` swallows fetch-throws into `false`
 
 - [ ] **AC1** — a raw-JWT-compact `assertion` validates 200 through the
   real gateway path (DTO → service → Core echo), byte-identical echo.
-  Pass bar: the new raw-framing test exits 0 under `npx jest --config
-  apps/gateway/jest.config.ts --rootDir apps/gateway
-  --testPathPatterns='auth.controller.spec'` (or the pinned `npx nx run
-  gateway:test` scoped form), RED proven (400 pre-fix) in `## Verification`.
-- [ ] **AC2** — no regression: base64 assertion still 200,
-  malformed-neither still 400, fetch leg untouched (its spec block green).
-  Pass bar: same command, existing tests green.
-- [ ] **AC3** — full gateway suite vs the 147 passed / 3 known-foreign
+  Pass bar: `npx nx run gateway:test
+  --testPathPatterns='auth.controller.spec'` exits 0 with the new
+  raw-framing test green; RED proven (400 pre-fix) with the same command,
+  recorded in `## Verification`.
+- [ ] **AC2** — no regression: base64 `assertion` still validates 200
+  (the committed contract holds). Pass bar: the AC1 scoped command exits
+  0 with the existing base64 test (`:548-560` block) green.
+- [ ] **AC3** — no regression: an `assertion` that is neither strict
+  base64 nor JWT-compact still rejects 400 `validation_failed`. Pass bar:
+  the AC1 scoped command exits 0 with the malformed test green.
+- [ ] **AC4** — fetch leg untouched: the existing fetch-leg spec block is
+  green and `translate()` is byte-identical (no hunk outside
+  `parseValidateBody`). Pass bar: the AC1 scoped command exits 0 with the
+  fetch-leg tests (incl. the TKT-254 block) green.
+- [ ] **AC5** — full gateway suite vs the 147 passed / 3 known-foreign
   (`auth.controller.ts:61` hunk) baseline, zero new failures. Pass bar:
   `npx nx run gateway:test --skip-nx-cache`, numbers in `## Verification`.
-- [ ] **AC4** — gates green: `npx tsc -p apps/gateway/tsconfig.app.json
-  --noEmit` exit 0 and `node scripts/gate-doc-integrity.mjs --quiet`
-  exit 0.
+  Coverage bar: the same command with `--coverage` exits per the suite bar
+  and its summary is recorded in `## Verification`, naming
+  `parseValidateBody` (`dto.ts`) changed-line coverage — every changed line
+  executed by the AC1–AC4 tests (`jest.config.ts` sets
+  `collectCoverageFrom` with no thresholds, so the bar is report +
+  changed-lines, not a % floor; output dir `coverage/apps/gateway`).
+- [ ] **AC6** — typecheck green. Pass bar: `npx tsc -p
+  apps/gateway/tsconfig.app.json --noEmit` exits 0.
+- [ ] **AC7** — doc-integrity green. Pass bar: `node
+  scripts/gate-doc-integrity.mjs --quiet` exits 0 with REGRESSION 0.
 
 ## AC waivers
 
@@ -136,3 +155,4 @@ is dead code — `validateToken` swallows fetch-throws into `false`
 | Date | Decision | Reasoning | Rejected alternatives |
 | ---- | -------- | --------- | --------------------- |
 | 2026-10-11 | Cut TKT-256 as a new bug (P1) rather than reopening TKT-113 | TKT-113's fix is verified intact (ancestor + fallback present with tests); this defect is a NEW framing regression one layer in front of it (uncommitted tokenBody flip + strict DTO), with a different owner, different fix site, and different RED bar. P1: every first login bounces to ?reason=unauthorized — the committed login path returns the wrong answer on the routine path. | Reopen TKT-113 (rejected: its fix holds; reopening would misattribute and rewrite closed ACs). One-line revert of tokenBody (rejected: fixes validate, breaks fetch — the dilemma is verified, not assumed; needs another lane's uncommitted file either way). Fix the proxy mapping only (rejected: the 400 is genuine DTO rejection; masking it as unavailable hides the shape bug). |
+| 2026-10-11 | Apply PM HOLD fix list (5 findings), keep draft | Finding 1: old AC2 split into AC2 (base64-200) + AC3 (malformed-400) + AC4 (fetch-untouched) — one test outcome per box. Finding 2: old AC4 split into AC6 (tsc) + AC7 (doc-integrity). Finding 3: every AC bar now names its exact command + exit 0 + expected set inline; the jest invocation is normative as `npx nx run gateway:test` — scoped with `--testPathPatterns='auth.controller.spec'` for the RED/GREEN slice (AC1–AC4), full form for the suite (AC5). Finding 4: AC5 carries the `--coverage` bar — report + changed-lines rule for `parseValidateBody` with the summary location in `## Verification` (no % floor: `jest.config.ts` has `collectCoverageFrom` and no thresholds, verified by read). Finding 5: Plan step 3 now reads "full gateway suite" (the auth-spec scope belongs to step 2's RED/GREEN). Count is AC1–AC7, not AC1–AC6: the two splits yield 3+2 boxes and coverage rides as a bar inside AC5, so 7 boxes is the consistent numbering. | Fold fetch-untouched into the suite AC (rejected: re-compounds the box finding 1 split — the suite comparison entails fetch-green but the guard gets its own checkable box). Invent a coverage % floor (rejected: no thresholds exist in `jest.config.ts` / `jest.preset.js`; a fabricated floor would fail honestly). Flip Status (rejected: HOLD fixes keep draft — promotion rides re-review). |
