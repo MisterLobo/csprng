@@ -133,7 +133,27 @@ the seam case ("fails closed as the generic 503" — actually 502).
 
 ## Verification
 
-<Commands run and their outcomes — filled by the implementing lanes.>
+**AC1 evidence (reporter, 2026-10-11 09:00:53 +08:00):**
+
+- Failing call: `POST /api/v1/auth/wrapped-keys` with fetch-leg body
+  (`{kind:'fetch'}` direction — reporter answer (1)).
+- Gateway log: `[Nest] WARN [AuthProxyService] wrapped_keys.fetch
+  request_id=8058acc8-45bc-42c7-998d-e99e128fcc54 outcome=backend_error
+  code=NOT_FOUND latency_ms=36` (reporter answer (2)) → HTTP 502
+  `{code:'upstream_error'}` per `translate()` default branch.
+- Verdict: H1/H2 confirmed (`fetch`+`NOT_FOUND`); H3 excluded (code is
+  NOT_FOUND, not INTERNAL); H4 excluded (fetch leg, not store); H5 excluded
+  (not 503/401/400).
+- Adjacent signal (same minute, DIFFERENT request_id
+  `dbc24c3f-9079-4ed5-8d8c-9207fd435a67`, so a different HTTP call):
+  `DEBUG [TenantContextMiddleware] tenant context: slug=localhost
+  (forwarding, unresolved)` + `WARN [AuthController] validation_failed`.
+  Possibly a sibling call (identity read / tenant-context) failing
+  validation in the same page load — implementing lane to check whether it
+  shares a root cause; not AC1 evidence.
+- Still open: H1 (genuine miss — which of F17–F22?) vs H2 (infra collapse).
+  Needs Core-side negative evidence: absence of `auth grpc fetch: served`
+  for request_id `8058acc8` (both), or all-callers-502 / DB error (H2).
 
 ## Audit
 
