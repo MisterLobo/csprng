@@ -262,7 +262,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-165](TKT-165-fraud-ip-velocity.md)                  | Authenticated-IP velocity fraud signal (Sybil follow-up)                       | feature  | backend, security                | draft       | — |
 | [TKT-166](TKT-166-valkey-client-license-spike.md)        | Valkey Go client selection (license-first spike, blocks TKT-163)               | research | research, backend                | done        | — |
 | [TKT-167](TKT-167-form-api-input-validation.md)          | Form and API input validation                                                  | feature  | backend, frontend, security      | draft       | — |
-| [TKT-168](TKT-168-client-state-management.md)            | TanStack Query and Zustand client state management                             | feature  | frontend, security, architecture | draft       | — |
+| [TKT-168](TKT-168-client-state-management.md)            | TanStack Query and Zustand client state management                             | feature  | frontend, security, architecture | open        | — |
 | [TKT-169](TKT-169-valkey-env-helper.md)                  | Shared Valkey env/credential resolution helper                                 | patch    | backend, security                | done        | — |
 | [TKT-170](TKT-170-adr022-socketio-amendment.md)          | ADR-022 amendment — socket.io signaling adoption                               | docs     | architecture, backend            | done        | — |
 | [TKT-171](TKT-171-platform-doc-l1-reconciliation.md)     | Reconcile L1 key-custody and signaling claims across platform docs             | patch    | architecture, security, docs     | draft       | — |

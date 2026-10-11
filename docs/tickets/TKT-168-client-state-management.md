@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** frontend, security, architecture
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** frontend-lead
 - **Created:** 2026-09-24
 - **Linked sessions:** `docs/sessions/2026-09-24.md`, `docs/sessions/2026-10-08.md`
