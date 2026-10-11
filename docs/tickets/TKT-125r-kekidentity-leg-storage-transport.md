@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P1
 - **Tags:** crypto, backend, frontend
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** supervisor (author/cutter)
 - **Created:** 2026-10-12

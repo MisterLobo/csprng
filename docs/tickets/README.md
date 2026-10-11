@@ -212,7 +212,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-125n](TKT-125n-identity-read-surface.md) | TKT-125n — Caller identity-read surface (Core RPC + gateway route) | feature | backend, crypto | done | P3 |
 | [TKT-125o](TKT-125o-consumer-leg-wrapped-key-fetch.md) | TKT-125o — Consumer-leg wrapped-key fetch contract (provider_id made optional or split leg) | feature | backend, frontend | done | P4 |
 | [TKT-125q](TKT-125q-consumer-login-ceremony-e2e.md) | TKT-125q — Consumer login ceremony end-to-end unblocking (gateway delivery + bundle-state semantics + e2e proof) | feature | frontend, backend | done | P3 |
-| [TKT-125r](TKT-125r-kekidentity-leg-storage-transport.md) | TKT-125r — KEK_identity leg: storage, transport, and unwrap wiring | feature | crypto, backend, frontend | draft | P1 |
+| [TKT-125r](TKT-125r-kekidentity-leg-storage-transport.md) | TKT-125r — KEK_identity leg: storage, transport, and unwrap wiring | feature | crypto, backend, frontend | open | P1 |
 | [TKT-125p](TKT-125p-provider-leg-row-ownership.md) | TKT-125p — Provider-leg row ownership on the fetch path (gated on TKT-208b linkage) | feature | backend | open | P4 |
 | [TKT-126](TKT-126-audit-trail.md)                        | Audit trail implementation                                                     | feature  | backend, security                | in-progress | — |
 | [TKT-127](TKT-127-pii-at-rest-restructure.md)            | PII-at-rest data model restructuring (Phase 1: Architecture)                   | feature  | backend, security, database      | in-progress | — |
