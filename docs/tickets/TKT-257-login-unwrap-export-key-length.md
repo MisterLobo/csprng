@@ -130,7 +130,7 @@ reopen.
 
 ## Acceptance criteria
 
-- [ ] **AC1** — `loginUnwrap` accepts a real 64-byte export key and unwraps
+- [x] **AC1** — `loginUnwrap` accepts a real 64-byte export key and unwraps
   a sealed bundle end-to-end. Pass bar: `NX_CLOUD=false npx nx run
   @csprng/web:test --skip-nx-cache
   --testPathPatterns='src/lib/crk/(ceremony|unwrap)'` exits 0 with the
@@ -138,21 +138,53 @@ reopen.
   at HEAD with `crk: invalid exportKey` (measured). Named foreign
   exclusion from this bar: `login-unwrap-wiring.spec.ts:421`
   (`{kind:'fetch'}` body, foreign per TKT-255's testing lane).
-- [ ] **AC2** — a 32-byte export key is still rejected: deleting the wrong
+  **Evidence (2026-10-11, frontend-dev):** RED 7 failed / 38 passed / 45
+  total measured at HEAD before the edit; GREEN after the fix
+  `Test Suites: 2 passed, 2 total · Tests: 48 passed, 48 total`, exit 0 —
+  the 45 pre-existing (38 + the 7 owned) plus this ticket's 3 new tests.
+  Exact transcript in `## Verification`.
+- [x] **AC2** — a 32-byte export key is still rejected: deleting the wrong
   gate (`ceremony.ts:978`) does not weaken length enforcement — the R5a
   64-byte gate (`ceremony.ts:665`) stays the single authority and a
   32-byte key throws `crk: invalid exportKey`. Pass bar: the negative pin
   green under the AC1 command.
-- [ ] **AC3** — a consumer-leg unwrap completes without provider material:
+  **Evidence (2026-10-11, frontend-dev):** `assertKey32('exportKey', …)` is
+  gone from `loginUnwrap` (the only deletion; `deriveRootKekWrapKek`'s
+  64-byte check is untouched). Two negative pins are green under the AC1
+  command: `unwrap.spec.ts` "rejects a 32-byte export key before any fetch
+  (R5a gate is the only length authority)" — which also proves the gate
+  fires BEFORE `fetchWrappedBlobs` runs — and `ceremony.spec.ts` "rejects a
+  32-byte export key (64 B is the only accepted length)". The
+  `LoginUnwrapInput.exportKey` doc comment now states the 64 B length per
+  R5a.
+- [x] **AC3** — a consumer-leg unwrap completes without provider material:
   sealed 1-5 + empty 6-8 returns rootKEK/KEK_identity/CRK with no provider
   fields and no throw (RED/GREEN: the consumer case fails pre-fix with
   `crk: invalid provider_kek_salt`). Pass bar: the new consumer-leg test
   green under the AC1 command.
-- [ ] **AC4** — no contract regression: provider callers with sealed 6-8
+  **Evidence (2026-10-11, frontend-dev):** both RED and GREEN measured —
+  the transcript is in `## Verification`. The provider chain
+  (`deriveProviderKek` + `unwrapProviderPrivkey`) AND the `providerKekSalt`
+  gate now run only inside the `isProviderLegServed(blobs.wrappedProviderPrivkey)`
+  branch; `LoginUnwrapResult.providerKek`/`.providerPrivkey` are optional and
+  a consumer-leg call returns `{ rootKEK, kekIdentity, crk }`. The new
+  `unwrap.spec.ts` consumer-leg test covers BOTH shapes (a served `''` blob
+  and an omitted field) with no `providerKekSalt` passed at all, and asserts
+  the two provider fields are `undefined`.
+- [x] **AC4** — no contract regression: provider callers with sealed 6-8
   still recover the full provider chain, and the server-facing
   `apps/web/src/lib/auth/api.ts`/`WrappedKeysResponse` typing matches the
   served contract (6-8 optional). Pass bar: provider-leg test green under
   the AC1 command.
+  **Evidence (2026-10-11, frontend-dev):** the three provider-leg
+  `loginUnwrap` tests and the `multiDeviceSync` parity test are green under
+  the AC1 command, each asserting `providerPrivkey` byte-equality — the full
+  chain is unchanged for a provider caller. `apps/web/src/lib/auth/api.ts`
+  now types `wrapped_privkey` / `wrapped_privkey_nonce` / `kek_salt` optional
+  with the same `''`-until-sealed doc semantics as positions 9-11, and the
+  login page's `fetchWrappedBlobs` mapping omits provider material the
+  server did not send instead of fabricating blobs from empty strings
+  (the 125i `wrappedKekIdentity` placeholder is untouched, per Scope).
 - [ ] **AC5** — gates green: full web suite `NX_CLOUD=false npx nx run
   @csprng/web:test --skip-nx-cache` vs the measured 273 passed / 10
   failed baseline (the TKT-255 close measurement: "273 passed / 10
@@ -170,7 +202,93 @@ reopen.
 
 ## Verification
 
-<Commands run and their outcomes — filled by the implementing lanes.>
+**RED — measured before any code edit (HEAD `39867c81`, dirty tree):**
+
+```
+$ NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='src/lib/crk/(ceremony|unwrap)'
+  ● blocked export→rootKEK gate › post-enrollment hook succeeds with valid inputs (R5a pin consumed)
+  ● deriveRootKekWrapKek (R5a mechanism) › derives via HKDF-SHA256 with pinned info
+  ● deriveRootKekWrapKek (R5a mechanism) › rejects bad export key or salt
+  ● loginUnwrap orchestration › produces the full key hierarchy from wrapped blobs
+  ● loginUnwrap orchestration › fails closed if any step throws (no partial key hierarchy)
+  ● loginUnwrap orchestration › uses the EXISTING unwrap functions (no duplicate logic)
+  ● multiDeviceSync › produces the same key hierarchy as loginUnwrap
+Test Suites: 2 failed, 2 total
+Tests:       7 failed, 38 passed, 45 total
+```
+
+Every owned failure is `crk: invalid exportKey` thrown from the R5a 64-byte gate
+at `ceremony.ts:665` — `ceremony.spec.ts:307` via the `runPostEnrollmentCeremony`
+site (`ceremony.ts:822`), `ceremony.spec.ts:494`/`:516` as direct gate calls, and
+the four `unwrap.spec.ts` cases via `loginUnwrap` (`ceremony.ts:993`). The 32-byte
+fixtures passed the wrong gate at `ceremony.ts:978` unchallenged, which is why the
+contradiction was invisible until the right gate downstream.
+
+**GREEN — scoped suite, the AC1-AC4 pass bar (after the fix):**
+
+```
+$ NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='src/lib/crk/(ceremony|unwrap)'
+Test Suites: 2 passed, 2 total
+Tests:       48 passed, 48 total
+```
+
+Exit 0. 48 = the 45 pre-existing tests (38 passing + the 7 owned, now green) + the
+3 this ticket adds: the AC2 negative pin and the AC3 consumer-leg test in
+`unwrap.spec.ts`, and the 32-byte rejection pin in `ceremony.spec.ts`. AC1 (64-byte
+success), AC2 (32-byte still rejected, before any fetch), AC3 (consumer leg
+completes) and AC4 (provider leg recovers the full chain) are all green under this
+one command.
+
+**AC3 RED proof — measured, not asserted:** with the provider presence gate
+temporarily forced open (a local probe, reverted immediately after), the same
+consumer-leg test fails with exactly the ticket's predicted message:
+
+```
+$ NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='src/lib/crk/unwrap' -t 'consumer-leg unwrap'
+  ● loginUnwrap orchestration › completes a consumer-leg unwrap with no provider material (TKT-257 AC3)
+    crk: invalid provider_kek_salt
+Tests:       1 failed, 17 passed, 18 total
+```
+
+**Full web suite — recorded for the testing/QA lane (AC5 arithmetic):**
+
+```
+$ NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache
+ FAIL  src/lib/crk/login-unwrap-wiring.spec.ts
+ FAIL  src/lib/auth/search-pipeline/hf-intent-parser.spec.ts
+Test Suites: 2 failed, 22 passed, 24 total
+Tests:       3 failed, 283 passed, 286 total
+```
+
+283 passed / 3 failed = the TKT-255 close baseline 273 passed / 10 failed, plus the
+7 owned call sites taken green, plus the 3 tests this ticket adds. The 3 remaining
+failures are exactly the three named foreign ones — `login-unwrap-wiring.spec.ts`
+(`fetchWrappedKeys does not include key material in request body`, the
+`{kind:'fetch'}` body, TKT-255's testing lane) and the two
+`auth/search-pipeline/hf-intent-parser.spec.ts` failures. Zero new failures.
+`node scripts/gate-doc-integrity.mjs --quiet` was run by the implementing lane at
+each edit point (last run before the code commit: exit 0, `REGRESSION=0`); the
+final full-suite + gate re-run is devops-qa/testing's to record in `## Audit`.
+
+**Static gates (this slice):** `npx tsc -p apps/web/tsconfig.json --noEmit` → clean
+(no output). `npx eslint` over the five changed files → 0 errors, 0 findings from
+this slice (`ceremony.ts:570`'s `_exportKey` warning is pre-existing and untouched
+by this change). Project-wide `nx run @csprng/web:lint` is red for reasons that
+predate and sit outside this slice: `.next/**` build artifacts and the untracked
+foreign `src/lib/auth/search-pipeline/wasm-parser.integration.spec.ts:54`
+module-boundary error.
+
+**Fixture-duplicate deletion confirmed:** the gate-free local `deriveRootKekWrapKek`
+(was `unwrap.spec.ts:736-745`) is deleted — `rg -n "function deriveRootKekWrapKek" apps/web/src/lib/crk/unwrap.spec.ts` returns nothing, and the spec now imports
+the landed `deriveRootKekWrapKek` from `./ceremony`. Every wrapping key the positive
+fixtures build therefore passes the 64-byte R5a gate at `ceremony.ts:665`; the
+GREEN run above is only reachable because of it.
+
+**Known residual, out of scope:** `login-unwrap-wiring.spec.ts` still builds
+32-byte export-key fixtures at `:236`/`:309`/`:385`. Its three tests still pass
+(each expects a throw, and a 32-byte key throws at the R5a gate just as their
+tampered/placeholder blobs do), so nothing is red — but the file belongs to the
+TKT-255/125i lanes and is named in Risks for that owner to re-shape to 64 B.
 
 ## Audit
 
@@ -209,3 +327,4 @@ reopen.
 | 2026-10-11 | Cut TKT-257 as one ticket covering both defects | Both live in `loginUnwrap` and its call sites, same lane (frontend-dev), same close bar; Defect 1 makes the function throw for every caller while Defect 2 excludes consumers structurally — fixing one without the other leaves the function unreachable or consumer-hostile. P1: the committed login unwrap path can never succeed — a live-path correctness defect with no security/data consequence. | Two separate tickets (rejected: one function, one test suite, one close bar — a split adds coordination cost with no independent landability, since AC1 alone is not testable in production without AC2 for consumers). Defer to TKT-125i's AC9 lane (rejected: the placeholder defers cleanly today; these two are hard blockers that must clear for ANY login unwrap, whoever dispositions 125i). Patch `assertKey32` to accept 64 (rejected: two length authorities in one file is the root cause — the R5a gate is the single authority). |
 | 2026-10-11 | Apply the 6 PM HOLD fixes and keep `draft`: correct the Background premise, scope the red call sites, split the ACs | Measured at HEAD before editing: `NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='src/lib/crk'` → 8 failed / 133 passed, so the "specs never caught it" premise was FALSE — the suite is live-red. Seven of the eight are owned by this ticket: `ceremony.spec.ts:303-313/492/518` (red via the `runPostEnrollmentCeremony` site at `ceremony.ts:822`, NOT `loginUnwrap`) and `unwrap.spec.ts:368/429/496/658` (via `ceremony.ts:993`), all throwing `crk: invalid exportKey` from the 64-byte gate at `ceremony.ts:665` — the 32-byte fixtures pass the WRONG gate at `ceremony.ts:978` (a 32-byte key is exactly what `assertKey32` accepts) and only fail at the RIGHT gate later, which is why the wrong gate could sit in the API path. The 8th is foreign (`login-unwrap-wiring.spec.ts:421`, `{kind:'fetch'}` body, TKT-255's testing lane). Full suite measured 273 passed / 10 failed = the 7 owned + 3 foreign (`login-unwrap-wiring.spec.ts:421` + 2 `auth/search-pipeline/hf-intent-parser.spec.ts`); the fix takes the owned 7 green (→ ~280 passed / 3 failed), zero new. Scope/Plan/Risks now name all three owned shapes with dispositions: the `:822`-site ceremony fixtures (a `:978` deletion alone leaves them red), the `multiDeviceSync` parity at `unwrap.spec.ts:657-658`, and the gate-free duplicate at `unwrap.spec.ts:736-745`. ACs split into single-outcome boxes AC1–AC5: AC1 pins the exact invocation `NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='src/lib/crk/(ceremony\|unwrap)'` (RED 7/45 measured) and names the foreign exclusion; AC2 carries the 32-byte rejection; AC3 the consumer leg; AC4 the provider leg + api.ts typing; AC5 the gates-green catch-all with the 7-owned/3-foreign arithmetic. `api.ts` qualified to `apps/web/src/lib/auth/api.ts` (two api.ts files exist). In-file line citations corrected to measured values (`ceremony.ts:979` → `:978`; the providerKekSalt gate `:987-991` → `:985-990`; the provider chain `:1024-1038` → `:1023-1037`). | Keep the "specs never caught it" premise (rejected: measured 8 failed / 133 passed contradicts it); delete the `ceremony.ts:978` gate without updating fixtures (rejected: `ceremony.spec.ts:303-313/492/518` stay red via the `:822` site — the 64-byte fixture update is required); update fixtures but keep the `unwrap.spec.ts:736-745` duplicate (rejected: the suite would prove the contract through an unauthenticated copy); one compound AC1 (rejected: the bar was unnamed and unachievable); touch the README index row (rejected: PM-owned mirror; row 387 already reads draft + P1, consistent with the kept draft). |
 | 2026-10-11 | PROMOTED draft→open: HOLD fixed with measured baselines, PM re-review PROMOTE | The PM's six HOLD fixes landed in `39867c81` (measured HEAD baselines recorded in the Background and the AC pass bars, all three owned red shapes scoped with dispositions, ACs split to single outcomes AC1-AC5, `api.ts` qualified to `apps/web/src/lib/auth/api.ts`), leaving zero residuals; the PM re-review returned PROMOTE. The scoped RED baseline was re-measured at HEAD before promotion — `NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='src/lib/crk/(ceremony\|unwrap)'` → 7 failed / 38 passed / 45 total, exactly the seven owned call sites, with the eighth failure (`login-unwrap-wiring.spec.ts:421`) correctly excluded by that pattern as foreign per TKT-255 — so AC1's RED bar is reproducible on demand. The scoped command is the promotion gate here because it is the AC1 pass bar and it fails only on owned shapes. | Keep `draft` pending implementation (rejected: no residual remains and a measured, reproducible RED bar is the whole point of the HOLD). Open one ticket per defect (rejected: already settled in the cut decision; the re-review did not reopen it). |
+| 2026-10-11 | Implement both defects: one length authority + a presence-gated provider leg | Defect 1: `assertKey32('exportKey', \u2026)` deleted from `loginUnwrap` and nothing else — `deriveRootKekWrapKek`'s 64-byte R5a gate (`ceremony.ts:665`) is now the only length check on the API path, proven by two negative pins (a 32-byte key still throws, and it throws before `fetchWrappedBlobs` runs). `runPostEnrollmentCeremony`'s non-empty guard was left in place: it asserts presence, not length, and its zero-seal negative test owns it. Defect 2: presence is decided by the SERVED SHAPE — `isProviderLegServed(blob.wrappedProviderPrivkey)` is true only when the blob carries real ciphertext AND nonce bytes, matching the Gateway's `''`-for-absent encoding (TKT-125o) — and the `providerKekSalt` gate plus the whole provider chain live inside that branch, so a consumer caller needs no salt at all and `LoginUnwrapResult.providerKek`/`.providerPrivkey` became optional (`rtc/establish.ts` consumes only `['crk']`, so nothing downstream broke). A half-served blob (ct without nonce, or vice versa) is NOT treated as absent: it still reaches `fromBlob` and fails closed, so the gate cannot be tricked by a partial payload. Both the served `''` shape and the omitted-field shape are covered by the consumer-leg test. | Make `providerKekSalt` carry the presence decision (rejected: the salt is provider-leg material the consumer never receives, so it cannot be the signal that the leg exists — the served blob is); keep the 32-byte `providerKekSalt` assert and simply skip it when the salt is absent (rejected: that would still throw for a consumer caller that passes a zero-length salt — the decoded `''` — which is exactly the reported bug); keep `providerKek`/`providerPrivkey` required and return empty zero-byte arrays (rejected: a fabricated all-zero key in memory is the same anti-pattern as the fabricated blob this ticket removes). |

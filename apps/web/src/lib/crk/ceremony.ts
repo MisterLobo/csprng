@@ -151,16 +151,18 @@ export function base64ToBytes(b64: string): Uint8Array {
   // Only % 4 === 2 or 3 are valid unpadded remainders; % 4 === 1 is impossible.
   const remainder = clean.length % 4;
   if (remainder === 2) {
-    const c = [clean[clean.length - 2], clean[clean.length - 1]].map((ch) =>
-      (table.get(ch ?? '') ?? -1),
+    const c = [clean[clean.length - 2], clean[clean.length - 1]].map(
+      (ch) => table.get(ch ?? '') ?? -1,
     );
     if (c.some((v) => v < 0)) throw new Error('crk: invalid key material');
     const n = ((c[0] ?? 0) << 6) | (c[1] ?? 0);
     out.push(n >> 4);
   } else if (remainder === 3) {
-    const c = [clean[clean.length - 3], clean[clean.length - 2], clean[clean.length - 1]].map(
-      (ch) => (table.get(ch ?? '') ?? -1),
-    );
+    const c = [
+      clean[clean.length - 3],
+      clean[clean.length - 2],
+      clean[clean.length - 1],
+    ].map((ch) => table.get(ch ?? '') ?? -1);
     if (c.some((v) => v < 0)) throw new Error('crk: invalid key material');
     const n = ((c[0] ?? 0) << 12) | ((c[1] ?? 0) << 6) | (c[2] ?? 0);
     out.push((n >> 10) & 255);
@@ -931,65 +933,111 @@ export function unwrapCrkUnderKekIdentity(
  * that retrieves the wrapped blobs from the server.
  */
 export interface LoginUnwrapInput {
-  /** OPAQUE export key from the login ceremony. */
+  /**
+   * OPAQUE export key from the login ceremony — 64 B (RFC 9807 `Nn` over
+   * SHA-512). The ONLY length authority is the R5a gate inside
+   * {@link deriveRootKekWrapKek}; this interface does not re-check it.
+   */
   exportKey: Uint8Array;
   /** 32 B CSPRNG per tenant, non-secret (stored in `rootKEK_wrap_salt`). */
   rootKekWrapSalt: Uint8Array;
-  /** 32 B CSPRNG per provider, non-secret (stored in `kek_salt`). */
-  providerKekSalt: Uint8Array;
+  /**
+   * 32 B CSPRNG per provider, non-secret (stored in `kek_salt`).
+   *
+   * Provider-leg only (positions 6-8, TKT-125o): a consumer caller is
+   * never served the provider row, so the Gateway encodes it as `''` and
+   * the caller has no salt to pass. Omit it on the consumer leg — it is
+   * validated (and the provider chain run) ONLY when the caller is
+   * actually served a provider privkey blob.
+   */
+  providerKekSalt?: Uint8Array;
   /** Fetch wrapped blobs from the server (mocked in tests). */
   fetchWrappedBlobs: (ctx: CrkCeremonyContext) => Promise<{
     wrappedRootKek: WrappedBlobHandoff;
     wrappedKekIdentity: WrappedBlobHandoff;
     wrappedCrk: WrappedBlobHandoff;
-    wrappedProviderPrivkey: WrappedBlobHandoff;
+    /**
+     * Provider leg only (TKT-125o): absent on a consumer-leg response, so
+     * a consumer caller omits the field rather than sending a fabricated
+     * empty blob.
+     */
+    wrappedProviderPrivkey?: WrappedBlobHandoff;
   }>;
 }
 
 /**
  * The full key hierarchy recovered by {@link loginUnwrap}, held in memory
  * only (never staged, never logged, never put in React state).
+ *
+ * `providerKek` / `providerPrivkey` are present ONLY on a provider-leg
+ * unwrap: a consumer caller (no positions 6-8) receives
+ * `{ rootKEK, kekIdentity, crk }` and no provider material — a complete,
+ * non-throwing result for the hierarchy that caller actually owns.
  */
 export interface LoginUnwrapResult {
   rootKEK: Uint8Array;
   kekIdentity: Uint8Array;
   crk: Uint8Array;
-  providerKek: Uint8Array;
-  providerPrivkey: Uint8Array;
+  providerKek?: Uint8Array;
+  providerPrivkey?: Uint8Array;
+}
+
+/**
+ * Is the provider leg actually served for this caller?
+ *
+ * The Gateway encodes an absent provider row (positions 6-8, TKT-125o) as
+ * `''` — Buffer → base64 of length 0 — never as a fabricated blob, so a
+ * provider-privkey blob carrying neither ciphertext nor nonce means "not
+ * served". That is the ONLY condition under which the caller may skip the
+ * provider chain; a partially-filled blob still goes through `fromBlob`
+ * and fails closed.
+ */
+function isProviderLegServed(
+  blob: WrappedBlobHandoff | undefined,
+): blob is WrappedBlobHandoff {
+  return (
+    blob !== undefined &&
+    typeof blob.ctB64 === 'string' &&
+    blob.ctB64.length > 0 &&
+    typeof blob.nonceB64 === 'string' &&
+    blob.nonceB64.length > 0
+  );
 }
 
 /**
  * Login unwrap orchestration (TKT-125e).
  *
- * Fetches wrapped blobs from the server and unwraps the full key hierarchy:
- * rootKEK → KEK_identity → CRK → provider KEK → provider privkey.
+ * Fetches wrapped blobs from the server and unwraps the key hierarchy:
+ * rootKEK → KEK_identity → CRK, then — ONLY when the caller is actually
+ * served a provider privkey blob (the provider leg) — provider KEK →
+ * provider privkey.
  *
  * The OPAQUE export key is consumed as an IKM input to HKDF; the function
  * does not derive rootKEK itself (that step is UNPINNED — TKT-070 / ADR-017).
+ * Its 64-byte length is enforced by {@link deriveRootKekWrapKek} (R5a pin)
+ * and nowhere else — one length authority per file.
  *
- * Every failure throws a generic error — no partial key hierarchy is
- * returned.
+ * A consumer-leg caller (TKT-125o: the provider row is never served)
+ * completes with `{ rootKEK, kekIdentity, crk }` and no provider material;
+ * that is a complete result for the hierarchy such a caller owns, not a
+ * failure. Every other failure throws a generic error — no partial key
+ * hierarchy is returned.
  */
 export async function loginUnwrap(
   backend: CryptoBackend,
   ctx: CrkCeremonyContext,
   input: LoginUnwrapInput,
 ): Promise<LoginUnwrapResult> {
-  assertKey32('exportKey', input.exportKey);
   if (
     !(input.rootKekWrapSalt instanceof Uint8Array) ||
     input.rootKekWrapSalt.length !== 32
   ) {
     throw new Error('crk: invalid rootKEK_wrap_salt');
   }
-  if (
-    !(input.providerKekSalt instanceof Uint8Array) ||
-    input.providerKekSalt.length !== 32
-  ) {
-    throw new Error('crk: invalid provider_kek_salt');
-  }
 
   // Derive the rootKEK wrapping key from the OPAQUE export key (R5a pin).
+  // This is the single export-key length gate: a real OPAQUE export key is
+  // 64 B, so a 32-byte (or any other) key throws here.
   const wrappingKey = deriveRootKekWrapKek(
     backend,
     input.exportKey,
@@ -1001,7 +1049,7 @@ export async function loginUnwrap(
   // Fetch wrapped blobs from the server.
   const blobs = await input.fetchWrappedBlobs(ctx);
 
-  // Unwrap rootKEK → KEK_identity → CRK → provider KEK → provider privkey.
+  // Unwrap rootKEK → KEK_identity → CRK.
   const rootKEK = unwrapRootKek(
     backend,
     wrappingKey,
@@ -1020,6 +1068,22 @@ export async function loginUnwrap(
     blobs.wrappedCrk,
     ctx,
   );
+
+  // Provider leg (positions 6-8) is provider-only (TKT-125o). A consumer
+  // caller is never served it, so the salt gate AND the provider chain run
+  // only when a provider privkey blob is actually present; otherwise the
+  // identity hierarchy above is the whole result.
+  const providerBlob = blobs.wrappedProviderPrivkey;
+  if (!isProviderLegServed(providerBlob)) {
+    return { rootKEK, kekIdentity, crk };
+  }
+  if (
+    !(input.providerKekSalt instanceof Uint8Array) ||
+    input.providerKekSalt.length !== 32
+  ) {
+    throw new Error('crk: invalid provider_kek_salt');
+  }
+
   const providerKek = deriveProviderKek(
     backend,
     crk,
@@ -1030,8 +1094,8 @@ export async function loginUnwrap(
   const providerPrivkey = unwrapProviderPrivkey(
     backend,
     providerKek,
-    fromBlob(blobs.wrappedProviderPrivkey).ct,
-    fromBlob(blobs.wrappedProviderPrivkey).nonce,
+    fromBlob(providerBlob).ct,
+    fromBlob(providerBlob).nonce,
     ctx.tenantId,
     ctx.sub,
   );

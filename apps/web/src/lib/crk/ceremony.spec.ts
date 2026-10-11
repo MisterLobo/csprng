@@ -301,7 +301,9 @@ describe('blocked export→rootKEK gate', () => {
   });
 
   it('post-enrollment hook succeeds with valid inputs (R5a pin consumed)', async () => {
-    const exportKey = new Uint8Array(32).fill(7);
+    // The OPAQUE export key is 64 B (RFC 9807 Nn over SHA-512) — the R5a
+    // gate at deriveRootKekWrapKek is the single length authority.
+    const exportKey = new Uint8Array(64).fill(7);
     const rootKEK = new Uint8Array(32).fill(0xc0);
     const salt = new Uint8Array(32).fill(0x00);
     const result = await runPostEnrollmentCeremony(
@@ -489,7 +491,7 @@ describe('wrapRootKek (R5a mechanism)', () => {
 
 describe('deriveRootKekWrapKek (R5a mechanism)', () => {
   it('derives via HKDF-SHA256 with pinned info', () => {
-    const exportKey = new Uint8Array(32).fill(0x0b);
+    const exportKey = new Uint8Array(64).fill(0x0b);
     const salt = new Uint8Array(32).fill(0x00);
     const out = deriveRootKekWrapKek(
       backend,
@@ -498,8 +500,9 @@ describe('deriveRootKekWrapKek (R5a mechanism)', () => {
       't_9f3k',
       'sub-test-01',
     );
-    // The stub returns ikm.slice(0, 32), so the output is the export key.
-    expect(out).toEqual(exportKey);
+    // The stub returns ikm.slice(0, 32), so the output is the first 32 B
+    // of the (64 B) export key.
+    expect(out).toEqual(exportKey.slice(0, 32));
   });
 
   it('rejects bad export key or salt', () => {
@@ -512,15 +515,29 @@ describe('deriveRootKekWrapKek (R5a mechanism)', () => {
         'sub-test-01',
       ),
     ).toThrow('crk: invalid exportKey');
+    // A real 64 B export key with a bad salt reaches the salt gate — proof
+    // the two gates are independent and 64 B is the accepted length.
     expect(() =>
       deriveRootKekWrapKek(
         backend,
-        new Uint8Array(32),
+        new Uint8Array(64),
         new Uint8Array(31),
         't_9f3k',
         'sub-test-01',
       ),
     ).toThrow('crk: invalid rootKEK_wrap_salt');
+  });
+
+  it('rejects a 32-byte export key (64 B is the only accepted length)', () => {
+    expect(() =>
+      deriveRootKekWrapKek(
+        backend,
+        new Uint8Array(32).fill(0x0b),
+        new Uint8Array(32),
+        't_9f3k',
+        'sub-test-01',
+      ),
+    ).toThrow('crk: invalid exportKey');
   });
 });
 

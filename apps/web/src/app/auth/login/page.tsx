@@ -156,7 +156,7 @@ export default function AuthLoginPage() {
               nonceB64,
               ctB64,
             });
-            return {
+            const identityBlobs = {
               wrappedRootKek: makeBlob(
                 wrappedKeys.wrapped_rootkek,
                 wrappedKeys.wrapped_rootkek_nonce,
@@ -166,11 +166,20 @@ export default function AuthLoginPage() {
                 wrappedKeys.wrapped_crk,
                 wrappedKeys.wrapped_crk_nonce,
               ),
-              wrappedProviderPrivkey: makeBlob(
-                wrappedKeys.wrapped_privkey,
-                wrappedKeys.wrapped_privkey_nonce,
-              ),
             };
+            // TKT-257 / TKT-125o: positions 6-8 are the provider row and are
+            // served on the provider leg ONLY. The Gateway encodes an absent
+            // provider row as `''` — never a fabricated blob — so a consumer
+            // caller must NOT hand the ceremony provider material the server
+            // did not send. Omit the field entirely unless real bytes arrived.
+            const providerCt = wrappedKeys.wrapped_privkey ?? '';
+            const providerNonce = wrappedKeys.wrapped_privkey_nonce ?? '';
+            return providerCt.length > 0 && providerNonce.length > 0
+              ? {
+                  ...identityBlobs,
+                  wrappedProviderPrivkey: makeBlob(providerCt, providerNonce),
+                }
+              : identityBlobs;
           };
 
           await loginUnwrap(
@@ -182,7 +191,12 @@ export default function AuthLoginPage() {
             {
               exportKey: base64ToBytes(exportKeyB64),
               rootKekWrapSalt: base64ToBytes(wrappedKeys.rootkek_wrap_salt),
-              providerKekSalt: base64ToBytes(wrappedKeys.kek_salt),
+              // TKT-257 / TKT-125o: the provider salt arrives on the
+              // provider leg only; an empty value means "not served", so it
+              // is omitted rather than decoded into zero bytes.
+              providerKekSalt: wrappedKeys.kek_salt
+                ? base64ToBytes(wrappedKeys.kek_salt)
+                : undefined,
               fetchWrappedBlobs,
             },
           );

@@ -121,9 +121,13 @@ export interface RevokeResponse {
  * Core's completeness gate — an empty value legitimately means
  * "enrolled, own-data key not yet wrapped", so these three are OPTIONAL
  * here and `''` is the legal pre-wrap state, NOT an error and NOT the
- * generic miss. Positions 6-8 are likewise empty on the consumer leg
- * (provider-leg only). Nothing here consumes the own-data key yet: the
- * unwrap wiring is TKT-125i's lane.
+ * generic miss. Positions 6-8 (`wrapped_privkey`,
+ * `wrapped_privkey_nonce`, `kek_salt`) are the provider row's bundle,
+ * served on the provider leg ONLY, so `''` is likewise their legal
+ * consumer-leg state and they are OPTIONAL for exactly the same reason
+ * (TKT-257): a consumer caller must not treat an empty value as a blob
+ * to unwrap. Nothing here consumes the own-data key yet: the unwrap
+ * wiring is TKT-125i's lane.
  */
 export interface WrappedKeysResponse {
   wrapped_crk: string;
@@ -131,9 +135,12 @@ export interface WrappedKeysResponse {
   wrapped_rootkek: string;
   wrapped_rootkek_nonce: string;
   rootkek_wrap_salt: string;
-  wrapped_privkey: string;
-  wrapped_privkey_nonce: string;
-  kek_salt: string;
+  /** TKT-125o position 6; `''` on the consumer leg (provider-leg only). */
+  wrapped_privkey?: string;
+  /** TKT-125o position 7; `''` on the consumer leg (provider-leg only). */
+  wrapped_privkey_nonce?: string;
+  /** TKT-125o position 8; `''` on the consumer leg (provider-leg only). */
+  kek_salt?: string;
   /** TKT-125o position 9; `''` until the own-data key is wrapped. */
   wrapped_own_data_key?: string;
   /** TKT-125o position 10; `''` until the own-data key is wrapped. */

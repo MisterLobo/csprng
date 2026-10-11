@@ -25,6 +25,7 @@ import {
   buildProviderWrapAad,
   buildRootKekWrapAad,
   CRK_WRAP_PURPOSE,
+  deriveRootKekWrapKek,
   LABEL_ROOTKEK_WRAP_KEK,
   lp,
   ROOTKEK_WRAP_PURPOSE,
@@ -366,7 +367,7 @@ describe('unwrapCrkUnderKekIdentity (row 6 counterpart)', () => {
 
 describe('loginUnwrap orchestration', () => {
   it('produces the full key hierarchy from wrapped blobs', async () => {
-    const exportKey = seqBytes(0x0b, 32);
+    const exportKey = seqBytes(0x0b, 64);
     const rootKekWrapSalt = seqBytes(0x70, 32);
     const providerKekSalt = seqBytes(0x80, 32);
     const rootKEK = seqBytes(0xc0, 32);
@@ -374,7 +375,8 @@ describe('loginUnwrap orchestration', () => {
     const crk = seqBytes(0xa8, 32);
     const providerPrivkey = seqBytes(0x98, 32);
 
-    // Derive the wrapping key from the export key (R5a pin).
+    // Derive the wrapping key from the export key (R5a pin) — the landed
+    // gate in ceremony.ts, never a local copy of it.
     const wrappingKey = deriveRootKekWrapKek(
       backend,
       exportKey,
@@ -426,7 +428,7 @@ describe('loginUnwrap orchestration', () => {
   });
 
   it('fails closed if any step throws (no partial key hierarchy)', async () => {
-    const exportKey = seqBytes(0x0b, 32);
+    const exportKey = seqBytes(0x0b, 64);
     const rootKekWrapSalt = seqBytes(0x70, 32);
     const providerKekSalt = seqBytes(0x80, 32);
     const rootKEK = seqBytes(0xc0, 32);
@@ -499,7 +501,7 @@ describe('loginUnwrap orchestration', () => {
     // pass bar is satisfied by the code inspection: loginUnwrap calls
     // unwrapRootKek, unwrapKekIdentity, unwrapCrkUnderKekIdentity,
     // deriveProviderKek, and unwrapProviderPrivkey.
-    const exportKey = seqBytes(0x0b, 32);
+    const exportKey = seqBytes(0x0b, 64);
     const rootKekWrapSalt = seqBytes(0x70, 32);
     const providerKekSalt = seqBytes(0x80, 32);
     const rootKEK = seqBytes(0xc0, 32);
@@ -554,6 +556,82 @@ describe('loginUnwrap orchestration', () => {
     expect(result.kekIdentity).toEqual(kekIdentity);
     expect(result.crk).toEqual(crk);
     expect(result.providerPrivkey).toEqual(providerPrivkey);
+  });
+
+  it('rejects a 32-byte export key before any fetch (R5a gate is the only length authority)', async () => {
+    // AC2: deleting the wrong local gate must not weaken length
+    // enforcement. The R5a 64-byte gate inside deriveRootKekWrapKek is the
+    // single authority, and it fires before the blob fetch runs — so a
+    // 32-byte key (the shape the deleted assertKey32 used to accept) is
+    // still refused with the same generic message.
+    await expect(
+      loginUnwrap(backend, ctx, {
+        exportKey: seqBytes(0x0b, 32),
+        rootKekWrapSalt: seqBytes(0x70, 32),
+        providerKekSalt: seqBytes(0x80, 32),
+        fetchWrappedBlobs: async () => {
+          throw new Error('the fetch must never run for a rejected key');
+        },
+      }),
+    ).rejects.toThrow('crk: invalid exportKey');
+  });
+
+  it('completes a consumer-leg unwrap with no provider material (TKT-257 AC3)', async () => {
+    // Consumer leg (TKT-125o): the provider row is never served, so the
+    // Gateway encodes positions 6-8 as '' and the client must not fabricate
+    // a blob from them. Both shapes — an empty served blob and an omitted
+    // field — complete with the identity hierarchy and NO provider fields.
+    const exportKey = seqBytes(0x0b, 64);
+    const rootKekWrapSalt = seqBytes(0x70, 32);
+    const rootKEK = seqBytes(0xc0, 32);
+    const kekIdentity = seqBytes(0xd0, 32);
+    const crk = seqBytes(0xa8, 32);
+
+    const wrappingKey = deriveRootKekWrapKek(
+      backend,
+      exportKey,
+      rootKekWrapSalt,
+      ctx.tenantId,
+      ctx.sub,
+    );
+    const identityBlobs = {
+      wrappedRootKek: wrapRootKek(backend, wrappingKey, rootKEK, ctx),
+      wrappedKekIdentity: wrapKekIdentity(backend, rootKEK, kekIdentity, ctx),
+      wrappedCrk: wrapCrkUnderKekIdentity(backend, kekIdentity, crk, ctx),
+    };
+
+    // (a) The served shape: '' at positions 6-8 decodes to zero bytes.
+    const servedEmpty = await loginUnwrap(backend, ctx, {
+      exportKey,
+      rootKekWrapSalt,
+      // No providerKekSalt: the consumer caller has none to pass.
+      fetchWrappedBlobs: async () => ({
+        ...identityBlobs,
+        wrappedProviderPrivkey: {
+          alg: CRK_HANDOFF_ALG,
+          version: CRK_HANDOFF_VERSION,
+          wrapKid: 'tenant/t_9f3k/kek/provider-privkey-wrap/v1',
+          nonceB64: '',
+          ctB64: '',
+        },
+      }),
+    });
+    expect(servedEmpty.rootKEK).toEqual(rootKEK);
+    expect(servedEmpty.kekIdentity).toEqual(kekIdentity);
+    expect(servedEmpty.crk).toEqual(crk);
+    expect(servedEmpty.providerKek).toBeUndefined();
+    expect(servedEmpty.providerPrivkey).toBeUndefined();
+
+    // (b) The client shape: the field is omitted, never fabricated.
+    const omitted = await loginUnwrap(backend, ctx, {
+      exportKey,
+      rootKekWrapSalt,
+      fetchWrappedBlobs: async () => identityBlobs,
+    });
+    expect(omitted.rootKEK).toEqual(rootKEK);
+    expect(omitted.crk).toEqual(crk);
+    expect(omitted.providerKek).toBeUndefined();
+    expect(omitted.providerPrivkey).toBeUndefined();
   });
 
   function bytesToBase64(bytes: Uint8Array): string {
@@ -655,7 +733,7 @@ describe('recoverRootKek', () => {
 
 describe('multiDeviceSync', () => {
   it('produces the same key hierarchy as loginUnwrap', async () => {
-    const exportKey = seqBytes(0x0b, 32);
+    const exportKey = seqBytes(0x0b, 64);
     const rootKekWrapSalt = seqBytes(0x70, 32);
     const providerKekSalt = seqBytes(0x80, 32);
     const rootKEK = seqBytes(0xc0, 32);
@@ -733,17 +811,6 @@ describe('multiDeviceSync', () => {
 });
 
 // Helper functions for the test file
-function deriveRootKekWrapKek(
-  backend: CryptoBackend,
-  exportKey: Uint8Array,
-  salt: Uint8Array,
-  tenantId: string,
-  sub: string,
-): Uint8Array {
-  const info = concatLp(LABEL_ROOTKEK_WRAP_KEK, tenantId, sub);
-  return backend.hkdfSha256(salt, exportKey, info);
-}
-
 function wrapKekIdentity(
   backend: CryptoBackend,
   rootKEK: Uint8Array,
