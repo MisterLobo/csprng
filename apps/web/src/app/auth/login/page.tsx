@@ -9,17 +9,11 @@ import {
   finishOpaqueLogin,
 } from '@/lib/opaque-client';
 import { authApi } from '@/lib/auth/api';
+import { mapWrappedKeysToLoginUnwrapBlobs } from '@/lib/auth/login-blobs';
 import { setCachedToken, getCachedToken } from '@/lib/token-store';
 import { loadCryptoBackend } from '@/lib/crk/wasm-crypto';
-import {
-  loginUnwrap,
-  base64ToBytes,
-  classifyServedProviderHalves,
-} from '@/lib/crk/ceremony';
-import {
-  stageEnrollmentExportKey,
-  type WrappedBlobHandoff,
-} from '@/lib/crk/handoff';
+import { loginUnwrap, base64ToBytes } from '@/lib/crk/ceremony';
+import { stageEnrollmentExportKey } from '@/lib/crk/handoff';
 import WorkspaceSwitcher from '../../../components/WorkspaceSwitcher';
 
 /**
@@ -154,68 +148,17 @@ export default function AuthLoginPage() {
           const backend = await loadCryptoBackend();
           const wrappedKeys = await authApi.fetchWrappedKeys();
 
-          // Map WrappedKeysResponse → LoginUnwrapInput.fetchWrappedBlobs return type.
-          // wrappedKekIdentity is NOT in the Gateway response — placeholder
-          // causes loginUnwrap to throw, caught below as deferred.
-          const fetchWrappedBlobs = async () => {
-            const makeBlob = (
-              ctB64: string,
-              nonceB64: string,
-            ): WrappedBlobHandoff => ({
-              alg: 'AES-256-GCM' as const,
-              version: 1 as const,
-              wrapKid: 'placeholder',
-              nonceB64,
-              ctB64,
-            });
-            const identityBlobs = {
-              wrappedRootKek: makeBlob(
-                wrappedKeys.wrapped_rootkek,
-                wrappedKeys.wrapped_rootkek_nonce,
-              ),
-              wrappedKekIdentity: makeBlob('', ''),
-              wrappedCrk: makeBlob(
-                wrappedKeys.wrapped_crk,
-                wrappedKeys.wrapped_crk_nonce,
-              ),
-            };
-            // TKT-257 / TKT-125o: positions 6-8 are the provider row and are
-            // served on the provider leg ONLY. The Gateway encodes an absent
-            // provider row as `''` — never a fabricated blob — so a consumer
-            // caller must NOT hand the ceremony provider material the server
-            // did not send.
-            //
-            // TKT-257 F1: mirror ceremony.ts's three-state classification by
-            // calling THE SAME predicate — a single source of truth, so the
-            // page cannot drift from the ceremony. Presence is read from the
-            // DECODED shape (nonce exactly 12 B, ct at least the 16 B GCM
-            // tag); anything else non-empty is malformed. A half-served or
-            // malformed provider row is a server anomaly — NOT the consumer
-            // leg's absent encoding — so it must throw here and surface as
-            // the ceremony's deferral, never be silently dropped into the
-            // consumer shape (which would hide the anomaly from a
-            // provider-leg caller).
-            const providerCt = wrappedKeys.wrapped_privkey;
-            const providerNonce = wrappedKeys.wrapped_privkey_nonce;
-            const providerLeg = classifyServedProviderHalves(
-              providerCt,
-              providerNonce,
-            );
-            if (providerLeg === 'half-served') {
-              throw new Error('crk: invalid blob');
-            }
-            if (
-              providerLeg === 'consumer' ||
-              providerCt === undefined ||
-              providerNonce === undefined
-            ) {
-              return identityBlobs;
-            }
-            return {
-              ...identityBlobs,
-              wrappedProviderPrivkey: makeBlob(providerCt, providerNonce),
-            };
-          };
+          // Map WrappedKeysResponse → the LoginUnwrapInput blob bundle
+          // (TKT-125r). The mapping lives in `lib/auth/login-blobs.ts` —
+          // the page's single source of truth for this boundary: every
+          // ct/nonce is a VERBATIM wire value and every wrapKid is built
+          // from the ceremony ctx through ceremony.ts's shared builders.
+          // The identity leg (positions 12-13) now carries the REAL served
+          // wrap; a row sealed before this ticket reads as `''` → the
+          // unwrap dies at the AEAD → the catch below defers. No
+          // placeholder blob, no fabricated kid.
+          const fetchWrappedBlobs = (ctx: { tenantId: string; sub: string }) =>
+            Promise.resolve(mapWrappedKeysToLoginUnwrapBlobs(wrappedKeys, ctx));
 
           await loginUnwrap(
             backend,

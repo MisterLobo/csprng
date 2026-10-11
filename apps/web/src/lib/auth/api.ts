@@ -147,6 +147,17 @@ export interface WrappedKeysResponse {
   wrapped_own_data_key_nonce?: string;
   /** TKT-125o position 11; `''` until the own-data key is wrapped. */
   own_data_kek_salt?: string;
+  /**
+   * TKT-125r position 12 — `KEK_identity` wrapped under `rootKEK` (ADR-026
+   * registry row 5). Served OUTSIDE Core's completeness gate, mirroring the
+   * 9-11 precedent: a row sealed before this ticket is NULL on the column,
+   * and the Gateway encodes that as `''` (or, until the gateway half lands,
+   * omits the key entirely) — so an absent value is the LEGAL pre-seal
+   * state, read as DEFERRED by the page and NEVER fabricated into a blob.
+   */
+  wrapped_kek_identity?: string;
+  /** TKT-125r position 13 — the identity wrap's nonce; same absent-leg ruling. */
+  wrapped_kek_identity_nonce?: string;
 }
 
 /**
@@ -198,6 +209,19 @@ export interface StoreWrappedKeysRequest {
   wrapped_rootkek_nonce: string;
   /** The exact salt the ceremony consumed, base64 (non-secret). */
   rootkek_wrap_salt: string;
+  /**
+   * TKT-125r positions 12-13 — `KEK_identity` wrapped under `rootKEK`
+   * (ADR-026 registry row 5), base64 (from the birth handoff).
+   *
+   * OPTIONAL per the 2026-10-12 optional-store ruling: an absent position
+   * means "do not write this column" (the gateway implements it as
+   * COALESCE/conditional SET), so a client built before this ticket — which
+   * posts only positions 1-5 — is never refused. The C-side birth ALWAYS
+   * sends them: the ceremony produces the wrap at birth
+   * (`post-join-ceremony.ts`).
+   */
+  wrapped_kek_identity?: string;
+  wrapped_kek_identity_nonce?: string;
 }
 
 /** Store-leg ack (TKT-125k): `{ stored: true }`. */

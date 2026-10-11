@@ -465,6 +465,28 @@ export function buildRootKekWrapAad(
 }
 
 /**
+ * The KEK_identity wrap's `wrap_kid` `{purpose}` segment (ADR-026 §6 row 5
+ * grammar `tenant/{tid}/kek/identity/v1`). The SINGLE source of truth for
+ * that segment: {@link buildIdentityWrapAad} builds the AAD's kid through
+ * it and the login page's blob mapping builds the blob's kid through it
+ * (TKT-125r), so the page and the unwrap cannot drift onto different
+ * literals. Distinct from {@link IDENTITY_WRAP_PURPOSE}, which names the
+ * AAD purpose token of the same wrap.
+ */
+export const IDENTITY_WRAP_KID_PURPOSE = 'identity';
+
+/**
+ * The ctx-derived `wrap_kid` of the KEK_identity wrap:
+ * `buildWrapKid(tenantId, 'identity')`. Exported as the login page's shared
+ * kid builder (TKT-125r, the `classifyServedProviderHalves` pattern) — the
+ * page no longer fabricates `'placeholder'`, and the kid it stamps on the
+ * blob is the one {@link buildIdentityWrapAad} rebuilds for the AAD.
+ */
+export function buildIdentityWrapKid(tenantId: string): string {
+  return buildWrapKid(tenantId, IDENTITY_WRAP_KID_PURPOSE);
+}
+
+/**
  * Row 5 identity-leg AAD (PINNED — vector W1):
  * `LP(wrap_kid) || LP("identity-crk-wrap") || LP("v1") || LP(tenant) || LP(sub)`
  * with `wrap_kid = tenant/{tid}/kek/identity/v1`.
@@ -474,7 +496,7 @@ export function buildIdentityWrapAad(
   sub: string,
 ): { wrapKid: string; aad: Uint8Array } {
   assertContext(tenantId, sub);
-  const wrapKid = buildWrapKid(tenantId, 'identity');
+  const wrapKid = buildIdentityWrapKid(tenantId);
   const aad = concatBytes([
     lp(wrapKid),
     lp(IDENTITY_WRAP_PURPOSE),
@@ -873,6 +895,18 @@ export function unwrapRootKek(
  * `AES-256-GCM(rootKEK, KEK_identity, nonce, AAD)` where the AAD is built
  * by the EXISTING `buildIdentityWrapAad` function.
  *
+ * Kid discipline (TKT-125r, the 2026-10-12 mechanism ruling): the wire
+ * response carries NO kid — it is fully ctx-derivable — so the blob's
+ * `wrapKid` must equal the one {@link buildIdentityWrapAad} rebuilds from
+ * ctx, and a mismatch fails LOUD here with `crk: invalid blob` instead of
+ * degrading into a generic tag failure. The comparison lives here (not in
+ * `fromBlob`, which stays presence-only for its five callers) because this
+ * is the one unwrap that holds ctx AND is the only leg whose blob the page
+ * used to fabricate (`wrapKid: 'placeholder'`). It is defense-in-depth, NOT
+ * the primary control: `buildIdentityWrapAad` binds `LP(wrapKid)` first in
+ * the AAD, so a wrong-kid blob already fails the `aeadOpen` tag check — the
+ * comparison turns that generic failure into a diagnosable one.
+ *
  * Every failure returns the SAME generic message — no oracle.
  */
 export function unwrapKekIdentity(
@@ -882,7 +916,10 @@ export function unwrapKekIdentity(
   ctx: CrkCeremonyContext,
 ): Uint8Array {
   assertKey32('rootKEK', rootKEK);
-  const { aad } = buildIdentityWrapAad(ctx.tenantId, ctx.sub);
+  const { wrapKid, aad } = buildIdentityWrapAad(ctx.tenantId, ctx.sub);
+  if (blob.wrapKid !== wrapKid) {
+    throw new Error('crk: invalid blob');
+  }
   const { ct, nonce } = fromBlob(blob);
   let out: Uint8Array;
   try {

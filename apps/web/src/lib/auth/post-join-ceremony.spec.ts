@@ -265,6 +265,20 @@ describe('fetch-404 absence proceeds to birth (TKT-255)', () => {
     ctB64: 'Y2lwaGVydGV4dC1ibG9iLXRlc3Q=',
   };
 
+  /**
+   * TKT-125r (AC4): the birth handoff's KEK_identity wrap — a DISTINCT
+   * blob from FAKE_BLOB (distinct ct AND nonce), so the store assertion
+   * below proves the store body carries the handoff's identity position
+   * specifically and cannot pass on a re-send of the crk/rootkek values.
+   */
+  const FAKE_KEK_IDENTITY_BLOB: WrappedBlobHandoff = {
+    alg: CRK_HANDOFF_ALG,
+    version: CRK_HANDOFF_VERSION,
+    wrapKid: 'tenant/test-tenant/kek/identity/v1',
+    nonceB64: 'aWRlbnRpdHktbm9uY2UtMTI=',
+    ctB64: 'aWRlbnRpdHktYmxvYi1zZWFsZWQ=',
+  };
+
   /** 32 B salt the fake backend deals; the store must carry its base64. */
   const SALT_9 = new Uint8Array(32).fill(9);
   /** `base64(32 × 0x09)` — pinned wire literal, independent of any encoder. */
@@ -276,6 +290,17 @@ describe('fetch-404 absence proceeds to birth (TKT-255)', () => {
    * ceremony would (via the REAL `stageCrkHandoff`).
    */
   function mockBirthPath(): void {
+    mockBirthPathWithIdentityBlob(FAKE_KEK_IDENTITY_BLOB);
+  }
+
+  /**
+   * TKT-125r (AC4): stand up the birth path with an ARBITRARY identity
+   * wrap in the staged handoff, so a test can pin that the store
+   * transports the handoff's own blob rather than a hardcoded constant.
+   */
+  function mockBirthPathWithIdentityBlob(
+    identityBlob: WrappedBlobHandoff,
+  ): void {
     (loadCryptoBackend as jest.Mock).mockResolvedValue({
       random32: () => new Uint8Array(SALT_9),
     } as unknown as CryptoBackend);
@@ -289,7 +314,9 @@ describe('fetch-404 absence proceeds to birth (TKT-255)', () => {
         const staged: CrkEnrollmentHandoff = {
           tenantId: ctx.tenantId,
           sub: ctx.sub,
-          wrappedKekIdentity: FAKE_BLOB,
+          // TKT-125r: the handoff's identity wrap is its OWN distinct blob
+          // — the store must carry THESE ct/nonce, not another position's.
+          wrappedKekIdentity: identityBlob,
           wrappedCrk: FAKE_BLOB,
           wrappedRootKek: FAKE_BLOB,
         };
@@ -333,6 +360,12 @@ describe('fetch-404 absence proceeds to birth (TKT-255)', () => {
         user_id: LOGIN_SUBJECT_UUID,
         wrapped_crk: FAKE_BLOB.ctB64,
         wrapped_crk_nonce: FAKE_BLOB.nonceB64,
+        // TKT-125r (AC4): the store body carries the handoff's OWN
+        // KEK_identity wrap (positions 12-13) VERBATIM — distinct
+        // constants from the crk/rootkek blob above, so the assertion
+        // cannot pass on a re-send of another position's values.
+        wrapped_kek_identity: FAKE_KEK_IDENTITY_BLOB.ctB64,
+        wrapped_kek_identity_nonce: FAKE_KEK_IDENTITY_BLOB.nonceB64,
         wrapped_rootkek: FAKE_BLOB.ctB64,
         wrapped_rootkek_nonce: FAKE_BLOB.nonceB64,
         rootkek_wrap_salt: SALT_9_B64,
@@ -345,6 +378,37 @@ describe('fetch-404 absence proceeds to birth (TKT-255)', () => {
     // production), never `input.subject` — a swap of the ctx source at
     // post-join-ceremony.ts:163 fails this assertion.
     expect(takeStagedCrkHandoff()?.sub).toBe(ENROLL_EMAIL_SUB);
+  });
+
+  it('the store carries the handoff identity wrap VERBATIM — a second, distinct identity blob is transported unchanged (AC4)', async () => {
+    // Mutation resistance: the assertion above pins one blob's constants;
+    // this case stages a DIFFERENT identity wrap and pins that the store
+    // reads the HANDOFF, not a hardcoded value.
+    const SECOND_KEK_IDENTITY_BLOB: WrappedBlobHandoff = {
+      alg: CRK_HANDOFF_ALG,
+      version: CRK_HANDOFF_VERSION,
+      wrapKid: 'tenant/test-tenant/kek/identity/v1',
+      nonceB64: 'c2Vjb25kLWlkZW50aXR5LW5vbmNl',
+      ctB64: 'c2Vjb25kLWlkZW50aXR5LWJsb2I=',
+    };
+    stageEnrollmentExportKey(new Uint8Array(32).fill(7), ENROLL_EMAIL_SUB);
+    jest
+      .spyOn(authApi, 'fetchWrappedKeys')
+      .mockRejectedValue(
+        new JourneyApiError('keys_not_found', 'No wrapped keys for user', 404),
+      );
+    mockBirthPathWithIdentityBlob(SECOND_KEK_IDENTITY_BLOB);
+    const storeSpy = jest
+      .spyOn(authApi, 'storeWrappedKeys')
+      .mockResolvedValue({ stored: true });
+
+    await expect(runCeremony()).resolves.toBeUndefined();
+
+    const stored = storeSpy.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(stored['wrapped_kek_identity']).toBe(SECOND_KEK_IDENTITY_BLOB.ctB64);
+    expect(stored['wrapped_kek_identity_nonce']).toBe(
+      SECOND_KEK_IDENTITY_BLOB.nonceB64,
+    );
   });
 
   const NON_404_CASES: Array<[string, JourneyApiError]> = [
@@ -427,5 +491,70 @@ describe('consumer-leg fetch arrival at the web client (AC1)', () => {
     expect(received.wrapped_own_data_key).toBe('');
     expect(received.wrapped_own_data_key_nonce).toBe('');
     expect(received.own_data_kek_salt).toBe('');
+  });
+});
+
+/**
+ * TKT-125r (AC5d): the read-before-write gate pins the sealed-but-legless
+ * rule. A row sealed BEFORE this ticket carries positions 1-5 (crk +
+ * rootkek) sealed and the identity positions (12-13) empty — the identity
+ * leg had no column then. The gate MUST read only crk + rootkek, so such a
+ * row does NOT re-birth: a second birth would overwrite the stored wraps
+ * with a fresh random hierarchy and orphan the keys the user already has.
+ */
+describe('hasStoredBlobs — sealed-but-legless rows do NOT re-birth (AC5d)', () => {
+  /** A row sealed before TKT-125r: 1-5 sealed, identity positions empty. */
+  const SEALED_BUT_LEGLESS_FIXTURE: WrappedKeysResponse = {
+    ...BLOB_1_5,
+    ...PROVIDER_EMPTY,
+    ...OWN_DATA_EMPTY,
+    wrapped_kek_identity: '',
+    wrapped_kek_identity_nonce: '',
+  };
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    (loadCryptoBackend as jest.Mock).mockReset();
+    (runPostEnrollmentCeremony as jest.Mock).mockReset();
+    __resetStagedCrkHandoffForTests();
+    __resetStagedEnrollmentExportKeyForTests();
+  });
+
+  it('crk + rootkek sealed with the identity positions empty → true, birth skipped', () => {
+    expect(hasStoredBlobs(SEALED_BUT_LEGLESS_FIXTURE)).toBe(true);
+  });
+
+  it('identity positions sealed but crk + rootkek empty → false — the gate never reads the identity positions', () => {
+    const identityOnly: WrappedKeysResponse = {
+      ...ENROLLED_UNWRAPPED_FIXTURE,
+      wrapped_kek_identity: 'aWRlbnRpdHktYmxvYi1zZWFsZWQ=',
+      wrapped_kek_identity_nonce: 'aWRlbnRpdHktbm9uY2UtMTI=',
+    };
+    expect(hasStoredBlobs(identityOnly)).toBe(false);
+  });
+
+  it('a fetch returning sealed-but-legless runs NO birth and stores nothing', async () => {
+    stageEnrollmentExportKey(new Uint8Array(32).fill(7), ENROLL_EMAIL_SUB);
+    jest
+      .spyOn(authApi, 'fetchWrappedKeys')
+      .mockResolvedValue(SEALED_BUT_LEGLESS_FIXTURE);
+    const storeSpy = jest
+      .spyOn(authApi, 'storeWrappedKeys')
+      .mockResolvedValue({ stored: true });
+
+    await expect(
+      runPostJoinCeremonyAndStore({
+        token: 'login-jwt',
+        subject: LOGIN_SUBJECT_UUID,
+        tenantId: 'tenant-abc',
+      }),
+    ).resolves.toBeUndefined();
+
+    // The gate found blobs and stopped: no ceremony, no store — a
+    // sealed-but-legless row must never be re-birthed.
+    expect(loadCryptoBackend as jest.Mock).not.toHaveBeenCalled();
+    expect(runPostEnrollmentCeremony as jest.Mock).not.toHaveBeenCalled();
+    expect(takeStagedCrkHandoff()).toBeNull();
+    expect(storeSpy).not.toHaveBeenCalled();
   });
 });

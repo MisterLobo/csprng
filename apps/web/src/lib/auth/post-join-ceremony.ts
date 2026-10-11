@@ -80,6 +80,11 @@ export interface PostJoinCeremonyInput {
  * read-before-write semantics for every bundle state are pinned in
  * `post-join-ceremony.spec.ts`. No behavior change — same two-value
  * predicate over `wrapped_crk` + `wrapped_rootkek`.
+ *
+ * TKT-125r: the identity positions (`wrapped_kek_identity` + nonce) stay
+ * OUTSIDE this gate DELIBERATELY. A row sealed before this ticket carries
+ * them empty while crk + rootkek are sealed — gating on them would re-birth
+ * a sealed-but-legless row and orphan the user's keys (AC5d).
  */
 export function hasStoredBlobs(blobs: WrappedKeysResponse): boolean {
   const crk = blobs?.wrapped_crk;
@@ -189,6 +194,13 @@ export async function runPostJoinCeremonyAndStore(
         user_id: input.subject,
         wrapped_crk: salted.wrappedCrk.ctB64,
         wrapped_crk_nonce: salted.wrappedCrk.nonceB64,
+        // TKT-125r: the ceremony's OWN KEK_identity wrap (row 5) — the
+        // handoff produces it at birth, so the store body now carries its
+        // ct + nonce VERBATIM alongside positions 1-5, never in place of
+        // them. Sent on every birth; absent only on a pre-ticket client,
+        // where the gateway's optional-store ruling skips the column.
+        wrapped_kek_identity: salted.wrappedKekIdentity.ctB64,
+        wrapped_kek_identity_nonce: salted.wrappedKekIdentity.nonceB64,
         wrapped_rootkek: salted.wrappedRootKek.ctB64,
         wrapped_rootkek_nonce: salted.wrappedRootKek.nonceB64,
         rootkek_wrap_salt: salted.rootKekWrapSalt,
