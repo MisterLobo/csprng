@@ -127,8 +127,11 @@ is dead code — `validateToken` swallows fetch-throws into `false`
   executed by the AC1–AC4 tests (`jest.config.ts` sets
   `collectCoverageFrom` with no thresholds, so the bar is report +
   changed-lines, not a % floor; output dir `coverage/apps/gateway`).
-- [ ] **AC6** — typecheck green. Pass bar: `npx tsc -p
+- [x] **AC6** — typecheck green. Pass bar: `npx tsc -p
   apps/gateway/tsconfig.app.json --noEmit` exits 0.
+  [TICKED 2026-10-11 backend-qa: `npx tsc -p
+  apps/gateway/tsconfig.app.json --noEmit` → exit 0; eslint on
+  `dto.ts` + `auth.controller.spec.ts` → exit 0 (QA Audit row).]
 - [ ] **AC7** — doc-integrity green. Pass bar: `node
   scripts/gate-doc-integrity.mjs --quiet` exits 0 with REGRESSION 0.
 
@@ -184,6 +187,7 @@ AC6 formal tsc gate, AC7 doc-integrity (final, read-only).
 | <YYYY-MM-DD> | <qa agent> | Static gate: lint + typecheck | <exit 0, no findings> |
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only)** | <exit 0; REGRESSION 0> |
 | <YYYY-MM-DD> | <team lead> | Close verdict + commits | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
+| 2026-10-11 | backend-qa (static gate) | Static gate on 188aeb7: tsc + eslint + dto diff review | tsc exit 0; eslint exit 0 on dto.ts + spec; review PASS, AC6 ticked (see session 2026-10-11 QA static) |
 
 ## Risks / open questions
 
