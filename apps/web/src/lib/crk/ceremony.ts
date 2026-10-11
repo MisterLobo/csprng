@@ -990,18 +990,81 @@ export interface LoginUnwrapResult {
  * length 0 — or omits the field, never as a fabricated blob, so the
  * served blob has exactly three readings:
  *
- * - `'consumer'` — the blob is absent (`undefined`) or BOTH halves are
- *   empty (`''`, `''`). That is the ONLY condition under which the caller
- *   may skip the provider chain: it owns no provider material.
- * - `'half-served'` — exactly ONE half carries real bytes (ciphertext
- *   without a nonce, or a nonce without ciphertext). That is a server
- *   anomaly, NOT the absent encoding, so it must fail closed before any
- *   key material is touched — never be dropped into the consumer branch,
- *   which would hide the anomaly from a provider-leg caller.
+ * - `'consumer'` — BOTH halves are absent (`undefined` or `''`). That is
+ *   the ONLY condition under which the caller may skip the provider
+ *   chain: it owns no provider material.
+ * - `'half-served'` — exactly ONE half is present (ciphertext without a
+ *   nonce, or a nonce without ciphertext), OR either half is non-empty
+ *   but MALFORMED (undecodable, or decoding to the wrong shape). That is
+ *   a server anomaly, NOT the absent encoding, so it must fail closed
+ *   before any key material is touched — never be dropped into the
+ *   consumer branch, which would hide the anomaly from a provider-leg
+ *   caller, and never be handed to `fromBlob`/AEAD as a late failure.
  * - `'provider'` — both halves are present: the provider leg, for which
  *   the salt gate and the provider chain run.
  */
 type ProviderLegState = 'consumer' | 'half-served' | 'provider';
+
+/**
+ * Presence state of ONE base64 half of a served provider blob.
+ *
+ * `malformed` is the tightening from the user-found amendment
+ * (2026-10-11): presence is read from the DECODED bytes, never from the
+ * raw string length, so a non-empty half that fails to decode or decodes
+ * to the wrong shape is an anomaly rather than a late `fromBlob`/AEAD
+ * failure.
+ */
+type ServedHalfState = 'absent' | 'present' | 'malformed';
+
+/**
+ * Decoded-shape requirements for a served provider-blob half.
+ *
+ * The nonce is a 96-bit GCM nonce (12 B exactly); the ciphertext carries
+ * at least the 16-byte GCM tag over the sealed key. These are the only
+ * cheap, side-effect-free shape facts this classifier checks — AAD
+ * binding and tag verification happen downstream in `fromBlob`/AEAD.
+ */
+const PROVIDER_NONCE_BYTES = 12;
+const PROVIDER_CT_MIN_BYTES = 16;
+
+/**
+ * Read one base64 half as PRESENCE on its decoded shape.
+ *
+ * An absent half (`undefined` or `''` — the Gateway's encoding of a row
+ * that was never served) reads `absent`. A decodable half of the right
+ * shape reads `present`. Anything else non-empty — undecodable base64,
+ * a wrong length — reads `malformed` and fails closed as the half-served
+ * anomaly instead of reaching `fromBlob`/AEAD.
+ */
+function readServedHalf(
+  b64: unknown,
+  shape: { minBytes: number; exactBytes?: number },
+): ServedHalfState {
+  if (b64 === undefined) return 'absent';
+  if (typeof b64 !== 'string') return 'malformed';
+  if (b64.length === 0) return 'absent';
+  let bytes: Uint8Array;
+  try {
+    bytes = base64ToBytes(b64);
+  } catch {
+    return 'malformed';
+  }
+  if (shape.exactBytes !== undefined && bytes.length !== shape.exactBytes) {
+    return 'malformed';
+  }
+  if (bytes.length < shape.minBytes) return 'malformed';
+  return 'present';
+}
+
+/** Combine the two halves into the three-state provider-leg reading. */
+function classifyProviderHalves(
+  ctState: ServedHalfState,
+  nonceState: ServedHalfState,
+): ProviderLegState {
+  if (ctState === 'absent' && nonceState === 'absent') return 'consumer';
+  if (ctState === 'present' && nonceState === 'present') return 'provider';
+  return 'half-served';
+}
 
 /**
  * Classify the served provider blob for {@link loginUnwrap}.
@@ -1018,20 +1081,28 @@ type ProviderLegState = 'consumer' | 'half-served' | 'provider';
 function classifyProviderLeg(
   blob: WrappedBlobHandoff | undefined,
 ): ProviderLegState {
-  // Absent row: the consumer leg.
-  if (blob === undefined) return 'consumer';
-  const ct = blob.ctB64;
-  const nonce = blob.nonceB64;
-  // Malformed halves are neither the absent encoding nor a served blob;
-  // they fail closed with the half-served anomaly.
-  if (typeof ct !== 'string' || typeof nonce !== 'string') {
-    return 'half-served';
-  }
-  const ctServed = ct.length > 0;
-  const nonceServed = nonce.length > 0;
-  if (ctServed && nonceServed) return 'provider';
-  if (!ctServed && !nonceServed) return 'consumer';
-  return 'half-served';
+  return classifyServedProviderHalves(blob?.ctB64, blob?.nonceB64);
+}
+
+/**
+ * The three-state classification on the raw served halves — the SINGLE
+ * source of truth {@link loginUnwrap} and the login page's
+ * `fetchWrappedBlobs` mapping both consult, so the page cannot drift from
+ * the ceremony. Exported for that one call site
+ * (`app/auth/login/page.tsx`).
+ */
+export function classifyServedProviderHalves(
+  ctB64: string | undefined,
+  nonceB64: string | undefined,
+): ProviderLegState {
+  const ctPresent = readServedHalf(ctB64, {
+    minBytes: PROVIDER_CT_MIN_BYTES,
+  });
+  const noncePresent = readServedHalf(nonceB64, {
+    minBytes: PROVIDER_NONCE_BYTES,
+    exactBytes: PROVIDER_NONCE_BYTES,
+  });
+  return classifyProviderHalves(ctPresent, noncePresent);
 }
 
 /**

@@ -37,6 +37,7 @@ import {
   loginUnwrap,
   recoverRootKek,
   multiDeviceSync,
+  classifyServedProviderHalves,
   type CrkCeremonyContext,
   type LoginUnwrapInput,
 } from './ceremony';
@@ -750,6 +751,112 @@ describe('loginUnwrap orchestration', () => {
       }),
     ).rejects.toThrow('crk: invalid blob');
     expect(fetchCalls).toBe(1);
+  });
+
+  it('fails closed on a malformed provider half — non-empty but the wrong decoded shape (TKT-257 F1)', async () => {
+    // Tightening (user-found amendment): presence is read from the DECODED
+    // shape — the nonce must decode to exactly 12 B, the ct to at least
+    // the 16 B GCM tag — so a non-empty half that decodes wrong fails
+    // closed HERE with the generic error, not late inside fromBlob/AEAD.
+    const malformedCases: Array<[string, string, string]> = [
+      [
+        'ct under the 16 B tag (8 B)',
+        bytesToBase64(seqBytes(0x98, 8)),
+        bytesToBase64(seqBytes(0xf0, 12)),
+      ],
+      [
+        'nonce not 12 B (8 B)',
+        bytesToBase64(seqBytes(0x98, 32)),
+        bytesToBase64(seqBytes(0xf0, 8)),
+      ],
+      [
+        'nonce not 12 B (16 B)',
+        bytesToBase64(seqBytes(0x98, 32)),
+        bytesToBase64(seqBytes(0xf0, 16)),
+      ],
+      [
+        'ct undecodable base64',
+        '!!!not-base64!!!',
+        bytesToBase64(seqBytes(0xf0, 12)),
+      ],
+    ];
+
+    for (const [, ctB64, nonceB64] of malformedCases) {
+      const exportKey = seqBytes(0x0b, 64);
+      const rootKekWrapSalt = seqBytes(0x70, 32);
+      const providerKekSalt = seqBytes(0x80, 32);
+      const rootKEK = seqBytes(0xc0, 32);
+      const kekIdentity = seqBytes(0xd0, 32);
+      const crk = seqBytes(0xa8, 32);
+
+      const wrappingKey = deriveRootKekWrapKek(
+        backend,
+        exportKey,
+        rootKekWrapSalt,
+        ctx.tenantId,
+        ctx.sub,
+      );
+      const identityBlobs = {
+        wrappedRootKek: wrapRootKek(backend, wrappingKey, rootKEK, ctx),
+        wrappedKekIdentity: wrapKekIdentity(backend, rootKEK, kekIdentity, ctx),
+        wrappedCrk: wrapCrkUnderKekIdentity(backend, kekIdentity, crk, ctx),
+      };
+
+      await expect(
+        loginUnwrap(backend, ctx, {
+          exportKey,
+          rootKekWrapSalt,
+          providerKekSalt,
+          fetchWrappedBlobs: async () => ({
+            ...identityBlobs,
+            wrappedProviderPrivkey: {
+              alg: CRK_HANDOFF_ALG,
+              version: CRK_HANDOFF_VERSION,
+              wrapKid: 'tenant/t_9f3k/kek/provider-privkey-wrap/v1',
+              nonceB64,
+              ctB64,
+            },
+          }),
+        }),
+      ).rejects.toThrow('crk: invalid blob');
+    }
+  });
+
+  it('classifyServedProviderHalves — the predicate the login page mirrors (TKT-257 F1)', () => {
+    // The login page's fetchWrappedBlobs mapping delegates to this exported
+    // classifier, so its three-state reading IS the page's contract: both
+    // halves absent (undefined or '') is the consumer leg; both present
+    // (decoded to the served shape) is the provider leg; every other
+    // combination — half-served OR malformed (non-empty, wrong decoded
+    // shape) — is the anomaly the page throws on.
+    const ct = bytesToBase64(seqBytes(0x98, 32));
+    const nonce = bytesToBase64(seqBytes(0xf0, 12));
+
+    expect(classifyServedProviderHalves(undefined, undefined)).toBe('consumer');
+    expect(classifyServedProviderHalves('', '')).toBe('consumer');
+    expect(classifyServedProviderHalves(ct, nonce)).toBe('provider');
+
+    // Half-served: one half present, the other absent.
+    expect(classifyServedProviderHalves(ct, '')).toBe('half-served');
+    expect(classifyServedProviderHalves('', nonce)).toBe('half-served');
+    expect(classifyServedProviderHalves(ct, undefined)).toBe('half-served');
+    expect(classifyServedProviderHalves(undefined, nonce)).toBe('half-served');
+
+    // Malformed: non-empty but the wrong decoded shape — read as the
+    // anomaly, NOT as absent (the presence test never counts raw chars).
+    expect(classifyServedProviderHalves('!!!not-base64!!!', nonce)).toBe(
+      'half-served',
+    );
+    expect(classifyServedProviderHalves(ct, ' ')).toBe('half-served');
+    expect(
+      classifyServedProviderHalves(bytesToBase64(seqBytes(0x98, 8)), nonce),
+    ).toBe('half-served');
+    expect(
+      classifyServedProviderHalves(ct, bytesToBase64(seqBytes(0xf0, 8))),
+    ).toBe('half-served');
+    expect(
+      classifyServedProviderHalves(ct, bytesToBase64(seqBytes(0xf0, 16))),
+    ).toBe('half-served');
   });
 
   function bytesToBase64(bytes: Uint8Array): string {
