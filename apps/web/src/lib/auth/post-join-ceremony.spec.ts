@@ -20,17 +20,48 @@
  * below MUST arrive whole and WITHOUT throw.
  */
 
-import { authApi, type WrappedKeysResponse } from './api';
+import { authApi, JourneyApiError, type WrappedKeysResponse } from './api';
 import {
   hasStoredBlobs,
   runPostJoinCeremonyAndStore,
 } from './post-join-ceremony';
 import {
+  CRK_HANDOFF_ALG,
+  CRK_HANDOFF_VERSION,
   __resetStagedCrkHandoffForTests,
   __resetStagedEnrollmentExportKeyForTests,
+  stageCrkHandoff,
   stageEnrollmentExportKey,
   takeStagedCrkHandoff,
+  type CrkEnrollmentHandoff,
+  type WrappedBlobHandoff,
 } from '../crk/handoff';
+import {
+  runPostEnrollmentCeremony,
+  type CrkCeremonyContext,
+  type CrkCeremonyResult,
+} from '../crk/ceremony';
+import { loadCryptoBackend, type CryptoBackend } from '../crk/wasm-crypto';
+
+/**
+ * TKT-255: the WASM-backed birth path is stubbed at the module boundary.
+ * Bare factories (no `requireActual`): the `ceremony ⇄ provider-kek`
+ * import cycle only resolves in the normal evaluation order, so spreading
+ * the real namespace inside a factory re-enters it mid-cycle (TDZ on
+ * `CRK_WRAP_PURPOSE`). The module under test needs exactly
+ * `bytesToBase64` (re-implemented here over the platform canonical
+ * encoder — equivalent standard-alphabet base64) plus
+ * `runPostEnrollmentCeremony` (per-test configured), and
+ * `loadCryptoBackend`, so the bare shape is complete. No other suite in
+ * this file reaches any of these functions, so existing tests are
+ * unaffected.
+ */
+jest.mock('../crk/wasm-crypto', () => ({ loadCryptoBackend: jest.fn() }));
+jest.mock('../crk/ceremony', () => ({
+  bytesToBase64: (bytes: Uint8Array): string =>
+    Buffer.from(bytes).toString('base64'),
+  runPostEnrollmentCeremony: jest.fn(),
+}));
 
 /** Non-empty base64 placeholders standing in for real sealed blobs. */
 const BLOB_1_5 = {
@@ -202,6 +233,136 @@ describe('failed-read deferral (AC2b)', () => {
     // …and nothing was stored.
     expect(storeSpy).not.toHaveBeenCalled();
   });
+});
+
+describe('fetch-404 absence proceeds to birth (TKT-255)', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+    (loadCryptoBackend as jest.Mock).mockReset();
+    (runPostEnrollmentCeremony as jest.Mock).mockReset();
+    __resetStagedCrkHandoffForTests();
+    __resetStagedEnrollmentExportKeyForTests();
+  });
+
+  const FAKE_BLOB: WrappedBlobHandoff = {
+    alg: CRK_HANDOFF_ALG,
+    version: CRK_HANDOFF_VERSION,
+    wrapKid: 'tenant/test-tenant/crk/test-wrap/v1',
+    nonceB64: 'bm9uY2UtYmxvYi0xMg==',
+    ctB64: 'Y2lwaGVydGV4dC1ibG9iLXRlc3Q=',
+  };
+
+  /** 32 B salt the fake backend deals; the store must carry its base64. */
+  const SALT_9 = new Uint8Array(32).fill(9);
+  /** `base64(32 × 0x09)` — pinned wire literal, independent of any encoder. */
+  const SALT_9_B64 = 'CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=';
+
+  /**
+   * Stand up the birth path behind the read: a fake backend plus a
+   * ceremony stub that stages a sealed handoff exactly as the real
+   * ceremony would (via the REAL `stageCrkHandoff`).
+   */
+  function mockBirthPath(): void {
+    (loadCryptoBackend as jest.Mock).mockResolvedValue({
+      random32: () => new Uint8Array(SALT_9),
+    } as unknown as CryptoBackend);
+    (runPostEnrollmentCeremony as jest.Mock).mockImplementation(
+      async (
+        _backend: CryptoBackend,
+        _exportKey: Uint8Array,
+        _rootKEK: Uint8Array,
+        ctx: CrkCeremonyContext,
+      ): Promise<CrkCeremonyResult> => {
+        const staged: CrkEnrollmentHandoff = {
+          tenantId: ctx.tenantId,
+          sub: ctx.sub,
+          wrappedKekIdentity: FAKE_BLOB,
+          wrappedCrk: FAKE_BLOB,
+          wrappedRootKek: FAKE_BLOB,
+        };
+        stageCrkHandoff(staged);
+        return {
+          handoff: staged,
+          keys: { crk: new Uint8Array(32), kekIdentity: new Uint8Array(32) },
+        };
+      },
+    );
+  }
+
+  function runCeremony() {
+    return runPostJoinCeremonyAndStore({
+      token: 'login-jwt',
+      subject: 'tenant-sub-123',
+      tenantId: 'tenant-abc',
+    });
+  }
+
+  it('fetchWrappedKeys 404 keys_not_found → birth runs and store called once (AC1)', async () => {
+    stageEnrollmentExportKey(new Uint8Array(32).fill(7), 'tenant-sub-123');
+    jest
+      .spyOn(authApi, 'fetchWrappedKeys')
+      .mockRejectedValue(
+        new JourneyApiError('keys_not_found', 'No wrapped keys for user', 404),
+      );
+    mockBirthPath();
+    const storeSpy = jest
+      .spyOn(authApi, 'storeWrappedKeys')
+      .mockResolvedValue({ stored: true });
+
+    await expect(runCeremony()).resolves.toBeUndefined();
+
+    // The birth ran (ceremony sealed) and the sealed handoff was stored
+    // exactly once — the 404 absence is the birth trigger, not a defer.
+    expect(runPostEnrollmentCeremony as jest.Mock).toHaveBeenCalledTimes(1);
+    expect(storeSpy).toHaveBeenCalledTimes(1);
+    expect(storeSpy).toHaveBeenCalledWith(
+      {
+        user_id: 'tenant-sub-123',
+        wrapped_crk: FAKE_BLOB.ctB64,
+        wrapped_crk_nonce: FAKE_BLOB.nonceB64,
+        wrapped_rootkek: FAKE_BLOB.ctB64,
+        wrapped_rootkek_nonce: FAKE_BLOB.nonceB64,
+        rootkek_wrap_salt: SALT_9_B64,
+      },
+      'login-jwt',
+    );
+  });
+
+  const NON_404_CASES: Array<[string, JourneyApiError]> = [
+    [
+      '502 upstream_error',
+      new JourneyApiError('upstream_error', 'Bad gateway', 502),
+    ],
+    [
+      '503 upstream_unavailable',
+      new JourneyApiError('upstream_unavailable', 'Service unavailable', 503),
+    ],
+    [
+      '401 unauthorized',
+      new JourneyApiError('unauthorized', 'Unauthorized', 401),
+    ],
+  ];
+
+  it.each(NON_404_CASES)(
+    'fetchWrappedKeys %s → still defers: no birth, no store (AC3)',
+    async (_label, err) => {
+      stageEnrollmentExportKey(new Uint8Array(32).fill(7), 'tenant-sub-123');
+      jest.spyOn(authApi, 'fetchWrappedKeys').mockRejectedValue(err);
+      const storeSpy = jest
+        .spyOn(authApi, 'storeWrappedKeys')
+        .mockResolvedValue({ stored: true });
+
+      // Must resolve (outer catch defers) — never throw into the login flow.
+      await expect(runCeremony()).resolves.toBeUndefined();
+
+      // Unknown state, not absence: the birth never started…
+      expect(loadCryptoBackend as jest.Mock).not.toHaveBeenCalled();
+      expect(runPostEnrollmentCeremony as jest.Mock).not.toHaveBeenCalled();
+      expect(takeStagedCrkHandoff()).toBeNull();
+      // …and nothing was stored.
+      expect(storeSpy).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('consumer-leg fetch arrival at the web client (AC1)', () => {

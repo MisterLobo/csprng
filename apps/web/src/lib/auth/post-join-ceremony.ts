@@ -23,7 +23,7 @@
  * use for them) — only the opaque base64 blobs travel onward.
  */
 
-import { authApi, type WrappedKeysResponse } from './api';
+import { authApi, JourneyApiError, type WrappedKeysResponse } from './api';
 import { loadCryptoBackend } from '../crk/wasm-crypto';
 import { bytesToBase64, runPostEnrollmentCeremony } from '../crk/ceremony';
 import {
@@ -93,6 +93,19 @@ export function hasStoredBlobs(blobs: WrappedKeysResponse): boolean {
 }
 
 /**
+ * True when a read-before-write fetch failure is Core affirmatively
+ * reporting ABSENCE (TKT-254 made the miss an honest 404
+ * `keys_not_found`), as opposed to an unknown state. Only this shape
+ * proceeds to birth — every other failure is rethrown to the defer below.
+ */
+function isKeysNotFound(err: unknown): boolean {
+  return (
+    err instanceof JourneyApiError &&
+    (err.status === 404 || err.code === 'keys_not_found')
+  );
+}
+
+/**
  * Run the ceremony with the login-echoed context and store the wrapped
  * bundle, once, after login yields the bound JWT.
  *
@@ -124,10 +137,17 @@ export async function runPostJoinCeremonyAndStore(
     if (!input.token || !input.subject) return;
 
     // (3) Read-before-write: already-sealed row → no birth, the unwrap
-    // path (TKT-125i) owns it. A failed read is an UNKNOWN state — defer
-    // rather than birth into it.
-    const existing = await authApi.fetchWrappedKeys(input.token);
-    if (hasStoredBlobs(existing)) return;
+    // path (TKT-125i) owns it. A 404 `keys_not_found` is Core affirmatively
+    // reporting ABSENCE (TKT-255) — the birth trigger, treated as empty
+    // below. Any OTHER read failure is an UNKNOWN state — rethrown to the
+    // defer below rather than birthing into it.
+    let existing: WrappedKeysResponse | null = null;
+    try {
+      existing = await authApi.fetchWrappedKeys(input.token);
+    } catch (err) {
+      if (!isKeysNotFound(err)) throw err;
+    }
+    if (existing && hasStoredBlobs(existing)) return;
 
     const backend = await loadCryptoBackend();
 
