@@ -11,7 +11,11 @@ import {
 import { authApi } from '@/lib/auth/api';
 import { setCachedToken, getCachedToken } from '@/lib/token-store';
 import { loadCryptoBackend } from '@/lib/crk/wasm-crypto';
-import { loginUnwrap, base64ToBytes } from '@/lib/crk/ceremony';
+import {
+  loginUnwrap,
+  base64ToBytes,
+  classifyServedProviderHalves,
+} from '@/lib/crk/ceremony';
 import type { WrappedBlobHandoff } from '@/lib/crk/handoff';
 import WorkspaceSwitcher from '../../../components/WorkspaceSwitcher';
 
@@ -171,27 +175,38 @@ export default function AuthLoginPage() {
             // served on the provider leg ONLY. The Gateway encodes an absent
             // provider row as `''` — never a fabricated blob — so a consumer
             // caller must NOT hand the ceremony provider material the server
-            // did not send. Omit the field entirely unless real bytes arrived.
-            const providerCt = wrappedKeys.wrapped_privkey ?? '';
-            const providerNonce = wrappedKeys.wrapped_privkey_nonce ?? '';
-            const providerCtServed = providerCt.length > 0;
-            const providerNonceServed = providerNonce.length > 0;
-            // TKT-257 F1: mirror ceremony.ts's three-state classification.
-            // A half-served blob (one half real, the other empty) is a
-            // server anomaly — NOT the consumer leg's absent encoding —
-            // so it must not be silently dropped into the consumer shape
-            // (which would hide the anomaly from a provider-leg caller):
-            // throw here so the ceremony catch below defers, the same
-            // surfacing the ceremony's own gate would produce.
-            if (providerCtServed !== providerNonceServed) {
+            // did not send.
+            //
+            // TKT-257 F1: mirror ceremony.ts's three-state classification by
+            // calling THE SAME predicate — a single source of truth, so the
+            // page cannot drift from the ceremony. Presence is read from the
+            // DECODED shape (nonce exactly 12 B, ct at least the 16 B GCM
+            // tag); anything else non-empty is malformed. A half-served or
+            // malformed provider row is a server anomaly — NOT the consumer
+            // leg's absent encoding — so it must throw here and surface as
+            // the ceremony's deferral, never be silently dropped into the
+            // consumer shape (which would hide the anomaly from a
+            // provider-leg caller).
+            const providerCt = wrappedKeys.wrapped_privkey;
+            const providerNonce = wrappedKeys.wrapped_privkey_nonce;
+            const providerLeg = classifyServedProviderHalves(
+              providerCt,
+              providerNonce,
+            );
+            if (providerLeg === 'half-served') {
               throw new Error('crk: invalid blob');
             }
-            return providerCtServed && providerNonceServed
-              ? {
-                  ...identityBlobs,
-                  wrappedProviderPrivkey: makeBlob(providerCt, providerNonce),
-                }
-              : identityBlobs;
+            if (
+              providerLeg === 'consumer' ||
+              providerCt === undefined ||
+              providerNonce === undefined
+            ) {
+              return identityBlobs;
+            }
+            return {
+              ...identityBlobs,
+              wrappedProviderPrivkey: makeBlob(providerCt, providerNonce),
+            };
           };
 
           await loginUnwrap(
