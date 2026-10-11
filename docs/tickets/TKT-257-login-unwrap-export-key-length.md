@@ -359,7 +359,7 @@ pipeline's final gate.
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-10-11 | frontend-testing | Full suite: `NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache` (+ scoped AC1-AC4 bar, cache-bypassed) | Scoped `--testPathPatterns='src/lib/crk/(ceremony|unwrap)'` → exit 0, `2 passed / 2 total` suites, `48 passed, 48 total` tests; non-vacuity via `--testNamePattern='32-byte export key|consumer-leg unwrap'` → `3 passed, 45 skipped, 48 total` (AC2 negatives + AC3 consumer-leg run). Full suite → exit 1 solely on the 3 named foreign failures: `3 failed, 283 passed, 286 total`, `2 failed, 22 passed, 24 total` suites — identical to the implementer's numbers, 273/10 baseline + 7 owned green + 3 new, zero new. Suite half of AC5 only; doc-integrity (devops-qa) untouched. |
-| <YYYY-MM-DD> | <qa agent> | Static gate: lint + typecheck | <exit 0, no findings> |
+| 2026-10-11 | frontend-qa | Static gate: `npx tsc -p apps/web/tsconfig.json --noEmit` + eslint on the five touched files + project-wide lint review | tsc exit 0, no output. eslint on `ceremony.ts`, `api.ts`, `login/page.tsx`, `unwrap.spec.ts`, `ceremony.spec.ts` → 0 errors, 0 findings from this slice; the single `ceremony.ts:570` `_exportKey` warning is pre-existing (blame `fa7c85a9`, 2026-09-26, outside every diff hunk) and absent under the web config. Project-wide `nx run @csprng/web:lint` is red with 42 problems (25 errors, 17 warnings) exclusively in FOREIGN files — untracked `apps/web/pkg/**` + `apps/web/public/pkg/**` wasm build output, untracked `search-pipeline/wasm-parser.integration.spec.ts:54` module-boundary error, and warnings-only `login-unwrap-wiring.spec.ts` / `wasm-crypto.vectors.spec.ts`; none of this ticket's files appear in that report. Verified, not fixed. Beyond the assigned bar: spec typecheck (specs are excluded from `tsconfig.json` and next/jest SWC typechecks nothing) is clean for `unwrap.spec.ts` and the new `ceremony.spec.ts` tests — all 17 reported errors are foreign or pre-existing; `login/page.tsx` prettier drift is 100% the foreign lane's uncommitted hunks. Diff review: Defect 1 confirmed (deleted assert is the only export-key 32-byte gate in the tree; R5a 64-byte at `ceremony.ts:667` is the sole length authority; `runPostEnrollmentCeremony`'s `length === 0` guard is presence-only and untouched; doc comment corrected). Defect 2 confirmed against the Gateway encoding (`dto.ts:598` `b64` = `''` for absent — no fabrication; salt gate + chain inside the branch; consumer result omits provider fields; provider callers keep the full chain; no production consumer of the now-optional fields). Specs confirmed (gate-free duplicate deleted, fixtures import the landed gate, 32-byte negatives in both specs, gate fires before fetch). Concurrency confirmed (commit `4dbfc8ce` staged 7 slice files only; committed `login/page.tsx` carries zero foreign lines; foreign hunks still uncommitted in the working tree; index clean). **Finding F1 — hold for frontend-dev:** `isProviderLegServed` treats a PARTIALLY-filled provider blob (real ct with empty nonce, or vice versa) as absent, so `loginUnwrap` returns identity-only silently; this contradicts its own doc comment (`ceremony.ts:992-993`), the Decision log row above, and the session record, which all state a half-served blob must reach `fromBlob` and fail closed. No fabricated key material results (not a fail-open), but a truncated payload now skips the chain with no error. Minimal fix area: treat only `undefined` and both-empty as absent so any real byte makes the leg served, mirror the condition in `login/page.tsx`, and add a half-served negative pin. Latent today (the 125i placeholder keeps `deferred`). Full detail in session `## 2026-10-11T12:48:03+08:00 — TKT-257 QA (static)`. |
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only)** | <exit 0; REGRESSION 0> |
 | <YYYY-MM-DD> | <team lead> | Close verdict + commits | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
 
@@ -383,6 +383,30 @@ pipeline's final gate.
   `{kind:'fetch'}` body per TKT-255's testing lane.
 - Security review of the consumer-leg shape (a ceremony that legitimately
   returns without provider material): owner security at QA.
+- **QA finding F1 (2026-10-11, frontend-qa, verdict CONDITIONAL):** a
+  PARTIALLY-filled provider blob (real ct with empty nonce, or the reverse)
+  is treated as absent by `isProviderLegServed`, so `loginUnwrap` returns
+  `{ rootKEK, kekIdentity, crk }` silently instead of reaching `fromBlob` and
+  failing closed — contradicting this function's doc comment
+  (`ceremony.ts:992-993`), the implementation Decision-log row above, and the
+  implementing session's own rationale ("treating a partial blob … as absent
+  would let a truncated payload skip the chain"). No fabricated key material
+  results (not a fail-open), and it is latent today because the 125i
+  placeholder keeps the login page in `deferred`. Disposition owner:
+  frontend-dev, before team-lead close. Minimal fix area: classify only
+  `undefined` and both-empty as absent (any real byte ⇒ the leg is served, so
+  a partial blob reaches the salt gate → `fromBlob` →
+  `provider-kek: unwrap failed`), mirror the condition in `login/page.tsx`'s
+  `fetchWrappedBlobs` mapping, and add a half-served negative pin to
+  `unwrap.spec.ts`.
+- **QA finding F2 / F3 (informational, out of scope):** F2 — `unwrap.spec.ts`
+  still carries a second gate-free local duplicate, `deriveProviderKek` at
+  `:845-854` (was `:778`), bypassing `provider-kek.ts`'s `assertKey32`
+  `crk`/`kekSalt` gates for the provider-leg fixtures; pre-existing and not
+  named by this ticket's disposition, so not a TKT-257 regression — import the
+  landed function on the file's next touch. F3 — spec files sit in no static
+  typecheck (`apps/web/tsconfig.json` excludes `src/**/*.spec.ts`; next/jest
+  SWC typechecks nothing); a repo-level `typecheck:spec` target would close it.
 
 ## Decision log
 
