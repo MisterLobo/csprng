@@ -798,6 +798,201 @@ describe('Auth thin-proxy gateway slice', () => {
     });
   });
 
+  /**
+   * TKT-254: a Core `NOT_FOUND` on the fetch leg (every one of the six
+   * `fetchWrappedKeysMiss` sites in Core — unknown users row, incomplete
+   * 1–5 bundle, unknown explicit provider id, zero-or-many providers on
+   * absent id, re-read failure, incomplete 6–8) maps to HTTP 404 with one
+   * generic `keys_not_found` envelope. Leg-scoped: the store leg keeps the
+   * `translate()` default (a store-leg `NOT_FOUND` still reads as 502 —
+   * version skew / misrouted RPC), and 401/400/503 behavior is unchanged.
+   */
+  describe('TKT-254 fetch miss maps to 404 keys_not_found', () => {
+    const JWT_BEARER = { authorization: `Bearer ${FETCH_CORE_JWT}` };
+    // The six fetch-leg miss sites, as Core-side detail strings. Every one
+    // surfaces at the gateway as `BackendError` with `grpcCode` NOT_FOUND —
+    // the gateway cannot (and must not) tell them apart.
+    const MISS_DETAILS = [
+      'FetchWrappedKeys: unknown users row',
+      'FetchWrappedKeys: incomplete 1-5 bundle',
+      'FetchWrappedKeys: unknown explicit provider id',
+      'FetchWrappedKeys: zero providers on absent id',
+      'FetchWrappedKeys: re-read failure',
+      'FetchWrappedKeys: incomplete 6-8 bundle',
+    ];
+
+    function emptyCalls(): StubCalls {
+      return {
+        startLogin: [],
+        finishLogin: [],
+        startRegistration: [],
+        finishRegistration: [],
+        exchange: [],
+        fetchKeys: [],
+        storeKeys: [],
+        mintBootstrap: [],
+        identity: [],
+      };
+    }
+
+    async function postFetchFailing(
+      fail: BackendError,
+      failOn: string,
+      headers: Record<string, string> = JWT_BEARER,
+    ): Promise<{ status: number; body: Record<string, unknown> }> {
+      const localCalls = emptyCalls();
+      const stubs = makeStubs(localCalls, { fail, failOn });
+      const { app: failingApp, baseUrl: failingUrl } = await startApp(stubs);
+      try {
+        return await postJson(
+          `${failingUrl}/api/v1/auth/wrapped-keys`,
+          {},
+          headers,
+        );
+      } finally {
+        await failingApp.close();
+      }
+    }
+
+    it('maps a Core NOT_FOUND on fetch to 404 keys_not_found (not 502)', async () => {
+      const { status: code, body } = await postFetchFailing(
+        new BackendError(status.NOT_FOUND, 'FetchWrappedKeys: miss'),
+        'fetchWrappedKeys',
+      );
+      expect(code).toBe(404);
+      expect(body['code']).toBe('keys_not_found');
+      expect(body['message']).toBe('Wrapped keys not found');
+      expect(typeof body['request_id']).toBe('string');
+    });
+
+    it('answers all six miss sites with byte-identical bodies', async () => {
+      const requestId = 'tkt-254-six-site-pin';
+      const bodies: string[] = [];
+      for (const detail of MISS_DETAILS) {
+        const { status: code, body } = await postFetchFailing(
+          new BackendError(status.NOT_FOUND, detail),
+          'fetchWrappedKeys',
+          { ...JWT_BEARER, 'x-request-id': requestId },
+        );
+        expect(code).toBe(404);
+        bodies.push(JSON.stringify(body));
+      }
+      // One envelope shared byte-identically by all six sites (C1): the
+      // pinned request id makes the whole body comparable, not just code.
+      for (const serialized of bodies) {
+        expect(serialized).toBe(bodies[0]);
+      }
+      const first = JSON.parse(bodies[0] as string) as Record<string, unknown>;
+      expect(first).toEqual({
+        code: 'keys_not_found',
+        message: 'Wrapped keys not found',
+        request_id: requestId,
+      });
+    });
+
+    it('keeps the miss/down/denial split: 404 vs 503 vs 401', async () => {
+      const miss = await postFetchFailing(
+        new BackendError(status.NOT_FOUND, 'FetchWrappedKeys: miss'),
+        'fetchWrappedKeys',
+      );
+      expect(miss.status).toBe(404);
+      expect(miss.body['code']).toBe('keys_not_found');
+      const down = await postFetchFailing(
+        new BackendError(status.UNAVAILABLE, 'FetchWrappedKeys: down'),
+        'fetchWrappedKeys',
+      );
+      expect(down.status).toBe(503);
+      expect(down.body['code']).toBe('upstream_unavailable');
+      // Denial needs no failing app: no bearer reaches the fetch leg.
+      const { status: denial, body: denialBody } = await postJson(
+        `${stubUrl}/api/v1/auth/wrapped-keys`,
+        {},
+      );
+      expect(denial).toBe(401);
+      expect(denialBody['code']).toBe('invalid_or_expired');
+    });
+
+    it('leaves a store-leg NOT_FOUND as 502 upstream_error (skew/misroute)', async () => {
+      const localCalls = emptyCalls();
+      const stubs = makeStubs(localCalls, {
+        fail: new BackendError(status.NOT_FOUND, 'StoreWrappedKeys: skew'),
+        failOn: 'storeWrappedKeys',
+      });
+      const { app: failingApp, baseUrl: failingUrl } = await startApp(stubs);
+      try {
+        const { status: code, body } = await postJson(
+          `${failingUrl}/api/v1/auth/wrapped-keys`,
+          {
+            kind: 'store',
+            user_id: '123e4567-e89b-12d3-a456-426614174000',
+            wrapped_crk: B64('store-wrapped-crk-2h8k'),
+            wrapped_crk_nonce: B64('store-wrapped-crk-nonce-5m1p'),
+            wrapped_rootkek: B64('store-wrapped-rootkek-9t3w'),
+            wrapped_rootkek_nonce: B64('store-wrapped-rootkek-nonce-4f7d'),
+            rootkek_wrap_salt: B64('store-rootkek-wrap-salt-6q2s'),
+          },
+          { authorization: 'Bearer bootstrap-for-bound-tenant' },
+        );
+        expect(code).toBe(502);
+        expect(body['code']).toBe('upstream_error');
+      } finally {
+        await failingApp.close();
+      }
+    });
+
+    it('leaves 401/400/503 fetch behavior unchanged', async () => {
+      const denied = await postFetchFailing(
+        new BackendError(
+          status.UNAUTHENTICATED,
+          'FetchWrappedKeys: missing credentials',
+        ),
+        'fetchWrappedKeys',
+      );
+      expect(denied.status).toBe(401);
+      expect(denied.body['code']).toBe('invalid_or_expired');
+      const invalid = await postFetchFailing(
+        new BackendError(status.INVALID_ARGUMENT, 'FetchWrappedKeys: bad id'),
+        'fetchWrappedKeys',
+      );
+      expect(invalid.status).toBe(400);
+      expect(invalid.body['code']).toBe('invalid_argument');
+      const down = await postFetchFailing(
+        new BackendError(status.DEADLINE_EXCEEDED, 'FetchWrappedKeys: slow'),
+        'fetchWrappedKeys',
+      );
+      expect(down.status).toBe(503);
+      expect(down.body['code']).toBe('upstream_unavailable');
+    });
+
+    it('still logs outcome=backend_error code=NOT_FOUND on the 404 path', async () => {
+      const localCalls = emptyCalls();
+      const stubs = makeStubs(localCalls, {
+        fail: new BackendError(status.NOT_FOUND, 'FetchWrappedKeys: miss'),
+        failOn: 'fetchWrappedKeys',
+      });
+      const { app: failingApp, baseUrl: failingUrl } = await startApp(stubs);
+      try {
+        const lines = await captureLogs(async () => {
+          await postJson(
+            `${failingUrl}/api/v1/auth/wrapped-keys`,
+            {},
+            JWT_BEARER,
+          );
+        });
+        expect(
+          lines.some(
+            (line) =>
+              line.includes('wrapped_keys.fetch') &&
+              line.includes('outcome=backend_error') &&
+              line.includes('code=NOT_FOUND'),
+          ),
+        ).toBe(true);
+      } finally {
+        await failingApp.close();
+      }
+    });
+  });
+
   describe('TKT-125k wrapped-keys store leg', () => {
     const STORE_BEARER = { authorization: 'Bearer bootstrap-for-bound-tenant' };
     const STORE_USER = '123e4567-e89b-12d3-a456-426614174000';

@@ -518,6 +518,28 @@ export class AuthProxyService {
       return out;
     } catch (err) {
       if (err instanceof BackendError) {
+        // TKT-254 (leg-scoped): a Core NOT_FOUND on the fetch leg — every
+        // one of the six fetchWrappedKeysMiss sites — is a shaped miss, not
+        // an upstream error. One generic 404 envelope for all six (C1); the
+        // log line matches translate()'s byte-for-byte (C3); translate()
+        // itself is untouched (C2) so every other leg keeps its mapping.
+        if (err.grpcCode === status.NOT_FOUND) {
+          const codeName = status[err.grpcCode] ?? String(err.grpcCode);
+          this.logger.warn(
+            `wrapped_keys.fetch request_id=${ctx.requestId} ` +
+              `outcome=backend_error code=${codeName} ` +
+              `latency_ms=${Date.now() - started}`,
+          );
+          throw new HttpException(
+            toAuthEnvelope(
+              'keys_not_found',
+              'Wrapped keys not found',
+              ctx.requestId,
+            ),
+            HttpStatus.NOT_FOUND,
+            { cause: err },
+          );
+        }
         this.translate('wrapped_keys.fetch', ctx, err, Date.now() - started);
       }
       throw err;
