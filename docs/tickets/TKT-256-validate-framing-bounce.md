@@ -3,7 +3,7 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** backend
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-api
 - **Agents (lifecycle):** supervisor (author/cutter)
 - **Created:** 2026-10-11
@@ -154,5 +154,6 @@ is dead code — `validateToken` swallows fetch-throws into `false`
 
 | Date | Decision | Reasoning | Rejected alternatives |
 | ---- | -------- | --------- | --------------------- |
+| 2026-10-11 | PROMOTED draft→open: PM HOLD findings fixed, Supervisor re-verified by direct read, AC1–AC7 single-outcome with exact bars | The 5 HOLD findings are closed (split ACs, exact command bars, coverage bar inside AC5, full-suite Plan step 3) and the ticket now carries 7 checkable boxes with inline pass bars; promotion unblocks the dual-framing implementation. | Hold in draft indefinitely (rejected: HOLD list is fully addressed, no open finding remains). |
 | 2026-10-11 | Cut TKT-256 as a new bug (P1) rather than reopening TKT-113 | TKT-113's fix is verified intact (ancestor + fallback present with tests); this defect is a NEW framing regression one layer in front of it (uncommitted tokenBody flip + strict DTO), with a different owner, different fix site, and different RED bar. P1: every first login bounces to ?reason=unauthorized — the committed login path returns the wrong answer on the routine path. | Reopen TKT-113 (rejected: its fix holds; reopening would misattribute and rewrite closed ACs). One-line revert of tokenBody (rejected: fixes validate, breaks fetch — the dilemma is verified, not assumed; needs another lane's uncommitted file either way). Fix the proxy mapping only (rejected: the 400 is genuine DTO rejection; masking it as unavailable hides the shape bug). |
 | 2026-10-11 | Apply PM HOLD fix list (5 findings), keep draft | Finding 1: old AC2 split into AC2 (base64-200) + AC3 (malformed-400) + AC4 (fetch-untouched) — one test outcome per box. Finding 2: old AC4 split into AC6 (tsc) + AC7 (doc-integrity). Finding 3: every AC bar now names its exact command + exit 0 + expected set inline; the jest invocation is normative as `npx nx run gateway:test` — scoped with `--testPathPatterns='auth.controller.spec'` for the RED/GREEN slice (AC1–AC4), full form for the suite (AC5). Finding 4: AC5 carries the `--coverage` bar — report + changed-lines rule for `parseValidateBody` with the summary location in `## Verification` (no % floor: `jest.config.ts` has `collectCoverageFrom` and no thresholds, verified by read). Finding 5: Plan step 3 now reads "full gateway suite" (the auth-spec scope belongs to step 2's RED/GREEN). Count is AC1–AC7, not AC1–AC6: the two splits yield 3+2 boxes and coverage rides as a bar inside AC5, so 7 boxes is the consistent numbering. | Fold fetch-untouched into the suite AC (rejected: re-compounds the box finding 1 split — the suite comparison entails fetch-green but the guard gets its own checkable box). Invent a coverage % floor (rejected: no thresholds exist in `jest.config.ts` / `jest.preset.js`; a fabricated floor would fail honestly). Flip Status (rejected: HOLD fixes keep draft — promotion rides re-review). |
