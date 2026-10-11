@@ -3,7 +3,7 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** crypto, frontend
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** frontend-dev
 - **Agents (lifecycle):** project-manager (author/cutter); (implementer(s) pending); (testing pending); (QA pending); (closer pending)
 - **Created:** 2026-10-12
