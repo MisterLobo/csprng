@@ -3,7 +3,7 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** frontend
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** frontend-dev
 - **Agents (lifecycle):** supervisor (author/cutter)
 - **Created:** 2026-10-11
@@ -96,9 +96,14 @@ orphan hazard does not apply: birth runs only when Core reported no bundle.
 - [x] **AC3** — only 404 triggers birth: 502/503/401-shaped rejections
    still defer (no birth, no store). Pass bar: new negative tests green
    under the same command.
-- [ ] **AC4** — gates green: full `npx nx run @csprng/web:test` vs the
-   269 passed / 10 pre-existing baseline, and `node
-   scripts/gate-doc-integrity.mjs --quiet` exit 0.
+- [x] **AC4** — gates green: full `npx nx run @csprng/web:test` vs the
+    269 passed / 10 pre-existing baseline, and `node
+    scripts/gate-doc-integrity.mjs --quiet` exit 0. Met (lead close-out
+    2026-10-11): lead re-ran the full suite cache-bypassed → exit 1 with
+    273 passed / 10 failed = baseline + exactly the 4 new tests, zero new
+    (4 failing suites are the known-foreign set, none in
+    `post-join-ceremony*`); `gate-doc-integrity.mjs --quiet` → exit 0,
+    REGRESSION=0.
 
 ## AC waivers
 
@@ -167,7 +172,7 @@ orphan hazard does not apply: birth runs only when Core reported no bundle.
 | <YYYY-MM-DD> | <qa agent> | Static gate: lint + typecheck | <exit 0, no findings> |
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only)** | <exit 0; REGRESSION 0> |
 | 2026-10-11 | frontend-qa | Static gate: eslint + tsc + impl-diff review (commit `9382d1e6`) | PASS — `./node_modules/.bin/eslint` on `post-join-ceremony.ts` + `post-join-ceremony.spec.ts` exit 0; `./node_modules/.bin/tsc --noEmit -p apps/web/tsconfig.json` exit 0; full `npx nx run @csprng/web:lint` red on 8 foreign-only files (generated `pkg/*`, `public/pkg/*`, `wasm-parser.integration.spec`, `login-unwrap-wiring.spec`, `wasm-crypto.vectors.spec` — 25 errors/17 warnings, zero naming `post-join-ceremony*`), left unfixed; review: `isKeysNotFound` narrow (`instanceof JourneyApiError` + status 404 OR code `keys_not_found`, matching `api.ts:251-271` envelope mapping), 502/503/401 rethrow to defer, absence/unknown comment accurate, `hasStoredBlobs` + store path untouched, AC1 test pins `{status:404, code:'keys_not_found'}` + store-once with pinned salt literal, AC3 negatives status- and code-distinct; commit carries zero `console.log` (3 worktree `console.log` hunks are another lane's foreign dirt, untouched). No AC boxes ticked by this lane; AC4 full-suite + doc-integrity owed to testing/devops-qa. |
-| <YYYY-MM-DD> | <team lead> | Close verdict + commits | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
+| 2026-10-11 | frontend-dev (team lead) | Close verdict + commits `fde813e7` `9382d1e6` `c5675ff2` `29d25989` `195e97f3` `11ea6694` `27d264c` + close commit | DONE — ACs 4/4 ticked, zero waivers. Implement: RED 10/11-fail pre-impl / GREEN 11/11, lead re-ran targeted cache-bypassed 11/11 exit 0. Testing: full 273/10 = baseline 269/10 + exactly the 4 new, zero new (foreign set only); lead re-ran full cache-bypassed and concurs. QA: eslint touched-files exit 0, tsc exit 0, full lint reds foreign-only zero hits on touched files (lead re-ran both, exit 0). Doc-integrity exit 0 REGRESSION=0, index row 385 mirrored done. HOLD row spent — `11ea6694` landed, SHA recorded by `27d264c`; row stands as history. Status → done. |
 | 2026-10-11 | frontend-testing | QA gate: `npx nx run @csprng/web:test --skip-nx-cache` (plus targeted ceremony spec) | Targeted 11/11 exit 0 (non-vacuous, 0 skipped); full 273 passed / 10 failed = baseline 269/10 + exactly the 4 new tests, 0 new failures (10 foreign, reported not fixed). AC4 NOT ticked — close-out owns the tick after all gates. |
 | 2026-10-11 | frontend-qa | HOLD — commit withheld: index entanglement | QA slice green (see frontend-qa Audit row above) but `git status` shows both this file and `docs/sessions/2026-10-11.md` fully staged (`M `) by a concurrent lane — the staged set sweeps my hunks (QA Audit row + session section) together with the testing lane's (Verification block + Audit row + session section). Committing would absorb another lane's scope; unstaging would disturb theirs — so per the interleaved-hunks rule: no commit, no revert. Handed to Supervisor: my hunks are the frontend-qa Audit row in this table and the `09:24:50 — TKT-255 QA (static)` session section; theirs are the adjacent frontend-testing hunks. Either lane may re-stage by hunk (`git add -p` / filtered `git apply --cached`) once coordinated. |
 
@@ -190,3 +195,4 @@ orphan hazard does not apply: birth runs only when Core reported no bundle.
 | ---- | -------- | --------- | --------------------- |
 | 2026-10-11 | Cut TKT-255 as the ceremony 404 follow-up (P1) rather than reopening 254 or 125q | TKT-254 owned the edge mapping (closed, 5/5 — rewriting it is forbidden) and its ruling explicitly deferred ceremony handling to this lane; 125q is done with defer-behavior evidence that stands for non-404 failures. P1: the routine first-login birth path is unreachable — onboarding seals nothing, with no self-heal after reload — a live-path correctness defect with no security/money consequence. | Reopen 254 (rejected: closed; different layer, different owner). Fold into 125q (rejected: done; its ACs cover deferral, this inverts one case of it). Treat every fetch failure as birth (rejected: 502/503/401 are genuinely unknown — birthing into an unreachable backend risks the exact overwrite hazard; only the affirmative 404 scopes safely). |
 | 2026-10-11 | PROMOTED draft→open: PM review PROMOTE zero findings | PM promotion review returned PROMOTE with zero findings — scope, ACs, and safety case verified against the TKT-254 ruling and TKT-125q defer-behavior evidence; ticket is actionable for the implementing lane. | Hold in draft (rejected: review complete, no findings to address). |
+| 2026-10-11 | Close as done: HOLD-row disposition + follow-ups | The QA HOLD row recorded a genuinely withheld commit during index entanglement, but the held commit `11ea6694` has since landed and `27d264c` recorded its SHA in the session — the HOLD is spent, so close proceeds; the row itself stands undeleted as the audit trail of the episode. Follow-ups stay in Risks for the ceremony lane (seal-between-read-and-birth race, reload-loss strand) — neither blocks this slice. | Delete the HOLD row as "resolved" (rejected: audit rows are append-only history). Hold the close further (rejected: every gate green, no open blocker). |
