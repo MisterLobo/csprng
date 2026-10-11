@@ -98,7 +98,7 @@ never read), and the read-before-write gate's 2-position check.
 
 ## Acceptance criteria
 
-- [ ] **AC1** — the consumer fetch delivers end-to-end through the real gateway
+- [x] **AC1** — the consumer fetch delivers end-to-end through the real gateway
   hop (absorbs the old AC3, i.e. TKT-125j's purpose): a consumer-role bearer's
   `POST /api/v1/auth/wrapped-keys` (fetch leg) is driven through the REAL gateway
   path (gateway HTTP route → gRPC → Core) and the response reaches the web
@@ -115,7 +115,7 @@ never read), and the read-before-write gate's 2-position check.
   proved them only to the gateway's edge DTO, and the web-client arrival is the
   gap this AC owns; a regression to the old fail-closed stub semantics fails the
   suite (proven RED before the fix, or against a reverted gateway).
-- [ ] **AC2** — `hasStoredBlobs` and the read-before-write defer are pinned,
+- [x] **AC2** — `hasStoredBlobs` and the read-before-write defer are pinned,
   level-correct, in the NEW spec file
   `apps/web/src/lib/auth/post-join-ceremony.spec.ts` (the module currently has
   no spec — `find apps/web/src -name '*.spec.ts'` returns 20 files, zero
@@ -185,7 +185,7 @@ Slice B (frontend-testing, 2026-10-11 — AC3 carry + suites):
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | <YYYY-MM-DD> | <testing agent> | Testing gate: gateway + web suites + e2e test | <exit 0 + coverage> |
-| <YYYY-MM-DD> | <qa agent> | Static gate: lint + typecheck | <exit 0> |
+| 2026-10-11 | frontend-qa | Static gate: `./node_modules/.bin/eslint apps/web/src/lib/auth/post-join-ceremony.ts apps/web/src/lib/auth/post-join-ceremony.spec.ts` exit 0; `./node_modules/.bin/tsc --noEmit -p apps/web/tsconfig.json` exit 0, zero errors; `npx nx run @csprng/web:lint` exit 1 with 25 errors / 17 warnings ALL foreign (wasm-bindgen `apps/web/pkg/*` + `apps/web/public/pkg/*` + one `@nx/enforce-module-boundaries` in `wasm-parser.integration.spec.ts`; zero findings name `post-join-ceremony*`); spec re-run `npx nx run @csprng/web:test --testPathPatterns='src/lib/auth/post-join-ceremony' --skip-nx-cache` exit 0, 7/7 pass (4 gate-semantics + 1 deferral + 2 consumer-leg 9-11-arrival, no skips, real field-by-field assertions) — AC1 + AC2 ticked | exit 0, AC1 + AC2 ticked |
 | <YYYY-MM-DD> | <devops-qa agent> | Doc-integrity gate (FINAL, read-only) | <exit 0, REGRESSION=0> |
 | <YYYY-MM-DD> | <frontend-lead> | Close verdict + commits | <ACs x/y, Status → done> |
 
