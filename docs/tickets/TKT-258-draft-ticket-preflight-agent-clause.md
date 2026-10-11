@@ -3,7 +3,7 @@
 - **Type:** docs
 - **Priority:** P6
 - **Tags:** process, docs, dx
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** architect
 - **Agents (lifecycle):** supervisor (author/cutter); architect (pending, implementer); devops-qa (pending, QA + doc-integrity gate); supervisor (pending, closer)
 - **Created:** 2026-10-11
