@@ -75,8 +75,13 @@ export interface PostJoinCeremonyInput {
  * MUST NOT re-birth — a second birth would overwrite a stored wrap with a
  * fresh random hierarchy, orphaning the keys the user already has. The
  * gateway encodes an absent column as `''` (Buffer → base64 of length 0).
+ *
+ * Exported as the module's public test seam (TKT-125q AC2): the
+ * read-before-write semantics for every bundle state are pinned in
+ * `post-join-ceremony.spec.ts`. No behavior change — same two-value
+ * predicate over `wrapped_crk` + `wrapped_rootkek`.
  */
-function hasStoredBlobs(blobs: WrappedKeysResponse): boolean {
+export function hasStoredBlobs(blobs: WrappedKeysResponse): boolean {
   const crk = blobs?.wrapped_crk;
   const rootKek = blobs?.wrapped_rootkek;
   return (
