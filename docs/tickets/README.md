@@ -382,3 +382,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-252](TKT-252-session-log-coordination.md)           | Session-log coordination — session-families rule + recovery skill            | docs     | process, docs, dx                 | open        | P6 |
 | [TKT-253](TKT-253-tenant-db-opener-composition.md)         | Wire TenantDBOpener into AuthGRPCServer composition root                     | bugfix   | backend                           | done        | P2 |
 | [TKT-254](TKT-254-wrapped-keys-502-miss-mapping.md)        | 502 on ceremony POST /wrapped-keys (fetch miss mistranslated)                | bugfix   | backend                           | done        | P1 |
+| [TKT-255](TKT-255-ceremony-404-birth-trigger.md)           | post-join ceremony treats fetch 404 as defer, birth never runs               | bugfix   | frontend                          | draft       | P1 |
