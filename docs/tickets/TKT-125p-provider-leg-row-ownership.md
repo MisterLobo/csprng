@@ -112,7 +112,7 @@ what the implementation must preserve:
    is deleted or rewritten (its shape is unrepresentable without the field);
    `TestFetchWrappedKeysLiveVenue` is re-fixtured to claims-derived resolution.
 4. **Remove `provider_id` from the proto** (`proto/csprng/auth/v1/auth.proto`, field 2)
-   and declare `reserved 2;` (and/or `reserved "provider_id";`) so the number cannot be
+    and declare `reserved 2;` so the number cannot be
    recycled; rewrite the comment block per C4 and regenerate both sides — Go via
    `buf generate` with cwd `apps/core`, gateway TS via `npm run proto:generate` with
    cwd `apps/gateway`. The gateway TS side is regenerated but gitignored ([TKT-058](TKT-058-shared-proto-contracts.md));
@@ -168,11 +168,9 @@ what the implementation must preserve:
   regenerated Go types; the gateway regenerates cleanly and its suite stays green (the
   call-site literal already omits the field). Pass bar: `cd apps/core && go build ./...`
   exits 0; `npm run proto:generate` with cwd `apps/gateway` exits 0; the gateway suite
-  `npx nx run gateway:test` exits 0 at the current baseline of 60 passed with the 3
-  known-foreign `auth.controller` failures excluded (or the explicitly scoped
-  `npx jest --config apps/gateway/jest.config.ts src/auth/auth.controller.spec.ts` if the
-  lane means the 52-baseline scope — invocation and scope recorded in `## Verification`
-  either way).
+   `npx jest --config apps/gateway/jest.config.ts src/auth/auth.controller.spec.ts` exits 0
+   at the baseline of 60 passed with the 3 known-foreign `auth.controller` failures per
+   TKT-125o's post-AC6 evidence — invocation recorded in `## Verification`.
 - [ ] **AC6** — gates green with coverage: `cd apps/core && go test ./internal/server/ -count=1
   -coverprofile=coverage.out` exits 0 and `go tool cover -func=coverage.out` reports the
   package at or above the 60% `internal/` floor; `cd apps/core && go vet ./...` exits 0;
