@@ -83,17 +83,17 @@ orphan hazard does not apply: birth runs only when Core reported no bundle.
 
 ## Acceptance criteria
 
-- [ ] **AC1** — fetch 404 proceeds to birth: `authApi.fetchWrappedKeys`
+- [x] **AC1** — fetch 404 proceeds to birth: `authApi.fetchWrappedKeys`
    mocked to reject with the 404 `keys_not_found`-shaped `JourneyApiError`
    → the ceremony runs (crypto backend seals) and `storeWrappedKeys` is
    called once with the sealed handoff. Pass bar: the new 404 test exits 0
    under `npx nx run @csprng/web:test
    --testPathPatterns='src/lib/auth/post-join-ceremony'` (repo root).
-- [ ] **AC2** — generic fetch failure still defers: the existing
+- [x] **AC2** — generic fetch failure still defers: the existing
    mocked-reject test keeps passing unchanged (birth does not run, nothing
    stored, resolves `undefined`). Pass bar: same command, existing test
    green.
-- [ ] **AC3** — only 404 triggers birth: 502/503/401-shaped rejections
+- [x] **AC3** — only 404 triggers birth: 502/503/401-shaped rejections
    still defer (no birth, no store). Pass bar: new negative tests green
    under the same command.
 - [ ] **AC4** — gates green: full `npx nx run @csprng/web:test` vs the
@@ -107,7 +107,27 @@ orphan hazard does not apply: birth runs only when Core reported no bundle.
 
 ## Verification
 
-<Commands run and their outcomes — filled by the implementing lanes.>
+### frontend-dev (implementing lane, 2026-10-11)
+
+- Shape confirmation (Plan step 1): `apps/web/src/lib/auth/api.ts`
+  `request()` (:251-271) throws `JourneyApiError(code, message,
+  res.status)` on non-2xx with the envelope `code` verbatim → gateway 404
+  `keys_not_found` arrives as
+  `JourneyApiError{status:404, code:'keys_not_found'}`. Distinguishable —
+  STOP LINE not triggered.
+- `npx nx run @csprng/web:test
+  --testPathPatterns='src/lib/auth/post-join-ceremony'` → exit 0, 11/11
+  pass (7 pre-existing incl. the AC2 generic-reject test unchanged + 4 new:
+  AC1 404→birth+store-once, AC3 502/503/401→defer).
+- RED proof (fail-before, no stash): temp worktree at `fde813e7`
+  (pre-implementation) with the new spec overlaid → AC1 test FAILS, 10/11
+  pass (AC3 negatives + existing tests pass under both, as designed —
+  they pin deferral). Worktree removed after.
+- Slice lint: `npx eslint` on `post-join-ceremony.ts` +
+  `post-join-ceremony.spec.ts` → 0 errors, 0 warnings. Full-project
+  `@csprng/web:lint` stays red on foreign files only (generated
+  `apps/web/pkg/*`, `public/pkg/*`, other lanes' specs) — not this slice.
+- AC4 (full suite + doc-integrity) NOT run — owned by testing/QA.
 
 ## Audit
 
