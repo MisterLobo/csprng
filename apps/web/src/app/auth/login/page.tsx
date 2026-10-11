@@ -16,7 +16,10 @@ import {
   base64ToBytes,
   classifyServedProviderHalves,
 } from '@/lib/crk/ceremony';
-import type { WrappedBlobHandoff } from '@/lib/crk/handoff';
+import {
+  stageEnrollmentExportKey,
+  type WrappedBlobHandoff,
+} from '@/lib/crk/handoff';
 import WorkspaceSwitcher from '../../../components/WorkspaceSwitcher';
 
 /**
@@ -133,6 +136,11 @@ export default function AuthLoginPage() {
         const tokenResult = await authApi.authLoginFinish(
           loginStartResult.attempt_id,
           finishLoginRequest,
+        );
+
+        stageEnrollmentExportKey(
+          base64ToBytes(finishResult.exportKey),
+          tokenResult.subject,
         );
 
         setCachedToken(tokenResult.token);
