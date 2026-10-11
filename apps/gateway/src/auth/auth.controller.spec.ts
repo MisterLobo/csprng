@@ -559,6 +559,49 @@ describe('Auth thin-proxy gateway slice', () => {
       ).toBe(true);
     });
 
+    it('TKT-256 AC1: validate accepts a raw-JWT-compact assertion and echoes byte-identical', async () => {
+      // The deployed edge token is raw JWT-compact (dots intact) — strict
+      // base64 rejects `.`, so pre-fix this reads 400 `validation_failed`
+      // and the web proxy bounces to ?reason=unauthorized.
+      const RAW_JWT = FETCH_CORE_JWT;
+      const before = calls.exchange.length;
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/validate`,
+        { assertion: RAW_JWT },
+      );
+      expect(code).toBe(200);
+      expect(calls.exchange.length).toBe(before + 1);
+      // Byte-identical echo: the raw framing rides to Core as its UTF-8
+      // bytes, and the Core JWT returns unchanged.
+      expect(
+        calls.exchange[calls.exchange.length - 1]?.assertion.equals(
+          Buffer.from(RAW_JWT, 'utf8'),
+        ),
+      ).toBe(true);
+      // Framing-tolerant token read: the other lane's uncommitted
+      // `tokenBody` flip (auth.controller.ts:61) decides raw vs base64url
+      // on the response — either way the bytes must be CORE_JWT.
+      const wire = body['token'] as string;
+      const wireBytes =
+        wire === CORE_JWT.toString('utf8')
+          ? Buffer.from(wire, 'utf8')
+          : Buffer.from(wire, 'base64url');
+      expect(wireBytes.equals(CORE_JWT)).toBe(true);
+      expect(body['token_type']).toBe('Bearer');
+      expect(body['subject']).toBe('user-123');
+      expect(body['tenant_id']).toBe('tenant-9');
+      expect(body['roles']).toEqual(['member']);
+    });
+
+    it('TKT-256 AC3: validate rejects an assertion that is neither base64 nor JWT-compact', async () => {
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/validate`,
+        { assertion: '!!!not-base64-not-jwt!!!' },
+      );
+      expect(code).toBe(400);
+      expect(body['code']).toBe('validation_failed');
+    });
+
     it('refresh forwards the presented token and returns the new JWT unchanged', async () => {
       const presented = Buffer.from('presented-core-jwt');
       const before = calls.exchange.length;

@@ -51,6 +51,13 @@ const BASE64_RE =
   /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
 /**
+ * Raw JWT-compact framing (TKT-256): three base64url segments joined by
+ * dots. Dots are outside the strict base64 alphabet, so the two framings
+ * are disjoint — accepting this shape cannot weaken the base64 path.
+ */
+const JWT_COMPACT_RE = /^[A-Za-z0-9-_]+\.[A-Za-z0-9-_]+\.[A-Za-z0-9-_]+$/;
+
+/**
  * Strict base64 decode: rejects non-string input, bad alphabet, bad padding,
  * and empty payloads. Returns `null` (never throws) so callers map to 400.
  */
@@ -229,18 +236,31 @@ export function parseValidateBody(
       failure: { code: 'validation_failed', message: 'request body required' },
     };
   }
-  const assertion = decodeBase64Field(
-    (body as Record<string, unknown>)['assertion'],
-  );
-  if (!assertion) {
-    return {
-      failure: {
-        code: 'validation_failed',
-        message: 'assertion must be base64 bytes',
-      },
-    };
+  const raw = (body as Record<string, unknown>)['assertion'];
+  const assertion = decodeBase64Field(raw);
+  if (assertion) {
+    return { assertion };
   }
-  return { assertion };
+  // TKT-256 dual framing: accept raw JWT-compact alongside strict base64.
+  // The deployed edge token carries dots intact, which strict base64
+  // rejects — so the validate leg 400s before Core is ever called while
+  // the header-carried fetch leg (dots survive verbatim) validates fine.
+  // Validate-scoped ONLY: `decodeBase64Field` stays strict for every other
+  // leg (login/refresh/enroll/wrapped-keys/revoke) whose base64-strictness
+  // is load-bearing. The raw framing is forwarded as its UTF-8 bytes;
+  // Core alone validates the JWT (signature, issuer, audience, expiry).
+  if (typeof raw === 'string' && JWT_COMPACT_RE.test(raw)) {
+    const framed = Buffer.from(raw, 'utf8');
+    if (framed.length > 0 && framed.length <= MAX_FIELD_BYTES) {
+      return { assertion: framed };
+    }
+  }
+  return {
+    failure: {
+      code: 'validation_failed',
+      message: 'assertion must be base64 bytes',
+    },
+  };
 }
 
 /** `POST /api/v1/auth/refresh`: `{ token }` (presented Core JWT bytes). */
