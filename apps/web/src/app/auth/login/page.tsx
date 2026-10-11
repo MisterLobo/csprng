@@ -174,7 +174,19 @@ export default function AuthLoginPage() {
             // did not send. Omit the field entirely unless real bytes arrived.
             const providerCt = wrappedKeys.wrapped_privkey ?? '';
             const providerNonce = wrappedKeys.wrapped_privkey_nonce ?? '';
-            return providerCt.length > 0 && providerNonce.length > 0
+            const providerCtServed = providerCt.length > 0;
+            const providerNonceServed = providerNonce.length > 0;
+            // TKT-257 F1: mirror ceremony.ts's three-state classification.
+            // A half-served blob (one half real, the other empty) is a
+            // server anomaly — NOT the consumer leg's absent encoding —
+            // so it must not be silently dropped into the consumer shape
+            // (which would hide the anomaly from a provider-leg caller):
+            // throw here so the ceremony catch below defers, the same
+            // surfacing the ceremony's own gate would produce.
+            if (providerCtServed !== providerNonceServed) {
+              throw new Error('crk: invalid blob');
+            }
+            return providerCtServed && providerNonceServed
               ? {
                   ...identityBlobs,
                   wrappedProviderPrivkey: makeBlob(providerCt, providerNonce),

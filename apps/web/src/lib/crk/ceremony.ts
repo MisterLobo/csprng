@@ -983,25 +983,55 @@ export interface LoginUnwrapResult {
 }
 
 /**
- * Is the provider leg actually served for this caller?
+ * Provider-leg state of a caller (positions 6-8, TKT-125o; the
+ * `half-served` state is the TKT-257 F1 fix).
  *
- * The Gateway encodes an absent provider row (positions 6-8, TKT-125o) as
- * `''` — Buffer → base64 of length 0 — never as a fabricated blob, so a
- * provider-privkey blob carrying neither ciphertext nor nonce means "not
- * served". That is the ONLY condition under which the caller may skip the
- * provider chain; a partially-filled blob still goes through `fromBlob`
- * and fails closed.
+ * The Gateway encodes an absent provider row as `''` — Buffer → base64 of
+ * length 0 — or omits the field, never as a fabricated blob, so the
+ * served blob has exactly three readings:
+ *
+ * - `'consumer'` — the blob is absent (`undefined`) or BOTH halves are
+ *   empty (`''`, `''`). That is the ONLY condition under which the caller
+ *   may skip the provider chain: it owns no provider material.
+ * - `'half-served'` — exactly ONE half carries real bytes (ciphertext
+ *   without a nonce, or a nonce without ciphertext). That is a server
+ *   anomaly, NOT the absent encoding, so it must fail closed before any
+ *   key material is touched — never be dropped into the consumer branch,
+ *   which would hide the anomaly from a provider-leg caller.
+ * - `'provider'` — both halves are present: the provider leg, for which
+ *   the salt gate and the provider chain run.
  */
-function isProviderLegServed(
+type ProviderLegState = 'consumer' | 'half-served' | 'provider';
+
+/**
+ * Classify the served provider blob for {@link loginUnwrap}.
+ *
+ * The three states are the TKT-257 F1 fix. The previous predicate
+ * (`isProviderLegServed`) required real ciphertext AND nonce, so a
+ * partially-filled blob fell into the same bucket as an absent one and
+ * `loginUnwrap` silently returned the consumer shape — hiding a truncated
+ * or tampered provider payload from a provider-leg caller instead of
+ * failing closed. Any malformed or half-real blob is therefore classified
+ * `half-served` and rejected (with the generic `crk: invalid blob`)
+ * before any key material is used.
+ */
+function classifyProviderLeg(
   blob: WrappedBlobHandoff | undefined,
-): blob is WrappedBlobHandoff {
-  return (
-    blob !== undefined &&
-    typeof blob.ctB64 === 'string' &&
-    blob.ctB64.length > 0 &&
-    typeof blob.nonceB64 === 'string' &&
-    blob.nonceB64.length > 0
-  );
+): ProviderLegState {
+  // Absent row: the consumer leg.
+  if (blob === undefined) return 'consumer';
+  const ct = blob.ctB64;
+  const nonce = blob.nonceB64;
+  // Malformed halves are neither the absent encoding nor a served blob;
+  // they fail closed with the half-served anomaly.
+  if (typeof ct !== 'string' || typeof nonce !== 'string') {
+    return 'half-served';
+  }
+  const ctServed = ct.length > 0;
+  const nonceServed = nonce.length > 0;
+  if (ctServed && nonceServed) return 'provider';
+  if (!ctServed && !nonceServed) return 'consumer';
+  return 'half-served';
 }
 
 /**
@@ -1021,7 +1051,10 @@ function isProviderLegServed(
  * completes with `{ rootKEK, kekIdentity, crk }` and no provider material;
  * that is a complete result for the hierarchy such a caller owns, not a
  * failure. Every other failure throws a generic error — no partial key
- * hierarchy is returned.
+ * hierarchy is returned. A half-served provider blob (real ciphertext
+ * with an empty nonce, or the reverse) is such a failure: it is a server
+ * anomaly, not the absent encoding, and it throws before any key
+ * material is used (TKT-257 F1, see {@link classifyProviderLeg}).
  */
 export async function loginUnwrap(
   backend: CryptoBackend,
@@ -1049,6 +1082,17 @@ export async function loginUnwrap(
   // Fetch wrapped blobs from the server.
   const blobs = await input.fetchWrappedBlobs(ctx);
 
+  // TKT-257 F1: classify the provider leg BEFORE any key material is
+  // derived or used. A half-served blob (real ciphertext with an empty
+  // nonce, or the reverse) is a server anomaly — NOT the consumer leg's
+  // absent/empty encoding — so the ceremony fails closed here instead of
+  // silently returning the consumer shape and hiding the truncated
+  // payload from a provider-leg caller.
+  const providerLeg = classifyProviderLeg(blobs.wrappedProviderPrivkey);
+  if (providerLeg === 'half-served') {
+    throw new Error('crk: invalid blob');
+  }
+
   // Unwrap rootKEK → KEK_identity → CRK.
   const rootKEK = unwrapRootKek(
     backend,
@@ -1069,12 +1113,13 @@ export async function loginUnwrap(
     ctx,
   );
 
-  // Provider leg (positions 6-8) is provider-only (TKT-125o). A consumer
-  // caller is never served it, so the salt gate AND the provider chain run
-  // only when a provider privkey blob is actually present; otherwise the
-  // identity hierarchy above is the whole result.
+  // Provider leg (positions 6-8) is provider-only (TKT-125o). The leg was
+  // classified BEFORE any key material was touched — a half-served blob
+  // already failed closed — so what remains is two-booked: the provider
+  // leg runs the salt gate and the provider chain; the consumer leg
+  // completes with the identity hierarchy above.
   const providerBlob = blobs.wrappedProviderPrivkey;
-  if (!isProviderLegServed(providerBlob)) {
+  if (providerLeg === 'consumer' || providerBlob === undefined) {
     return { rootKEK, kekIdentity, crk };
   }
   if (

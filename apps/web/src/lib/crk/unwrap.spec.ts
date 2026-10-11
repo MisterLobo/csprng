@@ -634,6 +634,124 @@ describe('loginUnwrap orchestration', () => {
     expect(omitted.providerPrivkey).toBeUndefined();
   });
 
+  // TKT-257 F1 (QA finding, agreed by QA and security): a HALF-served
+  // provider blob — real ciphertext with an empty nonce, or the reverse —
+  // is a server anomaly, NOT the consumer leg's absent encoding. The old
+  // predicate required ct AND nonce, so these blobs were silently treated
+  // as "not served" and loginUnwrap returned the consumer shape, hiding
+  // the truncated payload from a provider-leg caller. They must now fail
+  // closed with the generic error, before any key material is used.
+  const halfServedCases: Array<[string, string, string]> = [
+    ['ciphertext only (nonce empty)', bytesToBase64(seqBytes(0x98, 32)), ''],
+    ['nonce only (ciphertext empty)', '', bytesToBase64(seqBytes(0xf0, 12))],
+  ];
+
+  for (const [name, ctB64, nonceB64] of halfServedCases) {
+    it(`fails closed on a half-served provider blob — ${name} (TKT-257 F1)`, async () => {
+      const exportKey = seqBytes(0x0b, 64);
+      const rootKekWrapSalt = seqBytes(0x70, 32);
+      const providerKekSalt = seqBytes(0x80, 32);
+      const rootKEK = seqBytes(0xc0, 32);
+      const kekIdentity = seqBytes(0xd0, 32);
+      const crk = seqBytes(0xa8, 32);
+
+      const wrappingKey = deriveRootKekWrapKek(
+        backend,
+        exportKey,
+        rootKekWrapSalt,
+        ctx.tenantId,
+        ctx.sub,
+      );
+      const identityBlobs = {
+        wrappedRootKek: wrapRootKek(backend, wrappingKey, rootKEK, ctx),
+        wrappedKekIdentity: wrapKekIdentity(backend, rootKEK, kekIdentity, ctx),
+        wrappedCrk: wrapCrkUnderKekIdentity(backend, kekIdentity, crk, ctx),
+      };
+
+      await expect(
+        loginUnwrap(backend, ctx, {
+          exportKey,
+          rootKekWrapSalt,
+          // A provider-leg caller is served the salt too: the blob claims
+          // the leg exists, so the input is complete — the ONLY anomaly is
+          // the half-served blob itself.
+          providerKekSalt,
+          fetchWrappedBlobs: async () => ({
+            ...identityBlobs,
+            wrappedProviderPrivkey: {
+              alg: CRK_HANDOFF_ALG,
+              version: CRK_HANDOFF_VERSION,
+              wrapKid: 'tenant/t_9f3k/kek/provider-privkey-wrap/v1',
+              nonceB64,
+              ctB64,
+            },
+          }),
+        }),
+      ).rejects.toThrow('crk: invalid blob');
+    });
+  }
+
+  it('the half-served gate fires before any key material is used (TKT-257 F1 ordering)', async () => {
+    // Ordering pin: a half-served blob is only knowable AFTER the fetch
+    // (the fetch supplies it), so the strongest ordering claim is that the
+    // gate fires before the identity chain touches key material. The
+    // fetch below serves a TAMPERED rootKEK blob — if any unwrap ran
+    // first, the ceremony would reject with 'crk: unwrap failed' instead.
+    // The fetch also counts its calls: it runs exactly once, then the
+    // ceremony fails closed with no partial hierarchy.
+    const exportKey = seqBytes(0x0b, 64);
+    const rootKekWrapSalt = seqBytes(0x70, 32);
+    const rootKEK = seqBytes(0xc0, 32);
+    const kekIdentity = seqBytes(0xd0, 32);
+    const crk = seqBytes(0xa8, 32);
+
+    const wrappingKey = deriveRootKekWrapKek(
+      backend,
+      exportKey,
+      rootKekWrapSalt,
+      ctx.tenantId,
+      ctx.sub,
+    );
+    const validRootKek = wrapRootKek(backend, wrappingKey, rootKEK, ctx);
+    const tamperedRootKek: WrappedBlobHandoff = {
+      ...validRootKek,
+      ctB64: bytesToBase64(
+        (() => {
+          const ct = fromBlob(validRootKek).ct;
+          ct[0] = (ct[0] ?? 0) ^ 1;
+          return ct;
+        })(),
+      ),
+    };
+    const identityBlobs = {
+      wrappedRootKek: tamperedRootKek,
+      wrappedKekIdentity: wrapKekIdentity(backend, rootKEK, kekIdentity, ctx),
+      wrappedCrk: wrapCrkUnderKekIdentity(backend, kekIdentity, crk, ctx),
+    };
+
+    let fetchCalls = 0;
+    await expect(
+      loginUnwrap(backend, ctx, {
+        exportKey,
+        rootKekWrapSalt,
+        fetchWrappedBlobs: async () => {
+          fetchCalls += 1;
+          return {
+            ...identityBlobs,
+            wrappedProviderPrivkey: {
+              alg: CRK_HANDOFF_ALG,
+              version: CRK_HANDOFF_VERSION,
+              wrapKid: 'tenant/t_9f3k/kek/provider-privkey-wrap/v1',
+              nonceB64: '',
+              ctB64: bytesToBase64(seqBytes(0x98, 32)),
+            },
+          };
+        },
+      }),
+    ).rejects.toThrow('crk: invalid blob');
+    expect(fetchCalls).toBe(1);
+  });
+
   function bytesToBase64(bytes: Uint8Array): string {
     const ALPHABET =
       'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
