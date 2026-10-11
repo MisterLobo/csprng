@@ -9,11 +9,15 @@
 - **Created:** 2026-10-12
 - **Linked sessions:** `docs/sessions/2026-10-12.md`
 - **Parent:** [TKT-125](TKT-125-l1-client-root-key-booking-pii.md) (L1 client key ceremony — the wrap/unwrap symmetry this defect breaks)
-- **Refs:** [TKT-125i](TKT-125i-login-unwrap-wiring.md) (landed the login-unwrap call site and its spec), [TKT-125e](TKT-125e-login-unwrap-recovery-multi-device.md) (landed `loginUnwrap`/`unwrapRootKek`), [TKT-125c](TKT-125c-l1-rootkek-wrap-derivation.md) (landed the R5a rootKEK wrap this defect defeats), [TKT-125k](TKT-125k-server-wrapped-key-store.md) (store leg is subject-bound — already correct, untouched here), [TKT-255](TKT-255-ceremony-404-birth-trigger.md) (made the first-login birth reachable — the wrap this defect poisons), [TKT-257](TKT-257-login-unwrap-export-key-length.md) (adjacent login-unwrap lane; separate defect, separate ticket), [TKT-070](TKT-070-OPAUTH-full-layer.md) / [ADR-017](../adr/ADR-017-auth-constructions.md) (owns the still-unpinned OPAQUE-export→rootKEK construction)
+- **Refs:** [TKT-125i](TKT-125i-login-unwrap-wiring.md) (landed the login-unwrap call site and its spec), [TKT-125e](TKT-125e-login-unwrap-recovery-multi-device.md) (landed `loginUnwrap`/`unwrapRootKek`), [TKT-125c](TKT-125c-l1-rootkek-wrap-derivation.md) (landed the R5a rootKEK wrap this defect defeats), [TKT-125k](TKT-125k-server-wrapped-key-store.md) (store leg is subject-bound — already correct, untouched here), [TKT-125r](TKT-125r-kekidentity-leg-storage-transport.md) (owns the KEK_identity storage/transport leg — the second `aeadOpen` the unwrap chain now dies at), [TKT-255](TKT-255-ceremony-404-birth-trigger.md) (made the first-login birth reachable — the wrap this defect poisons), [TKT-257](TKT-257-login-unwrap-export-key-length.md) (adjacent login-unwrap lane; separate defect, separate ticket; its uncommitted `login/page.tsx` hunks are foreign to this commit), [TKT-070](TKT-070-OPAUTH-full-layer.md) / [ADR-017](../adr/ADR-017-auth-constructions.md) (owns the still-unpinned OPAQUE-export→rootKEK construction)
 
 ## Goal
 
-The client key ceremony and the login unwrap bind the **same** identity string, so a bundle sealed on the first dashboard visit can be opened on every later login. Today the wrap binds the enroll **email** and the unwrap binds the minted Core JWT **subject (a UUID)**, so `unwrapRootKek` — the first `aeadOpen` in the chain — always fails its GCM tag check and no stored key can ever be recovered.
+The client key ceremony and the login unwrap bind the **same** identity string, so a bundle sealed on the first dashboard visit can be opened on every later login. The defect was real: the wrap bound the enroll **email** and the unwrap bound the minted Core JWT **subject (a UUID)**, so `unwrapRootKek` — the first `aeadOpen` in the chain (`ceremony.ts:850-866`) — always failed its GCM tag check and no stored key could ever be recovered.
+
+**The first `aeadOpen` is already cleared in the working tree** (uncommitted): `apps/web/src/app/auth/login/page.tsx:138` re-stages the export key with the login-time UUID subject — `stageEnrollmentExportKey(base64ToBytes(finishResult.exportKey), tokenResult.subject)` — overwriting the email-bound staging from `register/page.tsx:107` before the dashboard wrap (`post-join-ceremony.ts:163`) ever runs (promotion-review ruling B, see the decision log below). The unwrap chain still dies one break later, at the **second `aeadOpen`** — `unwrapKekIdentity` (`ceremony.ts:878`) — because the `KEK_identity` blob is never stored or served; **that leg is owned by [TKT-125r](TKT-125r-kekidentity-leg-storage-transport.md), not this ticket.**
+
+This ticket's remaining scope: **own and commit the re-stage hunk** at `login/page.tsx:138` (including its now-unused import), **pin it with tests**, and **record the fix-site ruling**. It is explicitly **NOT** the `post-join-ceremony.ts:163` identifier swap this ticket was originally cut with — that swap is rejected by ruling B.
 
 ## Background / context
 
@@ -27,108 +31,150 @@ The client key ceremony and the login unwrap bind the **same** identity string, 
   stages `enrollFinish.sub`, and the Gateway echoes `input.sub` verbatim
   (`apps/gateway/src/auth/auth.service.ts:414`) — the register page passes
   `email.trim()` at `register/page.tsx:67-70`.
-- **Unwrap side:** `apps/web/src/app/auth/login/page.tsx:212-217` calls
-  `loginUnwrap(ctx { tenantId: tokenResult.tenant_id, sub: tokenResult.subject })`.
+- **Unwrap side:** `apps/web/src/app/auth/login/page.tsx:216-218` calls
+  `loginUnwrap(ctx { tenantId: tokenResult.tenant_id, sub: tokenResult.subject })`
+  (`sub: tokenResult.subject` at `:218`).
   `tokenResult.subject` is the minted Core JWT subject = a **canonical UUID**:
   `apps/gateway/src/auth/auth.controller.ts:64` (`subject: token.subject`) →
   `apps/core/internal/server/auth_grpc.go:194` (`Subject: claims.Subject`) →
   the authz mint at `apps/core/internal/authz/signal_envelope.go:316`/`:326`
-  sets `sub = uid.String()` (channel-less) or `ident.UserID.String()` (channeled).
-  The web login is channel-less today: the Gateway sends `tenantId: ''`
+  sets `sub = ident.UserID.String()` (channeled) or `sub = uid.String()` (channel-less).
+  The web login is channel-less today: the Gateway sends `tenantId: input.tenantId ?? ''`
   (`apps/gateway/src/auth/backends.ts:490`).
 
 Net effect: wrap binds `LP("alex@example.com")`, unwrap binds `LP("<uuid>")` → wrong
 wrapping key AND wrong AAD → AES-256-GCM tag verification fails at
-`unwrapRootKek` (`ceremony.ts:850-868`), the FIRST `aeadOpen` in the chain.
+`unwrapRootKek` (`ceremony.ts:850-866`), the FIRST `aeadOpen` in the chain.
 
-**The fix (one identifier swap, verified feasible).** `runPostJoinCeremonyAndStore`
-ALREADY RECEIVES the UUID as `input.subject` — `apps/web/src/app/dashboard/page.tsx:120-124`
-passes `subject: username` (= `ValidateResponse.subject`, the same minted JWT
-subject) — and discards it at `post-join-ceremony.ts:163` in favour of
-`stagedExportKey.sub`. Swapping the ceremony-context `sub` to `input.subject` binds
-the identical string on both sides. The UUID is stable across logins (resolved from
-the same `public.users` anchor row), so a wrap on the first dashboard visit and
-unwraps on later logins bind the same value. Timing is safe: on first login the
-unwrap runs before any wrap exists (fetch 404 → deferred by design, per
-[TKT-255](TKT-255-ceremony-404-birth-trigger.md)), then the dashboard wrap+store runs.
+**The fix — ruling B (promotion review 2026-10-12; security + frontend-lead, both non-author, REQUEST-CHANGES with the same ruling).** The working tree **already carries** an equivalent, strictly more robust fix, uncommitted: `login/page.tsx:138` re-stages the export key with the login-time UUID subject, overwriting the email-bound staging from `register/page.tsx:107` before the dashboard wrap ever runs. The ticket's original one-identifier swap at `post-join-ceremony.ts:163` (`{ tenantId: input.tenantId, sub: input.subject }` in place of `stagedExportKey.sub`) is **rejected**, on five grounds:
+
+1. **IKM-same-path.** Under the `:163` swap, the wrap's HKDF IKM is `stagedExportKey.exportKey` — register-time bytes (`register/page.tsx:107`) — while the unwrap derives from login-time bytes (`login/page.tsx:221`). The two sides match only if the OPAQUE export key is deterministic across the register→login flows, an assumption ADR-026 (`docs/adr/ADR-026-recording-key-hierarchy.md:240`) explicitly leaves **UNPINNED** and flags as account-wide-undecryptable if violated. The re-stage makes wrap and unwrap consume the same value from the same code path — **matches by construction, not assumption**.
+2. **Ordering guaranteed, not hoped for.** The wrap runs only from `dashboard/page.tsx:119-123` (`subject: username` at `:121`), gated at `:117-118` on `getCachedToken()`, and the token is set at `login/page.tsx:140` **after** the re-stage at `:138`. In-memory staging survives SPA navigation and dies on reload (`handoff.ts:181-183`, `:154-165`), so every dashboard wrap in a page lifetime is preceded in that same lifetime by the login re-stage — the email-bound staging can never reach the wrap.
+3. **The documented contract stays true.** The re-stage keeps `stagedExportKey.sub`'s documented contract true (`handoff.ts:169-175`, "the ceremony AAD input"), merely re-bound at login; the `:163` swap would make that doc comment a lie.
+4. **The `:163` swap breaks a landed green spec.** The staged handoff carries `sub: ctx.sub` (`ceremony.ts:742`) and `apps/web/src/app/dashboard/page.spec.tsx:324` asserts `expect(handoff?.sub).toBe(ENROLL_SUB)` (`ENROLL_SUB = 'enrollee@acme.test'`, `:238`) while the dashboard passes `subject: username` = `MOCK_LOGIN_SUBJECT` UUID (`:134`, mock at `:208`) — under the swap `:324` fails red, a regression absent from the ticket's AC5 baselines. The re-stage leaves `:324` green (measured: dashboard suite 7 passed / 7 total).
+5. **Export-key identity in the re-stage is clean.** `:138` passes `base64ToBytes(finishResult.exportKey)`, the same value `:221` hands the unwrap; `base64ToBytes` normalizes both base64 alphabets internally (`ceremony.ts:123-131`), so no bytes are lost or altered; register's manual `.replace` (`register/page.tsx:105`) is redundant, not divergent.
 
 **Why the suite is green today.** `apps/web/src/lib/crk/login-unwrap-wiring.spec.ts:84`
 uses one shared `const ctx: CrkCeremonyContext = { tenantId: 't_9f3k', sub: 'sub-test-01' }`
-on BOTH the wrap and the unwrap side of every test in that file, so the production
-email-vs-UUID mismatch is structurally untestable through the current specs. This
-ticket must add a bar pinning the wrap-side `sub` source.
+on BOTH the wrap and the unwrap side of every test in that file (all 10), so the production
+email-vs-UUID mismatch is structurally untestable through the current specs.
+`apps/web/src/lib/auth/post-join-ceremony.spec.ts` carries the same blindness: it stages
+`'tenant-sub-123'` at `:214` and runs the ceremony with `subject: 'tenant-sub-123'` at
+`:295` — identical values, so nothing pins the wrap-side `sub` source either.
+This ticket must add bars pinning the wrap-side `sub` source (AC1/AC2) and re-point the
+shared-value fixtures to distinct email- vs UUID-shaped literals (Plan item 4).
 
-**Second, independent break (named handoff, NOT an AC of this ticket).** Even after
-this fix the unwrap cannot complete, because `wrappedKekIdentity` is never stored or
-served: the store writes only 5 fields (`post-join-ceremony.ts:187-197`:
-`wrapped_crk`, `wrapped_crk_nonce`, `wrapped_rootkek`, `wrapped_rootkek_nonce`,
-`rootkek_wrap_salt`) and the Gateway fetch DTO has no `wrapped_kek_identity` field
-(`apps/gateway/src/auth/dto.ts:563-575`). The login page fabricates
-`wrappedKekIdentity: makeBlob('', '')` (`login/page.tsx:168`); `fromBlob` decodes `''`
-to a zero-length nonce+ct and `unwrapKekIdentity` hands it to `aeadOpen` → ring
-`Nonce::try_assume_unique_for_key(&[])` panics into a `JsError` → `crk: unwrap failed`
-at the SECOND `aeadOpen`. Documented deferred posture, pinned by the test at
-`login-unwrap-wiring.spec.ts:308`. Recorded in Scope/Risks with an owner below.
+**Second, independent break (named handoff, NOT an AC of this ticket).** Even with the
+re-stage committed, the unwrap cannot complete, because `wrappedKekIdentity` is never
+stored or served: the literal store body (`post-join-ceremony.ts:187-197`) carries **six**
+keys — `user_id` (`:189`), `wrapped_crk`, `wrapped_crk_nonce`, `wrapped_rootkek`,
+`wrapped_rootkek_nonce`, `rootkek_wrap_salt` — and the Gateway fetch DTO has no
+`wrapped_kek_identity` field (`apps/gateway/src/auth/dto.ts:563-575`). The login page
+fabricates `wrappedKekIdentity: makeBlob('', '')` (`login/page.tsx:170`); `fromBlob`
+decodes `''` to a zero-length nonce+ct and `unwrapKekIdentity` (`ceremony.ts:878`) hands
+it to `aeadOpen` → ring `Nonce::try_assume_unique_for_key(&[])` panics into a `JsError` →
+`crk: unwrap failed` at the SECOND `aeadOpen`. Documented deferred posture, pinned by the
+test at `login-unwrap-wiring.spec.ts:308`. Owned by [TKT-125r](TKT-125r-kekidentity-leg-storage-transport.md);
+recorded in Scope/Risks with its owner.
 
 **Deferred by design (context only, not in scope).** `PLACEHOLDER_ROOT_KEK = new Uint8Array(32)`
 (`post-join-ceremony.ts:47`) wraps all zeros until [ADR-017](../adr/ADR-017-auth-constructions.md) /
 [TKT-070](TKT-070-OPAUTH-full-layer.md) pins the OPAQUE-export→rootKEK construction
-(`deriveRootKekFromOpaqueExport` throws `CRK_ROOTKEK_UNPINNED`, `ceremony.ts:569`).
-Even a fully-successful unwrap yields a zero rootKEK.
+(`deriveRootKekFromOpaqueExport` throws `CRK_ROOTKEK_UNPINNED`, `ceremony.ts:569`, throw at
+`:578`). Even a fully-successful unwrap yields a zero rootKEK.
+
+**Citation-drift note.** The tree moved under review (commit `6ba95e78` landed mid-review), and
+concurrent lanes are still dirty, so **every citation in this ticket was re-read at edit time
+and cites the current tree**. Drift corrected from the cut-time draft: login unwrap ctx
+`:212-217` → `:216-218`; `makeBlob('', '')` `:168` → `:170`; `unwrapRootKek` `:850-868` →
+`:850-866`; `unwrapKekIdentity` is at `ceremony.ts:878` (TKT-125r's own `:892` is drifted too).
+**False claim removed:** an earlier draft of this ticket claimed `ceremony.ts` carries debug
+`console.error`/`console.log` at `:863` and `:1175` — FALSE; `ceremony.ts` has zero `console.*`
+matches and is clean at HEAD (`git status` shows no entry for that path).
 
 ## Scope
 
 - In scope:
-  - The one-identifier swap at `apps/web/src/lib/auth/post-join-ceremony.ts:163`:
-    the ceremony-context `sub` becomes `input.subject` (the minted Core JWT subject)
-    instead of `stagedExportKey.sub` (the enroll email). `stagedExportKey` is still
-    used for `exportKey` at `:161` — only the context `sub` changes.
-  - The pinning test: a new/extended spec in the `src/lib/crk` suite that wraps with
-    a UUID-shaped `sub` and unwraps with the same UUID-shaped `sub` through the real
-    WASM backend and round-trips, plus the negative (mismatched `sub` → fail closed),
-    so the wrap-side `sub` source cannot silently regress to the email.
+  1. **Own and commit the uncommitted re-stage hunk** at `apps/web/src/app/auth/login/page.tsx:138`
+     **including removing the now-unused `stageCrkHandoff` import** (`login/page.tsx:19`) in the
+     same atomic commit. `npx tsc --noEmit -p apps/web/tsconfig.json` currently exits 1 with
+     `error TS6133: 'stageCrkHandoff' is declared but its value is never read` at `(19,10)` — an
+     artifact of the re-stage hunk's import, a **known foreign blocker whose disposition is
+     import-removal in the same commit** (TKT-257's decision log at
+     `TKT-257-login-unwrap-export-key-length.md:519` records the import+call as foreign and holds
+     its own F1 commit for exactly this reason).
+  2. **The pinning tests:** the ceremony-level pins (Plan item 2), the page-level dashboard pin
+     (Plan item 3), and the shared-value fixture re-point (Plan item 4).
+- Explicitly **NOT** in scope: the `post-join-ceremony.ts:163` identifier swap — rejected by
+  ruling B (see Background).
 - Out of scope / non-goals:
-  - The `wrappedKekIdentity` storage/serving gap (store fields + Gateway DTO) — see
-    the named handoff in Risks. Even with the fix landed, the unwrap stops at the
-    second `aeadOpen`; that is a backend-lane defect with its own close bar.
+  - The `wrappedKekIdentity` storage/serving gap (store fields + Gateway DTO) — owned by
+    [TKT-125r](TKT-125r-kekidentity-leg-storage-transport.md). Even with the re-stage committed,
+    the unwrap stops at the second `aeadOpen`; that is a backend-lane defect with its own close bar.
   - The placeholder rootKEK (`PLACEHOLDER_ROOT_KEK` all zeros) and the
     `CRK_ROOTKEK_UNPINNED` gate — owned by ADR-017 / TKT-070.
-  - Gateway channel resolution (the B-channel work in TKT-129's lane): this ticket
-    binds whatever `input.subject` the login page holds, and holds under both the
-    channel-less and channeled mints because both mint a UUID.
+  - Gateway channel resolution (the B-channel work): the comment at `backends.ts:122` mislabels it
+    "TKT-129 Gateway B", but TKT-129 is RLS enforcement (status: in-progress) — the actual
+    wire-channel ticket is [TKT-191](TKT-191-tenant-channel-wire-field.md) (done). This ticket
+    binds whatever `input.subject` the login page holds, and holds under both the channel-less
+    and channeled mints because both mint a UUID.
   - TKT-257's export-key-length and provider-blob defects — separate ticket, separate
     close bar; its uncommitted worktree changes are foreign and must not be staged.
 
 ## Plan
 
-1. **Swap the ceremony-context `sub`** at `apps/web/src/lib/auth/post-join-ceremony.ts:163`
-   from `stagedExportKey.sub` to `input.subject`. Minimal diff; update the adjacent
-   comment so it names the minted JWT subject as the binding identity (the doc comment
-   at `:58-60` already describes `input.subject` as the row id the JWT carries — the
-   code must match it).
-2. **Add the pinning spec** in `apps/web/src/lib/crk/login-unwrap-wiring.spec.ts`
-   (or a sibling file in `src/lib/crk/`), driving the REAL WASM backend via the
-   existing `__setCryptoWasmImporterForTests` + `loadCryptoBackend` harness at
-   `:70-77`: (a) wrap with a UUID-shaped `sub` and unwrap with the same UUID-shaped
-   `sub` → round-trips (`rootKEK` byte-equal); (b) wrap with an email-shaped `sub` and
-   unwrap with the UUID-shaped `sub` → rejects with `crk: unwrap failed`. The two
-   cases must use DIFFERENT `sub` constants so the shared-`ctx` blindness at `:84`
-   cannot make them vacuous.
-3. **Add the wrap-side source pin** in `apps/web/src/lib/auth/post-join-ceremony.spec.ts`:
-   stage an export key whose `sub` is an email-shaped literal, run
-   `runPostJoinCeremonyAndStore` with a UUID-shaped `input.subject`, and assert the
-   ceremony stub received `ctx.sub === input.subject` (not the staged email). This is
-   the bar that fails if the wrap-side `sub` source regresses.
-4. **Run the scoped suite** and confirm the arithmetic below; fix anything this slice
-   caused before proceeding.
-5. **QA gate (owner: testing + QA agents):** run the ticket's scoped suite with
-   coverage and static analysis — `NX_CLOUD=false npx nx run @csprng/web:test
-   --skip-nx-cache --testPathPatterns='src/lib/crk'` plus
-   `--testPathPatterns='src/lib/auth/post-join-ceremony'`, `npx tsc --noEmit -p
-   apps/web/tsconfig.json`, and `npx eslint` on the touched files (the repo's Go
-   `go vet ./...` gate does not apply — no Go files in scope); record results in
-   `## Audit`.
-6. **Lead close-out (owner: team lead):** verify 100% ACs ticked, all commits landed,
+1. **Verify + commit the re-stage hunk by explicit pathspec, with the import removal.**
+   Stage `apps/web/src/app/auth/login/page.tsx` **only** with `git add -p` / a hand-split
+   `git apply --cached` patch (`git add -- apps/web/src/app/auth/login/page.tsx` is NOT
+   sufficient — lint-staged's whole-file stage would absorb the foreign TKT-257 hunks in the
+   same file), verify `git diff --cached` line-by-line immediately before committing, and commit
+   the hunk + the `stageCrkHandoff` import removal atomically with message `fix(web): …` and body
+   `Refs: TKT-261`. This dispositions the `TS6133` at `(19,10)` blocker. See the Risks
+   commit-ownership rule.
+2. **Ceremony-level pinning spec** in `apps/web/src/lib/crk/login-unwrap-wiring.spec.ts` (or a
+   sibling file in `src/lib/crk/`), driving the REAL WASM backend via the existing
+   `__setCryptoWasmImporterForTests` + `loadCryptoBackend` harness at `:70-77`:
+   (a) wrap with a UUID-shaped `sub` and unwrap with the same UUID-shaped `sub` → round-trips
+   (`rootKEK` byte-equal); (b) wrap with an email-shaped `sub` and unwrap with the UUID-shaped
+   `sub` → rejects with `crk: unwrap failed`. The two cases must use DIFFERENT `sub` constants so
+   the shared-`ctx` blindness at `:84` (one `{ tenantId: 't_9f3k', sub: 'sub-test-01' }` reused
+   across all 10 tests) cannot make them vacuous.
+3. **Page-level pin in the dashboard spec.** `apps/web/src/app/dashboard/page.spec.tsx:324`
+   must assert the staged handoff's `sub` equals the **LOGIN subject (UUID)** and **NOT**
+   `ENROLL_SUB` — invert/replace the current `expect(handoff?.sub).toBe(ENROLL_SUB)`
+   (`ENROLL_SUB = 'enrollee@acme.test'`, `:238`; `MOCK_LOGIN_SUBJECT` at `:134`, mock at `:208`).
+   The pin must exercise the login page's real post-`authLoginFinish` staging path so the
+   re-stage call at `login/page.tsx:138` executes, with the email-bound staging applied as
+   register does — **deletion of `login/page.tsx:138` must make this test fail**. This is the
+   only bar that catches removal of the re-stage; the ceremony-level specs never touch the page.
+4. **Re-point the shared-value fixtures** in `apps/web/src/lib/auth/post-join-ceremony.spec.ts`:
+   it stages `'tenant-sub-123'` at `:214` and runs the ceremony with
+   `subject: 'tenant-sub-123'` at `:295` — identical values, same blindness. New specs must use
+   distinct email- vs UUID-shaped literals (an email-shaped staged `sub`, a UUID-shaped
+   `input.subject`), so the wrap-side `sub` source is actually exercised.
+5. **Run all three suites immediately BEFORE the change** —
+   `NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='src/lib/crk'`,
+   `--testPathPatterns='src/lib/auth/post-join-ceremony'`, and
+   `--testPathPatterns='src/app/dashboard'` — and record that run in `## Audit` as the
+   **authoritative baseline** (hours-old cut-time baselines are unstable — the tree shed hunks
+   mid-review). The pre-change baseline measured at edit time (2026-10-12, uncommitted tree):
+   crk → exit 1, `Test Suites: 1 failed, 4 passed, 5 total` / `Tests: 1 failed, 148 passed, 149
+   total` (the single failure is the foreign `login-unwrap-wiring.spec.ts:421`); post-join-ceremony
+   → exit 0, `1 passed, 1 total` / `11 passed, 11 total`; dashboard → exit 0, `1 passed, 1 total` /
+   `7 passed, 7 total`. Then re-run after the change and state the post-change expected totals
+   explicitly: crk → `Tests: 1 failed, 150 passed, 151 total` (the +2 are the new ceremony-level
+   pins from item 2; the 1 failure is still the foreign `:421`; suite count stays `1 failed,
+   4 passed, 5 total` if the pins extend the existing file, `1 failed, 5 passed, 6 total` if a
+   sibling file is created), post-join-ceremony → `11 passed, 11 total` (fixture re-point only),
+   dashboard → `7 passed, 7 total` (assertion inversion only), and
+   `npx tsc --noEmit -p apps/web/tsconfig.json` → exit 0 (the `TS6133` blocker dispositioned by
+   item 1). Fix anything this slice caused before proceeding.
+6. **QA gate (owner: testing + QA agents):** run the ticket's scoped suites with
+   coverage and static analysis — the three `--testPathPatterns` commands above (with
+   `--coverage`), `npx tsc --noEmit -p apps/web/tsconfig.json`, and `npx eslint` on the touched
+   files (the repo's Go `go vet ./...` gate does not apply — no Go files in scope); record
+   results in `## Audit`.
+7. **Lead close-out (owner: team lead):** verify 100% ACs ticked, all commits landed,
    QA green cited from `## Audit`; record the close verdict + commit SHAs in
    `## Audit` and flip `Status` in the same commit.
 
@@ -140,41 +186,47 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-10-12 | Cut TKT-261 as the login-unwrap `sub`-mismatch fix (P1), binding the minted Core JWT subject on the wrap side. | The login unwrap can never succeed with stored data: wrap binds the enroll email (`post-join-ceremony.ts:163` → `register/page.tsx:107` → Gateway echo at `auth.service.ts:414`) while unwrap binds the minted UUID (`login/page.tsx:216` → `auth.controller.ts:64` → `auth_grpc.go:194` → `signal_envelope.go:316`/`:326`), and `sub` is bound into both the HKDF info (`ceremony.ts:434`) and the AEAD AAD (`ceremony.ts:451`), so the GCM tag check at `unwrapRootKek` (`ceremony.ts:850-868`) always fails. Fails closed with no security or data consequence, but it blocks every real key recovery once ADR-017 lands — a live-path correctness defect at P1. `runPostJoinCeremonyAndStore` already receives the UUID as `input.subject` (`dashboard/page.tsx:122`) and throws it away, so the fix is a one-identifier swap. | Bind the enroll email on the unwrap side instead — rejected: the UUID is the stable canonical identity (resolved from the same `public.users` anchor row on every login) and the email is not recoverable from the JWT at unwrap time. Make the Gateway mint the enroll email as `sub` — rejected: that is the TKT-129 Gateway B channel-resolution lane's scope, not this fix, and it would change the JWT contract for every caller. Fix both sides to a third identifier — rejected: no such identifier exists on the unwrap path; `input.subject` is already the store's `user_id` and is subject-bound server-side (TKT-125k), so reusing it adds no new trust assumption. |
+| 2026-10-12 | **PROMOTION REVIEW — RULING B (fix site): the tree's `login/page.tsx:138` re-stage is the correct fix site; the ticket's original `post-join-ceremony.ts:163` swap is dropped.** Security and frontend-lead (both non-author) returned REQUEST-CHANGES with the same core ruling and overlapping findings. The working tree already carries an equivalent, strictly more robust fix: `login/page.tsx:138` reads `stageEnrollmentExportKey(base64ToBytes(finishResult.exportKey), tokenResult.subject)`, re-staging the export key with the login-time UUID subject and overwriting the email-bound staging from `register/page.tsx:107` before the dashboard wrap (`post-join-ceremony.ts:163`) ever runs. This ticket now owns committing that re-stage hunk (plus its unused-import removal) and pinning it with tests. | (1) **IKM-same-path:** under the `:163` swap the wrap's HKDF IKM is `stagedExportKey.exportKey` — register-time bytes (`register/page.tsx:107`) — while the unwrap derives from login-time bytes (`login/page.tsx:221`); the match depends on cross-flow export-key determinism, an assumption ADR-026 (`docs/adr/ADR-026-recording-key-hierarchy.md:240`) explicitly leaves UNPINNED and flags as account-wide-undecryptable if violated. The re-stage makes wrap and unwrap consume the same value from the same code path — matches by construction, not assumption. (2) **Ordering guaranteed, not hoped for:** the wrap runs only from `dashboard/page.tsx:119-123` (`subject: username` at `:121`), gated at `:117-118` on `getCachedToken()`, and the token is set at `login/page.tsx:140` AFTER the re-stage at `:138`; in-memory staging survives SPA navigation and dies on reload (`handoff.ts:181-183`, `:154-165`), so every dashboard wrap in a page lifetime is preceded in that same lifetime by the login re-stage — the email-bound staging can never reach the wrap. (3) **Documented contract:** the re-stage keeps `stagedExportKey.sub`'s documented contract true (`handoff.ts:169-175`, "the ceremony AAD input"), merely re-bound at login; the `:163` swap would make that doc comment a lie. (4) **Landed-spec regression:** the staged handoff carries `sub: ctx.sub` (`ceremony.ts:742`) and `dashboard/page.spec.tsx:324` asserts `expect(handoff?.sub).toBe(ENROLL_SUB)` (`ENROLL_SUB='enrollee@acme.test'`, `:238`) while the dashboard passes `subject: username` = `MOCK_LOGIN_SUBJECT` UUID (`:134`, mock at `:208`) — under the swap `:324` fails red, a regression absent from the ticket's AC5 baselines; the re-stage leaves `:324` green (measured 7 passed / 7 total). (5) **Export-key identity:** `:138` passes `base64ToBytes(finishResult.exportKey)`, the same value `:221` hands the unwrap; `base64ToBytes` normalizes both base64 alphabets internally (`ceremony.ts:123-131`), so no bytes are lost or altered; register's manual `.replace` (`register/page.tsx:105`) is redundant, not divergent. (6) **TKT-125r double-ownership resolution:** TKT-261 owns the re-stage commit and its pinning tests; TKT-125r owns the KEK_identity storage/transport leg — TKT-125r's own in-scope list (`TKT-125r-kekidentity-leg-storage-transport.md:33-39`) does not cover committing the re-stage hunk, so there is no collision. (7) **Residual scope:** `aeadOpen` #1 is already cleared by the re-stage; the chain now dies at `aeadOpen` #2 (`unwrapKekIdentity`, `ceremony.ts:878` — TKT-125r:21's ':892' is also drifted), which TKT-125r owns. | The `:163` swap at `post-join-ceremony.ts:163` — rejected on all five grounds above (reintroduces the UNPINNED cross-flow export-key determinism assumption; breaks the landed green `dashboard/page.spec.tsx:324`; falsifies `handoff.ts:169-175`'s documented contract; and buys nothing the re-stage does not already guarantee by construction). Hand the re-stage commit to TKT-125r — rejected: its in-scope list covers the KEK_identity storage/transport leg only (`TKT-125r…md:33-39`); the uncommitted hunk is unowned by that ticket. Commit the re-stage hunk by whole-file stage (`git add -- apps/web/src/app/auth/login/page.tsx`) — rejected: lint-staged's whole-file stage would absorb the foreign TKT-257 hunks in the same file; a hand-split stage is mandatory (see Risks). Keep the `:163` swap alongside the re-stage "for belt and braces" — rejected: the swap breaks the landed dashboard spec for zero added safety once the re-stage guarantees the same IKM path. |
 
 ## Acceptance criteria
 
-- [ ] **AC1** — the wrap-side ceremony context binds `input.subject`, not the staged
-  enroll email: `apps/web/src/lib/auth/post-join-ceremony.ts:163` reads
-  `{ tenantId: input.tenantId, sub: input.subject }`. Pass bar:
-  `grep -nF '{ tenantId: input.tenantId, sub: input.subject }' apps/web/src/lib/auth/post-join-ceremony.ts`
-  → exit 0 with exactly one match, and
-  `grep -c 'stagedExportKey\.sub' apps/web/src/lib/auth/post-join-ceremony.ts` → `0`.
-- [ ] **AC2** — the wrap-side `sub` source is pinned by a spec: staging an export key
-  whose `sub` is an email-shaped literal and calling `runPostJoinCeremonyAndStore`
-  with a UUID-shaped `input.subject` makes the ceremony stub receive
-  `ctx.sub === input.subject`. Pass bar: `NX_CLOUD=false npx nx run @csprng/web:test
-  --skip-nx-cache --testPathPatterns='src/lib/auth/post-join-ceremony'` → exit 0,
-  and the new test is present and green (reverting `:163` to `stagedExportKey.sub`
-  must make it fail).
+- [ ] **AC1** — the staged handoff binds the login subject, not the enroll email. Pass bar:
+  `grep -c 'stageEnrollmentExportKey' apps/web/src/app/auth/login/page.tsx` → exit 0 with
+  count ≥ 1 (import + re-stage call at `:19`/`:138`), AND the dashboard spec green with the
+  inverted `:324` assertion: `NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache
+  --testPathPatterns='src/app/dashboard'` → exit 0, `Tests: 7 passed, 7 total`.
+- [ ] **AC2** — mutation check: deleting `login/page.tsx:138` (the re-stage hunk — the
+  `stageEnrollmentExportKey(...)` call and its trailing blank line) makes the AC1 dashboard pin
+  fail. Procedure: delete the hunk, run the dashboard pattern → the inverted `:324` assertion
+  fails red (the staged handoff's `sub` falls back to the enroll email staged as register does),
+  exactly one failing assertion; restore the hunk byte-exactly → green. Bar: state the mutation
+  procedure and the expected failure (dashboard suite exits 1 with the inverted `:324`
+  assertion as the single failure).
 - [ ] **AC3** — a UUID-shaped `sub` round-trips through the real WASM backend: wrap
   with the UUID-shaped `sub`, unwrap with the same UUID-shaped `sub`, `rootKEK`
-  byte-equal. Pass bar: `NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache
-  --testPathPatterns='src/lib/crk'` → the new round-trip test green.
+  byte-equal. **Framing, stated honestly:** this is a PRIMITIVE-LEVEL reproduction — it drives
+  `ceremony.ts`'s wrap/unwrap functions directly and never the two call sites
+  (`post-join-ceremony.ts:163` / `login/page.tsx:214-218`) whose divergence is the production
+  defect; it proves the primitive honours the binding, not the wiring. Pass bar: the new
+  round-trip test green in `NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache
+  --testPathPatterns='src/lib/crk'`.
 - [ ] **AC4** — the mismatch fails closed: wrapping with an email-shaped `sub` and
-  unwrapping with the UUID-shaped `sub` rejects with `crk: unwrap failed` (the
-  production defect reproduced as a test). Pass bar: same command as AC3, the new
-  negative test green.
-- [ ] **AC5** — the scoped suite carries no new failures. Pass bar:
-  `NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='src/lib/crk'`
-  → exit 1 with `Tests: 1 failed, <N> passed` where the single failure is the
-  pre-existing foreign `login-unwrap-wiring.spec.ts:421` (`expect(body).toBeUndefined()`
-  receiving `{"kind":"fetch"}` — TKT-257-lane dirt, measured at cut time on the
-  uncommitted tree: `Test Suites: 1 failed, 4 passed, 5 total` /
-  `Tests: 1 failed, 148 passed, 149 total`). Full-suite baseline at cut time:
-  `Test Suites: 2 failed, 22 passed, 24 total` / `Tests: 3 failed, 288 passed,
-  291 total` — the 3 being `login-unwrap-wiring.spec.ts:421` plus the 2
-  `hf-intent-parser.spec.ts` foreign failures. This ticket's delta is the new tests
-  passing and zero additional failures.
+  unwrapping with the UUID-shaped `sub` rejects with `crk: unwrap failed` (the production
+  defect reproduced as a test). Same reworded framing as AC3 — primitive-level, not wiring-level.
+  Pass bar: same command as AC3, the new negative test green.
+- [ ] **AC5** — no new failures in the measured set (the three scoped suites), with the
+  post-change expected totals stated explicitly against the pre-change baseline (Plan item 5 /
+  `## Audit`): crk → exit 1 with `Tests: 1 failed, 150 passed, 151 total` (the +2 are the new
+  ceremony-level pins; the 1 failure is still the pre-existing foreign
+  `login-unwrap-wiring.spec.ts:421`, `expect(body).toBeUndefined()` receiving
+  `{"kind":"fetch"}` — TKT-257-lane dirt); post-join-ceremony → exit 0, `Tests: 11 passed,
+  11 total`; dashboard → exit 0, `Tests: 7 passed, 7 total`; `npx tsc --noEmit -p
+  apps/web/tsconfig.json` → exit 0. The 2 `hf-intent-parser.spec.ts` foreign failures sit
+  outside these patterns (they appear only in the full-target run) and are likewise
+  pre-existing. **The bar must NOT silently pass if the foreign failure set grows:** any
+  failure beyond `login-unwrap-wiring.spec.ts:421` under the crk pattern, or any failure at
+  all under the post-join-ceremony or dashboard patterns, fails this AC — the exact expected
+  numbers above are the pass condition, not a floor.
 
 ## AC waivers
 
@@ -188,61 +240,50 @@ unticked box is a finding. -->
 
 ## Verification
 
-Cut-time evidence (read-only, no code changed by this cut):
-
-- Defect trace confirmed in-tree at every hop (see Background). Each cited line was
-  read at cut time: `post-join-ceremony.ts:163`, `register/page.tsx:107`,
-  `auth.service.ts:414`, `login/page.tsx:212-217`, `auth.controller.ts:64`,
-  `auth_grpc.go:194`, `signal_envelope.go:316`/`:326`, `backends.ts:490`,
-  `ceremony.ts:434`/`:451`/`:850-868`.
-- Baseline suites measured at cut time on the uncommitted tree:
-  `NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='src/lib/crk'`
-  → exit 1, `Test Suites: 1 failed, 4 passed, 5 total`, `Tests: 1 failed, 148 passed,
-  149 total` (the single failure is the foreign `login-unwrap-wiring.spec.ts:421`);
-  full target → exit 1, `Test Suites: 2 failed, 22 passed, 24 total`,
-  `Tests: 3 failed, 288 passed, 291 total`.
+- Defect trace confirmed in-tree at every hop (see Background). Every citation in this ticket
+  was **re-read at edit time (2026-10-12)** against the current tree — the tree moved under
+  review (commit `6ba95e78` landed mid-review) and concurrent lanes are still dirty, so stale
+  cut-time line numbers were corrected: `post-join-ceremony.ts:163`, `register/page.tsx:67-70`/
+  `:105`/`:107`, `auth.service.ts:414`, `login/page.tsx:138`/`:140`/`:170`/`:216-218`
+  (`sub: tokenResult.subject` at `:218`)/`:221`, `auth.controller.ts:64`, `auth_grpc.go:194`,
+  `signal_envelope.go:316`/`:326`, `backends.ts:490` (`tenantId: input.tenantId ?? ''`),
+  `ceremony.ts:123-131`/`:434`/`:451`/`:742`/`:850-866`/`:878`, `dto.ts:563-575`,
+  `post-join-ceremony.ts:47`/`:187-197`, `handoff.ts:154-165`/`:169-175`/`:181-183`,
+  `login-unwrap-wiring.spec.ts:70-77`/`:84`/`:308`/`:421`,
+  `post-join-ceremony.spec.ts:214`/`:295`, `dashboard/page.spec.tsx:134`/`:208`/`:238`/`:324`.
+- **Authoritative pre-change baseline** measured immediately before this ticket's edits
+  (2026-10-12, uncommitted tree; recorded in `## Audit`): crk → exit 1,
+  `Test Suites: 1 failed, 4 passed, 5 total` / `Tests: 1 failed, 148 passed, 149 total`
+  (the single failure is the foreign `login-unwrap-wiring.spec.ts:421`); post-join-ceremony →
+  exit 0, `1 passed, 1 total` / `11 passed, 11 total`; dashboard → exit 0, `1 passed, 1 total` /
+  `7 passed, 7 total`. These supersede the hours-old cut-time baselines (the tree shed hunks
+  mid-review) — Plan item 5's pre-change run is the authoritative record.
+- `npx tsc --noEmit -p apps/web/tsconfig.json` → exit 1:
+  `apps/web/src/app/auth/login/page.tsx(19,10): error TS6133: 'stageCrkHandoff' is declared
+  but its value is never read` — the known foreign blocker whose disposition is the import
+  removal in the same atomic commit as the re-stage hunk (Plan item 1).
 - Feasibility of AC3/AC4 proven with a throwaway probe spec (real WASM backend,
   UUID-shaped `sub` round-trip + email/UUID mismatch → `crk: unwrap failed`): both
   green, 2/2. The probe was deleted immediately after the run and is not part of
-  this slice.
-- `npx tsc --noEmit -p apps/web/tsconfig.json` → exit 0 on the uncommitted tree.
-- Doc-integrity gate at cut time: `node scripts/gate-doc-integrity.mjs --quiet`
-  → exit 0, `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=244 PLACEHOLDER=1 UNDATED=0`,
-  `VERDICT: PASS`.
+  this slice. (Primitive-level only — it drives `ceremony.ts` directly and never the two call
+  sites whose divergence is the production defect; see AC3/AC4's framing.)
+- Doc-integrity gate after this ticket's review-response edit: `node scripts/gate-doc-integrity.mjs
+  --quiet` → exit 0, `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=245 PLACEHOLDER=1 UNDATED=0`,
+  `VERDICT: PASS` (the cut-time measurement, before the review response, was
+  `HISTORICAL-DISCLOSED=244`; the +1 is corpus drift from the TKT-125r landing, not this edit —
+  `REGRESSION=0` is the gate's blocking bar).
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
+| 2026-10-12 | project-manager | Authoritative pre-change baseline (Plan item 5) — read-only measurement on the uncommitted tree at review-response edit time, superseding the hours-old cut-time baselines | `NX_CLOUD=false npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='src/lib/crk'` → exit 1, `Test Suites: 1 failed, 4 passed, 5 total` / `Tests: 1 failed, 148 passed, 149 total` (single failure = foreign `login-unwrap-wiring.spec.ts:421`, `expect(body).toBeUndefined()` receiving `{"kind":"fetch"}`, TKT-257-lane dirt); `--testPathPatterns='src/lib/auth/post-join-ceremony'` → exit 0, `1 passed, 1 total` / `11 passed, 11 total`; `--testPathPatterns='src/app/dashboard'` → exit 0, `1 passed, 1 total` / `7 passed, 7 total`; `npx tsc --noEmit -p apps/web/tsconfig.json` → exit 1, `TS6133: 'stageCrkHandoff' is declared but its value is never read` at `apps/web/src/app/auth/login/page.tsx(19,10)`. |
 
 ## Risks / open questions
 
-- **Named handoff — `wrappedKekIdentity` is never stored or served (owner: backend
-  lane, the TKT-125k/TKT-125g store-and-serve legs; NOT an AC of this ticket).** Even
-  with the `sub` swap landed, the unwrap cannot complete: the store writes only 5
-  fields (`post-join-ceremony.ts:187-197`), the Gateway fetch DTO has no
-  `wrapped_kek_identity` (`apps/gateway/src/auth/dto.ts:563-575`), and the login page
-  fabricates `makeBlob('', '')` (`login/page.tsx:168`), which panics ring's
-  `Nonce::try_assume_unique_for_key(&[])` into a `JsError` at the second `aeadOpen`.
-  The deferred posture is pinned by `login-unwrap-wiring.spec.ts:308`. A fix here
-  without that leg still ends in `crk: unwrap failed` — one break later.
-- **The shared-`ctx` spec shape is why the defect was invisible.** Every test in
-  `login-unwrap-wiring.spec.ts` reuses one `ctx` (`:84`) on both the wrap and the
-  unwrap side, so an email-vs-UUID production mismatch cannot surface. The fix must
-  add a bar that fails if the wrap-side `sub` source regresses (AC1/AC2).
-- **Existing stored bundles stay unrecoverable.** Any bundle already sealed under the
-  email-bound `sub` cannot be opened after the swap (the wrapping key and AAD both
-  change). There is no live population today (the birth path only became reachable
-  with TKT-255, and no successful unwrap has ever completed), so this is a
-  dev-environment-only concern — recorded, not solved here. If a stored bundle is
-  ever found, its owner needs a re-birth, which the store leg denies by design
-  (UPDATE-only, subject-bound).
-- **`stagedExportKey` remains the only source of `exportKey`** (`:161`); the swap
-  touches only the context `sub`. If the staged export key is absent the ceremony is
-  skipped entirely (deferred by design) — unchanged by this ticket.
-- **Concurrent lanes.** The worktree carries 130+ foreign dirty paths, including
-  `apps/web/src/lib/crk/ceremony.ts` (debug `console.error`/`console.log` at `:863`
-  and `:1175`), `apps/web/src/app/auth/login/page.tsx`,
-  `apps/web/src/lib/crk/unwrap.spec.ts` and
-  `docs/tickets/TKT-257-login-unwrap-export-key-length.md` — all belonging to the
-  TKT-257 amendment lane. Stage only this ticket's paths, by explicit pathspec.
+- **Commit-ownership rule (mandatory).** The lane that lands the sub fix commits `apps/web/src/app/auth/login/page.tsx`'s re-stage hunk and removes the unused `stageCrkHandoff` import in the same atomic commit, staged by explicit pathspec (`git add -- apps/web/src/app/auth/login/page.tsx` is NOT sufficient — lint-staged's whole-file stage would absorb the foreign TKT-257 hunks in the same file; `git add -p` / a hand-split `git apply --cached` is mandatory), with message `fix(web): …` and body `Refs: TKT-261`. TKT-257 must not stage that file until this commit lands (its decision log at `TKT-257-login-unwrap-export-key-length.md:519` records the import+call as foreign and holds its own F1 commit for exactly this reason).
+- **Named handoff — the chain now dies at `aeadOpen` #2 (owner: TKT-125r, the KEK_identity storage/transport leg; NOT an AC of this ticket).** The re-stage clears `aeadOpen` #1 (`unwrapRootKek`, `ceremony.ts:850-866`); the unwrap then cannot complete because `wrappedKekIdentity` is never stored or served: the literal store body (`post-join-ceremony.ts:187-197`) carries six keys including `user_id` (`:189`) but no identity blob, the Gateway fetch DTO (`apps/gateway/src/auth/dto.ts:563-575`) has no `wrapped_kek_identity` field, and the login page fabricates `makeBlob('', '')` (`login/page.tsx:170`), which panics ring's `Nonce::try_assume_unique_for_key(&[])` into a `JsError` at `unwrapKekIdentity` (`ceremony.ts:878`) — the SECOND `aeadOpen`. The deferred posture is pinned by `login-unwrap-wiring.spec.ts:308`. A fix here without that leg still ends in `crk: unwrap failed` — one break later.
+- **The shared-`ctx` / shared-value spec shape is why the defect was invisible.** Every test in `login-unwrap-wiring.spec.ts` reuses one `ctx` (`:84`) on both the wrap and the unwrap side, and `post-join-ceremony.spec.ts` shares one value (`'tenant-sub-123'`) between its staging fixture (`:214`) and the ceremony run (`:295`), so an email-vs-UUID production mismatch cannot surface through either file. The fix must add bars that fail if the wrap-side `sub` source regresses (AC1/AC2) and re-point the shared-value fixtures to distinct email- vs UUID-shaped literals (Plan item 4).
+- **Existing stored bundles stay unrecoverable.** Any bundle already sealed under the email-bound `sub` cannot be opened after the re-stage (the wrapping key and AAD both change). There is no live population today (the birth path only became reachable with TKT-255, and no successful unwrap has ever completed), so this is a dev-environment-only concern — recorded, not solved here. If a stored bundle is ever found, its owner needs a re-birth, which the store leg denies by design (UPDATE-only, subject-bound).
+- **`stagedExportKey.exportKey` is the wrap's IKM; the re-stage is what makes it the same value the unwrap derives.** The wrap consumes `stagedExportKey.exportKey` (`post-join-ceremony.ts:161`); under ruling B the login re-stage overwrites that staged value with the login-time bytes (`login/page.tsx:138`), which is exactly what the unwrap derives (`:221`). If the re-stage is ever removed while the email-bound staging survives, the two sides consume different bytes and the first `aeadOpen` fails again — the AC2 mutation check exists to catch precisely that. If nothing is staged at all the ceremony is skipped entirely (deferred by design) — unchanged by this ticket.
+- **Concurrent lanes.** The worktree carries 130+ foreign dirty paths (gateway/session/docs edits, TKT-257's ticket file, untracked lanes' work, etc.) belonging to other lanes: stage only this ticket's paths, by explicit pathspec, never blanket. **Only `apps/web/src/app/auth/login/page.tsx` is dirty in this defect's surface** — it carries this ticket's own uncommitted slice (the re-stage hunk plus the now-unused `stageCrkHandoff` import). `apps/web/src/lib/crk/ceremony.ts`, `apps/web/src/lib/crk/unwrap.spec.ts` and `apps/web/src/lib/crk/login-unwrap-wiring.spec.ts` are **CLEAN at HEAD** (an earlier draft of this ticket claimed they were dirty with debug `console.*` — corrected: `ceremony.ts` has zero `console.*` matches and `git status` shows no entry for any of the three).
