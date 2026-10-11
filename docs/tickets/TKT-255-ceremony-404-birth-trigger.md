@@ -1,0 +1,138 @@
+# Ticket: TKT-255 — post-join ceremony treats fetch 404 as defer, birth never runs
+
+- **Type:** bugfix
+- **Priority:** P1
+- **Tags:** frontend
+- **Status:** draft
+- **Responsible agent:** frontend-dev
+- **Agents (lifecycle):** supervisor (author/cutter)
+- **Created:** 2026-10-11
+- **Linked sessions:** `docs/sessions/2026-10-11.md`
+- **Parent:** [TKT-125](TKT-125-l1-client-root-key-booking-pii.md)
+- **Refs:** [TKT-254](TKT-254-wrapped-keys-502-miss-mapping.md) (made the miss an honest 404; this is its named ceremony follow-up), [TKT-125q](TKT-125q-consumer-login-ceremony-e2e.md) (proved delivery; defer-behavior evidence stands), [TKT-125k](TKT-125k-server-wrapped-key-store.md) (store leg is UPDATE-only + subject-bound — the safety net)
+
+## Goal
+
+A first-login fetch that answers 404 `keys_not_found` proceeds to the birth:
+the ceremony seals and stores the bundle exactly once, instead of deferring
+forever on a row Core affirmatively reported as unsealed.
+
+## Background / context
+
+**Report (2026-10-11):** 404 on `POST /wrapped-keys` stops
+post-join-ceremony. Correct observation — and TKT-254 changed nothing about
+it (a 502 behaved identically: throw → defer). The 404 ruling only made the
+status honest; the honesty exposed the logic gap.
+
+**Mechanism (verified in-tree).** `runPostJoinCeremonyAndStore`
+(`apps/web/src/lib/auth/post-join-ceremony.ts:130-131`): the fetch `await`
+throws on ANY non-2xx, so the birth at `:133-148` is reachable only when the
+fetch SUCCEEDS. But a first-login row is unsealed by definition, and an
+unsealed row always misses (Core completeness gate → 404 now, 502 before).
+The comment at `:128-129` ("a failed read is an UNKNOWN state — defer rather
+than birth into it") was true for every failure before TKT-254; after it, a
+404 is Core affirmatively saying "no bundle", which is the birth trigger, not
+an unknown. Net effect: the birth path is currently unreachable on the
+routine first-login path — every fresh user defers forever (reload loses the
+staged export key, so nothing self-heals).
+
+**Authorized, not invented.** The TKT-254 architect ruling pre-authorized
+exactly this: "any future 'treat 404 as absent→birth' ceremony refinement is
+a named follow-up for the ceremony lane (TKT-125i/125l territory),
+explicitly not this slice." This ticket is that follow-up.
+
+**Safety case (why birth-on-404 cannot clobber).** Only the 404
+(`keys_not_found`) means absence — 502/503/401 stay defer (unknown), so a
+down-or-denying backend never triggers a birth. If the row genuinely does
+not exist (rather than unsealed), the birth still seals client-side but the
+store leg denies safely: UPDATE-only writer plus `user_id == subject`
+binding ([TKT-125k](TKT-125k-server-wrapped-key-store.md)) — nothing is
+overwritten that the caller does not own. The `hasStoredBlobs` re-birth
+orphan hazard does not apply: birth runs only when Core reported no bundle.
+
+## Scope
+
+- In scope:
+  - Catch the fetch 404 (`JourneyApiError` with 404 status /
+    `keys_not_found` code — verify the exact shape in `api.ts` first) and
+    proceed to birth; every other fetch failure defers exactly as today.
+  - Tests: 404 → birth runs + store called; generic reject → still defers
+    (existing test); 502/503/401-shaped rejects → still defer (negative).
+- Out of scope / non-goals:
+  - Store-leg retry/ambiguous-write contract ([TKT-254](TKT-254-wrapped-keys-502-miss-mapping.md) follow-up) — untouched.
+  - Changing what 404 means server-side — the ruling stands as is.
+  - The `console.log` credential-hygiene aside in the ceremony module —
+    note it, do not absorb it.
+
+## Plan
+
+1. **Confirm the 404 error shape** the web client sees (`api.ts`
+   `request()` non-2xx mapping → `JourneyApiError` fields for a gateway
+   404 envelope). STOP LINE: if 404 is indistinguishable from other
+   failures client-side, record and stop — do not guess by status text.
+2. **Implement**: narrow catch around the `:130` fetch — 404/`keys_not_found`
+   proceeds (treat as empty, birth runs); all else rethrows to the existing
+   defer. Minimal diff, comment updated (`:128-129` UNKNOWN-state wording
+   corrected to the absence/unknown split).
+3. **Tests** in `apps/web/src/lib/auth/post-join-ceremony.spec.ts` per ACs.
+4. **QA gate (owner: testing + QA agents):** web spec + full web suite vs
+   the 269/10 baseline; record results in `## Audit`.
+5. **Lead close-out (owner: team lead):** verify 100% ACs ticked, all
+   commits landed, QA green cited from `## Audit`; record the close verdict
+   + commit SHAs in `## Audit` and flip `Status` in the same commit.
+
+## Acceptance criteria
+
+- [ ] **AC1** — fetch 404 proceeds to birth: `authApi.fetchWrappedKeys`
+   mocked to reject with the 404 `keys_not_found`-shaped `JourneyApiError`
+   → the ceremony runs (crypto backend seals) and `storeWrappedKeys` is
+   called once with the sealed handoff. Pass bar: the new 404 test exits 0
+   under `npx nx run @csprng/web:test
+   --testPathPatterns='src/lib/auth/post-join-ceremony'` (repo root).
+- [ ] **AC2** — generic fetch failure still defers: the existing
+   mocked-reject test keeps passing unchanged (birth does not run, nothing
+   stored, resolves `undefined`). Pass bar: same command, existing test
+   green.
+- [ ] **AC3** — only 404 triggers birth: 502/503/401-shaped rejections
+   still defer (no birth, no store). Pass bar: new negative tests green
+   under the same command.
+- [ ] **AC4** — gates green: full `npx nx run @csprng/web:test` vs the
+   269 passed / 10 pre-existing baseline, and `node
+   scripts/gate-doc-integrity.mjs --quiet` exit 0.
+
+## AC waivers
+
+| AC | Reason | Approver | Date |
+| --- | ------ | -------- | ---- |
+
+## Verification
+
+<Commands run and their outcomes — filled by the implementing lanes.>
+
+## Audit
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| <YYYY-MM-DD> | <testing/qa agent> | QA gate: `<command>` | <exit 0 + summary, coverage %> |
+| <YYYY-MM-DD> | <qa agent> | Static gate: lint + typecheck | <exit 0, no findings> |
+| <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only)** | <exit 0; REGRESSION 0> |
+| <YYYY-MM-DD> | <team lead> | Close verdict + commits | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
+
+## Risks / open questions
+
+- If the web 404 shape is not cleanly distinguishable (envelope code
+  lost in `request()` mapping), the birth trigger cannot be safely scoped
+  — owner: implementing lane, STOP LINE in Plan step 1.
+- A concurrent sealed-between-read-and-birth race (another surface seals
+  after our 404) re-births over a live wrap — pre-existing window, same as
+  the old empty-200 path would have had; the store leg denies only
+  missing rows, not races. Named, not solved here — owner: ceremony lane
+  follow-up.
+- The staged-export-key-lost-on-reload strand remains for all non-404
+  failures by design (defer) — unchanged by this ticket.
+
+## Decision log
+
+| Date | Decision | Reasoning | Rejected alternatives |
+| ---- | -------- | --------- | --------------------- |
+| 2026-10-11 | Cut TKT-255 as the ceremony 404 follow-up (P1) rather than reopening 254 or 125q | TKT-254 owned the edge mapping (closed, 5/5 — rewriting it is forbidden) and its ruling explicitly deferred ceremony handling to this lane; 125q is done with defer-behavior evidence that stands for non-404 failures. P1: the routine first-login birth path is unreachable — onboarding seals nothing, with no self-heal after reload — a live-path correctness defect with no security/money consequence. | Reopen 254 (rejected: closed; different layer, different owner). Fold into 125q (rejected: done; its ACs cover deferral, this inverts one case of it). Treat every fetch failure as birth (rejected: 502/503/401 are genuinely unknown — birthing into an unreachable backend risks the exact overwrite hazard; only the affirmative 404 scopes safely). |
