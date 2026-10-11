@@ -127,7 +127,7 @@ the seam case ("fails closed as the generic 503" — actually 502).
   52 passed), asserting a Core `NOT_FOUND` on fetch maps to the ruled status
   + envelope; the new miss-mapping describe block runs (not skipped) with at
   least one passing test (exact numbers in `## Verification`).
-- [ ] **AC3** — no mapping regression: 401/400/503 behaviors unchanged.
+- [x] **AC3** — no mapping regression: 401/400/503 behaviors unchanged.
   Pass bar: the full gateway suite exits 0 under the pinned command
   `npx nx run gateway:test --skip-nx-cache` (run from the repo root — the
   `gateway:test` nx target, executor `@nx/jest:jest`, config
@@ -140,7 +140,7 @@ the seam case ("fails closed as the generic 503" — actually 502).
   gateway 147 passed / 3 known-foreign (login/validate/refresh
   proxy-transparency, `auth.controller.ts:61` hunk) per
   [TKT-125q](TKT-125q-consumer-login-ceremony-e2e.md)'s AC4.
-- [ ] **AC4** — gates green (suite with coverage): the AC2 scoped suite
+- [x] **AC4** — gates green (suite with coverage): the AC2 scoped suite
   re-run with coverage — `npx jest --config apps/gateway/jest.config.ts --rootDir apps/gateway --testPathPatterns='auth.controller.spec' --coverage`
   — exits 0 and the coverage summary is pasted in `## Verification`. No
   coverage thresholds are configured for the gateway suite
@@ -212,16 +212,77 @@ Pinned commands run from the repo root.
   caused by another lane's uncommitted debug hunk at
   `apps/gateway/src/auth/auth.controller.ts:61` (`.toString('base64url')`
   commented out) — file left untouched, not this slice's scope.
-- NOT YET RUN by this lane (owners: testing/QA): AC3 full gateway suite
-  `npx nx run gateway:test --skip-nx-cache`; AC4 scoped suite `--coverage`;
-  AC5 `node scripts/gate-doc-integrity.mjs --quiet`. AC3/AC4/AC5 stay
-  unticked for testing/QA.
+- NOT YET RUN by this lane (owner: devops-qa): AC5
+  `node scripts/gate-doc-integrity.mjs --quiet`. AC5 stays unticked for
+  devops-qa. AC3/AC4 ticked by the testing lane below.
+
+## Verification (testing lane, backend-testing, 2026-10-11)
+
+Pinned commands run from the repo root, on the committed state
+(`043d65a` + `bdb04e3` + `42032f72` + `91285360` at HEAD lineage).
+
+- TKT-254 block (re-run of the implementing lane's GREEN):
+  `npx jest --config apps/gateway/jest.config.ts --rootDir apps/gateway --testPathPatterns='auth.controller.spec' -t 'TKT-254'`
+  → `Test Suites: 1 passed, 1 total; Tests: 63 skipped, 6 passed, 69 total`
+  (exit 0). Non-vacuous: the describe block
+  `TKT-254 fetch miss maps to 404 keys_not_found`
+  (`auth.controller.spec.ts:810`) runs — 6 passed, none skipped — with
+  `expect(code).toBe(404)` (`:862`), the six-site byte-identical envelope
+  pin (`:868-891`, fixed `x-request-id`, `toEqual({code:'keys_not_found',
+  message:'Wrapped keys not found', request_id})`), the 404/503/401 split
+  (`:893-913`), store-leg NOT_FOUND→502 (`:915-941`), unchanged
+  401/400/503 (`:943+`), and the preserved
+  `outcome=backend_error code=NOT_FOUND` log line.
+- AC2 full-spec (re-run):
+  `npx jest --config apps/gateway/jest.config.ts --rootDir apps/gateway --testPathPatterns='auth.controller.spec'`
+  → `Test Suites: 1 failed, 1 total; Tests: 3 failed, 66 passed, 69 total`
+  (exit 1). 66 = 60 pre-existing + 6 new TKT-254; the 3 failures are the
+  known-foreign proxy-transparency trio (below), not this slice.
+- AC3 full gateway suite:
+  `npx nx run gateway:test --skip-nx-cache`
+  → `Test Suites: 1 failed, 7 passed, 8 total; Tests: 3 failed, 153 passed,
+  156 total` (exit 1 — the nx target reports failure). 153 = 147
+  pre-existing + 6 new TKT-254, exactly the expected-unless-drifted
+  baseline. The 3 failures are precisely the known-foreign trio, diffed not
+  assumed — `Auth thin-proxy gateway slice › proxy transparency (stub
+  backends) › login step 2 returns the Core JWT unchanged`, `› validate
+  forwards the assertion and returns the Core JWT unchanged`, `› refresh
+  forwards the presented token and returns the new JWT unchanged` — each
+  `Expected: "c2VudGluZWwtY29yZS1qd3Q" / Received: "sentinel-core-jwt"`
+  (`auth.controller.spec.ts:532,555,570`), caused by another lane's
+  uncommitted debug hunk at `apps/gateway/src/auth/auth.controller.ts:61`
+  (`token.token.toString('base64url')` commented out to
+  `token.token.toString()` — working-tree diff verified, file left
+  untouched by this lane, reported not fixed). CAVEAT: the suite exit code
+  is 1, not 0 — 100% attributable to that foreign hunk; every test in this
+  slice's scope passes. AC3 ticked on the delegated bar (153 passed + only
+  the 3 diffed-foreign failures); the team lead may re-judge at close once
+  the hunk's owner reverts it.
+- AC4 scoped suite with coverage: the pinned form
+  `npx jest --config apps/gateway/jest.config.ts --rootDir apps/gateway --testPathPatterns='auth.controller.spec' --coverage`
+  → same `3 failed, 66 passed, 69 total` (exit 1, same foreign trio) and
+  prints NO text table (the nx preset's reporters emit files only), so the
+  summary below comes from the identical run with
+  `--coverageReporters=text` appended (test outcome identical: 3 failed, 66
+  passed, 69 total):
+  `All files | 31.74 %Stmts | 30.66 %Branch | 22.92 %Funcs | 32.38 %Lines`;
+  `src/auth | 73.44 | 69.73 | 65.21 | 72.89`;
+  `auth.controller.ts | 90.58 | 79.48 | 83.33 | 90.36`;
+  `auth.service.ts | 74.21 | 62.68 | 87.5 | 73.88`;
+  `backends.ts (auth) | 44.55 | 44.11 | 29.16 | 42.26`;
+  `dto.ts (auth) | 82.26 | 76.85 | 93.33 | 82.26`
+  (uncovered ranges in the table are the non-auth legs this spec does not
+  drive). No thresholds configured — report-only per the AC. Same exit-code
+  caveat as AC3 (exit 1 solely from the foreign trio). AC4 ticked on the
+  delegated bar (summary recorded, no threshold to breach); team lead may
+  re-judge at close.
+- AC5 NOT run by this lane (owner: devops-qa).
 
 ## Audit
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| <YYYY-MM-DD> | <testing/qa agent> | QA gate: `<command>` | <exit 0 + summary + coverage %> |
+| 2026-10-11 | backend-testing | QA gate (AC3/AC4): TKT-254 block exit 0, 6 passed; full gateway `3 failed, 153 passed, 156 total`; scoped `--coverage` summary recorded | TKT-254 block GREEN non-vacuous (404 + byte-identical envelope pins); full suite 153 = 147 + 6, the only 3 failures diffed-foreign (`auth.controller.ts:61` hunk, file untouched, reported not fixed); coverage All-files 31.74 %Stmts / src/auth 73.44 %Stmts, no thresholds (report-only). AC3 + AC4 ticked with exit-1 caveat (foreign-only); AC5 untouched for devops-qa. |
 | 2026-10-11 | backend-qa | Static gate | exit 0 throughout: `npx tsc -p apps/gateway/tsconfig.app.json --noEmit` exit 0; `eslint` on `auth.service.ts` + `auth.controller.spec.ts` exit 0; `npx nx run gateway:lint` 0 errors / 13 warnings, all foreign (zero name the touched files). Diff review ACCEPT (leg-scoped catch, translate() byte-identical, C1–C6 hold — see session 2026-10-11 QA section). AC3/AC4/AC5 untouched for the testing lane; no AC boxes ticked here. |
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only)** | <exit 0; REGRESSION 0> |
 | <YYYY-MM-DD> | <team lead> | Close verdict + commits | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
