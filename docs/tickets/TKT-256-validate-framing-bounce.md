@@ -118,7 +118,7 @@ is dead code — `validateToken` swallows fetch-throws into `false`
   [TICKED 2026-10-11 backend-api: wrapped-keys fetch/store blocks incl.
   TKT-254 green; `git diff` shows no hunk outside `parseValidateBody` +
   spec (`auth.service.ts`/`backends.ts` untouched).]
-- [ ] **AC5** — full gateway suite vs the 147 passed / 3 known-foreign
+- [x] **AC5** — full gateway suite vs the 147 passed / 3 known-foreign
   (`auth.controller.ts:61` hunk) baseline, zero new failures. Pass bar:
   `npx nx run gateway:test --skip-nx-cache`, numbers in `## Verification`.
   Coverage bar: the same command with `--coverage` exits per the suite bar
@@ -127,6 +127,17 @@ is dead code — `validateToken` swallows fetch-throws into `false`
   executed by the AC1–AC4 tests (`jest.config.ts` sets
   `collectCoverageFrom` with no thresholds, so the bar is report +
   changed-lines, not a % floor; output dir `coverage/apps/gateway`).
+  [TICKED 2026-10-11 backend-testing: full suite `3 failed, 155 passed,
+  158 total` (155 = 147 baseline + 6 TKT-254 + 2 TKT-256; the 3 failures
+  are precisely the known-foreign proxy-transparency trio with identical
+  `Expected: "c2VudGluZWwtY29yZS1qd3Q" / Received: "sentinel-core-jwt"`,
+  cause re-verified as the uncommitted `tokenBody` flip, file untouched) —
+  zero new failures. Coverage `src/auth/dto.ts` 97.22% stmts / 96.87%
+  branch / 100% funcs, sole uncovered line 102 (pre-existing
+  `parseInviteToken`, outside the change); every changed line executed.
+  Suite exits 1 solely on the 3 foreign — same caveat the TKT-254 close
+  sustained (bar text contemplates known-foreign; reverting foreign dirt
+  is forbidden).]
 - [x] **AC6** — typecheck green. Pass bar: `npx tsc -p
   apps/gateway/tsconfig.app.json --noEmit` exits 0.
   [TICKED 2026-10-11 backend-qa: `npx tsc -p
@@ -179,6 +190,60 @@ is dead code — `validateToken` swallows fetch-throws into `false`
 --skip-nx-cache`, numbers vs the 147/3 baseline + `--coverage` summary),
 AC6 formal tsc gate, AC7 doc-integrity (final, read-only).
 
+**Testing lane (backend-testing, 2026-10-11, AC5) — all cache-bypassed
+(`NX_CLOUD=false ... --skip-nx-cache`), run against the committed
+implementation (`188aeb7d`):**
+
+- **Scoped re-run (normative AC1 command):**
+  `NX_CLOUD=false npx nx run gateway:test
+  --testPathPatterns='auth.controller.spec' --skip-nx-cache` →
+  `Test Suites: 1 failed, 1 total` /
+  `Tests: 3 failed, 68 passed, 71 total` (exit 1). The 3 failures are
+  exactly the known-foreign proxy-transparency trio (`login step 2`,
+  `validate forwards…`, `refresh forwards…`), each
+  `Expected: "c2VudGluZWwtY29yZS1qd3Q" /
+  Received: "sentinel-core-jwt"` — concurs with the implementing lane's
+  GREEN record.
+- **Non-vacuity:** same command +
+  `--testNamePattern='TKT-256'` → `Test Suites: 1 passed, 1 total` /
+  `Tests: 69 skipped, 2 passed, 71 total` (exit 0). The raw-JWT 200 test
+  (AC1) and the neither-nor 400 test (AC3) both run and pass — the bar is
+  not vacuous.
+- **Full suite (AC5 numbers):**
+  `NX_CLOUD=false npx nx run gateway:test --skip-nx-cache` →
+  `Test Suites: 1 failed, 7 passed, 8 total` /
+  `Tests: 3 failed, 155 passed, 158 total` (exit 1). Delta vs the 147
+  passed / 3 known-foreign baseline: **+8 passed = exactly the 6 TKT-254
+  tests + the 2 new TKT-256 tests; failures still 3 — zero new
+  failures.** Failing-test diff (`grep '●.*›'`, sorted-unique): precisely
+  the known-foreign trio above, nothing else. Failure cause re-verified:
+  `git diff -- apps/gateway/src/auth/auth.controller.ts` shows only the
+  other lane's uncommitted `tokenBody` flip (`:61`,
+  `.toString('base64url')` → `.toString()`); file untouched by this
+  slice — reported, not fixed.
+- **Coverage (AC5 bar):** same full command +
+  `--coverage --coverageReporters=text` → identical 3-failed / 155-passed
+  counts (exit 1, solely the 3 foreign); text summary:
+  `All files 72.81 %Stmts / 63.75 %Branch / 76.58 %Funcs / 72.24 %Lines`;
+  `src/auth/dto.ts 97.22 %Stmts / 96.87 %Branch / 100 %Funcs /
+  96.66 %Lines`, sole uncovered line `102` (`parseInviteToken`,
+  pre-existing, outside the `188aeb7d` hunk). **Every changed line
+  executed:** `JWT_COMPACT_RE` def (`dto.ts:58`, module-load) + all new
+  `parseValidateBody` branches (`dto.ts:239-264`: base64-hit return,
+  JWT-compact test + bound check + utf8-forward return, fallthrough 400)
+  — AC1 exercises the JWT arm, AC2 the base64 arm, AC3 the fallthrough.
+  No thresholds exist (`jest.config.ts` `collectCoverageFrom`, none in
+  `jest.preset.js`) — report-only bar met. Output dir
+  `coverage/apps/gateway` (gitignored, not committed).
+- **Caveat (same as the TKT-254 close sustained):** the suite exits 1
+  solely on the 3 known-foreign failures the AC5 text contemplates
+  ("vs the 147 passed / 3 known-foreign baseline"); reverting another
+  lane's uncommitted hunk is forbidden, so the tick stands on
+  zero-new-failures, not on exit 0.
+
+**Left for its owner:** AC7 doc-integrity (final, read-only, devops-qa).
+(AC6 since ticked by the concurrent QA lane — its row stands.)
+
 ## Audit
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -187,6 +252,7 @@ AC6 formal tsc gate, AC7 doc-integrity (final, read-only).
 | <YYYY-MM-DD> | <qa agent> | Static gate: lint + typecheck | <exit 0, no findings> |
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only)** | <exit 0; REGRESSION 0> |
 | <YYYY-MM-DD> | <team lead> | Close verdict + commits | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
+| 2026-10-11 | backend-testing | Full suite: `NX_CLOUD=false npx nx run gateway:test --skip-nx-cache` → 3 failed / 155 passed / 158 total (155 = 147 + 6 TKT-254 + 2 TKT-256; 3 failures precisely the known-foreign trio, zero new); non-vacuity `--testNamePattern='TKT-256'` → 2 passed / 69 skipped (exit 0); `--coverage` → `src/auth/dto.ts` 97.22% stmts / 96.87% branch / 100% funcs, every changed line executed | AC5 ticked; exit 1 solely on the 3 foreign (TKT-254-sustained caveat); AC6/AC7 left for their owners |
 | 2026-10-11 | backend-qa (static gate) | Static gate on 188aeb7: tsc + eslint + dto diff review | tsc exit 0; eslint exit 0 on dto.ts + spec; review PASS, AC6 ticked (see session 2026-10-11 QA static) |
 
 ## Risks / open questions
