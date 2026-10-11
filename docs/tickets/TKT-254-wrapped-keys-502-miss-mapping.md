@@ -5,10 +5,10 @@
 - **Tags:** backend
 - **Status:** draft
 - **Responsible agent:** backend-lead
-- **Agents (lifecycle):** supervisor (author/cutter)
+- **Agents (lifecycle):** supervisor (author/cutter); architect (pending); security (pending); testing (pending); QA (pending)
 - **Created:** 2026-10-11
 - **Linked sessions:** `docs/sessions/2026-10-11.md`
-- **Parent:** `docs/tickets/TKT-125-l1-client-root-key-booking-pii.md`
+- **Parent:** [TKT-125](TKT-125-l1-client-root-key-booking-pii.md)
 - **Refs:** [TKT-125o](TKT-125o-consumer-leg-wrapped-key-fetch.md) (blessed the NotFound miss without naming its HTTP status), [TKT-125q](TKT-125q-consumer-login-ceremony-e2e.md) (ceremony defer covers the symptom, hides the status bug), [TKT-070](TKT-070-OPAUTH-full-layer.md) (gateway error-translation rule: UNAUTHENTICATED→401, INVALID_ARGUMENT→400, UNAVAILABLE/DEADLINE_EXCEEDED→503, else→502)
 
 ## Goal
@@ -59,11 +59,11 @@ ambiguous-write re-birth can orphan per the `hasStoredBlobs` hazard;
 per-attempt `Idempotency-Key` minting `api.ts:221-222`; reload strands the
 row unsealed forever). Both UI-silent.
 
-**Prior blessing (why this shipped):** TKT-125o AC2/AC4 assert only "the
+**Prior blessing (why this shipped):** [TKT-125o](TKT-125o-consumer-leg-wrapped-key-fetch.md) AC2/AC4 assert only "the
 generic miss" at gRPC level (`NotFound` in the RED proof) — no AC ever names
-the miss's HTTP status. TKT-125n deliberately chose denial-over-miss for the
+the miss's HTTP status. [TKT-125n](TKT-125n-identity-read-surface.md) deliberately chose denial-over-miss for the
 identity read; the fetch leg went the other way and the gateway was never
-taught the difference. TKT-125o's AC6 audit even pins the wrong status for
+taught the difference. [TKT-125o](TKT-125o-consumer-leg-wrapped-key-fetch.md)'s AC6 audit even pins the wrong status for
 the seam case ("fails closed as the generic 503" — actually 502).
 
 ## Scope
@@ -75,7 +75,7 @@ the seam case ("fails closed as the generic 503" — actually 502).
   - Likely fix (H1): map `NOT_FOUND` on the fetch leg to a shaped miss
     response (status + envelope owned by architect/security ruling — the
     no-oracle posture constrains it; do NOT pre-empt the ruling in code).
-  - Regression test pinning the ruled mapping; correct the TKT-125o `:111`
+  - Regression test pinning the ruled mapping; correct the [TKT-125o](TKT-125o-consumer-leg-wrapped-key-fetch.md) `:111`
     "503" misstatement if the ruling changes it.
 - Out of scope / non-goals:
   - The store-leg retry/ambiguous-write contract (retained-retry vs
@@ -118,13 +118,41 @@ the seam case ("fails closed as the generic 503" — actually 502).
   `## Verification` (gateway `outcome=backend_error code=<NAME>` +
   HTTP status + body `code`).
 - [ ] **AC2** — the fetch miss returns the ruled shape, not 502. Pass bar:
-  new gateway test exits 0 asserting a Core `NOT_FOUND` on fetch maps to
-  the ruled status + envelope (exact numbers in `## Verification`).
+  the new gateway miss-mapping test exits 0 under the pinned command
+  `npx jest --config apps/gateway/jest.config.ts --rootDir apps/gateway --testPathPatterns='auth.controller.spec'`
+  (run from the repo root — the invocation resolves: the config exists at
+  `apps/gateway/jest.config.ts`, the `gateway:test` nx target points at it
+  (`apps/gateway/project.json:28-34`), and this exact form is proven by
+  [TKT-125o](TKT-125o-consumer-leg-wrapped-key-fetch.md)'s AC3 close evidence,
+  52 passed), asserting a Core `NOT_FOUND` on fetch maps to the ruled status
+  + envelope; the new miss-mapping describe block runs (not skipped) with at
+  least one passing test (exact numbers in `## Verification`).
 - [ ] **AC3** — no mapping regression: 401/400/503 behaviors unchanged.
-  Pass bar: full gateway auth suite exits 0 with only the known-foreign
-  failures (baseline cited in `## Verification`).
-- [ ] **AC4** — gates green: scoped suite + `node
-  scripts/gate-doc-integrity.mjs --quiet` exit 0.
+  Pass bar: the full gateway suite exits 0 under the pinned command
+  `npx nx run gateway:test --skip-nx-cache` (run from the repo root — the
+  `gateway:test` nx target, executor `@nx/jest:jest`, config
+  `apps/gateway/jest.config.ts` per `apps/gateway/project.json:28-34`)
+  with only the known-foreign failures; the lane confirms the
+  expected-unless-drifted baseline at RED time and pastes the actual numbers
+  in `## Verification` — expected: `auth.controller.spec` 52 passed (first
+  close) → 60 passed (reopen, +8 AC6 block) per
+  [TKT-125o](TKT-125o-consumer-leg-wrapped-key-fetch.md)'s Audit, full
+  gateway 147 passed / 3 known-foreign (login/validate/refresh
+  proxy-transparency, `auth.controller.ts:61` hunk) per
+  [TKT-125q](TKT-125q-consumer-login-ceremony-e2e.md)'s AC4.
+- [ ] **AC4** — gates green (suite with coverage): the AC2 scoped suite
+  re-run with coverage — `npx jest --config apps/gateway/jest.config.ts --rootDir apps/gateway --testPathPatterns='auth.controller.spec' --coverage`
+  — exits 0 and the coverage summary is pasted in `## Verification`. No
+  coverage thresholds are configured for the gateway suite
+  (`apps/gateway/jest.config.ts` sets `collectCoverageFrom` but no
+  `coverageThreshold`, and `jest.preset.js` adds none), so `--coverage`
+  reports without gating — the bar is exit 0 plus the recorded summary, not
+  a threshold number; the 60% `internal/` floor is Go-side (QA pipeline) and
+  N/A to a gateway-only slice. Where Go changes ride along (likely none):
+  `cd apps/core && go vet ./...` exit 0 and the package coverage floor
+  applies — see Plan step 5.
+- [ ] **AC5** — gates green (doc integrity, FINAL, read-only):
+  `node scripts/gate-doc-integrity.mjs --quiet` exits 0 with REGRESSION=0.
 
 ## AC waivers
 
@@ -159,7 +187,7 @@ the seam case ("fails closed as the generic 503" — actually 502).
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| <YYYY-MM-DD> | <testing/qa agent> | QA gate: `<command>` | <exit 0 + summary> |
+| <YYYY-MM-DD> | <testing/qa agent> | QA gate: `<command>` | <exit 0 + summary + coverage %> |
 | <YYYY-MM-DD> | <qa agent> | Static gate | <exit 0, no findings> |
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only)** | <exit 0; REGRESSION 0> |
 | <YYYY-MM-DD> | <team lead> | Close verdict + commits | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
@@ -181,3 +209,4 @@ the seam case ("fails closed as the generic 503" — actually 502).
 | Date | Decision | Reasoning | Rejected alternatives |
 | ---- | -------- | --------- | --------------------- |
 | 2026-10-11 | Cut TKT-254 as the 502 bug ticket (P1) instead of folding into 125o/125q | The 502 mistranslation is a distinct defect in the gateway mapping layer with its own ruling owner (architect/security) and its own RED/GREEN bar; 125o is closed (rewriting its ACs is forbidden) and 125q is done (its defer-behavior evidence stands — the ceremony correctly hides a status the gateway should not emit). P1: committed live path (first login hits the pre-store fetch routinely) returns the wrong status to a real caller, no security/money consequence — the P1 band definition. | Fold into 125o reopen (rejected: closed ticket, new scope forward). Fold into 125q (rejected: done ticket; symptom hidden correctly, status wrong upstream). P4 (rejected: not hardening-without-exposure — the wrong status fires on the routine path today). Absorb the store retry contract (rejected: different design question, different owner, would blur the one-logical-change slice). |
+| 2026-10-11 | HOLD fix pass (keep-draft): linkify refs, pin AC bars, split AC4, tag pending roles | Parent line and the :62-67 / :78-79 prose tokens are now repo-relative markdown links (the cut row stays byte-identical per the append-only exemption). AC2 pins the 125o-proven scoped jest invocation (`--testPathPatterns='auth.controller.spec'`, proven 52 passed) with an exit-0 + non-skipped-block bar; the `gateway:test` nx target resolves per `apps/gateway/project.json:28-34` and `apps/gateway/package.json` carries no `test` script, so nx-or-raw-jest is the honest invocation pair. AC3 pins the full-suite `npx nx run gateway:test --skip-nx-cache` with the 125o/125q numbers cited as expected-unless-drifted (52→60 spec, 147+3 gateway) for the lane to confirm at RED — no fresh run executed here, none fabricated. Old AC4 splits into AC4 (scoped suite `--coverage`; the gateway config sets `collectCoverageFrom` with no thresholds, so the bar is exit 0 + recorded summary, and the 60% `internal/` floor is Go-side N/A) + AC5 (doc-integrity exit 0, REGRESSION=0). Lifecycle roles tagged pending (architect, security, testing, QA) and the `coverage %` token restored to Audit row 1. Status stays draft per the verdict. | Run the suites to capture a fresh baseline (rejected: this pass executes nothing — bars are record-at-RED; execution belongs to the implementing lane). Invent gateway coverage thresholds (rejected: the repo config defines none; a threshold this slice authors would forge a gate). |
