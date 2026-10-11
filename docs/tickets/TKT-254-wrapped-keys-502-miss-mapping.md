@@ -222,7 +222,7 @@ Pinned commands run from the repo root.
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | <YYYY-MM-DD> | <testing/qa agent> | QA gate: `<command>` | <exit 0 + summary + coverage %> |
-| <YYYY-MM-DD> | <qa agent> | Static gate | <exit 0, no findings> |
+| 2026-10-11 | backend-qa | Static gate | exit 0 throughout: `npx tsc -p apps/gateway/tsconfig.app.json --noEmit` exit 0; `eslint` on `auth.service.ts` + `auth.controller.spec.ts` exit 0; `npx nx run gateway:lint` 0 errors / 13 warnings, all foreign (zero name the touched files). Diff review ACCEPT (leg-scoped catch, translate() byte-identical, C1–C6 hold — see session 2026-10-11 QA section). AC3/AC4/AC5 untouched for the testing lane; no AC boxes ticked here. |
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only)** | <exit 0; REGRESSION 0> |
 | <YYYY-MM-DD> | <team lead> | Close verdict + commits | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
 
