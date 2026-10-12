@@ -254,11 +254,25 @@ func TestEnsureTenantSchemaConvergesLegacyTextEntityIDsLive(t *testing.T) {
 	legacyDDL := []string{
 		`CREATE TABLE ` + qs + `.providers (
 			id TEXT PRIMARY KEY,
+			-- TKT-262: slug/display_name/status are NOT NULL without
+			-- defaults since 000001, so any populated providers table
+			-- the chain ever produced carries them; a fixture that
+			-- omitted them models a shape no migration ever created
+			-- (same principle as the TKT-213 bookings note below).
+			slug TEXT NOT NULL,
+			display_name TEXT NOT NULL,
+			status TEXT NOT NULL,
 			default_schedule_id UUID
 		)`,
-		`CREATE TABLE ` + qs + `.consumers (id TEXT PRIMARY KEY)`,
+		// TKT-262: display_name is NOT NULL without default since
+		// 000001 (same historically-mandatory principle as above).
+		`CREATE TABLE ` + qs + `.consumers (id TEXT PRIMARY KEY, display_name TEXT NOT NULL)`,
 		`CREATE TABLE ` + qs + `.bookings (
 			id UUID PRIMARY KEY,
+			-- TKT-262: org_id/created_by are NOT NULL without defaults
+			-- since 000001 (same historically-mandatory principle).
+			org_id TEXT NOT NULL,
+			created_by TEXT NOT NULL,
 			provider_id VARCHAR NOT NULL,
 			consumer_id VARCHAR NOT NULL,
 			-- TKT-213: the single-winner slot exclusion names status,
@@ -278,6 +292,9 @@ func TestEnsureTenantSchemaConvergesLegacyTextEntityIDsLive(t *testing.T) {
 		`CREATE TABLE ` + qs + `.sessions (
 			id UUID PRIMARY KEY,
 			booking_id UUID NOT NULL,
+			-- TKT-262: status is NOT NULL without default since 000001
+			-- (same historically-mandatory principle as providers above).
+			status TEXT NOT NULL,
 			provider_id VARCHAR NOT NULL,
 			consumer_id VARCHAR NOT NULL
 		)`,
@@ -336,21 +353,21 @@ func TestEnsureTenantSchemaConvergesLegacyTextEntityIDsLive(t *testing.T) {
 
 	providerID, consumerID, bookingID := uuid.New(), uuid.New(), uuid.New()
 	scheduleID := uuid.New()
-	if _, err := db.ExecContext(ctx, `INSERT INTO `+qs+`.providers (id) VALUES (?)`, providerID.String()); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO `+qs+`.providers (id, slug, display_name, status) VALUES (?, ?, 'Itest Provider', 'active')`, providerID.String(), "p_itest-"+providerID.String()); err != nil {
 		t.Fatalf("seed legacy provider: %v", err)
 	}
 	// Enough rows for PostgreSQL's primary-key equality planner to prefer the
 	// UUID B-tree without disabling sequential scans.
-	if _, err := db.ExecContext(ctx, `INSERT INTO `+qs+`.providers (id) SELECT gen_random_uuid()::text FROM generate_series(1, 1000)`); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO `+qs+`.providers (id, slug, display_name, status) SELECT g_id, 'p_bulk-' || g_id, 'Bulk Legacy', 'active' FROM (SELECT gen_random_uuid()::text AS g_id FROM generate_series(1, 1000)) s`); err != nil {
 		t.Fatalf("seed provider index population: %v", err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO `+qs+`.consumers (id) VALUES (?)`, consumerID.String()); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO `+qs+`.consumers (id, display_name) VALUES (?, 'Legacy Consumer')`, consumerID.String()); err != nil {
 		t.Fatalf("seed legacy consumer: %v", err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO `+qs+`.bookings (id, provider_id, consumer_id) VALUES (?, ?, ?)`, bookingID, providerID.String(), consumerID.String()); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO `+qs+`.bookings (id, org_id, provider_id, consumer_id, created_by) VALUES (?, 'org_itest', ?, ?, 'seed')`, bookingID, providerID.String(), consumerID.String()); err != nil {
 		t.Fatalf("seed legacy booking: %v", err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO `+qs+`.sessions (id, booking_id, provider_id, consumer_id) VALUES (?, ?, ?, ?)`, uuid.New(), bookingID, providerID.String(), consumerID.String()); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO `+qs+`.sessions (id, booking_id, provider_id, consumer_id, status) VALUES (?, ?, ?, ?, 'live')`, uuid.New(), bookingID, providerID.String(), consumerID.String()); err != nil {
 		t.Fatalf("seed legacy session: %v", err)
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO `+qs+`.provider_schedules (id, provider_id) VALUES (?, ?)`, scheduleID, providerID); err != nil {

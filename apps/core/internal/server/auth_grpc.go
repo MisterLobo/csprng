@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"time"
@@ -490,7 +491,29 @@ func (a *AuthGRPCServer) FetchWrappedKeys(ctx context.Context, req *authv1.Fetch
 
 	var user models.TenantUser
 	if err := tdb.NewSelect().Model(&user).Where("id = ?", userID).Scan(ctx); err != nil {
-		return nil, fetchWrappedKeysMiss
+		// TKT-262 converge-once-retry-once, the store leg's mirror: a
+		// pre-000037 schema lacks the identity columns this model
+		// SELECT names, so the read fails where a converged schema
+		// would miss. sql.ErrNoRows is the ordinary miss — no probe,
+		// zero added statements; any OTHER read error probes for the
+		// additive-drift shape and converges the addressed schema's
+		// COLUMNS ONLY (models.EnsureTenantColumns — same least-
+		// privilege, decoupled trigger as the store leg) once before
+		// the single retry. A residual error (including a
+		// still-absent row after convergence) is the generic miss, so
+		// the no-oracle contract below holds unchanged.
+		if !errors.Is(err, sql.ErrNoRows) && tenantColumnDriftNeedsConverge(ctx, tdb, res) {
+			if cerr := models.EnsureTenantColumns(ctx, tdb, res.Slug); cerr == nil {
+				if rerr := tdb.NewSelect().Model(&user).Where("id = ?", userID).Scan(ctx); rerr == nil {
+					err = nil
+				} else {
+					err = rerr
+				}
+			}
+		}
+		if err != nil {
+			return nil, fetchWrappedKeysMiss
+		}
 	}
 	ub := user.FetchBundle()
 	if len(ub.Crk) == 0 || len(ub.CrkNonce) == 0 || len(ub.RootKek) == 0 ||
@@ -548,6 +571,34 @@ func (a *AuthGRPCServer) FetchWrappedKeys(ctx context.Context, req *authv1.Fetch
 		WrappedKekIdentity:      ub.KekIdentity,
 		WrappedKekIdentityNonce: ub.KekIdentityNonce,
 	}, nil
+}
+
+// tenantColumnDriftNeedsConverge is the TKT-262 error-gated trigger
+// shared by the store and fetch legs: after a tenant statement fails,
+// it reports whether the addressed schema shows the additive-drift
+// shape (every TenantModels() table present, some model column
+// missing) AND the directory row's slug canonically names that schema
+// (`tenant_<slug>`). Both halves must hold before a leg converges:
+// the first scopes the trigger to this ticket's defect (a missing
+// table is broken provisioning and stays loud), and the second keeps
+// the convergence call — which re-derives the schema from the slug —
+// from creating a schema the directory never named.
+//
+// Any probe failure reports false: the caller fails with its ORIGINAL
+// error, never with a probe artifact. Raw tokens never reach here
+// (only the resolved row and the already-opened handle).
+func tenantColumnDriftNeedsConverge(ctx context.Context, tdb *bun.DB, res authz.TenantResolution) bool {
+	if tdb == nil || res.Slug == "" || res.SchemaName == "" {
+		return false
+	}
+	if res.SchemaName != "tenant_"+res.Slug {
+		return false
+	}
+	needs, err := models.TenantSchemaNeedsColumnConvergence(ctx, tdb, res.SchemaName)
+	if err != nil {
+		return false
+	}
+	return needs
 }
 
 // StoreWrappedKeys persists the enrollment ceremony's five opaque L1
@@ -751,7 +802,31 @@ func (a *AuthGRPCServer) StoreWrappedKeys(ctx context.Context, req *authv1.Store
 
 	rows, err := authz.UpdateTenantUserWrappedKeys(ctx, tdb, userID, bundle)
 	if err != nil {
-		authLogWarn("auth grpc store: tenant write failed")
+		// TKT-262 converge-once-retry-once: a tenant schema born
+		// before migration 000037 lacks the 125r identity columns,
+		// so this 7-column UPDATE fails closed with undefined-column
+		// (SQLSTATE 42703). The probe below is error-path-only — the
+		// happy path issues zero added statements, so steady-state
+		// requests carry no DDL — and single-schema (the addressed
+		// row's own schema; never a tenant iteration, per
+		// migration-policy §5's "EnsureTenantSchema on demand").
+		// The trigger converges COLUMNS ONLY (models.
+		// EnsureTenantColumns — no extension installs, no UUID
+		// preflight: least privilege on the request path, and
+		// decoupled from unrelated gates), additive (no data loss)
+		// and idempotent (converged schemas probe false forever
+		// after), and the retry preserves the missing-row →
+		// silent-denial mapping below. A missing users TABLE is not this defect (broken
+		// provisioning) and stays loud; so does a slug that does not
+		// name the addressed schema (no stray-schema creation).
+		if tenantColumnDriftNeedsConverge(ctx, tdb, res) {
+			if cerr := models.EnsureTenantColumns(ctx, tdb, res.Slug); cerr == nil {
+				rows, err = authz.UpdateTenantUserWrappedKeys(ctx, tdb, userID, bundle)
+			}
+		}
+	}
+	if err != nil {
+		authLogWarn("auth grpc store: tenant write failed", zap.Error(err))
 		return nil, status.Error(codes.Unavailable, "internal error")
 	}
 	if rows == 0 {

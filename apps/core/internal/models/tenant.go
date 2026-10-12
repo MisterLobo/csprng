@@ -547,6 +547,17 @@ func EnsureTenantSchema(ctx context.Context, db *bun.DB, tenantID string) error 
 		if err := ensureTenantEntityIDTypes(ctx, tx, schema, quotedSchema); err != nil {
 			return err
 		}
+		// Additive-column convergence (TKT-262): CREATE TABLE IF NOT
+		// EXISTS cannot add a column to an existing table, so schemas
+		// born before a chain migration that adds one (000037's 125r
+		// identity pair is the first instance) would otherwise miss it
+		// forever. This pass adds every TenantModels() column missing
+		// from the schema's existing tables — probed via
+		// information_schema, model-sourced (never a hand list), rows
+		// preserved, re-runs no-ops — following the registries below.
+		if err := ensureTenantColumns(ctx, tx, db, schema, quotedSchema); err != nil {
+			return err
+		}
 		// Secondary shape Bun cannot render from struct tags (TKT-149):
 		// CHECK constraints and secondary indexes declared as Go
 		// constants in availability.go. Both statements are idempotent
