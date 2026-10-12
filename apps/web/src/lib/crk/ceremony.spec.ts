@@ -61,13 +61,29 @@ function stubBackend(calls: { seals: RecordedSeal[] }): CryptoBackend {
     default: async () => undefined,
     crypto_random_32: () => {
       counter += 1;
-      const out = new Uint8Array(32).fill(counter & 0xff);
-      out[0] = counter & 0xff;
+      // Per-draw AND per-position deterministic fill: the counter varies
+      // the draw, the index varies the byte. A constant fill per draw let
+      // a derivation that mixes two draws (HKDF salt ⊕ IKM) collapse onto
+      // a third draw — crk(3) ⊕ salt(7) aliased kekIdentity(4). Position
+      // variance makes every draw, and every salt⊕IKM combination, a
+      // distinct byte pattern, so 'derived ≠ any raw draw' is testable.
+      const out = new Uint8Array(32);
+      for (let i = 0; i < 32; i += 1) out[i] = (counter + i) & 0xff;
       return out;
     },
     crypto_x25519_public_from_private: (priv) => new Uint8Array(priv),
     crypto_x25519_agree: (priv) => new Uint8Array(priv),
-    crypto_hkdf_sha256: (_s, ikm) => new Uint8Array(ikm.slice(0, 32)),
+    // Deterministic fake HKDF: first 32 B of the IKM XOR the salt. The
+    // salt is a fresh draw per call, so every derivation is distinct from
+    // its IKM — a pass-through stub made `deriveOwnDataKek` return the CRK
+    // itself (the constant-fill hazard). A zero salt degenerates to the
+    // identity, which keeps the pinned `deriveRootKekWrapKek` expectation
+    // byte-identical.
+    crypto_hkdf_sha256: (salt, ikm) => {
+      const out = new Uint8Array(ikm.slice(0, 32));
+      for (let i = 0; i < out.length; i += 1) out[i] ^= salt[i];
+      return out;
+    },
     crypto_aead_seal: (key, nonce, plaintext, aad) => {
       calls.seals.push({
         key: new Uint8Array(key),
