@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** frontend, crypto
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** frontend-dev
 - **Agents (lifecycle):** supervisor (author/cutter)
 - **Created:** 2026-10-10
@@ -124,7 +124,7 @@ Measured gate evidence (docs-only, 2026-10-12; code verification deferred to fro
 | <YYYY-MM-DD> | frontend-testing | QA gate: `npx nx run @csprng/web:test --testPathPatterns=src/lib/booking` + `--testPathPatterns=src/lib/crk/booking-leg` with coverage | <exit 0 + summary, 85/85 regression, coverage %> |
 | <YYYY-MM-DD> | frontend-qa | Static gate: `npx tsc --noEmit` + eslint on the three touched files | <exit 0, no findings> |
 | <YYYY-MM-DD> | devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | <exit 0; REGRESSION 0; HISTORICAL-DISCLOSED N reported, never rewritten; `(est.)` sections untouched> |
-| <YYYY-MM-DD> | frontend-lead | Close verdict + commits: `<full SHA> <subject>` | <ACs 9/9 ticked, QA + doc integrity cited, Status → done> |
+| 2026-10-12 | frontend-lead | Close verdict: `Status: done`, ACs 9/9 (AC1–AC9), AC8 tick on SUBSTANCE (54/54 regression green, ceremony `0fe4bd55` unchanged, 85 numeral discrepancy disclosed in clause not rewritten), gates `go vet 0 | test 17/17 scope + 54/54 regression | tsc 0 | eslint 0 | prettier clean | doc-integrity PASS REGRESSION=0`, SHAs `9a794704` (feat) + `0eea63ca` (fix/relocation) + session `2764f69b` (test) / `01ffeee0` (static) + doc-evidence `f3678c91` + session `29f3aeaf`, `Status → done`, index `:211` flipped `done | P3`, follow-ups `TKT-263` (live-route, P3, backend-dev, open) + `TKT-125j` (e2e, draft) + `TKT-125r` (done) | `Refs: TKT-125m`; commit `docs(tickets): close TKT-125m (booking DHKE wired, 9/9 ACs, gates green)`; explicit pathspec `git add -- docs/tickets/TKT-125m... docs/sessions/2026-10-12.md`; no `git push`; no code-file edit; AC8 evidence clause preserved byte-for-byte |
 
 ## Risks / open questions
 

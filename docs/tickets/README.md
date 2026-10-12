@@ -208,7 +208,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-125j](TKT-125j-login-unwrap-e2e-tests.md) | TKT-125j — Login unwrap e2e verification and tests | feature | crypto, frontend, testing | draft | P3 |
 | [TKT-125k](TKT-125k-server-wrapped-key-store.md) | TKT-125k — Server wrapped-key store (RPC + writer + gateway route + enroll extension) | feature | backend, crypto, security | done | P3 |
 | [TKT-125l](TKT-125l-client-ceremony-write-wiring.md) | TKT-125l — Client ceremony write wiring (staged handoff → store call) | feature | frontend, crypto | done | P3 |
-| [TKT-125m](TKT-125m-booking-ephemeral-dhke-wiring.md) | TKT-125m — Booking ephemeral DHKE call-site wiring (frontend booking flow) | feature | frontend, crypto | open | P3 |
+| [TKT-125m](TKT-125m-booking-ephemeral-dhke-wiring.md) | TKT-125m — Booking ephemeral DHKE call-site wiring (frontend booking flow) | feature | frontend, crypto | done | P3 |
 | [TKT-125n](TKT-125n-identity-read-surface.md) | TKT-125n — Caller identity-read surface (Core RPC + gateway route) | feature | backend, crypto | done | P3 |
 | [TKT-125o](TKT-125o-consumer-leg-wrapped-key-fetch.md) | TKT-125o — Consumer-leg wrapped-key fetch contract (provider_id made optional or split leg) | feature | backend, frontend | done | P4 |
 | [TKT-125q](TKT-125q-consumer-login-ceremony-e2e.md) | TKT-125q — Consumer login ceremony end-to-end unblocking (gateway delivery + bundle-state semantics + e2e proof) | feature | frontend, backend | done | P3 |
