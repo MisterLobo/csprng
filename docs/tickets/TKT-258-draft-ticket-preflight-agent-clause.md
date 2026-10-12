@@ -3,7 +3,7 @@
 - **Type:** docs
 - **Priority:** P6
 - **Tags:** process, docs, dx
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** architect
 - **Agents (lifecycle):** supervisor (author/cutter); architect (pending, implementer); devops-qa (pending, QA + doc-integrity gate); supervisor (pending, closer)
 - **Created:** 2026-10-11
@@ -264,6 +264,7 @@ devops-qa's AC7 lane and is recorded here only as a courtesy signal, not as an A
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-10-13 | devops-qa | 5333102d (36 agent files) · 59413b82 (AGENTS.md bullet) · a5d807d4 · 49359477 | PASS — AC1 36=36; AC2 single md5 fa6e4a8e94420e55bfa25b8112aa2a7e count 36 (not the empty-input d41d8cd98f00b204e9800998ecf8427e); AC3 `rg -ni 'maximum 10 passes\|closed permanently' AGENTS.md` exit 0, both phrases on line 141; AC4a `rg -c` prints 1, AC4b line 129; AC5 `npx prettier --check` exit 0, "All matched files use Prettier code style!"; AC6 frontmatter `---`/`description:`/`mode:` intact on architect.md, backend-dev.md, frontend-dev.md; AC7 `node scripts/gate-doc-integrity.mjs --quiet` exit 0, `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=248 PLACEHOLDER=1 UNDATED=0`. Refs: TKT-258 |
+| 2026-10-13 | supervisor (closer) | Close verdict + commits: 5333102d 59413b82 a5d807d4 49359477 16a00208 + this close commit | 7/7 ACs `- [x]`-checked, QA green cited from the devops-qa Audit row above; the harness guard that refused the lane's AGENTS.md write was cleared by the user's own edit (content preserved verbatim in the decision log, so no drift); Status → `done`; index mirrored in docs/tickets/README.md; no push (local-only per protocol) |
 
 ## Risks / open questions
 
