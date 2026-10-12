@@ -3,7 +3,7 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** backend, database
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** project-manager (author/cutter)
 - **Created:** 2026-10-12
@@ -53,6 +53,7 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | ------------ | -------- | --------- | ------------------------------- |
 | 2026-10-12 | Cut TKT-262 on the Supervisor's live-verified diagnosis (condensed): the `auth grpc store: tenant write failed` WARN at `auth_grpc.go:754` fires only on UPDATE error (`:752-756`), never on missing row (`:757-763` silent denial) — so the row exists and the UPDATE errors; TKT-125r's 5→7 writer references identity columns that migration 000037 added only to `tenant_template.users`, while `EnsureTenantSchema` has no additive-column pass and runs only at provision/seed time — so every pre-125r tenant schema fails every birth store closed. | All file:line cites re-verified in-tree by the cut lane before writing; the chain from WARN to missing column has no gap (WARN exclusivity, unconditional 7-column UPDATE, template-only migration, no-op CREATE TABLE IF NOT EXISTS, provision/seed-only callers), so a ticket is owed, not a question. | Treating as transient/infra flake (rejected: the failure is deterministic per schema shape — fresh tenants work, pre-125r tenants fail every birth). |
 | 2026-10-12 | Provisional Priority P1 (`verify`; product DRI ratifies via an append-only re-level row). | A committed store path returns `Unavailable` to a real caller on every birth for pre-125r tenants — the live-path correctness defect band; fail-closed with no data loss and no security/money consequence, so not P0/P2. | P3 rejected: this is not enabling work — a landed path is red, not waiting. P0/P2 rejected: nothing is exposed, lost, or moved; the failure is closed, not corrupting. |
+| 2026-10-12 | Promote TKT-262 draft to open: scope agreed as cut (diagnosis plus AC1-AC5 plus the trigger-lane-owned constraint set), Supervisor dispatch as the agreement, no changes requested. | Dispatch states the ACs, names backend-lead as owner, and accepts the cut scope without findings; a bugfix with a settled in-tree-verified mechanism carries no review-loop gate, so promotion records the agreement and opens the ticket for the implementation lane. | Holding in draft for further review (rejected: no open findings exist and the mechanism cites are already re-verified in-tree). Re-cutting scope at promotion (rejected: append-only — any later scope change lands as a new dated row, not a rewrite). |
 
 ## Acceptance criteria
 
