@@ -215,7 +215,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-125r](TKT-125r-kekidentity-leg-storage-transport.md) | TKT-125r — KEK_identity leg: storage, transport, and unwrap wiring | feature | crypto, backend, frontend | done | P1 |
 | [TKT-125p](TKT-125p-provider-leg-row-ownership.md) | TKT-125p — Provider-leg row ownership on the fetch path (gated on TKT-208b linkage) | feature | backend | open | P4 |
 | [TKT-125s](TKT-125s-rootkek-random-genesis.md) | TKT-125s — rootKEK random genesis at birth (replace the placeholder zeros with backend.random32(), ADR-026 R2) | feature | crypto, frontend | done | P1 |
-| [TKT-125t](TKT-125t-purpose-kek-pinnings.md) | TKT-125t — session + storage purpose-KEK pinnings (registry rows 9/10, vectors W4/W5) + audit-KEK reconciliation strike in key-hierarchy-auth.md against ADR-024/TKT-126 | docs | crypto, architecture | draft | P2 |
+| [TKT-125t](TKT-125t-purpose-kek-pinnings.md) | TKT-125t — session + storage purpose-KEK pinnings (registry rows 9/10, vectors W4/W5) + audit-KEK reconciliation strike in key-hierarchy-auth.md against ADR-024/TKT-126 | docs | crypto, architecture | draft | P3 |
 | [TKT-126](TKT-126-audit-trail.md)                        | Audit trail implementation                                                     | feature  | backend, security                | in-progress | — |
 | [TKT-127](TKT-127-pii-at-rest-restructure.md)            | PII-at-rest data model restructuring (Phase 1: Architecture)                   | feature  | backend, security, database      | in-progress | — |
 | [TKT-128](TKT-128-pii-at-rest-impl.md)                   | PII-at-rest data model restructuring (Phase 2: Implementation)                 | feature  | backend, security, database      | in-progress | — |
@@ -393,3 +393,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-260](TKT-260-wasm-crypto-error-propagation.md) | wasm crypto primitives trap on caller-supplied input failures (RuntimeError: unreachable) | bugfix  | crypto, frontend                    | done        | P1 |
 | [TKT-261](TKT-261-ceremony-wrap-sub-mismatch.md) | login unwrap never succeeds: wrap side binds the enroll email, unwrap side binds the minted UUID | bugfix  | crypto, frontend                    | done        | P1 |
 | [TKT-262](TKT-262-tenant-schema-column-convergence.md) | Tenant column convergence for pre-000037 schemas + store WARN error field | bugfix | backend, database | done  | P1 |
+| [TKT-263](TKT-263-booking-create-live-route.md) | Booking create live route — serve POST /api/v1/bookings in the gateway route table | feature | backend | draft | P3 |
