@@ -23,25 +23,29 @@ The auth-to-KEK hierarchy unlocks purpose-specific keys from an authentication e
 │  Persists until account deletion                    │
 └──────────────────────┬──────────────────────────────┘
                        │
-         ┌─────────────┼─────────────┬──────────────┐
-         ▼             ▼             ▼              ▼
-┌──────────────┐ ┌──────────┐ ┌───────────┐ ┌───────────┐
-│  identity    │ │ session  │ │  storage  │ │  audit    │
-│  KEK         │ │ KEK      │ │  KEK      │ │  KEK      │
-└──────┬───────┘ └────┬─────┘ └─────┬─────┘ └─────┬─────┘
-       │              │             │             │
-       ▼              ▼             ▼             ▼
-┌──────────────┐ ┌──────────┐ ┌───────────┐ ┌───────────┐
-│  identity    │ │ session  │ │  storage  │ │  audit    │
-│  privkey     │ │ DEKs     │ │  DEKs     │ │  signing  │
-│  (3DH,       │ │ (live    │ │  (local   │ │  key      │
-│  masked      │ │  media,  │ │   app     │ │           │
-│  name        │ │  fwd     │ │   data)   │ │           │
-│  reveals)    │ │  secrecy)│ │           │ │           │
-└──────────────┘ └──────────┘ └───────────┘ └───────────┘
+         ┌─────────────┼─────────────┐
+         ▼             ▼             ▼
+┌──────────────┐ ┌──────────┐ ┌───────────┐
+│  identity    │ │ session  │ │  storage  │
+│  KEK         │ │ KEK      │ │  KEK      │
+└──────┬───────┘ └────┬─────┘ └─────┬─────┘
+       │              │             │
+       ▼              ▼             ▼
+┌──────────────┐ ┌──────────┐ ┌───────────┐
+│  identity    │ │ session  │ │  storage  │
+│  privkey     │ │ DEKs     │ │  DEKs     │
+│  (3DH,       │ │ (at-rest │ │  (local   │
+│  masked      │ │  session │ │   app     │
+│  name        │ │ material)│ │   data)   │
+│  reveals)    │ │          │ │           │
+└──────────────┘ └──────────┘ └───────────┘
 ```
 
-The purpose-specific KEKs (identity, session, storage, audit) wrap DEKs under L2 envelope discipline. The L2 KEK/DEK model from `key-hierarchy-lifecycle.md` applies unchanged; this doc defines how those KEKs are unlocked.
+> **Struck 2026-10-12 (TKT-125t, security): audit signing is not a `rootKEK` purpose KEK.**
+> TKT-029 (`done`) 2026-09-06 security ruling removed audit signing from the account `rootKEK` tree as platform/L3-held only (`TKT-029:44`); ADR-024 (`accepted`) homes it as a per-tenant Ed25519 key on the tenant Transit mount (L2) at `<slug>/keys/audit-signing` (`ADR-024:58`) with `signer_kid` `<slug>/audit-signing/v<N>` (`ADR-024:70`); the implementation lands under TKT-126 (`in-progress`).
+> This diagram is a spec correction citing the accepted ADR, not an amendment of it (`AGENTS.md`: architecture docs are design-only). The two pins this ticket adds — the account-scoped session-purpose KEK and the storage-purpose KEK — are registry rows 9 and 10 on ADR-026.
+
+The purpose-specific KEKs (identity, session, storage) wrap DEKs under L2 envelope discipline. The L2 KEK/DEK model from `key-hierarchy-lifecycle.md` applies unchanged; this doc defines how those KEKs are unlocked. Session-scoped L2 DEKs are at-rest session material; the ephemeral per-session live-media keys of §5.2 are a separate construction (see AC6 ruling, `docs/tickets/TKT-125t-purpose-kek-pinnings.md`).
 
 ---
 
@@ -61,9 +65,14 @@ The purpose-specific KEKs (identity, session, storage, audit) wrap DEKs under L2
 | Data                | Key path                                    | Forward secrecy | Async exchange      |
 | ------------------- | ------------------------------------------- | --------------- | ------------------- |
 | Stored masked names | `rootKEK` → identity KEK → identity privkey | No              | Yes (long-term key) |
-| Live media frames   | `rootKEK` → session KEK → ephemeral DEK     | Yes             | No (real-time)      |
+| At-rest session material | `rootKEK` → session KEK → session DEK   | No              | N/A                 |
 | Local app data      | `rootKEK` → storage KEK → storage DEK       | No              | N/A                 |
-| Audit log signing   | `rootKEK` → audit KEK → audit signing key   | No              | N/A                 |
+| Live media frames   | Ephemeral per-session key (§5.2), 3DH handshake — never derived from, wrapped by, or stored under the session KEK | Yes | No (real-time)      |
+| Audit log signing   | Per-tenant Ed25519 on the tenant Transit mount (L2), `<slug>/keys/audit-signing` — ADR-024, no `rootKEK` leg | No | N/A                 |
+
+**Struck 2026-10-12 (TKT-125t, security):** the pre-TKT-029 path that routed audit signing under `rootKEK` through its own purpose-level key is a stale artifact of the superseded design. Audit signing was removed from the `rootKEK` tree by the TKT-029 (`done`) 2026-09-06 security ruling (`TKT-029:44`) and re-homed by ADR-024 (`accepted`) as a per-tenant Ed25519 key on the tenant Transit mount at `<slug>/keys/audit-signing` (`ADR-024:58`) with `signer_kid` `<slug>/audit-signing/v<N>` (`ADR-024:70`); TKT-126 (`in-progress`) implements it. Spec correction citing the accepted ADR, not an amendment of it.
+
+**The two session rows above are not the same key** (AC6 ruling, `docs/tickets/TKT-125t-purpose-kek-pinnings.md`). The session-purpose KEK is **account-scoped** — per-(person,tenant), long-lived, wrapping session-scoped L2 DEKs for at-rest session material — and carries no forward secrecy, exactly like the identity KEK. The **ephemeral** per-session live-media keys of §5.2 are fresh per session, minted by the 3DH handshake with the other participant, never derived from or wrapped by the session-purpose KEK, never stored, and discarded at session end. Forward secrecy comes from the ephemeral keys and only from them; routing an ephemeral media key under a persistent account-scoped KEK would both require storing a key §5.2 says is never stored and destroy the forward secrecy the row claims.
 
 ---
 
@@ -171,13 +180,14 @@ New device / lost auth
 ├── Recovery key unwraps rootKEK
 ├── rootKEK unwraps purpose-specific KEKs
 │   ├── identity KEK → identity privkey
-│   ├── session KEK → session DEKs
-│   ├── storage KEK → storage DEKs
-│   └── audit KEK → audit signing key
+│   ├── session KEK → session DEKs (at-rest session material)
+│   └── storage KEK → storage DEKs
 └── Account restored
 
 Audit log entry
 └── Event: account_recovery | actor:user:{id} | timestamp | success/failure
+
+> **Struck 2026-10-12 (TKT-125t, security):** the pre-TKT-029 design also listed a `rootKEK` purpose leg for audit signing here. It is removed per the TKT-029 (`done`) 2026-09-06 security ruling (`TKT-029:44`); audit signing is a per-tenant Ed25519 key on the tenant Transit mount (L2) at `<slug>/keys/audit-signing` with `signer_kid` `<slug>/audit-signing/v<N>` per ADR-024 (`accepted`, `ADR-024:58` and `:70`), implemented by TKT-126 (`in-progress`). Spec correction citing the accepted ADR, not an amendment of it. Audit **records** of the recovery event itself are still logged (see below); the signing **key** is simply not part of this `rootKEK` tree.
 ```
 
 The recovery key grants full account access. Unlike normal auth (which authenticates the user), the recovery key is a direct key accessor — whoever holds it has the keys. This is why physical security of the recovery key is the user's responsibility.
@@ -251,12 +261,18 @@ The following are out of scope for this document:
 | -------------------- | ----------------------------------------------------------------------------------------- |
 | Auth-to-KEK boundary | Auth method (OPAQUE or Passkey) produces or unwraps `rootKEK`.                            |
 | rootKEK scope        | Account-scoped, account-lifetime, created once at onboarding.                             |
-| Purpose KEKs         | identity, session, storage, audit — each isolated, each wraps L2 DEKs.                    |
+| Purpose KEKs         | identity, session, storage — each isolated, each wraps L2 DEKs.                            |
 | Auth upgrade         | Password → Passkey: no re-encryption; passkey directly unwraps existing `rootKEK`.        |
 | Forward secrecy      | Live media uses ephemeral session keys; identity key is long-lived.                       |
+| Session KEK scope    | The session-purpose KEK is account-scoped and long-lived, like the identity KEK, and wraps at-rest session DEKs only — it is never the ephemeral per-session live-media key. |
 | Audit logging        | Events logged; plaintext names never logged.                                              |
+| Audit log signing    | Per-tenant Ed25519 on the tenant Transit mount (L2), `<slug>/keys/audit-signing` (ADR-024, accepted) — no `rootKEK` purpose leg. |
 | Recovery key         | 256-bit secure random wrapped with OPAQUE KEK; bypasses auth, directly unwraps `rootKEK`. |
+
+> **Struck 2026-10-12 (TKT-125t, security):** audit is struck from the purpose-KEK set above. The TKT-029 (`done`) 2026-09-06 security ruling (`TKT-029:44`) removed audit signing from the account `rootKEK` tree as platform/L3-held only; ADR-024 (`accepted`) re-homed it as a per-tenant Ed25519 key on the tenant Transit mount at `<slug>/keys/audit-signing` (`ADR-024:58`) with `signer_kid` `<slug>/audit-signing/v<N>` (`ADR-024:70`); TKT-126 (`in-progress`) implements it. Spec correction citing the accepted ADR, not an amendment of it.
+
+The session-purpose and storage-purpose KEKs are pinned as ADR-026 registry rows 9 and 10 (`docs/adr/ADR-026-recording-key-hierarchy.md`, `Accepted delta — TKT-125t` appendix): both are `AES-256-GCM` wraps under `rootKEK` with purpose tokens `wrapped-session-key` and `wrapped-storage-key` respectively, per TKT-125t (`docs/tickets/TKT-125t-purpose-kek-pinnings.md`).
 
 ---
 
-_Last updated: 2026-09-06_
+_Last updated: 2026-10-12 (TKT-125t audit-strike + session/storage purpose-KEK cross-reference; prior body 2026-09-06)_
