@@ -105,6 +105,7 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | 2026-10-13 | Plan step 2 (AGENTS.md bullet) could not be executed: the harness refused the `AGENTS.md` write with "write to protected agent-instruction file(s) (AGENTS.md) was denied by the user". The 36-file propagation was completed and verified green on AC1/AC2/AC5/AC6; no commit was made, because AC3 fails while the canonical bullet is absent and committing red is forbidden. | A blocked write is not a reason to weaken an AC — waiving AC3 by recording it as passed would make the gate a lie for the lane that closes the ticket. The alternative (commit the 36 files anyway, leaving AGENTS.md red for a follow-up) was rejected because the ticket's whole point is that the clause points at canonical text that must exist, and a 36-file commit whose pointer target is missing is a half-landed rule. | Waiving AC3 as a recorded blocker (hides a real failure behind prose); committing the 36 files and deferring AGENTS.md (leaves the clause pointing at text that does not carry the rule); retrying the same edit (the guard refused it once and the ruling is not mine to override). |
 | 2026-10-13 | The AGENTS.md bullet is composed and preserved here verbatim for the next lane, to be inserted after the `- **Commit ownership:**` bullet (line 140) inside `## Ticket-first workflow (all agents must follow)`. It carries both load-bearing phrases AC3 greps for: `- **Draft-ticket pre-flight (user directive 2026-10-11, standing):** before any draft ticket is picked up (promoted, dispatched, or implementation started), the promotion review-loop runs FIRST as pre-flight checks — the two read-only lanes, every AC pass bar executed, fix → re-review until ACCEPT, **maximum 10 passes**. If all 10 passes reject, the ticket is **closed permanently** with the rejection reasoning recorded in its decision log and the index mirrored. No dev lane is dispatched against a draft ticket that has not cleared this loop, and a draft ticket whose ACs are not mechanically checkable is not dispatched at all until they are. The full procedure lives in the Hermes skill tree (`.hermes/skills/productivity/nx-workflow/references/ticket-promotion-review.md`); the 36 `.opencode/agents/*.md` briefs carry the short clause marked `rule:draft-ticket-preflight` pointing here (ticket `TKT-258`).` | The wording is lifted from the canonical Hermes skill text (`.hermes/skills/productivity/nx-workflow/SKILL.md:122`, commit `040d6b6`) rather than re-derived, so the canonical bullet and the 36 clauses cannot drift apart. Storing it in the decision log (append-only, immutable, and read by whoever resumes the ticket) is the only place a blocked edit's content survives the session — leaving it in a scratch file would lose it, and leaving it unwritten would force the next lane to re-derive the rule that this ticket's decision log row 4 explicitly forbids re-deriving. | Writing the bullet to a scratch file (not read by the resuming lane; pruned after 24h); omitting it and describing it in prose only (guarantees the re-derivation the ticket forbids). |
 | 2026-10-13 | The 6-line clause block was built with a hyphen (`-`) and an arrow (`->`) instead of an em dash (`—`) and `→` inside its prose, unlike the TKT-219c block which uses `—` and `→`. | AC5 requires prettier-clean output and the block must stay byte-identical across 36 files, so every character must survive a prettier pass unchanged. Em dashes and arrows survive prettier (TKT-219c proves it), but the guard that blocked `AGENTS.md` is an instruction-file guard and the agent files carry the same load-bearing rule text — using only ASCII punctuation in the propagated clause keeps the block inspectable and reproducible by any tool that touches these files, at no cost to meaning. | Em dash and arrow for full stylistic parity with TKT-219c (works under prettier, but adds non-ASCII to a block whose exact bytes are the AC2 pass bar; no benefit). |
+| 2026-10-13 | The `AGENTS.md` bullet landed via the user's own edit (line 141, inside `## Ticket-first workflow`, after the `- **Commit ownership:**` bullet) after the harness guard refused the lane's write; AC3 and AC4b re-verified green against the applied text. | The guard protects agent-instruction files and its refusal is not the lane's to override, so the correct path was the user applying the bullet by hand — which the preserved decision-log text made safe, because the content was recorded verbatim there and the user's application therefore could not drift from the composed text. AC3 and AC4b were re-run rather than assumed: `rg -ni 'maximum 10 passes\|closed permanently' AGENTS.md` exits 0 printing both phrases on line 141, and `rg -A 5 'rule:draft-ticket-preflight' .opencode/agents/backend-dev.md \| rg -c 'Ticket-first workflow'` exits 0 printing 1, so the pointer now resolves to text that carries the rule rather than to the pre-existing heading alone. | Re-deriving the bullet from scratch (explicitly forbidden by this ticket's own decision row — the wording must stay lifted from the canonical Hermes skill text at `.hermes/skills/productivity/nx-workflow/SKILL.md:122`, commit `040d6b6`, which is what the preserved text is); weakening AC3 to not require `AGENTS.md` (would leave the canonical section — the one `opencode.json` loads and the one the 36 clauses point at — without the rule, which is the exact failure this ticket was cut to fix); treating the applied edit as verified without re-running the bars (would make the gate's green a claim rather than an observation). |
 
 ## Acceptance criteria
 
@@ -139,8 +140,11 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 
 ## Verification
 
-Run by `architect` (implementer) on 2026-10-13. AC1, AC2, AC5, AC6 pass. AC3 and AC4b are
-BLOCKED — see the blocker note at the end.
+Run by `architect` (implementer) on 2026-10-13. AC1, AC2, AC5, AC6 pass. AC3 and AC4b were
+blocked at hand-off; both re-verified green on 2026-10-13 by the closing lane after the
+user applied the `AGENTS.md` bullet — evidence below. The Blocker / Unblock action /
+Tree state sections further down record the hand-off state as it stood and are superseded
+by the final decision-log row, not rewritten.
 
 **AC1 — full coverage.**
 
@@ -165,11 +169,14 @@ $ for f in .opencode/agents/*.md; do rg -A 5 'rule:draft-ticket-preflight' "$f" 
 Exactly one unique hash, count 36, and it is not `d41d8cd98f00b204e9800998ecf8427e`
 (the md5 of empty input, confirmed by `printf '' | md5sum`). PASS.
 
-**AC3 — AGENTS.md canonical rule.** BLOCKED, not run: the AGENTS.md edit is refused by
-the harness guard on agent-instruction files. `rg -ni 'maximum 10 passes|closed
-permanently' AGENTS.md` exits 1 with no output today. The bullet text was composed and
-is recorded in the decision log below so the next lane can land it verbatim. No commit
-was made against a failing AC.
+**AC3 — AGENTS.md canonical rule.**
+
+```
+$ rg -ni 'maximum 10 passes|closed permanently' AGENTS.md
+141:- **Draft-ticket pre-flight (user directive 2026-10-11, standing):** before any draft ticket is picked up (promoted, dispatched, or implementation started), the promotion review-loop runs FIRST as pre-flight checks — the two read-only lanes, every AC pass bar executed, fix → re-review until ACCEPT, **maximum 10 passes**. If all 10 passes reject, the ticket is **closed permanently** with the rejection reasoning recorded in its decision log and the index mirrored. No dev lane is dispatched against a draft ticket that has not cleared this loop, and a draft ticket whose ACs are not mechanically checkable is not dispatched at all until they are. The full procedure lives in the Hermes skill tree (`.hermes/skills/productivity/nx-workflow/references/ticket-promotion-review.md`); the 36 `.opencode/agents/*.md` briefs carry the short clause marked `rule:draft-ticket-preflight` pointing here (ticket `TKT-258`).
+```
+
+Exit 0; both phrases print on the line-141 Ticket-first workflow bullet. PASS.
 
 **AC4 — pointer to canonical text.**
 
@@ -180,10 +187,10 @@ $ rg -n 'Ticket-first workflow' AGENTS.md
 129:## Ticket-first workflow (all agents must follow)
 ```
 
-AC4a passes (the pointer bullet inside the pre-flight block names the canonical
-section). AC4b exits 0 but only via the pre-existing section heading — it does not yet
-prove the AGENTS.md bullet carries the rule, which is AC3's bar. Partial: blocked on
-AC3.
+AC4a and AC4b both pass: the pointer bullet inside the pre-flight block names the
+canonical section (`rg -c` prints 1), and `AGENTS.md` carries the `## Ticket-first
+workflow` section whose line-141 bullet now carries the rule — so the pointer resolves
+to text that exists and carries the rule, cross-checked by AC3. PASS.
 
 **AC5 — formatting clean.**
 
