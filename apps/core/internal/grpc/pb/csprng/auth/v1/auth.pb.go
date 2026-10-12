@@ -540,8 +540,19 @@ type FetchWrappedKeysResponse struct {
 	WrappedOwnDataKey      []byte `protobuf:"bytes,9,opt,name=wrapped_own_data_key,json=wrappedOwnDataKey,proto3" json:"wrapped_own_data_key,omitempty"`
 	WrappedOwnDataKeyNonce []byte `protobuf:"bytes,10,opt,name=wrapped_own_data_key_nonce,json=wrappedOwnDataKeyNonce,proto3" json:"wrapped_own_data_key_nonce,omitempty"`
 	OwnDataKekSalt         []byte `protobuf:"bytes,11,opt,name=own_data_kek_salt,json=ownDataKekSalt,proto3" json:"own_data_kek_salt,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// KEK_identity wrap, positions 12-13 (TKT-125r): the identity row's
+	// `KEK_identity` wrapped under `rootKEK` (ADR-026 registry row 5) with
+	// its first-class 12-byte nonce, opaque bytes exactly as stored. Served
+	// on BOTH legs from the same `users` row, and deliberately OUTSIDE the
+	// completeness gate — NULL is the initial state of every row sealed
+	// before this field existed, so these positions may be empty while 1-5
+	// are served rather than collapsing the caller onto the generic miss
+	// (the 9-11 precedent, restated for the identity leg). An empty value
+	// is the legal pre-seal state, never a fabricated blob.
+	WrappedKekIdentity      []byte `protobuf:"bytes,12,opt,name=wrapped_kek_identity,json=wrappedKekIdentity,proto3" json:"wrapped_kek_identity,omitempty"`
+	WrappedKekIdentityNonce []byte `protobuf:"bytes,13,opt,name=wrapped_kek_identity_nonce,json=wrappedKekIdentityNonce,proto3" json:"wrapped_kek_identity_nonce,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *FetchWrappedKeysResponse) Reset() {
@@ -651,6 +662,20 @@ func (x *FetchWrappedKeysResponse) GetOwnDataKekSalt() []byte {
 	return nil
 }
 
+func (x *FetchWrappedKeysResponse) GetWrappedKekIdentity() []byte {
+	if x != nil {
+		return x.WrappedKekIdentity
+	}
+	return nil
+}
+
+func (x *FetchWrappedKeysResponse) GetWrappedKekIdentityNonce() []byte {
+	if x != nil {
+		return x.WrappedKekIdentityNonce
+	}
+	return nil
+}
+
 type StoreWrappedKeysRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Identity-row id (`users.id`, UUID string) inside the credential-bound
@@ -667,8 +692,24 @@ type StoreWrappedKeysRequest struct {
 	WrappedRootKek      []byte `protobuf:"bytes,4,opt,name=wrapped_root_kek,json=wrappedRootKek,proto3" json:"wrapped_root_kek,omitempty"`
 	WrappedRootKekNonce []byte `protobuf:"bytes,5,opt,name=wrapped_root_kek_nonce,json=wrappedRootKekNonce,proto3" json:"wrapped_root_kek_nonce,omitempty"`
 	RootKekWrapSalt     []byte `protobuf:"bytes,6,opt,name=root_kek_wrap_salt,json=rootKekWrapSalt,proto3" json:"root_kek_wrap_salt,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// KEK_identity wrap, positions 7-8 (TKT-125r): the `KEK_identity`
+	// wrapped under `rootKEK` (ADR-026 registry row 5) with its first-class
+	// nonce, opaque bytes exactly as sealed by the client ceremony.
+	//
+	// OPTIONAL on this leg (2026-10-12 store ruling): an ABSENT position
+	// means "do not write this column" — the store applies a COALESCE
+	// against the stored value, so an absent position can never clobber a
+	// sealed one. The reason is append-only contract evolution: a client
+	// built before this field existed posts only positions 1-5, and the
+	// empty-position INVALID_ARGUMENT denial stays scoped to those five —
+	// a required identity position would refuse every pre-ticket client's
+	// birth write outright. The converse (always overwrite) would NULL a
+	// sealed identity wrap whenever an old client re-stored 1-5, which is
+	// the clobber the denial exists to prevent.
+	WrappedKekIdentity      []byte `protobuf:"bytes,7,opt,name=wrapped_kek_identity,json=wrappedKekIdentity,proto3" json:"wrapped_kek_identity,omitempty"`
+	WrappedKekIdentityNonce []byte `protobuf:"bytes,8,opt,name=wrapped_kek_identity_nonce,json=wrappedKekIdentityNonce,proto3" json:"wrapped_kek_identity_nonce,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *StoreWrappedKeysRequest) Reset() {
@@ -739,6 +780,20 @@ func (x *StoreWrappedKeysRequest) GetWrappedRootKekNonce() []byte {
 func (x *StoreWrappedKeysRequest) GetRootKekWrapSalt() []byte {
 	if x != nil {
 		return x.RootKekWrapSalt
+	}
+	return nil
+}
+
+func (x *StoreWrappedKeysRequest) GetWrappedKekIdentity() []byte {
+	if x != nil {
+		return x.WrappedKekIdentity
+	}
+	return nil
+}
+
+func (x *StoreWrappedKeysRequest) GetWrappedKekIdentityNonce() []byte {
+	if x != nil {
+		return x.WrappedKekIdentityNonce
 	}
 	return nil
 }
@@ -910,7 +965,7 @@ const file_csprng_auth_v1_auth_proto_rawDesc = "" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12$\n" +
 	"\vprovider_id\x18\x02 \x01(\tH\x00R\n" +
 	"providerId\x88\x01\x01B\x0e\n" +
-	"\f_provider_id\"\x83\x04\n" +
+	"\f_provider_id\"\xf2\x04\n" +
 	"\x18FetchWrappedKeysResponse\x12\x1f\n" +
 	"\vwrapped_crk\x18\x01 \x01(\fR\n" +
 	"wrappedCrk\x12*\n" +
@@ -924,7 +979,9 @@ const file_csprng_auth_v1_auth_proto_rawDesc = "" +
 	"\x14wrapped_own_data_key\x18\t \x01(\fR\x11wrappedOwnDataKey\x12:\n" +
 	"\x1awrapped_own_data_key_nonce\x18\n" +
 	" \x01(\fR\x16wrappedOwnDataKeyNonce\x12)\n" +
-	"\x11own_data_kek_salt\x18\v \x01(\fR\x0eownDataKekSalt\"\x8b\x02\n" +
+	"\x11own_data_kek_salt\x18\v \x01(\fR\x0eownDataKekSalt\x120\n" +
+	"\x14wrapped_kek_identity\x18\f \x01(\fR\x12wrappedKekIdentity\x12;\n" +
+	"\x1awrapped_kek_identity_nonce\x18\r \x01(\fR\x17wrappedKekIdentityNonce\"\xfa\x02\n" +
 	"\x17StoreWrappedKeysRequest\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x1f\n" +
 	"\vwrapped_crk\x18\x02 \x01(\fR\n" +
@@ -932,7 +989,9 @@ const file_csprng_auth_v1_auth_proto_rawDesc = "" +
 	"\x11wrapped_crk_nonce\x18\x03 \x01(\fR\x0fwrappedCrkNonce\x12(\n" +
 	"\x10wrapped_root_kek\x18\x04 \x01(\fR\x0ewrappedRootKek\x123\n" +
 	"\x16wrapped_root_kek_nonce\x18\x05 \x01(\fR\x13wrappedRootKekNonce\x12+\n" +
-	"\x12root_kek_wrap_salt\x18\x06 \x01(\fR\x0frootKekWrapSalt\"2\n" +
+	"\x12root_kek_wrap_salt\x18\x06 \x01(\fR\x0frootKekWrapSalt\x120\n" +
+	"\x14wrapped_kek_identity\x18\a \x01(\fR\x12wrappedKekIdentity\x12;\n" +
+	"\x1awrapped_kek_identity_nonce\x18\b \x01(\fR\x17wrappedKekIdentityNonce\"2\n" +
 	"\x18StoreWrappedKeysResponse\x12\x16\n" +
 	"\x06stored\x18\x01 \x01(\bR\x06stored\"\x1b\n" +
 	"\x19ReadCallerIdentityRequest\"5\n" +

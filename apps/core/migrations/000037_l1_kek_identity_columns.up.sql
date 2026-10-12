@@ -1,0 +1,110 @@
+-- 000037_l1_kek_identity_columns — TKT-125r: the `KEK_identity` wrap's
+-- storage substrate (ADR-026 registry row 5, purpose `identity-crk-wrap`,
+-- wrapping key `rootKEK`), the residual §9 item 1 (:376) defers to "the
+-- same additive TenantUser migration" — this file is that migration.
+--
+-- WHY (naming the ADR-026 section per migration-policy §1): row 5 already
+-- pins every value this column carries — AES-256-GCM, wrapping key
+-- `rootKEK`, purpose `identity-crk-wrap`, the wrap_kid grammar
+-- `tenant/{tid}/kek/identity/v1` — so landing the column DISCHARGES a
+-- deferral rather than changing a pin, and no ADR amendment is required
+-- (TKT-125r decision log, 2026-10-12). The login ceremony already
+-- produces the blob (`wrapKekIdentity` + `buildIdentityWrapAad`), and the
+-- unwrap half is landed (TKT-125e/TKT-125i); the gap was that the blob
+-- existed nowhere below the browser. This slice stores and serves it,
+-- never deriving or unwrapping (ADR-001 non-unwrap rule, ADR-026 §3). No
+-- byte is written by this migration and no column gains a population path
+-- here: this is storage substrate only, and the client ceremony owns the
+-- writer.
+--
+-- GENERATION (migration-policy §1 Go-first chain, stage 4): the two
+-- statements below are transcribed VERBATIM from Bun's own schema-diff
+-- engine — migrate.NewAutoMigrator(...).CreateSQLMigrations (bun v1.2.18,
+-- migrate/auto.go:239) — run per model with models.TenantUser as the
+-- target state against its reviewed chain-state table on the pgtest venue
+-- (postgres://…@localhost:15432/csprngtest), 2026-10-12. Nothing is
+-- hand-written: Bun emitted these exact strings, and the model fields are
+-- the Go-first source of truth this repo binds
+-- (apps/core/internal/models/tenant_identity.go TenantUser, fields
+-- WrappedKekIdentity + WrappedKekIdentityNonce).
+--
+-- Two runner-only scaffolds, both deleted after the run and neither
+-- staged (disclosed so the next reader can reproduce byte-identical
+-- output — the identical shape 000033 records): (1) the chain state lived
+-- in a throwaway schema (`t125r_users`, holding the `.users` statements of
+-- 000025 + 000031 + 000033), because Bun's model-side inspector filters
+-- models by t.Schema == SchemaName while untagged models carry the
+-- dialect default — pairing against the shared `tenant_template` name is
+-- mechanically impossible, so the runner re-rooted a pgdialect wrapper at
+-- the throwaway schema name (a `DefaultSchema()` override, not a Bun
+-- option); (2) the emitted statements are qualified `t125r_users."users"`
+-- in Bun's raw output — the ONLY transcription edit is the
+-- schema-qualifier remap to `tenant_template`, matching the executable
+-- template form (000020 header precedent: bare `tenant_template`,
+-- three-part names rejected by Postgres).
+--
+-- SHAPE NOTES (the pins this implements, per column):
+--   - users.wrapped_kek_identity BYTEA NULL — the `KEK_identity` blob
+--     wrapped under `rootKEK` with the `identity-crk-wrap` purpose
+--     (ADR-026 registry row 5). NULL = "enrolled, identity wrap not yet
+--     sealed".
+--   - users.wrapped_kek_identity_nonce BYTEA NULL — 12 B fresh CSPRNG per
+--     wrap, non-secret (ADR-026 §6:115-122). The COLUMN is normative
+--     (ADR-026 :122/:281): a nonce copy inside the envelope is a derived
+--     cache where "on conflict the column wins and a mismatch aborts".
+--
+-- NULLABILITY IS LOAD-BEARING AND GATED: no statement below carries NOT
+-- NULL — the identical argument the WrappedCRK column-shape comment
+-- records (apps/core/internal/models/tenant_identity.go:64-73) and 000033
+-- restates verbatim: NOT NULL would force a dummy wrap value (a lie) or
+-- couple the auth ceremony to the key ceremony. This is stronger here
+-- than for any earlier column: NULL is the INITIAL STATE OF EVERY
+-- EXISTING USER, so the absent leg is the steady state until each user
+-- re-births, not an edge case. That is exactly why the transport serves
+-- positions 12-13 OUTSIDE Core's completeness gate (the 9-11 precedent
+-- at auth_grpc.go:525-526) and why the store leg treats an absent
+-- position as "do not write this column" via COALESCE — a required
+-- position or a gated fetch would break every pre-ticket user.
+-- TestTenantModelsParityWithTenantTemplate compares nullability, so a
+-- NOT NULL slip fails the gate.
+--
+-- NO DEFAULT on any column, deliberately: ADR-026 S7 :353 names the
+-- fabricated `default:'[]'` on providers.pubkey/wrapped_privkey as the
+-- shape NOT to copy for a wrap that has not happened.
+--
+-- NO RLS POLICY, correctly: both tables are schema-per-tenant and the
+-- SCHEMA is the isolation boundary — ADR-004 §"Schema-Per-Tenant
+-- Isolation (Postgres)": "no tenant_id column, no RLS policies needed",
+-- with ADR-026:100 recording the same for this table set.
+-- internal/db/rls.go is untouched. A policy here would be unenforced
+-- theatre and a second, false isolation story.
+--
+-- IDEMPOTENCY: ADD COLUMN is not idempotent by itself and this chain's
+-- migrations run in order inside a transaction, so re-running the chain
+-- is not a scenario (the 000030 EXCLUDE and 000033 precedents are the
+-- same shape). The established 000002/000003/000009 `IF EXISTS` pattern
+-- is not applicable to a column add and is not used here — silently
+-- skipping a missing column is worse than failing loudly on a
+-- partially-applied chain.
+--
+-- Naming note: the template schema is addressed as bare `tenant_template`
+-- (the executable form per the 000020 header; three-part names are
+-- rejected by Postgres).
+--
+-- Column naming is snake_case (`wrapped_kek_identity`,
+-- `wrapped_kek_identity_nonce`), NOT the camelCase the TKT-125f rootKEK
+-- trio carries (`wrapped_rootKEK`, `rootKEK_wrap_salt`). That is a Bun
+-- engine artifact, not a hand choice: Bun renders the Go field name
+-- verbatim, and `WrappedKekIdentity` folds to snake_case while
+-- `WrappedRootKEK` folds to `wrapped_rootKEK` with its internal
+-- capitals preserved. Either way every identifier below is
+-- double-quoted, so the case is preserved exactly as the model spells it
+-- and an unquoted reference cannot fold and miss.
+
+---------------------------------------------------------------------
+-- 1. users — ADR-026 registry row 5 wrap (purpose `identity-crk-wrap`)
+--    (Bun's own per-table statement order, transcribed verbatim)
+---------------------------------------------------------------------
+
+ALTER TABLE tenant_template.users ADD COLUMN "wrapped_kek_identity_nonce" bytea;
+ALTER TABLE tenant_template.users ADD COLUMN "wrapped_kek_identity" bytea;

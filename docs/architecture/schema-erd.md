@@ -425,6 +425,8 @@ erDiagram
         BYTEA wrapped_rootKEK "NULL=enrolled-unwrapped"
         BYTEA wrapped_rootKEK_nonce
         BYTEA rootKEK_wrap_salt
+        BYTEA wrapped_kek_identity "NULL=enrolled-unwrapped (TKT-125r)"
+        BYTEA wrapped_kek_identity_nonce
     }
     tenant_ident {
         TEXT sub PK "per-tenant fresh"

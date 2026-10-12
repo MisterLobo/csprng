@@ -227,6 +227,7 @@ func TestTenantModelsParityWithTenantTemplate(t *testing.T) {
 		"000033_l1_key_fetch_columns.up.sql",
 		"000034_search_audit_log_graph_fallback.up.sql",
 		"000035_bootstrap_subject_link.up.sql",
+		"000037_l1_kek_identity_columns.up.sql",
 	} {
 		contents, err := os.ReadFile(filepath.Join(migrationsDir, name))
 		if err != nil {
@@ -272,8 +273,78 @@ func TestTenantModelsParityWithTenantTemplate(t *testing.T) {
 	if !strings.Contains(down, "DROP TABLE IF EXISTS tenant_template.provider_schedules") {
 		t.Error("000021 down missing provider_schedules rollback")
 	}
+
+	// The 000037 identity-wrap pair needs the same explicit up/down
+	// coverage the 000021 block above provides, for the reason AC1
+	// records: the pair's DROP COLUMN statements CANNOT enter the
+	// cumulative allowlist fed to sqlCatalog.Apply — ddlparity's
+	// catalog (apps/core/internal/testutil/ddlparity/catalog.go:168-241)
+	// has no DROP COLUMN case and its default branch returns
+	// `unsupported ALTER TABLE operation`. The down migration is
+	// therefore invisible to the model≡SQL diff, so without this block
+	// 000037's rollback direction would be asserted nowhere.
+	up037Bytes, err := os.ReadFile(filepath.Join(migrationsDir, "000037_l1_kek_identity_columns.up.sql"))
+	if err != nil {
+		t.Fatalf("read 000037 up: %v", err)
+	}
+	down037Bytes, err := os.ReadFile(filepath.Join(migrationsDir, "000037_l1_kek_identity_columns.down.sql"))
+	if err != nil {
+		t.Fatalf("read 000037 down: %v", err)
+	}
+	up037 := normalizeSQLWhitespace(string(up037Bytes))
+	down037 := normalizeSQLWhitespace(string(down037Bytes))
+	if !strings.Contains(up037, "WHY") || !strings.Contains(down037, "WHY") {
+		t.Fatal("000037 up/down must both carry WHY comments")
+	}
+	if !strings.Contains(up037, "GENERATION") {
+		t.Error("000037 up must record the engine path in its GENERATION header (migration-policy §1 stage 4)")
+	}
+	// The two columns the models add, in the engine's own up order, and
+	// the exact reverse in the down — pinned as statements so a
+	// hand-written or reordered file fails here.
+	for _, column := range []string{"wrapped_kek_identity_nonce", "wrapped_kek_identity"} {
+		upWant := `ALTER TABLE tenant_template.users ADD COLUMN "` + column + `" bytea;`
+		if !strings.Contains(up037, upWant) {
+			t.Errorf("000037 up missing generated column %q", upWant)
+		}
+		downWant := `ALTER TABLE tenant_template.users DROP COLUMN "` + column + `";`
+		if !strings.Contains(down037, downWant) {
+			t.Errorf("000037 down missing reverse statement %q", downWant)
+		}
+	}
+	// NULLABLE, NO DEFAULT — the 000033 nullability ruling, restated for
+	// the identity leg. A `NOT NULL` or a default on either column would
+	// force a dummy wrap value for every row sealed before this ticket.
+	//
+	// Comment lines are stripped first: the header legitimately names
+	// both words while explaining why they are absent, so the check
+	// applies to the STATEMENTS, exactly what ddlparity parses.
+	up037Statements := stripLineComments(up037)
+	if strings.Contains(up037Statements, "NOT NULL") {
+		t.Error("000037 up must not carry NOT NULL on the identity-wrap columns")
+	}
+	if strings.Contains(up037Statements, "DEFAULT") {
+		t.Error("000037 up must not carry a DEFAULT on the identity-wrap columns")
+	}
 }
 
 func normalizeSQLWhitespace(value string) string {
 	return strings.Join(strings.Fields(value), " ")
+}
+
+// stripLineComments drops `--` comment lines so a textual assertion can
+// apply to STATEMENTS rather than to the header prose that names the same
+// words. Newline structure is preserved (a comment line becomes empty),
+// so the result is still whitespace-normalizable and still greppable for
+// statement text.
+func stripLineComments(value string) string {
+	var out []string
+	for _, line := range strings.Split(value, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "--") {
+			out = append(out, "")
+			continue
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n")
 }

@@ -524,21 +524,29 @@ func (a *AuthGRPCServer) FetchWrappedKeys(ctx context.Context, req *authv1.Fetch
 	}
 	// Positions 9-11 are served OUTSIDE the gate above: empty own-data
 	// positions mean "enrolled, not yet wrapped", not "no bundle".
+	// Positions 12-13 (TKT-125r, the ADR-026 registry-row-5 identity
+	// wrap) carry the identical ruling: NULL is the initial state of
+	// every row sealed before this ticket, so gating them with 1-5
+	// would turn every pre-ticket user's fetch into the generic miss —
+	// precisely the collapse the 9-11 precedent prevents. They are
+	// copied verbatim and served as empty, never as a miss.
 	authLogInfo("auth grpc fetch: served",
 		zap.String("sub", claims.Subject),
 		zap.String("fingerprint", authz.TokenFingerprint(raw)))
 	return &authv1.FetchWrappedKeysResponse{
-		WrappedCrk:             ub.Crk,
-		WrappedCrkNonce:        ub.CrkNonce,
-		WrappedRootKek:         ub.RootKek,
-		WrappedRootKekNonce:    ub.RootKekNonce,
-		RootKekWrapSalt:        ub.RootKekSalt,
-		WrappedPrivkey:         pb.Priv,
-		WrappedPrivkeyNonce:    pb.PrivNonce,
-		KekSalt:                pb.Salt,
-		WrappedOwnDataKey:      ub.OwnDataKey,
-		WrappedOwnDataKeyNonce: ub.OwnDataKeyNonce,
-		OwnDataKekSalt:         ub.OwnDataKEKSalt,
+		WrappedCrk:              ub.Crk,
+		WrappedCrkNonce:         ub.CrkNonce,
+		WrappedRootKek:          ub.RootKek,
+		WrappedRootKekNonce:     ub.RootKekNonce,
+		RootKekWrapSalt:         ub.RootKekSalt,
+		WrappedPrivkey:          pb.Priv,
+		WrappedPrivkeyNonce:     pb.PrivNonce,
+		KekSalt:                 pb.Salt,
+		WrappedOwnDataKey:       ub.OwnDataKey,
+		WrappedOwnDataKeyNonce:  ub.OwnDataKeyNonce,
+		OwnDataKekSalt:          ub.OwnDataKEKSalt,
+		WrappedKekIdentity:      ub.KekIdentity,
+		WrappedKekIdentityNonce: ub.KekIdentityNonce,
 	}, nil
 }
 
@@ -717,11 +725,21 @@ func (a *AuthGRPCServer) StoreWrappedKeys(ctx context.Context, req *authv1.Store
 		RootKek:      append([]byte(nil), req.GetWrappedRootKek()...),
 		RootKekNonce: append([]byte(nil), req.GetWrappedRootKekNonce()...),
 		RootKekSalt:  append([]byte(nil), req.GetRootKekWrapSalt()...),
+		// Positions 6-7 (TKT-125r) are OPTIONAL on this leg: an
+		// absent position stays nil and the writer's COALESCE keeps
+		// the stored value, so a pre-ticket client's 1-5-only store
+		// never clobbers a sealed identity wrap. They are deliberately
+		// NOT part of the empty-position denial below.
+		KekIdentity:      append([]byte(nil), req.GetWrappedKekIdentity()...),
+		KekIdentityNonce: append([]byte(nil), req.GetWrappedKekIdentityNonce()...),
 	}
 	if len(bundle.Crk) == 0 || len(bundle.CrkNonce) == 0 || len(bundle.RootKek) == 0 ||
 		len(bundle.RootKekNonce) == 0 || len(bundle.RootKekSalt) == 0 {
 		// An empty position is a shape failure, not a verdict — and a
 		// store must never clobber a sealed position with an empty one.
+		// Scoped to positions 1-5 only (TKT-125r): positions 6-7 are
+		// optional, so including them here would refuse every
+		// pre-ticket client's birth write.
 		return nil, status.Error(codes.InvalidArgument, "invalid request")
 	}
 	tdb, err := a.TenantDBOpener(res.SchemaName)

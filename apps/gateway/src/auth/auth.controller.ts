@@ -292,6 +292,18 @@ export class AuthController {
             wrappedRootkek: parsed.input.wrappedRootkek,
             wrappedRootkekNonce: parsed.input.wrappedRootkekNonce,
             rootkekWrapSalt: parsed.input.rootkekWrapSalt,
+            // TKT-125r positions 7-8: spread only when the body carried
+            // them. A pre-ticket client's five-position store leaves
+            // both undefined, and the backend seam then OMITS them from
+            // the Core request so COALESCE keeps the sealed values.
+            ...(parsed.input.wrappedKekIdentity
+              ? { wrappedKekIdentity: parsed.input.wrappedKekIdentity }
+              : {}),
+            ...(parsed.input.wrappedKekIdentityNonce
+              ? {
+                  wrappedKekIdentityNonce: parsed.input.wrappedKekIdentityNonce,
+                }
+              : {}),
           },
         },
         ctx,

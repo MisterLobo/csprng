@@ -14,6 +14,7 @@ import {
   type ExchangeAssertionResponse,
   type FetchWrappedKeysResponse,
   type RevokeTokenResponse,
+  type StoreWrappedKeysRequest,
 } from '../proto/csprng/auth/v1/auth';
 import {
   OPAQUE_AUTH_SERVICE_NAME,
@@ -198,8 +199,16 @@ export interface CoreAuthBackend {
  * response legitimately carries them empty (the consumer never reads
  * `providers` and never receives provider-position bytes). Only positions
  * 1-5 are unconditional — Core's gate guarantees them on every served
- * leg — and their absence is the fail-closed case. Same opaque discipline:
- * never unwrapped, never logged, base64 only at the HTTP edge.
+ * leg — and their absence is the fail-closed case.
+ *
+ * TKT-125r: positions 12-13 (`wrappedKekIdentity`,
+ * `wrappedKekIdentityNonce`) are the identity row's ADR-026 registry-row-5
+ * `KEK_identity` wrap, TRANSPORTED on both legs and served OUTSIDE Core's
+ * completeness gate — an empty value legitimately means "enrolled,
+ * identity wrap not yet sealed" (which is the initial state of EVERY row
+ * sealed before this field existed), so these two are OPTIONAL here for
+ * the identical reason as 9-11. Same opaque discipline: never unwrapped,
+ * never logged, base64 only at the HTTP edge.
  */
 export interface WrappedKeysBlobs {
   wrappedCrk: Buffer;
@@ -213,6 +222,8 @@ export interface WrappedKeysBlobs {
   wrappedOwnDataKey?: Buffer;
   wrappedOwnDataKeyNonce?: Buffer;
   ownDataKekSalt?: Buffer;
+  wrappedKekIdentity?: Buffer;
+  wrappedKekIdentityNonce?: Buffer;
 }
 
 /**
@@ -223,6 +234,15 @@ export interface WrappedKeysBlobs {
  * (no column target — out of scope). Every field is ciphertext or
  * non-secret salt/nonce bytes; the Gateway treats all five as opaque
  * (never unwrapped, never logged, base64 only at the HTTP edge).
+ *
+ * TKT-125r: positions 7-8 (`wrappedKekIdentity`,
+ * `wrappedKekIdentityNonce`) are the identity row's ADR-026 row-5
+ * `KEK_identity` wrap, sent on the SAME store call and OPTIONAL at this
+ * seam — a client built before TKT-125r posts only the five above, and
+ * Core's COALESCE writer treats an absent identity position as
+ * "do not write this column", so an old client's store never clobbers a
+ * sealed identity wrap. Never fabricated: an absent position is simply
+ * omitted from the request, never sent as an empty byte string.
  */
 export interface StoreWrappedKeysBlobs {
   wrappedCrk: Buffer;
@@ -230,6 +250,8 @@ export interface StoreWrappedKeysBlobs {
   wrappedRootkek: Buffer;
   wrappedRootkekNonce: Buffer;
   rootkekWrapSalt: Buffer;
+  wrappedKekIdentity?: Buffer;
+  wrappedKekIdentityNonce?: Buffer;
 }
 
 /** Core `ExchangeAssertion` result, forwarded to the client unchanged. */
@@ -590,6 +612,11 @@ export class CoreAuthGrpcBackend
           'wrappedOwnDataKeyNonce',
         ),
         ownDataKekSalt: optionalBytesField(response, 'ownDataKekSalt'),
+        wrappedKekIdentity: optionalBytesField(response, 'wrappedKekIdentity'),
+        wrappedKekIdentityNonce: optionalBytesField(
+          response,
+          'wrappedKekIdentityNonce',
+        ),
       };
     } catch (err) {
       if (err instanceof BackendError) {
@@ -625,7 +652,38 @@ export class CoreAuthGrpcBackend
                 input.blobs.wrappedRootkekNonce,
               ),
               rootKekWrapSalt: toProtoBytes(input.blobs.rootkekWrapSalt),
-            },
+              // TKT-125r positions 7-8: OMITTED when absent, never sent
+              // as an empty byte string. The store ruling makes these
+              // optional, and omission is what Core's COALESCE reads as
+              // "do not write this column" — a pre-ticket client's
+              // five-position store therefore cannot clobber a sealed
+              // identity wrap. Sending a zero-length Uint8Array instead
+              // would NOT be equivalent: proto3 `bytes` serializes an
+              // explicitly-set empty field on the wire, and Core would
+              // bind an empty (non-NULL) bytea, so COALESCE would keep
+              // the empty value and clobber.
+              //
+              // The assertion is required because ts-proto renders a
+              // non-`optional` proto3 bytes field as a REQUIRED
+              // `Uint8Array` on the request type even though grpc-js
+              // omits an undefined value from the wire exactly like an
+              // absent field. The conditional spread is what makes the
+              // value actually absent at runtime.
+              ...(input.blobs.wrappedKekIdentity
+                ? {
+                    wrappedKekIdentity: toProtoBytes(
+                      input.blobs.wrappedKekIdentity,
+                    ),
+                  }
+                : {}),
+              ...(input.blobs.wrappedKekIdentityNonce
+                ? {
+                    wrappedKekIdentityNonce: toProtoBytes(
+                      input.blobs.wrappedKekIdentityNonce,
+                    ),
+                  }
+                : {}),
+            } as StoreWrappedKeysRequest,
             metadataFor(ctx),
           )
           .pipe(timeout({ each: ctx.deadlineMs })),
@@ -715,13 +773,17 @@ function requiredBytesField(
 }
 
 /**
- * Read one OPTIONAL `bytes` position. Positions 6-8 (provider leg only)
- * and 9-11 (both legs, outside the gate) legitimately arrive EMPTY: a
- * consumer-leg response carries no provider positions, and an
- * enrolled-but-not-yet-wrapped identity row carries no own-data key. An
- * empty value maps to `undefined` — absent, NOT an error, and never a
- * fabricated blob. A malformed value (present but not bytes) is the same
- * seam violation as a missing mandatory position and fails closed.
+ * Read one OPTIONAL `bytes` position. Positions 6-8 (provider leg only),
+ * 9-11 (own-data bundle, both legs, outside the gate) and 12-13
+ * (TKT-125r identity wrap, both legs, outside the gate) legitimately
+ * arrive EMPTY: a consumer-leg response carries no provider positions,
+ * and an enrolled-but-not-yet-wrapped identity row carries neither an
+ * own-data key nor an identity wrap — with 12-13 that empty state being
+ * the initial state of every row sealed before the field existed, not an
+ * edge case. An empty value maps to `undefined` — absent, NOT an error,
+ * and never a fabricated blob. A malformed value (present but not bytes)
+ * is the same seam violation as a missing mandatory position and fails
+ * closed.
  */
 function optionalBytesField(
   response: FetchWrappedKeysResponse,
@@ -731,7 +793,9 @@ function optionalBytesField(
     | 'kekSalt'
     | 'wrappedOwnDataKey'
     | 'wrappedOwnDataKeyNonce'
-    | 'ownDataKekSalt',
+    | 'ownDataKekSalt'
+    | 'wrappedKekIdentity'
+    | 'wrappedKekIdentityNonce',
 ): Buffer | undefined {
   const value = response[field];
   if (value === undefined || value === null) {

@@ -266,6 +266,17 @@ message FetchWrappedKeysResponse {
   bytes wrapped_own_data_key = 9;
   bytes wrapped_own_data_key_nonce = 10;
   bytes own_data_kek_salt = 11;
+  // KEK_identity wrap, positions 12-13 (TKT-125r): the identity row's
+  // `KEK_identity` wrapped under `rootKEK` (ADR-026 registry row 5) with
+  // its first-class 12-byte nonce, opaque bytes exactly as stored. Served
+  // on BOTH legs from the same `users` row, and deliberately OUTSIDE the
+  // completeness gate — NULL is the initial state of every row sealed
+  // before this field existed, so these positions may be empty while 1-5
+  // are served rather than collapsing the caller onto the generic miss
+  // (the 9-11 precedent, restated for the identity leg). An empty value
+  // is the legal pre-seal state, never a fabricated blob.
+  bytes wrapped_kek_identity = 12;
+  bytes wrapped_kek_identity_nonce = 13;
 }
 
 // ---------------------------------------------------------------------------
@@ -299,6 +310,22 @@ message StoreWrappedKeysRequest {
   bytes wrapped_root_kek = 4;
   bytes wrapped_root_kek_nonce = 5;
   bytes root_kek_wrap_salt = 6;
+  // KEK_identity wrap, positions 7-8 (TKT-125r): the `KEK_identity`
+  // wrapped under `rootKEK` (ADR-026 registry row 5) with its first-class
+  // nonce, opaque bytes exactly as sealed by the client ceremony.
+  //
+  // OPTIONAL on this leg (2026-10-12 store ruling): an ABSENT position
+  // means "do not write this column" — the store applies a COALESCE
+  // against the stored value, so an absent position can never clobber a
+  // sealed one. The reason is append-only contract evolution: a client
+  // built before this field existed posts only positions 1-5, and the
+  // empty-position INVALID_ARGUMENT denial stays scoped to those five —
+  // a required identity position would refuse every pre-ticket client's
+  // birth write outright. The converse (always overwrite) would NULL a
+  // sealed identity wrap whenever an old client re-stored 1-5, which is
+  // the clobber the denial exists to prevent.
+  bytes wrapped_kek_identity = 7;
+  bytes wrapped_kek_identity_nonce = 8;
 }
 
 message StoreWrappedKeysResponse {

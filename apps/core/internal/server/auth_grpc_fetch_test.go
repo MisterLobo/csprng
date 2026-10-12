@@ -230,17 +230,21 @@ func openFetchAdmin(t *testing.T) (*bun.DB, context.Context) {
 // fetchSeedBundles returns the eleven fixture positions: distinct,
 // non-trivial bytes per position so a swapped-position bug fails loudly.
 // Positions 9-11 (own-data triple) ride the identity-row bundle so both
-// legs prove they are served from the same users row (TKT-125o).
+// legs prove they are served from the same users row (TKT-125o), and
+// positions 12-13 (TKT-125r KEK_identity wrap pair) ride it for the
+// identical reason.
 func fetchSeedBundles() (models.UserFetchBundle, models.ProviderFetchBundle) {
 	return models.UserFetchBundle{
-		Crk:             []byte("fixture-id-blob-01"),
-		CrkNonce:        []byte("fixture-id-nonce-02"),
-		RootKek:         []byte("fixture-root-blob-03"),
-		RootKekNonce:    []byte("fixture-root-nonce-04"),
-		RootKekSalt:     []byte("fixture-root-salt-05"),
-		OwnDataKey:      []byte("fixture-own-blob-09"),
-		OwnDataKeyNonce: []byte("fixture-own-nonce-10"),
-		OwnDataKEKSalt:  []byte("fixture-own-salt-11"),
+		Crk:              []byte("fixture-id-blob-01"),
+		CrkNonce:         []byte("fixture-id-nonce-02"),
+		RootKek:          []byte("fixture-root-blob-03"),
+		RootKekNonce:     []byte("fixture-root-nonce-04"),
+		RootKekSalt:      []byte("fixture-root-salt-05"),
+		OwnDataKey:       []byte("fixture-own-blob-09"),
+		OwnDataKeyNonce:  []byte("fixture-own-nonce-10"),
+		OwnDataKEKSalt:   []byte("fixture-own-salt-11"),
+		KekIdentity:      []byte("fixture-id-kek-blob-12"),
+		KekIdentityNonce: []byte("fixture-id-kek-nonce-13"),
 	}, models.ProviderFetchBundle{
 		Priv:      []byte("fixture-pv-blob-06"),
 		PrivNonce: []byte("fixture-pv-nonce-07"),
@@ -326,6 +330,12 @@ func TestFetchWrappedKeysLiveVenue(t *testing.T) {
 	require.Equal(t, userBlobs.OwnDataKey, resp.GetWrappedOwnDataKey())
 	require.Equal(t, userBlobs.OwnDataKeyNonce, resp.GetWrappedOwnDataKeyNonce())
 	require.Equal(t, userBlobs.OwnDataKEKSalt, resp.GetOwnDataKekSalt())
+	// Positions 12-13 (TKT-125r): the identity-wrap pair rides the
+	// same users row on the provider leg too, served outside the gate.
+	require.Equal(t, userBlobs.KekIdentity, resp.GetWrappedKekIdentity(),
+		"the identity wrap is served verbatim from the users row")
+	require.Equal(t, userBlobs.KekIdentityNonce, resp.GetWrappedKekIdentityNonce(),
+		"the identity nonce is served verbatim from the users row")
 
 	// Unknown user row: the single generic miss. The bearer's sub IS
 	// the unknown id (TKT-125o identity binding denies a foreign id

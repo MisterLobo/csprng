@@ -444,9 +444,19 @@ export interface WrappedKeysFetchRequest {
 
 /**
  * TKT-125k `POST /api/v1/auth/wrapped-keys` store leg: the row id inside
- * the credential-bound tenant plus the five opaque sealed positions.
+ * the credential-bound tenant plus the five opaque sealed positions, and
+ * (TKT-125r) the two OPTIONAL identity-wrap positions.
  * No tenancy field — the tenant comes from the caller's bootstrap
  * credential binding server-side, never from the body.
+ *
+ * TKT-125r: `wrappedKekIdentity` / `wrappedKekIdentityNonce` are absent
+ * on a pre-ticket client, which posts only the five above. Absence is a
+ * LEGAL body shape (never a 400): the empty-position denial stays scoped
+ * to positions 1-5, so the parser maps an absent OR empty identity field
+ * to undefined rather than failing, and Core's COALESCE writer skips the
+ * column. An empty value therefore reads exactly like an absent one —
+ * "do not write" — which is the non-clobbering direction: neither can
+ * overwrite a sealed identity wrap with an empty blob.
  */
 export interface WrappedKeysStoreRequest {
   kind: 'store';
@@ -456,6 +466,8 @@ export interface WrappedKeysStoreRequest {
   wrappedRootkek: Buffer;
   wrappedRootkekNonce: Buffer;
   rootkekWrapSalt: Buffer;
+  wrappedKekIdentity?: Buffer;
+  wrappedKekIdentityNonce?: Buffer;
 }
 
 /** `POST /api/v1/auth/wrapped-keys` request: fetch or store leg. */
@@ -530,6 +542,19 @@ export function parseWrappedKeysBody(
       },
     };
   }
+  // TKT-125r positions 7-8 are OPTIONAL (2026-10-12 store ruling): an
+  // absent field is a pre-ticket client's legal shape, and an empty
+  // string decodes to null for exactly the same "do not write" reason.
+  // Neither is a failure, and neither enters the denial above — the
+  // denial stays scoped to positions 1-5 so a five-position store from
+  // an older client is never refused. An empty value is deliberately
+  // treated as absent, not as a clobber attempt: COALESCE in Core keeps
+  // the stored value either way, and no 400 is owed for a body that
+  // simply predates the field.
+  const wrappedKekIdentity = decodeBase64Field(record['wrapped_kek_identity']);
+  const wrappedKekIdentityNonce = decodeBase64Field(
+    record['wrapped_kek_identity_nonce'],
+  );
   return {
     input: {
       kind: 'store',
@@ -539,6 +564,8 @@ export function parseWrappedKeysBody(
       wrappedRootkek,
       wrappedRootkekNonce,
       rootkekWrapSalt,
+      ...(wrappedKekIdentity ? { wrappedKekIdentity } : {}),
+      ...(wrappedKekIdentityNonce ? { wrappedKekIdentityNonce } : {}),
     },
   };
 }
@@ -555,9 +582,12 @@ export function parseWrappedKeysBody(
  * served on the provider leg only, so a consumer-leg response carries them
  * empty. Positions 9-11 (TKT-125o own-data bundle, identity row) ride both
  * legs but sit outside the gate, so they are empty until the own-data key
- * is wrapped. An absent position is encoded as `''` (Buffer → base64 of
- * length 0) — the same "absent column" encoding the client already reads,
- * never a fabricated blob. The Gateway never decodes, unwraps, or
+ * is wrapped. Positions 12-13 (TKT-125r `KEK_identity` wrap, identity row)
+ * ride both legs and sit outside the gate for the same reason, so they are
+ * empty on EVERY row sealed before the field existed — which is every
+ * pre-ticket user. An absent position is encoded as `''` (Buffer → base64
+ * of length 0) — the same "absent column" encoding the client already
+ * reads, never a fabricated blob. The Gateway never decodes, unwraps, or
  * interprets these bytes; `toWrappedKeysResponse` only re-encodes.
  */
 export interface WrappedKeysResponse {
@@ -572,10 +602,12 @@ export interface WrappedKeysResponse {
   wrapped_own_data_key: string;
   wrapped_own_data_key_nonce: string;
   own_data_kek_salt: string;
+  wrapped_kek_identity: string;
+  wrapped_kek_identity_nonce: string;
 }
 
 /**
- * Frame the eleven opaque blobs for the HTTP edge (Buffer → base64, one
+ * Frame the thirteen opaque blobs for the HTTP edge (Buffer → base64, one
  * field each, order-stable). Pure re-encoding: no unwrap, no derive, no
  * interpretation, and the bytes are never logged here. An absent optional
  * position (empty on the leg that does not serve it, or not yet wrapped)
@@ -594,6 +626,8 @@ export function toWrappedKeysResponse(blobs: {
   wrappedOwnDataKey?: Buffer;
   wrappedOwnDataKeyNonce?: Buffer;
   ownDataKekSalt?: Buffer;
+  wrappedKekIdentity?: Buffer;
+  wrappedKekIdentityNonce?: Buffer;
 }): WrappedKeysResponse {
   const b64 = (value?: Buffer): string =>
     value && value.length > 0 ? value.toString('base64') : '';
@@ -609,6 +643,8 @@ export function toWrappedKeysResponse(blobs: {
     wrapped_own_data_key: b64(blobs.wrappedOwnDataKey),
     wrapped_own_data_key_nonce: b64(blobs.wrappedOwnDataKeyNonce),
     own_data_kek_salt: b64(blobs.ownDataKekSalt),
+    wrapped_kek_identity: b64(blobs.wrappedKekIdentity),
+    wrapped_kek_identity_nonce: b64(blobs.wrappedKekIdentityNonce),
   };
 }
 

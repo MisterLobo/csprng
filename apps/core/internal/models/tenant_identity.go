@@ -198,19 +198,58 @@ type TenantUser struct {
 	WrappedRootKEK      []byte `bun:"wrapped_rootKEK,nullzero,type:bytea"`
 	WrappedRootKEKNonce []byte `bun:"wrapped_rootKEK_nonce,nullzero,type:bytea"`
 	RootKEKWrapSalt     []byte `bun:"rootKEK_wrap_salt,nullzero,type:bytea"`
+
+	// ---- L1 KEK_identity wrap columns (TKT-125r, ADR-026 registry row 5) ----
+	//
+	// WHY (naming the ADR-026 section per migration-policy §1): these two
+	// columns land ADR-026 registry row 5 — the wrapped-`KEK_identity`
+	// residual §9 item 1 (:376) defers to "the same additive TenantUser
+	// migration" — and this slice is its execution. Row 5 already pins
+	// every value needed (AES-256-GCM, wrapping key `rootKEK`, purpose
+	// `identity-crk-wrap`, the wrap_kid grammar
+	// `tenant/{tid}/kek/identity/v1`), so no pin changes here: landing
+	// the column discharges a deferral. No ADR amendment is required
+	// (TKT-125r decision log, 2026-10-12).
+	//
+	// The wrap itself is produced by the client ceremony
+	// (`wrapKekIdentity` + `buildIdentityWrapAad`); this slice stores
+	// and serves the blob, never deriving or unwrapping it (ADR-001
+	// non-unwrap rule, ADR-026 §3).
+	//
+	// NULLABLE, NO DEFAULT — the identical two-step-ceremony argument
+	// the WrappedCRK comment above records and the 000033 nullability
+	// ruling repeats verbatim: NULL = "enrolled, identity wrap not yet
+	// sealed". NOT NULL would force a dummy wrap value (a lie) or
+	// couple the auth ceremony to the key ceremony. No default:'[]'
+	// (ADR-026 S7 :353 names that fabricated-empty shape as the one NOT
+	// to copy). Crucially, NULL is the INITIAL STATE OF EVERY EXISTING
+	// USER: rows sealed before this migration carry no identity wrap,
+	// so the absent leg is the steady state, not an edge case — which
+	// is why both transport legs treat an absent position as
+	// "deferred, never fabricated" and why the fetch completeness gate
+	// stays scoped to positions 1-5 (the 9-11 precedent).
+	//
+	// SHAPE: 12 B fresh CSPRNG nonce per wrap, non-secret, first-class
+	// COLUMN per the ADR-026 §6:115-122 normative location (:122) —
+	// never a nonce copy inside the envelope.
+	WrappedKekIdentity      []byte `bun:"wrapped_kek_identity,nullzero,type:bytea"`
+	WrappedKekIdentityNonce []byte `bun:"wrapped_kek_identity_nonce,nullzero,type:bytea"`
 }
 
-// UserFetchBundle is the opaque eight-blob bundle the FetchWrappedKeys
+// UserFetchBundle is the opaque ten-blob bundle the FetchWrappedKeys
 // transport serves from tenant.users (TKT-125f, extended to positions
-// 6-8 of the identity row by TKT-125o). Positions are fixed and
-// documented here so the transport layer never spells column
-// identifiers: Crk is the identity-row wrapped blob with its first-class
+// 6-8 of the identity row by TKT-125o and to the identity-wrap pair by
+// TKT-125r). Positions are fixed and documented here so the transport
+// layer never spells column identifiers: Crk is the identity-row
+// wrapped blob with its first-class
 // nonce CrkNonce; RootKek is the R5a-wrapped per-(person,tenant) blob
 // with its nonce RootKekNonce and the wrapping-key salt RootKekSalt;
 // OwnDataKey is the S5.1 own-data blob with its nonce OwnDataKeyNonce
 // and the own-data KEK salt OwnDataKEKSalt (the blob alone is
 // unopenable: the KEK is HKDF over the CRK with that salt, per TKT-226
-// and ADR-026:481, so the three own-data positions travel together).
+// and ADR-026:481, so the three own-data positions travel together);
+// KekIdentity is the ADR-026 registry-row-5 blob wrapped under rootKEK
+// with its first-class nonce KekIdentityNonce.
 // Every position is ciphertext or non-secret salt (ADR-026 §6) —
 // nothing here is interpretable server-side, and no server path
 // unwraps, re-keys, or otherwise opens any position (ADR-001
@@ -233,6 +272,20 @@ type UserFetchBundle struct {
 	OwnDataKey      []byte
 	OwnDataKeyNonce []byte
 	OwnDataKEKSalt  []byte
+
+	// ---- KEK_identity wrap positions (TKT-125r, ADR-026 registry row 5) ----
+	//
+	// The identical outside-the-gate ruling as the own-data triple
+	// above, for the identical reason: these columns are NULLABLE with
+	// NULL = "enrolled, identity wrap not yet sealed", and NULL is the
+	// initial state of EVERY row sealed before TKT-125r. Gating them
+	// with positions 1-5 would turn every pre-ticket user's fetch into
+	// the generic miss — precisely the collapse the 9-11 precedent
+	// exists to prevent. The fetch transport copies them verbatim; an
+	// empty position is served as empty, never as a miss and never as
+	// a fabricated blob.
+	KekIdentity      []byte
+	KekIdentityNonce []byte
 }
 
 // FetchBundle returns the row's opaque fetch bundle. It performs no
@@ -242,24 +295,27 @@ func (u *TenantUser) FetchBundle() UserFetchBundle {
 		return UserFetchBundle{}
 	}
 	return UserFetchBundle{
-		Crk:             append([]byte(nil), u.WrappedCRK...),
-		CrkNonce:        append([]byte(nil), u.WrappedCRKNonce...),
-		RootKek:         append([]byte(nil), u.WrappedRootKEK...),
-		RootKekNonce:    append([]byte(nil), u.WrappedRootKEKNonce...),
-		RootKekSalt:     append([]byte(nil), u.RootKEKWrapSalt...),
-		OwnDataKey:      append([]byte(nil), u.WrappedOwnDataKey...),
-		OwnDataKeyNonce: append([]byte(nil), u.WrappedOwnDataKeyNonce...),
-		OwnDataKEKSalt:  append([]byte(nil), u.OwnDataKEKSalt...),
+		Crk:              append([]byte(nil), u.WrappedCRK...),
+		CrkNonce:         append([]byte(nil), u.WrappedCRKNonce...),
+		RootKek:          append([]byte(nil), u.WrappedRootKEK...),
+		RootKekNonce:     append([]byte(nil), u.WrappedRootKEKNonce...),
+		RootKekSalt:      append([]byte(nil), u.RootKEKWrapSalt...),
+		OwnDataKey:       append([]byte(nil), u.WrappedOwnDataKey...),
+		OwnDataKeyNonce:  append([]byte(nil), u.WrappedOwnDataKeyNonce...),
+		OwnDataKEKSalt:   append([]byte(nil), u.OwnDataKEKSalt...),
+		KekIdentity:      append([]byte(nil), u.WrappedKekIdentity...),
+		KekIdentityNonce: append([]byte(nil), u.WrappedKekIdentityNonce...),
 	}
 }
 
 // SetFetchBundle stores the opaque fetch bundle positions onto the row.
 // Test/seed scaffolding only: production rows are written by the client
 // wrap ceremonies (TKT-125c/TKT-125d), never by the server. Mirrors
-// FetchBundle over all eight identity-row positions (TKT-125o added the
-// own-data triple); a bundle that carries no own-data positions leaves
-// those columns NULL — the "enrolled, own-data key not yet wrapped"
-// state the fetch transport serves as empty positions 9-11.
+// FetchBundle over all ten identity-row positions (TKT-125o added the
+// own-data triple, TKT-125r the identity-wrap pair); a bundle that
+// carries no own-data or identity positions leaves those columns NULL —
+// the "enrolled, not yet wrapped" state the fetch transport serves as
+// empty positions.
 func (u *TenantUser) SetFetchBundle(b UserFetchBundle) {
 	if u == nil {
 		return
@@ -272,6 +328,8 @@ func (u *TenantUser) SetFetchBundle(b UserFetchBundle) {
 	u.WrappedOwnDataKey = append([]byte(nil), b.OwnDataKey...)
 	u.WrappedOwnDataKeyNonce = append([]byte(nil), b.OwnDataKeyNonce...)
 	u.OwnDataKEKSalt = append([]byte(nil), b.OwnDataKEKSalt...)
+	u.WrappedKekIdentity = append([]byte(nil), b.KekIdentity...)
+	u.WrappedKekIdentityNonce = append([]byte(nil), b.KekIdentityNonce...)
 }
 
 // TenantIdent is tenant.ident — OPAQUE verifier records for this

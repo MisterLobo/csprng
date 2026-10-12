@@ -26,27 +26,33 @@ import (
 	"google.golang.org/grpc/codes"
 )
 
-// storeSeedBundle returns the five fixture positions: distinct,
+// storeSeedBundle returns the seven fixture positions: distinct,
 // non-trivial bytes per position so a swapped-position bug fails loudly.
+// Positions 6-7 are the TKT-125r KEK_identity wrap pair (ADR-026
+// registry row 5), sealed by the same ceremony as 1-5.
 func storeSeedBundle() models.UserFetchBundle {
 	return models.UserFetchBundle{
-		Crk:          []byte("store-pos-01"),
-		CrkNonce:     []byte("store-pos-02"),
-		RootKek:      []byte("store-pos-03"),
-		RootKekNonce: []byte("store-pos-04"),
-		RootKekSalt:  []byte("store-pos-05"),
+		Crk:              []byte("store-pos-01"),
+		CrkNonce:         []byte("store-pos-02"),
+		RootKek:          []byte("store-pos-03"),
+		RootKekNonce:     []byte("store-pos-04"),
+		RootKekSalt:      []byte("store-pos-05"),
+		KekIdentity:      []byte("store-pos-06"),
+		KekIdentityNonce: []byte("store-pos-07"),
 	}
 }
 
 // storeReq builds a store request for the row id and bundle.
 func storeReq(userID string, b models.UserFetchBundle) *authv1.StoreWrappedKeysRequest {
 	return &authv1.StoreWrappedKeysRequest{
-		UserId:              userID,
-		WrappedCrk:          b.Crk,
-		WrappedCrkNonce:     b.CrkNonce,
-		WrappedRootKek:      b.RootKek,
-		WrappedRootKekNonce: b.RootKekNonce,
-		RootKekWrapSalt:     b.RootKekSalt,
+		UserId:                  userID,
+		WrappedCrk:              b.Crk,
+		WrappedCrkNonce:         b.CrkNonce,
+		WrappedRootKek:          b.RootKek,
+		WrappedRootKekNonce:     b.RootKekNonce,
+		RootKekWrapSalt:         b.RootKekSalt,
+		WrappedKekIdentity:      b.KekIdentity,
+		WrappedKekIdentityNonce: b.KekIdentityNonce,
 	}
 }
 
@@ -295,10 +301,15 @@ func TestStoreWrappedKeysMalformedShape(t *testing.T) {
 // --- Live-venue endpoint proof (sanctioned scratch venue, 15432) ---
 
 // TestStoreWrappedKeysLiveVenue is the end-to-end proof on the
-// sanctioned venue: a bound credential stores all five positions onto
+// sanctioned venue: a bound credential stores all SEVEN positions onto
 // the enrollment row, and the read-back through the fetch bundle is
 // byte-equal to the sealed input. The row's non-bundle columns are
-// preserved, so the UPDATE is exactly the five positions.
+// preserved, so the UPDATE is exactly the seven positions.
+//
+// TKT-125r AC6b: extended from five to seven positions. The two new
+// ones ride the same COALESCE writer path as 1-5 when PRESENT, so the
+// proof exercises the extended writer SQL for real rather than a
+// mapping-only test.
 func TestStoreWrappedKeysLiveVenue(t *testing.T) {
 	ctx := context.Background()
 	pingFetchVenue(t, ctx)
@@ -321,7 +332,7 @@ func TestStoreWrappedKeysLiveVenue(t *testing.T) {
 	t.Cleanup(func() { _ = tenantDB.Close() })
 
 	// The enrollment writer's row shape: id + display name only, all
-	// five positions empty (NULL) until the ceremony seals them.
+	// seven positions empty (NULL) until the ceremony seals them.
 	userID := uuid.New()
 	enrolled := models.TenantUser{ID: userID, DisplayName: "store fixture"}
 	_, err = tenantDB.NewInsert().Model(&enrolled).Exec(ctx)
@@ -352,11 +363,171 @@ func TestStoreWrappedKeysLiveVenue(t *testing.T) {
 	require.Equal(t, sealed.RootKek, ub.RootKek)
 	require.Equal(t, sealed.RootKekNonce, ub.RootKekNonce)
 	require.Equal(t, sealed.RootKekSalt, ub.RootKekSalt)
+	// TKT-125r positions 6-7: byte-equal read-back through the same
+	// bundle the fetch transport serves, so the COALESCE writer path
+	// is exercised end-to-end, not merely mapped.
+	require.Equal(t, sealed.KekIdentity, ub.KekIdentity,
+		"the identity wrap stores and reads back byte-equal")
+	require.Equal(t, sealed.KekIdentityNonce, ub.KekIdentityNonce,
+		"the identity nonce stores and reads back byte-equal")
 	require.Equal(t, "store fixture", got.DisplayName,
-		"the UPDATE is exactly the five positions — no other column moves")
+		"the UPDATE is exactly the seven positions — no other column moves")
 
 	// Re-store is idempotent: the same positions land again, still acked.
 	resp, err = srv.StoreWrappedKeys(fetchCtx(raw), storeReq(userID.String(), sealed))
 	require.NoError(t, err)
 	require.True(t, resp.GetStored())
+}
+
+// TestStoreWrappedKeysAbsentIdentityPositionsDoNotClobber is the
+// 2026-10-12 store ruling's live-venue proof (TKT-125r AC6b): a store
+// whose request carries positions 1-5 only — the shape a client built
+// before this ticket posts — must NOT clobber a sealed identity wrap.
+// The writer's COALESCE keeps the stored value when the argument binds
+// NULL, so an absent position is structurally distinct from a clobber
+// attempt, and the empty-position denial stays scoped to 1-5.
+func TestStoreWrappedKeysAbsentIdentityPositionsDoNotClobber(t *testing.T) {
+	ctx := context.Background()
+	pingFetchVenue(t, ctx)
+	admin, _ := openFetchAdmin(t)
+
+	slug := fetchScratchSlug(t)
+	schema := "tenant_" + slug
+	t.Cleanup(func() {
+		_, _ = admin.ExecContext(ctx, `DROP SCHEMA IF EXISTS "`+schema+`" CASCADE`)
+	})
+	_, err := admin.ExecContext(ctx, `CREATE SCHEMA "`+schema+`"`)
+	require.NoError(t, err)
+	quoted := `"` + schema + `"`
+	_, err = admin.NewCreateTable().Model((*models.TenantUser)(nil)).
+		ModelTableExpr(quoted + `."users"`).IfNotExists().Exec(ctx)
+	require.NoError(t, err, "users table renders from the live models")
+
+	tenantDB, err := models.NewSchemaScopedDB(fetchVenueDSN, schema)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tenantDB.Close() })
+
+	userID := uuid.New()
+	enrolled := models.TenantUser{ID: userID, DisplayName: "clobber fixture"}
+	_, err = tenantDB.NewInsert().Model(&enrolled).Exec(ctx)
+	require.NoError(t, err)
+
+	tenant := uuid.New()
+	svc, _ := testAuthService()
+	sub := uuid.NewString()
+	raw, jti := mintStoreBootstrap(t, svc, sub)
+	require.NoError(t, svc.BootstrapSessions.BindTenant(jti, sub, tenant.String()))
+	srv := grpcTestServer(svc)
+	srv.Tenants = seedFetchDirectory(slug, tenant)
+	srv.TenantDBOpener = func(string) (*bun.DB, error) {
+		return models.NewSchemaScopedDB(fetchVenueDSN, schema)
+	}
+
+	// 1. Seal all seven positions (the post-ticket client's birth write).
+	sealed := storeSeedBundle()
+	resp, err := srv.StoreWrappedKeys(fetchCtx(raw), storeReq(userID.String(), sealed))
+	require.NoError(t, err)
+	require.True(t, resp.GetStored())
+
+	// 2. Re-store with positions 6-7 ABSENT — the pre-ticket client's
+	// shape. The request literally omits the two fields (nil bytes),
+	// which is what an omitted proto3 field decodes to.
+	legacy := storeSeedBundle()
+	legacy.KekIdentity = nil
+	legacy.KekIdentityNonce = nil
+	resp, err = srv.StoreWrappedKeys(fetchCtx(raw), storeReq(userID.String(), legacy))
+	require.NoError(t, err,
+		"an absent identity position is NOT a shape failure — the denial stays scoped to 1-5")
+	require.True(t, resp.GetStored())
+
+	// 3. The sealed identity wrap survives byte-equal.
+	var got models.TenantUser
+	require.NoError(t, tenantDB.NewSelect().Model(&got).Where("id = ?", userID).Scan(ctx))
+	ub := got.FetchBundle()
+	require.Equal(t, sealed.KekIdentity, ub.KekIdentity,
+		"an absent identity position must never clobber a sealed one (COALESCE ruling)")
+	require.Equal(t, sealed.KekIdentityNonce, ub.KekIdentityNonce,
+		"an absent nonce position must never clobber a sealed one")
+}
+
+// TestFetchWrappedKeysNullIdentityPositionsServedOutsideGate is the
+// 2026-10-12 fetch ruling's live-venue proof (TKT-125r AC6b pass-2
+// blocking finding): a row NULL on both identity positions still
+// returns the bundle — the response literal carries empty positions
+// 12-13 and the fetch does NOT return the generic miss, because the
+// completeness gate stays scoped to positions 1-5 (the 9-11
+// precedent). Gating 12-13 with 1-5 would turn every pre-ticket
+// user's fetch into a miss, which is exactly the collapse the
+// precedent prevents.
+func TestFetchWrappedKeysNullIdentityPositionsServedOutsideGate(t *testing.T) {
+	ctx := context.Background()
+	pingFetchVenue(t, ctx)
+	admin, _ := openFetchAdmin(t)
+
+	slug := fetchScratchSlug(t)
+	schema := "tenant_" + slug
+	t.Cleanup(func() {
+		_, _ = admin.ExecContext(ctx, `DROP SCHEMA IF EXISTS "`+schema+`" CASCADE`)
+	})
+	_, err := admin.ExecContext(ctx, `CREATE SCHEMA "`+schema+`"`)
+	require.NoError(t, err)
+	quoted := `"` + schema + `"`
+	_, err = admin.NewCreateTable().Model((*models.TenantUser)(nil)).
+		ModelTableExpr(quoted + `."users"`).IfNotExists().Exec(ctx)
+	require.NoError(t, err, "users table renders from the live models")
+	_, err = admin.NewCreateTable().Model((*models.Provider)(nil)).
+		ModelTableExpr(quoted + `."providers"`).IfNotExists().Exec(ctx)
+	require.NoError(t, err)
+
+	tenantDB, err := models.NewSchemaScopedDB(fetchVenueDSN, schema)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tenantDB.Close() })
+
+	// A row sealed for positions 1-5 (and 9-11) but NULL on 12-13 —
+	// the state of EVERY user sealed before TKT-125r. Only the
+	// gated positions are set, so if the gate were widened to 12-13
+	// this read would collapse onto the miss.
+	userBlobs, provBlobs := fetchSeedBundles()
+	userBlobs.KekIdentity = nil
+	userBlobs.KekIdentityNonce = nil
+	userID, providerID := uuid.New(), uuid.New()
+	user := models.TenantUser{ID: userID, DisplayName: "null-identity fixture"}
+	user.SetFetchBundle(userBlobs)
+	provider := models.Provider{
+		ID:          providerID,
+		Slug:        "p_nullid1",
+		DisplayName: "null-identity fixture",
+		Status:      "active",
+		Credentials: []byte("[]"),
+		Pubkey:      []byte("[]"),
+	}
+	provider.SetFetchBundle(provBlobs)
+	_, err = tenantDB.NewInsert().Model(&user).Exec(ctx)
+	require.NoError(t, err)
+	_, err = tenantDB.NewInsert().Model(&provider).Exec(ctx)
+	require.NoError(t, err)
+
+	tenant := uuid.New()
+	svc, _ := testAuthService()
+	srv := grpcTestServer(svc)
+	srv.Tenants = seedFetchDirectory(slug, tenant)
+	srv.TenantDBOpener = func(string) (*bun.DB, error) {
+		return models.NewSchemaScopedDB(fetchVenueDSN, schema)
+	}
+	token := mintFetchJWT(t, svc, userID.String(), tenant.String(),
+		[]string{string(authz.RoleProvider)})
+
+	resp, err := srv.FetchWrappedKeys(fetchCtx(token), &authv1.FetchWrappedKeysRequest{
+		UserId: userID.String(), ProviderId: providerIDPtr(providerID.String()),
+	})
+	require.NoError(t, err,
+		"a row NULL on positions 12-13 still returns the bundle — never the generic miss")
+	// The gated positions are served.
+	require.Equal(t, userBlobs.Crk, resp.GetWrappedCrk())
+	require.Equal(t, userBlobs.RootKekSalt, resp.GetRootKekWrapSalt())
+	// Positions 12-13 are served EMPTY, not as a miss and not fabricated.
+	require.Empty(t, resp.GetWrappedKekIdentity(),
+		"a NULL identity position is served empty, outside the completeness gate")
+	require.Empty(t, resp.GetWrappedKekIdentityNonce(),
+		"a NULL identity nonce is served empty, outside the completeness gate")
 }

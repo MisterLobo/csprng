@@ -106,27 +106,53 @@ ON CONFLICT (id) DO NOTHING
 `
 
 	// updateTenantUserWrappedKeysSQL stores the enrollment ceremony's
-	// five opaque L1 positions onto one tenant.users row (TKT-125k,
-	// the StoreWrappedKeys writer). Exactly the five read-path
-	// positions (the FetchBundle set) — no other column, including
-	// updated_at, is touched: the ticket's "exactly the five" pin is
-	// literal, and a timestamp bump would be a sixth write no reader
-	// needs. Unqualified `users`: the handle carries the tenant
-	// search_path (scope discipline above). Every identifier is
-	// double-quoted: the mixed-case columns (`wrapped_rootKEK`,
-	// `rootKEK_wrap_salt`) are case-sensitive in the reviewed chain
-	// (TKT-125f: quoted identifiers preserve the case), and an
-	// unquoted reference would fold to lowercase and miss. Column
-	// vocabulary lives here and in models (bundle accessors) only —
-	// the server transport references rows and bundles, never
-	// identifiers.
+	// seven opaque L1 positions onto one tenant.users row (TKT-125k,
+	// the StoreWrappedKeys writer; TKT-125r extended it from five to
+	// seven). Exactly the read-path positions (the FetchBundle set) —
+	// no other column, including updated_at, is touched: the ticket's
+	// "exactly the five" pin is literal, and a timestamp bump would be
+	// a sixth write no reader needs. Unqualified `users`: the handle
+	// carries the tenant search_path (scope discipline above). Every
+	// identifier is double-quoted: the mixed-case columns
+	// (`wrapped_rootKEK`, `rootKEK_wrap_salt`) are case-sensitive in
+	// the reviewed chain (TKT-125f: quoted identifiers preserve the
+	// case), and an unquoted reference would fold to lowercase and
+	// miss. Column vocabulary lives here and in models (bundle
+	// accessors) only — the server transport references rows and
+	// bundles, never identifiers.
+	//
+	// POSITIONS 6-7 ARE CONDITIONAL (TKT-125r, 2026-10-12 store ruling):
+	// `wrapped_kek_identity` and `wrapped_kek_identity_nonce` are
+	// OPTIONAL on the store leg — an ABSENT (nil/empty) position means
+	// "do not write this column", implemented as a COALESCE against the
+	// stored value so an absent position can never clobber a sealed
+	// one. Why: a client built before TKT-125r posts only positions
+	// 1-5, and the TKT-125k empty-position denial stays scoped to
+	// those five — a required identity position would refuse every
+	// pre-ticket client's birth write outright, which is the failure
+	// append-only contract evolution exists to avoid. The converse —
+	// an always-overwrite SET — would NULL a sealed identity wrap when
+	// an old client re-stores 1-5, which is exactly the clobber the
+	// TKT-125k ruling forbids. COALESCE distinguishes "absent" from
+	// "clobber" structurally, with no second writer and no separate RPC.
+	//
+	// NULL semantics of the COALESCE: an absent position arrives as a
+	// NULL argument (`?` bound from a nil []byte), so COALESCE keeps
+	// the stored value. A PRESENT but zero-length position would also
+	// bind NULL under pgx — deliberately identical to absent, because
+	// the gateway's optionalBytes/empty decoding never forwards a
+	// zero-length identity blob (an absent body field decodes to
+	// undefined and is simply not sent), so "present but empty" is not
+	// a reachable state on this leg.
 	updateTenantUserWrappedKeysSQL = `
 UPDATE users
 SET "wrapped_crk" = ?,
     "wrapped_crk_nonce" = ?,
     "wrapped_rootKEK" = ?,
     "wrapped_rootKEK_nonce" = ?,
-    "rootKEK_wrap_salt" = ?
+    "rootKEK_wrap_salt" = ?,
+    "wrapped_kek_identity" = COALESCE(?, "wrapped_kek_identity"),
+    "wrapped_kek_identity_nonce" = COALESCE(?, "wrapped_kek_identity_nonce")
 WHERE id = ?
 `
 
@@ -238,6 +264,7 @@ func UpdateTenantUserWrappedKeys(ctx context.Context, db *bun.DB, userID uuid.UU
 	}
 	res, err := db.NewRaw(updateTenantUserWrappedKeysSQL,
 		bundle.Crk, bundle.CrkNonce, bundle.RootKek, bundle.RootKekNonce, bundle.RootKekSalt,
+		bundle.KekIdentity, bundle.KekIdentityNonce,
 		userID,
 	).Exec(ctx)
 	if err != nil {
