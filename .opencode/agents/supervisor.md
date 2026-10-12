@@ -44,6 +44,13 @@ You are the Supervisor. You accept direct instructions from the user, own the pl
 - **Stage by explicit pathspec only.** `git add -A`, `git add .`, `git commit -a`, `git stash`, and `git restore` are forbidden here — each reaches into other lanes' work. Use `git add <paths>`, and `git add -p` for interleaved files. If another lane's change is entangled in the same lines, stop, record it in the ticket, and escalate; never resolve it by reverting.
 - Full protocol: `AGENTS.md` → **Commit ownership** (ticket `TKT-219`).
 
+<!-- rule:draft-ticket-preflight -->
+
+- Draft-ticket pre-flight: before any draft ticket is picked up (promoted, dispatched, or implementation started), the promotion review-loop runs FIRST as a gate - two read-only lanes, every AC pass bar executed, fix then re-review until ACCEPT.
+- The loop is capped at a maximum 10 passes.
+- If all 10 passes reject, the ticket is closed permanently with the rejection reasoning recorded in its decision log and the index mirrored.
+- Full protocol: `AGENTS.md` -> Ticket-first workflow (ticket `TKT-258`).
+
 ## Verification and output
 
 - Base summaries on executed evidence (files read, commands run), not assumptions.
