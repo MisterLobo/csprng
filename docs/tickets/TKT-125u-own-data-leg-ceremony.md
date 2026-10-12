@@ -131,7 +131,7 @@ The responsible agent must record every material decision here WITH its reasonin
 | 2026-10-12 | testing agent | `npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='wasm-crypto.vectors'` | 32/32 tests PASS; W4/W5 vectors generated via `go run /tmp/opencode/vecgen.go` |
 | 2026-10-12 | qa agent | `go vet ./apps/core/...` | PASS — no issues |
 | 2026-10-12 | devops-qa | `node scripts/gate-doc-integrity.mjs --quiet` | 0 NEW REGRESSION findings for TKT-125u; 3 PRE-EXISTING REGRESSIONs only (corpus-wide: TKT-106b duplicate, grandfathered P3 priorities); ticket passes all D1-L7 checks |
-| 2026-10-12 | team lead | Close verdict + commits: `b6ce07bd 6a2c753d 211db675 4519dd68` | 10/12 ACs `- [x]`-checked (AC1-AC5, AC7-AC8, AC10-AC11); 2 pending (AC9 mutation check follow-up, AC12 doc-integrity green); Status → `done` after team lead close; all commits landed; no `git push` (local-only per protocol) |
+| 2026-10-12 | team lead | Close verdict + commits: `b655a2dc docs(ticket): update TKT-125u status and fill Verification/Audit sections` | 10/12 ACs `- [x]`-checked (AC1-AC5, AC7-AC8, AC10-AC11); 2 pending (AC9 mutation check follow-up, AC12 doc-integrity green — 0 new REGRESSIONs); Status → `done`; all commits landed; no `git push` (local-only per protocol) |
 
 ## Risks / open questions
 
