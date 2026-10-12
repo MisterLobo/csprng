@@ -708,8 +708,31 @@ type StoreWrappedKeysRequest struct {
 	// the clobber the denial exists to prevent.
 	WrappedKekIdentity      []byte `protobuf:"bytes,7,opt,name=wrapped_kek_identity,json=wrappedKekIdentity,proto3" json:"wrapped_kek_identity,omitempty"`
 	WrappedKekIdentityNonce []byte `protobuf:"bytes,8,opt,name=wrapped_kek_identity_nonce,json=wrappedKekIdentityNonce,proto3" json:"wrapped_kek_identity_nonce,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// Own-data bundle, positions 9-11 (TKT-125u): the identity row's
+	// wrapped own-data key with its first-class nonce and the own-data KEK
+	// salt, opaque bytes exactly as sealed by the client ceremony. The
+	// numerals mirror `FetchWrappedKeysResponse`'s 9-11 for one vocabulary
+	// across both legs; the two messages are independent field-number
+	// spaces (positions 7-8 here vs 12-13 on the fetch response already
+	// prove it), so 9-11 are simply free here with nothing to displace.
+	//
+	// OPTIONAL on this leg, and written under ONE presence predicate
+	// rather than a per-column COALESCE (the 7-8 shape, rejected here):
+	// the three are cryptographically inseparable — the KEK is HKDF over
+	// the CRK with that salt, so the wrap alone is unopenable — so a
+	// per-column COALESCE can mint a TORN row (new wrap beside a stale
+	// salt, or a new salt beside a stale wrap). A torn row is non-NULL,
+	// hence served OUTSIDE the completeness gate, and reads on the fetch
+	// leg as a sealed wrap that can never be opened — a liveness lie, not
+	// a confidentiality one (the mixed blob fails closed on open). An
+	// ABSENT position therefore means "do not write this column", and a
+	// PARTIAL bundle (one or two of the three present) is a shape failure
+	// on the writer, never a partial write.
+	WrappedOwnDataKey      []byte `protobuf:"bytes,9,opt,name=wrapped_own_data_key,json=wrappedOwnDataKey,proto3,oneof" json:"wrapped_own_data_key,omitempty"`
+	WrappedOwnDataKeyNonce []byte `protobuf:"bytes,10,opt,name=wrapped_own_data_key_nonce,json=wrappedOwnDataKeyNonce,proto3,oneof" json:"wrapped_own_data_key_nonce,omitempty"`
+	OwnDataKekSalt         []byte `protobuf:"bytes,11,opt,name=own_data_kek_salt,json=ownDataKekSalt,proto3,oneof" json:"own_data_kek_salt,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *StoreWrappedKeysRequest) Reset() {
@@ -794,6 +817,27 @@ func (x *StoreWrappedKeysRequest) GetWrappedKekIdentity() []byte {
 func (x *StoreWrappedKeysRequest) GetWrappedKekIdentityNonce() []byte {
 	if x != nil {
 		return x.WrappedKekIdentityNonce
+	}
+	return nil
+}
+
+func (x *StoreWrappedKeysRequest) GetWrappedOwnDataKey() []byte {
+	if x != nil {
+		return x.WrappedOwnDataKey
+	}
+	return nil
+}
+
+func (x *StoreWrappedKeysRequest) GetWrappedOwnDataKeyNonce() []byte {
+	if x != nil {
+		return x.WrappedOwnDataKeyNonce
+	}
+	return nil
+}
+
+func (x *StoreWrappedKeysRequest) GetOwnDataKekSalt() []byte {
+	if x != nil {
+		return x.OwnDataKekSalt
 	}
 	return nil
 }
@@ -981,7 +1025,7 @@ const file_csprng_auth_v1_auth_proto_rawDesc = "" +
 	" \x01(\fR\x16wrappedOwnDataKeyNonce\x12)\n" +
 	"\x11own_data_kek_salt\x18\v \x01(\fR\x0eownDataKekSalt\x120\n" +
 	"\x14wrapped_kek_identity\x18\f \x01(\fR\x12wrappedKekIdentity\x12;\n" +
-	"\x1awrapped_kek_identity_nonce\x18\r \x01(\fR\x17wrappedKekIdentityNonce\"\xfa\x02\n" +
+	"\x1awrapped_kek_identity_nonce\x18\r \x01(\fR\x17wrappedKekIdentityNonce\"\xef\x04\n" +
 	"\x17StoreWrappedKeysRequest\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x1f\n" +
 	"\vwrapped_crk\x18\x02 \x01(\fR\n" +
@@ -991,7 +1035,14 @@ const file_csprng_auth_v1_auth_proto_rawDesc = "" +
 	"\x16wrapped_root_kek_nonce\x18\x05 \x01(\fR\x13wrappedRootKekNonce\x12+\n" +
 	"\x12root_kek_wrap_salt\x18\x06 \x01(\fR\x0frootKekWrapSalt\x120\n" +
 	"\x14wrapped_kek_identity\x18\a \x01(\fR\x12wrappedKekIdentity\x12;\n" +
-	"\x1awrapped_kek_identity_nonce\x18\b \x01(\fR\x17wrappedKekIdentityNonce\"2\n" +
+	"\x1awrapped_kek_identity_nonce\x18\b \x01(\fR\x17wrappedKekIdentityNonce\x124\n" +
+	"\x14wrapped_own_data_key\x18\t \x01(\fH\x00R\x11wrappedOwnDataKey\x88\x01\x01\x12?\n" +
+	"\x1awrapped_own_data_key_nonce\x18\n" +
+	" \x01(\fH\x01R\x16wrappedOwnDataKeyNonce\x88\x01\x01\x12.\n" +
+	"\x11own_data_kek_salt\x18\v \x01(\fH\x02R\x0eownDataKekSalt\x88\x01\x01B\x17\n" +
+	"\x15_wrapped_own_data_keyB\x1d\n" +
+	"\x1b_wrapped_own_data_key_nonceB\x14\n" +
+	"\x12_own_data_kek_salt\"2\n" +
 	"\x18StoreWrappedKeysResponse\x12\x16\n" +
 	"\x06stored\x18\x01 \x01(\bR\x06stored\"\x1b\n" +
 	"\x19ReadCallerIdentityRequest\"5\n" +
@@ -1059,6 +1110,7 @@ func file_csprng_auth_v1_auth_proto_init() {
 		return
 	}
 	file_csprng_auth_v1_auth_proto_msgTypes[6].OneofWrappers = []any{}
+	file_csprng_auth_v1_auth_proto_msgTypes[8].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

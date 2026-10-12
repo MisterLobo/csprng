@@ -326,6 +326,29 @@ message StoreWrappedKeysRequest {
   // the clobber the denial exists to prevent.
   bytes wrapped_kek_identity = 7;
   bytes wrapped_kek_identity_nonce = 8;
+  // Own-data bundle, positions 9-11 (TKT-125u): the identity row's
+  // wrapped own-data key with its first-class nonce and the own-data KEK
+  // salt, opaque bytes exactly as sealed by the client ceremony. The
+  // numerals mirror `FetchWrappedKeysResponse`'s 9-11 for one vocabulary
+  // across both legs; the two messages are independent field-number
+  // spaces (positions 7-8 here vs 12-13 on the fetch response already
+  // prove it), so 9-11 are simply free here with nothing to displace.
+  //
+  // OPTIONAL on this leg, and written under ONE presence predicate
+  // rather than a per-column COALESCE (the 7-8 shape, rejected here):
+  // the three are cryptographically inseparable — the KEK is HKDF over
+  // the CRK with that salt, so the wrap alone is unopenable — so a
+  // per-column COALESCE can mint a TORN row (new wrap beside a stale
+  // salt, or a new salt beside a stale wrap). A torn row is non-NULL,
+  // hence served OUTSIDE the completeness gate, and reads on the fetch
+  // leg as a sealed wrap that can never be opened — a liveness lie, not
+  // a confidentiality one (the mixed blob fails closed on open). An
+  // ABSENT position therefore means "do not write this column", and a
+  // PARTIAL bundle (one or two of the three present) is a shape failure
+  // on the writer, never a partial write.
+  optional bytes wrapped_own_data_key = 9;
+  optional bytes wrapped_own_data_key_nonce = 10;
+  optional bytes own_data_kek_salt = 11;
 }
 
 message StoreWrappedKeysResponse {
