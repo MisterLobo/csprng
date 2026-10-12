@@ -109,10 +109,10 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 
 ## Acceptance criteria
 
-- [ ] **AC1.** Full coverage. Pass bar: `ls .opencode/agents/*.md | wc -l` and
+- [x] **AC1.** Full coverage. Pass bar: `ls .opencode/agents/*.md | wc -l` and
       `rg -l 'rule:draft-ticket-preflight' .opencode/agents/*.md | wc -l` print the
       **same number** — paste both.
-- [ ] **AC2.** Byte-identical clause. Pass bar, two clauses both pasted:
+- [x] **AC2.** Byte-identical clause. Pass bar, two clauses both pasted:
       (a) `rg -l 'rule:draft-ticket-preflight' .opencode/agents/*.md | wc -l`
       prints **36** — proves the marker landed, not merely that the block
       hashes alike; and (b) every file's 6-line block hashed and de-duplicated —
@@ -120,20 +120,20 @@ A decision without reasoning is incomplete — explain the why, not just the wha
       prints exactly **one** unique hash with count 36 **and** that hash is
       **not** `d41d8cd98f00b204e9800998ecf8427e` — the md5 of empty input, which
       is what 36 unmarked files produce and which clause (b) alone cannot reject.
-- [ ] **AC3.** `AGENTS.md` carries the canonical rule with both load-bearing
+- [x] **AC3.** `AGENTS.md` carries the canonical rule with both load-bearing
       halves. Pass bar: `rg -ni 'maximum 10 passes|closed permanently' AGENTS.md`
       exits 0 and prints both phrases on the Ticket-first workflow bullet.
-- [ ] **AC4.** Both clauses point at the canonical text. Pass bar:
+- [x] **AC4.** Both clauses point at the canonical text. Pass bar:
       `rg -A 5 'rule:draft-ticket-preflight' .opencode/agents/backend-dev.md | rg -c 'Ticket-first workflow'`
       exits 0 and prints ≥1 — the pre-flight block's own pointer names the
       canonical section, not an unrelated pre-existing mention — and
       `rg -n 'Ticket-first workflow' AGENTS.md` exits 0.
-- [ ] **AC5.** Formatting is clean. Pass bar: `npx prettier --check '.opencode/agents/*.md'`
+- [x] **AC5.** Formatting is clean. Pass bar: `npx prettier --check '.opencode/agents/*.md'`
       exits 0 — paste the output.
-- [ ] **AC6.** No frontmatter or structural damage. Pass bar: `head -4` on three
+- [x] **AC6.** No frontmatter or structural damage. Pass bar: `head -4` on three
       files from three domains still shows the `---` / `description:` / `mode:`
       frontmatter intact — paste the output.
-- [ ] **AC7.** Doc-integrity gate green. Pass bar:
+- [x] **AC7.** Doc-integrity gate green. Pass bar:
       `node scripts/gate-doc-integrity.mjs --quiet` exits 0 with REGRESSION 0.
 
 ## AC waivers
@@ -263,6 +263,7 @@ devops-qa's AC7 lane and is recorded here only as a courtesy signal, not as an A
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
+| 2026-10-13 | devops-qa | 5333102d (36 agent files) · 59413b82 (AGENTS.md bullet) · a5d807d4 · 49359477 | PASS — AC1 36=36; AC2 single md5 fa6e4a8e94420e55bfa25b8112aa2a7e count 36 (not the empty-input d41d8cd98f00b204e9800998ecf8427e); AC3 `rg -ni 'maximum 10 passes\|closed permanently' AGENTS.md` exit 0, both phrases on line 141; AC4a `rg -c` prints 1, AC4b line 129; AC5 `npx prettier --check` exit 0, "All matched files use Prettier code style!"; AC6 frontmatter `---`/`description:`/`mode:` intact on architect.md, backend-dev.md, frontend-dev.md; AC7 `node scripts/gate-doc-integrity.mjs --quiet` exit 0, `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=248 PLACEHOLDER=1 UNDATED=0`. Refs: TKT-258 |
 
 ## Risks / open questions
 
