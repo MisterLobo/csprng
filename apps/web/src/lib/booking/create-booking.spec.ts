@@ -19,10 +19,6 @@
  */
 
 import {
-  JourneyApiError,
-  bookingRequestFieldNames,
-} from '../tenant-journey/api';
-import {
   __resetCryptoBackendForTests,
   __setCryptoWasmImporterForTests,
   loadCryptoBackend,
@@ -38,6 +34,7 @@ import {
   type BookingRecord,
   type Keypair,
 } from '../crk/booking-leg';
+import { JourneyApiError, bookingRequestFieldNames } from './api';
 import { createBooking } from './create-booking';
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -260,7 +257,7 @@ async function postSealedBooking(
 /* ------------------------------------------------------------------ */
 
 describe('AC1: the create posts through the EXISTING gateway surface', () => {
-  it('POSTs /api/v1/bookings under the shared request() helper', async () => {
+  it('POSTs /api/v1/bookings under the request() helper', async () => {
     const spy = mockGateway(201, BOOKING_VIEW);
     const body = await postSealedBooking(spy);
 
@@ -268,7 +265,7 @@ describe('AC1: the create posts through the EXISTING gateway surface', () => {
     // Gateway-only origin: the global `/api/v1` prefix + the frozen path.
     expect(call.url).toBe('/api/v1/bookings');
     expect(call.init.method).toBe('POST');
-    // Idempotency-Key is inherited from the shared helper's POST default.
+    // Idempotency-Key is the helper's POST default.
     const headers = call.init.headers as Record<string, string>;
     expect(headers['Idempotency-Key']).toBeTruthy();
     expect(headers['Content-Type']).toBe('application/json');
@@ -283,11 +280,9 @@ describe('AC1: the create posts through the EXISTING gateway surface', () => {
     expect(src).toContain('toBookingHandoff');
     expect(src).toContain("from '../crk/booking-leg'");
     // And it introduces no transport of its own: the POST lives in the
-    // gateway client, which is the one place a fetch is allowed.
-    const api = readFileSync(
-      join(__dirname, '..', 'tenant-journey', 'api.ts'),
-      'utf8',
-    );
+    // booking lane's gateway client, which is the one place a fetch is
+    // allowed.
+    const api = readFileSync(join(__dirname, 'api.ts'), 'utf8');
     expect(api).toContain("'/bookings'");
   });
 });

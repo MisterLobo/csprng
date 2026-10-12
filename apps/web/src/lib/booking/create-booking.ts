@@ -5,9 +5,10 @@
  * This module is the FIRST production consumer of the booking leg
  * (`crk/booking-leg.ts`, TKT-125b): it runs the Flow-2 ceremony over the
  * booking PII and posts the sealed record through the EXISTING booking
- * create surface (`tenantJourneyApi.createBooking`, `POST /api/v1/bookings`)
- * as the opaque base64 handoff. The ceremony module itself is NOT modified —
- * it stays network-free, which is the property its own suite proves.
+ * create surface (`createBooking` in this lane's `./api`,
+ * `POST /api/v1/bookings`) as the opaque base64 handoff. The ceremony
+ * module itself is NOT modified — it stays network-free, which is the
+ * property its own suite proves.
  *
  * ## What this module owns
  *
@@ -41,11 +42,11 @@
  */
 
 import {
-  tenantJourneyApi,
+  createBooking as postBooking,
   type BookingView,
   type CreateBookingRequest,
   type RequestOptions,
-} from '../tenant-journey/api';
+} from './api';
 import { loadCryptoBackend } from '../crk/wasm-crypto';
 import {
   sealBookingPiiForProvider,
@@ -189,7 +190,7 @@ function bookingRequestBody(
  * supplied the long-term ciphertext and degrading to a Phase-0 plaintext
  * row when it did not.
  *
- * Both paths go through the SAME surface method, so the envelope is an
+ * Both paths go through the SAME surface function, so the envelope is an
  * additive opaque payload on the create rather than a second route. Failures
  * propagate unchanged: a ceremony failure throws the ceremony's generic
  * error, and a transport failure surfaces as the API layer's
@@ -201,14 +202,8 @@ export async function createBooking(
 ): Promise<BookingView> {
   const seal = input.seal;
   if (!seal) {
-    return tenantJourneyApi.createBooking(
-      bookingRequestBody(input.fields, null),
-      opts,
-    );
+    return postBooking(bookingRequestBody(input.fields, null), opts);
   }
   const handoff = await sealHandoffForProvider(seal);
-  return tenantJourneyApi.createBooking(
-    bookingRequestBody(input.fields, handoff),
-    opts,
-  );
+  return postBooking(bookingRequestBody(input.fields, handoff), opts);
 }
