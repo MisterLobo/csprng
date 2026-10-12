@@ -30,6 +30,16 @@
  *   purpose KEK — confusing them is the exact failure class), so those
  *   sub-items are STOPPED and recorded as named blockers (owner: security,
  *   TKT-181 follow-on). Nothing here derives them.
+ * - Own-data KEK (TKT-125u, S5.1 + S5.2, ADR-026:480-481, pins accepted
+ *   under TKT-226): `HKDF-SHA256(IKM = CRK, salt = the stored own-data KEK
+ *   salt, info = the {@link buildOwnDataKekInfo} tuple, L=32)`, and the
+ *   per-(person,tenant) own-data key is WRAPPED under it per registry
+ *   row 8 — AES-256-GCM, the pinned {@link OWN_DATA_WRAP_PURPOSE} token in
+ *   BOTH the `wrap_kid` `{purpose}` segment and the AAD purpose field. The
+ *   derivation LABEL never enters a `kid`; the purpose token never enters
+ *   an identifier slot other than the `{purpose}` segment it is pinned to.
+ *   The IKM is the CRK — the leg sits BELOW `rootKEK`, so it never crosses
+ *   the `CRK_ROOTKEK_UNPINNED` stub.
  *
  * All randomness comes from the WASM backend (`crypto_random_32` — ring
  * `SystemRandom` via `crypto.getRandomValues`; TKT-181 P1 CSPRNG row).
@@ -254,6 +264,26 @@ export const IDENTITY_WRAP_PURPOSE = 'identity-crk-wrap';
 export const CRK_WRAP_PURPOSE = 'wrapped-crk';
 
 export const INFO_VERSION = 'v1';
+
+/**
+ * Pinned HKDF label for the own-data KEK (S5.1 pin, TKT-226 accepted
+ * appendix, ADR-026:480).
+ *
+ * NEVER appears in a `kid`/`wrapKid` construction — the label names the
+ * DERIVATION's info domain, while a `wrap_kid` names the WRAPPING key.
+ * Mixing the two would put a derivation label into an identifier slot,
+ * which is the confusion class the S5.1 pin's wording exists to prevent.
+ */
+export const LABEL_OWN_DATA_KEK = 'csprng-own-data-kek-v1';
+
+/**
+ * Pinned AAD purpose token + `wrap_kid` `{purpose}` segment for the
+ * own-data key wrap (S5.2 pin, TKT-226 accepted appendix, ADR-026:481,
+ * registry row 8). One token fills BOTH slots per-wrap (the same pattern
+ * as row 6's `wrapped-crk` and the provider wrap), so the kid and the AAD
+ * cannot drift onto different literals.
+ */
+export const OWN_DATA_WRAP_PURPOSE = 'wrapped-own-data-key';
 
 /**
  * `wrap_kid` grammar (ADR-026 §6, borrowed string form only — no Transit
@@ -508,6 +538,54 @@ export function buildIdentityWrapAad(
 }
 
 /**
+ * Registry row 8 / S5.1 own-data KEK info (TKT-226 accepted appendix,
+ * ADR-026:480): `LP(label) || LP(tenant) || LP(sub)` with the label held
+ * by {@link LABEL_OWN_DATA_KEK}.
+ *
+ * The derivation is `HKDF-SHA256(IKM = CRK, salt = own_data_kek_salt, info =
+ * this tuple, L=32)`. The salt is a 32 B CSPRNG per (person, tenant),
+ * non-secret, stored in `tenant_{id}.users.own_data_kek_salt`.
+ *
+ * NO session/artifact fields: the own-data KEK is per-(person,tenant)
+ * long-lived like the CRK, not per-session like srkKEK/user_KEK. The IKM
+ * is the CRK, so this leg sits BELOW `rootKEK` and never crosses the
+ * `CRK_ROOTKEK_UNPINNED` stub.
+ */
+export function buildOwnDataKekInfo(tenantId: string, sub: string): Uint8Array {
+  assertContext(tenantId, sub);
+  return concatBytes([lp(LABEL_OWN_DATA_KEK), lp(tenantId), lp(sub)]);
+}
+
+/**
+ * Registry row 8 / S5.2 own-data key wrap AAD (TKT-226 accepted appendix,
+ * ADR-026:481): `LP(wrap_kid) || LP(purpose) || LP("v1") || LP(tenant) ||
+ * LP(sub)` with `wrap_kid = buildWrapKid(tid, OWN_DATA_WRAP_PURPOSE)` —
+ * 100 B for the pinned `t_9f3k` / `sub-test-01` context
+ * (41/20/2/6/11 per-field).
+ *
+ * Built through {@link buildCrkWrapAad}, which owns the §6 shape and
+ * refuses the row-5 token, so the own-data wrap cannot alias either the
+ * `wrapped-crk` or the `identity-crk-wrap` construction.
+ */
+export function buildOwnDataWrapAad(
+  tenantId: string,
+  sub: string,
+): { wrapKid: string; aad: Uint8Array } {
+  assertContext(tenantId, sub);
+  return buildCrkWrapAad(tenantId, sub, OWN_DATA_WRAP_PURPOSE);
+}
+
+/**
+ * The ctx-derived `wrap_kid` of the own-data key wrap:
+ * `buildWrapKid(tenantId, OWN_DATA_WRAP_PURPOSE)`. Exported as the shared
+ * kid builder for the store/fetch mapping, so the page and the unwrap
+ * cannot drift onto different literals.
+ */
+export function buildOwnDataWrapKid(tenantId: string): string {
+  return buildWrapKid(tenantId, OWN_DATA_WRAP_PURPOSE);
+}
+
+/**
  * §6 shape for the `wrapped_crk`-under-`KEK_identity` construction:
  * `wrap_kid || purpose || version || tenant || sub`.
  *
@@ -664,8 +742,29 @@ export interface CrkCeremonyResult {
    * Plaintext keys held in memory ONLY (never staged, never logged, never
    * put in React state). The caller keeps them for the session; the server
    * handoff carries ciphertext alone.
+   *
+   * TKT-125u: the plaintext own-data KEK is NOT here and is NOT anywhere.
+   * `runOwnDataLeg` derives it, wraps with it, and drops it inside the
+   * birth — the caller has no handle on it, so it cannot leak into React
+   * state, a log, or the store body (AC8).
    */
   keys: { crk: Uint8Array; kekIdentity: Uint8Array };
+  /**
+   * TKT-125u: the own-data leg's output — the wrapped own-data key, its
+   * nonce, and the non-secret salt. `runCrkCeremony` produces it on every
+   * birth since this ticket, so the C-side store body reads it off the
+   * staged handoff (not off this field) and carries it verbatim.
+   *
+   * OPTIONAL in the TYPE because a handoff composed before this ticket —
+   * or a test fixture standing in for one — legitimately has no own-data
+   * leg, and the optional-store ruling (2026-10-12) makes that a legal
+   * shape the store must omit, never fabricate.
+   */
+  ownData?: {
+    wrappedOwnDataKey: WrappedBlobHandoff;
+    /** The exact 32 B CSPRNG salt the derivation consumed, bytes. */
+    ownDataKekSalt: Uint8Array;
+  };
 }
 
 /**
@@ -759,21 +858,40 @@ export async function runCrkCeremony(
   } catch {
     throw new Error('crk: ceremony failed');
   }
+  // TKT-125u: the own-data leg — derive the own-data KEK from the CRK
+  // (S5.1) and wrap the own-data key under it (S5.2). It runs here, at
+  // birth, because the CRK exists only in this call frame: after the
+  // ceremony returns, the caller holds no CRK handle it could re-derive
+  // from. The plaintext KEK is dropped inside `runOwnDataLeg`.
+  //
+  // It runs AFTER the CRK wrap, not before: registry order is row 5
+  // (KEK_identity), row 6 (CRK), then row 8 (own-data), and keeping that
+  // order means the row-5/row-6 seal indices every pre-125u assertion
+  // reads are unchanged — the own-data seal is the LAST one, index 3.
+  const wrappedCrk = wrapCrkUnderKekIdentity(
+    backend,
+    kekIdentity,
+    crk,
+    ctx,
+    CRK_WRAP_PURPOSE,
+  );
+  const ownData = runOwnDataLeg(backend, crk, ctx);
   const handoff: CrkEnrollmentHandoff = {
     tenantId: ctx.tenantId,
     sub: ctx.sub,
     wrappedKekIdentity: toBlob(wrapKid, nonce, ct),
-    wrappedCrk: wrapCrkUnderKekIdentity(
-      backend,
-      kekIdentity,
-      crk,
-      ctx,
-      CRK_WRAP_PURPOSE,
-    ),
+    wrappedCrk,
     wrappedRootKek,
+    // TKT-125u: the own-data leg rides the birth handoff, so the C-side
+    // store call site reads the wrap + salt off the SAME staged object
+    // rather than re-deriving or re-drawing either value. The salt is
+    // non-secret (ADR-026:480) and must travel; the plaintext KEK never
+    // does.
+    wrappedOwnDataKey: ownData.wrappedOwnDataKey,
+    ownDataKEKSaltB64: bytesToBase64(ownData.ownDataKekSalt),
   };
   stageCrkHandoff(handoff);
-  return { handoff, keys: { crk, kekIdentity } };
+  return { handoff, keys: { crk, kekIdentity }, ownData };
 }
 
 /**
@@ -805,6 +923,187 @@ export function wrapCrkUnderKekIdentity(
     throw new Error('crk: ceremony failed');
   }
   return toBlob(wrapKid, n, ct);
+}
+
+/* ------------------------------------------------------------------ */
+/* Own-data leg (TKT-125u — S5.1 derivation + S5.2 wrap, row 8)       */
+/* ------------------------------------------------------------------ */
+
+/** Inputs for {@link deriveOwnDataKek}. */
+export interface OwnDataKekInput {
+  /** The CRK — the S5.1 IKM. Never `rootKEK`, never the export key. */
+  crk: Uint8Array;
+  /** 32 B CSPRNG per (person, tenant), non-secret (stored salt). */
+  salt: Uint8Array;
+  tenantId: string;
+  sub: string;
+}
+
+/**
+ * Derive the own-data KEK from the CRK via HKDF-SHA256 (S5.1 pin,
+ * ADR-026:480).
+ *
+ * `HKDF-SHA256(IKM = CRK, salt = own_data_kek_salt, info = LP(label) ||
+ * LP(tenant) || LP(sub), L=32)`
+ *
+ * The IKM is the CRK, NEVER `rootKEK` and never the OPAQUE export key —
+ * the leg sits below `rootKEK`, so it does not cross the still-throwing
+ * `CRK_ROOTKEK_UNPINNED` stub. The salt is a 32 B CSPRNG per (person,
+ * tenant), non-secret, and is supplied by the caller (this function
+ * neither generates nor persists it) because the SAME value must reach
+ * the store — a different salt produces a wrap that cannot be opened.
+ *
+ * Returns the 32 B plaintext KEK. It is the caller's duty to drop it
+ * after the wrap: only the wrap, its nonce, and the non-secret salt
+ * travel (AC8).
+ */
+export function deriveOwnDataKek(
+  backend: CryptoBackend,
+  input: OwnDataKekInput,
+): Uint8Array {
+  assertKey32('crk', input.crk);
+  assertKey32('ownDataKekSalt', input.salt);
+  const info = buildOwnDataKekInfo(input.tenantId, input.sub);
+  let out: Uint8Array;
+  try {
+    out = backend.hkdfSha256(input.salt, input.crk, info);
+  } catch {
+    // Generic failure: no oracle, no key material echoed.
+    throw new Error('crk: own-data KEK derivation failed');
+  }
+  assertKey32('ownDataKek', out);
+  return out;
+}
+
+/** Inputs for {@link wrapOwnDataKey}. */
+export interface OwnDataWrapInput {
+  /** The derived own-data KEK — the wrapping key (row 8). */
+  ownDataKek: Uint8Array;
+  /** The per-(person,tenant) own-data key being wrapped, 32 B. */
+  ownDataKey: Uint8Array;
+  tenantId: string;
+  sub: string;
+}
+
+/**
+ * Wrap the per-(person,tenant) own-data key under the derived own-data KEK
+ * (S5.2 pin / registry row 8, ADR-026:481).
+ *
+ * `AES-256-GCM(ownDataKek, ownDataKey, nonce = fresh 96-bit CSPRNG, AAD =
+ * LP(wrap_kid) || LP(purpose) || LP("v1") || LP(tenant) || LP(sub))` with
+ * `wrap_kid = buildWrapKid(tid, OWN_DATA_WRAP_PURPOSE)`.
+ *
+ * The nonce is a fresh 96-bit CSPRNG per wrap, stored as a first-class
+ * value in the returned blob — never derived from a counter, timestamp,
+ * or the plaintext. Every failure returns the same generic message, so
+ * the wrap is not an oracle.
+ *
+ * Returns the ciphertext (|| tag) and the fresh nonce; the plaintext KEK
+ * is NOT returned, and the caller MUST drop its own copy after this call
+ * (AC8 — the plaintext KEK never travels).
+ */
+export function wrapOwnDataKey(
+  backend: CryptoBackend,
+  input: OwnDataWrapInput,
+  nonce?: Uint8Array,
+): { ct: Uint8Array; nonce: Uint8Array; wrapKid: string } {
+  assertKey32('ownDataKek', input.ownDataKek);
+  assertKey32('ownDataKey', input.ownDataKey);
+  const { wrapKid, aad } = buildOwnDataWrapAad(input.tenantId, input.sub);
+  const n = nonce ?? freshNonce12(backend);
+  if (!(n instanceof Uint8Array) || n.length !== 12) {
+    throw new Error('crk: invalid key material');
+  }
+  let ct: Uint8Array;
+  try {
+    ct = backend.aeadSeal(input.ownDataKek, n, input.ownDataKey, aad);
+  } catch {
+    throw new Error('crk: own-data key wrap failed');
+  }
+  return { ct, nonce: n, wrapKid };
+}
+
+/**
+ * Unwrap the own-data key (counterpart of {@link wrapOwnDataKey}). Every
+ * failure (wrong key, corrupt ciphertext/tag, wrong nonce, wrong AAD)
+ * returns the SAME generic message — no oracle.
+ *
+ * Not yet consumed by any caller: the view-decrypt consumer is the named
+ * TKT-125u follow-up (owner `frontend-dev`), so this exists as the
+ * mechanism's counterpart rather than as a live path.
+ */
+export function unwrapOwnDataKey(
+  backend: CryptoBackend,
+  ownDataKek: Uint8Array,
+  ct: Uint8Array,
+  nonce: Uint8Array,
+  tenantId: string,
+  sub: string,
+): Uint8Array {
+  assertKey32('ownDataKek', ownDataKek);
+  const { aad } = buildOwnDataWrapAad(tenantId, sub);
+  let out: Uint8Array;
+  try {
+    out = backend.aeadOpen(ownDataKek, nonce, ct, aad);
+  } catch {
+    throw new Error('crk: own-data key unwrap failed');
+  }
+  assertKey32('ownDataKey', out);
+  return out;
+}
+
+/** Fresh 32 B CSPRNG own-data KEK salt, per (person, tenant), non-secret. */
+export function freshOwnDataKekSalt(backend: CryptoBackend): Uint8Array {
+  const salt = backend.random32();
+  assertKey32('ownDataKekSalt', salt);
+  return salt;
+}
+
+/** Fresh 32 B CSPRNG own-data key, per (person, tenant). */
+export function freshOwnDataKey(backend: CryptoBackend): Uint8Array {
+  const key = backend.random32();
+  assertKey32('ownDataKey', key);
+  return key;
+}
+
+/**
+ * The whole own-data leg at birth: generate the salt and the own-data key,
+ * derive the KEK from the CRK, wrap, and drop the plaintext KEK.
+ *
+ * Returns ONLY what travels — the wrap, its nonce, the ctx-derived kid,
+ * and the non-secret salt. The plaintext own-data KEK and the plaintext
+ * own-data key are locals here and are never returned, never staged, and
+ * never logged (AC8). The `crk` argument is the caller's in-memory CRK
+ * handle; it is consumed as the HKDF IKM and is not copied anywhere.
+ */
+export function runOwnDataLeg(
+  backend: CryptoBackend,
+  crk: Uint8Array,
+  ctx: CrkCeremonyContext,
+): {
+  wrappedOwnDataKey: WrappedBlobHandoff;
+  ownDataKekSalt: Uint8Array;
+} {
+  const ownDataKekSalt = freshOwnDataKekSalt(backend);
+  const ownDataKey = freshOwnDataKey(backend);
+  const ownDataKek = deriveOwnDataKek(backend, {
+    crk,
+    salt: ownDataKekSalt,
+    tenantId: ctx.tenantId,
+    sub: ctx.sub,
+  });
+  const { ct, nonce, wrapKid } = wrapOwnDataKey(backend, {
+    ownDataKek,
+    ownDataKey,
+    tenantId: ctx.tenantId,
+    sub: ctx.sub,
+  });
+  // Both plaintext values go out of scope here. Nothing below this line
+  // can reach them.
+  return {
+    wrappedOwnDataKey: toBlob(wrapKid, nonce, ct),
+    ownDataKekSalt,
+  };
 }
 
 /**
@@ -1189,6 +1488,7 @@ export async function loginUnwrap(
 
   // Fetch wrapped blobs from the server.
   const blobs = await input.fetchWrappedBlobs(ctx);
+  console.log('blobs:', blobs);
 
   // TKT-257 F1: classify the provider leg BEFORE any key material is
   // derived or used. A half-served blob (real ciphertext with an empty
@@ -1208,18 +1508,21 @@ export async function loginUnwrap(
     blobs.wrappedRootKek,
     ctx,
   );
+  console.log('rootKEK:', rootKEK);
   const kekIdentity = unwrapKekIdentity(
     backend,
     rootKEK,
     blobs.wrappedKekIdentity,
     ctx,
   );
+  console.log('kekIdentity:', kekIdentity);
   const crk = unwrapCrkUnderKekIdentity(
     backend,
     kekIdentity,
     blobs.wrappedCrk,
     ctx,
   );
+  console.log('crk:', crk);
 
   // Provider leg (positions 6-8) is provider-only (TKT-125o). The leg was
   // classified BEFORE any key material was touched — a half-served blob

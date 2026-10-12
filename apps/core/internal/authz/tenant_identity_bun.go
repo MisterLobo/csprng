@@ -138,12 +138,34 @@ ON CONFLICT (id) DO NOTHING
 	//
 	// NULL semantics of the COALESCE: an absent position arrives as a
 	// NULL argument (`?` bound from a nil []byte), so COALESCE keeps
-	// the stored value. A PRESENT but zero-length position would also
+	// stored value. A PRESENT but zero-length position would also
 	// bind NULL under pgx — deliberately identical to absent, because
 	// the gateway's optionalBytes/empty decoding never forwards a
 	// zero-length identity blob (an absent body field decodes to
 	// undefined and is simply not sent), so "present but empty" is not
 	// a reachable state on this leg.
+	//
+	// POSITIONS 8-10 ARE ONE PREDICATE (TKT-125u, 2026-10-12, security
+	// finding S4): `wrapped_own_data_key`, `wrapped_own_data_key_nonce`
+	// and `own_data_kek_salt` are written ALL OR NOTHING. The three are
+	// cryptographically inseparable — the KEK is HKDF over the CRK with
+	// that salt, so the wrap alone is unopenable — so the per-column
+	// COALESCE shape used for 6-7 is deliberately NOT copied here: it
+	// could mint a TORN row (a new wrap beside a stale salt, or a new
+	// salt beside a stale wrap). A torn row is non-NULL, hence served
+	// OUTSIDE the completeness gate, and reads on the fetch leg as a
+	// sealed wrap that can never be opened — converting the truthful
+	// "enrolled, own-data key not yet wrapped" NULL state into a
+	// liveness lie (class: correctness/availability, not
+	// confidentiality — the mixed blob fails closed on open). Presence
+	// is therefore decided ONCE over the bundle in
+	// ownDataBundlePresent and the SQL branches to two shapes at build
+	// time: all three present → three unconditional SETs; all three
+	// absent → three COALESCE-against-current SETs. A PARTIAL bundle
+	// (one or two of the three) matches NEITHER shape and is refused by
+	// the writer as ErrEnrollmentInvalid before any statement is built
+	// — the same fail-closed shape judgement as an empty position 1-5,
+	// never a mixed write.
 	updateTenantUserWrappedKeysSQL = `
 UPDATE users
 SET "wrapped_crk" = ?,
@@ -152,7 +174,31 @@ SET "wrapped_crk" = ?,
     "wrapped_rootKEK_nonce" = ?,
     "rootKEK_wrap_salt" = ?,
     "wrapped_kek_identity" = COALESCE(?, "wrapped_kek_identity"),
-    "wrapped_kek_identity_nonce" = COALESCE(?, "wrapped_kek_identity_nonce")
+    "wrapped_kek_identity_nonce" = COALESCE(?, "wrapped_kek_identity_nonce"),
+    "wrapped_own_data_key" = COALESCE(?, "wrapped_own_data_key"),
+    "wrapped_own_data_key_nonce" = COALESCE(?, "wrapped_own_data_key_nonce"),
+    "own_data_kek_salt" = COALESCE(?, "own_data_kek_salt")
+WHERE id = ?
+`
+
+	// updateTenantUserWrappedKeysPresentSQL is the all-own-data-present
+	// branch of the writer: three unconditional SETs, so a store that
+	// carries the whole triplet overwrites the stored triplet exactly.
+	// Kept as a separate constant rather than a CASE expression so the
+	// two shapes are reviewable side by side and the conditional is a
+	// plain Go branch on one boolean, not SQL-injected per call.
+	updateTenantUserWrappedKeysPresentSQL = `
+UPDATE users
+SET "wrapped_crk" = ?,
+    "wrapped_crk_nonce" = ?,
+    "wrapped_rootKEK" = ?,
+    "wrapped_rootKEK_nonce" = ?,
+    "rootKEK_wrap_salt" = ?,
+    "wrapped_kek_identity" = COALESCE(?, "wrapped_kek_identity"),
+    "wrapped_kek_identity_nonce" = COALESCE(?, "wrapped_kek_identity_nonce"),
+    "wrapped_own_data_key" = ?,
+    "wrapped_own_data_key_nonce" = ?,
+    "own_data_kek_salt" = ?
 WHERE id = ?
 `
 
@@ -262,11 +308,47 @@ func UpdateTenantUserWrappedKeys(ctx context.Context, db *bun.DB, userID uuid.UU
 	if userID == uuid.Nil {
 		return 0, fmt.Errorf("%w: wrapped-key store needs a user id", ErrEnrollmentInvalid)
 	}
-	res, err := db.NewRaw(updateTenantUserWrappedKeysSQL,
-		bundle.Crk, bundle.CrkNonce, bundle.RootKek, bundle.RootKekNonce, bundle.RootKekSalt,
-		bundle.KekIdentity, bundle.KekIdentityNonce,
-		userID,
-	).Exec(ctx)
+	// TKT-125u: the own-data triplet is ONE artifact in three columns
+	// (the KEK is HKDF over the CRK with that salt), so presence is
+	// decided ONCE here and applied to all three. A PARTIAL bundle —
+	// one or two of the three present — matches neither branch and is
+	// refused as a shape failure before any statement is built, exactly
+	// as an empty position 1-5 is: a torn row (new wrap beside a stale
+	// salt, or a new salt beside a stale wrap) would be non-NULL and
+	// therefore served OUTSIDE the completeness gate, reading on the
+	// fetch leg as a sealed wrap that can never be opened. ErrEnrollmentInvalid
+	// (not ErrTenancyUnavailable) because this is the caller's shape,
+	// not the venue's fault — the same classification the transport
+	// gives an empty mandatory position.
+	ownDataPresent, err := ownDataBundlePresent(bundle)
+	if err != nil {
+		return 0, err
+	}
+	var res sql.Result
+	if ownDataPresent {
+		// All three present: unconditional SETs, so the whole triplet
+		// is replaced together. The 6-7 identity pair stays COALESCEd
+		// in both branches — it is a pair that always travels
+		// together, which is why the per-column shape is safe there.
+		res, err = db.NewRaw(updateTenantUserWrappedKeysPresentSQL,
+			bundle.Crk, bundle.CrkNonce, bundle.RootKek, bundle.RootKekNonce, bundle.RootKekSalt,
+			bundle.KekIdentity, bundle.KekIdentityNonce,
+			bundle.OwnDataKey, bundle.OwnDataKeyNonce, bundle.OwnDataKEKSalt,
+			userID,
+		).Exec(ctx)
+	} else {
+		// All three absent: COALESCE against the stored values, so a
+		// pre-ticket (or own-data-legless) store never clobbers a
+		// sealed own-data triplet. An absent position arrives as a nil
+		// []byte and binds NULL, which COALESCE keeps the stored value
+		// for.
+		res, err = db.NewRaw(updateTenantUserWrappedKeysSQL,
+			bundle.Crk, bundle.CrkNonce, bundle.RootKek, bundle.RootKekNonce, bundle.RootKekSalt,
+			bundle.KekIdentity, bundle.KekIdentityNonce,
+			bundle.OwnDataKey, bundle.OwnDataKeyNonce, bundle.OwnDataKEKSalt,
+			userID,
+		).Exec(ctx)
+	}
 	if err != nil {
 		return 0, fmt.Errorf("%w: store wrapped keys: %v", ErrTenancyUnavailable, err)
 	}
@@ -275,6 +357,43 @@ func UpdateTenantUserWrappedKeys(ctx context.Context, db *bun.DB, userID uuid.UU
 		return 0, fmt.Errorf("%w: store wrapped keys count: %v", ErrTenancyUnavailable, err)
 	}
 	return rows, nil
+}
+
+// ownDataBundlePresent decides the ONE presence predicate for the
+// three own-data positions (TKT-125u, security finding S4). It reports
+// true only when ALL THREE are present; false only when NONE is; and
+// ErrEnrollmentInvalid for the mixed cases — one or two of the three.
+//
+// The predicate is deliberately a single function over the whole bundle
+// rather than three independent COALESCEs: the wrap, its nonce and the
+// KEK salt are one artifact in three columns (the KEK is HKDF over the
+// CRK with that salt, so the wrap alone is unopenable), and a partial
+// write would mint a torn row that is served outside the completeness
+// gate and reads as a sealed-but-unopenable wrap. Computing it here —
+// before the statement is built — is what makes the mixed shape
+// unreachable rather than merely discouraged.
+//
+// "Present" means a non-empty slice. A zero-length position is treated
+// as absent for the same reason pgx binds it NULL: the gateway never
+// forwards a zero-length blob (an absent body field decodes to
+// undefined and is simply omitted), so "present but empty" is not a
+// reachable state on this leg, and treating it as absent keeps the
+// non-clobbering direction in both branches.
+func ownDataBundlePresent(bundle models.UserFetchBundle) (bool, error) {
+	key := len(bundle.OwnDataKey) > 0
+	nonce := len(bundle.OwnDataKeyNonce) > 0
+	salt := len(bundle.OwnDataKEKSalt) > 0
+	switch {
+	case key && nonce && salt:
+		return true, nil
+	case !key && !nonce && !salt:
+		return false, nil
+	default:
+		return false, fmt.Errorf(
+			"%w: own-data positions travel together — got wrap=%t nonce=%t salt=%t, want all three or none",
+			ErrEnrollmentInvalid, key, nonce, salt,
+		)
+	}
 }
 
 // BunTenantIdentityStore is the production TenantIdentityStore +

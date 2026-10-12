@@ -222,6 +222,30 @@ export interface StoreWrappedKeysRequest {
    */
   wrapped_kek_identity?: string;
   wrapped_kek_identity_nonce?: string;
+  /**
+   * TKT-125u positions 9-11 — the own-data bundle: the own-data key
+   * wrapped under the own-data KEK (ADR-026 registry row 8 / S5.2) with its
+   * first-class 12-byte nonce, plus the non-secret 32 B salt the own-data
+   * KEK derivation consumed (S5.1, ADR-026:480).
+   *
+   * OPTIONAL per the 2026-10-12 optional-store ruling, exactly like the
+   * identity pair above: an ABSENT position means "do not write this
+   * column" (the gateway implements it as COALESCE/conditional SET), so a
+   * client built before this ticket — which posts only positions 1-5 — is
+   * never refused, and a re-store of positions 1-5 alone can never NULL a
+   * sealed own-data wrap. The C-side birth ALWAYS sends all three: the
+   * ceremony produces the wrap at birth (`post-join-ceremony.ts`).
+   *
+   * The salt is non-secret and MUST travel — the derivation is HKDF over
+   * the CRK with that salt, so a store without it produces a wrap that can
+   * never be opened. Only the plaintext KEK is barred from this type; see
+   * AC8.
+   */
+  wrapped_own_data_key?: string;
+  /** The own-data wrap's fresh 96-bit nonce, base64. */
+  wrapped_own_data_key_nonce?: string;
+  /** The exact salt the own-data KEK derivation consumed, base64 (non-secret). */
+  own_data_kek_salt?: string;
 }
 
 /** Store-leg ack (TKT-125k): `{ stored: true }`. */

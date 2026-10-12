@@ -20,6 +20,7 @@ import {
   bytesToBase64,
   buildCrkWrapAad,
   buildIdentityWrapAad,
+  buildOwnDataWrapAad,
   buildRootKekWrapAad,
   buildRootKekWrapKekInfo,
   buildWrapKid,
@@ -313,10 +314,16 @@ describe('blocked export→rootKEK gate', () => {
       { tenantId: 't_9f3k', sub: 'sub-test-01' },
       salt,
     );
-    // Three seals: rootKEK wrap + KEK_identity wrap + CRK wrap
-    expect(calls.seals).toHaveLength(3);
+    // Four seals since TKT-125u: rootKEK wrap + KEK_identity wrap + CRK
+    // wrap + the own-data key wrap under the own-data KEK (registry row 8).
+    // The 4th seal is the own-data leg — it derives from the CRK, below
+    // `rootKEK`, so the `CRK_ROOTKEK_UNPINNED` stub is never crossed.
+    expect(calls.seals).toHaveLength(4);
     expect(result.handoff.wrappedRootKek).toBeDefined();
     expect(isWrappedBlobHandoff(result.handoff.wrappedRootKek)).toBe(true);
+    // TKT-125u: the own-data leg's wrap and salt ride the same handoff.
+    expect(isWrappedBlobHandoff(result.handoff.wrappedOwnDataKey)).toBe(true);
+    expect(result.handoff.ownDataKEKSaltB64).toBeDefined();
   });
 
   it('rejects a missing export key before consulting any pin', async () => {
@@ -348,9 +355,12 @@ describe('runCrkCeremony (rootKEK down)', () => {
       rootKEK,
       wrappedRootKek,
     );
-    // Three seals total: rootKEK wrap (done above) + KEK_identity under
-    // rootKEK (row 5) + CRK under KEK_identity (row 6).
-    expect(calls.seals).toHaveLength(3);
+    // FOUR seals since TKT-125u: rootKEK wrap (done above) + KEK_identity
+    // under rootKEK (row 5) + CRK under KEK_identity (row 6) + the own-data
+    // key under the own-data KEK (row 8). Indices 0-2 are unchanged, so
+    // every assertion below still reads the same seal it did pre-125u; the
+    // 4th seal is the new own-data leg, asserted further down.
+    expect(calls.seals).toHaveLength(4);
     const seal = calls.seals[1]; // row 5 seal (index 0 is the rootKEK wrap)
     if (!seal) throw new Error('no seal recorded');
     expect(seal.key).toEqual(rootKEK);
@@ -378,6 +388,31 @@ describe('runCrkCeremony (rootKEK down)', () => {
     expect(crkKid).not.toBe(
       buildIdentityWrapAad('t_9f3k', 'sub-test-01').wrapKid,
     );
+
+    // TKT-125u: the 4th seal is the own-data leg (registry row 8). Its key
+    // is the own-data KEK — derived from the CRK, so it is NEITHER
+    // `rootKEK` nor `kekIdentity`, which is the structural proof that the
+    // derivation consumed the CRK (S5.1) rather than either of them.
+    const ownDataSeal = calls.seals[3];
+    if (!ownDataSeal) throw new Error('no own-data seal recorded');
+    expect(ownDataSeal.key).not.toEqual(rootKEK);
+    expect(ownDataSeal.key).not.toEqual(keys.kekIdentity);
+    expect(ownDataSeal.key).not.toEqual(keys.crk);
+    expect(ownDataSeal.key.length).toBe(32);
+    expect(ownDataSeal.nonce.length).toBe(12);
+    // A fresh nonce for the 4th wrap too.
+    expect(Array.from(ownDataSeal.nonce)).not.toEqual(
+      Array.from(crkSeal.nonce),
+    );
+    const { wrapKid: ownDataKid, aad: ownDataAad } = buildOwnDataWrapAad(
+      't_9f3k',
+      'sub-test-01',
+    );
+    expect(ownDataSeal.aad).toEqual(ownDataAad);
+    expect(ownDataKid).toBe('tenant/t_9f3k/kek/wrapped-own-data-key/v1');
+    // Cross-construction negative: row-8 bytes never alias rows 5 or 6.
+    expect(ownDataSeal.aad).not.toEqual(aad);
+    expect(ownDataSeal.aad).not.toEqual(crkAad);
 
     expect(handoff.tenantId).toBe('t_9f3k');
     expect(handoff.sub).toBe('sub-test-01');

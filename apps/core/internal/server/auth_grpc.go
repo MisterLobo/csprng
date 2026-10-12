@@ -783,6 +783,18 @@ func (a *AuthGRPCServer) StoreWrappedKeys(ctx context.Context, req *authv1.Store
 		// NOT part of the empty-position denial below.
 		KekIdentity:      append([]byte(nil), req.GetWrappedKekIdentity()...),
 		KekIdentityNonce: append([]byte(nil), req.GetWrappedKekIdentityNonce()...),
+		// Positions 8-10 (TKT-125u) are the own-data triplet,
+		// optional on this leg for the same append-only reason and
+		// also deliberately NOT part of the denial below — but with a
+		// different writer contract: the writer applies ONE presence
+		// predicate to all three (all set or none), so a PARTIAL
+		// bundle is a shape failure there, mapped to INVALID_ARGUMENT
+		// below. Copying them verbatim here (never synthesising a
+		// missing one) is what lets the writer be the single place the
+		// triplet's inseparability is enforced.
+		OwnDataKey:      append([]byte(nil), req.GetWrappedOwnDataKey()...),
+		OwnDataKeyNonce: append([]byte(nil), req.GetWrappedOwnDataKeyNonce()...),
+		OwnDataKEKSalt:  append([]byte(nil), req.GetOwnDataKekSalt()...),
 	}
 	if len(bundle.Crk) == 0 || len(bundle.CrkNonce) == 0 || len(bundle.RootKek) == 0 ||
 		len(bundle.RootKekNonce) == 0 || len(bundle.RootKekSalt) == 0 {
@@ -802,6 +814,20 @@ func (a *AuthGRPCServer) StoreWrappedKeys(ctx context.Context, req *authv1.Store
 
 	rows, err := authz.UpdateTenantUserWrappedKeys(ctx, tdb, userID, bundle)
 	if err != nil {
+		// TKT-125u: a PARTIAL own-data bundle (one or two of the
+		// three) is the writer's shape failure, classified as
+		// ErrEnrollmentInvalid — the caller's shape, not the venue's
+		// fault. It maps to INVALID_ARGUMENT, the same code an empty
+		// position 1-5 gets, and it is checked BEFORE the converge
+		// probe below: a shape failure must never spend a schema
+		// probe (and must never look like a column-drift symptom) on
+		// a request whose bytes are simply wrong. Refusing here is
+		// also what keeps the torn row unreachable — a mixed write
+		// would be non-NULL and therefore served outside the
+		// completeness gate.
+		if errors.Is(err, authz.ErrEnrollmentInvalid) {
+			return nil, status.Error(codes.InvalidArgument, "invalid request")
+		}
 		// TKT-262 converge-once-retry-once: a tenant schema born
 		// before migration 000037 lacks the 125r identity columns,
 		// so this 7-column UPDATE fails closed with undefined-column

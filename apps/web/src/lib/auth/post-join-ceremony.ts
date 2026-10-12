@@ -74,6 +74,21 @@ export interface PostJoinCeremonyInput {
  * OUTSIDE this gate DELIBERATELY. A row sealed before this ticket carries
  * them empty while crk + rootkek are sealed — gating on them would re-birth
  * a sealed-but-legless row and orphan the user's keys (AC5d).
+ *
+ * TKT-125u: the own-data positions (`wrapped_own_data_key` + nonce +
+ * `own_data_kek_salt`) stay outside for the SAME reason, and the ruling is
+ * recorded in the ticket's decision log (2026-10-12, Plan step 6 / AC10).
+ * A birth writes crk + rootkek + the identity wrap + the own-data bundle
+ * together from ONE `runCrkCeremony` frame, so a row sealed on crk+rootkek
+ * but NULL on the own-data columns is a row sealed BEFORE this ticket, not
+ * a row whose birth never ran. Reading it as "not stored" would re-birth
+ * it — replacing the user's whole random hierarchy and orphaning every key
+ * they hold. The own-data leg is not re-derivable in place either: the KEK
+ * is HKDF over the CRK with the row's salt, and a re-birth draws a NEW CRK
+ * and a NEW salt, so a fresh wrap cannot open anything sealed under the old
+ * one. The truthful state is "sealed, own-data leg absent", which this gate
+ * must read as STORED; a later re-ceremony slice fills the leg, this gate
+ * never triggers it.
  */
 export function hasStoredBlobs(blobs: WrappedKeysResponse): boolean {
   const crk = blobs?.wrapped_crk;
@@ -196,6 +211,21 @@ export async function runPostJoinCeremonyAndStore(
         wrapped_rootkek: salted.wrappedRootKek.ctB64,
         wrapped_rootkek_nonce: salted.wrappedRootKek.nonceB64,
         rootkek_wrap_salt: salted.rootKekWrapSalt,
+        // TKT-125u: the own-data bundle (positions 9-11) — the birth
+        // handoff's OWN wrap, its nonce, and the non-secret salt the
+        // derivation consumed, all VERBATIM, never in place of positions
+        // 1-5 or the identity pair. Sent on every birth; absent only on a
+        // pre-ticket handoff, where the gateway's optional-store ruling
+        // skips the columns. The plaintext own-data KEK never appears in
+        // this body — it is dropped inside `runOwnDataLeg` at derivation
+        // time (AC8).
+        ...(salted.wrappedOwnDataKey && salted.ownDataKEKSaltB64
+          ? {
+              wrapped_own_data_key: salted.wrappedOwnDataKey.ctB64,
+              wrapped_own_data_key_nonce: salted.wrappedOwnDataKey.nonceB64,
+              own_data_kek_salt: salted.ownDataKEKSaltB64,
+            }
+          : {}),
       },
       input.token,
     );
