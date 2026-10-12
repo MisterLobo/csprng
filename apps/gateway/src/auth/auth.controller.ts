@@ -58,7 +58,7 @@ export class AuthController {
   /** Core JWT bytes → edge JSON (unpadded base64url framing, payloads verbatim). */
   private tokenBody(token: CoreToken): Record<string, unknown> {
     return {
-      token: token.token.toString('base64url'),
+      token: token.token.toString(), //.toString('base64url'),
       token_type: token.tokenType,
       expires_in: token.expiresIn,
       subject: token.subject,
@@ -303,6 +303,25 @@ export class AuthController {
               ? {
                   wrappedKekIdentityNonce: parsed.input.wrappedKekIdentityNonce,
                 }
+              : {}),
+            // TKT-125u positions 9-11: spread only when the body
+            // carried them, per field. A pre-ticket client's
+            // five-position store leaves all three undefined, and the
+            // backend seam then OMITS them from the Core request so
+            // the one-presence-predicate writer sees an all-absent
+            // bundle and keeps the stored values. A PARTIAL body
+            // reaches Core partial, which is deliberate: the shape
+            // failure belongs to the writer that can see the row.
+            ...(parsed.input.wrappedOwnDataKey
+              ? { wrappedOwnDataKey: parsed.input.wrappedOwnDataKey }
+              : {}),
+            ...(parsed.input.wrappedOwnDataKeyNonce
+              ? {
+                  wrappedOwnDataKeyNonce: parsed.input.wrappedOwnDataKeyNonce,
+                }
+              : {}),
+            ...(parsed.input.ownDataKekSalt
+              ? { ownDataKekSalt: parsed.input.ownDataKekSalt }
               : {}),
           },
         },

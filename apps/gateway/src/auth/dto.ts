@@ -457,6 +457,16 @@ export interface WrappedKeysFetchRequest {
  * column. An empty value therefore reads exactly like an absent one —
  * "do not write" — which is the non-clobbering direction: neither can
  * overwrite a sealed identity wrap with an empty blob.
+ *
+ * TKT-125u: `wrappedOwnDataKey` / `wrappedOwnDataKeyNonce` /
+ * `ownDataKekSalt` are the own-data bundle, absent on a pre-ticket
+ * client. Absence is a legal body shape for the identical reason, but
+ * the write semantics differ from 7-8: Core writes the three under ONE
+ * presence predicate, so a PARTIAL body (one or two of the three) is a
+ * shape failure in Core, not a 400 here. The parser therefore maps each
+ * of the three independently — absent or empty to undefined, never to a
+ * fabricated value and never to a validation failure — and the shape
+ * judgement belongs to the writer that can see the stored row.
  */
 export interface WrappedKeysStoreRequest {
   kind: 'store';
@@ -468,6 +478,9 @@ export interface WrappedKeysStoreRequest {
   rootkekWrapSalt: Buffer;
   wrappedKekIdentity?: Buffer;
   wrappedKekIdentityNonce?: Buffer;
+  wrappedOwnDataKey?: Buffer;
+  wrappedOwnDataKeyNonce?: Buffer;
+  ownDataKekSalt?: Buffer;
 }
 
 /** `POST /api/v1/auth/wrapped-keys` request: fetch or store leg. */
@@ -555,6 +568,18 @@ export function parseWrappedKeysBody(
   const wrappedKekIdentityNonce = decodeBase64Field(
     record['wrapped_kek_identity_nonce'],
   );
+  // TKT-125u positions 9-11 are OPTIONAL on the identical reasoning to
+  // 7-8: absent is a pre-ticket client's legal shape, and an empty
+  // string decodes to null for the same "do not write" reason. They are
+  // NOT added to the denial above (still scoped to 1-5) and they are NOT
+  // rejected as a partial bundle here — the three travel independently
+  // to Core, which owns the one-presence-predicate shape judgement
+  // because only Core can see the stored row a mixed write would tear.
+  const wrappedOwnDataKey = decodeBase64Field(record['wrapped_own_data_key']);
+  const wrappedOwnDataKeyNonce = decodeBase64Field(
+    record['wrapped_own_data_key_nonce'],
+  );
+  const ownDataKekSalt = decodeBase64Field(record['own_data_kek_salt']);
   return {
     input: {
       kind: 'store',
@@ -566,6 +591,9 @@ export function parseWrappedKeysBody(
       rootkekWrapSalt,
       ...(wrappedKekIdentity ? { wrappedKekIdentity } : {}),
       ...(wrappedKekIdentityNonce ? { wrappedKekIdentityNonce } : {}),
+      ...(wrappedOwnDataKey ? { wrappedOwnDataKey } : {}),
+      ...(wrappedOwnDataKeyNonce ? { wrappedOwnDataKeyNonce } : {}),
+      ...(ownDataKekSalt ? { ownDataKekSalt } : {}),
     },
   };
 }

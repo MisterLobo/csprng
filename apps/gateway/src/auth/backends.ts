@@ -236,13 +236,26 @@ export interface WrappedKeysBlobs {
  * (never unwrapped, never logged, base64 only at the HTTP edge).
  *
  * TKT-125r: positions 7-8 (`wrappedKekIdentity`,
- * `wrappedKekIdentityNonce`) are the identity row's ADR-026 row-5
+ * `wrappedKekIdentityNonce`) are the identity row's ADR-026 registry-row-5
  * `KEK_identity` wrap, sent on the SAME store call and OPTIONAL at this
  * seam — a client built before TKT-125r posts only the five above, and
  * Core's COALESCE writer treats an absent identity position as
  * "do not write this column", so an old client's store never clobbers a
  * sealed identity wrap. Never fabricated: an absent position is simply
  * omitted from the request, never sent as an empty byte string.
+ *
+ * TKT-125u: positions 9-11 (`wrappedOwnDataKey`,
+ * `wrappedOwnDataKeyNonce`, `ownDataKekSalt`) are the identity row's
+ * own-data wrap, nonce and KEK salt, OPTIONAL at this seam for the same
+ * append-only-evolution reason — with ONE difference from 7-8: Core
+ * writes the three under a SINGLE presence predicate, not a per-column
+ * COALESCE. The three are cryptographically inseparable (the KEK is
+ * HKDF over the CRK with that salt, so the wrap alone is unopenable), so
+ * a per-column treatment could mint a torn row that is served outside
+ * the completeness gate and reads as an unopenable sealed wrap. Hence
+ * the gateway's job is to forward what it was given, whole or not at
+ * all, and leave the shape judgement to the Core writer — it never
+ * substitutes a value for an absent position.
  */
 export interface StoreWrappedKeysBlobs {
   wrappedCrk: Buffer;
@@ -252,6 +265,9 @@ export interface StoreWrappedKeysBlobs {
   rootkekWrapSalt: Buffer;
   wrappedKekIdentity?: Buffer;
   wrappedKekIdentityNonce?: Buffer;
+  wrappedOwnDataKey?: Buffer;
+  wrappedOwnDataKeyNonce?: Buffer;
+  ownDataKekSalt?: Buffer;
 }
 
 /** Core `ExchangeAssertion` result, forwarded to the client unchanged. */
@@ -682,6 +698,35 @@ export class CoreAuthGrpcBackend
                       input.blobs.wrappedKekIdentityNonce,
                     ),
                   }
+                : {}),
+              // TKT-125u positions 9-11: OMITTED when absent, for the
+              // same reason as 7-8 — a zero-length Uint8Array would
+              // serialize as an explicitly-set empty field and Core
+              // would bind an empty (non-NULL) bytea. The difference
+              // from 7-8 is that Core writes these three under ONE
+              // presence predicate, so what crosses here must be
+              // exactly what the client posted: each of the three is
+              // forwarded iff it is present, never fabricated and
+              // never substituted. A PARTIAL bundle (one or two of
+              // the three) crosses as a partial bundle and is judged
+              // as a shape failure by the Core writer, which must
+              // never write a mixed row — the gateway does not
+              // normalise it in either direction, because only Core
+              // can see the stored row the write would tear.
+              ...(input.blobs.wrappedOwnDataKey
+                ? {
+                    wrappedOwnDataKey: toProtoBytes(input.blobs.wrappedOwnDataKey),
+                  }
+                : {}),
+              ...(input.blobs.wrappedOwnDataKeyNonce
+                ? {
+                    wrappedOwnDataKeyNonce: toProtoBytes(
+                      input.blobs.wrappedOwnDataKeyNonce,
+                    ),
+                  }
+                : {}),
+              ...(input.blobs.ownDataKekSalt
+                ? { ownDataKekSalt: toProtoBytes(input.blobs.ownDataKekSalt) }
                 : {}),
             } as StoreWrappedKeysRequest,
             metadataFor(ctx),
