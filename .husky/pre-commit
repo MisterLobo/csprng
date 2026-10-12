@@ -67,6 +67,18 @@ node scripts/gate-ticket-uniqueness.mjs
 # Read-only. See scripts/gate-done-ac-ticked.mjs --help.
 node scripts/gate-done-ac-ticked.mjs
 
+# TKT-264 done-ticket audit/verification evidence gate — asserts a `done`
+# ticket carries no `## Audit` row still filled with template tokens
+# (`<YYYY-MM-DD>`, `<testing/qa agent>`, `<command>`, `<exit 0 + summary,
+# coverage %>`) and a non-empty, non-placeholder `## Verification` section
+# (F1 unfilled audit row, F2/F3/F4 missing / empty / placeholder-only
+# Verification). Fail-closed: the violation is created by exactly one act —
+# a commit that flips Status to `done` — and the gate is green at adoption
+# (20 pre-existing offenders pinned HISTORICAL-DISCLOSED, 43 findings), so
+# a block here is real new drift. Read-only. See
+# scripts/gate-audit-placeholder.mjs --help.
+node scripts/gate-audit-placeholder.mjs
+
 # TKT-236 decision-log table-structure gate — advisory in pre-commit (scans
 # full docs/tickets/, not just staged paths; reports, does not block).
 node scripts/gate-decision-log-table.mjs || echo "[TKT-236 advisory] decision-log table findings above — review before committing any decision-log edit."
