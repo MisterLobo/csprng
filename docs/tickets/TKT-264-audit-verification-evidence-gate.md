@@ -167,7 +167,7 @@ All commands run from the repository root on 2026-10-12 by devops-qa.
 | 2026-10-12 | devops-qa | Self-test: `node scripts/gate-audit-placeholder.mjs --self-test` | exit 0 — 14/14 cases PASS (F1–F4, canonical, exempt, baseline pin/excess/guard) |
 | 2026-10-12 | devops-qa | Corpus scan: `node scripts/gate-audit-placeholder.mjs` | exit 0 — TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=43, VERDICT PASS (green at adoption) |
 | 2026-10-12 | devops-qa | Syntax + doc-integrity: `node --check`, `gate-doc-integrity.mjs` | `node --check` exit 0; doc-integrity names TKT-264 in 0 findings (its 1 REGRESSION is foreign: TKT-125u missing Status header) |
-| 2026-10-12 | devops-qa | Close verdict + commits: `<SHA-1>` `feat(gate): done-ticket audit/verification evidence gate` (scripts/), `<SHA-2>` `chore(hooks): wire gate-audit-placeholder fail-closed` (.husky/), `<SHA-3>` `docs(tickets): TKT-264 ticket + index row` | ACs 8/8 ticked with pasted evidence above; QA self-test + corpus scan cited; Status → done |
+| 2026-10-12 | devops-qa | Close verdict + commits: `cb43aa05` `feat(gate): done-ticket audit/verification evidence gate` (scripts/), `6360dbbc` `chore(hooks): wire gate-audit-placeholder fail-closed` (.husky/), `a5da0bb2` `docs(tickets): add TKT-264 gate ticket + index row + session section`, `46ed01be` `docs(sessions): append TKT-264 gate session section` | ACs 8/8 ticked with pasted evidence above; QA self-test + corpus scan cited; Status → done |
 
 ## Risks / open questions
 
