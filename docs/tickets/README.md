@@ -395,3 +395,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-261](TKT-261-ceremony-wrap-sub-mismatch.md) | login unwrap never succeeds: wrap side binds the enroll email, unwrap side binds the minted UUID | bugfix  | crypto, frontend                    | done        | P1 |
 | [TKT-262](TKT-262-tenant-schema-column-convergence.md) | Tenant column convergence for pre-000037 schemas + store WARN error field | bugfix | backend, database | done  | P1 |
 | [TKT-263](TKT-263-booking-create-live-route.md) | Booking create live route — serve POST /api/v1/bookings in the gateway route table | feature | backend | draft | P3 |
+| [TKT-264](TKT-264-audit-verification-evidence-gate.md) | Done-ticket audit/verification evidence gate — assert `done` tickets carry no unfilled audit rows and non-empty Verification | patch | process, docs | done | P2 |
