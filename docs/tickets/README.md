@@ -103,7 +103,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-046](TKT-046-cta-button-labels.md)                  | Dual-tenant CTA model — landing page + onboarding CTAs                         | feature  | frontend, ux, docs               | done        | — |
 | [TKT-047](TKT-047-subdomain-provisioning-design.md)      | ADR-011 subdomain provisioning design update                                   | docs     | architecture, backend, docs      | done        | — |
 | [TKT-048](TKT-048-subdomain-provisioning-cli.md)         | CLI subdomain provisioning                                                     | feature  | backend, devops                  | done        | — |
-| [TKT-049](TKT-049-tenant-journey-impl.md)                | Tenant journey implementation — wizard + provisioning wiring                   | feature  | frontend, backend                | open        | — |
+| [TKT-049](TKT-049-tenant-journey-impl.md)                | Tenant journey implementation — wizard + provisioning wiring                   | feature  | frontend, backend                | done        | — |
 | [TKT-049b](TKT-049b-tenant-journey-audit.md)             | Tenant journey — wire AuditLogger                                              | patch    | backend, security                | in-progress | — |
 | [TKT-050](TKT-050-provider-journey-impl.md)              | Provider journey implementation — invite accept + profile + availability       | feature  | frontend, backend                | draft       | — |
 | [TKT-051](TKT-051-client-journey-impl.md)                | Client journey implementation — signup + discovery + first booking             | feature  | frontend, backend                | draft       | — |
