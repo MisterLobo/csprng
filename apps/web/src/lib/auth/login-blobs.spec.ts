@@ -134,10 +134,10 @@ const KEK_IDENTITY = seqBytes(0x64, 32);
 const CRK = seqBytes(0x75, 32);
 /**
  * A KEK_identity the login unwrap does NOT derive — stands in for the
- * placeholder-zeros / legacy-generation residual: the birth path today
- * seals the hierarchy under a zeros rootKEK (`PLACEHOLDER_ROOT_KEK`), so a
- * row sealed by an older generation has a CRK leg that does not match the
- * KEK_identity the login derives. That residual is TKT-070's scope.
+ * legacy-generation residual: a row sealed by an older generation (zeros
+ * rootKEK, pre-TKT-125s legacy generation) has a CRK leg that does not
+ * match the KEK_identity the login derives. That residual is TKT-070's
+ * scope.
  */
 const FOREIGN_KEK_IDENTITY = seqBytes(0xa1, 32);
 

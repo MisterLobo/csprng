@@ -283,6 +283,14 @@ describe('fetch-404 absence proceeds to birth (TKT-255)', () => {
   const SALT_9 = new Uint8Array(32).fill(9);
   /** `base64(32 × 0x09)` — pinned wire literal, independent of any encoder. */
   const SALT_9_B64 = 'CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=';
+  /**
+   * TKT-125s: the backend-drawn rootKEK genesis — the FIRST `random32`
+   * draw on the birth path. Deliberately distinct from `SALT_9` (the
+   * SECOND draw) so the rootKEK-vs-salt distinction is provable: the
+   * pre-125s fake returned a CONSTANT `new Uint8Array(SALT_9)` on every
+   * draw, which would make both draws byte-identical.
+   */
+  const ROOTKEK_5 = new Uint8Array(32).fill(5);
 
   /**
    * Stand up the birth path behind the read: a fake backend plus a
@@ -301,8 +309,14 @@ describe('fetch-404 absence proceeds to birth (TKT-255)', () => {
   function mockBirthPathWithIdentityBlob(
     identityBlob: WrappedBlobHandoff,
   ): void {
+    // TKT-125s: SEQUENCED draws — the birth path consumes one `random32`
+    // per value (rootKEK first, salt second), so the fake deals a distinct
+    // value per call. A constant fake would make both draws byte-identical
+    // and the rootKEK-consumption assertion below unprovable.
+    const draws = [new Uint8Array(ROOTKEK_5), new Uint8Array(SALT_9)];
+    let drawCount = 0;
     (loadCryptoBackend as jest.Mock).mockResolvedValue({
-      random32: () => new Uint8Array(SALT_9),
+      random32: () => new Uint8Array(draws[Math.min(drawCount++, 1)]),
     } as unknown as CryptoBackend);
     (runPostEnrollmentCeremony as jest.Mock).mockImplementation(
       async (
@@ -378,6 +392,33 @@ describe('fetch-404 absence proceeds to birth (TKT-255)', () => {
     // production), never `input.subject` — a swap of the ctx source at
     // post-join-ceremony.ts:163 fails this assertion.
     expect(takeStagedCrkHandoff()?.sub).toBe(ENROLL_EMAIL_SUB);
+  });
+
+  it('birth draws a fresh random rootKEK from the backend and passes THAT to the ceremony — never zeros, never the salt draw (TKT-125s AC1)', async () => {
+    stageEnrollmentExportKey(new Uint8Array(32).fill(7), ENROLL_EMAIL_SUB);
+    jest
+      .spyOn(authApi, 'fetchWrappedKeys')
+      .mockRejectedValue(
+        new JourneyApiError('keys_not_found', 'No wrapped keys for user', 404),
+      );
+    mockBirthPath();
+    jest.spyOn(authApi, 'storeWrappedKeys').mockResolvedValue({ stored: true });
+
+    await expect(runCeremony()).resolves.toBeUndefined();
+
+    const ceremonyMock = runPostEnrollmentCeremony as jest.Mock;
+    expect(ceremonyMock).toHaveBeenCalledTimes(1);
+    const ceremonyArgs = ceremonyMock.mock.calls[0] as unknown[];
+    const rootKekArg = ceremonyArgs[2] as Uint8Array;
+    const saltArg = ceremonyArgs[4] as Uint8Array;
+    // The ceremony received the backend's rootKEK draw byte-equal…
+    expect(rootKekArg).toEqual(ROOTKEK_5);
+    // …distinguished from the salt draw (both go through `random32`)…
+    expect(saltArg).toEqual(SALT_9);
+    expect(rootKekArg).not.toEqual(saltArg);
+    // …and never the pre-TKT-125s zeros placeholder.
+    expect(rootKekArg.some((b) => b !== 0)).toBe(true);
+    expect(rootKekArg).not.toEqual(new Uint8Array(32));
   });
 
   it('the store carries the handoff identity wrap VERBATIM — a second, distinct identity blob is transported unchanged (AC4)', async () => {

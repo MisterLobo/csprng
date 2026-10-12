@@ -15,7 +15,9 @@
  * the network) is caught and deferred. A failure never blocks or breaks
  * rendering, and the login flow continues; the re-ceremony is a later
  * path. A green write must also not be misread as a green key flow —
- * `PLACEHOLDER_ROOT_KEK` below is why.
+ * the store write itself is best-effort: the ceremony runs on a live
+ * surface the user is already using, so a deferred write re-runs later
+ * rather than blocking login.
  *
  * Key-material discipline: nothing here is persisted. The export key
  * lives in the handoff module's in-memory staging only, and the plaintext
@@ -32,19 +34,6 @@ import {
   takeEnrollmentExportKey,
   takeStagedCrkHandoff,
 } from '../crk/handoff';
-
-/**
- * Placeholder `rootKEK` for the enrollment ceremony (TKT-125l).
- *
- * The OPAQUE-export → `rootKEK` construction is still UNPINNED
- * (TKT-070 / ADR-017; `deriveRootKekFromOpaqueExport` throws
- * `CRK_ROOTKEK_UNPINNED`), so the caller passes a placeholder and the
- * server stores the resulting wrap opaquely. A placeholder-rootKEK wrap
- * is harmless to the server; the login unwrap failing on it is
- * TKT-125e/i's concern once the pin lands (ticket decision log,
- * 2026-10-09). Gating the wiring on the pin would strand it again.
- */
-const PLACEHOLDER_ROOT_KEK = new Uint8Array(32);
 
 /** What the C-side post-join surface supplies to the ceremony + store. */
 export interface PostJoinCeremonyInput {
@@ -156,15 +145,18 @@ export async function runPostJoinCeremonyAndStore(
 
     const backend = await loadCryptoBackend();
 
-    // (4) Fresh 32 B CSPRNG salt per tenant (non-secret). The SAME value
-    // must reach the ceremony and the store — a different salt produces a
-    // `wrapped_rootkek` blob that cannot unwrap.
+    // (4) Fresh 32 B CSPRNG rootKEK (the per-birth genesis secret,
+    // TKT-125s) plus a fresh 32 B CSPRNG salt per tenant (non-secret).
+    // One `random32` draw per value, never a reused draw: the SAME salt
+    // value must reach the ceremony and the store — a different salt
+    // produces a `wrapped_rootkek` blob that cannot unwrap.
+    const rootKek = backend.random32();
     const rootKekWrapSalt = backend.random32();
 
     await runPostEnrollmentCeremony(
       backend,
       stagedExportKey.exportKey,
-      PLACEHOLDER_ROOT_KEK,
+      rootKek,
       { tenantId: input.tenantId, sub: stagedExportKey.sub },
       rootKekWrapSalt,
     );
@@ -208,9 +200,8 @@ export async function runPostJoinCeremonyAndStore(
       input.token,
     );
   } catch {
-    // Deferred: the write is best-effort until the rootKEK pin lands, and
-    // the ceremony runs on a surface the user is already using. The
-    // dashboard renders either way; the user can still log in and re-run
-    // later.
+    // Deferred: the store write is best-effort — the ceremony runs on a
+    // surface the user is already using. The dashboard renders either way;
+    // the user can still log in and re-run later.
   }
 }
