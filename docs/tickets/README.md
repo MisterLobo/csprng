@@ -391,4 +391,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-259](TKT-259-adr026-kekidentity-reconciliation.md) | ADR-026 KEK identity wording reconciliation (derive → CSPRNG+wrap) | docs     | docs, security                      | open        | P6 |
 | [TKT-260](TKT-260-wasm-crypto-error-propagation.md) | wasm crypto primitives trap on caller-supplied input failures (RuntimeError: unreachable) | bugfix  | crypto, frontend                    | done        | P1 |
 | [TKT-261](TKT-261-ceremony-wrap-sub-mismatch.md) | login unwrap never succeeds: wrap side binds the enroll email, unwrap side binds the minted UUID | bugfix  | crypto, frontend                    | done        | P1 |
-| [TKT-262](TKT-262-tenant-schema-column-convergence.md) | Tenant column convergence for pre-000037 schemas + store WARN error field | bugfix | backend, database | open  | P1 |
+| [TKT-262](TKT-262-tenant-schema-column-convergence.md) | Tenant column convergence for pre-000037 schemas + store WARN error field | bugfix | backend, database | done  | P1 |
