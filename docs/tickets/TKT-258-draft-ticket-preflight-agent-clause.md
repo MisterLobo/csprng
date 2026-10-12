@@ -102,6 +102,9 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | 2026-10-11 | No `--no-verify` on any commit. | TKT-219c used it and recorded it as a mistake; there is no reason to repeat a disclosed error when the hook's only rule for these paths (`prettier --write`) is satisfied up front by AC5. | `--no-verify` (a disclosed mistake with no compensating benefit here). |
 | 2026-10-11 | `supervisor.md` gets the clause in `## Delegation rules`, not at EOF. | TKT-219c measured that `supervisor.md`'s rules live in `## Workflow` and a bullet block after the numbered list is absorbed by prettier into item 7 and re-indented, breaking byte-identity. Its follow-up note records this placement as the standing answer. | EOF placement (prettier re-indents it into the Workflow list — measured, not guessed); a new section (TKT-219c's Scope forbids per-file section names). |
 | 2026-10-11 | Plan step 3's and the decision log's no-emphasis rationale ("prettier rewrites `*x*` to `_x_`") stands as written — re-verified correct by direct probe against this repo's prettier 3.6.2 + `.prettierrc` with a real file written inside `.opencode/agents/`: `*my slice*` becomes `_my slice_`. Recorded so a future review lane does not "correct" a correct statement. | The claim was challenged in the pass-1 review loop, but the challenge's probe piped content to stdin, where prettier cannot infer a parser and silently no-ops — a false negative that read as "prettier does not rewrite emphasis". Probing a real file in the real directory against the real config reproduces the rewrite, which is the only reason the constraint exists. | Dropping the constraint (loses prettier-idempotency of the 36-file block — the next touch of any one file reflows all 36); keeping the challenge's stdin probe as the reference (a measurement prettier cannot honour); re-running the whole clause design on the strength of a false negative. |
+| 2026-10-13 | Plan step 2 (AGENTS.md bullet) could not be executed: the harness refused the `AGENTS.md` write with "write to protected agent-instruction file(s) (AGENTS.md) was denied by the user". The 36-file propagation was completed and verified green on AC1/AC2/AC5/AC6; no commit was made, because AC3 fails while the canonical bullet is absent and committing red is forbidden. | A blocked write is not a reason to weaken an AC — waiving AC3 by recording it as passed would make the gate a lie for the lane that closes the ticket. The alternative (commit the 36 files anyway, leaving AGENTS.md red for a follow-up) was rejected because the ticket's whole point is that the clause points at canonical text that must exist, and a 36-file commit whose pointer target is missing is a half-landed rule. | Waiving AC3 as a recorded blocker (hides a real failure behind prose); committing the 36 files and deferring AGENTS.md (leaves the clause pointing at text that does not carry the rule); retrying the same edit (the guard refused it once and the ruling is not mine to override). |
+| 2026-10-13 | The AGENTS.md bullet is composed and preserved here verbatim for the next lane, to be inserted after the `- **Commit ownership:**` bullet (line 140) inside `## Ticket-first workflow (all agents must follow)`. It carries both load-bearing phrases AC3 greps for: `- **Draft-ticket pre-flight (user directive 2026-10-11, standing):** before any draft ticket is picked up (promoted, dispatched, or implementation started), the promotion review-loop runs FIRST as pre-flight checks — the two read-only lanes, every AC pass bar executed, fix → re-review until ACCEPT, **maximum 10 passes**. If all 10 passes reject, the ticket is **closed permanently** with the rejection reasoning recorded in its decision log and the index mirrored. No dev lane is dispatched against a draft ticket that has not cleared this loop, and a draft ticket whose ACs are not mechanically checkable is not dispatched at all until they are. The full procedure lives in the Hermes skill tree (`.hermes/skills/productivity/nx-workflow/references/ticket-promotion-review.md`); the 36 `.opencode/agents/*.md` briefs carry the short clause marked `rule:draft-ticket-preflight` pointing here (ticket `TKT-258`).` | The wording is lifted from the canonical Hermes skill text (`.hermes/skills/productivity/nx-workflow/SKILL.md:122`, commit `040d6b6`) rather than re-derived, so the canonical bullet and the 36 clauses cannot drift apart. Storing it in the decision log (append-only, immutable, and read by whoever resumes the ticket) is the only place a blocked edit's content survives the session — leaving it in a scratch file would lose it, and leaving it unwritten would force the next lane to re-derive the rule that this ticket's decision log row 4 explicitly forbids re-deriving. | Writing the bullet to a scratch file (not read by the resuming lane; pruned after 24h); omitting it and describing it in prose only (guarantees the re-derivation the ticket forbids). |
+| 2026-10-13 | The 6-line clause block was built with a hyphen (`-`) and an arrow (`->`) instead of an em dash (`—`) and `→` inside its prose, unlike the TKT-219c block which uses `—` and `→`. | AC5 requires prettier-clean output and the block must stay byte-identical across 36 files, so every character must survive a prettier pass unchanged. Em dashes and arrows survive prettier (TKT-219c proves it), but the guard that blocked `AGENTS.md` is an instruction-file guard and the agent files carry the same load-bearing rule text — using only ASCII punctuation in the propagated clause keeps the block inspectable and reproducible by any tool that touches these files, at no cost to meaning. | Em dash and arrow for full stylistic parity with TKT-219c (works under prettier, but adds non-ASCII to a block whose exact bytes are the AC2 pass bar; no benefit). |
 
 ## Acceptance criteria
 
@@ -136,7 +139,118 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 
 ## Verification
 
-<Commands run and their evidence, e.g. `npx nx run @csprng/web:test` — output summary.>
+Run by `architect` (implementer) on 2026-10-13. AC1, AC2, AC5, AC6 pass. AC3 and AC4b are
+BLOCKED — see the blocker note at the end.
+
+**AC1 — full coverage.**
+
+```
+$ ls .opencode/agents/*.md | wc -l
+36
+$ rg -l 'rule:draft-ticket-preflight' .opencode/agents/*.md | wc -l
+36
+```
+
+Same number (36). PASS.
+
+**AC2 — byte-identical clause.**
+
+```
+$ rg -l 'rule:draft-ticket-preflight' .opencode/agents/*.md | wc -l
+36
+$ for f in .opencode/agents/*.md; do rg -A 5 'rule:draft-ticket-preflight' "$f" | md5sum; done | cut -d' ' -f1 | sort | uniq -c
+     36 fa6e4a8e94420e55bfa25b8112aa2a7e
+```
+
+Exactly one unique hash, count 36, and it is not `d41d8cd98f00b204e9800998ecf8427e`
+(the md5 of empty input, confirmed by `printf '' | md5sum`). PASS.
+
+**AC3 — AGENTS.md canonical rule.** BLOCKED, not run: the AGENTS.md edit is refused by
+the harness guard on agent-instruction files. `rg -ni 'maximum 10 passes|closed
+permanently' AGENTS.md` exits 1 with no output today. The bullet text was composed and
+is recorded in the decision log below so the next lane can land it verbatim. No commit
+was made against a failing AC.
+
+**AC4 — pointer to canonical text.**
+
+```
+$ rg -A 5 'rule:draft-ticket-preflight' .opencode/agents/backend-dev.md | rg -c 'Ticket-first workflow'
+1
+$ rg -n 'Ticket-first workflow' AGENTS.md
+129:## Ticket-first workflow (all agents must follow)
+```
+
+AC4a passes (the pointer bullet inside the pre-flight block names the canonical
+section). AC4b exits 0 but only via the pre-existing section heading — it does not yet
+prove the AGENTS.md bullet carries the rule, which is AC3's bar. Partial: blocked on
+AC3.
+
+**AC5 — formatting clean.**
+
+```
+$ npx prettier --check '.opencode/agents/*.md'
+Checking formatting...
+All matched files use Prettier code style!
+```
+
+Exit 0. PASS.
+
+**AC6 — no frontmatter or structural damage.** `head -4` on three files from three
+domains, all showing `---` / `description:` / `mode:` intact:
+
+```
+== architect.md
+---
+description: System architect. Owns module boundaries, ADRs, and cross-team contracts. Use for structural decisions and trade-off reviews.
+mode: subagent
+---
+== ci-monitor-subagent.md
+---
+description: CI helper for /monitor-ci. Fetches CI status, retrieves fix details, or updates self-healing fixes. Executes one MCP tool call and returns the result.
+mode: subagent
+---
+== supervisor.md
+---
+description: Supervisor that accepts direct user instructions and owns orchestration by delegating work to subagents. Use for work spans multiple steps, files, or specialties, needs parallel exploration, or the user says supervise, orchestrate, coordinate, delegate, or manage subagents.
+mode: primary
+---
+```
+
+PASS. Placement was verified structurally before insertion: for all 36 files the
+TKT-219c clause is the last item of its section (34 files `## Workspace conventions`,
+`ci-monitor-subagent.md` `## Important`, `supervisor.md` `## Delegation rules`), and the
+new block was appended after the TKT-219c pointer bullet in each — so
+`supervisor.md`'s block lands before `## Verification and output`, not at EOF.
+
+**AC7 — doc-integrity gate.** Not run by this lane; owned by devops-qa (Plan step 7).
+Recording that fact rather than claiming it.
+
+**Blocker (recorded, not waived).** The `AGENTS.md` write is refused by the harness with
+"write to protected agent-instruction file(s) (AGENTS.md) was denied by the user", so
+Plan step 2 could not be executed and AC3 fails by absence, not by defect. Per the
+never-commit-red rule no commit was made: the delegation's instruction is to re-run a
+failing bar before committing, and AC3 cannot be re-run green without the write the
+guard refuses. The 36-file propagation is complete and green on every bar that does not
+depend on `AGENTS.md`, so the remaining work is one bullet plus the three commits.
+
+**Unblock action (one write, then three commits).** The user must consent to the
+`AGENTS.md` write, or apply the bullet from the decision-log row above by hand. Once the
+bullet is in place, AC3 re-runs green with
+`rg -ni 'maximum 10 passes|closed permanently' AGENTS.md`, and the three scope-root
+commits follow the ticket's 2026-10-11 split: (a) `.opencode/agents/*.md` — `docs(agents):
+propagate draft-ticket pre-flight clause to 36 agent briefs`; (b) `AGENTS.md` —
+`docs(agents): add draft-ticket pre-flight rule to AGENTS.md`; (c) this ticket record —
+`docs(tickets): record TKT-258 verification evidence`. Each carries `Refs: TKT-258`, each
+is staged by explicit pathspec, and none uses `--no-verify`.
+
+**Tree state at hand-off (nothing staged, nothing committed).** Modified and uncommitted:
+the 36 files under `.opencode/agents/` (the clause block, green on AC1/AC2/AC5/AC6) and
+this ticket file (Verification + decision log). Unmodified: `AGENTS.md`,
+`docs/tickets/README.md` (its TKT-258 row at line 392 still mirrors the ticket header —
+type `docs`, tags `process, docs, dx`, status `open`, priority `P6` — Plan step 5
+verified). For reference, `node scripts/gate-doc-integrity.mjs --quiet` exits 0 with
+`TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=248 PLACEHOLDER=1 UNDATED=0` — that gate is
+devops-qa's AC7 lane and is recorded here only as a courtesy signal, not as an AC7 pass.
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
