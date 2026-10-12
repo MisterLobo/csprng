@@ -214,7 +214,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-125q](TKT-125q-consumer-login-ceremony-e2e.md) | TKT-125q — Consumer login ceremony end-to-end unblocking (gateway delivery + bundle-state semantics + e2e proof) | feature | frontend, backend | done | P3 |
 | [TKT-125r](TKT-125r-kekidentity-leg-storage-transport.md) | TKT-125r — KEK_identity leg: storage, transport, and unwrap wiring | feature | crypto, backend, frontend | done | P1 |
 | [TKT-125p](TKT-125p-provider-leg-row-ownership.md) | TKT-125p — Provider-leg row ownership on the fetch path (gated on TKT-208b linkage) | feature | backend | open | P4 |
-| [TKT-125s](TKT-125s-rootkek-random-genesis.md) | TKT-125s — rootKEK random genesis at birth (replace the placeholder zeros with backend.random32(), ADR-026 R2) | feature | crypto, frontend | open | P1 |
+| [TKT-125s](TKT-125s-rootkek-random-genesis.md) | TKT-125s — rootKEK random genesis at birth (replace the placeholder zeros with backend.random32(), ADR-026 R2) | feature | crypto, frontend | done | P1 |
 | [TKT-126](TKT-126-audit-trail.md)                        | Audit trail implementation                                                     | feature  | backend, security                | in-progress | — |
 | [TKT-127](TKT-127-pii-at-rest-restructure.md)            | PII-at-rest data model restructuring (Phase 1: Architecture)                   | feature  | backend, security, database      | in-progress | — |
 | [TKT-128](TKT-128-pii-at-rest-impl.md)                   | PII-at-rest data model restructuring (Phase 2: Implementation)                 | feature  | backend, security, database      | in-progress | — |
