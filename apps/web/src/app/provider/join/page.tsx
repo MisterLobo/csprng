@@ -1,8 +1,10 @@
+'use client';
+
 import { useState } from 'react';
 import { submitEvidence } from '@/lib/provider-journey/api';
 import { MOBILE_EDITOR_VIEWPORT_WIDTH } from '@/app/provider/availability/mobile-editor';
 
-export const SelfJoinPage = () => {
+export default function SelfJoinPage() {
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
 
@@ -79,4 +81,4 @@ export const SelfJoinPage = () => {
       {errors.length > 0 && <p style={{ color: 'red' }}>{errors.join(', ')}</p>}
     </section>
   );
-};
+}
