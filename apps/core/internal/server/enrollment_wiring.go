@@ -385,6 +385,26 @@ func enrollOutcomeName(err error) string {
 	}
 }
 
+// enrollFailureReason shapes the audit failure_reason: the stable outcome
+// code plus the (truncated, non-PII) cause. Raw err.Error() strings are
+// unbounded and may carry wrapped internal detail; the audit column is for
+// triage, not debugging — full detail stays in the warn log at the call site.
+// Truncation is by rune so multi-byte text never splits mid-character.
+func enrollFailureReason(err error) string {
+	code := enrollOutcomeName(err)
+	if err == nil {
+		return code
+	}
+	msg := strings.TrimSpace(err.Error())
+	if runes := []rune(msg); len(runes) > 200 {
+		msg = string(runes[:200])
+	}
+	if msg == "" || msg == code {
+		return code
+	}
+	return code + ": " + msg
+}
+
 // EnrollmentRecordServer is the live OpaqueRecordService: GetRecord delegates
 // to the legacy resolve by default and to the TKT-127 blind-index resolve
 // when CSPRNG_PII_READ_SWITCH=1 with a wired BlindIndex (see GetRecord);
@@ -447,7 +467,7 @@ func withAudit(s signalv1.OpaqueRecordServiceServer, audit audit.AuditLogger) si
 //
 // TKT-202: a TENANT-LOCAL sub that presents NO channel no longer falls to
 // the legacy channel-less path either. Peers send `tenant_id` empty (the
-// gateway has no tenant to name pre-auth and sends `tenantId ?? ''`;
+// gateway has no tenant to name pre-auth and sends `tenantId ?? ”`;
 // Signal sends an explicit empty string), so the tenant-local read had no
 // way to reach the channel-scoped verifier that holds its credential. It
 // now DERIVES its channel server-side from the same tenant resolution
@@ -735,25 +755,56 @@ func (s *EnrollmentRecordServer) PutRecord(ctx context.Context, req *signalv1.Pu
 		}
 	}
 
-	out, err := authz.Enroll(ctx, s.enroll.Deps, ereq)
 	fp := authz.TokenFingerprint(sub)
+	if s.enroll.Audit != nil {
+		// TKT-049b: enrollment.started marks the past-gate start (rate-limit
+		// checks above passed), not the result. Tenant is unresolved
+		// pre-Enroll, so metadata carries NO tenant_id (the platform logger
+		// keys its tenant_id column off that key — an empty/guessed value
+		// would orphan or misattribute the row); app_slug + audience give
+		// the entry-channel context instead. Outcome success: the start
+		// itself succeeded.
+		startedMeta := map[string]interface{}{"audience": string(ereq.Audience)}
+		if slug := strings.TrimSpace(ereq.AppSlug); slug != "" {
+			startedMeta["app_slug"] = slug
+		}
+		if auditErr := s.enroll.Audit.Log(ctx, "enrollment.started", audit.Actor{Type: audit.ActorTypeService, ID: "enroll"}, audit.Resource{Type: "record", ID: fp}, audit.WithOutcome("success"), audit.WithMetadata(startedMeta)); auditErr != nil {
+			authLogWarn("enrollment putrecord: audit log failed", zap.Error(auditErr), zap.String("action", "enrollment.started"))
+		}
+	}
+
+	out, err := authz.Enroll(ctx, s.enroll.Deps, ereq)
 	if err != nil {
 		authLogWarn("enrollment putrecord: not enrolled",
 			zap.String("sub_fingerprint", fp),
 			zap.String("outcome", enrollOutcomeName(err)),
 			zap.Error(err))
 		if s.enroll.Audit != nil {
-			_ = s.enroll.Audit.Log(ctx, "enrollment.completed", audit.Actor{Type: audit.ActorTypeService, ID: "enroll"}, audit.Resource{Type: "record", ID: fp}, audit.WithOutcome("failure"), audit.WithMetadata(map[string]interface{}{"error": err.Error(), "outcome": enrollOutcomeName(err)}))
+			// Failure: tenant still unresolved — no tenant_id, same
+			// entry-channel context as started. The stable outcome code
+			// travels in metadata["code"]; the detail (truncated) in
+			// failure_reason. No metadata["outcome"]: the outcome already
+			// travels in the record's outcome field + failure_reason.
+			code := enrollOutcomeName(err)
+			completedMeta := map[string]interface{}{"code": code, "audience": string(ereq.Audience)}
+			if slug := strings.TrimSpace(ereq.AppSlug); slug != "" {
+				completedMeta["app_slug"] = slug
+			}
+			if auditErr := s.enroll.Audit.Log(ctx, "enrollment.completed", audit.Actor{Type: audit.ActorTypeService, ID: "enroll"}, audit.Resource{Type: "record", ID: fp}, audit.WithOutcome("failure"), audit.WithFailureReason(enrollFailureReason(err)), audit.WithMetadata(completedMeta)); auditErr != nil {
+				authLogWarn("enrollment putrecord: audit log failed", zap.Error(auditErr), zap.String("action", "enrollment.completed"))
+			}
 		}
 		return nil, enrollmentGRPCError(err)
 	}
-	authLogInfo("enrollment putrecord: enrolled",
-		zap.String("sub_fingerprint", fp),
-		zap.String("tenant", out.TenantID.String()),
-		zap.String("role", string(out.Role)),
-		zap.String("outcome", "enrolled"))
+	// No legacy authLogInfo here: the signed enrollment.completed audit below
+	// is the success record (operational warns above are kept).
 	if s.enroll.Audit != nil {
-		_ = s.enroll.Audit.Log(ctx, "enrollment.completed", audit.Actor{Type: audit.ActorTypeService, ID: "enroll"}, audit.Resource{Type: "record", ID: fp}, audit.WithOutcome("success"), audit.WithMetadata(map[string]interface{}{"tenant": out.TenantID.String(), "role": string(out.Role)}))
+		// Success: tenant resolved — tenant_id populates the platform
+		// logger's tenant_id column (platform_logger.go keys it off
+		// metadata["tenant_id"]); "tenant" is kept for existing readers.
+		if auditErr := s.enroll.Audit.Log(ctx, "enrollment.completed", audit.Actor{Type: audit.ActorTypeService, ID: "enroll"}, audit.Resource{Type: "record", ID: fp}, audit.WithOutcome("success"), audit.WithMetadata(map[string]interface{}{"tenant": out.TenantID.String(), "tenant_id": out.TenantID.String(), "role": string(out.Role)})); auditErr != nil {
+			authLogWarn("enrollment putrecord: audit log failed", zap.Error(auditErr), zap.String("action", "enrollment.completed"))
+		}
 	}
 	return &signalv1.PutRecordResponse{}, nil
 }
