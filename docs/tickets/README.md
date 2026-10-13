@@ -317,7 +317,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-206b](TKT-206b-counter-dimension-port-build.md)     | Counter dimension port build (L2 + burst window + truthful `Retry-After`)      | feature  | backend, security, architecture  | done        | P5 |
 | [TKT-207](TKT-207-live-session-connect.md)               | Live session connect — mediasoup SFU + socket.io signaling + coturn + E2EE     | feature  | backend, devops, security        | draft       | P3 |
 | [TKT-207a](TKT-207a-precode-gates.md)                    | ADR-022 pre-code gates — license rows, interim enforcement, auth provenance     | feature  | backend, devops, security        | done  | P3       |
-| [TKT-207b](TKT-207b-signal-sfu-core.md)                  | Signal runtime — SFU core (mediasoup Worker/Router/Transport, room→router map) | feature  | backend, architecture            | draft       | P3 |
+| [TKT-207b](TKT-207b-signal-sfu-core.md)                  | Signal runtime — SFU core (mediasoup Worker/Router/Transport, room→router map) | feature  | backend, architecture            | open        | P3 |
 | [TKT-207c](TKT-207c-signal-socketio.md)                  | Signal runtime — socket.io signaling (socketioxide, ticket auth, offer/answer) | feature  | backend, security                | draft       | P3 |
 | [TKT-207d](TKT-207d-signal-rtc-grpc-turn.md)             | Signal runtime — Rtc gRPC service + TURN integration (CreateRoom/DestroyRoom)  | feature  | backend, security                | draft       | P3 |
 | [TKT-207e](TKT-207e-web-client.md)                       | Web client — socket.io-client, mediasoup-client, Insertable Streams E2EE       | feature  | frontend, security               | draft       | P3 |

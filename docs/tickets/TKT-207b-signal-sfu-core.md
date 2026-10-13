@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, architecture
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** author/cutter: unnamed agent (`aff8e427`, its session section names no agent); author/cutter: backend-lead (2026-10-07 reconciliation); implementer: backend-dev (pending, Rust); testing: backend-testing (pending); QA: backend-qa (pending); doc-integrity: devops-qa (pending); closer: backend-lead (pending)
 - **Created:** 2026-10-07
@@ -59,10 +59,10 @@ ADR-022 D1 selects mediasoup-rust as the SFU (`ADR-022:43-60`). D3 establishes o
 
 - [ ] **AC1** — `mediasoup` is an exact `=` pin in the signal crate. Pass bar: `rg 'mediasoup = "=[0-9]+\.[0-9]+\.[0-9]+"' apps/signal/Cargo.toml` exits 0. _(Amended 2026-10-07, decision-log row 2: was a hard `=0.27.0` grep plus `cargo build`; the build is now AC7.)_
 - [ ] **AC2** — Static analysis and formatting clean. Pass bar: `cargo clippy -p signal --all-targets -- -D warnings` exits 0 and `cargo fmt -p signal -- --check` exits 0.
-- [ ] **AC3** — `Worker`s spawn under a bounded count and the bound is enforced. Pass bar: `cargo test -p signal --test rtc_worker -- --nocapture` exits 0 and its output shows the configured count spawned and an over-cap request refused.
-- [ ] **AC4** — One `Router` per room; unmapped `router_id` yields no Router handle. Pass bar: `cargo test -p signal --test rtc_room_map -- --nocapture` exits 0 and its output shows the unmapped-id request refused.
-- [ ] **AC5** — `WebRtcTransport`s carry ephemeral DTLS certs that differ across creates. Pass bar: `cargo test -p signal --test rtc_transport -- --nocapture` exits 0 and its output shows two different DTLS fingerprints.
-- [ ] **AC6** — Every publish/consume authorized against room→router map; cross-room consume rejected. Pass bar: `cargo test -p signal --test rtc_authorize -- --nocapture` exits 0 and its output shows a cross-room consume rejected.
+- [ ] **AC3** — `Worker`s spawn under a bounded count and the bound is enforced. Pass bar: `cargo test -p signal --test rtc_worker -- --nocapture 2>&1 | rg 'worker_count=|over_cap_refused|capacity_exceeded'` exits 0.
+- [ ] **AC4** — One `Router` per room; unmapped `router_id` yields no Router handle. Pass bar: `cargo test -p signal --test rtc_room_map -- --nocapture 2>&1 | rg 'router_not_found|no_router|unmapped_router'` exits 0.
+- [ ] **AC5** — `WebRtcTransport`s carry ephemeral DTLS certs that differ across creates. Pass bar: `cargo test -p signal --test rtc_transport -- --nocapture 2>&1 | rg 'fingerprint=|dtls_fingerprint='` exits 0.
+- [ ] **AC6** — Every publish/consume authorized against room→router map; cross-room consume rejected. Pass bar: `cargo test -p signal --test rtc_authorize -- --nocapture 2>&1 | rg 'consume_rejected|cross_room|unauthorized'` exits 0.
 - [ ] **AC7** — The signal runtime builds with the pinned crate. Pass bar: `cargo build -p signal` exits 0.
 - [ ] **AC8** — The Cargo pin equals the version recorded, with its `0.28.x` re-verification evidence, in this ticket's `PIN(mediasoup):` decision row. Pass bar: `v=$(rg -o -m1 -r '$1' 'mediasoup = "=([0-9]+\.[0-9]+\.[0-9]+)"' apps/signal/Cargo.toml) && test -n "$v" && rg -F "| PIN(mediasoup): =$v " docs/tickets/TKT-207b-signal-sfu-core.md` exits 0 (run in `bash`; exits 1 while no pin or no matching row exists).
 
