@@ -158,7 +158,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-102](TKT-102-enrollment-completion.md)              | Enrollment: scope + membership + record per audience                           | feature  | backend, security                | done        | — |
 | [TKT-103](TKT-103-vertical-policy-approval.md)           | Vertical-keyed entry policy + approval workflow                                | feature  | backend, frontend                | open        | — |
 | [TKT-104](TKT-104-enrollment-wiring.md)                  | Wire enrollment unit into live register/login path                             | feature  | backend, security                | done        | — |
-| [TKT-103a](TKT-103a-policy-core.md)                  | Policy core — typed evidence, tenant-scoped verification, precedence engine | feature  | backend, security, architecture  | open        | P3       |
+| [TKT-103a](TKT-103a-policy-core.md)                  | Policy core — typed evidence, tenant-scoped verification, precedence engine | feature  | backend, security, architecture  | done        | P3       |
 | [TKT-103b](TKT-103b-console-inbox.md)                   | Tenant-admin console — verification inbox + policy management              | feature  | frontend, backend, devops        | open        | P8       |
 | [TKT-103c](TKT-103c-t2-join-policy-review.md)            | T2 join-policy review — plain-language defaults beside invites             | feature  | frontend, design                 | open        | P8       |
 | [TKT-105](TKT-105-search-pipeline-model.md)              | Full AI search pipeline architecture model                                     | docs     | architecture, docs               | in-progress | — |
