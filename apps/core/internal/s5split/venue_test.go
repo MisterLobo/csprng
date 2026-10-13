@@ -8,6 +8,21 @@ package s5split
 // naming 5432 or a dev database refuses before anything runs (the STOP
 // LINE — never fall back to the durable cluster or dev data).
 //
+// PER-PACKAGE VENUE (TKT-267): that env names the venue BASE (the shared
+// scratch cluster), while the suite itself runs on its own fixed
+// per-package database, derived from the base DSN by internal/testvenue
+// and dropped-and-recreated from template1 at the start of every venue
+// open (drop-at-start, the same discipline the internal/db pilot uses).
+// The derivation replaces only the database path segment, so credentials,
+// host, port, and the sslmode posture of the armed venue survive. What
+// changes is the blast radius: this suite applies the FULL committed
+// chain, so a partial venue or a failed demotion latch used to poison the
+// shared csprngtest database for every other lane — now it poisons only
+// csprngtest_internal_s5split, whose recovery is the next run's
+// drop-and-recreate rather than a pod recycle. Failure to derive or
+// recreate is fatal (testvenue fails loudly) — there is no silent
+// fallback to the shared database.
+//
 // HOW BUILT: the COMMITTED chain from ../../migrations through the
 // production bun/migrate wiring (the same wiring cmd/migrate uses, with
 // the production ledger table schema_migrations) — never a hand-made
@@ -29,10 +44,10 @@ package s5split
 //
 // CLEANUP: every fixture row, tenant-schema, and tenant-directory row
 // this harness creates is removed afterwards with a zero-residue
-// assertion. The chain-built schema REMAINS: the shared disposable
-// database cannot be dropped (the venue role has no CREATEDB, and
-// dropping csprngtest would harm parallel lanes), and its disposability
-// rests on the pod-scoped emptyDir (recreate = reset).
+// assertion. The chain-built schema is per-package and disposable by
+// construction (TKT-267): the per-package database is dropped and
+// recreated empty from template1 at the start of the next venue open, so
+// no residue survives a run and no other lane's venue can be harmed.
 
 import (
 	"context"
@@ -50,6 +65,7 @@ import (
 	"github.com/uptrace/bun/migrate"
 
 	"github.com/csprng/core/internal/models"
+	"github.com/csprng/core/internal/testvenue"
 )
 
 const (
@@ -60,9 +76,24 @@ const (
 	s5LedgerTable     = "schema_migrations"
 	s5ChainTenantGUC  = "00000000-0000-0000-0000-000000000000"
 	s5ChainB1AdminGUC = "true"
+
+	// s5VenuePkg is this suite's package identifier for internal/testvenue.
+	// It is the only input to the fixed per-package database name
+	// (csprngtest_internal_s5split), so the venue a run targets is a pure
+	// function of a constant that is greppable in this file (TKT-267).
+	s5VenuePkg = "internal/s5split"
 )
 
-// s5VenueDSN resolves the armed venue DSN and asserts the 15432 port.
+// s5VenueDSN resolves the armed venue BASE DSN, asserts the 15432 port,
+// and returns this suite's per-package DSN: the base DSN's database path
+// segment replaced by the fixed per-package name, with that database
+// dropped and recreated empty from template1 first (TKT-267).
+//
+// Drop-at-start is what makes reruns deterministic on the destructive
+// chain: no rows, no ledger, and no partial-venue state survive from a
+// previous run, and a latch the demotion latched dies with the database.
+// The suite is serial-per-package (no t.Parallel in this package) — see
+// testvenue's caveat on fixed names.
 func s5VenueDSN(t *testing.T) string {
 	t.Helper()
 	raw, set := os.LookupEnv(envVenueDSN)
@@ -82,7 +113,11 @@ func s5VenueDSN(t *testing.T) string {
 	if strings.Trim(u.Path, "/") == "" {
 		t.Fatalf("venue DSN names no database — refusing")
 	}
-	return raw
+	// MustDropAndRecreate derives the per-package DSN from the armed base
+	// and fails loudly (t.Fatalf) rather than falling back to the shared
+	// database when the venue is unreachable or the per-package database
+	// cannot be created.
+	return testvenue.MustDropAndRecreate(t, raw, s5VenuePkg)
 }
 
 // s5ChainDSN attaches the two RLS GUCs as startup parameters (the RLS
