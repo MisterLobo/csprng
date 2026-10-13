@@ -105,7 +105,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-048](TKT-048-subdomain-provisioning-cli.md)         | CLI subdomain provisioning                                                     | feature  | backend, devops                  | done        | — |
 | [TKT-049](TKT-049-tenant-journey-impl.md)                | Tenant journey implementation — wizard + provisioning wiring                   | feature  | frontend, backend                | done        | — |
 | [TKT-049b](TKT-049b-tenant-journey-audit.md)             | Tenant journey — wire AuditLogger                                              | patch    | backend, security                | done        | — |
-| [TKT-050](TKT-050-provider-journey-impl.md)              | Provider journey implementation — invite accept + profile + availability       | feature  | frontend, backend                | draft       | — |
+| [TKT-050](TKT-050-provider-journey-impl.md)              | Provider journey implementation — invite accept + profile + availability       | feature  | frontend, backend                | open        | — |
 | [TKT-051](TKT-051-client-journey-impl.md)                | Client journey implementation — signup + discovery + first booking             | feature  | frontend, backend                | draft       | — |
 | [TKT-051a](TKT-051a-backend-apis.md)                 | Client journey — backend APIs (discovery + slots + booking)                | feature  | backend                          | draft       | P3 |
 | [TKT-051b](TKT-051b-c-pages.md)                      | Client journey — C1–C4 pages (signup + discovery + booking)                | feature  | frontend, backend                | draft       | P3 |
