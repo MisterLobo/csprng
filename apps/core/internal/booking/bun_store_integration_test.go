@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/csprng/core/internal/models"
+	"github.com/csprng/core/internal/testvenue"
 	"github.com/google/uuid"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/uptrace/bun"
@@ -29,6 +30,11 @@ import (
 // evidence, not an acceptance bar: every acceptance bar in TKT-188b runs
 // hermetically on the in-process store and the Temporal test environment.
 //
+// WHICH DATABASE (TKT-267): the armed URL is the venue BASE, and the suite
+// runs on its own fixed per-package database derived from it — never on the
+// shared csprngtest database. `venueDSN` derives it via testvenue and
+// drop-recreates it from template1 at start.
+//
 // WHAT THE SCHEMA IS BUILT FROM: the tenant schema is provisioned by
 // models.EnsureTenantSchema over models.TenantModels(), which is the same
 // birth path a production tenant gets. That includes models.PaymentEvent
@@ -36,9 +42,11 @@ import (
 // so "a PENDING row is writable" is asserted against the shape Bun renders
 // from those structs — not against a hand-written DDL paraphrase.
 //
-// TEARDOWN: the schema is dropped, and every row is inside it, so the
-// footprint is one schema whose name carries this run's random id. Existing
-// tenant schemas are never touched, and the tests do not run in parallel.
+// TEARDOWN: the suite's per-package database is dropped and recreated at
+// start by the venue helper, and the tenant schema is dropped at the end, so
+// the footprint is one schema inside THIS suite's own database. Existing
+// tenant schemas and other suites' databases are never touched, and the
+// tests do not run in parallel.
 
 const (
 	envVenueURL     = "CSPRNG_RLS_TEST_DATABASE_URL"
@@ -46,7 +54,31 @@ const (
 	venueArmedValue = "1"
 )
 
-// venueDSN returns the armed DSN, or skips.
+// venueDBPackage is the suite's package identifier for the shared venue
+// helper (TKT-267). It is a pure function input: the fixed per-package
+// database name is derived from it (csprngtest_booking), so this suite can
+// never collide with the shared csprngtest database or another suite's.
+const venueDBPackage = "booking"
+
+// venueDeriveOnce guards the drop-and-recreate so it runs exactly once per
+// package run: the suite holds open handles against its per-package
+// database, and dropping it mid-run would pull the ground out from under a
+// live test. Drop-at-start (before the first handle exists) is what keeps
+// reruns deterministic.
+var (
+	venueDeriveOnce sync.Once
+	venueDerivedDSN string
+)
+
+// venueDSN returns this suite's PER-PACKAGE venue DSN, or skips when no
+// venue is named and armed (TKT-267).
+//
+// The armed DSN is the venue BASE URL; the suite never runs on the base
+// database. The helper derives the per-package database from it and drops
+// and recreates it from template1 (which carries vector+age), so a poisoned
+// run blocks only this package and recovery is this suite's own database,
+// never another suite's. The helper fails loudly when the venue is
+// unreachable — no silent fallback to the shared database.
 func venueDSN(t *testing.T) string {
 	t.Helper()
 	raw, set := os.LookupEnv(envVenueURL)
@@ -60,7 +92,10 @@ func venueDSN(t *testing.T) string {
 	if err != nil || parsed.Scheme != "postgres" || parsed.Host == "" || strings.Trim(parsed.Path, "/") == "" {
 		t.Fatalf("armed venue is not a postgres URL with a host and database: %q", raw)
 	}
-	return raw
+	venueDeriveOnce.Do(func() {
+		venueDerivedDSN = testvenue.MustDropAndRecreate(t, raw, venueDBPackage)
+	})
+	return venueDerivedDSN
 }
 
 // provisionTenantSchema creates a fresh tenant schema for this test and
@@ -77,8 +112,8 @@ func venueDSN(t *testing.T) string {
 // is destructive (000014 deletes rows, 000027 erases opaque_records.user_id)
 // and proving it applies is internal/db's integration suite's job, behind its
 // own empty-database precondition. Applying it from here would put a second
-// destructive writer on a venue this lane only borrows, so this suite
-// touches exactly one object: the tenant schema it creates.
+// destructive writer on the same chain, so this suite touches exactly one
+// object on its own per-package database: the tenant schema it creates.
 func provisionTenantSchema(t *testing.T) (*bun.DB, string) {
 	t.Helper()
 	dsn := venueDSN(t)
