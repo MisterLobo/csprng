@@ -278,6 +278,116 @@ func journeyRequestID(ctx context.Context) string {
 	return ""
 }
 
+// ---------------------------------------------------------------------------
+// TKT-049b audit helpers
+// ---------------------------------------------------------------------------
+//
+// The platform logger (deps.PlatformAudit) routes and attributes rows on
+// metadata["tenant_id"] (platform_logger.go:154), so every journey Log
+// call carries it alongside the human-meaningful slug. Resource IDs are
+// always the stable tenant UUID once one exists; pre-creation failure
+// paths fall back to the sess-bound UUID, then the slug string.
+//
+// Audit emission never fails the RPC: a Log error warns operationally
+// (availability posture — the audit trail must not take down
+// onboarding) and the handler continues on the domain outcome.
+
+const journeyAuditReasonMax = 200
+
+// journeyAuditTenantID resolves tenant_id attribution: the sess-bound
+// tenant UUID when the session carries one (BoundTenantID, populated
+// from the registry binding; mutating row calls additionally adopt the
+// presenting JTI so it is set post-success), else the slug string
+// pre-creation.
+func journeyAuditTenantID(sess *authz.BootstrapSession, slug string) string {
+	if sess != nil && sess.BoundTenantID != "" {
+		return sess.BoundTenantID
+	}
+	return slug
+}
+
+// journeyAuditFailureCode maps a domain failure onto its stable machine
+// code for the signed log; non-journey failures collapse to
+// internal_error (never leak store internals).
+func journeyAuditFailureCode(err error) string {
+	if je := journey.AsJourneyError(err); je != nil && je.Code != "" {
+		return je.Code
+	}
+	return "internal_error"
+}
+
+// truncateAuditReason caps free-form reason text at 200 chars so the
+// immutable signed row stays bounded and queryable.
+func truncateAuditReason(s string) string {
+	r := []rune(strings.TrimSpace(s))
+	if len(r) <= journeyAuditReasonMax {
+		return string(r)
+	}
+	return string(r[:journeyAuditReasonMax])
+}
+
+// journeyAuditMetadata builds the base metadata for journey audit rows:
+// slug (human key) + tenant_id (platform routing/attribution) + the
+// gateway request ID when present (edge-to-mesh correlation, replacing
+// the retired authLogInfo request_id fields).
+func journeyAuditMetadata(ctx context.Context, slug, tenantID string) map[string]interface{} {
+	md := map[string]interface{}{"slug": slug, "tenant_id": tenantID}
+	if rid := journeyRequestID(ctx); rid != "" {
+		md["request_id"] = rid
+	}
+	return md
+}
+
+// settleFailureReason extracts the first failed step's error text from a
+// terminal workflow result (truncated); fallback when no step recorded
+// an error.
+func settleFailureReason(res journey.WorkflowResult) string {
+	for _, st := range res.Steps {
+		if st.Error != "" {
+			return truncateAuditReason(st.Error)
+		}
+	}
+	return "provisioning_failed"
+}
+
+// attachJourneySettleAudit wraps the WireProvisioning OnComplete hook so
+// terminal settle emits tenant.provisioning_completed (success) /
+// tenant.provisioning_failed (failure + reason) via the platform audit
+// logger. The settle row write still runs first (prev hook); audit
+// reflects the workflow outcome regardless of settle errors. The actor
+// is system: settle fires on a detached context with no user present.
+// Nil-safe: nil logger or a non-in-process executor leaves the hook
+// untouched. Call once at composition time (server.go), before Serve.
+func attachJourneySettleAudit(svc *journey.Service, logger audit.AuditLogger) {
+	if svc == nil || logger == nil {
+		return
+	}
+	exec, ok := svc.Exec.(*journey.InProcessExecutor)
+	if !ok || exec == nil {
+		return
+	}
+	prev := exec.OnComplete
+	exec.OnComplete = func(in journey.ProvisionWorkflowInput, res journey.WorkflowResult) {
+		if prev != nil {
+			prev(in, res)
+		}
+		bg := context.Background()
+		action := "tenant.provisioning_completed"
+		opts := []audit.Option{audit.WithOutcome("success"), audit.WithMetadata(journeyAuditMetadata(bg, in.Slug, in.TenantID))}
+		if !res.Succeeded {
+			reason := settleFailureReason(res)
+			md := journeyAuditMetadata(bg, in.Slug, in.TenantID)
+			md["code"] = "provisioning_failed"
+			md["reason"] = reason
+			action = "tenant.provisioning_failed"
+			opts = []audit.Option{audit.WithOutcome("failure"), audit.WithFailureReason(reason), audit.WithMetadata(md)}
+		}
+		if auditErr := logger.Log(bg, action, audit.Actor{Type: audit.ActorTypeSystem}, audit.Resource{Type: "tenant", ID: in.TenantID}, opts...); auditErr != nil {
+			authLogWarn("journey provision settle: audit log failed", zap.Error(auditErr), zap.String("action", action))
+		}
+	}
+}
+
 // journeyGRPCError maps a service failure onto the frozen-code
 // preserving gRPC surface. The message always leads with the stable
 // machine code; the canonical code is chosen for the gateway's
@@ -421,14 +531,23 @@ func (s *JourneyGRPCServer) CreateTenant(ctx context.Context, req *tenantv1.Crea
 	}
 	out, _, err := s.Svc.CreateTenant(ctx, sess, in, idemKey)
 	if err != nil {
+		if s.Audit != nil {
+			code := journeyAuditFailureCode(err)
+			reason := truncateAuditReason(err.Error())
+			tenantID := journeyAuditTenantID(sess, in.Slug)
+			md := journeyAuditMetadata(ctx, in.Slug, tenantID)
+			md["code"] = code
+			md["reason"] = reason
+			if auditErr := s.Audit.Log(ctx, "tenant.created", audit.Actor{Type: audit.ActorTypeUser, ID: sess.Subject}, audit.Resource{Type: "tenant", ID: tenantID}, audit.WithOutcome("failure"), audit.WithFailureReason(reason), audit.WithMetadata(md)); auditErr != nil {
+				authLogWarn("journey grpc create: audit log failed", zap.Error(auditErr), zap.String("action", "tenant.created"))
+			}
+		}
 		return nil, journeyGRPCError(err)
 	}
-	authLogInfo("journey grpc create",
-		zap.String("request_id", journeyRequestID(ctx)),
-		zap.String("slug", out.Slug),
-		zap.String("status", string(out.Status)))
 	if s.Audit != nil {
-		_ = s.Audit.Log(ctx, "tenant.created", audit.Actor{Type: audit.ActorTypeUser, ID: sess.Subject}, audit.Resource{Type: "tenant", ID: out.ID}, audit.WithOutcome("success"), audit.WithMetadata(map[string]interface{}{"slug": out.Slug, "name": out.Name}))
+		if auditErr := s.Audit.Log(ctx, "tenant.created", audit.Actor{Type: audit.ActorTypeUser, ID: sess.Subject}, audit.Resource{Type: "tenant", ID: out.ID}, audit.WithOutcome("success"), audit.WithMetadata(journeyAuditMetadata(ctx, out.Slug, out.ID))); auditErr != nil {
+			authLogWarn("journey grpc create: audit log failed", zap.Error(auditErr), zap.String("action", "tenant.created"))
+		}
 	}
 	return &tenantv1.CreateTenantResponse{
 		Id:     out.ID,
@@ -484,11 +603,24 @@ func (s *JourneyGRPCServer) PatchTenant(ctx context.Context, req *tenantv1.Patch
 	}
 	out, err := s.Svc.PatchTenant(ctx, sess, slug, in)
 	if err != nil {
+		if s.Audit != nil {
+			code := journeyAuditFailureCode(err)
+			reason := truncateAuditReason(err.Error())
+			tenantID := journeyAuditTenantID(sess, slug)
+			md := journeyAuditMetadata(ctx, slug, tenantID)
+			md["code"] = code
+			md["reason"] = reason
+			if auditErr := s.Audit.Log(ctx, "tenant.updated", audit.Actor{Type: audit.ActorTypeUser, ID: sess.Subject}, audit.Resource{Type: "tenant", ID: tenantID}, audit.WithOutcome("failure"), audit.WithFailureReason(reason), audit.WithMetadata(md)); auditErr != nil {
+				authLogWarn("journey grpc patch: audit log failed", zap.Error(auditErr), zap.String("action", "tenant.updated"))
+			}
+		}
 		return nil, journeyGRPCError(err)
 	}
-	authLogInfo("journey grpc patch",
-		zap.String("request_id", journeyRequestID(ctx)),
-		zap.String("slug", out.Slug))
+	if s.Audit != nil {
+		if auditErr := s.Audit.Log(ctx, "tenant.updated", audit.Actor{Type: audit.ActorTypeUser, ID: sess.Subject}, audit.Resource{Type: "tenant", ID: out.ID}, audit.WithOutcome("success"), audit.WithMetadata(journeyAuditMetadata(ctx, out.Slug, out.ID))); auditErr != nil {
+			authLogWarn("journey grpc patch: audit log failed", zap.Error(auditErr), zap.String("action", "tenant.updated"))
+		}
+	}
 	return &tenantv1.PatchTenantResponse{Tenant: journeyDetailToProto(out)}, nil
 }
 
@@ -538,16 +670,22 @@ func (s *JourneyGRPCServer) Complete(ctx context.Context, req *tenantv1.Complete
 	out, _, err := s.Svc.CompleteTenant(ctx, sess, slug, idemKey)
 	if err != nil {
 		if s.Audit != nil {
-			_ = s.Audit.Log(ctx, "tenant.provisioning_started", audit.Actor{Type: audit.ActorTypeUser, ID: sess.Subject}, audit.Resource{Type: "tenant", ID: slug}, audit.WithOutcome("failure"), audit.WithMetadata(map[string]interface{}{"error": err.Error()}))
+			code := journeyAuditFailureCode(err)
+			reason := truncateAuditReason(err.Error())
+			tenantID := journeyAuditTenantID(sess, slug)
+			md := journeyAuditMetadata(ctx, slug, tenantID)
+			md["code"] = code
+			md["reason"] = reason
+			if auditErr := s.Audit.Log(ctx, "tenant.provisioning_started", audit.Actor{Type: audit.ActorTypeUser, ID: sess.Subject}, audit.Resource{Type: "tenant", ID: tenantID}, audit.WithOutcome("failure"), audit.WithFailureReason(reason), audit.WithMetadata(md)); auditErr != nil {
+				authLogWarn("journey grpc complete: audit log failed", zap.Error(auditErr), zap.String("action", "tenant.provisioning_started"))
+			}
 		}
 		return nil, journeyGRPCError(err)
 	}
-	authLogInfo("journey grpc complete",
-		zap.String("request_id", journeyRequestID(ctx)),
-		zap.String("slug", out.Slug),
-		zap.String("status", string(out.Status)))
 	if s.Audit != nil {
-		_ = s.Audit.Log(ctx, "tenant.provisioning_started", audit.Actor{Type: audit.ActorTypeUser, ID: sess.Subject}, audit.Resource{Type: "tenant", ID: out.ID}, audit.WithOutcome("success"), audit.WithMetadata(map[string]interface{}{"slug": out.Slug}))
+		if auditErr := s.Audit.Log(ctx, "tenant.provisioning_started", audit.Actor{Type: audit.ActorTypeUser, ID: sess.Subject}, audit.Resource{Type: "tenant", ID: out.ID}, audit.WithOutcome("success"), audit.WithMetadata(journeyAuditMetadata(ctx, out.Slug, out.ID))); auditErr != nil {
+			authLogWarn("journey grpc complete: audit log failed", zap.Error(auditErr), zap.String("action", "tenant.provisioning_started"))
+		}
 	}
 	return &tenantv1.CompleteResponse{
 		Id:     out.ID,
@@ -570,16 +708,22 @@ func (s *JourneyGRPCServer) Retry(ctx context.Context, req *tenantv1.RetryReques
 	out, _, err := s.Svc.RetryTenant(ctx, sess, slug, idemKey)
 	if err != nil {
 		if s.Audit != nil {
-			_ = s.Audit.Log(ctx, "tenant.provisioning_retry", audit.Actor{Type: audit.ActorTypeUser, ID: sess.Subject}, audit.Resource{Type: "tenant", ID: slug}, audit.WithOutcome("failure"), audit.WithMetadata(map[string]interface{}{"error": err.Error()}))
+			code := journeyAuditFailureCode(err)
+			reason := truncateAuditReason(err.Error())
+			tenantID := journeyAuditTenantID(sess, slug)
+			md := journeyAuditMetadata(ctx, slug, tenantID)
+			md["code"] = code
+			md["reason"] = reason
+			if auditErr := s.Audit.Log(ctx, "tenant.provisioning_retry", audit.Actor{Type: audit.ActorTypeUser, ID: sess.Subject}, audit.Resource{Type: "tenant", ID: tenantID}, audit.WithOutcome("failure"), audit.WithFailureReason(reason), audit.WithMetadata(md)); auditErr != nil {
+				authLogWarn("journey grpc retry: audit log failed", zap.Error(auditErr), zap.String("action", "tenant.provisioning_retry"))
+			}
 		}
 		return nil, journeyGRPCError(err)
 	}
-	authLogInfo("journey grpc retry",
-		zap.String("request_id", journeyRequestID(ctx)),
-		zap.String("slug", out.Slug),
-		zap.String("status", string(out.Status)))
 	if s.Audit != nil {
-		_ = s.Audit.Log(ctx, "tenant.provisioning_retry", audit.Actor{Type: audit.ActorTypeUser, ID: sess.Subject}, audit.Resource{Type: "tenant", ID: out.ID}, audit.WithOutcome("success"), audit.WithMetadata(map[string]interface{}{"slug": out.Slug}))
+		if auditErr := s.Audit.Log(ctx, "tenant.provisioning_retry", audit.Actor{Type: audit.ActorTypeUser, ID: sess.Subject}, audit.Resource{Type: "tenant", ID: out.ID}, audit.WithOutcome("success"), audit.WithMetadata(journeyAuditMetadata(ctx, out.Slug, out.ID))); auditErr != nil {
+			authLogWarn("journey grpc retry: audit log failed", zap.Error(auditErr), zap.String("action", "tenant.provisioning_retry"))
+		}
 	}
 	return &tenantv1.RetryResponse{
 		Id:     out.ID,
@@ -604,11 +748,28 @@ func (s *JourneyGRPCServer) CreateInvitation(ctx context.Context, req *tenantv1.
 	}
 	out, _, err := s.Svc.CreateInvitation(ctx, sess, slug, in, idemKey)
 	if err != nil {
+		if s.Audit != nil {
+			code := journeyAuditFailureCode(err)
+			reason := truncateAuditReason(err.Error())
+			tenantID := journeyAuditTenantID(sess, slug)
+			md := journeyAuditMetadata(ctx, slug, tenantID)
+			md["code"] = code
+			md["reason"] = reason
+			if auditErr := s.Audit.Log(ctx, "invitation.created", audit.Actor{Type: audit.ActorTypeUser, ID: sess.Subject}, audit.Resource{Type: "tenant", ID: tenantID}, audit.WithOutcome("failure"), audit.WithFailureReason(reason), audit.WithMetadata(md)); auditErr != nil {
+				authLogWarn("journey grpc invite: audit log failed", zap.Error(auditErr), zap.String("action", "invitation.created"))
+			}
+		}
 		return nil, journeyGRPCError(err)
 	}
-	authLogInfo("journey grpc invite",
-		zap.String("request_id", journeyRequestID(ctx)),
-		zap.String("slug", slug))
+	if s.Audit != nil {
+		tenantID := journeyAuditTenantID(sess, slug)
+		md := journeyAuditMetadata(ctx, slug, tenantID)
+		md["invitation_id"] = out.Invitation.ID
+		md["role"] = out.Invitation.Role
+		if auditErr := s.Audit.Log(ctx, "invitation.created", audit.Actor{Type: audit.ActorTypeUser, ID: sess.Subject}, audit.Resource{Type: "tenant", ID: tenantID}, audit.WithOutcome("success"), audit.WithMetadata(md)); auditErr != nil {
+			authLogWarn("journey grpc invite: audit log failed", zap.Error(auditErr), zap.String("action", "invitation.created"))
+		}
+	}
 	return &tenantv1.CreateInvitationResponse{Invitation: journeyInvitationToProto(out.Invitation)}, nil
 }
 
