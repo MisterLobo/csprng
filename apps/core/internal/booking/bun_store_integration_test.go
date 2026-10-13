@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/uptrace/bun"
+	"github.com/uptrace/bun/dialect/pgdialect"
 )
 
 // Venue-backed tests for the durable adapter.
@@ -96,7 +97,20 @@ func provisionTenantSchema(t *testing.T) (*bun.DB, string) {
 		}
 		_ = db.Close()
 	})
-	if err := models.EnsureTenantSchema(t.Context(), db, tenantID); err != nil {
+	// Provision on a PLAIN (default-search_path) admin handle, not the
+	// tenant-pinned handle above: EnsureTenantSchema creates
+	// extension-typed tables (provider_embeddings.vector lives in public)
+	// whose types do not resolve under a schema-only search_path. This is
+	// also the faithful birth path — production provisions over plain
+	// handles (provisioner.go ensureTenantTables; consent_live_test.go:79)
+	// and operates over tenant handles, exactly as below.
+	adminSQL, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open admin handle: %v", err)
+	}
+	adminDB := bun.NewDB(adminSQL, pgdialect.New())
+	t.Cleanup(func() { _ = adminDB.Close() })
+	if err := models.EnsureTenantSchema(t.Context(), adminDB, tenantID); err != nil {
 		t.Fatalf("EnsureTenantSchema(%q): %v", tenantID, err)
 	}
 	return db, tenantID
