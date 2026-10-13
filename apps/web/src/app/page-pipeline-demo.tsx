@@ -7,6 +7,8 @@ import {
   type PipelinePayload,
 } from '../lib/auth/search-pipeline/client-pipeline';
 import { WASM_PARSER_SAFETY_ERROR } from '../lib/auth/search-pipeline/wasm-parser';
+import { gatewayBase } from '@/lib/auth/api';
+import { getCachedToken } from '@/lib/token-store';
 
 /**
  * TKT-106m — C2 discovery wiring for the root page's NL search box.
@@ -29,13 +31,56 @@ import { WASM_PARSER_SAFETY_ERROR } from '../lib/auth/search-pipeline/wasm-parse
  * emits an object map, not an array). The direct-supply fallback posts
  * nothing at all.
  *
+ * Origin (TKT-106o cross-surface F3): the gateway is the ONLY backend
+ * origin, so both discovery calls resolve through `gatewayBase()`. A bare
+ * relative `/api/v1/...` path has no rewrite on the web origin (verified:
+ * `apps/web/next.config.js` carries none) and 404s before ever reaching
+ * the gateway at `:3001`.
+ *
+ * Authorization (TKT-106o cross-surface F2): the ranked endpoint fails
+ * closed 401 without a bearer carrying a `tenant_id` claim
+ * (`apps/gateway/src/discovery/backends.ts:224`), so the session's Core
+ * JWT rides as `Authorization: Bearer <token>` on both calls. The token
+ * is read from the TKT-070 in-memory cache (`getCachedToken`,
+ * `@/lib/token-store`) — the same accessor every other authenticated
+ * client call uses. This landing page can be visited unauthenticated:
+ * with no token in memory the request goes out header-less, the gateway
+ * 401s, and the page falls back exactly as it does for any other
+ * failure. No token is fabricated and the endpoint's auth is never
+ * disabled — the ranked path genuinely requires an authenticated session.
+ *
  * Tenant binding is server-side from the authenticated session: this page
  * types no tenant identifier and posts no tenant field.
  */
 
-/** Stub contract (TKT-106m decision 2026-10-10) — placeholder paths. */
+/**
+ * Stub contract (TKT-106m decision 2026-10-10) — placeholder paths.
+ * Resolved against `gatewayBase()` so they reach the gateway origin
+ * (TKT-106o cross-surface F3), never the web origin.
+ */
 const RANKED_RESULTS_ENDPOINT = '/api/v1/discovery/ranked';
 const DIRECT_SUPPLY_ENDPOINT = '/api/v1/discovery/providers';
+
+/**
+ * Authorization header for a discovery call (TKT-106o cross-surface F2).
+ *
+ * The Core JWT lives in the TKT-070 in-memory token cache — set by login
+ * (`auth/login/page.tsx:141`) and read by every authenticated client call
+ * through this same accessor (`lib/auth/api.ts:333` `getBearerToken`).
+ *
+ * An unauthenticated visitor has no token in memory (the HttpOnly session
+ * cookie is server-side only and is never exposed to JS, per
+ * `api/auth/session/route.ts`). That is the honest state: this page is a
+ * public landing surface, the ranked endpoint requires an authenticated
+ * session, and with no token the call goes out header-less, the gateway
+ * answers 401, and the page falls back to direct supply exactly as it
+ * does for any other failure. No token is fabricated, and the endpoint's
+ * auth is never disabled.
+ */
+function discoveryHeaders(): Record<string, string> {
+  const token = getCachedToken();
+  return token !== null ? { Authorization: `Bearer ${token}` } : {};
+}
 
 /** C2 provider card — TKT-051b card contract: name + availability indicator. */
 interface ProviderCard {
@@ -86,9 +131,12 @@ async function fetchRankedProviders(
   payload: PipelinePayload,
 ): Promise<ProviderCard[]> {
   try {
-    const response = await fetch(RANKED_RESULTS_ENDPOINT, {
+    const response = await fetch(`${gatewayBase()}${RANKED_RESULTS_ENDPOINT}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...discoveryHeaders(),
+      },
       body: JSON.stringify({
         PIIFilteredText: payload.PIIFilteredText,
         structuredEnvelope: payload.structuredEnvelope,
@@ -113,7 +161,9 @@ async function fetchRankedProviders(
  */
 async function fetchDirectSupply(): Promise<ProviderCard[]> {
   try {
-    const response = await fetch(DIRECT_SUPPLY_ENDPOINT);
+    const response = await fetch(`${gatewayBase()}${DIRECT_SUPPLY_ENDPOINT}`, {
+      headers: discoveryHeaders(),
+    });
     if (!response.ok) return [];
     return toProviderCards(await response.json());
   } catch {

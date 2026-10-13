@@ -23,6 +23,17 @@
  *      zero raw (unfiltered) NL, and no tenant field of any spelling.
  *  (e) safety fail-closed — a `WASM_PARSER_SAFETY_ERROR` rejection is
  *      surfaced verbatim (no rewrite) while the page still renders.
+ *  (f) origin (TKT-106o cross-surface F3) — the ranked POST and the
+ *      direct-supply GET both resolve through `gatewayBase()`, so they
+ *      reach the gateway origin, never a bare relative path on the web
+ *      origin (which 404s: `apps/web/next.config.js` has no `/api/v1`
+ *      rewrite).
+ *  (g) authorization (TKT-106o cross-surface F2) — the ranked POST
+ *      carries `Authorization: Bearer <token>` when the session's Core
+ *      JWT is in the TKT-070 in-memory token cache; an unauthenticated
+ *      visitor (no token in memory) sends no Authorization header at
+ *      all — the ranked endpoint's fail-closed 401 then lands on the
+ *      same fallback as any other failure. No token is fabricated.
  *
  * Plain DOM assertions only — the workspace ships no jest-dom matchers.
  */
@@ -34,6 +45,7 @@ import {
   type PipelinePayload,
 } from '../lib/auth/search-pipeline/client-pipeline';
 import { WASM_PARSER_SAFETY_ERROR } from '../lib/auth/search-pipeline/wasm-parser';
+import { setCachedToken } from '@/lib/token-store';
 
 // ---------------------------------------------------------------------------
 // Pipeline mock — the REAL module is replaced so no HF model, no WASM
@@ -126,6 +138,16 @@ const mockFetch = jest.fn(
 /** Raw NL as typed — contains PII that must never reach the wire. */
 const RAW_QUERY = 'john@example.com needs a math tutor for Friday 6pm';
 
+/**
+ * Dev gateway origin (`:3001`, `apps/web/scripts/dev.sh:37`). Every
+ * discovery call must resolve under this origin via `gatewayBase()` —
+ * case (f) asserts the exact URLs.
+ */
+const GATEWAY_ORIGIN = 'http://gateway.test:3001';
+
+/** A landed-shaped session Core JWT (opaque; only its presence matters). */
+const SESSION_JWT = 'session.core.jwt.opaque';
+
 /** The pipeline's output: PII-filtered, envelope + quantized vector. */
 function pipelinePayload(): PipelinePayload {
   const vector = new Int8Array(384);
@@ -172,6 +194,15 @@ beforeEach(() => {
     }
   ).runClientPipeline = mockRunClientPipeline;
   global.fetch = mockFetch as unknown as typeof fetch;
+  // (f) The dev gateway origin — `gatewayBase()` reads this at call time.
+  process.env['NEXT_PUBLIC_GATEWAY_URL'] = GATEWAY_ORIGIN;
+  // (g) Unauthenticated by default: no token in the TKT-070 in-memory
+  // cache. Authenticated cases set it explicitly.
+  setCachedToken(null);
+});
+
+afterAll(() => {
+  delete process.env['NEXT_PUBLIC_GATEWAY_URL'];
 });
 
 // ---------------------------------------------------------------------------
@@ -297,5 +328,68 @@ describe('pipeline-demo — C2 ranked render (TKT-106m)', () => {
     expect(screen.queryAllByTestId('provider-card')).toHaveLength(
       DIRECT_PROVIDERS.length,
     );
+  });
+
+  // -------------------------------------------------------------------------
+  // (f) Origin routing — gatewayBase() on BOTH discovery calls (TKT-106o F3)
+  // -------------------------------------------------------------------------
+
+  it('(f) origin: both discovery calls resolve under the gatewayBase() origin', async () => {
+    // Force the fallback so the direct-supply GET also lands in the mock.
+    rankedStatus = 404;
+
+    await search();
+
+    const rankedPost = capturedRequests.find((r) => r.url.includes('/ranked'));
+    const directGet = capturedRequests.find((r) =>
+      r.url.includes('/providers'),
+    );
+
+    // gatewayBase() is NEXT_PUBLIC_GATEWAY_URL ?? '' — with the dev
+    // origin set, both URLs carry it (never a bare web-origin-relative
+    // path, which would 404 before ever reaching the gateway at :3001).
+    expect(rankedPost?.url).toBe(`${GATEWAY_ORIGIN}/api/v1/discovery/ranked`);
+    expect(directGet?.url).toBe(`${GATEWAY_ORIGIN}/api/v1/discovery/providers`);
+  });
+
+  // -------------------------------------------------------------------------
+  // (g) Authorization — session bearer on the discovery calls (TKT-106o F2)
+  // -------------------------------------------------------------------------
+
+  it('(g) authorization: the discovery calls carry the session Core JWT as Authorization Bearer', async () => {
+    setCachedToken(SESSION_JWT);
+    // 404 so the direct-supply GET is also captured and asserted below.
+    rankedStatus = 404;
+
+    await search();
+
+    const rankedPost = capturedRequests.find((r) => r.url.includes('/ranked'));
+    const directGet = capturedRequests.find((r) =>
+      r.url.includes('/providers'),
+    );
+    expect(rankedPost?.headers['Authorization']).toBe(`Bearer ${SESSION_JWT}`);
+    expect(rankedPost?.headers['Content-Type']).toBe('application/json');
+    // The fallback read rides the same session credential.
+    expect(directGet?.headers['Authorization']).toBe(`Bearer ${SESSION_JWT}`);
+  });
+
+  it('(g) authorization: unauthenticated visitor sends no Authorization header, and the fail-closed 401 still renders the fallback', async () => {
+    // Default beforeEach state: no token in the in-memory cache — this
+    // page is a public landing surface. No token is fabricated and the
+    // endpoint's auth is never disabled; the gateway's fail-closed 401
+    // lands on the same fallback as any other failure.
+    setCachedToken(null);
+    rankedStatus = 401; // the gateway's readCallerTenantId denial
+
+    await search();
+
+    const rankedPost = capturedRequests.find((r) => r.url.includes('/ranked'));
+    expect(rankedPost?.headers['Authorization']).toBeUndefined();
+    expect(Object.keys(rankedPost?.headers ?? {})).not.toContain(
+      'Authorization',
+    );
+    // Never a blank page: the 401 renders the TKT-051 direct-supply view.
+    expect(providerNames()).toEqual(['Sarah Park', 'David Williams']);
+    expect(screen.queryByTestId('empty-state')).toBeNull();
   });
 });
