@@ -386,13 +386,18 @@ func enrollOutcomeName(err error) string {
 }
 
 // enrollFailureReason shapes the audit failure_reason: the stable outcome
-// code plus the (truncated, non-PII) cause. Raw err.Error() strings are
-// unbounded and may carry wrapped internal detail; the audit column is for
-// triage, not debugging — full detail stays in the warn log at the call site.
+// code plus the (truncated, non-PII) cause for safe validation/denial
+// codes. The unavailable branch carries the stable code ONLY: unavailable
+// wraps store/Transit internals (connection state, wrapped driver detail)
+// that must never land in an immutable signed row — full detail stays in
+// the warn log at the call site.
 // Truncation is by rune so multi-byte text never splits mid-character.
 func enrollFailureReason(err error) string {
 	code := enrollOutcomeName(err)
 	if err == nil {
+		return code
+	}
+	if code == "unavailable" {
 		return code
 	}
 	msg := strings.TrimSpace(err.Error())
@@ -403,6 +408,105 @@ func enrollFailureReason(err error) string {
 		return code
 	}
 	return code + ": " + msg
+}
+
+// enrollmentServiceActor is the audit actor for the enrollment ceremony:
+// the mesh-internal enroll service, never a user (pre-auth surface, no
+// user identity exists yet).
+func enrollmentServiceActor() audit.Actor {
+	return audit.Actor{Type: audit.ActorTypeService, ID: "enroll"}
+}
+
+// enrollmentPeerActor maps the mTLS caller identity onto the audit actor
+// for the enrollment read mirror: empty (plaintext hatch) becomes
+// "unknown", never "". Own copy — record_grpc.go carries the sibling
+// lane's twin, and the two must not be merged while that file has
+// uncommitted hunks.
+func enrollmentPeerActor(caller string) audit.Actor {
+	if caller == "" {
+		caller = "unknown"
+	}
+	return audit.Actor{Type: audit.ActorTypeService, ID: caller}
+}
+
+// enrollmentPeerName resolves the mTLS caller for read-path audit actors,
+// mirroring getRecordBlindIndex's resolution (same rule, so the two cannot
+// drift: listed identities pass, empty falls to the TLS extractor).
+func enrollmentPeerName(ctx context.Context, svc *RecordService) string {
+	if svc == nil {
+		return ""
+	}
+	identity := svc.PeerIdentity
+	if identity == nil {
+		identity = peerIdentityFromTLS
+	}
+	return identity(ctx)
+}
+
+// enrollmentUnknownTenantMeta is the minimal audit metadata for branches
+// where tenancy was never resolved: tenant_id "unknown" (never guessed;
+// fp is already the resource ID so it is not duplicated here). Own copy
+// for the same reason as enrollmentPeerActor.
+func enrollmentUnknownTenantMeta() map[string]interface{} {
+	return map[string]interface{}{"tenant_id": "unknown"}
+}
+
+// enrollmentStartedMeta builds the metadata for the enrollment.started
+// row: entry-channel context (audience + app_slug when known) plus
+// tenant_id "unknown" — tenancy is unresolved pre-Enroll and must never
+// be guessed. Pure: unit-pinned (tenant_id key presence, no "tenant" key).
+func enrollmentStartedMeta(audience, appSlug string) map[string]interface{} {
+	meta := map[string]interface{}{"tenant_id": "unknown"}
+	if a := strings.TrimSpace(audience); a != "" {
+		meta["audience"] = a
+	}
+	if sl := strings.TrimSpace(appSlug); sl != "" {
+		meta["app_slug"] = sl
+	}
+	return meta
+}
+
+// enrollmentFailureMeta builds the metadata for an enrollment.completed
+// failure/denial row: the stable outcome code plus the same pre-tenancy
+// keys as started. Pure: unit-pinned alongside enrollmentStartedMeta.
+func enrollmentFailureMeta(code, audience, appSlug string) map[string]interface{} {
+	meta := enrollmentStartedMeta(audience, appSlug)
+	meta["code"] = code
+	return meta
+}
+
+// enrollmentDenyKind names the pre-gate refusal a PutRecord denial row describes.
+type enrollmentDenyKind string
+
+const (
+	enrollDenyAllowlist enrollmentDenyKind = "allowlist"
+	enrollDenySlugFault enrollmentDenyKind = "slug-fault"
+	enrollDenyNoSlug    enrollmentDenyKind = "no-slug"
+)
+
+// enrollmentDenyOutcome maps a pre-gate refusal kind onto the record-lane
+// outcome vocabulary: client-shape refusals are "denied", operator-side
+// faults are "failure". The failure_reason is the stable code in both
+// cases (invalid for shape, unavailable for faults — sanitized, no wrapped
+// detail). Pure: unit-pinned.
+func enrollmentDenyOutcome(kind enrollmentDenyKind) (outcome, reason string) {
+	if kind == enrollDenyAllowlist {
+		return "denied", "invalid"
+	}
+	return "failure", "unavailable"
+}
+
+// enrollAuditLog is the single funnel for enrollment signed-audit
+// emissions. Nil-safe (a nil logger is a no-op); an audit error warn-logs
+// with the site + action and never fails the RPC (availability posture:
+// audit must never deny an enrollment or a login read).
+func (s *EnrollmentRecordServer) enrollAuditLog(ctx context.Context, site, action string, actor audit.Actor, fp string, opts ...audit.Option) {
+	if s == nil || s.enroll == nil || s.enroll.Audit == nil {
+		return
+	}
+	if auditErr := s.enroll.Audit.Log(ctx, action, actor, audit.Resource{Type: "record", ID: fp}, opts...); auditErr != nil {
+		authLogWarn(site+": audit log failed", zap.Error(auditErr), zap.String("action", action))
+	}
 }
 
 // EnrollmentRecordServer is the live OpaqueRecordService: GetRecord delegates
@@ -519,6 +623,9 @@ func (s *EnrollmentRecordServer) GetRecord(ctx context.Context, req *signalv1.Ge
 		authLogWarn("enrollment getrecord: read switch ON but no BlindIndex capability (Transit unwired) — failing closed; unset CSPRNG_PII_READ_SWITCH to revert",
 			zap.String("sub_fingerprint", authz.TokenFingerprint(sub)),
 			zap.String("outcome", "unavailable"))
+		// TKT-049b: terminal operator fault — signed failure row (no arm below runs).
+		s.enrollAuditLog(ctx, "enrollment getrecord", "record.accessed", enrollmentPeerActor(enrollmentPeerName(ctx, svc)), authz.TokenFingerprint(sub),
+			audit.WithOutcome("failure"), audit.WithFailureReason("blind-index-unavailable"), audit.WithMetadata(enrollmentUnknownTenantMeta()))
 		return nil, recordUnavailable
 	}
 	if tenantLocal {
@@ -539,6 +646,10 @@ func (s *EnrollmentRecordServer) GetRecord(ctx context.Context, req *signalv1.Ge
 				zap.String("sub_fingerprint", authz.TokenFingerprint(sub)),
 				zap.String("outcome", "unavailable"),
 				zap.Error(chErr))
+			// TKT-049b: terminal — no delegation happens below, so this arm
+			// owns the row. Operator-side (no slug configured) → failure.
+			s.enrollAuditLog(ctx, "enrollment getrecord", "record.accessed", enrollmentPeerActor(enrollmentPeerName(ctx, svc)), authz.TokenFingerprint(sub),
+				audit.WithOutcome("failure"), audit.WithFailureReason("channel-unavailable"), audit.WithMetadata(enrollmentUnknownTenantMeta()))
 			return nil, recordUnavailable
 		}
 		return s.inner.GetRecord(authz.WithTenantChannel(ctx, ch), req)
@@ -569,6 +680,11 @@ func (s *EnrollmentRecordServer) GetRecord(ctx context.Context, req *signalv1.Ge
 					zap.String("sub_fingerprint", authz.TokenFingerprint(sub)),
 					zap.String("outcome", "unavailable"),
 					zap.Error(resErr))
+				// TKT-049b: terminal outage — signed failure row. A channel
+				// MISS is not terminal (it falls through to the blind-index
+				// arm below, which owns that row), only an error returns here.
+				s.enrollAuditLog(ctx, "enrollment getrecord (channel)", "record.accessed", enrollmentPeerActor(enrollmentPeerName(ctx, svc)), authz.TokenFingerprint(sub),
+					audit.WithOutcome("failure"), audit.WithFailureReason("channel-unavailable"), audit.WithMetadata(enrollmentUnknownTenantMeta()))
 				return nil, recordUnavailable
 			}
 			if res.Found {
@@ -577,6 +693,14 @@ func (s *EnrollmentRecordServer) GetRecord(ctx context.Context, req *signalv1.Ge
 					zap.String("tenant", res.Tenant),
 					zap.String("outcome", string(res.Outcome)),
 					zap.Int64("latency_ms", time.Since(start).Milliseconds()))
+				// TKT-049b: terminal serve — signed success row with the
+				// serving tenant (fp stays the resource ID).
+				tenant := res.Tenant
+				if tenant == "" {
+					tenant = "unknown"
+				}
+				s.enrollAuditLog(ctx, "enrollment getrecord (channel)", "record.accessed", enrollmentPeerActor(enrollmentPeerName(ctx, svc)), authz.TokenFingerprint(sub),
+					audit.WithOutcome(string(res.Outcome)), audit.WithMetadata(map[string]interface{}{"tenant": tenant, "tenant_id": tenant, "found": res.Found, "latency_ms": time.Since(start).Milliseconds()}))
 				return &signalv1.GetRecordResponse{Record: res.Record, Found: res.Found}, nil
 			}
 			// Not a C-side identity in this tenant — fall through to the
@@ -619,6 +743,11 @@ func (s *EnrollmentRecordServer) getRecordBlindIndex(ctx context.Context, sub st
 	caller := identity(ctx)
 	if !svc.peerAllowed(caller) {
 		authLogWarn("enrollment getrecord (blind index): peer denied")
+		// TKT-049b: mirrors the legacy GetRecord peer-denied row (same
+		// action, outcome, reason) — this arm never delegates, so it owns
+		// its rows.
+		s.enrollAuditLog(ctx, "enrollment getrecord (blind index)", "record.accessed", enrollmentPeerActor(caller), authz.TokenFingerprint(sub),
+			audit.WithOutcome("denied"), audit.WithFailureReason("peer-denied"), audit.WithMetadata(enrollmentUnknownTenantMeta()))
 		return nil, recordAuthDenied
 	}
 	if caller == "" {
@@ -628,8 +757,14 @@ func (s *EnrollmentRecordServer) getRecordBlindIndex(ctx context.Context, sub st
 	if sub == "" || len(sub) > authz.MaxSubLen {
 		authLogWarn("enrollment getrecord (blind index): invalid sub",
 			zap.String("outcome", "invalid"))
+		// TKT-049b: same mirror as peer-denied above.
+		s.enrollAuditLog(ctx, "enrollment getrecord (blind index)", "record.accessed", enrollmentPeerActor(caller), fp,
+			audit.WithOutcome("denied"), audit.WithFailureReason("invalid-sub"), audit.WithMetadata(enrollmentUnknownTenantMeta()))
 		return nil, recordInvalidRequest
 	}
+	// TKT-049b scoped exception: NO signed rows on the two rate-limit
+	// denials below (warn-log-only). Same amplification reason as the
+	// PutRecord mirror and the record lane's own rate-limited branches.
 	if svc.GlobalLimiter != nil && !svc.GlobalLimiter.Allow("global") {
 		authLogWarn("enrollment getrecord (blind index): rate limited",
 			zap.String("sub_fingerprint", fp),
@@ -648,6 +783,9 @@ func (s *EnrollmentRecordServer) getRecordBlindIndex(ctx context.Context, sub st
 		authLogWarn("enrollment getrecord (blind index): store unavailable",
 			zap.String("sub_fingerprint", fp),
 			zap.String("outcome", "unavailable"))
+		// TKT-049b: terminal outage — signed failure row.
+		s.enrollAuditLog(ctx, "enrollment getrecord (blind index)", "record.accessed", enrollmentPeerActor(caller), fp,
+			audit.WithOutcome("failure"), audit.WithFailureReason("store-unavailable"), audit.WithMetadata(enrollmentUnknownTenantMeta()))
 		return nil, recordUnavailable
 	}
 	tenant := res.Tenant
@@ -662,6 +800,10 @@ func (s *EnrollmentRecordServer) getRecordBlindIndex(ctx context.Context, sub st
 		zap.String("tenant", tenant),
 		zap.String("outcome", string(res.Outcome)),
 		zap.Int64("latency_ms", time.Since(start).Milliseconds()))
+	// TKT-049b: terminal serve (found or dummy miss) — signed success row
+	// mirroring the legacy GetRecord success shape.
+	s.enrollAuditLog(ctx, "enrollment getrecord (blind index)", "record.accessed", enrollmentPeerActor(caller), fp,
+		audit.WithOutcome(string(res.Outcome)), audit.WithMetadata(map[string]interface{}{"tenant": tenant, "tenant_id": tenant, "found": res.Found, "latency_ms": time.Since(start).Milliseconds()}))
 	return &signalv1.GetRecordResponse{
 		Record: res.Record,
 		Found:  res.Found,
@@ -691,6 +833,12 @@ func (s *EnrollmentRecordServer) PutRecord(ctx context.Context, req *signalv1.Pu
 	if !authz.SharedRegimeSubAllowlisted(sub) {
 		authLogWarn("enrollment putrecord: sub not in the shared-regime allowlist",
 			zap.String("outcome", "invalid"))
+		// TKT-049b: pre-gate denial — signed completed/denied row alongside
+		// the operational warn above. No started row: the ceremony never
+		// began. Tenancy unresolved → tenant_id "unknown", never guessed.
+		outcome, reason := enrollmentDenyOutcome(enrollDenyAllowlist)
+		s.enrollAuditLog(ctx, "enrollment putrecord", "enrollment.completed", enrollmentServiceActor(), authz.TokenFingerprint(sub),
+			audit.WithOutcome(outcome), audit.WithFailureReason(reason), audit.WithMetadata(enrollmentFailureMeta(reason, "", "")))
 		return nil, recordInvalidRequest
 	}
 	if s.enroll == nil {
@@ -707,6 +855,12 @@ func (s *EnrollmentRecordServer) PutRecord(ctx context.Context, req *signalv1.Pu
 			zap.String("sub_fingerprint", authz.TokenFingerprint(sub)),
 			zap.String("outcome", "unavailable"),
 			zap.Error(reqErr))
+		// TKT-049b: operator-side fault — signed completed/failure row with
+		// the STABLE code only (reqErr may carry env/config detail; it stays
+		// in the warn above, never in the immutable row).
+		outcome, reason := enrollmentDenyOutcome(enrollDenySlugFault)
+		s.enrollAuditLog(ctx, "enrollment putrecord", "enrollment.completed", enrollmentServiceActor(), authz.TokenFingerprint(sub),
+			audit.WithOutcome(outcome), audit.WithFailureReason(reason), audit.WithMetadata(enrollmentFailureMeta(reason, "", "")))
 		return nil, recordUnavailable
 	}
 	if !ok {
@@ -733,12 +887,21 @@ func (s *EnrollmentRecordServer) PutRecord(ctx context.Context, req *signalv1.Pu
 		authLogWarn("enrollment putrecord: no app slug (CSPRNG_DEFAULT_APP_SLUG unset, no x-app-slug metadata)",
 			zap.String("sub_fingerprint", authz.TokenFingerprint(sub)),
 			zap.String("outcome", "unavailable"))
+		// TKT-049b: same operator-fault shape as the slug fault; the entry
+		// channel is known from ereq, the tenant still is not.
+		outcome, reason := enrollmentDenyOutcome(enrollDenyNoSlug)
+		s.enrollAuditLog(ctx, "enrollment putrecord", "enrollment.completed", enrollmentServiceActor(), authz.TokenFingerprint(sub),
+			audit.WithOutcome(outcome), audit.WithFailureReason(reason), audit.WithMetadata(enrollmentFailureMeta(reason, string(ereq.Audience), "")))
 		return nil, recordUnavailable
 	}
 	// Rate limits ride the SAME limiter instances as the legacy path (same
 	// thresholds, same generic denial) — mirrored checks, not shared code, because
 	// the legacy checks live inline in a file this slice does not own. If that
 	// file's gate changes, this mirror must follow (recorded follow-up).
+	// TKT-049b scoped exception: NO signed row on rate-limit denials.
+	// Rate-limit denials are attacker-paced (a probe can mint them at will);
+	// the record lane keeps the same branches warn-log-only for the same
+	// amplification reason. The warn logs above stay as the record.
 	if svc := s.inner.Svc; svc != nil {
 		fp := authz.TokenFingerprint(sub)
 		if svc.GlobalLimiter != nil && !svc.GlobalLimiter.Allow("global") {
@@ -756,22 +919,13 @@ func (s *EnrollmentRecordServer) PutRecord(ctx context.Context, req *signalv1.Pu
 	}
 
 	fp := authz.TokenFingerprint(sub)
-	if s.enroll.Audit != nil {
-		// TKT-049b: enrollment.started marks the past-gate start (rate-limit
-		// checks above passed), not the result. Tenant is unresolved
-		// pre-Enroll, so metadata carries NO tenant_id (the platform logger
-		// keys its tenant_id column off that key — an empty/guessed value
-		// would orphan or misattribute the row); app_slug + audience give
-		// the entry-channel context instead. Outcome success: the start
-		// itself succeeded.
-		startedMeta := map[string]interface{}{"audience": string(ereq.Audience)}
-		if slug := strings.TrimSpace(ereq.AppSlug); slug != "" {
-			startedMeta["app_slug"] = slug
-		}
-		if auditErr := s.enroll.Audit.Log(ctx, "enrollment.started", audit.Actor{Type: audit.ActorTypeService, ID: "enroll"}, audit.Resource{Type: "record", ID: fp}, audit.WithOutcome("success"), audit.WithMetadata(startedMeta)); auditErr != nil {
-			authLogWarn("enrollment putrecord: audit log failed", zap.Error(auditErr), zap.String("action", "enrollment.started"))
-		}
-	}
+	// TKT-049b: enrollment.started marks the past-gate start (rate-limit
+	// checks above passed), not the result. Tenant is unresolved
+	// pre-Enroll, so metadata carries tenant_id "unknown" (never guessed);
+	// app_slug + audience give the entry-channel context instead. Outcome
+	// success: the start itself succeeded.
+	s.enrollAuditLog(ctx, "enrollment putrecord", "enrollment.started", enrollmentServiceActor(), fp,
+		audit.WithOutcome("success"), audit.WithMetadata(enrollmentStartedMeta(string(ereq.Audience), ereq.AppSlug)))
 
 	out, err := authz.Enroll(ctx, s.enroll.Deps, ereq)
 	if err != nil {
@@ -779,32 +933,23 @@ func (s *EnrollmentRecordServer) PutRecord(ctx context.Context, req *signalv1.Pu
 			zap.String("sub_fingerprint", fp),
 			zap.String("outcome", enrollOutcomeName(err)),
 			zap.Error(err))
-		if s.enroll.Audit != nil {
-			// Failure: tenant still unresolved — no tenant_id, same
-			// entry-channel context as started. The stable outcome code
-			// travels in metadata["code"]; the detail (truncated) in
-			// failure_reason. No metadata["outcome"]: the outcome already
-			// travels in the record's outcome field + failure_reason.
-			code := enrollOutcomeName(err)
-			completedMeta := map[string]interface{}{"code": code, "audience": string(ereq.Audience)}
-			if slug := strings.TrimSpace(ereq.AppSlug); slug != "" {
-				completedMeta["app_slug"] = slug
-			}
-			if auditErr := s.enroll.Audit.Log(ctx, "enrollment.completed", audit.Actor{Type: audit.ActorTypeService, ID: "enroll"}, audit.Resource{Type: "record", ID: fp}, audit.WithOutcome("failure"), audit.WithFailureReason(enrollFailureReason(err)), audit.WithMetadata(completedMeta)); auditErr != nil {
-				authLogWarn("enrollment putrecord: audit log failed", zap.Error(auditErr), zap.String("action", "enrollment.completed"))
-			}
-		}
+		// Failure: tenant still unresolved — tenant_id "unknown", same
+		// entry-channel context as started. The stable outcome code
+		// travels in metadata["code"]; the sanitized detail in
+		// failure_reason (unavailable carries the code only — see
+		// enrollFailureReason). No metadata["outcome"]: the outcome already
+		// travels in the record's outcome field + failure_reason.
+		code := enrollOutcomeName(err)
+		s.enrollAuditLog(ctx, "enrollment putrecord", "enrollment.completed", enrollmentServiceActor(), fp,
+			audit.WithOutcome("failure"), audit.WithFailureReason(enrollFailureReason(err)), audit.WithMetadata(enrollmentFailureMeta(code, string(ereq.Audience), ereq.AppSlug)))
 		return nil, enrollmentGRPCError(err)
 	}
 	// No legacy authLogInfo here: the signed enrollment.completed audit below
 	// is the success record (operational warns above are kept).
-	if s.enroll.Audit != nil {
-		// Success: tenant resolved — tenant_id populates the platform
-		// logger's tenant_id column (platform_logger.go keys it off
-		// metadata["tenant_id"]); "tenant" is kept for existing readers.
-		if auditErr := s.enroll.Audit.Log(ctx, "enrollment.completed", audit.Actor{Type: audit.ActorTypeService, ID: "enroll"}, audit.Resource{Type: "record", ID: fp}, audit.WithOutcome("success"), audit.WithMetadata(map[string]interface{}{"tenant": out.TenantID.String(), "tenant_id": out.TenantID.String(), "role": string(out.Role)})); auditErr != nil {
-			authLogWarn("enrollment putrecord: audit log failed", zap.Error(auditErr), zap.String("action", "enrollment.completed"))
-		}
-	}
+	// Success: tenant resolved — tenant_id populates the platform
+	// logger's tenant_id column (platform_logger.go keys it off
+	// metadata["tenant_id"]); "tenant" is kept for existing readers.
+	s.enrollAuditLog(ctx, "enrollment putrecord", "enrollment.completed", enrollmentServiceActor(), fp,
+		audit.WithOutcome("success"), audit.WithMetadata(map[string]interface{}{"tenant": out.TenantID.String(), "tenant_id": out.TenantID.String(), "role": string(out.Role)}))
 	return &signalv1.PutRecordResponse{}, nil
 }
