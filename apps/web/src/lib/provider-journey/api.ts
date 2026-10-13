@@ -380,11 +380,8 @@ export async function submitEvidence(evidence: {
   certificationBody: string;
   expiryDate: string;
 }): Promise<{ membershipId: string }> {
-  return await request<{ membershipId: string }>(
-    '/providers/self-join/evidence',
-    {
-      method: 'POST',
-      body: evidence,
-    },
-  );
+  return await request<{ membershipId: string }>('/providers/join/evidence', {
+    method: 'POST',
+    body: evidence,
+  });
 }

@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** frontend, backend, authz
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** Supervisor — author/cutter
 - **Parent:** [TKT-050](TKT-050-provider-journey-impl.md)
@@ -48,20 +48,20 @@ Out of scope / non-goals:
 
 Mechanical pass bars are sketched here for review; this ticket is `draft` and does not ship until the promotion review-loop clears it (TKT-258).
 
-- [ ] **AC1 — self-join intake renders and submits (no token).** Pass bar: `cd apps/web && npx jest --config jest.config.cts "provider/self-join"` → exit 0; *(new)* `apps/web/src/app/provider/self-join/page.spec.tsx` green: it does not read an invite token, submits the evidence bundle via the API client, and on accept routes to the profile page.
+- [ ] **AC1 — self-join intake renders and submits (no token).** Pass bar: `cd apps/web && npx jest --config jest.config.cts "provider/join"` → exit 0; *(new)* `apps/web/src/app/provider/join/page.spec.tsx` green: it does not read an invite token, submits the evidence bundle via the API client, and on accept routes to the profile page.
 - [ ] **AC2 — no-token never attaches.** Pass bar: `cd apps/core && go test ./internal/authz/ -run 'TestSelfJoinNoTokenNeverAttaches' -count=1` → exit 0 for *(new)* test asserting a submission without token evidence attaches to no tenant scope (extends `TestEnrollOrgProviderNoTokenAttachesNowhere` at `apps/core/internal/authz/enrollment_test.go:348`), with an audited routing decision recorded.
 - [ ] **AC3 — verification pending on intake.** Pass bar: `cd apps/core && go test ./internal/authz/ -run 'TestSelfJoinVerificationPending' -count=1` → exit 0 for *(new)* test asserting the resulting membership is created in the TKT-103a verification-pending state and carries the evidence reference.
 - [ ] **AC4 — eligibility derived, not self-asserted.** Pass bar: `cd apps/core && go test ./internal/availability/ ./internal/authz/ -run 'TestSelfJoinEligibility' -count=1` → exit 0 for *(new)* `TestEligibilityRequiresCompletedProfileAndActiveBlock` reused (no duplicated flag; grep bar `grep -rniE "accepting_bookings|is_visible"` over `apps/core/internal/models/availability.go apps/core/internal/availability/ apps/core/internal/authz/` → exit 1, zero matches).
-- [ ] **AC5 — no mock data in intake.** Pass bar: `grep -rniE "mock|fixture|stub|placeholder" --include="*.tsx" --include="*.ts" --exclude="*.spec.tsx" --exclude="*.spec.ts" apps/web/src/app/provider/self-join` → exit 1, zero matches.
+- [ ] **AC5 — no mock data in intake.** Pass bar: `grep -rniE "mock|fixture|stub|placeholder" --include="*.tsx" --include="*.ts" --exclude="*.spec.tsx" --exclude="*.spec.ts" apps/web/src/app/provider/join` → exit 1, zero matches.
 - [ ] **AC6 — scoped Go gate.** Pass bar: `cd apps/core && go vet ./internal/authz/ ./internal/availability/ ./internal/models/` → exit 0; `cd apps/core && go test ./internal/authz/ ./internal/availability/ -count=1 -coverprofile=coverage.out` → no `--- FAIL` outside the named foreign integration set inherited from TKT-050 AC8, and ≥60% statement coverage on touched packages.
-- [ ] **AC7 — no mock data in the provider journey.** Pass bar: `grep -rniE "mock|fixture|stub|placeholder" --include="*.tsx" --include="*.ts" --exclude="*.spec.tsx" --exclude="*.spec.ts" apps/web/src/app/provider apps/web/src/app/provider/self-join` → exit 1, zero matches. Invite, profile, and block/override reads and writes all go through the API client; jest-level mocks are confined to `*.spec.*` files.
+- [ ] **AC7 — no mock data in the provider journey.** Pass bar: `grep -rniE "mock|fixture|stub|placeholder" --include="*.tsx" --include="*.ts" --exclude="*.spec.tsx" --exclude="*.spec.ts" apps/web/src/app/provider apps/web/src/app/provider/join` → exit 1, zero matches. Invite, profile, and block/override reads and writes all go through the API client; jest-level mocks are confined to `*.spec.*` files.
 
 ## Verification
 
 ```bash
 # Provisional — to be refined at promotion
 cd apps/core && go vet ./internal/authz/ ./internal/availability/ ./internal/models/
-cd apps/web && npx jest --config jest.config.cts "provider/self-join"
+cd apps/web && npx jest --config jest.config.cts "provider/join"
 node scripts/gate-doc-integrity.mjs
 ```
 
