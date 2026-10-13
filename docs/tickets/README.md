@@ -169,7 +169,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-106d](TKT-106d-graph-relation-enrichment.md)        | Graph/relation enrichment (tenant-scoped Apache AGE)                           | feature  | backend, security                | done        | — |
 | [TKT-106e](TKT-106e-rubric-ranking-composition.md)       | Rubric ranking composition (pure Go engine)                                    | feature  | backend                          | done        | — |
 | [TKT-106f](TKT-106f-observability-audit.md)              | Observability + audit + encrypted result delivery                              | feature  | backend, devops, security        | draft       | — |
-| [TKT-106g](TKT-106g-e2e-integration.md)                  | End-to-end integration + live proof (search pipeline)                          | feature  | backend, frontend, security      | draft       | — |
+| [TKT-106g](TKT-106g-e2e-integration.md)                  | End-to-end integration + live proof (search pipeline)                          | feature  | backend, frontend, security      | open        | — |
 | [TKT-106h](TKT-106h-search-db-schema.md)                 | Database schema for search pipeline (pgvector + availability + refs)           | feature  | backend, database                | done        | — |
 | [TKT-106i](TKT-106i-benchmark-spike.md)                  | Benchmark spike — embedding similarity intent accuracy + 5s threshold          | research | research, backend, frontend      | in-progress | — |
 | [TKT-106j](TKT-106j-semantic-retrieval-grpc-server.md)   | Go/core SemanticRetrieval gRPC server (pgvector ANN)                           | feature  | backend, database, security      | done       | P3 |
