@@ -54,13 +54,14 @@ The responsible agent must record every material decision here WITH its reasonin
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-10-13 | Cut narrow mechanism-only ticket mirroring the TKT-251 AGE pattern, with recycle explicitly deferred to a coordinated follow-up | Three facts converge: (1) the install gap is identical in shape to AGE — bits present, extension uninstalled, only the bootstrap-superuser initdb moment may install it; (2) the AGE precedent already proved the numbered-file + mount pattern, so inventing a new shape adds review cost with zero signal; (3) the venue is shared emptyDir storage, so recycle wipes parallel-lane state and must be coordinated separately — bundling it here would gate a mechanical file change on a cross-lane scheduling decision | Bundle recycle into this ticket (rejected: couples a reviewable file change to a shared-state wipe needing separate instruction); install via the test role or provisioner (rejected: role flags are load-bearing for RLS evidence; provisioner scope belongs elsewhere) |
+| 2026-10-13 | Bind AC bars to concrete paths and mark AC3 informational per pre-flight round 1 review | Round 1 found unbound placeholders and a live probe inside the close set, so each AC now names its file plus its string or count and AC3 carries no command, keeping file-content-only close semantics intact | Keep placeholders or the live probe in the close set (rejected: uncheckable bars stall review and a probe contradicts the no-live-contact stop line) |
 
 ## Acceptance criteria
 
-- [ ] AC1 — vector install line present in the init file: `grep -n 'CREATE EXTENSION IF NOT EXISTS vector;' <init-file>` → exactly one hit, exit 0.
-- [ ] AC2 — mount/config wiring at parity with the AGE step: `grep -n -i 'ext-init\|extensions' infrastructure/kustomize/infra/pgtest/pgtest.yaml <configmap-file>` → the vector file is listed alongside the AGE file in the same ConfigMap + subPath mechanism, exit 0.
-- [ ] AC3 — RECYCLE-GATED FOLLOW-UP, not close-blocking: role privileges unchanged post-activation — `psql "$CSPRNG_RLS_TEST_DATABASE_URL" -c "SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname='csprngtest_app';"` → `csprngtest_app | f | f`; asserted only post-recycle in the tracked follow-up, never in this ticket.
-- [ ] AC4 — close bar is committed mechanism + tracked follow-up: `git log --oneline -- <init-file> <wiring-file>` shows the landing commit AND the follow-up (recycle+assert) is named in `## Verification`; no recycle performed — `kubectl`/Tilt never invoked.
+- [ ] AC1 — vector install line present in the init file: `grep -n 'CREATE EXTENSION IF NOT EXISTS vector;' infrastructure/kustomize/infra/pgtest/ext-init.sql` → exactly one hit, exit 0.
+- [ ] AC2 — mount/config wiring at parity with the AGE step: `grep -n 'pgtest-ext-init\|20-extensions.sql\|ext-init.sql' infrastructure/kustomize/infra/pgtest/pgtest.yaml` → at least three hits covering the ConfigMap name plus the mount path plus the subPath (base pgtest.yaml:94-96,128-130), with the vector file listed alongside the AGE file in the same mechanism, exit 0.
+- [ ] AC3 — INFORMATIONAL, non-close-blocking recycle-gated follow-up: records that role flags stay NOSUPERUSER NOBYPASSRLS post-activation; asserted only post-recycle in the tracked follow-up, never in this ticket — no command in the close set for this AC.
+- [ ] AC4 — close bar is committed mechanism + tracked follow-up: `git log --oneline -- infrastructure/kustomize/infra/pgtest/ext-init.sql infrastructure/kustomize/infra/pgtest/pgtest.yaml` shows the landing commit AND `grep -n -i 'recycle' docs/tickets/TKT-266-pgtest-vector-ext-init.md` names the tracked recycle-plus-assert follow-up in `## Verification`, exit 0; no recycle performed — `kubectl`/Tilt never invoked.
 
 ## AC waivers
 
@@ -84,6 +85,8 @@ The responsible agent must record every material decision here WITH its reasonin
 
 - `docs/tickets/TKT-266-pgtest-vector-ext-init.md` — new ticket (this file); commit SHA filed at landing.
 - `docs/tickets/README.md` — index row added (status draft); same landing commit as above.
+- `infrastructure/kustomize/infra/pgtest/ext-init.sql` — vector install line added alongside the AGE line (the init file this ticket changes); landing commit filed in `## Audit`.
+- `infrastructure/kustomize/infra/pgtest/pgtest.yaml` — ConfigMap plus subPath mount wiring for the vector file at parity with the AGE step; same landing commit as above.
 
 ## Risks / open questions
 
