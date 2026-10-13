@@ -1,4 +1,4 @@
--- ext-init.sql — extension installs for the ephemeral RLS venue (TKT-251 AGE, TKT-266 vector).
+-- ext-init.sql — extension installs for the ephemeral RLS venue (TKT-251 AGE, TKT-266 vector, TKT-267 template1).
 --
 -- Purpose: make the image's bundled Apache AGE and pgvector extensions actually
 -- EXIST in the `csprngtest` database, from a committed artifact, on every fresh
@@ -50,3 +50,34 @@ CREATE EXTENSION IF NOT EXISTS age;
 CREATE EXTENSION IF NOT EXISTS vector;
 
 GRANT USAGE ON SCHEMA ag_catalog TO csprngtest_app;
+
+-- TKT-267: template1 seeding. Per-package suite databases are created with
+-- CREATE DATABASE ... TEMPLATE template1 (see apps/core/internal/testvenue),
+-- so template1 must carry the same extension set as csprngtest — and, unlike
+-- csprngtest, the ag_catalog USAGE grant too: schema ACLs are per-database
+-- (pg_namespace.nspacl) and are copied from the template, so a grant that
+-- runs only on csprngtest never reaches a per-package database. TKT-251
+-- established the grant is required (without it the NOSUPERUSER test role
+-- cannot resolve AGE objects — PUBLIC holds no USAGE on ag_catalog after the
+-- AGE install), so the minimal correct set mirrors the csprngtest block
+-- above. The grant is idempotent (IF NOT EXISTS on the extensions, re-grant
+-- on the schema), safe to run repeatedly.
+\c template1
+
+CREATE EXTENSION IF NOT EXISTS age;
+
+CREATE EXTENSION IF NOT EXISTS vector;
+
+GRANT USAGE ON SCHEMA ag_catalog TO csprngtest_app;
+
+-- TKT-267 provision pick: the narrow CREATEDB grant. This is a ROLE ATTRIBUTE
+-- (pg_authid.rolcreatedb), cluster-wide and database-independent — it applies
+-- to csprngtest_app on every database, so the \c context is irrelevant; it
+-- rides this same initdb moment for atomicity with the extension installs.
+-- CREATEDB is not SUPERUSER and does not touch rolsuper or rolbypassrls — the
+-- NOSUPERUSER NOBYPASSRLS posture the RLS evidence depends on is untouched
+-- (AC5 re-asserts f,f). Rejected alternative: init-pre-created per-package
+-- databases owned by the test role via ALTER DATABASE ... OWNER —
+-- database-granular drop-at-start requires CREATE DATABASE, which requires
+-- CREATEDB or superuser, and superuser is untouchable.
+GRANT CREATEDB TO csprngtest_app;
