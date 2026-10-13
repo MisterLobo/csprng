@@ -1,0 +1,551 @@
+import { ConsoleLogger, INestApplication, HttpException } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { status } from '@grpc/grpc-js';
+import { AddressInfo } from 'net';
+import { of, throwError } from 'rxjs';
+import type { ClientGrpc } from '@nestjs/microservices';
+import { DiscoveryController } from './discovery.controller';
+import {
+  DiscoveryService,
+  SEARCH_BACKEND,
+  SearchBackendError,
+  SearchGrpcBackend,
+  type SearchBackend,
+  type SearchCallContext,
+} from './backends';
+import type { RetrieveRequest } from '../proto/csprng/search/v1/search';
+import { readCallerTenantId } from './backends';
+import {
+  validateRankedPayload,
+  toRetrieveRequest,
+  toProviderCard,
+} from './dto';
+
+/**
+ * Discovery thin-proxy gateway slice tests (TKT-106o).
+ *
+ * Three harnesses, all offline (no live core):
+ * - `baseUrl` (controller + service, no backend): boundary validation
+ *   returns 400 envelopes, and every ranked forward fails 503
+ *   `upstream_unavailable` — never mock success.
+ * - `stubUrl` (controller + service + stub backend): the happy path, the
+ *   privacy contract (PIIFilteredText never forwarded), and tenant
+ *   binding from the verified session.
+ * - a failing app per error case: the gRPC seam rejecting UNAVAILABLE /
+ *   other codes maps to the right HTTP status.
+ *
+ * A Core-JWT-shaped bearer carries `tenant_id`; the gateway transcribes it
+ * (never verifies — core is the sole JWT authority) exactly like
+ * `readCallerSubject` transcribes `sub`.
+ */
+
+const SESSION_TENANT = 'tenant-session-42';
+const CORE_JWT = [
+  Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString(
+    'base64url',
+  ),
+  Buffer.from(
+    JSON.stringify({
+      sub: 'user-77',
+      tenant_id: SESSION_TENANT,
+      roles: ['c.consumer'],
+    }),
+  ).toString('base64url'),
+  'sentinel-signature-not-verified-by-the-gateway',
+].join('.');
+const BEARER = { authorization: `Bearer ${CORE_JWT}` };
+
+/** The PII-filtered text the web slice posts — must never reach core. */
+const PII_TEXT = 'sentinel-pii-filtered-text-must-not-cross-the-wire';
+
+interface StubCalls {
+  retrieve: Array<{ request: RetrieveRequest; ctx: SearchCallContext }>;
+}
+
+function makeStubBackend(
+  calls: StubCalls,
+  behavior: { fail?: SearchBackendError; answer?: () => never } = {},
+): SearchBackend {
+  return {
+    retrieve: async (request, ctx) => {
+      calls.retrieve.push({ request, ctx });
+      if (behavior.fail) throw behavior.fail;
+      return {
+        candidates: [
+          {
+            providerId: 'prov-1',
+            score: 0.91,
+            displayName: 'Math Tutors Inc',
+          },
+          {
+            providerId: 'prov-2',
+            score: 0.73,
+            displayName: 'Language Hub',
+          },
+        ],
+        indexStale: false,
+        fallbackUsed: false,
+      };
+    },
+  };
+}
+
+async function startApp(
+  stub: SearchBackend | null,
+): Promise<{ app: INestApplication; baseUrl: string }> {
+  const builder = stub
+    ? Test.createTestingModule({
+        controllers: [DiscoveryController],
+        providers: [
+          DiscoveryService,
+          { provide: SEARCH_BACKEND, useValue: stub },
+        ],
+      })
+    : Test.createTestingModule({
+        controllers: [DiscoveryController],
+        providers: [DiscoveryService],
+      });
+  builder.setLogger(new ConsoleLogger({ json: false, colors: false }));
+  const moduleRef = await builder.compile();
+  const app = moduleRef.createNestApplication();
+  app.setGlobalPrefix('api', { exclude: ['healthz', 'readyz', 'metrics'] });
+  await app.listen(0);
+  const address = app.getHttpServer().address() as AddressInfo;
+  return { app, baseUrl: `http://127.0.0.1:${address.port}` };
+}
+
+async function fetchJson(
+  url: string,
+  init?: RequestInit,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const res = await fetch(url, init);
+  const body = (await res.json()) as Record<string, unknown>;
+  return { status: res.status, body };
+}
+
+function postJson(
+  url: string,
+  payload: unknown,
+  headers: Record<string, string> = {},
+) {
+  return fetchJson(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(payload),
+  });
+}
+
+const VALID_PAYLOAD = {
+  PIIFilteredText: PII_TEXT,
+  structuredEnvelope: {
+    serviceType: 'math_tutoring',
+    subject: 'algebra',
+    language: 'en',
+    audience: 'adults',
+    urgency: 'immediate',
+  },
+  int8Vector: [12, -7, 0, 128 - 1, -128],
+  modelVersion: 'parser-wasm-qwen3-hash-384-v1',
+};
+
+describe('Discovery thin-proxy gateway slice', () => {
+  let app: INestApplication;
+  let baseUrl: string;
+  let stubApp: INestApplication;
+  let stubUrl: string;
+  let calls: StubCalls;
+
+  beforeAll(async () => {
+    ({ app, baseUrl } = await startApp(null));
+    calls = { retrieve: [] };
+    const started = await startApp(makeStubBackend(calls));
+    stubApp = started.app;
+    stubUrl = started.baseUrl;
+  });
+
+  afterAll(async () => {
+    await app.close();
+    await stubApp.close();
+  });
+
+  describe('AC1: happy path forwards the privacy-contracted RetrieveRequest', () => {
+    it('maps a ranked POST to a RetrieveRequest and returns the candidate list', async () => {
+      const before = calls.retrieve.length;
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/discovery/ranked`,
+        VALID_PAYLOAD,
+        BEARER,
+      );
+      expect(code).toBe(200);
+      // The C2 card shape the web slice renders (TKT-106m).
+      expect(body['providers']).toEqual([
+        { name: 'Math Tutors Inc', provider_id: 'prov-1', score: 0.91 },
+        { name: 'Language Hub', provider_id: 'prov-2', score: 0.73 },
+      ]);
+      expect(calls.retrieve.length).toBe(before + 1);
+      const forwarded = calls.retrieve[calls.retrieve.length - 1]?.request;
+      expect(forwarded?.envelope?.serviceType).toBe('math_tutoring');
+      expect(forwarded?.envelope?.subjectTags).toEqual(['algebra']);
+      expect(forwarded?.int8Vector).toEqual([12, -7, 0, 127, -128]);
+      expect(forwarded?.modelVersion).toBe('parser-wasm-qwen3-hash-384-v1');
+      expect(forwarded?.topN).toBe(10);
+      // Tenant comes from the session (AC6 asserts the negative too).
+      expect(forwarded?.tenantId).toBe(SESSION_TENANT);
+      // The bearer rides as downstream metadata (core's identity input).
+      expect(calls.retrieve[calls.retrieve.length - 1]?.ctx.bearerToken).toBe(
+        CORE_JWT,
+      );
+    });
+  });
+
+  describe('AC2: privacy — PIIFilteredText never reaches the gRPC client', () => {
+    it('privacy: the forwarded RetrieveRequest carries no text field derived from PIIFilteredText', async () => {
+      const before = calls.retrieve.length;
+      const { status: code } = await postJson(
+        `${stubUrl}/api/v1/discovery/ranked`,
+        VALID_PAYLOAD,
+        BEARER,
+      );
+      expect(code).toBe(200);
+      const forwarded = calls.retrieve[calls.retrieve.length - 1]?.request;
+      expect(calls.retrieve.length).toBe(before + 1);
+      // No key anywhere in the outbound message is text-derived, and the
+      // sentinel plaintext appears nowhere in the serialized request.
+      const serialized = JSON.stringify(forwarded);
+      expect(serialized).not.toContain(PII_TEXT);
+      expect(serialized).not.toContain('PIIFilteredText');
+      const keys = Object.keys(forwarded ?? {}).map((k) => k.toLowerCase());
+      for (const banned of ['piifilteredtext', 'text', 'query', 'rawtext']) {
+        expect(keys).not.toContain(banned);
+      }
+      // The envelope is typed-only: every leaf is a bounded string or a
+      // list of bounded strings, never the filtered prose.
+      expect(JSON.stringify(forwarded?.envelope)).not.toContain(PII_TEXT);
+    });
+  });
+
+  describe('AC3: malformed body → 400 error envelope', () => {
+    it('rejects an empty body with 400 validation_failed', async () => {
+      const before = calls.retrieve.length;
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/discovery/ranked`,
+        {},
+        BEARER,
+      );
+      expect(code).toBe(400);
+      expect(body['code']).toBe('validation_failed');
+      expect(typeof body['message']).toBe('string');
+      expect(typeof body['request_id']).toBe('string');
+      expect(calls.retrieve.length).toBe(before);
+    });
+
+    it('rejects a garbage int8Vector (non-integer, out of int8 range)', async () => {
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/discovery/ranked`,
+        { ...VALID_PAYLOAD, int8Vector: [1.5] },
+        BEARER,
+      );
+      expect(code).toBe(400);
+      expect(body['code']).toBe('validation_failed');
+      const outOfRange = await postJson(
+        `${stubUrl}/api/v1/discovery/ranked`,
+        { ...VALID_PAYLOAD, int8Vector: [200] },
+        BEARER,
+      );
+      expect(outOfRange.status).toBe(400);
+      expect(outOfRange.body['code']).toBe('validation_failed');
+    });
+
+    it('rejects a non-object body with 400 (express JSON parse rejects it)', async () => {
+      // A JSON string body fails at express's JSON parser (double-encoded
+      // string), so the edge returns a bare 400 before the DTO sees it.
+      const res = await fetch(`${stubUrl}/api/v1/discovery/ranked`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...BEARER },
+        body: JSON.stringify('not-an-object'),
+      });
+      expect(res.status).toBe(400);
+    });
+
+    it('rejects an array body with 400 validation_failed', async () => {
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/discovery/ranked`,
+        [],
+        BEARER,
+      );
+      expect(code).toBe(400);
+      expect(body['code']).toBe('validation_failed');
+    });
+
+    it('echoes the caller x-request-id into the error envelope', async () => {
+      const { body } = await postJson(
+        `${stubUrl}/api/v1/discovery/ranked`,
+        {},
+        { ...BEARER, 'x-request-id': 'req-discovery-1' },
+      );
+      expect(body['request_id']).toBe('req-discovery-1');
+    });
+  });
+
+  describe('AC4: core unreachable → mapped error, never fabricated candidates', () => {
+    it('maps a gRPC UNAVAILABLE rejection to 503 upstream_unavailable', async () => {
+      const localCalls: StubCalls = { retrieve: [] };
+      const failing = makeStubBackend(localCalls, {
+        fail: new SearchBackendError(status.UNAVAILABLE, 'Retrieve: down'),
+      });
+      const { app: failingApp, baseUrl: failingUrl } = await startApp(failing);
+      try {
+        const { status: code, body } = await postJson(
+          `${failingUrl}/api/v1/discovery/ranked`,
+          VALID_PAYLOAD,
+          BEARER,
+        );
+        expect(code).toBe(503);
+        expect(body['code']).toBe('upstream_unavailable');
+        // The failure is never masked as a 200 with invented candidates.
+        expect(body['providers']).toBeUndefined();
+        expect(localCalls.retrieve.length).toBe(1);
+      } finally {
+        await failingApp.close();
+      }
+    });
+
+    it('fails 503 upstream_unavailable with no backend wired', async () => {
+      const { status: code, body } = await postJson(
+        `${baseUrl}/api/v1/discovery/ranked`,
+        VALID_PAYLOAD,
+        BEARER,
+      );
+      expect(code).toBe(503);
+      expect(body['code']).toBe('upstream_unavailable');
+    });
+
+    it('maps DEADLINE_EXCEEDED to 503 and other codes to 502', async () => {
+      const deadlineCalls: StubCalls = { retrieve: [] };
+      const deadlineApp = await startApp(
+        makeStubBackend(deadlineCalls, {
+          fail: new SearchBackendError(
+            status.DEADLINE_EXCEEDED,
+            'Retrieve: deadline exceeded',
+          ),
+        }),
+      );
+      try {
+        const { status: code, body } = await postJson(
+          `${deadlineApp.baseUrl}/api/v1/discovery/ranked`,
+          VALID_PAYLOAD,
+          BEARER,
+        );
+        expect(code).toBe(503);
+        expect(body['code']).toBe('upstream_unavailable');
+      } finally {
+        await deadlineApp.app.close();
+      }
+
+      const otherCalls: StubCalls = { retrieve: [] };
+      const otherApp = await startApp(
+        makeStubBackend(otherCalls, {
+          fail: new SearchBackendError(status.INTERNAL, 'Retrieve: boom'),
+        }),
+      );
+      try {
+        const { status: code, body } = await postJson(
+          `${otherApp.baseUrl}/api/v1/discovery/ranked`,
+          VALID_PAYLOAD,
+          BEARER,
+        );
+        expect(code).toBe(502);
+        expect(body['code']).toBe('upstream_error');
+      } finally {
+        await otherApp.app.close();
+      }
+    });
+  });
+
+  describe('AC5: GET providers serves the direct-supply fallback list', () => {
+    it('returns 200 with a providers list for the fallback render', async () => {
+      const res = await fetch(`${stubUrl}/api/v1/discovery/providers`);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as Record<string, unknown>;
+      expect(Array.isArray(body['providers'])).toBe(true);
+      // The page's toProviderCards adopts the shape directly: an empty
+      // list renders the page's own empty state, never a fabricated card.
+      expect(body['providers']).toEqual([]);
+    });
+  });
+
+  describe('AC6: tenant comes from the verified session, never the body', () => {
+    it('tenant: ignores a foreign tenant_id in the body and forwards the session tenant', async () => {
+      const before = calls.retrieve.length;
+      const { status: code } = await postJson(
+        `${stubUrl}/api/v1/discovery/ranked`,
+        {
+          ...VALID_PAYLOAD,
+          tenant_id: 'tenant-attacker-666',
+          tenantId: 'tenant-attacker-666',
+        },
+        BEARER,
+      );
+      expect(code).toBe(200);
+      const forwarded = calls.retrieve[calls.retrieve.length - 1]?.request;
+      expect(calls.retrieve.length).toBe(before + 1);
+      expect(forwarded?.tenantId).toBe(SESSION_TENANT);
+      expect(forwarded?.tenantId).not.toBe('tenant-attacker-666');
+    });
+
+    it('denies a credential with no readable tenant_id as the generic 401', async () => {
+      const before = calls.retrieve.length;
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/discovery/ranked`,
+        VALID_PAYLOAD,
+        { authorization: 'Bearer not-a-jwt-sentinel' },
+      );
+      expect(code).toBe(401);
+      expect(body['code']).toBe('invalid_or_expired');
+      // No backend call is made at all — the denial precedes the forward.
+      expect(calls.retrieve.length).toBe(before);
+    });
+
+    it('denies a missing bearer as the generic 401', async () => {
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/discovery/ranked`,
+        VALID_PAYLOAD,
+      );
+      expect(code).toBe(401);
+      expect(body['code']).toBe('invalid_or_expired');
+    });
+  });
+
+  describe('pure mappers', () => {
+    it('toRetrieveRequest carries no text field and defaults topN to 10', () => {
+      const parsed = validateRankedPayload(VALID_PAYLOAD);
+      expect('input' in parsed).toBe(true);
+      if (!('input' in parsed)) return;
+      const request = toRetrieveRequest(parsed.input, SESSION_TENANT);
+      expect(request.topN).toBe(10);
+      expect(request.tenantId).toBe(SESSION_TENANT);
+      expect(JSON.stringify(request)).not.toContain(PII_TEXT);
+    });
+
+    it('toProviderCard maps Candidate to the C2 card shape', () => {
+      expect(
+        toProviderCard({ providerId: 'p-1', score: 0.5, displayName: 'A' }),
+      ).toEqual({ name: 'A', provider_id: 'p-1', score: 0.5 });
+    });
+
+    it('readCallerTenantId transcribes tenant_id and fails closed otherwise', () => {
+      expect(readCallerTenantId(CORE_JWT)).toBe(SESSION_TENANT);
+      expect(readCallerTenantId(undefined)).toBeUndefined();
+      expect(readCallerTenantId('not-a-jwt')).toBeUndefined();
+      const noTenant = [
+        Buffer.from(JSON.stringify({ alg: 'HS256' })).toString('base64url'),
+        Buffer.from(JSON.stringify({ sub: 'u' })).toString('base64url'),
+        'sig',
+      ].join('.');
+      expect(readCallerTenantId(noTenant)).toBeUndefined();
+    });
+  });
+
+  describe('gRPC adapter seam (real class, fake ClientGrpc)', () => {
+    /**
+     * Drive the REAL `SearchGrpcBackend` against a fake `ClientGrpc`: the
+     * fake IS the core answer, so the request that reaches the generated
+     * client is captured verbatim — no live core required.
+     */
+    function adapterWith(
+      answer: unknown,
+      captured: Array<Record<string, unknown>>,
+    ): SearchGrpcBackend {
+      const backend = new SearchGrpcBackend({
+        getService: <T>(): T =>
+          ({
+            retrieve: (request: Record<string, unknown>) => {
+              captured.push(request);
+              return of(answer);
+            },
+          }) as unknown as T,
+        getClientByServiceName: () => ({ close: () => undefined }),
+      } as unknown as ClientGrpc);
+      backend.onModuleInit();
+      return backend;
+    }
+
+    const CTX: SearchCallContext = {
+      requestId: 'adapter-probe',
+      bearerToken: CORE_JWT,
+      deadlineMs: 5000,
+    };
+
+    it('forwards the RetrieveRequest to the generated client and maps the response', async () => {
+      const captured: Array<Record<string, unknown>> = [];
+      const backend = adapterWith(
+        {
+          candidates: [{ providerId: 'p-9', score: 0.4, displayName: 'Zed' }],
+          indexStale: true,
+          fallbackUsed: false,
+        },
+        captured,
+      );
+      const parsed = validateRankedPayload(VALID_PAYLOAD);
+      if (!('input' in parsed)) throw new Error('unreachable');
+      const request = toRetrieveRequest(parsed.input, SESSION_TENANT);
+      const out = await backend.retrieve(request, CTX);
+      expect(captured.length).toBe(1);
+      expect(captured[0]?.['tenantId']).toBe(SESSION_TENANT);
+      expect(captured[0]?.['topN']).toBe(10);
+      expect(JSON.stringify(captured[0])).not.toContain(PII_TEXT);
+      expect(out.candidates).toHaveLength(1);
+      expect(out.indexStale).toBe(true);
+    });
+
+    it('maps a client-side UNAVAILABLE rejection to SearchBackendError', async () => {
+      const captured: Array<Record<string, unknown>> = [];
+      const backend = new SearchGrpcBackend({
+        getService: <T>(): T =>
+          ({
+            retrieve: () =>
+              throwError(() =>
+                Object.assign(new Error('14 UNAVAILABLE'), {
+                  code: status.UNAVAILABLE,
+                }),
+              ),
+          }) as unknown as T,
+        getClientByServiceName: () => ({ close: () => undefined }),
+      } as unknown as ClientGrpc);
+      backend.onModuleInit();
+      const parsed = validateRankedPayload(VALID_PAYLOAD);
+      if (!('input' in parsed)) throw new Error('unreachable');
+      await expect(
+        backend.retrieve(toRetrieveRequest(parsed.input, SESSION_TENANT), CTX),
+      ).rejects.toBeInstanceOf(SearchBackendError);
+      const err = await backend
+        .retrieve(toRetrieveRequest(parsed.input, SESSION_TENANT), CTX)
+        .then(
+          () => null,
+          (e: unknown) => e as SearchBackendError,
+        );
+      expect(err?.grpcCode).toBe(status.UNAVAILABLE);
+      expect(captured.length).toBe(0);
+    });
+  });
+
+  describe('boundary validation (no backend)', () => {
+    it('rejects a malformed body with 400 before any forward attempt', async () => {
+      const { status: code, body } = await postJson(
+        `${baseUrl}/api/v1/discovery/ranked`,
+        { structuredEnvelope: 'nope' },
+        BEARER,
+      );
+      expect(code).toBe(400);
+      expect(body['code']).toBe('validation_failed');
+    });
+  });
+
+  describe('HttpException pass-through', () => {
+    it('the service surfaces the generic 401 as an HttpException', () => {
+      const service = new DiscoveryService(null);
+      const caller = { bearerToken: undefined, hasCredentials: false };
+      expect(() => service.tenantFor(caller, 'req-x')).toThrow(HttpException);
+    });
+  });
+});

@@ -5,6 +5,7 @@ import { protobufPackage as auditPackage } from '../proto/csprng/audit/v1/audit'
 import { protobufPackage as healthPackage } from '../proto/grpc/health/v1/health';
 import { protobufPackage as opaquePackage } from '../proto/csprng/signal/v1/opaque';
 import { protobufPackage as signalPackage } from '../proto/csprng/signal/v1/signal';
+import { protobufPackage as searchPackage } from '../proto/csprng/search/v1/search';
 import { protobufPackage as tenantPackage } from '../proto/csprng/tenant/v1/tenant';
 
 /**
@@ -41,6 +42,7 @@ export const GATEWAY_GRPC_PACKAGES = {
   auth: authPackage,
   tenantJourney: tenantPackage,
   audit: auditPackage,
+  search: searchPackage,
 };
 
 /** Repo-root `proto/` directory (dev `src/`, test, and compiled `dist/` share depth). */
