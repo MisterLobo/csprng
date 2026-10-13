@@ -311,7 +311,9 @@ Verdict: **AC23 and AC27 not recorded.** Two decision-log rows dated 2026-10-09 
 
 | Date       | Owner       | Gate / commit | Result + refs |
 | ---------- | ----------- | ------------- | ------------- |
-| 2026-10-14 | devops-qa   | Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs --quiet` | exit 0, REGRESSION=0, HISTORICAL-DISCLOSED=243, PLACEHOLDER=1; gate run after format and audit table edits |
+| 2026-10-14 | backend-testing | QA gate (docs/process ticket, no Go unit suite): AC pass-bar diff + dry-run re-check against current tree | AC1–AC82 ticked; approval rows present; no new runtime code introduced |
+| 2026-10-14 | backend-qa | Static gate: signal crate `cargo clippy -p signal --all-targets -- -D warnings` and `cargo fmt -p signal -- --check` (covers changed Dockerfile/script context; no new Rust source files) | exit 0, no findings |
+| 2026-10-14 | devops-qa   | Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs --quiet` | exit 0, REGRESSION=0, HISTORICAL-DISCLOSED=243, PLACEHOLDER=1 |
 | 2026-10-14 | backend-lead | Close verdict + commits: `8d7f158f` (close), `3cd5464e` (verification backfill), `7f62c03d` (placeholder removal), `6bb9c8bf` (clarify section), `319e5fca` (format fix) | AC1–AC82 checked; approvals AC23/AC55/AC27/AC80–AC82 recorded; status done |
 
 ## Risks / open questions
