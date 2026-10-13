@@ -56,6 +56,12 @@ import (
 // the handler holds no cache (no-cache semantics — every request
 // hits the store, pinned by the counting-store test), and the
 // limiter keys on the sub fingerprint, not the raw sub.
+//
+// Signed audit (TKT-049b): every success, denial, and failure
+// branch additionally emits via the injected AuditLogger (service
+// actor with caller identity, fingerprint resource, tenant_id
+// metadata) — except pure rate-limit rejections, which stay
+// warn-log-only. Audit errors warn-log and never fail the RPC.
 
 // Generic denials for the record surface. The message is the same
 // "Authentication failed" Signal itself uses on this edge, so a
@@ -158,6 +164,34 @@ func peerIdentityFromTLS(ctx context.Context) string {
 	return cert.Subject.CommonName
 }
 
+// recordAuditActor maps the mTLS caller identity onto the audit
+// actor: empty (plaintext hatch) becomes "unknown", never "".
+func recordAuditActor(caller string) audit.Actor {
+	if caller == "" {
+		caller = "unknown"
+	}
+	return audit.Actor{Type: audit.ActorTypeService, ID: caller}
+}
+
+// auditLog emits one signed audit event. A nil logger is a no-op
+// and an audit error warn-logs without failing the RPC
+// (availability posture: audit must never deny a record call).
+func (r *RecordGRPCServer) auditLog(ctx context.Context, site, action string, actor audit.Actor, res audit.Resource, opts ...audit.Option) {
+	if r == nil || r.Audit == nil {
+		return
+	}
+	if auditErr := r.Audit.Log(ctx, action, actor, res, opts...); auditErr != nil {
+		authLogWarn(site+": audit log failed", zap.Error(auditErr), zap.String("action", action))
+	}
+}
+
+// unknownTenantMeta is the minimal audit metadata for branches
+// where tenancy was never resolved (fp is already the resource
+// ID, so it is not duplicated here).
+func unknownTenantMeta() map[string]interface{} {
+	return map[string]interface{}{"tenant_id": "unknown"}
+}
+
 // peerAllowed reports whether identity may call GetRecord: listed
 // identities pass; empty identity passes only under the plaintext
 // escape hatch (warn-logged by the caller).
@@ -184,13 +218,21 @@ func (r *RecordGRPCServer) GetRecord(ctx context.Context, req *signalv1.GetRecor
 	}
 	svc := r.Svc
 
+	sub := ""
+	if req != nil {
+		sub = req.GetSub()
+	}
+	fp := authz.TokenFingerprint(sub)
+
 	identity := svc.PeerIdentity
 	if identity == nil {
 		identity = peerIdentityFromTLS
 	}
 	caller := identity(ctx)
+	actor := recordAuditActor(caller)
 	if !svc.peerAllowed(caller) {
 		authLogWarn("record grpc getrecord: peer denied")
+		r.auditLog(ctx, "record grpc getrecord", "record.accessed", actor, audit.Resource{Type: "record", ID: fp}, audit.WithOutcome("denied"), audit.WithFailureReason("peer-denied"), audit.WithMetadata(unknownTenantMeta()))
 		return nil, recordAuthDenied
 	}
 	if caller == "" {
@@ -198,14 +240,10 @@ func (r *RecordGRPCServer) GetRecord(ctx context.Context, req *signalv1.GetRecor
 		authLogWarn("record grpc getrecord: plaintext call allowed (INTERIM dev-only)")
 	}
 
-	sub := ""
-	if req != nil {
-		sub = req.GetSub()
-	}
-	fp := authz.TokenFingerprint(sub)
 	if sub == "" || len(sub) > authz.MaxSubLen {
 		authLogWarn("record grpc getrecord: invalid sub",
 			zap.String("outcome", "invalid"))
+		r.auditLog(ctx, "record grpc getrecord", "record.accessed", actor, audit.Resource{Type: "record", ID: fp}, audit.WithOutcome("denied"), audit.WithFailureReason("invalid-sub"), audit.WithMetadata(unknownTenantMeta()))
 		return nil, recordInvalidRequest
 	}
 
@@ -235,6 +273,11 @@ func (r *RecordGRPCServer) GetRecord(ctx context.Context, req *signalv1.GetRecor
 	chCtx, chErr := resolveRequestChannel(ctx, svc.Tenants, req.GetTenantId())
 	if chErr != nil {
 		logChannelDenied("record grpc getrecord", req.GetTenantId())
+		presented := req.GetTenantId()
+		if presented == "" {
+			presented = "unknown"
+		}
+		r.auditLog(ctx, "record grpc getrecord", "record.accessed", actor, audit.Resource{Type: "record", ID: fp}, audit.WithOutcome("denied"), audit.WithFailureReason("channel-denied"), audit.WithMetadata(map[string]interface{}{"tenant_id": presented}))
 		return nil, recordInvalidRequest
 	}
 
@@ -244,6 +287,7 @@ func (r *RecordGRPCServer) GetRecord(ctx context.Context, req *signalv1.GetRecor
 		authLogWarn("record grpc getrecord: store unavailable",
 			zap.String("sub_fingerprint", fp),
 			zap.String("outcome", "unavailable"))
+		r.auditLog(ctx, "record grpc getrecord", "record.accessed", actor, audit.Resource{Type: "record", ID: fp}, audit.WithOutcome("failure"), audit.WithFailureReason("store-unavailable"), audit.WithMetadata(unknownTenantMeta()))
 		return nil, recordUnavailable
 	}
 
@@ -254,14 +298,7 @@ func (r *RecordGRPCServer) GetRecord(ctx context.Context, req *signalv1.GetRecor
 			tenant = "b1"
 		}
 	}
-	authLogInfo("record grpc getrecord",
-		zap.String("sub_fingerprint", fp),
-		zap.String("tenant", tenant),
-		zap.String("outcome", string(res.Outcome)),
-		zap.Int64("latency_ms", time.Since(start).Milliseconds()))
-	if r.Audit != nil {
-		_ = r.Audit.Log(ctx, "record.accessed", audit.Actor{Type: audit.ActorTypeService, ID: caller}, audit.Resource{Type: "record", ID: fp}, audit.WithOutcome(string(res.Outcome)), audit.WithMetadata(map[string]interface{}{"tenant": tenant, "found": res.Found}))
-	}
+	r.auditLog(ctx, "record grpc getrecord", "record.accessed", actor, audit.Resource{Type: "record", ID: fp}, audit.WithOutcome(string(res.Outcome)), audit.WithMetadata(map[string]interface{}{"tenant": tenant, "tenant_id": tenant, "found": res.Found, "latency_ms": time.Since(start).Milliseconds()}))
 	return &signalv1.GetRecordResponse{
 		Record: res.Record,
 		Found:  res.Found,
@@ -275,21 +312,23 @@ func (r *RecordGRPCServer) PutRecord(ctx context.Context, req *signalv1.PutRecor
 	}
 	svc := r.Svc
 
-	identity := svc.PeerIdentity
-	if identity == nil {
-		identity = peerIdentityFromTLS
-	}
-	caller := identity(ctx)
-	if !svc.peerAllowed(caller) {
-		authLogWarn("record grpc putrecord: peer denied")
-		return nil, recordAuthDenied
-	}
-
 	sub := ""
 	if req != nil {
 		sub = req.GetSub()
 	}
 	fp := authz.TokenFingerprint(sub)
+
+	identity := svc.PeerIdentity
+	if identity == nil {
+		identity = peerIdentityFromTLS
+	}
+	caller := identity(ctx)
+	actor := recordAuditActor(caller)
+	if !svc.peerAllowed(caller) {
+		authLogWarn("record grpc putrecord: peer denied")
+		r.auditLog(ctx, "record grpc putrecord", "record.created", actor, audit.Resource{Type: "record", ID: fp}, audit.WithOutcome("denied"), audit.WithFailureReason("peer-denied"), audit.WithMetadata(unknownTenantMeta()))
+		return nil, recordAuthDenied
+	}
 	// TKT-141 F2: POSITIVE ALLOWLIST, not a bounds check. This is the
 	// load-bearing layer — Signal dials THIS method, so gating only the
 	// same-process enrollment wrapper would be bypassable.
@@ -320,6 +359,7 @@ func (r *RecordGRPCServer) PutRecord(ctx context.Context, req *signalv1.PutRecor
 		authLogWarn("record grpc putrecord: sub not in the shared-regime allowlist",
 			zap.String("sub_fingerprint", fp),
 			zap.String("outcome", "invalid"))
+		r.auditLog(ctx, "record grpc putrecord", "record.created", actor, audit.Resource{Type: "record", ID: fp}, audit.WithOutcome("denied"), audit.WithFailureReason("sub-not-allowlisted"), audit.WithMetadata(unknownTenantMeta()))
 		return nil, recordInvalidRequest
 	}
 
@@ -327,6 +367,7 @@ func (r *RecordGRPCServer) PutRecord(ctx context.Context, req *signalv1.PutRecor
 		authLogWarn("record grpc putrecord: store unavailable",
 			zap.String("sub_fingerprint", fp),
 			zap.String("outcome", "unavailable"))
+		r.auditLog(ctx, "record grpc putrecord", "record.created", actor, audit.Resource{Type: "record", ID: fp}, audit.WithOutcome("failure"), audit.WithFailureReason("store-unavailable"), audit.WithMetadata(unknownTenantMeta()))
 		return nil, recordUnavailable
 	}
 
@@ -403,6 +444,7 @@ func (r *RecordGRPCServer) PutRecord(ctx context.Context, req *signalv1.PutRecor
 			authLogWarn("record grpc putrecord: tenant-less write without a positive B1 reason",
 				zap.String("sub_fingerprint", fp),
 				zap.String("outcome", "invalid"))
+			r.auditLog(ctx, "record grpc putrecord", "record.created", actor, audit.Resource{Type: "record", ID: fp}, audit.WithOutcome("denied"), audit.WithFailureReason("tenant-less-without-b1-reason"), audit.WithMetadata(unknownTenantMeta()))
 			return nil, recordInvalidRequest
 		}
 		// Positive B1: rec.TenantID stays nil (the operator shape) and
@@ -413,6 +455,7 @@ func (r *RecordGRPCServer) PutRecord(ctx context.Context, req *signalv1.PutRecor
 			authLogWarn("record grpc putrecord: invalid tenant UUID",
 				zap.String("sub_fingerprint", fp),
 				zap.String("outcome", "invalid"))
+			r.auditLog(ctx, "record grpc putrecord", "record.created", actor, audit.Resource{Type: "record", ID: fp}, audit.WithOutcome("denied"), audit.WithFailureReason("invalid-tenant-uuid"), audit.WithMetadata(unknownTenantMeta()))
 			return nil, recordInvalidRequest
 		}
 		rec.TenantID = &uid
@@ -429,11 +472,13 @@ func (r *RecordGRPCServer) PutRecord(ctx context.Context, req *signalv1.PutRecor
 		authLogWarn("record grpc putrecord: refusing a tenant-less write for a subject with no tenancy",
 			zap.String("sub_fingerprint", fp),
 			zap.String("outcome", "invalid"))
+		r.auditLog(ctx, "record grpc putrecord", "record.created", actor, audit.Resource{Type: "record", ID: fp}, audit.WithOutcome("denied"), audit.WithFailureReason("no-tenancy"), audit.WithMetadata(unknownTenantMeta()))
 		return nil, recordInvalidRequest
 	default:
 		authLogWarn("record grpc putrecord: tenancy derivation unavailable",
 			zap.String("sub_fingerprint", fp),
 			zap.String("outcome", "unavailable"))
+		r.auditLog(ctx, "record grpc putrecord", "record.created", actor, audit.Resource{Type: "record", ID: fp}, audit.WithOutcome("failure"), audit.WithFailureReason("tenancy-derivation-unavailable"), audit.WithMetadata(unknownTenantMeta()))
 		return nil, recordUnavailable
 	}
 
@@ -441,6 +486,11 @@ func (r *RecordGRPCServer) PutRecord(ctx context.Context, req *signalv1.PutRecor
 		authLogWarn("record grpc putrecord: store write failed",
 			zap.String("sub_fingerprint", fp),
 			zap.String("outcome", "unavailable"))
+		writeTenant := "b1"
+		if rec.TenantID != nil {
+			writeTenant = rec.TenantID.String()
+		}
+		r.auditLog(ctx, "record grpc putrecord", "record.created", actor, audit.Resource{Type: "record", ID: fp}, audit.WithOutcome("failure"), audit.WithFailureReason("store-write-failed"), audit.WithMetadata(map[string]interface{}{"tenant_id": writeTenant}))
 		return nil, recordUnavailable
 	}
 
@@ -448,14 +498,7 @@ func (r *RecordGRPCServer) PutRecord(ctx context.Context, req *signalv1.PutRecor
 	if rec.TenantID != nil {
 		tenantStr = rec.TenantID.String()
 	}
-	authLogInfo("record grpc putrecord",
-		zap.String("sub_fingerprint", fp),
-		zap.String("tenant", tenantStr),
-		zap.String("outcome", "ok"),
-		zap.Int64("latency_ms", time.Since(start).Milliseconds()))
-	if r.Audit != nil {
-		_ = r.Audit.Log(ctx, "record.created", audit.Actor{Type: audit.ActorTypeService, ID: caller}, audit.Resource{Type: "record", ID: fp}, audit.WithOutcome("success"), audit.WithMetadata(map[string]interface{}{"tenant": tenantStr}))
-	}
+	r.auditLog(ctx, "record grpc putrecord", "record.created", actor, audit.Resource{Type: "record", ID: fp}, audit.WithOutcome("success"), audit.WithMetadata(map[string]interface{}{"tenant": tenantStr, "tenant_id": tenantStr, "latency_ms": time.Since(start).Milliseconds()}))
 	return &signalv1.PutRecordResponse{}, nil
 }
 
