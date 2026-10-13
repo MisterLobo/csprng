@@ -158,3 +158,17 @@ were likewise Supervisor-recorded from direct user rulings.
 - [`docs/architecture/table-schemas.md`](./table-schemas.md)
 - [`docs/architecture/architecture.md`](./architecture.md)
 - [`docs/architecture/tenancy-data.md`](./tenancy-data.md)
+
+### Cross-ticket contract: verification gate (quoted from TKT-103a, 2026-10-13)
+
+Settlement MUST NOT pay a provider that is not verified in the paying
+tenancy. The binding read-path predicate, tenant scope in the same clause:
+
+`verification_state = 'verified' AND (verification_expires_at IS NULL OR verification_expires_at > now()) AND tenant_id = $1`
+
+Source of truth: `apps/core/internal/policy/predicate.go` (`PredicateClause`,
+owner: TKT-103a). A provider verified in tenancy A is unverified in tenancy
+B — the payout read MUST scope to the paying tenancy, never to a global
+verified flag. (TKT-051 carries the mirrored discovery clause; its file was
+mid-edit by a live lane on 2026-10-13 so the quote there is a recorded
+handoff, not yet landed.)
