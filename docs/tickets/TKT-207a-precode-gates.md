@@ -243,7 +243,7 @@ EVIDENCE(revert-forbidden-fixture): the shipped scanner `bash scripts/ci/rtc-int
 
 ## Verification
 
-Filled during close-out (2026-10-14): signed evidence is captured in the `### Close-out verification` subsection below, and the approval/gate evidence is in `## Audit`. The 2026-10-07 security baseline dry-run is retained as historical discovery and was not overwritten (per this section's original note).
+Verification is its own section, separate from `## Audit`. `## Audit` records the QA-gate verdict and close-out; this section records the command-level evidence: the retained historical baseline dry-run and the 2026-10-14 close-out summary.
 
 ### Baseline dry-run (security lane, 2026-10-07, before any gate work)
 
