@@ -67,6 +67,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/csprng/core/internal/testvenue"
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
@@ -253,7 +254,13 @@ func rlsChainDSN(t *testing.T, venueDSN string) string {
 // applyRLSSchemaMigrations.
 func openRLSTestDB(t *testing.T, ctx context.Context) *bun.DB {
 	t.Helper()
-	dsn := rlsVenueDSN(t)
+	// TKT-267: run the suite on its fixed per-package database, derived from
+	// the armed base DSN, dropped and recreated from template1 at start so
+	// reruns are deterministic and a poisoned run blocks only this package.
+	// MustDropAndRecreate fails loudly when the venue is unreachable — there
+	// is no silent fallback to a shared database.
+	base := rlsVenueDSN(t)
+	dsn := testvenue.MustDropAndRecreate(t, base, "db")
 	sqldb, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open test DB: %v", err)
