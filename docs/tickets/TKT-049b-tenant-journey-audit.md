@@ -48,6 +48,7 @@ This ticket is a follow-up from TKT-126. It does NOT own the audit infrastructur
 | Date       | Decision      | Reasoning                                 | Alternatives rejected                                     |
 | ---------- | ------------- | ----------------------------------------- | --------------------------------------------------------- |
 | 2026-09-22 | Draft created | TKT-126 follow-up, scoped to callers only | Full audit rework (rejected: TKT-126 owns infrastructure) |
+| 2026-10-13 | Review verdict: NOT ready to close — partial wiring, 7 gaps recorded, ACs stay unchecked | Three-lane review (wiring + security + arch) converged: happy-path Log() exists in all three files but provisioning_completed/failed and enrollment.started never emitted, record/enrollment failure-denial paths unaudited, legacy authLog lines retained as dual-logging, every Log() error swallowed with `_ =`, platform rows miss tenant_id (orphaned), record logger single-instance risk, resource IDs split slug-vs-UUID; ticket hygiene also stale (TKT-126 claimed done but in-progress, TKT-049 claimed in-progress but done, Verification placeholder). Kept in-progress because closing would assert ACs no lane has proven. | Close-as-is (rejected: would mark done with unchecked ACs against hard rule 3); expand scope to fix here (rejected: fixes belong to owning backend-dev lane, this review is read-only) |
 
 ## Acceptance criteria
 
