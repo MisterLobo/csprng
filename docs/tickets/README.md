@@ -177,6 +177,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-106l](TKT-106l-vllm-embedding-service.md)           | vLLM embedding service (P runtime)                                           | feature  | backend, devops                  | done        | P3 |
 | [TKT-106m](TKT-106m-c2-search-wiring.md)                 | C2 discovery ↔ ranked-pipeline wiring (NL search box)                      | feature  | frontend, backend                | done      | P3 |
 | [TKT-106n](TKT-106n-provider-embeddings-ingest-writer.md) | provider-embeddings ingest writer (StoreEmbeddings RPC + Go writer)         | feature  | backend, database                 | draft       | P3 |
+| [TKT-106o](TKT-106o-discovery-http-endpoints.md)           | Discovery HTTP endpoints (gateway REST face for ranked search)              | feature  | backend                          | open        | P3 |
 | [TKT-107](TKT-107-auth-flow-browser-tests.md)            | Auth flow browser tests (login + register)                                     | feature  | frontend, testing, security      | open        | — |
 | [TKT-108](TKT-108-serenity-wasm-integration-test.md)     | Serenity opaque WASM client integration test                                   | feature  | frontend, testing, security      | in-progress | — |
 | [TKT-109](TKT-109-how-to-run-tests.md)                   | How to run tests guide (unit, e2e, per-runtime, nx)                            | docs     | docs, dx                         | done        | — |
@@ -399,4 +400,3 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-265](TKT-265-heading-one-per-line-gate.md) | H1 one-heading-per-line check in the doc-integrity gate | patch | process, docs | done | P2 |
 | [TKT-266](TKT-266-pgtest-vector-ext-init.md) | pgtest vector-extension install via ext-init path (AGE-pattern parity, recycle deferred) | feature | devops, database | done | P5 |
 | [TKT-267](TKT-267-per-suite-venue-isolation.md) | Per-suite venue isolation on the shared pgtest pod (per-package DBs, template1 extensions, db-RLS pilot) | feature | database, backend, devops | open | P4 |
-| [TKT-268](TKT-268-discovery-http-endpoints.md) | Discovery HTTP endpoints (gateway REST face for ranked search) | feature | backend | open | P3 |

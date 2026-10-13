@@ -1,4 +1,4 @@
-# Ticket: TKT-268 — Discovery HTTP endpoints (gateway REST face for ranked search)
+# Ticket: TKT-106o — Discovery HTTP endpoints (gateway REST face for ranked search)
 
 - **Type:** feature
 - **Priority:** P3
@@ -52,7 +52,8 @@ TKT-106m closed `done` on 2026-10-14: the C2 search box on the root page now run
 
 | Date | Decision | Reasoning | Alternatives rejected |
 | ---- | -------- | --------- | --------------------- |
-| 2026-10-14 | Cut a new 268 ticket rather than reopening TKT-106m | TKT-106m closed `done` on its own frontend close bar; the endpoint is backend-owned work (gateway + gRPC client) whose Goal never sat in 106m's scope — its Risks section explicitly names endpoint ownership as "a PM/backend-lead handoff outside this slice". Reopening would split one surface across two lanes. | Reopening 106m (rejected: its close bar is met and its owner is frontend-lead; backend work under a frontend-owned ticket muddies attribution); folding into TKT-106g e2e (rejected: 106g is the end-to-end proof ticket, not the endpoint builder) |
+| 2026-10-14 | SUPERSEDED by the 2026-10-14 renumber row below: this row's "cut a new 268 ticket" framing is retained verbatim (append-only) but the ticket is now TKT-106o | TKT-106m closed `done` on its own frontend close bar; the endpoint is backend-owned work (gateway + gRPC client) whose Goal never sat in 106m's scope — its Risks section explicitly names endpoint ownership as "a PM/backend-lead handoff outside this slice". Reopening would split one surface across two lanes. | Reopening 106m (rejected: its close bar is met and its owner is frontend-lead; backend work under a frontend-owned ticket muddies attribution); folding into TKT-106g e2e (rejected: 106g is the end-to-end proof ticket, not the endpoint builder) |
+| 2026-10-14 | Ticket renumbered TKT-268 → TKT-106o as a lettered child of the TKT-106 search-pipeline family (user ruling, supervisor-relayed, adopted) | The user ruled the discovery endpoints belong under TKT-106, not as a standalone 268: the AGENTS.md decomposition rule ("big features MUST be broken into scoped tickets — either phase children (TKT-NNNa, TKT-NNNb, … under parent TKT-NNN) or design→build splits") makes this a scoped child of the 106 family, and 106a–106n already track the pipeline's slices. Letter `o` is the next free letter (a–n taken, per the directory listing). The renumber rode BEFORE the implementation lane's first commit (steered mid-flight: its Refs footer is now `Refs: TKT-106o`), so no code or doc carries the 268 ID except this preserved row. | Keeping the standalone 268 number (rejected by the user: the work is the 106 family's backend face, and the decomposition rule names lettered children); reopening TKT-106m (rejected above); folding into 106g (rejected above) |
 | 2026-10-14 | Serve Retrieve + direct-supply only; FilterByAvailability is a named follow-up | The C2 page's current contract (TKT-106m) consumes exactly two endpoints; availability filtering needs schedule data the search box does not yet send a window for. Shipping Retrieve + fallback unblocks the wired page today; FilterByAvailability wires when its caller exists. | Full pipeline including FilterByAvailability (rejected: no caller sends a time window yet — the endpoint would be dead code at close) |
 | 2026-10-14 | Privacy contract enforced at the gateway boundary (PIIFilteredText dropped before the gRPC call) | The proto header (ADR-018 D2) is explicit: the server receives ONLY {envelope, int8_vector, model_version} — zero free-form text. The web slice posts all four payload fields, so the gateway is where the drop must happen, and an AC proves it (a spec asserting the forwarded request carries no text field). | Forwarding the full payload and filtering core-side (rejected: puts the privacy enforcement at the wrong trust boundary and depends on core remembering to drop); trusting the client to omit PIIFilteredText (rejected: client is untrusted input by definition) |
 
@@ -86,17 +87,17 @@ node scripts/gate-doc-integrity.mjs
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| 2026-10-14 | supervisor | Ticket cut; index row filed in the same commit | TKT-268 cut from the TKT-106m stub-contract handoff; both endpoints 404 in the current tree, verified by grep |
+| 2026-10-14 | supervisor | Ticket cut; index row filed in the same commit | TKT-106o cut from the TKT-106m stub-contract handoff; both endpoints 404 in the current tree, verified by grep |
 | <YYYY-MM-DD> | backend-testing | QA gate: `<gateway test command>` | <exit 0 + pass counts> |
 | <YYYY-MM-DD> | backend-qa | Static gate: `<gateway tsc + lint>` | <exit 0, no findings> |
 | <YYYY-MM-DD> | devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | <exit 0; REGRESSION 0; HISTORICAL-DISCLOSED N reported, never rewritten> |
 | <YYYY-MM-DD> | backend-lead | Close verdict + commits: `<full SHA> <subject>` | <ACs x/8 ticked, QA + doc integrity cited, Status → done> |
 
-## Files touched (TKT-268)
+## Files touched (TKT-106o)
 
 | File | Change | Commit |
 | ---- | ------ | ------ |
-| docs/tickets/TKT-268-discovery-http-endpoints.md | Ticket cut + index row | <SHA at close> |
+| docs/tickets/TKT-106o-discovery-http-endpoints.md | Ticket cut + index row | <SHA at close> |
 
 ## Risks / open questions
 
