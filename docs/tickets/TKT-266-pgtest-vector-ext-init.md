@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P5
 - **Tags:** devops, database
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** devops-deploy
 - **Agents (lifecycle):** project-manager (author/cutter); devops-deploy (implementer, pending); backend-testing (testing, pending); devops-qa (QA, pending); supervisor (closer, pending)
 - **Created:** 2026-10-13
@@ -56,6 +56,7 @@ The responsible agent must record every material decision here WITH its reasonin
 | 2026-10-13 | Cut narrow mechanism-only ticket mirroring the TKT-251 AGE pattern, with recycle explicitly deferred to a coordinated follow-up | Three facts converge: (1) the install gap is identical in shape to AGE — bits present, extension uninstalled, only the bootstrap-superuser initdb moment may install it; (2) the AGE precedent already proved the numbered-file + mount pattern, so inventing a new shape adds review cost with zero signal; (3) the venue is shared emptyDir storage, so recycle wipes parallel-lane state and must be coordinated separately — bundling it here would gate a mechanical file change on a cross-lane scheduling decision | Bundle recycle into this ticket (rejected: couples a reviewable file change to a shared-state wipe needing separate instruction); install via the test role or provisioner (rejected: role flags are load-bearing for RLS evidence; provisioner scope belongs elsewhere) |
 | 2026-10-13 | Bind AC bars to concrete paths and mark AC3 informational per pre-flight round 1 review | Round 1 found unbound placeholders and a live probe inside the close set, so each AC now names its file plus its string or count and AC3 carries no command, keeping file-content-only close semantics intact | Keep placeholders or the live probe in the close set (rejected: uncheckable bars stall review and a probe contradicts the no-live-contact stop line) |
 | 2026-10-13 | Harden AC2 with vector hit plus scope AC4 recycle grep to Verification per pre-flight round 2 | Round 2 found AC2 passed on AGE-only wiring with no vector token so the bar did not discriminate this ticket change, and AC4 grepped the whole file so prose mentions passed while Verification stayed placeholder, so AC2 now conjoins a vector hit on the mounted file and AC4 uses a section-scoped awk pipeline on a placeholder-absent token | Keep AGE-only counts or whole-file grep (rejected: non-discriminating bars admit AGE-only or placeholder close with zero signal) |
+| 2026-10-13 | Promote draft→open and implement vector install line after pre-flight ACCEPT (3 passes, Lane A ACCEPT on discriminating bars, Lane B CONFIRMED no scope creep) | Pre-flight loop cleared per the standing draft-ticket gate: both read-only lanes return ACCEPT, so the AC1-AC4 bars are fixed and the mechanism-only slice (ext-init.sql + ticket, no recycle, no kubectl, no privilege change) is reviewable as specified | Hold in draft past a cleared loop (rejected: the loop is the promotion gate; clearing it is the promotion condition) |
 
 ## Acceptance criteria
 
@@ -71,7 +72,12 @@ The responsible agent must record every material decision here WITH its reasonin
 
 ## Verification
 
-<Commands run and their evidence — implementer pastes grep bars per AC1/AC2; AC3 evidence lands post-recycle in the follow-up, not here.>
+- Pre-change probe (infra inventory, cited not re-probed): vector 0.8.6 bits present-but-uninstalled on 15432 — `grep -n 'vector' infrastructure/kustomize/infra/pgtest/ext-init.sql` → exit 1, zero hits; extension absent from `pg_extension` in `csprngtest`; test role NOSUPERUSER NOBYPASSRLS cannot CREATE it (dry-run `CREATE EXTENSION IF NOT EXISTS vector` as test role → permission denied, zero persistent effect).
+- Post-edit bars (implementer, grep/file only, current tree):
+  - AC1: `grep -n 'CREATE EXTENSION IF NOT EXISTS vector;' infrastructure/kustomize/infra/pgtest/ext-init.sql` → exactly one hit (ext-init.sql:50), exit 0.
+  - AC2: `grep -n 'pgtest-ext-init\|20-extensions.sql\|ext-init.sql' infrastructure/kustomize/infra/pgtest/pgtest.yaml` → six hits (pgtest.yaml:90,94,95,96,128,130 — ConfigMap name + mount path + subPath at parity with the AGE step; no pgtest.yaml change needed, the existing single-file mount carries the vector line) AND `grep -n 'vector' infrastructure/kustomize/infra/pgtest/ext-init.sql` → hits proving the mounted file carries the vector line, both exit 0.
+- Committed ≠ active: the install activates only on a future coordinated recycle (empty PGDATA → initdb re-runs 20-extensions.sql with the vector line). No recycle, kubectl, or Tilt invoked in this ticket.
+- Tracked recycle-plus-assert follow-up (named, not executed): coordinated pod recycle (separate instruction, shared emptyDir wipe) + post-recycle asserts — `SELECT * FROM pg_extension WHERE extname='vector'` present in `csprngtest`, `default_version` string confirmed against `pg_available_extensions` before any prose pin, role flags re-asserted NOSUPERUSER NOBYPASSRLS, vector object resolution probe as the test role (no extra grant expected: public-schema install).
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
@@ -86,8 +92,8 @@ The responsible agent must record every material decision here WITH its reasonin
 
 - `docs/tickets/TKT-266-pgtest-vector-ext-init.md` — new ticket (this file); commit SHA filed at landing.
 - `docs/tickets/README.md` — index row added (status draft); same landing commit as above.
-- `infrastructure/kustomize/infra/pgtest/ext-init.sql` — vector install line added alongside the AGE line (the init file this ticket changes); landing commit filed in `## Audit`.
-- `infrastructure/kustomize/infra/pgtest/pgtest.yaml` — ConfigMap plus subPath mount wiring for the vector file at parity with the AGE step; same landing commit as above.
+- `infrastructure/kustomize/infra/pgtest/ext-init.sql` — vector install line added alongside the AGE line (the init file this ticket changes); landing commit 307adeb7 (`feat(pgtest): install vector extension at initdb`, `Refs: TKT-266`), unpushed.
+- `infrastructure/kustomize/infra/pgtest/pgtest.yaml` — UNCHANGED in this ticket: the existing single-file ConfigMap + subPath mount (pgtest.yaml:94-96,128-130) already carries ext-init.sql at parity with the AGE step, so the vector line rides the mounted file with zero wiring delta; no commit for this path.
 
 ## Risks / open questions
 
