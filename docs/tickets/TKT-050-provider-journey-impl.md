@@ -87,6 +87,19 @@ Ship a working provider onboarding journey: invite-link landing → profile setu
   - Pass bar: `cd apps/core && go test ./internal/authz/ ./internal/availability/ -count=1 -coverprofile=coverage.out; go tool cover -func=coverage.out` → ≥60% statement coverage on every touched `internal/` package (repo coverage gate), and **no `--- FAIL` line maps to any package or file outside the named foreign integration set below**. A `--- FAIL` inside one of those 14 files is a non-gating foreign red (environmental — those suites reach a live Postgres on localhost:5432); any other `--- FAIL` fails this AC. The bare exit code is reported but is not the bar: it is 0 exactly when no file fails, foreign set included, so per-file FAIL attribution — not the exit code — is the gate.
   - **Foreign live-DB reds are non-gating.** The untagged `*_integration_test.go` suites reach a live Postgres on hardcoded `localhost:5432` and fail loudly with no build tags and no `t.Skip` (documented at TKT-109:58); the set at the 2026-10-14 cut is 14 files (lane B counted 15 — re-derive the count from `find apps/core -name "*_integration_test.go" | wc -l` at run time rather than trusting either number): `cmd/backfill-pii/invitations_integration_test.go`, `internal/authz/memberships_census_bun_integration_test.go`, `internal/authz/tenant_identity_bun_integration_test.go`, `internal/authz/tenant_identity_email_integration_test.go`, `internal/booking/bun_store_integration_test.go`, `internal/db/rls_integration_test.go`, `internal/journey/store_bun_adapter_integration_test.go`, `internal/models/availability_integration_test.go`, `internal/models/booking_slot_exclusion_integration_test.go`, `internal/models/recording_consent_integration_test.go`, `internal/models/tenant_integration_test.go`, `internal/provision/postgres_step_integration_test.go`, `internal/seed/store_integration_test.go`, `internal/server/record_put_allowlist_integration_test.go`. Every `--- FAIL` line in the AC8 run must map to one of those files; a FAIL from any other package or file fails this AC.
 
+## Acceptance criteria
+
+| ID | Criterion |
+| --: | --------- |
+| AC1 | Provider journey: invite-accept page renders without token, org-context banner, accept/decline calls, no-self-register |
+| AC2 | Profile CRUD: display name, bio, avatar URL, service types, timezone persist and reload through API client |
+| AC3 | Availability grid: add/edit/delete weekly blocks, override blocks (blocking/non-blocking), validation (end > start, day 0–6 Monday=0..Sunday=6, slot duration divides window) |
+| AC4 | Override blocks: blocking (vacation) and non-blocking (extra) overrides stored with `is_blocking` flag, per ADR-007 §1.3 |
+| AC5 | ELIGIBILITY: provider with completed profile + active block recorded as ELIGIBLE on org-member membership; **no** self-asserted `accepting_bookings`/`is_visible` flag — bookability derived from membership + TKT-103a verification predicate |
+| AC6 | Mobile editor: `MOBILE_EDITOR_VIEWPORT_WIDTH = 480` constant, ≤480px assertion in spec; add/edit/delete persist through API client with viewport set to constant |
+| AC7 | No mock data in provider journey pages (non-spec .tsx/.ts files): zero `mock|fixture|stub|placeholder` grep matches across auth/provider journey dirs |
+| AC8 | Scoped Go gates run from `apps/core` only; `go vet ./internal/authz/ ./internal/availability/ ./internal/models/` exit 0; `go test ./internal/authz/ ./internal/availability/ -count=1 -coverprofile=coverage.out` ≥60% statement coverage; `--- FAIL` lines must map to the 14 named foreign integration files (live Postgres on localhost:5432), any FAIL outside those files fails this AC |
+
 ## Verification
 
 ```bash
