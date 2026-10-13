@@ -243,7 +243,7 @@ EVIDENCE(revert-forbidden-fixture): the shipped scanner `bash scripts/ci/rtc-int
 
 ## Verification
 
-Verification is its own section, separate from `## Audit`. `## Audit` records the QA-gate verdict and close-out; this section records the command-level evidence: the retained historical baseline dry-run and the 2026-10-14 close-out summary.
+Command-level evidence for TKT-207a: historical baseline dry-run first, then the 2026-10-14 close-out summary. `## Audit` remains the section for QA-gate verdict and ticket close-out.
 
 ### Baseline dry-run (security lane, 2026-10-07, before any gate work)
 
