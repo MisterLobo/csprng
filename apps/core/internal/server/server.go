@@ -890,7 +890,7 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	} else {
 		log.Warn("server: enrollment wiring unavailable; OpaqueRecordService serves the legacy record-only path")
 	}
-	signalv1.RegisterOpaqueRecordServiceServer(grpcServer, withAudit(withEnrollment(&RecordGRPCServer{Svc: recordSvc, Audit: deps.Audit}, enrollWire), deps.Audit))
+	signalv1.RegisterOpaqueRecordServiceServer(grpcServer, withAudit(withEnrollment(&RecordGRPCServer{Svc: recordSvc, Audit: deps.PlatformAudit}, enrollWire), deps.PlatformAudit))
 
 	// TKT-081: TenantJourneyService (csprng.tenant.v1) on :50051,
 	// mesh-internal only (same ADR-005 trust boundary as AuthService
@@ -900,6 +900,10 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// the bootstrap registry + mint config are shared with the
 	// AuthService so bindings and validation never drift.
 	journeySvc := newJourneyService(authSvc.BootstrapSessions, cfg)
+	// TKT-049b: terminal settle (provisioning_completed/failed) runs on a
+	// detached context inside the journey executor; attach the platform
+	// audit emission here where deps.PlatformAudit is in scope.
+	attachJourneySettleAudit(journeySvc, deps.PlatformAudit)
 	tenantv1.RegisterTenantJourneyServiceServer(grpcServer, &JourneyGRPCServer{Svc: journeySvc, Bootstrap: authSvc.Bootstrap, Audit: deps.PlatformAudit})
 
 	// TKT-106j: SemanticRetrieval (csprng.search.v1) on :50051,
