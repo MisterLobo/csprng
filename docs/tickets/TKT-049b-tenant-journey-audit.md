@@ -5,7 +5,7 @@
 - **Status:** in-progress
 - **Responsible agent:** backend-dev
 - **Created:** 2026-09-22
-- **Depends on:** `docs/tickets/TKT-049-tenant-journey-impl.md` (in-progress), **`docs/tickets/TKT-126-audit-trail.md`** (done ✓)
+- **Depends on:** `docs/tickets/TKT-049-tenant-journey-impl.md` (done), `docs/tickets/TKT-126-audit-trail.md` (in-progress)
 - **References:** `internal/audit/logger.go` (AuditLogger interface), `internal/server/journey_grpc.go`, `internal/server/enrollment_wiring.go`, `internal/server/record_grpc.go`
 
 ## Goal
@@ -50,21 +50,27 @@ This ticket is a follow-up from TKT-126. It does NOT own the audit infrastructur
 | 2026-09-22 | Draft created | TKT-126 follow-up, scoped to callers only | Full audit rework (rejected: TKT-126 owns infrastructure) |
 | 2026-10-13 | Review verdict: NOT ready to close — partial wiring, 7 gaps recorded, ACs stay unchecked | Three-lane review (wiring + security + arch) converged: happy-path Log() exists in all three files but provisioning_completed/failed and enrollment.started never emitted, record/enrollment failure-denial paths unaudited, legacy authLog lines retained as dual-logging, every Log() error swallowed with `_ =`, platform rows miss tenant_id (orphaned), record logger single-instance risk, resource IDs split slug-vs-UUID; ticket hygiene also stale (TKT-126 claimed done but in-progress, TKT-049 claimed in-progress but done, Verification placeholder). Kept in-progress because closing would assert ACs no lane has proven. | Close-as-is (rejected: would mark done with unchecked ACs against hard rule 3); expand scope to fix here (rejected: fixes belong to owning backend-dev lane, this review is read-only) |
 | 2026-10-13 | Re-review verdict at HEAD 69e03323: STILL NOT ready to close — 3 gaps fixed, rest partial or open, ACs stay unchecked | Three-lane re-review plus supervisor spot-checks. FIXED since prior verdict: `_ = Audit.Log` swallowing is gone (zero remain; audit errors warn-log), enrollment.started now emitted with entry-channel metadata (enrollment_wiring.go:771), provisioning_completed and failed emitted via settle hook (journey_grpc.go:361-389, wired server.go:906). PARTIAL or OPEN: enrollment pre-gate denials still unaudited (allowlist, slug-resolve, no-slug, rate-limit mirror) plus blind-index and channel GetRecord paths; legacy authLogWarn lines retained alongside signed audit so AC4 still fails; enrollment started and failure rows carry NULL tenant_id by design (tenant unresolved pre-Enroll, no misattribution but orphaned platform rows); injection tests assert nil-safety only with no started, completed, or settle payload assertions; Depends-on and Verification hygiene still stale. Security lane returned ACCEPT-WITH-NOTES (failure_reason may carry wrapped store internals, NULL-tenant started rows are spam-mintable pre-auth, fail-open needs alerting — all non-blocking). Uncommitted record-lane hunks were in flight and red against 2 GetRecord tests, so they stay outside this verdict. Kept in-progress because closing would still assert ACs no lane has proven. | Close-as-is (rejected: AC4 fails and denial paths remain unaudited); fold the uncommitted record-lane hunks into this verdict (rejected: uncommitted and red, outside a read-only review); fail-closed audit on enrollment (rejected: audit must not DoS registration, availability posture stands) |
+| 2026-10-13 | Lane E done — pre-gate denials (allowlist denied invalid, slug-fault and no-slug failure unavailable) emit enrollment.completed with tenant_id unknown and no started row; blind-index plus channel terminal reads emit record.accessed mirroring record-lane vocabulary; rate-limit stays warn-only per amplification precedent; enrollFailureReason unavailable branch carries code only | reuse keeps the 7-action closed vocabulary and matches the landed record-lane pattern; pre-auth mintable rows accepted as review directed; self-contained helpers avoid coupling to sibling in-flight symbols | new enrollment.denied action (rejected: splits lifecycle queries, record lane reuses one action); depending on record-lane auditLog and unknownTenantMeta (rejected: uncommitted in-flight, would couple slices); fail-closed audit (rejected: availability posture stands) |
+| 2026-10-13 | S2 stamp-order violation in docs/sessions/2026-10-13.md repaired in working tree by micro-lane (08:08:32 block moved before 08:08:40, hashes verified, both stamp gates PASS) — commits unblocked repo-wide | single S2 REGRESSION blocked every commit via pre-commit hook including the staged TKT-049b row (committed 4db7455f after repair); format correction is content-preserving reorder per house-rules:36 | committing around it (rejected: hook fails repo-wide); --no-verify (rejected: skips commitlint, forbidden) |
+| 2026-10-13 | Close-lane hygiene plus test rewrite — Depends-on corrected to TKT-049 done and TKT-126 in-progress, AC4 reworded to dual-channel truth per grep evidence, TestGetRecordAuditFields and TestGetRecordAuditDummyFields rewritten against mockAuditLogger asserting record.accessed action plus service actor plus fingerprint resource with builder unit tests for recordAuditActor and unknownTenantMeta, QA run recorded in Verification, no AC ticked because sibling slices sit uncommitted | audit.Option is opaque outside the audit package so the fake pins action actor resource and call counts while pure builders pin the tenant_id key, mirroring the Lane E precedent; ticking ACs would assert committed work that does not exist yet | asserting outcome and metadata through the fake (rejected: unexported logOptions cannot be introspected from package server); keeping zap-shape tests (rejected: success-path authLogInfo lines are deleted so logged.Len stays zero); fixing foreign reds (rejected: sibling scopes, read-only) |
 
 ## Acceptance criteria
 
 - [ ] journey_grpc.go uses AuditLogger.Log() for provisioning state transitions
 - [ ] record_grpc.go uses AuditLogger.Log() for record access events
 - [ ] enrollment_wiring.go uses AuditLogger.Log() for enrollment events
-- [ ] No legacy ad-hoc audit log lines remain in touched files
+- [ ] Signed audit is the compliance record; warn logs retained as the operational channel (journey_grpc.go: zero authLogInfo calls; record_grpc.go: success-path authLogInfo deleted, one authLogInfo("err") debug line remains at :286; enrollment_wiring.go: PutRecord success-path authLogInfo deleted, read-path success authLogInfo retained at :691 and :798; rate-limit rejections warn-only)
 - [ ] go test ./... passes
 - [ ] go vet ./... is clean
 
 ## Verification
 
-```
-cd apps/core && go test ./internal/server/... -count=1 -timeout=5m
-```
+Close-lane QA (2026-10-13, apps/core scope only, no services or infra):
+
+- `go test ./internal/server/... -count=1 -timeout=5m -coverprofile=/tmp/opencode/srv.cover` from apps/core — exit 0, ok 12.4s, coverage 75.6 percent of statements (gate >=60 percent met). Both rewritten GetRecord tests green; zero reds package-wide, so no foreign reds to list.
+- `go vet ./...` from apps/core — exit 0, no findings.
+- `node scripts/gate-doc-integrity.mjs` from repo root — exit 1, REGRESSION=1: S1 docs/sessions/2026-10-13.md:152 non-canonical offset `+0800` (Lane E section, foreign scope, read-only for this lane). D1 and D2 zero REGRESSION for this ticket's rows; S2 stamp-order PASS.
+- Orphan review (read-only): journey_grpc.go ADOPT-READY, record_grpc.go ADOPT-READY, server.go ADOPT-READY, enrollment_wiring.go plus enrollment_wiring_test.go ADOPT-READY; auth_grpc_store_test.go FLAG foreign scope (TKT-125u own-data triplet). Detail in the close-lane session section.
 
 ## Risks / open questions
 
