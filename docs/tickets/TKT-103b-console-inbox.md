@@ -54,6 +54,9 @@ rules otherwise, this console's data source changes with it.
   - Override controls presented per permission class, with the actor recorded.
   - A tenant admin's own view ONLY — no cross-tenant provider visibility, and no
     B1 view of tenant queues.
+  - The inbox queue IS the no-token path under the uniform default: solo
+    self-join submissions with evidence and no invite land here for tenant-admin
+    review per TKT-103:53/:55, with no-token routing per TKT-050:58.
 - Out of / non-goals:
   - **Any policy or state-machine logic.** This ticket renders and submits; TKT-103a
     decides. If a screen appears to need a new rule, it is TKT-103a's, not this
