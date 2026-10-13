@@ -4,21 +4,155 @@ import { useState } from 'react';
 import {
   runClientPipeline,
   formatEnvelopeWithConfidence,
+  type PipelinePayload,
 } from '../lib/auth/search-pipeline/client-pipeline';
 import { WASM_PARSER_SAFETY_ERROR } from '../lib/auth/search-pipeline/wasm-parser';
+
+/**
+ * TKT-106m — C2 discovery wiring for the root page's NL search box.
+ *
+ * Flow: query → TKT-106a `runClientPipeline` (on-device envelope/vector,
+ * HF opt-in path) → POST of the `PipelinePayload` ONLY to the
+ * ranked-results endpoint → ranked providers render as C2 provider cards
+ * per the TKT-051b card contract (provider name + availability indicator;
+ * visual shape from the TKT-044 `client-discovery.html` mockup).
+ *
+ * Fallback (never a blank page): a pipeline rejection (safety
+ * fail-closed), a ranked-fetch failure (404 / non-ok / malformed — the
+ * expected path today, no endpoint exists), or a pipeline hard error
+ * renders the TKT-051 direct-supply discovery view instead. When both
+ * paths are down, an explicit empty-state message is shown.
+ *
+ * Privacy: zero raw (unfiltered) NL on the wire. The ranked body carries
+ * the four `PipelinePayload` fields exactly, with `int8Vector` encoded
+ * array-safe (`Array.from` — a bare `JSON.stringify` of an `Int8Array`
+ * emits an object map, not an array). The direct-supply fallback posts
+ * nothing at all.
+ *
+ * Tenant binding is server-side from the authenticated session: this page
+ * types no tenant identifier and posts no tenant field.
+ */
+
+/** Stub contract (TKT-106m decision 2026-10-10) — placeholder paths. */
+const RANKED_RESULTS_ENDPOINT = '/api/v1/discovery/ranked';
+const DIRECT_SUPPLY_ENDPOINT = '/api/v1/discovery/providers';
+
+/** C2 provider card — TKT-051b card contract: name + availability indicator. */
+interface ProviderCard {
+  readonly name: string;
+  readonly availability: string;
+}
+
+/** Explicit empty state — a both-down page is never blank. */
+const EMPTY_STATE_MESSAGE =
+  'No providers are available right now. Please try again shortly.';
+
+/** Unwrap the provider list from either response shape (stub adapter). */
+function extractList(raw: unknown): unknown[] {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === 'object' && raw !== null) {
+    const providers = (raw as { providers?: unknown }).providers;
+    if (Array.isArray(providers)) return providers;
+  }
+  return [];
+}
+
+/** Adopt only well-formed entries; malformed entries are dropped, never rendered. */
+function toProviderCards(raw: unknown): ProviderCard[] {
+  const cards: ProviderCard[] = [];
+  for (const entry of extractList(raw)) {
+    if (typeof entry !== 'object' || entry === null) continue;
+    const name = (entry as { name?: unknown }).name;
+    if (typeof name !== 'string' || name.trim() === '') continue;
+    const availability = (entry as { availability?: unknown }).availability;
+    cards.push({
+      name,
+      availability:
+        typeof availability === 'string' && availability.trim() !== ''
+          ? availability
+          : 'Availability unknown',
+    });
+  }
+  return cards;
+}
+
+/**
+ * POST only the `PipelinePayload` (the four fields exactly, plus optional
+ * `intentConfidence`) to the ranked-results endpoint. Any failure —
+ * non-ok status, malformed body, network error — resolves to an empty
+ * list so the caller falls back to direct supply.
+ */
+async function fetchRankedProviders(
+  payload: PipelinePayload,
+): Promise<ProviderCard[]> {
+  try {
+    const response = await fetch(RANKED_RESULTS_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        PIIFilteredText: payload.PIIFilteredText,
+        structuredEnvelope: payload.structuredEnvelope,
+        int8Vector: Array.from(payload.int8Vector),
+        modelVersion: payload.modelVersion,
+        ...(payload.intentConfidence !== undefined
+          ? { intentConfidence: payload.intentConfidence }
+          : {}),
+      }),
+    });
+    if (!response.ok) return [];
+    return toProviderCards(await response.json());
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * TKT-051 direct-supply discovery read. Carries no query at all — the
+ * fallback browses supply rather than searching it, so not even filtered
+ * text leaves the page on this path.
+ */
+async function fetchDirectSupply(): Promise<ProviderCard[]> {
+  try {
+    const response = await fetch(DIRECT_SUPPLY_ENDPOINT);
+    if (!response.ok) return [];
+    return toProviderCards(await response.json());
+  } catch {
+    return [];
+  }
+}
 
 export function PipelineDemo() {
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [resultText, setResultText] = useState<string | null>(null);
+  /** null = nothing fetched yet; [] = fetched, both paths empty. */
+  const [cards, setCards] = useState<ProviderCard[] | null>(null);
 
   async function handleSearch() {
     const text = query.trim();
     if (!text) return;
     setLoading(true);
     setResultText(null);
+    setCards(null);
+
+    let payload: PipelinePayload | undefined;
     try {
-      const payload = await runClientPipeline(text, { useHfParser: true });
+      payload = await runClientPipeline(text, { useHfParser: true });
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      // Safety fail-closed: surface the exact rejection verbatim (no
+      // fallback rewrite). Availability failures keep the generic retry
+      // copy. Either way the page still renders the direct-supply view.
+      if (message === WASM_PARSER_SAFETY_ERROR) {
+        setResultText(message);
+      } else {
+        setResultText(
+          `We couldn't complete the search right now. Please try again shortly.`,
+        );
+      }
+    }
+
+    if (payload !== undefined) {
       console.log(
         'Pipeline result (JSON):',
         JSON.stringify(
@@ -43,20 +177,20 @@ export function PipelineDemo() {
           `Filtered from ${payload.PIIFilteredText.length} characters; ` +
           `Results prepared securely (version ${payload.modelVersion}).`,
       );
-    } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      // Safety fail-closed: surface the exact rejection verbatim (no fallback,
-      // no generic rewrite). Availability failures keep the generic retry copy.
-      if (message === WASM_PARSER_SAFETY_ERROR) {
-        setResultText(message);
-      } else {
-        setResultText(
-          `We couldn't complete the search right now. Please try again shortly.`,
-        );
+
+      const ranked = await fetchRankedProviders(payload);
+      if (ranked.length > 0) {
+        setCards(ranked);
+        setLoading(false);
+        return;
       }
-    } finally {
-      setLoading(false);
     }
+
+    // Fallback: TKT-051 direct-supply discovery view. A both-down page
+    // renders the explicit empty state, never a blank surface.
+    const direct = await fetchDirectSupply();
+    setCards(direct);
+    setLoading(false);
   }
 
   return (
@@ -84,10 +218,50 @@ export function PipelineDemo() {
         </button>
       </form>
       {resultText && (
-        <div className="mt-4 rounded-lg bg-slate-50 px-4 py-3 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+        <div
+          data-testid="result-text"
+          className="mt-4 rounded-lg bg-slate-50 px-4 py-3 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+        >
           <strong>Result:</strong> {resultText}
         </div>
       )}
+      {cards !== null &&
+        (cards.length > 0 ? (
+          <ul
+            data-testid="provider-cards"
+            className="mt-4 grid gap-3 sm:grid-cols-2"
+            aria-label="Providers"
+          >
+            {cards.map((card) => (
+              <li
+                key={card.name}
+                data-testid="provider-card"
+                className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-slate-700 dark:bg-slate-900"
+              >
+                <div
+                  data-testid="provider-name"
+                  className="text-sm font-semibold text-slate-800 dark:text-slate-100"
+                >
+                  {card.name}
+                </div>
+                <div
+                  data-testid="provider-availability"
+                  className="mt-1 text-xs text-slate-500 dark:text-slate-400"
+                >
+                  {card.availability}
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p
+            data-testid="empty-state"
+            role="status"
+            className="mt-4 rounded-lg bg-slate-50 px-4 py-3 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+          >
+            {EMPTY_STATE_MESSAGE}
+          </p>
+        ))}
       <div className="mt-2 text-[11px] text-slate-400">
         Your search stays private. Only filtered, structured results are shared.
       </div>
