@@ -243,7 +243,7 @@ EVIDENCE(revert-forbidden-fixture): the shipped scanner `bash scripts/ci/rtc-int
 
 ## Verification
 
-<To be filled by implementer. The security lane's baseline dry-run of every pass bar against the tree at the time of the rescope is in the table below; implementers append their own runs under it, never replace it.>
+Filled during close-out (2026-10-14): signed evidence is captured in the `### Close-out verification` subsection below, and the approval/gate evidence is in `## Audit`. The 2026-10-07 security baseline dry-run is retained as historical discovery and was not overwritten (per this section's original note).
 
 ### Baseline dry-run (security lane, 2026-10-07, before any gate work)
 
