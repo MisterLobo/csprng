@@ -2,12 +2,14 @@ package availability
 
 import (
 	"errors"
+	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/csprng/core/internal/models"
 	"github.com/google/uuid"
 )
 
@@ -276,11 +278,83 @@ type entityKeyError struct{}
 
 func (*entityKeyError) Error() string { return "invalid entity key" }
 
+// ValidateBlock validates a weekly availability block against the
+// landed model rules (ADR-007 §1.3): day domain 0..6 (Monday=0),
+// end_local strictly after start_local, a valid IANA timezone, and a
+// slot duration that exactly divides the block window.
+func ValidateBlock(b Block, slotDurationMinutes int) error {
+	loc, err := time.LoadLocation(b.Timezone)
+	if err != nil || strings.TrimSpace(b.Timezone) == "" {
+		return fmt.Errorf("availability: invalid timezone %q", b.Timezone)
+	}
+	_ = loc
+	if b.DayOfWeek < 0 || b.DayOfWeek > 6 {
+		return fmt.Errorf("availability: invalid day_of_week %d", b.DayOfWeek)
+	}
+	start, err := parseTimeOfDay(b.StartLocal)
+	if err != nil {
+		return fmt.Errorf("availability: invalid start_local %q", b.StartLocal)
+	}
+	end, err := parseTimeOfDay(b.EndLocal)
+	if err != nil {
+		return fmt.Errorf("availability: invalid end_local %q", b.EndLocal)
+	}
+	if !end.After(start) {
+		return fmt.Errorf("availability: end must be after start")
+	}
+	if slotDurationMinutes <= 0 {
+		return fmt.Errorf("availability: slot duration must be positive")
+	}
+	window := int(end.Sub(start).Minutes())
+	if window%slotDurationMinutes != 0 {
+		return fmt.Errorf("availability: slot duration does not divide window")
+	}
+	return nil
+}
+
+// ValidateAvailabilityBlock validates a models.AvailabilityBlock.
+func ValidateAvailabilityBlock(b models.AvailabilityBlock, slotDurationMinutes int) error {
+	return ValidateBlock(Block{
+		DayOfWeek:  int(b.DayOfWeek),
+		StartLocal: b.StartLocal,
+		EndLocal:   b.EndLocal,
+		Timezone:   b.Timezone,
+	}, slotDurationMinutes)
+}
+
 func loadLocation(name string) (*time.Location, error) {
 	if strings.TrimSpace(name) == "" {
 		return time.UTC, nil
 	}
 	return time.LoadLocation(name)
+}
+
+// ErrCrossTenantWrite is returned when a write is attempted against a
+// resource owned by another tenant. The denial is auditable by callers.
+var ErrCrossTenantWrite = errors.New("availability: cross-tenant write denied")
+
+// CheckWriteScope enforces tenant-scoped writes: a mismatch between the
+// caller's tenant and the resource's tenant is a denied, auditable write.
+func CheckWriteScope(callerTenant, resourceTenant string) error {
+	if callerTenant == "" || resourceTenant == "" || callerTenant != resourceTenant {
+		return ErrCrossTenantWrite
+	}
+	return nil
+}
+
+func parseTimeOfDay(value string) (time.Time, error) {
+	value = strings.TrimSpace(value)
+	if len(value) == 5 {
+		value += ":00"
+	}
+	if len(value) != 8 {
+		return time.Time{}, errors.New("invalid time of day")
+	}
+	t, err := time.Parse("15:04:05", value)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return t, nil
 }
 
 func parseCalendarDate(value string, loc *time.Location) (time.Time, error) {

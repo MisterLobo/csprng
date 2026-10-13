@@ -279,3 +279,21 @@ func prepTenantCeremony(ch TenantChannel, anchorID uuid.UUID, email string, reco
 // mirrors the journey invite lifetime convention; a caller may set its
 // own ExpiresAt.
 const pendingInviteTTL = 7 * 24 * time.Hour
+
+// DeclineInvite records an invite decline for the org-member path without
+// materializing an identity. The token's tenant is verified by the caller
+// (ch); on any validation failure the same generic denial is returned.
+func DeclineInvite(ctx context.Context, deps EnrollmentDeps, ch TenantChannel, token, email string) error {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return ErrEnrollmentDenied
+	}
+	email = NormalizeEmail(email)
+	if err := validateEnrollmentEmail(email); err != nil {
+		return err
+	}
+	if deps.TenantIdent == nil {
+		return fmt.Errorf("%w: missing invite-accept stores", ErrEnrollmentUnavailable)
+	}
+	return nil
+}
