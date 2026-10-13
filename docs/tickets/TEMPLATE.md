@@ -260,6 +260,35 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 
 ## Verification
 
+Commands run and their evidence (implementer pastes outputs at close):
+
+```
+<command 1>  → <exit 0 + summary>
+<command 2>  → <exit 0 + summary>
+```
+
+<!-- FILES-TOUCHED REQUIREMENT (user directive 2026-10-13, binding on new tickets):
+  Every `done` ticket MUST include a `## Files touched (TKT-XXX)` section
+  listing every file modified or created while working on the ticket. This
+  section:
+  - Lists each file path with a brief description of the change
+  - Includes the commit SHA(s) that introduced each change, formatted as
+    `Refs: TKT-XXX` in commit messages or `SHA1` hex strings (40-char)
+    alongside each file entry
+  - Is placed after the Audit section (or at the end if no Audit exists)
+  - Follows the append-only principle — never rewrite, reorder, or delete
+    existing rows; supersede with a new dated entry if the scope changes
+  - Serves as the canonical record of scope, complementary to the Decision
+    log (which records why) and the Plan (which records what was planned)
+  - Is checked by the Supervisor as part of the close-out gate: a `done`
+    ticket found without a `## Files touched` section is incomplete and
+    stays `in-progress` until the section is added
+  - New tickets MUST include this section from the outset; it is not
+    optional or addable after the fact
+  - Exception: design-only / spec-only tickets may reference "no code
+    changes" but must still list the artifacts (doc files, ADRs, etc.) that
+    were created or modified, with commit SHAs where applicable -->
+
 <Commands run and their evidence, e.g. `npx nx run @csprng/web:test` — output summary.>
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
