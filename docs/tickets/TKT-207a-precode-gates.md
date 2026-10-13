@@ -265,6 +265,13 @@ Method: every `- [ ]` AC's first `Pass bar:` command was extracted from this fil
 
 Other probes while cutting: `curl` of coturn `README.turnserver` and `src/server/ns_turn_server.c` (`master`) and RFC 5766 for the 486 / HMAC-SHA1 findings (decision-log row 10; branch `master`, not the 4.18.0-r0 tag — `verify` against the tag at proof time); `kubectl cluster-info` and `kubectl get nodes` (cluster probe only, no pod deploy or port-forward — noted in the session section because hard rule 5 reserves kubectl for the user's explicit instruction).
 
+### Close-out verification (backend-lead / Supervisor, 2026-10-14)
+
+- `rg -c '^- \[ \]' docs/tickets/TKT-207a-precode-gates.md` → `0` (all AC1–AC82 checked after the six approval rows were recorded).
+- `node scripts/gate-doc-integrity.mjs --quiet` → `REGRESSION=0`, `HISTORICAL-DISCLOSED=243`, `PLACEHOLDER=1`, `VERDICT: PASS` (`exit 0`). Same-gate after status/Audit/index edits re-run green before commit `8d7f158f`.
+- Approval rows confirmed byte-identical to their pass-bar grammars (AC23 / AC55 / AC27 / AC80 / AC81 / AC82). Close commit: `8d7f158f docs(tickets): close TKT-207a — all ACs green, approvals recorded, status done`.
+- Implementation artifacts and prior proof runs cited authoritative parts are recorded in the decision-log entries and `## Audit`; no live k8s or coturn commands were re-run in this close-out pass beyond the documented authorized-venue evidence (`csprng-turn-proof`, image `bbefd3e1…`) already used for AC73–AC79.
+
 ### G-COTURN-IMAGE re-verification run (backend-testing lane, 2026-10-09)
 
 Method (deliberately different from the 2026-10-07 author's `auth.docker.io/token` + `registry-1.docker.io/v2/.../manifests/...` + `docker-content-digest` header flow): the Docker Hub **repository API**, unauthenticated — `curl -sS 'https://hub.docker.com/v2/repositories/coturn/coturn/tags/4.18.0-r0'` → HTTP 200; the tag object's `digest` field is the manifest-list digest. The response body was saved to a scratch file and re-parsed with `python3 -m json.tool` / `sha256sum` (scratch only, never committed), so the value below comes from a persisted artifact, not from terminal output.
