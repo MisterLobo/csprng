@@ -1105,7 +1105,10 @@ func censusDedicatedChainVenue(ctx context.Context, db *bun.DB) error {
 }
 
 // censusCatalogSQL enumerates every ordinary table in the target database
-// outside PostgreSQL's own schemas. It is deliberately catalog-driven
+// outside PostgreSQL's own schemas and extension-owned schemas (ag_catalog:
+// AGE's catalog tables are extension objects, not user rows — enumerating
+// them trips permission checks for the NOSUPERUSER census role and mistakes
+// extension internals for tenant data). It is deliberately catalog-driven
 // rather than a hand-written table list: a list would have to be
 // re-derived every time a migration is added, and a list that fell behind
 // would be a guard that silently stopped protecting anything.
@@ -1113,7 +1116,7 @@ const censusCatalogSQL = `SELECT n.nspname, c.relname
 FROM pg_class c
 JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE c.relkind IN ('r', 'p')
-  AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+  AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast', 'ag_catalog')
   AND n.nspname NOT LIKE 'pg_toast%'
   AND n.nspname NOT LIKE 'pg_temp_%'
 ORDER BY n.nspname, c.relname`
