@@ -2,7 +2,6 @@
 
 import { useState } from 'react';
 import { submitEvidence } from '@/lib/provider-journey/api';
-import { MOBILE_EDITOR_VIEWPORT_WIDTH } from '@/app/provider/availability/mobile-editor';
 
 export default function SelfJoinPage() {
   const [loading, setLoading] = useState(false);
@@ -27,9 +26,9 @@ export default function SelfJoinPage() {
   };
 
   return (
-    <section>
-      <h2>Self‑join intake</h2>
-      <p>
+    <section className="space-y-4 max-w-md mx-auto p-4">
+      <h2 className="text-xl font-semibold">Self‑join intake</h2>
+      <p className="text-sm text-muted-foreground">
         No invite token is required. Provide the evidence requested by the
         platform (license, certification body, expiry date). After submission
         you will be routed to the provider profile page.
@@ -57,28 +56,52 @@ export default function SelfJoinPage() {
             expiryDate: expDate,
           });
         }}
+        className="space-y-4"
       >
-        <label>
-          License number
-          <br />
-          <input type="text" name="license" required />
-        </label>
-        <label>
-          Certification body
-          <br />
-          <input type="text" name="cert-body" required />
-        </label>
-        <label>
-          Expiry date (YYYY‑MM‑DD)
-          <br />
-          <input type="date" name="exp-date" required />
-        </label>
-        <button type="submit" disabled={loading}>
-          Submit
-        </button>
+        <div className="space-y-2">
+          <label className="block text-sm font-medium">
+            License number
+            <input
+              type="text"
+              name="license"
+              required
+              className="mt-1 block w-full rounded border px-3 py-2"
+            />
+          </label>
+          <label className="block text-sm font-medium">
+            Certification body
+            <input
+              type="text"
+              name="cert-body"
+              required
+              className="mt-1 block w-full rounded border px-3 py-2"
+            />
+          </label>
+          <label className="block text-sm font-medium">
+            Expiry date (YYYY‑MM‑DD)
+            <input
+              type="date"
+              name="exp-date"
+              required
+              className="mt-1 block w-full rounded border px-3 py-2"
+            />
+          </label>
+        </div>
+
+        <div>
+          <button
+            type="submit"
+            disabled={loading}
+            className="rounded border px-4 py-2 hover:bg-primary/10 focus-visible:outline focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            Submit
+          </button>
+        </div>
       </form>
 
-      {errors.length > 0 && <p style={{ color: 'red' }}>{errors.join(', ')}</p>}
+      {errors.length > 0 && (
+        <p className="text-sm text-red-600">{errors.join(', ')}</p>
+      )}
     </section>
   );
 }
