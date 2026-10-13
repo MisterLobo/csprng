@@ -105,7 +105,8 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-048](TKT-048-subdomain-provisioning-cli.md)         | CLI subdomain provisioning                                                     | feature  | backend, devops                  | done        | — |
 | [TKT-049](TKT-049-tenant-journey-impl.md)                | Tenant journey implementation — wizard + provisioning wiring                   | feature  | frontend, backend                | done        | — |
 | [TKT-049b](TKT-049b-tenant-journey-audit.md)             | Tenant journey — wire AuditLogger                                              | patch    | backend, security                | done        | — |
-| [TKT-050](TKT-050-provider-journey-impl.md)              | Provider journey implementation — invite accept + profile + availability       | feature  | frontend, backend                | open        | — |
+| [TKT-050](TKT-050-provider-journey-impl.md)              | Provider journey implementation — invite accept + profile + availability       | feature  | frontend, backend                | done        | — |
+| [TKT-050a](TKT-050a-solo-provider-self-join-intake.md) | Solo-provider self-join intake (child of TKT-050)                              | feature  | frontend, backend, authz         | draft       | P3 |
 | [TKT-051](TKT-051-client-journey-impl.md)                | Client journey implementation — signup + discovery + first booking             | feature  | frontend, backend                | draft       | — |
 | [TKT-051a](TKT-051a-backend-apis.md)                 | Client journey — backend APIs (discovery + slots + booking)                | feature  | backend                          | draft       | P3 |
 | [TKT-051b](TKT-051b-c-pages.md)                      | Client journey — C1–C4 pages (signup + discovery + booking)                | feature  | frontend, backend                | draft       | P3 |
@@ -318,8 +319,8 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-207](TKT-207-live-session-connect.md)               | Live session connect — mediasoup SFU + socket.io signaling + coturn + E2EE     | feature  | backend, devops, security        | draft       | P3 |
 | [TKT-207a](TKT-207a-precode-gates.md)                    | ADR-022 pre-code gates — license rows, interim enforcement, auth provenance     | feature  | backend, devops, security        | done  | P3       |
 | [TKT-207b](TKT-207b-signal-sfu-core.md)                  | Signal runtime — SFU core (mediasoup Worker/Router/Transport, room→router map) | feature  | backend, architecture            | open        | P3 |
-| [TKT-207c](TKT-207c-signal-socketio.md)                  | Signal runtime — socket.io signaling (socketioxide, ticket auth, offer/answer) | feature  | backend, security                | draft       | P3 |
-| [TKT-207d](TKT-207d-signal-rtc-grpc-turn.md)             | Signal runtime — Rtc gRPC service + TURN integration (CreateRoom/DestroyRoom)  | feature  | backend, security                | draft       | P3 |
+| [TKT-207c](TKT-207c-signal-socketio.md)                  | Signal runtime — socket.io signaling + room lifecycle + TURN minting (socketioxide, ticket auth, offer/answer) | feature  | backend, security                | draft       | P3 |
+| [TKT-207d](TKT-207d-signal-rtc-grpc-turn.md)             | Signal runtime — Rtc gRPC service + TURN integration (CLOSED: Rtc gRPC removed from MVP, ADR-022a)  | feature  | backend, security                | closed      | P3 |
 | [TKT-207e](TKT-207e-web-client.md)                       | Web client — socket.io-client, mediasoup-client, Insertable Streams E2EE       | feature  | frontend, security               | draft       | P3 |
 | [TKT-207f](TKT-207f-temporal-infrastructure.md)          | Temporal + Infrastructure — Rtc gRPC client, k8s, coturn, ingress affinity     | feature  | backend, devops                  | draft       | P3 |
 | [TKT-207g](TKT-207g-integration-loop-close.md)           | Integration — end-to-end signaling, multi-pod adapter, loop close             | feature  | backend, devops, security        | draft       | P3 |
