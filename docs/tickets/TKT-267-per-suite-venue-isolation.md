@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P4
 - **Tags:** database, backend, devops
-- **Status:** draft
+- **Status:** open
   (`qa` = in QA/testing before close per the source-change gate; `closed` = canceled, superseded by another ticket, or merged — always record why)
 - **Responsible agent:** database-qa
 - **Agents (lifecycle):** project-manager (author/cutter); database-qa (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); supervisor (closer)
@@ -64,6 +64,9 @@ The responsible agent must record every material decision here WITH its reasonin
 | 2026-10-13 | Fixed per-package DB names with a documented serial-per-package caveat | Fixed names keep DSN derivation mechanical (a pure function of package name, greppable in every AC bar); concurrent same-package runs collide by construction, so the ticket documents serial-per-package rather than building name-minting machinery no suite asked for | Random/UUID-suffixed DB names per run (rejected: ungreppable, accumulates stale DBs, and solves a parallelism pattern no suite runs today) |
 | 2026-10-13 | Fix AC4 bar to section-scoped decidable count per pre-flight round 1 | Whole-file grep n counts lines so one line holding all four suite names yields one hit and the inside Verification scope was unenforced by the command | Whole-file grep count retained (rejected: unsatisfiable as written and unscoped to the Verification section) |
 | 2026-10-13 | Fix AC4 bar to count close-time handoff acceptance markers per pre-flight round 2 | Old section-scoped suite-name count passed on draft text because the pending Verification sentence already names all four suites so the bar was non-discriminating and close-time markers that cannot exist yet restore fail-now | Suite-name count retained (rejected: passes pre-implementation so it cannot gate close) |
+| 2026-10-13 | Provision pick: narrow `GRANT CREATEDB TO csprngtest_app` in ext-init.sql, riding the same initdb moment as the extension installs | CREATEDB is a role attribute (pg_authid.rolcreatedb), cluster-wide and database-independent — it is not SUPERUSER and does not touch rolsuper or rolbypassrls, so the NOSUPERUSER NOBYPASSRLS posture the RLS evidence depends on is untouched (AC5 re-asserts f,f). Database-granular drop-at-start requires CREATE DATABASE, which requires CREATEDB or superuser; superuser is untouchable. The grant rides the bootstrap-superuser context of ext-init.sql — the sole superuser moment this venue uses — same file, same initdb moment as the template1 seeding | Init-pre-created per-package DBs owned by the test role via ALTER DATABASE ... OWNER (rejected: the suite harness needs drop-at-start per run, which needs CREATE DATABASE — the owner cannot drop and recreate its own database without CREATEDB, so pre-creation alone does not remove the grant need); broader GRANTs (rejected: anything beyond CREATEDB widens the attack surface on a shared pod with no compensating need) |
+| 2026-10-13 | Implement per-suite isolation build: testvenue helper package, template1 seeding, db RLS pilot | The helper derives a fixed per-package DSN (DSNForPackage) and drops/recreates from template1 at start (MustDropAndRecreate); template1 carries vector+age plus the ag_catalog USAGE grant so per-package DBs inherit the full venue posture; the db RLS pilot wires its opener to the helper with assertions unchanged. The ag_catalog grant MUST run on template1 (not just csprngtest): schema ACLs are per-database (pg_namespace.nspacl) and CREATE DATABASE ... TEMPLATE copies them, and TKT-251 established the grant is required (PUBLIC holds no USAGE on ag_catalog after the AGE install) — the hypothesis that the grant is moot on template1 holds for the CREATEDB role attribute but not for object ACLs | Skip the template1 ag_catalog grant (rejected: follow-up AGE suites cannot resolve ag_catalog objects on their per-package DBs); per-suite extension installs (rejected: duplicates the template1 inheritance the ticket exists to provide) |
+| 2026-10-13 | Promote draft→open and implement after pre-flight ACCEPT (3 passes, Lane A ACCEPT, Lane B CONFIRMED) | Pre-flight loop cleared per the standing draft-ticket gate: both read-only lanes return ACCEPT, so the AC1-AC5 bars are fixed and the slice (testvenue package, ext-init.sql, db pilot, ticket) is reviewable as specified | Hold in draft past a cleared loop (rejected: the loop is the promotion gate; clearing it is the promotion condition) |
 
 ## Acceptance criteria
 
@@ -80,7 +83,17 @@ The responsible agent must record every material decision here WITH its reasonin
 
 ## Verification
 
-Pending (draft — no implementer runs yet). At close this section carries: the per-AC command outputs, the DB-provision pick evidence, and the handoff list naming the `internal/booking`, `internal/s5split`, `internal/s5campaign`, and `internal/graph` adoption follow-ups (listed, never implemented here). Close bar = helper (AC1) + template1 (AC2) + pilot green (AC3); other suites adopt via the follow-ups.
+Implementer runs (2026-10-13, database-qa):
+
+- **AC1 (helper funcs) — DONE:** `grep -n 'func DSNForPackage\|func MustDropAndRecreate' apps/core/internal/testvenue/venue.go` → 2 hits (lines 88, 120), exit 0.
+- **AC2 file-half (template1 in init file) — DONE:** `grep -n 'template1' infrastructure/kustomize/infra/pgtest/ext-init.sql` → 5 hits (lines 1, 54, 55, 56, 65), exit 0. Live-half (psql against template1) — DEFERRED to the coordinated-recycle follow-up: the template1 change activates only on empty-PGDATA initdb, and no recycle runs inline per the stop line.
+- **AC3 file-half (pilot wiring) — DONE:** `grep -n 'DSNForPackage\|testvenue\.' apps/core/internal/db/rls_integration_test.go` → 1 hit (line 263), exit 0. Live-half (`go test ./internal/db/`) — DEFERRED: needs the 15432 venue plus the CREATEDB grant riding the coordinated recycle; the suite fails loudly until then by design.
+- **AC4 file-half (handoff markers) — DEFERRED to close:** section-scoped grep → 0 markers, exit 1 — correct pre-close (closer owns the markers; 4 markers owed at close).
+- **AC5 (no privilege change) — DEFERRED to post-recycle assert:** the CREATEDB grant rides initdb; AC5 re-asserts `f,f` on the unchanged flags.
+
+Static gates: `go vet ./internal/testvenue/` exit 0; `go vet ./internal/db/` exit 0; `gofmt -l` on touched Go files prints nothing; `go test ./internal/testvenue/` exit 0 — 6 hermetic tests pass, the one live venue test skips loudly unless `CSPRNG_TESTVENUE_LIVE=1` is armed with the 15432 venue.
+
+At close this section carries: the per-AC command outputs, the DB-provision pick evidence, and the handoff list naming the `internal/booking`, `internal/s5split`, `internal/s5campaign`, and `internal/graph` adoption follow-ups (listed, never implemented here). Close bar = helper (AC1) + template1 (AC2) + pilot green (AC3); other suites adopt via the follow-ups.
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
