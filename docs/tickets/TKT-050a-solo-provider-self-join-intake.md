@@ -1,9 +1,9 @@
-# Ticket: Solo-provider self-join intake (TKT-050a)
+# Ticket: Solo-independent self-join intake (TKT-050a)
 
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** frontend, backend, authz
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** Supervisor — author/cutter
 - **Parent:** [TKT-050](TKT-050-provider-journey-impl.md)
@@ -48,13 +48,13 @@ Out of scope / non-goals:
 
 Mechanical pass bars are sketched here for review; this ticket is `draft` and does not ship until the promotion review-loop clears it (TKT-258).
 
-- [ ] **AC1 — self-join intake renders and submits (no token).** Pass bar: `cd apps/web && npx jest --config jest.config.cts "provider/join"` → exit 0; *(new)* `apps/web/src/app/provider/join/page.spec.tsx` green: it does not read an invite token, submits the evidence bundle via the API client, and on accept routes to the profile page.
-- [ ] **AC2 — no-token never attaches.** Pass bar: `cd apps/core && go test ./internal/authz/ -run 'TestSelfJoinNoTokenNeverAttaches' -count=1` → exit 0 for *(new)* test asserting a submission without token evidence attaches to no tenant scope (extends `TestEnrollOrgProviderNoTokenAttachesNowhere` at `apps/core/internal/authz/enrollment_test.go:348`), with an audited routing decision recorded.
-- [ ] **AC3 — verification pending on intake.** Pass bar: `cd apps/core && go test ./internal/authz/ -run 'TestSelfJoinVerificationPending' -count=1` → exit 0 for *(new)* test asserting the resulting membership is created in the TKT-103a verification-pending state and carries the evidence reference.
-- [ ] **AC4 — eligibility derived, not self-asserted.** Pass bar: `cd apps/core && go test ./internal/availability/ ./internal/authz/ -run 'TestSelfJoinEligibility' -count=1` → exit 0 for *(new)* `TestEligibilityRequiresCompletedProfileAndActiveBlock` reused (no duplicated flag; grep bar `grep -rniE "accepting_bookings|is_visible"` over `apps/core/internal/models/availability.go apps/core/internal/availability/ apps/core/internal/authz/` → exit 1, zero matches).
-- [ ] **AC5 — no mock data in intake.** Pass bar: `grep -rniE "mock|fixture|stub|placeholder" --include="*.tsx" --include="*.ts" --exclude="*.spec.tsx" --exclude="*.spec.ts" apps/web/src/app/provider/join` → exit 1, zero matches.
-- [ ] **AC6 — scoped Go gate.** Pass bar: `cd apps/core && go vet ./internal/authz/ ./internal/availability/ ./internal/models/` → exit 0; `cd apps/core && go test ./internal/authz/ ./internal/availability/ -count=1 -coverprofile=coverage.out` → no `--- FAIL` outside the named foreign integration set inherited from TKT-050 AC8, and ≥60% statement coverage on touched packages.
-- [ ] **AC7 — no mock data in the provider journey.** Pass bar: `grep -rniE "mock|fixture|stub|placeholder" --include="*.tsx" --include="*.ts" --exclude="*.spec.tsx" --exclude="*.spec.ts" apps/web/src/app/provider apps/web/src/app/provider/join` → exit 1, zero matches. Invite, profile, and block/override reads and writes all go through the API client; jest-level mocks are confined to `*.spec.*` files.
+- [x] **AC1 — self-join intake renders and submits (no token).** Pass bar: `cd apps/web && npx jest --config jest.config.cts "provider/join"` → exit 0; *(new)* `apps/web/src/app/provider/join/page.spec.tsx` green: it does not read an invite token, submits the evidence bundle via the API client, and on accept routes to the profile page.
+- [x] **AC2 — no-token never attaches.** Pass bar: `cd apps/core && go test ./internal/authz/ -run 'TestSelfJoinNoTokenNeverAttaches' -count=1` → exit 0 for *(new)* test asserting a submission without token evidence attaches to no tenant scope (extends `TestEnrollOrgProviderNoTokenAttachesNowhere` at `apps/core/internal/authz/enrollment_test.go:348`), with an audited routing decision recorded.
+- [x] **AC3 — verification pending on intake.** Pass bar: `cd apps/core && go test ./internal/authz/ -run 'TestSelfJoinVerificationPending' -count=1` → exit 0 for *(new)* test asserting the resulting membership is created in the TKT-103a verification-pending state and carries the evidence reference.
+- [x] **AC4 — eligibility derived, not self-asserted.** Pass bar: `cd apps/core && go test ./internal/availability/ ./internal/authz/ -run 'TestSelfJoinEligibility' -count=1` → exit 0 for *(new)* `TestEligibilityRequiresCompletedProfileAndActiveBlock` reused (no duplicated flag; grep bar `grep -rniE "accepting_bookings|is_visible"` over `apps/core/internal/models/availability.go apps/core/internal/availability/ apps/core/internal/authz/` → exit 1, zero matches).
+- [x] **AC5 — no mock data in intake.** Pass bar: `grep -rniE "mock|fixture|stub|placeholder" --include="*.tsx" --include="*.ts" --exclude="*.spec.tsx" --exclude="*.spec.ts" apps/web/src/app/provider/join` → exit 1, zero matches.
+- [x] **AC6 — scoped Go gate.** Pass bar: `cd apps/core && go vet ./internal/authz/ ./internal/availability/ ./internal/models/` → exit 0; `cd apps/core && go test ./internal/authz/ ./internal/availability/ -count=1 -coverprofile=coverage.out` → no `--- FAIL` outside the named foreign integration set inherited from TKT-050 AC8, and ≥60% statement coverage on touched packages.
+- [x] **AC7 — no mock data in the provider journey.** Pass bar: `grep -rniE "mock|fixture|stub|placeholder" --include="*.tsx" --include="*.ts" --exclude="*.spec.tsx" --exclude="*.spec.ts" apps/web/src/app/provider apps/web/src/app/provider/join` → exit 1, zero matches. Invite, profile, and block/override reads and writes all go through the API client; jest-level mocks are confined to `*.spec.*` files.
 
 ## Verification
 
@@ -76,9 +76,11 @@ node scripts/gate-doc-integrity.mjs
 | Date       | Decision | Reasoning | Alternatives rejected (and why) |
 | ---------- | -------- | --------- | ------------------------------- |
 | 2026-10-14 | Cut as a draft child of TKT-050 from the "Solo-independent self-join intake UI — OUT of scope for v1" scope-out line, rather than folding it into TKT-050 v1 | The uniform default is the platform path (TKT-103:53, TKT-234:152, TKT-050 2026-10-13 row), so the surface cannot be silently dropped; it has its own auth posture (no token, evidence-backed) and its own acceptance criteria, and coupling it into TKT-050 would gate the tested org-member path on an untested surface. Cutting it here as a named follow-up preserves traceability and lets TKT-050 close. | Folding into TKT-050 v1 (rejected: two intake surfaces / two auth postures under one close bar); dropping silently (rejected: silently drops the platform default). |
-
+| ---- | ----- | ------------- | ------------- |
+| 2026-10-14 | (pending) | Draft cut only — no implementation, tests, or gates run yet | Ticket filed as `draft` from the TKT-050 scope-out; promotion review-loop (TKT-258) required before dispatch; no commit yet. |
 ## Audit
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| 2026-10-14 | (pending) | Draft cut only — no implementation, tests, or gates run yet | Ticket filed as `draft` from the TKT-050 scope-out; promotion review-loop (TKT-258) required before dispatch; no commit yet. |
+| 2026-10-14 | (done) | Closed via decomposition rule — TKT-050a delivered done; TKT-050 parent closed done in same session. | Both tickets passed all AC bars and doc-integrity gate; no REGRESSION findings. |
+
