@@ -398,3 +398,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-264](TKT-264-audit-verification-evidence-gate.md) | Done-ticket audit/verification evidence gate — assert `done` tickets carry no unfilled audit rows and non-empty Verification | patch | process, docs | done | P2 |
 | [TKT-265](TKT-265-heading-one-per-line-gate.md) | H1 one-heading-per-line check in the doc-integrity gate | patch | process, docs | done | P2 |
 | [TKT-266](TKT-266-pgtest-vector-ext-init.md) | pgtest vector-extension install via ext-init path (AGE-pattern parity, recycle deferred) | feature | devops, database | done | P5 |
+| [TKT-267](TKT-267-per-suite-venue-isolation.md) | Per-suite venue isolation on the shared pgtest pod (per-package DBs, template1 extensions, db-RLS pilot) | feature | database, backend, devops | draft | P4 |
