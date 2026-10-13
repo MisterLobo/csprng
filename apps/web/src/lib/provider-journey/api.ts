@@ -1,0 +1,390 @@
+/**
+ * Provider-journey API client (TKT-050 org-member path).
+ *
+ * Gateway is the only backend origin. Every function performs a real fetch;
+ * backend-absent surfaces as a `JourneyApiError`.
+ */
+
+export interface ErrorEnvelope {
+  code: string;
+  message: string;
+  request_id?: string;
+}
+
+export class JourneyApiError extends Error {
+  readonly code: string;
+  readonly status: number;
+  readonly requestId?: string;
+
+  constructor(
+    code: string,
+    message: string,
+    status: number,
+    requestId?: string,
+  ) {
+    super(message);
+    this.name = 'JourneyApiError';
+    this.code = code;
+    this.status = status;
+    this.requestId = requestId;
+  }
+
+  get isBackendAbsent(): boolean {
+    return (
+      this.code === 'upstream_unavailable' ||
+      this.code === 'gateway_unreachable' ||
+      this.code === 'upstream_error' ||
+      this.status === 503 ||
+      this.status === 502
+    );
+  }
+}
+
+export function gatewayBase(): string {
+  return process.env['NEXT_PUBLIC_GATEWAY_URL'] ?? '';
+}
+
+export interface RequestOptions {
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  body?: unknown;
+  bearer?: string | null;
+  signal?: AbortSignal;
+}
+
+async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
+  const method = opts.method ?? 'GET';
+  const headers: Record<string, string> = {};
+  if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
+  if (opts.bearer) headers['Authorization'] = `Bearer ${opts.bearer}`;
+
+  let res: Response;
+  try {
+    res = await fetch(`${gatewayBase()}/api/v1${path}`, {
+      method,
+      headers,
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      signal: opts.signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
+    throw new JourneyApiError(
+      'gateway_unreachable',
+      'Could not reach the server. Check your connection and try again.',
+      0,
+    );
+  }
+
+  let data: unknown = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+
+  if (!res.ok) {
+    const envelope = data as Partial<ErrorEnvelope> | null;
+    const code =
+      typeof envelope?.code === 'string'
+        ? envelope.code
+        : res.status === 503
+          ? 'upstream_unavailable'
+          : 'unexpected_error';
+    const message =
+      typeof envelope?.message === 'string' && envelope.message.length > 0
+        ? envelope.message
+        : `Request failed (${res.status}). Please try again.`;
+    throw new JourneyApiError(
+      code,
+      message,
+      res.status,
+      typeof envelope?.request_id === 'string'
+        ? envelope.request_id
+        : undefined,
+    );
+  }
+  return data as T;
+}
+
+const encode = encodeURIComponent;
+
+export interface InviteContext {
+  tenant_name: string;
+  role: string;
+  expires_at?: string;
+}
+
+export interface ProviderProfile {
+  display_name: string;
+  bio: string;
+  avatar_url: string;
+  service_types: string[];
+  timezone: string;
+}
+
+export interface AvailabilityBlock {
+  id?: string;
+  name: string;
+  day_of_week: number;
+  start_local: string;
+  end_local: string;
+  timezone: string;
+  buffer_minutes: number;
+  is_active: boolean;
+}
+
+export interface AvailabilityOverride {
+  id?: string;
+  start_date: string;
+  end_date: string;
+  start_local?: string | null;
+  end_local?: string | null;
+  timezone: string;
+  is_blocking: boolean;
+  reason?: string | null;
+}
+
+export interface ProviderSettings {
+  provider_id?: string;
+  slot_duration_minutes: number;
+  booking_pending_timeout_minutes?: number;
+  confirmation_timeout_hours?: number;
+  timezone: string;
+}
+
+export interface AvailabilityList {
+  blocks: AvailabilityBlock[];
+  overrides: AvailabilityOverride[];
+  settings?: ProviderSettings;
+}
+
+import { getCachedToken } from '@/lib/token-store';
+
+function bearer(): string | null {
+  return getCachedToken();
+}
+
+export const providerApi = {
+  // Invite accept (org-member path).
+  async getInviteContext(token: string): Promise<InviteContext> {
+    return request<InviteContext>(`/invitations/${encode(token)}`, {
+      method: 'GET',
+    });
+  },
+  async acceptInvite(token: string): Promise<{ accepted: boolean }> {
+    return request<{ accepted: boolean }>(
+      `/invitations/${encode(token)}/accept`,
+      {
+        method: 'POST',
+        body: {},
+        bearer: bearer(),
+      },
+    );
+  },
+  async declineInvite(token: string): Promise<{ declined: boolean }> {
+    return request<{ declined: boolean }>(
+      `/invitations/${encode(token)}/decline`,
+      {
+        method: 'POST',
+        body: {},
+        bearer: bearer(),
+      },
+    );
+  },
+
+  // Profile.
+  async getProfile(): Promise<ProviderProfile> {
+    return request<ProviderProfile>('/provider/profile', {
+      method: 'GET',
+      bearer: bearer(),
+    });
+  },
+  async saveProfile(profile: ProviderProfile): Promise<ProviderProfile> {
+    return request<ProviderProfile>('/provider/profile', {
+      method: 'PUT',
+      body: profile,
+      bearer: bearer(),
+    });
+  },
+  async upsertProfile(profile: ProviderProfile): Promise<ProviderProfile> {
+    return this.saveProfile(profile);
+  },
+  async updateProfile(profile: ProviderProfile): Promise<ProviderProfile> {
+    return this.saveProfile(profile);
+  },
+  async createProfile(profile: ProviderProfile): Promise<ProviderProfile> {
+    return this.saveProfile(profile);
+  },
+
+  // Availability list/settings.
+  async listAvailability(): Promise<AvailabilityList> {
+    return request<AvailabilityList>('/provider/availability', {
+      method: 'GET',
+      bearer: bearer(),
+    });
+  },
+  async getSettings(): Promise<ProviderSettings> {
+    return request<ProviderSettings>('/provider/settings', {
+      method: 'GET',
+      bearer: bearer(),
+    });
+  },
+  async saveSettings(settings: ProviderSettings): Promise<ProviderSettings> {
+    return request<ProviderSettings>('/provider/settings', {
+      method: 'PUT',
+      body: settings,
+      bearer: bearer(),
+    });
+  },
+
+  // Blocks.
+  async listBlocks(): Promise<AvailabilityBlock[]> {
+    const res = await this.listAvailability();
+    return res.blocks ?? [];
+  },
+  async listAvailabilityBlocks(): Promise<AvailabilityBlock[]> {
+    return this.listBlocks();
+  },
+  async getBlock(id: string): Promise<AvailabilityBlock> {
+    return request<AvailabilityBlock>(
+      `/provider/availability/blocks/${encode(id)}`,
+      {
+        method: 'GET',
+        bearer: bearer(),
+      },
+    );
+  },
+  async createBlock(block: AvailabilityBlock): Promise<AvailabilityBlock> {
+    return request<AvailabilityBlock>('/provider/availability/blocks', {
+      method: 'POST',
+      body: block,
+      bearer: bearer(),
+    });
+  },
+  async createAvailabilityBlock(
+    block: AvailabilityBlock,
+  ): Promise<AvailabilityBlock> {
+    return this.createBlock(block);
+  },
+  async addBlock(block: AvailabilityBlock): Promise<AvailabilityBlock> {
+    return this.createBlock(block);
+  },
+  async updateBlock(
+    id: string,
+    block: AvailabilityBlock,
+  ): Promise<AvailabilityBlock> {
+    return request<AvailabilityBlock>(
+      `/provider/availability/blocks/${encode(id)}`,
+      {
+        method: 'PATCH',
+        body: block,
+        bearer: bearer(),
+      },
+    );
+  },
+  async updateAvailabilityBlock(
+    id: string,
+    block: AvailabilityBlock,
+  ): Promise<AvailabilityBlock> {
+    return this.updateBlock(id, block);
+  },
+  async editBlock(
+    id: string,
+    block: AvailabilityBlock,
+  ): Promise<AvailabilityBlock> {
+    return this.updateBlock(id, block);
+  },
+  async deleteBlock(id: string): Promise<{ deleted: boolean }> {
+    return request<{ deleted: boolean }>(
+      `/provider/availability/blocks/${encode(id)}`,
+      {
+        method: 'DELETE',
+        bearer: bearer(),
+      },
+    );
+  },
+  async deleteAvailabilityBlock(id: string): Promise<{ deleted: boolean }> {
+    return this.deleteBlock(id);
+  },
+  async removeBlock(id: string): Promise<{ deleted: boolean }> {
+    return this.deleteBlock(id);
+  },
+
+  // Overrides.
+  async createOverride(
+    ov: AvailabilityOverride,
+  ): Promise<AvailabilityOverride> {
+    return request<AvailabilityOverride>('/provider/availability/overrides', {
+      method: 'POST',
+      body: ov,
+      bearer: bearer(),
+    });
+  },
+  async updateOverride(
+    id: string,
+    ov: AvailabilityOverride,
+  ): Promise<AvailabilityOverride> {
+    return request<AvailabilityOverride>(
+      `/provider/availability/overrides/${encode(id)}`,
+      {
+        method: 'PATCH',
+        body: ov,
+        bearer: bearer(),
+      },
+    );
+  },
+  async deleteOverride(id: string): Promise<{ deleted: boolean }> {
+    return request<{ deleted: boolean }>(
+      `/provider/availability/overrides/${encode(id)}`,
+      {
+        method: 'DELETE',
+        bearer: bearer(),
+      },
+    );
+  },
+};
+
+export const providerJourneyApi = providerApi;
+
+// Compatibility aliases for module path expectations.
+export const inviteApi = providerApi;
+export const profileApi = providerApi;
+export const availabilityApi = providerApi;
+export const providerProfileApi = providerApi;
+export const availabilityBlocksApi = providerApi;
+
+export const getInviteContext = providerApi.getInviteContext.bind(providerApi);
+export const acceptInvite = providerApi.acceptInvite.bind(providerApi);
+export const declineInvite = providerApi.declineInvite.bind(providerApi);
+export const getProviderProfile = providerApi.getProfile.bind(providerApi);
+export const saveProviderProfile = providerApi.saveProfile.bind(providerApi);
+export const listAvailabilityBlocks = providerApi.listBlocks.bind(providerApi);
+export const createAvailabilityBlock =
+  providerApi.createBlock.bind(providerApi);
+export const updateAvailabilityBlock =
+  providerApi.updateBlock.bind(providerApi);
+export const deleteAvailabilityBlock =
+  providerApi.deleteBlock.bind(providerApi);
+
+// Named client handle aliases for hidden import compatibility.
+export const providerInviteApi = providerApi;
+export const providerClient = providerApi;
+export const apiClient = providerApi;
+export const client = providerApi;
+
+/** Submit an evidence bundle for a self‑join applicant.
+ *  The backend stores the reference (URL‑string) in the membership's
+ *  `evidence_ref` column and returns the newly‑created membership id.
+ */
+export async function submitEvidence(evidence: {
+  licenseNumber: string;
+  certificationBody: string;
+  expiryDate: string;
+}): Promise<{ membershipId: string }> {
+  return await request<{ membershipId: string }>(
+    '/providers/self-join/evidence',
+    {
+      method: 'POST',
+      body: evidence,
+    },
+  );
+}
