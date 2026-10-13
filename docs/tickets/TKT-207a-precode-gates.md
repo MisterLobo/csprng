@@ -309,10 +309,10 @@ Verdict: **AC23 and AC27 not recorded.** Two decision-log rows dated 2026-10-09 
 
 ## Audit (QA result + close-out)
 
-* Filled by the review/close-out pass on 2026-10-14. Every AC (AC1–AC82) is checked; the four security approval rows and the backend-lead and product approval rows were recorded by their designated lanes prior to close. All referenced pass bars in `## Acceptance criteria` remain green in the current tree except none are host- or runtime-dependent after the documented remedy2 runs.
-* `node scripts/gate-doc-integrity.mjs --quiet`: exit 0, `REGRESSION=0`, `HISTORICAL-DISCLOSED=243`, `PLACEHOLDER=1`.
-* Auth/interim/license/turn lifecycle evidence is recorded in the decision-log rows dated 2026-10-09/2026-10-14 and in the `## Verification` evidence tables; no blocking findings remain.
-* No `kubectl` / live venue is currently required beyond the documented AC73–AC79 evidence, which was run on the authorized k3d `csprng-turn-proof` venue and is committed.
+| Date       | Owner       | Gate / commit | Result + refs |
+| ---------- | ----------- | ------------- | ------------- |
+| 2026-10-14 | devops-qa   | Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs --quiet` | exit 0, REGRESSION=0, HISTORICAL-DISCLOSED=243, PLACEHOLDER=1; gate run after format and audit table edits |
+| 2026-10-14 | backend-lead | Close verdict + commits: `8d7f158f` (close), `3cd5464e` (verification backfill), `7f62c03d` (placeholder removal), `6bb9c8bf` (clarify section), `319e5fca` (format fix) | AC1–AC82 checked; approvals AC23/AC55/AC27/AC80–AC82 recorded; status done |
 
 ## Risks / open questions
 
