@@ -155,7 +155,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-099](TKT-099-noop-email-sender.md)                  | Noop email sender (console print) behind interface                             | feature  | backend                          | done        | — |
 | [TKT-100](TKT-100-email-sub-login.md)                    | Login broken: email forms vs UUID-only mint                                    | bugfix   | backend, security                | done        | — |
 | [TKT-101](TKT-101-customer-login-notfound.md)            | Regular user login fails at GetRecord not-found                                | bugfix   | backend, security                | in-progress | — |
-| [TKT-102](TKT-102-enrollment-completion.md)              | Enrollment: scope + membership + record per audience                           | feature  | backend, security                | in-progress | — |
+| [TKT-102](TKT-102-enrollment-completion.md)              | Enrollment: scope + membership + record per audience                           | feature  | backend, security                | done        | — |
 | [TKT-103](TKT-103-vertical-policy-approval.md)           | Vertical-keyed entry policy + approval workflow                                | feature  | backend, frontend                | open        | — |
 | [TKT-104](TKT-104-enrollment-wiring.md)                  | Wire enrollment unit into live register/login path                             | feature  | backend, security                | done        | — |
 | [TKT-103a](TKT-103a-policy-core.md)                  | Policy core — typed evidence, tenant-scoped verification, precedence engine | feature  | backend, security, architecture  | open        | P3       |
