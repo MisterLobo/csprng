@@ -12,13 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/csprng/core/internal/audit"
 	"github.com/csprng/core/internal/authz"
 	signalv1 "github.com/csprng/core/internal/grpc/pb/csprng/signal/v1"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/zap"
-	"go.uber.org/zap/zapcore"
-	"go.uber.org/zap/zaptest/observer"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/peer"
@@ -120,37 +118,12 @@ func testRecordFixture(t *testing.T) *recordFixture {
 	}
 }
 
-// observeLogs swaps the package logger for an observer during the
-// test (audit-shape assertions). Restored on cleanup.
-func observeLogs(t *testing.T) *observer.ObservedLogs {
-	t.Helper()
-	core, logged := observer.New(zapcore.DebugLevel)
-	old := log
-	log = zap.New(core)
-	t.Cleanup(func() { log = old })
-	return logged
-}
-
-// fieldValues flattens every field value of every logged entry to
-// strings for containment assertions (record bytes / raw sub must
-// never appear).
-func fieldValues(logged *observer.ObservedLogs) []string {
-	var out []string
-	for _, e := range logged.All() {
-		for _, f := range e.Context {
-			out = append(out, fieldString(f))
-		}
-	}
-	return out
-}
-
-func fieldString(f zapcore.Field) string {
-	// Only string fields can carry sub/record material; numeric
-	// fields (latency_ms) are irrelevant to the containment pins.
-	if f.Type == zapcore.StringType {
-		return f.String
-	}
-	return ""
+// withRecordAudit attaches the recording fake AuditLogger to a record
+// server (mockAuditLogger lives in audit_injection_test.go, same package).
+func withRecordAudit(srv *RecordGRPCServer) *mockAuditLogger {
+	logger := &mockAuditLogger{}
+	srv.Audit = logger
+	return logger
 }
 
 // ---------------------------------------------------------------------
@@ -293,10 +266,22 @@ func TestGetRecordNoCacheHitsStoreEveryCall(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------
-// Audit log shape (fingerprint + tenant + outcome + latency; never bytes)
+// Signed audit emissions (fake AuditLogger, not zap fields)
 // ---------------------------------------------------------------------
 
-// TestGetRecordAuditFields pins the audit shape on BOTH halves of the
+// The record success-path authLogInfo lines are deleted (record-lane
+// refactor): the signed audit emission is the compliance record and the
+// retained authLogWarn lines are the operational channel. These tests pin
+// the signed emission via mockAuditLogger.
+//
+// audit.Option values are opaque outside the audit package, so the fake
+// pins what it CAN observe (action, actor, resource, call count per RPC
+// path) while the pure payload builders (recordAuditActor,
+// unknownTenantMeta) are pinned by unit tests below — the Lane E
+// precedent (enrollment_wiring_test.go). outcome/failure_reason/metadata
+// travel inline at the call sites and cannot be introspected here.
+
+// TestGetRecordAuditFields pins the signed emission on BOTH halves of the
 // post-S3b contract, because the demotion changed which of them reports a
 // serve (TKT-192). Before S3b a C-side subject on a tenant-bound row was
 // the `outcome=found` example and carried the derived tenant id; that
@@ -304,81 +289,84 @@ func TestGetRecordNoCacheHitsStoreEveryCall(t *testing.T) {
 // separately rather than one of them being quietly dropped.
 func TestGetRecordAuditFields(t *testing.T) {
 	// Serve half, on the population the shared table still serves: an
-	// operator. Its tenancy is tenant-LESS by definition, so the audit's
-	// tenant field carries the `b1` label (record_grpc.go:250-256) —
-	// asserted literally so the label can never decay to an empty string
-	// or be mistaken for a tenant id.
+	// operator. Its tenancy is tenant-LESS by definition, so the audit
+	// metadata carries the `b1` label (record_grpc.go) — the fake cannot
+	// read metadata, so this half pins the observable emission shape
+	// (one record.accessed call, service actor, fingerprint resource)
+	// and the builder unit tests below pin the tenant_id key.
 	t.Run("operator serve", func(t *testing.T) {
 		fx := testOperatorRecordFixture(t)
-		logged := observeLogs(t)
+		logger := withRecordAudit(fx.srv)
 		resp, err := fx.srv.GetRecord(context.Background(), &signalv1.GetRecordRequest{Sub: fx.user.String()})
 		require.NoError(t, err)
 		require.True(t, resp.GetFound(), "the operator is the audit serve half (the positive control)")
-		require.Equal(t, 1, logged.Len())
 
-		entry := logged.All()[0]
-		fields := map[string]zapcore.Field{}
-		for _, f := range entry.Context {
-			fields[f.Key] = f
-		}
-		require.Equal(t, authz.TokenFingerprint(fx.user.String()), fields["sub_fingerprint"].String, "audit carries the sub fingerprint, never the raw sub")
-		require.Equal(t, "b1", fields["tenant"].String, "a tenant-less operator serve is labeled b1, never a tenant id")
-		require.Equal(t, "found", fields["outcome"].String)
-		require.Contains(t, fields, "latency_ms", "audit carries the serve latency")
-		require.Equal(t, zapcore.Int64Type, fields["latency_ms"].Type)
-
-		for _, v := range fieldValues(logged) {
-			require.NotContains(t, v, fx.user.String(), "raw sub must never appear in audit fields")
-			require.NotContains(t, v, string(fx.record), "record bytes must never appear in audit fields")
-		}
+		calls := logger.callsSnapshot()
+		require.Len(t, calls, 1, "a serve emits exactly one signed row")
+		require.Equal(t, "record.accessed", calls[0].Action)
+		require.Equal(t, audit.ActorTypeService, calls[0].Actor.Type)
+		require.Equal(t, "signal", calls[0].Actor.ID, "the mTLS caller identity is the service actor")
+		require.Equal(t, "record", calls[0].Resource.Type)
+		require.Equal(t, authz.TokenFingerprint(fx.user.String()), calls[0].Resource.ID, "audit carries the sub fingerprint, never the raw sub")
+		require.NotEqual(t, fx.user.String(), calls[0].Resource.ID, "raw sub must never appear in the audit emission")
+		require.NotEqual(t, string(fx.record), calls[0].Resource.ID, "record bytes must never appear in the audit emission")
 	})
 
 	// Demotion half: a C-side subject whose tenant-bound row exists in
-	// the shared table. The audit must record the refusal, and it must
-	// disclose no tenancy — the derived tenant is not surfaced, so this
-	// line is byte-identical to the unknown-sub line below it. That is
-	// the demotion's F2 half: the refusal is indistinguishable in the
-	// telemetry too, not only on the wire.
+	// the shared table. The signed emission must still record the
+	// refusal fingerprinted, not anonymous.
 	t.Run("demoted C-side read", func(t *testing.T) {
 		fx := testRecordFixture(t)
-		logged := observeLogs(t)
+		logger := withRecordAudit(fx.srv)
 		resp, err := fx.srv.GetRecord(context.Background(), &signalv1.GetRecordRequest{Sub: fx.user.String()})
 		require.NoError(t, err)
 		require.False(t, resp.GetFound(), "a tenant-bound C-side row is no longer served (S3b demotion)")
-		require.Equal(t, 1, logged.Len())
 
-		fields := map[string]zapcore.Field{}
-		for _, f := range logged.All()[0].Context {
-			fields[f.Key] = f
-		}
-		require.Equal(t, authz.TokenFingerprint(fx.user.String()), fields["sub_fingerprint"].String, "the refusal is still fingerprinted, not anonymous")
-		require.Equal(t, "unknown", fields["tenant"].String, "a demoted C-side read discloses no tenancy, even though one was derived")
-		require.Equal(t, "not-found", fields["outcome"].String)
-		require.Contains(t, fields, "latency_ms", "audit carries the refusal latency too")
-
-		for _, v := range fieldValues(logged) {
-			require.NotContains(t, v, fx.user.String(), "raw sub must never appear in audit fields")
-			require.NotContains(t, v, string(fx.record), "record bytes must never appear in audit fields")
-			require.NotContains(t, v, fx.tenant.String(), "a demoted read must not log the tenant it resolved")
-		}
+		calls := logger.callsSnapshot()
+		require.Len(t, calls, 1, "a refusal emits exactly one signed row")
+		require.Equal(t, "record.accessed", calls[0].Action)
+		require.Equal(t, audit.ActorTypeService, calls[0].Actor.Type)
+		require.Equal(t, "signal", calls[0].Actor.ID)
+		require.Equal(t, "record", calls[0].Resource.Type)
+		require.Equal(t, authz.TokenFingerprint(fx.user.String()), calls[0].Resource.ID, "the refusal is still fingerprinted, not anonymous")
+		require.NotContains(t, calls[0].Resource.ID, fx.tenant.String(), "a demoted read must not surface the tenant it resolved")
 	})
 }
 
 func TestGetRecordAuditDummyFields(t *testing.T) {
 	fx := testRecordFixture(t)
-	logged := observeLogs(t)
+	logger := withRecordAudit(fx.srv)
 	unknown := uuid.New().String()
 	_, err := fx.srv.GetRecord(context.Background(), &signalv1.GetRecordRequest{Sub: unknown})
 	require.NoError(t, err)
-	fields := map[string]string{}
-	for _, f := range logged.All()[0].Context {
-		if f.Type == zapcore.StringType {
-			fields[f.Key] = f.String
-		}
-	}
-	require.Equal(t, authz.TokenFingerprint(unknown), fields["sub_fingerprint"])
-	require.Equal(t, "unknown", fields["tenant"])
-	require.Equal(t, "not-found", fields["outcome"])
+
+	calls := logger.callsSnapshot()
+	require.Len(t, calls, 1, "an unknown-sub dummy emits exactly one signed row")
+	require.Equal(t, "record.accessed", calls[0].Action)
+	require.Equal(t, audit.ActorTypeService, calls[0].Actor.Type)
+	require.Equal(t, "signal", calls[0].Actor.ID)
+	require.Equal(t, "record", calls[0].Resource.Type)
+	require.Equal(t, authz.TokenFingerprint(unknown), calls[0].Resource.ID)
+	require.NotEqual(t, unknown, calls[0].Resource.ID, "raw sub must never appear in the audit emission")
+}
+
+// TestRecordAuditActorMapping pins the pure actor builder: an empty
+// caller (plaintext hatch) becomes "unknown", never "".
+func TestRecordAuditActorMapping(t *testing.T) {
+	a := recordAuditActor("signal")
+	require.Equal(t, audit.ActorTypeService, a.Type)
+	require.Equal(t, "signal", a.ID)
+
+	a = recordAuditActor("")
+	require.Equal(t, audit.ActorTypeService, a.Type)
+	require.Equal(t, "unknown", a.ID, "empty caller must never produce an empty actor ID")
+}
+
+// TestUnknownTenantMeta pins the minimal metadata for branches where
+// tenancy was never resolved: the tenant_id key is present and "unknown".
+func TestUnknownTenantMeta(t *testing.T) {
+	md := unknownTenantMeta()
+	require.Equal(t, "unknown", md["tenant_id"], "unresolved branches carry tenant_id unknown")
 }
 
 // ---------------------------------------------------------------------
