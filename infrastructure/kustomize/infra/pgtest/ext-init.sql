@@ -76,8 +76,10 @@ GRANT USAGE ON SCHEMA ag_catalog TO csprngtest_app;
 -- rides this same initdb moment for atomicity with the extension installs.
 -- CREATEDB is not SUPERUSER and does not touch rolsuper or rolbypassrls — the
 -- NOSUPERUSER NOBYPASSRLS posture the RLS evidence depends on is untouched
--- (AC5 re-asserts f,f). Rejected alternative: init-pre-created per-package
--- databases owned by the test role via ALTER DATABASE ... OWNER —
--- database-granular drop-at-start requires CREATE DATABASE, which requires
--- CREATEDB or superuser, and superuser is untouchable.
-GRANT CREATEDB TO csprngtest_app;
+-- (AC5 re-asserts f,f). Role attributes are ALTER ROLE, not GRANT (GRANT takes
+-- a privilege + grantee; a grantee literally named "createdb" does not exist).
+-- Rejected alternative: init-pre-created per-package databases owned by the
+-- test role via ALTER DATABASE ... OWNER — database-granular drop-at-start
+-- requires CREATE DATABASE, which requires CREATEDB or superuser, and
+-- superuser is untouchable.
+ALTER ROLE csprngtest_app CREATEDB;
