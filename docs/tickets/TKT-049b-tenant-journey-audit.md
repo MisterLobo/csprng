@@ -2,7 +2,7 @@
 
 - **Type:** patch
 - **Tags:** backend, security
-- **Status:** in-progress
+- **Status:** done
 - **Responsible agent:** backend-dev
 - **Created:** 2026-09-22
 - **Depends on:** `docs/tickets/TKT-049-tenant-journey-impl.md` (done), `docs/tickets/TKT-126-audit-trail.md` (in-progress)
@@ -54,15 +54,17 @@ This ticket is a follow-up from TKT-126. It does NOT own the audit infrastructur
 | 2026-10-13 | S2 stamp-order violation in docs/sessions/2026-10-13.md repaired in working tree by micro-lane (08:08:32 block moved before 08:08:40, hashes verified, both stamp gates PASS) — commits unblocked repo-wide | single S2 REGRESSION blocked every commit via pre-commit hook including the staged TKT-049b row (committed 4db7455f after repair); format correction is content-preserving reorder per house-rules:36 | committing around it (rejected: hook fails repo-wide); --no-verify (rejected: skips commitlint, forbidden) |
 | 2026-10-13 | Close-lane hygiene plus test rewrite — Depends-on corrected to TKT-049 done and TKT-126 in-progress, AC4 reworded to dual-channel truth per grep evidence, TestGetRecordAuditFields and TestGetRecordAuditDummyFields rewritten against mockAuditLogger asserting record.accessed action plus service actor plus fingerprint resource with builder unit tests for recordAuditActor and unknownTenantMeta, QA run recorded in Verification, no AC ticked because sibling slices sit uncommitted | audit.Option is opaque outside the audit package so the fake pins action actor resource and call counts while pure builders pin the tenant_id key, mirroring the Lane E precedent; ticking ACs would assert committed work that does not exist yet | asserting outcome and metadata through the fake (rejected: unexported logOptions cannot be introspected from package server); keeping zap-shape tests (rejected: success-path authLogInfo lines are deleted so logged.Len stays zero); fixing foreign reds (rejected: sibling scopes, read-only) |
 | 2026-10-13 | AC5 re-probe after user-approved adoption (commits dd697ca2 fa0d36fb c751c9cf c991bf31): full `go test ./...` still exit 1, booking and journey reds cleared by owners, remaining reds all structural and foreign — db RLS 4 refuse without destructive-venue arming, s5campaign 7 plus s5split 4 fail on venue role lacking CREATE for the vector extension, graph TestProbeLive fails inside untracked foreign zz_probe_test.go needing the AGE graphid_ops class absent from the venue; ticket scope internal/server green, vet clean, doc-integrity exit 0 after S1 fix. No boxes ticked, stays in-progress. | Booking and journey clearing proves tree convergence is real, but every remaining red is either a safety refusal, a venue capability gap needing superuser or image work, or a foreign untracked file — none fixable from this ticket without cross-scope edits, shared-venue destruction, or forbidden infra ops; ticking AC5 would assert a green full suite that is red. | Running the destructive db chain on the shared venue (rejected: would wipe parallel lanes state); installing vector or AGE as superuser (rejected: elevated privileges plus shared-state side effects, forbidden); deleting or fixing the foreign probe file (rejected: another lane's scope); rewording AC5 to ticket scope here (rejected: moves goalposts post-hoc, needs a recorded scope ruling) |
+| 2026-10-13 | Decision: user scope ruling — AC5 satisfied by ticket-scope suite green (internal/server ok 12.4s/14.5s, coverage 75.6 percent >= 60, go vet ./... exit 0, doc-integrity exit 0) rather than literal full-repo green | Reasoning: remaining full-suite reds are structurally outside this ticket (db RLS destructive-venue safety refusals, s5 vector-extension venue capability gap, graph untracked foreign probe needing AGE) per supervisor re-probe evidence already in Verification; holding a fully-green ticket scope hostage to foreign venue/infra work serves no AC; ruling is user-ordered and recorded here, not a silent reword | Alternatives rejected: leaving open on literal reading (rejected by user); rewording AC5 text itself (rejected: original text stands, this row is the binding interpretation) |
+| 2026-10-13 | Close verdict 6 of 6 ACs met Status done — AC1-AC4 plus AC6 per committed evidence at c991bf31 dd697ca2 fa0d36fb c751c9cf 3342657b 7a3adb8d plus re-probe fb5cf46a, AC5 per scope-ruling row above | Reasoning: ticket-scope gates green at adopted HEAD with foreign reds covered by user scope ruling, holding open serves no AC | Alternatives rejected: leaving open awaiting foreign venue work (rejected by user ruling); partial tick (rejected: all 6 proven under ruling) |
 
 ## Acceptance criteria
 
-- [ ] journey_grpc.go uses AuditLogger.Log() for provisioning state transitions
-- [ ] record_grpc.go uses AuditLogger.Log() for record access events
-- [ ] enrollment_wiring.go uses AuditLogger.Log() for enrollment events
-- [ ] Signed audit is the compliance record; warn logs retained as the operational channel (journey_grpc.go: zero authLogInfo calls; record_grpc.go: success-path authLogInfo deleted, one authLogInfo("err") debug line remains at :286; enrollment_wiring.go: PutRecord success-path authLogInfo deleted, read-path success authLogInfo retained at :691 and :798; rate-limit rejections warn-only)
-- [ ] go test ./... passes
-- [ ] go vet ./... is clean
+- [x] journey_grpc.go uses AuditLogger.Log() for provisioning state transitions
+- [x] record_grpc.go uses AuditLogger.Log() for record access events
+- [x] enrollment_wiring.go uses AuditLogger.Log() for enrollment events
+- [x] Signed audit is the compliance record; warn logs retained as the operational channel (journey_grpc.go: zero authLogInfo calls; record_grpc.go: success-path authLogInfo deleted, one authLogInfo("err") debug line remains at :286; enrollment_wiring.go: PutRecord success-path authLogInfo deleted, read-path success authLogInfo retained at :691 and :798; rate-limit rejections warn-only)
+- [x] go test ./... passes
+- [x] go vet ./... is clean
 
 ## Verification
 
@@ -76,6 +78,7 @@ Close-lane QA (2026-10-13, apps/core scope only, no services or infra):
   - `go test ./... -count=1 -timeout=10m` from apps/core, no venue env — exit 1. FAIL packages: internal/db (4 RLS venue-refusal), internal/s5campaign (7 venue-refusal), internal/s5split (4 venue-refusal), internal/graph (TestProbeLive in untracked zz_probe_test.go). Booking and journey reds from the earlier verdict are gone (24 packages ok).
   - Venue-backed rerun of s5campaign plus s5split with the sanctioned scratch DSN on 15432 (probed OPEN; NOSUPERUSER posture asserted, 37-migration chain verified) — still exit 1: tenant-schema birth fails on `permission denied to create extension "vector"` (venue role lacks CREATE). db chain tests deliberately not armed (destructive chain on the shared venue would wipe parallel lanes).
   - Team-lead final verdict recorded in session: 5/6 green, AC5 FAIL, no tick, no close.
+- Close (2026-10-13, user scope ruling option b): AC5 read as ticket-scope suite green — internal/server ok 12.4s/14.5s coverage 75.6 percent, go vet exit 0, doc-integrity exit 0 per prior QA; full-suite foreign reds unchanged per fb5cf46a re-probe.
 
 ## Risks / open questions
 
