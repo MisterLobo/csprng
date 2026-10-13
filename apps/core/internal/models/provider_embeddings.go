@@ -40,9 +40,14 @@ type ProviderEmbeddings struct {
 	ProviderID uuid.UUID `bun:"provider_id,notnull,type:uuid"`
 
 	// Embedding is the int8-quantized embedding vector stored as a
-	// pgvector vector. The dimension is determined by the embedding
-	// model (e.g. 768 for bge-base-en-v1.5).
-	Embedding []int32 `bun:"embedding,notnull,type:vector"`
+	// pgvector vector. The dimension is FIXED at 1536 per
+	// docs/architecture/table-schemas.md ("Provider Embeddings (pgvector)":
+	// `embedding vector(1536) NOT NULL` — dimension varies by model), and
+	// pgvector requires a fixed dimension on any indexed vector column
+	// (HNSW refuses an unconstrained `vector` with "column does not have
+	// dimensions"). ModelDimension still records WHICH model produced the
+	// row, so a model change flags staleness without reshaping the column.
+	Embedding []int32 `bun:"embedding,notnull,type:vector(1536)"`
 
 	// ModelVersion identifies the embedding model that produced this
 	// vector (e.g. "BAAI/bge-base-en-v1.5"). Used for staleness
