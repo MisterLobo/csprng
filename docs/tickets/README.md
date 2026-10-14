@@ -403,3 +403,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-266](TKT-266-pgtest-vector-ext-init.md) | pgtest vector-extension install via ext-init path (AGE-pattern parity, recycle deferred) | feature | devops, database | done | P5 |
 | [TKT-267](TKT-267-per-suite-venue-isolation.md) | Per-suite venue isolation on the shared pgtest pod (per-package DBs, template1 extensions, db-RLS pilot) | feature | database, backend, devops | open | P4 |
 | [TKT-268](TKT-268-threshold-peak-auto-manual.md) | Threshold-based auto-to-manual peak switch | research | backend, architecture, research | closed | P9 |
+| [TKT-269](TKT-269-ticket-scope-clarity-gate.md) | Ticket scope-clarity gate — Scope boundary + Implementation details enforced at the cut | feature | process, devops | qa | P6 |

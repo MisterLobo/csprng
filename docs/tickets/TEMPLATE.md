@@ -117,6 +117,41 @@
 - Out of scope / non-goals:
   - ...
 
+<!-- SCOPE BOUNDARY RULE (user directive 2026-10-15, binding on new tickets):
+  For every interface this ticket CONSUMES, the Scope must state where
+  the boundary sits: which half is this ticket's work and which half
+  belongs to the ticket that owns the interface. Naming a dependency is
+  not enough — "driven against the TKT-207b primitives" without saying
+  WHICH primitives this ticket drives leaves the driver unowned (that is
+  how the media plane went unbuilt under 16 green ACs, TKT-207c).
+  Enforced structurally by `scripts/gate-ticket-scope-clarity.mjs`
+  (fail-closed in `.husky/pre-commit`): F2/F3 require both lists to be
+  present. The TRUTH of the stated boundaries is graded by QA/review,
+  never by the gate. -->
+
+## Implementation details
+
+<!-- IMPL-DETAILS RULE (user directive 2026-10-15, binding on new tickets):
+  The details this ticket COMMITS TO — event names, message shapes,
+  struct layout, protocol variants, the seam's trait boundary — are
+  written in the ticket, not left to the implementer's discretion. A
+  detail the ticket does not fix is a detail free to drift from the
+  ticket's own ACs.
+  For every interface this ticket CONSUMES, state where the boundary
+  sits (which half is this ticket's work, which half belongs to the
+  owning ticket) — the same boundary rule as Scope, applied to the
+  details.
+  This section is a STRUCTURAL FLOOR target: the gate proves the
+  section is present and non-placeholder. It does not grade quality —
+  whether the stated details are sufficient to implement without
+  inventing contract decisions is graded by QA/review (scale A+..F,
+  B− floor; see docs/house-rules.md, AGENTS.md, and
+  .hermes/skills/productivity/nx-workflow/references/ticket-promotion-review.md
+  §2b). -->
+
+- <the details this ticket commits to — event names, message shapes, struct layout, protocol variants, the seam's trait boundary>
+- <for every interface this ticket consumes: where the boundary sits — which half is this ticket's work, which half belongs to the ticket that owns the interface>
+
 <!-- PREREQUISITES (user directive 2026-09-30, binding on new tickets):
   If the work requires LIVE INFRA (database, cluster, ports, credentials,
   server binaries, port-forwards, Tilt/K8s context), the ticket MUST carry
