@@ -32,6 +32,7 @@ import (
 
 	"github.com/csprng/core/internal/audit"
 	"github.com/csprng/core/internal/authz"
+	"github.com/csprng/core/internal/availability"
 	signalv1 "github.com/csprng/core/internal/grpc/pb/csprng/signal/v1"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -627,18 +628,79 @@ func TestNewEnrollmentWiringNilFailsClosed(t *testing.T) {
 	defer db.Close()
 	store := authz.NewInMemoryOpaqueRecordStore()
 	repo := authz.NewInMemoryMembershipRepository()
-	if newEnrollmentWiring(nil, store, repo, "acme") != nil {
+	if newEnrollmentWiring(nil, store, repo, "acme", nil, nil) != nil {
 		t.Error("nil db must yield nil wiring")
 	}
-	if newEnrollmentWiring(db, nil, repo, "acme") != nil {
+	if newEnrollmentWiring(db, nil, repo, "acme", nil, nil) != nil {
 		t.Error("nil record store must yield nil wiring")
 	}
-	if newEnrollmentWiring(db, store, nil, "acme") != nil {
+	if newEnrollmentWiring(db, store, nil, "acme", nil, nil) != nil {
 		t.Error("nil membership repo must yield nil wiring")
 	}
-	if newEnrollmentWiring(db, store, repo, "acme") == nil {
+	if newEnrollmentWiring(db, store, repo, "acme", nil, nil) == nil {
 		t.Error("full handles must yield wiring")
 	}
+}
+
+// ---- TKT-050a F1/F2: production solo-audit + intake-limiter wiring ----
+//
+// With production ports present, the solo routing record must flow
+// through the landed availability adapter onto AuditSink.Record (not a
+// log-only bridge), and the anonymous-intake edge gate must enforce
+// with the production counters. With absent ports the wiring degrades
+// to the documented fail-safe postures: solo fails closed (nil sink →
+// the unit denies UNAVAILABLE) and the edge gate stays unwired (nil →
+// the legacy Global/SubLimiter mirrors remain the only rate defense).
+func TestNewEnrollmentWiringSoloAuditAndLimiter(t *testing.T) {
+	// Stub handle: sql.Open does not dial; construction only (same pattern
+	// as TestNewEnrollmentWiringNilFailsClosed — never queried here).
+	sqldb, err := sql.Open("pgx", "postgres://localhost:1/postgres?sslmode=disable")
+	require.NoError(t, err)
+	defer sqldb.Close()
+	db := bun.NewDB(sqldb, pgdialect.New())
+	defer db.Close()
+	store := authz.NewInMemoryOpaqueRecordStore()
+	repo := authz.NewInMemoryMembershipRepository()
+
+	sink := &availability.RecordingAuditSink{}
+	counter := availability.NewInMemoryCounter()
+	w := newEnrollmentWiring(db, store, repo, "acme", sink, counter)
+	require.NotNil(t, w)
+
+	// F1: the solo seam is the production adapter, and a routing record
+	// through it lands on the AuditSink with the four AC2 fields.
+	adapter, ok := w.Deps.SoloAudit.(availability.SoloAuditAdapter)
+	require.True(t, ok, "production SoloAudit must be the availability adapter, got %T", w.Deps.SoloAudit)
+	adapter.Record(authz.SoloRoutingEvent{
+		Action:   authz.SoloRoutingAction,
+		Reason:   "registered-test-note",
+		TenantID: "ind_scope_under_test",
+		IPHash:   "iph-wiring-pin",
+	})
+	events := sink.Events()
+	require.Len(t, events, 1, "the solo routing record must reach AuditSink.Record")
+	require.Equal(t, authz.SoloRoutingAction, events[0].Action)
+	require.Equal(t, "registered-test-note", events[0].Reason)
+	require.Equal(t, "ind_scope_under_test", events[0].TenantID)
+	require.Equal(t, "iph-wiring-pin", events[0].IPHash)
+	require.Equal(t, availability.SoloRoutingOutcome, events[0].Outcome)
+
+	// F2: the edge gate is wired and enforces with the counters — a
+	// fresh source allows (nil counters would deny fail-closed).
+	require.NotNil(t, w.IntakeLimiter, "production counters must wire the intake limiter")
+	require.NoError(t, w.IntakeLimiter.Check(context.Background(), "iph-wiring-pin"))
+
+	// Absent ports: solo fails closed, edge gate unwired (legacy defense).
+	bare := newEnrollmentWiring(db, store, repo, "acme", nil, nil)
+	require.NotNil(t, bare)
+	require.Nil(t, bare.Deps.SoloAudit, "no durable sink must leave SoloAudit nil (unit fails solo closed)")
+	require.Nil(t, bare.IntakeLimiter, "no Counter backend must leave the limiter unwired (legacy gates defend)")
+
+	// Non-durable sink: solo still fails closed even with counters present.
+	nopWired := newEnrollmentWiring(db, store, repo, "acme", availability.NopAuditSink{}, counter)
+	require.NotNil(t, nopWired)
+	require.Nil(t, nopWired.Deps.SoloAudit, "Nop sink must not stand in for a durable solo record")
+	require.NotNil(t, nopWired.IntakeLimiter, "counters present must still wire the limiter (its denials fail closed)")
 }
 
 // ---- TKT-049b: enrollment denial + read audit ----

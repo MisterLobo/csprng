@@ -34,6 +34,7 @@ import (
 
 	"github.com/csprng/core/internal/audit"
 	"github.com/csprng/core/internal/authz"
+	"github.com/csprng/core/internal/availability"
 	"github.com/csprng/core/internal/config"
 	signalv1 "github.com/csprng/core/internal/grpc/pb/csprng/signal/v1"
 	"github.com/csprng/core/internal/models"
@@ -148,11 +149,13 @@ type EnrollmentWiring struct {
 	// BlindIndex is the Transit HMAC seam (nil = dual-write off).
 	BlindIndex authz.BlindIndexer
 	// IntakeLimiter is the anonymous-intake edge rate gate (TKT-050a).
-	// Nil means the seam is unwired: the legacy Global/SubLimiter
-	// gates below remain the only rate defense. A non-nil limiter
-	// with nil counters denies fail-closed (see its Check). There is
-	// no production Counter backend wired here yet — enabling it is a
-	// recorded follow-up, not a silent default.
+	// Non-nil means production Counter backends are wired (Sustained +
+	// Burst over deps.Cache with the solo audit sink for denial
+	// records): the gate binds per-source floods the per-sub legacy
+	// buckets below cannot see. Nil means no Counter backend was
+	// available at wiring — the legacy Global/SubLimiter gates below
+	// remain the only rate defense (see newEnrollmentWiring for why a
+	// fail-closed limiter cannot stand in here).
 	IntakeLimiter *AnonymousIntakeLimiter
 	// Audit is the structured audit logger (TKT-049b). Nil-safe:
 	// if nil, audit calls are no-ops and the legacy ad-hoc log
@@ -208,7 +211,14 @@ func newBlindIndexer() authz.BlindIndexer {
 // newEnrollmentWiring builds the production wiring. Any nil store handle yields nil
 // (caller serves the legacy path, which fails those calls closed per-call — the
 // same posture as the record store's nil handling in RunWithDeps).
-func newEnrollmentWiring(db *bun.DB, store authz.OpaqueRecordStore, repo authz.MembershipRepository, defaultSlug string) *EnrollmentWiring {
+//
+// TKT-050a production ports: soloSink carries the durable availability audit
+// sink (the async sink buildAvailabilityServiceForEnv returns — nil when no
+// durable sink exists) and intakeCounter carries the production Counter backend
+// (deps.Cache, the pooled Valkey port — nil when unconfigured). Both are
+// optional: absent ports degrade to the documented fail-safe postures below,
+// never to silent unaudited/unlimited intake.
+func newEnrollmentWiring(db *bun.DB, store authz.OpaqueRecordStore, repo authz.MembershipRepository, defaultSlug string, soloSink availability.AuditSink, intakeCounter availability.Counter) *EnrollmentWiring {
 	if db == nil || store == nil || repo == nil {
 		return nil
 	}
@@ -245,6 +255,45 @@ func newEnrollmentWiring(db *bun.DB, store authz.OpaqueRecordStore, repo authz.M
 		}
 	}
 
+	// TKT-050a F1: the solo routing record rides the production
+	// availability audit port via SoloAuditAdapter (precedent:
+	// DenialSinkAdapter in availability/audit.go) so the production
+	// solo path records through AuditSink.Record with Action, Reason,
+	// TenantID, and IPHash. A nil or non-durable sink (Nop, or an
+	// adapter over one — see isUnavailableAvailabilityAudit) leaves
+	// SoloAudit nil, and the unit fails the solo path closed
+	// UNAVAILABLE rather than routing silently unaudited
+	// (enrollment.go:1203-1204). There is no log-only fallback: an
+	// operational emission without a durable row would overstate the
+	// audit posture the AC2 bar pins.
+	durableSink, soloAudit := soloSink, authz.SoloAuditSink(nil)
+	if durableSink != nil && !isUnavailableAvailabilityAudit(durableSink) {
+		soloAudit = availability.SoloAuditAdapter{Sink: durableSink}
+	} else {
+		durableSink = nil
+		authLogWarn("enrollment wiring: no durable solo audit sink; solo self-join intake fails closed UNAVAILABLE (legacy consumer/org paths unaffected)")
+	}
+
+	// TKT-050a F2: the anonymous-intake edge gate rides the production
+	// Counter backend when one is configured. It is ADDITIVE: the
+	// legacy Global/SubLimiter mirrors in PutRecord stay regardless
+	// (defense in depth — the edge gate binds per-source floods the
+	// per-sub legacy buckets cannot see, and the legacy gates cover
+	// the authenticated paths the edge gate never sees). With no
+	// Counter backend there is nothing to charge against, so the
+	// limiter stays nil and the legacy gates remain the only rate
+	// defense: a fail-closed limiter here would deny EVERY email
+	// enrollment (consumer self-serve included — the check at :886
+	// runs pre-resolution, before the audience is known), converting
+	// "no Valkey" into "no registration". Wiring activates with the
+	// Cache, no code change. An explicitly injected fail-closed
+	// backend (cache.DisabledCounter) is honored as-is: its errors
+	// deny, which is what that injection asks for.
+	var intakeLimiter *AnonymousIntakeLimiter
+	if intakeCounter != nil {
+		intakeLimiter = &AnonymousIntakeLimiter{Sustained: intakeCounter, Burst: intakeCounter, Audit: durableSink}
+	}
+
 	return &EnrollmentWiring{
 		Deps: authz.EnrollmentDeps{
 			Users:   usersDir,
@@ -262,16 +311,18 @@ func newEnrollmentWiring(db *bun.DB, store authz.OpaqueRecordStore, repo authz.M
 			// StatusHook nil selects ActiveMembershipHook; Idempotency nil
 			// keeps natural replay (PutRecord carries no idempotency key on
 			// the wire — metadata may supply one per-call when forwarded).
-			// SoloAudit is the TKT-050a solo routing record (info-level
-			// operational emission; the signed rows stay with
-			// enrollAuditLog). The unit fails closed without it, so it is
-			// set here, not left for a later injection point.
-			SoloAudit:  soloAuditLogBridge{},
+			// SoloAudit is the TKT-050a solo routing record, wired above:
+			// the production availability adapter when a durable sink
+			// exists, nil (unit fails closed) otherwise. The unit
+			// requires it, so it is set here, not left for a later
+			// injection point.
+			SoloAudit:  soloAudit,
 			BlindIndex: blind,
 			Encryptor:  encrypt,
 		},
 		DefaultAppSlug: defaultSlug,
 		BlindIndex:     blind,
+		IntakeLimiter:  intakeLimiter,
 		Audit:          nil, // set by caller (RunWithDeps) via withEnrollment
 	}
 }
@@ -300,27 +351,6 @@ func newTenantIdentityStore(db *bun.DB) (*authz.BunTenantIdentityStore, error) {
 	return authz.NewBunTenantIdentityStore(db, func(schema string) (*bun.DB, error) {
 		return models.NewSchemaScopedDB(dsn, schema)
 	}), nil
-}
-
-// soloAuditLogBridge implements authz.SoloAuditSink for production
-// (TKT-050a AC2): structured operational emission of the solo routing
-// record — scope id, hook note, IP hash — at info level (a routing is
-// a normal event, not a problem). The DURABLE audit stays where it
-// already is: the signed enrollment.started/completed rows via
-// enrollAuditLog cover both outcomes, with the resolved tenant on
-// success. This bridge deliberately does NOT mint signed rows —
-// SoloAuditSink.Record carries no request context, and a signed row
-// without one would lose the trace/peer correlation the funnel
-// provides. Hermetic tests use the recording sink instead.
-type soloAuditLogBridge struct{}
-
-// Record implements authz.SoloAuditSink.
-func (soloAuditLogBridge) Record(event authz.SoloRoutingEvent) {
-	authLogInfo("enrollment solo routing",
-		zap.String("action", event.Action),
-		zap.String("reason", event.Reason),
-		zap.String("scope_id", event.TenantID),
-		zap.String("ip_hash", event.IPHash))
 }
 
 // resolveEnrollmentRequest maps a PutRecord call onto the unit's contract.

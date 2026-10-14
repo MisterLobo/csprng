@@ -878,7 +878,21 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	}
 	enrollWire := deps.Enrollment
 	if enrollWire == nil {
-		enrollWire = newEnrollmentWiring(bunDBHandle, recordStore, repo, enrollmentDefaultSlug())
+		// TKT-050a F1/F2: the solo routing record and the
+		// anonymous-intake edge gate ride the production availability
+		// ports built above: the async audit sink and the Valkey
+		// counter. A typed-nil *AsyncAuditSink would be a non-nil
+		// interface, so the conversion is guarded — without a durable
+		// sink the solo path fails closed and the edge gate stays
+		// unwired with the legacy Global/SubLimiter gates as the
+		// defense (see newEnrollmentWiring); likewise a nil Cache
+		// leaves the edge gate unwired rather than denying every
+		// email enrollment.
+		var soloSink availability.AuditSink
+		if availabilityAudit != nil {
+			soloSink = availabilityAudit
+		}
+		enrollWire = newEnrollmentWiring(bunDBHandle, recordStore, repo, enrollmentDefaultSlug(), soloSink, deps.Cache)
 	}
 	if enrollWire != nil {
 		slug := enrollWire.DefaultAppSlug
