@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, security
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** author/cutter: unnamed agent (`aff8e427`, its session section names no agent); author/cutter: backend-lead (2026-10-07 reconciliation); author/cutter: architect (2026-10-14 rescope — [ADR-022a](../adr/ADR-022a-rtc-control-plane.md)); implementer: backend-dev (pending, Rust); auth review: backend-auth (pending); security review: security (pending — now also the TURN mint/revocation contract per [ADR-022a](../adr/ADR-022a-rtc-control-plane.md) D2/D4); testing: backend-testing (pending); QA: backend-qa (pending); doc-integrity: devops-qa (pending); closer: backend-lead (pending)
 - **Created:** 2026-10-07
@@ -111,7 +111,9 @@ ADR-022 D2 adopts socket.io signaling via `socketioxide =0.18.7` on axum (`ADR-0
 
 ## Audit (QA result + close-out)
 
-<To be filled by QA>
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-10-14 | backend-lead | Promotion verdict: `Status` draft-to-open on pre-flight pass-1 double ACCEPT | backend-qa ACCEPT (all 16 bars exact/anchored/fail-closed) plus architect ACCEPT (fixes present, deps consistent); fix SHA `9b90ae17`. Dispatch still gated downstream on [ADR-022a](../adr/ADR-022a-rtc-control-plane.md) accepted plus [TKT-207b](TKT-207b-signal-sfu-core.md) done (not this ticket's defect). |
 
 ## Risks / open questions
 
