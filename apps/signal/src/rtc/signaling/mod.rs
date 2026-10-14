@@ -33,9 +33,33 @@ pub mod turn_revoke;
 pub use auth::{AuthError, TicketClaims, TicketValidator};
 pub use endpoint::SignalingState;
 pub use origin::{OriginAllowlist, OriginError};
-pub use room_lifecycle::{RoomLifecycle, RoomLifecycleError};
+pub use room_lifecycle::{LeaveResult, RoomLifecycle, RoomLifecycleError};
 pub use turn_mint::{TurnCredential, TurnMinter, TurnMinterError};
 pub use turn_revoke::{TurnRevoker, TurnRevokerError};
+
+/// The room lifecycle port trait — the seam between in-process (dev/test)
+/// and JetStream (production) implementations.
+///
+/// The in-process impl ([`RoomLifecycle`]) is the default for dev/test.
+/// The JetStream impl is deferred — the seam exists now so switching is a
+/// DI change, not a rewrite.
+#[async_trait::async_trait]
+pub trait RoomLifecyclePort: Send + Sync + std::fmt::Debug {
+    /// A peer joins a room — create-or-get.
+    ///
+    /// On first join, creates the room and its `Router`. On subsequent joins,
+    /// returns the existing `router_id`. Increments the peer count.
+    async fn join(&self, room_id: &str) -> Result<String, RoomLifecycleError>;
+
+    /// A peer leaves a room — destroy on last leave.
+    ///
+    /// Decrements the peer count. When the count reaches zero, destroys the
+    /// room, its `Router`, and its map entry.
+    fn leave(&self, room_id: &str) -> Result<LeaveResult, RoomLifecycleError>;
+
+    /// Get the current peer count for a room.
+    fn peer_count(&self, room_id: &str) -> usize;
+}
 
 /// Configuration for the signaling plane.
 ///

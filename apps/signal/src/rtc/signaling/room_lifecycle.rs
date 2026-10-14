@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+pub use super::RoomLifecyclePort;
 use crate::rtc::Sfu;
 
 /// Errors from room lifecycle operations.
@@ -140,4 +141,19 @@ pub enum LeaveResult {
     RoomSurvives { remaining: usize },
     /// The last peer left and the room was destroyed.
     RoomDestroyed,
+}
+
+#[async_trait::async_trait]
+impl RoomLifecyclePort for RoomLifecycle {
+    async fn join(&self, room_id: &str) -> Result<String, RoomLifecycleError> {
+        RoomLifecycle::join(self, room_id).await
+    }
+
+    fn leave(&self, room_id: &str) -> Result<LeaveResult, RoomLifecycleError> {
+        RoomLifecycle::leave(self, room_id)
+    }
+
+    fn peer_count(&self, room_id: &str) -> usize {
+        RoomLifecycle::peer_count(self, room_id)
+    }
 }
