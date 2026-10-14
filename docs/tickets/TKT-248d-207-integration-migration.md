@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P4
 - **Tags:** backend, frontend, security
-- **Status:** draft — cut 2026-10-08; migration posture ruled Branch A 2026-10-14 (re-cut 207e to DR now; the posture start gate is closed — Decision log row 2026-10-14). Stays draft until the promotion review loop ACCEPTs (pass 2 REQUEST-CHANGES applied 2026-10-14); TKT-248a/b/c `done` and posture ruled — both start conditions met. No code is authorised until open.
+- **Status:** open — cut 2026-10-08; migration posture ruled Branch A 2026-10-14 (re-cut 207e to DR now; the posture start gate is closed — Decision log row 2026-10-14). Stays draft until the promotion review loop ACCEPTs (pass 2 REQUEST-CHANGES applied 2026-10-14); TKT-248a/b/c `done` and posture ruled — both start conditions met. No code is authorised until open.
 - **Responsible agent:** backend-lead (integration DRI, mirroring TKT-207g)
 - **Agents (lifecycle):** author/cutter: Supervisor (cut 2026-10-08); implementer: backend-dev (pending); implementer: frontend-dev (pending); testing: devops-qa (pending — runs the loop on the live venue, per the TKT-207g precedent); QA: backend-qa (pending); doc-integrity: devops-qa (pending); closer: backend-lead (pending)
 - **Created:** 2026-10-08
@@ -35,7 +35,7 @@ TKT-207 builds the pipeline against ADR-022's interim posture (ephemeral keys, n
 ## Prerequisites
 
 - **Live venue for the loop proof:** the repo dev cluster (k3d via `setup-local` + Tilt) with the 207 single-replica signal pod, the coturn Service, and signaling cookie affinity from TKT-207f.
-- **How to reach it:** `bash scripts/setup-local.sh` then `tilt up`; probe the signal health endpoints — only on the user's explicit instruction to run services (`docs/house-rules.md` hard rule 5).
+- **How to reach it:** `bash scripts/setup-local.sh` then `tilt up`; probe `curl -k https://signal.dev.csprng.example/healthz` and `curl -k https://signal.dev.csprng.example/readyz` — only on the user's explicit instruction to run services (`docs/house-rules.md` hard rule 5).
 - **Who provisions it:** devops-deploy (manifests in TKT-207f, outside both families).
 - **STOP LINE:** if the venue is unreachable, run every hermetic suite, record the affected ACs **not-run** with the exact missing path/port/credential, and **stop** — never improvise access, never point a probe at a shared venue, never mark a box. A loop that closes on "the cluster was down" has closed on nothing.
 
@@ -73,6 +73,7 @@ _(filled at close — commands and outputs pasted here and in `## Audit`; the AC
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
+| 2026-10-14 | backend-lead | Promotion verdict: `Status` draft-to-open on pre-flight pass-3 double ACCEPT | backend-qa ACCEPT (fail-closed probes exit 1, no vacuous pass) plus architect ACCEPT (all stale posture lines reconciled); ruling SHA `e124d733` + reconciliation SHA `b113784f`. Dispatch proceeds on Branch A — timeboxed seam design (207e→DR consumption contract, 207g DR-frame assertions, interim-deny rescope) first; Branch-B fallback if it stalls. |
 | pending | devops-qa | QA gate: loop run + scoped suites | pending |
 | pending | backend-qa | Static gate: per-lane clippy+fmt and typecheck+lint | pending |
 | pending | devops-qa | Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs` | pending |
