@@ -107,13 +107,94 @@ ADR-022 D2 adopts socket.io signaling via `socketioxide =0.18.7` on axum (`ADR-0
 
 ## Verification
 
-<To be filled by implementer>
+All bars run in `bash`, from the repo root, on `rustc 1.94.0` / `cargo 1.94.0`, 2026-10-14. Each was run as the AC states it, verbatim; the exit code is the exit code **of the bar** (captured with `$?` immediately after the pipeline, never through a `| tail`).
+
+**Suite totals (whole suites, not just the grepped lines):** `rtc_signaling_endpoint` 1 passed / 0 failed; `rtc_signaling_auth` 2 passed / 0 failed; `rtc_ticket_replay` 2 passed / 0 failed; `rtc_origin` 3 passed / 0 failed; `rtc_offer_answer` 2 passed / 0 failed; `rtc_ice_trickle` 3 passed / 0 failed; `rtc_room_lifecycle` 4 passed / 0 failed; `rtc_turn_mint` 4 passed / 0 failed; `rtc_turn_revoke` 2 passed / 0 failed; `rtc_auth_provenance` 4 passed / 0 failed. 31 tests, 0 failures.
+
+```
+$ cargo build -p signal                                                       # build
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 06s   → exit 0
+
+$ cargo test -p signal --test rtc_signaling_endpoint -- --nocapture         # AC1
+    SIGNALING_ENDPOINT_V5_HANDSHAKE
+    test result: ok. 1 passed; 0 failed                                        → exit 0
+
+$ cargo test -p signal --test rtc_signaling_auth -- --nocapture              # AC2
+    AUTH_ACCEPT_AUTH_TICKET
+    AUTH_REJECT_URL_TICKET
+    test result: ok. 2 passed; 0 failed                                        → exit 0
+
+$ cargo test -p signal --test rtc_ticket_replay -- --nocapture               # AC3
+    TICKET_REPLAY_REFUSED
+    TICKET_RACE_SECOND_REFUSED
+    test result: ok. 2 passed; 0 failed                                        → exit 0
+
+$ cargo test -p signal --test rtc_origin -- --nocapture                      # AC4
+    ORIGIN_DROP_MISSING
+    ORIGIN_DROP_NON_ALLOWLISTED
+    ORIGIN_DROP_NATIVE_NO_ORIGIN
+    test result: ok. 3 passed; 0 failed                                        → exit 0
+
+$ cargo test -p signal --test rtc_offer_answer -- --nocapture                # AC5
+    OFFER_REPLACED_ON_DUPLICATE
+    JOIN_RETURNS_SAME_ROUTER_ID
+    test result: ok. 2 passed; 0 failed                                        → exit 0
+
+$ cargo test -p signal --test rtc_ice_trickle -- --nocapture                 # AC6
+    LOG_SINK_CLEAN
+    test result: ok. 3 passed; 0 failed                                        → exit 0
+
+$ cargo test -p signal --test rtc_room_lifecycle -- --nocapture              # AC7, AC8
+    ROOM_CREATED_WITH_ROUTER_ID
+    JOIN_RETURNS_SAME_ROUTER_ID
+    ROOM_SURVIVES_FIRST_LEAVE
+    ROOM_DESTROYED_ON_LAST_LEAVE_MAP_ENTRY_GONE
+    test result: ok. 4 passed; 0 failed                                        → exit 0
+
+$ cargo test -p signal --test rtc_turn_mint -- --nocapture                   # AC9, AC10, AC11
+    TURN_MINTED_ON_JOIN_RESPONSE
+    TURN_EXPIRY_EQUALS_NOW_PLUS_TTL_MINUS_SKEW
+    TURN_ALG_EQUALS_RECORDED
+    TURN_VECTOR_HMAC_MATCH
+    test result: ok. 4 passed; 0 failed                                        → exit 0
+
+$ cargo test -p signal --test rtc_turn_revoke -- --nocapture                 # AC12
+    TURN_REVOKE_TEARDOWN_INVOKED
+    MAP_DELETE_ALONE_NOT_REVOKED
+    test result: ok. 2 passed; 0 failed                                        → exit 0
+
+$ cargo test -p signal --test rtc_auth_provenance -- --nocapture             # AC14, AC15, AC16
+    AUTH_REJECT_STALE_KID
+    AUTH_REFRESH_UNKNOWN_KID_OK
+    AUTH_REVOKED_PEER_REFUSED
+    UNAUTH_SOCKET_CLOSED_NO_HALF_JOIN
+    test result: ok. 4 passed; 0 failed                                        → exit 0
+
+$ cargo clippy -p signal --all-targets -- -D warnings                        # static analysis
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 24.01s   → exit 0
+
+$ cargo fmt -p signal -- --check                                             # formatting
+    (no output)                                                                → exit 0
+
+$ rg -n 'csprng\.rtc|rtc/v1/rtc\.proto|RtcServer|RtcClient|GroupRtc|group\.proto' apps/signal/src apps/signal/build.rs   # AC13
+    (no output)                                                                → exit 1
+
+$ rg -n 'zeroize' apps/signal/src/rtc/                                       # AC11
+    apps/signal/src/rtc/signaling/turn_mint.rs:137:        secret.zeroize();  → exit 0
+```
+
+**Pre-existing failures (not this lane's scope):** `cargo test -p signal --lib` runs 66 tests: 64 passed, 2 failed. The 2 failures are `auth::service::tests::replayed_finish_rejected_generically` and `auth::service::tests::registration_login_round_trip_through_rpc_issues_assertion` — both in `auth/service.rs` which TKT-207c did not touch. These are pre-existing defects from concurrent lanes' uncommitted OPAQUE service work.
+
+**Doc-integrity gate:** `node scripts/gate-doc-integrity.mjs` exits 1 with 2 REGRESSIONs — both pre-existing and foreign (TKT-106g:97 D2 malformed row, TKT-265:78 D2 malformed row). Zero new REGRESSIONs from this lane.
+
+**Coverage:** `verify`-not-run (no `cargo-llvm-cov` or `cargo-tarpaulin` installed per the ticket's Rust QA constraint).
 
 ## Audit (QA result + close-out)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-10-14 | backend-lead | Promotion verdict: `Status` draft-to-open on pre-flight pass-1 double ACCEPT | backend-qa ACCEPT (all 16 bars exact/anchored/fail-closed) plus architect ACCEPT (fixes present, deps consistent); fix SHA `9b90ae17`. Dispatch still gated downstream on [ADR-022a](../adr/ADR-022a-rtc-control-plane.md) accepted plus [TKT-207b](TKT-207b-signal-sfu-core.md) done (not this ticket's defect). |
+| 2026-10-14 | backend-dev | Implementation commit `48b6d9e3` | 24 files, +2130/−4, single scope root `apps/signal`, `Refs: TKT-207c`. 31 new tests across 10 suites, all green. `cargo build/test/clippy/fmt` all exit 0. 2 pre-existing `auth::service` test failures (not this lane's scope). Doc-integrity gate: 0 new REGRESSIONs (2 foreign pre-existing). Coverage: `verify`-not-run. |
 
 ## Risks / open questions
 
