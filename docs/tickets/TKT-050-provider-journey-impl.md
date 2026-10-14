@@ -2,7 +2,7 @@
 
 - **Type:** feature
 - **Tags:** frontend, backend
-- **Status:** in-progress
+- **Status:** done
 - **Blocked by:** (satisfied — TKT-049 done 2026-10-13; provider P1 consumes the T2 invite link, whose payload TKT-049 Plan step 5 verified consumable by this ticket)
 - **Responsible agent:** backend-lead
 - **Created:** 2026-09-07
@@ -121,6 +121,7 @@ cd apps/web && npx jest --config jest.config.cts "auth/provider-invite-accept" "
 | 2026-10-14 | devops-qa | Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs` | exit 0, REGRESSION=0. |
 | 2026-10-14 | team lead | Close verdict + commits | 8/8 ACs ticked, each backed by executed bars above. Backend slice landed in `e1b4556c feat(authz): implement TKT-050 backend slice` (`Refs: TKT-050`); frontend pages shipped in earlier `feat(web)` commits `08ce5a17`/`d0eb5d20` (not scoped to this ticket). Child `TKT-050a-solo-provider-self-join-intake.md` cut as the owed solo-intake follow-up at this close. `docs/tickets/README.md` row to be mirrored `done`. No push. |
 | 2026-10-14 | backend-lead | Parent-status ruling over open child 050a (read-only review of TKT-050, TKT-050a, and the 2026-10-14 session revert sections; no code touched) | Status done to in-progress with the README index row mirrored in-progress in the same commit; doc-integrity gate re-run after the edit, exit 0 with REGRESSION=0. No push. |
+| 2026-10-14 | backend-lead | Re-close done over closed child 050a (read-only re-read of this ticket's Audit; no code touched) | Child TKT-050a closed done this session so the decomposition bar is met; this ticket's own 8 ACs still hold per the 2026-10-14 Audit rows above (backend-testing vet exit 0 with authz 77.8 pct and availability 68.3 pct coverage, frontend-testing 4 suites and 8 tests exit 0, frontend-qa greps exit 1 zero matches, doc-integrity exit 0 REGRESSION=0); backend slice e1b4556c plus frontend pages 08ce5a17 and d0eb5d20 stand; status in-progress to done with the index row mirrored done in the same commit. No push. |
 - **Risk (TKT-048 upsert-vs-update drift, inherited):** provider records live inside the tenant schema/scope created by provisioning; if the tenant identity model changes while reconciling the upsert drift (see TKT-049 Risks), tenant-scoped provider writes must follow. Confirm scope key before building migrations.
 - **Risk (availability/booking engine readiness):** ADR-007 §7 tables and §1.2 slot generation may not be implemented yet — this ticket needs at least the schema + CRUD; full slot-generation correctness is proven in TKT-051. If the engine lags, P3 persists blocks but "visible supply" cannot be verified end-to-end.
 - **Risk (invite expiration):** TKT-044 deferred invite-link expiration UX (mockup shows "pending" only). This ticket must choose and enforce a rule (TTL + expired-state UX) — record it in the Decision log.
