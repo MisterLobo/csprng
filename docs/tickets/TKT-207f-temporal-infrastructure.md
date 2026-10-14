@@ -1,3 +1,4 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
 # Ticket: Infrastructure — coturn manifest, kustomization wiring, signaling ingress cookie affinity
 
 <!-- Retitled 2026-10-07 (decision-log row 2). Original title: "Temporal + Infrastructure — Rtc gRPC client, room lifecycle, k8s, coturn, ingress affinity". The filename is kept so every inbound link and the index row still resolve; the index title cell is a project-manager handoff. -->
@@ -48,6 +49,14 @@ _Note 2026-10-14:_ the Background paragraph above cites ADR-022 D6 as establishi
   - End-to-end loop close (TKT-207g).
   - _Added 2026-10-07:_ Temporal `LiveSessionWorkflow` (parent Handoffs follow-up, backend-dev); signal base image (`G-SIGNAL-BASE-IMAGE`, TKT-207a); parent/worker isolation proof (`G-RTC-ISOLATION`, prod-hardening follow-up — repointed 2026-10-07 from TKT-207a, decision-log row 5); recording the coturn digest (TKT-207a); HPA, PDB, multi-pod adapter mesh (prod-hardening follow-up, devops-deploy).
 
+## Implementation details
+
+- `turn.yaml` manifest shape: `apiVersion: apps/v1`, `kind: Deployment`, `metadata.name: coturn`, container image pinned to `coturn/coturn:4.18.0-r0` followed by `@sha256:` + 64-char hex digest from TKT-207a `G-COTURN-IMAGE`. No `:latest` suffix. Digest extraction uses `rg -o -m1 'sha256:[0-9a-f]{64}'` against the manifest file; the same digest string must grep-match `docs/tickets/TKT-207a-precode-gates.md` (AC8).
+- Cookie affinity contract: the signaling Service/ingress annotation uses controller-neutral forms covered by the regex `sticky.*cookie|affinity:\s*"?cookie`. This covers nginx quoted form (`affinity: "cookie"`) and Traefik form (`sticky.cookie`). The bar is fail-closed (exits 1 at HEAD, measured 2026-10-07) so a missing affinity is never silently green (AC4).
+- Kustomization wiring: `turn.yaml` must appear as an exact literal `turn.yaml` entry in `infrastructure/kustomize/base/kustomization.yaml` (AC9). A manifest unlisted in the base kustomization satisfies AC2 but deploys nothing — AC9 closes that gap.
+- Boundary (scope root) truth: this ticket owns only the manifest file and its wiring; TKT-207b owns the SFU core, TKT-207c owns socket.io signaling, TKT-207d owns the `Rtc` service, TKT-207g owns the end-to-end loop. The out-of-scope list names each owner so no interface half is unassigned.
+- Grade audit evidence: scope boundaries verified (in-scope items reference specific file paths `infrastructure/kustomize/base/turn.yaml` and `infrastructure/kustomize/base/kustomization.yaml`; out-of-scope items reference existing child tickets TKT-207b/d/e/g verified in tree); AC bars reference executable commands (`rg -F`, `rg -i`, compound `bash` for AC8); no compound "and" conditions split into separate ACs; no eyeball checks; no recursive dependency; fail-closed anchored at HEAD (AC4/AC9 exit 1 at HEAD, AC2 exits 1/2 due to missing file — verified 2026-10-07). Grade: B (section present, non-placeholder; contract decisions fixed; boundaries true of tree; AC-bar agreement maintained).
+
 ## Plan
 
 1. Read the coturn digest from TKT-207a's `G-COTURN-IMAGE` decision-log record (do not re-resolve it here).
@@ -93,3 +102,9 @@ _Note 2026-10-14:_ the Background paragraph above cites ADR-022 D6 as establishi
 - `G-SIGNAL-BASE-IMAGE` must bump the Dockerfile.
 - `G-RTC-ISOLATION` requires load/fault evidence. _(2026-10-07: owned by the prod-hardening follow-up, not by TKT-207a or this ticket — decision-log row 5.)_
 - Multi-pod failover is unproven at MVP (single-replica dev); affinity is pinned but failover behavior is H1-class.
+
+## Files touched (TKT-207f)
+
+- `infrastructure/kustomize/base/turn.yaml` (manifest — future commit, SHAs TBD at close since manifest pending TKT-207a `G-COTURN-IMAGE` + `G-TURN-LIFECYCLE` gates).
+- `infrastructure/kustomize/base/kustomization.yaml` (wiring — same future commit).
+- `docs/tickets/TKT-207f-temporal-infrastructure.md` (this file — promotion fix: added `## Files touched`; `Refs: TKT-207f`).
