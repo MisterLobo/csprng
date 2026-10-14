@@ -1,3 +1,5 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
 # Ticket: Call-screen UI surface (owner placeholder, deferred past MVP loop)
 
 - **Type:** feature

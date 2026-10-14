@@ -21,6 +21,7 @@ Core operating principles and forbidden rules for all agents.
 ### All Agents
 
 - Ticket-first: always check `docs/tickets/` before starting work
+- Ticket template reference (user directive 2026-10-14): every ticket carries an HTML comment naming `docs/tickets/TEMPLATE.md` as its structure source — standard form `<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->`; new tickets from the cut, existing tickets in the same change as their first implementation act after 2026-10-14. A ticket missing the reference is a defect the picking-up lane fixes before its first implementation commit
 - Ticket priority: every ticket carries `- **Priority:** P0..P10` (P0 highest, P10 lowest) — it orders open work, never overrides ACs or the QA gate; tickets below 200 are grandfathered (no field, and absence is not P10)
 - Migration policy: read `docs/architecture/migration-policy.md` before starting ticket work; Go-first (models → register → `migrate diff` → same commit), model≡SQL, never hand-written SQL
 - Record decisions with reasoning in ticket Decision log — append-only: new dated rows supersede, never rewrite existing rows (same immutability as session logs)

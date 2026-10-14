@@ -1,3 +1,5 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
 # Ticket: <short title>
 
 - **Type:** feature | bugfix | patch | docs | research
