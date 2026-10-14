@@ -79,6 +79,20 @@ node scripts/gate-done-ac-ticked.mjs
 # scripts/gate-audit-placeholder.mjs --help.
 node scripts/gate-audit-placeholder.mjs
 
+# TKT-269 ticket scope-clarity gate — asserts a ticket whose `- **Created:**`
+# is >= 2026-10-15 (the rule-adoption date; pre-rule tickets are
+# HISTORICAL-DISCLOSED, reported never rewritten) carries a `## Scope`
+# section with both an In-scope and an Out-of-scope list, and a
+# `## Implementation details` section with a non-placeholder body (F1-F6,
+# see the script header). STRUCTURAL FLOOR ONLY: the gate proves presence,
+# never quality — impl-detail quality is graded by QA/review (scale A+..F,
+# B- floor, audit-the-grade). Fail-closed: the violation is created by
+# exactly one act — a commit that files a post-rule ticket — and the gated
+# set is empty at adoption (zero post-rule tickets, measured 2026-10-15),
+# so a block here is a real new violation. Read-only.
+# See scripts/gate-ticket-scope-clarity.mjs --help.
+node scripts/gate-ticket-scope-clarity.mjs --staged
+
 # TKT-236 decision-log table-structure gate — advisory in pre-commit (scans
 # full docs/tickets/, not just staged paths; reports, does not block).
 node scripts/gate-decision-log-table.mjs || echo "[TKT-236 advisory] decision-log table findings above — review before committing any decision-log edit."
