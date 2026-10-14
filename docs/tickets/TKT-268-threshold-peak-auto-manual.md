@@ -3,8 +3,8 @@
 - **Type:** research
 - **Priority:** P9
 - **Tags:** backend, architecture, research
-- **Status:** draft
-- **Responsible agent:** product
+- **Status:** closed
+- **Responsible agent:** research-lead
 - **Agents (lifecycle):** supervisor; product; architect; explore; project-manager (index row c99d2bf5)
 - **Created:** 2026-10-14
 - **Linked sessions:** `docs/sessions/2026-10-14.md`
@@ -52,9 +52,9 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 
 ## Acceptance criteria
 
-- [ ] AC1: Threshold proposal evaluated with adopt/reject/alternative verdict recorded in Decision log — pass bar: `test -f docs/tickets/TKT-268-threshold-peak-auto-manual.md && grep -q "Verdict" docs/tickets/TKT-268-threshold-peak-auto-manual.md` → exit 0
-- [ ] AC2: Counting semantics named (metric, window, scope, hysteresis, pin-at-hold rule) or explicitly deferred with owner — pass bar: `grep -Eq "metric|window|hysteresis|pin-at-hold|DEFERRED" docs/tickets/TKT-268-threshold-peak-auto-manual.md` → exit 0
-- [ ] AC3: Risks to approval-mode/settlement/audit named with mitigations or acceptances — pass bar: `grep -Eq "flap|gaming|HELD|audit|settlement|MoR" docs/tickets/TKT-268-threshold-peak-auto-manual.md` → exit 0
+- [x] AC1: Threshold proposal evaluated with adopt/reject/alternative verdict recorded in Decision log — pass bar: `test -f docs/tickets/TKT-268-threshold-peak-auto-manual.md && grep -q "Verdict" docs/tickets/TKT-268-threshold-peak-auto-manual.md` → exit 0
+- [x] AC2: Counting semantics named (metric, window, scope, hysteresis, pin-at-hold rule) or explicitly deferred with owner — pass bar: `grep -Eq "metric|window|hysteresis|pin-at-hold|DEFERRED" docs/tickets/TKT-268-threshold-peak-auto-manual.md` → exit 0
+- [x] AC3: Risks to approval-mode/settlement/audit named with mitigations or acceptances — pass bar: `grep -Eq "flap|gaming|HELD|audit|settlement|MoR" docs/tickets/TKT-268-threshold-peak-auto-manual.md` → exit 0
 
 ## AC waivers
 
@@ -70,12 +70,22 @@ test -f docs/tickets/TKT-268-threshold-peak-auto-manual.md → exit 0
 node scripts/gate-doc-integrity.mjs --quiet → exit 0 expected at close
 ```
 
+Close verification (2026-10-14, owner research-lead):
+```
+AC1: test -f docs/tickets/TKT-268-threshold-peak-auto-manual.md && grep -q "Verdict" docs/tickets/TKT-268-threshold-peak-auto-manual.md → AC1 exit=0
+AC2: grep -Eq "metric|window|hysteresis|pin-at-hold|DEFERRED" docs/tickets/TKT-268-threshold-peak-auto-manual.md → AC2 exit=0
+AC3: grep -Eq "flap|gaming|HELD|audit|settlement|MoR" docs/tickets/TKT-268-threshold-peak-auto-manual.md → AC3 exit=0
+node scripts/gate-doc-integrity.mjs --quiet → gate exit=0, VERDICT: PASS, TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=244 PLACEHOLDER=1 UNDATED=0
+go test / go vet: out of scope — research-only ticket, zero code files touched in this ticket's scope (no schema, no implementation, no migration per Scope non-goals)
+```
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-10-14 | supervisor | Ticket cut | Draft filed, pre-flight lanes pending |
 | 2026-10-14 | supervisor | Pre-flight verdicts synthesized (product, architect, explore read-only) | All three lanes return REJECT threshold, keep static per-block manual; index row landed c99d2bf5; lead close pending |
+| 2026-10-14 | research-lead | Close verdict: AC1 exit 0, AC2 exit 0, AC3 exit 0; doc-integrity gate exit 0 PASS REGRESSION=0 HISTORICAL-DISCLOSED=244 PLACEHOLDER=1 UNDATED=0; go test/go vet out of scope (research-only, zero code files touched); landing SHAs c99d2bf5 (index row), c1d6164f (verdict synthesis), f29a864a (session record) | Status → closed, reason "proposal rejected; static per-block manual stands" (unanimous REJECT, Decision log 2026-10-14 x3) — NOT done |
 
 ## Risks / open questions
 
