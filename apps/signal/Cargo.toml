@@ -56,6 +56,16 @@ tower-resilience = { version = "0.13", features = [
   "cache"
 ] }
 
+# SFU core (TKT-207b). Exact pin per ADR-022's version policy (:123) and the
+# ADR's own re-verification instruction (:70) — the 0.28.x line was re-verified
+# against the =0.27.0 default and chosen; see the ticket's
+# `PIN(mediasoup): =0.28.1` decision row for the evidence. ISC, unchanged
+# across the whole 0.27→0.30 line (crates.io version metadata).
+# Pulls a C++ toolchain (meson >= 1.1.0, C++20, vendored libuv/openssl/
+# libsrtp3/flatbuffers/abseil via meson wraps) — G-SIGNAL-BASE-IMAGE owns the
+# Alpine builder bump; local builds use the system toolchain.
+mediasoup = "=0.28.1"
+
 # Resilience: tower-resilience Layers only (TKT-078; tech-stacks.md §G)
 
 # Health/probe support
@@ -84,6 +94,36 @@ async-stream = "0.3"
 
 [dev-dependencies]
 tokio-test = "0.4"
+
+# TKT-207b: the SFU-core suites need a well-formed-but-unowned mediasoup id
+# (`ProducerId` for a producer no publish ever created). mediasoup's id macro
+# implements `From<ProducerId> for Uuid` only, never the reverse, so the suite
+# mints the nil UUID with `uuid` and parses it into the id type. Not a new
+# adoption: `uuid` 1.x is already in the workspace lockfile (redis' `uuid`
+# feature, and mediasoup's own dependency) and is compiled for every build.
+uuid = "1"
+
+# SFU-core suites (TKT-207b). Each is a named target so the AC pass bars can
+# run exactly one of them. Sources live under `src/rtc/tests/` so the whole
+# slice stays inside the `rtc/` module; `tokio`'s `full` feature (a normal
+# dependency above) supplies `#[tokio::test(flavor = "multi_thread")]`, which a
+# real mediasoup worker needs — its worker thread reports back over a channel,
+# so a current-thread runtime deadlocks on `create_worker`.
+[[test]]
+name = "rtc_worker"
+path = "src/rtc/tests/rtc_worker.rs"
+
+[[test]]
+name = "rtc_room_map"
+path = "src/rtc/tests/rtc_room_map.rs"
+
+[[test]]
+name = "rtc_transport"
+path = "src/rtc/tests/rtc_transport.rs"
+
+[[test]]
+name = "rtc_authorize"
+path = "src/rtc/tests/rtc_authorize.rs"
 
 [build-dependencies]
 tonic-prost-build = "0.14"
