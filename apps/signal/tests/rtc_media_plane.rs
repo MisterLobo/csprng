@@ -14,23 +14,7 @@
 
 use signal::rtc::Sfu;
 use signal::rtc::authorize::{Authorizer, ProducerRegistry};
-use signal::rtc::signaling::endpoint::PeerTransports;
-
-/// The `clientmessage` contract, mirrored for the dispatch bar: the endpoint's
-/// private enum is exercised through the same serde tag the server answers.
-#[derive(Debug, serde::Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case")]
-enum ClientMessage {
-    ConnectProducerTransport {
-        transport_id: mediasoup::prelude::TransportId,
-        dtls_parameters: mediasoup::prelude::DtlsParameters,
-    },
-    Produce {
-        transport_id: mediasoup::prelude::TransportId,
-        kind: mediasoup::prelude::MediaKind,
-        rtp_parameters: mediasoup::prelude::RtpParameters,
-    },
-}
+use signal::rtc::signaling::endpoint::{ClientMessage, PeerTransports};
 
 fn test_config() -> signal::rtc::RtcConfig {
     signal::rtc::RtcConfig::default()
@@ -259,6 +243,49 @@ async fn consume_authorized_same_room_and_cross_room_refused() {
         .await;
     assert!(refused.is_err(), "cross-room consume must be refused");
     println!("CROSS_ROOM_CONSUME_REFUSED");
+}
+
+/// AC19 — the DTLS connect path resolves through the same map-scoped
+/// Authorizer gate produce/consume use: the transport must belong to the
+/// connecting peer's room, and a cross-room transport is refused before
+/// any connect call reaches it.
+#[tokio::test(flavor = "multi_thread")]
+async fn cross_room_connect_refused() {
+    let sfu = Sfu::new(test_config());
+    sfu.create_room("room-conn").await.expect("room create");
+    sfu.create_room("room-conn-x").await.expect("room create");
+    let own_transport = sfu
+        .create_transport("room-conn")
+        .await
+        .expect("transport create");
+    let foreign_transport = sfu
+        .create_transport("room-conn-x")
+        .await
+        .expect("transport create");
+    let producers = ProducerRegistry::new();
+
+    let auth = Authorizer::new(sfu.rooms(), sfu.transports(), &producers);
+
+    // Same-room connect: the gate resolves the transport and hands back its
+    // handle — the room the peer's validated identity names owns it.
+    let handle = auth
+        .authorize_connect("room-conn", &own_transport.transport_id())
+        .expect("same-room connect authorized");
+    assert_eq!(handle.transport_id(), own_transport.transport_id());
+
+    // Cross-room connect: refused by the same require-in-room gate the
+    // produce/consume paths use, before the connect call is ever made.
+    let refused = auth.authorize_connect("room-conn", &foreign_transport.transport_id());
+    assert!(refused.is_err(), "cross-room connect must be refused");
+    assert!(
+        matches!(
+            refused,
+            Err(signal::rtc::authorize::AuthorizationError::Transport(
+                signal::rtc::transport::TransportError::RoomMismatch { .. }
+            ))
+        ),
+        "the refusal is the require-in-room transport gate, not a generic error"
+    );
 }
 
 /// AC20 — the peer's tracked transports are taken and closed on leave.

@@ -168,9 +168,12 @@ struct IceData {
 /// `TransportId`s it carries were minted at `join` through the room→router map,
 /// so an id this room did not create is refused by the [`Authorizer`]'s
 /// require-in-room gate.
+///
+/// Public so the integration suite dispatches the production wire contract
+/// itself rather than a mirrored copy of it.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
-enum ClientMessage {
+pub enum ClientMessage {
     /// Client DTLS parameters for its producer transport: the `connect` call.
     ConnectProducerTransport {
         transport_id: TransportId,
@@ -535,11 +538,17 @@ async fn handle_client_message(
             dtls_parameters,
         } => {
             // DTLS connect: the client's parameters drive the transport's
-            // connect call (AC18).
-            let Some(handle) = state.sfu.transports().get(&transport_id) else {
-                return ServerMessage::Error {
-                    error: format!("transport {transport_id} not found"),
-                };
+            // connect call (AC18). The connect variants carry an untrusted
+            // `TransportId` exactly like produce/consume, so they resolve
+            // through the map-scoped Authorizer first — a transport this
+            // room did not create is refused before the connect call.
+            let handle = match auth.authorize_connect(room_id, &transport_id) {
+                Ok(handle) => handle,
+                Err(e) => {
+                    return ServerMessage::Error {
+                        error: e.to_string(),
+                    };
+                }
             };
             match handle
                 .transport()

@@ -21,6 +21,11 @@
 //!    refused as `cross_room` **before** any consumer is created — so the
 //!    request never reaches the media path.
 //!
+//! The DTLS `connect` path (transport connect) passes gates 1 and 2 through
+//! [`Authorizer::authorize_connect`], so a peer cannot DTLS-connect a
+//! transport another room owns — the same gate publish and consume run
+//! before touching the media path.
+//!
 //! Gate 3 reads [`ProducerRegistry`], which is written only by
 //! [`Authorizer::authorize_publish`]. That is what makes it map-scoped rather
 //! than codec-scoped: the question is "did this room authorize this producer",
@@ -248,6 +253,23 @@ impl<'a> Authorizer<'a> {
             .transports
             .require_in_room(transport_id, route.room_id())?;
         Ok((route, handle))
+    }
+
+    /// Authorize a DTLS connect on the named transport.
+    ///
+    /// The connect variants carry an untrusted `TransportId` exactly like
+    /// produce and consume do, so they pass the same room-scoped resolution:
+    /// gates 1 and 2 — the room resolves through the map, then the transport
+    /// is confirmed to belong to it — and only then is the live handle handed
+    /// back for the caller's `connect` call. A transport another room owns is
+    /// refused here, before any media path is touched.
+    pub fn authorize_connect(
+        &self,
+        room_id: &str,
+        transport_id: &TransportId,
+    ) -> Result<WebRtcTransportHandle, AuthorizationError> {
+        let (_route, handle) = self.resolve(room_id, transport_id)?;
+        Ok(handle)
     }
 
     /// Authorize and perform a publish.
