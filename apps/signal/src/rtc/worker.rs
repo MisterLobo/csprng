@@ -127,10 +127,10 @@ impl WorkerPool {
     ///
     /// The bound is checked and a slot is **reserved** while the pool lock is
     /// held, so two concurrent callers cannot both observe the same free capacity
-    /// and both spawn past the bound. The reservation is released if the spawn
-    /// fails, so a failed attempt does not leak a slot.
+    /// and both spawn past the bound. Every path that returns without pushing a
+    /// worker releases the reservation, so a failed attempt does not leak a slot.
     pub async fn spawn_worker(&self) -> Result<WorkerId, WorkerSpawnError> {
-        let slot = {
+        let rtc_port_range = {
             let mut inner = lock(&self.inner);
             let occupied = inner.workers.len() + inner.reserved;
             if occupied >= self.config.max_workers {
@@ -139,14 +139,17 @@ impl WorkerPool {
                     live: inner.workers.len(),
                 });
             }
+            // Validate the slot's port range BEFORE reserving it. Doing this
+            // after `reserved += 1` would let the `?` below return early with
+            // the reservation still held, permanently consuming a slot on every
+            // exhausted-range failure.
+            let range = self
+                .config
+                .port_range_for_slot(occupied)
+                .ok_or(WorkerSpawnError::PortRangeExhausted { slot: occupied })?;
             inner.reserved += 1;
-            occupied
+            range
         };
-
-        let rtc_port_range = self
-            .config
-            .port_range_for_slot(slot)
-            .ok_or(WorkerSpawnError::PortRangeExhausted { slot })?;
 
         // `dtls_files: None` is load-bearing: the worker then generates an
         // in-memory DTLS certificate per worker lifetime (DtlsTransport::

@@ -226,3 +226,58 @@ fn port_range_exhaustion_is_reported_not_truncated() {
         config.port_range_for_slot(1)
     );
 }
+
+/// A refused port-range lookup must not consume a slot. This is the regression
+/// test for the reservation leak: the reservation used to be taken *before* the
+/// port range was validated, so the `?` on an exhausted range returned early
+/// with the slot still held and every such failure permanently shrank the pool.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_port_range_lookup_does_not_leak_a_slot() {
+    // Slot 0 fits inside `u16` (64000..=64999); slot 1 would run past it
+    // (65000..=65999) and is refused. Same geometry as
+    // `port_range_exhaustion_is_reported_not_truncated`, so the failure is
+    // reachable with a bound as small as 2.
+    let config = RtcConfig {
+        max_workers: 2,
+        rtc_port_base: 64_000,
+        rtc_port_stride: 1_000,
+        rtc_port_span: 999,
+        ..RtcConfig::default()
+    };
+    let pool = WorkerPool::new(config);
+
+    // Slot 0 is valid, so the first spawn succeeds and occupies it.
+    pool.spawn_worker().await.expect("slot 0 has a range");
+
+    let exhausted = pool
+        .spawn_worker()
+        .await
+        .expect_err("slot 1 has no range and must be refused");
+    assert!(
+        matches!(exhausted, WorkerSpawnError::PortRangeExhausted { slot: 1 }),
+        "expected PortRangeExhausted at slot 1, got {exhausted:?}"
+    );
+
+    // One live worker and no reservation means capacity 2 still has a free slot,
+    // so the next spawn must be refused for the PORT reason again. If the
+    // reservation leaked, `occupied` would read 2 and this would come back as
+    // CapacityExceeded instead -- which is exactly the defect this test pins.
+    let after = pool
+        .spawn_worker()
+        .await
+        .expect_err("slot 1 still has no range");
+    assert!(
+        matches!(after, WorkerSpawnError::PortRangeExhausted { slot: 1 }),
+        "a leaked reservation would surface here as CapacityExceeded; got {after:?}"
+    );
+
+    println!(
+        "port_range_exhausted_no_leak slot=1 refusals=2 worker_count={}",
+        pool.worker_count()
+    );
+    assert_eq!(
+        pool.worker_count(),
+        1,
+        "neither refusal may add or consume a worker slot"
+    );
+}
