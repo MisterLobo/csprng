@@ -5,7 +5,7 @@
 - **Tags:** backend, architecture, research
 - **Status:** draft
 - **Responsible agent:** product
-- **Agents (lifecycle):** supervisor; product (pending); architect (pending); explore (pending)
+- **Agents (lifecycle):** supervisor; product; architect; explore; project-manager (index row c99d2bf5)
 - **Created:** 2026-10-14
 - **Linked sessions:** `docs/sessions/2026-10-14.md`
 
@@ -46,6 +46,9 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-10-14 | Cut TKT-268 as P9 research (not build) | User asked "what do you think" — problem unsettled, no downstream blocked; P9 per index scale; build would need accepted ADR + TKT-177 first | Cut as P3 build (rejected: TKT-177 still draft, ADR-029 draft, no accepted decision to build on) |
+| 2026-10-14 | Verdict: REJECT dynamic threshold auto-to-manual switch, keep static per-block manual curation (product lane) | Peak curation already covered without new states per 2026-09-25 decision and TKT-177; threshold undefined on metric, window, scope, hysteresis, pin-at-hold; mid-day firing violates pin-at-hold predictability; peak-day flip maximizes 48h HELD pile when review bandwidth is lowest; tenant absorbs MoR refund churn on best revenue day; gaming cheap with no counting writer | Adopt threshold (rejected: nondeterministic fate, unauditable with two-valued approval_source, trust cost on highest-intent day); scheduled-mode-override as new instrument (rejected: that is per-block manual with nicer editor, belongs to TKT-155a) |
+| 2026-10-14 | Verdict: REJECT count-triggered flip, keep TKT-177 static routing as peak mechanism (architect lane) | Builds on unlanded foundation since approval_mode has no column in code and TKT-177 is draft; re-opens settled nondeterminism ruling; turns deterministic audit trail into counterfactual one needing counter value at instant N; couples hot write path to new reader-writer with no isolation story; manual routing concentrates HELD inventory under 48h Timer-B and maximizes refund churn at busiest period | Adopt now (rejected: no substrate, no writer, no hysteresis store); advisory badge only (recorded as legitimate fallback for separate product ticket, not this router); per-service thresholds (rejected: out of scope per TKT-177) |
+| 2026-10-14 | Cost MEDIUM if ever adopted, recommend static per-block manual now (explore lane) | No counter, peak, threshold, or approval_mode identifier exists in Go or SQL under booking, availability, models, bookingconfig, or 000020 migration; threshold would need new durable counter plus race ruling, 2 plus config keys with precedence plus allowlist amendment plus Go-first migration, hold-path seam with pin-at-hold plus hysteresis, and TKT-143 audit row; no state-machine or money change needed so not large; static per-block manual needs only columns plus allowlist plus resolution-at-hold | Threshold now (rejected: extra counter, window, hysteresis, gaming surface for need static covers); defer threshold until static proves insufficient with named metric, window, scope, hysteresis |
 
 ## Acceptance criteria
 
@@ -72,6 +75,7 @@ node scripts/gate-doc-integrity.mjs --quiet → exit 0 expected at close
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-10-14 | supervisor | Ticket cut | Draft filed, pre-flight lanes pending |
+| 2026-10-14 | supervisor | Pre-flight verdicts synthesized (product, architect, explore read-only) | All three lanes return REJECT threshold, keep static per-block manual; index row landed c99d2bf5; lead close pending |
 
 ## Risks / open questions
 
