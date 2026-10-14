@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P4
 - **Tags:** crypto, security, architecture
-- **Status:** open — scope agreed at promotion review 2026-10-08 (HOLD defects fixed); waves dispatch per the Sequencing table. TKT-248d stays draft until the posture ruling; no code is authorised by this ticket itself.
+- **Status:** open — scope agreed at promotion review 2026-10-08 (HOLD defects fixed); waves dispatch per the Sequencing table. TKT-248d stays draft until its promotion review loop ACCEPTs — the posture ruling is made (Branch A 2026-10-14, Decision log; its start gate is closed); no code is authorised by this ticket itself.
 - **Responsible agent:** backend-lead (parent DRI for the composed proof, mirroring TKT-207)
 - **Agents (lifecycle):** author/cutter: Supervisor (cut family 2026-10-08); implementer: n/a — parent carries no build scope (proof via children plus the 248d testing lane); testing: (pending); QA: (pending); doc-integrity: devops-qa (pending); closer: backend-lead (pending)
 - **Created:** 2026-10-08
@@ -25,7 +25,7 @@ ADR-033 Amendment 1 was accepted 2026-10-08 after dual ACCEPT re-reviews closed 
   - TKT-248a — client 1-1 DR chain (establishment, symmetric ratchet, frame transform, replay and grace caches, zeroization, pins, vectors, R1 rule).
   - TKT-248b — client small-group DR chain (group derivation, simultaneous rotation, join and leave rotation, R2 tie-break, R3 parity).
   - TKT-248c — signal DH transport (ticket-channel exchange, epoch-0 resync, failure behavior, ticket validation).
-  - TKT-248d — 207 integration and migration (posture-dependent; stays draft until the user rules).
+  - TKT-248d — 207 integration and migration (posture-dependent; stays draft until the user rules — ruled Branch A 2026-10-14, start gate closed; remains draft pending its promotion review loop, see Decision log).
   - Redemption of every Amendment 1 `verify` IOU (M, N, LRU caps, backoff constants, wire encodings) as recorded pins inside the child that consumes it.
 - Out of scope / non-goals:
   - SFrame migration (ADR-033 D6 deferred — needs its own trigger, timeline, and ticket).
@@ -42,7 +42,7 @@ ADR-033 Amendment 1 was accepted 2026-10-08 after dual ACCEPT re-reviews closed 
 | [TKT-248a](TKT-248a-client-one-to-one-chain.md) | Client 1-1 DR chain | ADR-033 accepted | done | a53ebb7 |
 | [TKT-248b](TKT-248b-small-group-chain.md) | Small-group DR chain | TKT-248a | done | fa363f2e |
 | [TKT-248c](TKT-248c-signal-dh-transport.md) | Signal DH transport | ADR-033 accepted (pins direct; no 248a start-gate) | done | 0a8fb90 |
-| [TKT-248d](TKT-248d-207-integration-migration.md) | 207 integration and migration (posture-dependent) | TKT-248a, TKT-248b, TKT-248c + user posture ruling | draft (blocked on ruling) | pending |
+| [TKT-248d](TKT-248d-207-integration-migration.md) | 207 integration and migration (posture-dependent; ruled Branch A 2026-10-14 — start gate closed, see Decision log) | TKT-248a, TKT-248b, TKT-248c + user posture ruling | draft (blocked on ruling — discharged 2026-10-14 by the Branch-A ruling; now blocked on the promotion review loop) | pending |
 
 **Sequencing (order constrains START, never CLOSE; max 2 children running at once):**
 
@@ -56,8 +56,8 @@ ADR-033 Amendment 1 was accepted 2026-10-08 after dual ACCEPT re-reviews closed 
 ### Handoff log (the closing lane appends one line per next ticket, in the same commit as its last checked box)
 
 TKT-248a done 2026-10-08 (commit a53ebb7) → TKT-248b wave-2 start-gate satisfied; dispatch TKT-248b.
-TKT-248c done 2026-10-08 (commit 0a8fb90) → wave 1 complete (248a + 248c); 248d remains gated on the user posture ruling.
-TKT-248b done 2026-10-08 (commit fa363f2e) → wave 2 complete; only TKT-248d remains (draft, posture-gated).
+TKT-248c done 2026-10-08 (commit 0a8fb90) → wave 1 complete (248a + 248c); 248d remains gated on the user posture ruling. _(ruled Branch A 2026-10-14 — discharged; see Decision log)_
+TKT-248b done 2026-10-08 (commit fa363f2e) → wave 2 complete; only TKT-248d remains (draft, posture-gated). _(posture ruled Branch A 2026-10-14 — discharged; 248d remains draft pending its promotion review loop; see Decision log)_
 
 ## Prerequisites
 
@@ -70,7 +70,7 @@ Wave 1–2 children (248a/b/c) are hermetic: fixture-driven suites, no live infr
 
 ## Handoffs (named, with owners — never inside an AC box)
 
-- **207 migration posture** (re-cut 207e to DR now vs interim-first 207 plus later DR migration) — owner **user**; blocks TKT-248d start only.
+- **207 migration posture** (re-cut 207e to DR now vs interim-first 207 plus later DR migration) — owner **user**; blocks TKT-248d start only. _(ruled Branch A 2026-10-14 — discharged as a start gate; residual: the timeboxed seam design falls back to Branch B if it stalls; see Decision log)_
 - **`sign_key_p` posture** (TKT-224 scope item D, wrap vs device-local) — owner **architect** + **security**; LT-key delegation waits on it, never this family.
 - **ADR-031 reverse pointer** (to the Amendment 1 media-leg root) — owner **whoever next touches ADR-031**; docs-only, no implementation waits on it.
 - **CRK unwrap ceremony API drift** (what TKT-248a consumes) — owner **backend-auth** via TKT-125e; an API change is routed here as a handoff, never a silent break.
@@ -119,7 +119,7 @@ _(filled at close — commands and outputs pasted here and in `## Audit`)_
 
 ## Risks / open questions
 
-- **Posture open (blocks 248d start, nothing else).** Until the user rules re-cut vs migrate, TKT-248d stays draft and wave 3 does not start. This is recorded, not a blocker on 248a/b/c.
+- **Posture ruled Branch A 2026-10-14 (248d start gate closed).** The re-cut-vs-migrate call is made and recorded (Decision log 2026-10-14, this file and TKT-248d): TKT-248d opens on Branch A only, and wave 3's posture gate is discharged. Residual risk: the timeboxed seam design stalls — the ruling's guardrail falls back to Branch B (interim-first 207 plus recorded later DR migration). Not a blocker on 248a/b/c.
 - **Concurrent lanes.** The 207 family is active in the same tree; assume interleaved edits at all times, stage by explicit pathspec, never revert another lane (house-rules concurrency protocol).
 - **TOFU and session_id-confirmation residuals are future work.** Accepted LOWs in the ADR; they are not boxes here and need no ticket until a hardening lane names one.
 - **`verify` pins could surprise.** M, N, LRU caps, and backoff constants are proposed values — if implementation measurement contradicts one, the owning child records a new decision-log row with evidence rather than silently drifting.
