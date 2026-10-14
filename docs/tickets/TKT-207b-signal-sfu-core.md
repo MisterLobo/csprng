@@ -173,7 +173,10 @@ test an_unauthorized_publish_is_refused ... ok                                 �
 
 | Date | Commit | Scope |
 | ---- | ------ | ----- |
-| 2026-10-14 | `Refs: TKT-207b` (the landing commit of this slice) | `feat(signal): SFU core — bounded Worker pool, room→router map, WebRtcTransport lifecycle, map-scoped authorization`. Files: `apps/signal/src/rtc/{mod,worker,room_map,transport,authorize,codecs}.rs`, `apps/signal/src/rtc/tests/{rtc_worker,rtc_room_map,rtc_transport,rtc_authorize,support}.rs`, `apps/signal/Cargo.toml`, this ticket. The full SHA is in `git log --grep=TKT-207b` — it cannot be written into the commit that creates it. |
+| 2026-10-14 | `fc58e193ef610c403117f2211b801c5a641e222b` — `feat(signal): add SFU core — bounded Worker pool, room→router map, transports` | The slice's landing commit, 14 files, +2897/−11: `apps/signal/src/rtc/{mod,worker,room_map,transport,authorize,codecs}.rs`, `apps/signal/src/rtc/tests/{rtc_worker,rtc_room_map,rtc_transport,rtc_authorize,support}.rs`, `apps/signal/Cargo.toml` (`=0.28.1` pin, four `[[test]]` targets, `uuid` dev-dep), `apps/signal/src/lib.rs` (`pub mod rtc;`), this ticket. Footer `Refs: TKT-207b`. |
+| 2026-10-14 | (this traceability record — the commit that writes this row) | `docs(tickets): record TKT-207b SFU-core landing SHA and Audit rows`, footer `Refs: TKT-207b`. Ticket-only: adds the SHA above and the Audit/Files-touched rows. Its own SHA cannot appear in the row that creates it; resolve with `git log --grep=TKT-207b`. |
+
+Both commits are green: the first is the state the bars in `## Verification` were run against, and the second changes only this ticket.
 
 ## Files touched (TKT-207b)
 
@@ -190,10 +193,11 @@ test an_unauthorized_publish_is_refused ... ok                                 �
 | `apps/signal/src/rtc/tests/rtc_transport.rs` | AC5 suite: fingerprints well-formed, identical within a worker, distinct across workers, `dtls_files` stays `None`, close is observable, room-scoped close, unmapped room yields no transport. |
 | `apps/signal/src/rtc/tests/rtc_authorize.rs` | AC6 suite: authorized publish, unmapped-room refusal, cross-room transport refusal, cross-room consume rejection, unknown producer, removal revokes. |
 | `apps/signal/src/rtc/tests/support.rs` | Shared harness: `loopback_config(max_workers)` — binds RTC to `127.0.0.1` so no test listens on a routable address. |
+| `apps/signal/src/lib.rs` | `pub mod rtc;` — the one line that makes `src/rtc/` part of the crate. Staged with this slice rather than left for another lane: without it the four `[[test]]` targets in `Cargo.toml` cannot resolve `signal::rtc` and the commit is red (see the deviation note below). |
 | `apps/signal/Cargo.toml` | `mediasoup = "=0.28.1"` (exact pin, AC1/AC8); four named `[[test]]` targets pointing at `src/rtc/tests/*`; `uuid = "1"` in `[dev-dependencies]`. |
 | `docs/tickets/TKT-207b-signal-sfu-core.md` | This ticket: three 2026-10-14 decision rows (PIN, DTLS granularity, `uuid` dev-dep), AC1–AC8 ticked, `## Verification`, `## Audit`, `## Files touched`, Risks. |
 
-All of the above land in one commit, footer `Refs: TKT-207b` (see the SHA table above).
+All of the code and config above land in the landing commit; this ticket lands with it and is then extended by the traceability-record commit, both footer `Refs: TKT-207b` (see the SHA table above).
 
 **Deviation from the delegated pathspec, and why (recorded deliberately):** the delegation named `apps/signal/src/rtc/`, `apps/signal/Cargo.toml` and this ticket. `apps/signal/src/lib.rs` is also staged, because its only dirty hunk is this slice's own prerequisite — `+pub mod rtc;`. Without it the commit is **red**: `Cargo.toml`'s four `[[test]]` targets point into `src/rtc/tests/`, those files `use signal::rtc::…`, and on a checkout of the commit the module would not exist, so AC3–AC6's bars would not even compile. Checked before staging, so the claim is not an assumption: no other lane references `signal::rtc` (`rg 'signal::rtc' apps/signal/tests/` → no match; the DH suites import `signal::dh_transport`, whose `pub mod dh_transport;` is already committed at `HEAD`), and `apps/signal/src/rtc/` holds nothing but this slice's six sources plus its five test files. House rules forbid committing red and forbid sweeping another lane's scope; both point the same way here.
 
