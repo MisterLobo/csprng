@@ -215,3 +215,43 @@ async fn an_empty_map_refuses_every_lookup() {
     );
     println!("no_router empty_map=true err={refusal}");
 }
+
+/// A direct duplicate `create_room` on the map is refused, and the original
+/// mapping is left intact — the old router id still resolves to the same room.
+#[tokio::test(flavor = "multi_thread")]
+async fn duplicate_create_is_refused_and_original_mapping_survives() {
+    let pool = signal::rtc::WorkerPool::new(support::loopback_config(1));
+    let worker_id = pool.spawn_worker().await.expect("worker spawns");
+    let worker = pool.worker(worker_id).expect("worker handle");
+
+    let map = RoomRouterMap::new();
+    let route = map
+        .create_room("room-alpha", &worker, worker_id)
+        .await
+        .expect("room is created");
+    let original_router_id = route.router_id();
+
+    // Direct duplicate create on the map must be refused.
+    let duplicate = map
+        .create_room("room-alpha", &worker, worker_id)
+        .await
+        .expect_err("duplicate create must be refused");
+    println!("unmapped_router=false duplicate_create={duplicate}");
+
+    // The original mapping is intact: the old router id still resolves to the
+    // same room, and the room count is unchanged.
+    let resolved = map
+        .lookup_router(&original_router_id)
+        .expect("original router still resolves");
+    assert_eq!(
+        resolved.room_id().as_str(),
+        "room-alpha",
+        "the original mapping survives"
+    );
+    assert_eq!(
+        resolved.router_id(),
+        original_router_id,
+        "the original router id is unchanged"
+    );
+    assert_eq!(map.room_count(), 1, "no extra entry appeared");
+}

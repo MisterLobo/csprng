@@ -56,11 +56,20 @@ impl std::fmt::Display for WorkerSpawnError {
 
 impl std::error::Error for WorkerSpawnError {}
 
+/// Internal state of the pool, protected by a single mutex.
+struct PoolInner {
+    /// Live workers, in spawn order.
+    workers: Vec<Worker>,
+    /// Slots claimed by in-flight spawns that have not yet pushed their worker.
+    /// Counted against the bound so a reserved slot cannot be double-spent.
+    reserved: usize,
+}
+
 /// A bounded pool of mediasoup `Worker`s.
 pub struct WorkerPool {
     manager: WorkerManager,
     config: RtcConfig,
-    inner: Mutex<Vec<Worker>>,
+    inner: Mutex<PoolInner>,
 }
 
 impl std::fmt::Debug for WorkerPool {
@@ -79,7 +88,10 @@ impl WorkerPool {
         Self {
             manager: WorkerManager::new(),
             config,
-            inner: Mutex::new(Vec::new()),
+            inner: Mutex::new(PoolInner {
+                workers: Vec::new(),
+                reserved: 0,
+            }),
         }
     }
 
@@ -92,19 +104,20 @@ impl WorkerPool {
     /// Live workers.
     #[must_use]
     pub fn worker_count(&self) -> usize {
-        lock(&self.inner).len()
+        lock(&self.inner).workers.len()
     }
 
     /// Ids of the live workers, in spawn order.
     #[must_use]
     pub fn worker_ids(&self) -> Vec<WorkerId> {
-        lock(&self.inner).iter().map(Worker::id).collect()
+        lock(&self.inner).workers.iter().map(Worker::id).collect()
     }
 
     /// A live worker handle by id, if it is still in the pool.
     #[must_use]
     pub fn worker(&self, worker_id: WorkerId) -> Option<Worker> {
         lock(&self.inner)
+            .workers
             .iter()
             .find(|worker| worker.id() == worker_id)
             .cloned()
@@ -112,19 +125,22 @@ impl WorkerPool {
 
     /// Spawn a worker, or refuse because the bound is reached.
     ///
-    /// The bound is checked and the slot claimed while the pool lock is held, so
-    /// two concurrent callers cannot both observe `live == max - 1` and both
-    /// spawn past the bound.
+    /// The bound is checked and a slot is **reserved** while the pool lock is
+    /// held, so two concurrent callers cannot both observe the same free capacity
+    /// and both spawn past the bound. The reservation is released if the spawn
+    /// fails, so a failed attempt does not leak a slot.
     pub async fn spawn_worker(&self) -> Result<WorkerId, WorkerSpawnError> {
         let slot = {
-            let live = lock(&self.inner);
-            if live.len() >= self.config.max_workers {
+            let mut inner = lock(&self.inner);
+            let occupied = inner.workers.len() + inner.reserved;
+            if occupied >= self.config.max_workers {
                 return Err(WorkerSpawnError::CapacityExceeded {
                     max: self.config.max_workers,
-                    live: live.len(),
+                    live: inner.workers.len(),
                 });
             }
-            live.len()
+            inner.reserved += 1;
+            occupied
         };
 
         let rtc_port_range = self
@@ -142,16 +158,26 @@ impl WorkerPool {
         settings.rtc_port_range = rtc_port_range;
         settings.dtls_files = None;
 
-        let worker = self
-            .manager
-            .create_worker(settings)
-            .await
-            .map_err(|error| WorkerSpawnError::Spawn {
-                reason: error.to_string(),
-            })?;
+        let worker =
+            self.manager
+                .create_worker(settings)
+                .await
+                .map_err(|error| WorkerSpawnError::Spawn {
+                    reason: error.to_string(),
+                });
 
-        let worker_id = worker.id();
-        lock(&self.inner).push(worker);
-        Ok(worker_id)
+        match worker {
+            Ok(worker) => {
+                let worker_id = worker.id();
+                let mut inner = lock(&self.inner);
+                inner.reserved -= 1;
+                inner.workers.push(worker);
+                Ok(worker_id)
+            }
+            Err(error) => {
+                lock(&self.inner).reserved -= 1;
+                Err(error)
+            }
+        }
     }
 }

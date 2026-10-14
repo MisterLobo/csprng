@@ -229,6 +229,11 @@ impl RoomRouterMap {
     ///
     /// The router is created with the MVP codec set (Opus + VP8 + H.264), so
     /// every room's router advertises the same caps.
+    ///
+    /// A room id that is already mapped is refused with [`RoomError::AlreadyExists`]
+    /// rather than silently overwriting the existing entry — overwriting would
+    /// leave the old router id in the reverse map pointing at this room, so a
+    /// caller holding the old router would resolve to the wrong route.
     pub async fn create_room(
         &self,
         room_id: &str,
@@ -236,6 +241,11 @@ impl RoomRouterMap {
         worker_id: WorkerId,
     ) -> Result<RoomRoute, crate::rtc::RoomError> {
         let room_id = RoomId::new(room_id);
+
+        if lock(&self.rooms).contains_key(&room_id) {
+            return Err(crate::rtc::RoomError::AlreadyExists(room_id));
+        }
+
         let router = worker
             .create_router(RouterOptions::new(mvp_media_codecs()))
             .await

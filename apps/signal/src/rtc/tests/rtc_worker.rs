@@ -123,6 +123,48 @@ async fn the_bound_is_per_pool() {
     );
 }
 
+/// Concurrent spawns against `max_workers = 1`: exactly one succeeds, the rest
+/// are refused with `CapacityExceeded`, and the live count never exceeds the
+/// bound. This is the regression test for the TOCTOU over-spawn defect.
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_spawn_respects_the_bound() {
+    let max = 1;
+    let pool = std::sync::Arc::new(WorkerPool::new(support::loopback_config(max)));
+
+    let mut handles = Vec::new();
+    for _ in 0..4 {
+        let pool = std::sync::Arc::clone(&pool);
+        handles.push(tokio::spawn(async move { pool.spawn_worker().await }));
+    }
+
+    let mut oks = 0;
+    let mut capacity_refusals = 0;
+    for handle in handles {
+        match handle.await.expect("task panicked") {
+            Ok(_) => oks += 1,
+            Err(WorkerSpawnError::CapacityExceeded { .. }) => capacity_refusals += 1,
+            Err(other) => panic!("unexpected error: {other:?}"),
+        }
+    }
+
+    assert_eq!(oks, 1, "exactly one spawn must succeed");
+    assert_eq!(capacity_refusals, 3, "the rest must be refused");
+    assert_eq!(
+        pool.worker_count(),
+        max,
+        "the live count must never exceed the bound"
+    );
+    println!(
+        "over_cap_refused concurrent_spawn oks={oks} capacity_refusals={capacity_refusals} worker_count={}",
+        pool.worker_count()
+    );
+    assert_eq!(
+        pool.worker_ids().len(),
+        max,
+        "the pool holds exactly one worker"
+    );
+}
+
 /// Port ranges are disjoint per slot, which is what lets co-located workers
 /// coexist without contending for a port.
 #[test]
