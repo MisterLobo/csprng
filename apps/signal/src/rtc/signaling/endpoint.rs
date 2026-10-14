@@ -13,17 +13,22 @@
 //! pattern in `initialize_chat.example.txt`; `leave` disposes the peer's
 //! transports. Every media action resolves through the map-scoped
 //! [`Authorizer`], so no media path exists without a map entry authorizing it.
+//!
+//! The wire contract is typed on both sides — [`ClientMessage`] client→server,
+//! [`ServerMessage`] server→client — and each event handler's body lives in a
+//! named function below the layer builder, so the connection closure only
+//! validates the ticket, captures the peer identity, and dispatches.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use mediasoup::prelude::{
-    DtlsParameters, MediaKind, ProducerId, ProducerOptions, RtpCapabilities, RtpParameters,
-    TransportId,
+    ConsumerId, DtlsParameters, IceCandidate, IceParameters, MediaKind, ProducerId,
+    ProducerOptions, RtpCapabilities, RtpCapabilitiesFinalized, RtpParameters, TransportId,
 };
+use mediasoup::types::data_structures::DtlsFingerprint;
 use mediasoup::webrtc_transport::WebRtcTransportRemoteParameters;
-use serde::Deserialize;
-use serde_json::json;
+use serde::{Deserialize, Serialize};
 use socketioxide::SocketIo;
 use socketioxide::extract::{AckSender, Data, SocketRef, State};
 
@@ -32,7 +37,7 @@ use crate::rtc::authorize::{Authorizer, ProducerRegistry};
 use crate::rtc::signaling::{
     SignalingConfig,
     auth::{TicketValidator, now_secs},
-    ice::{IceCandidate, IceTrickle},
+    ice::{IceCandidate as TrickleCandidate, IceTrickle},
     offer_answer::OfferAnswerState,
     origin::OriginAllowlist,
     room_lifecycle::{LeaveResult, RoomLifecycle, RoomLifecyclePort},
@@ -119,6 +124,21 @@ struct AuthData {
     ticket: String,
 }
 
+/// The peer identity, captured from the validated join ticket and carried on
+/// the socket's extensions.
+///
+/// `SocketRef` is cheap and clonable, so every handler extracts it and reads
+/// its identity from here — the same pattern `initialize_chat.example.txt`
+/// uses (`sock.extensions.insert(SocketId(...))`) — instead of the connection
+/// closure capturing four cloned `String`s per registration.
+#[derive(Debug, Clone)]
+struct PeerIdentity {
+    peer_id: String,
+    room_id: String,
+    tenant_id: String,
+    jti: String,
+}
+
 /// Offer payload from the client.
 #[derive(Debug, Deserialize)]
 struct OfferData {
@@ -175,21 +195,104 @@ enum ClientMessage {
     },
 }
 
-/// Serialize a transport's peer-visible parameters (ICE + DTLS + fingerprints).
-fn transport_params(handle: &crate::rtc::transport::WebRtcTransportHandle) -> serde_json::Value {
-    json!({
-        "transport_id": handle.transport_id(),
-        "ice_parameters": handle.transport().ice_parameters(),
-        "ice_candidates": handle.transport().ice_candidates(),
-        "dtls_parameters": handle.transport().dtls_parameters(),
-        "dtls_fingerprints": handle.dtls_fingerprints(),
-    })
+/// A transport's peer-visible parameters, as returned on `join`.
+///
+/// The server half of the wire contract is typed exactly like the client
+/// half: [`ServerMessage`] carries this struct rather than an inline
+/// `json!` object, so the shape is stated once and compiler-checked.
+#[derive(Debug, Serialize)]
+pub struct TransportParams {
+    /// The transport this peer created (producer or consumer).
+    pub transport_id: TransportId,
+    /// ICE username fragment / secret for the transport.
+    pub ice_parameters: IceParameters,
+    /// The server's ICE candidates (announced, not trickled).
+    pub ice_candidates: Vec<IceCandidate>,
+    /// The server's DTLS role and fingerprints.
+    pub dtls_parameters: DtlsParameters,
+    /// The server's DTLS fingerprints (SHA-256 first).
+    pub dtls_fingerprints: Vec<DtlsFingerprint>,
+}
+
+impl TransportParams {
+    /// Build the peer-visible parameters from a live transport handle.
+    fn of(handle: &crate::rtc::transport::WebRtcTransportHandle) -> Self {
+        Self {
+            transport_id: handle.transport_id(),
+            ice_parameters: handle.transport().ice_parameters().clone(),
+            ice_candidates: handle.transport().ice_candidates().clone(),
+            dtls_parameters: handle.transport().dtls_parameters().clone(),
+            dtls_fingerprints: handle.dtls_fingerprints(),
+        }
+    }
+}
+
+/// The server→client message contract — the server half of the channel/
+/// messaging pattern in `initialize_chat.example.txt` (the client half is
+/// [`ClientMessage`]).
+///
+/// Every reply on the plane is one of these variants, serialized with its
+/// `type` tag. Typed both directions means the wire contract lives in one
+/// place per side and the compiler checks it; `Error` is the single failure
+/// shape, so a client switches on `type` and nothing else.
+///
+/// The `Join` variant is intentionally large: it carries the full peer-visible
+/// transport parameters for both transports plus the router capabilities, and
+/// boxing it would wrap the wire payload the client contract (TKT-207c
+/// impl-details) pins — the variant size is the contract, not a code smell.
+#[derive(Debug, Serialize)]
+#[allow(clippy::large_enum_variant)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ServerMessage {
+    /// The `join` reply: room id, TURN credentials, per-peer transports and
+    /// the router's receive capabilities.
+    Join {
+        router_id: String,
+        turn_username: String,
+        turn_credential: String,
+        turn_ttl_seconds: u64,
+        producer_transport: TransportParams,
+        consumer_transport: TransportParams,
+        rtp_capabilities: Option<RtpCapabilitiesFinalized>,
+    },
+    /// A transport's DTLS connect succeeded.
+    TransportConnected { transport_id: TransportId },
+    /// A producer was authorized through the map-scoped gates and registered.
+    Produce {
+        producer_id: ProducerId,
+        kind: MediaKind,
+    },
+    /// A consumer was authorized for a same-room producer.
+    Consume {
+        consumer_id: ConsumerId,
+        kind: MediaKind,
+        rtp_parameters: RtpParameters,
+        producer_id: ProducerId,
+    },
+    /// The `leave` reply: TURN revocation state and transports disposed.
+    Leave {
+        revoked: bool,
+        remaining: usize,
+        transports_disposed: usize,
+    },
+    /// A duplicated offer replaced the previous one.
+    OfferReplaced { replaced: bool },
+    /// A plain acknowledgement (answer received, ICE candidate stored).
+    Ack,
+    /// The single failure shape on the plane.
+    Error { error: String },
 }
 
 /// Build the socket.io layer and mount it on the axum stack.
 ///
 /// Returns the configured `SocketIo` layer that can be applied to the
 /// axum router. The endpoint answers protocol v5.
+///
+/// The connection closure does exactly three things: validate the join
+/// ticket (dropping the socket on failure), insert the peer identity into the
+/// socket's extensions, and register the event handlers — each of which
+/// extracts the (cheap, clonable) `SocketRef`, reads its identity from the
+/// extensions, and dispatches to the named handler functions below.
 #[must_use]
 pub fn build_socketio_layer(state: SignalingState) -> SocketIo {
     let (layer, io) = SocketIo::builder().with_state(state).build_layer();
@@ -207,309 +310,349 @@ pub fn build_socketio_layer(state: SignalingState) -> SocketIo {
                 }
             };
 
-            let peer_id = claims.sub.clone();
-            let room_id = claims.aud.clone();
-            let tenant_id = claims.tenant.clone();
-            let jti = claims.jti.clone();
+            // Carry the peer identity on the socket's extensions.
+            socket.extensions.insert(PeerIdentity {
+                peer_id: claims.sub.clone(),
+                room_id: claims.aud.clone(),
+                tenant_id: claims.tenant.clone(),
+                jti: claims.jti.clone(),
+            });
 
-            // Join handler — room create-or-get, TURN mint, per-peer transports,
-            // return router_id + media parameters + TURN credentials.
-            {
-                let peer_id = peer_id.clone();
-                let room_id = room_id.clone();
-                let tenant_id = tenant_id.clone();
-                let jti = jti.clone();
-                socket.on(
-                    "join",
-                    move |state: State<SignalingState>, ack: AckSender| {
-                        let peer_id = peer_id.clone();
-                        let room_id = room_id.clone();
-                        let tenant_id = tenant_id.clone();
-                        let jti = jti.clone();
-                        async move {
-                            let router_id = state
-                                .room_lifecycle
-                                .join(&room_id)
-                                .await
-                                .map_err(|e| e.to_string());
-
-                            let response = match router_id {
-                                Ok(router_id) => {
-                                    // TURN credentials first — mint failure must not
-                                    // leave the peer holding transports.
-                                    let cred = state
-                                        .turn_minter
-                                        .mint(&tenant_id, &room_id, &peer_id, &jti, now_secs())
-                                        .map_err(|e| e.to_string());
-                                    match cred {
-                                        Ok(cred) => {
-                                            // Media plane: one producer + one consumer
-                                            // WebRtcTransport per peer, both through the
-                                            // room→router map.
-                                            let producer = state.sfu.create_transport(&room_id).await;
-                                            let consumer = state.sfu.create_transport(&room_id).await;
-                                            match (producer, consumer) {
-                                                (Ok(producer), Ok(consumer)) => {
-                                                    state.peer_transports.record(
-                                                        &room_id,
-                                                        &peer_id,
-                                                        producer.transport_id(),
-                                                    );
-                                                    state.peer_transports.record(
-                                                        &room_id,
-                                                        &peer_id,
-                                                        consumer.transport_id(),
-                                                    );
-                                                    let rtp_capabilities = state
-                                                        .sfu
-                                                        .router_for(&room_id)
-                                                        .ok()
-                                                        .map(|route| {
-                                                            route.router().rtp_capabilities()
-                                                        });
-                                                    json!({
-                                                        "router_id": router_id,
-                                                        "turn_username": cred.username,
-                                                        "turn_credential": cred.shared_secret,
-                                                        "turn_ttl_seconds": cred.ttl_seconds,
-                                                        "producer_transport": transport_params(&producer),
-                                                        "consumer_transport": transport_params(&consumer),
-                                                        "rtp_capabilities": rtp_capabilities,
-                                                    })
-                                                }
-                                                (Err(e), _) | (_, Err(e)) => {
-                                                    json!({"error": e.to_string()})
-                                                }
-                                            }
-                                        }
-                                        Err(e) => json!({"error": e}),
-                                    }
-                                }
-                                Err(e) => json!({"error": e}),
-                            };
-
-                            ack.send(&response).ok();
-                        }
-                    },
-                );
-            }
+            // Join handler — room create-or-get, TURN mint, per-peer transports.
+            socket.on(
+                "join",
+                |state: State<SignalingState>, socket: SocketRef, ack: AckSender| async move {
+                    let Some(identity) = socket.extensions.get::<PeerIdentity>() else {
+                        ack.send(&ServerMessage::Error {
+                            error: "no peer identity".to_owned(),
+                        })
+                        .ok();
+                        return;
+                    };
+                    let response = handle_join(
+                        &state,
+                        &identity.peer_id,
+                        &identity.room_id,
+                        &identity.tenant_id,
+                        &identity.jti,
+                    )
+                    .await;
+                    ack.send(&response).ok();
+                },
+            );
 
             // clientmessage handler — the media-plane dispatch (AC18).
-            {
-                let peer_id = peer_id.clone();
-                let room_id = room_id.clone();
-                socket.on(
-                    "clientmessage",
-                    move |state: State<SignalingState>,
-                          Data(message): Data<ClientMessage>,
-                          ack: AckSender| {
-                        let peer_id = peer_id.clone();
-                        let room_id = room_id.clone();
-                        async move {
-                            let auth = Authorizer::new(
-                                state.sfu.rooms(),
-                                state.sfu.transports(),
-                                &state.producers,
-                            );
-                            let response = match message {
-                                ClientMessage::ConnectProducerTransport {
-                                    transport_id,
-                                    dtls_parameters,
-                                }
-                                | ClientMessage::ConnectConsumerTransport {
-                                    transport_id,
-                                    dtls_parameters,
-                                } => {
-                                    // DTLS connect: the client's parameters drive the
-                                    // transport's connect call (AC18).
-                                    match state.sfu.transports().get(&transport_id) {
-                                        Some(handle) => {
-                                            match handle
-                                                .transport()
-                                                .connect(WebRtcTransportRemoteParameters {
-                                                    dtls_parameters,
-                                                })
-                                                .await
-                                            {
-                                                Ok(()) => json!({"ok": true}),
-                                                Err(e) => json!({"error": e.to_string()}),
-                                            }
-                                        }
-                                        None => {
-                                            json!({"error": "transport not found", "transport_id": transport_id})
-                                        }
-                                    }
-                                }
-                                ClientMessage::Produce {
-                                    transport_id,
-                                    kind,
-                                    rtp_parameters,
-                                } => {
-                                    let options = ProducerOptions::new(kind, rtp_parameters);
-                                    match auth
-                                        .authorize_publish(&room_id, &transport_id, options)
-                                        .await
-                                    {
-                                        Ok(grant) => json!({
-                                            "producer_id": grant.producer.id(),
-                                            "kind": kind,
-                                        }),
-                                        Err(e) => json!({"error": e.to_string()}),
-                                    }
-                                }
-                                ClientMessage::Consume {
-                                    transport_id,
-                                    producer_id,
-                                    rtp_capabilities,
-                                } => match auth
-                                    .authorize_consume(
-                                        &room_id,
-                                        &transport_id,
-                                        &producer_id,
-                                        rtp_capabilities,
-                                    )
-                                    .await
-                                {
-                                    Ok(grant) => json!({
-                                        "consumer_id": grant.consumer.id(),
-                                        "kind": grant.consumer.kind(),
-                                        "rtp_parameters": grant.consumer.rtp_parameters(),
-                                        "producer_id": producer_id,
-                                    }),
-                                    Err(e) => json!({"error": e.to_string()}),
-                                },
-                            };
-
-                            ack.send(&response).ok();
-                            let _ = &peer_id;
-                        }
-                    },
-                );
-            }
+            socket.on(
+                "clientmessage",
+                |state: State<SignalingState>,
+                 socket: SocketRef,
+                 Data(message): Data<ClientMessage>,
+                 ack: AckSender| async move {
+                    let Some(identity) = socket.extensions.get::<PeerIdentity>() else {
+                        ack.send(&ServerMessage::Error {
+                            error: "no peer identity".to_owned(),
+                        })
+                        .ok();
+                        return;
+                    };
+                    let response = handle_client_message(&state, &identity.room_id, message).await;
+                    ack.send(&response).ok();
+                },
+            );
 
             // Offer handler — idempotent via OfferAnswerState.
-            {
-                let peer_id = peer_id.clone();
-                let room_id = room_id.clone();
-                socket.on(
-                    "offer",
-                    move |state: State<SignalingState>,
-                          Data(offer): Data<OfferData>,
-                          ack: AckSender| {
-                        let peer_id = peer_id.clone();
-                        let room_id = room_id.clone();
-                        async move {
-                            let replaced = state
-                                .offer_answer
-                                .submit_offer(&room_id, &peer_id, &offer.sdp);
-                            ack.send(&json!({"replaced": replaced})).ok();
-                        }
-                    },
-                );
-            }
+            socket.on(
+                "offer",
+                |state: State<SignalingState>,
+                 socket: SocketRef,
+                 Data(offer): Data<OfferData>,
+                 ack: AckSender| async move {
+                    let Some(identity) = socket.extensions.get::<PeerIdentity>() else {
+                        ack.send(&ServerMessage::Error {
+                            error: "no peer identity".to_owned(),
+                        })
+                        .ok();
+                        return;
+                    };
+                    let response =
+                        handle_offer(&state, &identity.room_id, &identity.peer_id, &offer.sdp);
+                    ack.send(&response).ok();
+                },
+            );
 
             // Answer handler — ack-based.
-            {
-                let peer_id = peer_id.clone();
-                let room_id = room_id.clone();
-                socket.on(
-                    "answer",
-                    move |state: State<SignalingState>,
-                          Data(answer): Data<AnswerData>,
-                          ack: AckSender| {
-                        let peer_id = peer_id.clone();
-                        let room_id = room_id.clone();
-                        async move {
-                            // In a full implementation, the answer would be forwarded to the
-                            // offering peer. Here we acknowledge receipt.
-                            let _ = (&state, &peer_id, &room_id, answer);
-                            ack.send(&json!({"ok": true})).ok();
-                        }
-                    },
-                );
-            }
+            socket.on(
+                "answer",
+                |state: State<SignalingState>, socket: SocketRef, ack: AckSender| async move {
+                    let Some(identity) = socket.extensions.get::<PeerIdentity>() else {
+                        ack.send(&ServerMessage::Error {
+                            error: "no peer identity".to_owned(),
+                        })
+                        .ok();
+                        return;
+                    };
+                    let response = handle_answer(&state, &identity.room_id, &identity.peer_id);
+                    ack.send(&response).ok();
+                },
+            );
 
             // ICE trickle handler — both directions via IceTrickle.
-            {
-                let peer_id = peer_id.clone();
-                let room_id = room_id.clone();
-                socket.on(
-                    "ice",
-                    move |state: State<SignalingState>,
-                          Data(ice): Data<IceData>,
-                          ack: AckSender| {
-                        let peer_id = peer_id.clone();
-                        let room_id = room_id.clone();
-                        async move {
-                            let candidate = IceCandidate {
-                                candidate: ice.candidate,
-                                sdp_m_line_index: ice.sdp_m_line_index,
-                                sdp_mid: ice.sdp_mid,
-                            };
-                            state.ice.trickle_from(&room_id, &peer_id, candidate);
-                            ack.send(&json!({"ok": true})).ok();
-                        }
-                    },
-                );
-            }
+            socket.on(
+                "ice",
+                |state: State<SignalingState>,
+                 socket: SocketRef,
+                 Data(ice): Data<IceData>,
+                 ack: AckSender| async move {
+                    let Some(identity) = socket.extensions.get::<PeerIdentity>() else {
+                        ack.send(&ServerMessage::Error {
+                            error: "no peer identity".to_owned(),
+                        })
+                        .ok();
+                        return;
+                    };
+                    let response = handle_ice(&state, &identity.room_id, &identity.peer_id, &ice);
+                    ack.send(&response).ok();
+                },
+            );
 
             // Leave handler — dispose the peer's transports, then room destroy
             // on last peer, TURN revoke (AC20).
-            {
-                let peer_id = peer_id.clone();
-                let room_id = room_id.clone();
-                socket.on(
-                    "leave",
-                    move |state: State<SignalingState>, ack: AckSender| {
-                        let peer_id = peer_id.clone();
-                        let room_id = room_id.clone();
-                        async move {
-                            // Media plane: dispose the peer's transports first, so the
-                            // peer holds no live media path after it acknowledges.
-                            let disposed = state.peer_transports.take(&room_id, &peer_id);
-                            let mut disposed_count = 0usize;
-                            for transport_id in disposed {
-                                if state.sfu.transports().close(&transport_id) {
-                                    disposed_count += 1;
-                                }
-                            }
-
-                            let result = state
-                                .room_lifecycle
-                                .leave(&room_id)
-                                .map_err(|e| e.to_string());
-
-                            let response = match result {
-                                Ok(LeaveResult::RoomDestroyed) => {
-                                    state.turn_revoker.tombstone(&room_id);
-                                    json!({
-                                        "revoked": true,
-                                        "remaining": 0,
-                                        "transports_disposed": disposed_count,
-                                    })
-                                }
-                                Ok(LeaveResult::RoomSurvives { remaining }) => json!({
-                                    "revoked": false,
-                                    "remaining": remaining,
-                                    "transports_disposed": disposed_count,
-                                }),
-                                Err(e) => json!({
-                                    "error": e,
-                                    "transports_disposed": disposed_count,
-                                }),
-                            };
-
-                            ack.send(&response).ok();
-                        }
-                    },
-                );
-            }
+            socket.on(
+                "leave",
+                |state: State<SignalingState>, socket: SocketRef, ack: AckSender| async move {
+                    let Some(identity) = socket.extensions.get::<PeerIdentity>() else {
+                        ack.send(&ServerMessage::Error {
+                            error: "no peer identity".to_owned(),
+                        })
+                        .ok();
+                        return;
+                    };
+                    let response = handle_leave(&state, &identity.room_id, &identity.peer_id).await;
+                    ack.send(&response).ok();
+                },
+            );
         },
     );
 
     // Return the layer wrapped in a SocketIo for the caller.
     let _ = layer;
     io
+}
+
+/// The `join` handler: room create-or-get, TURN mint, per-peer transports.
+///
+/// Order matters: TURN mint failure must not leave the peer holding
+/// transports, so the credentials are minted before any transport is created.
+async fn handle_join(
+    state: &SignalingState,
+    peer_id: &str,
+    room_id: &str,
+    tenant_id: &str,
+    jti: &str,
+) -> ServerMessage {
+    let router_id = match state.room_lifecycle.join(room_id).await {
+        Ok(router_id) => router_id,
+        Err(e) => {
+            return ServerMessage::Error {
+                error: e.to_string(),
+            };
+        }
+    };
+
+    let cred = match state
+        .turn_minter
+        .mint(tenant_id, room_id, peer_id, jti, now_secs())
+    {
+        Ok(cred) => cred,
+        Err(e) => {
+            return ServerMessage::Error {
+                error: e.to_string(),
+            };
+        }
+    };
+
+    // Media plane: one producer + one consumer WebRtcTransport per peer,
+    // both through the room→router map.
+    let producer = match state.sfu.create_transport(room_id).await {
+        Ok(producer) => producer,
+        Err(e) => {
+            return ServerMessage::Error {
+                error: e.to_string(),
+            };
+        }
+    };
+    let consumer = match state.sfu.create_transport(room_id).await {
+        Ok(consumer) => consumer,
+        Err(e) => {
+            return ServerMessage::Error {
+                error: e.to_string(),
+            };
+        }
+    };
+
+    state
+        .peer_transports
+        .record(room_id, peer_id, producer.transport_id());
+    state
+        .peer_transports
+        .record(room_id, peer_id, consumer.transport_id());
+
+    let rtp_capabilities = state
+        .sfu
+        .router_for(room_id)
+        .ok()
+        .map(|route| route.router().rtp_capabilities());
+
+    ServerMessage::Join {
+        router_id,
+        turn_username: cred.username,
+        turn_credential: cred.shared_secret,
+        turn_ttl_seconds: cred.ttl_seconds,
+        producer_transport: TransportParams::of(&producer),
+        consumer_transport: TransportParams::of(&consumer),
+        rtp_capabilities,
+    }
+}
+
+/// The `clientmessage` handler: the tagged media-plane dispatch (AC18).
+///
+/// Every action resolves through the map-scoped [`Authorizer`], whose
+/// require-in-room gate refuses a `TransportId` this room did not create.
+async fn handle_client_message(
+    state: &SignalingState,
+    room_id: &str,
+    message: ClientMessage,
+) -> ServerMessage {
+    let auth = Authorizer::new(state.sfu.rooms(), state.sfu.transports(), &state.producers);
+
+    match message {
+        ClientMessage::ConnectProducerTransport {
+            transport_id,
+            dtls_parameters,
+        }
+        | ClientMessage::ConnectConsumerTransport {
+            transport_id,
+            dtls_parameters,
+        } => {
+            // DTLS connect: the client's parameters drive the transport's
+            // connect call (AC18).
+            let Some(handle) = state.sfu.transports().get(&transport_id) else {
+                return ServerMessage::Error {
+                    error: format!("transport {transport_id} not found"),
+                };
+            };
+            match handle
+                .transport()
+                .connect(WebRtcTransportRemoteParameters { dtls_parameters })
+                .await
+            {
+                Ok(()) => ServerMessage::TransportConnected { transport_id },
+                Err(e) => ServerMessage::Error {
+                    error: e.to_string(),
+                },
+            }
+        }
+        ClientMessage::Produce {
+            transport_id,
+            kind,
+            rtp_parameters,
+        } => {
+            let options = ProducerOptions::new(kind, rtp_parameters);
+            match auth
+                .authorize_publish(room_id, &transport_id, options)
+                .await
+            {
+                Ok(grant) => ServerMessage::Produce {
+                    producer_id: grant.producer.id(),
+                    kind,
+                },
+                Err(e) => ServerMessage::Error {
+                    error: e.to_string(),
+                },
+            }
+        }
+        ClientMessage::Consume {
+            transport_id,
+            producer_id,
+            rtp_capabilities,
+        } => match auth
+            .authorize_consume(room_id, &transport_id, &producer_id, rtp_capabilities)
+            .await
+        {
+            Ok(grant) => ServerMessage::Consume {
+                consumer_id: grant.consumer.id(),
+                kind: grant.consumer.kind(),
+                rtp_parameters: grant.consumer.rtp_parameters().clone(),
+                producer_id,
+            },
+            Err(e) => ServerMessage::Error {
+                error: e.to_string(),
+            },
+        },
+    }
+}
+
+/// The `offer` handler: idempotent submit via `OfferAnswerState`.
+fn handle_offer(state: &SignalingState, room_id: &str, peer_id: &str, sdp: &str) -> ServerMessage {
+    let replaced = state.offer_answer.submit_offer(room_id, peer_id, sdp);
+    ServerMessage::OfferReplaced { replaced }
+}
+
+/// The `answer` handler: ack-based receipt.
+///
+/// In a full implementation the answer would be forwarded to the offering
+/// peer; the plane acknowledges receipt and the forwarding path is a later
+/// concern (TKT-207e client contract).
+fn handle_answer(_state: &SignalingState, _room_id: &str, _peer_id: &str) -> ServerMessage {
+    ServerMessage::Ack
+}
+
+/// The `ice` handler: store a candidate for both directions via `IceTrickle`.
+fn handle_ice(
+    state: &SignalingState,
+    room_id: &str,
+    peer_id: &str,
+    ice: &IceData,
+) -> ServerMessage {
+    let candidate = TrickleCandidate {
+        candidate: ice.candidate.clone(),
+        sdp_m_line_index: ice.sdp_m_line_index,
+        sdp_mid: ice.sdp_mid.clone(),
+    };
+    state.ice.trickle_from(room_id, peer_id, candidate);
+    ServerMessage::Ack
+}
+
+/// The `leave` handler: dispose the peer's transports first — so the peer
+/// holds no live media path after it acknowledges — then room destroy on last
+/// peer and TURN revoke (AC20).
+async fn handle_leave(state: &SignalingState, room_id: &str, peer_id: &str) -> ServerMessage {
+    let disposed = state.peer_transports.take(room_id, peer_id);
+    let mut disposed_count = 0usize;
+    for transport_id in disposed {
+        if state.sfu.transports().close(&transport_id) {
+            disposed_count += 1;
+        }
+    }
+
+    match state.room_lifecycle.leave(room_id) {
+        Ok(LeaveResult::RoomDestroyed) => {
+            state.turn_revoker.tombstone(room_id);
+            ServerMessage::Leave {
+                revoked: true,
+                remaining: 0,
+                transports_disposed: disposed_count,
+            }
+        }
+        Ok(LeaveResult::RoomSurvives { remaining }) => ServerMessage::Leave {
+            revoked: false,
+            remaining,
+            transports_disposed: disposed_count,
+        },
+        Err(e) => ServerMessage::Error {
+            error: e.to_string(),
+        },
+    }
 }
 
 /// Create the signaling state from the config.

@@ -67,7 +67,7 @@ tower-resilience = { version = "0.13", features = [
 mediasoup = "=0.28.1"
 
 # socket.io signaling (TKT-207c). Exact pins per ADR-022 D2.
-socketioxide = { version = "=0.18.7", features = ["state"] }
+socketioxide = { version = "=0.18.7", features = ["state", "extensions"] }
 socketioxide-redis = "=0.4.3"
 
 # Resilience: tower-resilience Layers only (TKT-078; tech-stacks.md §G)
