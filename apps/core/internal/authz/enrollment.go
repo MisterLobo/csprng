@@ -834,6 +834,12 @@ type EnrollmentRequest struct {
 	// Record is the OPAQUE envelope bytes (opaque to Core: stored +
 	// served, never interpreted).
 	Record []byte
+	// IPHash is the server-derived source-IP hash for the anonymous
+	// intake edge (TKT-050a). Opaque to the unit: carried onto the
+	// solo routing audit event, never interpreted and never a routing
+	// input — exactly like Record. Empty when the edge saw no source
+	// (the edge limiter already denied the truly sourceless flood).
+	IPHash string
 	// IdempotencyKey is the optional client double-submit guard.
 	IdempotencyKey string
 }
@@ -931,8 +937,18 @@ type EnrollmentDeps struct {
 	// first-admin accept branch (ADR-025:51). Required by AcceptInvite
 	// (it decides the branch when no channel is presented); the
 	// self-serve Enroll path does not read it.
-	Pending         PendingAdminInviteStore
-	StatusHook      MembershipStatusHook
+	Pending    PendingAdminInviteStore
+	StatusHook MembershipStatusHook
+	// SoloAudit receives the routing decision for every
+	// AudienceIndependent (solo) submission (TKT-050a AC2).
+	// REQUIRED on the solo path: nil fails closed with
+	// ErrEnrollmentUnavailable — a solo submission must never route
+	// silently, and the consumer/org paths are unaffected (they never
+	// consult this seam). The contract lives in solo_intake.go; the
+	// adapter onto the landed availability.AuditSink lives in
+	// availability (which imports authz, so the direction cannot be
+	// reversed here).
+	SoloAudit       SoloAuditSink
 	Idempotency     EnrollmentIdempotency
 	Now             func() time.Time
 	BlindIndex      BlindIndexer
@@ -1175,6 +1191,24 @@ func Enroll(ctx context.Context, deps EnrollmentDeps, req EnrollmentRequest) (*E
 		st, err := deps.hook().InitialState(ctx, ch.TenantID, role)
 		if err != nil {
 			return nil, fmt.Errorf("%w: status hook: %v", ErrEnrollmentUnavailable, err)
+		}
+		if req.Audience == AudienceIndependent {
+			// TKT-050a AC2: the solo routing decision is auditable —
+			// exactly one record per submission, before the seam
+			// answers, so both the active and the pending outcomes
+			// are routed on the record. A missing sink fails closed:
+			// the scope derivation above already ran, but nothing is
+			// written and nothing is returned until the route is
+			// recorded.
+			if deps.SoloAudit == nil {
+				return nil, fmt.Errorf("%w: solo audit sink is required", ErrEnrollmentUnavailable)
+			}
+			deps.SoloAudit.Record(SoloRoutingEvent{
+				Action:   SoloRoutingAction,
+				Reason:   st.Reason,
+				TenantID: ch.TenantID.String(),
+				IPHash:   req.IPHash,
+			})
 		}
 		if !st.Active {
 			return nil, ErrEnrollmentPendingApproval

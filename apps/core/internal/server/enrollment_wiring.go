@@ -147,6 +147,13 @@ type EnrollmentWiring struct {
 	DefaultAppSlug string
 	// BlindIndex is the Transit HMAC seam (nil = dual-write off).
 	BlindIndex authz.BlindIndexer
+	// IntakeLimiter is the anonymous-intake edge rate gate (TKT-050a).
+	// Nil means the seam is unwired: the legacy Global/SubLimiter
+	// gates below remain the only rate defense. A non-nil limiter
+	// with nil counters denies fail-closed (see its Check). There is
+	// no production Counter backend wired here yet — enabling it is a
+	// recorded follow-up, not a silent default.
+	IntakeLimiter *AnonymousIntakeLimiter
 	// Audit is the structured audit logger (TKT-049b). Nil-safe:
 	// if nil, audit calls are no-ops and the legacy ad-hoc log
 	// lines remain as a fallback.
@@ -255,6 +262,11 @@ func newEnrollmentWiring(db *bun.DB, store authz.OpaqueRecordStore, repo authz.M
 			// StatusHook nil selects ActiveMembershipHook; Idempotency nil
 			// keeps natural replay (PutRecord carries no idempotency key on
 			// the wire — metadata may supply one per-call when forwarded).
+			// SoloAudit is the TKT-050a solo routing record (info-level
+			// operational emission; the signed rows stay with
+			// enrollAuditLog). The unit fails closed without it, so it is
+			// set here, not left for a later injection point.
+			SoloAudit:  soloAuditLogBridge{},
 			BlindIndex: blind,
 			Encryptor:  encrypt,
 		},
@@ -288,6 +300,27 @@ func newTenantIdentityStore(db *bun.DB) (*authz.BunTenantIdentityStore, error) {
 	return authz.NewBunTenantIdentityStore(db, func(schema string) (*bun.DB, error) {
 		return models.NewSchemaScopedDB(dsn, schema)
 	}), nil
+}
+
+// soloAuditLogBridge implements authz.SoloAuditSink for production
+// (TKT-050a AC2): structured operational emission of the solo routing
+// record — scope id, hook note, IP hash — at info level (a routing is
+// a normal event, not a problem). The DURABLE audit stays where it
+// already is: the signed enrollment.started/completed rows via
+// enrollAuditLog cover both outcomes, with the resolved tenant on
+// success. This bridge deliberately does NOT mint signed rows —
+// SoloAuditSink.Record carries no request context, and a signed row
+// without one would lose the trace/peer correlation the funnel
+// provides. Hermetic tests use the recording sink instead.
+type soloAuditLogBridge struct{}
+
+// Record implements authz.SoloAuditSink.
+func (soloAuditLogBridge) Record(event authz.SoloRoutingEvent) {
+	authLogInfo("enrollment solo routing",
+		zap.String("action", event.Action),
+		zap.String("reason", event.Reason),
+		zap.String("scope_id", event.TenantID),
+		zap.String("ip_hash", event.IPHash))
 }
 
 // resolveEnrollmentRequest maps a PutRecord call onto the unit's contract.
@@ -843,6 +876,20 @@ func (s *EnrollmentRecordServer) PutRecord(ctx context.Context, req *signalv1.Pu
 	}
 	if s.enroll == nil {
 		return s.inner.PutRecord(ctx, req)
+	}
+	// TKT-050a: anonymous-intake edge gate — IP-hash sustained/burst
+	// tiers BEFORE channel resolution, so unauthenticated flood cannot
+	// reach the directory/store seams. Fail-closed generic denial, the
+	// same enumeration-free shape as the legacy rate paths below;
+	// warn-log-only per the TKT-049b rate-limit posture (attacker-paced
+	// denials mint no signed rows).
+	if s.enroll.IntakeLimiter != nil {
+		if limitErr := s.enroll.IntakeLimiter.Check(ctx, anonymousIntakeIPHash(ctx)); limitErr != nil {
+			authLogWarn("enrollment putrecord: anonymous intake limited",
+				zap.String("sub_fingerprint", authz.TokenFingerprint(sub)),
+				zap.String("outcome", "rate-limited"))
+			return nil, recordRateDenied
+		}
 	}
 	ereq, ok, reqErr := s.enroll.resolveEnrollmentRequest(ctx, sub, record)
 	if reqErr != nil {

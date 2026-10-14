@@ -30,6 +30,7 @@ type enrollHarness struct {
 	tenants *InMemoryTenantDirectory
 	ident   *InMemoryTenantIdentityStore
 	idem    *InMemoryEnrollmentIdempotency
+	solo    *RecordingSoloAuditSink
 	deps    EnrollmentDeps
 }
 
@@ -54,6 +55,7 @@ func newEnrollHarness() *enrollHarness {
 	// exercises a real resolution that misses indistinguishably, rather
 	// than a lookup that could never have matched.
 	h.repo.BlindIndex = &fakeBlindIndexer{}
+	h.solo = &RecordingSoloAuditSink{}
 	h.deps = EnrollmentDeps{
 		Users:       h.dir,
 		Members:     h.repo,
@@ -61,6 +63,10 @@ func newEnrollHarness() *enrollHarness {
 		Tenants:     h.tenants,
 		TenantIdent: h.ident,
 		Pending:     h.ident,
+		// TKT-050a: the solo path fails closed without this seam, so
+		// the shared harness wires the recording sink — every
+		// independent-path test below routes audibly by construction.
+		SoloAudit:   h.solo,
 		Idempotency: h.idem,
 		Now:         func() time.Time { return h.now },
 	}

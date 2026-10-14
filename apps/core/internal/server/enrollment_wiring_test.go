@@ -71,6 +71,8 @@ func newEnrollWireFixture(t *testing.T, defaultSlug string) *enrollWireFixture {
 		TenantIdent: ident,
 		Pending:     ident,
 		Invites:     authz.NewInMemoryInviteDirectory(),
+		// TKT-050a: the solo path fails closed without this seam.
+		SoloAudit: &authz.RecordingSoloAuditSink{},
 	}
 	inner := &RecordGRPCServer{Svc: &RecordService{
 		Store:         store,
