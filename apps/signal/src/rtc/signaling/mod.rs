@@ -1,0 +1,81 @@
+//! socket.io v5 signaling plane (TKT-207c).
+//!
+//! Implements ADR-022 D2 (socket.io signaling via socketioxide on axum),
+//! the join-ticket auth model (single-use, consumed-`jti` cache, Origin
+//! allowlist), ack-based offer/answer, ICE trickle, in-process room
+//! lifecycle against the TKT-207b primitives, and TURN credential
+//! minting/revocation per ADR-022a.
+//!
+//! # Boundaries this module keeps
+//!
+//! - **Ticket in `auth` only.** The join ticket travels in the socket.io
+//!   `auth` payload — never in a URL query parameter (AC2).
+//! - **Single-use tickets.** The consumed-`jti` cache uses atomic SET NX
+//!   with a TTL ≥ ticket_max_ttl + skew_allowance (AC3).
+//! - **Fail-closed Origin allowlist.** Default-deny, exact-match only,
+//!   no wildcards (AC4).
+//! - **D2 logging discipline.** No SDP blobs, ICE candidate IPs, SRTP
+//!   keys, DTLS fingerprints, or TURN credentials in logs (AC6).
+//! - **No gRPC control plane.** Room lifecycle is in-process per ADR-022a
+//!   D1; TURN mint/revoke is local per D2/D4 (AC13).
+//! - **No environment lookups in production code.** All configuration
+//!   arrives via [`SignalingConfig`].
+
+pub mod auth;
+pub mod endpoint;
+pub mod ice;
+pub mod offer_answer;
+pub mod origin;
+pub mod room_lifecycle;
+pub mod turn_mint;
+pub mod turn_revoke;
+
+pub use auth::{AuthError, TicketClaims, TicketValidator};
+pub use endpoint::SignalingState;
+pub use origin::{OriginAllowlist, OriginError};
+pub use room_lifecycle::{RoomLifecycle, RoomLifecycleError};
+pub use turn_mint::{TurnCredential, TurnMinter, TurnMinterError};
+pub use turn_revoke::{TurnRevoker, TurnRevokerError};
+
+/// Configuration for the signaling plane.
+///
+/// Every value is supplied by the caller — this module performs no
+/// environment lookup (consistent with the SFU core's `G-INTERIM-RTC-ENFORCEMENT`
+/// posture).
+#[derive(Debug, Clone)]
+pub struct SignalingConfig {
+    /// Maximum age of a cached JWKS key in seconds (AC14: 3600).
+    pub jwks_max_age_secs: u64,
+    /// Revocation propagation bound in seconds (AC15: 60).
+    pub revocation_propagation_secs: u64,
+    /// Unauthenticated socket close deadline in seconds (AC16: 5).
+    pub unauth_socket_deadline_secs: u64,
+    /// TURN credential TTL in seconds (from TKT-207a: 600).
+    pub turn_ttl_secs: u64,
+    /// TURN clock-skew allowance in seconds (from TKT-207a: 60).
+    pub turn_skew_secs: u64,
+    /// TURN HMAC algorithm (from TKT-207a: "hmac-sha1").
+    pub turn_alg: String,
+    /// TURN static auth secret (from config, zeroized after use).
+    pub turn_secret: String,
+    /// TURN realm.
+    pub turn_realm: String,
+    /// Consumed-jti cache TTL in seconds.
+    pub jti_cache_ttl_secs: u64,
+}
+
+impl Default for SignalingConfig {
+    fn default() -> Self {
+        Self {
+            jwks_max_age_secs: 3600,
+            revocation_propagation_secs: 60,
+            unauth_socket_deadline_secs: 5,
+            turn_ttl_secs: 600,
+            turn_skew_secs: 60,
+            turn_alg: "hmac-sha1".to_string(),
+            turn_secret: String::new(),
+            turn_realm: "rtc.example.com".to_string(),
+            jti_cache_ttl_secs: 660,
+        }
+    }
+}

@@ -66,6 +66,10 @@ tower-resilience = { version = "0.13", features = [
 # Alpine builder bump; local builds use the system toolchain.
 mediasoup = "=0.28.1"
 
+# socket.io signaling (TKT-207c). Exact pins per ADR-022 D2.
+socketioxide = "=0.18.7"
+socketioxide-redis = "=0.4.3"
+
 # Resilience: tower-resilience Layers only (TKT-078; tech-stacks.md §G)
 
 # Health/probe support
@@ -81,6 +85,7 @@ argon2 = "0.5"
 rand = "0.8"
 sha2 = "0.10"
 hmac = "0.12"
+sha1 = "0.10"
 zeroize = "1"
 hex = "0.4"
 
@@ -124,6 +129,47 @@ path = "src/rtc/tests/rtc_transport.rs"
 [[test]]
 name = "rtc_authorize"
 path = "src/rtc/tests/rtc_authorize.rs"
+
+# TKT-207c signaling test suites
+[[test]]
+name = "rtc_signaling_endpoint"
+path = "tests/rtc_signaling_endpoint.rs"
+
+[[test]]
+name = "rtc_signaling_auth"
+path = "tests/rtc_signaling_auth.rs"
+
+[[test]]
+name = "rtc_ticket_replay"
+path = "tests/rtc_ticket_replay.rs"
+
+[[test]]
+name = "rtc_origin"
+path = "tests/rtc_origin.rs"
+
+[[test]]
+name = "rtc_offer_answer"
+path = "tests/rtc_offer_answer.rs"
+
+[[test]]
+name = "rtc_ice_trickle"
+path = "tests/rtc_ice_trickle.rs"
+
+[[test]]
+name = "rtc_room_lifecycle"
+path = "tests/rtc_room_lifecycle.rs"
+
+[[test]]
+name = "rtc_turn_mint"
+path = "tests/rtc_turn_mint.rs"
+
+[[test]]
+name = "rtc_turn_revoke"
+path = "tests/rtc_turn_revoke.rs"
+
+[[test]]
+name = "rtc_auth_provenance"
+path = "tests/rtc_auth_provenance.rs"
 
 [build-dependencies]
 tonic-prost-build = "0.14"
