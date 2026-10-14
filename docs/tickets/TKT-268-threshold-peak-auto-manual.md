@@ -1,0 +1,86 @@
+# Ticket: Threshold-based auto-to-manual peak switch
+
+- **Type:** research
+- **Priority:** P9
+- **Tags:** backend, architecture, research
+- **Status:** draft
+- **Responsible agent:** product
+- **Agents (lifecycle):** supervisor; product (pending); architect (pending); explore (pending)
+- **Created:** 2026-10-14
+- **Linked sessions:** `docs/sessions/2026-10-14.md`
+
+## Goal
+
+Decide whether a provider-set threshold (with system default fallback) that flips auto-confirm to manual-approve when exceeded is desirable, and if so define its semantics without breaking the adopted approval-mode and settlement model.
+
+## Background / context
+
+User proposal 2026-10-14: provider can set a threshold (or use system-default) for auto-confirmed bookings; if exceeded then detected as peak and switch to manual approve.
+
+Related: [ADR-007](../adr/ADR-007-booking-scheduling-engine.md) booking engine (PENDING→HELD→CONFIRMED, 48h manual window); [TKT-177](TKT-177-approval-mode-hold-timeout.md) approval-mode auto default with per-block manual opt-in (draft); [marketplace-settlement-model](../architecture/marketplace-settlement-model.md) deposit+balance; prior Q&A: no system peak mechanism exists, peak today is provider-arbitrary per-block curation.
+
+## Scope
+
+- In scope:
+  - Evaluate threshold semantics (what is counted, window, per-block vs per-provider vs per-service, hysteresis, pin-at-hold interaction)
+  - Evaluate risks (flapping, gaming, held-inventory concentration, audit attribution, MoR/settlement impact)
+  - Recommend adopt / reject / alternative with reasoning
+- Out of scope / non-goals:
+  - No schema change in this ticket (Go-first chain not triggered)
+  - No implementation, no migration, no code change
+  - No surge-pricing decision (approval routing only)
+
+## Plan
+
+1. Product lane: desirability, actor control (provider vs tenant vs system default owner), UX for threshold setting, alternative (static per-block manual) comparison.
+2. Architect lane: state-machine impact (resolved-mode pinning, auto->manual transition mid-flight, timer/refund/audit implications), counting source and race safety.
+3. Explore lane: ground in current code (approval_mode absent, Confirm/Reject, Timer-B 48h, OccupiesSlot, provider_settings) and name minimal seam if adopted.
+4. QA gate (owner: testing + QA agents): run the ticket's scoped suite with coverage (`go test ./... -coverprofile=coverage.out`, `go tool cover -func=coverage.out`) and static analysis (`go vet ./...`); record results in `## Audit`.
+5. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit` and flip `Status` in the same commit.
+
+## Decision log (reasoning required)
+
+The responsible agent must record every material decision here WITH its reasoning.
+A decision without reasoning is incomplete — explain the why, not just the what.
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-10-14 | Cut TKT-268 as P9 research (not build) | User asked "what do you think" — problem unsettled, no downstream blocked; P9 per index scale; build would need accepted ADR + TKT-177 first | Cut as P3 build (rejected: TKT-177 still draft, ADR-029 draft, no accepted decision to build on) |
+
+## Acceptance criteria
+
+- [ ] AC1: Threshold proposal evaluated with adopt/reject/alternative verdict recorded in Decision log — pass bar: `test -f docs/tickets/TKT-268-threshold-peak-auto-manual.md && grep -q "Verdict" docs/tickets/TKT-268-threshold-peak-auto-manual.md` → exit 0
+- [ ] AC2: Counting semantics named (metric, window, scope, hysteresis, pin-at-hold rule) or explicitly deferred with owner — pass bar: `grep -Eq "metric|window|hysteresis|pin-at-hold|DEFERRED" docs/tickets/TKT-268-threshold-peak-auto-manual.md` → exit 0
+- [ ] AC3: Risks to approval-mode/settlement/audit named with mitigations or acceptances — pass bar: `grep -Eq "flap|gaming|HELD|audit|settlement|MoR" docs/tickets/TKT-268-threshold-peak-auto-manual.md` → exit 0
+
+## AC waivers
+
+| AC | Reason | Approver | Date |
+| --- | ------ | -------- | ---- |
+
+## Verification
+
+Commands run and their evidence (implementer pastes outputs at close):
+
+```
+test -f docs/tickets/TKT-268-threshold-peak-auto-manual.md → exit 0
+node scripts/gate-doc-integrity.mjs --quiet → exit 0 expected at close
+```
+
+## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-10-14 | supervisor | Ticket cut | Draft filed, pre-flight lanes pending |
+
+## Risks / open questions
+
+- Threshold gaming (self-booking to force manual, or throttling to stay auto) — owner product.
+- Flapping without hysteresis (auto↔manual oscillation within one day) — owner architect.
+- Mid-flight holds must not reroute (pin-at-hold from TKT-177) vs threshold firing mid-day — interaction undefined.
+- Who owns system default (tenant vs platform) and per-vertical overrides (TKT-103) — owner product.
+- Counting source (derived bookings vs analytics) has no writer yet — owner architect.
+
+## Files touched (TKT-268)
+
+- `docs/tickets/TKT-268-threshold-peak-auto-manual.md` — ticket cut (draft, research)
