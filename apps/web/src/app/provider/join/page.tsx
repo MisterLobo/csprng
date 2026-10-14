@@ -1,9 +1,14 @@
 'use client';
 
 import { useState } from 'react';
-import { submitEvidence } from '@/lib/provider-journey/api';
+import { useRouter } from 'next/navigation';
+import { JourneyApiError, submitEvidence } from '@/lib/provider-journey/api';
 
 export default function SelfJoinPage() {
+  const router = useRouter();
+  const [licenseNumber, setLicenseNumber] = useState('');
+  const [certificationBody, setCertificationBody] = useState('');
+  const [expiryDate, setExpiryDate] = useState('');
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
 
@@ -16,10 +21,9 @@ export default function SelfJoinPage() {
     setErrors([]);
     try {
       await submitEvidence(evidence);
-      // route to profile on success (implementation-detail: navigate)
-      // window.location.href = "/provider/profile";
-    } catch (e: any) {
-      setErrors(e.response?.data?.errors ?? ['Unknown error']);
+      router.push('/provider/profile');
+    } catch (e) {
+      setErrors([e instanceof JourneyApiError ? e.message : 'Unknown error']);
     } finally {
       setLoading(false);
     }
@@ -35,17 +39,12 @@ export default function SelfJoinPage() {
       </p>
 
       <form
+        noValidate
         onSubmit={(e) => {
           e.preventDefault();
-          const license = (
-            e.target.elements.namedItem('license') as HTMLInputElement
-          ).value.trim();
-          const certBody = (
-            e.target.elements.namedItem('cert-body') as HTMLInputElement
-          ).value.trim();
-          const expDate = (
-            e.target.elements.namedItem('exp-date') as HTMLInputElement
-          ).value.trim();
+          const license = licenseNumber.trim();
+          const certBody = certificationBody.trim();
+          const expDate = expiryDate.trim();
           if (!license || !certBody || !expDate) {
             setErrors(['All fields are required.']);
             return;
@@ -65,6 +64,8 @@ export default function SelfJoinPage() {
               type="text"
               name="license"
               required
+              value={licenseNumber}
+              onChange={(e) => setLicenseNumber(e.target.value)}
               className="mt-1 block w-full rounded border px-3 py-2"
             />
           </label>
@@ -74,6 +75,8 @@ export default function SelfJoinPage() {
               type="text"
               name="cert-body"
               required
+              value={certificationBody}
+              onChange={(e) => setCertificationBody(e.target.value)}
               className="mt-1 block w-full rounded border px-3 py-2"
             />
           </label>
@@ -83,6 +86,8 @@ export default function SelfJoinPage() {
               type="date"
               name="exp-date"
               required
+              value={expiryDate}
+              onChange={(e) => setExpiryDate(e.target.value)}
               className="mt-1 block w-full rounded border px-3 py-2"
             />
           </label>
@@ -94,13 +99,25 @@ export default function SelfJoinPage() {
             disabled={loading}
             className="rounded border px-4 py-2 hover:bg-primary/10 focus-visible:outline focus-visible:ring-2 focus-visible:ring-primary"
           >
-            Submit
+            {loading ? 'Submitting' : 'Submit'}
           </button>
         </div>
       </form>
 
+      {loading ? (
+        <p
+          role="status"
+          aria-live="polite"
+          className="text-sm text-muted-foreground"
+        >
+          Submitting evidence
+        </p>
+      ) : null}
+
       {errors.length > 0 && (
-        <p className="text-sm text-red-600">{errors.join(', ')}</p>
+        <div role="alert" className="text-sm text-red-600">
+          {errors.join(', ')}
+        </div>
       )}
     </section>
   );
