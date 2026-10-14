@@ -5,6 +5,7 @@
 
 use signal::rtc::signaling::room_lifecycle::{LeaveResult, RoomLifecycle};
 use signal::rtc::{RtcConfig, Sfu};
+use std::sync::Arc;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn room_created_with_router_id() {
@@ -14,7 +15,7 @@ async fn room_created_with_router_id() {
         ..RtcConfig::default()
     };
     let sfu = Sfu::new(config);
-    let lifecycle = RoomLifecycle::new(sfu);
+    let lifecycle = RoomLifecycle::new(Arc::new(sfu));
 
     // First join creates the room.
     let router_id = lifecycle.join("room1").await.unwrap();
@@ -34,7 +35,7 @@ async fn join_returns_same_router_id() {
         ..RtcConfig::default()
     };
     let sfu = Sfu::new(config);
-    let lifecycle = RoomLifecycle::new(sfu);
+    let lifecycle = RoomLifecycle::new(Arc::new(sfu));
 
     // First join.
     let router_id1 = lifecycle.join("room1").await.unwrap();
@@ -58,7 +59,7 @@ async fn room_survives_first_leave() {
         ..RtcConfig::default()
     };
     let sfu = Sfu::new(config);
-    let lifecycle = RoomLifecycle::new(sfu);
+    let lifecycle = RoomLifecycle::new(Arc::new(sfu));
 
     // Two peers join.
     lifecycle.join("room1").await.unwrap();
@@ -81,7 +82,7 @@ async fn room_destroyed_on_last_leave_map_entry_gone() {
         ..RtcConfig::default()
     };
     let sfu = Sfu::new(config);
-    let lifecycle = RoomLifecycle::new(sfu);
+    let lifecycle = RoomLifecycle::new(Arc::new(sfu));
 
     // Two peers join.
     lifecycle.join("room1").await.unwrap();

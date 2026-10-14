@@ -5,7 +5,7 @@
 //! Driven directly against the TKT-207b primitives with no gRPC hop.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 pub use super::RoomLifecyclePort;
 use crate::rtc::Sfu;
@@ -35,7 +35,7 @@ impl std::error::Error for RoomLifecycleError {}
 /// The room→router map is the only path to a `Router` handle. When the last
 /// peer leaves, the room, its `Router`, and its map entry are destroyed.
 pub struct RoomLifecycle {
-    sfu: Sfu,
+    sfu: Arc<Sfu>,
     /// Peer count per room.
     peer_counts: Mutex<HashMap<String, usize>>,
 }
@@ -50,8 +50,13 @@ impl std::fmt::Debug for RoomLifecycle {
 
 impl RoomLifecycle {
     /// Create a new room lifecycle manager with the given SFU.
+    ///
+    /// The SFU is shared with the signaling plane (TKT-207c decision-log row 9,
+    /// 2026-10-15): the lifecycle drives room→`Router` lifetime while the
+    /// endpoint drives per-peer transports — one `Sfu`, two drivers, both
+    /// resolving through the same room→router map.
     #[must_use]
-    pub fn new(sfu: Sfu) -> Self {
+    pub fn new(sfu: Arc<Sfu>) -> Self {
         Self {
             sfu,
             peer_counts: Mutex::new(HashMap::new()),
@@ -129,7 +134,7 @@ impl RoomLifecycle {
 
     /// Get a reference to the SFU.
     #[must_use]
-    pub fn sfu(&self) -> &Sfu {
+    pub fn sfu(&self) -> &Arc<Sfu> {
         &self.sfu
     }
 }

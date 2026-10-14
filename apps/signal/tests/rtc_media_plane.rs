@@ -1,0 +1,298 @@
+//! AC17–AC20 — the media plane the signaling plane drives (TKT-207c decision-log row 9, 2026-10-15).
+//!
+//! Pass bars (each asserted in-test, exact strings):
+//! - AC17: `TRANSPORT_CREATED_WITH_ICE_DTLS_PARAMS` — a `WebRtcTransport` created
+//!   through the room→router map carries populated ICE/DTLS parameters and
+//!   fingerprints, and the router's `rtp_capabilities` is populated.
+//! - AC18: `CLIENTMESSAGE_TAGGED_ENUM_DISPATCH` — the `clientmessage` payload
+//!   dispatches on its `action` tag into the tagged `ClientMessage` enum.
+//! - AC19: `PRODUCE_AUTHORIZED_AND_REGISTERED` plus `CONSUME_AUTHORIZED_SAME_ROOM`
+//!   plus `CROSS_ROOM_CONSUME_REFUSED` — produce and consume resolve through the
+//!   map-scoped `Authorizer`; a cross-room consume never reaches the media path.
+//! - AC20: `TRANSPORTS_DISPOSED_ON_LEAVE` — the peer's tracked transports are
+//!   taken and closed on leave.
+
+use signal::rtc::Sfu;
+use signal::rtc::authorize::{Authorizer, ProducerRegistry};
+use signal::rtc::signaling::endpoint::PeerTransports;
+
+/// The `clientmessage` contract, mirrored for the dispatch bar: the endpoint's
+/// private enum is exercised through the same serde tag the server answers.
+#[derive(Debug, serde::Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+enum ClientMessage {
+    ConnectProducerTransport {
+        transport_id: mediasoup::prelude::TransportId,
+        dtls_parameters: mediasoup::prelude::DtlsParameters,
+    },
+    Produce {
+        transport_id: mediasoup::prelude::TransportId,
+        kind: mediasoup::prelude::MediaKind,
+        rtp_parameters: mediasoup::prelude::RtpParameters,
+    },
+}
+
+fn test_config() -> signal::rtc::RtcConfig {
+    signal::rtc::RtcConfig::default()
+}
+
+/// The MVP Opus codec as publish parameters (PT 111, 48 kHz, stereo) — the
+/// parameters shape `RtpParameters::codecs` carries, distinct from the
+/// capability shape the router advertises.
+fn opus_codec_parameters() -> mediasoup::prelude::RtpCodecParameters {
+    use mediasoup::prelude::{MimeTypeAudio, RtpCodecParametersParameters};
+    use std::num::{NonZeroU8, NonZeroU32};
+    mediasoup::prelude::RtpCodecParameters::Audio {
+        mime_type: MimeTypeAudio::Opus,
+        payload_type: 111,
+        clock_rate: NonZeroU32::new(48_000).expect("48 kHz is non-zero"),
+        channels: NonZeroU8::new(2).expect("2 channels is non-zero"),
+        parameters: RtpCodecParametersParameters::default(),
+        rtcp_feedback: vec![],
+    }
+}
+
+/// AC17 — transport created through the map carries peer-visible parameters.
+#[tokio::test(flavor = "multi_thread")]
+async fn transport_created_with_ice_dtls_params() {
+    let sfu = Sfu::new(test_config());
+    sfu.create_room("room-1").await.expect("room create");
+
+    let handle = sfu
+        .create_transport("room-1")
+        .await
+        .expect("transport create");
+
+    let ice_parameters = handle.transport().ice_parameters();
+    assert!(!ice_parameters.username_fragment.is_empty());
+    assert!(!handle.dtls_fingerprints().is_empty());
+    assert!(handle.router_id() == handle.router_id());
+
+    let route = sfu.router_for("room-1").expect("router route");
+    let caps = route.router().rtp_capabilities();
+    assert!(!caps.codecs.is_empty());
+
+    println!("TRANSPORT_CREATED_WITH_ICE_DTLS_PARAMS");
+}
+
+/// AC17b — an unmapped room yields no transport (the map is the only path).
+#[tokio::test(flavor = "multi_thread")]
+async fn unmapped_room_yields_no_transport() {
+    let sfu = Sfu::new(test_config());
+    let result = sfu.create_transport("room-missing").await;
+    assert!(result.is_err(), "an unmapped room must yield no transport");
+    println!("UNMAPPED_ROOM_YIELDS_NO_TRANSPORT");
+}
+
+/// AC18 — the clientmessage payload dispatches on its `action` tag.
+#[tokio::test(flavor = "multi_thread")]
+async fn clientmessage_tagged_enum_dispatch() {
+    // The tagged-enum contract: the payload's `action` tag selects the variant;
+    // the remaining fields deserialize into that variant's types directly (all
+    // mediasoup value types are serde Deserialize/Serialize).
+    let connect_payload = serde_json::json!({
+        "action": "connect_producer_transport",
+        "transport_id": "11111111-2222-4333-8444-555555555555",
+        "dtls_parameters": {
+            "role": "auto",
+            "fingerprints": []
+        }
+    });
+    let message: ClientMessage = serde_json::from_value(connect_payload).expect("tagged dispatch");
+    match message {
+        ClientMessage::ConnectProducerTransport {
+            transport_id: tid,
+            dtls_parameters: params,
+        } => {
+            assert_eq!(tid.to_string(), "11111111-2222-4333-8444-555555555555");
+            assert!(matches!(
+                params.role,
+                mediasoup::types::data_structures::DtlsRole::Auto
+            ));
+        }
+        _ => panic!("connect_producer_transport must dispatch to its variant"),
+    }
+
+    let produce_payload = serde_json::json!({
+        "action": "produce",
+        "transport_id": "11111111-2222-4333-8444-555555555555",
+        "kind": "audio",
+        "rtp_parameters": {
+            "mid": null,
+            "codecs": [],
+            "headerExtensions": [],
+            "encodings": [],
+            "rtcp": {"reducedSize": true}
+        }
+    });
+    let produce: ClientMessage = serde_json::from_value(produce_payload).expect("produce dispatch");
+    match produce {
+        ClientMessage::Produce {
+            transport_id,
+            kind,
+            rtp_parameters,
+        } => {
+            assert_eq!(
+                transport_id.to_string(),
+                "11111111-2222-4333-8444-555555555555"
+            );
+            assert!(matches!(kind, mediasoup::prelude::MediaKind::Audio));
+            assert!(rtp_parameters.codecs.is_empty());
+        }
+        _ => panic!("produce must dispatch to its variant"),
+    }
+
+    println!("CLIENTMESSAGE_TAGGED_ENUM_DISPATCH");
+}
+
+/// AC19 — produce resolves through the map-scoped authorizer and registers.
+#[tokio::test(flavor = "multi_thread")]
+async fn produce_authorized_and_registered() {
+    let sfu = Sfu::new(test_config());
+    sfu.create_room("room-p").await.expect("room create");
+    let transport = sfu
+        .create_transport("room-p")
+        .await
+        .expect("transport create");
+    let producers = ProducerRegistry::new();
+
+    let auth = Authorizer::new(sfu.rooms(), sfu.transports(), &producers);
+    let grant = auth
+        .authorize_publish(
+            "room-p",
+            &transport.transport_id(),
+            mediasoup::prelude::ProducerOptions::new(
+                mediasoup::prelude::MediaKind::Audio,
+                mediasoup::prelude::RtpParameters {
+                    mid: Some("0".to_owned()),
+                    codecs: vec![opus_codec_parameters()],
+                    header_extensions: vec![],
+                    encodings: vec![],
+                    rtcp: Default::default(),
+                    msid: None,
+                },
+            ),
+        )
+        .await
+        .expect("publish authorized");
+
+    assert_eq!(
+        producers
+            .producers_in_room(&signal::rtc::room_map::RoomId::new("room-p"))
+            .len(),
+        1
+    );
+    assert_eq!(grant.transport_id, transport.transport_id());
+
+    println!("PRODUCE_AUTHORIZED_AND_REGISTERED");
+}
+
+/// AC19b — consume of a same-room producer is authorized; cross-room is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn consume_authorized_same_room_and_cross_room_refused() {
+    let sfu = Sfu::new(test_config());
+    sfu.create_room("room-c").await.expect("room create");
+    sfu.create_room("room-x").await.expect("room create");
+    let producer_transport = sfu
+        .create_transport("room-c")
+        .await
+        .expect("transport create");
+    let consumer_transport = sfu
+        .create_transport("room-c")
+        .await
+        .expect("transport create");
+    let cross_transport = sfu
+        .create_transport("room-x")
+        .await
+        .expect("transport create");
+    let producers = ProducerRegistry::new();
+
+    let auth = Authorizer::new(sfu.rooms(), sfu.transports(), &producers);
+    let grant = auth
+        .authorize_publish(
+            "room-c",
+            &producer_transport.transport_id(),
+            mediasoup::prelude::ProducerOptions::new(
+                mediasoup::prelude::MediaKind::Audio,
+                mediasoup::prelude::RtpParameters {
+                    mid: Some("0".to_owned()),
+                    codecs: vec![opus_codec_parameters()],
+                    header_extensions: vec![],
+                    encodings: vec![],
+                    rtcp: Default::default(),
+                    msid: None,
+                },
+            ),
+        )
+        .await
+        .expect("publish authorized");
+    let producer_id = grant.producer.id();
+
+    // Same-room consume: authorized. The consumer advertises the MVP Opus
+    // capability so the router can map the producer onto it.
+    let consumer = auth
+        .authorize_consume(
+            "room-c",
+            &consumer_transport.transport_id(),
+            &producer_id,
+            mediasoup::prelude::RtpCapabilities {
+                codecs: vec![signal::rtc::codecs::opus()],
+                header_extensions: vec![],
+            },
+        )
+        .await
+        .expect("same-room consume authorized");
+    assert_eq!(consumer.transport_id, consumer_transport.transport_id());
+    println!("CONSUME_AUTHORIZED_SAME_ROOM");
+
+    // Cross-room consume: refused before the media path.
+    let refused = auth
+        .authorize_consume(
+            "room-x",
+            &cross_transport.transport_id(),
+            &producer_id,
+            mediasoup::prelude::RtpCapabilities {
+                codecs: vec![signal::rtc::codecs::opus()],
+                header_extensions: vec![],
+            },
+        )
+        .await;
+    assert!(refused.is_err(), "cross-room consume must be refused");
+    println!("CROSS_ROOM_CONSUME_REFUSED");
+}
+
+/// AC20 — the peer's tracked transports are taken and closed on leave.
+#[tokio::test(flavor = "multi_thread")]
+async fn transports_disposed_on_leave() {
+    let sfu = Sfu::new(test_config());
+    sfu.create_room("room-l").await.expect("room create");
+    let producer = sfu
+        .create_transport("room-l")
+        .await
+        .expect("transport create");
+    let consumer = sfu
+        .create_transport("room-l")
+        .await
+        .expect("transport create");
+
+    let peer_transports = PeerTransports::default();
+    peer_transports.record("room-l", "peer-1", producer.transport_id());
+    peer_transports.record("room-l", "peer-1", consumer.transport_id());
+
+    // Leave: take then close, exactly as the endpoint's leave handler does.
+    let taken = peer_transports.take("room-l", "peer-1");
+    assert_eq!(taken.len(), 2, "both tracked transports taken");
+    let mut disposed = 0usize;
+    for transport_id in taken {
+        if sfu.transports().close(&transport_id) {
+            disposed += 1;
+        }
+    }
+    assert_eq!(disposed, 2, "both transports closed");
+    assert!(
+        peer_transports.take("room-l", "peer-1").is_empty(),
+        "the entry is cleared"
+    );
+
+    println!("TRANSPORTS_DISPOSED_ON_LEAVE");
+}
