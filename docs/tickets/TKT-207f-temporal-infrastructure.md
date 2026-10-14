@@ -6,7 +6,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, devops
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** devops-deploy
 - **Agents (lifecycle):** author/cutter: unnamed agent (`aff8e427`, its session section names no agent); author/cutter: backend-lead (2026-10-07 reconciliation); implementer: devops-deploy (pending); testing: devops-qa (pending — manifest render + smoke); QA: devops-lead (pending — manifest review); doc-integrity: devops-qa (pending); closer: devops-lead (pending)
 - **Created:** 2026-10-07
@@ -93,7 +93,9 @@ _Note 2026-10-14:_ the Background paragraph above cites ADR-022 D6 as establishi
 
 ## Audit (QA result + close-out)
 
-<To be filled by QA>
+| Date       | Owner        | Gate / verdict | Evidence / refs |
+| ---------- | ------------ | -------------- | --------------- |
+| 2026-10-15 | devops-lead  | Promotion verdict — ACs greenable (2/4/8/9); files-touched blocker cleared (commit `2121e9e2`); grade B verified (technical + lifecycle); concurrent interleave noted (`baa5544d`, +9 lines, not staged); Status → `open`. | `Refs: 2121e9e2` |
 
 ## Risks / open questions
 
