@@ -3,7 +3,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** frontend, security
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** frontend-lead
 - **Agents (lifecycle):** author/cutter: unnamed agent (`aff8e427`, its session section names no agent); author/cutter: backend-lead (2026-10-07 reconciliation); implementer: frontend-dev (pending); E2EE security review: security (pending); testing: frontend-testing (pending); QA: frontend-qa (pending); doc-integrity: devops-qa (pending); closer: frontend-lead (pending)
 - **Created:** 2026-10-07
@@ -68,7 +68,9 @@ _Added 2026-10-07:_ the ratchet/KDF primitives behind the ephemeral keys stay op
 
 ## Audit (QA result + close-out)
 
-<To be filled by QA>
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-10-14 | frontend-lead | Promotion verdict: `Status` draft-to-open on pre-flight pass-3 double ACCEPT | frontend-qa ACCEPT (bars closure on empirical exit-1 evidence: three rtc bars exit 1 `No tests found`, fail-closed, no vacuous pass) plus architect ACCEPT (scope confirm-no-change vs ADR-022a); fix SHAs `d05f11dc` plus `71741602`. Dispatch still gated downstream on [ADR-022a](../adr/ADR-022a-rtc-control-plane.md) accepted plus [TKT-207c](TKT-207c-signal-socketio.md) done (not this ticket's defect). |
 
 ## Risks / open questions
 
