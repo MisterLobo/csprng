@@ -89,6 +89,7 @@ node scripts/gate-doc-integrity.mjs
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-10-14 | backend-lead | Repair pre-flight re-review of landed `001e190b`: `go build ./...`, `go vet ./internal/provisional/...`, `go test ./internal/provisional/... -coverprofile=/tmp/051c-rev.out` (from `apps/core`) | ACCEPT — build/vet exit 0; `ok github.com/csprng/core/internal/provisional 0.007s coverage: 80.9% of statements` (floor 60%); 17/17 tests PASS; all 5 AC bars re-run green; Status draft → open |
+| 2026-10-15 | backend-testing | Testing gate: `go test ./internal/provisional/ -count=1` with coverage (from `apps/core`) | GREEN — exit 0; 17/17 PASS; coverage 80.9% of statements (floor 60%); enum bars TestEnumerationUniformity and TestExistenceCheckNeverSurfaces exit 0 |
 | <YYYY-MM-DD> | backend-testing | QA gate: `go test ./internal/provisional/ -count=1` + full `go test ./... -coverprofile=coverage.out` (from `apps/core`) | <exit 0 + pass count, coverage %> |
 | <YYYY-MM-DD> | backend-qa | Static gate: `go vet ./...` (from `apps/core`) | <exit 0, no findings> |
 | <YYYY-MM-DD> | devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | <exit 0; REGRESSION 0; HISTORICAL-DISCLOSED N reported, never rewritten> |
