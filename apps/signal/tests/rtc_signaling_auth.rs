@@ -4,7 +4,10 @@
 //! its output contains the exact lines `AUTH_ACCEPT_AUTH_TICKET` and `AUTH_REJECT_URL_TICKET`.
 
 use signal::rtc::signaling::SignalingConfig;
-use signal::rtc::signaling::auth::{TicketClaims, TicketValidator, build_test_jwt};
+use signal::rtc::signaling::auth::{
+    AuthError, TicketClaims, TicketValidator, build_test_jwt, build_test_jwt_unsigned,
+    seed_test_jwks,
+};
 
 #[test]
 fn auth_accept_auth_ticket() {
@@ -12,6 +15,7 @@ fn auth_accept_auth_ticket() {
     let validator = TicketValidator::new(&config);
 
     let now = 1_700_000_000;
+    seed_test_jwks(&validator, now);
     let claims = TicketClaims {
         sub: "peer1".to_string(),
         aud: "room1".to_string(),
@@ -31,6 +35,56 @@ fn auth_accept_auth_ticket() {
     assert_eq!(validated.jti, "jti-001");
 
     println!("AUTH_ACCEPT_AUTH_TICKET");
+}
+
+/// AC2 hardening — a forged unsigned (`alg: none`) token is refused
+/// before any claim is read, and a tampered signature on an otherwise
+/// valid token is refused by signature verification.
+#[test]
+fn auth_reject_forged_unsigned_ticket() {
+    let config = SignalingConfig::default();
+    let validator = TicketValidator::new(&config);
+
+    let now = 1_700_000_000;
+    seed_test_jwks(&validator, now);
+    let claims = TicketClaims {
+        sub: "peer1".to_string(),
+        aud: "room1".to_string(),
+        tenant: "tenant1".to_string(),
+        jti: "jti-forged-001".to_string(),
+        iat: now,
+        exp: now + 600,
+    };
+
+    // An unsigned token — the `alg: none` forgery shape — is refused
+    // with an empty signature segment, and nothing is admitted.
+    let unsigned = build_test_jwt_unsigned(&claims);
+    let result = validator.validate_ticket(&unsigned, now);
+    assert!(
+        result.is_err(),
+        "an unsigned (alg: none) token must be refused"
+    );
+    assert_eq!(
+        result.unwrap_err(),
+        AuthError::InvalidTicket("empty signature segment".to_string()),
+        "refused on the empty signature segment before reading claims"
+    );
+
+    // A tampered signature on an otherwise valid token fails
+    // signature verification.
+    let mut valid = build_test_jwt(&claims);
+    let last = valid.pop().expect("non-empty signature");
+    let flipped = if last == 'A' { 'B' } else { 'A' };
+    valid.push(flipped);
+    let tampered = validator.validate_ticket(&valid, now);
+    assert!(tampered.is_err(), "a tampered signature must be refused");
+    assert_eq!(
+        tampered.unwrap_err(),
+        AuthError::InvalidTicket("signature verification failed".to_string()),
+        "refused by signature verification"
+    );
+
+    println!("AUTH_REJECT_FORGED_UNSIGNED_TICKET");
 }
 
 #[test]

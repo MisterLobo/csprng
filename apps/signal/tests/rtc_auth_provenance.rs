@@ -5,7 +5,9 @@
 //! AC16: Unauthenticated socket closed within deadline.
 
 use signal::rtc::signaling::SignalingConfig;
-use signal::rtc::signaling::auth::TicketValidator;
+use signal::rtc::signaling::auth::{
+    AuthError, TicketClaims, TicketValidator, build_test_jwt, seed_test_jwks,
+};
 
 #[test]
 fn auth_reject_stale_kid() {
@@ -77,4 +79,139 @@ fn unauth_socket_closed_no_half_join() {
     // The actual socket close is handled by the socket.io layer.
 
     println!("UNAUTH_SOCKET_CLOSED_NO_HALF_JOIN");
+}
+
+/// AC15 path-level: the deny-list refusal reaches `validate_ticket`,
+/// the connect path — not just the `is_peer_revoked` primitive.
+/// A revoked peer's otherwise-valid signed ticket is refused with
+/// `RevokedPeer`; an unrevoked peer on the same validator is admitted,
+/// so the refusal is the deny-list and not an unrelated failure.
+#[test]
+fn auth_revoked_peer_refused_on_validate_ticket() {
+    let config = SignalingConfig::default();
+    let validator = TicketValidator::new(&config);
+
+    let now = 1_700_000_000;
+    seed_test_jwks(&validator, now);
+
+    validator.revoke_peer("peer1", now);
+
+    let revoked_claims = TicketClaims {
+        sub: "peer1".to_string(),
+        aud: "room1".to_string(),
+        tenant: "tenant1".to_string(),
+        jti: "jti-revoked-001".to_string(),
+        iat: now,
+        exp: now + 600,
+    };
+    let revoked_jwt = build_test_jwt(&revoked_claims);
+    let result = validator.validate_ticket(&revoked_jwt, now);
+    assert!(
+        result.is_err(),
+        "a revoked peer's ticket must be refused on the connect path"
+    );
+    assert_eq!(result.unwrap_err(), AuthError::RevokedPeer);
+
+    // Control: an unrevoked peer on the same validator is admitted, so
+    // the refusal above is the deny-list, not a broken validation path.
+    let ok_claims = TicketClaims {
+        sub: "peer2".to_string(),
+        aud: "room1".to_string(),
+        tenant: "tenant1".to_string(),
+        jti: "jti-ok-001".to_string(),
+        iat: now,
+        exp: now + 600,
+    };
+    let ok_jwt = build_test_jwt(&ok_claims);
+    assert!(
+        validator.validate_ticket(&ok_jwt, now).is_ok(),
+        "an unrevoked peer's ticket is admitted"
+    );
+
+    println!("AUTH_REVOKED_PEER_REFUSED_ON_VALIDATE_TICKET");
+}
+
+/// AC14 path-level: a stale `kid` is refused on the `validate_ticket`
+/// connect path, and once the key is refreshed (re-cached with a fresh
+/// timestamp) the same token validates.
+#[test]
+fn auth_stale_kid_refused_on_validate_ticket() {
+    let config = SignalingConfig::default();
+    let validator = TicketValidator::new(&config);
+
+    let now = 1_700_000_000;
+    // The key was fetched past the JWKS max-age (3600 s) before `now`.
+    validator.cache_kid(
+        signal::rtc::signaling::auth::TEST_JWT_KID,
+        signal::rtc::signaling::auth::TEST_JWT_KEY,
+        now - 3601,
+    );
+
+    let claims = TicketClaims {
+        sub: "peer1".to_string(),
+        aud: "room1".to_string(),
+        tenant: "tenant1".to_string(),
+        jti: "jti-stale-001".to_string(),
+        iat: now,
+        exp: now + 600,
+    };
+    let jwt = build_test_jwt(&claims);
+
+    let result = validator.validate_ticket(&jwt, now);
+    assert!(
+        result.is_err(),
+        "a stale kid must be refused on the connect path"
+    );
+    assert_eq!(result.unwrap_err(), AuthError::StaleKid);
+
+    // Refresh the key (fresh fetch timestamp) — the same token now
+    // validates. The first, refused attempt claimed nothing: the jti
+    // claim happens only after every check passes.
+    seed_test_jwks(&validator, now);
+    let refreshed = validator.validate_ticket(&jwt, now);
+    assert!(
+        refreshed.is_ok(),
+        "the same token validates once the key is refreshed"
+    );
+
+    println!("AUTH_STALE_KID_REFUSED_ON_VALIDATE_TICKET");
+}
+
+/// AC14 path-level: an unknown `kid` is refused on the connect path
+/// (fail-closed — unknown is stale), and validation proceeds only once
+/// the refresh has served and cached the key.
+#[test]
+fn auth_unknown_kid_refused_until_refresh_on_validate_ticket() {
+    let config = SignalingConfig::default();
+    let validator = TicketValidator::new(&config);
+
+    let now = 1_700_000_000;
+    // No JWKS refresh has landed — the kid is unknown, hence stale.
+    let claims = TicketClaims {
+        sub: "peer1".to_string(),
+        aud: "room1".to_string(),
+        tenant: "tenant1".to_string(),
+        jti: "jti-unknown-001".to_string(),
+        iat: now,
+        exp: now + 600,
+    };
+    let jwt = build_test_jwt(&claims);
+
+    let result = validator.validate_ticket(&jwt, now);
+    assert!(
+        result.is_err(),
+        "an unknown kid must be refused on the connect path"
+    );
+    assert_eq!(result.unwrap_err(), AuthError::StaleKid);
+
+    // Refresh-on-unknown-kid: once the key is cached, validation
+    // proceeds and the refreshed key verifies the signature.
+    seed_test_jwks(&validator, now);
+    let refreshed = validator.validate_ticket(&jwt, now);
+    assert!(
+        refreshed.is_ok(),
+        "validation proceeds once the refreshed key verifies"
+    );
+
+    println!("AUTH_UNKNOWN_KID_REFUSED_UNTIL_REFRESH_ON_VALIDATE_TICKET");
 }

@@ -9,7 +9,11 @@ use std::collections::HashSet;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
+use sha2::Sha256;
+
+type HmacSha256 = Hmac<Sha256>;
 
 /// Claims carried by the join ticket.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -69,6 +73,15 @@ impl std::fmt::Display for AuthError {
 
 impl std::error::Error for AuthError {}
 
+/// The JWT header fields the validator reads.
+#[derive(Debug, Clone, Deserialize)]
+struct JwtHeader {
+    /// The signing algorithm — only `HS256` is accepted.
+    alg: String,
+    /// The JWKS key id — resolved against the cached JWKS.
+    kid: Option<String>,
+}
+
 /// A validator for join tickets with a consumed-`jti` cache.
 ///
 /// The cache is a process-local `HashSet` for the hermetic test path; the
@@ -125,9 +138,63 @@ impl TicketValidator {
     /// Returns the parsed claims on success, or an [`AuthError`] on failure.
     /// The `jti` is atomically claimed on success — a replayed `jti` is
     /// refused.
+    ///
+    /// **Fail-closed contract (TKT-207c hardening):** every check that
+    /// cannot complete is a refusal, never an admission. The signature is
+    /// verified (an empty signature segment — the `alg: none` shape — is
+    /// refused before anything else), the deny-list is consulted for the
+    /// ticket's subject, and the header `kid` must resolve to a non-stale
+    /// cached JWKS key (an unknown `kid` is treated as stale, so an
+    /// unrefreshed key refuses the connect until the refresh lands).
     pub fn validate_ticket(&self, ticket_jwt: &str, now: u64) -> Result<TicketClaims, AuthError> {
-        // Parse the JWT (simplified: base64-decode the payload).
-        let claims = Self::parse_jwt(ticket_jwt)?;
+        // Structural check first: a JWT is three segments and the third
+        // (the signature) must be present. An empty third segment is the
+        // `alg: none` forgery shape — refused before any claim is read.
+        let parts: Vec<&str> = ticket_jwt.split('.').collect();
+        if parts.len() != 3 {
+            return Err(AuthError::InvalidTicket(
+                "not a JWT (expected 3 parts)".to_string(),
+            ));
+        }
+        if parts[2].is_empty() {
+            return Err(AuthError::InvalidTicket(
+                "empty signature segment".to_string(),
+            ));
+        }
+
+        // Parse the header and accept only HS256.
+        let header = Self::parse_header(parts[0])?;
+        if header.alg != "HS256" {
+            return Err(AuthError::InvalidTicket(format!(
+                "unsupported alg: {}",
+                header.alg
+            )));
+        }
+
+        // Kid freshness: an unknown kid is stale (`is_kid_stale`'s
+        // `unwrap_or(true)` default), so a connect carrying a kid the
+        // JWKS refresh has not yet served is refused — the refresh must
+        // land (and the refreshed key must verify) before validation
+        // proceeds.
+        let kid = header
+            .kid
+            .ok_or_else(|| AuthError::InvalidTicket("missing kid".to_string()))?;
+        if self.is_kid_stale(&kid, now) {
+            return Err(AuthError::StaleKid);
+        }
+
+        // Signature: HMAC-SHA256 over `header.payload` with the cached
+        // JWKS key, compared in constant time.
+        self.verify_signature(&kid, parts[0], parts[1], parts[2])?;
+
+        // Parse the claims (payload).
+        let claims = Self::parse_claims(parts[1])?;
+
+        // Deny-list: a revoked peer is refused within the propagation
+        // bound.
+        if self.is_peer_revoked(&claims.sub, now) {
+            return Err(AuthError::RevokedPeer);
+        }
 
         // Check expiry — no grace period.
         if now > claims.exp {
@@ -163,29 +230,68 @@ impl TicketValidator {
         Ok(())
     }
 
-    /// Parse a JWT and extract the claims.
-    ///
-    /// This is a simplified parser for the hermetic test path. In production,
-    /// the JWKS verification would use a full JWT library with signature
-    /// verification against cached keys.
-    fn parse_jwt(token: &str) -> Result<TicketClaims, AuthError> {
-        let parts: Vec<&str> = token.split('.').collect();
-        if parts.len() != 3 {
-            return Err(AuthError::InvalidTicket(
-                "not a JWT (expected 3 parts)".to_string(),
-            ));
-        }
-
-        // Decode the payload (second part).
+    /// Parse the JWT header (first segment).
+    fn parse_header(header_b64: &str) -> Result<JwtHeader, AuthError> {
         use base64::Engine;
-        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(parts[1])
+        let header_json = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(header_b64)
             .map_err(|e| AuthError::InvalidTicket(format!("base64 decode: {e}")))?;
 
-        let claims: TicketClaims = serde_json::from_slice(&payload)
-            .map_err(|e| AuthError::InvalidTicket(format!("json: {e}")))?;
+        serde_json::from_slice(&header_json)
+            .map_err(|e| AuthError::InvalidTicket(format!("json: {e}")))
+    }
 
-        Ok(claims)
+    /// Parse the JWT claims (second segment).
+    fn parse_claims(payload_b64: &str) -> Result<TicketClaims, AuthError> {
+        use base64::Engine;
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(payload_b64)
+            .map_err(|e| AuthError::InvalidTicket(format!("base64 decode: {e}")))?;
+
+        serde_json::from_slice(&payload).map_err(|e| AuthError::InvalidTicket(format!("json: {e}")))
+    }
+
+    /// Verify the HS256 signature over `header_b64.payload_b64` against
+    /// the cached JWKS key for `kid`.
+    ///
+    /// The comparison is constant-time (`Mac::verify_slice`). A key that
+    /// is not in the cache fails closed here even though the kid was
+    /// already passed through [`is_kid_stale`](Self::is_kid_stale) — the
+    /// staleness gate is the refresh trigger, this is the proof.
+    fn verify_signature(
+        &self,
+        kid: &str,
+        header_b64: &str,
+        payload_b64: &str,
+        sig_b64: &str,
+    ) -> Result<(), AuthError> {
+        use base64::Engine;
+
+        let key_pem = self
+            .jwks_key_for(kid)
+            .ok_or_else(|| AuthError::InvalidTicket("unknown kid".to_string()))?;
+        let sig = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(sig_b64)
+            .map_err(|e| AuthError::InvalidTicket(format!("base64 decode: {e}")))?;
+
+        let mut mac = HmacSha256::new_from_slice(key_pem.as_bytes())
+            .map_err(|e| AuthError::InvalidTicket(format!("hmac key: {e}")))?;
+        mac.update(format!("{header_b64}.{payload_b64}").as_bytes());
+
+        mac.verify_slice(&sig)
+            .map_err(|_| AuthError::InvalidTicket("signature verification failed".to_string()))
+    }
+
+    /// Get the cached JWKS key material for `kid`, if present.
+    fn jwks_key_for(&self, kid: &str) -> Option<String> {
+        let cache = self
+            .jwks_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cache
+            .iter()
+            .find(|(k, _, _)| k == kid)
+            .map(|(_, _, key)| key.clone())
     }
 
     /// Check if a peer is on the deny-list (revoked).
@@ -259,11 +365,58 @@ impl TicketValidator {
     }
 }
 
-/// Helper to build a JWT for testing.
+/// The JWKS `kid` used by the hermetic test tokens.
 ///
-/// This is a test-only helper that creates an unsigned JWT with the given claims.
-/// It is `pub` so integration tests (separate compilation units) can use it.
+/// Tests seed it into the validator's JWKS cache with
+/// [`seed_test_jwks`] before validating; a token carrying this kid
+/// against an unseeded (or stale) cache is refused, which is exactly
+/// the fail-closed path the bars exercise.
+pub const TEST_JWT_KID: &str = "test-jwks-kid-1";
+
+/// The HMAC-SHA256 key [`build_test_jwt`] signs with — hermetic test
+/// material only, never a production secret.
+pub const TEST_JWT_KEY: &str = "hermetic-test-ticket-signing-key";
+
+/// Seed the hermetic test JWKS key into the validator's cache.
+///
+/// The production path fetches the JWKS and caches keys via
+/// [`TicketValidator::cache_kid`]; tests do the same with the shared
+/// test key so [`build_test_jwt`] tokens verify.
+pub fn seed_test_jwks(validator: &TicketValidator, now: u64) {
+    validator.cache_kid(TEST_JWT_KID, TEST_JWT_KEY, now);
+}
+
+/// Helper to build a signed HS256 JWT for testing.
+///
+/// The token is signed over `header.payload` with [`TEST_JWT_KEY`] and
+/// carries [`TEST_JWT_KID`], so it verifies against a validator seeded
+/// via [`seed_test_jwks`]. It is `pub` so integration tests (separate
+/// compilation units) can use it.
 pub fn build_test_jwt(claims: &TicketClaims) -> String {
+    use base64::Engine;
+
+    let header = format!(r#"{{"alg":"HS256","typ":"JWT","kid":"{TEST_JWT_KID}"}}"#);
+    let payload = serde_json::to_string(claims).unwrap();
+
+    let header_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(header);
+    let payload_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(payload);
+
+    let signing_input = format!("{header_b64}.{payload_b64}");
+    let mut mac =
+        HmacSha256::new_from_slice(TEST_JWT_KEY.as_bytes()).expect("HMAC accepts any key length");
+    mac.update(signing_input.as_bytes());
+    let sig = mac.finalize().into_bytes();
+    let sig_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sig);
+
+    format!("{signing_input}.{sig_b64}")
+}
+
+/// Helper to build an unsigned (`alg: none`) JWT for testing.
+///
+/// This is the forgery shape: a token with an empty signature segment
+/// that no verifier may accept. Used by the fail-closed signature
+/// tests; `pub` for the same reason as [`build_test_jwt`].
+pub fn build_test_jwt_unsigned(claims: &TicketClaims) -> String {
     use base64::Engine;
 
     let header = r#"{"alg":"none","typ":"JWT"}"#;

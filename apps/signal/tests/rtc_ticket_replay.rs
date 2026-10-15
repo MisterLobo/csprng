@@ -4,7 +4,7 @@
 //! its output contains the exact lines `TICKET_REPLAY_REFUSED` and `TICKET_RACE_SECOND_REFUSED`.
 
 use signal::rtc::signaling::SignalingConfig;
-use signal::rtc::signaling::auth::{TicketClaims, TicketValidator, build_test_jwt};
+use signal::rtc::signaling::auth::{TicketClaims, TicketValidator, build_test_jwt, seed_test_jwks};
 
 #[test]
 fn ticket_replay_refused() {
@@ -12,6 +12,7 @@ fn ticket_replay_refused() {
     let validator = TicketValidator::new(&config);
 
     let now = 1_700_000_000;
+    seed_test_jwks(&validator, now);
     let claims = TicketClaims {
         sub: "peer1".to_string(),
         aud: "room1".to_string(),
@@ -46,6 +47,7 @@ fn ticket_race_second_refused() {
     let validator = std::sync::Arc::new(TicketValidator::new(&config));
 
     let now = 1_700_000_000;
+    seed_test_jwks(&validator, now);
     let claims = TicketClaims {
         sub: "peer1".to_string(),
         aud: "room1".to_string(),
