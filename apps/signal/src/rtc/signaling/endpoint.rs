@@ -42,7 +42,7 @@ use mediasoup::types::data_structures::DtlsFingerprint;
 use mediasoup::webrtc_transport::WebRtcTransportRemoteParameters;
 use serde::{Deserialize, Serialize};
 use socketioxide::SocketIo;
-use socketioxide::extract::{AckSender, Data, SocketRef, State};
+use socketioxide::extract::{AckSender, Data, SocketRef, State, TryData};
 use socketioxide::handler::ConnectHandler;
 
 use crate::rtc::Sfu;
@@ -338,7 +338,21 @@ pub enum ServerMessage {
 /// extensions, and dispatches to the named handler functions below.
 #[must_use]
 pub fn build_socketio_layer(state: SignalingState) -> SocketIo {
-    let (layer, io) = SocketIo::builder().with_state(state).build_layer();
+    // The unauthenticated-socket deadline (AC16, 5 s by default) is the
+    // socketioxide connect timeout: a socket that has not successfully
+    // joined a namespace within this window is closed by the layer
+    // (io.rs `connect_timeout`, io.rs:128 default of 45 s). Without it the
+    // default applies and a rejected connect — one whose `connect_error`
+    // packet was delivered successfully, so ns.rs:116-124 does not close it
+    // — lingers for up to 45 s, breaking the deadline. The value comes from
+    // the same `SignalingConfig` the validator was built with, so the
+    // builder and the ticket validator can never disagree on it.
+    let connect_timeout = std::time::Duration::from_secs(state.config.unauth_socket_deadline_secs);
+
+    let (layer, io) = SocketIo::builder()
+        .connect_timeout(connect_timeout)
+        .with_state(state)
+        .build_layer();
 
     // Register the connection: the auth middleware runs first — a refused
     // ticket produces a `connect_error` packet and a closed connection,
@@ -371,8 +385,18 @@ pub fn build_socketio_layer(state: SignalingState) -> SocketIo {
 async fn connect_middleware(
     state: State<SignalingState>,
     socket: SocketRef,
-    Data(auth): Data<AuthData>,
+    TryData(auth): TryData<AuthData>,
 ) -> Result<(), AuthError> {
+    // A missing or malformed `auth` payload is refused with the same
+    // generic message as a failed ticket, never with the extractor's own
+    // `ParserError` text: serde's message names the expected schema field
+    // (e.g. `missing field \`ticket\``), which would contradict the
+    // generic-`unauthorized` discipline documented above. `TryData` moves
+    // that deserialization failure into the handler body, where it maps to
+    // the identical rejection — the refused socket is closed within the
+    // connect deadline either way.
+    let auth = auth.map_err(|_| AuthError)?;
+
     let claims = state
         .validator
         .validate_ticket(&auth.ticket, now_secs())
