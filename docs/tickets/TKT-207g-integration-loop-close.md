@@ -96,6 +96,7 @@ _The details this ticket commits to (user directive 2026-10-15 — written so th
 | 2026-10-07 | **Ownership filled; Rust QA constraint cited for any harness code.** | Parent rows 5 and 14; parent Plan step 7 names devops-qa as the live-loop runner. | None material. |
 | 2026-10-07 | **New AC5: a relay-only `rtc-session-relay` run proves the live coturn accepts a `CreateRoom`-minted credential.** It takes over the live half of TKT-207d AC6, whose bar is now hermetic. | Security found that TKT-207a's throwaway proof container is not a venue for TKT-207d, and that live coturn first exists once TKT-207f deploys it (parent row 18, TKT-207d row 7). This ticket runs on that venue. AC1 alone does not prove TURN, because a direct ICE path can carry media without any relay. Forcing `iceTransportPolicy: "relay"` and asserting the selected pair type is `relay` makes coturn acceptance a mechanical observation, and needs no `kubectl exec` or a client binary inside the pod. The algorithm and quota status are not asserted here: they are TKT-207a's recorded values (HMAC per its `TURN-LIFECYCLE(username)` row; STUN 486 for over-quota). | (a) `turnutils_uclient` via `kubectl exec` into the coturn pod. Rejected: depends on image contents (`verify` in TKT-207a) and cluster exec rights, and proves the CLI rather than the browser path. (b) Keep the live check in TKT-207d. Rejected: circular start order with TKT-207f. |
 | 2026-10-16 | **Pre-flight pass-1 re-cut: 207d struck from Depends; `Rtc`/Temporal staleness superseded; `RoomStatus` bar replaced with signaling-plane teardown observables; Rust QA re-pointed to the Playwright/TS gate; `## Implementation details` added.** | Pass-1 double HOLD (backend-qa BARS plus architect SCOPE): AC1 barred a nonexistent `rtc-session` spec; AC2 barred the removed `RoomStatus` RPC (a frozen `rtc.proto` artifact, never a served endpoint — ADR-022a D3); AC5 barred a nonexistent relay spec and attributed the mint to `CreateRoom`; nine `Rtc`/Temporal lines contradicted ADR-022a D3; Depends named closed 207d (parent row 19 drops it from wave 5); the lifecycle named a backend-dev `Rtc` harness that cannot exist; the Rust QA constraint gated in-crate harness code this ticket cannot add; and no `## Implementation details` fixed the driver shape. The re-cut supersedes the `CreateRoom`/`DestroyRoom`-harness half of the 2026-10-07 row-2 decision — with the contract removed there is nothing to stand in for — and keeps every stale line struck with a dated note, never silently rewritten, per this ticket's own AC3/AC4 precedent. The `LiveSessionWorkflow` follow-up stands, re-entering via ADR-022a Deferred row 6. | (a) Leave the bars naming specs that do not exist and an RPC that is not served. Rejected: pre-flight requires mechanically checkable bars — a bar that cannot execute is not a bar. (b) Delete the stale lines instead of striking them. Rejected: append-only traceability — rows, notes and citations reference them. (c) Add a server-introspection teardown bar. Rejected: the only metrics surface is a Prometheus stub and no admin endpoint exposes worker state, so teardown is proven behaviorally through re-join convergence. |
+| 2026-10-16 | **Loop-driver architecture (implementer, frontend-dev): two specs over `src/rtc-driver/` (`protocol.ts` markers/shapes, `peer-driver.ts` page peer, `loop-harness.ts` env/bundle/contexts), real 207e lifecycle via a 207c `clientmessage` adapter, subtle-AES E2EE on the 207e layout, harness-mediated keys, tsconfig gains `types:["node"]` + 9-file closure + widened root (additive only).** | The driver must run the real 207e client in Chromium (ticket mandate); 207e emits `transport-connect` but 207c serves `clientmessage`, so the adapter translates with no invented event. E2EE uses `crypto.subtle` because the WASM web build output is gitignored and sync AES-GCM does not exist in WebCrypto — layout code stays 207e's own. The app→app import carries a justified file-level boundary disable (207e ships as app sources; moving it is closed-ticket surgery elsewhere). Connection/ticket failures skip NOT-RUN; assertion failures fail — green-or-loud, never vacuous. **Workspace tension (unresolved, escalated):** the import edge makes `nx sync:check` demand a reference to `apps/web/tsconfig.json`, but web sets `noEmit` (TS6310) — sync output and tsc green are mutually exclusive pending a supervisor/architect ruling. | (a) Duplicate 207e logic into e2e. Rejected: contract drift with no enforcement. (b) Move 207e to a lib. Rejected: closed-ticket surgery, another lane's scope. (c) Add the demanded project reference. Rejected: TS6310 breaks the tsc gate. (d) `nx sync` to force resolution. Rejected: writes the TS6310-breaking reference. |
 
 ## Acceptance criteria
 
@@ -107,7 +108,61 @@ _The details this ticket commits to (user directive 2026-10-15 — written so th
 
 ## Verification
 
-<To be filled by implementer>
+_Implementer (frontend-dev) authoring verification, 2026-10-16 — static
+gates only. No venue exists from this lane (STOP LINE): every live box
+below stays unticked and every live run is recorded NOT-RUN._
+
+**Slice:** `apps/web-e2e/src/rtc-session.spec.ts` (AC1/AC2),
+`apps/web-e2e/src/rtc-session-relay.spec.ts` (AC5),
+`apps/web-e2e/src/rtc-driver/{protocol,peer-driver,loop-harness}.ts`,
+`apps/web-e2e/tsconfig.json` (types node + 207e closure include +
+rootDir — additive only, see decision-log row 7).
+
+**Static gates (all without venue, browsers, or services):**
+- `npx tsc --noEmit -p apps/web-e2e/tsconfig.json` — zero errors in this
+  slice. One foreign pre-existing error remains in
+  `apps/web-e2e/src/auth/login.spec.ts:341` (TS2367, untouched — owner
+  lane's scope, not fixed here).
+- `npx nx run @csprng/web-e2e:lint --skip-nx-cache` — exit 0, 0 errors
+  (109 warnings, all repo-norm Playwright patterns shared with sibling
+  specs; conditional `test.skip` is STOP-LINE-mandated, not sloppiness).
+- Enumeration: both spec files load side-effect-free and list 3 tests
+  (`AC1`, `AC2`, `AC5`) across chromium/firefox/webkit projects
+  (non-chromium self-skips at runtime). The nx-wrapped `--list` is
+  currently blocked BEFORE task start by the workspace sync gate (see
+  row 7); enumeration was proven with an uncommitted temp config
+  (identical testDir/projects, no `@nx` preset, no webServer — starts
+  nothing): `Total: 9 tests in 2 files`.
+- Markers are `console.log` prints in-spec AFTER the matching `expect`
+  (assert-then-print — never vacuous); all seven ticket markers present
+  verbatim.
+
+**Live runs NOT-RUN (AC1/AC2/AC5):** no user authorization to run
+services exists (house-rule 5), the single-replica venue is not reachable
+from here, and no Core ticket issuance path is wired. Missing pieces,
+exactly: (1) venue reachable at `RTC_SIGNAL_URL` (207f ingress with
+cookie affinity + signaling `Origin` allowlisting the e2e origin);
+(2) venue coturn URLs in `RTC_TURN_URLS` (207f manifests);
+(3) six Core-issued single-use `(tenant, room, peer)`-bound JWTs —
+`RTC_TICKET_A/B` (room R, first join), `RTC_TICKET_A2/B2` (room R,
+re-join, fresh `jti`s), `RTC_RELAY_TICKET_A/B` (relay room);
+(4) Playwright chromium executable on the runner
+(`npx playwright install chromium`); (5) workspace sync resolution per
+row 7 (the AC bar command aborts on it). The specs encode all five as
+`test.skip` NOT-RUN reasons (connection/ticket failures skip; assertion
+failures fail) — the venue run can only go green-or-loud, never
+vacuous. Boxes stay unticked; close-out owned downstream (devops-qa run,
+backend-qa, backend-lead close).
+
+**Venue-run risks for the runner:** (a) the driver bundle builds at run
+time with the adopted webpack+babel toolchain (content-hash cached in
+tmpdir) — unproven locally (build-tool execution needs user
+instruction); a bundle failure fails loudly, never silently;
+(b) server consumers have no resume path in 207c — media convergence
+assumes unpaused-by-default consumers (verified in 207b
+`authorize_consume`: default `ConsumerOptions`); a stall fails closed
+with paused/muted/transport-state diagnostics; (c) dev-cluster TLS
+needs the harness `--ignore-certificate-errors` (dev-venue only).
 
 ## Audit (QA result + close-out)
 
