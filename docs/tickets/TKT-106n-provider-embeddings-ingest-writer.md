@@ -152,6 +152,6 @@ Boundary restatement (Scope rule, applied to the details): 106l owns producing `
 - **Dimension-migration concurrence (dispatch-time follow-up, explicitly NOT assumed):** 106h-owner sign-off for the `vector(1536)` → `vector(768)` migration could not be verified inline in this repair lane — record it as a dispatch gate (sign-off noted before the implementer writes the model change) rather than an assumed concurrence.
 - **Backfill trigger:** owned by parent [TKT-106](TKT-106-search-pipeline-implementation.md) — record the trigger when the first real model-upgrade version change lands.
 - **Stub boundaries:** TKT-106l's `/v1/embeddings` is an HTTP client of a separate `vllm serve` process; the seam tests stub that upstream in-process (house rule 5).
-- **`bge-base-en-v1.5@unknown` versions will exist in practice** until an operator sets `EMBEDDING_MODEL_REVISION`; AC4's verbatim bar is the guard, and the staleness rule treats the unresolved stamp as a legitimate value that still invalidates on transition.
+- **`bge-base-en-v1.5@unknown` versions will exist in practice** until an operator sets `EMBEDDING_MODEL_REVISION`; AC3b's verbatim bar is the guard, and the staleness rule treats the unresolved stamp as a legitimate value that still invalidates on transition.
 - **Quantization precision:** int8 quantization at the boundary is the recorded choice; the measured recall impact is not benchmarked here and belongs to the retrieval owner.
 - Workspace is dirty with other lanes' work; stage only owned files.
