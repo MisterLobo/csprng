@@ -6,7 +6,7 @@
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, devops, security
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** author/cutter: unnamed agent (`aff8e427`, its session section names no agent); author/cutter: backend-lead (2026-10-07 reconciliation); ~~implementer: backend-dev (pending — `Rtc` e2e harness)~~ _(superseded 2026-10-16, decision-log row 6: [ADR-022a](../adr/ADR-022a-rtc-control-plane.md) D3 removes the `Rtc` contract — there is no harness to build)_; implementer: frontend-dev (pending — owns the Playwright loop driver, `rtc-session` + `rtc-session-relay` specs, driven against the TKT-207c signaling plane); testing: devops-qa (pending — runs the loop on the live venue, per parent Plan step 7); QA: backend-qa (pending); doc-integrity: devops-qa (pending); closer: backend-lead (pending)
 - **Created:** 2026-10-07
@@ -111,7 +111,9 @@ _The details this ticket commits to (user directive 2026-10-15 — written so th
 
 ## Audit (QA result + close-out)
 
-<To be filled by QA>
+| Date | Owner | Gate / verdict | Evidence / refs |
+| ---- | ----- | -------------- | --------------- |
+| 2026-10-16 | backend-lead | Promotion verdict: Status draft-to-open on pre-flight pass-2 double ACCEPT (bars lane: promotion-ready ACCEPT; scope lane: details grade A− ≥ B− floor ACCEPT). Dispatch still gated on live venue + user service-run authorization per STOP LINE / house-rule 5 — not this ticket's defect. | Re-cut `cbaee59f` (`docs(tickets): re-cut TKT-207g loop-close for ADR-022a pre-flight pass 1`, `Refs: TKT-207g`); pass 1 double HOLD → pass 2 double ACCEPT closes the loop (max 10). |
 
 ## Risks / open questions
 
