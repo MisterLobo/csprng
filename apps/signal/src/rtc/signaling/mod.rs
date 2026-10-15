@@ -48,16 +48,20 @@ pub trait RoomLifecyclePort: Send + Sync + std::fmt::Debug {
     /// A peer joins a room — create-or-get.
     ///
     /// On first join, creates the room and its `Router`. On subsequent joins,
-    /// returns the existing `router_id`. Increments the peer count.
-    async fn join(&self, room_id: &str) -> Result<String, RoomLifecycleError>;
+    /// returns the existing `router_id`. Increments the peer count recorded
+    /// for `(room_id, peer_id)`.
+    async fn join(&self, room_id: &str, peer_id: &str) -> Result<String, RoomLifecycleError>;
 
     /// A peer leaves a room — destroy on last leave.
     ///
-    /// Decrements the peer count. When the count reaches zero, destroys the
-    /// room, its `Router`, and its map entry.
-    fn leave(&self, room_id: &str) -> Result<LeaveResult, RoomLifecycleError>;
+    /// Keyed by the leaving peer's own identity: it decrements only the count
+    /// recorded for `(room_id, peer_id)`, and a leave with no matching join
+    /// is refused ([`RoomLifecycleError::PeerNotInRoom`]) — TKT-207c security
+    /// fix F1. When the departing peer was the room's last, the room, its
+    /// `Router`, and its map entry are destroyed.
+    fn leave(&self, room_id: &str, peer_id: &str) -> Result<LeaveResult, RoomLifecycleError>;
 
-    /// Get the current peer count for a room.
+    /// Get the current peer count for a room — the sum over its peer keys.
     fn peer_count(&self, room_id: &str) -> usize;
 }
 

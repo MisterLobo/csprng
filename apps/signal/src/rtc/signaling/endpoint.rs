@@ -2,7 +2,12 @@
 //!
 //! Mounts the socketioxide layer on the axum stack. The endpoint answers
 //! protocol v5 (Engine.IO polling upgrading to WebSocket). The join ticket
-//! travels in the `auth` payload — never in a URL.
+//! travels in the `auth` payload — never in a URL — and a ticket that fails
+//! validation is refused through the protocol's own mechanism: the connect
+//! middleware returns `Err`, socketioxide sends a `connect_error` packet
+//! carrying a generic `unauthorized` message and closes the connection, so
+//! the client learns it was refused instead of the socket vanishing
+//! silently.
 //!
 //! The plane drives the TKT-207b media primitives directly (decision-log row 9,
 //! 2026-10-15): `join` creates one producer and one consumer `WebRtcTransport`
@@ -11,12 +16,19 @@
 //! the tagged `ClientMessage` enum (connect-producer-transport,
 //! connect-consumer-transport, produce, consume) per the channel/messaging
 //! pattern in `initialize_chat.example.txt`; `leave` disposes the peer's
-//! transports. Every media action resolves through the map-scoped
-//! [`Authorizer`], so no media path exists without a map entry authorizing it.
+//! transports, and the socket's `on_disconnect` handler runs the identical
+//! disposal for an abrupt close (security fix F2, 2026-10-15) — no orphaned
+//! transport, elevated peer count, or live TURN credential survives a socket
+//! close. Room accounting is peer-keyed (security fix F1): a `leave` only ever
+//! decrements the count recorded for the leaving peer's own join, so a
+//! replayed `leave` or a never-joined ticket holder cannot destroy a room
+//! out from under the peers still in it. Every media action resolves through
+//! the map-scoped [`Authorizer`], so no media path exists without a map entry
+//! authorizing it.
 //!
 //! The wire contract is typed on both sides — [`ClientMessage`] client→server,
 //! [`ServerMessage`] server→client — and each event handler's body lives in a
-//! named function below the layer builder, so the connection closure only
+//! named function below the layer builder, so the connection chain only
 //! validates the ticket, captures the peer identity, and dispatches.
 
 use std::collections::HashMap;
@@ -31,6 +43,7 @@ use mediasoup::webrtc_transport::WebRtcTransportRemoteParameters;
 use serde::{Deserialize, Serialize};
 use socketioxide::SocketIo;
 use socketioxide::extract::{AckSender, Data, SocketRef, State};
+use socketioxide::handler::ConnectHandler;
 
 use crate::rtc::Sfu;
 use crate::rtc::authorize::{Authorizer, ProducerRegistry};
@@ -40,7 +53,7 @@ use crate::rtc::signaling::{
     ice::{IceCandidate as TrickleCandidate, IceTrickle},
     offer_answer::OfferAnswerState,
     origin::OriginAllowlist,
-    room_lifecycle::{LeaveResult, RoomLifecycle, RoomLifecyclePort},
+    room_lifecycle::{LeaveResult, RoomLifecycle, RoomLifecycleError, RoomLifecyclePort},
     turn_mint::TurnMinter,
     turn_revoke::TurnRevoker,
 };
@@ -138,6 +151,29 @@ struct PeerIdentity {
     tenant_id: String,
     jti: String,
 }
+
+/// The connect rejection: the join ticket failed validation.
+///
+/// Returned by [`connect_middleware`], whose `Err` makes socketioxide send
+/// a `connect_error` packet carrying this message to the client and close
+/// the connection when the send fails — the protocol's rejection
+/// mechanism, so the client learns it was refused instead of the socket
+/// vanishing silently.
+///
+/// The message is deliberately generic (`unauthorized`): it names the
+/// refusal and never the reason — no expired/replayed/revoked distinction,
+/// no claim or ticket content — keeping AC6's forbidden-field discipline
+/// (no SDP/ICE/secret material, no credential detail).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct AuthError;
+
+impl std::fmt::Display for AuthError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "unauthorized")
+    }
+}
+
+impl std::error::Error for AuthError {}
 
 /// Offer payload from the client.
 #[derive(Debug, Deserialize)]
@@ -291,155 +327,205 @@ pub enum ServerMessage {
 /// Returns the configured `SocketIo` layer that can be applied to the
 /// axum router. The endpoint answers protocol v5.
 ///
-/// The connection closure does exactly three things: validate the join
-/// ticket (dropping the socket on failure), insert the peer identity into the
-/// socket's extensions, and register the event handlers — each of which
-/// extracts the (cheap, clonable) `SocketRef`, reads its identity from the
+/// The connection is a middleware chain: [`connect_middleware`] validates
+/// the join ticket first — a refused ticket returns `Err`, which
+/// socketioxide turns into a `connect_error` packet to the client plus a
+/// connection close (ns.rs:101-124), so a rejected ticket is an explicit
+/// protocol rejection, never a silent drop and never a half-open socket —
+/// and inserts the peer identity into the socket's extensions; then
+/// [`connect_handler`] registers the event handlers, each of which extracts
+/// the (cheap, clonable) `SocketRef`, reads its identity from the
 /// extensions, and dispatches to the named handler functions below.
 #[must_use]
 pub fn build_socketio_layer(state: SignalingState) -> SocketIo {
     let (layer, io) = SocketIo::builder().with_state(state).build_layer();
 
-    // Register the connection handler.
-    io.ns(
-        "/",
-        |socket: SocketRef, state: State<SignalingState>, Data(auth): Data<AuthData>| async move {
-            // Validate the ticket from the auth payload.
-            let claims = match state.validator.validate_ticket(&auth.ticket, now_secs()) {
-                Ok(claims) => claims,
-                Err(_) => {
-                    socket.disconnect().ok();
-                    return;
-                }
-            };
-
-            // Carry the peer identity on the socket's extensions.
-            socket.extensions.insert(PeerIdentity {
-                peer_id: claims.sub.clone(),
-                room_id: claims.aud.clone(),
-                tenant_id: claims.tenant.clone(),
-                jti: claims.jti.clone(),
-            });
-
-            // Join handler — room create-or-get, TURN mint, per-peer transports.
-            socket.on(
-                "join",
-                |state: State<SignalingState>, socket: SocketRef, ack: AckSender| async move {
-                    let Some(identity) = socket.extensions.get::<PeerIdentity>() else {
-                        ack.send(&ServerMessage::Error {
-                            error: "no peer identity".to_owned(),
-                        })
-                        .ok();
-                        return;
-                    };
-                    let response = handle_join(
-                        &state,
-                        &identity.peer_id,
-                        &identity.room_id,
-                        &identity.tenant_id,
-                        &identity.jti,
-                    )
-                    .await;
-                    ack.send(&response).ok();
-                },
-            );
-
-            // clientmessage handler — the media-plane dispatch (AC18).
-            socket.on(
-                "clientmessage",
-                |state: State<SignalingState>,
-                 socket: SocketRef,
-                 Data(message): Data<ClientMessage>,
-                 ack: AckSender| async move {
-                    let Some(identity) = socket.extensions.get::<PeerIdentity>() else {
-                        ack.send(&ServerMessage::Error {
-                            error: "no peer identity".to_owned(),
-                        })
-                        .ok();
-                        return;
-                    };
-                    let response = handle_client_message(&state, &identity.room_id, message).await;
-                    ack.send(&response).ok();
-                },
-            );
-
-            // Offer handler — idempotent via OfferAnswerState.
-            socket.on(
-                "offer",
-                |state: State<SignalingState>,
-                 socket: SocketRef,
-                 Data(offer): Data<OfferData>,
-                 ack: AckSender| async move {
-                    let Some(identity) = socket.extensions.get::<PeerIdentity>() else {
-                        ack.send(&ServerMessage::Error {
-                            error: "no peer identity".to_owned(),
-                        })
-                        .ok();
-                        return;
-                    };
-                    let response =
-                        handle_offer(&state, &identity.room_id, &identity.peer_id, &offer.sdp);
-                    ack.send(&response).ok();
-                },
-            );
-
-            // Answer handler — ack-based.
-            socket.on(
-                "answer",
-                |state: State<SignalingState>, socket: SocketRef, ack: AckSender| async move {
-                    let Some(identity) = socket.extensions.get::<PeerIdentity>() else {
-                        ack.send(&ServerMessage::Error {
-                            error: "no peer identity".to_owned(),
-                        })
-                        .ok();
-                        return;
-                    };
-                    let response = handle_answer(&state, &identity.room_id, &identity.peer_id);
-                    ack.send(&response).ok();
-                },
-            );
-
-            // ICE trickle handler — both directions via IceTrickle.
-            socket.on(
-                "ice",
-                |state: State<SignalingState>,
-                 socket: SocketRef,
-                 Data(ice): Data<IceData>,
-                 ack: AckSender| async move {
-                    let Some(identity) = socket.extensions.get::<PeerIdentity>() else {
-                        ack.send(&ServerMessage::Error {
-                            error: "no peer identity".to_owned(),
-                        })
-                        .ok();
-                        return;
-                    };
-                    let response = handle_ice(&state, &identity.room_id, &identity.peer_id, &ice);
-                    ack.send(&response).ok();
-                },
-            );
-
-            // Leave handler — dispose the peer's transports, then room destroy
-            // on last peer, TURN revoke (AC20).
-            socket.on(
-                "leave",
-                |state: State<SignalingState>, socket: SocketRef, ack: AckSender| async move {
-                    let Some(identity) = socket.extensions.get::<PeerIdentity>() else {
-                        ack.send(&ServerMessage::Error {
-                            error: "no peer identity".to_owned(),
-                        })
-                        .ok();
-                        return;
-                    };
-                    let response = handle_leave(&state, &identity.room_id, &identity.peer_id).await;
-                    ack.send(&response).ok();
-                },
-            );
-        },
-    );
+    // Register the connection: the auth middleware runs first — a refused
+    // ticket produces a `connect_error` packet and a closed connection,
+    // never a silent drop — then the handler registers the per-socket
+    // events. `ConnectHandler::with` chains the middleware ahead of the
+    // handler (socketioxide 0.18.7, handler/connect.rs).
+    io.ns("/", connect_handler.with(connect_middleware));
 
     // Return the layer wrapped in a SocketIo for the caller.
     let _ = layer;
     io
+}
+
+/// The connect middleware: validate the join ticket from the `auth` payload.
+///
+/// Returning `Err` makes socketioxide send a `connect_error` packet to the
+/// client carrying the error's message, and close the connection when that
+/// send fails (`Namespace::connect`, ns.rs:101-124) — the protocol's own
+/// rejection mechanism, so a refused ticket is an explicit refusal the
+/// client sees, never a socket that vanishes silently, and never a
+/// half-open socket holding event handlers with no validated identity.
+///
+/// The rejection message is deliberately generic (`unauthorized`): it names
+/// the refusal and never the reason — no expired/replayed/revoked
+/// distinction, no claim or ticket content — keeping the AC6
+/// forbidden-field discipline (no SDP/ICE/secret material, no credential
+/// detail) that `TicketValidator`'s own error strings also never reach.
+/// On success the validated claims are carried on the socket's extensions
+/// as [`PeerIdentity`], which every handler registered below reads back.
+async fn connect_middleware(
+    state: State<SignalingState>,
+    socket: SocketRef,
+    Data(auth): Data<AuthData>,
+) -> Result<(), AuthError> {
+    let claims = state
+        .validator
+        .validate_ticket(&auth.ticket, now_secs())
+        .map_err(|_| AuthError)?;
+
+    socket.extensions.insert(PeerIdentity {
+        peer_id: claims.sub.clone(),
+        room_id: claims.aud.clone(),
+        tenant_id: claims.tenant.clone(),
+        jti: claims.jti.clone(),
+    });
+
+    Ok(())
+}
+
+/// The connect handler: register the per-socket event handlers.
+///
+/// Runs only after [`connect_middleware`] accepted the ticket, so the
+/// [`PeerIdentity`] it inserted is present for every handler. The handlers
+/// each extract the (cheap, clonable) `SocketRef` — plus their own
+/// `State<SignalingState>` — read the identity from the extensions, and
+/// dispatch to the named handler functions below.
+async fn connect_handler(socket: SocketRef) {
+    // Join handler — room create-or-get, TURN mint, per-peer transports.
+    socket.on(
+        "join",
+        |state: State<SignalingState>, socket: SocketRef, ack: AckSender| async move {
+            let Some(identity) = socket.extensions.get::<PeerIdentity>() else {
+                ack.send(&ServerMessage::Error {
+                    error: "no peer identity".to_owned(),
+                })
+                .ok();
+                return;
+            };
+            let response = handle_join(
+                &state,
+                &identity.peer_id,
+                &identity.room_id,
+                &identity.tenant_id,
+                &identity.jti,
+            )
+            .await;
+            ack.send(&response).ok();
+        },
+    );
+
+    // clientmessage handler — the media-plane dispatch (AC18).
+    socket.on(
+        "clientmessage",
+        |state: State<SignalingState>,
+         socket: SocketRef,
+         Data(message): Data<ClientMessage>,
+         ack: AckSender| async move {
+            let Some(identity) = socket.extensions.get::<PeerIdentity>() else {
+                ack.send(&ServerMessage::Error {
+                    error: "no peer identity".to_owned(),
+                })
+                .ok();
+                return;
+            };
+            let response = handle_client_message(&state, &identity.room_id, message).await;
+            ack.send(&response).ok();
+        },
+    );
+
+    // Offer handler — idempotent via OfferAnswerState.
+    socket.on(
+        "offer",
+        |state: State<SignalingState>,
+         socket: SocketRef,
+         Data(offer): Data<OfferData>,
+         ack: AckSender| async move {
+            let Some(identity) = socket.extensions.get::<PeerIdentity>() else {
+                ack.send(&ServerMessage::Error {
+                    error: "no peer identity".to_owned(),
+                })
+                .ok();
+                return;
+            };
+            let response = handle_offer(&state, &identity.room_id, &identity.peer_id, &offer.sdp);
+            ack.send(&response).ok();
+        },
+    );
+
+    // Answer handler — ack-based.
+    socket.on(
+        "answer",
+        |state: State<SignalingState>, socket: SocketRef, ack: AckSender| async move {
+            let Some(identity) = socket.extensions.get::<PeerIdentity>() else {
+                ack.send(&ServerMessage::Error {
+                    error: "no peer identity".to_owned(),
+                })
+                .ok();
+                return;
+            };
+            let response = handle_answer(&state, &identity.room_id, &identity.peer_id);
+            ack.send(&response).ok();
+        },
+    );
+
+    // ICE trickle handler — both directions via IceTrickle.
+    socket.on(
+        "ice",
+        |state: State<SignalingState>,
+         socket: SocketRef,
+         Data(ice): Data<IceData>,
+         ack: AckSender| async move {
+            let Some(identity) = socket.extensions.get::<PeerIdentity>() else {
+                ack.send(&ServerMessage::Error {
+                    error: "no peer identity".to_owned(),
+                })
+                .ok();
+                return;
+            };
+            let response = handle_ice(&state, &identity.room_id, &identity.peer_id, &ice);
+            ack.send(&response).ok();
+        },
+    );
+
+    // Leave handler — dispose the peer's transports, then room destroy
+    // on last peer, TURN revoke (AC20).
+    socket.on(
+        "leave",
+        |state: State<SignalingState>, socket: SocketRef, ack: AckSender| async move {
+            let Some(identity) = socket.extensions.get::<PeerIdentity>() else {
+                ack.send(&ServerMessage::Error {
+                    error: "no peer identity".to_owned(),
+                })
+                .ok();
+                return;
+            };
+            let response = handle_leave(&state, &identity.room_id, &identity.peer_id);
+            ack.send(&response).ok();
+        },
+    );
+
+    // Disconnect handler — an abrupt socket close runs the same
+    // disposal as `leave` (security fix F2). Without it, a peer that
+    // vanishes without emitting `leave` leaves its `PeerTransports`
+    // entry and both `TransportRegistry` entries live, the room's
+    // peer count elevated, and its TURN credential valid to expiry —
+    // and the orphaned transport ids stay drivable by any socket
+    // holding a ticket for the room. Peer-keyed accounting makes the
+    // disposal idempotent, so a `leave` that already ran is not
+    // double-counted: the second pass takes no transports and the
+    // room leave is refused.
+    socket.on_disconnect(
+        |state: State<SignalingState>, socket: SocketRef| async move {
+            if let Some(identity) = socket.extensions.get::<PeerIdentity>() {
+                dispose_peer(&state, &identity.room_id, &identity.peer_id);
+            }
+        },
+    );
 }
 
 /// The `join` handler: room create-or-get, TURN mint, per-peer transports.
@@ -453,7 +539,7 @@ async fn handle_join(
     tenant_id: &str,
     jti: &str,
 ) -> ServerMessage {
-    let router_id = match state.room_lifecycle.join(room_id).await {
+    let router_id = match state.room_lifecycle.join(room_id, peer_id).await {
         Ok(router_id) => router_id,
         Err(e) => {
             return ServerMessage::Error {
@@ -632,31 +718,70 @@ fn handle_ice(
     ServerMessage::Ack
 }
 
-/// The `leave` handler: dispose the peer's transports first — so the peer
-/// holds no live media path after it acknowledges — then room destroy on last
-/// peer and TURN revoke (AC20).
-async fn handle_leave(state: &SignalingState, room_id: &str, peer_id: &str) -> ServerMessage {
-    let disposed = state.peer_transports.take(room_id, peer_id);
-    let mut disposed_count = 0usize;
-    for transport_id in disposed {
+/// The outcome of disposing a departing peer.
+///
+/// Shared by the `leave` handler (which maps it into the ack) and the
+/// `on_disconnect` handler (which has no client to answer): both run the
+/// identical disposal, so an abrupt close leaves exactly what a `leave`
+/// leaves — no more, no less.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerDisposal {
+    /// Tracked transports taken from the peer-transport map and closed.
+    pub transports_disposed: usize,
+    /// What the room accounting did: the room was destroyed, it survives
+    /// with `remaining` peers, or the leave was refused because this peer
+    /// never joined ([`RoomLifecycleError::PeerNotInRoom`]).
+    pub room: Result<LeaveResult, RoomLifecycleError>,
+}
+
+/// Dispose a departing peer: close its tracked transports and release it
+/// from room accounting, tombstoning the room's TURN credentials when the
+/// room is destroyed.
+///
+/// The `leave` handler wraps the outcome in an ack; the `on_disconnect`
+/// handler runs the same function for an abrupt close (security fix F2).
+/// Peer-keyed accounting makes this idempotent: a second call — the
+/// disconnect firing after a `leave`, or a replayed `leave` — finds no
+/// transports to take and no join to match, so it disposes nothing and the
+/// room leave is refused rather than driving another room's count to zero.
+pub fn dispose_peer(state: &SignalingState, room_id: &str, peer_id: &str) -> PeerDisposal {
+    let mut transports_disposed = 0usize;
+    for transport_id in state.peer_transports.take(room_id, peer_id) {
         if state.sfu.transports().close(&transport_id) {
-            disposed_count += 1;
+            transports_disposed += 1;
         }
     }
 
-    match state.room_lifecycle.leave(room_id) {
-        Ok(LeaveResult::RoomDestroyed) => {
-            state.turn_revoker.tombstone(room_id);
-            ServerMessage::Leave {
-                revoked: true,
-                remaining: 0,
-                transports_disposed: disposed_count,
-            }
-        }
+    let room = state.room_lifecycle.leave(room_id, peer_id);
+    if matches!(room, Ok(LeaveResult::RoomDestroyed)) {
+        state.turn_revoker.tombstone(room_id);
+    }
+
+    PeerDisposal {
+        transports_disposed,
+        room,
+    }
+}
+
+/// The `leave` handler: dispose the peer's transports first — so the peer
+/// holds no live media path after it acknowledges — then room destroy on last
+/// peer and TURN revoke (AC20).
+fn handle_leave(state: &SignalingState, room_id: &str, peer_id: &str) -> ServerMessage {
+    let PeerDisposal {
+        transports_disposed,
+        room,
+    } = dispose_peer(state, room_id, peer_id);
+
+    match room {
+        Ok(LeaveResult::RoomDestroyed) => ServerMessage::Leave {
+            revoked: true,
+            remaining: 0,
+            transports_disposed,
+        },
         Ok(LeaveResult::RoomSurvives { remaining }) => ServerMessage::Leave {
             revoked: false,
             remaining,
-            transports_disposed: disposed_count,
+            transports_disposed,
         },
         Err(e) => ServerMessage::Error {
             error: e.to_string(),

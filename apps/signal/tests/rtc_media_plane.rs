@@ -14,7 +14,10 @@
 
 use signal::rtc::Sfu;
 use signal::rtc::authorize::{Authorizer, ProducerRegistry};
-use signal::rtc::signaling::endpoint::{ClientMessage, PeerTransports};
+use signal::rtc::signaling::endpoint::{
+    ClientMessage, PeerTransports, create_signaling_state, dispose_peer,
+};
+use signal::rtc::signaling::{LeaveResult, RoomLifecycleError, SignalingConfig};
 
 fn test_config() -> signal::rtc::RtcConfig {
     signal::rtc::RtcConfig::default()
@@ -322,4 +325,89 @@ async fn transports_disposed_on_leave() {
     );
 
     println!("TRANSPORTS_DISPOSED_ON_LEAVE");
+}
+
+/// F2 (TKT-207c security fix) — the disconnect disposal path clears every
+/// per-peer handle.
+///
+/// The `on_disconnect` handler runs [`dispose_peer`] — the same disposal
+/// `leave` runs — so an abrupt socket close takes and closes the departing
+/// peer's tracked transports, releases it from room accounting, and destroys
+/// the room (tombstoning TURN) when it was the last. Without the handler,
+/// the peer's `PeerTransports` entry and both `TransportRegistry` entries
+/// would stay live, the peer count elevated, and the orphaned transport ids
+/// drivable by any socket holding a ticket for the room.
+#[tokio::test(flavor = "multi_thread")]
+async fn disconnect_disposal_clears_peer_transports() {
+    let state = create_signaling_state(SignalingConfig::default());
+
+    // The peer joins: the join handler's create-or-get room accounting plus
+    // two per-peer transports, recorded exactly as `join` records them.
+    state
+        .room_lifecycle
+        .join("room-d", "peer-1")
+        .await
+        .expect("join");
+    let producer = state
+        .sfu
+        .create_transport("room-d")
+        .await
+        .expect("producer transport create");
+    let consumer = state
+        .sfu
+        .create_transport("room-d")
+        .await
+        .expect("consumer transport create");
+    state
+        .peer_transports
+        .record("room-d", "peer-1", producer.transport_id());
+    state
+        .peer_transports
+        .record("room-d", "peer-1", consumer.transport_id());
+    assert_eq!(state.sfu.transports().len(), 2, "both transports live");
+
+    // The abrupt close: the disconnect handler's disposal.
+    let disposal = dispose_peer(&state, "room-d", "peer-1");
+    assert_eq!(
+        disposal.transports_disposed, 2,
+        "both tracked transports closed"
+    );
+    assert_eq!(
+        disposal.room,
+        Ok(LeaveResult::RoomDestroyed),
+        "the last peer's disposal destroys the room"
+    );
+
+    // No orphaned handles survive the close.
+    assert!(
+        state.peer_transports.take("room-d", "peer-1").is_empty(),
+        "the PeerTransports entry is cleared"
+    );
+    assert_eq!(
+        state.sfu.transports().len(),
+        0,
+        "no TransportRegistry entries survive the disconnect"
+    );
+    assert_eq!(
+        state.room_lifecycle.peer_count("room-d"),
+        0,
+        "the peer count is released"
+    );
+    assert!(
+        state.sfu.rooms().lookup("room-d").is_err(),
+        "the room and its router are destroyed"
+    );
+
+    // A second disposal — the disconnect firing after a leave already ran —
+    // is a safe no-op: nothing left to take, and the room leave is refused
+    // rather than double-counted.
+    let replay = dispose_peer(&state, "room-d", "peer-1");
+    assert_eq!(replay.transports_disposed, 0);
+    assert!(
+        matches!(replay.room, Err(RoomLifecycleError::PeerNotInRoom { .. })),
+        "a second disposal refuses the unmatched leave, got {:?}",
+        replay.room
+    );
+
+    println!("DISCONNECT_DISPOSAL_CLEARS_PEER_TRANSPORTS");
 }
