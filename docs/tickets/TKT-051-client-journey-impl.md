@@ -21,6 +21,8 @@ Ship a working client onboarding journey: self-registration → provider discove
 | [TKT-051c](TKT-051c-provisional-entry.md) | Provisional entry (OTP + ephemeral store + abuse controls) | draft | to be filled at child close |
 | [TKT-051d](TKT-051d-pii-wiring.md) | Per-tenant PII wiring (gated on TKT-125 close) | draft | to be filled at child close |
 
+- Handoff (TKT-051c closed `done` 2026-10-15): next TKT-051b C1 entry wiring; entry state: provisional session plus Join upgrade path; evidence: [TKT-051c](TKT-051c-provisional-entry.md) `## Audit` close verdict; landing SHAs `001e190b` impl, `00695ad6` testing, `17ce14d7` qa, `b8e272ee` doc-integrity, `39bd8c85` close.
+
 ## Background / context
 
 - **Mockups (TKT-044, done):** `docs/design/onboarding/client-signup.html` (C1: email/password or SSO signup, email-verification notice banner), `client-discovery.html` (C2: provider search/browse, provider cards with availability indicators), `client-booking.html` (C3: slot picker day view + time slots, booking confirmation, payment deposit step), `client-booking-mobile.html` (C3M), flow map in `docs/design/onboarding/README.md` (C1 → C2 → C3 → C4 confirmation; provider visible in C2 only after P3).
