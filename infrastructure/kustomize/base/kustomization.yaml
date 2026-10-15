@@ -10,6 +10,7 @@ resources:
   - gateway.yaml
   - core.yaml
   - signal.yaml
+  - turn.yaml
   - ai.yaml
   - ops.yaml
 

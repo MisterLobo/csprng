@@ -63,3 +63,31 @@ spec:
       name: http
   selector:
     app: signal
+---
+# Cookie affinity for the signaling Service (ADR-022 D2 sticky sessions —
+# mandatory while socket.io polling is enabled: a polling GET/POST that
+# lands on the wrong pod meets an unknown sid and the session is
+# unrecoverable except by full reconnect). nginx form is the ADR's primary
+# (`nginx.ingress.kubernetes.io/affinity: cookie`); the dev k3d venue ships
+# with traefik disabled and no nginx controller yet, so this Ingress is
+# inert there and takes effect wherever an nginx-class controller serves it.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: signal
+  namespace: csprng
+  annotations:
+    nginx.ingress.kubernetes.io/affinity: 'cookie'
+    nginx.ingress.kubernetes.io/affinity-mode: balanced
+spec:
+  ingressClassName: nginx
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: signal
+                port:
+                  number: 8080

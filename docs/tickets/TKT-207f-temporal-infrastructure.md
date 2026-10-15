@@ -12,7 +12,7 @@
 - **Created:** 2026-10-07
 - **Linked sessions:** `docs/sessions/2026-10-07.md`
 - **Parent:** [TKT-207](TKT-207-live-session-connect.md)
-- **Depends:** [TKT-207a](TKT-207a-precode-gates.md), [TKT-207d](TKT-207d-signal-rtc-grpc-turn.md)
+- **Depends:** [TKT-207a](TKT-207a-precode-gates.md), [TKT-207c](TKT-207c-signal-socketio.md) — [TKT-207d](TKT-207d-signal-rtc-grpc-turn.md) is **no longer a dependency**: it is `closed` by [ADR-022a](../adr/ADR-022a-rtc-control-plane.md) D3 and its live work was absorbed by TKT-207c (parent decision-log row 19; this ticket's decision-log row 6). _(Re-pointed 2026-10-16, decision-log row 6.)_
 
 ## Goal
 
@@ -74,6 +74,8 @@ _Note 2026-10-14:_ the Background paragraph above cites ADR-022 D6 as establishi
 | 2026-10-07 | **AC4's bar changed from `rg -F 'affinity: cookie' infrastructure/` to a controller-neutral regex over `infrastructure/kustomize/`.** | The literal `affinity: cookie` matches neither the quoted nginx annotation value (`affinity: "cookie"`) nor the Traefik form (`sticky.cookie`), and the ingress controller choice is devops-deploy's. The new regex covers both and exits 1 at HEAD (measured 2026-10-07), so the box starts red. | Keep the literal. Rejected: a correct manifest could fail it, or the implementer would shape YAML to the grep. |
 | 2026-10-07 | **Prerequisites + STOP LINE carried from the parent; ownership filled.** | Parent rows 13 and 14. | None material. |
 | 2026-10-07 | **Supersedes the `G-RTC-ISOLATION` destination in row 2 and in the withdrawn AC5's "Now:" line: the reservation/isolation proof now goes to the prod-hardening follow-up, not to TKT-207a.** Row 2 stands otherwise; the pointers in Background, Scope, AC5 and Risks are re-pointed by appended notes. | The security lane's TKT-207a rescope (`4e9962a4`) moved `G-RTC-ISOLATION` out, because ADR-022:360 makes it "before production traffic" and it proves controls the 207b–d code implements. The Supervisor ruled its destination is the prod-hardening follow-up (parent row 15). A pointer to a gate the target ticket no longer carries would orphan the withdrawn AC5. | TKT-207g. Rejected by the Supervisor: needs a fault-injection venue the single-replica MVP does not have (parent Risk R5). Restore AC5 here. Rejected: its grep passed vacuously and a manifest cannot express per-process reservation (row 2). |
+| 2026-10-16 | **`Depends` re-pointed: TKT-207d struck, TKT-207c named — text-only, no scope change.** | Parent decision-log row 19 (2026-10-14) rules wave 4 (207e parallel 207f) gates on 207c alone: 207d is `closed` by ADR-022a D3 and its live lifecycle plus minting work was absorbed by 207c, so a `Depends` still naming 207d points at a ticket that can never gate anything. The 207c precedent (its own `Depends` line, 2026-10-14 row 4) already carries the same re-point shape. | Leave the stale pointer. Rejected: a dependency on a closed ticket reads as pending work and misdirects the wave-4 gate. |
+| 2026-10-16 | **AC4 implemented as a real Ingress with the ADR's nginx affinity form; no controller installed by this ticket.** | ADR-022:155 names `nginx.ingress.kubernetes.io/affinity: cookie` as the primary mechanism (Traefik form only as the equivalent). The tree has no Ingress object and no ingress controller (k3d disables traefik in `setup-local.sh:144`; no nginx install anywhere under `infrastructure/`), so there was no incumbent to match — annotating the Service with an ingress-controller key would be grep-shaping (a Service annotation no controller reads). The Ingress appended to `signal.yaml` is inert on the dev venue and takes effect wherever an nginx-class controller serves it. Installing the controller is venue work outside this ticket's manifest-only scope. The default cookie name stands (no `session-cookie-name` invented). | Traefik sticky annotation. Rejected: traefik is disabled on the venue, so it would name a controller further from the tree than the ADR's primary. Service-level annotation only. Rejected: satisfies the regex but configures nothing. |
 
 ## Acceptance criteria
 
@@ -89,7 +91,20 @@ _Note 2026-10-14:_ the Background paragraph above cites ADR-022 D6 as establishi
 
 ## Verification
 
-<To be filled by implementer>
+RED pre-work (2026-10-16, before any write — all fail-closed as designed):
+
+- `test -f infrastructure/kustomize/base/turn.yaml` → exit 1 (absent)
+- `rg -i 'sticky.*cookie|affinity:\s*"?cookie' infrastructure/kustomize/` → exit 1 (no match)
+- `rg -F 'turn.yaml' infrastructure/kustomize/base/kustomization.yaml` → exit 1 (no match)
+
+GREEN bars (2026-10-16, after the slice):
+
+- AC2: `rg -F 'coturn/coturn:4.18.0-r0' infrastructure/kustomize/` → exit 0 (`turn.yaml` image line); `rg -F '@sha256:' infrastructure/kustomize/base/turn.yaml` → exit 0; `rg -F ':latest' infrastructure/kustomize/base/turn.yaml` → exit 1 (no match).
+- AC4: `rg -i 'sticky.*cookie|affinity:\s*"?cookie' infrastructure/kustomize/` → exit 0 (`signal.yaml:80` `nginx.ingress.kubernetes.io/affinity: "cookie"`, plus the ADR-citing comment).
+- AC8: `d=$(rg -o -m1 'sha256:[0-9a-f]{64}' infrastructure/kustomize/base/turn.yaml) && test -n "$d" && rg -F "$d" docs/tickets/TKT-207a-precode-gates.md` → exit 0; `d=sha256:bbefd3e1fdfdc0d58770fe01b581fd8b00d9f3a5580d00acb77cf719a6bc78e3`, matching TKT-207a's `DIGEST(coturn)` row (2026-10-07) and its `DIGEST-VERIFIED(coturn)` row (2026-10-09).
+- AC9: `rg -F 'turn.yaml' infrastructure/kustomize/base/kustomization.yaml` → exit 0 (`  - turn.yaml`).
+
+Not run (per ticket Prerequisites + house-rule 5, no explicit user instruction): `kubectl`/Tilt/smoke apply; rendered-manifest check (`kubectl kustomize`/`kustomize build`) — for the testing/QA lanes on an authorised venue.
 
 ## Audit (QA result + close-out)
 
@@ -107,6 +122,7 @@ _Note 2026-10-14:_ the Background paragraph above cites ADR-022 D6 as establishi
 
 ## Files touched (TKT-207f)
 
-- `infrastructure/kustomize/base/turn.yaml` (manifest — future commit, SHAs TBD at close since manifest pending TKT-207a `G-COTURN-IMAGE` + `G-TURN-LIFECYCLE` gates).
-- `infrastructure/kustomize/base/kustomization.yaml` (wiring — same future commit).
-- `docs/tickets/TKT-207f-temporal-infrastructure.md` (this file — promotion fix: added `## Files touched`; `Refs: TKT-207f`).
+- `infrastructure/kustomize/base/turn.yaml` (new — coturn Deployment + Service, image pinned to `coturn/coturn:4.18.0-r0` + TKT-207a digest; commit SHA recorded in the implementing commit, `Refs: TKT-207f`).
+- `infrastructure/kustomize/base/kustomization.yaml` (one-line wiring: `  - turn.yaml` in `resources`).
+- `infrastructure/kustomize/base/signal.yaml` (appended `Ingress/signal` with nginx cookie-affinity annotations for AC4; Deployment + Service untouched).
+- `docs/tickets/TKT-207f-temporal-infrastructure.md` (this file — `Depends` re-point + decision-log rows 2026-10-16 + `## Verification`; earlier promotion fix: added `## Files touched`; `Refs: TKT-207f`).
