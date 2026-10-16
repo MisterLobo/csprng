@@ -74,7 +74,7 @@ socketioxide-redis = "=0.4.3"
 
 # Health/probe support
 reqwest = { version = "0.12", features = ["json"] }
-tower-http = { version = "0.6", features = ["trace"] }
+tower-http = { version = "0.6", features = ["trace", "cors"] }
 
 # OPAQUE PAKE server (TKT-070 Phase 2 spike).
 # Pins mirror the Serenity WASM client's bundled core

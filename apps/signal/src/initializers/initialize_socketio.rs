@@ -21,7 +21,7 @@ impl Initializer for SocketioServerInitializer {
     }
 
     async fn after_routes(&self, router: AxumRouter, _ctx: &AppContext) -> Result<AxumRouter> {
-        let port = std::env::var("SOCKETIO_PORT").unwrap_or_else(|_| "3001".to_string());
+        let port = std::env::var("SOCKETIO_PORT").unwrap_or_else(|_| "33001".to_string());
         let socketio_port = port
             .parse::<u16>()
             .map_err(|e| loco_rs::Error::string(&format!("invalid SOCKETIO_PORT {port:?}: {e}")))?;
@@ -39,7 +39,13 @@ impl Initializer for SocketioServerInitializer {
                 },
             );
 
-            let app = AxumRouter::new().layer(layer);
+            // CORS: the browser client runs on a different origin (Next.js dev
+            // server, or an ingress-mounted frontend), and the signal runtime
+            // exposes socket.io over cross-origin XHR/polling. Socket.io auth
+            // travels in the `auth` payload, never in a cookie, so wildcard
+            // CORS without credentials is safe and correct here.
+            let cors = tower_http::cors::CorsLayer::permissive();
+            let app = AxumRouter::new().layer(layer).layer(cors);
             let addr = SocketAddr::from(([0, 0, 0, 0], socketio_port));
             println!("socket.io server listening on {socketio_port}");
 
