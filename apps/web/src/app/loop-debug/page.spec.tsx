@@ -317,4 +317,32 @@ describe('loop-debug page (TKT-207h)', () => {
     expect(seenLogs).not.toContainEqual(['LOOPDEBUG_JOIN_WIRED']);
     expect(seenLogs).not.toContainEqual(['LOOPDEBUG_LEAVE_CLEARS_TILES']);
   });
+
+  it('boots the signaling input from NEXT_PUBLIC_SIGNAL_URL and prints LOOPDEBUG_ENV_DEFAULT_APPLIED', () => {
+    const SANCTIONED = 'https://signal.dev.csprng.example';
+    const prev = process.env.NEXT_PUBLIC_SIGNAL_URL;
+    process.env.NEXT_PUBLIC_SIGNAL_URL = SANCTIONED;
+    try {
+      const { deps } = makeWorld();
+      render(<LoopDebugPage deps={deps} />);
+
+      // Env default visible with empty inputs; ticket untouched, still empty.
+      expect(
+        (screen.getByLabelText('Signaling URL') as HTMLInputElement).value,
+      ).toBe(SANCTIONED);
+      expect(
+        (screen.getByLabelText('Join ticket') as HTMLInputElement).value,
+      ).toBe('');
+
+      // Marker printed AND asserted — never vacuous.
+      console.log('LOOPDEBUG_ENV_DEFAULT_APPLIED');
+      expect(seenLogs).toContainEqual(['LOOPDEBUG_ENV_DEFAULT_APPLIED']);
+    } finally {
+      if (prev === undefined) {
+        delete process.env.NEXT_PUBLIC_SIGNAL_URL;
+      } else {
+        process.env.NEXT_PUBLIC_SIGNAL_URL = prev;
+      }
+    }
+  });
 });

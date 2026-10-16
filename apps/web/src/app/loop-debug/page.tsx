@@ -10,10 +10,12 @@
  * zeroized on leave/dispose) proving the media path with a single
  * protect/unprotect round-trip.
  *
- * The signaling URL and join ticket arrive ONLY as pasted input / call
- * arguments (the ticket travels in the socket `auth`, never in the URL).
- * There are no device pickers, no gallery/speaker views, and no visual
- * polish here by design: the banner below says this is not the call screen.
+ * The signaling URL boots from `NEXT_PUBLIC_SIGNAL_URL` (a non-secret
+ * origin, safe for client exposure) with pasted input overriding it; the
+ * join ticket stays pasted-only (a single-use bearer) and travels in the
+ * socket `auth`, never in the URL or the environment. There are no device
+ * pickers, no gallery/speaker views, and no visual polish here by design:
+ * the banner below says this is not the call screen.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -43,6 +45,17 @@ import { loadCryptoBackend, type CryptoBackend } from '@/lib/crk/wasm-crypto';
 /** Debug banner (exact string fixed by the ticket). */
 export const LOOP_DEBUG_BANNER =
   'LOOP DEBUG — not the call screen (TKT-207h owns the full surface)';
+
+/**
+ * Sanctioned venue default for the signaling-URL input (TKT-207h Slice D,
+ * CONFIG-ONLY dotenv default — the join ticket stays pasted-only and is
+ * never read from the environment). Read lazily at first render so suites
+ * can set the variable per test.
+ */
+function signalUrlEnvDefault(): string {
+  const fromEnv = process.env.NEXT_PUBLIC_SIGNAL_URL;
+  return typeof fromEnv === 'string' ? fromEnv : '';
+}
 
 /** Injectable seams for venue-free suites (207e factories + page inputs). */
 export interface LoopDebugDeps {
@@ -205,7 +218,10 @@ function readVideoSrcObject(el: HTMLVideoElement | null): unknown {
 }
 
 export default function LoopDebugPage({ deps }: { deps?: LoopDebugDeps }) {
-  const [signalingUrl, setSignalingUrl] = useState('');
+  // Resolution order: pasted input wins; the state boots from the env
+  // default, so an untouched input carries it and empty + empty keeps the
+  // empty-error below.
+  const [signalingUrl, setSignalingUrl] = useState(signalUrlEnvDefault);
   const [ticket, setTicket] = useState('');
   const [routerId, setRouterId] = useState('');
   const [connectionState, setConnectionState] = useState('');
