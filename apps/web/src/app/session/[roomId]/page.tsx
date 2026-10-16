@@ -38,6 +38,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { ClientOnly } from '@/components/ClientOnly';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import type { types } from 'mediasoup-client';
@@ -1701,8 +1702,10 @@ function SessionRoomRoute() {
 
 export default function SessionRoomPage() {
   return (
-    <Suspense>
-      <SessionRoomRoute />
-    </Suspense>
+    <ClientOnly>
+      <Suspense>
+        <SessionRoomRoute />
+      </Suspense>
+    </ClientOnly>
   );
 }

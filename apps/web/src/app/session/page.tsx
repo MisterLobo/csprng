@@ -14,6 +14,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { ClientOnly } from '@/components/ClientOnly';
 import Link from 'next/link';
 
 type SessionStatus = 'live' | 'scheduled' | 'recent';
@@ -142,356 +143,364 @@ export default function SessionListPage() {
   );
 
   return (
-    <main
-      style={{
-        background: '#f9fafb',
-        minHeight: '100vh',
-        color: '#101828',
-        fontFamily:
-          "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
-      }}
-    >
-      <div style={{ maxWidth: 800, margin: '0 auto', padding: 24 }}>
-        <header style={{ marginBottom: 24 }}>
-          <span
-            style={{
-              color: '#3b82f6',
-              fontSize: 14,
-              marginBottom: 8,
-              display: 'block',
-            }}
-          >
-            ← Dashboard
-          </span>
+    <ClientOnly>
+      <main
+        style={{
+          background: '#f9fafb',
+          minHeight: '100vh',
+          color: '#101828',
+          fontFamily:
+            "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
+        }}
+      >
+        <div style={{ maxWidth: 800, margin: '0 auto', padding: 24 }}>
+          <header style={{ marginBottom: 24 }}>
+            <span
+              style={{
+                color: '#3b82f6',
+                fontSize: 14,
+                marginBottom: 8,
+                display: 'block',
+              }}
+            >
+              ← Dashboard
+            </span>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: 16,
+              }}
+            >
+              <h1 style={{ fontSize: 24, fontWeight: 600, margin: 0 }}>
+                Live Sessions
+              </h1>
+              <button
+                type="button"
+                aria-label="New Session"
+                onClick={() =>
+                  setNotice(
+                    'New sessions can’t be scheduled in this build yet.',
+                  )
+                }
+                style={{
+                  padding: '10px 20px',
+                  background: '#3b82f6',
+                  color: 'white',
+                  border: 'none',
+                  borderRadius: 8,
+                  fontSize: 14,
+                  fontWeight: 500,
+                  cursor: 'pointer',
+                }}
+              >
+                + New Session
+              </button>
+            </div>
+            <p style={{ color: '#667085', margin: '8px 0 0', fontSize: 14 }}>
+              Acme Corporation
+            </p>
+          </header>
+
+          {notice !== '' ? (
+            <div
+              role="status"
+              style={{ marginBottom: 16, fontSize: 14, color: '#344054' }}
+            >
+              {notice}
+            </div>
+          ) : null}
+
           <div
+            role="tablist"
+            aria-label="Session filters"
             style={{
               display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              flexWrap: 'wrap',
-              gap: 16,
+              gap: 4,
+              marginBottom: 24,
+              borderBottom: '1px solid #eaecf0',
             }}
           >
-            <h1 style={{ fontSize: 24, fontWeight: 600, margin: 0 }}>
-              Live Sessions
-            </h1>
-            <button
-              type="button"
-              aria-label="New Session"
-              onClick={() =>
-                setNotice('New sessions can’t be scheduled in this build yet.')
-              }
-              style={{
-                padding: '10px 20px',
-                background: '#3b82f6',
-                color: 'white',
-                border: 'none',
-                borderRadius: 8,
-                fontSize: 14,
-                fontWeight: 500,
-                cursor: 'pointer',
-              }}
-            >
-              + New Session
-            </button>
-          </div>
-          <p style={{ color: '#667085', margin: '8px 0 0', fontSize: 14 }}>
-            Acme Corporation
-          </p>
-        </header>
-
-        {notice !== '' ? (
-          <div
-            role="status"
-            style={{ marginBottom: 16, fontSize: 14, color: '#344054' }}
-          >
-            {notice}
-          </div>
-        ) : null}
-
-        <div
-          role="tablist"
-          aria-label="Session filters"
-          style={{
-            display: 'flex',
-            gap: 4,
-            marginBottom: 24,
-            borderBottom: '1px solid #eaecf0',
-          }}
-        >
-          {FILTERS.map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              role="tab"
-              aria-selected={filter === tab}
-              onClick={() => setFilter(tab)}
-              style={{
-                padding: '10px 16px',
-                fontSize: 14,
-                fontWeight: 500,
-                color: filter === tab ? '#3b82f6' : '#667085',
-                borderBottom:
-                  filter === tab
-                    ? '2px solid #3b82f6'
-                    : '2px solid transparent',
-                background: 'none',
-                borderTop: 'none',
-                borderLeft: 'none',
-                borderRight: 'none',
-                cursor: 'pointer',
-                marginBottom: -1,
-              }}
-            >
-              {tab}
-            </button>
-          ))}
-        </div>
-
-        {loading ? (
-          <div aria-busy="true" aria-label="Loading sessions">
-            {[0, 1, 2].map((key) => (
-              <div
-                key={key}
+            {FILTERS.map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                role="tab"
+                aria-selected={filter === tab}
+                onClick={() => setFilter(tab)}
                 style={{
-                  background: 'white',
-                  border: '1px solid #eaecf0',
-                  borderRadius: 12,
-                  padding: 16,
-                  marginBottom: 12,
-                  color: '#98a2b3',
+                  padding: '10px 16px',
+                  fontSize: 14,
+                  fontWeight: 500,
+                  color: filter === tab ? '#3b82f6' : '#667085',
+                  borderBottom:
+                    filter === tab
+                      ? '2px solid #3b82f6'
+                      : '2px solid transparent',
+                  background: 'none',
+                  borderTop: 'none',
+                  borderLeft: 'none',
+                  borderRight: 'none',
+                  cursor: 'pointer',
+                  marginBottom: -1,
                 }}
               >
-                Loading session…
-              </div>
+                {tab}
+              </button>
             ))}
           </div>
-        ) : loadError ? (
-          <div
-            role="alert"
-            style={{
-              background: 'white',
-              border: '1px solid #eaecf0',
-              borderRadius: 12,
-              padding: 24,
-              textAlign: 'center',
-            }}
-          >
-            <p style={{ fontWeight: 600, margin: '0 0 12px' }}>
-              Couldn&apos;t load sessions. Retry.
-            </p>
-            <button
-              type="button"
-              aria-label="Retry"
-              onClick={() => void fetchSessions()}
-              style={{
-                padding: '8px 16px',
-                background: '#3b82f6',
-                color: 'white',
-                border: 'none',
-                borderRadius: 8,
-                cursor: 'pointer',
-              }}
-            >
-              Retry
-            </button>
-          </div>
-        ) : visible.length === 0 ? (
-          <div
-            style={{
-              textAlign: 'center',
-              padding: '48px 24px',
-              background: 'white',
-              border: '1px dashed #d0d5dd',
-              borderRadius: 12,
-            }}
-          >
-            <p style={{ fontSize: 16, fontWeight: 600, margin: '0 0 8px' }}>
-              No sessions yet
-            </p>
-            <p style={{ fontSize: 14, color: '#667085', margin: '0 0 16px' }}>
-              When sessions are scheduled, they will appear here.
-            </p>
-            <button
-              type="button"
-              aria-label="New Session"
-              onClick={() =>
-                setNotice('New sessions can’t be scheduled in this build yet.')
-              }
-              style={{
-                padding: '10px 20px',
-                background: '#3b82f6',
-                color: 'white',
-                border: 'none',
-                borderRadius: 8,
-                fontSize: 14,
-                fontWeight: 500,
-                cursor: 'pointer',
-              }}
-            >
-              + New Session
-            </button>
-          </div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            {visible.map((item) => (
-              <Link
-                key={item.id}
-                href={`/session/${item.id}?preview=1`}
-                style={{
-                  background: 'white',
-                  border: '1px solid #eaecf0',
-                  borderLeft:
-                    item.status === 'live'
-                      ? '4px solid #10b981'
-                      : '4px solid #3b82f6',
-                  borderRadius: 12,
-                  padding: 16,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 16,
-                  textDecoration: 'none',
-                  color: 'inherit',
-                }}
-              >
+
+          {loading ? (
+            <div aria-busy="true" aria-label="Loading sessions">
+              {[0, 1, 2].map((key) => (
                 <div
-                  aria-hidden="true"
+                  key={key}
                   style={{
-                    width: 56,
-                    height: 56,
-                    borderRadius: '50%',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: 20,
-                    fontWeight: 600,
-                    color: 'white',
-                    flexShrink: 0,
-                    background: item.gradient,
+                    background: 'white',
+                    border: '1px solid #eaecf0',
+                    borderRadius: 12,
+                    padding: 16,
+                    marginBottom: 12,
+                    color: '#98a2b3',
                   }}
                 >
-                  {item.initials}
+                  Loading session…
                 </div>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 16, fontWeight: 600 }}>
-                    {item.name}
+              ))}
+            </div>
+          ) : loadError ? (
+            <div
+              role="alert"
+              style={{
+                background: 'white',
+                border: '1px solid #eaecf0',
+                borderRadius: 12,
+                padding: 24,
+                textAlign: 'center',
+              }}
+            >
+              <p style={{ fontWeight: 600, margin: '0 0 12px' }}>
+                Couldn&apos;t load sessions. Retry.
+              </p>
+              <button
+                type="button"
+                aria-label="Retry"
+                onClick={() => void fetchSessions()}
+                style={{
+                  padding: '8px 16px',
+                  background: '#3b82f6',
+                  color: 'white',
+                  border: 'none',
+                  borderRadius: 8,
+                  cursor: 'pointer',
+                }}
+              >
+                Retry
+              </button>
+            </div>
+          ) : visible.length === 0 ? (
+            <div
+              style={{
+                textAlign: 'center',
+                padding: '48px 24px',
+                background: 'white',
+                border: '1px dashed #d0d5dd',
+                borderRadius: 12,
+              }}
+            >
+              <p style={{ fontSize: 16, fontWeight: 600, margin: '0 0 8px' }}>
+                No sessions yet
+              </p>
+              <p style={{ fontSize: 14, color: '#667085', margin: '0 0 16px' }}>
+                When sessions are scheduled, they will appear here.
+              </p>
+              <button
+                type="button"
+                aria-label="New Session"
+                onClick={() =>
+                  setNotice(
+                    'New sessions can’t be scheduled in this build yet.',
+                  )
+                }
+                style={{
+                  padding: '10px 20px',
+                  background: '#3b82f6',
+                  color: 'white',
+                  border: 'none',
+                  borderRadius: 8,
+                  fontSize: 14,
+                  fontWeight: 500,
+                  cursor: 'pointer',
+                }}
+              >
+                + New Session
+              </button>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {visible.map((item) => (
+                <Link
+                  key={item.id}
+                  href={`/session/${item.id}?preview=1`}
+                  style={{
+                    background: 'white',
+                    border: '1px solid #eaecf0',
+                    borderLeft:
+                      item.status === 'live'
+                        ? '4px solid #10b981'
+                        : '4px solid #3b82f6',
+                    borderRadius: 12,
+                    padding: 16,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 16,
+                    textDecoration: 'none',
+                    color: 'inherit',
+                  }}
+                >
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      width: 56,
+                      height: 56,
+                      borderRadius: '50%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontSize: 20,
+                      fontWeight: 600,
+                      color: 'white',
+                      flexShrink: 0,
+                      background: item.gradient,
+                    }}
+                  >
+                    {item.initials}
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 16, fontWeight: 600 }}>
+                      {item.name}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 13,
+                        color: '#667085',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                      }}
+                    >
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          padding: '2px 8px',
+                          background: '#f5f3ff',
+                          color: '#9333ea',
+                          borderRadius: 4,
+                          fontSize: 11,
+                          fontFamily: 'monospace',
+                        }}
+                      >
+                        {item.workflow}
+                      </span>
+                      <span aria-hidden="true">•</span>
+                      <span>{item.step}</span>
+                    </div>
                   </div>
                   <div
                     style={{
-                      fontSize: 13,
-                      color: '#667085',
                       display: 'flex',
-                      alignItems: 'center',
-                      gap: 8,
+                      flexDirection: 'column',
+                      alignItems: 'flex-end',
+                      gap: 4,
                     }}
                   >
                     <span
                       style={{
                         display: 'inline-flex',
-                        padding: '2px 8px',
-                        background: '#f5f3ff',
-                        color: '#9333ea',
-                        borderRadius: 4,
-                        fontSize: 11,
-                        fontFamily: 'monospace',
+                        alignItems: 'center',
+                        gap: 6,
+                        padding: '4px 10px',
+                        borderRadius: 9999,
+                        fontSize: 12,
+                        fontWeight: 500,
+                        background:
+                          item.status === 'live' ? '#ecfdf5' : '#eff4ff',
+                        color: item.status === 'live' ? '#047857' : '#1d4ed8',
                       }}
                     >
-                      {item.workflow}
+                      {item.status === 'live' ? 'Live' : 'Scheduled'}
                     </span>
-                    <span aria-hidden="true">•</span>
-                    <span>{item.step}</span>
+                    <span style={{ fontSize: 12, color: '#667085' }}>
+                      {item.time}
+                    </span>
                   </div>
-                </div>
-                <div
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'flex-end',
-                    gap: 4,
-                  }}
-                >
-                  <span
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      padding: '4px 10px',
-                      borderRadius: 9999,
-                      fontSize: 12,
-                      fontWeight: 500,
-                      background:
-                        item.status === 'live' ? '#ecfdf5' : '#eff4ff',
-                      color: item.status === 'live' ? '#047857' : '#1d4ed8',
-                    }}
-                  >
-                    {item.status === 'live' ? 'Live' : 'Scheduled'}
-                  </span>
-                  <span style={{ fontSize: 12, color: '#667085' }}>
-                    {item.time}
-                  </span>
-                </div>
-              </Link>
-            ))}
-          </div>
-        )}
+                </Link>
+              ))}
+            </div>
+          )}
 
-        <div style={{ borderTop: '1px solid #eaecf0', margin: '32px 0' }} />
+          <div style={{ borderTop: '1px solid #eaecf0', margin: '32px 0' }} />
 
-        <h2
-          style={{
-            fontSize: 16,
-            fontWeight: 600,
-            color: '#344054',
-            margin: '0 0 16px',
-          }}
-        >
-          Start a session with
-        </h2>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-          {STUB_CONTACTS.map((contact) => (
-            <button
-              key={contact.name}
-              type="button"
-              aria-label={`Start a session with ${contact.name}`}
-              onClick={() =>
-                setNotice('New sessions can’t be scheduled in this build yet.')
-              }
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 10,
-                padding: '8px 16px',
-                background: 'white',
-                border: '1px solid #eaecf0',
-                borderRadius: 9999,
-                cursor: 'pointer',
-                fontSize: 14,
-                fontWeight: 500,
-                color: '#344054',
-              }}
-            >
-              <span
-                aria-hidden="true"
+          <h2
+            style={{
+              fontSize: 16,
+              fontWeight: 600,
+              color: '#344054',
+              margin: '0 0 16px',
+            }}
+          >
+            Start a session with
+          </h2>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+            {STUB_CONTACTS.map((contact) => (
+              <button
+                key={contact.name}
+                type="button"
+                aria-label={`Start a session with ${contact.name}`}
+                onClick={() =>
+                  setNotice(
+                    'New sessions can’t be scheduled in this build yet.',
+                  )
+                }
                 style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: '50%',
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'center',
-                  fontSize: 12,
-                  fontWeight: 600,
-                  background: contact.chip,
-                  color: contact.ink,
+                  gap: 10,
+                  padding: '8px 16px',
+                  background: 'white',
+                  border: '1px solid #eaecf0',
+                  borderRadius: 9999,
+                  cursor: 'pointer',
+                  fontSize: 14,
+                  fontWeight: 500,
+                  color: '#344054',
                 }}
               >
-                {contact.initials}
-              </span>
-              {contact.name}
-            </button>
-          ))}
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: 32,
+                    height: 32,
+                    borderRadius: '50%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: 12,
+                    fontWeight: 600,
+                    background: contact.chip,
+                    color: contact.ink,
+                  }}
+                >
+                  {contact.initials}
+                </span>
+                {contact.name}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
-    </main>
+      </main>
+    </ClientOnly>
   );
 }

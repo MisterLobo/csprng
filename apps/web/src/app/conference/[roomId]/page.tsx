@@ -32,6 +32,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ClientOnly } from '@/components/ClientOnly';
 import type { ReactNode } from 'react';
 import type { types } from 'mediasoup-client';
 import { RtcDevice, type DeviceFactory } from '@/lib/rtc/device';
@@ -1872,9 +1873,11 @@ export default function ConferenceRoomPage({
   else body = renderEnded();
 
   return (
-    <main className={styles.room} ref={roomRootRef}>
-      {body}
-      {renderDialogs()}
-    </main>
+    <ClientOnly>
+      <main className={styles.room} ref={roomRootRef}>
+        {body}
+        {renderDialogs()}
+      </main>
+    </ClientOnly>
   );
 }

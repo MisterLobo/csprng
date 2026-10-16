@@ -13,6 +13,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
+import { ClientOnly } from '@/components/ClientOnly';
 import styles from './page.module.css';
 
 export type ConferenceTab =
@@ -189,166 +190,170 @@ export default function ConferenceListPage() {
   };
 
   return (
-    <main className={styles.page}>
-      <header className={styles.header}>
-        <span className={styles.breadcrumb}>← Dashboard</span>
-        <div className={styles.titleRow}>
-          <h1 className={styles.title}>Conferences</h1>
-          <button type="button" className={styles.createBtn}>
-            + Create Conference
-          </button>
-        </div>
-        <p className={styles.tenant}>Acme Corporation</p>
-      </header>
+    <ClientOnly>
+      <main className={styles.page}>
+        <header className={styles.header}>
+          <span className={styles.breadcrumb}>← Dashboard</span>
+          <div className={styles.titleRow}>
+            <h1 className={styles.title}>Conferences</h1>
+            <button type="button" className={styles.createBtn}>
+              + Create Conference
+            </button>
+          </div>
+          <p className={styles.tenant}>Acme Corporation</p>
+        </header>
 
-      <div
-        className={styles.tabs}
-        role="tablist"
-        aria-label="Conference filters"
-      >
-        {TABS.map((name) => (
-          <button
-            key={name}
-            type="button"
-            role="tab"
-            aria-selected={tab === name}
-            className={
-              tab === name ? `${styles.tab} ${styles.tabActive}` : styles.tab
-            }
-            onClick={() => setTab(name)}
-          >
-            {name}
-          </button>
-        ))}
-      </div>
-
-      {status === 'loading' ? (
         <div
-          className={styles.grid}
-          aria-busy="true"
-          aria-label="Loading conferences"
+          className={styles.tabs}
+          role="tablist"
+          aria-label="Conference filters"
         >
-          {[0, 1, 2].map((n) => (
-            <div key={n} className={styles.skeletonCard} aria-hidden="true">
-              <div className={styles.skeletonThumb} />
-              <div className={styles.skeletonLine} />
-              <div className={styles.skeletonLineShort} />
-            </div>
+          {TABS.map((name) => (
+            <button
+              key={name}
+              type="button"
+              role="tab"
+              aria-selected={tab === name}
+              className={
+                tab === name ? `${styles.tab} ${styles.tabActive}` : styles.tab
+              }
+              onClick={() => setTab(name)}
+            >
+              {name}
+            </button>
           ))}
         </div>
-      ) : status === 'error' ? (
-        <div className={styles.errorCard} role="alert">
-          <p className={styles.errorTitle}>
-            Couldn&apos;t load sessions. Retry.
-          </p>
-          <button type="button" className={styles.retryBtn} onClick={retry}>
-            Retry
-          </button>
-        </div>
-      ) : showEmpty ? (
-        <div className={styles.emptyState}>
-          <div className={styles.emptyIcon} aria-hidden="true">
-            📹
+
+        {status === 'loading' ? (
+          <div
+            className={styles.grid}
+            aria-busy="true"
+            aria-label="Loading conferences"
+          >
+            {[0, 1, 2].map((n) => (
+              <div key={n} className={styles.skeletonCard} aria-hidden="true">
+                <div className={styles.skeletonThumb} />
+                <div className={styles.skeletonLine} />
+                <div className={styles.skeletonLineShort} />
+              </div>
+            ))}
           </div>
-          <p className={styles.emptyTitle}>No sessions yet</p>
-          <p className={styles.emptyDesc}>
-            When conferences are scheduled, they will show up here.
-          </p>
-          <button type="button" className={styles.createBtn}>
-            New Session
-          </button>
-        </div>
-      ) : (
-        <div className={styles.grid}>
-          {visible.map((conf) => (
-            <article
-              key={conf.id}
-              className={styles.card}
-              aria-label={conf.title}
-            >
-              <div
-                className={styles.thumbnail}
-                style={{ background: conf.gradient }}
+        ) : status === 'error' ? (
+          <div className={styles.errorCard} role="alert">
+            <p className={styles.errorTitle}>
+              Couldn&apos;t load sessions. Retry.
+            </p>
+            <button type="button" className={styles.retryBtn} onClick={retry}>
+              Retry
+            </button>
+          </div>
+        ) : showEmpty ? (
+          <div className={styles.emptyState}>
+            <div className={styles.emptyIcon} aria-hidden="true">
+              📹
+            </div>
+            <p className={styles.emptyTitle}>No sessions yet</p>
+            <p className={styles.emptyDesc}>
+              When conferences are scheduled, they will show up here.
+            </p>
+            <button type="button" className={styles.createBtn}>
+              New Session
+            </button>
+          </div>
+        ) : (
+          <div className={styles.grid}>
+            {visible.map((conf) => (
+              <article
+                key={conf.id}
+                className={styles.card}
+                aria-label={conf.title}
               >
-                <div className={styles.thumbPattern} aria-hidden="true" />
-                {conf.badge !== undefined ? (
-                  <span
-                    className={
-                      conf.status === 'live'
-                        ? `${styles.badge} ${styles.badgeLive}`
-                        : `${styles.badge} ${styles.badgeEnded}`
-                    }
-                  >
-                    {conf.status === 'live' ? (
-                      <span className={styles.liveDot} aria-hidden="true" />
-                    ) : null}
-                    {conf.badge}
-                  </span>
-                ) : null}
-                <span className={styles.duration}>{conf.duration}</span>
-                <span className={styles.thumbIcon} aria-hidden="true">
-                  {conf.icon}
-                </span>
-              </div>
-              <div className={styles.cardBody}>
-                <h2 className={styles.cardTitle}>{conf.title}</h2>
-                <p className={styles.cardHost}>Hosted by {conf.host}</p>
-                <div className={styles.cardMeta}>
-                  {conf.meta.map((item) => (
-                    <span key={item} className={styles.metaItem}>
-                      {item}
-                    </span>
-                  ))}
-                </div>
-              </div>
-              <div className={styles.cardFooter}>
-                <div className={styles.avatars} aria-hidden="true">
-                  <div className={styles.avatar}>SC</div>
-                  <div className={styles.avatar}>JD</div>
-                  <div className={styles.avatar}>MK</div>
-                  <div className={styles.avatarMore}>
-                    +{conf.participants - 3}
-                  </div>
-                </div>
-                {conf.status === 'live' ? (
-                  <a
-                    className={styles.joinBtn}
-                    href={`/conference/${conf.id}?preview=1`}
-                  >
-                    Join →
-                  </a>
-                ) : conf.status === 'upcoming' ? (
-                  reminderIds.includes(conf.id) ? (
-                    <button
-                      type="button"
-                      className={styles.reminderBtn}
-                      aria-pressed="true"
-                      onClick={() =>
-                        setReminderIds((ids) =>
-                          ids.filter((id) => id !== conf.id),
-                        )
+                <div
+                  className={styles.thumbnail}
+                  style={{ background: conf.gradient }}
+                >
+                  <div className={styles.thumbPattern} aria-hidden="true" />
+                  {conf.badge !== undefined ? (
+                    <span
+                      className={
+                        conf.status === 'live'
+                          ? `${styles.badge} ${styles.badgeLive}`
+                          : `${styles.badge} ${styles.badgeEnded}`
                       }
                     >
-                      Reminder set ✓
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className={styles.reminderBtn}
-                      aria-pressed="false"
-                      onClick={() => setReminderIds((ids) => [...ids, conf.id])}
+                      {conf.status === 'live' ? (
+                        <span className={styles.liveDot} aria-hidden="true" />
+                      ) : null}
+                      {conf.badge}
+                    </span>
+                  ) : null}
+                  <span className={styles.duration}>{conf.duration}</span>
+                  <span className={styles.thumbIcon} aria-hidden="true">
+                    {conf.icon}
+                  </span>
+                </div>
+                <div className={styles.cardBody}>
+                  <h2 className={styles.cardTitle}>{conf.title}</h2>
+                  <p className={styles.cardHost}>Hosted by {conf.host}</p>
+                  <div className={styles.cardMeta}>
+                    {conf.meta.map((item) => (
+                      <span key={item} className={styles.metaItem}>
+                        {item}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                <div className={styles.cardFooter}>
+                  <div className={styles.avatars} aria-hidden="true">
+                    <div className={styles.avatar}>SC</div>
+                    <div className={styles.avatar}>JD</div>
+                    <div className={styles.avatar}>MK</div>
+                    <div className={styles.avatarMore}>
+                      +{conf.participants - 3}
+                    </div>
+                  </div>
+                  {conf.status === 'live' ? (
+                    <a
+                      className={styles.joinBtn}
+                      href={`/conference/${conf.id}?preview=1`}
                     >
-                      Set Reminder
-                    </button>
-                  )
-                ) : (
-                  <span className={styles.endedPill}>Ended</span>
-                )}
-              </div>
-            </article>
-          ))}
-        </div>
-      )}
-    </main>
+                      Join →
+                    </a>
+                  ) : conf.status === 'upcoming' ? (
+                    reminderIds.includes(conf.id) ? (
+                      <button
+                        type="button"
+                        className={styles.reminderBtn}
+                        aria-pressed="true"
+                        onClick={() =>
+                          setReminderIds((ids) =>
+                            ids.filter((id) => id !== conf.id),
+                          )
+                        }
+                      >
+                        Reminder set ✓
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className={styles.reminderBtn}
+                        aria-pressed="false"
+                        onClick={() =>
+                          setReminderIds((ids) => [...ids, conf.id])
+                        }
+                      >
+                        Set Reminder
+                      </button>
+                    )
+                  ) : (
+                    <span className={styles.endedPill}>Ended</span>
+                  )}
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </main>
+    </ClientOnly>
   );
 }

@@ -19,6 +19,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ClientOnly } from '@/components/ClientOnly';
 import type { types } from 'mediasoup-client';
 import { RtcDevice, type DeviceFactory } from '@/lib/rtc/device';
 import {
@@ -419,61 +420,65 @@ export default function LoopDebugPage({ deps }: { deps?: LoopDebugDeps }) {
   }, [teardownSilently]);
 
   return (
-    <main>
-      <div data-testid="loop-debug-banner">{LOOP_DEBUG_BANNER}</div>
-      <h1>Loop debug</h1>
-      <div>
-        <label htmlFor="loop-debug-ticket">Join ticket</label>
-        <input
-          id="loop-debug-ticket"
-          aria-label="Join ticket"
-          type="text"
-          autoComplete="off"
-          spellCheck={false}
-          value={ticket}
-          onChange={(e) => setTicket(e.target.value)}
-          placeholder="Paste the Core-issued join ticket"
+    <ClientOnly>
+      <main>
+        <div data-testid="loop-debug-banner">{LOOP_DEBUG_BANNER}</div>
+        <h1>Loop debug</h1>
+        <div>
+          <label htmlFor="loop-debug-ticket">Join ticket</label>
+          <input
+            id="loop-debug-ticket"
+            aria-label="Join ticket"
+            type="text"
+            autoComplete="off"
+            spellCheck={false}
+            value={ticket}
+            onChange={(e) => setTicket(e.target.value)}
+            placeholder="Paste the Core-issued join ticket"
+          />
+        </div>
+        <button
+          type="button"
+          aria-label="Join"
+          onClick={() => void handleJoin()}
+          disabled={joining || joined}
+        >
+          {joining ? 'Joining…' : 'Join'}
+        </button>
+        <button
+          type="button"
+          aria-label="Leave"
+          onClick={handleLeave}
+          disabled={!joined}
+        >
+          Leave
+        </button>
+        {error !== '' ? <div role="alert">{error}</div> : null}
+        <video
+          aria-label="Local video"
+          data-testid="local-video"
+          ref={localVideoRef}
+          muted
+          playsInline
         />
-      </div>
-      <button
-        type="button"
-        aria-label="Join"
-        onClick={() => void handleJoin()}
-        disabled={joining || joined}
-      >
-        {joining ? 'Joining…' : 'Join'}
-      </button>
-      <button
-        type="button"
-        aria-label="Leave"
-        onClick={handleLeave}
-        disabled={!joined}
-      >
-        Leave
-      </button>
-      {error !== '' ? <div role="alert">{error}</div> : null}
-      <video
-        aria-label="Local video"
-        data-testid="local-video"
-        ref={localVideoRef}
-        muted
-        playsInline
-      />
-      <video
-        aria-label="Remote video"
-        data-testid="remote-video"
-        ref={remoteVideoRef}
-        playsInline
-      />
-      <p>{routerId === '' ? 'router_id:' : `router_id: ${routerId}`}</p>
-      <p>
-        {connectionState === ''
-          ? 'connection_state:'
-          : `connection_state: ${connectionState}`}
-      </p>
-      <p>
-        {rtpCounters === '' ? 'rtp_counters:' : `rtp_counters: ${rtpCounters}`}
-      </p>
-    </main>
+        <video
+          aria-label="Remote video"
+          data-testid="remote-video"
+          ref={remoteVideoRef}
+          playsInline
+        />
+        <p>{routerId === '' ? 'router_id:' : `router_id: ${routerId}`}</p>
+        <p>
+          {connectionState === ''
+            ? 'connection_state:'
+            : `connection_state: ${connectionState}`}
+        </p>
+        <p>
+          {rtpCounters === ''
+            ? 'rtp_counters:'
+            : `rtp_counters: ${rtpCounters}`}
+        </p>
+      </main>
+    </ClientOnly>
   );
 }
