@@ -1,0 +1,138 @@
+.tile {
+  position: relative;
+  overflow: hidden;
+  border-radius: 16px;
+  background: #1f2937;
+  aspect-ratio: 16 / 9;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+}
+
+.remote {
+  min-height: 160px;
+}
+
+.local {
+  min-height: 120px;
+}
+
+.speaking {
+  outline-color: #10b981;
+}
+
+.video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  background: #1f2937;
+}
+
+.avatarFallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  background: #374151;
+}
+
+.avatarCircle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 9999px;
+  background: #4b5563;
+  color: #f9fafb;
+  font-size: 24px;
+  font-weight: 600;
+}
+
+.badgeRow {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nameBadge {
+  padding: 2px 12px;
+  border-radius: 9999px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.hostBadge {
+  padding: 2px 12px;
+  border-radius: 9999px;
+  background: #3b82f6;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.muteDot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #ffffff;
+  font-size: 12px;
+}
+
+.qualityGood,
+.qualityPoor {
+  padding: 2px 8px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.qualityGood {
+  background: #10b981;
+}
+
+.qualityPoor {
+  background: #ef4444;
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@keyframes speakingPulse {
+  from {
+    outline-color: rgba(16, 185, 129, 0.4);
+  }
+  to {
+    outline-color: #10b981;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .speaking {
+    animation: speakingPulse 1.6s ease-in-out infinite alternate;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .speaking {
+    animation: none;
+    outline-color: #10b981;
+  }
+}

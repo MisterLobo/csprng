@@ -1,0 +1,97 @@
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.heading {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #111827;
+}
+
+.grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 8px;
+}
+
+.tile,
+.tileSpeaking {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: 12px;
+  background: #1f2937;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+}
+
+.tileSpeaking {
+  outline-color: #10b981;
+}
+
+.name {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: #f9fafb;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.flags {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hostBadge {
+  padding: 2px 12px;
+  border-radius: 9999px;
+  background: #3b82f6;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.muteDot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #ffffff;
+  font-size: 12px;
+}
+
+@keyframes tileSpeakingPulse {
+  from {
+    outline-color: rgba(16, 185, 129, 0.4);
+  }
+  to {
+    outline-color: #10b981;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tileSpeaking {
+    animation: tileSpeakingPulse 1.6s ease-in-out infinite alternate;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tileSpeaking {
+    animation: none;
+    outline-color: #10b981;
+  }
+}

@@ -1,0 +1,162 @@
+.bar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 16px;
+  background: #111827;
+  border-radius: 16px;
+  flex-wrap: wrap;
+}
+
+.control,
+.controlOff,
+.controlActive,
+.controlRecording,
+.endButton {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 56px;
+  padding: 8px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: #1f2937;
+  color: #f9fafb;
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.controlOff {
+  background: #ef4444;
+  color: #ffffff;
+}
+
+.controlActive {
+  background: #3b82f6;
+  color: #ffffff;
+}
+
+.controlRecording {
+  background: #ef4444;
+  color: #ffffff;
+}
+
+.endButton {
+  background: #ef4444;
+  color: #ffffff;
+}
+
+.control:disabled,
+.controlRecording:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Deliberate deviation from the mock palette (I8): labels under the dark
+   bar use gray-300 (#d1d5db), not gray-500, to hold 4.5:1 contrast. */
+.controlLabel {
+  font-size: 11px;
+  font-weight: 500;
+  color: #d1d5db;
+  line-height: 1.2;
+}
+
+.controlOff .controlLabel,
+.controlActive .controlLabel,
+.controlRecording .controlLabel,
+.endButton .controlLabel {
+  color: #ffffff;
+}
+
+.control:hover,
+.endButton:hover {
+  filter: brightness(1.2);
+}
+
+.control:focus-visible,
+.controlOff:focus-visible,
+.controlActive:focus-visible,
+.controlRecording:focus-visible,
+.endButton:focus-visible,
+.chevron:focus-visible,
+.viewOption:focus-visible,
+.viewActive:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+}
+
+.micGroup {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+}
+
+.micGroup .control,
+.micGroup .controlOff {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.chevron {
+  padding: 8px;
+  border: 1px solid #374151;
+  border-left: none;
+  border-top-right-radius: 12px;
+  border-bottom-right-radius: 12px;
+  background: #1f2937;
+  color: #f9fafb;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.viewToggle {
+  display: flex;
+  gap: 0;
+  border-radius: 9999px;
+  background: #1f2937;
+  padding: 4px;
+  align-self: center;
+}
+
+.viewOption,
+.viewActive {
+  padding: 8px 16px;
+  border: none;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.viewOption {
+  background: transparent;
+  color: #d1d5db;
+}
+
+.viewActive {
+  background: #3b82f6;
+  color: #ffffff;
+}
+
+@keyframes recordPulse {
+  from {
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.6);
+  }
+  to {
+    box-shadow: 0 0 0 8px rgba(239, 68, 68, 0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .controlRecording {
+    animation: recordPulse 1.6s ease-out infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .controlRecording {
+    animation: none;
+  }
+}
