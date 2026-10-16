@@ -1098,7 +1098,8 @@ export default function ConferenceRoomPage({
         </div>
         {!canJoin ? (
           <p className={styles.fieldHint}>
-            Signaling URL and join ticket are both required.
+            Signaling URL (NEXT_PUBLIC_SIGNAL_URL) and join ticket are both
+            required.
           </p>
         ) : null}
         <div className={styles.lobbyActions}>
