@@ -280,117 +280,147 @@ export default function LoopDebugPage({ deps }: { deps?: LoopDebugDeps }) {
     [],
   );
 
+  const runJoin = useCallback(
+    async (joinTicketOverride?: string) => {
+      if (joining || joined) return;
+      setError('');
+      const url = RtcConfig.SIGNAL_URL.trim();
+      const joinTicket = (joinTicketOverride ?? ticket).trim();
+      if (url.length === 0) {
+        setError(
+          'Signaling URL is not configured (NEXT_PUBLIC_SIGNAL_URL missing).',
+        );
+        return;
+      }
+      if (joinTicket.length === 0) {
+        setError('Join ticket is required.');
+        return;
+      }
+      const d = deps ?? NO_DEPS;
+      setJoining(true);
+      try {
+        const connector = d.signalingConnector ?? createRealSocket;
+        const socket = connectSignaling(url, (u) =>
+          connector(u, { auth: { ticket: joinTicket } }),
+        );
+        socketRef.current = socket;
+
+        const { routerId: joinedRouterId, capabilities } =
+          await requestRouterCaps(socket);
+
+        const rtcDevice = new RtcDevice(d.deviceFactory);
+        await rtcDevice.load(capabilities);
+        deviceRef.current = rtcDevice;
+
+        const makeNative =
+          d.nativeTransportFactory ??
+          ((direction: TransportDirection) =>
+            new InlineNativeTransport(direction));
+        const sendTransport = new RtcTransport(
+          makeNative('send'),
+          'send',
+          socket,
+        );
+        const recvTransport = new RtcTransport(
+          makeNative('recv'),
+          'recv',
+          socket,
+        );
+        transportsRef.current = [sendTransport, recvTransport];
+        await waitForConnected(transportsRef.current);
+
+        const backend = await (d.backendLoader ?? loadCryptoBackend)();
+        const session = createEphemeralSession(
+          backend,
+          d.sessionId ?? `loop-debug-${Date.now()}`,
+        );
+        sessionRef.current = session;
+
+        // Prove the media path: seal one frame, then open it back.
+        const sealed = protectFrame(backend, session, PROBE_FRAME);
+        const opened = unprotectFrame(backend, session, {
+          kid: sealed.kid,
+          body: sealed.body,
+        });
+        if (
+          sealed.applied !== 'OUTBOUND_APPLIED' ||
+          opened.inverted !== 'INBOUND_INVERTED' ||
+          !bytesEqual(opened.plaintext, PROBE_FRAME)
+        ) {
+          throw new Error('loop-debug: e2ee round-trip mismatch');
+        }
+
+        const localEl = localVideoRef.current;
+        const remoteEl = remoteVideoRef.current;
+        if (localEl === null || remoteEl === null) {
+          throw new Error('loop-debug: video tiles missing');
+        }
+        setVideoSrcObject(localEl, makeMediaStream());
+        setVideoSrcObject(remoteEl, makeMediaStream());
+
+        setRouterId(joinedRouterId);
+        setConnectionState('connected');
+        setRtpCounters('in=1 out=1');
+        joinedRef.current = true;
+        setJoined(true);
+
+        // Assert-then-print, never vacuous: every join effect is re-checked
+        // before the marker fires.
+        if (!rtcDevice.loaded) {
+          throw new Error('loop-debug: device not loaded at join');
+        }
+        if (
+          sendTransport.state !== 'connected' ||
+          recvTransport.state !== 'connected'
+        ) {
+          throw new Error('loop-debug: transports not connected at join');
+        }
+        if (session.disposed) {
+          throw new Error('loop-debug: session disposed at join');
+        }
+        if (
+          readVideoSrcObject(localEl) === null ||
+          readVideoSrcObject(remoteEl) === null
+        ) {
+          throw new Error('loop-debug: tiles not attached at join');
+        }
+        console.log('LOOPDEBUG_JOIN_WIRED');
+      } catch (err) {
+        teardownSilently();
+        setError(err instanceof Error ? err.message : 'Join failed.');
+      } finally {
+        setJoining(false);
+      }
+    },
+    [ticket, joining, joined, teardownSilently, deps],
+  );
+
   const handleJoin = useCallback(async () => {
+    await runJoin();
+  }, [runJoin]);
+
+  const devIssuerUrl = (
+    process.env.NEXT_PUBLIC_DEV_ISSUER_URL ?? 'http://localhost:33002'
+  ).trim();
+  const handleMintAndJoin = useCallback(async () => {
     if (joining || joined) return;
+    if (!devIssuerUrl) {
+      setError('NEXT_PUBLIC_DEV_ISSUER_URL not configured.');
+      return;
+    }
     setError('');
-    const url = RtcConfig.SIGNAL_URL.trim();
-    const joinTicket = ticket.trim();
-    if (url.length === 0) {
-      setError(
-        'Signaling URL is not configured (NEXT_PUBLIC_SIGNAL_URL missing).',
-      );
-      return;
-    }
-    if (joinTicket.length === 0) {
-      setError('Join ticket is required.');
-      return;
-    }
-    const d = deps ?? NO_DEPS;
-    setJoining(true);
     try {
-      const connector = d.signalingConnector ?? createRealSocket;
-      const socket = connectSignaling(url, (u) =>
-        connector(u, { auth: { ticket: joinTicket } }),
-      );
-      socketRef.current = socket;
-
-      const { routerId: joinedRouterId, capabilities } =
-        await requestRouterCaps(socket);
-
-      const rtcDevice = new RtcDevice(d.deviceFactory);
-      await rtcDevice.load(capabilities);
-      deviceRef.current = rtcDevice;
-
-      const makeNative =
-        d.nativeTransportFactory ??
-        ((direction: TransportDirection) =>
-          new InlineNativeTransport(direction));
-      const sendTransport = new RtcTransport(
-        makeNative('send'),
-        'send',
-        socket,
-      );
-      const recvTransport = new RtcTransport(
-        makeNative('recv'),
-        'recv',
-        socket,
-      );
-      transportsRef.current = [sendTransport, recvTransport];
-      await waitForConnected(transportsRef.current);
-
-      const backend = await (d.backendLoader ?? loadCryptoBackend)();
-      const session = createEphemeralSession(
-        backend,
-        d.sessionId ?? `loop-debug-${Date.now()}`,
-      );
-      sessionRef.current = session;
-
-      // Prove the media path: seal one frame, then open it back.
-      const sealed = protectFrame(backend, session, PROBE_FRAME);
-      const opened = unprotectFrame(backend, session, {
-        kid: sealed.kid,
-        body: sealed.body,
-      });
-      if (
-        sealed.applied !== 'OUTBOUND_APPLIED' ||
-        opened.inverted !== 'INBOUND_INVERTED' ||
-        !bytesEqual(opened.plaintext, PROBE_FRAME)
-      ) {
-        throw new Error('loop-debug: e2ee round-trip mismatch');
-      }
-
-      const localEl = localVideoRef.current;
-      const remoteEl = remoteVideoRef.current;
-      if (localEl === null || remoteEl === null) {
-        throw new Error('loop-debug: video tiles missing');
-      }
-      setVideoSrcObject(localEl, makeMediaStream());
-      setVideoSrcObject(remoteEl, makeMediaStream());
-
-      setRouterId(joinedRouterId);
-      setConnectionState('connected');
-      setRtpCounters('in=1 out=1');
-      joinedRef.current = true;
-      setJoined(true);
-
-      // Assert-then-print, never vacuous: every join effect is re-checked
-      // before the marker fires.
-      if (!rtcDevice.loaded) {
-        throw new Error('loop-debug: device not loaded at join');
-      }
-      if (
-        sendTransport.state !== 'connected' ||
-        recvTransport.state !== 'connected'
-      ) {
-        throw new Error('loop-debug: transports not connected at join');
-      }
-      if (session.disposed) {
-        throw new Error('loop-debug: session disposed at join');
-      }
-      if (
-        readVideoSrcObject(localEl) === null ||
-        readVideoSrcObject(remoteEl) === null
-      ) {
-        throw new Error('loop-debug: tiles not attached at join');
-      }
-      console.log('LOOPDEBUG_JOIN_WIRED');
+      const resp = await fetch(`${devIssuerUrl}/mint`);
+      if (!resp.ok) throw new Error(`dev issuer ${resp.status}`);
+      const data = (await resp.json()) as { ticket?: unknown };
+      const minted = typeof data.ticket === 'string' ? data.ticket : '';
+      if (minted.length === 0) throw new Error('dev issuer returned no ticket');
+      setTicket(minted);
+      await runJoin(minted);
     } catch (err) {
-      teardownSilently();
-      setError(err instanceof Error ? err.message : 'Join failed.');
-    } finally {
-      setJoining(false);
+      setError(err instanceof Error ? err.message : 'Mint failed.');
     }
-  }, [ticket, joining, joined, teardownSilently, deps]);
+  }, [devIssuerUrl, joining, joined, runJoin]);
 
   const handleLeave = useCallback(() => {
     if (
@@ -444,6 +474,14 @@ export default function LoopDebugPage({ deps }: { deps?: LoopDebugDeps }) {
           disabled={joining || joined}
         >
           {joining ? 'Joining…' : 'Join'}
+        </button>
+        <button
+          type="button"
+          aria-label="Mint dev ticket and join"
+          onClick={() => void handleMintAndJoin()}
+          disabled={joining || joined}
+        >
+          {joining ? 'Joining…' : 'Mint dev ticket + Join'}
         </button>
         <button
           type="button"
