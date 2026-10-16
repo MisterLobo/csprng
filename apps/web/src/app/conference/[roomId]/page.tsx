@@ -349,9 +349,20 @@ function makeMediaStream(): MediaStream {
   return {} as MediaStream;
 }
 
-function queryFromUrl(): { speaker: boolean } {
-  if (typeof window === 'undefined') return { speaker: false };
-  return { speaker: window.location.search.includes('view=speaker') };
+function shouldStartSpeaker(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.location.search.includes('view=speaker');
+}
+
+function useViewFromUrl(): [
+  RoomView,
+  React.Dispatch<React.SetStateAction<RoomView>>,
+] {
+  const [view, setView] = useState<RoomView>('gallery');
+  useEffect(() => {
+    if (shouldStartSpeaker()) setView('speaker');
+  }, []);
+  return [view, setView];
 }
 
 export default function ConferenceRoomPage({
@@ -374,9 +385,7 @@ export default function ConferenceRoomPage({
   // requested (I2); `?preview=1` lands there explicitly and it is also the
   // default entry — joining cold mid-call is never offered.
   const [phase, setPhase] = useState<RoomPhase>('lobby');
-  const [view, setView] = useState<RoomView>(() =>
-    queryFromUrl().speaker ? 'speaker' : 'gallery',
-  );
+  const [view, setView] = useViewFromUrl();
   const [errorKind, setErrorKind] = useState<ErrorKind>('join-failed');
   const [errorDetail, setErrorDetail] = useState('');
   const [netState, setNetState] = useState<NetState>('live');
