@@ -324,7 +324,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-207e](TKT-207e-web-client.md)                       | Web client — socket.io-client, mediasoup-client, Insertable Streams E2EE       | feature  | frontend, security               | done        | P3 |
 | [TKT-207f](TKT-207f-temporal-infrastructure.md)          | Temporal + Infrastructure — Rtc gRPC client, k8s, coturn, ingress affinity     | feature  | backend, devops                  | done        | P3 |
 | [TKT-207g](TKT-207g-integration-loop-close.md)           | Integration — end-to-end signaling, multi-pod adapter, loop close             | feature  | backend, devops, security        | open        | P3 |
-| [TKT-207h](TKT-207h-call-screen-ui.md)                   | Call-screen UI surface (owner placeholder, deferred past MVP loop)             | feature  | frontend                         | draft       | P10 |
+| [TKT-207h](TKT-207h-call-screen-ui.md)                   | Call-screen UI surface (owner placeholder, deferred past MVP loop)             | feature  | frontend                         | open        | P3 |
 | [TKT-208](TKT-208-consumer-provider-pii-rows.md)         | Consumer + provider PII entity rows — the party tables become the PII home     | feature  | database, security, backend      | in-progress | P3 |
 | [TKT-208a](TKT-208a-pii-row-linkage-ruling.md)           | PII-row linkage ruling + per-column encryption layer                           | research | architecture, security, database | done        | P4 |
 | [TKT-208b](TKT-208b-party-row-linkage-schema.md)         | Party-row linkage + ruled PII-column schema (one shared commit with TKT-208c)    | feature  | database, backend, security      | open        | P3 |

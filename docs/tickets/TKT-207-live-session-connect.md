@@ -168,7 +168,7 @@ Added 2026-10-14 (the `Rtc` gRPC removal — decision-log row 19):
 
 Added 2026-10-14 (call-screen UI ownership — user decision):
 
-- **Call-screen UI surface** (join controls, video rendering, device/error states, driven on the [TKT-207e](TKT-207e-web-client.md) stack) — owner **frontend-lead**, trigger post-[TKT-207g](TKT-207g-integration-loop-close.md) with a ui-ux-design scope pass first; parked as [TKT-207h](TKT-207h-call-screen-ui.md) (P10, draft). The number reuses the next family letter; the row-186 hypothetical 207h (Temporal loop proof, never fired) is unrelated scope per the new ticket's Decision log.
+- **Call-screen UI surface** (join controls, video rendering, device/error states, driven on the [TKT-207e](TKT-207e-web-client.md) stack) — owner **frontend-lead**; authorized build slice is the loop-debug debug page per [TKT-207h](TKT-207h-call-screen-ui.md) (P3, open on user override 2026-10-16; venue-free AC4–AC6); FULL mock-conformant surface stays deferred post-[TKT-207g](TKT-207g-integration-loop-close.md) with a ui-ux-design scope pass first. The number reuses the next family letter; the row-186 hypothetical 207h (Temporal loop proof, never fired) is unrelated scope per that ticket's Decision log.
 
 ## Plan
 
