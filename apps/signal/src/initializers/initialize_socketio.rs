@@ -10,11 +10,15 @@ use crate::rtc::signaling::endpoint::create_signaling_state;
 
 async fn mint_dev_ticket() -> impl axum::response::IntoResponse {
     use axum::{response::IntoResponse, Json};
-    if std::env::var("CSPRNG_DEV_ISSUER").as_deref() != Ok("1") {
+    use crate::rtc::signaling::auth::{TicketClaims, build_test_jwt};
+    let dev_flag = std::env::var("CSPRNG_DEV_ISSUER").ok();
+    eprintln!("[/mint] hit; CSPRNG_DEV_ISSUER={:?}", dev_flag);
+    if dev_flag.as_deref() != Some("1") {
+        eprintln!("[/mint] disabled: env flag not 1");
         return (axum::http::StatusCode::FORBIDDEN,
                 "dev issuer disabled (set CSPRNG_DEV_ISSUER=1)").into_response();
     }
-    use crate::rtc::signaling::auth::{TicketClaims, build_test_jwt};
+    eprintln!("[/mint] issuing test ticket...");
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
