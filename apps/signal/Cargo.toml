@@ -178,3 +178,7 @@ tonic-prost-build = "0.14"
 name = "signal-cli"
 path = "src/bin/main.rs"
 required-features = []
+[[bin]]
+name = "issue-dev-ticket"
+path = "src/bin/issue_dev_ticket.rs"
+required-features = []

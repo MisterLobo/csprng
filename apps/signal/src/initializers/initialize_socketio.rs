@@ -28,7 +28,19 @@ impl Initializer for SocketioServerInitializer {
 
         tokio::spawn(async move {
             let config = SignalingConfig::default();
-            let _state = create_signaling_state(config);
+            let state = create_signaling_state(config);
+
+            // Dev-only: seed the hermetic test JWKS key so tokens minted by
+            // `issue-dev-ticket` (or the `/mint` sidecar below) verify.
+            if std::env::var("CSPRNG_DEV_ISSUER").as_deref() == Ok("1") {
+                use crate::rtc::signaling::auth::seed_test_jwks;
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                seed_test_jwks(state.validator.as_ref(), now);
+                println!("dev issuer: seeded TEST_JWKS (CSPRNG_DEV_ISSUER=1)");
+            }
 
             // Build the socket.io layer and mount it on a dedicated axum router.
             let (layer, io) = socketioxide::SocketIo::builder().build_layer();
@@ -55,6 +67,48 @@ impl Initializer for SocketioServerInitializer {
                 .await
                 .unwrap();
         });
+
+        // Dev-only mint sidecar — emits hermetic test tickets from a tiny Axum
+        // server so the surface UI can be driven against this signal runtime.
+        if std::env::var("CSPRNG_DEV_ISSUER").as_deref() == Ok("1") {
+            let port: u16 = std::env::var("CSPRNG_DEV_ISSUER_PORT")
+                .unwrap_or_else(|_| "33002".to_string())
+                .parse()
+                .unwrap_or(33002);
+            tokio::spawn(async move {
+                use axum::routing::get;
+                use axum::Json;
+                use crate::rtc::signaling::auth::{TicketClaims, build_test_jwt};
+
+                async fn mint() -> Json<serde_json::Value> {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    let claims = TicketClaims {
+                        sub: "dev-peer".to_owned(),
+                        aud: "dev-room".to_owned(),
+                        tenant: "dev-tenant".to_owned(),
+                        jti: format!("dev-{now}"),
+                        iat: now,
+                        exp: now + 3600,
+                    };
+                    let ticket = build_test_jwt(&claims);
+                    Json(serde_json::json!({ "ticket": ticket }))
+                }
+
+                let app = AxumRouter::new()
+                    .route("/mint", get(mint))
+                    .layer(tower_http::cors::CorsLayer::permissive());
+                let addr = std::net::SocketAddr::from(([0, 0, 0, 0], port));
+                println!("dev issuer: on {}, GET /mint", port);
+                let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
+                axum::serve(listener, app)
+                    .with_graceful_shutdown(loco_rs::boot::shutdown_signal())
+                    .await
+                    .unwrap();
+            });
+        }
 
         Ok(router)
     }

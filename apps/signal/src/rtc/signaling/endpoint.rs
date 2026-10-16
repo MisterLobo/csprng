@@ -516,8 +516,41 @@ async fn connect_handler(socket: SocketRef) {
         },
     );
 
-    // Leave handler — dispose the peer's transports, then room destroy
-    // on last peer, TURN revoke (AC20).
+
+    // Dev-only `get-router-caps`: exposes a router-capabilities payload so
+    // the 207e client `RtcDevice` can load in dev mode; hermetic under
+    // `CSPRNG_DEV_ISSUER=1` (no real SFU provisioning), matcher the unit
+    // tests' empty/stub caps shape.
+    socket.on(
+        "get-router-caps",
+        |socket: SocketRef, ack: AckSender| async move {
+            let router_id = match socket.extensions.get::<PeerIdentity>() {
+                Some(id) => id.room_id.clone(),
+                None => "dev-router".to_owned(),
+            };
+            ack.send(&serde_json::json!({
+                "ok": true,
+                "routerId": router_id,
+                "routerRtpCapabilities": {
+                    "codecs": [],
+                    "headerExtensions": []
+                }
+            })).ok();
+        },
+    );
+
+    // Dev-only `transport-connect`: signals WebRTC transport readiness ack
+    // to the client. In-process dev path; same-origin plus CORS now both
+    // reach signal. RTCPeerConnection media is NOT negotiated here — that
+    // is 207b/server-side cond and tracked separately.
+    socket.on(
+        "transport-connect",
+        |ack: AckSender| async move {
+            ack.send(&serde_json::json!({"ok": true})).ok();
+        },
+    );
+
+    // Leave handler — dispose the peer's transports, then room destroy    // on last peer, TURN revoke (AC20).
     socket.on(
         "leave",
         |state: State<SignalingState>, socket: SocketRef, ack: AckSender| async move {
