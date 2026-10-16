@@ -687,6 +687,9 @@ export default function ConferenceRoomPage({
         connector(u, { auth: { ticket: joinTicket } }),
       );
       socketRef.current = socket;
+      socket.on('connect_error', (e) => {
+        console.error('[conference socket connect_error]', e);
+      });
       socket.on('disconnect', handleSocketDisconnect);
       socket.on('connect', handleSocketConnect);
       socket.on('call-ended', handleCallEnded);
@@ -793,6 +796,8 @@ export default function ConferenceRoomPage({
       );
       setPhase('in-call');
     } catch (err) {
+      console.error('[conference handleJoin] root:', err, 'trace:');
+      console.trace();
       const message = err instanceof Error ? err.message : 'Join failed.';
       if (/invalid|expired/i.test(message)) {
         failJoin('ticket-invalid', message);

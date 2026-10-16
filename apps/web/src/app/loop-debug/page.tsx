@@ -304,6 +304,9 @@ export default function LoopDebugPage({ deps }: { deps?: LoopDebugDeps }) {
           connector(u, { auth: { ticket: joinTicket } }),
         );
         socketRef.current = socket;
+        socket.on('connect_error', (e) => {
+          console.error('[loop-debug socket connect_error]', e);
+        });
 
         const { routerId: joinedRouterId, capabilities } =
           await requestRouterCaps(socket);
@@ -386,6 +389,8 @@ export default function LoopDebugPage({ deps }: { deps?: LoopDebugDeps }) {
         }
         console.log('LOOPDEBUG_JOIN_WIRED');
       } catch (err) {
+        console.error('[loop-debug handleJoin] root:', err);
+        console.trace();
         teardownSilently();
         setError(err instanceof Error ? err.message : 'Join failed.');
       } finally {

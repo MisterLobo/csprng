@@ -666,6 +666,9 @@ export function CallScreen({
         connector(u, { auth: { ticket: joinTicket } }),
       );
       socketRef.current = socket;
+      socket.on('connect_error', (e) => {
+        console.error('[session socket connect_error]', e);
+      });
       socket.on('disconnect', () => {
         enterReconnectingRef.current();
       });
@@ -779,6 +782,8 @@ export function CallScreen({
         }),
       ]);
     } catch (err) {
+      console.error('[session handleJoin] root:', err);
+      console.trace();
       teardownSilently();
       if (cancelJoinRef.current) {
         setPhaseBoth('lobby');
