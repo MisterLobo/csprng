@@ -399,7 +399,10 @@ async fn connect_middleware(
     let claims = state
         .validator
         .validate_ticket(&auth.ticket, now_secs())
-        .map_err(|_| AuthError)?;
+        .map_err(|e| {
+            tracing::warn!("connect_middleware: ticket rejected: {:?}", e);
+            AuthError
+        })?;
 
     socket.extensions.insert(PeerIdentity {
         peer_id: claims.sub.clone(),
