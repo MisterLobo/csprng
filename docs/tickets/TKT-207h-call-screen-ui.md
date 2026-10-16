@@ -102,6 +102,9 @@ AC4 RED at HEAD (2026-10-16): `test -f apps/web/src/app/loop-debug/page.tsx` →
 AC5 RED at HEAD (2026-10-16): `test -f apps/web/src/app/loop-debug/page.spec.tsx` → exit 1 (file absent; venue-free, stubbed 207e signaling)
 AC6 RED at HEAD (2026-10-16): loop-debug dir absent → both `rg` bars RED (exit 2, no-such-dir); page/spec files absent so the eslint bar has no inputs (RED); venue-free
 Manual-proof paste home: `## Verification` of this ticket; owner: implementer pastes, frontend-lead verifies at close; stays open, never a close gate.
+AC4 GREEN (2026-10-16, implementer): `test -f apps/web/src/app/loop-debug/page.tsx && grep -Fq "LOOP DEBUG — not the call screen" apps/web/src/app/loop-debug/page.tsx` → exit 0 (banner exact string present; venue-free)
+AC5 GREEN (2026-10-16, implementer, venue-free, stubbed 207e signaling): `npx nx run @csprng/web:test --skip-nx-cache --testPathPatterns='loop-debug'` → exit 0 (1 suite, 4 tests passed); output contains `LOOPDEBUG_JOIN_WIRED` (join wires Device/Transport/E2EE, both tiles + status labels, asserted in-test) and `LOOPDEBUG_LEAVE_CLEARS_TILES` (leave clears both tiles + status, asserted in-test) — printed AND asserted, fail-closed
+AC6 GREEN (2026-10-16, implementer): `npx eslint apps/web/src/app/loop-debug/page.tsx apps/web/src/app/loop-debug/page.spec.tsx` → exit 0; `rg -F '@csprng/crypto/l1' apps/web/src/app/loop-debug/` → exit 1; `rg -F 'docs/design' apps/web/src/app/loop-debug/` → exit 1 (venue-free)
 node scripts/gate-doc-integrity.mjs --quiet → exit 0 expected at close
 ```
 
