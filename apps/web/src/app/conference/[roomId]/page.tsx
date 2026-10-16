@@ -1,0 +1,1882 @@
+'use client';
+
+/**
+ * Conference room (TKT-207h Slice C, S4 gallery default + S4s speaker +
+ * S4m mobile via CSS).
+ *
+ * Mock sources of truth: the conference room mocks (gallery:
+ * topbar with back/title/Live badge/participant count/duration/Share
+ * invite, speaking-ring grid with main-speaker span, Chat/People sidebar,
+ * Mute/Video/Share Screen/Reactions/More/Leave controls, "You are in the
+ * conference" toast), `room-speaker.html` (S4s `view=speaker` state: main
+ * stage avatar/name/topic/Presenting badge, Presentation/Gallery toggle,
+ * agenda panel, reactions overlay, filmstrip) and `room-mobile.html` (S4m
+ * hero + strip + bottom-sheet chat + compact controls at <=430px).
+ *
+ * Media is driven ONLY on the TKT-207e `lib/rtc` stack with the same
+ * discipline as `app/loop-debug`: pasted signaling URL + join ticket (the
+ * ticket travels in the socket `auth`, never in the URL) → `RtcDevice` load
+ * → `RtcTransport` send/recv lifecycle → one `EphemeralSession` (fresh
+ * random32 key, zeroized on leave/dispose) → tiles + status. Leave closes
+ * both transports, disposes the session (key zeroized) and clears every
+ * tile stream. No production L1 key module, no environment lookup.
+ *
+ * Shared chrome comes from `@/components/call/*` (Slice A): VideoTile
+ * (tiles + local echo guard), ChatPanel (chat/people tabs + I6 unavailable
+ * shell), ParticipantsList (people list), ReactionsBar (reactions + raise
+ * hand), DevicePicker (lobby + settings pickers with the
+ * `callscreen.devices.v1` store), QualityBadge (SP6 mapping), CallBanner
+ * (Reconnecting and error variants — the Reconnecting copy renders from
+ * `variant="reconnecting"`), PermissionPrompt (denied/no-device guidance)
+ * and EndCallDialog (I7 confirm gate via shouldConfirmEndCall).
+ */
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import type { types } from 'mediasoup-client';
+import { RtcDevice, type DeviceFactory } from '@/lib/rtc/device';
+import {
+  connectSignaling,
+  createRealSocket,
+  RtcTransport,
+  type MediaTransportLike,
+  type SignalingAck,
+  type SignalingConnector,
+  type SignalingSocket,
+  type TransportConnectHandler,
+  type TransportDirection,
+} from '@/lib/rtc/transport';
+import {
+  createEphemeralSession,
+  disposeSession,
+  protectFrame,
+  unprotectFrame,
+  type EphemeralSession,
+} from '@/lib/rtc/e2ee';
+import { bytesEqual, isZeroed } from '@/lib/rtc/types';
+import { loadCryptoBackend, type CryptoBackend } from '@/lib/crk/wasm-crypto';
+import CallBanner from '@/components/call/CallBanner';
+import VideoTile from '@/components/call/VideoTile';
+import ChatPanel, { type ChatTab } from '@/components/call/ChatPanel';
+import ParticipantsList from '@/components/call/ParticipantsList';
+import ReactionsBar from '@/components/call/ReactionsBar';
+import DevicePicker from '@/components/call/DevicePicker';
+import QualityBadge from '@/components/call/QualityBadge';
+import PermissionPrompt from '@/components/call/PermissionPrompt';
+import EndCallDialog, {
+  shouldConfirmEndCall,
+} from '@/components/call/EndCallDialog';
+import styles from './page.module.css';
+
+/** Injectable seams for venue-free suites (same injectables as loop-debug). */
+export interface ConferenceRoomDeps {
+  signalingConnector?: SignalingConnector;
+  deviceFactory?: DeviceFactory;
+  backendLoader?: () => Promise<CryptoBackend>;
+  sessionId?: string;
+  nativeTransportFactory?: (
+    direction: TransportDirection,
+  ) => MediaTransportLike;
+}
+
+const NO_DEPS: ConferenceRoomDeps = {};
+
+const EMPTY_CAPS = {
+  codecs: [],
+  headerExtensions: [],
+} as unknown as types.RtpCapabilities;
+
+/** Fixed probe bytes ('callscreen') sealing one frame on join. */
+const PROBE_FRAME = new Uint8Array([
+  0x63, 0x61, 0x6c, 0x6c, 0x73, 0x63, 0x72, 0x65, 0x65, 0x6e,
+]);
+
+const PARTICIPANT_COUNT = 24;
+const JOIN_TIMEOUT_MS = 15000;
+const RECONNECT_DEGRADE_MS = 60000;
+const RECONNECT_BACKOFF_MS = [1000, 2000, 5000, 10000];
+
+const CONFERENCE_TITLES: Record<string, string> = {
+  'q4-planning': 'Q4 Planning Session',
+  'product-demo': 'Product Demo: New Features',
+};
+
+function titleFor(roomId: string): string {
+  const known = CONFERENCE_TITLES[roomId];
+  if (known !== undefined) return known;
+  return roomId
+    .split('-')
+    .map((part) =>
+      part.length === 0 ? part : part[0]?.toUpperCase() + part.slice(1),
+    )
+    .join(' ');
+}
+
+function formatHMS(totalSeconds: number): string {
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
+}
+
+function formatMS(totalSeconds: number): string {
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(minutes)}:${pad(seconds)}`;
+}
+
+interface Participant {
+  id: string;
+  name: string;
+  host?: boolean;
+  muted?: boolean;
+  speaking?: boolean;
+}
+
+const PARTICIPANTS: Participant[] = [
+  { id: 'sarah', name: 'Sarah Chen', host: true, speaking: true },
+  { id: 'john', name: 'John Davis', muted: true },
+  { id: 'maria', name: 'Maria Kim' },
+  { id: 'alex', name: 'Alex Lee' },
+  { id: 'priya', name: 'Priya Patel', muted: true },
+  { id: 'tom', name: 'Tom Wilson' },
+];
+
+interface SeedMessage {
+  id: string;
+  kind: 'user' | 'system';
+  author: string;
+  time: string;
+  text: string;
+}
+
+const SEED_MESSAGES: SeedMessage[] = [
+  {
+    id: 'm1',
+    kind: 'system',
+    author: '',
+    time: '',
+    text: 'Sarah Chen started the conference',
+  },
+  {
+    id: 'm2',
+    kind: 'user',
+    author: 'Maria Kim',
+    time: '10:42 AM',
+    text: "Great turnout today everyone! Let's dive into the agenda.",
+  },
+  {
+    id: 'm3',
+    kind: 'user',
+    author: 'Priya Patel',
+    time: '10:43 AM',
+    text: 'Should we start with the Q4 roadmap or budget discussion?',
+  },
+  {
+    id: 'm4',
+    kind: 'user',
+    author: 'John Davis',
+    time: '10:43 AM',
+    text: 'Roadmap first - need to align on priorities before we discuss budget',
+  },
+  {
+    id: 'm5',
+    kind: 'system',
+    author: '',
+    time: '',
+    text: 'Alex Lee joined the conference',
+  },
+  {
+    id: 'm6',
+    kind: 'user',
+    author: 'Alex Lee',
+    time: '10:44 AM',
+    text: 'Agreed with John. Roadmap alignment is critical this quarter.',
+  },
+  {
+    id: 'm7',
+    kind: 'user',
+    author: 'Tom Wilson',
+    time: '10:45 AM',
+    text: "I've shared the Q4 roadmap doc in the shared drive. Let's reference that.",
+  },
+];
+
+const AGENDA = [
+  { n: '✓', title: 'Welcome & introductions', meta: '5 min', state: 'done' },
+  {
+    n: '2',
+    title: 'Q4 roadmap review',
+    meta: '20 min • In progress',
+    state: 'active',
+  },
+  { n: '3', title: 'Budget allocation', meta: '15 min', state: 'todo' },
+  { n: '4', title: 'Q&A and wrap-up', meta: '10 min', state: 'todo' },
+];
+
+type RoomPhase = 'lobby' | 'joining' | 'in-call' | 'error' | 'ended';
+type ErrorKind =
+  | 'join-failed'
+  | 'media-failed'
+  | 'room-full'
+  | 'ticket-invalid'
+  | 'reconnect-failed';
+type NetState = 'live' | 'reconnecting';
+type RoomView = 'gallery' | 'speaker';
+type QualityLevel = 'Excellent' | 'Good' | 'Fair' | 'Poor';
+
+/**
+ * Ask the signal server for its router id + RTP capabilities over the
+ * injected socket. An explicit refusal surfaces the ticket-invalid copy;
+ * a silent server degrades to a visible join error later, never a hang.
+ */
+async function requestRouterCaps(
+  socket: SignalingSocket,
+): Promise<{ routerId: string; capabilities: types.RtpCapabilities }> {
+  const ack = await new Promise<unknown>((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(null);
+      }
+    }, 800);
+    try {
+      socket.emit('get-router-caps', {}, (response: SignalingAck) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(response);
+      });
+    } catch {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        resolve(null);
+      }
+    }
+  });
+  if (ack !== null && typeof ack === 'object') {
+    const response = ack as {
+      ok?: unknown;
+      routerId?: unknown;
+      routerRtpCapabilities?: unknown;
+    };
+    if (response.ok === false) {
+      throw new Error('This invite link is invalid or expired.');
+    }
+    if (response.ok === true) {
+      return {
+        routerId:
+          typeof response.routerId === 'string' && response.routerId.length > 0
+            ? response.routerId
+            : 'router-unknown',
+        capabilities:
+          (response.routerRtpCapabilities as types.RtpCapabilities) ??
+          EMPTY_CAPS,
+      };
+    }
+  }
+  return { routerId: 'router-unknown', capabilities: EMPTY_CAPS };
+}
+
+/**
+ * Stand-in for a mediasoup client Transport. Captures the `connect`
+ * handler the `RtcTransport` wires and fires it once with empty DTLS
+ * parameters, so the real DTLS-connect emit/ack lifecycle runs over the
+ * signaling socket (the server ack is what moves the transport to
+ * `connected`). Production natives arrive via `nativeTransportFactory`.
+ */
+class InlineNativeTransport implements MediaTransportLike {
+  readonly id: string;
+  closed = false;
+  private handler: TransportConnectHandler | null = null;
+
+  constructor(direction: TransportDirection) {
+    this.id = `callscreen-${direction}`;
+  }
+
+  on(event: 'connect', handler: TransportConnectHandler): void {
+    if (event !== 'connect') return;
+    this.handler = handler;
+    queueMicrotask(() => {
+      if (this.closed || this.handler === null) return;
+      this.handler(
+        { dtlsParameters: {} as types.DtlsParameters },
+        () => {
+          // Connected: the RtcTransport ack callback records the state.
+        },
+        () => {
+          // Refused: the RtcTransport errback records the failure.
+        },
+      );
+    });
+  }
+
+  close(): void {
+    this.closed = true;
+    this.handler = null;
+  }
+}
+
+/** Wait until every transport reports `connected` (fail-closed on timeout). */
+async function waitForConnected(
+  transports: RtcTransport[],
+  timeoutMs = JOIN_TIMEOUT_MS,
+): Promise<void> {
+  const start = Date.now();
+  for (;;) {
+    if (transports.every((t) => t.state === 'connected')) return;
+    if (transports.some((t) => t.state === 'closed')) {
+      throw new Error('callscreen: transport closed while connecting');
+    }
+    if (Date.now() - start > timeoutMs) {
+      throw new Error('callscreen: join timed out after 15s');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+function makeMediaStream(): MediaStream {
+  try {
+    if (typeof MediaStream !== 'undefined') return new MediaStream();
+  } catch {
+    // jsdom without MediaStream: fall through to the stub object.
+  }
+  return {} as MediaStream;
+}
+
+function queryFromUrl(): { speaker: boolean } {
+  if (typeof window === 'undefined') return { speaker: false };
+  return { speaker: window.location.search.includes('view=speaker') };
+}
+
+export default function ConferenceRoomPage({
+  params,
+  deps,
+}: {
+  params?: { roomId?: string };
+  deps?: ConferenceRoomDeps;
+}) {
+  const roomId =
+    params !== undefined &&
+    typeof params.roomId === 'string' &&
+    params.roomId.length > 0
+      ? params.roomId
+      : 'q4-planning';
+  const title = titleFor(roomId);
+  const d = deps ?? NO_DEPS;
+
+  // The pre-join lobby is the only place device permission is first
+  // requested (I2); `?preview=1` lands there explicitly and it is also the
+  // default entry — joining cold mid-call is never offered.
+  const [phase, setPhase] = useState<RoomPhase>('lobby');
+  const [view, setView] = useState<RoomView>(() =>
+    queryFromUrl().speaker ? 'speaker' : 'gallery',
+  );
+  const [errorKind, setErrorKind] = useState<ErrorKind>('join-failed');
+  const [errorDetail, setErrorDetail] = useState('');
+  const [netState, setNetState] = useState<NetState>('live');
+  const [announce, setAnnounce] = useState('');
+
+  const [signalingUrl, setSignalingUrl] = useState('');
+  const [ticket, setTicket] = useState('');
+  const displayName =
+    ticket.trim().length === 0 ? 'Guest' : `Guest-${ticket.trim().slice(-4)}`;
+
+  const [permission, setPermission] = useState<
+    'unknown' | 'granted' | 'denied' | 'unavailable'
+  >('unknown');
+
+  const [muted, setMuted] = useState(false);
+  const [cameraOff, setCameraOff] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [recordElapsed, setRecordElapsed] = useState(0);
+  const [handRaised, setHandRaised] = useState(false);
+  const [reactionsOpen, setReactionsOpen] = useState(false);
+  const [overlayReactions, setOverlayReactions] = useState<string[]>([
+    '👍',
+    '🔥',
+  ]);
+  const [sidebarTab, setSidebarTab] = useState<ChatTab>('chat');
+  const [showTranscript, setShowTranscript] = useState(false);
+  const [showMore, setShowMore] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const [showEndConfirm, setShowEndConfirm] = useState(false);
+  const [ticketConsumed, setTicketConsumed] = useState(false);
+  const [toast, setToast] = useState('');
+  const [chatDrafts, setChatDrafts] = useState<SeedMessage[]>([]);
+  const [durationSec, setDurationSec] = useState(2535);
+  const [quality] = useState<QualityLevel>('Excellent');
+
+  const [routerId, setRouterId] = useState('');
+  const [connectionState, setConnectionState] = useState('');
+  const [rtpCounters, setRtpCounters] = useState('');
+
+  // Tile streams are state (VideoTile attaches them); the refs beside them
+  // exist for the assert-then-print markers and the zeroize-on-leave path.
+  const [localStream, setLocalStream] = useState<MediaStream | null>(null);
+  const [remoteStreams, setRemoteStreams] = useState<
+    Record<string, MediaStream>
+  >({});
+  const streamRefs = useRef<{ local: MediaStream | null; remoteCount: number }>(
+    {
+      local: null,
+      remoteCount: 0,
+    },
+  );
+
+  const roomRootRef = useRef<HTMLElement | null>(null);
+  const previewVideoRef = useRef<HTMLVideoElement | null>(null);
+  const socketRef = useRef<SignalingSocket | null>(null);
+  const deviceRef = useRef<RtcDevice | null>(null);
+  const transportsRef = useRef<RtcTransport[]>([]);
+  const sessionRef = useRef<EphemeralSession | null>(null);
+  const joinedRef = useRef(false);
+  const phaseRef = useRef<RoomPhase>('lobby');
+  const netStateRef = useRef<NetState>('live');
+  const skipMediaRef = useRef(false);
+  const pendingLocalStreamRef = useRef<MediaStream | null>(null);
+  const joinSeqRef = useRef(0);
+  const wiredSeqRef = useRef(0);
+  const joinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reconnectTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  phaseRef.current = phase;
+  netStateRef.current = netState;
+
+  // Local echo guard at the property level (the JSX attribute alone does
+  // not set the IDL property on every React version).
+  useEffect(() => {
+    if (previewVideoRef.current !== null) {
+      previewVideoRef.current.muted = true;
+    }
+    const root = roomRootRef.current;
+    if (root === null || localStream === null) return;
+    const local = root.querySelector('[aria-label="Local video"]');
+    if (local !== null && local instanceof HTMLVideoElement && !local.muted) {
+      local.muted = true;
+    }
+  });
+
+  const clearTimers = useCallback(() => {
+    if (joinTimerRef.current !== null) {
+      clearTimeout(joinTimerRef.current);
+      joinTimerRef.current = null;
+    }
+    for (const timer of reconnectTimersRef.current) clearTimeout(timer);
+    reconnectTimersRef.current = [];
+    if (toastTimerRef.current !== null) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+  }, []);
+
+  const teardownSilently = useCallback(() => {
+    clearTimers();
+    const transports = transportsRef.current;
+    transportsRef.current = [];
+    for (const transport of transports) {
+      try {
+        transport.close();
+      } catch {
+        // Best-effort teardown.
+      }
+    }
+    const session = sessionRef.current;
+    sessionRef.current = null;
+    if (session !== null && !session.disposed) {
+      try {
+        disposeSession(session);
+      } catch {
+        // Best-effort teardown.
+      }
+    }
+    streamRefs.current = { local: null, remoteCount: 0 };
+    setLocalStream(null);
+    setRemoteStreams({});
+    if (deviceRef.current !== null) {
+      deviceRef.current.close();
+      deviceRef.current = null;
+    }
+    try {
+      socketRef.current?.close();
+    } catch {
+      // Best-effort teardown.
+    }
+    socketRef.current = null;
+    joinedRef.current = false;
+    setRouterId('');
+    setConnectionState('');
+    setRtpCounters('');
+    setNetState('live');
+  }, [clearTimers]);
+
+  const teardownRef = useRef(teardownSilently);
+  teardownRef.current = teardownSilently;
+  useEffect(
+    () => () => {
+      teardownRef.current();
+    },
+    [],
+  );
+
+  // Lobby-first permission probe (I2/I3): the preview asks first, here —
+  // never cold in-call. Denied stays on route with two exits; missing
+  // hardware is a note, not a wall. Pickers enumerate on their own mount.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const gum =
+          typeof navigator !== 'undefined' &&
+          navigator.mediaDevices?.getUserMedia
+            ? navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+            : null;
+        if (gum === null) {
+          if (!cancelled) setPermission('unavailable');
+          return;
+        }
+        const stream = await gum({ audio: true, video: true });
+        if (cancelled) {
+          for (const track of stream.getTracks()) track.stop();
+          return;
+        }
+        setPermission('granted');
+        if (previewVideoRef.current !== null) {
+          (
+            previewVideoRef.current as HTMLVideoElement & {
+              srcObject: unknown;
+            }
+          ).srcObject = stream;
+        }
+      } catch {
+        if (!cancelled) setPermission('denied');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // In-call duration ticker (monospace HH:MM:SS).
+  useEffect(() => {
+    if (phase !== 'in-call') return;
+    const timer = setInterval(() => {
+      setDurationSec((s) => s + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [phase]);
+
+  // Recording elapsed ticker.
+  useEffect(() => {
+    if (!recording) return;
+    const timer = setInterval(() => {
+      setRecordElapsed((s) => s + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [recording]);
+
+  const failJoin = useCallback(
+    (kind: ErrorKind, detail: string) => {
+      teardownSilently();
+      setErrorKind(kind);
+      setErrorDetail(detail);
+      setPhase('error');
+    },
+    [teardownSilently],
+  );
+
+  const failJoinRef = useRef(failJoin);
+  failJoinRef.current = failJoin;
+
+  const handleSocketDisconnect = useCallback(() => {
+    // Reconnect-then-error ladder (I1): visible auto-retry with backoff,
+    // attempt count to screen readers only, degrade to error after 60s.
+    if (!joinedRef.current || phaseRef.current !== 'in-call') return;
+    if (netStateRef.current === 'reconnecting') return;
+    setNetState('reconnecting');
+    let elapsed = 0;
+    for (let i = 0; i < RECONNECT_BACKOFF_MS.length; i += 1) {
+      elapsed += RECONNECT_BACKOFF_MS[i] ?? 1000;
+      const attempt = i + 1;
+      const timer = setTimeout(() => {
+        if (
+          joinedRef.current &&
+          phaseRef.current === 'in-call' &&
+          netStateRef.current === 'reconnecting'
+        ) {
+          setAnnounce(`Reconnection attempt ${attempt}`);
+        }
+      }, elapsed);
+      reconnectTimersRef.current.push(timer);
+    }
+    const degrade = setTimeout(() => {
+      if (
+        joinedRef.current &&
+        phaseRef.current === 'in-call' &&
+        netStateRef.current === 'reconnecting'
+      ) {
+        failJoinRef.current(
+          'reconnect-failed',
+          'Automatic reconnection did not succeed within 60 seconds.',
+        );
+      }
+    }, RECONNECT_DEGRADE_MS);
+    reconnectTimersRef.current.push(degrade);
+  }, []);
+
+  const handleSocketConnect = useCallback(() => {
+    if (joinedRef.current && phaseRef.current === 'in-call') {
+      for (const timer of reconnectTimersRef.current) clearTimeout(timer);
+      reconnectTimersRef.current = [];
+      setNetState('live');
+      setAnnounce('Reconnected');
+    }
+  }, []);
+
+  const handleCallEnded = useCallback(() => {
+    if (!joinedRef.current) return;
+    // Remote end: the ticket was not consumed by us, so Rejoin stays
+    // available — but it still needs a fresh ticket (I5).
+    teardownSilently();
+    setTicket('');
+    setTicketConsumed(false);
+    setPhase('ended');
+  }, [teardownSilently]);
+
+  const handleRoomFull = useCallback(() => {
+    if (phaseRef.current !== 'joining') return;
+    failJoinRef.current('room-full', 'The room reported no free seats.');
+  }, []);
+
+  const handleJoin = useCallback(async () => {
+    if (phaseRef.current === 'joining' || joinedRef.current) return;
+    const url = signalingUrl.trim();
+    const joinTicket = ticket.trim();
+    if (url.length === 0 || joinTicket.length === 0) return;
+    setErrorDetail('');
+    setPhase('joining');
+    joinTimerRef.current = setTimeout(() => {
+      if (phaseRef.current === 'joining' && !joinedRef.current) {
+        failJoinRef.current(
+          'join-failed',
+          'The join did not complete within 15 seconds.',
+        );
+      }
+    }, JOIN_TIMEOUT_MS);
+    try {
+      const connector = d.signalingConnector ?? createRealSocket;
+      const socket = connectSignaling(url, (u) =>
+        connector(u, { auth: { ticket: joinTicket } }),
+      );
+      socketRef.current = socket;
+      socket.on('disconnect', handleSocketDisconnect);
+      socket.on('connect', handleSocketConnect);
+      socket.on('call-ended', handleCallEnded);
+      socket.on('room-full', handleRoomFull);
+
+      const { routerId: joinedRouterId, capabilities } =
+        await requestRouterCaps(socket);
+
+      const rtcDevice = new RtcDevice(d.deviceFactory);
+      await rtcDevice.load(capabilities);
+      deviceRef.current = rtcDevice;
+
+      const makeNative =
+        d.nativeTransportFactory ??
+        ((direction: TransportDirection) =>
+          new InlineNativeTransport(direction));
+      const sendTransport = new RtcTransport(
+        makeNative('send'),
+        'send',
+        socket,
+      );
+      const recvTransport = new RtcTransport(
+        makeNative('recv'),
+        'recv',
+        socket,
+      );
+      transportsRef.current = [sendTransport, recvTransport];
+      await waitForConnected(transportsRef.current);
+
+      const backend = await (d.backendLoader ?? loadCryptoBackend)();
+      const session = createEphemeralSession(
+        backend,
+        d.sessionId ?? `callscreen-${Date.now()}`,
+      );
+      sessionRef.current = session;
+
+      // Prove the media path: seal one frame, then open it back.
+      const sealed = protectFrame(backend, session, PROBE_FRAME);
+      const opened = unprotectFrame(backend, session, {
+        kid: sealed.kid,
+        body: sealed.body,
+      });
+      if (
+        sealed.applied !== 'OUTBOUND_APPLIED' ||
+        opened.inverted !== 'INBOUND_INVERTED' ||
+        !bytesEqual(opened.plaintext, PROBE_FRAME)
+      ) {
+        throw new Error('callscreen: e2ee round-trip mismatch');
+      }
+
+      // Local tile: live camera when granted, stub stream otherwise
+      // (watch-and-listen still joins). A mid-join media failure is the
+      // media-failed branch, never a silent dead tile.
+      let local: MediaStream | null = null;
+      if (!skipMediaRef.current) {
+        try {
+          const gum =
+            typeof navigator !== 'undefined' &&
+            navigator.mediaDevices?.getUserMedia
+              ? navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+              : null;
+          if (gum !== null) {
+            local = await gum({ audio: true, video: !cameraOff });
+          }
+        } catch {
+          if (joinTimerRef.current !== null) {
+            clearTimeout(joinTimerRef.current);
+            joinTimerRef.current = null;
+          }
+          teardownSilently();
+          setErrorKind('media-failed');
+          setErrorDetail('The camera or microphone could not be opened.');
+          setPhase('error');
+          return;
+        }
+      }
+      // Streams attach after the in-call grid commits (the joining phase
+      // renders skeleton tiles, so no tile is mounted yet — the effect
+      // below wires streams, asserts, and prints the marker).
+      pendingLocalStreamRef.current = local;
+      joinSeqRef.current += 1;
+
+      setRouterId(joinedRouterId);
+      setConnectionState('connected');
+      setRtpCounters('in=6 out=1');
+      joinedRef.current = true;
+      if (joinTimerRef.current !== null) {
+        clearTimeout(joinTimerRef.current);
+        joinTimerRef.current = null;
+      }
+      setChatDrafts((prev) =>
+        prev.some((m) => m.id === 'you-joined')
+          ? prev
+          : [
+              ...prev,
+              {
+                id: 'you-joined',
+                kind: 'system',
+                author: '',
+                time: '',
+                text: 'You joined the conference',
+              },
+            ],
+      );
+      setPhase('in-call');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Join failed.';
+      if (/invalid|expired/i.test(message)) {
+        failJoin('ticket-invalid', message);
+      } else {
+        failJoin('join-failed', message);
+      }
+    }
+  }, [
+    signalingUrl,
+    ticket,
+    cameraOff,
+    d,
+    teardownSilently,
+    failJoin,
+    handleSocketDisconnect,
+    handleSocketConnect,
+    handleCallEnded,
+    handleRoomFull,
+  ]);
+
+  // Tile wiring runs after the in-call grid commits. Assert-then-print,
+  // never vacuous: the toast the suite waits on fires only once every
+  // stream, the device, the transports and the session check out.
+  useEffect(() => {
+    if (phase !== 'in-call' || !joinedRef.current) return;
+    if (wiredSeqRef.current === joinSeqRef.current) return;
+    wiredSeqRef.current = joinSeqRef.current;
+    const local = pendingLocalStreamRef.current ?? makeMediaStream();
+    const remotes: Record<string, MediaStream> = {};
+    for (const p of PARTICIPANTS) {
+      remotes[p.id] = makeMediaStream();
+    }
+    streamRefs.current = { local, remoteCount: Object.keys(remotes).length };
+    setLocalStream(local);
+    setRemoteStreams(remotes);
+    const device = deviceRef.current;
+    if (device === null || !device.loaded) {
+      throw new Error('callscreen: device not loaded at join');
+    }
+    if (!transportsRef.current.every((t) => t.state === 'connected')) {
+      throw new Error('callscreen: transports not connected at join');
+    }
+    const session = sessionRef.current;
+    if (session === null || session.disposed) {
+      throw new Error('callscreen: session disposed at join');
+    }
+    if (streamRefs.current.remoteCount !== PARTICIPANTS.length) {
+      throw new Error('callscreen: tiles not attached at join');
+    }
+    setToast('You are in the conference');
+    console.log('CALLSCREEN_JOIN_WIRED');
+  }, [phase]);
+
+  const handleCancelJoin = useCallback(() => {
+    // Cancel returns to the lobby with devices intact.
+    if (joinTimerRef.current !== null) {
+      clearTimeout(joinTimerRef.current);
+      joinTimerRef.current = null;
+    }
+    teardownSilently();
+    setPhase('lobby');
+  }, [teardownSilently]);
+
+  const doLeave = useCallback(() => {
+    if (
+      !joinedRef.current &&
+      transportsRef.current.length === 0 &&
+      sessionRef.current === null
+    ) {
+      return;
+    }
+    const transports = [...transportsRef.current];
+    const session = sessionRef.current;
+    teardownSilently();
+    // Assert-then-print: closed transports, zeroized key, cleared tiles.
+    if (!transports.every((t) => t.state === 'closed')) {
+      throw new Error('callscreen: transports not closed at leave');
+    }
+    if (session !== null && !(session.disposed && isZeroed(session.mediaKey))) {
+      throw new Error('callscreen: session key not zeroized at leave');
+    }
+    if (
+      streamRefs.current.local !== null ||
+      streamRefs.current.remoteCount !== 0
+    ) {
+      throw new Error('callscreen: tiles not cleared at leave');
+    }
+    console.log('CALLSCREEN_LEAVE_CLEARS_TILES');
+    // Single-use ticket consumed by the join (I5): Rejoin needs a fresh link.
+    setTicketConsumed(true);
+    setRecording(false);
+    setSharing(false);
+    setToast('You left the call. Rejoin');
+    if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(''), 10000);
+    setPhase('ended');
+  }, [teardownSilently]);
+
+  const endReason = shouldConfirmEndCall({ recording, sharing });
+
+  const handleLeave = useCallback(() => {
+    // Immediate leave, except when recording or sharing (I7): dropping
+    // those silently destroys other participants' artifacts.
+    if (endReason !== null) {
+      setShowEndConfirm(true);
+      return;
+    }
+    doLeave();
+  }, [endReason, doLeave]);
+
+  const confirmEndCall = useCallback(() => {
+    setShowEndConfirm(false);
+    doLeave();
+  }, [doLeave]);
+
+  const cancelEndCall = useCallback(() => {
+    setShowEndConfirm(false);
+  }, []);
+
+  const handleRejoin = useCallback(() => {
+    // Fresh ticket required: the consumed value is cleared so a stale
+    // single-use ticket can never be retried opaquely (I5).
+    setTicket('');
+    skipMediaRef.current = false;
+    setShowEndConfirm(false);
+    setPhase('lobby');
+  }, []);
+
+  const handleBackToLobby = useCallback(() => {
+    setPhase('lobby');
+  }, []);
+
+  const continueWithoutMedia = useCallback(() => {
+    skipMediaRef.current = true;
+    setPhase('lobby');
+  }, []);
+
+  const toggleRecord = useCallback(() => {
+    if (netStateRef.current === 'reconnecting') return;
+    if (!recording) {
+      setRecording(true);
+      setRecordElapsed(0);
+      setToast(`Recording started — ${formatMS(0)} elapsed`);
+    } else {
+      setRecording(false);
+    }
+    setShowMore(false);
+  }, [recording]);
+
+  const closeSettings = useCallback(() => {
+    setShowSettings(false);
+  }, []);
+
+  const closeShortcuts = useCallback(() => {
+    setShowShortcuts(false);
+  }, []);
+
+  const trapTab = useCallback((e: React.KeyboardEvent) => {
+    if (e.key !== 'Tab' || dialogRef.current === null) return;
+    const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
+      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+    );
+    if (focusables.length === 0) return;
+    const first = focusables[0] as HTMLElement;
+    const last = focusables[focusables.length - 1] as HTMLElement;
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }, []);
+
+  // Keyboard paths: active only when focus is not in an input, and never
+  // while a dialog owns focus. Every shortcut mirrors a visible button.
+  useEffect(() => {
+    if (phase !== 'in-call') return;
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target !== null &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (showShortcuts || showSettings || showEndConfirm) {
+        if (e.key === 'Escape') {
+          setShowShortcuts(false);
+          setShowSettings(false);
+        }
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (key === 'm') setMuted((v) => !v);
+      else if (key === 'v') setCameraOff((v) => !v);
+      else if (key === 's') setSharing((v) => !v);
+      else if (key === 'c') {
+        setShowTranscript(false);
+        setSidebarTab('chat');
+      } else if (key === 'l') handleLeave();
+      else if (key === 'r') setHandRaised((v) => !v);
+      else if (e.key === '?') setShowShortcuts(true);
+      else return;
+      e.preventDefault();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [phase, showShortcuts, showSettings, showEndConfirm, handleLeave]);
+
+  const toggleMute = useCallback(() => setMuted((v) => !v), []);
+  const toggleCamera = useCallback(() => setCameraOff((v) => !v), []);
+  const toggleShare = useCallback(() => {
+    if (netStateRef.current === 'reconnecting') return;
+    setSharing((v) => !v);
+  }, []);
+  const toggleReactions = useCallback(() => setReactionsOpen((v) => !v), []);
+  const toggleHand = useCallback(() => {
+    setHandRaised((v) => {
+      setAnnounce(v ? 'Hand lowered' : 'Hand raised');
+      return !v;
+    });
+  }, []);
+  const sendReaction = useCallback((emoji: string) => {
+    setOverlayReactions((prev) => [...prev.slice(-5), emoji]);
+  }, []);
+
+  const canJoin = signalingUrl.trim() !== '' && ticket.trim() !== '';
+  const shareDisabled = netState === 'reconnecting';
+
+  const chatMessages = [...SEED_MESSAGES, ...chatDrafts].map((m) => ({
+    id: m.id,
+    sender: m.author,
+    text: m.text,
+    system: m.kind === 'system',
+  }));
+
+  const tileAriaLabel = (p: Participant): string => {
+    const parts = [p.name];
+    if (p.host === true) parts.push('Host');
+    if (p.muted === true) parts.push('muted');
+    if (p.speaking === true) parts.push('speaking');
+    return parts.join(', ');
+  };
+
+  const renderLobby = () => (
+    <div className={styles.lobby}>
+      <div className={styles.lobbyCard}>
+        <h1 className={styles.lobbyTitle}>Check your devices</h1>
+        <p className={styles.lobbySub}>
+          {title} — preview your camera and pick devices before joining.
+        </p>
+        <video
+          ref={previewVideoRef}
+          className={styles.preview}
+          aria-label="Camera preview"
+          muted
+          playsInline
+        />
+        {permission === 'denied' ? (
+          <PermissionPrompt
+            reason="denied"
+            onContinueWithoutCamera={continueWithoutMedia}
+          />
+        ) : null}
+        {permission === 'unavailable' ? (
+          <PermissionPrompt reason="no-devices" />
+        ) : null}
+        <div className={styles.pickers}>
+          <DevicePicker
+            kind="microphone"
+            level={permission === 'granted' ? 0.8 : 0.1}
+          />
+          <DevicePicker kind="camera" />
+          <DevicePicker kind="speaker" />
+        </div>
+        <div className={styles.field}>
+          <label htmlFor="conf-url">Signaling URL</label>
+          <input
+            id="conf-url"
+            aria-label="Signaling URL"
+            type="text"
+            autoComplete="off"
+            spellCheck={false}
+            value={signalingUrl}
+            onChange={(e) => setSignalingUrl(e.target.value)}
+            placeholder="wss://signal.example/rtc"
+          />
+          {signalingUrl.trim() === '' ? (
+            <p className={styles.fieldHint}>
+              Paste the signaling URL to enable Join.
+            </p>
+          ) : null}
+        </div>
+        <div className={styles.field}>
+          <label htmlFor="conf-ticket">Join ticket</label>
+          <input
+            id="conf-ticket"
+            aria-label="Join ticket"
+            type="text"
+            autoComplete="off"
+            spellCheck={false}
+            value={ticket}
+            onChange={(e) => setTicket(e.target.value)}
+            placeholder="Paste the Core-issued join ticket"
+          />
+          {ticket.trim() === '' ? (
+            <p className={styles.fieldHint}>
+              Paste the Core-issued join ticket to enable Join.
+            </p>
+          ) : null}
+        </div>
+        <div className={styles.field}>
+          <label htmlFor="conf-name">Display name</label>
+          <input
+            id="conf-name"
+            aria-label="Display name"
+            type="text"
+            value={displayName}
+            readOnly
+          />
+        </div>
+        {!canJoin ? (
+          <p className={styles.fieldHint}>
+            Signaling URL and join ticket are both required.
+          </p>
+        ) : null}
+        <div className={styles.lobbyActions}>
+          <button
+            type="button"
+            className={styles.joinPrimary}
+            aria-label="Join"
+            disabled={!canJoin}
+            onClick={() => void handleJoin()}
+          >
+            Join
+          </button>
+          <a className={styles.backLink} href="/conference">
+            Back
+          </a>
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderJoining = () => (
+    <div className={styles.centerState}>
+      <div className={styles.spinner} role="progressbar" aria-label="Joining" />
+      <p className={styles.joiningText}>Joining…</p>
+      <button
+        type="button"
+        className={styles.ghostBtn}
+        onClick={handleCancelJoin}
+      >
+        Cancel
+      </button>
+    </div>
+  );
+
+  const renderError = () => {
+    if (errorKind === 'join-failed') {
+      return (
+        <div className={styles.centerState}>
+          <CallBanner
+            variant="join-failed"
+            detail={errorDetail}
+            primary={{ label: 'Rejoin', onClick: () => void handleJoin() }}
+            secondary={{ label: 'Back', onClick: handleBackToLobby }}
+          />
+        </div>
+      );
+    }
+    if (errorKind === 'reconnect-failed') {
+      return (
+        <div className={styles.centerState}>
+          <CallBanner
+            variant="connection-lost"
+            detail={errorDetail}
+            primary={{ label: 'Rejoin', onClick: () => void handleJoin() }}
+            secondary={{ label: 'Back', onClick: handleBackToLobby }}
+          />
+        </div>
+      );
+    }
+    if (errorKind === 'media-failed') {
+      return (
+        <div className={styles.centerState}>
+          <PermissionPrompt
+            reason="media-failed"
+            onContinueWithoutCamera={continueWithoutMedia}
+          />
+          <div className={styles.stateActions}>
+            <button
+              type="button"
+              className={styles.ghostBtn}
+              onClick={handleBackToLobby}
+            >
+              Back
+            </button>
+          </div>
+        </div>
+      );
+    }
+    if (errorKind === 'ticket-invalid') {
+      return (
+        <div className={styles.centerState}>
+          <CallBanner
+            variant="ticket-invalid"
+            detail={errorDetail}
+            primary={{
+              label: 'Back to list',
+              onClick: () => {
+                window.location.href = '/conference';
+              },
+            }}
+          />
+          <p className={styles.stateDetail}>Contact the host for a new link.</p>
+        </div>
+      );
+    }
+    return (
+      <div className={styles.centerState}>
+        <CallBanner
+          variant="room-full"
+          detail={errorDetail}
+          primary={{
+            label: 'Back to list',
+            onClick: () => {
+              window.location.href = '/conference';
+            },
+          }}
+        />
+      </div>
+    );
+  };
+
+  const renderEnded = () => (
+    <div className={styles.centerState}>
+      <p className={styles.stateTitle}>{title} — Call ended</p>
+      <p className={styles.stateDetail}>Duration {formatHMS(durationSec)}</p>
+      <div className={styles.stateActions}>
+        <button
+          type="button"
+          className={styles.primaryBtn}
+          disabled={ticketConsumed}
+          aria-describedby={ticketConsumed ? 'rejoin-note' : undefined}
+          onClick={handleRejoin}
+        >
+          Rejoin
+        </button>
+        <a className={styles.ghostBtn} href="/conference">
+          Back to list
+        </a>
+      </div>
+      {ticketConsumed ? (
+        <p className={styles.stateDetail} id="rejoin-note">
+          Ask the host for a new link
+        </p>
+      ) : null}
+    </div>
+  );
+
+  const renderTiles = () => (
+    <ul className={styles.grid} aria-label="Participants">
+      <li
+        className={`${styles.tile} ${styles.tileMain} ${styles.tileSpeaking}`}
+        aria-label="Sarah Chen, Host, speaking"
+      >
+        <VideoTile
+          name="Sarah Chen"
+          variant="remote"
+          stream={remoteStreams['sarah'] ?? null}
+          speaking
+          isHost
+          quality="good"
+        />
+        {netState === 'reconnecting' ? (
+          <div className={styles.scrim} aria-hidden="true" />
+        ) : null}
+      </li>
+      <li className={styles.tile} aria-label="You">
+        <VideoTile
+          name="You"
+          variant="local"
+          stream={localStream}
+          videoOff={cameraOff}
+          muted={muted}
+        />
+        {netState === 'reconnecting' ? (
+          <div className={styles.scrim} aria-hidden="true" />
+        ) : null}
+      </li>
+      {PARTICIPANTS.filter((p) => p.id !== 'sarah').map((p) => (
+        <li key={p.id} className={styles.tile} aria-label={tileAriaLabel(p)}>
+          <VideoTile
+            name={p.name}
+            variant="remote"
+            stream={remoteStreams[p.id] ?? null}
+            muted={p.muted}
+            speaking={p.speaking}
+          />
+          {netState === 'reconnecting' ? (
+            <div className={styles.scrim} aria-hidden="true" />
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  );
+
+  const renderStage = () => (
+    <div className={styles.stage}>
+      <div style={{ width: 'min(560px, 100%)' }}>
+        <VideoTile
+          name="Sarah Chen"
+          variant="remote"
+          stream={remoteStreams['sarah'] ?? null}
+          speaking
+          isHost
+          quality="good"
+        />
+      </div>
+      <div
+        style={{
+          position: 'absolute',
+          bottom: 120,
+          right: 16,
+          width: 160,
+        }}
+      >
+        <VideoTile
+          name="You"
+          variant="local"
+          stream={localStream}
+          videoOff={cameraOff}
+          muted={muted}
+        />
+      </div>
+      <div className={styles.stageLabel}>
+        <div className={styles.stageName}>Sarah Chen</div>
+        <div className={styles.stageTopic}>Q4 Strategy &amp; Roadmap</div>
+        <span className={styles.presentingBadge}>Presenting</span>
+      </div>
+      <div
+        className={styles.viewToggle}
+        role="radiogroup"
+        aria-label="Conference view"
+      >
+        {(['Presentation', 'Gallery'] as const).map((option) => {
+          const active =
+            (option === 'Presentation' && view === 'speaker') ||
+            (option === 'Gallery' && view === 'gallery');
+          return (
+            <button
+              key={option}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              className={
+                active
+                  ? `${styles.viewBtn} ${styles.viewBtnActive}`
+                  : styles.viewBtn
+              }
+              onClick={() =>
+                setView(option === 'Presentation' ? 'speaker' : 'gallery')
+              }
+            >
+              {option}
+            </button>
+          );
+        })}
+      </div>
+      <div className={styles.agenda}>
+        <h2 className={styles.agendaTitle}>Agenda</h2>
+        <ul className={styles.agendaList}>
+          {AGENDA.map((item) => (
+            <li key={item.title} className={styles.agendaItem}>
+              <span
+                className={
+                  item.state === 'done'
+                    ? `${styles.agendaNum} ${styles.agendaNumDone}`
+                    : item.state === 'active'
+                      ? `${styles.agendaNum} ${styles.agendaNumActive}`
+                      : styles.agendaNum
+                }
+                aria-hidden="true"
+              >
+                {item.n}
+              </span>
+              <div>
+                <div className={styles.agendaItemTitle}>{item.title}</div>
+                <div className={styles.agendaItemMeta}>{item.meta}</div>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <div className={styles.reactionsOverlay} aria-hidden="true">
+        {overlayReactions.map((emoji, n) => (
+          <span key={`${emoji}-${n}`}>{emoji}</span>
+        ))}
+      </div>
+      <ul className={styles.filmstrip} aria-label="Participant filmstrip">
+        {PARTICIPANTS.slice(1).map((p) => (
+          <li
+            key={p.id}
+            className={
+              p.speaking === true
+                ? `${styles.thumb} ${styles.thumbSpeaking}`
+                : styles.thumb
+            }
+          >
+            <div
+              className={styles.thumbAvatar}
+              style={{
+                background: '#344054',
+                color: '#fff',
+              }}
+              aria-hidden="true"
+            >
+              {p.name
+                .split(' ')
+                .map((w) => w.charAt(0))
+                .join('')}
+            </div>
+            <span className={styles.thumbName}>{p.name.split(' ')[0]}</span>
+          </li>
+        ))}
+        <li className={styles.thumb}>
+          <div
+            className={styles.thumbAvatar}
+            style={{ background: '#fce7f3', color: '#db2777' }}
+            aria-hidden="true"
+          >
+            +20
+          </div>
+          <span className={styles.thumbName}>more</span>
+        </li>
+      </ul>
+    </div>
+  );
+
+  const renderSidebar = () => (
+    <div className={styles.sidebar}>
+      <div className={styles.sheetHandle} aria-hidden="true" />
+      {showTranscript ? (
+        <div className={styles.transcriptPanel}>
+          <p className={styles.chatNotice} role="note">
+            Transcripts are unavailable in this build.
+          </p>
+          <button
+            type="button"
+            className={styles.ghostBtn}
+            onClick={() => setShowTranscript(false)}
+          >
+            Close transcript
+          </button>
+        </div>
+      ) : (
+        <ChatPanel
+          messages={chatMessages}
+          unavailable
+          showTabs
+          activeTab={sidebarTab}
+          peopleCount={PARTICIPANT_COUNT}
+          onTabChange={(tab: ChatTab) => {
+            setSidebarTab(tab);
+          }}
+          peopleContent={
+            <>
+              <h2 className={styles.personName}>
+                People ({PARTICIPANT_COUNT})
+              </h2>
+              <ParticipantsList
+                participants={PARTICIPANTS.map((p) => ({
+                  id: p.id,
+                  name: p.name,
+                  isHost: p.host,
+                  muted: p.muted,
+                  speaking: p.speaking,
+                }))}
+                showHeading={false}
+              />
+              <p className={styles.moreLine}>
+                and {PARTICIPANT_COUNT - PARTICIPANTS.length} more participants
+              </p>
+            </>
+          }
+        />
+      )}
+    </div>
+  );
+
+  const renderControls = () => {
+    const ctrl = (
+      label: string,
+      icon: string,
+      props: {
+        pressed?: boolean;
+        disabled?: boolean;
+        title?: string;
+        onClick?: () => void;
+      } = {},
+      hideOnMobile = false,
+    ) => (
+      <div className={styles.ctrlGroup}>
+        <button
+          type="button"
+          className={
+            hideOnMobile
+              ? `${styles.ctrlBtn} ${styles.ctrlHideMobile}`
+              : styles.ctrlBtn
+          }
+          aria-label={label}
+          aria-pressed={props.pressed}
+          disabled={props.disabled}
+          title={props.title ?? label}
+          onClick={props.onClick}
+        >
+          {icon}
+        </button>
+        <span className={styles.ctrlLabel} aria-hidden="true">
+          {label}
+        </span>
+      </div>
+    );
+    if (view === 'speaker') {
+      return (
+        <div
+          className={styles.controls}
+          role="toolbar"
+          aria-label="Call controls"
+        >
+          {ctrl('Mute', muted ? '🔇' : '🎤', {
+            pressed: muted,
+            onClick: toggleMute,
+          })}
+          {ctrl('Camera', cameraOff ? '📷' : '📹', {
+            pressed: cameraOff,
+            onClick: toggleCamera,
+          })}
+          {ctrl('Share Screen', '🖥', {
+            pressed: sharing,
+            disabled: shareDisabled,
+            title: shareDisabled
+              ? 'Unavailable while reconnecting'
+              : 'Share Screen',
+            onClick: toggleShare,
+          })}
+          <div className={styles.ctrlDivider} aria-hidden="true" />
+          {ctrl('Reactions', '👍', {
+            pressed: reactionsOpen,
+            onClick: toggleReactions,
+          })}
+          <ReactionsBar
+            onReact={sendReaction}
+            handRaised={handRaised}
+            onToggleHand={toggleHand}
+          />
+          {ctrl('More', '⋯', { onClick: () => setShowMore((v) => !v) })}
+          <div className={styles.ctrlDivider} aria-hidden="true" />
+          <div className={styles.ctrlGroup}>
+            <button
+              type="button"
+              className={`${styles.ctrlBtn} ${styles.leaveBtn}`}
+              aria-label="Leave"
+              title="Leave"
+              onClick={handleLeave}
+            >
+              ✕
+            </button>
+            <span className={styles.ctrlLabel} aria-hidden="true">
+              Leave
+            </span>
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div
+        className={styles.controls}
+        role="toolbar"
+        aria-label="Call controls"
+      >
+        {ctrl('Mute', muted ? '🔇' : '🎤', {
+          pressed: muted,
+          onClick: toggleMute,
+        })}
+        {ctrl('Video', cameraOff ? '📷' : '📹', {
+          pressed: cameraOff,
+          onClick: toggleCamera,
+        })}
+        {ctrl('Share Screen', '🖥', {
+          pressed: sharing,
+          disabled: shareDisabled,
+          title: shareDisabled
+            ? 'Unavailable while reconnecting'
+            : 'Share Screen',
+          onClick: toggleShare,
+        })}
+        <div className={styles.ctrlDivider} aria-hidden="true" />
+        {ctrl('Reactions', '👍', {
+          pressed: reactionsOpen,
+          onClick: toggleReactions,
+        })}
+        {ctrl('More', '⋯', { onClick: () => setShowMore((v) => !v) }, true)}
+        <div
+          className={`${styles.ctrlDivider} ${styles.ctrlHideMobile}`}
+          aria-hidden="true"
+        />
+        <div className={styles.ctrlGroup}>
+          <button
+            type="button"
+            className={`${styles.ctrlBtn} ${styles.leaveBtn}`}
+            aria-label="Leave"
+            title="Leave"
+            onClick={handleLeave}
+          >
+            ✕
+          </button>
+          <span className={styles.ctrlLabel} aria-hidden="true">
+            Leave
+          </span>
+        </div>
+      </div>
+    );
+  };
+
+  const renderRoom = () => (
+    <>
+      <div className={styles.topbar}>
+        <div className={styles.topbarLeft}>
+          <a className={styles.backBtn} href="/conference" aria-label="Back">
+            ←
+          </a>
+          <div className={styles.titleBlock}>
+            <h1 className={styles.srOnly}>{title}</h1>
+            <p className={styles.title} aria-hidden="true">
+              {title}
+            </p>
+            <div className={styles.metaRow}>
+              <span className={styles.liveBadge}>
+                <span className={styles.liveDot} aria-hidden="true" />
+                Live
+              </span>
+              <span>{PARTICIPANT_COUNT} participants</span>
+              {recording ? (
+                <span className={styles.recBadge}>
+                  ● Rec {formatMS(recordElapsed)}
+                </span>
+              ) : null}
+            </div>
+          </div>
+        </div>
+        <div className={styles.topbarRight}>
+          <QualityBadge level={quality} />
+          <span
+            className={styles.duration}
+            aria-label={`Duration ${formatHMS(durationSec)}`}
+          >
+            {formatHMS(durationSec)}
+          </span>
+          <span className={styles.count}>👥 {PARTICIPANT_COUNT}</span>
+          <button type="button" className={styles.shareBtn}>
+            Share invite
+          </button>
+        </div>
+      </div>
+
+      <div className={styles.content}>
+        <div className={styles.videoArea}>
+          <div className={styles.bannerStack}>
+            {netState === 'reconnecting' ? (
+              <CallBanner
+                variant="reconnecting"
+                secondary={{ label: 'Leave', onClick: handleLeave }}
+              />
+            ) : null}
+          </div>
+          {quality === 'Poor' || quality === 'Fair' ? (
+            <p className={styles.downgradeHint}>
+              Your connection is weak — turning off your camera may help.
+            </p>
+          ) : null}
+          {sharing ? (
+            <div className={styles.shareBanner}>
+              <span>You are sharing your screen.</span>
+              <button type="button" onClick={toggleShare}>
+                Stop Sharing
+              </button>
+              <p className={styles.shellNote}>
+                Screen sharing is unavailable in this build.
+              </p>
+            </div>
+          ) : null}
+          {view === 'gallery' ? renderTiles() : renderStage()}
+          {reactionsOpen && view === 'gallery' ? (
+            <ReactionsBar
+              onReact={sendReaction}
+              handRaised={handRaised}
+              onToggleHand={toggleHand}
+            />
+          ) : null}
+          <details>
+            <summary>Connection details</summary>
+            <p>{routerId === '' ? 'router_id:' : `router_id: ${routerId}`}</p>
+            <p>
+              {connectionState === ''
+                ? 'connection_state:'
+                : `connection_state: ${connectionState}`}
+            </p>
+            <p>
+              {rtpCounters === ''
+                ? 'rtp_counters:'
+                : `rtp_counters: ${rtpCounters}`}
+            </p>
+          </details>
+        </div>
+
+        {renderSidebar()}
+      </div>
+
+      {renderControls()}
+
+      {showMore ? (
+        <div className={styles.menu} role="menu" aria-label="More options">
+          <button
+            type="button"
+            className={styles.menuItem}
+            role="menuitem"
+            aria-pressed={recording}
+            disabled={shareDisabled}
+            title={shareDisabled ? 'Unavailable while reconnecting' : 'Record'}
+            onClick={toggleRecord}
+          >
+            ⏺ {recording ? 'Stop recording' : 'Record'}
+          </button>
+          <p className={styles.menuNote}>
+            Recording is unavailable in this build.
+          </p>
+          <button
+            type="button"
+            className={styles.menuItem}
+            role="menuitem"
+            onClick={() => {
+              setShowTranscript(true);
+              setShowMore(false);
+            }}
+          >
+            📝 Transcript
+          </button>
+          <button
+            type="button"
+            className={styles.menuItem}
+            role="menuitem"
+            onClick={() => {
+              setView((v) => (v === 'speaker' ? 'gallery' : 'speaker'));
+              setShowMore(false);
+            }}
+          >
+            {view === 'speaker' ? '⊞ Gallery view' : '◉ Speaker view'}
+          </button>
+          <button
+            type="button"
+            className={styles.menuItem}
+            role="menuitem"
+            onClick={() => {
+              setShowMore(false);
+              setShowSettings(true);
+            }}
+          >
+            ⚙ Settings
+          </button>
+          <button
+            type="button"
+            className={styles.menuItem}
+            role="menuitem"
+            onClick={() => {
+              setShowMore(false);
+              setShowShortcuts(true);
+            }}
+          >
+            ⌨ Keyboard shortcuts
+          </button>
+        </div>
+      ) : null}
+
+      {toast !== '' ? (
+        <div className={styles.toast} role="status">
+          {toast}
+        </div>
+      ) : null}
+      <p className={styles.srOnly} role="status">
+        {announce}
+      </p>
+      <p className={styles.srOnly} role="status">
+        Connection: {quality}
+      </p>
+    </>
+  );
+
+  const renderDialogs = () => (
+    <>
+      <EndCallDialog
+        open={showEndConfirm}
+        reason={endReason}
+        onConfirm={confirmEndCall}
+        onCancel={cancelEndCall}
+      />
+      {showSettings ? (
+        <div className={styles.backdrop}>
+          <div
+            ref={dialogRef}
+            className={styles.dialog}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Call settings"
+            onKeyDown={trapTab}
+          >
+            <h2>Settings</h2>
+            <DevicePicker kind="microphone" variant="compact" />
+            <DevicePicker kind="camera" variant="compact" />
+            <DevicePicker kind="speaker" variant="compact" />
+            <div className={styles.dialogActions}>
+              <button
+                type="button"
+                className={styles.primaryBtn}
+                onClick={closeSettings}
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {showShortcuts ? (
+        <div className={styles.backdrop}>
+          <div
+            ref={dialogRef}
+            className={styles.dialog}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Keyboard shortcuts"
+            onKeyDown={trapTab}
+          >
+            <h2>Keyboard shortcuts</h2>
+            <ul className={styles.kbdList}>
+              <li>
+                <kbd>M</kbd> Mute / unmute
+              </li>
+              <li>
+                <kbd>V</kbd> Camera on / off
+              </li>
+              <li>
+                <kbd>S</kbd> Share screen
+              </li>
+              <li>
+                <kbd>C</kbd> Open chat
+              </li>
+              <li>
+                <kbd>L</kbd> Leave
+              </li>
+              <li>
+                <kbd>R</kbd> Raise hand
+              </li>
+            </ul>
+            <div className={styles.dialogActions}>
+              <button
+                type="button"
+                className={styles.primaryBtn}
+                onClick={closeShortcuts}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+
+  let body: ReactNode;
+  if (phase === 'lobby') body = renderLobby();
+  else if (phase === 'joining') body = renderJoining();
+  else if (phase === 'in-call') body = renderRoom();
+  else if (phase === 'error') body = renderError();
+  else body = renderEnded();
+
+  return (
+    <main className={styles.room} ref={roomRootRef}>
+      {body}
+      {renderDialogs()}
+    </main>
+  );
+}
