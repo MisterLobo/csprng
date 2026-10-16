@@ -405,7 +405,7 @@ export default function LoopDebugPage({ deps }: { deps?: LoopDebugDeps }) {
   }, [runJoin]);
 
   const devIssuerUrl = (
-    process.env.NEXT_PUBLIC_DEV_ISSUER_URL ?? 'http://localhost:33002'
+    process.env.NEXT_PUBLIC_DEV_ISSUER_URL ?? 'http://localhost:33001'
   ).trim();
   const handleMintAndJoin = useCallback(async () => {
     if (joining || joined) return;

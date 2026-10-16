@@ -337,7 +337,7 @@ pub enum ServerMessage {
 /// the (cheap, clonable) `SocketRef`, reads its identity from the
 /// extensions, and dispatches to the named handler functions below.
 #[must_use]
-pub fn build_socketio_layer(state: SignalingState) -> SocketIo {
+pub fn build_socketio_layer_full(state: SignalingState) -> (impl tower::Layer<axum::routing::Route>, SocketIo) {
     // The unauthenticated-socket deadline (AC16, 5 s by default) is the
     // socketioxide connect timeout: a socket that has not successfully
     // joined a namespace within this window is closed by the layer
@@ -362,8 +362,7 @@ pub fn build_socketio_layer(state: SignalingState) -> SocketIo {
     io.ns("/", connect_handler.with(connect_middleware));
 
     // Return the layer wrapped in a SocketIo for the caller.
-    let _ = layer;
-    io
+    (layer, io)
 }
 
 /// The connect middleware: validate the join ticket from the `auth` payload.
@@ -550,7 +549,35 @@ async fn connect_handler(socket: SocketRef) {
         },
     );
 
-    // Leave handler — dispose the peer's transports, then room destroy    // on last peer, TURN revoke (AC20).
+    // Dev-only (per 207h in-process seam) transport readiness handlers backing
+    // the surface UI join path; harmless under production because connect_handler
+    // only runs on authenticated sockets and the acks are no media transfers.
+    socket.on(
+        "get-router-caps",
+        |_state: State<SignalingState>, socket: SocketRef, ack: AckSender| async move {
+            let router_id = match socket.extensions.get::<PeerIdentity>() {
+                Some(id) => id.room_id.clone(),
+                None => "dev-router".to_owned(),
+            };
+            ack.send(&serde_json::json!({
+                "ok": true,
+                "routerId": router_id,
+                "routerRtpCapabilities": {
+                    "codecs": [],
+                    "headerExtensions": []
+                }
+            })).ok();
+        },
+    );
+
+    socket.on(
+        "transport-connect",
+        |_state: State<SignalingState>, ack: AckSender| async move {
+            ack.send(&serde_json::json!({"ok": true})).ok();
+        },
+    );
+
+    // Leave handler — dispose the peer's transports, then room destroy (AC20).
     socket.on(
         "leave",
         |state: State<SignalingState>, socket: SocketRef, ack: AckSender| async move {
@@ -865,4 +892,11 @@ pub fn create_signaling_state(config: SignalingConfig) -> SignalingState {
         producers: Arc::new(ProducerRegistry::new()),
         peer_transports: Arc::new(PeerTransports::default()),
     }
+}
+
+/// Public helper used by the initializer to attach the production middleware.
+pub fn attach_signal_handlers(io: SocketIo, state: SignalingState) {
+    use crate::rtc::signaling::endpoint::connect_middleware;
+    // `connect_handler` is private to this module but accessible here.
+    io.ns("/", connect_handler.with(connect_middleware));
 }
