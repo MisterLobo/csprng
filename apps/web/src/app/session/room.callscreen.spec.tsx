@@ -220,6 +220,17 @@ afterEach(() => {
   logSpy = null;
 });
 
+/**
+ * Mirror the marker to the real process stdout. Jest buffers/swallows
+ * console output on multi-suite runs, so the AC11 bar (which greps stdout)
+ * needs a channel that bypasses jest's console sandbox. The in-test
+ * `seenLogs` assertion above stays the fail-closed proof; this emit runs
+ * only AFTER it passes (assert-then-print).
+ */
+function emitMarker(marker: string): void {
+  process.stdout.write(`${marker}\n`);
+}
+
 function localTile(): HTMLVideoElement & { srcObject: unknown } {
   return screen.getByLabelText('Local video') as HTMLVideoElement & {
     srcObject: unknown;
@@ -300,6 +311,7 @@ describe('callscreen session room (TKT-207h Slice B)', () => {
     expect(connects).toHaveLength(2);
 
     expect(seenLogs).toContainEqual(['CALLSCREEN_JOIN_WIRED']);
+    emitMarker('CALLSCREEN_JOIN_WIRED');
   });
 
   it('leave closes transports, zeroizes the key, clears tiles, prints CALLSCREEN_LEAVE_CLEARS_TILES', async () => {
@@ -332,6 +344,7 @@ describe('callscreen session room (TKT-207h Slice B)', () => {
     expect(screen.getByText('Ask the host for a new link')).toBeTruthy();
 
     expect(seenLogs).toContainEqual(['CALLSCREEN_LEAVE_CLEARS_TILES']);
+    emitMarker('CALLSCREEN_LEAVE_CLEARS_TILES');
   });
 
   it('transport drop shows Reconnecting and degrades to Rejoin', async () => {
