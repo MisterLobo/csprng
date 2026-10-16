@@ -12,7 +12,7 @@ const parserWasmPkg = './public/pkg/parser.js';
 // with `wasm-pack build apps/parser --target web --no-default-features
 // --features crypto` into a scratch `pkg/`, then move it to `pkg-crypto/`
 // — wasm-pack 0.14 `--out-dir` is broken on stable).
-const cryptoWasmPkg = 'public/pkg/csprng_crypto.js';
+const cryptoWasmPkg = './public/pkg/csprng_crypto.js';
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
@@ -38,4 +38,25 @@ const nextConfig = {
   },
 };
 
-module.exports = nextConfig;
+// Dev convenience: proxy the socket.io signaling runtime under the app's own
+// origin so the browser never needs the signal runtime to emit CORS headers
+// (no CorsLayer exists in apps/signal per the TKT-207h CORS escalation).
+// This turns a cross-origin /socket.io request into a same-origin one.
+// In production, leave NEXT_PUBLIC_SIGNAL_URL set (e.g. https://signal.dev.csprng.example)
+// and rely on the ingress to provide CORS (or same-origin routing) there.
+const signalRuntime =
+  process.env.CSPRNG_SIGNAL_PROXY_TARGET || 'http://localhost:33001';
+const baseConfig = nextConfig;
+const withRewrites = {
+  ...baseConfig,
+  async rewrites() {
+    return [
+      {
+        source: '/socket.io/:path*',
+        destination: `${signalRuntime}/socket.io/:path*`,
+      },
+      { source: '/socket.io', destination: `${signalRuntime}/socket.io` },
+    ];
+  },
+};
+module.exports = withRewrites;
