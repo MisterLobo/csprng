@@ -41,21 +41,11 @@ import {
 } from '@/lib/rtc/e2ee';
 import { bytesEqual, isZeroed } from '@/lib/rtc/types';
 import { loadCryptoBackend, type CryptoBackend } from '@/lib/crk/wasm-crypto';
+import * as RtcConfig from '@/lib/rtc/config';
 
 /** Debug banner (exact string fixed by the ticket). */
 export const LOOP_DEBUG_BANNER =
   'LOOP DEBUG — not the call screen (TKT-207h owns the full surface)';
-
-/**
- * Sanctioned venue default for the signaling-URL input (TKT-207h Slice D,
- * CONFIG-ONLY dotenv default — the join ticket stays pasted-only and is
- * never read from the environment). Read lazily at first render so suites
- * can set the variable per test.
- */
-function signalUrlEnvDefault(): string {
-  const fromEnv = process.env.NEXT_PUBLIC_SIGNAL_URL;
-  return typeof fromEnv === 'string' ? fromEnv : '';
-}
 
 /** Injectable seams for venue-free suites (207e factories + page inputs). */
 export interface LoopDebugDeps {
@@ -218,10 +208,6 @@ function readVideoSrcObject(el: HTMLVideoElement | null): unknown {
 }
 
 export default function LoopDebugPage({ deps }: { deps?: LoopDebugDeps }) {
-  // Resolution order: pasted input wins; the state boots from the env
-  // default, so an untouched input carries it and empty + empty keeps the
-  // empty-error below.
-  const [signalingUrl, setSignalingUrl] = useState(signalUrlEnvDefault);
   const [ticket, setTicket] = useState('');
   const [routerId, setRouterId] = useState('');
   const [connectionState, setConnectionState] = useState('');
@@ -296,10 +282,16 @@ export default function LoopDebugPage({ deps }: { deps?: LoopDebugDeps }) {
   const handleJoin = useCallback(async () => {
     if (joining || joined) return;
     setError('');
-    const url = signalingUrl.trim();
+    const url = RtcConfig.SIGNAL_URL.trim();
     const joinTicket = ticket.trim();
-    if (url.length === 0 || joinTicket.length === 0) {
-      setError('Signaling URL and join ticket are both required.');
+    if (url.length === 0) {
+      setError(
+        'Signaling URL is not configured (NEXT_PUBLIC_SIGNAL_URL missing).',
+      );
+      return;
+    }
+    if (joinTicket.length === 0) {
+      setError('Join ticket is required.');
       return;
     }
     const d = deps ?? NO_DEPS;
@@ -397,7 +389,7 @@ export default function LoopDebugPage({ deps }: { deps?: LoopDebugDeps }) {
     } finally {
       setJoining(false);
     }
-  }, [signalingUrl, ticket, joining, joined, teardownSilently, deps]);
+  }, [ticket, joining, joined, teardownSilently, deps]);
 
   const handleLeave = useCallback(() => {
     if (
@@ -430,19 +422,6 @@ export default function LoopDebugPage({ deps }: { deps?: LoopDebugDeps }) {
     <main>
       <div data-testid="loop-debug-banner">{LOOP_DEBUG_BANNER}</div>
       <h1>Loop debug</h1>
-      <div>
-        <label htmlFor="loop-debug-url">Signaling URL</label>
-        <input
-          id="loop-debug-url"
-          aria-label="Signaling URL"
-          type="text"
-          autoComplete="off"
-          spellCheck={false}
-          value={signalingUrl}
-          onChange={(e) => setSignalingUrl(e.target.value)}
-          placeholder="wss://signal.example/rtc"
-        />
-      </div>
       <div>
         <label htmlFor="loop-debug-ticket">Join ticket</label>
         <input

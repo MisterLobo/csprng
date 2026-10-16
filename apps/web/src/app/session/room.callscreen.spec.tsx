@@ -21,6 +21,10 @@ import {
 } from '@testing-library/react';
 import type { types } from 'mediasoup-client';
 import { CallScreen, type CallScreenDeps } from './[roomId]/page';
+
+jest.mock('@/lib/rtc/config', () => ({
+  SIGNAL_URL: 'wss://signal.stub/rtc',
+}));
 import { isZeroed } from '@/lib/rtc/types';
 import type { DeviceLike } from '@/lib/rtc/device';
 import type { CryptoBackend } from '@/lib/crk/wasm-crypto';
@@ -244,9 +248,6 @@ function remoteTile(): HTMLVideoElement & { srcObject: unknown } {
 }
 
 async function driveJoin(): Promise<void> {
-  fireEvent.change(screen.getByLabelText('Signaling URL'), {
-    target: { value: STUB_URL },
-  });
   fireEvent.change(screen.getByLabelText('Join ticket'), {
     target: { value: STUB_TICKET },
   });
@@ -267,7 +268,6 @@ describe('callscreen session room (TKT-207h Slice B)', () => {
     expect(screen.getByLabelText('Camera')).toBeTruthy();
     // Speaker row is omitted (not disabled) where setSinkId is absent.
     expect(screen.queryByLabelText('Speaker')).toBeNull();
-    expect(screen.getByLabelText('Signaling URL')).toBeTruthy();
     expect(screen.getByLabelText('Join ticket')).toBeTruthy();
     expect(screen.getByLabelText('Display name')).toBeTruthy();
     const join = screen.getByRole('button', { name: 'Join' });

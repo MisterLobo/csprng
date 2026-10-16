@@ -55,6 +55,7 @@ import {
 } from '@/lib/rtc/e2ee';
 import { bytesEqual, isZeroed } from '@/lib/rtc/types';
 import { loadCryptoBackend, type CryptoBackend } from '@/lib/crk/wasm-crypto';
+import { SIGNAL_URL } from '@/lib/rtc/config';
 import CallBanner from '@/components/call/CallBanner';
 import VideoTile from '@/components/call/VideoTile';
 import ChatPanel, { type ChatTab } from '@/components/call/ChatPanel';
@@ -381,7 +382,6 @@ export default function ConferenceRoomPage({
   const [netState, setNetState] = useState<NetState>('live');
   const [announce, setAnnounce] = useState('');
 
-  const [signalingUrl, setSignalingUrl] = useState('');
   const [ticket, setTicket] = useState('');
   const displayName =
     ticket.trim().length === 0 ? 'Guest' : `Guest-${ticket.trim().slice(-4)}`;
@@ -658,7 +658,7 @@ export default function ConferenceRoomPage({
 
   const handleJoin = useCallback(async () => {
     if (phaseRef.current === 'joining' || joinedRef.current) return;
-    const url = signalingUrl.trim();
+    const url = SIGNAL_URL.trim();
     const joinTicket = ticket.trim();
     if (url.length === 0 || joinTicket.length === 0) return;
     setErrorDetail('');
@@ -791,7 +791,6 @@ export default function ConferenceRoomPage({
       }
     }
   }, [
-    signalingUrl,
     ticket,
     cameraOff,
     d,
@@ -1013,7 +1012,7 @@ export default function ConferenceRoomPage({
     setOverlayReactions((prev) => [...prev.slice(-5), emoji]);
   }, []);
 
-  const canJoin = signalingUrl.trim() !== '' && ticket.trim() !== '';
+  const canJoin = SIGNAL_URL !== '' && ticket.trim() !== '';
   const shareDisabled = netState === 'reconnecting';
 
   const chatMessages = [...SEED_MESSAGES, ...chatDrafts].map((m) => ({
@@ -1062,24 +1061,13 @@ export default function ConferenceRoomPage({
           <DevicePicker kind="camera" />
           <DevicePicker kind="speaker" />
         </div>
-        <div className={styles.field}>
-          <label htmlFor="conf-url">Signaling URL</label>
-          <input
-            id="conf-url"
-            aria-label="Signaling URL"
-            type="text"
-            autoComplete="off"
-            spellCheck={false}
-            value={signalingUrl}
-            onChange={(e) => setSignalingUrl(e.target.value)}
-            placeholder="wss://signal.example/rtc"
-          />
-          {signalingUrl.trim() === '' ? (
+        {SIGNAL_URL.trim() === '' ? (
+          <div className={styles.field}>
             <p className={styles.fieldHint}>
-              Paste the signaling URL to enable Join.
+              Signaling URL is not configured (NEXT_PUBLIC_SIGNAL_URL missing).
             </p>
-          ) : null}
-        </div>
+          </div>
+        ) : null}
         <div className={styles.field}>
           <label htmlFor="conf-ticket">Join ticket</label>
           <input

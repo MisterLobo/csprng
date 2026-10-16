@@ -15,6 +15,10 @@
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import type { types } from 'mediasoup-client';
 import ConferenceRoomPage, { type ConferenceRoomDeps } from './[roomId]/page';
+
+jest.mock('@/lib/rtc/config', () => ({
+  SIGNAL_URL: 'wss://signal.stub/rtc',
+}));
 import type { DeviceLike } from '@/lib/rtc/device';
 import type { CryptoBackend } from '@/lib/crk/wasm-crypto';
 import type {
@@ -230,9 +234,6 @@ async function driveJoin(): Promise<void> {
     'disabled',
     true,
   );
-  fireEvent.change(screen.getByLabelText('Signaling URL'), {
-    target: { value: STUB_URL },
-  });
   fireEvent.change(screen.getByLabelText('Join ticket'), {
     target: { value: STUB_TICKET },
   });
@@ -252,7 +253,6 @@ describe('conference call screen (TKT-207h Slice C)', () => {
     expect(screen.getByLabelText('Microphone')).toBeTruthy();
     expect(screen.getByLabelText('Camera')).toBeTruthy();
     expect(screen.getByText(/Mic level:/)).toBeTruthy();
-    expect(screen.getByLabelText('Signaling URL')).toBeTruthy();
     expect(screen.getByLabelText('Join ticket')).toBeTruthy();
     // Join stays disabled until signaling URL + ticket both resolve.
     expect(screen.getByRole('button', { name: 'Join' })).toHaveProperty(

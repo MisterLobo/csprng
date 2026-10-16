@@ -62,6 +62,7 @@ import {
 } from '@/lib/rtc/e2ee';
 import { bytesEqual, isZeroed } from '@/lib/rtc/types';
 import { loadCryptoBackend, type CryptoBackend } from '@/lib/crk/wasm-crypto';
+import { SIGNAL_URL } from '@/lib/rtc/config';
 import CallTopBar from '@/components/call/CallTopBar';
 import VideoTile from '@/components/call/VideoTile';
 import ControlsBar from '@/components/call/ControlsBar';
@@ -452,7 +453,6 @@ export function CallScreen({
   const [phase, setPhase] = useState<Phase>('lobby');
   const [errorKind, setErrorKind] = useState<ErrorKind>('join-failed');
   const [errorDetail, setErrorDetail] = useState('');
-  const [signalUrl, setSignalUrl] = useState('');
   const [ticket, setTicket] = useState('');
   const [muted, setMuted] = useState(false);
   const [cameraOff, setCameraOff] = useState(false);
@@ -652,7 +652,7 @@ export function CallScreen({
   const handleJoin = useCallback(async () => {
     if (phaseRef.current === 'joining' || phaseRef.current === 'in-call')
       return;
-    const url = signalUrl.trim();
+    const url = SIGNAL_URL.trim();
     const joinTicket = ticket.trim();
     if (url.length === 0 || joinTicket.length === 0) return;
     cancelJoinRef.current = false;
@@ -793,7 +793,6 @@ export function CallScreen({
       setPhaseBoth('error');
     }
   }, [
-    signalUrl,
     ticket,
     roomId,
     d,
@@ -915,7 +914,7 @@ export function CallScreen({
     return () => document.removeEventListener('keydown', onKey);
   }, []);
 
-  const joinReady = signalUrl.trim() !== '' && ticket.trim() !== '';
+  const joinReady = SIGNAL_URL !== '' && ticket.trim() !== '';
   const durationLabel = formatDuration(durationSecs);
 
   /* ------------------------------- lobby ------------------------------ */
@@ -978,25 +977,14 @@ export function CallScreen({
               gap: 12,
             }}
           >
-            <div>
-              <label htmlFor="callscreen-url">Signaling URL</label>
-              <input
-                id="callscreen-url"
-                aria-label="Signaling URL"
-                type="text"
-                autoComplete="off"
-                spellCheck={false}
-                value={signalUrl}
-                onChange={(e) => setSignalUrl(e.target.value)}
-                placeholder="wss://signal.example/rtc"
-                style={{ width: '100%', padding: '10px 12px', borderRadius: 8 }}
-              />
-              {signalUrl.trim() === '' ? (
+            {SIGNAL_URL.trim() === '' ? (
+              <div>
                 <p style={{ fontSize: 12, color: '#f59e0b' }}>
-                  Paste the signaling URL to enable Join.
+                  Signaling URL is not configured (NEXT_PUBLIC_SIGNAL_URL
+                  missing).
                 </p>
-              ) : null}
-            </div>
+              </div>
+            ) : null}
             <div>
               <label htmlFor="callscreen-ticket">Join ticket</label>
               <input

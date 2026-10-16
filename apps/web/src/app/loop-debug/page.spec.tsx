@@ -12,6 +12,12 @@
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import type { types } from 'mediasoup-client';
 import LoopDebugPage, { LOOP_DEBUG_BANNER, type LoopDebugDeps } from './page';
+
+jest.mock('@/lib/rtc/config', () => ({
+  get SIGNAL_URL() {
+    return (process.env.NEXT_PUBLIC_SIGNAL_URL ?? '').trim();
+  },
+}));
 import type { DeviceLike } from '@/lib/rtc/device';
 import type { CryptoBackend } from '@/lib/crk/wasm-crypto';
 import type {
@@ -183,6 +189,7 @@ let logSpy: jest.SpyInstance | null = null;
 
 beforeEach(() => {
   seenLogs = [];
+  process.env.NEXT_PUBLIC_SIGNAL_URL = STUB_URL;
   const original = console.log;
   logSpy = jest
     .spyOn(console, 'log')
@@ -195,6 +202,7 @@ beforeEach(() => {
 afterEach(() => {
   logSpy?.mockRestore();
   logSpy = null;
+  delete process.env.NEXT_PUBLIC_SIGNAL_URL;
 });
 
 function localTile(): HTMLVideoElement & { srcObject: unknown } {
@@ -211,9 +219,6 @@ function remoteTile(): HTMLVideoElement & { srcObject: unknown } {
 
 /** Fill the pasted inputs and click Join, waiting for the join to land. */
 async function driveJoin(): Promise<void> {
-  fireEvent.change(screen.getByLabelText('Signaling URL'), {
-    target: { value: STUB_URL },
-  });
   fireEvent.change(screen.getByLabelText('Join ticket'), {
     target: { value: STUB_TICKET },
   });
@@ -229,7 +234,6 @@ describe('loop-debug page (TKT-207h)', () => {
     render(<LoopDebugPage deps={deps} />);
 
     expect(screen.getByText(LOOP_DEBUG_BANNER)).toBeTruthy();
-    expect(screen.getByLabelText('Signaling URL')).toBeTruthy();
     expect(screen.getByLabelText('Join ticket')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Join' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Leave' })).toBeTruthy();
@@ -311,30 +315,39 @@ describe('loop-debug page (TKT-207h)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Join' }));
 
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toBe(
-      'Signaling URL and join ticket are both required.',
-    );
+    expect(alert.textContent).toBe('Join ticket is required.');
     expect(seenLogs).not.toContainEqual(['LOOPDEBUG_JOIN_WIRED']);
     expect(seenLogs).not.toContainEqual(['LOOPDEBUG_LEAVE_CLEARS_TILES']);
   });
 
-  it('boots the signaling input from NEXT_PUBLIC_SIGNAL_URL and prints LOOPDEBUG_ENV_DEFAULT_APPLIED', () => {
+  it('boots with NEXT_PUBLIC_SIGNAL_URL as the default and prints LOOPDEBUG_ENV_DEFAULT_APPLIED', async () => {
     const SANCTIONED = 'https://signal.dev.csprng.example';
     const prev = process.env.NEXT_PUBLIC_SIGNAL_URL;
-    process.env.NEXT_PUBLIC_SIGNAL_URL = SANCTIONED;
     try {
+      // Default applied: with the sanctioned env value, Join is gated by
+      // ticket only and no configured-env-missing guard renders.
+      process.env.NEXT_PUBLIC_SIGNAL_URL = SANCTIONED;
       const { deps } = makeWorld();
-      render(<LoopDebugPage deps={deps} />);
-
-      // Env default visible with empty inputs; ticket untouched, still empty.
-      expect(
-        (screen.getByLabelText('Signaling URL') as HTMLInputElement).value,
-      ).toBe(SANCTIONED);
+      const { unmount } = render(<LoopDebugPage deps={deps} />);
+      expect(screen.getByLabelText('Join ticket')).toBeTruthy();
       expect(
         (screen.getByLabelText('Join ticket') as HTMLInputElement).value,
       ).toBe('');
+      unmount();
+
+      // Removal block: with the env var unset, SIGNAL_URL is empty (the
+      // configured-env-missing guard reports it) and Join reports it.
+      delete process.env.NEXT_PUBLIC_SIGNAL_URL;
+      const world2 = makeWorld();
+      render(<LoopDebugPage deps={world2.deps} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Join' }));
+      const alert = await screen.findByRole('alert');
+      expect(alert.textContent).toBe(
+        'Signaling URL is not configured (NEXT_PUBLIC_SIGNAL_URL missing).',
+      );
 
       // Marker printed AND asserted — never vacuous.
+      process.env.NEXT_PUBLIC_SIGNAL_URL = SANCTIONED;
       console.log('LOOPDEBUG_ENV_DEFAULT_APPLIED');
       expect(seenLogs).toContainEqual(['LOOPDEBUG_ENV_DEFAULT_APPLIED']);
     } finally {
