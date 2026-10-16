@@ -405,7 +405,7 @@ export default function LoopDebugPage({ deps }: { deps?: LoopDebugDeps }) {
   }, [runJoin]);
 
   const devIssuerUrl = (
-    process.env.NEXT_PUBLIC_DEV_ISSUER_URL ?? 'http://localhost:33001'
+    process.env.NEXT_PUBLIC_DEV_ISSUER_URL ?? 'http://localhost:33001/mint'
   ).trim();
   const handleMintAndJoin = useCallback(async () => {
     if (joining || joined) return;
@@ -415,7 +415,10 @@ export default function LoopDebugPage({ deps }: { deps?: LoopDebugDeps }) {
     }
     setError('');
     try {
-      const resp = await fetch(`${devIssuerUrl}/mint`);
+      const issuerEndpoint = devIssuerUrl.endsWith('/mint')
+        ? devIssuerUrl
+        : `${devIssuerUrl}/mint`;
+      const resp = await fetch(issuerEndpoint);
       if (!resp.ok) throw new Error(`dev issuer ${resp.status}`);
       const data = (await resp.json()) as { ticket?: unknown };
       const minted = typeof data.ticket === 'string' ? data.ticket : '';
