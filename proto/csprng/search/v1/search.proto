@@ -25,11 +25,39 @@ service SemanticRetrieval {
   // set).
   rpc Retrieve(RetrieveRequest) returns (RetrieveResponse);
 
+  // Filter candidates by availability (Stage 5 of the AI search pipeline).
+  //
+  // Receives the candidate set from Stage 4 (semantic retrieval) plus
+  // a time window from the structured envelope. Returns the subset of
+  // candidates that have at least one available slot overlapping the
+  // requested time window.
+  //
+  // Privacy: this message contains NO free-form text fields. The
+  // tenant_id is injected by the gateway from the verified JWT session.
+  //
+  // Degraded mode: when schedule data is unavailable, all candidates
+  // are returned with degraded=true (proceed with all Stage 2
+  // candidates, flagged).
+  rpc FilterByAvailability(FilterByAvailabilityRequest) returns (FilterByAvailabilityResponse);
 
   // Store embeddings for providers (ingest side of the semantic retrieval
   // pipeline, TKT-106n). Batch-capable; called with a single item today,
   // backfill reuses the shape.
   rpc StoreEmbeddings(StoreEmbeddingsRequest) returns (StoreEmbeddingsResponse);
+
+  // Search is the composed pipeline RPC (TKT-106p). It runs the full
+  // composed path — semantic retrieval → availability filter → graph
+  // enrichment → rubric ranking — and returns the ranked result set.
+  //
+  // This is the RPC that P→G calls and that N reaches through P. The
+  // request carries the envelope, model version, and top_n. A
+  // caller-chosen tenant field is FORBIDDEN: the tenant is derived from
+  // the verified session context, never from the request body.
+  //
+  // Privacy: this message contains NO free-form text fields. The
+  // envelope is structured, the vector is int8-quantized, and the model
+  // version is a version identifier.
+  rpc Search(SearchRequest) returns (SearchResponse);
 }
 
 // Structured intent envelope derived from PII-filtered text (Stage 3).
@@ -114,12 +142,43 @@ message Candidate {
   string display_name = 3;
 }
 
+// FilterByAvailabilityRequest carries the Stage 5 availability-filtering
 // inputs: the candidate set from Stage 4 plus the time window from the
 // structured envelope.
 //
 // Privacy: this message contains NO free-form text fields. The
 // tenant_id is injected by the gateway from the verified JWT session.
+message FilterByAvailabilityRequest {
+  // Candidate set from Stage 4 (semantic retrieval).
+  repeated Candidate candidates = 1;
+
+  // Time window for availability filtering (from the structured envelope).
+  TimeWindow time_window = 2;
+
+  // Tenant identifier (derived from verified session, never from request
+  // body — the gateway injects this from the JWT).
+  string tenant_id = 3;
+}
+
+// FilterByAvailabilityResponse carries the availability-filtered
 // candidate set.
+message FilterByAvailabilityResponse {
+  // Candidates that have at least one available slot overlapping the
+  // requested time window.
+  repeated Candidate candidates = 1;
+
+  // Degraded mode: true if schedule data was unavailable and all
+  // candidates were returned without filtering (proceed with all
+  // Stage 2 candidates, flagged).
+  bool degraded = 2;
+
+  // Consumer notice: present when the result set was widened or
+  // degraded (e.g. "no matching slots found; window widened", or
+  // "schedule data unavailable; returning all candidates").
+  string notice = 3;
+}
+
+
 // StoreEmbeddingsRequest carries the ingest inputs for provider embeddings.
 message StoreEmbeddingsRequest {
   // Tenant identifier (derived from verified session, never from request
@@ -150,4 +209,81 @@ message StoreEmbeddingsResponse {
 
   // Rows flagged is_stale=true this call.
   int32 stale_flagged_count = 2;
+}
+
+// SearchRequest carries the composed pipeline inputs (TKT-106p).
+//
+// This is the request shape for the composed Search RPC. It carries the
+// structured envelope, the int8-quantized embedding vector, the model
+// version, and top_n. A caller-chosen tenant field is FORBIDDEN: the
+// tenant is derived from the verified session context, never from the
+// request body.
+//
+// Privacy: this message contains NO free-form text fields. The
+// envelope is structured, the vector is int8-quantized, and the model
+// version is a version identifier.
+message SearchRequest {
+  // Structured intent envelope (Stage 3 output).
+  StructuredEnvelope envelope = 1;
+
+  // int8-quantized embedding vector (one component per dimension).
+  // The vector is derived from PII-filtered text on the client (TKT-106a).
+  repeated int32 int8_vector = 2;
+
+  // Embedding model version identifier.
+  string model_version = 3;
+
+  // Top-N candidates to return (default 10).
+  int32 top_n = 4;
+
+  // Consumer identity for graph enrichment (Stage 6). Derived from the
+  // authenticated session, never from the request body.
+  string consumer_id = 5;
+
+  // Opaque rubric-config version for ranking (Stage 7).
+  string rubric_version = 6;
+}
+
+// SearchResponse carries the composed pipeline results (TKT-106p).
+//
+// It carries the ranked result set plus per-stage metadata: candidate
+// counts in/out, rubric_version, and the degraded/graph-fallback flag.
+message SearchResponse {
+  // Ranked provider candidates (Stage 7 output, ordered by final score).
+  repeated RankedCandidate ranked = 1;
+
+  // Candidate count entering the pipeline (Stage 4 input).
+  int32 candidate_count_in = 2;
+
+  // Candidate count leaving the pipeline (Stage 7 output).
+  int32 candidate_count_out = 3;
+
+  // Rubric version used for ranking (opaque).
+  string rubric_version = 4;
+
+  // Degraded flag: true if any stage degraded in band (availability
+  // widened, enrichment fell back to rubric-only, etc.).
+  bool degraded = 5;
+
+  // Graph fallback flag: true if Stage 6 enrichment fell back to
+  // rubric-only due to graph unavailability.
+  bool graph_fallback = 6;
+}
+
+// RankedCandidate is one ranked provider result row.
+message RankedCandidate {
+  // Provider identifier.
+  string provider_id = 1;
+
+  // Display name.
+  string display_name = 2;
+
+  // Final composed score (rubric-weighted).
+  double final_score = 3;
+
+  // Semantic similarity score from Stage 4 (cosine similarity, 0.0–1.0).
+  double semantic_score = 4;
+
+  // Rank position (1-based).
+  int32 rank = 5;
 }
