@@ -150,7 +150,6 @@ const VALID_PAYLOAD = {
     audience: 'adults',
     urgency: 'immediate',
   },
-  int8Vector: [12, -7, 0, 128 - 1, -128],
   modelVersion: 'parser-wasm-qwen3-hash-384-v1',
 };
 
@@ -192,7 +191,7 @@ describe('Discovery thin-proxy gateway slice', () => {
       const forwarded = calls.search[calls.search.length - 1]?.request;
       expect(forwarded?.envelope?.serviceType).toBe('math_tutoring');
       expect(forwarded?.envelope?.subjectTags).toEqual(['algebra']);
-      expect(forwarded?.int8Vector).toEqual([12, -7, 0, 127, -128]);
+      expect(forwarded?.embedding).toEqual([]);
       expect(forwarded?.modelVersion).toBe('parser-wasm-qwen3-hash-384-v1');
       expect(forwarded?.topN).toBe(10);
       // Tenant comes from the session (AC6 asserts the negative too).
@@ -245,21 +244,15 @@ describe('Discovery thin-proxy gateway slice', () => {
       expect(calls.search.length).toBe(before);
     });
 
-    it('rejects a garbage int8Vector (non-integer, out of int8 range)', async () => {
-      const { status: code, body } = await postJson(
+    it('forwards an empty embedding (P computes the real embedding server-side)', async () => {
+      const { status: code } = await postJson(
         `${stubUrl}/api/v1/discovery/ranked`,
-        { ...VALID_PAYLOAD, int8Vector: [1.5] },
+        VALID_PAYLOAD,
         BEARER,
       );
-      expect(code).toBe(400);
-      expect(body['code']).toBe('validation_failed');
-      const outOfRange = await postJson(
-        `${stubUrl}/api/v1/discovery/ranked`,
-        { ...VALID_PAYLOAD, int8Vector: [200] },
-        BEARER,
-      );
-      expect(outOfRange.status).toBe(400);
-      expect(outOfRange.body['code']).toBe('validation_failed');
+      expect(code).toBe(200);
+      const forwarded = calls.search[calls.search.length - 1]?.request;
+      expect(forwarded?.embedding).toEqual([]);
     });
 
     it('rejects a non-object body with 400 (express JSON parse rejects it)', async () => {

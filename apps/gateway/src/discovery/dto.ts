@@ -3,7 +3,7 @@
  *
  * Wire shapes: the POST body is the TKT-106a `PipelinePayload` exactly as
  * `apps/web/src/app/page-pipeline-demo.tsx` posts it (`PIIFilteredText`,
- * `structuredEnvelope`, `int8Vector`, `modelVersion`; `intentConfidence`
+ * `structuredEnvelope`, `modelVersion`; `intentConfidence`
  * optional and ignorable). The response is the C2 card shape the web slice
  * already renders per TKT-106m: a list of `{name, ...}` entries the page's
  * `toProviderCards` adopts.
@@ -25,9 +25,6 @@ import type {
 
 /** Top-N forwarded to P when the caller does not choose one (proto default). */
 export const DEFAULT_TOP_N = 10;
-
-/** Generous cap on the int8 vector dimension (model dim is 384). */
-export const MAX_INT8_VECTOR_DIM = 4096;
 
 /** Bound on `PIIFilteredText` / envelope string fields (shape check only). */
 export const MAX_TEXT_FIELD_LENGTH = 20000;
@@ -56,7 +53,6 @@ export interface RankedPayload {
   language: string;
   audience: string;
   urgency: string;
-  int8Vector: number[];
   modelVersion: string;
 }
 
@@ -161,39 +157,6 @@ export function validateRankedPayload(
     }
   }
 
-  const vector = req['int8Vector'];
-  if (!Array.isArray(vector) || vector.length === 0) {
-    return {
-      failure: {
-        code: 'validation_failed',
-        message: 'int8Vector must be a non-empty array',
-      },
-    };
-  }
-  if (vector.length > MAX_INT8_VECTOR_DIM) {
-    return {
-      failure: {
-        code: 'validation_failed',
-        message: `int8Vector must have at most ${MAX_INT8_VECTOR_DIM} components`,
-      },
-    };
-  }
-  for (const component of vector) {
-    if (
-      typeof component !== 'number' ||
-      !Number.isInteger(component) ||
-      component < -128 ||
-      component > 127
-    ) {
-      return {
-        failure: {
-          code: 'validation_failed',
-          message: 'int8Vector components must be integers in [-128, 127]',
-        },
-      };
-    }
-  }
-
   if (!isBoundedString(req['modelVersion'], 120)) {
     return {
       failure: {
@@ -214,7 +177,6 @@ export function validateRankedPayload(
       language: str('language'),
       audience: str('audience'),
       urgency: str('urgency'),
-      int8Vector: vector as number[],
       modelVersion: req['modelVersion'] as string,
     },
   };
@@ -243,7 +205,7 @@ export function toSearchRequest(
   };
   return {
     envelope,
-    int8Vector: payload.int8Vector,
+    embedding: [],
     modelVersion: payload.modelVersion,
     topN: DEFAULT_TOP_N,
     consumerId,
