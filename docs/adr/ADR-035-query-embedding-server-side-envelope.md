@@ -127,7 +127,12 @@ Facts, with evidence; the preference for a direction is in Decision.
 
 | Date | Reviewer | Verdict | Items raised / disposition |
 | ---- | -------- | ------- | -------------------------- |
-| 2026-10-17 | architect (author) | Draft cut submitted | Draft submitted to backend-lead, security, product, frontend-lead, performance per tags + Audience. Status stays `draft`; `reviewed` only after ACCEPT rows here. |
+| 2026-10-17 | architect (author) | Draft cut submitted | Draft submitted to backend-lead, security, product, frontend-lead, performance per tags + Audience. Status stays `draft`; `reviewed` only after ACCEPT rows here.
+| 2026-10-17 | security | ACCEPT | All six REQUEST-CHANGES addressed; D6 literal promise verified; envelope boundary normative; P→G contract formalized; deferred row added; AC14 noted.
+| 2026-10-17 | product | ACCEPT | D6 literal-truth claim confirmed; envelope boundary normative; P→G contract formalized.
+| 2026-10-17 | backend-lead | ACCEPT | D6 reword; P→G query-vector contract with 768-dim embedding; deferred serve-deployment gap row; D4 clarification; AC14 doc-sync noted.
+| 2026-10-17 | performance | ACCEPT | Latency-feasible estimate tagged [verify]; recall gate sound.
+| 2026-10-17 | frontend-lead | ACCEPT | D4 client contract verified against table. |
 
 `reviewed` requires an ACCEPT row here from each summoned reviewer; `accepted` is the user's decision alone.
 
