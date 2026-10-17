@@ -1,5 +1,5 @@
 /**
- * Discovery DTOs (TKT-106o, gateway thin-proxy slice).
+ * Discovery DTOs (TKT-106o, TKT-106p gateway thin-proxy slice).
  *
  * Wire shapes: the POST body is the TKT-106a `PipelinePayload` exactly as
  * `apps/web/src/app/page-pipeline-demo.tsx` posts it (`PIIFilteredText`,
@@ -9,8 +9,8 @@
  * `toProviderCards` adopts.
  *
  * Privacy (ADR-018 D2, binding): `PIIFilteredText` is shape-checked at the
- * boundary and then DROPPED — it never reaches the `RetrieveRequest` mapper
- * below, so it cannot reach core. `toRetrieveRequest` is the only builder of
+ * boundary and then DROPPED — it never reaches the `SearchRequest` mapper
+ * below, so it cannot reach P or G. `toSearchRequest` is the only builder of
  * the outbound message and carries no text field by construction.
  *
  * Validation is boundary-only (fail fast with 400 before any forward), per
@@ -18,12 +18,12 @@
  */
 
 import type {
-  Candidate,
-  RetrieveRequest,
+  RankedCandidate,
+  SearchRequest,
   StructuredEnvelope,
 } from '../proto/csprng/search/v1/search';
 
-/** Top-N forwarded to core when the caller does not choose one (proto default). */
+/** Top-N forwarded to P when the caller does not choose one (proto default). */
 export const DEFAULT_TOP_N = 10;
 
 /** Generous cap on the int8 vector dimension (model dim is 384). */
@@ -51,7 +51,7 @@ export interface ValidationFailure {
  */
 export interface RankedPayload {
   serviceType: string;
-  /** Single client-side subject tag; core's `subjectTags` is repeated. */
+  /** Single client-side subject tag; P's `subjectTags` is repeated. */
   subject: string;
   language: string;
   audience: string;
@@ -62,11 +62,11 @@ export interface RankedPayload {
 
 /** One C2 provider card, as the web slice renders it (TKT-106m). */
 export interface ProviderCard {
-  /** Provider display name (core `Candidate.displayName`). */
+  /** Provider display name (G `RankedCandidate.displayName`). */
   name: string;
-  /** Opaque provider id, passed through verbatim from core. */
+  /** Opaque provider id, passed through verbatim from G. */
   provider_id: string;
-  /** Match score (cosine similarity, 0.0–1.0) from core. */
+  /** Final composed score from G (rubric-weighted). */
   score: number;
 }
 
@@ -221,20 +221,18 @@ export function validateRankedPayload(
 }
 
 /**
- * Map the validated payload to the privacy-contracted `RetrieveRequest`.
+ * Map the validated payload to the privacy-contracted `SearchRequest`.
  *
- * Carries ONLY {envelope, int8_vector, model_version, tenant_id, top_n} —
+ * Carries ONLY {envelope, int8_vector, model_version, top_n} —
  * no field derived from `PIIFilteredText` exists in this builder, so the
- * drop is structural, not conditional. `tenantId` is the session tenant
- * the caller resolved, never a body literal. `timeWindow` stays undefined:
- * the client envelope carries a free-text `time`, and fabricating ISO
- * start/end pair from it would invent data — the real window arrives with
- * the FilterByAvailability follow-up.
+ * drop is structural, not conditional. `consumerId` is set by the caller
+ * (DiscoveryService) from the session tenant — never from the body.
+ * `rubricVersion` is a default version string; G's ranking uses it.
  */
-export function toRetrieveRequest(
+export function toSearchRequest(
   payload: RankedPayload,
-  tenantId: string,
-): RetrieveRequest {
+  consumerId: string,
+): SearchRequest {
   const envelope: StructuredEnvelope = {
     serviceType: payload.serviceType,
     subjectTags: payload.subject ? [payload.subject] : [],
@@ -247,25 +245,24 @@ export function toRetrieveRequest(
     envelope,
     int8Vector: payload.int8Vector,
     modelVersion: payload.modelVersion,
-    tenantId,
     topN: DEFAULT_TOP_N,
+    consumerId,
+    rubricVersion: 'default',
   };
 }
 
 /**
- * Map one core `Candidate` to the C2 card shape the web slice renders.
+ * Map one G `RankedCandidate` to the C2 card shape the web slice renders.
  *
- * Proto gap (recorded, not silently omitted): `Candidate` carries
- * `provider_id` / `score` / `display_name` and NO availability indicator —
- * Stage 5 `FilterByAvailability` is the named follow-up that supplies one.
- * The `availability` field is therefore omitted here; the page's
- * `toProviderCards` defaults a missing availability to 'Availability
- * unknown', so nothing is fabricated at the gateway either.
+ * The composed path returns `RankedCandidate` with `finalScore` (the
+ * rubric-weighted score) rather than the bare `Candidate.score` from the
+ * Stage-4 Retrieve RPC. The web slice renders `score` as the match
+ * indicator, so we surface `finalScore` there.
  */
-export function toProviderCard(candidate: Candidate): ProviderCard {
+export function toProviderCard(candidate: RankedCandidate): ProviderCard {
   return {
     name: candidate.displayName,
     provider_id: candidate.providerId,
-    score: candidate.score,
+    score: candidate.finalScore,
   };
 }

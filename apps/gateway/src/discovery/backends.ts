@@ -13,8 +13,8 @@ import { firstValueFrom, TimeoutError, timeout } from 'rxjs';
 import type { ClientGrpc } from '@nestjs/microservices';
 import {
   SEMANTIC_RETRIEVAL_SERVICE_NAME,
-  type RetrieveRequest,
-  type RetrieveResponse,
+  type SearchRequest,
+  type SearchResponse,
   type SemanticRetrievalClient,
 } from '../proto/csprng/search/v1/search';
 import type { CallerContext } from '../tenant-journey/jwt-hook';
@@ -22,27 +22,31 @@ import { extractBearerToken } from '../tenant-journey/jwt-hook';
 import { toEnvelope, type ErrorEnvelope } from './dto';
 
 /**
- * Discovery backend seams (TKT-106o, gateway thin-proxy slice).
+ * Discovery backend seams (TKT-106o, TKT-106p gateway thin-proxy slice).
  *
  * Mirrors the audit/auth adapter pattern: one injectable seam per backend,
  * a NestJS adapter built on the generated Observable stubs (`ClientGrpc`
  * service lookup, `firstValueFrom` bridges, per-call `Metadata`, client-side
  * deadline, code-preserving error mapping). No silent mocks — an
- * unreachable core surfaces as UNAVAILABLE and the service translates that
+ * unreachable backend surfaces as UNAVAILABLE and the service translates that
  * to 503, never a fabricated candidate list.
+ *
+ * TKT-106p: the gateway now dials the Python AI authority (P) over gRPC,
+ * NOT the Go core (P is the SemanticRetrieval server from N's perspective;
+ * P proxies to G over gRPC using the composed Search RPC).
  */
 
-/** `ClientsModule` token for the core `SemanticRetrieval` gRPC client. */
+/** `ClientsModule` token for the AI `SemanticRetrieval` gRPC client. */
 export const SEARCH_GRPC_CLIENT = 'SEARCH_GRPC_CLIENT';
 
-/** DI token for the core SemanticRetrieval backend seam. */
+/** DI token for the AI SemanticRetrieval backend seam. */
 export const SEARCH_BACKEND = 'SEARCH_BACKEND';
 
-/** Per-call deadline for retrieval forwards (fail fast, don't hang callers). */
+/** Per-call deadline for search forwards (fail fast, don't hang callers). */
 export const SEARCH_FORWARD_DEADLINE_MS = 5000;
 
-/** Default core endpoint (`SemanticRetrieval` served mesh-internally on `:50051`). */
-export const DEFAULT_SEARCH_GRPC_URL = 'localhost:50051';
+/** Default AI endpoint (`SemanticRetrieval` served by P on `:50053`). */
+export const DEFAULT_SEARCH_GRPC_URL = 'localhost:50053';
 
 /** Forward context attached to every backend invocation. */
 export interface SearchCallContext {
@@ -52,7 +56,7 @@ export interface SearchCallContext {
   deadlineMs: number;
 }
 
-/** Downstream retrieval failure with the gRPC canonical code preserved. */
+/** Downstream search failure with the gRPC canonical code preserved. */
 export class SearchBackendError extends Error {
   readonly grpcCode: status;
   readonly detail: string;
@@ -65,12 +69,15 @@ export class SearchBackendError extends Error {
   }
 }
 
-/** Core `SemanticRetrieval` seam (Retrieve only; FilterByAvailability is a follow-up). */
+/** AI `SemanticRetrieval` seam — composed Search RPC (TKT-106p). */
 export interface SearchBackend {
-  retrieve(
-    input: RetrieveRequest,
-    ctx: SearchCallContext,
-  ): Promise<RetrieveResponse>;
+  /**
+   * Run the composed search pipeline (Stages 4→7) through P.
+   *
+   * P re-embeds the query and calls G's composed `Search` RPC;
+   * G runs the full orchestrator and returns the ranked result set.
+   */
+  search(input: SearchRequest, ctx: SearchCallContext): Promise<SearchResponse>;
 }
 
 function metadataForSearch(ctx: SearchCallContext): Metadata {
@@ -111,27 +118,28 @@ function toSearchBackendError(
 }
 
 /**
- * NestJS adapter for core `SemanticRetrieval.Retrieve` (TKT-049 adapter
- * pattern: insecure mesh-internal credentials, per-call deadline,
- * request-id/bearer metadata, code-preserving errors, client closed on
- * module destroy). The `RetrieveRequest` it receives is built exclusively
- * by `toRetrieveRequest` — no text field ever crosses this seam.
+ * NestJS adapter for P's `SemanticRetrieval.Search` composed RPC (TKT-106p).
+ *
+ * Insecure mesh-internal credentials, per-call deadline, request-id/bearer
+ * metadata, code-preserving errors, client closed on module destroy.
+ * The `SearchRequest` it receives is built exclusively by `toSearchRequest` —
+ * no text field ever crosses this seam.
  */
 @Injectable()
 export class SearchGrpcBackend
   implements SearchBackend, OnModuleInit, OnModuleDestroy
 {
   private readonly logger = new Logger(SearchGrpcBackend.name);
-  private search!: SemanticRetrievalClient;
+  private searchClient!: SemanticRetrievalClient;
 
   constructor(@Inject(SEARCH_GRPC_CLIENT) private readonly grpc: ClientGrpc) {
     this.logger.log(
-      `Search backend target: ${process.env.SEARCH_GRPC_URL || process.env.CORE_GRPC_URL || DEFAULT_SEARCH_GRPC_URL}`,
+      `Search backend target: ${process.env.SEARCH_GRPC_URL || process.env.AI_GRPC_URL || DEFAULT_SEARCH_GRPC_URL}`,
     );
   }
 
   onModuleInit() {
-    this.search = this.grpc.getService<SemanticRetrievalClient>(
+    this.searchClient = this.grpc.getService<SemanticRetrievalClient>(
       SEMANTIC_RETRIEVAL_SERVICE_NAME,
     );
   }
@@ -144,18 +152,18 @@ export class SearchGrpcBackend
       .close();
   }
 
-  async retrieve(
-    input: RetrieveRequest,
+  async search(
+    input: SearchRequest,
     ctx: SearchCallContext,
-  ): Promise<RetrieveResponse> {
+  ): Promise<SearchResponse> {
     try {
       return await firstValueFrom(
-        this.search
-          .retrieve(input, metadataForSearch(ctx))
+        this.searchClient
+          .search(input, metadataForSearch(ctx))
           .pipe(timeout({ each: ctx.deadlineMs })),
       );
     } catch (err) {
-      throw toSearchBackendError('Retrieve', ctx, err);
+      throw toSearchBackendError('Search', ctx, err);
     }
   }
 }
@@ -165,7 +173,7 @@ export class SearchGrpcBackend
  * server-side — TRANSCRIPTION, NOT VERIFICATION, exactly the `sub`
  * discipline of `readCallerSubject` (jwt-hook.ts): the gateway holds no
  * signing key and core is the sole JWT authority (ADR-017 §0/§3), so this
- * reads the `tenant_id` claim so the outbound `RetrieveRequest` can carry
+ * reads the `tenant_id` claim so the outbound `SearchRequest` can carry
  * it, and core re-validates the token and cross-checks the tenant on
  * arrival. The value is NEVER taken from the request body and never
  * derived from anything the caller chooses. Fail-closed: an absent bearer,
@@ -195,11 +203,11 @@ export function readCallerTenantId(
 }
 
 /**
- * Thin discovery proxy (TKT-106o): no domain, no local state. The ranked
- * leg binds the tenant from the verified session (401 fail-closed when the
- * credential carries none), forwards the privacy-contracted
- * `RetrieveRequest` to core, and maps candidates to the C2 card shape.
- * Core down surfaces as generic 503 `upstream_unavailable` — never a
+ * Thin discovery proxy (TKT-106o, TKT-106p): no domain, no local state.
+ * The ranked leg binds the tenant from the verified session (401 fail-closed
+ * when the credential carries none), forwards the privacy-contracted
+ * `SearchRequest` to P over gRPC, and maps candidates to the C2 card shape.
+ * P down surfaces as generic 503 `upstream_unavailable` — never a
  * fabricated list.
  */
 @Injectable()
@@ -234,11 +242,11 @@ export class DiscoveryService {
     return tenantId;
   }
 
-  async retrieve(
-    input: RetrieveRequest,
+  async search(
+    input: SearchRequest,
     requestId: string,
     authorization?: string,
-  ): Promise<RetrieveResponse> {
+  ): Promise<SearchResponse> {
     const caller = extractBearerToken(authorization);
     const tenantId = this.tenantFor(caller, requestId);
     if (!this.backend) {
@@ -247,7 +255,7 @@ export class DiscoveryService {
       );
       const body: ErrorEnvelope = toEnvelope(
         'upstream_unavailable',
-        'Core SemanticRetrieval backend unreachable',
+        'AI SemanticRetrieval backend unreachable',
         requestId,
       );
       throw new HttpException(body, HttpStatus.SERVICE_UNAVAILABLE);
@@ -262,7 +270,10 @@ export class DiscoveryService {
     try {
       // The session tenant overrides anything the caller-side mapper put in
       // the request — the body can never choose the tenant scope.
-      const out = await this.backend.retrieve({ ...input, tenantId }, ctx);
+      const out = await this.backend.search(
+        { ...input, consumerId: tenantId },
+        ctx,
+      );
       this.logger.log(
         `discovery.ranked request_id=${requestId} outcome=ok ` +
           `latency_ms=${Date.now() - started}`,
@@ -314,13 +325,13 @@ export class DiscoveryService {
       case status.DEADLINE_EXCEEDED:
         return fail(
           'upstream_unavailable',
-          'Core SemanticRetrieval backend unreachable',
+          'AI SemanticRetrieval backend unreachable',
           HttpStatus.SERVICE_UNAVAILABLE,
         );
       default:
         return fail(
           'upstream_error',
-          'Core SemanticRetrieval backend error',
+          'AI SemanticRetrieval backend error',
           HttpStatus.BAD_GATEWAY,
         );
     }

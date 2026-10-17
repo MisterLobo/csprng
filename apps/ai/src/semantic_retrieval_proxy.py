@@ -1,10 +1,10 @@
-# Semantic Retrieval Proxy Service (TKT-106b)
+# Semantic Retrieval Proxy Service (TKT-106b, TKT-106p)
 """gRPC proxy for the SemanticRetrieval service.
 
 Python (P runtime) is the gRPC CLIENT. Go/core is the gRPC SERVER that
 owns the database connection and runs the ANN query over pgvector.
 
-This proxy forwards SemanticRetrieval.Retrieve RPCs to Go/core, following
+This proxy forwards SemanticRetrieval RPCs to Go/core, following
 the same pattern as SignalProxy. No silent mocks — when the backend is
 unreachable the call fails with UNAVAILABLE, never with fabricated results.
 
@@ -67,5 +67,32 @@ class SemanticRetrievalProxy(search_pb2_grpc.SemanticRetrievalServicer):  # type
             await context.abort(
                 StatusCode.UNAVAILABLE,
                 f"core backend unreachable (SemanticRetrieval/Retrieve): "
+                f"{e.code().name} - {e.details()}",
+            )
+
+    async def Search(
+        self, request: search_pb2.SearchRequest, context: ServicerContext
+    ) -> search_pb2.SearchResponse:
+        """Search is the composed pipeline RPC (TKT-106p).
+
+        Forwards the composed Search request to Go/core, which runs the
+        full pipeline: semantic retrieval → availability filter → graph
+        enrichment → rubric ranking. The request carries the envelope,
+        model version, and top_n — a caller-chosen tenant field is
+        forbidden; the tenant is derived from the verified session
+        context on the Go side.
+        """
+        if not self._stub:
+            await context.abort(StatusCode.UNAVAILABLE, "SemanticRetrieval proxy not initialized")
+
+        try:
+            return await self._stub.Search(  # type: ignore[union-attr]
+                request,
+                timeout=PROXY_DEADLINE_SECONDS,
+            )
+        except grpc.RpcError as e:
+            await context.abort(
+                StatusCode.UNAVAILABLE,
+                f"core backend unreachable (SemanticRetrieval/Search): "
                 f"{e.code().name} - {e.details()}",
             )

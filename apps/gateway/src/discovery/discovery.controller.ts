@@ -10,13 +10,13 @@ import {
   Post,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import type { RetrieveRequest } from '../proto/csprng/search/v1/search';
+import type { SearchRequest } from '../proto/csprng/search/v1/search';
 import { extractBearerToken } from '../tenant-journey/jwt-hook';
 import { DiscoveryService, SEARCH_FORWARD_DEADLINE_MS } from './backends';
 import {
   toEnvelope,
   toProviderCard,
-  toRetrieveRequest,
+  toSearchRequest,
   validateRankedPayload,
   type ErrorEnvelope,
   type ProviderCard,
@@ -25,7 +25,7 @@ import {
 } from './dto';
 
 /**
- * Browser-facing discovery REST surface (TKT-106o, proxy only).
+ * Browser-facing discovery REST surface (TKT-106o, TKT-106p proxy only).
  *
  * Mounted at `v1/discovery` so the served paths are
  * `/api/v1/discovery/ranked` and `/api/v1/discovery/providers` under the
@@ -35,8 +35,12 @@ import {
  * Thin-controller discipline: boundary validation only (400), tenant from
  * the verified session (never the body), everything else delegated to
  * `DiscoveryService`. Privacy (ADR-018 D2): `PIIFilteredText` is accepted,
- * shape-checked, and dropped — `toRetrieveRequest` is the only builder of
+ * shape-checked, and dropped — `toSearchRequest` is the only builder of
  * the outbound message and carries no text field by construction.
+ *
+ * TKT-106p: the ranked endpoint drives the composed N→P→G path via the
+ * `Search` RPC. P re-embeds the query and calls G's composed `Search` RPC;
+ * G runs the full orchestrator (Stages 4→7) and returns the ranked result.
  */
 @Controller('v1/discovery')
 export class DiscoveryController {
@@ -60,8 +64,10 @@ export class DiscoveryController {
    *
    * Accepts the TKT-106a `PipelinePayload`, drops `PIIFilteredText`, and
    * forwards {envelope, int8_vector, model_version, session tenant, top_n}
-   * to core `SemanticRetrieval.Retrieve`. Malformed body → 400; core down
-   * → 503 `upstream_unavailable` (never 200 with invented candidates).
+   * to P over gRPC via the composed `Search` RPC. P re-embeds and calls G;
+   * G runs the full pipeline and returns the ranked result set.
+   * Malformed body → 400; P down → 503 `upstream_unavailable` (never 200
+   * with invented candidates).
    */
   @Post('ranked')
   @HttpCode(200)
@@ -84,23 +90,22 @@ export class DiscoveryController {
     // choose it (a foreign `tenant_id` in the payload is ignored).
     const caller = extractBearerToken(authorization);
     const tenantId = this.discovery.tenantFor(caller, requestId);
-    const request: RetrieveRequest = toRetrieveRequest(parsed.input, tenantId);
-    const out = await this.discovery.retrieve(
-      request,
-      requestId,
-      authorization,
-    );
-    const providers: ProviderCard[] = out.candidates.map(toProviderCard);
+    const request: SearchRequest = toSearchRequest(parsed.input, tenantId);
+    const out = await this.discovery.search(request, requestId, authorization);
+    const providers: ProviderCard[] = out.ranked.map(toProviderCard);
     return { providers };
   }
 
   /**
    * GET /v1/discovery/providers → 200 direct-supply fallback list.
    *
-   * The TKT-051 direct-supply view: a browse list carrying no query at
-   * all. No gRPC dependency (no core call), no tenant scope needed — the
-   * page renders whatever well-formed cards come back and its own empty
-   * state when the list is empty.
+   * DEV-ONLY STUB (TKT-106p): the proto has no `ListProviders` RPC, so
+   * there is no server-side read to call. This returns an empty list —
+   * the page renders whatever well-formed cards come back and its own
+   * empty state when the list is empty. A future ticket that adds a
+   * provider-listing RPC to the proto will replace this stub with a real
+   * read. The stub is explicitly documented here so it is never mistaken
+   * for a production read.
    */
   @Get('providers')
   providers(): ProvidersResponse {

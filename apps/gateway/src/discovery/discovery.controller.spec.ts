@@ -13,13 +13,12 @@ import {
   type SearchBackend,
   type SearchCallContext,
 } from './backends';
-import type { RetrieveRequest } from '../proto/csprng/search/v1/search';
+import type {
+  SearchRequest,
+  SearchResponse,
+} from '../proto/csprng/search/v1/search';
 import { readCallerTenantId } from './backends';
-import {
-  validateRankedPayload,
-  toRetrieveRequest,
-  toProviderCard,
-} from './dto';
+import { validateRankedPayload, toSearchRequest, toProviderCard } from './dto';
 
 /**
  * Discovery thin-proxy gateway slice tests (TKT-106o).
@@ -59,7 +58,7 @@ const BEARER = { authorization: `Bearer ${CORE_JWT}` };
 const PII_TEXT = 'sentinel-pii-filtered-text-must-not-cross-the-wire';
 
 interface StubCalls {
-  retrieve: Array<{ request: RetrieveRequest; ctx: SearchCallContext }>;
+  search: Array<{ request: SearchRequest; ctx: SearchCallContext }>;
 }
 
 function makeStubBackend(
@@ -67,24 +66,31 @@ function makeStubBackend(
   behavior: { fail?: SearchBackendError; answer?: () => never } = {},
 ): SearchBackend {
   return {
-    retrieve: async (request, ctx) => {
-      calls.retrieve.push({ request, ctx });
+    search: async (request, ctx) => {
+      calls.search.push({ request, ctx });
       if (behavior.fail) throw behavior.fail;
       return {
-        candidates: [
+        ranked: [
           {
             providerId: 'prov-1',
-            score: 0.91,
             displayName: 'Math Tutors Inc',
+            finalScore: 0.91,
+            semanticScore: 0.85,
+            rank: 1,
           },
           {
             providerId: 'prov-2',
-            score: 0.73,
             displayName: 'Language Hub',
+            finalScore: 0.73,
+            semanticScore: 0.68,
+            rank: 2,
           },
         ],
-        indexStale: false,
-        fallbackUsed: false,
+        candidateCountIn: 2,
+        candidateCountOut: 2,
+        rubricVersion: 'default',
+        degraded: false,
+        graphFallback: false,
       };
     },
   };
@@ -157,7 +163,7 @@ describe('Discovery thin-proxy gateway slice', () => {
 
   beforeAll(async () => {
     ({ app, baseUrl } = await startApp(null));
-    calls = { retrieve: [] };
+    calls = { search: [] };
     const started = await startApp(makeStubBackend(calls));
     stubApp = started.app;
     stubUrl = started.baseUrl;
@@ -170,7 +176,7 @@ describe('Discovery thin-proxy gateway slice', () => {
 
   describe('AC1: happy path forwards the privacy-contracted RetrieveRequest', () => {
     it('maps a ranked POST to a RetrieveRequest and returns the candidate list', async () => {
-      const before = calls.retrieve.length;
+      const before = calls.search.length;
       const { status: code, body } = await postJson(
         `${stubUrl}/api/v1/discovery/ranked`,
         VALID_PAYLOAD,
@@ -182,17 +188,17 @@ describe('Discovery thin-proxy gateway slice', () => {
         { name: 'Math Tutors Inc', provider_id: 'prov-1', score: 0.91 },
         { name: 'Language Hub', provider_id: 'prov-2', score: 0.73 },
       ]);
-      expect(calls.retrieve.length).toBe(before + 1);
-      const forwarded = calls.retrieve[calls.retrieve.length - 1]?.request;
+      expect(calls.search.length).toBe(before + 1);
+      const forwarded = calls.search[calls.search.length - 1]?.request;
       expect(forwarded?.envelope?.serviceType).toBe('math_tutoring');
       expect(forwarded?.envelope?.subjectTags).toEqual(['algebra']);
       expect(forwarded?.int8Vector).toEqual([12, -7, 0, 127, -128]);
       expect(forwarded?.modelVersion).toBe('parser-wasm-qwen3-hash-384-v1');
       expect(forwarded?.topN).toBe(10);
       // Tenant comes from the session (AC6 asserts the negative too).
-      expect(forwarded?.tenantId).toBe(SESSION_TENANT);
+      expect(forwarded?.consumerId).toBe(SESSION_TENANT);
       // The bearer rides as downstream metadata (core's identity input).
-      expect(calls.retrieve[calls.retrieve.length - 1]?.ctx.bearerToken).toBe(
+      expect(calls.search[calls.search.length - 1]?.ctx.bearerToken).toBe(
         CORE_JWT,
       );
     });
@@ -200,15 +206,15 @@ describe('Discovery thin-proxy gateway slice', () => {
 
   describe('AC2: privacy — PIIFilteredText never reaches the gRPC client', () => {
     it('privacy: the forwarded RetrieveRequest carries no text field derived from PIIFilteredText', async () => {
-      const before = calls.retrieve.length;
+      const before = calls.search.length;
       const { status: code } = await postJson(
         `${stubUrl}/api/v1/discovery/ranked`,
         VALID_PAYLOAD,
         BEARER,
       );
       expect(code).toBe(200);
-      const forwarded = calls.retrieve[calls.retrieve.length - 1]?.request;
-      expect(calls.retrieve.length).toBe(before + 1);
+      const forwarded = calls.search[calls.search.length - 1]?.request;
+      expect(calls.search.length).toBe(before + 1);
       // No key anywhere in the outbound message is text-derived, and the
       // sentinel plaintext appears nowhere in the serialized request.
       const serialized = JSON.stringify(forwarded);
@@ -226,7 +232,7 @@ describe('Discovery thin-proxy gateway slice', () => {
 
   describe('AC3: malformed body → 400 error envelope', () => {
     it('rejects an empty body with 400 validation_failed', async () => {
-      const before = calls.retrieve.length;
+      const before = calls.search.length;
       const { status: code, body } = await postJson(
         `${stubUrl}/api/v1/discovery/ranked`,
         {},
@@ -236,7 +242,7 @@ describe('Discovery thin-proxy gateway slice', () => {
       expect(body['code']).toBe('validation_failed');
       expect(typeof body['message']).toBe('string');
       expect(typeof body['request_id']).toBe('string');
-      expect(calls.retrieve.length).toBe(before);
+      expect(calls.search.length).toBe(before);
     });
 
     it('rejects a garbage int8Vector (non-integer, out of int8 range)', async () => {
@@ -289,7 +295,7 @@ describe('Discovery thin-proxy gateway slice', () => {
 
   describe('AC4: core unreachable → mapped error, never fabricated candidates', () => {
     it('maps a gRPC UNAVAILABLE rejection to 503 upstream_unavailable', async () => {
-      const localCalls: StubCalls = { retrieve: [] };
+      const localCalls: StubCalls = { search: [] };
       const failing = makeStubBackend(localCalls, {
         fail: new SearchBackendError(status.UNAVAILABLE, 'Retrieve: down'),
       });
@@ -304,7 +310,7 @@ describe('Discovery thin-proxy gateway slice', () => {
         expect(body['code']).toBe('upstream_unavailable');
         // The failure is never masked as a 200 with invented candidates.
         expect(body['providers']).toBeUndefined();
-        expect(localCalls.retrieve.length).toBe(1);
+        expect(localCalls.search.length).toBe(1);
       } finally {
         await failingApp.close();
       }
@@ -321,7 +327,7 @@ describe('Discovery thin-proxy gateway slice', () => {
     });
 
     it('maps DEADLINE_EXCEEDED to 503 and other codes to 502', async () => {
-      const deadlineCalls: StubCalls = { retrieve: [] };
+      const deadlineCalls: StubCalls = { search: [] };
       const deadlineApp = await startApp(
         makeStubBackend(deadlineCalls, {
           fail: new SearchBackendError(
@@ -342,7 +348,7 @@ describe('Discovery thin-proxy gateway slice', () => {
         await deadlineApp.app.close();
       }
 
-      const otherCalls: StubCalls = { retrieve: [] };
+      const otherCalls: StubCalls = { search: [] };
       const otherApp = await startApp(
         makeStubBackend(otherCalls, {
           fail: new SearchBackendError(status.INTERNAL, 'Retrieve: boom'),
@@ -376,7 +382,7 @@ describe('Discovery thin-proxy gateway slice', () => {
 
   describe('AC6: tenant comes from the verified session, never the body', () => {
     it('tenant: ignores a foreign tenant_id in the body and forwards the session tenant', async () => {
-      const before = calls.retrieve.length;
+      const before = calls.search.length;
       const { status: code } = await postJson(
         `${stubUrl}/api/v1/discovery/ranked`,
         {
@@ -387,14 +393,14 @@ describe('Discovery thin-proxy gateway slice', () => {
         BEARER,
       );
       expect(code).toBe(200);
-      const forwarded = calls.retrieve[calls.retrieve.length - 1]?.request;
-      expect(calls.retrieve.length).toBe(before + 1);
-      expect(forwarded?.tenantId).toBe(SESSION_TENANT);
-      expect(forwarded?.tenantId).not.toBe('tenant-attacker-666');
+      const forwarded = calls.search[calls.search.length - 1]?.request;
+      expect(calls.search.length).toBe(before + 1);
+      expect(forwarded?.consumerId).toBe(SESSION_TENANT);
+      expect(forwarded?.consumerId).not.toBe('tenant-attacker-666');
     });
 
     it('denies a credential with no readable tenant_id as the generic 401', async () => {
-      const before = calls.retrieve.length;
+      const before = calls.search.length;
       const { status: code, body } = await postJson(
         `${stubUrl}/api/v1/discovery/ranked`,
         VALID_PAYLOAD,
@@ -403,7 +409,7 @@ describe('Discovery thin-proxy gateway slice', () => {
       expect(code).toBe(401);
       expect(body['code']).toBe('invalid_or_expired');
       // No backend call is made at all — the denial precedes the forward.
-      expect(calls.retrieve.length).toBe(before);
+      expect(calls.search.length).toBe(before);
     });
 
     it('denies a missing bearer as the generic 401', async () => {
@@ -417,19 +423,25 @@ describe('Discovery thin-proxy gateway slice', () => {
   });
 
   describe('pure mappers', () => {
-    it('toRetrieveRequest carries no text field and defaults topN to 10', () => {
+    it('toSearchRequest carries no text field and defaults topN to 10', () => {
       const parsed = validateRankedPayload(VALID_PAYLOAD);
       expect('input' in parsed).toBe(true);
       if (!('input' in parsed)) return;
-      const request = toRetrieveRequest(parsed.input, SESSION_TENANT);
+      const request = toSearchRequest(parsed.input, SESSION_TENANT);
       expect(request.topN).toBe(10);
-      expect(request.tenantId).toBe(SESSION_TENANT);
+      expect(request.consumerId).toBe(SESSION_TENANT);
       expect(JSON.stringify(request)).not.toContain(PII_TEXT);
     });
 
-    it('toProviderCard maps Candidate to the C2 card shape', () => {
+    it('toProviderCard maps RankedCandidate to the C2 card shape', () => {
       expect(
-        toProviderCard({ providerId: 'p-1', score: 0.5, displayName: 'A' }),
+        toProviderCard({
+          providerId: 'p-1',
+          displayName: 'A',
+          finalScore: 0.5,
+          semanticScore: 0.4,
+          rank: 1,
+        }),
       ).toEqual({ name: 'A', provider_id: 'p-1', score: 0.5 });
     });
 
@@ -449,8 +461,8 @@ describe('Discovery thin-proxy gateway slice', () => {
   describe('gRPC adapter seam (real class, fake ClientGrpc)', () => {
     /**
      * Drive the REAL `SearchGrpcBackend` against a fake `ClientGrpc`: the
-     * fake IS the core answer, so the request that reaches the generated
-     * client is captured verbatim — no live core required.
+     * fake IS the P answer, so the request that reaches the generated
+     * client is captured verbatim — no live P required.
      */
     function adapterWith(
       answer: unknown,
@@ -459,7 +471,7 @@ describe('Discovery thin-proxy gateway slice', () => {
       const backend = new SearchGrpcBackend({
         getService: <T>(): T =>
           ({
-            retrieve: (request: Record<string, unknown>) => {
+            search: (request: Record<string, unknown>) => {
               captured.push(request);
               return of(answer);
             },
@@ -476,26 +488,37 @@ describe('Discovery thin-proxy gateway slice', () => {
       deadlineMs: 5000,
     };
 
-    it('forwards the RetrieveRequest to the generated client and maps the response', async () => {
+    it('forwards the SearchRequest to the generated client and maps the response', async () => {
       const captured: Array<Record<string, unknown>> = [];
       const backend = adapterWith(
         {
-          candidates: [{ providerId: 'p-9', score: 0.4, displayName: 'Zed' }],
-          indexStale: true,
-          fallbackUsed: false,
+          ranked: [
+            {
+              providerId: 'p-9',
+              displayName: 'Zed',
+              finalScore: 0.4,
+              semanticScore: 0.35,
+              rank: 1,
+            },
+          ],
+          candidateCountIn: 1,
+          candidateCountOut: 1,
+          rubricVersion: 'default',
+          degraded: false,
+          graphFallback: false,
         },
         captured,
       );
       const parsed = validateRankedPayload(VALID_PAYLOAD);
       if (!('input' in parsed)) throw new Error('unreachable');
-      const request = toRetrieveRequest(parsed.input, SESSION_TENANT);
-      const out = await backend.retrieve(request, CTX);
+      const request = toSearchRequest(parsed.input, SESSION_TENANT);
+      const out = await backend.search(request, CTX);
       expect(captured.length).toBe(1);
-      expect(captured[0]?.['tenantId']).toBe(SESSION_TENANT);
+      expect(captured[0]?.['consumerId']).toBe(SESSION_TENANT);
       expect(captured[0]?.['topN']).toBe(10);
       expect(JSON.stringify(captured[0])).not.toContain(PII_TEXT);
-      expect(out.candidates).toHaveLength(1);
-      expect(out.indexStale).toBe(true);
+      expect(out.ranked).toHaveLength(1);
+      expect(out.ranked[0]?.providerId).toBe('p-9');
     });
 
     it('maps a client-side UNAVAILABLE rejection to SearchBackendError', async () => {
@@ -503,7 +526,7 @@ describe('Discovery thin-proxy gateway slice', () => {
       const backend = new SearchGrpcBackend({
         getService: <T>(): T =>
           ({
-            retrieve: () =>
+            search: () =>
               throwError(() =>
                 Object.assign(new Error('14 UNAVAILABLE'), {
                   code: status.UNAVAILABLE,
@@ -516,10 +539,10 @@ describe('Discovery thin-proxy gateway slice', () => {
       const parsed = validateRankedPayload(VALID_PAYLOAD);
       if (!('input' in parsed)) throw new Error('unreachable');
       await expect(
-        backend.retrieve(toRetrieveRequest(parsed.input, SESSION_TENANT), CTX),
+        backend.search(toSearchRequest(parsed.input, SESSION_TENANT), CTX),
       ).rejects.toBeInstanceOf(SearchBackendError);
       const err = await backend
-        .retrieve(toRetrieveRequest(parsed.input, SESSION_TENANT), CTX)
+        .search(toSearchRequest(parsed.input, SESSION_TENANT), CTX)
         .then(
           () => null,
           (e: unknown) => e as SearchBackendError,
