@@ -2,7 +2,7 @@
 
 # ADR-035 — Query embedding is server-side over the structured envelope (Option G)
 
-- **Status:** draft
+- **Status:** reviewed
 - **Created:** 2026-10-17
 - **Tags:** architecture, backend, security — max 3, most-specific first
 - **Supersedes (by reference; bodies left byte-frozen, this ADR is the authority):** `ADR-018-discovery-search-pipeline.md` **D2** (`:28`) — server receives only the structured envelope + model version, not PII-filtered text; `ADR-019-server-semantic-retrieval.md` **D3** (`:43`) — `P` embeds the envelope, not the query text
