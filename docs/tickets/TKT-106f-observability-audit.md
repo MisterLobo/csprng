@@ -159,6 +159,9 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | 2026-10-17 | backend-dev (dev-run, pre-QA) | `cd apps/core && go vet ./...` | exit 0, no findings |
 | 2026-10-17 | backend-dev (dev-run, pre-QA) | `node scripts/gate-doc-integrity.mjs --quiet` | exit 1; REGRESSION=7 (all foreign: TKT-106g, README:173, TKT-270, 2026-10-16/15 session stamps), none names TKT-106f; HISTORICAL-DISCLOSED=247 |
 | 2026-10-17 | backend-dev (dev-run, pre-QA) | AC10c venue bar: `psql $CSPRNG_RLS_TEST_DATABASE_URL` seed + grouped query | exit 0; tenant_template.search_audit_log @15432, one row per graph_fallback value |
+| 2026-10-17 | backend-testing (QA gate) | Ticket-scoped suite + coverage: `cd apps/core && go test ./internal/observability/... ./internal/audit/... -coverprofile=coverage.out -count=1` + `go tool cover -func=coverage.out` | exit 0; observability 80.9%, audit 62.3% (both ≥60%); profile total 54.2% incl. pre-existing untouched `audit/relay` 16.2% |
+| 2026-10-17 | backend-testing (QA gate) | AC pass bars AC1a–AC13 executed (AC8 DEFERRED, AC12c WAIVED) | all executed bars PASS (exit per bar as specified); evidence in `docs/sessions/2026-10-17.md` (10:56 section) |
+| 2026-10-17 | backend-testing (QA gate) | Foreign-red repro (not in touched packages) | `internal/pipeline` 768-vs-1536, `internal/provision` vector(768) vs vector(1536), `internal/s5campaign`/`internal/s5split` venue-env — unchanged from pre-work baseline |
 
 ## Files touched (TKT-106f)
 
