@@ -173,15 +173,17 @@ func (x *TimeWindow) GetEnd() string {
 // RetrieveRequest carries the semantic retrieval inputs.
 //
 // Privacy: this message contains NO free-form text fields. The
-// envelope is structured, the vector is int8-quantized, and the model
-// version is a version identifier.
+// envelope is structured, the embedding is a 768-dim float vector
+// computed server-side (ADR-035 Option G), and the model version is
+// a version identifier.
 type RetrieveRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Structured intent envelope.
 	Envelope *StructuredEnvelope `protobuf:"bytes,1,opt,name=envelope,proto3" json:"envelope,omitempty"`
-	// int8-quantized embedding vector (one component per dimension).
-	// The vector is derived from PII-filtered text on the client (TKT-106a).
-	Int8Vector []int32 `protobuf:"varint,2,rep,packed,name=int8_vector,json=int8Vector,proto3" json:"int8_vector,omitempty"`
+	// 768-dim float embedding vector (ADR-035 D1: bge-base-en-v1.5).
+	// Computed server-side by P from the structured envelope — never
+	// supplied by the client (the client's 384-dim int8 vector is retired).
+	Embedding []float32 `protobuf:"fixed32,2,rep,packed,name=embedding,proto3" json:"embedding,omitempty"`
 	// Embedding model version identifier.
 	ModelVersion string `protobuf:"bytes,3,opt,name=model_version,json=modelVersion,proto3" json:"model_version,omitempty"`
 	// Tenant identifier (derived from verified session, never from request
@@ -230,9 +232,9 @@ func (x *RetrieveRequest) GetEnvelope() *StructuredEnvelope {
 	return nil
 }
 
-func (x *RetrieveRequest) GetInt8Vector() []int32 {
+func (x *RetrieveRequest) GetEmbedding() []float32 {
 	if x != nil {
-		return x.Int8Vector
+		return x.Embedding
 	}
 	return nil
 }
@@ -706,21 +708,23 @@ func (x *StoreEmbeddingsResponse) GetStaleFlaggedCount() int32 {
 // SearchRequest carries the composed pipeline inputs (TKT-106p).
 //
 // This is the request shape for the composed Search RPC. It carries the
-// structured envelope, the int8-quantized embedding vector, the model
+// structured envelope, the 768-dim float embedding vector, the model
 // version, and top_n. A caller-chosen tenant field is FORBIDDEN: the
 // tenant is derived from the verified session context, never from the
 // request body.
 //
 // Privacy: this message contains NO free-form text fields. The
-// envelope is structured, the vector is int8-quantized, and the model
-// version is a version identifier.
+// envelope is structured, the embedding is a 768-dim float vector
+// computed server-side (ADR-035 Option G), and the model version is
+// a version identifier.
 type SearchRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Structured intent envelope (Stage 3 output).
 	Envelope *StructuredEnvelope `protobuf:"bytes,1,opt,name=envelope,proto3" json:"envelope,omitempty"`
-	// int8-quantized embedding vector (one component per dimension).
-	// The vector is derived from PII-filtered text on the client (TKT-106a).
-	Int8Vector []int32 `protobuf:"varint,2,rep,packed,name=int8_vector,json=int8Vector,proto3" json:"int8_vector,omitempty"`
+	// 768-dim float embedding vector (ADR-035 D1: bge-base-en-v1.5).
+	// Computed server-side by P from the structured envelope — never
+	// supplied by the client (the client's 384-dim int8 vector is retired).
+	Embedding []float32 `protobuf:"fixed32,2,rep,packed,name=embedding,proto3" json:"embedding,omitempty"`
 	// Embedding model version identifier.
 	ModelVersion string `protobuf:"bytes,3,opt,name=model_version,json=modelVersion,proto3" json:"model_version,omitempty"`
 	// Top-N candidates to return (default 10).
@@ -771,9 +775,9 @@ func (x *SearchRequest) GetEnvelope() *StructuredEnvelope {
 	return nil
 }
 
-func (x *SearchRequest) GetInt8Vector() []int32 {
+func (x *SearchRequest) GetEmbedding() []float32 {
 	if x != nil {
-		return x.Int8Vector
+		return x.Embedding
 	}
 	return nil
 }
@@ -1000,11 +1004,10 @@ const file_csprng_search_v1_search_proto_rawDesc = "" +
 	"\n" +
 	"TimeWindow\x12\x14\n" +
 	"\x05start\x18\x01 \x01(\tR\x05start\x12\x10\n" +
-	"\x03end\x18\x02 \x01(\tR\x03end\"\xcb\x01\n" +
+	"\x03end\x18\x02 \x01(\tR\x03end\"\xc8\x01\n" +
 	"\x0fRetrieveRequest\x12@\n" +
-	"\benvelope\x18\x01 \x01(\v2$.csprng.search.v1.StructuredEnvelopeR\benvelope\x12\x1f\n" +
-	"\vint8_vector\x18\x02 \x03(\x05R\n" +
-	"int8Vector\x12#\n" +
+	"\benvelope\x18\x01 \x01(\v2$.csprng.search.v1.StructuredEnvelopeR\benvelope\x12\x1c\n" +
+	"\tembedding\x18\x02 \x03(\x02R\tembedding\x12#\n" +
 	"\rmodel_version\x18\x03 \x01(\tR\fmodelVersion\x12\x1b\n" +
 	"\ttenant_id\x18\x04 \x01(\tR\btenantId\x12\x13\n" +
 	"\x05top_n\x18\x05 \x01(\x05R\x04topN\"\x95\x01\n" +
@@ -1043,11 +1046,10 @@ const file_csprng_search_v1_search_proto_rawDesc = "" +
 	"\rmodel_version\x18\x03 \x01(\tR\fmodelVersion\"l\n" +
 	"\x17StoreEmbeddingsResponse\x12!\n" +
 	"\fstored_count\x18\x01 \x01(\x05R\vstoredCount\x12.\n" +
-	"\x13stale_flagged_count\x18\x02 \x01(\x05R\x11staleFlaggedCount\"\xf4\x01\n" +
+	"\x13stale_flagged_count\x18\x02 \x01(\x05R\x11staleFlaggedCount\"\xf1\x01\n" +
 	"\rSearchRequest\x12@\n" +
-	"\benvelope\x18\x01 \x01(\v2$.csprng.search.v1.StructuredEnvelopeR\benvelope\x12\x1f\n" +
-	"\vint8_vector\x18\x02 \x03(\x05R\n" +
-	"int8Vector\x12#\n" +
+	"\benvelope\x18\x01 \x01(\v2$.csprng.search.v1.StructuredEnvelopeR\benvelope\x12\x1c\n" +
+	"\tembedding\x18\x02 \x03(\x02R\tembedding\x12#\n" +
 	"\rmodel_version\x18\x03 \x01(\tR\fmodelVersion\x12\x13\n" +
 	"\x05top_n\x18\x04 \x01(\x05R\x04topN\x12\x1f\n" +
 	"\vconsumer_id\x18\x05 \x01(\tR\n" +

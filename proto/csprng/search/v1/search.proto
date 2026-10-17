@@ -96,15 +96,17 @@ message TimeWindow {
 // RetrieveRequest carries the semantic retrieval inputs.
 //
 // Privacy: this message contains NO free-form text fields. The
-// envelope is structured, the vector is int8-quantized, and the model
-// version is a version identifier.
+// envelope is structured, the embedding is a 768-dim float vector
+// computed server-side (ADR-035 Option G), and the model version is
+// a version identifier.
 message RetrieveRequest {
   // Structured intent envelope.
   StructuredEnvelope envelope = 1;
 
-  // int8-quantized embedding vector (one component per dimension).
-  // The vector is derived from PII-filtered text on the client (TKT-106a).
-  repeated int32 int8_vector = 2;
+  // 768-dim float embedding vector (ADR-035 D1: bge-base-en-v1.5).
+  // Computed server-side by P from the structured envelope — never
+  // supplied by the client (the client's 384-dim int8 vector is retired).
+  repeated float embedding = 2;
 
   // Embedding model version identifier.
   string model_version = 3;
@@ -214,21 +216,23 @@ message StoreEmbeddingsResponse {
 // SearchRequest carries the composed pipeline inputs (TKT-106p).
 //
 // This is the request shape for the composed Search RPC. It carries the
-// structured envelope, the int8-quantized embedding vector, the model
+// structured envelope, the 768-dim float embedding vector, the model
 // version, and top_n. A caller-chosen tenant field is FORBIDDEN: the
 // tenant is derived from the verified session context, never from the
 // request body.
 //
 // Privacy: this message contains NO free-form text fields. The
-// envelope is structured, the vector is int8-quantized, and the model
-// version is a version identifier.
+// envelope is structured, the embedding is a 768-dim float vector
+// computed server-side (ADR-035 Option G), and the model version is
+// a version identifier.
 message SearchRequest {
   // Structured intent envelope (Stage 3 output).
   StructuredEnvelope envelope = 1;
 
-  // int8-quantized embedding vector (one component per dimension).
-  // The vector is derived from PII-filtered text on the client (TKT-106a).
-  repeated int32 int8_vector = 2;
+  // 768-dim float embedding vector (ADR-035 D1: bge-base-en-v1.5).
+  // Computed server-side by P from the structured envelope — never
+  // supplied by the client (the client's 384-dim int8 vector is retired).
+  repeated float embedding = 2;
 
   // Embedding model version identifier.
   string model_version = 3;

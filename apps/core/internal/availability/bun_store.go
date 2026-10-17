@@ -61,7 +61,9 @@ const (
 	// p.id::text = <text>), which is exactly the full-scan path TKT-154's
 	// Index Only Scan proof was meant to retire.
 	providerQuery = `
-SELECT p.id, p.org_id, COALESCE(ps.slot_duration_minutes, 60), COALESCE(ps.timezone, 'UTC')
+SELECT p.id, p.org_id,
+       COALESCE(ps.slot_duration_minutes, 60) AS slot_duration_minutes,
+       COALESCE(ps.timezone, 'UTC') AS timezone
 FROM providers AS p
 LEFT JOIN provider_settings AS ps ON ps.provider_id = p.id
 WHERE p.id = ?

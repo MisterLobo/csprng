@@ -66,7 +66,7 @@ func envelope() *searchv1.StructuredEnvelope {
 func request() Request {
 	return Request{
 		Envelope:      envelope(),
-		Int8Vector:    []int32{1, 2, 3},
+		Embedding:    []int32{1, 2, 3},
 		ModelVersion:  "bge-base-en-v1.5",
 		TopN:          10,
 		ConsumerID:    fixtureConsumer,

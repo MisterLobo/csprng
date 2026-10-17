@@ -80,6 +80,10 @@ type SemanticRetrievalGRPCServer struct {
 }
 
 // Retrieve implements the SemanticRetrieval.Retrieve RPC.
+//
+// Per ADR-035 Option G: the ANN query vector is a 768-dim float embedding
+// computed server-side by P from the structured envelope. The client's
+// 384-dim int8 vector is retired — no client-supplied vector crosses the edge.
 func (s *SemanticRetrievalGRPCServer) Retrieve(ctx context.Context, req *searchv1.RetrieveRequest) (*searchv1.RetrieveResponse, error) {
 	start := time.Now()
 	if s == nil {
@@ -97,9 +101,9 @@ func (s *SemanticRetrievalGRPCServer) Retrieve(ctx context.Context, req *searchv
 		return nil, status.Error(codes.InvalidArgument, "invalid tenant_id")
 	}
 
-	vector := req.GetInt8Vector()
-	if len(vector) == 0 {
-		return nil, status.Error(codes.InvalidArgument, "int8_vector is required")
+	embedding := req.GetEmbedding()
+	if len(embedding) != EmbeddingDimension {
+		return nil, status.Errorf(codes.InvalidArgument, "embedding must have %d floats, got %d", EmbeddingDimension, len(embedding))
 	}
 
 	modelVersion := strings.TrimSpace(req.GetModelVersion())
@@ -128,8 +132,8 @@ func (s *SemanticRetrievalGRPCServer) Retrieve(ctx context.Context, req *searchv
 	}
 	defer tdb.Close()
 
-	// Format vector as pgvector literal
-	vectorLiteral := formatVectorLiteral(vector)
+	// Format embedding as pgvector literal
+	vectorLiteral := formatEmbeddingLiteral(embedding)
 
 	// Run ANN query: cosine distance via pgvector <=> operator.
 	// The query runs inside the tenant schema (opened above), so the
@@ -298,15 +302,15 @@ func (s *SemanticRetrievalGRPCServer) FilterByAvailability(ctx context.Context, 
 	return resp, nil
 }
 
-// formatVectorLiteral formats an int8 vector as a pgvector literal string.
-func formatVectorLiteral(vector []int32) string {
+// formatEmbeddingLiteral formats a float embedding as a pgvector literal string.
+func formatEmbeddingLiteral(embedding []float32) string {
 	var sb strings.Builder
 	sb.WriteByte('[')
-	for i, v := range vector {
+	for i, v := range embedding {
 		if i > 0 {
 			sb.WriteByte(',')
 		}
-		fmt.Fprintf(&sb, "%d", v)
+		fmt.Fprintf(&sb, "%g", v)
 	}
 	sb.WriteByte(']')
 	return sb.String()

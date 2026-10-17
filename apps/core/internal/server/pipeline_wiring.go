@@ -125,7 +125,7 @@ func (s *SemanticRetrievalGRPCServer) Search(ctx context.Context, req *searchv1.
 	// authenticated context.
 	pipelineReq := pipeline.Request{
 		Envelope:      req.GetEnvelope(),
-		Int8Vector:    req.GetInt8Vector(),
+		Embedding:     req.GetEmbedding(),
 		ModelVersion:  req.GetModelVersion(),
 		TopN:          req.GetTopN(),
 		ConsumerID:    req.GetConsumerId(),

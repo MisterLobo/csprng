@@ -82,7 +82,7 @@ func TestComposedSearchEmitsStageBoundaries(t *testing.T) {
 				End:   "2026-10-05T11:00:00Z",
 			},
 		},
-		Int8Vector:    []int32{1, 2, 3},
+		Embedding:    []float32{1, 2, 3},
 		ModelVersion:  "bge-base-en-v1.5",
 		ConsumerID:    "consumer-1",
 		RubricVersion: "rubric-v1",
@@ -174,7 +174,7 @@ func TestComposedSearchWritesAuditRow(t *testing.T) {
 	srv := &SemanticRetrievalGRPCServer{TenantDBOpener: opener}
 
 	// 768-dim vector to match the model's vector(768) column.
-	vector := make([]int32, EmbeddingDimension)
+	vector := make([]float32, EmbeddingDimension)
 
 	req := &searchv1.SearchRequest{
 		Envelope: &searchv1.StructuredEnvelope{
@@ -184,7 +184,7 @@ func TestComposedSearchWritesAuditRow(t *testing.T) {
 				End:   "2026-10-05T11:00:00Z",
 			},
 		},
-		Int8Vector:    vector,
+		Embedding:    vector,
 		ModelVersion:  "bge-base-en-v1.5",
 		TopN:          10,
 		ConsumerId:    "consumer-1",

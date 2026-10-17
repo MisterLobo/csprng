@@ -152,7 +152,7 @@ func (s *SemanticRetrievalGRPCServer) storeEmbeddings(ctx context.Context, tdb *
 	err := tdb.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		for _, it := range items {
 			qv := quantizeEmbedding(it.Vector)
-			lit := formatVectorLiteral(qv)
+			lit := formatEmbeddingLiteral(int32SliceToFloat32(qv))
 
 			res, err := tx.NewRaw(
 				`UPDATE provider_embeddings SET embedding = ?::public.vector, model_version = ?, model_dimension = ?, is_stale = false, updated_at = now() WHERE provider_id = ?::uuid`,
@@ -198,6 +198,15 @@ func (s *SemanticRetrievalGRPCServer) storeEmbeddings(ctx context.Context, tdb *
 		return 0, 0, err
 	}
 	return stored, staleFlagged, nil
+}
+
+// int32SliceToFloat32 converts an int32 slice to a float32 slice.
+func int32SliceToFloat32(in []int32) []float32 {
+	out := make([]float32, len(in))
+	for i, v := range in {
+		out[i] = float32(v)
+	}
+	return out
 }
 
 // quantizeEmbedding applies per-vector symmetric int8 quantization.

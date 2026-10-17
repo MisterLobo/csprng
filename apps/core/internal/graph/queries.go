@@ -3,26 +3,41 @@ package graph
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/uptrace/bun"
 )
+
+// cypherLit quotes a Go string as a Cypher string literal, matching the
+// escaping used by the product formatValue helper for strings. Values are
+// inlined directly into the Cypher query string because bun cannot
+// interpolate placeholders inside PostgreSQL dollar-quoted strings ($$ ... $$):
+// bun converts `?` to `$N`, but `$N` inside a dollar-quoted string is a
+// literal character, not a bind parameter.
+func cypherLit(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "\\'") + "'"
+}
 
 // QueryPriorBookings returns the count of prior bookings between a consumer and provider.
 // This is the first openCypher query pattern from the ticket.
 func QueryPriorBookings(ctx context.Context, db *bun.DB, tenantID, consumerID, providerID string) (int, error) {
 	graphName := GraphName(tenantID)
 
+	// Inline values as Cypher literals — no SQL parameters cross the driver.
 	query := fmt.Sprintf(`
 		SELECT * FROM cypher('%s', $$
-			MATCH (c:Consumer {consumer_id: $1, tenant_id: $2})
-			      -[:BOOKED {tenant_id: $2}]-> (b:Booking {tenant_id: $2})
-			      <-[:PROVIDED {tenant_id: $2}]- (p:Provider {provider_id: $3, tenant_id: $2})
+			MATCH (c:Consumer {consumer_id: %s, tenant_id: %s})
+			      -[:BOOKED {tenant_id: %s}]-> (b:Booking {tenant_id: %s})
+			      <-[:PROVIDED {tenant_id: %s}]- (p:Provider {provider_id: %s, tenant_id: %s})
 			RETURN count(b) AS prior_bookings
 		$$) as (prior_bookings agtype)
-	`, graphName)
+	`, graphName,
+		cypherLit(consumerID), cypherLit(tenantID),
+		cypherLit(tenantID), cypherLit(tenantID),
+		cypherLit(tenantID), cypherLit(providerID), cypherLit(tenantID))
 
 	var result int
-	err := db.QueryRowContext(ctx, query, consumerID, tenantID, providerID).Scan(&result)
+	err := db.QueryRowContext(ctx, query).Scan(&result)
 	if err != nil {
 		return 0, fmt.Errorf("query prior bookings: %w", err)
 	}
@@ -48,16 +63,19 @@ func QuerySessionStats(ctx context.Context, db *bun.DB, tenantID, consumerID, pr
 
 	query := fmt.Sprintf(`
 		SELECT * FROM cypher('%s', $$
-			MATCH (c:Consumer {consumer_id: $1, tenant_id: $2})
-			      -[a:ATTENDED {tenant_id: $2}]-> (s:Session {tenant_id: $2})
-			      <-[:HOSTED {tenant_id: $2}]- (p:Provider {provider_id: $3, tenant_id: $2})
+			MATCH (c:Consumer {consumer_id: %s, tenant_id: %s})
+			      -[a:ATTENDED {tenant_id: %s}]-> (s:Session {tenant_id: %s})
+			      <-[:HOSTED {tenant_id: %s}]- (p:Provider {provider_id: %s, tenant_id: %s})
 			RETURN max(s.ended_at) AS last_session, avg(a.rating) AS avg_rating
 		$$) as (last_session agtype, avg_rating agtype)
-	`, graphName)
+	`, graphName,
+		cypherLit(consumerID), cypherLit(tenantID),
+		cypherLit(tenantID), cypherLit(tenantID),
+		cypherLit(tenantID), cypherLit(providerID), cypherLit(tenantID))
 
 	var lastSession string
 	var avgRating float64
-	err := db.QueryRowContext(ctx, query, consumerID, tenantID, providerID).Scan(&lastSession, &avgRating)
+	err := db.QueryRowContext(ctx, query).Scan(&lastSession, &avgRating)
 	if err != nil {
 		return nil, fmt.Errorf("query session stats: %w", err)
 	}
@@ -81,17 +99,23 @@ func QueryPreferenceMatches(ctx context.Context, db *bun.DB, tenantID, consumerI
 
 	query := fmt.Sprintf(`
 		SELECT * FROM cypher('%s', $$
-			MATCH (c:Consumer {consumer_id: $1, tenant_id: $2})
-			      -[:HAS_PREFERENCE {tenant_id: $2}]-> (pref:Preference {tenant_id: $2})
-			MATCH (p:Provider {provider_id: $3, tenant_id: $2})
-			      -[:BELONGS_TO {tenant_id: $2}]-> (org:Org {tenant_id: $2})
-			WHERE pref.category = 'language' AND pref.value IN [(p2:Provider {provider_id: $3, tenant_id: $2})-[:BELONGS_TO {tenant_id: $2}]->(o:Org {tenant_id: $2}) | o.org_id]
+			MATCH (c:Consumer {consumer_id: %s, tenant_id: %s})
+			      -[:HAS_PREFERENCE {tenant_id: %s}]-> (pref:Preference {tenant_id: %s})
+			MATCH (p:Provider {provider_id: %s, tenant_id: %s})
+			      -[:BELONGS_TO {tenant_id: %s}]-> (org:Org {tenant_id: %s})
+			WHERE pref.category = 'language' AND pref.value IN [(p2:Provider {provider_id: %s, tenant_id: %s})-[:BELONGS_TO {tenant_id: %s}]->(o:Org {tenant_id: %s}) | o.org_id]
 			RETURN collect(pref.value) AS matched_preferences
 		$$) as (matched_preferences agtype)
-	`, graphName)
+	`, graphName,
+		cypherLit(consumerID), cypherLit(tenantID),
+		cypherLit(tenantID), cypherLit(tenantID),
+		cypherLit(providerID), cypherLit(tenantID),
+		cypherLit(tenantID), cypherLit(tenantID),
+		cypherLit(providerID), cypherLit(tenantID),
+		cypherLit(tenantID), cypherLit(tenantID))
 
 	var result []string
-	err := db.QueryRowContext(ctx, query, consumerID, tenantID, providerID).Scan(&result)
+	err := db.QueryRowContext(ctx, query).Scan(&result)
 	if err != nil {
 		return nil, fmt.Errorf("query preference matches: %w", err)
 	}
@@ -106,15 +130,18 @@ func QueryOrgOverlap(ctx context.Context, db *bun.DB, tenantID, consumerID, prov
 
 	query := fmt.Sprintf(`
 		SELECT * FROM cypher('%s', $$
-			MATCH (c:Consumer {consumer_id: $1, tenant_id: $2})
-			      -[:MEMBER_OF {tenant_id: $2}]-> (org:Org {tenant_id: $2})
-			      <-[:BELONGS_TO {tenant_id: $2}]- (p:Provider {provider_id: $3, tenant_id: $2})
+			MATCH (c:Consumer {consumer_id: %s, tenant_id: %s})
+			      -[:MEMBER_OF {tenant_id: %s}]-> (org:Org {tenant_id: %s})
+			      <-[:BELONGS_TO {tenant_id: %s}]- (p:Provider {provider_id: %s, tenant_id: %s})
 			RETURN count(org) AS org_overlap
 		$$) as (org_overlap agtype)
-	`, graphName)
+	`, graphName,
+		cypherLit(consumerID), cypherLit(tenantID),
+		cypherLit(tenantID), cypherLit(tenantID),
+		cypherLit(tenantID), cypherLit(providerID), cypherLit(tenantID))
 
 	var result int
-	err := db.QueryRowContext(ctx, query, consumerID, tenantID, providerID).Scan(&result)
+	err := db.QueryRowContext(ctx, query).Scan(&result)
 	if err != nil {
 		return 0, fmt.Errorf("query org overlap: %w", err)
 	}
@@ -129,14 +156,16 @@ func QueryFlagCount(ctx context.Context, db *bun.DB, tenantID, consumerID, provi
 
 	query := fmt.Sprintf(`
 		SELECT * FROM cypher('%s', $$
-			MATCH (c:Consumer {consumer_id: $1, tenant_id: $2})
-			      -[:FLAGGED {tenant_id: $2}]-> (p:Provider {provider_id: $3, tenant_id: $2})
+			MATCH (c:Consumer {consumer_id: %s, tenant_id: %s})
+			      -[:FLAGGED {tenant_id: %s}]-> (p:Provider {provider_id: %s, tenant_id: %s})
 			RETURN count(p) AS flag_count
 		$$) as (flag_count agtype)
-	`, graphName)
+	`, graphName,
+		cypherLit(consumerID), cypherLit(tenantID),
+		cypherLit(tenantID), cypherLit(providerID), cypherLit(tenantID))
 
 	var result int
-	err := db.QueryRowContext(ctx, query, consumerID, tenantID, providerID).Scan(&result)
+	err := db.QueryRowContext(ctx, query).Scan(&result)
 	if err != nil {
 		return 0, fmt.Errorf("query flag count: %w", err)
 	}

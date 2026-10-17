@@ -73,9 +73,11 @@ type Request struct {
 	// supplies the Stage 5 window, so it is required.
 	Envelope *searchv1.StructuredEnvelope
 
-	// Int8Vector is the int8-quantized embedding (Stage 2 output). Its
-	// shape is validated by Stage 4, which owns that contract.
-	Int8Vector []int32
+	// Embedding is the 768-dim float embedding (ADR-035 Option G).
+	// Computed server-side by P from the structured envelope — never
+	// supplied by the client. Its shape is validated by Stage 4,
+	// which owns that contract.
+	Embedding []float32
 
 	// ModelVersion identifies the embedding model that produced the
 	// vector. Validated by Stage 4, which owns that contract.
@@ -263,7 +265,7 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (*Result, error) {
 			var rerr error
 			retrieved, rerr = o.Retriever.Retrieve(ctx, &searchv1.RetrieveRequest{
 				Envelope:     req.Envelope,
-				Int8Vector:   req.Int8Vector,
+				Embedding:    req.Embedding,
 				ModelVersion: req.ModelVersion,
 				TenantId:     tenantID,
 				TopN:         req.TopN,

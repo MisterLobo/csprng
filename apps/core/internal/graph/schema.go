@@ -130,28 +130,31 @@ func EnsureSchema(ctx context.Context, db *bun.DB, tenantID string) error {
 }
 
 // ensureLabel creates a vertex or edge label if it does not exist.
+// The label is created unconditionally (no catalog read) because a freshly
+// created graph is label-free by construction — no catalog read is needed.
+// Values are inlined as identifiers (not bind parameters) because PostgreSQL
+// does not support bind parameters for identifiers.
 func ensureLabel(ctx context.Context, db *bun.DB, graphName, labelName, labelType string) error {
-	// Check if label already exists
-	var exists bool
-	err := db.QueryRowContext(ctx,
-		"SELECT EXISTS (SELECT 1 FROM ag_catalog.ag_label WHERE name = $1 AND graph = (SELECT oid FROM ag_catalog.ag_graph WHERE name = $2))",
-		labelName, graphName).Scan(&exists)
-	if err != nil {
-		return fmt.Errorf("check label existence: %w", err)
-	}
-	if exists {
-		return nil
-	}
-
-	// Create the label
+	// Create the label. Use a full column definition "as (r agtype)" —
+	// a bare "as (agtype)" alias is a syntax error on AGE 1.8's
+	// SETOF-record cypher.
 	var query string
 	if labelType == "vertex" {
-		query = fmt.Sprintf("SELECT * FROM cypher('%s', $$ CREATE (:%s) $$) as (agtype)", graphName, labelName)
+		query = fmt.Sprintf("SELECT * FROM cypher('%s', $$ CREATE (:%s) $$) as (r agtype)", graphName, labelName)
 	} else {
-		query = fmt.Sprintf("SELECT * FROM cypher('%s', $$ CREATE ()-[:%s]->() $$) as (agtype)", graphName, labelName)
+		query = fmt.Sprintf("SELECT * FROM cypher('%s', $$ CREATE ()-[:%s]->() $$) as (r agtype)", graphName, labelName)
+	}
+
+	// Warm up the AGE cypher() hook on this connection before the cypher() call.
+	if err := WarmUpAgeHook(ctx, db); err != nil {
+		return fmt.Errorf("warm up age hook: %w", err)
 	}
 
 	if _, err := db.ExecContext(ctx, query); err != nil {
+		// "already exists" is idempotent — a re-run is a no-op.
+		if strings.Contains(err.Error(), "already exists") {
+			return nil
+		}
 		return fmt.Errorf("create %s label %s: %w", labelType, labelName, err)
 	}
 
@@ -159,12 +162,19 @@ func ensureLabel(ctx context.Context, db *bun.DB, graphName, labelName, labelTyp
 }
 
 // InsertVertex inserts a vertex into the graph with the given label and properties.
+// It uses MERGE to ensure idempotency: re-running with the same properties
+// will not create duplicate vertices.
 func InsertVertex(ctx context.Context, db *bun.DB, tenantID, label string, properties map[string]interface{}) error {
 	graphName := GraphName(tenantID)
 
-	// Build the Cypher query
+	// Build the Cypher query using MERGE for idempotency
 	props := buildProperties(properties)
-	query := fmt.Sprintf("SELECT * FROM cypher('%s', $$ CREATE (v:%s %s) RETURN v $$) as (v agtype)", graphName, label, props)
+	query := fmt.Sprintf("SELECT * FROM cypher('%s', $$ MERGE (v:%s %s) RETURN v $$) as (v agtype)", graphName, label, props)
+
+	// Warm up the AGE cypher() hook on this connection before the cypher() call.
+	if err := WarmUpAgeHook(ctx, db); err != nil {
+		return fmt.Errorf("warm up age hook: %w", err)
+	}
 
 	if _, err := db.ExecContext(ctx, query); err != nil {
 		return fmt.Errorf("insert vertex %s: %w", label, err)
@@ -174,17 +184,24 @@ func InsertVertex(ctx context.Context, db *bun.DB, tenantID, label string, prope
 }
 
 // InsertEdge inserts an edge between two vertices with the given label and properties.
+// Values are inlined as Cypher literals — no SQL parameters cross the driver
+// (bun cannot interpolate placeholders inside dollar-quoted strings).
 func InsertEdge(ctx context.Context, db *bun.DB, tenantID, label string, fromID, toID string, idField string, properties map[string]interface{}) error {
 	graphName := GraphName(tenantID)
 
-	// Build the Cypher query
+	// Build the Cypher query with inlined values
 	props := buildProperties(properties)
 	query := fmt.Sprintf(
-		"SELECT * FROM cypher('%s', $$ MATCH (a), (b) WHERE a.%s = $1 AND b.%s = $2 CREATE (a)-[e:%s %s]->(b) RETURN e $$) as (e agtype)",
-		graphName, idField, idField, label, props,
+		"SELECT * FROM cypher('%s', $$ MATCH (a), (b) WHERE a.%s = %s AND b.%s = %s CREATE (a)-[e:%s %s]->(b) RETURN e $$) as (e agtype)",
+		graphName, idField, cypherLit(fromID), idField, cypherLit(toID), label, props,
 	)
 
-	if _, err := db.ExecContext(ctx, query, fromID, toID); err != nil {
+	// Warm up the AGE cypher() hook on this connection before the cypher() call.
+	if err := WarmUpAgeHook(ctx, db); err != nil {
+		return fmt.Errorf("warm up age hook: %w", err)
+	}
+
+	if _, err := db.ExecContext(ctx, query); err != nil {
 		return fmt.Errorf("insert edge %s: %w", label, err)
 	}
 

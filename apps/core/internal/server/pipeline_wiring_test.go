@@ -51,7 +51,7 @@ func TestComposedSearchRunsOrchestrator(t *testing.T) {
 				End:   "2026-10-05T11:00:00Z",
 			},
 		},
-		Int8Vector:    []int32{1, 2, 3},
+		Embedding:    []float32{1, 2, 3},
 		ModelVersion:  "bge-base-en-v1.5",
 		TopN:          10,
 		ConsumerId:    "consumer-1",
@@ -90,7 +90,7 @@ func TestComposedSearchNilServer(t *testing.T) {
 				End:   "2026-10-05T11:00:00Z",
 			},
 		},
-		Int8Vector:   []int32{1, 2, 3},
+		Embedding:   []float32{1, 2, 3},
 		ModelVersion: "bge-base-en-v1.5",
 		ConsumerId:   "consumer-1",
 	}
@@ -135,7 +135,7 @@ func TestComposedSearchNoTenantContext(t *testing.T) {
 				End:   "2026-10-05T11:00:00Z",
 			},
 		},
-		Int8Vector:   []int32{1, 2, 3},
+		Embedding:   []float32{1, 2, 3},
 		ModelVersion: "bge-base-en-v1.5",
 		ConsumerId:   "consumer-1",
 	}
