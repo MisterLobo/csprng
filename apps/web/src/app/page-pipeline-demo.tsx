@@ -26,10 +26,8 @@ import { getCachedToken } from '@/lib/token-store';
  * paths are down, an explicit empty-state message is shown.
  *
  * Privacy: zero raw (unfiltered) NL on the wire. The ranked body carries
- * the four `PipelinePayload` fields exactly, with `int8Vector` encoded
- * array-safe (`Array.from` — a bare `JSON.stringify` of an `Int8Array`
- * emits an object map, not an array). The direct-supply fallback posts
- * nothing at all.
+ * only `{structuredEnvelope, modelVersion}` (ADR-035 Option G — envelope-only,
+ * no text, no vector). The direct-supply fallback posts nothing at all.
  *
  * Origin (TKT-106o cross-surface F3): the gateway is the ONLY backend
  * origin, so both discovery calls resolve through `gatewayBase()`. A bare
@@ -122,10 +120,10 @@ function toProviderCards(raw: unknown): ProviderCard[] {
 }
 
 /**
- * POST only the `PipelinePayload` (the four fields exactly, plus optional
- * `intentConfidence`) to the ranked-results endpoint. Any failure —
- * non-ok status, malformed body, network error — resolves to an empty
- * list so the caller falls back to direct supply.
+ * POST only the envelope + model version to the ranked-results endpoint
+ * (ADR-035 Option G — no text, no vector). Any failure — non-ok status,
+ * malformed body, network error — resolves to an empty list so the caller
+ * falls back to direct supply.
  */
 async function fetchRankedProviders(
   payload: PipelinePayload,
@@ -138,9 +136,7 @@ async function fetchRankedProviders(
         ...discoveryHeaders(),
       },
       body: JSON.stringify({
-        PIIFilteredText: payload.PIIFilteredText,
         structuredEnvelope: payload.structuredEnvelope,
-        int8Vector: Array.from(payload.int8Vector),
         modelVersion: payload.modelVersion,
         ...(payload.intentConfidence !== undefined
           ? { intentConfidence: payload.intentConfidence }
@@ -207,12 +203,9 @@ export function PipelineDemo() {
         'Pipeline result (JSON):',
         JSON.stringify(
           {
-            filteredText: payload.PIIFilteredText,
             envelope: payload.structuredEnvelope,
             confidence: payload.intentConfidence ?? null,
             modelVersion: payload.modelVersion,
-            vectorLength: payload.int8Vector.length,
-            vectorPreview: Array.from(payload.int8Vector.slice(0, 8)),
           },
           null,
           2,
@@ -224,7 +217,6 @@ export function PipelineDemo() {
       );
       setResultText(
         `Found matches for: ${matchSummary}; ` +
-          `Filtered from ${payload.PIIFilteredText.length} characters; ` +
           `Results prepared securely (version ${payload.modelVersion}).`,
       );
 

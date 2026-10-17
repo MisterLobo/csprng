@@ -1,33 +1,20 @@
 /**
- * Client pipeline integration (TKT-106a — `in-progress`).
- * WASM-first vector parsing with deterministic lexical fallback only.
- * Rust owns PII/safety on the raw parser input; TS produces compatible
- * sanitized-text/envelope fields afterwards and blocks unsafe payloads.
- * Neither vector path claims MiniLM-semantic parity (TKT-106i benchmark open).
+ * Client pipeline integration (TKT-106a / TKT-106p step 5).
+ * ADR-035 Option G: envelope-only payload — no text, no vector.
+ * Stages 1-2 run on-device: PII/safety filter → intent classification.
+ * The server embeds the envelope into 768-dim; the client ships only
+ * {envelope, model_version}. The client WASM embedder and deterministic
+ * hash vector are retired (ADR-035 D4).
  */
 import { filterPIIAndSafety } from './pii-filter';
-import { parseWithWasmParser, WASM_PARSER_SAFETY_ERROR } from './wasm-parser';
-import type { WasmParserUrls } from './wasm-parser';
 import {
   parseIntentWithHF,
   HF_INTENT_PARSER_MODEL_VERSION,
 } from './hf-intent-parser';
 import type { HfIntentConfidence } from './hf-intent-parser';
-
-/**
- * Default WASM model URLs (TKT-106a — default-on).
- * Served from HuggingFace; explicit override via `ClientPipelineOptions.wasmParserUrls`
- * for testing. Lazy-loaded on first call — no download at import time.
- */
-export const DEFAULT_WASM_URLS: WasmParserUrls = {
-  tokenizerUrl:
-    'https://huggingface.co/Qwen/Qwen3-0.6B/resolve/main/tokenizer.json',
-  ggufUrl:
-    'https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf',
-};
+import { WASM_PARSER_SAFETY_ERROR } from './wasm-parser';
 
 export interface PipelinePayload {
-  PIIFilteredText: string;
   structuredEnvelope: {
     serviceType?: string;
     subject?: string;
@@ -43,23 +30,22 @@ export interface PipelinePayload {
     priceAmount?: number;
     country?: string;
   };
-  int8Vector: Int8Array; // 384-dim quantized WASM or deterministic lexical vector
   modelVersion: string;
   /**
    * Additive confidence passthrough (TKT-106a confidence slice).
    * Present on the opt-in HF path only (success carries the measured
    * `parseIntentWithHF` scores verbatim; HF-path lexical fallback carries
-   * zeros). Optional so existing WASM-path consumers keep working with
-   * zero behavior change when the flag is off/absent.
+   * zeros). Optional so existing consumers keep working with zero
+   * behavior change when the flag is off/absent.
    */
   intentConfidence?: HfIntentConfidence;
 }
 
-/** Model version stamped when the payload vector comes from the wasm parser. */
-export const WASM_PARSER_MODEL_VERSION = 'parser-wasm-qwen3-hash-384-v1';
-
-/** Distinct provenance: taxonomy-token mapping, not a neural embedding. */
-export const LEXICAL_FALLBACK_MODEL_VERSION = 'lexical-taxonomy-384-v1';
+/**
+ * Lexical intent classification model version (ADR-035 Option G —
+ * no embedder; taxonomy-token mapping only).
+ */
+export const LEXICAL_FALLBACK_MODEL_VERSION = 'lexical-taxonomy-v1';
 
 /** Lazy-load reference-phrases.json (primary source) to avoid hard-coded keyword arrays. */
 function loadReferencePhrases(): {
@@ -75,24 +61,17 @@ function loadReferencePhrases(): {
 }
 
 /**
- * Production pipeline entrypoint (TKT-106a — WASM-first, lexical fallback).
- *
- * WASM parsing is now ON by default (lazy-loaded from DEFAULT_WASM_URLS).
- * An explicit override is kept for testing / custom model endpoints.
+ * Production pipeline entrypoint (TKT-106a / TKT-106p step 5).
+ * ADR-035 Option G: the client ships only {envelope, model_version}.
+ * Stage 1 (PII/safety filter) and Stage 2 (intent classification) run
+ * on-device. No free-form text and no client vector cross the edge.
  */
 export interface ClientPipelineOptions {
   /**
-   * Optional model blob URL override for the wasm parser.
-   * When provided, these URLs are used instead of DEFAULT_WASM_URLS.
-   * Useful for testing with local/stub model servers.
-   */
-  wasmParserUrls?: WasmParserUrls;
-  /**
    * Opt-in HF MiniLM intent parser (TKT-106a — default OFF).
-   * When true, the WASM path is skipped entirely: filtered text is parsed
-   * via `parseIntentWithHF` for envelope+vector with an HF model version
-   * stamp. Any HF error falls back to the deterministic lexical path.
-   * When false/absent → zero behavior change, zero HF network.
+   * When true, filtered text is parsed via `parseIntentWithHF` for
+   * envelope+confidence. The vector is discarded (ADR-035 Option G).
+   * When false/absent → lexical intent classification.
    */
   useHfParser?: boolean;
   /** Cosine-similarity threshold for the HF opt-in path (default 0.65). */
@@ -103,101 +82,55 @@ export async function runClientPipeline(
   rawNL: string,
   options: ClientPipelineOptions = {},
 ): Promise<PipelinePayload> {
-  // Opt-in HF path (default OFF): exclusive branch so the default WASM-first
-  // behavior and bundle stay untouched when the flag is absent/false.
-  if (options.useHfParser === true) {
-    return runHfParserPath(rawNL, options.hfThreshold);
-  }
-  // WASM is always attempted first (default-on). Use explicit override when
-  // provided, otherwise default HF URLs. Raw text goes verbatim to Rust, which
-  // owns PII/safety before parsing and vector generation.
-  const urls = options.wasmParserUrls ?? DEFAULT_WASM_URLS;
-  let wasmFloat: Float32Array | undefined;
-  try {
-    wasmFloat = await parseWithWasmParser(rawNL, { urls });
-  } catch (error) {
-    console.error('Client pipeline: wasm parser error', error);
-    // Safety rejection is terminal, not an availability failure. Match
-    // structurally as well as by string so cross-realm errors stay blocked.
-    if (
-      error === WASM_PARSER_SAFETY_ERROR ||
-      (typeof error === 'object' &&
-        error !== null &&
-        'message' in error &&
-        error.message === WASM_PARSER_SAFETY_ERROR)
-    ) {
-      throw error;
-    }
-    // Do not log parser error details: they may contain user text.
-    console.warn(
-      'Client pipeline: wasm parser unavailable — deterministic lexical fallback active.',
-    );
-  }
-
-  // The vector-only WASM contract returns no text/envelope. Produce those
-  // compatibility fields afterwards, and fail closed on TS safety detection
-  // before quantization, fallback vector creation, or payload construction.
+  // Stage 1: PII/safety filter (on-device, load-bearing per ADR-035).
   const filtered = filterPIIAndSafety(rawNL);
   if (!filtered.safe || filtered.abuseDetected) {
     throw new Error(WASM_PARSER_SAFETY_ERROR);
   }
-  // Log exclusions for observability (not surfaced in UI per L103).
-  if (filtered.exclusions.length > 0) {
-    console.log('PII exclusions:', filtered.exclusions);
-  }
-  const taxonomyTokens = extractTaxonomyTokens(filtered.filteredText);
-  const envelope = lexicalFallbackIntent(taxonomyTokens);
-  const int8Vector = wasmFloat
-    ? quantizeToInt8(wasmFloat)
-    : lexicalFallbackVector(taxonomyTokens);
-  const modelVersion = wasmFloat
-    ? WASM_PARSER_MODEL_VERSION
-    : LEXICAL_FALLBACK_MODEL_VERSION;
 
-  // Payload construction: only TS-sanitized text leaves the device.
+  // Stage 2: intent classification (on-device).
+  const taxonomyTokens = extractTaxonomyTokens(filtered.filteredText);
+
+  if (options.useHfParser === true) {
+    return runHfParserPath(
+      filtered.filteredText,
+      taxonomyTokens,
+      options.hfThreshold,
+    );
+  }
+
+  // Default: lexical intent classification (no embedder needed).
+  const envelope = lexicalFallbackIntent(taxonomyTokens);
   return {
-    PIIFilteredText: filtered.filteredText,
     structuredEnvelope: {
       ...envelope,
       abuseDetected: filtered.abuseDetected,
     },
-    int8Vector,
-    modelVersion,
+    modelVersion: LEXICAL_FALLBACK_MODEL_VERSION,
   };
 }
 
 /**
- * Opt-in HF MiniLM path (TKT-106a — default OFF, zero WASM/network when off).
- *
+ * Opt-in HF MiniLM path (TKT-106a — default OFF).
  * PII-first: TS `filterPIIAndSafety` runs before any HF call and owns
- * `PIIFilteredText`/`abuseDetected`; only filtered text reaches the embedder.
- * Safety fail-closed mirrors the WASM path (exact `WASM_PARSER_SAFETY_ERROR`,
- * no fallback). HF success stamps `HF_INTENT_PARSER_MODEL_VERSION`; any
- * availability/shape failure degrades to the unchanged lexical fallback.
+ * safety; only filtered text reaches the embedder. The vector is
+ * discarded (ADR-035 Option G) — only the envelope and confidence ship.
+ * Any HF error falls back to the unchanged lexical path.
  */
 async function runHfParserPath(
-  rawNL: string,
+  filteredText: string,
+  taxonomyTokens: string[],
   hfThreshold?: number,
 ): Promise<PipelinePayload> {
-  const filtered = filterPIIAndSafety(rawNL);
-  if (!filtered.safe || filtered.abuseDetected) {
-    throw new Error(WASM_PARSER_SAFETY_ERROR);
-  }
-  if (filtered.exclusions.length > 0) {
-    console.log('PII exclusions:', filtered.exclusions);
-  }
-  const taxonomyTokens = extractTaxonomyTokens(filtered.filteredText);
   try {
-    const hf = await parseIntentWithHF(filtered.filteredText, taxonomyTokens, {
+    const hf = await parseIntentWithHF(filteredText, taxonomyTokens, {
       threshold: hfThreshold,
     });
     return {
-      PIIFilteredText: filtered.filteredText,
       structuredEnvelope: {
         ...hf.envelope,
-        abuseDetected: filtered.abuseDetected,
+        abuseDetected: false,
       },
-      int8Vector: quantizeToInt8(hf.vector),
       modelVersion: HF_INTENT_PARSER_MODEL_VERSION,
       intentConfidence: hf.confidence,
     };
@@ -212,16 +145,14 @@ async function runHfParserPath(
       throw error;
     }
     console.warn(
-      'Client pipeline: hf parser unavailable — deterministic lexical fallback active.',
+      'Client pipeline: hf parser unavailable — lexical fallback active.',
     );
     const envelope = lexicalFallbackIntent(taxonomyTokens);
     return {
-      PIIFilteredText: filtered.filteredText,
       structuredEnvelope: {
         ...envelope,
-        abuseDetected: filtered.abuseDetected,
+        abuseDetected: false,
       },
-      int8Vector: lexicalFallbackVector(taxonomyTokens),
       modelVersion: LEXICAL_FALLBACK_MODEL_VERSION,
       intentConfidence: lexicalFallbackConfidence(),
     };
@@ -263,26 +194,6 @@ function extractTaxonomyTokens(text: string): string[] {
   return tokens.length > 0 ? tokens : ['[taxonomy-empty]'];
 }
 
-/** Int8 quantization for transport (production: real quantization of float32 dense vector). */
-function quantizeToInt8(vector: Float32Array): Int8Array {
-  // Production: scale float32 [-1, 1] → int8 [-128, 127].
-  const int8 = new Int8Array(vector.length);
-  for (let i = 0; i < vector.length; i++) {
-    int8[i] = Math.max(-128, Math.min(127, Math.round(vector[i] * 127)));
-  }
-  return int8;
-}
-
-function lexicalFallbackVector(tokens: string[]): Int8Array {
-  // Deterministic lexical/token mapping (no semantic similarity, no wasm).
-  const fallbackVector = new Int8Array(384); // Deterministic lexical fallback dimension.
-  tokens.forEach((t, i) => {
-    const code = t.charCodeAt(0) || 0;
-    fallbackVector[i % 384] = Math.max(-128, Math.min(127, (code % 256) - 128));
-  });
-  return fallbackVector;
-}
-
 function lexicalFallbackIntent(
   tokens: string[],
 ): PipelinePayload['structuredEnvelope'] {
@@ -311,8 +222,8 @@ function lexicalFallbackIntent(
  *  (0.5/0) stays transport-only to avoid noise and preserve the legacy
  *  exact-match form. Price amount mirrors currency: the `5` default
  *  (0.5 HF / 0 lexical) stays transport-only, explicit amounts
- *  (confidence 1) render as `$20 (1.00)`. Absent confidence (pre-slice WASM-path payloads)
- *  falls back to the legacy `service/subject` form.
+ *  (confidence 1) render as `$20 (1.00)`. Absent confidence (pre-slice
+ *  payloads) falls back to the legacy `service/subject` form.
  */
 export function formatEnvelopeWithConfidence(
   envelope: PipelinePayload['structuredEnvelope'],

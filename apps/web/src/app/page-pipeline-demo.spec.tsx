@@ -62,8 +62,7 @@ jest.mock('../lib/auth/search-pipeline/client-pipeline', () => ({
     throw new Error('replaced below');
   }),
   formatEnvelopeWithConfidence: () => 'tutoring/math',
-  WASM_PARSER_MODEL_VERSION: 'parser-wasm-qwen3-hash-384-v1',
-  LEXICAL_FALLBACK_MODEL_VERSION: 'lexical-taxonomy-384-v1',
+  LEXICAL_FALLBACK_MODEL_VERSION: 'lexical-taxonomy-v1',
 }));
 
 // ---------------------------------------------------------------------------
@@ -148,14 +147,10 @@ const GATEWAY_ORIGIN = 'http://gateway.test:3001';
 /** A landed-shaped session Core JWT (opaque; only its presence matters). */
 const SESSION_JWT = 'session.core.jwt.opaque';
 
-/** The pipeline's output: PII-filtered, envelope + quantized vector. */
+/** The pipeline's output: envelope + model version (ADR-035 Option G). */
 function pipelinePayload(): PipelinePayload {
-  const vector = new Int8Array(384);
-  for (let i = 0; i < vector.length; i++) vector[i] = (i % 128) - 64;
   return {
-    PIIFilteredText: 'needs a math tutor for Friday 6pm',
     structuredEnvelope: { serviceType: 'tutoring', subject: 'math' },
-    int8Vector: vector,
     modelVersion: LEXICAL_FALLBACK_MODEL_VERSION,
   };
 }
@@ -270,37 +265,22 @@ describe('pipeline-demo — C2 ranked render (TKT-106m)', () => {
   // (d) Wire contract
   // -------------------------------------------------------------------------
 
-  it('(d) wire contract: posts only the pipeline payload, array-safe vector, no raw NL, no tenant field', async () => {
+  it('(d) wire contract: posts only {envelope, modelVersion} — no text, no vector, no tenant field', async () => {
     await search();
 
     const post = capturedRequests.find((r) => r.url.includes('/ranked'));
     expect(post).toBeDefined();
     const body = post?.body as Record<string, unknown>;
 
-    // The four fields exactly (intentConfidence optional — absent here).
+    // ADR-035 Option G: only {envelope, modelVersion} (intentConfidence optional — absent here).
     expect(Object.keys(body).sort()).toEqual(
-      [
-        'PIIFilteredText',
-        'int8Vector',
-        'modelVersion',
-        'structuredEnvelope',
-      ].sort(),
+      ['modelVersion', 'structuredEnvelope'].sort(),
     );
-    expect(body['PIIFilteredText']).toBe('needs a math tutor for Friday 6pm');
     expect(body['modelVersion']).toBe(LEXICAL_FALLBACK_MODEL_VERSION);
     expect(body['structuredEnvelope']).toEqual({
       serviceType: 'tutoring',
       subject: 'math',
     });
-
-    // Array-safe encoding: a bare JSON.stringify of an Int8Array emits an
-    // object map, so a number[] is the load-bearing assertion.
-    expect(Array.isArray(body['int8Vector'])).toBe(true);
-    expect((body['int8Vector'] as unknown[]).length).toBe(384);
-    expect(
-      JSON.stringify(body).includes('{"0":') ||
-        /^\[-?\d/.test(JSON.stringify(body['int8Vector'])),
-    ).toBe(true);
 
     // Zero raw (unfiltered) NL on the wire — the typed email never ships.
     expect(JSON.stringify(body)).not.toContain('john@example.com');
