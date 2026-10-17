@@ -49,6 +49,8 @@ One row per service/component, stating its role, its purpose, the stages/hops it
 
 **Communication rule (binding):** clients talk only to `N`; every service-to-service hop is **gRPC**; `N` is the sole REST surface. No service calls another over REST/JSON.
 
+**Role-fulfilment bars (binding):** every role above is pinned by an AC so it is *performed*, not merely stated — client → AC14; `N` → AC15 (sole REST surface) · AC16 (auth boundary) · AC17 (`N`→`P` gRPC); `P` → AC18 (`P`→`G` gRPC) · AC19 (query re-embed); `G` → AC20 (sole pipeline-DB owner); `R` → AC21 (out of the v1 path); vLLM → AC22 (called only by `P`). The data plane's "`G` only" access rule is the same bar as AC20. The positive bars must pass and the negative bars (`exit 1`) must stay empty; a role that stops being performed turns its AC red.
+
 ## Scope
 
 - In scope (the backend/core lane this ticket closes; other lanes are children per the map):
@@ -95,11 +97,12 @@ One row per service/component, stating its role, its purpose, the stages/hops it
 1. **Ruling gate:** architect + security resolve the `P`-hop / query-embedding decision (see Risks) and record it in this ticket's Decision log before any embedding-path code lands.
 2. backend-dev: add the additive composed `Search` RPC + regenerate stubs; build `apps/core/internal/server/pipeline_wiring.go` and register the composed handler (AC3/AC4).
 3. backend-dev: wire the `TKT-106f` seams + production `SearchAuditWriter` (AC7/AC8/AC9).
-4. backend-api: wire `N→P` and `P→G` as gRPC, re-point the gateway `SearchBackend` and `/ranked`, and replace the `providers` stub (AC1/AC2/AC5).
-5. backend-dev: fix the embedding-space path per the ruling, and the Stage 5/6 correctness defects (AC6/AC10).
-6. backend-dev: land the wiring-inventory test + the venue-backed audit-row test (AC11/AC12).
-7. QA gate (owner: testing + QA agents): run the ticket's scoped suite with coverage (`go test ./... -coverprofile=coverage.out`, `go tool cover -func=coverage.out`) and static analysis (`go vet ./...`); record results in `## Audit`.
-8. Lead close-out (owner: backend-lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit` and flip `Status` in the same commit.
+4. backend-api: wire `N→P` and `P→G` as gRPC, re-point the gateway `SearchBackend` and `/ranked`, replace the `providers` stub, and enforce the `N` auth boundary (tenant from the verified session) (AC1/AC2/AC5/AC15/AC16/AC17/AC18).
+5. frontend-dev: hold the edge client role — Stages 1–2 run on-device and no free-form text leaves the browser (AC14).
+6. backend-dev: fix the embedding-space path per the ruling and the `P` re-embed (AC6/AC19), the Stage 5/6 correctness defects (AC10), and pin the negative role checks — `G` sole DB owner, `R` out of the path, vLLM only `P` (AC20/AC21/AC22).
+7. backend-dev: land the wiring-inventory test + the venue-backed audit-row test (AC11/AC12).
+8. QA gate (owner: testing + QA agents): run the ticket's scoped suite with coverage (`go test ./... -coverprofile=coverage.out`, `go tool cover -func=coverage.out`) and static analysis (`go vet ./...`); record results in `## Audit`.
+9. Lead close-out (owner: backend-lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit` and flip `Status` in the same commit (AC23).
 
 ## Decision log (reasoning required)
 
@@ -114,16 +117,18 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | 2026-10-17 | Priority raised P3 → **P2** | The user set this ticket as the ship path for the search pipeline; it sits on the critical path to a production-capable search, ahead of sibling `106` slices (all P3). PM owns the final band; recorded here per the tie-break rationale. | Staying P3 (rejected: understates a ship-blocking, cross-lane critical path) |
 | 2026-10-17 | Edited in place rather than cut as a second ticket | The user directed the change onto "this ticket"; the original cut (commit `2d703676`) was same-day and dispatch `draft`, so an in-place expansion is the honest record, not a rewrite of settled work. The prior scope survives as the backend-lane slice. | Cutting a new ticket (rejected: fragments one charged directive across two files); leaving 106p as-is and cutting siblings only (rejected: 106p would then not carry the charter the user set) |
 | 2026-10-17 | Authored `draft`; the promotion review-loop must clear before dispatch | The standing draft-ticket pre-flight is a gate before promotion/dispatch; the transport seam + the `P`-hop ruling are the details ADR-018a does not settle, so they must survive the two-lane review before an implementer starts. | Authoring as `open` (rejected: self-issues the promotion the pre-flight grants) |
+| 2026-10-17 | Added **AC14–AC22**, one role-fulfilment AC per service in `## Service roles in the pipeline` (client, `N` ×3, `P` ×2, `G`, `R`, vLLM) | User directive 2026-10-17: "ensure each role is fulfilled". A role table states intent; only a mechanical bar proves the role is *performed*. Bars were calibrated against the live tree: `@Controller(` is gateway-only, `P→G` gRPC is configured (`apps/ai/src/config.py:45`), DB refs live only in `scripts/dev.sh` (so the negative check is scoped to `src`), and `N→P` is currently absent (`rg` exit 1) — which the AC now closes. | One umbrella "roles work" AC (rejected: unverifiable, and a single failure would not name the broken role); asserting roles from the table without checks (rejected: the directive is to *ensure*, which requires a bar) |
+| 2026-10-17 | Split `N`'s role into three ACs (sole REST surface · auth boundary · `N`→`P` gRPC) and de-duplicated AC5 | `N` carries three distinct obligations that fail independently; AC5 previously claimed the `N`-dials-`P` clause too, so the dial now lives only in AC17 (one claim, one bar) | A single compound `N` AC (rejected: violates one-outcome-per-AC and hides which obligation broke) |
 
 ## Acceptance criteria
 
-Every AC names its own pass bar — the exact command and the expected output or exit code. Go commands run from the repository root (the `go.work` resolves `./apps/core`). Where a test name is named, the implementer creates a test with that name; the bar is satisfiable only by its green run.
+Every AC names its own pass bar — the exact command and the expected output or exit code. Go commands run from the repository root (the `go.work` resolves `./apps/core`). Where a test name is named, the implementer creates a test with that name; the bar is satisfiable only by its green run. The final group (**AC14–AC22**) enforces that each service role in `## Service roles in the pipeline` is actually fulfilled — one role per AC, each with a mechanical positive or negative check; the negative checks (`rg … → exit 1`) pin a role that must *not* do a thing, so they fail the moment a role creeps.
 
 - [ ] AC1: No service-to-service REST/JSON caller exists on the pipeline (gRPC only). Pass bar: `rg -n 'fetch\(|axios|http://' apps/core apps/ai --glob '!**/*_test.go' --glob '!**/vendor/**'` → only the sanctioned external clients (vLLM embedding HTTP, health probes) are allowed; the list is enumerated in `## Verification` with a justification per hit.
 - [ ] AC2: The gateway exposes REST to the frontend and calls the pipeline over gRPC. Pass bar: `rg -n "@Post\('ranked'\)|@Get\('providers'\)" apps/gateway/src/discovery/discovery.controller.ts` → exit 0 (REST surface); `rg -n '\.search\(|composedSearch' apps/gateway/src/discovery/backends.ts` → exit 0 (gRPC call).
 - [ ] AC3: The composed gRPC entry exists on the `SemanticRetrieval` service. Pass bar: `rg -n 'rpc Search\(' proto/csprng/search/v1/search.proto` → exit 0.
 - [ ] AC4: The composed handler runs the orchestrator through Stages 4→7 in order under a production constructor. Pass bar: `go test ./apps/core/internal/server/ -run TestComposedSearchRunsOrchestrator -count=1 -v` → exit 0.
-- [ ] AC5: The `P` runtime is in the request path (N→P→G). Pass bar: `rg -n 'SemanticRetrievalProxy|semantic_retrieval_proxy' apps/ai/src --glob '!**/*_test.go'` → exit 0 AND `rg -n 'AI_GRPC|PYTHON_AI|ai.*50053' apps/gateway/src` → exit 0 (N dials P), both enumerated in `## Verification`.
+- [ ] AC5: The `P` runtime is in the request path (the `P` hop is traversed). Pass bar: `rg -n 'SemanticRetrievalProxy|semantic_retrieval_proxy' apps/ai/src --glob '!**/*_test.go'` → exit 0; the `N`-side dial to `P` is AC17.
 - [ ] AC6: The ANN query vector and the stored column are the same dimension. Pass bar: `go test ./apps/core/internal/server/ -run TestQueryEmbeddingDimensionMatchesColumn -count=1` → exit 0 (the test FAILS on a 384-vs-768 mismatch).
 - [ ] AC7: A composed search emits a stage-boundary log record/span at each of the four boundaries. Pass bar: `go test ./apps/core/internal/server/ -run TestComposedSearchEmitsStageBoundaries -count=1` → exit 0.
 - [ ] AC8: A production `SearchAuditWriter` implementation exists. Pass bar: `rg -n 'func .*WriteSearchAudit' apps/core --glob '!**/*_test.go'` → exit 0.
@@ -132,7 +137,16 @@ Every AC names its own pass bar — the exact command and the expected output or
 - [ ] AC11: Each ruled-topology hop is reachable from production construction. Pass bar: `go test ./apps/core/internal/server/ -run TestPipelineWiringInventory -count=1 -v` → exit 0.
 - [ ] AC12: The scoped Go suite is green. Pass bar: `go test ./apps/core/internal/server/... ./apps/core/internal/pipeline/... ./apps/core/internal/availability/... ./apps/core/internal/graph/... -count=1` → exit 0.
 - [ ] AC13: Static analysis clean on the scoped packages. Pass bar: `go vet ./apps/core/internal/server/... ./apps/core/internal/pipeline/... ./apps/core/internal/availability/... ./apps/core/internal/graph/...` → exit 0, zero output.
-- [ ] AC14: Status and index updated at close. Pass bars: `grep -n 'Status:\*\* done' docs/tickets/TKT-106p-search-pipeline-production-wiring.md` → exit 0 after the close commit; `grep -n 'TKT-106p' docs/tickets/README.md` → exit 0 with the row mirrored (index owned by project-manager / the Supervisor, mirrored in the same pass).
+- [ ] AC14: **Client role fulfilled** — the edge runs Stages 1–2 and ships no free-form text to the server. Pass bar: `npx jest -t "client payload carries no text" --silent` run **from `apps/web`** → exit 0 (the implementer adds the named assertion; the outbound payload carries only `{envelope, int8_vector, model_version}`).
+- [ ] AC15: **`N` role fulfilled (sole REST surface)** — REST controllers exist nowhere but the gateway. Pass bar: `rg -l "@Controller\(" apps --glob "!**/*.spec.ts" --glob "!**/*.test.ts"` → exit 0 and every listed path is under `apps/gateway/src/`.
+- [ ] AC16: **`N` role fulfilled (auth boundary)** — tenant identity is derived from the verified session, never from the request body. Pass bar: `rg -n "tenant.{0,20}(req\.body|request\.body)" apps/gateway/src` → exit 1 (no hits).
+- [ ] AC17: **`N` role fulfilled (`N`→`P` hop over gRPC)** — the gateway dials the AI authority over gRPC, not REST. Pass bar: `rg -n "AI_GRPC|PYTHON_AI|50053" apps/gateway/src apps/gateway/env.example` → exit 0. (Currently exit 1 — this is the missing hop the ticket adds.)
+- [ ] AC18: **`P` role fulfilled (`P`→`G` hop over gRPC)** — the AI authority dials the Go core over gRPC. Pass bar: `rg -n "CORE_GRPC_URL" apps/ai/src` → exit 0.
+- [ ] AC19: **`P` role fulfilled (query re-embed to 768)** — the AI authority produces the 768-dim query embedding before `G`. Pass bar: `python -m pytest apps/ai -q -k "reembed or embedding_dim"` → exit 0 (the implementer adds the named test).
+- [ ] AC20: **`G` role fulfilled (sole pipeline-DB owner)** — no service other than `G` holds a pipeline-DB client. Pass bar: `rg -n "postgres://|DATABASE_URL|pgx\.|psycopg|asyncpg" apps/ai/src apps/gateway/src` → exit 1 (no hits; the `scripts/dev.sh` env pass-through is excluded because this is scoped to `src`).
+- [ ] AC21: **`R` role fulfilled (out of the v1 request path)** — no request-path hop reaches the Rust control plane. Pass bar: `rg -n "rt_control|RtControl|tonic|Cargo" apps/core/internal/pipeline apps/gateway/src/discovery` → exit 1 (no hits).
+- [ ] AC22: **vLLM role fulfilled (called only by `P`)** — the model server is invoked only by the AI authority. Pass bar: `rg -n "vllm|EMBEDDING_BASE_URL" apps/core apps/gateway/src` → exit 1 (no hits).
+- [ ] AC23: Status and index updated at close. Pass bars: `grep -n 'Status:\*\* done' docs/tickets/TKT-106p-search-pipeline-production-wiring.md` → exit 0 after the close commit; `grep -n 'TKT-106p' docs/tickets/README.md` → exit 0 with the row mirrored (index owned by project-manager / the Supervisor, mirrored in the same pass).
 
 ## AC waivers
 
@@ -148,6 +162,13 @@ Commands run and their evidence (implementer pastes outputs at close):
 <go vet ./apps/core/internal/server/... ./apps/core/internal/pipeline/...>            → <exit 0, zero output>
 <rg -n 'fetch\(|axios|http://' apps/core apps/ai --glob '!**/*_test.go'>              → <enumerated, each justified>
 <CSPRNG_RLS_TEST_DATABASE_URL=... go test ./apps/core/internal/server/ -run TestComposedSearchWritesAuditRow -count=1>  → <exit 0, one audit row>
+<rg -l "@Controller\(" apps --glob "!**/*.spec.ts">                 → <every path under apps/gateway/src/ (AC15)>
+<rg -n "AI_GRPC|PYTHON_AI|50053" apps/gateway/src apps/gateway/env.example>  → <exit 0 (AC17, currently exit 1)>
+<rg -n "CORE_GRPC_URL" apps/ai/src>                                 → <exit 0 (AC18)>
+<python -m pytest apps/ai -q -k "reembed or embedding_dim">         → <exit 0 (AC19)>
+<rg -n "postgres://|DATABASE_URL|pgx\.|psycopg|asyncpg" apps/ai/src apps/gateway/src>  → <exit 1, no hits (AC20)>
+<rg -n "rt_control|RtControl|tonic|Cargo" apps/core/internal/pipeline apps/gateway/src/discovery>  → <exit 1, no hits (AC21)>
+<rg -n "vllm|EMBEDDING_BASE_URL" apps/core apps/gateway/src>        → <exit 1, no hits (AC22)>
 ```
 
 ## Files touched (TKT-106p)
