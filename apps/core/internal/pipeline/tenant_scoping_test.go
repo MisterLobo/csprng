@@ -1,4 +1,4 @@
-package pipeline
+package pipeline_test
 
 import (
 	"context"
@@ -16,6 +16,7 @@ import (
 	"github.com/csprng/core/internal/graph"
 	searchv1 "github.com/csprng/core/internal/grpc/pb/csprng/search/v1"
 	"github.com/csprng/core/internal/models"
+	"github.com/csprng/core/internal/pipeline"
 	"github.com/csprng/core/internal/ranking"
 	"github.com/csprng/core/internal/schedule"
 	"github.com/csprng/core/internal/server"
@@ -48,6 +49,11 @@ const sanctionedVenueDSN = "postgres://csprngtest_app:csprng-dev@localhost:15432
 // csprngtest_pipeline, so this suite can never collide with the shared
 // csprngtest database or another suite's.
 const venuePackage = "pipeline"
+
+// fixtureRubric is the rubric version this suite's fixtures use. It is
+// defined locally because the external test package cannot see the
+// internal test package's constants.
+const fixtureRubric = "rubric-v1"
 
 // TestTenantScoping is the NON-SKIPPABLE cross-tenant isolation negative
 // (TKT-106g AC2) on the sanctioned scratch venue.
@@ -150,10 +156,10 @@ func TestTenantScoping(t *testing.T) {
 	// Tenant A's consumer flags A's provider. B's graph stays untouched.
 	flagProviderInGraph(t, dsn, tenantA)
 
-	runFor := func(f *tenantFixture) (*Result, *venueGraphQuerier) {
+	runFor := func(f *tenantFixture) (*pipeline.Result, *venueGraphQuerier) {
 		t.Helper()
 		querier := newVenueGraphQuerier(t, dsn, f.tenantID)
-		o := &Orchestrator{
+		o := &pipeline.Orchestrator{
 			// The REAL Stage 4 server. Its TenantDBOpener is the wiring
 			// seam this ticket owns; see tenantScopedHandle for why the
 			// handle carries `public` alongside the tenant schema.
@@ -270,7 +276,7 @@ func TestTenantScoping(t *testing.T) {
 
 // assertSeesOwnProvider asserts a run's Stage 4 and Stage 7 saw exactly
 // its own tenant's provider.
-func assertSeesOwnProvider(t *testing.T, label string, result *Result, f *tenantFixture) {
+func assertSeesOwnProvider(t *testing.T, label string, result *pipeline.Result, f *tenantFixture) {
 	t.Helper()
 	got := result.Retrieval.GetCandidates()
 	if len(got) != 1 {
@@ -367,7 +373,7 @@ type venueAvailability struct{ dsn string }
 func (v venueAvailability) Filter(ctx context.Context, candidates []*searchv1.Candidate, windowStart, windowEnd time.Time) (*schedule.FilterResult, error) {
 	tc, ok := authz.TenantContextFrom(ctx)
 	if !ok || tc == nil || tc.TenantID == "" {
-		return nil, ErrNoTenantContext
+		return nil, pipeline.ErrNoTenantContext
 	}
 	db, err := tenantScopedHandle(v.dsn, tc.TenantID)
 	if err != nil {
@@ -735,8 +741,8 @@ var (
 )
 
 // request builds the composed request for this tenant.
-func (f *tenantFixture) request() Request {
-	return Request{
+func (f *tenantFixture) request() pipeline.Request {
+	return pipeline.Request{
 		Envelope: &searchv1.StructuredEnvelope{
 			ServiceType: "math_tutoring",
 			TimeWindow: &searchv1.TimeWindow{
@@ -744,7 +750,7 @@ func (f *tenantFixture) request() Request {
 				End:   venueWindowEnd.Format(time.RFC3339),
 			},
 		},
-		Int8Vector:    fixtureVector(),
+		Embedding:    fixtureVector(),
 		ModelVersion:  "fixture-model-v1",
 		TopN:          10,
 		ConsumerID:    f.consumerID,
@@ -752,14 +758,27 @@ func (f *tenantFixture) request() Request {
 	}
 }
 
-// fixtureVector is a deterministic 1536-dim int8 vector, the dimension
-// provider_embeddings pins (models.ProviderEmbeddings).
-func fixtureVector() []int32 {
-	v := make([]int32, 1536)
+// fixtureVector is a deterministic 768-dim float32 vector, the dimension
+// provider_embeddings pins (models.ProviderEmbeddings). The pipeline
+// Request.Embedding field is []float32; models.ProviderEmbeddings.Embedding
+// is []int32 and uses fixtureInt32Vector().
+func fixtureVector() []float32 {
+	v := make([]float32, 768)
 	for i := range v {
-		v[i] = int32(i % 7)
+		v[i] = float32(i % 7)
 	}
 	return v
+}
+
+// fixtureInt32Vector converts fixtureVector to the []int32 shape
+// models.ProviderEmbeddings.Embedding expects.
+func fixtureInt32Vector() []int32 {
+	f := fixtureVector()
+	out := make([]int32, len(f))
+	for i, v := range f {
+		out[i] = int32(v)
+	}
+	return out
 }
 
 // newTenantFixture provisions a tenant and seeds one provider, one
@@ -870,9 +889,9 @@ func newTenantFixture(t *testing.T, dsn, tenantID string) *tenantFixture {
 	}
 	if _, err := db.NewInsert().Model(&models.ProviderEmbeddings{
 		ProviderID:     uuid.MustParse(f.providerID),
-		Embedding:      fixtureVector(),
+		Embedding:      fixtureInt32Vector(),
 		ModelVersion:   "fixture-model-v1",
-		ModelDimension: 1536,
+		ModelDimension: 768,
 	}).Returning("*").Exec(ctx); err != nil {
 		t.Fatalf("seed embedding for %q: %v", tenantID, err)
 	}
@@ -928,7 +947,7 @@ func flagProviderInGraph(t *testing.T, dsn string, f *tenantFixture) {
 // ---------------------------------------------------------------------------
 
 // featureFor returns the enrichment feature row for a provider.
-func featureFor(t *testing.T, result *Result, providerID string) enrich.RelationFeatures {
+func featureFor(t *testing.T, result *pipeline.Result, providerID string) enrich.RelationFeatures {
 	t.Helper()
 	for _, f := range result.Enrichment.Features {
 		if f.ProviderID == providerID {
@@ -943,7 +962,7 @@ func featureFor(t *testing.T, result *Result, providerID string) enrich.Relation
 // breakdown is the composed output's own record of what ranked the row, so
 // asserting on it is asserting on the pipeline's result rather than on an
 // intermediate the caller never sees.
-func safetyClear(t *testing.T, result *Result, providerID string) bool {
+func safetyClear(t *testing.T, result *pipeline.Result, providerID string) bool {
 	t.Helper()
 	for _, r := range result.Ranking.Ranked {
 		if r.ProviderID != providerID {
