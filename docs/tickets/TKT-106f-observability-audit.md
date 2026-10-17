@@ -100,6 +100,10 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | 2026-10-17 | Pre-flight pass-5→pass-6 fixes (F43–F54) applied | Review lanes found residual vacuous/unsatisfiable bars: AC4 accepted every outcome; AC5a stated per-field but proved only ≥1 overall; AC2 banned-phrase fired on pre-existing comments/generated files tree-wide; AC3a/AC9/AC8 carried manual eyeball clauses; AC10b's `\|\| true` masked a dirty-tree-dependent DDL check; AC10c cited a nonexistent fixture; AC12c targeted the Prettier-ignored `docs/tickets/`; AC13 grepped itself; Go bars omitted the `apps/core` workdir. Fixes: AC4 split into positive+negative deterministic bars, AC5a per-field loop, AC2 scoped to log calls, AC3a/AC9 converted to deterministic pipelines, AC8 DEFERRED to the infra lane with an ## AC waivers row, AC10b DDL bar demoted to scope text, AC10c given an inline seed, AC12c re-scoped to the referenced architecture docs, AC13 pointed at the Stage 8 contract, workdir added. | Leaving vacuous/unsatisfiable bars (rejected: would dispatch an implementer against checks that can never pass or never fail) |
 | 2026-10-17 | Pre-flight pass-6→pass-7 fixes (F56–F62) applied | Pass-6 lanes found: AC12c remained vacuous (`.prettierignore:64` also excludes `/docs/architecture/`), AC1's positive check had no expected output + a hand-scoping step, AC12a carried a literal `<touched packages>` placeholder, AC10a was compound (two outcomes joined by AND), the audit-record field names disagreed with AC5a's Go identifiers, and the logger-symbol pattern could read vacuously. Fixes: AC12c WAIVED with a waiver row, AC1 split into AC1a/AC1b, package paths pinned (`apps/core/internal/observability` + `apps/core/internal/audit`) and AC12a/b made concrete, AC10a split with new AC10d, Implementation-details audit fields aligned to AC5a, logger pattern broadened, AC8 follow-up named. | Leaving a vacuous AC12c, a placeholder path, and a compound AC (rejected: violates the AC-standard rules the pre-flight gate enforces) |
 | 2026-10-17 | Pre-flight pass-7→pass-8 fixes (F64–F65) applied | Pass-7 lifecycle lane found AC10a still vacuous-green: `rg 'graph_fallback\|rubric_version' apps/core --type go` matched 22 pre-existing TKT-106d/106n hits tree-wide (audit, ranking, models), so the dimensions bar gated nothing. Fix scopes the bar to the new `apps/core/internal/observability` package via a per-dimension loop (red pre-work). AC10b likewise did not enforce its stated per-file claim; converted to a per-file loop and the contradictory "not a bar" clause removed. | Leaving a vacuous-green AC10a (rejected: it can never fail, so it does not gate the dimension contract) |
+| 2026-10-17 | Implementation: observability package + audit record shape; Go-idiomatic exported fields with the pinned snake_case wire keys | Go exported fields cannot be snake_case, and the new package must be consumed from other packages. The ticket's field list is the logical contract; the emitted wire shape stays exactly as pinned via `StageRecord.LogAttrs` and the `Key*` constants, so the snake_case keys in the ticket are preserved byte-for-byte at the emission surface while the Go API stays idiomatic. | Unexported snake_case fields (rejected: no other package could construct the record); emitting CamelCase keys (rejected: the snake_case names are pinned) |
+| 2026-10-17 | Result delivery seals under the consumer session key via a `SessionKeyBox` seam; default `AESGCMBox` (stdlib AES-256-GCM) is a replaceable stand-in | `crypto-layers.md` §7 pins no primitive (the E2EE ADR chooses it) and L1 derivation/rotation is out of scope (TKT-125 family). The seam consumes the 32-byte L1 session key, proves the encryption-before-gateway boundary (ciphertext reaches N, plaintext never does), and lets the ADR-chosen box drop in without changing `EncryptResult` or `Deliver`. | Wiring libsodium now (rejected: redefines the L1 construction this ticket only consumes); a no-op box (rejected: would not prove ciphertext leaves G) |
+| 2026-10-17 | OTel Go modules: no new dependency; `go.opentelemetry.io/otel/metric` and `/trace` promoted indirect→direct by `go mod tidy` | Both modules were already required at v1.46.0 as indirect deps and the root `go.opentelemetry.io/otel` is already direct; OTel is Apache-2.0, already cleared in `license-policy.md` (collector row) and now used for the Go SDK. The tidy diff is the two comment strips only — no go.sum change (TKT-152 precedent for indirect→direct promotion). | Wrapping the OTel API to avoid the direct import (rejected: adds indirection without removing the dependency) |
+| 2026-10-17 | Full-suite `go test ./...` carries foreign pre-existing failures; slice-scoped gates are green | `internal/pipeline` TestTenantScoping and `internal/provision` TestTenantModelsParityWithTenantTemplate fail on 768-vs-1536 provider-embeddings dimension drift (TKT-106n's committed 000038 migration vs committed 1536 fixtures); `internal/s5campaign`/`internal/s5split` need the venue env. All are outside TKT-106f's packages and reproduce from committed code, not this slice. Recording them rather than masking them. | Editing those tests (rejected: another lane's scope); pointing them at the durable cluster (rejected: never 5432) |
 
 ## Acceptance criteria
 
@@ -151,14 +155,32 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | <YYYY-MM-DD> | <qa agent> | Static gate: `go vet ./...` | <exit 0, no findings> |
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | <exit 0; REGRESSION 0; HISTORICAL-DISCLOSED N reported, never rewritten> |
 | <YYYY-MM-DD> | <team lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
+| 2026-10-17 | backend-dev (dev-run, pre-QA — not the QA/testing verdict) | `cd apps/core && go test ./internal/audit/... ./internal/observability/... -coverprofile=... -count=1` | exit 0; observability 80.9% of statements, audit 62.3% |
+| 2026-10-17 | backend-dev (dev-run, pre-QA) | `cd apps/core && go vet ./...` | exit 0, no findings |
+| 2026-10-17 | backend-dev (dev-run, pre-QA) | `node scripts/gate-doc-integrity.mjs --quiet` | exit 1; REGRESSION=7 (all foreign: TKT-106g, README:173, TKT-270, 2026-10-16/15 session stamps), none names TKT-106f; HISTORICAL-DISCLOSED=247 |
+| 2026-10-17 | backend-dev (dev-run, pre-QA) | AC10c venue bar: `psql $CSPRNG_RLS_TEST_DATABASE_URL` seed + grouped query | exit 0; tenant_template.search_audit_log @15432, one row per graph_fallback value |
 
 ## Files touched (TKT-106f)
 
-No files landed at draft stage — implementer rows append here at dispatch.
-
 | Path | Change |
 | ---- | ------ |
-| (pending) | — |
+| `apps/core/internal/observability/doc.go` | new — package doc + privacy contract |
+| `apps/core/internal/observability/errors.go` | new — sentinel errors (scoping, cache-key component, session key) |
+| `apps/core/internal/observability/record.go` | new — `StageRecord` log record + pinned snake_case wire keys |
+| `apps/core/internal/observability/logs.go` | new — per-stage boundary log + hashed-vector debug log + `HashVector` |
+| `apps/core/internal/observability/otel.go` | new — span emission, `kid` + scope labels only (allow-list) |
+| `apps/core/internal/observability/metrics.go` | new — tenant-bucketed metrics; fallback-count required dimensions |
+| `apps/core/internal/observability/cache.go` | new — `(tenant_id, envelope_hash, rubric_version)` cache key |
+| `apps/core/internal/observability/deliver.go` | new — encrypted result delivery through the gateway boundary |
+| `apps/core/internal/observability/record_test.go` | new — record allow-list + no-banned-field tests |
+| `apps/core/internal/observability/logs_test.go` | new — deterministic hashed-vector log tests |
+| `apps/core/internal/observability/otel_test.go` | new — span attribute allow-list test |
+| `apps/core/internal/observability/metrics_test.go` | new — fallback dimension + instrument construction tests |
+| `apps/core/internal/observability/cache_test.go` | new — cache-key tuple/isolation tests |
+| `apps/core/internal/observability/deliver_test.go` | new — `TestEncryptBeforeDeliver` (ciphertext-only gateway) |
+| `apps/core/internal/audit/search_audit.go` | new — `SearchAuditRecord` shape + best-effort stage-boundary call site |
+| `apps/core/internal/audit/search_audit_test.go` | new — non-blocking write tests |
+| `apps/core/go.mod` | `go.opentelemetry.io/otel/{metric,trace}` promoted indirect→direct (comment strip; no version change) |
 
 ## Risks / open questions
 
