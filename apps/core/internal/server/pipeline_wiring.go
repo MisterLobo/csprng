@@ -3,9 +3,11 @@ package server
 import (
 	"context"
 
+	"github.com/csprng/core/internal/audit"
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/availability"
 	searchv1 "github.com/csprng/core/internal/grpc/pb/csprng/search/v1"
+	"github.com/csprng/core/internal/observability"
 	"github.com/csprng/core/internal/pipeline"
 	"github.com/csprng/core/internal/schedule"
 	"github.com/uptrace/bun"
@@ -37,6 +39,12 @@ import (
 // schedule availability filter (Stage 5). The tenantDBOpener supplies the
 // tenant-scoped traversal handle for Stage 6 (enrichment).
 //
+// The observability seams (Logger, Tracer, Metrics) are read from the
+// retriever and threaded into the orchestrator, so a production wiring
+// that sets them on the server gets per-stage boundary records, spans,
+// and metrics without any further change here. A nil seam is tolerated:
+// the orchestrator runs silently rather than failing a search.
+//
 // This is the single production constructor — the wiring bar must drive
 // the real orchestrator, not a mock.
 func NewComposedSearchPipeline(
@@ -48,6 +56,9 @@ func NewComposedSearchPipeline(
 		Retriever:      retriever,
 		Availability:   engine,
 		TenantDBOpener: tenantDBOpener,
+		Logger:         retriever.Logger,
+		Tracer:         retriever.Tracer,
+		Metrics:        retriever.Metrics,
 	}
 }
 
@@ -127,6 +138,13 @@ func (s *SemanticRetrievalGRPCServer) Search(ctx context.Context, req *searchv1.
 		return nil, err
 	}
 
+	// Stage 8 — audit + encrypted delivery. The audit record is emitted
+	// best-effort: a failed write is logged and swallowed, never blocking
+	// the result (search-pipeline.md §2.1, Stage 8 failure mode). The
+	// encrypted delivery fires only when a gateway seam is configured;
+	// the composed gRPC path has none, so the response travels over gRPC.
+	s.emitStage8Audit(ctx, tdb, result, pipelineReq, tenantID)
+
 	// Build the gRPC response from the orchestrator result.
 	resp := &searchv1.SearchResponse{
 		Ranked:            make([]*searchv1.RankedCandidate, 0, len(result.Ranking.Ranked)),
@@ -139,7 +157,7 @@ func (s *SemanticRetrievalGRPCServer) Search(ctx context.Context, req *searchv1.
 
 	for i, rc := range result.Ranking.Ranked {
 		resp.Ranked = append(resp.Ranked, &searchv1.RankedCandidate{
-			ProviderId:     rc.ProviderID,
+			ProviderId:    rc.ProviderID,
 			FinalScore:    rc.FinalScore,
 			SemanticScore: rc.SemanticScore,
 			Rank:          int32(i + 1),
@@ -155,4 +173,61 @@ func (s *SemanticRetrievalGRPCServer) Search(ctx context.Context, req *searchv1.
 	)
 
 	return resp, nil
+}
+
+// emitStage8Audit writes the Stage 8 audit record and, when a gateway
+// seam is configured, delivers the encrypted result envelope.
+//
+// The audit writer is constructed over the per-request schema-scoped
+// handle (tdb), so the row lands in tenant.search_audit_log under the
+// tenant's own schema. A nil tdb (DB open failed) means no writer, and
+// EmitStageAudit logs the miss without blocking the result.
+func (s *SemanticRetrievalGRPCServer) emitStage8Audit(
+	ctx context.Context,
+	tdb *bun.DB,
+	result *pipeline.Result,
+	pipelineReq pipeline.Request,
+	tenantID string,
+) {
+	// Stage 8 audit record.
+	var writer audit.SearchAuditWriter
+	if tdb != nil {
+		writer = audit.NewBunSearchAuditWriter(tdb)
+	}
+
+	rankedIds := make([]string, 0, len(result.Ranking.Ranked))
+	for _, rc := range result.Ranking.Ranked {
+		rankedIds = append(rankedIds, rc.ProviderID)
+	}
+
+	audit.EmitStageAudit(ctx, s.Logger, writer, audit.SearchAuditRecord{
+		EnvelopeHash:      pipeline.EnvelopeHash(pipelineReq),
+		StageName:         pipeline.StageBoundaryDelivery,
+		CandidateCountIn:  len(result.Retrieval.GetCandidates()),
+		CandidateCountOut: len(result.Ranking.Ranked),
+		RubricVersion:     result.Ranking.Audit.RubricVersion,
+		FinalRankedIds:    rankedIds,
+	})
+
+	// Stage 8 encrypted delivery (only when a gateway seam is configured).
+	if s.Gateway == nil || len(s.SessionKey) == 0 {
+		return
+	}
+	payload := observability.ResultPayload{
+		TenantID:       tenantID,
+		CandidateCount: len(result.Ranking.Ranked),
+		Ranked:         make([]observability.RankedResult, 0, len(result.Ranking.Ranked)),
+	}
+	for i, rc := range result.Ranking.Ranked {
+		payload.Ranked = append(payload.Ranked, observability.RankedResult{
+			ProviderID:    rc.ProviderID,
+			Rank:          i + 1,
+			DegradedGraph: result.Enrichment.Fallback,
+		})
+	}
+	if _, err := observability.Deliver(ctx, s.Gateway, observability.AESGCMBox{}, s.SessionKey, s.SessionKeyID, payload); err != nil {
+		authLogWarn("composed search: delivery failed",
+			zap.String("tenant_id", tenantID),
+			zap.Error(err))
+	}
 }

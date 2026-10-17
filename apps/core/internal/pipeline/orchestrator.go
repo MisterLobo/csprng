@@ -2,15 +2,21 @@ package pipeline
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/enrich"
 	searchv1 "github.com/csprng/core/internal/grpc/pb/csprng/search/v1"
+	"github.com/csprng/core/internal/observability"
 	"github.com/csprng/core/internal/ranking"
 	"github.com/csprng/core/internal/schedule"
 	"github.com/uptrace/bun"
+	"go.opentelemetry.io/otel/trace"
+	"google.golang.org/protobuf/proto"
 )
 
 // Retriever is the Stage 4 seam: the semantic-retrieval entry point.
@@ -154,7 +160,37 @@ type Orchestrator struct {
 	// sets TenantOverride: the ranking scope is resolved from the
 	// authenticated tenant context only.
 	RankOptions ranking.Options
+
+	// Logger receives per-stage boundary records (TKT-106p wiring of
+	// TKT-106f observability). A nil logger suppresses boundary logging;
+	// the pipeline runs silently rather than failing a search.
+	Logger *slog.Logger
+
+	// Tracer starts one span per stage boundary. A nil tracer suppresses
+	// tracing; the global OTel provider returns a no-op tracer when no
+	// SDK is configured, so production code passes that through.
+	Tracer trace.Tracer
+
+	// Metrics records per-stage latency and candidate counts, bucketed
+	// by tenant_id. A nil metrics handle suppresses metric emission.
+	Metrics *observability.Metrics
 }
+
+// Stage boundary names for observability and audit records. They are the
+// Stage N boundary vocabulary of search-pipeline.md §2.1, so a boundary
+// record reads in the same words the architecture document uses.
+const (
+	// StageBoundaryRetrieval is the Stage 4 boundary.
+	StageBoundaryRetrieval = "stage_4_retrieval"
+	// StageBoundaryAvailability is the Stage 5 boundary.
+	StageBoundaryAvailability = "stage_5_availability"
+	// StageBoundaryEnrichment is the Stage 6 boundary.
+	StageBoundaryEnrichment = "stage_6_enrichment"
+	// StageBoundaryRanking is the Stage 7 boundary.
+	StageBoundaryRanking = "stage_7_ranking"
+	// StageBoundaryDelivery is the Stage 8 boundary (audit + delivery).
+	StageBoundaryDelivery = "stage_8_delivery"
+)
 
 // Run executes the composed call path for the authenticated tenant:
 //
@@ -212,15 +248,31 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (*Result, error) {
 		}
 	}
 
+	// The envelope hash is the deterministic, privacy-preserving
+	// correlation handle for every boundary record this run emits. It is
+	// computed once, here, from the request's structured envelope — never
+	// from raw text (the request carries none).
+	envelopeHash := EnvelopeHash(req)
+	rubricVersion := req.RubricVersion
+
 	// Stage 4 — semantic retrieval. The tenant id is composed HERE, from
 	// the verified context; Request has no field that could override it.
-	retrieved, err := o.Retriever.Retrieve(ctx, &searchv1.RetrieveRequest{
-		Envelope:     req.Envelope,
-		Int8Vector:   req.Int8Vector,
-		ModelVersion: req.ModelVersion,
-		TenantId:     tenantID,
-		TopN:         req.TopN,
-	})
+	var retrieved *searchv1.RetrieveResponse
+	_, err = o.instrument(ctx, StageBoundaryRetrieval, tenantID, envelopeHash, rubricVersion,
+		func(ctx context.Context) (int, error) {
+			var rerr error
+			retrieved, rerr = o.Retriever.Retrieve(ctx, &searchv1.RetrieveRequest{
+				Envelope:     req.Envelope,
+				Int8Vector:   req.Int8Vector,
+				ModelVersion: req.ModelVersion,
+				TenantId:     tenantID,
+				TopN:         req.TopN,
+			})
+			if rerr != nil {
+				return 0, rerr
+			}
+			return len(retrieved.GetCandidates()), nil
+		})
 	if err != nil {
 		return nil, &StageError{Stage: StageRetrieval, Code: CodeRetrievalUnavailable, Err: err}
 	}
@@ -229,7 +281,16 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (*Result, error) {
 	// Stage 5 — availability filter. Stage 4's candidate set is passed
 	// through unchanged; the window is the envelope's, parsed by the
 	// schedule module's own parser so the window grammar has one owner.
-	filtered, err := o.Availability.Filter(ctx, candidates, windowStart, windowEnd)
+	var filtered *schedule.FilterResult
+	_, err = o.instrument(ctx, StageBoundaryAvailability, tenantID, envelopeHash, rubricVersion,
+		func(ctx context.Context) (int, error) {
+			var ferr error
+			filtered, ferr = o.Availability.Filter(ctx, candidates, windowStart, windowEnd)
+			if ferr != nil {
+				return 0, ferr
+			}
+			return len(filtered.Candidates), nil
+		})
 	if err != nil {
 		return nil, &StageError{Stage: StageAvailability, Code: CodeAvailabilityUnavailable, Err: err}
 	}
@@ -254,7 +315,17 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (*Result, error) {
 	if db != nil {
 		defer db.Close()
 	}
-	enriched, err := enrich.Enrich(ctx, db, req.ConsumerID, enrichCandidates(survivors), req.RubricVersion, o.EnrichOptions)
+
+	var enriched *enrich.Result
+	_, err = o.instrument(ctx, StageBoundaryEnrichment, tenantID, envelopeHash, rubricVersion,
+		func(ctx context.Context) (int, error) {
+			var eerr error
+			enriched, eerr = enrich.Enrich(ctx, db, req.ConsumerID, enrichCandidates(survivors), req.RubricVersion, o.EnrichOptions)
+			if eerr != nil {
+				return 0, eerr
+			}
+			return len(enriched.Features), nil
+		})
 	if err != nil {
 		return nil, &StageError{Stage: StageEnrichment, Code: CodeEnrichmentFailed, Err: err}
 	}
@@ -264,12 +335,21 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (*Result, error) {
 	// inputs, and Stage 6's degradation flag travels onward in the audit
 	// record exactly as that module's contract requires (passthrough,
 	// never re-emitted).
-	ranked, err := ranking.Rank(ctx, ranking.Request{
-		Candidates:    composeRankCandidates(survivors, enriched.Features, filtered.Degraded),
-		RubricVersion: req.RubricVersion,
-		GraphDegraded: enriched.Degraded,
-		Policy:        req.Policy,
-	}, o.RankOptions)
+	var ranked *ranking.Result
+	_, err = o.instrument(ctx, StageBoundaryRanking, tenantID, envelopeHash, rubricVersion,
+		func(ctx context.Context) (int, error) {
+			var rerr error
+			ranked, rerr = ranking.Rank(ctx, ranking.Request{
+				Candidates:    composeRankCandidates(survivors, enriched.Features, filtered.Degraded),
+				RubricVersion: req.RubricVersion,
+				GraphDegraded: enriched.Degraded,
+				Policy:        req.Policy,
+			}, o.RankOptions)
+			if rerr != nil {
+				return 0, rerr
+			}
+			return len(ranked.Ranked), nil
+		})
 	if err != nil {
 		return nil, &StageError{Stage: StageRanking, Code: CodeRankingFailed, Err: err}
 	}
@@ -341,4 +421,78 @@ func enrichCandidates(survivors []*searchv1.Candidate) []enrich.Candidate {
 		out = append(out, enrich.Candidate{ProviderID: c.GetProviderId()})
 	}
 	return out
+}
+
+// ---------------------------------------------------------------------------
+// TKT-106p: observability boundary instrumentation (TKT-106f seams)
+// ---------------------------------------------------------------------------
+
+// instrument wraps one stage call with boundary observability: a span
+// around the stage, a boundary log record at the stage's completion, and
+// metrics. A nil logger, tracer, or metrics handle is tolerated — an
+// unwired seam must not take down a search.
+//
+// fn returns the stage's output candidate count. On error, no boundary
+// record is emitted (the stage did not complete); the error propagates to
+// Run's StageError wrapping unchanged.
+func (o *Orchestrator) instrument(
+	ctx context.Context,
+	stageName, tenantID, envelopeHash, rubricVersion string,
+	fn func(context.Context) (int, error),
+) (int, error) {
+	rec := newStageRecord(stageName, tenantID, envelopeHash, 0, 0, rubricVersion)
+	ctx, endSpan := o.startSpan(ctx, rec)
+	start := time.Now()
+	out, err := fn(ctx)
+	endSpan()
+	if err != nil {
+		return out, err
+	}
+	rec.CandidateCountOut = out
+	rec.StageDurationMs = time.Since(start).Milliseconds()
+	observability.LogStageBoundary(o.Logger, rec)
+	o.Metrics.RecordStage(ctx, rec)
+	return out, nil
+}
+
+// newStageRecord builds a boundary record for one stage. The stage name
+// and tenant id are always valid at the call sites (Gate 1 rejects an
+// empty tenant, and the stage names are constants), so the error return
+// is defensive only.
+func newStageRecord(stageName, tenantID, envelopeHash string, in, out int, rubricVersion string) observability.StageRecord {
+	rec, err := observability.NewStageRecord(stageName, tenantID, envelopeHash, in, out)
+	if err != nil {
+		return observability.StageRecord{}
+	}
+	rec.RubricVersion = rubricVersion
+	return rec
+}
+
+// startSpan starts a span for one stage boundary. A nil tracer is
+// tolerated: the returned end function is a no-op, so the pipeline runs
+// without an OTel SDK configured.
+func (o *Orchestrator) startSpan(ctx context.Context, rec observability.StageRecord) (context.Context, func()) {
+	if o.Tracer == nil {
+		return ctx, func() {}
+	}
+	_, span := observability.StartStageSpan(ctx, o.Tracer, rec)
+	return ctx, func() { span.End() }
+}
+
+// EnvelopeHash computes the deterministic, privacy-preserving hash of the
+// structured intent envelope for audit and log correlation. It hashes the
+// envelope's proto wire form plus the model version and consumer id —
+// never raw text (the request carries none). Two requests with the same
+// envelope content hash identically; different content hashes
+// differently.
+func EnvelopeHash(req Request) string {
+	h := sha256.New()
+	if req.Envelope != nil {
+		if b, err := proto.Marshal(req.Envelope); err == nil {
+			h.Write(b)
+		}
+	}
+	h.Write([]byte(req.ModelVersion))
+	h.Write([]byte(req.ConsumerID))
+	return hex.EncodeToString(h.Sum(nil))
 }

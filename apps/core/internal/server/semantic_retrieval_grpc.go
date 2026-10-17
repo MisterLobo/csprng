@@ -3,16 +3,19 @@ package server
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
-	"github.com/csprng/core/internal/availability"
 	"github.com/csprng/core/internal/authz"
+	"github.com/csprng/core/internal/availability"
 	searchv1 "github.com/csprng/core/internal/grpc/pb/csprng/search/v1"
 	"github.com/csprng/core/internal/models"
+	"github.com/csprng/core/internal/observability"
 	"github.com/csprng/core/internal/schedule"
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -51,6 +54,29 @@ type SemanticRetrievalGRPCServer struct {
 	// TenantDBOpener opens a tenant-schema-scoped *bun.DB for the given
 	// tenant id. Required — a nil opener fails every call.
 	TenantDBOpener func(tenantID string) (*bun.DB, error)
+
+	// TKT-106p: observability and audit seams (TKT-106f wiring). All are
+	// optional; a nil seam suppresses that emission and never blocks a
+	// search. They are set by the production wiring in server.RunWithDeps
+	// and left nil in tests that do not exercise observability.
+
+	// Logger receives per-stage boundary records and audit warnings.
+	Logger *slog.Logger
+	// Tracer starts one span per stage boundary.
+	Tracer trace.Tracer
+	// Metrics records per-stage latency and candidate counts, bucketed
+	// by tenant_id.
+	Metrics *observability.Metrics
+	// Gateway receives the encrypted result envelope at Stage 8. Nil in
+	// the composed gRPC path (the response travels over gRPC, not through
+	// the N gateway routing boundary).
+	Gateway observability.Gateway
+	// SessionKey seals the result envelope at Stage 8. Required with
+	// Gateway; a 32-byte L1 session key.
+	SessionKey []byte
+	// SessionKeyID is the log-safe key identifier for routing and
+	// rotation tracking. Never key material.
+	SessionKeyID string
 }
 
 // Retrieve implements the SemanticRetrieval.Retrieve RPC.
@@ -158,7 +184,7 @@ func (s *SemanticRetrievalGRPCServer) Retrieve(ctx context.Context, req *searchv
 		}
 		resp.Candidates = append(resp.Candidates, &searchv1.Candidate{
 			ProviderId:  row.ProviderID.String(),
-			Score:      score,
+			Score:       score,
 			DisplayName: row.DisplayName,
 		})
 	}

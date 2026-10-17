@@ -34,11 +34,14 @@
 // no proto definition: Stage 4 and Stage 5 already have theirs, and the
 // orchestrator consumes those messages rather than minting new ones.
 //
-// It also emits nothing: no logs, no metrics, no spans, no audit records.
-// Observability, audit records and encrypted delivery are TKT-106f's
-// scope (still draft at the time of writing), and this package consumes
-// that contract by staying silent. The only thing a caller gets back is
-// the composed Result, which carries each stage's own output verbatim.
+// It emits observability boundary records, spans, and metrics at each
+// stage boundary (TKT-106p wiring of the TKT-106f seams): a log record
+// and a span per stage, plus tenant-bucketed latency and candidate-count
+// metrics. It emits no audit records and no encrypted delivery — those
+// are Stage 8, owned by the composed handler (apps/core/internal/server)
+// which calls audit.EmitStageAudit and observability.Deliver after the
+// orchestrator returns. The only thing a caller gets back is the
+// composed Result, which carries each stage's own output verbatim.
 //
 // # Tenant threading
 //
