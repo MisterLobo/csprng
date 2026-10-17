@@ -24,6 +24,12 @@ service SemanticRetrieval {
   // candidates match (zero candidates → proceed to Stage 5 with empty
   // set).
   rpc Retrieve(RetrieveRequest) returns (RetrieveResponse);
+
+
+  // Store embeddings for providers (ingest side of the semantic retrieval
+  // pipeline, TKT-106n). Batch-capable; called with a single item today,
+  // backfill reuses the shape.
+  rpc StoreEmbeddings(StoreEmbeddingsRequest) returns (StoreEmbeddingsResponse);
 }
 
 // Structured intent envelope derived from PII-filtered text (Stage 3).
@@ -106,4 +112,42 @@ message Candidate {
 
   // Provider display name.
   string display_name = 3;
+}
+
+// inputs: the candidate set from Stage 4 plus the time window from the
+// structured envelope.
+//
+// Privacy: this message contains NO free-form text fields. The
+// tenant_id is injected by the gateway from the verified JWT session.
+// candidate set.
+// StoreEmbeddingsRequest carries the ingest inputs for provider embeddings.
+message StoreEmbeddingsRequest {
+  // Tenant identifier (derived from verified session, never from request
+  // body — the gateway injects this from the JWT).
+  string tenant_id = 1;
+
+  // Batch of embeddings to store. Empty is InvalidArgument.
+  repeated EmbeddingItem items = 2;
+}
+
+// EmbeddingItem carries a single provider's embedding.
+message EmbeddingItem {
+  // Provider identifier (UUID).
+  string provider_id = 1;
+
+  // Raw floats (768 for bge-base-en-v1.5). The writer owns int8
+  // quantization.
+  repeated float embedding = 2;
+
+  // Full model stamp verbatim, including bge-base-en-v1.5@unknown.
+  string model_version = 3;
+}
+
+// StoreEmbeddingsResponse reports the outcome of the ingest.
+message StoreEmbeddingsResponse {
+  // Rows upserted this call.
+  int32 stored_count = 1;
+
+  // Rows flagged is_stale=true this call.
+  int32 stale_flagged_count = 2;
 }

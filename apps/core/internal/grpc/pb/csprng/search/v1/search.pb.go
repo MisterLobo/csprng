@@ -527,6 +527,182 @@ func (x *FilterByAvailabilityResponse) GetNotice() string {
 	return ""
 }
 
+// StoreEmbeddingsRequest carries the ingest inputs for provider embeddings.
+type StoreEmbeddingsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Tenant identifier (derived from verified session, never from request
+	// body — the gateway injects this from the JWT).
+	TenantId string `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	// Batch of embeddings to store. Empty is InvalidArgument.
+	Items         []*EmbeddingItem `protobuf:"bytes,2,rep,name=items,proto3" json:"items,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StoreEmbeddingsRequest) Reset() {
+	*x = StoreEmbeddingsRequest{}
+	mi := &file_csprng_search_v1_search_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StoreEmbeddingsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StoreEmbeddingsRequest) ProtoMessage() {}
+
+func (x *StoreEmbeddingsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_search_v1_search_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StoreEmbeddingsRequest.ProtoReflect.Descriptor instead.
+func (*StoreEmbeddingsRequest) Descriptor() ([]byte, []int) {
+	return file_csprng_search_v1_search_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *StoreEmbeddingsRequest) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *StoreEmbeddingsRequest) GetItems() []*EmbeddingItem {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+// EmbeddingItem carries a single provider's embedding.
+type EmbeddingItem struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Provider identifier (UUID).
+	ProviderId string `protobuf:"bytes,1,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
+	// Raw floats (768 for bge-base-en-v1.5). The writer owns int8
+	// quantization.
+	Embedding []float32 `protobuf:"fixed32,2,rep,packed,name=embedding,proto3" json:"embedding,omitempty"`
+	// Full model stamp verbatim, including bge-base-en-v1.5@unknown.
+	ModelVersion  string `protobuf:"bytes,3,opt,name=model_version,json=modelVersion,proto3" json:"model_version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EmbeddingItem) Reset() {
+	*x = EmbeddingItem{}
+	mi := &file_csprng_search_v1_search_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EmbeddingItem) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EmbeddingItem) ProtoMessage() {}
+
+func (x *EmbeddingItem) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_search_v1_search_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EmbeddingItem.ProtoReflect.Descriptor instead.
+func (*EmbeddingItem) Descriptor() ([]byte, []int) {
+	return file_csprng_search_v1_search_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *EmbeddingItem) GetProviderId() string {
+	if x != nil {
+		return x.ProviderId
+	}
+	return ""
+}
+
+func (x *EmbeddingItem) GetEmbedding() []float32 {
+	if x != nil {
+		return x.Embedding
+	}
+	return nil
+}
+
+func (x *EmbeddingItem) GetModelVersion() string {
+	if x != nil {
+		return x.ModelVersion
+	}
+	return ""
+}
+
+// StoreEmbeddingsResponse reports the outcome of the ingest.
+type StoreEmbeddingsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Rows upserted this call.
+	StoredCount int32 `protobuf:"varint,1,opt,name=stored_count,json=storedCount,proto3" json:"stored_count,omitempty"`
+	// Rows flagged is_stale=true this call.
+	StaleFlaggedCount int32 `protobuf:"varint,2,opt,name=stale_flagged_count,json=staleFlaggedCount,proto3" json:"stale_flagged_count,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *StoreEmbeddingsResponse) Reset() {
+	*x = StoreEmbeddingsResponse{}
+	mi := &file_csprng_search_v1_search_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StoreEmbeddingsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StoreEmbeddingsResponse) ProtoMessage() {}
+
+func (x *StoreEmbeddingsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_search_v1_search_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StoreEmbeddingsResponse.ProtoReflect.Descriptor instead.
+func (*StoreEmbeddingsResponse) Descriptor() ([]byte, []int) {
+	return file_csprng_search_v1_search_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *StoreEmbeddingsResponse) GetStoredCount() int32 {
+	if x != nil {
+		return x.StoredCount
+	}
+	return 0
+}
+
+func (x *StoreEmbeddingsResponse) GetStaleFlaggedCount() int32 {
+	if x != nil {
+		return x.StaleFlaggedCount
+	}
+	return 0
+}
+
 var File_csprng_search_v1_search_proto protoreflect.FileDescriptor
 
 const file_csprng_search_v1_search_proto_rawDesc = "" +
@@ -575,10 +751,22 @@ const file_csprng_search_v1_search_proto_rawDesc = "" +
 	"candidates\x18\x01 \x03(\v2\x1b.csprng.search.v1.CandidateR\n" +
 	"candidates\x12\x1a\n" +
 	"\bdegraded\x18\x02 \x01(\bR\bdegraded\x12\x16\n" +
-	"\x06notice\x18\x03 \x01(\tR\x06notice2\xdd\x01\n" +
+	"\x06notice\x18\x03 \x01(\tR\x06notice\"l\n" +
+	"\x16StoreEmbeddingsRequest\x12\x1b\n" +
+	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x125\n" +
+	"\x05items\x18\x02 \x03(\v2\x1f.csprng.search.v1.EmbeddingItemR\x05items\"s\n" +
+	"\rEmbeddingItem\x12\x1f\n" +
+	"\vprovider_id\x18\x01 \x01(\tR\n" +
+	"providerId\x12\x1c\n" +
+	"\tembedding\x18\x02 \x03(\x02R\tembedding\x12#\n" +
+	"\rmodel_version\x18\x03 \x01(\tR\fmodelVersion\"l\n" +
+	"\x17StoreEmbeddingsResponse\x12!\n" +
+	"\fstored_count\x18\x01 \x01(\x05R\vstoredCount\x12.\n" +
+	"\x13stale_flagged_count\x18\x02 \x01(\x05R\x11staleFlaggedCount2\xc5\x02\n" +
 	"\x11SemanticRetrieval\x12Q\n" +
 	"\bRetrieve\x12!.csprng.search.v1.RetrieveRequest\x1a\".csprng.search.v1.RetrieveResponse\x12u\n" +
-	"\x14FilterByAvailability\x12-.csprng.search.v1.FilterByAvailabilityRequest\x1a..csprng.search.v1.FilterByAvailabilityResponseB\xc8\x01\n" +
+	"\x14FilterByAvailability\x12-.csprng.search.v1.FilterByAvailabilityRequest\x1a..csprng.search.v1.FilterByAvailabilityResponse\x12f\n" +
+	"\x0fStoreEmbeddings\x12(.csprng.search.v1.StoreEmbeddingsRequest\x1a).csprng.search.v1.StoreEmbeddingsResponseB\xc8\x01\n" +
 	"\x14com.csprng.search.v1B\vSearchProtoP\x01ZAgithub.com/csprng/core/internal/grpc/pb/csprng/search/v1;searchv1\xa2\x02\x03CSX\xaa\x02\x10Csprng.Search.V1\xca\x02\x10Csprng\\Search\\V1\xe2\x02\x1cCsprng\\Search\\V1\\GPBMetadata\xea\x02\x12Csprng::Search::V1b\x06proto3"
 
 var (
@@ -593,7 +781,7 @@ func file_csprng_search_v1_search_proto_rawDescGZIP() []byte {
 	return file_csprng_search_v1_search_proto_rawDescData
 }
 
-var file_csprng_search_v1_search_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_csprng_search_v1_search_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_csprng_search_v1_search_proto_goTypes = []any{
 	(*StructuredEnvelope)(nil),           // 0: csprng.search.v1.StructuredEnvelope
 	(*TimeWindow)(nil),                   // 1: csprng.search.v1.TimeWindow
@@ -602,23 +790,29 @@ var file_csprng_search_v1_search_proto_goTypes = []any{
 	(*Candidate)(nil),                    // 4: csprng.search.v1.Candidate
 	(*FilterByAvailabilityRequest)(nil),  // 5: csprng.search.v1.FilterByAvailabilityRequest
 	(*FilterByAvailabilityResponse)(nil), // 6: csprng.search.v1.FilterByAvailabilityResponse
+	(*StoreEmbeddingsRequest)(nil),       // 7: csprng.search.v1.StoreEmbeddingsRequest
+	(*EmbeddingItem)(nil),                // 8: csprng.search.v1.EmbeddingItem
+	(*StoreEmbeddingsResponse)(nil),      // 9: csprng.search.v1.StoreEmbeddingsResponse
 }
 var file_csprng_search_v1_search_proto_depIdxs = []int32{
-	1, // 0: csprng.search.v1.StructuredEnvelope.time_window:type_name -> csprng.search.v1.TimeWindow
-	0, // 1: csprng.search.v1.RetrieveRequest.envelope:type_name -> csprng.search.v1.StructuredEnvelope
-	4, // 2: csprng.search.v1.RetrieveResponse.candidates:type_name -> csprng.search.v1.Candidate
-	4, // 3: csprng.search.v1.FilterByAvailabilityRequest.candidates:type_name -> csprng.search.v1.Candidate
-	1, // 4: csprng.search.v1.FilterByAvailabilityRequest.time_window:type_name -> csprng.search.v1.TimeWindow
-	4, // 5: csprng.search.v1.FilterByAvailabilityResponse.candidates:type_name -> csprng.search.v1.Candidate
-	2, // 6: csprng.search.v1.SemanticRetrieval.Retrieve:input_type -> csprng.search.v1.RetrieveRequest
-	5, // 7: csprng.search.v1.SemanticRetrieval.FilterByAvailability:input_type -> csprng.search.v1.FilterByAvailabilityRequest
-	3, // 8: csprng.search.v1.SemanticRetrieval.Retrieve:output_type -> csprng.search.v1.RetrieveResponse
-	6, // 9: csprng.search.v1.SemanticRetrieval.FilterByAvailability:output_type -> csprng.search.v1.FilterByAvailabilityResponse
-	8, // [8:10] is the sub-list for method output_type
-	6, // [6:8] is the sub-list for method input_type
-	6, // [6:6] is the sub-list for extension type_name
-	6, // [6:6] is the sub-list for extension extendee
-	0, // [0:6] is the sub-list for field type_name
+	1,  // 0: csprng.search.v1.StructuredEnvelope.time_window:type_name -> csprng.search.v1.TimeWindow
+	0,  // 1: csprng.search.v1.RetrieveRequest.envelope:type_name -> csprng.search.v1.StructuredEnvelope
+	4,  // 2: csprng.search.v1.RetrieveResponse.candidates:type_name -> csprng.search.v1.Candidate
+	4,  // 3: csprng.search.v1.FilterByAvailabilityRequest.candidates:type_name -> csprng.search.v1.Candidate
+	1,  // 4: csprng.search.v1.FilterByAvailabilityRequest.time_window:type_name -> csprng.search.v1.TimeWindow
+	4,  // 5: csprng.search.v1.FilterByAvailabilityResponse.candidates:type_name -> csprng.search.v1.Candidate
+	8,  // 6: csprng.search.v1.StoreEmbeddingsRequest.items:type_name -> csprng.search.v1.EmbeddingItem
+	2,  // 7: csprng.search.v1.SemanticRetrieval.Retrieve:input_type -> csprng.search.v1.RetrieveRequest
+	5,  // 8: csprng.search.v1.SemanticRetrieval.FilterByAvailability:input_type -> csprng.search.v1.FilterByAvailabilityRequest
+	7,  // 9: csprng.search.v1.SemanticRetrieval.StoreEmbeddings:input_type -> csprng.search.v1.StoreEmbeddingsRequest
+	3,  // 10: csprng.search.v1.SemanticRetrieval.Retrieve:output_type -> csprng.search.v1.RetrieveResponse
+	6,  // 11: csprng.search.v1.SemanticRetrieval.FilterByAvailability:output_type -> csprng.search.v1.FilterByAvailabilityResponse
+	9,  // 12: csprng.search.v1.SemanticRetrieval.StoreEmbeddings:output_type -> csprng.search.v1.StoreEmbeddingsResponse
+	10, // [10:13] is the sub-list for method output_type
+	7,  // [7:10] is the sub-list for method input_type
+	7,  // [7:7] is the sub-list for extension type_name
+	7,  // [7:7] is the sub-list for extension extendee
+	0,  // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_csprng_search_v1_search_proto_init() }
@@ -632,7 +826,7 @@ func file_csprng_search_v1_search_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_csprng_search_v1_search_proto_rawDesc), len(file_csprng_search_v1_search_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   7,
+			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

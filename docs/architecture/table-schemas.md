@@ -373,7 +373,7 @@ CREATE TABLE tenant_{tid}.provider_embeddings (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     provider_id     TEXT NOT NULL REFERENCES tenant_{tid}.providers(id),
     purpose         TEXT NOT NULL,         -- e.g. service_description|availability_description
-    embedding       vector(1536) NOT NULL, -- dimension varies by model
+    embedding       vector(768) NOT NULL, -- dimension varies by model
     model_version   TEXT NOT NULL,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),

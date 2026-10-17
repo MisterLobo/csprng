@@ -21,6 +21,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	SemanticRetrieval_Retrieve_FullMethodName             = "/csprng.search.v1.SemanticRetrieval/Retrieve"
 	SemanticRetrieval_FilterByAvailability_FullMethodName = "/csprng.search.v1.SemanticRetrieval/FilterByAvailability"
+	SemanticRetrieval_StoreEmbeddings_FullMethodName      = "/csprng.search.v1.SemanticRetrieval/StoreEmbeddings"
 )
 
 // SemanticRetrievalClient is the client API for SemanticRetrieval service.
@@ -63,6 +64,10 @@ type SemanticRetrievalClient interface {
 	// are returned with degraded=true (proceed with all Stage 2
 	// candidates, flagged).
 	FilterByAvailability(ctx context.Context, in *FilterByAvailabilityRequest, opts ...grpc.CallOption) (*FilterByAvailabilityResponse, error)
+	// Store embeddings for providers (ingest side of the semantic retrieval
+	// pipeline, TKT-106n). Batch-capable; called with a single item today,
+	// backfill reuses the shape.
+	StoreEmbeddings(ctx context.Context, in *StoreEmbeddingsRequest, opts ...grpc.CallOption) (*StoreEmbeddingsResponse, error)
 }
 
 type semanticRetrievalClient struct {
@@ -87,6 +92,16 @@ func (c *semanticRetrievalClient) FilterByAvailability(ctx context.Context, in *
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(FilterByAvailabilityResponse)
 	err := c.cc.Invoke(ctx, SemanticRetrieval_FilterByAvailability_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *semanticRetrievalClient) StoreEmbeddings(ctx context.Context, in *StoreEmbeddingsRequest, opts ...grpc.CallOption) (*StoreEmbeddingsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StoreEmbeddingsResponse)
+	err := c.cc.Invoke(ctx, SemanticRetrieval_StoreEmbeddings_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -133,6 +148,10 @@ type SemanticRetrievalServer interface {
 	// are returned with degraded=true (proceed with all Stage 2
 	// candidates, flagged).
 	FilterByAvailability(context.Context, *FilterByAvailabilityRequest) (*FilterByAvailabilityResponse, error)
+	// Store embeddings for providers (ingest side of the semantic retrieval
+	// pipeline, TKT-106n). Batch-capable; called with a single item today,
+	// backfill reuses the shape.
+	StoreEmbeddings(context.Context, *StoreEmbeddingsRequest) (*StoreEmbeddingsResponse, error)
 	mustEmbedUnimplementedSemanticRetrievalServer()
 }
 
@@ -148,6 +167,9 @@ func (UnimplementedSemanticRetrievalServer) Retrieve(context.Context, *RetrieveR
 }
 func (UnimplementedSemanticRetrievalServer) FilterByAvailability(context.Context, *FilterByAvailabilityRequest) (*FilterByAvailabilityResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method FilterByAvailability not implemented")
+}
+func (UnimplementedSemanticRetrievalServer) StoreEmbeddings(context.Context, *StoreEmbeddingsRequest) (*StoreEmbeddingsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StoreEmbeddings not implemented")
 }
 func (UnimplementedSemanticRetrievalServer) mustEmbedUnimplementedSemanticRetrievalServer() {}
 func (UnimplementedSemanticRetrievalServer) testEmbeddedByValue()                           {}
@@ -206,6 +228,24 @@ func _SemanticRetrieval_FilterByAvailability_Handler(srv interface{}, ctx contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SemanticRetrieval_StoreEmbeddings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StoreEmbeddingsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SemanticRetrievalServer).StoreEmbeddings(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SemanticRetrieval_StoreEmbeddings_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SemanticRetrievalServer).StoreEmbeddings(ctx, req.(*StoreEmbeddingsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // SemanticRetrieval_ServiceDesc is the grpc.ServiceDesc for SemanticRetrieval service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -220,6 +260,10 @@ var SemanticRetrieval_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "FilterByAvailability",
 			Handler:    _SemanticRetrieval_FilterByAvailability_Handler,
+		},
+		{
+			MethodName: "StoreEmbeddings",
+			Handler:    _SemanticRetrieval_StoreEmbeddings_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
