@@ -338,7 +338,7 @@ func TestVertexReadRequiresTenantPredicate(t *testing.T) {
 		}
 	}
 
-	planted := strings.Replace(queries[0], "(c:Consumer {consumer_id: $1, tenant_id: $2})", "(c:Consumer {consumer_id: $1})", 1)
+	planted := strings.Replace(queries[0], "(c:Consumer {consumer_id: 'c1', tenant_id: 'acme'})", "(c:Consumer {consumer_id: 'c1'})", 1)
 	if planted == queries[0] {
 		t.Fatal("plant setup failed: vertex predicate not found in captured SQL")
 	}
@@ -360,7 +360,7 @@ func TestEdgeReadRequiresTenantPredicate(t *testing.T) {
 		}
 	}
 
-	planted := strings.Replace(queries[0], "-[:BOOKED {tenant_id: $2}]->", "-[:BOOKED]->", 1)
+	planted := strings.Replace(queries[0], "-[:BOOKED {tenant_id: 'acme'}]->", "-[:BOOKED]->", 1)
 	if planted == queries[0] {
 		t.Fatal("plant setup failed: edge predicate not found in captured SQL")
 	}

@@ -228,6 +228,7 @@ func TestTenantModelsParityWithTenantTemplate(t *testing.T) {
 		"000034_search_audit_log_graph_fallback.up.sql",
 		"000035_bootstrap_subject_link.up.sql",
 		"000037_l1_kek_identity_columns.up.sql",
+		"000038_provider_embeddings_dimension.up.sql",
 	} {
 		contents, err := os.ReadFile(filepath.Join(migrationsDir, name))
 		if err != nil {

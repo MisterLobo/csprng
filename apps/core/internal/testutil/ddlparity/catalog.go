@@ -49,7 +49,7 @@ var (
 	createTableRE = regexp.MustCompile(`(?is)^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z_][a-zA-Z0-9_$]*(?:\.[a-zA-Z_][a-zA-Z0-9_$]*){0,2})\s*\((.*)\)\s*$`)
 	alterTableRE  = regexp.MustCompile(`(?is)^ALTER\s+TABLE\s+([a-zA-Z_][a-zA-Z0-9_$]*(?:\.[a-zA-Z_][a-zA-Z0-9_$]*){0,2})\s+(.+)$`)
 	identifierRE  = regexp.MustCompile(`(?i)^"([a-zA-Z_][a-zA-Z0-9_$]*)"$`)
-	columnTypeRE  = regexp.MustCompile(`(?i)^ALTER\s+COLUMN\s+([a-zA-Z_][a-zA-Z0-9_$]*)\s+TYPE\s+([a-zA-Z0-9_ ]+?)(?:\s+USING\b.*)?$`)
+	columnTypeRE  = regexp.MustCompile(`(?i)^ALTER\s+COLUMN\s+([a-zA-Z_][a-zA-Z0-9_$]*)\s+TYPE\s+([a-zA-Z0-9_ ]+(?:\([^)]*\))?)(?:\s+USING\b.*)?$`)
 	defaultRE     = regexp.MustCompile(`(?i)\bDEFAULT\b`)
 	typeCastRE    = regexp.MustCompile(`(?is)^(.+)::[a-z_][a-z0-9_ ]*(?:\([^)]*\))?$`)
 )
