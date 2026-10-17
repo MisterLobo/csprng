@@ -68,7 +68,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     await _signal_proxy.start()
 
     # Initialize and start SemanticRetrieval proxy
-    _semantic_retrieval_proxy = SemanticRetrievalProxy()
+    _semantic_retrieval_proxy = SemanticRetrievalProxy(embedding_service=embedding_service)
     await _semantic_retrieval_proxy.start()
 
     # Start the embedding client and probe the serve process. A failure to
