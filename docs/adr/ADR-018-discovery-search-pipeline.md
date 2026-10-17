@@ -101,3 +101,5 @@ Does existing e2e work (`apps/web-e2e/src/search-pipeline/client-pipeline.spec.t
 - 2026-09-16 formal review: architect + research-qa gate. Verdict: `request-changes` → `accepted` (all blocking F1–F9 resolved; residual TKT-106 AC `:125`/`:108` amended `50a2e6a`; deferred table + D1/D2/risk corrected; session stamps reconstructed; source `consumer-discovery.md:43` fixed). Gating-rule holds; ADR-018 now `accepted` — TKT-106 implementation may proceed.
 
 Amendment pointer (trail only, no reasoning change): search enrichment placement decided in [ADR-018a](./ADR-018a-search-enrichment-placement.md) (accepted 2026-10-09) — Stage 6 executes as a versioned Go module; R out of the v1 request path.
+
+Supersession pointer (trail only, no reasoning change): **D2** is superseded by [ADR-035](./ADR-035-query-embedding-server-side-envelope.md) (draft, 2026-10-17) — the server receives only the structured envelope + model version; the envelope-only path, which D2 rejected, is now adopted and no PII-filtered text crosses the device edge.

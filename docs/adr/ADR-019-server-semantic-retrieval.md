@@ -72,3 +72,5 @@ _Alternatives rejected:_ Requiring client and server to use the same model (reje
 - [ ] D2 index construction endorsed
 - [ ] D3 client-server embedding relationship endorsed
 - [ ] TKT-106b ticket status updated to `open` with ADR link recorded
+
+Supersession pointer (trail only, no reasoning change): **D3** is superseded by [ADR-035](./ADR-035-query-embedding-server-side-envelope.md) (draft, 2026-10-17) — `P` embeds the structured envelope + taxonomy tokens, not the query text. D1 and D2 remain in force; D1 carries a params/pooling factual correction recorded in ADR-035.
