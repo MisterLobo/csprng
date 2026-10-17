@@ -170,7 +170,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-106d](TKT-106d-graph-relation-enrichment.md)        | Graph/relation enrichment (tenant-scoped Apache AGE)                           | feature  | backend, security                | done        | — |
 | [TKT-106e](TKT-106e-rubric-ranking-composition.md)       | Rubric ranking composition (pure Go engine)                                    | feature  | backend                          | done        | — |
 | [TKT-106f](TKT-106f-observability-audit.md)              | Observability + audit + encrypted result delivery                              | feature  | backend, devops, security        | done       | P3 |
-| [TKT-106g](TKT-106g-e2e-integration.md)                  | End-to-end integration + live proof (search pipeline)                          | feature  | backend, frontend, security      | open        | — |
+| [TKT-106g](TKT-106g-e2e-integration.md)                  | End-to-end integration + live proof (search pipeline)                          | feature  | backend, frontend, security      | in-progress | — |
 | [TKT-106h](TKT-106h-search-db-schema.md)                 | Database schema for search pipeline (pgvector + availability + refs)           | feature  | backend, database                | done        | — |
 | [TKT-106i](TKT-106i-benchmark-spike.md)                  | Benchmark spike — embedding similarity intent accuracy + 5s threshold          | research | research, backend, frontend      | in-progress | — |
 | [TKT-106j](TKT-106j-semantic-retrieval-grpc-server.md)   | Go/core SemanticRetrieval gRPC server (pgvector ANN)                           | feature  | backend, database, security      | done       | P3 |
@@ -405,3 +405,5 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-267](TKT-267-per-suite-venue-isolation.md) | Per-suite venue isolation on the shared pgtest pod (per-package DBs, template1 extensions, db-RLS pilot) | feature | database, backend, devops | open | P4 |
 | [TKT-268](TKT-268-threshold-peak-auto-manual.md) | Threshold-based auto-to-manual peak switch | research | backend, architecture, research | closed | P9 |
 | [TKT-269](TKT-269-ticket-scope-clarity-gate.md) | Ticket scope-clarity gate — Scope boundary + Implementation details enforced at the cut | feature | process, devops | qa | P6 |
+| [TKT-270](TKT-270-rtc-transport-wiring.md) | RTC producer/consumer transport wired on signaling path (real mediasoup, not stubs) | feature | backend, frontend | draft | P4 |
+| [TKT-271](TKT-271-provider-metadata-sync-cli.md) | Provider metadata sync CLI — embeddings, graph, and default availability blocks | feature | backend, database, dev-tooling | draft | P3 |
