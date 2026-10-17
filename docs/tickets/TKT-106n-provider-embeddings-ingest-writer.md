@@ -1,9 +1,11 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
 # Ticket: TKT-106n — provider-embeddings ingest writer (StoreEmbeddings RPC + Go writer)
 
 - **Type:** feature
 - **Priority:** P3
 - **Tags:** backend, database
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-lead
 - **Agents (lifecycle):** Supervisor (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); devops-qa (doc-integrity, pending); backend-lead (closer — pending)
 - **Created:** 2026-10-10
@@ -65,7 +67,7 @@ Error shape: standard gRPC status codes — `InvalidArgument` (bad width/UUID/ve
 
 Quantization algorithm (writer boundary, per-vector symmetric int8): `scale = max|x_i| / 127` over the 768 floats (`max|x_i| == 0` → all-zero vector, no divide); `q_i = round(clamp(x_i / scale, -128, 127))`; stored in the Go field `Embedding []int32` holding int8-range values. The scale is NOT persisted: cosine similarity is invariant to positive per-vector scaling, so ANN ranking is unaffected. Rejected: per-channel scales (needs a scale sidecar column — schema churn on 106h-owned DDL); fixed global scale (clips on distribution shift, needs calibration this ticket does not own).
 
-Seam (the registration lane's entry point): `func (s *Server) StoreEmbeddings(ctx context.Context, tenantID string, items []EmbeddingItem) (stored, staleFlagged int, err error)` with `type EmbeddingItem struct { ProviderID uuid.UUID; Vector []float32; ModelVersion string }`, in the new non-test file `apps/core/internal/server/provider_embeddings_writer.go` beside the 106j handler `semantic_retrieval_grpc.go`. Tenant scoping: `TenantDBOpener(tenantID)` schema-scoped `*bun.DB` (the 106j pattern) — never `RunInTxWithRLS` (`provider_embeddings` has no RLS policy by design, `000032:26-30`).
+Seam (the registration lane's entry point): `func (s *SemanticRetrievalGRPCServer) StoreEmbeddings(ctx context.Context, tenantID string, items []EmbeddingItem) (stored, staleFlagged int, err error)` with `type EmbeddingItem struct { ProviderID uuid.UUID; Vector []float32; ModelVersion string }`, in the new non-test file `apps/core/internal/server/provider_embeddings_writer.go` beside the 106j handler `semantic_retrieval_grpc.go`. Tenant scoping: `TenantDBOpener(tenantID)` schema-scoped `*bun.DB` (the 106j pattern) — never `RunInTxWithRLS` (`provider_embeddings` has no RLS policy by design, `000032:26-30`).
 
 Upsert statement shape (no `UNIQUE` on `provider_id` — PK is surrogate `id` — so there is no `ON CONFLICT` target): one `bun.Tx` per tenant per call; per item `(1) UPDATE provider_embeddings SET embedding=$v, model_version=$vv, model_dimension=len($v), is_stale=false, updated_at=now() WHERE provider_id=$id`, `(2) if RowsAffected==0 → INSERT the same row`. Rejected: plain INSERT (appends duplicates, unbounded growth, duplicate ANN candidates — the retrieve path has no dedup); `ON CONFLICT(provider_id)` (no such constraint — the statement errors); adding the constraint by migration (106h schema-owner scope, and the writer enforces the invariant transactionally).
 
@@ -105,11 +107,12 @@ Boundary restatement (Scope rule, applied to the details): 106l owns producing `
 | 2026-10-10 | No migration is owed | `000032` already carries `embedding`, `model_version`, `model_dimension`, and `is_stale`; the Go model mirrors them. Adding columns would duplicate the schema owner ([TKT-106h](TKT-106h-search-db-schema.md), `done`). | New migration (rejected: model≡SQL chain with nothing to add). |
 | 2026-10-10 | Priority P3 | Enabling work on accepted decisions (ADR-019 D1, ADR-018 D6) — the pipeline stage exists and has simply never been fed, so nothing that worked stopped working. | P2 (rejected: no committed code loses or corrupts data — the table is empty, not wrong); P4/P5 (rejected: not a hardening or venue/pipeline task). |
 | 2026-10-10 | Renumbered TKT-253 → TKT-106n, superseding the ID in the cut row above | The decomposition rule ([docs/tickets/README.md](../../README.md)) cuts feature slices as lettered children of their parent; this ticket's Depends, Scope, and ACs are all 106-family work, and it was numbered 253 by default at cut time without that argument ever being made. The 2026-10-09 TKT-251 → TKT-125k/l renumber is the on-disk precedent. | Keeping TKT-253 (rejected: a fresh number for family work orphans it from the parent's subticket map and the family discoverability the letters exist for). |
-| 2026-10-15 | F2 dimension reconciliation: column moves to `vector(768)` via a Go-first migration at dispatch, superseding the 2026-10-10 No-migration-owed row | `vector(1536)` appears in model:50, 000032:70, and table-schemas.md:380, while ADR-019 D1 (accepted) pins the 768-dim bge-base output — the writer cannot persist 768-vectors into a 1536 column. The 1536 provenance is orphaned (`rg -n '1536\|768' docs/tickets/TKT-106h-search-db-schema.md` → exit 1, zero hits), so nothing to concur against except the schema owner at dispatch. Text reconciliation only in this lane, per migration-policy §1. | Pad-or-map 768→1536 in the writer (rejected: zero-padding corrupts cosine geometry against the accepted 768 pin and needs an ADR ruling, not a writer invention); 768→1536 reading of ADR-019 (rejected: D1's 768-dim output and D3's 768-dim ANN space are explicit, and the HNSW memory line budgets 768-dim). |
+| 2026-10-15 | F2 dimension reconciliation: column moves to `vector(768)` via a Go-first migration at dispatch, superseding the 2026-10-10 No-migration-owed row | `vector(1536)` appears in model:50, 000032:70, and table-schemas.md:380, while ADR-019 D1 (accepted) pins the 768-dim bge-base output — the writer cannot persist 768-vectors into a 1536 column. The 1536 provenance is orphaned (`rg -n '1536|768' docs/tickets/TKT-106h-search-db-schema.md` → exit 1, zero hits), so nothing to concur against except the schema owner at dispatch. Text reconciliation only in this lane, per migration-policy §1. | Pad-or-map 768→1536 in the writer (rejected: zero-padding corrupts cosine geometry against the accepted 768 pin and needs an ADR ruling, not a writer invention); 768→1536 reading of ADR-019 (rejected: D1's 768-dim output and D3's 768-dim ANN space are explicit, and the HNSW memory line budgets 768-dim). |
 | 2026-10-15 | F4: old AC4 folded into AC3b; AC3/AC5/AC8/AC12 split to one outcome per box | AC3 carried three outcomes (width, verbatim, derived) and AC4 duplicated AC3's verbatim half, so AC4 is deleted and its test name (`TestStoreEmbeddingsPersistsModelVersionVerbatim`) is reused as the AC3b bar — no coverage is lost. Suffix IDs (AC3a/b/c, AC5a/b, AC8a/b, AC12a/b) keep every surviving ID stable instead of renumbering the tail. | Keeping AC4 distinct (rejected: it restates half of AC3 — a duplicate box is a duplicate close claim); full renumber (rejected: churns AC6–AC13 IDs and their audit references for no signal). |
 | 2026-10-15 | F3 stale-premise refresh: 106l `open`→`done`, TKT-050-family caller re-pointed | Header-verified 2026-10-15: TKT-106l is `done`, TKT-050 is `done` (re-closed `fc91c4b1` 2026-10-15), TKT-049 is `done` — the ticket's two `open` and `draft`-blocked premises named states that no longer hold, and the Risks trigger language (`trigger: TKT-050 opens`) could never fire. | Leaving the old states (rejected: a dispatch implementer would plan against a blocked caller that is already unblocked). |
 | 2026-10-15 | F5 vacuity guards on every `go test -run` bar plus the Plan step 1 `grep -c` fix | `go test -run <nonexistent>` exits 0 (`no tests to run` PASS, verified 2026-10-15 on this ticket's package), so a bare `-run` bar is green before any code exists; each bar now fails first on `rg -c 'func Test<Name>'` (0 pre-implementation). Same class of defect in Plan step 1: `grep -c` exits 1 on zero matches, aborting `set -e` exactly when satisfied — appending or-true with an output comparison fixes the polarity. | `-run` bars without guards (rejected: vacuous-green pre-work); `grep -q` instead (rejected: `-c` output `0` is the auditable artifact, and `-q` still exits 1). |
 | 2026-10-15 | F1 `## Implementation details` added: RPC table, quantization, seam, upsert, staleness, boundaries | Pass-1 HOLD found zero implementation details — every contract decision was left to implementer discretion (scale/clamp/round free to drift from the ACs). The section fixes the wire shape, the per-vector symmetric int8 rule with its cosine-invariance rationale, the seam signature and file, the UPDATE-then-INSERT tx shape forced by the missing UNIQUE, and flag-vs-delete semantics, each with its owning-ticket boundary. | Deferring contracts to the implementer (rejected: that is the exact drift the IMPL-DETAILS RULE exists to stop). |
+| 2026-10-17 | Pass-1 HOLD rulings F1–F5 adopted; Status draft → open | Two-lane pre-flight (technical B, lifecycle A−, both above B− floor) held on missing structure comment, missing Files-touched (+dangling AC12a/AC12b refs), nonexistent `*Server` receiver, wrong rg probe form, and unparameterized AC12a migration half; Supervisor re-verified each blocker with executed commands (session 2026-10-17). | Deferring promotion without fixes (rejected: would dispatch an implementer against unrunnable bars) |
 
 ## Acceptance criteria
 
@@ -127,7 +130,7 @@ Boundary restatement (Scope rule, applied to the details): 106l owns producing `
 - [ ] **AC9** — the package suite is green. Pass bar: `go test ./internal/server/ -count=1` → exit 0 (cwd `apps/core`).
 - [ ] **AC10** — `go vet` is clean on the package. Pass bar: `go vet ./internal/server/` → exit 0 (zero output).
 - [ ] **AC11** — no new license issues. Pass bar: `go list -m all | rg -i 'GPL|AGPL'` → exit 1 (zero hits).
-- [ ] **AC12a** — the dispatch-time Go-first migration lands the 768 pin in both halves of the chain (model → `migrate diff` → same commit, TKT-106h sign-off noted). Pass bar: `rg -c 'vector\(768\)' apps/core/internal/models/provider_embeddings.go` → ≥ 1, AND the same `vector(768)` pin present in the owned migration's `.up.sql` as named in `## Files touched` at dispatch.
+- [ ] **AC12a** — the dispatch-time Go-first migration lands the 768 pin in both halves of the chain (model → `migrate diff` → same commit, TKT-106h sign-off noted). Pass bar: `rg -c 'vector\(768\)' apps/core/internal/models/provider_embeddings.go` → ≥ 1, AND `rg -c 'vector\(768\)' <owned-migration>.up.sql` → ≥ 1, where `<owned-migration>` is the `.up.sql` path recorded in `## Files touched (TKT-106n)` at dispatch.
 - [ ] **AC12b** — migration status is scoped to owned paths only (never a whole-tree cleanliness claim in shared dirt). Pass bar: `git status --porcelain -- apps/core/migrations/` → empty, OR every listed path is the owned new versioned pair (`.up.sql` / `.down.sql`) recorded in `## Files touched`.
 - [ ] **AC13** — doc-integrity gate green. Pass bar: `node scripts/gate-doc-integrity.mjs --quiet` → exit 0 (REGRESSION=0).
 
@@ -144,6 +147,14 @@ Boundary restatement (Scope rule, applied to the details): 106l owns producing `
 | — | backend-qa | Static gate: `go vet ./internal/server/` | pending |
 | — | devops-qa | **Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | pending |
 | — | backend-lead | Close verdict + commits: `<full SHA> <subject>` | pending |
+
+## Files touched (TKT-106n)
+
+No files landed at draft stage — implementer rows append here at dispatch (owns the AC12a migration pair + writer/handler/proto/stub paths).
+
+| Path | Change |
+| ---- | ------ |
+| Owned migration pair + writer/handler/proto/stub paths | Pending — recorded at dispatch |
 
 ## Risks / open questions
 
