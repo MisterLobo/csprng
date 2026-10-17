@@ -7,33 +7,9 @@ import { PipelineDemo } from './page-pipeline-demo';
 export default function Index() {
   return (
     <div className="min-h-screen bg-[#fafafa] text-[#111827] dark:bg-slate-950 dark:text-slate-100 transition-colors duration-300">
-      {/* Header */}
-      <header
-        className="sticky top-0 z-50 flex items-center justify-between border-b border-[#f3f4f6] bg-white/90 px-6 py-4 backdrop-blur-md dark:border-slate-800 dark:bg-slate-950/90"
-        role="banner"
-      >
-        <a
-          href="#"
-          className="text-xl font-bold tracking-tight text-[#111827] dark:text-white"
-        >
-          csprng
-          <span className="bg-gradient-to-r from-[#6366f1] to-[#8b5cf6] bg-clip-text text-transparent">
-            .
-          </span>
-        </a>
-        <nav aria-label="Main navigation">
-          <a
-            href="#"
-            className="rounded-lg px-3 py-2 text-sm font-medium text-[#4b5563] transition hover:bg-[#f3f4f6] hover:text-[#111827] dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
-          >
-            Sign in
-          </a>
-        </nav>
-      </header>
-
       <main>
         {/* Composer / Hero */}
-        <section className="mx-auto max-w-[680px] px-4 pt-16 pb-4">
+        <section className="mx-auto max-w-[680px] px-4 pt-12 pb-4">
           <h1 className="text-center text-3xl font-bold leading-tight tracking-tight sm:text-[2.5rem] md:text-[3rem]">
             Find the right provider
           </h1>
