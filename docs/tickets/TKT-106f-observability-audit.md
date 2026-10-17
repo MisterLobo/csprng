@@ -162,6 +162,11 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | 2026-10-17 | backend-testing (QA gate) | Ticket-scoped suite + coverage: `cd apps/core && go test ./internal/observability/... ./internal/audit/... -coverprofile=coverage.out -count=1` + `go tool cover -func=coverage.out` | exit 0; observability 80.9%, audit 62.3% (both ≥60%); profile total 54.2% incl. pre-existing untouched `audit/relay` 16.2% |
 | 2026-10-17 | backend-testing (QA gate) | AC pass bars AC1a–AC13 executed (AC8 DEFERRED, AC12c WAIVED) | all executed bars PASS (exit per bar as specified); evidence in `docs/sessions/2026-10-17.md` (10:56 section) |
 | 2026-10-17 | backend-testing (QA gate) | Foreign-red repro (not in touched packages) | `internal/pipeline` 768-vs-1536, `internal/provision` vector(768) vs vector(1536), `internal/s5campaign`/`internal/s5split` venue-env — unchanged from pre-work baseline |
+| 2026-10-17 | backend-qa (QA gate) | Static gate: `cd apps/core && go vet ./...` and `go build ./...` | exit 0 + exit 0; zero findings; targeted `go vet ./internal/observability/... ./internal/audit/...` also exit 0 |
+| 2026-10-17 | backend-qa (QA gate) | Format gate: `gofmt -l` on the 15 changed/new Go files | empty (exit 0) |
+| 2026-10-17 | backend-qa (QA gate) | License scan: `cd apps/core && go list -m all` filtered for GPL/AGPL | exit 1 (zero GPL/AGPL hits); OTel `otel/metric`+`otel/trace` v1.46.0 promoted indirect→direct, Apache-2.0, already cleared `license-policy.md:79,217` |
+| 2026-10-17 | backend-qa (QA gate) | Implementation-details grading (directive 2026-10-15) | **B** (≥ B− floor) — detailed contract, ACs mechanically runnable; two material gaps (named `AuditLogger` vs built `SearchAuditWriter`; claimed call-site wiring has no AC). Basis in `docs/sessions/2026-10-17.md` (11:0x section) |
+| 2026-10-17 | backend-qa (QA gate) | Scope-gap determination: orchestrator (`internal/pipeline/orchestrator.go`) call-site wiring follow-up #1 | **Legitimate deferral** to the integration lane — `internal/pipeline` has zero production importers (only test-instantiated), so wiring now yields no runtime audit trail; owed a `## Decision log` row + Plan/AC reconciliation |
 
 ## Files touched (TKT-106f)
 
