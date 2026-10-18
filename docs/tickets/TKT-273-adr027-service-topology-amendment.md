@@ -1,0 +1,128 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
+# Ticket: ADR-027 review-loop completion + service-topology amendment
+
+- **Type:** docs
+- **Priority:** P3
+- **Tags:** architecture, security, frontend
+- **Status:** open
+- **Responsible agent:** architect
+- **Agents (lifecycle):** project-manager (author/cutter); architect (implementer, pending); security (reviewer, pending); frontend-lead (reviewer, pending); non-author structural reviewer (reviewer, pending); closer (pending)
+- **Created:** 2026-10-19
+- **Linked sessions:** `docs/sessions/2026-10-19.md`
+
+## Goal
+
+ADR-027 completes its review loop — security, frontend-lead, and the owed non-author structural reviewer each return a dated ACCEPT — and gains an in-file amendment that settles the admin HTTP edge, the service topology for the operator half of the journey REST APIs, and the supersession of the TKT-049 placement decision, so the ADR can be promoted to `reviewed` and the admin-surface implementation lanes can queue behind the user's acceptance against a fully decided edge.
+
+## Background / context
+
+[ADR-027](../adr/ADR-027-b1-admin-surface-separation.md) (status: `draft` since 2026-09-30, author: architect) decided that B1 operator acts get a dedicated `apps/admin` Next.js client while tenant participation stays on `apps/web`, with the seam at the invite-accept boundary. Two debts are now owed:
+
+1. **Its review loop never completed.** The ADR's own header carries an ESCALATED note — per the ADR-029 precedent, the author (`architect`) cannot fill the structural-review slot, so a non-author structural reviewer is owed (named by the Supervisor or the user) before `reviewed` is reachable. The Review record table is empty and the status is still `draft`.
+2. **ADR-027 explicitly punts the edge and the services.** Its Session posture says "this ADR decides surfaces, not services — no ops-service change", and it has the admin client consume `apps/ops` "only as a gRPC backplane" — but a browser cannot speak gRPC. So where the operator REST surface lives, and where the journey REST APIs sit, are both still undecided. The third loose end: [TKT-049](TKT-049-tenant-journey-impl.md)'s 2026-09-12 decision log froze the `/v1/*` journey edge on the gateway under the global `api` prefix to keep a single public origin — a placement the admin-surface topology supersedes.
+
+What waits on this: frontend-lead's `apps/admin` client build, backend-lead's TKT-049 seam split (wizard stays, provisioning moves with a named handoff), and the deferred operator-keys / audit-dashboard feature. Per [the ADR index](../adr/README.md), `reviewed` is not sufficient to start implementation tickets either — this ticket clears the review-loop and amendment debt on the path to the user's `accepted`.
+
+Ticket-shape precedent: [TKT-178](TKT-178-adr025-revision-pass.md) (ADR-025 revision pass) and [TKT-179](TKT-179-adr026-revision-pass.md) (ADR-026 revision pass) — ADR docs work cut as scoped tickets with command-based AC pass bars.
+
+## Scope
+
+- In scope:
+  - Completing ADR-027's review loop: every reviewer its tags summon (security, frontend-lead) plus the owed non-author structural reviewer returns a dated ACCEPT verdict recorded in the ADR's Review record.
+  - Landing an in-file `## Amendment` section in ADR-027 that settles the three questions fixed in Implementation details (admin HTTP edge; service topology for the operator half of the journey REST APIs; supersession of the TKT-049 2026-09-12 placement decision) within the recorded invariants.
+  - Promoting ADR-027 `draft` → `reviewed` and mirroring the ADR index row — explicitly NOT to `accepted` (the user's decision alone).
+  - Closing this ticket with its gates green and its Audit table carrying the landing commit SHAs.
+- Out of scope / non-goals:
+  - Any `apps/ops` service or gRPC change (ADR-027's own words: "decides surfaces, not services").
+  - Any change to the `apps/admin` or `apps/web` client code (frontend-lead's lanes build those).
+  - Moving the participant half of the journey (accept invite, org/team/billing wizard) — it stays on `apps/web`.
+  - Re-opening TKT-049's frozen contract fields (slug rule, idempotency keys, token-free views, state machine) — only the placement ruling is superseded.
+  - Setting ADR-027 to `accepted` — no agent may; it awaits the user.
+  - The TKT-258 draft-ticket pre-flight loop — this ticket is cut `open`, not `draft`.
+
+## Implementation details
+
+<!-- IMPL-DETAILS RULE (user directive 2026-10-15, binding): the details this
+  ticket commits to are written here, not left to the implementer. The
+  architect owns the amendment PROSE; this ticket fixes the question set,
+  the invariants, and the consumed-interface boundaries. -->
+
+- **Landing shape.** The amendment lands as an in-file `## Amendment` section of `docs/adr/ADR-027-b1-admin-surface-separation.md` — the same append-only method as ADR-023's "Amendment 2026-10-02" and ADR-007's "Amendment 2026-10-04" in-file sections. It creates no lettered child ADR and does not rewrite the parent's Decision or Edge-topology text; it reaches earlier clauses by restating them.
+- **Required content — the three questions the amendment settles.** The architect owns the prose; the ticket fixes the question set:
+  1. **The admin HTTP edge — where the operator REST surface lives.** The gap: ADR-027 says the admin client consumes `apps/ops` "only as a gRPC backplane", but a browser cannot speak gRPC, so a browser-facing operator HTTP surface must exist beside the gRPC backplane. The ticket does NOT pick the mechanism (dedicated gRPC-Web/REST adapter, host-routed edge, or another shape) — that choice is the amendment's. Invariants the amendment MUST honor (ADR-027, "Edge topology", recorded 2026-09-30): the gateway MUST NOT gain operator routes; services stay separate (own listeners, credentials, network policy, audit); a shared edge is permitted ONLY as host-based routing (`admin.host → ops`) with no service coupling behind it; the admin path replicates TLS, operator auth, and allowlisting.
+  2. **The service topology — where the operator half of the onboarding journey REST APIs lives.** Today they are NestJS in `apps/gateway/src/tenant-journey/`, frozen by TKT-049's 2026-09-12 contract freeze. The amendment rules between moving the operator half to `apps/ops` (C#/.NET — a port of the frozen contract) and a second NestJS service beside the gateway. Boundary: the participant half (accept invite, org/team/billing wizard) STAYS on the gateway serving `apps/web` — only the operator half (provision tenant, issue first-admin invite) is in play.
+  3. **Supersession — the TKT-049 placement decision.** The 2026-09-12 TKT-049 decision-log row that froze the `/v1/*` journey edge on the gateway under the global `api` prefix "to keep a single public origin" is superseded by the amendment. Boundary: the supersession covers the PLACEMENT (which origin serves the operator half of the journey), not the frozen contract fields (slug rule, idempotency keys, token-free views, state machine) — those stand unless the amendment explicitly restates them.
+- **Seam invariant.** The invite-accept boundary is not up for amendment: everything before accept (provision tenant, issue invite) is operator/admin-surface; everything from accept on (enrollment ceremony per ADR-025 §5, wizard, team, billing) is main-web. The amendment routes no act across the seam.
+- **Consumed-interface boundaries:**
+  - ADR-027 text — owned by architect; this ticket's implementer authors the amendment and the status flip. The parent's Decision and Edge-topology sections are not edited.
+  - The review loop — owned by the reviewers ADR-027's tags summon (security, frontend-lead) plus the owed non-author structural reviewer (named by the Supervisor/user per the ADR's ESCALATED note). The architect addresses items but cannot self-certify.
+  - `apps/ops` (C# gRPC backplane) — ADR-027: "this ADR decides surfaces, not services — no ops-service change". No gRPC surface change is in this ticket's scope.
+  - `apps/gateway` journey APIs — TKT-049 owns the frozen contract; this ticket touches placement only, via the supersession ruling.
+  - `docs/adr/README.md` — the ADR index row mirrors the promotion; the architect edits it at landing. This ticket does not.
+  - `docs/tickets/README.md` — PM owns this ticket's index row; the closer flips the status cell at close per the index status-cell rule.
+
+## Plan
+
+1. architect: draft the in-file `## Amendment` section in ADR-027 settling the three fixed questions within the fixed invariants (Implementation details), leaving the parent's decision text unedited.
+2. architect: run the ADR review loop — submit to security, frontend-lead, and the owed non-author structural reviewer (named by the Supervisor/user); address every item and resubmit until unanimous dated ACCEPT.
+3. architect: promote ADR-027 `draft` → `reviewed`, record the dated verdicts in the Review record, mirror the ADR index row. No agent sets `accepted`.
+4. QA gate (owner: devops-qa): doc-integrity gate, read-only final gate — `node scripts/gate-doc-integrity.mjs --quiet` → exit 0, `VERDICT: PASS`, `REGRESSION=0`; record the verdict in `## Audit`.
+5. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit`, flip this ticket's `Status` and index row in the same commit.
+
+## Decision log (reasoning required)
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-10-19 | Cut `open`, not `draft` | The README's open bar is met at cut: scope is stated with both boundary lists, every AC carries a command-based pass bar, and the architect is the named owner. Cutting `draft` would trigger the TKT-258 promotion pre-flight loop (two read-only lanes executing every AC pass bar, up to 10 passes) for a docs ticket whose ACs are grep/run commands against artifacts the architect has not landed yet — the loop exists to test unrunnable bars on un-cut work, and an OPEN docs ticket with a named architect owner is exactly the README's open case ("work may land"). | `draft` (rejected: the open bar is met; pre-flight would add passes without adding coverage, and the ACs cannot pass before the amendment they check exists) |
+| 2026-10-19 | Priority P3 | The README P3 band: enabling work on a decided direction that other work waits on, nothing currently broken. The direction is decided at the design level (ADR-027's decision recorded 2026-09-30); this ticket completes the review loop and lands the amendment that unblocks the `apps/admin` build (frontend-lead), the TKT-049 seam split (backend-lead), and the deferred operator-keys feature. Nothing is broken — no live defect and no red gate attributable to this work. ADR-027 is `draft`, not `accepted`, but this ticket IS the path to `reviewed`; the "decided direction" the band names is the ADR-027 decision itself, which waits on nothing further to be amended and reviewed. | P6 record-correctness (rejected: the dominant deliverable is an amendment that unblocks build lanes, not bookkeeping — the review-loop half is the means, not the product); P4 (rejected: no ruled control is being enforced — no key pin, no gate, no encryption-layer decision); P9 (rejected: the problem statement is settled, not speculative) |
+| 2026-10-19 | Ticket number 273 reused after verifying it is free | `TKT-273` was cut at 04:36:34 today for the gRPC JWT interceptor (commit `c71328ee`) and re-cut as `TKT-106s` at 04:38:11 by user directive (commit `90eb2102` deleted the file; the session record supersedes every `TKT-273` mention in the earlier section). Verified free: no `TKT-273-*.md` file exists, no index row references it, no uncommitted copy is in the tree, and `node scripts/gate-ticket-uniqueness.mjs` exits 0. The only prior consumer was this same PM lane, which released the number deliberately. | Taking 274 (rejected: the brief assigns 273 and it is free — skipping a released number breaks the brief's filename requirement and gains nothing); leaving the number unverified (rejected: in a shared tree, an unverified number is how two lanes collide) |
+| 2026-10-19 | Scope is the operator half of the journey only | ADR-027's seam is the invite-accept boundary: provision tenant and issue first-admin invite are operator acts (admin surface); accept invite and the org/team/billing wizard are participant acts that stay on `apps/web`. The service-topology ruling therefore covers only the operator half of `apps/gateway/src/tenant-journey/` — the onboarding journey does NOT move wholesale; only the operator half does. | Wholesale journey move (rejected: contradicts the seam ADR-027 already decided, and the amendment must not contradict it); moving the participant half (rejected: the participant half is ADR-027's main-web row verbatim) |
+| 2026-10-19 | The amendment must land inside ADR-027's recorded Edge-topology constraints | ADR-027's Edge topology section (recorded 2026-09-30, supervisor) already constrains the answer space: admin traffic sits BESIDE the gateway; the gateway MUST NOT gain operator routes; services stay separate; a shared edge is permitted ONLY as host-based routing (`admin.host → ops`) with no service coupling; the admin path replicates TLS, operator auth, and allowlisting. The browser-can't-speak-gRPC gap is real, but the edge fix must respect these — they are why the ADR rejected routing operator traffic through the public front door. | Operator routes through the gateway (rejected: reintroduces regime mixing one layer down and couples gateway compromise to operator capability — ADR-027's own reasoning); web serving bolted onto `apps/ops` (rejected: ADR-027's rejected alternative #2 — category error) |
+| 2026-10-19 | Status target is `reviewed`, never `accepted` | `docs/adr/README.md` reserves `accepted` to the user alone — no agent may set it, and `reviewed` is never sufficient to start implementation tickets. The review loop's step-4 bar promotes to `reviewed` on unanimous ACCEPT with dated verdicts recorded in the ADR. | An agent setting `accepted` on ACCEPT (rejected: violates the ADR lifecycle outright); stopping at `draft` after ACCEPT (rejected: leaves the ADR un-promoted and the index row wrong) |
+
+## Acceptance criteria
+
+- [ ] AC1 — the amendment lands as an in-file section of ADR-027. Pass bar: `grep -n "^## Amendment" docs/adr/ADR-027-b1-admin-surface-separation.md` → exit 0; prints at least one `## Amendment …` heading line.
+- [ ] AC2 — ADR-027's Review record carries a dated ACCEPT verdict from security. Pass bar: `grep -cE "\| security[^|]*ACCEPT" docs/adr/ADR-027-b1-admin-surface-separation.md` → prints a count ≥ 1; exit 0.
+- [ ] AC3 — ADR-027's Review record carries a dated ACCEPT verdict from frontend-lead. Pass bar: `grep -cE "\| frontend-lead[^|]*ACCEPT" docs/adr/ADR-027-b1-admin-surface-separation.md` → prints a count ≥ 1; exit 0.
+- [ ] AC4 — the owed non-author structural reviewer has returned a dated ACCEPT: the Review record carries ≥ 3 ACCEPT verdicts in total (security and frontend-lead are AC2/AC3, so the third row can only be the structural reviewer's). Pass bar: `grep -cE "\| ACCEPT \|" docs/adr/ADR-027-b1-admin-surface-separation.md` → prints a count ≥ 3; exit 0.
+- [ ] AC5 — ADR-027's Status is promoted to `reviewed`, not `accepted`. Pass bar: `grep -m1 "^- \*\*Status:\*\*" docs/adr/ADR-027-b1-admin-surface-separation.md` → prints `- **Status:** reviewed …`; exit 0. (The single Status line cannot read both; `accepted` is the user's decision alone and no agent may set it.)
+- [ ] AC6 — the doc-integrity gate exits 0. Pass bar: `node scripts/gate-doc-integrity.mjs --quiet` → exit 0; summary ends `VERDICT: PASS` with `REGRESSION=0`.
+- [ ] AC7 — the amendment does not contradict ADR-027's invite-accept seam: the seam sentence is intact. Pass bar: `grep -F "everything from accept on (enrollment ceremony per ADR-025 §5, wizard, team, billing) is main-web" docs/adr/ADR-027-b1-admin-surface-separation.md` → exit 0; prints ≥ 1 line.
+
+## Verification
+
+Commands run and their evidence (cut-time; implementer pastes landing evidence at close):
+
+```
+node scripts/gate-ticket-uniqueness.mjs        → exit 0 — PASS (355 files, 264 unique IDs, 0 duplicates); 273 verified free
+node scripts/gate-ticket-scope-clarity.mjs    → exit 0 — REGRESSION=0 (pre-rule findings HISTORICAL-DISCLOSED, disclosed not rewritten)
+node scripts/gate-doc-integrity.mjs --quiet   → exit 0 — VERDICT: PASS, REGRESSION=0
+node scripts/gate-decision-log-table.mjs      → run pre-commit; TKT-273 decision-log table contiguous, 0 findings for this ticket
+node scripts/gate-audit-placeholder.mjs       → VERDICT: PASS
+node scripts/gate-touched-requirement.mjs     → VERDICT: PASS
+node scripts/gate-session-stamp-order.mjs     → 0 violations
+node scripts/gate-session-stamp-future.mjs    → AHEAD=0
+```
+
+## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| 2026-10-19 | project-manager | Ticket cut: scope + command-based ACs + owner stated | gates run pre-commit; see `## Verification`; landing SHA appended at close |
+
+## Files touched (TKT-273)
+
+- `docs/tickets/TKT-273-adr027-service-topology-amendment.md` — new ticket (this file) + index row; landing SHA recorded in `docs/sessions/2026-10-19.md` and appended here at landing.
+- `docs/adr/ADR-027-b1-admin-surface-separation.md` — in-file `## Amendment` section, Review record verdicts, `draft` → `reviewed` status promotion; SHA appended at landing.
+- `docs/adr/README.md` — ADR index row mirrored at promotion; SHA appended at landing.
+- `docs/sessions/2026-10-19.md` — this cut's session section; SHA recorded in the section body.
+
+## Risks / open questions
+
+- **The non-author structural reviewer is still unnamed.** ADR-027's ESCALATED note makes the third verdict contingent on a Supervisor/user naming. If naming stalls, the loop stalls with it — escalation path: the Supervisor. AC4 cannot pass until a name exists.
+- **The edge mechanism is the architect's call, not the ticket's.** The ticket fixes the invariants (gateway carries no operator routes; shared edge permitted only as host-based routing; TLS/operator-auth/allowlisting replicated) but not the mechanism (gRPC-Web/REST adapter vs host-routed edge vs another shape). An edge choice that couples services behind a shared edge would violate ADR-027's "no service coupling" constraint — the amendment must respect it, and the reviewers grade that.
+- **Porting risk in the topology ruling.** Moving the operator half of the journey REST APIs to `apps/ops` is a port of a contract frozen by TKT-049 on 2026-09-12; the amendment supersedes placement only. Any contract-field drift introduced by the port is a separate defect the review loop should watch for.
+- **`reviewed` still blocks implementation.** Per `docs/adr/README.md`, implementation tickets start only after the user's `accepted`. This ticket clears the review + amendment debt; the acceptance call and the lanes' start remain the user's.
+- **Shared tree.** The working tree carries other lanes' uncommitted work (see `git status` at cut). The close-out must cite the doc-integrity verdict scoped to this ticket's findings — if foreign lanes add findings before the close commit lands, the closer records the distinction, not a silent pass.
