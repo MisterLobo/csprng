@@ -118,6 +118,7 @@ node scripts/gate-session-stamp-future.mjs    → AHEAD=0
 - `docs/adr/ADR-027-b1-admin-surface-separation.md` — in-file `## Amendment` section, Review record verdicts, `draft` → `reviewed` status promotion; SHA appended at landing.
 - `docs/adr/README.md` — ADR index row mirrored at promotion; SHA appended at landing.
 - `docs/sessions/2026-10-19.md` — this cut's session section; SHA recorded in the section body.
+- `2755ea50` (full `2755ea50f43b9cdadfe4ecbb6202c7699667b536`) — cut commit: introduced this ticket file, the index row, and the session section together (three paths staged by explicit pathspec; gates green — uniqueness / scope-clarity / doc-integrity / audit-placeholder / touched-requirement PASS; decision-log-table advisory FAIL on foreign `TKT-265:78` only, not this slice). Landing SHAs for the ADR-side files are appended at their landing commits.
 
 ## Risks / open questions
 
