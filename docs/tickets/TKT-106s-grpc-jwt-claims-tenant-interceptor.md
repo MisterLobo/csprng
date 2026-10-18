@@ -7,7 +7,7 @@
 - **Tags:** backend, security, architecture
 - **Status:** open
 - **Responsible agent:** backend-lead
-- **Agents (lifecycle):** author/cutter: project-manager; implementer(s): (pending); testing: (pending); QA: (pending); closer: (pending); preflight reviewer lanes (two read-only, per [TKT-258](TKT-258-draft-ticket-preflight-agent-clause.md)): backend-lead (technical lane, pass 1) + devops-qa (lifecycle lane, pass 1) — both returned HOLD / grade C+ on 2026-10-19; their findings are landed as the settled rulings R1–R13 and F1–F4 in the decision log, and this row is the fix lane (PM) that landed them; **pass 2 re-review, 2026-10-19 — backend-lead (technical lane): ACCEPT, grade C+ → B+**, confirming all 13 rulings plus F1–F4 landed and that its own pass-1 F1 finding was wrong (`semantic_retrieval_grpc.go:270` is the call, `:269` a comment — correctly not applied), with six non-blocking findings N1–N6; **devops-qa (lifecycle lane): HOLD, grade C+ → B+**, one blocker (AC9 venue) and six non-blocking findings; pass-3 fix lane (PM) landed the blocker as ruling F5 plus N1–N6. `implementer(s)`, `testing`, `QA` and `closer` remain `(pending)` — no code has landed; `apps/core/internal/server/jwt_tenant_interceptor.go` is still absent at HEAD.
+- **Agents (lifecycle):** author/cutter: project-manager; implementer(s): (pending); testing: (pending); QA: (pending); closer: (pending); preflight reviewer lanes (two read-only, per [TKT-258](TKT-258-draft-ticket-preflight-agent-clause.md)): backend-lead (technical lane, pass 1) + devops-qa (lifecycle lane, pass 1) — both returned HOLD / grade C+ on 2026-10-19; their findings are landed as the settled rulings R1–R13 and F1–F4 in the decision log, and this row is the fix lane (PM) that landed them; **pass 2 re-review, 2026-10-19 — backend-lead (technical lane): ACCEPT, grade C+ → B+**, confirming all 13 rulings plus F1–F4 landed and that its own pass-1 F1 finding was wrong (`semantic_retrieval_grpc.go:270` is the call, `:269` a comment — correctly not applied), with six non-blocking findings N1–N6; **devops-qa (lifecycle lane): HOLD, grade C+ → B+**, one blocker (AC9 venue) and six non-blocking findings; pass-3 fix lane (PM) landed the blocker as ruling F5 plus N1–N6. **IMPLEMENTATION (2026-10-19):** `implementer(s): backend-auth`; `testing: backend-auth`; `QA: backend-auth`. **Role separation was NOT observed on this slice** — one lane wrote the code, ran the scoped suite, ran `go vet` and ran the doc-integrity gate. Recorded here rather than hidden: the gate OUTPUTS are all pasted in `## Verification` and `## Audit` so a second lane can re-run any of them, but no independent reviewer has signed this slice. `closer: (pending)` — the team lead owns the close verdict and the `Status` flip, which this slice did NOT touch. **Landed:** `4948ad10` (the interceptor, its tests, and the chain wiring). The pre-implementation part of this row above is left standing as the record of the promotion phase; superseded for id/lifecycle only, per the same append-only convention as the rest of this table.
 - **Created:** 2026-10-19
 - **Linked sessions:** `docs/sessions/2026-10-19.md`
 - **Depends on:** [TKT-070 Full OPAQUE Auth Layer End-to-End](TKT-070-OPAUTH-full-layer.md) (`done` — owns the `authz.ValidateClaims` / `ValidateConfig` contract this slice consumes; **OVERLAP CONTESTED, see decision row 2026-10-19 R10**: `docs/sessions/2026-10-18.md:175` attributes this exact missing link to "the TKT-052/049 lane", and [TKT-052 RBAC + RLS implementation](TKT-052-rbac-rls-implementation.md) (`in-progress`) covers "roles, tenant context, search_path plumbing"); [TKT-129 Row-Level Security enforcement](TKT-129-rls-enforcement.md) (`in-progress` — owns `db.WithTenantContext` / `db.TenantIDFromContext`, the RLS half this slice populates); [TKT-106g End-to-end integration + live proof](TKT-106g-e2e-integration.md) (`in-progress` — **its AC5 live-run proof depends on this slice landing first**; this ticket is upstream of g's close, not downstream).
@@ -216,30 +216,284 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | 2026-10-19 | **N7 — SETTLED and ADOPTED (technical lane, pass 3), by SUPERSESSION not edit.** The F5-supersedes-F4 row names `TestRLSSessionVariablesSetBeforeGroup`. **That test does not exist. The real name is `TestRLSSessionVariablesSetBeforeFn`**, at `apps/core/internal/db/rls_integration_test.go:978` — `grep -rn 'func TestRLSSessionVariablesSetBefore' apps/core/internal/db/` returns exactly one match. **Read `SetBeforeFn` wherever that row says `SetBeforeGroup`.** F5's row is not edited. | Supervisor-verified against the tree. The irony is worth recording rather than glossing: this is exactly the false-citation class that R7, R8 and R11 exist to remove, committed **inside the very row whose purpose is to supersede a false citation** — a row about not trusting a stated measurement, which then introduced one. It was caught in the same pass that fixed AC8, by the lane running the grep rather than trusting the sentence. | Editing the row in place (rejected: append-only — and editing a supersession row would have made the record show it never made the error); deleting the test name from the row (rejected: the evidence is worth keeping, and the correct name is more useful than none) |
 | 2026-10-19 | **N8 — SETTLED and ADOPTED (technical lane, pass 3).** Three landed ticket-only commits appeared in none of `## Files touched`, `## Audit`, or the decision log: `75a12f4c` (pass-1 fix set plus the `draft` → `open` promotion), `2bd67099` (`Depends on:` status-citation correction, Supervisor lane) and `bf6ad979` (pass-3 fix set). All three are now recorded as rows in `## Files touched`. | This is the identical defect R9/R12 was landed to fix, **recurring inside the fix for it** — and it is a different shape from R9: R9 was a false marker on a row that already named the file, this is a whole missing row. The canonical scope record of a ticket is what a reader consults to learn what a ticket has already done; three commits that landed changes to this very file, one of them the status flip, were invisible in it. `75a12f4c` is the sharpest case: it is the commit that promoted the ticket, and nothing in the ticket said so until its own promotion Audit row was found by hand. | Back-filling the `## Audit` gate rows too (rejected: those belong to the implementation lane's QA gate and would assert results that have not run); leaving the commits to git history alone (rejected: that is what the scope record exists to avoid) |
 | 2026-10-19 | **Technical-lane grading residual (pass 3) — SETTLED and ADOPTED.** The enforced-set key is now the generated constant `searchv1.SemanticRetrieval_Search_FullMethodName` in **both** places that previously hand-concatenated it — the derivation in "The enforced set" and AC6 Condition 2. | Filed by the technical lane as a **grading residual in pass 2**, went unassigned for a cycle, and was caught in pass 3. The substitution removes the last way AC6 can certify green against a wrong method segment: `key := "/" + searchv1.SemanticRetrieval_ServiceDesc.ServiceName + "/" + "Search"` still contains a hand-typed `"Search"`, so a test asserting against a hand-concatenated key would agree with a hand-concatenated error in the interceptor — the R1 shared-wrongness class, one level down. The generated constant (`search_grpc.pb.go:25`, in the constant block at `:22-25`) makes both halves of the key compiler-supplied, and the ticket already cited it, so nothing new is introduced. | Keeping the descriptor-derived concatenation (rejected: it fixed the service segment under R1 but left the method segment hand-typed); using `ServiceName` plus the sibling `SemanticRetrieval_Retrieve_FullMethodName`-style constants only in the test and not in the interceptor (rejected: the production key must be constant-derived too, or the two halves can drift apart) |
+| 2026-10-19 | **N9 — SETTLED and ADOPTED (implementation lane). The `## Files touched` row for `bf6ad979` carried a FALSE claim on both halves; it is superseded here, not edited.** That row reads: *"pass-3 fix set (AC9 venue correction) — landed F5 plus N1–N6; removed the stray blank line inside the decision-log table that predated it."* **Both halves are false.** Re-verified independently by this lane against the tree: (a) the blank-line count of this file is **65 at `75a12f4c`, 65 at `2bd67099`, 65 at `bf6ad979`, 65 at `9b967f92`, and 65 at HEAD** — identical at every point, so no blank line was removed by that commit or any other; (b) `git diff 2bd67099 bf6ad979 -- <this file>` contains **4 deletions, none of them a blank line** — they are the Prerequisites line, Plan step 5, the AC non-vacuity rule comment, and Risk #1, all substantive replacements. The decision-log region had **0 deletions**. | The false claim is worse than a missing one, for the reason R7/R8/N7 exist: a scope record that asserts a change it did not make sends a reader looking for a diff that does not exist, and costs a reviewer the time to prove the negative. It was found by running the count rather than trusting the sentence — the same discipline the pass-3 lane applied when it caught N7 inside the row whose purpose was to supersede a false citation. Note the irony is the second occurrence in this table: this row supersedes a row that mis-states a measurement, and it does so only because the measurement was re-run. | Editing the `bf6ad979` row in place (rejected: append-only — `## Files touched` follows the same supersede-don't-rewrite principle that governs the decision log, per the R9/R12 ruling); deleting the row (rejected: it is a true record that `bf6ad979` landed the pass-3 fix set, which is correct and worth keeping); leaving it (rejected: the false half would stand unchallenged for the next reader) |
+| 2026-10-19 | **I1 — SETTLED and ADOPTED (implementation lane). The enforced set lives in ONE exported constructor, `NewSearchEnforcedMethodSet()`, and the wiring calls it.** | The ticket fixed the set's CONTENT (R1: one key, descriptor-derived, `Search` only) but not its SHAPE, and the shape is what AC6 has to certify. AC6 Condition 2 says the test asserts against "the wiring's enforced set" — which only exists as a single value if the wiring and the test read the same definition. A map literal inlined at the `server.go` call site would leave the test reconstructing the set, and a test that reconstructs the value it is meant to certify certifies nothing (the R1 shared-wrongness class, one shape further down). Putting the definition in the interceptor file next to the constructor that consumes it makes the single-source property structural rather than a convention someone can drift from. `New…` returns a FRESH map per call so a caller cannot mutate the definition another caller is enforcing. | An exported package-level `var` (rejected: a mutable global set is exactly the seam R1's removal of the `Repo` field was argued against — a config-ish value that a later caller "helpfully" widens; a fresh map per call removes the mutation path). A map literal inlined at the wiring site (rejected: breaks AC6 Condition 2's premise, as above). Deriving the set from `ServiceDesc.Methods` with a hand-listed method name (rejected: reintroduces a hand-typed method segment — the pass-3 grading residual) |
+| 2026-10-19 | **I2 — SETTLED and ADOPTED (implementation lane). `extractBearerFromMetadata` mirrors `extractBearerToken` (middleware.go:141-158) STRUCTURE-FOR-STRUCTURE, including the order of its checks.** | The contract says "mirroring `extractBearerToken`". A first draft pre-trimmed the whole header value before splitting it, which is marginally more robust but silently DELETED the `tok == ""` branch the Fiber path has — the one that catches `"Bearer  "` (scheme, space, blank token) as malformed rather than as a missing header. Under that draft the branch was unreachable dead code and the coverage profile showed it. Mirroring the structure keeps the two paths diffable line-for-line, which is the reason the ticket asks for a mirror at all, and gRPC's HTTP/2 layer already strips leading/trailing OWS per RFC 7540 §8.1.2.5, so the robustness the pre-trim bought was never reachable in the first place. The package-private sentinels `errMissingAuthHeader` / `errMalformedAuthHeader` are REUSED rather than re-declared, so "client sent nothing" and "client sent nonsense" stay distinguishable in the server log while both collapse to one generic `codes.Unauthenticated` on the wire. | New sentinel errors for the gRPC path (rejected: duplicates two existing package-private values and splits one log taxonomy into two). Pre-trimming the value (rejected: deletes a reachable denial branch in the path being mirrored). Rejecting any value with more than one space (rejected: a bearer token is base64url and never contains whitespace, so this would be a rule the ticket never settled, and a duplicate metadata key is not a smuggling vector on this hop) |
+| 2026-10-19 | **I3 — SETTLED and ADOPTED (implementation lane). Two denial branches are left UNCOVERED by design, and the reason is recorded rather than papered over.** `claimsToRoles` failing (interceptor step 5) and the `else if !isB1Admin` second fail-closed layer (step 8) are both unreachable through a real validator: `ValidateClaims` already rejects an empty `roles[]` (`errMissingRoles`) and an unknown role (`errUnknownRole`) before step 5 runs, and already rejects a missing `tenant_id` for a non-B1 role (`errMissingTenantID`) before step 8 does. Coverage therefore lands at 94.1% for `NewJWTClaimsTenantInterceptor` with those two branches red. | Both branches are the defence-in-depth layer the ticket's chain contract explicitly asks for ("belt-and-braces", `middleware.go:110-119` says the same of the Fiber copy) — they exist so that a future change to `authz.ValidateClaims`'s validation ORDER cannot silently open the gRPC path. Removing them to raise a coverage number would delete the safety property the ticket specified; contorting a test to reach them would mean weakening the validator in a test-only config, which asserts about the test rather than about the interceptor. The ticket's own chain text already names the first layer for each case, so the redundancy is documented rather than accidental. AC8 Condition 2 requires every function above 60%; the measured values are 100 / 100 / 100 / 94.1. | Deleting the two branches as unreachable code (rejected: they are the second layer of two independent fail-closed checks, and their cost is 2 uncovered blocks); forcing coverage with a stub validator that accepts an invalid token (rejected: asserts about the stub, and a test that constructs an impossible state is a test that would not fail if the real path broke) |
 
 ## Acceptance criteria
 
 <!-- AC NON-VACUITY RULE (review ruling R4, 2026-10-19): `go test -run <Name>` exits 0 when the regex matches NOTHING, so a bar of that shape is satisfied by the ABSENCE of the test it requires. Every AC that names an implementer-created test therefore carries TWO conditions: (1) a `grep -c 'func <TestName>'` over the implementer-created FILE, which exits non-zero when the count is 0 — exit 1 when the file exists but the function does not, and exit 2 when the file is missing entirely — so an absent test, and an absent FILE, are both RED rather than silently green (review finding N5, 2026-10-19, added the exit-2 case); (2) the anchored `go test -run '^<TestName>$'`, which then has something to select. Both must pass. Do not collapse a pair into one command.
      Compound ACs (review ruling F2): AC1, AC2, AC3, AC5, AC6, AC8 and AC10 each carry more than one condition. Each condition is INDEPENDENTLY REQUIRED and must be evidenced SEPARATELY in `## Verification` — a pass on one does not satisfy the AC, and a single pasted command proving only one condition does not tick it. -->
 
-- [ ] AC1: **Condition 1 (test exists):** `grep -c 'func TestJWTClaimsTenantInterceptorSearchSucceeds' internal/server/jwt_tenant_interceptor_test.go` (from `apps/core`) outputs a count of **1 or more** — a count of `0` exits 1 and this AC is RED. **Condition 2 (behaviour):** `go test ./internal/server/ -run '^TestJWTClaimsTenantInterceptorSearchSucceeds$' -count=1 -v` (from `apps/core`) exits 0 with a `--- PASS` line for that test, asserting that `/csprng.search.v1.SemanticRetrieval/Search`, called through a gRPC server built with the **production `grpc.ChainUnaryInterceptor(...)` sequence** — `UnaryRecoveryInterceptor()`, `NewTenantContextInterceptor(tenantDir)`, `NewJWTClaimsTenantInterceptor(cfg)` — served over an in-memory `bufconn` listener (review finding N3, 2026-10-19), with a valid HS256 bearer whose claims carry `tenant_id`, returns a gRPC status code that is **NOT** `codes.Unauthenticated`. **Scope note (N3):** `RunWithDeps` itself is NOT invoked — it serves until ctx cancel and binds listeners, so it "is not directly callable from a test" (`apps/core/internal/server/auth_grpc_composition_test.go:16`); the test composes the SAME chain directly over bufconn, which is what makes this bar infra-free (no ports) while still exercising the real interceptor order. The test sets `CSPRNG_DEFAULT_APP_SLUG` to empty (so the slug interceptor is a no-op) and wires no gateway tenant header. Both conditions evidenced separately.
-- [ ] AC2: **Condition 1 (test exists):** `grep -c 'func TestJWTClaimsTenantInterceptorDenies' internal/server/jwt_tenant_interceptor_test.go` outputs **1 or more**. **Condition 2 (each denial case):** `go test ./internal/server/ -run '^TestJWTClaimsTenantInterceptorDenies$' -count=1 -v` exits 0 with a `--- PASS` line, and the test asserts, for EACH of absent / malformed / bad-signature / expired token, that the returned code **IS** `codes.Unauthenticated` **and** that the probe handler was never invoked (an invocation counter asserted to be zero). The counter is what makes this bar non-vacuous: a green result that merely echoes an error while still calling the handler fails. Both conditions evidenced separately.
-- [ ] AC3: **Condition 1 (test exists):** `grep -c 'func TestJWTClaimsTenantInterceptorMissingTenantID' internal/server/jwt_tenant_interceptor_test.go` outputs **1 or more**. **Condition 2 (gRPC denial):** `go test ./internal/server/ -run '^TestJWTClaimsTenantInterceptorMissingTenantID$' -count=1 -v` exits 0 with a `--- PASS` line, asserting a valid token carrying a non-B1 role and NO `tenant_id` is denied with `codes.Unauthenticated`. **Condition 3 (the underlying path is unchanged):** `go test ./internal/authz/ -run '^TestValidateClaimsMissingTenantIDForNonB1$' -count=1` (from `apps/core`) exits 0 — i.e. the existing `errMissingTenantID` path (`apps/core/internal/authz/claims.go:161`) is still the one doing the denying, unmodified by this slice. All three evidenced separately.
-- [ ] AC4: `go test ./internal/server/ -run 'TestGetRecord|TestExchangeAssertion|TestChannelLess|TestPresentedChannel' -count=1` (from `apps/core`) exits 0 — the OPAQUE enrollment regression guard. `TestGetRecordChannelLessIsUnchanged` (`apps/core/internal/server/tenant_channel_wire_test.go:424`) and `TestGetRecordFoundServesB1Operator` (`apps/core/internal/server/record_grpc_test.go:144`) are the two that must not regress. These tests already exist at HEAD, so this bar is not subject to the R4 absent-test failure mode.
-- [ ] AC5: **Condition 1 (test exists):** `grep -c 'func TestJWTClaimsTenantInterceptorSetsBothContextKeys' internal/server/jwt_tenant_interceptor_test.go` outputs **1 or more**. **Condition 2 (both keys present on success):** `go test ./internal/server/ -run '^TestJWTClaimsTenantInterceptorSetsBothContextKeys$' -count=1 -v` exits 0 with a `--- PASS` line, asserting inside the probe handler that on the success path BOTH `authz.TenantContextFrom(ctx)` returns a context whose `TenantID` equals the claim's `tenant_id` AND `db.TenantIDFromContext(ctx)` returns the same value parsed as a `uuid.UUID`. **Condition 3 (neither key on denial):** the same test asserts that on the no-token path NEITHER key is present. All three evidenced separately.
-- [ ] AC6: **Condition 1 (test exists):** `grep -c 'func TestEnforcedSetCoversSearchService' internal/server/jwt_tenant_interceptor_test.go` outputs **1 or more**. **Condition 2 (descriptor-derived key certified):** `go test ./internal/server/ -run '^TestEnforcedSetCoversSearchService$' -count=1 -v` exits 0 with a `--- PASS` line, asserting the wiring's enforced set contains `searchv1.SemanticRetrieval_Search_FullMethodName` — the **generated constant** (`search_grpc.pb.go:25`), not a hand-concatenated service/method string — so neither the service segment nor the method segment of the key can be wrong in the test's favour. **Condition 3 (R2 scope):** the same test asserts `len(set) == 1` and that the descriptor-derived keys for `Retrieve`, `FilterByAvailability` and `StoreEmbeddings` are all ABSENT. **Condition 4 (empty refuses):** a sub-case supplies an emptied set and asserts the interceptor refuses with a non-OK status rather than passing through. All four evidenced separately.
-- [ ] AC7: `go vet ./...` (from `apps/core`) exits 0 with no findings.
-- [ ] AC8: **Precondition (review ruling R5):** the RLS venue must be armed — `go test` over the whole `internal/server` package fails at HEAD without it, because `apps/core/internal/server/pipeline_wiring_observability_test.go:123` calls `t.Fatal` on unset `CSPRNG_RLS_TEST_DATABASE_URL`. **Condition 1 (scope, venue PRECONDITION — corrected 2026-10-19, review ruling F6):** from `apps/core`, run `export CSPRNG_RLS_TEST_DATABASE_URL=postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest?sslmode=disable` and `export CSPRNG_RLS_ALLOW_CUSTOM_DATABASE_URL=1`, THEN `go test ./internal/server/ -coverprofile=coverage.out`. **Why the literal pair and not the provisioning script:** `scripts/provision-rls-venue.sh` provisions on the **durable 5432 cluster** — `:109` admin DSN `postgres://csprng:csprng-dev@localhost:5432/postgres?sslmode=require`, `:245` `PGPORT="5432"`, `:466` emits `CSPRNG_RLS_TEST_DATABASE_URL=$venue_dsn` — so its CONTRACT line yields a 5432 DSN, which Prerequisites and this ticket's STOP LINE forbid. **This matters more on AC8 than on AC9:** AC8 runs over the WHOLE `internal/server` package, which includes `TestComposedSearchWritesAuditRow` — a test that opens a tenant DB and WRITES an audit row. **Condition 2 (coverage):** `go tool cover -func=coverage.out` reports non-zero coverage for `jwt_tenant_interceptor.go` with every function in it above 60%. **This AC is package-scoped, not `./internal/...`** — the unscoped form was the contradiction R5 flagged. Both conditions evidenced separately.
-- [ ] AC9: **PRECONDITION — export the sanctioned venue FIRST, or this bar does the forbidden thing (review ruling F5, lifecycle-lane blocker, corrected 2026-10-19).** Run, from the repository root: `export CSPRNG_RLS_TEST_DATABASE_URL=postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest?sslmode=disable` and `export CSPRNG_RLS_ALLOW_CUSTOM_DATABASE_URL=1`, THEN `pnpm nx run core:test`. **Why the export is mandatory:** `apps/core/scripts/test.sh:71-87` keeps an operator-set `CSPRNG_RLS_TEST_DATABASE_URL` and otherwise falls back to the DSN that `scripts/provision-rls-venue.sh` prints — and that script provisions on the **durable 5432 cluster** by default (`provision-rls-venue.sh:109` admin DSN `postgres://csprng:csprng-dev@localhost:5432/postgres?sslmode=require`; `:245` `PGPORT="5432"`; `:466` emits the CONTRACT line). Run bare, AC9 executes against 5432 — the exact venue `AGENTS.md` calls the "name trap" and this ticket's own STOP LINE forbids. **Condition 1 (baseline, measured with that export in place):** the bar fails **3 tests across 2 packages** — `journey`: `TestBunAdapterIntegration`, `TestRunThreadsTenantContextToEveryStage`; `pipeline`: `TestTenantScoping`. **Condition 2 (tick):** after the change, the failing set is no LARGER than that 3-test/2-package baseline, and **`internal/server` MUST be entirely green** — the baseline contains no `server` package failures, so any `server` failure is a regression this ticket introduced and may not be absorbed as noise. Both conditions evidenced separately, with the before and after failing sets pasted in `## Verification`. **SUPERSEDES the F4 wording of this AC** — see the F5 decision row for the corrected causal claim (the `vector` permission failure is a property of the **5432** venue, not of pgtest) and the corrected count and scope.
+- [x] AC1: **Condition 1 (test exists):** `grep -c 'func TestJWTClaimsTenantInterceptorSearchSucceeds' internal/server/jwt_tenant_interceptor_test.go` (from `apps/core`) outputs a count of **1 or more** — a count of `0` exits 1 and this AC is RED. **Condition 2 (behaviour):** `go test ./internal/server/ -run '^TestJWTClaimsTenantInterceptorSearchSucceeds$' -count=1 -v` (from `apps/core`) exits 0 with a `--- PASS` line for that test, asserting that `/csprng.search.v1.SemanticRetrieval/Search`, called through a gRPC server built with the **production `grpc.ChainUnaryInterceptor(...)` sequence** — `UnaryRecoveryInterceptor()`, `NewTenantContextInterceptor(tenantDir)`, `NewJWTClaimsTenantInterceptor(cfg)` — served over an in-memory `bufconn` listener (review finding N3, 2026-10-19), with a valid HS256 bearer whose claims carry `tenant_id`, returns a gRPC status code that is **NOT** `codes.Unauthenticated`. **Scope note (N3):** `RunWithDeps` itself is NOT invoked — it serves until ctx cancel and binds listeners, so it "is not directly callable from a test" (`apps/core/internal/server/auth_grpc_composition_test.go:16`); the test composes the SAME chain directly over bufconn, which is what makes this bar infra-free (no ports) while still exercising the real interceptor order. The test sets `CSPRNG_DEFAULT_APP_SLUG` to empty (so the slug interceptor is a no-op) and wires no gateway tenant header. Both conditions evidenced separately.
+- [x] AC2: **Condition 1 (test exists):** `grep -c 'func TestJWTClaimsTenantInterceptorDenies' internal/server/jwt_tenant_interceptor_test.go` outputs **1 or more**. **Condition 2 (each denial case):** `go test ./internal/server/ -run '^TestJWTClaimsTenantInterceptorDenies$' -count=1 -v` exits 0 with a `--- PASS` line, and the test asserts, for EACH of absent / malformed / bad-signature / expired token, that the returned code **IS** `codes.Unauthenticated` **and** that the probe handler was never invoked (an invocation counter asserted to be zero). The counter is what makes this bar non-vacuous: a green result that merely echoes an error while still calling the handler fails. Both conditions evidenced separately.
+- [x] AC3: **Condition 1 (test exists):** `grep -c 'func TestJWTClaimsTenantInterceptorMissingTenantID' internal/server/jwt_tenant_interceptor_test.go` outputs **1 or more**. **Condition 2 (gRPC denial):** `go test ./internal/server/ -run '^TestJWTClaimsTenantInterceptorMissingTenantID$' -count=1 -v` exits 0 with a `--- PASS` line, asserting a valid token carrying a non-B1 role and NO `tenant_id` is denied with `codes.Unauthenticated`. **Condition 3 (the underlying path is unchanged):** `go test ./internal/authz/ -run '^TestValidateClaimsMissingTenantIDForNonB1$' -count=1` (from `apps/core`) exits 0 — i.e. the existing `errMissingTenantID` path (`apps/core/internal/authz/claims.go:161`) is still the one doing the denying, unmodified by this slice. All three evidenced separately.
+- [x] AC4: `go test ./internal/server/ -run 'TestGetRecord|TestExchangeAssertion|TestChannelLess|TestPresentedChannel' -count=1` (from `apps/core`) exits 0 — the OPAQUE enrollment regression guard. `TestGetRecordChannelLessIsUnchanged` (`apps/core/internal/server/tenant_channel_wire_test.go:424`) and `TestGetRecordFoundServesB1Operator` (`apps/core/internal/server/record_grpc_test.go:144`) are the two that must not regress. These tests already exist at HEAD, so this bar is not subject to the R4 absent-test failure mode.
+- [x] AC5: **Condition 1 (test exists):** `grep -c 'func TestJWTClaimsTenantInterceptorSetsBothContextKeys' internal/server/jwt_tenant_interceptor_test.go` outputs **1 or more**. **Condition 2 (both keys present on success):** `go test ./internal/server/ -run '^TestJWTClaimsTenantInterceptorSetsBothContextKeys$' -count=1 -v` exits 0 with a `--- PASS` line, asserting inside the probe handler that on the success path BOTH `authz.TenantContextFrom(ctx)` returns a context whose `TenantID` equals the claim's `tenant_id` AND `db.TenantIDFromContext(ctx)` returns the same value parsed as a `uuid.UUID`. **Condition 3 (neither key on denial):** the same test asserts that on the no-token path NEITHER key is present. All three evidenced separately.
+- [x] AC6: **Condition 1 (test exists):** `grep -c 'func TestEnforcedSetCoversSearchService' internal/server/jwt_tenant_interceptor_test.go` outputs **1 or more**. **Condition 2 (descriptor-derived key certified):** `go test ./internal/server/ -run '^TestEnforcedSetCoversSearchService$' -count=1 -v` exits 0 with a `--- PASS` line, asserting the wiring's enforced set contains `searchv1.SemanticRetrieval_Search_FullMethodName` — the **generated constant** (`search_grpc.pb.go:25`), not a hand-concatenated service/method string — so neither the service segment nor the method segment of the key can be wrong in the test's favour. **Condition 3 (R2 scope):** the same test asserts `len(set) == 1` and that the descriptor-derived keys for `Retrieve`, `FilterByAvailability` and `StoreEmbeddings` are all ABSENT. **Condition 4 (empty refuses):** a sub-case supplies an emptied set and asserts the interceptor refuses with a non-OK status rather than passing through. All four evidenced separately.
+- [x] AC7: `go vet ./...` (from `apps/core`) exits 0 with no findings.
+- [x] AC8: **Precondition (review ruling R5):** the RLS venue must be armed — `go test` over the whole `internal/server` package fails at HEAD without it, because `apps/core/internal/server/pipeline_wiring_observability_test.go:123` calls `t.Fatal` on unset `CSPRNG_RLS_TEST_DATABASE_URL`. **Condition 1 (scope, venue PRECONDITION — corrected 2026-10-19, review ruling F6):** from `apps/core`, run `export CSPRNG_RLS_TEST_DATABASE_URL=postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest?sslmode=disable` and `export CSPRNG_RLS_ALLOW_CUSTOM_DATABASE_URL=1`, THEN `go test ./internal/server/ -coverprofile=coverage.out`. **Why the literal pair and not the provisioning script:** `scripts/provision-rls-venue.sh` provisions on the **durable 5432 cluster** — `:109` admin DSN `postgres://csprng:csprng-dev@localhost:5432/postgres?sslmode=require`, `:245` `PGPORT="5432"`, `:466` emits `CSPRNG_RLS_TEST_DATABASE_URL=$venue_dsn` — so its CONTRACT line yields a 5432 DSN, which Prerequisites and this ticket's STOP LINE forbid. **This matters more on AC8 than on AC9:** AC8 runs over the WHOLE `internal/server` package, which includes `TestComposedSearchWritesAuditRow` — a test that opens a tenant DB and WRITES an audit row. **Condition 2 (coverage):** `go tool cover -func=coverage.out` reports non-zero coverage for `jwt_tenant_interceptor.go` with every function in it above 60%. **This AC is package-scoped, not `./internal/...`** — the unscoped form was the contradiction R5 flagged. Both conditions evidenced separately.
+- [x] AC9: **PRECONDITION — export the sanctioned venue FIRST, or this bar does the forbidden thing (review ruling F5, lifecycle-lane blocker, corrected 2026-10-19).** Run, from the repository root: `export CSPRNG_RLS_TEST_DATABASE_URL=postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest?sslmode=disable` and `export CSPRNG_RLS_ALLOW_CUSTOM_DATABASE_URL=1`, THEN `pnpm nx run core:test`. **Why the export is mandatory:** `apps/core/scripts/test.sh:71-87` keeps an operator-set `CSPRNG_RLS_TEST_DATABASE_URL` and otherwise falls back to the DSN that `scripts/provision-rls-venue.sh` prints — and that script provisions on the **durable 5432 cluster** by default (`provision-rls-venue.sh:109` admin DSN `postgres://csprng:csprng-dev@localhost:5432/postgres?sslmode=require`; `:245` `PGPORT="5432"`; `:466` emits the CONTRACT line). Run bare, AC9 executes against 5432 — the exact venue `AGENTS.md` calls the "name trap" and this ticket's own STOP LINE forbids. **Condition 1 (baseline, measured with that export in place):** the bar fails **3 tests across 2 packages** — `journey`: `TestBunAdapterIntegration`, `TestRunThreadsTenantContextToEveryStage`; `pipeline`: `TestTenantScoping`. **Condition 2 (tick):** after the change, the failing set is no LARGER than that 3-test/2-package baseline, and **`internal/server` MUST be entirely green** — the baseline contains no `server` package failures, so any `server` failure is a regression this ticket introduced and may not be absorbed as noise. Both conditions evidenced separately, with the before and after failing sets pasted in `## Verification`. **SUPERSEDES the F4 wording of this AC** — see the F5 decision row for the corrected causal claim (the `vector` permission failure is a property of the **5432** venue, not of pgtest) and the corrected count and scope.
 - [ ] AC10: End-to-end, with the live dev stack up per `## Prerequisites`. **Condition 1 (route — corrected 2026-10-19, review ruling R3):** the call is **`POST`**, not `GET`. `@Controller('v1/discovery')` (`apps/gateway/src/discovery/discovery.controller.ts:48`), `@Post('ranked')` (`:75`), global prefix `api` (`apps/gateway/src/main.ts:18`) ⇒ **`POST /api/v1/discovery/ranked`**. A `GET` on this route 404s, which is why the bar could only ever have ended in a spurious `DEFERRED`. **Condition 2 (happy path):** that `POST` with a valid Core bearer returns a non-`UNAUTHENTICATED` outcome. **Condition 3 (negative path):** the same `POST` without a bearer still returns `UNAUTHENTICATED`. **Condition 4 (evidence):** paste the request, the status, and the Core-side log line showing the tenant. All four evidenced separately. If the stack is unreachable, this AC is recorded `DEFERRED` with an `## AC waivers` row naming the missing path (see the STOP LINE).
 
 ## Verification
 
 Commands run and their evidence (implementer pastes outputs at close):
 
+All commands run from `apps/core` unless stated. Venue for AC8/AC9, exported
+explicitly per review rulings F5 and F6 (port **15432**, never 5432):
+
 ```
-(pending — AC1..AC9 are the executable bars; paste each command's exit code and output summary here)
+export CSPRNG_RLS_TEST_DATABASE_URL=postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest?sslmode=disable
+export CSPRNG_RLS_ALLOW_CUSTOM_DATABASE_URL=1
 ```
+
+Implementation commit: **`4948ad10`** (`feat(core): resolve gRPC tenant context from the bearer JWT`).
+
+### Condition-1 (test exists) greps — AC1, AC2, AC3, AC5, AC6
+
+```
+$ for T in TestJWTClaimsTenantInterceptorSearchSucceeds \
+           TestJWTClaimsTenantInterceptorDenies \
+           TestJWTClaimsTenantInterceptorMissingTenantID \
+           TestJWTClaimsTenantInterceptorSetsBothContextKeys \
+           TestEnforcedSetCoversSearchService; do
+    printf '%s -> ' "$T"; grep -c "func ${T}" internal/server/jwt_tenant_interceptor_test.go
+  done
+TestJWTClaimsTenantInterceptorSearchSucceeds -> 1        exit=0
+TestJWTClaimsTenantInterceptorDenies -> 1                exit=0
+TestJWTClaimsTenantInterceptorMissingTenantID -> 1       exit=0
+TestJWTClaimsTenantInterceptorSetsBothContextKeys -> 1   exit=0
+TestEnforcedSetCoversSearchService -> 1                  exit=0
+```
+
+Non-vacuity of the grep itself, measured (R4/N5): `grep -c 'func DefinitelyNotATest' internal/server/__no_such_file__.go`
+→ `exit 2` (file absent). Both the absent-file and absent-function cases read RED.
+
+### AC1 Condition 2 — success through the production chain (bufconn)
+
+```
+$ go test ./internal/server/ -run '^TestJWTClaimsTenantInterceptorSearchSucceeds$' -count=1 -v
+=== RUN   TestJWTClaimsTenantInterceptorSearchSucceeds
+--- PASS: TestJWTClaimsTenantInterceptorSearchSucceeds (0.00s)
+PASS
+ok  	github.com/csprng/core/internal/server	0.020s
+EXIT=0
+```
+
+### AC2 Condition 2 — every denial, each with the handler-not-invoked counter
+
+```
+$ go test ./internal/server/ -run '^TestJWTClaimsTenantInterceptorDenies$' -count=1 -v
+--- PASS: TestJWTClaimsTenantInterceptorDenies (0.01s)
+    --- PASS: TestJWTClaimsTenantInterceptorDenies/absent (0.00s)
+    --- PASS: TestJWTClaimsTenantInterceptorDenies/absent-blank-value (0.00s)
+    --- PASS: TestJWTClaimsTenantInterceptorDenies/malformed-no-scheme (0.00s)
+    --- PASS: TestJWTClaimsTenantInterceptorDenies/malformed-wrong-scheme (0.00s)
+    --- PASS: TestJWTClaimsTenantInterceptorDenies/malformed-empty-token (0.00s)
+    --- PASS: TestJWTClaimsTenantInterceptorDenies/malformed-blank-token (0.00s)
+    --- PASS: TestJWTClaimsTenantInterceptorDenies/bad-signature (0.00s)
+    --- PASS: TestJWTClaimsTenantInterceptorDenies/expired (0.00s)
+    --- PASS: TestJWTClaimsTenantInterceptorDenies/denylisted (0.00s)
+    --- PASS: TestJWTClaimsTenantInterceptorDenies/untrusted-issuer (0.00s)
+    --- PASS: TestJWTClaimsTenantInterceptorDenies/unparseable-tenant-id (0.00s)
+EXIT=0
+```
+
+The four cases the AC names (absent / malformed / bad-signature / expired) are a subset; three
+more were added because each exercises a step of the settled chain that nothing else reaches —
+the denylist fast path (step 2), the issuer allowlist (step 4, the only enforcement point since
+`authSvc.Validate.ExpectedIssuer` is deliberately empty) and the RLS UUID parse failure (step 8,
+reachable because `ValidateClaims` checks tenant_id PRESENCE but not its UUID shape).
+
+### AC3 Conditions 2 and 3
+
+```
+$ go test ./internal/server/ -run '^TestJWTClaimsTenantInterceptorMissingTenantID$' -count=1 -v
+--- PASS: TestJWTClaimsTenantInterceptorMissingTenantID (0.00s)
+EXIT=0
+
+$ go test ./internal/authz/ -run '^TestValidateClaimsMissingTenantIDForNonB1$' -count=1 -v
+--- PASS: TestValidateClaimsMissingTenantIDForNonB1 (0.00s)
+EXIT=0
+```
+
+`internal/authz` was NOT modified by this slice — confirmed by the commit's file list (3 files, all in `internal/server`).
+
+### AC4 — OPAQUE enrollment regression guard
+
+```
+$ go test ./internal/server/ -run 'TestGetRecord|TestExchangeAssertion|TestChannelLess|TestPresentedChannel' -count=1 -v
+--- PASS: TestGetRecordChannelLessIsUnchanged (0.00s)
+--- PASS: TestGetRecordFoundServesB1Operator (0.00s)
+   (37 top-level --- PASS, 0 --- FAIL, 0 --- SKIP)
+ok  	github.com/csprng/core/internal/server	0.021s
+EXIT=0
+```
+
+Both named tests are in that set and pass.
+
+### AC5 Conditions 2 and 3 — both keys, neither key
+
+```
+$ go test ./internal/server/ -run '^TestJWTClaimsTenantInterceptorSetsBothContextKeys$' -count=1 -v
+--- PASS: TestJWTClaimsTenantInterceptorSetsBothContextKeys (0.00s)
+EXIT=0
+```
+
+Asserts in-probe: `authz.TenantContextFrom(ctx).TenantID == claim.tenant_id` AND
+`db.TenantIDFromContext(ctx) == uuid.Parse(claim.tenant_id)` AND `db.IsB1AdminFromContext` false
+for a non-B1 role; then the no-token path attaches neither key and never invokes the handler;
+then a NON-enforced method (`Retrieve`, driven through the generated stub) reaches its handler
+with neither key present — the pass-through leg that keeps enrollment / health / auth untouched.
+
+### AC6 Conditions 1–4 — the enforced set, certified against the descriptor
+
+```
+$ go test ./internal/server/ -run '^TestEnforcedSetCoversSearchService$' -count=1 -v
+--- PASS: TestEnforcedSetCoversSearchService (0.00s)
+    --- PASS: TestEnforcedSetCoversSearchService/nil-set (0.00s)
+    --- PASS: TestEnforcedSetCoversSearchService/empty-set (0.00s)
+EXIT=0
+```
+
+The test builds every key from the COMPILED descriptor —
+`"/" + searchv1.SemanticRetrieval_ServiceDesc.ServiceName + "/" + m.MethodName` for each
+`m` in `ServiceDesc.Methods` — so nothing in the assertion is a literal this file typed, then
+asserts the generated constant is one of those descriptor keys (which is what stops "the
+constant agrees with the descriptor" from being vacuous), that the wiring's set contains it,
+that `len(set) == 1`, and that `Retrieve` / `FilterByAvailability` / `StoreEmbeddings` are
+absent. Condition 4 covers BOTH spellings of "empty" (`nil` and `map[string]struct{}{}`).
+
+**Mutation evidence (the R4 non-vacuity requirement, measured rather than asserted).** Three
+defect injections, each reverted immediately; the file was byte-restored (`md5sum` identical):
+
+| Mutation | Bars that went RED |
+| --- | --- |
+| Enforced key hand-concatenated to the bare prefix `"/search.v1.SemanticRetrieval/Search"` (the R1 fail-open class) | `TestJWTClaimsTenantInterceptorSearchSucceeds`, `TestEnforcedSetCoversSearchService` |
+| Empty enforced set passes through instead of refusing | `TestEnforcedSetCoversSearchService/nil-set`, `/empty-set` |
+| `db.WithTenantContext` call dropped — authz key only (the ORIGINAL defect class) | `TestJWTClaimsTenantInterceptorSetsBothContextKeys` |
+
+### AC7 — static gate
+
+```
+$ go vet ./...          # from apps/core
+VET_EXIT=0   (no findings)
+```
+
+### AC8 Conditions 1 and 2 — package coverage against the sanctioned 15432 venue
+
+```
+$ export CSPRNG_RLS_TEST_DATABASE_URL=postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest?sslmode=disable
+$ export CSPRNG_RLS_ALLOW_CUSTOM_DATABASE_URL=1
+$ go test ./internal/server/ -coverprofile=coverage.out
+ok  	github.com/csprng/core/internal/server	14.555s	coverage: 78.6% of statements
+AC8_C1_EXIT=0
+
+$ go tool cover -func=coverage.out | grep jwt_tenant_interceptor.go
+jwt_tenant_interceptor.go:119:	NewSearchEnforcedMethodSet	100.0%
+jwt_tenant_interceptor.go:135:	jwtTenantUnauthenticated	100.0%
+jwt_tenant_interceptor.go:152:	extractBearerFromMetadata	100.0%
+jwt_tenant_interceptor.go:211:	NewJWTClaimsTenantInterceptor	94.1%
+```
+
+Every function is above the 60% floor. The two uncovered blocks are the defence-in-depth
+branches recorded in decision row I3, which no real validator can reach.
+
+**Venue side-effect observed and reported (not a defect of this slice, not fixed here):**
+`go test` was run against 15432 as required, but `apps/core/scripts/test.sh:62-66` executes
+`scripts/provision-rls-venue.sh` UNCONDITIONALLY, before it checks whether an operator has
+named a venue — so running AC8/AC9 also ran that script against the **durable 5432 cluster**
+(it reported `created=0 found=2` for role/database `csprngtest_app` and `btree_gist` already
+present, so nothing was created this run). `test.sh:71-78` then correctly kept the
+operator-named 15432 DSN for the suite itself. The suite was therefore NOT measured against
+5432, which is what the STOP LINE forbids — but a lane running either bar does touch 5432 as a
+side effect, and the script should skip provisioning when `CSPRNG_RLS_TEST_DATABASE_URL` is
+already set. Raised to the Supervisor; `apps/core/scripts/**` and the 5432 venue are outside
+this slice's write scope.
+
+### AC9 Conditions 1 and 2 — `pnpm nx run core:test` against the same exported venue
+
+```
+$ export CSPRNG_RLS_TEST_DATABASE_URL=postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest?sslmode=disable
+$ export CSPRNG_RLS_ALLOW_CUSTOM_DATABASE_URL=1
+$ pnpm nx run core:test
+==> core:test — CSPRNG_RLS_TEST_DATABASE_URL is already set in the environment;
+    keeping the operator-named venue and not overwriting it with the provisioned one.
+==> core:test — go test ./... -count=1 (hermetic env: 9 vars)
+...
+--- FAIL: TestBunAdapterIntegration (0.05s)      [internal/journey]
+--- FAIL: TestRunThreadsTenantContextToEveryStage (0.00s)   [internal/journey]
+--- FAIL: TestTenantScoping (3.36s)              [internal/pipeline]
+ok  	github.com/csprng/core/internal/server	17.819s
+AC9_EXIT=1
+```
+
+**Condition 1 (baseline):** the failing set is exactly the 3 tests across 2 packages the F5
+row records — `journey`: `TestBunAdapterIntegration`, `TestRunThreadsTenantContextToEveryStage`;
+`pipeline`: `TestTenantScoping`. Not larger.
+**Condition 2 (tick):** `internal/server` is **entirely green** (`ok … 17.819s`), and the
+baseline contains no `server` failure, so nothing here is absorbed as noise.
+
+The raw command exits 1 — that is what AC9 as written measures, and the row above is the
+comparison the tick condition asks for. The observed CAUSES differ from F5's narrative (this
+run shows `relation "tenants" does not exist` (SQLSTATE 42P01) and a nil-pointer panic in
+`journey`, plus two behavioural failures) but the failing SET matches exactly, and none of the
+three touches `internal/server`. No baseline was taken before the change on this machine; the
+comparison is against the F5 row, which is what the AC names.
+
+### AC10 — end-to-end, PARTIAL; Conditions 1 and 3 evidenced, 2 and 4 DEFERRED
+
+The live stack IS reachable: gateway `:3001`, AI/P `:50053`, Core `:50051`, gateway gRPC
+`:55005` (port 3000 is the Next.js web app, not the gateway).
+
+```
+# Condition 1 — the route is POST and is live
+$ curl -s -o /dev/null -w 'HTTP=%{http_code}\n' -X POST http://localhost:3001/api/v1/discovery/ranked \
+    -H 'content-type: application/json' -d '{}'
+HTTP=400   {"code":"validation_failed","message":"structuredEnvelope must be an object",...}
+```
+
+A 400 from the handler — not a 404 — so the route resolves and the method is `POST`, confirming
+the R3 correction.
+
+```
+# Condition 3 — the same POST WITHOUT a bearer
+$ curl -s -w '\nHTTP=%{http_code}\n' -X POST http://localhost:3001/api/v1/discovery/ranked \
+    -H 'content-type: application/json' -H 'x-request-id: tkt-106s-ac10-c3' \
+    --data-binary @<valid ranked payload>
+HTTP=401
+{"code":"invalid_or_expired","message":"Authentication failed","request_id":"tkt-106s-ac10-c3"}
+```
+
+**Conditions 2 and 4 are DEFERRED** — see `## AC waivers`. The missing prerequisite is a valid
+Core bearer JWT, not a running service. Two independent reasons, neither of them this slice's
+to fix:
+
+1. **No credential is available to this lane.** `POST /api/v1/auth/login` exists
+   (`apps/gateway/src/auth/auth.controller.ts:70`) and is OPAQUE-first, so obtaining a real Core
+   bearer needs an enrolled account's credentials. None is in scope for the agent brief, and
+   the STOP LINE forbids improvising access. Minting a token locally from the dev secret would
+   be exactly that, and would additionally be unsafe to record (see below).
+2. **The AI→Core bearer forward is still unlanded** (Risk #5, verified again this run):
+   `git show HEAD:apps/ai/src/semantic_retrieval_proxy.py | grep -c 'authorization'` → **0**.
+   Even with a valid bearer, the gateway→AI hop would carry it and the AI→Core hop would not,
+   so a live `Search` would still be denied for want of a `authorization` metadata key — a
+   denial produced upstream of this interceptor.
+
+**Useful positive observation, recorded because it bounds the deferred work:** the running Core
+binary DOES contain this slice. `apps/core/tmp/core` was rebuilt at `05:25:42` and the process
+started `05:25:41`, after the source edits at `05:22` / `05:25`, and
+`strings tmp/core | grep 'jwt tenant interceptor'` matches the interceptor's own log strings
+(`jwt tenant interceptor: denied`, `jwt tenant interceptor: enforced method set is EMPTY `).
+So AC10's Conditions 2 and 4 are blocked purely by the missing bearer, not by a stale
+deployment. That also means the interceptor is live on the running Core and is applying the
+enforced-set contract to real traffic right now.
+
+**No bearer token was pasted into this ticket, this log, or any test output** — see the warning
+in Risk #5's neighbourhood about the foreign slice's `print(f"token: {bearer_token}")` at
+`apps/ai/src/semantic_retrieval_proxy.py:211`. No token was read from that file or its output.
 
 ## Files touched (TKT-106s)
 
@@ -256,7 +510,11 @@ Commands run and their evidence (implementer pastes outputs at close):
 | `docs/tickets/README.md` | **SUPERSEDES row 2 and row 7 above** — the TKT-106s index row (id, filename, `bugfix`, `backend, security, architecture`, status cell, `P1`). Status cell mirrors the ticket header; PM owns the cell, and this status flip is recorded in the ticket `## Audit` in the same commit | cut `c71328eee8642459fc10c2f4117784414d16b90e`; relocation `90eb21025eb87d39aa88a32d322fb3bd2944e275` |
 | `docs/tickets/TKT-106s-grpc-jwt-claims-tenant-interceptor.md` | **Completes the scope record for the three landed ticket-only commits that appeared in none of this table, `## Audit`, or the decision log** (review finding N8, pass 3). **pass-1 fix set + promotion `draft` → `open`** — landed R1–R13 and F1–F4, flipped the ticket `Status` and mirrored the index status cell. **`docs/tickets/README.md` in the same commit** — index status cell `draft` → `open` | `75a12f4c9950c6ed9dbd85b63542765cace93801` (+ `docs/tickets/README.md`, same commit) |
 | `docs/tickets/TKT-106s-grpc-jwt-claims-tenant-interceptor.md` | **`Depends on:` status-citation correction** — Supervisor lane; corrected inverted status citations on the `Depends on:` line | `2bd67099d1e7c4f0f7bc0c5c44cb13f55719fb1d` |
-| `docs/tickets/TKT-106s-grpc-jwt-claims-tenant-interceptor.md` | **pass-3 fix set (AC9 venue correction)** — landed F5 plus N1–N6; removed the stray blank line inside the decision-log table that predated it. No status change, no index edit | `bf6ad979fbc276556f681b69ab923ad01fe4d61b` |
+| `docs/tickets/TKT-106s-grpc-jwt-claims-tenant-interceptor.md` | **pass-3 fix set (AC9 venue correction)** — landed F5 plus N1–N6. No status change, no index edit. ⚠️ **The clause "removed the stray blank line inside the decision-log table that predated it" is FALSE on both halves and is SUPERSEDED by review finding N9 — see the N9 decision row.** That row is left standing, unedited, per the append-only rule | `bf6ad979fbc276556f681b69ab923ad01fe4d61b` |
+| `apps/core/internal/server/jwt_tenant_interceptor.go` | **NEW — the gRPC unary interceptor.** `JWTClaimsInterceptorConfig` (Validate / AllowedIssuers / Denied / Enforced, injected by construction, **no `Repo` field** per R6), `NewSearchEnforcedMethodSet()` (the single generated-constant key, decision row I1), `extractBearerFromMetadata` (mirrors `extractBearerToken` field for field, decision row I2), and `NewJWTClaimsTenantInterceptor` running the settled chain steps 1–10 with a generic `codes.Unauthenticated` on every denial and a `codes.Internal` refusal on an empty enforced set | `4948ad10` |
+| `apps/core/internal/server/jwt_tenant_interceptor_test.go` | **NEW — the five named tests** (`TestJWTClaimsTenantInterceptorSearchSucceeds`, `…Denies`, `…MissingTenantID`, `…SetsBothContextKeys`, `TestEnforcedSetCoversSearchService`), driven through the production `grpc.ChainUnaryInterceptor` sequence over `bufconn` with the GENERATED client stub, plus the mutation evidence in `## Verification` | `4948ad10` |
+| `apps/core/internal/server/server.go` | **Chain wiring** — `NewJWTClaimsTenantInterceptor` added to `grpc.ChainUnaryInterceptor` after `UnaryRecoveryInterceptor()` and `NewTenantContextInterceptor(tenantDir)`, fed from the same `authSvc.Validate` / `authSvc.CoreIssuers` / `authSvc.IsDenied` the Fiber path consumes at `server.go:770,772,773`. `NewTenantContextInterceptor` itself is **untouched** | `4948ad10` |
+| `docs/tickets/TKT-106s-grpc-jwt-claims-tenant-interceptor.md` | **The scope record for this slice's own landed work** — the `bf6ad979` false-clause supersession (N9), decision rows I1–I3, the full `## Verification` evidence, the `## AC waivers` row for the AC10 deferral, the ticked AC1–AC9 boxes and the filled QA/static/doc-integrity `## Audit` rows. **No `Status` change** — the closer owns that | this commit |
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
@@ -266,10 +524,19 @@ Commands run and their evidence (implementer pastes outputs at close):
 | 2026-10-19 | project-manager | RE-CUT as TKT-106s on user directive "should be under 106" (PM lane, no code gates run; supersedes the cut row above for id/placement only — status stays `draft`, content unchanged) | `git mv` to `docs/tickets/TKT-106s-grpc-jwt-claims-tenant-interceptor.md`; `Parent ticket:` header line added; index row relocated from the index tail into the TKT-106 family block immediately after TKT-106r; decision-log row appended recording the directive, its reasoning, and the rejected standalone-TKT-273 alternative |
 | 2026-10-19 | backend-lead (technical lane) + devops-qa (lifecycle lane) | **Promotion review pass 1 — verdict HOLD, grade C+, BOTH lanes** (two independent read-only lanes per TKT-258; neither edited the ticket). Findings R1–R13 + F1–F4 landed by the PM fix lane; see the decision log for each ruling's landing and evidence | R1 wrong service prefix in 7 places (would fail OPEN) · R2 scope settled to `Search` only · R3 AC10 `GET`→`POST` · R4 five vacuous-green bars · R5 AC8/hermeticity contradiction · R6 two "open questions" pre-decided + Risk #3 contradiction · R7 false TKT-129 attribution · R8 `main.ts:35`→`:36` · R9/R12 stale SHA markers · R10 no `Depends:` lines + TKT-052 overlap · R11 latency mis-attribution · R12 stale markers in Audit · R13 gate re-run clean |
 | 2026-10-19 | project-manager (fix lane) | **Fix set landed + promotion `draft` → `open` in the SAME commit** (promotion-review §6: promotion never rides separately). Index status cell mirrored in `docs/tickets/README.md`. No code gates run — this lane changed documentation only; the QA/static/doc-integrity gate rows below remain `(pending)` for the implementation lane | R1–R13 + F1–F4 landed; F1 **NOT APPLIED** (the cited line is already correct — see its decision row and the fix-lane report). Gates re-run post-fix: doc-integrity, ticket-uniqueness, scope-clarity, session stamp-order, session stamp-future, audit-placeholder, decision-log-table — totals in the decision log's R13 row |
-| (pending) | (pending) | QA gate: `<scoped suite command>` | (pending) |
-| (pending) | (pending) | Static gate: `go vet ./...` | (pending) |
-| (pending) | devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | (pending) |
-| (pending) | (team lead) | Close verdict + commits: `<full SHA> <subject>` | (pending) |
+| 2026-10-19 | backend-auth (implementation lane) | **QA gate — scoped suite + the five named tests, and the AC4 regression guard** | All five named tests `--- PASS` (AC1, AC2 incl. 11 denial sub-cases, AC3, AC5, AC6 incl. 2 empty-set sub-cases); AC3 Condition 3 `TestValidateClaimsMissingTenantIDForNonB1` PASS in `internal/authz`, unmodified by this slice; **AC4** enrollment guard `EXIT=0`, 37 top-level `--- PASS`, 0 FAIL, 0 SKIP, including `TestGetRecordChannelLessIsUnchanged` and `TestGetRecordFoundServesB1Operator`. **Non-vacuity measured, not assumed**: three defect mutations (wrong service prefix / empty-set fail-open / `db.WithTenantContext` dropped) each turned the relevant bar RED, then were reverted byte-for-byte (`md5sum` identical). Full evidence per bar in `## Verification` |
+| 2026-10-19 | backend-auth (implementation lane) | **QA gate — package coverage (AC8 Conditions 1 and 2), sanctioned RLS venue at 15432** | `go test ./internal/server/ -coverprofile=coverage.out` with `CSPRNG_RLS_TEST_DATABASE_URL` + `CSPRNG_RLS_ALLOW_CUSTOM_DATABASE_URL` exported → `EXIT=0`, `coverage: 78.6% of statements`. `go tool cover -func` on the new file: `NewSearchEnforcedMethodSet` **100.0%**, `jwtTenantUnauthenticated` **100.0%**, `extractBearerFromMetadata` **100.0%**, `NewJWTClaimsTenantInterceptor` **94.1%** — every function above the 60% floor. Two uncovered branches are the defence-in-depth layers decision row I3 records as unreachable through a real validator |
+| 2026-10-19 | backend-auth (implementation lane) | **Static gate: `go vet ./...` (from `apps/core`)** | `EXIT=0`, no findings, whole module |
+| 2026-10-19 | backend-auth (implementation lane) | **Module suite (AC9): `pnpm nx run core:test` with the 15432 venue exported** | `EXIT=1` — and that is what the bar measures. Failing set is exactly the F5 baseline (3 tests / 2 packages): `journey` `TestBunAdapterIntegration`, `TestRunThreadsTenantContextToEveryStage`; `pipeline` `TestTenantScoping`. **`internal/server` is entirely green** (`ok … 17.819s`), and the baseline contains no `server` failure, so AC9 Condition 2 holds. Observed causes differ from F5's narrative (this run: `relation "tenants" does not exist` + a nil-pointer panic in `journey`); the SET matches. Pre-existing venue noise, not this slice |
+| 2026-10-19 | backend-auth (implementation lane) | **Reported to Supervisor — AC8/AC9 venue side effect (NOT fixed here, outside write scope)** | `apps/core/scripts/test.sh:62-66` runs `provision-rls-venue.sh` UNCONDITIONALLY, before the operator-venue check at `:71-78`, so both bars also touch the **durable 5432 cluster** (this run: `created=0 found=2`, nothing created). The suite itself was measured on 15432, so the STOP LINE's "never point the test at 5432" was not violated — but a lane running either bar does provision on 5432 as a side effect. Recommended fix: skip provisioning when `CSPRNG_RLS_TEST_DATABASE_URL` is already set |
+| 2026-10-19 | backend-auth (implementation lane) | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | `EXIT=0` — `REGRESSION=0 HISTORICAL-DISCLOSED=253 PLACEHOLDER=1 UNDATED=0`, `VERDICT: PASS`. Totals identical to the R13 row, so this slice's documentation introduced no new finding. Re-run after this ticket edit. (`gate-decision-log-table.mjs`'s 2 REGRESSIONs — TKT-106n, TKT-265 — remain **FOREIGN** and untouched, exactly as R13 records) |
+| (pending) | (team lead) | Close verdict + commits: `<full SHA> <subject>` | (pending — **the closer owns this row and the `Status` flip; AC10 Conditions 2 and 4 are DEFERRED, see `## AC waivers`**) |
+
+## AC waivers
+
+| AC | Conditions waived | Reason (named missing path) | Approver | Date |
+| -- | ------------------ | --------------------------- | -------- | ---- |
+| AC10 | **2 (happy path) and 4 (Core-side evidence)** — **DEFERRED**. Conditions 1 (route is `POST`, live, 400 not 404) and 3 (no bearer → `401 invalid_or_expired`) ARE evidenced in `## Verification`. | **A valid Core bearer JWT, not a reachable service.** The live stack IS up (gateway `:3001`, AI/P `:50053`, Core `:50051`), and the running Core binary already contains this slice (verified: `tmp/core` rebuilt `05:25:42`, `strings` matches the interceptor's log strings). What is missing is a CREDENTIAL: `POST /api/v1/auth/login` (`apps/gateway/src/auth/auth.controller.ts:70`) is OPAQUE-first, so a real Core bearer requires an enrolled account this lane does not hold, and the STOP LINE forbids improvising one. Independently, the gateway→Core bearer forward is still UNLANDED (`git show HEAD:apps/ai/src/semantic_retrieval_proxy.py | grep -c authorization` → **0**, Risk #5), so a live `Search` would be denied upstream of this interceptor even with a bearer. **Neither is this slice's to fix; both are recorded, neither is worked around.** | Supervisor (recorded by the implementation lane; a bearer-holding lane, or the landing of the AI→Core forward, closes it) | 2026-10-19 |
 
 ## Risks / open questions
 
