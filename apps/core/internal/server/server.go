@@ -810,9 +810,11 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 
 	// gRPC server with OTEL instrumentation plus the TKT-054
 	// recovery interceptors (panic → codes.Internal, connection
-	// survives) and the TKT-127 tenant context interceptor
+	// survives), the TKT-127 tenant context interceptor
 	// (CSPRNG_DEFAULT_APP_SLUG → tenant_id for RLS on the OPAQUE
-	// login path).
+	// login path) and the TKT-106s JWT claims tenant interceptor
+	// (Core bearer → authz + db tenant context, enforced method set
+	// only).
 	grpcAddr := fmt.Sprintf(":%s", cfg.GRPCPort)
 	var tenantDir authz.TenantDirectory
 	if bunDBHandle != nil {
@@ -823,8 +825,26 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 			otelgrpc.WithTracerProvider(otel.GetTracerProvider()),
 		)),
 		grpc.ChainUnaryInterceptor(
+			// Recovery stays FIRST so a panic inside either tenant
+			// interceptor is converted to codes.Internal rather than
+			// killing the connection.
 			UnaryRecoveryInterceptor(),
+			// TKT-127: slug → tenant_id for RLS on the OPAQUE login
+			// path. Unchanged by TKT-106s — enrollment resolution is
+			// not this slice's business.
 			NewTenantContextInterceptor(tenantDir),
+			// TKT-106s: Core bearer JWT → the authz tenant context
+			// Search reads (pipeline_wiring.go:91-93) PLUS the db/RLS
+			// scope, for the enforced method set only. Config comes
+			// from the SAME authSvc values the Fiber JWT middleware
+			// consumes above, so both paths enforce one issuer
+			// allowlist and one denylist.
+			NewJWTClaimsTenantInterceptor(JWTClaimsInterceptorConfig{
+				Validate:       authSvc.Validate,
+				AllowedIssuers: authSvc.CoreIssuers,
+				Denied:         authSvc.IsDenied,
+				Enforced:       NewSearchEnforcedMethodSet(),
+			}),
 		),
 		grpc.ChainStreamInterceptor(StreamRecoveryInterceptor()),
 	)

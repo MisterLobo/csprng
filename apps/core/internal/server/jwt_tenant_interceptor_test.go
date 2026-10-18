@@ -1,0 +1,425 @@
+package server
+
+import (
+	"context"
+	"net"
+	"testing"
+	"time"
+
+	"github.com/csprng/core/internal/authz"
+	"github.com/csprng/core/internal/db"
+	searchv1 "github.com/csprng/core/internal/grpc/pb/csprng/search/v1"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+	"google.golang.org/grpc/test/bufconn"
+)
+
+// ---------------------------------------------------------------------------
+// TKT-106s — gRPC JWT claims tenant interceptor.
+//
+// Shape of these tests: they exercise the interceptor through the SAME
+// grpc.ChainUnaryInterceptor(...) sequence production wires at
+// server.go:825 (recovery → slug → JWT claims), served over an
+// in-memory bufconn listener. RunWithDeps itself is never invoked: it
+// binds listeners and serves until ctx cancel, so it "is not directly
+// callable from a test" (auth_grpc_composition_test.go:16). Composing
+// the same chain directly over bufconn is what keeps the bars
+// infra-free — no port, no database, no credential — while still
+// proving the interceptor ORDER, which is the property that keeps
+// recovery first and the enrollment slug interceptor in place.
+//
+// The method under test is invoked with the GENERATED client stub, so
+// the full-method name on the wire is
+// searchv1.SemanticRetrieval_Search_FullMethodName, never a string
+// this file typed.
+// ---------------------------------------------------------------------------
+
+// probeSearchServer stands in for the real SemanticRetrievalGRPCServer.
+// Only Search is live; the other three methods come from the
+// Unimplemented embed, which is the production service's own shape
+// (semantic_retrieval_grpc.go registers a server satisfying this
+// interface too). Everything it records is read by the assertions
+// after the RPC returns.
+type probeSearchServer struct {
+	searchv1.UnimplementedSemanticRetrievalServer
+
+	// invocations counts Search handler entries. The denial bars
+	// assert it is ZERO — a green result that merely echoes an error
+	// while still calling the handler does not satisfy them.
+	invocations int
+
+	// The same two counters for Retrieve, the sample NON-enforced
+	// method: they exist so the pass-through leg can prove the
+	// interceptor leaves an unenforced RPC alone instead of
+	// intercepting it.
+	retrieveInvocations int
+
+	// observed context state, captured at handler entry.
+	authzSeen   bool
+	authzTC     *authz.TenantContext
+	rlsSeen     bool
+	rlsTenantID uuid.UUID
+	rlsB1Admin  bool
+
+	// the same, for the non-enforced method.
+	retrieveAuthzSeen bool
+	retrieveRLSSeen   bool
+}
+
+func (p *probeSearchServer) Search(ctx context.Context, _ *searchv1.SearchRequest) (*searchv1.SearchResponse, error) {
+	p.invocations++
+	tc, ok := authz.TenantContextFrom(ctx)
+	p.authzSeen, p.authzTC = ok, tc
+	p.rlsTenantID, p.rlsSeen = db.TenantIDFromContext(ctx)
+	p.rlsB1Admin, _ = db.IsB1AdminFromContext(ctx)
+	return &searchv1.SearchResponse{}, nil
+}
+
+func (p *probeSearchServer) Retrieve(ctx context.Context, _ *searchv1.RetrieveRequest) (*searchv1.RetrieveResponse, error) {
+	p.retrieveInvocations++
+	_, p.retrieveAuthzSeen = authz.TenantContextFrom(ctx)
+	_, p.retrieveRLSSeen = db.TenantIDFromContext(ctx)
+	return &searchv1.RetrieveResponse{}, nil
+}
+
+// newJWTTestConfig mirrors PRODUCTION config shape rather than the
+// Fiber test fixture's: ExpectedIssuer stays empty (newAuthService
+// leaves it empty on purpose, server.go:414-418) so the allowlist is
+// the single issuer enforcement point, exactly as in the production
+// caller at server.go:825.
+func newJWTTestConfig() JWTClaimsInterceptorConfig {
+	return JWTClaimsInterceptorConfig{
+		Validate: authz.ValidateConfig{
+			ExpectedAudience: testJWTAudience,
+			Secret:           []byte(testJWTSecret),
+		},
+		AllowedIssuers: []string{testJWTIssuer},
+		Denied:         func(string) bool { return false },
+		Enforced:       NewSearchEnforcedMethodSet(),
+	}
+}
+
+// newJWTSearchClient stands up the production unary chain over a
+// bufconn listener and returns a client for the generated
+// SemanticRetrieval stub, plus the probe behind it.
+//
+// CSPRNG_DEFAULT_APP_SLUG is forced EMPTY so NewTenantContextInterceptor
+// is a no-op (tenant_interceptor.go:26-29) — the point of these tests
+// is that the JWT alone supplies the tenant, with no slug env and no
+// gateway tenant header.
+func newJWTSearchClient(t *testing.T, interceptor grpc.UnaryServerInterceptor) (searchv1.SemanticRetrievalClient, *probeSearchServer) {
+	t.Helper()
+	t.Setenv("CSPRNG_DEFAULT_APP_SLUG", "")
+
+	probe := &probeSearchServer{}
+	lis := bufconn.Listen(1024 * 1024)
+	srv := grpc.NewServer(grpc.ChainUnaryInterceptor(
+		UnaryRecoveryInterceptor(),
+		NewTenantContextInterceptor(nil),
+		interceptor,
+	))
+	searchv1.RegisterSemanticRetrievalServer(srv, probe)
+	go func() { _ = srv.Serve(lis) }()
+
+	conn, err := grpc.NewClient("passthrough:///bufnet",
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+			return lis.DialContext(ctx)
+		}),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
+	require.NoError(t, err, "dial bufconn")
+
+	t.Cleanup(func() {
+		_ = conn.Close()
+		srv.Stop()
+		_ = lis.Close()
+	})
+	return searchv1.NewSemanticRetrievalClient(conn), probe
+}
+
+// withBearer attaches the authorization metadata the way an upstream
+// hop does. The key is written in canonical lowercase because gRPC
+// lowercases metadata keys anyway; the interceptor must read it from
+// either spelling.
+func withBearer(ctx context.Context, value string) context.Context {
+	if value == "" {
+		return metadata.NewOutgoingContext(ctx, metadata.MD{})
+	}
+	return metadata.AppendToOutgoingContext(ctx, grpcAuthorizationMDKey, value)
+}
+
+// ---------------------------------------------------------------------------
+// AC1 — success path through the production chain.
+// ---------------------------------------------------------------------------
+
+func TestJWTClaimsTenantInterceptorSearchSucceeds(t *testing.T) {
+	client, probe := newJWTSearchClient(t, NewJWTClaimsTenantInterceptor(newJWTTestConfig()))
+
+	tenantID := uuid.New()
+	token := mintTestJWT(t, authz.Claims{
+		Subject:  uuid.New().String(),
+		TenantID: tenantID.String(),
+		Roles:    []string{string(authz.RoleOrgAdmin)},
+	})
+
+	resp, err := client.Search(withBearer(context.Background(), "Bearer "+token), &searchv1.SearchRequest{})
+	require.NoError(t, err, "a valid Core bearer must reach the handler; Unauthenticated here is the defect this ticket fixes")
+	require.NotNil(t, resp)
+
+	require.Equal(t, 1, probe.invocations, "the handler must have been invoked exactly once")
+	require.True(t, probe.authzSeen, "authz tenant context must be present on the success path")
+	require.Equal(t, tenantID.String(), probe.authzTC.TenantID)
+	require.True(t, probe.rlsSeen, "db/RLS tenant context must be present on the success path")
+	require.Equal(t, tenantID, probe.rlsTenantID)
+}
+
+// ---------------------------------------------------------------------------
+// AC2 — denial cases. Each one asserts BOTH the code and that the
+// handler never ran.
+// ---------------------------------------------------------------------------
+
+func TestJWTClaimsTenantInterceptorDenies(t *testing.T) {
+	valid := mintTestJWT(t, authz.Claims{
+		Subject:  uuid.New().String(),
+		TenantID: uuid.New().String(),
+		Roles:    []string{string(authz.RoleOrgAdmin)},
+	})
+	// Structurally valid, signed with a key the validator does not
+	// trust — the signature check is what must reject it.
+	badSig, err := authz.MintClaims(authz.Claims{
+		Subject:  uuid.New().String(),
+		TenantID: uuid.New().String(),
+		Roles:    []string{string(authz.RoleOrgAdmin)},
+		Issuer:   testJWTIssuer,
+		Audience: []string{testJWTAudience},
+		Expiry:   time.Now().Add(time.Hour).Unix(),
+		IssuedAt: time.Now().Unix(),
+		Kid:      "test-kid",
+	}, []byte("not-the-test-secret"))
+	require.NoError(t, err, "mint bad-signature fixture")
+
+	cases := []struct {
+		name   string
+		header string
+	}{
+		{"absent", ""},
+		// The key is present but its value is blank — a different
+		// "client sent nothing" shape from an absent key.
+		{"absent-blank-value", " "},
+		{"malformed-no-scheme", "not-a-bearer"},
+		{"malformed-wrong-scheme", "Basic " + valid},
+		{"malformed-empty-token", "Bearer "},
+		{"malformed-blank-token", "Bearer    "},
+		{"bad-signature", "Bearer " + badSig},
+		{"expired", "Bearer " + mintTestJWT(t, authz.Claims{
+			Subject:  uuid.New().String(),
+			TenantID: uuid.New().String(),
+			Roles:    []string{string(authz.RoleOrgAdmin)},
+			Expiry:   time.Now().Add(-time.Hour).Unix(),
+			IssuedAt: time.Now().Add(-2 * time.Hour).Unix(),
+		})},
+		{"denylisted", "Bearer " + valid},
+		// Signed correctly by the trusted key, but issued by an
+		// issuer that is not on the allowlist — ValidateClaims has no
+		// ExpectedIssuer to catch it, so the allowlist is the only
+		// enforcement point and step 4 must deny.
+		{"untrusted-issuer", "Bearer " + mintTestJWT(t, authz.Claims{
+			Subject:  uuid.New().String(),
+			TenantID: uuid.New().String(),
+			Roles:    []string{string(authz.RoleOrgAdmin)},
+			Issuer:   "some-other-issuer",
+		})},
+		// A signed token whose tenant_id claim is not a UUID.
+		// ValidateClaims only checks PRESENCE, not shape, so this
+		// reaches step 8 and must deny there rather than hand a
+		// garbage tenant to RLS.
+		{"unparseable-tenant-id", "Bearer " + mintTestJWT(t, authz.Claims{
+			Subject:  uuid.New().String(),
+			TenantID: "not-a-uuid",
+			Roles:    []string{string(authz.RoleOrgAdmin)},
+		})},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := newJWTTestConfig()
+			if tc.name == "denylisted" {
+				// The denylist fast path: denied before crypto.
+				cfg.Denied = func(string) bool { return true }
+			}
+			client, probe := newJWTSearchClient(t, NewJWTClaimsTenantInterceptor(cfg))
+
+			_, err := client.Search(withBearer(context.Background(), tc.header), &searchv1.SearchRequest{})
+			require.Error(t, err)
+			require.Equal(t, codes.Unauthenticated, status.Code(err), "denial code")
+			require.Equal(t, 0, probe.invocations, "the handler must NOT be invoked on a denial — the interceptor returns before handler")
+		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// AC3 — a non-B1 role with no tenant_id is denied.
+// ---------------------------------------------------------------------------
+
+func TestJWTClaimsTenantInterceptorMissingTenantID(t *testing.T) {
+	client, probe := newJWTSearchClient(t, NewJWTClaimsTenantInterceptor(newJWTTestConfig()))
+
+	token := mintTestJWT(t, authz.Claims{
+		Subject: uuid.New().String(),
+		// TenantID deliberately absent.
+		Roles: []string{string(authz.RoleOrgAdmin)},
+	})
+
+	_, err := client.Search(withBearer(context.Background(), "Bearer "+token), &searchv1.SearchRequest{})
+	require.Error(t, err)
+	require.Equal(t, codes.Unauthenticated, status.Code(err))
+	require.Equal(t, 0, probe.invocations)
+}
+
+// ---------------------------------------------------------------------------
+// AC5 — both context keys on success, neither on denial.
+// ---------------------------------------------------------------------------
+
+func TestJWTClaimsTenantInterceptorSetsBothContextKeys(t *testing.T) {
+	// Success leg: both keys, from the same validated claim.
+	client, probe := newJWTSearchClient(t, NewJWTClaimsTenantInterceptor(newJWTTestConfig()))
+	tenantID := uuid.New()
+	token := mintTestJWT(t, authz.Claims{
+		Subject:  uuid.New().String(),
+		TenantID: tenantID.String(),
+		Roles:    []string{string(authz.RoleOrgAdmin)},
+	})
+	_, err := client.Search(withBearer(context.Background(), "Bearer "+token), &searchv1.SearchRequest{})
+	require.NoError(t, err)
+
+	require.True(t, probe.authzSeen, "authz.TenantContextFrom must find a context")
+	require.Equal(t, tenantID.String(), probe.authzTC.TenantID, "authz tenant must equal the claim's tenant_id")
+	require.True(t, probe.rlsSeen, "db.TenantIDFromContext must find a context")
+	require.Equal(t, tenantID, probe.rlsTenantID, "RLS tenant must be the claim's tenant_id parsed as a UUID")
+	require.False(t, probe.rlsB1Admin, "a non-B1 role must not carry the RLS B1 flag")
+
+	// Denial leg: the no-token path attaches NEITHER key. The
+	// interceptor is driven directly here so the handler can record
+	// what it would have seen; the counter is the load-bearing
+	// assertion — if the handler had run, the flags would be its
+	// report of the keys actually present on the context it received.
+	interceptor := NewJWTClaimsTenantInterceptor(newJWTTestConfig())
+	invocations := 0
+	sawAuthz, sawRLS := false, false
+	_, err = interceptor(context.Background(), &searchv1.SearchRequest{},
+		&grpc.UnaryServerInfo{FullMethod: searchv1.SemanticRetrieval_Search_FullMethodName},
+		func(ctx context.Context, _ any) (any, error) {
+			invocations++
+			_, sawAuthz = authz.TenantContextFrom(ctx)
+			_, sawRLS = db.TenantIDFromContext(ctx)
+			return nil, nil
+		})
+	require.Error(t, err)
+	require.Equal(t, codes.Unauthenticated, status.Code(err))
+	require.Equal(t, 0, invocations, "the denial path must not invoke the handler")
+	require.False(t, sawAuthz, "no authz tenant context on the denial path")
+	require.False(t, sawRLS, "no db/RLS tenant context on the denial path")
+
+	// Pass-through leg: a method OUTSIDE the enforced set reaches its
+	// handler untouched, with neither key attached. This is the leg
+	// that keeps the enrollment RPCs, the mesh health probes and the
+	// auth minting surface working — the blast radius the ticket's
+	// Risk #1 is about. Retrieve is driven through the GENERATED
+	// client stub, so the method name on the wire is the descriptor's
+	// own, not one this file typed.
+	_, err = client.Retrieve(withBearer(context.Background(), "Bearer "+token), &searchv1.RetrieveRequest{})
+	require.NoError(t, err, "a non-enforced method must not be refused by this interceptor")
+	require.Equal(t, 1, probe.retrieveInvocations)
+	require.False(t, probe.retrieveAuthzSeen, "the interceptor must not attach the authz key to an unenforced method")
+	require.False(t, probe.retrieveRLSSeen, "the interceptor must not attach the db/RLS key to an unenforced method")
+}
+
+// ---------------------------------------------------------------------------
+// AC6 — the enforced set is certified against the compiled service
+// descriptor, and an emptied set refuses rather than passes through.
+// ---------------------------------------------------------------------------
+
+func TestEnforcedSetCoversSearchService(t *testing.T) {
+	// Condition 2 + 3. The set the wiring uses is
+	// NewSearchEnforcedMethodSet() — the same call server.go makes.
+	set := NewSearchEnforcedMethodSet()
+
+	// Build every key of the service FROM THE COMPILED DESCRIPTOR:
+	// the service segment and each method segment both come from
+	// ServiceDesc, so nothing in this assertion is a literal this
+	// file typed. That is what stops a hand-concatenated key in the
+	// interceptor from agreeing with an equally hand-concatenated
+	// key here.
+	descKeys := map[string]struct{}{}
+	for _, m := range searchv1.SemanticRetrieval_ServiceDesc.Methods {
+		descKeys["/"+searchv1.SemanticRetrieval_ServiceDesc.ServiceName+"/"+m.MethodName] = struct{}{}
+	}
+
+	// The generated constant must itself be a real descriptor key —
+	// otherwise "the constant agrees with the descriptor" is vacuous.
+	_, isDescriptorKey := descKeys[searchv1.SemanticRetrieval_Search_FullMethodName]
+	require.True(t, isDescriptorKey,
+		"SemanticRetrieval_Search_FullMethodName must be a key of the compiled service descriptor")
+
+	// Condition 2: the wiring's set contains the generated constant.
+	_, present := set[searchv1.SemanticRetrieval_Search_FullMethodName]
+	require.True(t, present, "the enforced set must contain the generated Search full-method name")
+
+	// Condition 3: R2 scope — exactly one key, and the other three
+	// methods of the service are absent.
+	require.Len(t, set, 1, "the enforced set must be Search only (R2)")
+	for _, excluded := range []string{
+		searchv1.SemanticRetrieval_Retrieve_FullMethodName,
+		searchv1.SemanticRetrieval_FilterByAvailability_FullMethodName,
+		searchv1.SemanticRetrieval_StoreEmbeddings_FullMethodName,
+	} {
+		_, isDescriptorKey := descKeys[excluded] // pin these too: they are real methods of this service
+		require.True(t, isDescriptorKey, "%s must be a real descriptor method", excluded)
+		_, present := set[excluded]
+		require.False(t, present, "%s must NOT be enforced (they read the tenant from the request body)", excluded)
+	}
+
+	// Condition 4: an emptied set refuses rather than passing
+	// through. A silently-empty set would be a total fail-open, so
+	// the constructor turns it into a codes.Internal refusal. Both
+	// spellings of "empty" are covered — a nil map and a non-nil map
+	// with no keys are the two wiring mistakes a caller can make.
+	for _, tc := range []struct {
+		name string
+		set  map[string]struct{}
+	}{
+		{"nil-set", nil},
+		{"empty-set", map[string]struct{}{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := newJWTTestConfig()
+			cfg.Enforced = tc.set
+			refusing := NewJWTClaimsTenantInterceptor(cfg)
+
+			invocations := 0
+			handler := func(ctx context.Context, _ any) (any, error) {
+				invocations++
+				return &searchv1.SearchResponse{}, nil
+			}
+
+			_, err := refusing(context.Background(), &searchv1.SearchRequest{},
+				&grpc.UnaryServerInfo{FullMethod: searchv1.SemanticRetrieval_Search_FullMethodName}, handler)
+			require.Error(t, err, "an emptied enforced set must refuse, not pass through")
+			require.Equal(t, codes.Internal, status.Code(err))
+
+			// Even a method that is NOT in the (empty) set is
+			// refused: an empty set means "nothing is known to be
+			// safe", not "nothing is enforced".
+			_, err = refusing(context.Background(), &searchv1.SearchRequest{},
+				&grpc.UnaryServerInfo{FullMethod: searchv1.SemanticRetrieval_Retrieve_FullMethodName}, handler)
+			require.Error(t, err)
+			require.Equal(t, codes.Internal, status.Code(err))
+			require.Equal(t, 0, invocations, "the refusal must happen before the handler")
+		})
+	}
+}
