@@ -8,6 +8,11 @@ This proxy forwards SemanticRetrieval RPCs to Go/core, following
 the same pattern as SignalProxy. No silent mocks — when the backend is
 unreachable the call fails with UNAVAILABLE, never with fabricated results.
 
+Error status contract (TKT-106q): downstream gRPC error codes PASS THROUGH
+verbatim (a re-coding proxy turned core's UNAUTHENTICATED into a lying
+UNAVAILABLE 503 and broke gateway triage). G's canonical code is the single
+source of truth; the gateway maps it to HTTP semantics.
+
 Privacy contract (ADR-035 Option G, search-pipeline.md Stage 4):
   - Server receives ONLY {envelope, embedding, model_version}
   - The embedding is a 768-dim float vector computed server-side by P
@@ -146,10 +151,16 @@ class SemanticRetrievalProxy(search_pb2_grpc.SemanticRetrievalServicer):  # type
                 timeout=PROXY_DEADLINE_SECONDS,
             )
         except grpc.RpcError as e:
-            # Map any backend failure to UNAVAILABLE with preserved details
+            # Pass the upstream status through VERBATIM (TKT-106q): P is a
+            # transport proxy with no jurisdiction over auth semantics —
+            # re-coding UNAUTHENTICATED as UNAVAILABLE turned every rejected
+            # JWT into a lying 503 and made gateway triage impossible. The
+            # gateway's translate() maps the true code (401/400/502/503);
+            # genuine unreachability still arrives as UNAVAILABLE from the
+            # client channel and maps 503 as before.
             await context.abort(
-                StatusCode.UNAVAILABLE,
-                f"core backend unreachable (SemanticRetrieval/Retrieve): "
+                e.code(),
+                f"core backend failure (SemanticRetrieval/Retrieve): "
                 f"{e.code().name} - {e.details()}",
             )
 
@@ -177,8 +188,9 @@ class SemanticRetrievalProxy(search_pb2_grpc.SemanticRetrievalServicer):  # type
                 timeout=PROXY_DEADLINE_SECONDS,
             )
         except grpc.RpcError as e:
+            # Pass-through contract (TKT-106q) — see the Retrieve leg.
             await context.abort(
-                StatusCode.UNAVAILABLE,
-                f"core backend unreachable (SemanticRetrieval/Search): "
+                e.code(),
+                f"core backend failure (SemanticRetrieval/Search): "
                 f"{e.code().name} - {e.details()}",
             )
