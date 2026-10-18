@@ -98,25 +98,31 @@ Record each material decision as a new dated row; never rewrite, reorder, or del
 | 2026-09-30 | B1 admin acts get a dedicated web client; tenant participation stays on main web; seam is the invite-accept boundary | Trust function differs by actor (ADR-025 §1, §4): operators are cross-tenant by job, participants isolated with unlinkability (§2). One surface mixes regimes in auth state, bundle, and audit; two origins enforce the split structurally. Pre-provisioning acts (no tenant exists, ADR-025 §5) cannot live in a tenant-scoped client at all. | Single client + flags; UI in `apps/ops`; path-prefix separation (see above) |
 | 2026-10-19 | Amendment: operator HTTP edge is a dedicated NestJS service beside the gateway (D1); operator half of journey REST APIs moves to it (D2); TKT-049 2026-09-12 single-public-origin placement superseded for operator traffic (D3) | ADR-027 decided surfaces but said "decides surfaces, not services — no ops-service change," leaving the browser-can't-speak-gRPC gap open. The Edge topology already fixes the frame (beside the gateway, host-based routing, no operator routes on the gateway); the operator HTTP service is the minimal shape that satisfies all invariants. The frozen contract was frozen in NestJS (TKT-049) and is tested; a C# port risks contract drift for zero architectural benefit (ops is a gRPC backplane per ADR-005, not a public HTTP surface). The single-public-origin placement (TKT-049) is superseded for operator traffic because the trust-boundary decision (ADR-027) wins over the operational-convenience decision; frozen contract fields are untouched. | grpc-web proxy in front of `apps/ops`; operator REST routes on the gateway; operator REST routes on `apps/ops` HTTP port; C# port of the frozen contract to `apps/ops` |
 | 2026-10-19 | Correction to this amendment: the operator-edge routing supersedes ADR-027's `admin.host → ops` clause (named by the new supersession table); the ADR-005 basis for rejecting `apps/ops` was withdrawn as a misapplication | Two defects in the amendment text as first written are corrected here, append-only — the parent's text above and the earlier decision-log rows are not edited. (1) The amendment cited ADR-005 ("HTTP on ops is probes/metrics only") as a basis for rejecting `apps/ops`. That citation is withdrawn: ADR-005 is titled "HTTP and gRPC dual-server runtime" and its text is explicitly about the CORE runtime — `csprng/core` serves gRPC and HTTP from the same process, `:8080`/`:50051`, every reference pointing at `apps/core`. It governs core's ports, not ops's. ops's own surface is its own: HTTP `:8082` (code default) / `:8083` (host) and gRPC `:50054` per `docs/architecture/ports.md:43-44,58`, with the HTTP port serving health/metrics plus platform-matching (TKT-061). The rejection of `apps/ops` now rests on the reason that survives: the frozen journey contract is TypeScript (TKT-049), so a C# port is pure contract-drift risk for zero architectural benefit. (2) The amendment routed admin traffic to the operator edge (`admin.host → operator-edge`) while ADR-027's own earlier text still asserted `admin.host → ops` un-annotated — an internal self-contradiction the first text never named. The new supersession table names every contradicted clause by reference, per the repo's append-only amendment convention (ADR-023, ADR-007): the Session-posture backplane clauses are superseded for the operator half, `admin.host → ops` is superseded to `admin.host → operator-edge` (the `app.host → gateway` half stands), and ops's listener facts stand but are no longer the admin-traffic target. The Edge-topology invariants — beside the gateway, no operator routes on the gateway, services stay separate, shared edge only as host-based routing with no coupling, admin path replicates TLS/operator auth/allowlisting — are PRESERVED unchanged and still bind the new service. | Editing the parent's earlier clauses in place to remove the contradiction (rejected: the amendment convention reaches superseded clauses by reference only — neither ADR-023's nor ADR-007's amendment edits the parent's text); rewriting the original 2026-10-19 decision-log row to drop the ADR-005 basis (rejected: decision-log rows are append-only — the withdrawal is recorded by this new row, never by editing the row that carried the withdrawn basis); resting the rejection of `apps/ops` on ops's listener ports (rejected: the listener facts are true of ops and were never the defect — they remain true after this correction) |
+| 2026-10-19 | RE-DRAFT of this amendment per user rulings: the seam changes (tenant onboarding moves to the admin surface); accept splits by audience (providers on marketplace, admin-role and first-admin on admin surface); D1 FLIPS — `apps/ops` serves the admin HTTP edge with `admin.host → ops` routing (ADR-027:54 STANDS, no longer superseded); D2 FLIPS — admin-side journey REST APIs are reimplemented in C# in `apps/ops` with the frozen NestJS implementation as reference spec, tested against it field by field; the shared accept endpoint is served per-audience; six security findings folded in as requirements | The previous draft chose a new NestJS service beside the gateway and superseded `admin.host → ops`. The user overruled: the founder/tenant-creating actor is privileged, so privileged onboarding must not ship in the consumer bundle (ADR-027's own argument applied consistently); `apps/ops` already has HTTP listeners and is chartered as "Platform ops tooling, remediation workflows" which tenant provisioning plainly is; the frozen contract is FROZEN and the C# reimplementation is TESTED AGAINST IT, so contract drift is a testable property, not an unbounded risk. The `admin.host → ops` clause STANDS. The accept endpoint splits per-audience to match the seam. | A new NestJS service beside the gateway (rejected: adds a component without removing one; contradicts `admin.host → ops` which STANDS); keeping the admin-side journey REST APIs on the gateway (rejected: the gateway MUST NOT gain operator routes); a shared accept endpoint on the gateway (rejected: violates the no-operator-routes-on-gateway invariant); refusing the C# reimplementation over contract-drift risk (rejected: drift is testable against the frozen reference, and the mitigation is field-by-field testing) |
 
-## Amendment 2026-10-19 — operator HTTP edge and service topology
+## Amendment 2026-10-19 — admin surface separation: seam, edge, and service topology
 
 **Why an in-file amendment, not a lettered child:** ADR-027 is still `draft` (not `accepted`), so the lettered-suffix convention (`ADR-027a`) does not apply — that convention is for amendments of an ACCEPTED parent. This in-file `## Amendment` section is the correct form for a draft parent, per `docs/adr/README.md` and the precedent of ADR-023's "Amendment 2026-10-02" and ADR-007's "Amendment 2026-10-04" in-file sections.
 
-**What this amendment settles:** ADR-027 decided the SURFACES (operator acts get `apps/admin`; participant journeys stay on `apps/web`; seam = the invite-accept boundary) but explicitly said "this ADR decides surfaces, not services — no ops-service change." That left three things open; this amendment closes them without moving the seam.
+**What this amendment settles and changes:** This is a RE-DRAFT of the 2026-10-19 amendment. A previous draft chose a new NestJS service beside the gateway for the operator HTTP edge and rejected `apps/ops` as the admin HTTP edge, superseding ADR-027's own `admin.host → ops` clause. The user has overruled that draft on every load-bearing point. This re-draft encodes the rulings: (R1) the seam changes — the tenant onboarding lane moves out of `apps/web` and the gateway to the admin surface, which is `apps/ops`; (R2) accept splits by audience — providers accept on the marketplace surface, admin-role and first-admin invitees accept on the admin surface; (R3) the admin HTTP edge IS `apps/ops` with `admin.host → ops` routing, so ADR-027's original Edge-topology clause at `:54` STANDS and is no longer superseded; (R4) the admin-side journey REST APIs are reimplemented in C# in `apps/ops`, with the frozen NestJS implementation as the reference spec and the C# implementation tested against it; (R5) the shared accept endpoint is served per-audience on each surface; (R6) six security findings from the first review pass are folded in as requirements. The parent's text (lines 1–100) is not edited; superseded clauses are reached by reference only.
 
 ### Supersession of earlier ADR-027 clauses (by reference only)
 
-This amendment routes admin traffic to the operator edge while ADR-027's own earlier text still records the opposite, un-annotated. The contradiction is resolved HERE, by reference only — the parent's text above is not edited (the `ADR-023` "Amendment 2026-10-02" and `ADR-007` "Amendment 2026-10-04" method). Each clause below is named with its location so a reader of the stale line finds the supersession at this table.
+This amendment changes the seam and flips the edge and service topology. The contradictions are resolved HERE, by reference only — the parent's text above is not edited (the `ADR-023` "Amendment 2026-10-02" and `ADR-007` "Amendment 2026-10-04" method). Each clause below is named with its location so a reader of the stale line finds the supersession at this table.
 
 | Earlier ADR-027 clause | Status after this amendment |
 | ---------------------- | ---------------------------- |
-| Session posture `:42` — "`apps/ops` (C# gRPC) remains the API backplane for both" | **Superseded for the operator half.** The operator edge is a dedicated NestJS service that calls core's `TenantJourneyService` via gRPC; `apps/ops` is not the operator backplane. The participant half is untouched — participant traffic stays on the gateway, which reaches core exactly as it does today. |
-| Session posture `:42` — the dedicated admin client "consumes `apps/ops` only as a gRPC backplane" | **Superseded.** The admin client consumes the operator edge over HTTP; the operator edge in turn calls core's `TenantJourneyService` via gRPC. (A browser cannot speak gRPC — the gap D1 closes.) |
-| Edge topology `:54` — "`admin.host → ops`" | **Superseded to "`admin.host → operator-edge`".** The `app.host → gateway` half STANDS and is not superseded. |
-| Edge topology `:52` — ops's listeners (HTTP `:8082`, gRPC `:50054`) described as the admin-traffic target | **The listener facts stand; the targeting does not.** The `:8082`/`:50054` listener facts remain true of `apps/ops` (per `apps/ops/env.example` and `docs/architecture/ports.md:43-44,58`), but admin traffic no longer lands on `apps/ops` — it lands on the operator edge (D1). |
+| Decision `:30` — "The main web client keeps all participant journeys" | **Superseded.** The tenant onboarding lane (tenant-creating and tenant-administrating work) moves to the admin surface. `apps/web` keeps marketplace flows only: consumer/provider signup, booking, discovery. |
+| Decision `:37` — "Accept invite, run org/team/billing wizard → main web client" | **Superseded.** The org/team/billing wizard is tenant administration and moves to the admin surface. Accept splits by audience (see D2). |
+| Decision `:40` — the seam-test sentence ("everything from accept on … is main-web") | **Superseded.** The seam is no longer the invite-accept boundary. The new seam: admin surface = tenant provisioning, invite issue, org/team/billing wizard, completion and provisioning status/retry, tenant settings; marketplace surface = consumer/provider signup, provider invite accept, provider profile and availability, booking, discovery. |
+| Consequences `:63` — "TKT-049 splits cleanly along the seam (wizard stays, provisioning moves with a named handoff)" | **Superseded.** The wizard does not stay on the main web client. The frozen endpoint table splits differently: the operator half and the participant half both move to the admin surface (see D3/D4); only the provider accept and marketplace flows stay on `apps/web`. |
+| Session posture `:42` — "`apps/ops` (C# gRPC) remains the API backplane for both" | **STANDS for the participant half; corrected for the operator half.** `apps/ops` remains the participant backplane via the gateway. For the operator half, `apps/ops` now serves the admin HTTP edge directly to the browser (see D3), not merely a gRPC backplane. The "API backplane for both" claim is corrected: ops serves both gRPC (to the gateway) and HTTP (to the admin browser). |
+| Session posture `:42` — the dedicated admin client "consumes `apps/ops` only as a gRPC backplane" | **Corrected.** The admin client consumes `apps/ops` over HTTP, not gRPC. `apps/ops` serves the admin HTTP edge directly (see D3). |
+| Edge topology `:52` — ops's listeners (HTTP `:8082`, gRPC `:50054`) | **Stands.** The listener facts remain true of `apps/ops` per `apps/ops/env.example` and `docs/architecture/ports.md:43-44,58`. |
+| Edge topology `:54` — "`admin.host → ops`" | **STANDS. No longer superseded.** This amendment confirms the original clause: `apps/ops` serves the admin HTTP edge, host-routed `admin.host → ops`. |
+| Edge topology `:54` — "`app.host → gateway`" | **Stands.** Unchanged. |
 
-**Edge-topology invariants this amendment PRESERVES unchanged** — they still bind the new service:
+**Edge-topology invariants this amendment PRESERVES unchanged:**
 
 1. Admin traffic sits BESIDE the gateway, not behind it.
 2. The gateway MUST NOT gain operator routes.
@@ -124,112 +130,177 @@ This amendment routes admin traffic to the operator edge while ADR-027's own ear
 4. A shared edge is permitted ONLY as host-based routing, with no service coupling behind it.
 5. The admin path replicates TLS, operator auth, and allowlisting.
 
-### D1 — The admin HTTP edge
+---
 
-**The gap.** ADR-027's Session posture says the admin client "consumes `apps/ops` only as a gRPC backplane," but a browser cannot speak gRPC. A browser-facing operator HTTP surface must exist beside the gRPC backplane.
+### D1 — The seam changes: tenant onboarding moves to the admin surface
 
-**The decision.** A dedicated operator-facing HTTP service — the same NestJS service that gains the operator half of the journey REST APIs (see D2) — serves HTTP to the admin browser. It is deployed beside the gateway, host-routed (`admin.host → operator-edge`, `app.host → gateway`), and calls core's `TenantJourneyService` via gRPC (the same pattern the gateway uses today). The gateway MUST NOT gain operator routes. The operator edge replicates minimally what the gateway provides for public traffic: TLS termination, operator auth, and allowlisting.
+**The original seam and why it is rejected.** ADR-027's original seam was the invite-accept boundary: the operator acts before accept (provision tenant, issue first-admin invite), and everything from accept on (wizard, team, billing) was on the main web client. The original justification was that the "tenant admin acts as a user; journey UX belongs with marketplace surfaces." That justification is REJECTED. The founder/tenant-creating actor is privileged — they create the tenant, issue the first-admin invite, and run the org/team/billing wizard. Privileged onboarding must not ship in the consumer bundle. This is ADR-027's OWN argument for pulling operator flows off web, applied consistently instead of stopping at the invite boundary. The original justification stopped at accept because it conflated "the invitee is a participant" with "the onboarding work is a participant act." The invitee may be a future participant, but the work of onboarding — creating the tenant, inviting the team, configuring billing — is operator/administrative work performed by a privileged actor.
 
-**Why this shape.** ADR-027's Edge topology (recorded 2026-09-30, supervisor) already fixes the frame: admin traffic sits BESIDE the gateway, not behind it; a shared edge is permitted ONLY as host-based routing with no service coupling behind it; the admin path replicates TLS, operator auth, allowlisting. The browser-can't-speak-gRPC gap is real, but the edge fix respects these constraints — they are why ADR-027 rejected routing operator traffic through the public front door. A dedicated operator HTTP service is the minimal shape that satisfies all of them: it has its own listener, credentials, network policy, and audit; it introduces no operator routes on the gateway; and it does not couple services behind a shared edge.
+**The new seam.** The tenant onboarding lane — the tenant-creating and tenant-administrating work — moves OUT of `apps/web` and OUT of the gateway. `apps/web` keeps MARKETPLACE flows only. The split is:
+
+| Actor act | Surface | Rationale |
+| --------- | ------- | --------- |
+| Provision tenant, suspend/resume/delete tenant | admin surface | Operator-only; privileged, audited, allowlistable |
+| Issue first-admin / sales invite | admin surface | Pre-provisioning; no tenant exists yet (ADR-025 §5) |
+| Issue team invites (b2.org_admin, b2.org_member) | admin surface | Tenant administration |
+| Accept b2.org_admin / b2.org_member invite, run org/team/billing wizard | admin surface | Tenant administration by the privileged tenant-creating actor |
+| Completion and provisioning status/retry | admin surface | Tenant lifecycle management |
+| Tenant settings | admin surface | Tenant administration |
+| Operator admin keys and audit signers | admin surface | Cross-tenant read and admin signing is the operator job function |
+| Consumer/provider signup | marketplace surface | Unchanged |
+| Provider invite accept (c.provider) | marketplace surface | Joining a tenant as supply is a marketplace act (ADR-025 §3) |
+| Provider profile and availability | marketplace surface | Marketplace act |
+| Booking, discovery | marketplace surface | Unchanged |
+
+**Seam test:** the actor's trust function. If the actor is creating or administrating a tenant, the act belongs on the admin surface. If the actor is participating in a tenant as a marketplace member (consumer or provider), the act belongs on the marketplace surface. The question is no longer "is the actor operating or participating?" but "is the actor administrating this tenant or participating in it?"
+
+**Why this is consistent with ADR-027's core invariant.** ADR-027's Purpose says: "every future feature must remember which regime it serves, operator endpoints ship to every consumer download, and operator actions are a flag away from participant confusion in audit." The original seam violated this by shipping the wizard (operator/administrative work) in the consumer bundle. The new seam fixes that: no tenant-administration work ships in the consumer bundle.
+
+---
+
+### D2 — Accept splits by audience
+
+**The two invite families.** There are two invite families in the tree:
+
+1. **`public.pending_admin_invites`** (migration 000026, TKT-141 Slice 2) — the B1 operator's pre-provisioning first-admin/sales invite. Platform-global; addressed to `tenant_slug`; keyed on email; DESTROYED at accept with no `accepted_at`/`accepted_by` column.
+2. **`public.invitations`** (migration 000003, TKT-049) — tenant-scoped team invites, roles `c.provider` / `b2.org_admin` / `b2.org_member`, `tenant_id NOT NULL`.
+
+**The accept path already branches by audience** (ADR-025:112: `AcceptInvitation` branches by audience at accept time — shared-row creation only for B1/ops; tenant-row creation otherwise). The HTTP accept surface now splits the same way:
+
+- **`c.provider` invitees accept on the MARKETPLACE surface** (`apps/web`, the existing `apps/web/src/app/auth/provider-invite-accept/page.tsx` path). Joining a tenant as supply is a marketplace act, settled and unchanged.
+- **`b2.org_admin` / `b2.org_member` invitees AND the B1 first-admin invitees accept on the ADMIN surface**, matching where the wizard now lives. The first-admin invitee is the founder/tenant-creating actor — privileged, not a marketplace participant.
+
+**The backend accept path** is `apps/core/internal/authz/tenant_invite.go:133` (`AcceptInvite`) and `:286` (`DeclineInvite`). No backend change; only the HTTP surface that calls it splits.
+
+---
+
+### D3 — The admin HTTP edge is `apps/ops`
+
+**The gap.** ADR-027's Session posture says the admin client "consumes `apps/ops` only as a gRPC backplane," but a browser cannot speak gRPC. A browser-facing operator HTTP surface must exist.
+
+**The decision.** `apps/ops` (ASP.NET Core, C#/.NET) serves the operator/admin HTTP edge, host-routed `admin.host → ops`, exactly as ADR-027's Edge topology originally said. The `admin.host → ops` clause at ADR-027:54 is NO LONGER SUPERSEDED — it STANDS.
+
+**Why this shape.** ADR-027's Edge topology (recorded 2026-09-30, supervisor) already fixed the frame: admin traffic sits BESIDE the gateway, not behind it; a shared edge is permitted ONLY as host-based routing with no service coupling behind it; the admin path replicates TLS, operator auth, allowlisting. `apps/ops` already has HTTP listeners (code default `:8082`, host `:8083` per `docs/architecture/ports.md:43-44,58`). Serving the admin HTTP edge from ops respects every invariant: it has its own listener, credentials, network policy, and audit; it introduces no operator routes on the gateway; and it does not couple services behind a shared edge. A previous draft's choice of a new NestJS service beside the gateway is rejected — it adds a component without removing one, and it contradicts ADR-027's own Edge-topology clause.
+
+**What ops gains.** Serving a public operator API from `apps/ops` means that runtime gains auth, CORS, rate-limiting, session handling, and allowlisting that it does not have today (TKT-061: health/metrics plus a Signal proxy). This is recorded as work, not as a reason to refuse. `apps/ops` is chartered by `docs/architecture/architecture.md:39` as "Platform ops tooling, remediation workflows" — which tenant provisioning and first-admin invite issuance plainly are. This is ops's first real capability beyond health/metrics.
 
 **Alternatives rejected:**
 
-1. **grpc-web proxy in front of `apps/ops`** (rejected: ADR-027's own text calls `apps/ops` "a gRPC backplane," and its HTTP surface today is health/metrics plus platform-matching (TKT-061; `docs/architecture/ports.md:43-44,58`). A grpc-web proxy would either put a public HTTP surface in front of that backplane or be a separate component anyway — and the separate component is the operator HTTP service this amendment decides on).
-2. **Operator REST routes on the gateway behind a path prefix** (rejected: violates the gateway-MUST-NOT-gain-operator-routes invariant; reintroduces regime mixing one layer down).
-3. **Operator REST routes on `apps/ops`'s HTTP port** (rejected: ops's HTTP port (code default `:8082`, host `:8083`) serves health/metrics only (TKT-061; `docs/architecture/ports.md:43-44`); adding public API routes would mix a public surface into the backplane's HTTP listener — and the separate HTTP adapter this route would need is the very service this amendment decides on).
+1. **A new NestJS service beside the gateway** (rejected: the previous draft's choice. Adds a component without removing one; contradicts ADR-027's `admin.host → ops` clause which STANDS; the browser-can't-speak-gRPC gap is already closed by ops's HTTP listener).
+2. **grpc-web proxy in front of `apps/ops`** (rejected: ops's HTTP listener is not a grpc-web proxy; adding a proxy layer adds a component without removing one).
+3. **Operator REST routes on the gateway behind a path prefix** (rejected: violates the gateway-MUST-NOT-gain-operator-routes invariant; reintroduces regime mixing one layer down).
+4. **Operator REST routes on `apps/ops`'s gRPC port** (rejected: gRPC is mesh-internal, not browser-facing; the browser needs HTTP).
 
-#### Recommendation notes — D1
+#### Recommendation notes — D3
 
 ##### Recommendation note — operator host name
 
-**Recommended value:** `admin.csprng.io` (operator surface) vs `app.csprng.io` (marketplace surface).
+**Recommended value:** `admin.csprng.io` (admin surface) vs `app.csprng.io` (marketplace surface).
 
-**Reasoning:** Follows the `app.host → gateway` half of ADR-027's Edge topology, which this amendment PRESERVES unchanged; the `admin.host → ops` half is SUPERSEDED to `admin.host → operator-edge` (see the supersession table at the top of this amendment). The marketplace client (`apps/web`) and the admin client (`apps/admin`) already have separate origins per ADR-027's Session posture.
+**Reasoning:** Follows the `app.host → gateway` half of ADR-027's Edge topology, which this amendment PRESERVES unchanged; the `admin.host → ops` half STANDS (no longer superseded).
 
 **Explicit flag:** This is a recommendation, not a pinned value. The exact domain names are a deployment decision. A formal pin + security review + user sign-off is required before this value is in force.
-
-##### Recommendation note — operator edge listener port
-
-**Recommended value:** HTTP on `:3002` (in-cluster; host port-forward TBD per Tiltfile), gRPC on a mesh-internal port.
-
-**Reasoning:** `docs/architecture/ports.md` shows `:3000` (gateway in-cluster), `:3001` (gateway native-dev only). `:3002` is the next free port in the NestJS HTTP range. The gRPC port follows the mesh-internal pattern (like the gateway's `:55005`).
-
-**Explicit flag:** This is a recommendation, not a pinned value. The exact port must be verified against `docs/architecture/ports.md` and the Tiltfile before deployment. A formal pin is required before this value is in force.
 
 ##### Recommendation note — operator auth mechanism
 
 **Recommended value:** OPAQUE-first (per ADR-017) with operator allowlist enforcement at the edge; operator IdP integration per deployment.
 
-**Reasoning:** ADR-027's Session posture already says "Operator auth integrates once (operator IdP/allowlist per deployment)." ADR-017 (accepted) establishes OPAQUE-first as the platform auth construction. The operator edge should reuse the platform auth pattern, not invent a new one.
+**Reasoning:** ADR-027's Session posture already says "Operator auth integrates once (operator IdP/allowlist per deployment)." ADR-017 (accepted) establishes OPAQUE-first as the platform auth construction. The admin edge should reuse the platform auth pattern, not invent a new one.
 
 **Explicit flag:** This is a recommendation, not a pinned value. The exact auth mechanism (OPAQUE vs passkey vs IdP-federated) and the allowlist format are deployment decisions. A formal pin + security review is required before this value is in force.
 
-### D2 — Service topology for the onboarding journey REST APIs
+---
 
-**The gap.** Today the onboarding journey REST APIs are NestJS in `apps/gateway/src/tenant-journey/` — a thin proxy over core's `TenantJourneyService` gRPC. ADR-027's seam splits this surface: the operator half (provision tenant, issue first-admin invite) belongs to the admin surface; the participant half (accept invite, org/team/billing wizard) stays on `apps/web` via the gateway. The question is where the operator half's REST APIs live.
+### D4 — The admin-side journey REST APIs are reimplemented in C# in `apps/ops`
 
-**The two candidates.**
+**The gap.** Today the onboarding journey REST APIs are NestJS in `apps/gateway/src/tenant-journey/` — a thin proxy over core's `TenantJourneyService` gRPC. Under the new seam (D1), the tenant onboarding lane moves to the admin surface. The question is where the admin-side journey REST APIs live.
 
-**(a) `apps/ops` (C#/.NET) — a PORT of the frozen contract.** This is NOT a move but a reimplementation of TKT-049's frozen endpoint table (idempotency-key replay, slug-locked 409s, `invalid_role` 400s, token-free invite views, the 201/200/202/400/404/409/422 translation, the `ErrorEnvelope` codes) in C#/.NET.
+**The decision.** The admin-side journey REST APIs are reimplemented in C# in `apps/ops`. The frozen NestJS implementation is the REFERENCE SPEC. The C# reimplementation is tested against it — field by field.
 
-- **Cost:** The frozen contract has many subtle rules that were frozen and tested in NestJS/TypeScript. Reimplementing them in C# is error-prone: any drift in status-code translation, error-code strings, idempotency replay semantics, or slug-rule enforcement is a contract violation. The port must be verified against the frozen contract field-by-field.
-- **Cost:** `apps/ops` is a gRPC backplane per ADR-027's own text, and its HTTP port is health/metrics only (TKT-061; `docs/architecture/ports.md:43-44`). Serving the operator REST APIs from it would mix a public API into the backplane's HTTP listener (probes + public API on the same port). A separate HTTP adapter would still be needed — adding a component rather than removing one.
-- **Cost:** The gateway's journey module contains the working, tested translation logic. Porting it discards that investment and re-tests it.
-- **Benefit:** The admin client would have one backplane (ops) for all operator acts, simplifying its backend topology.
-- **Benefit:** The journey REST logic and the ops gRPC service share the same codebase (C#), enabling shared types and validation.
+**The drift objection and why it is an accepted cost, not a blocker.** The frozen contract has subtle rules (idempotency-key replay, slug-locked 409s, `invalid_role` 400s, token-free invite views, the 201/200/202/400/404/409/422 translation, the `ErrorEnvelope` codes) that were frozen and tested in NestJS/TypeScript. The user's ruling: the NestJS implementation is FROZEN and the C# reimplementation is TESTED AGAINST IT — so contract drift is a testable property, not an unbounded risk, and it is not a reason to refuse the move. The mitigation is: test the C# implementation against the frozen reference, field by field. The frozen NestJS code and its tests are the oracle; the C# tests assert the same contract.
 
-**(b) A second NestJS service beside the gateway — a MOVE within the same runtime.** The operator half of `apps/gateway/src/tenant-journey/` moves to a new NestJS service (see D1). The frozen contract stays in TypeScript/NestJS where it was frozen and tested. The new service calls core's `TenantJourneyService` via gRPC (the same pattern the gateway uses).
+**Why `apps/ops` is the right home.** `apps/ops` is chartered by `docs/architecture/architecture.md:39` as "Platform ops tooling, remediation workflows" — which tenant provisioning and first-admin invite issuance plainly are. The admin-side journey REST APIs are tenant onboarding/administration, which is platform ops tooling. Serving them from the same runtime that serves the admin HTTP edge (D3) means one deployment, one auth perimeter, one audit lane for the entire admin surface. The reimplementation is in the same language as the runtime that serves it, enabling shared types and validation.
 
-- **Cost:** A new NestJS deployment to operate (but the repo already runs multiple Next.js and NestJS services — this is not unusual).
-- **Cost:** The operator half of the journey module must be extracted from the gateway into the new service. This is a move (same language, same runtime), so the frozen contract is preserved — but the extraction must be verified to preserve every frozen field.
-- **Benefit:** No language rewrite — the frozen contract stays where it was frozen and tested. Zero port risk.
-- **Benefit:** The NestJS service serves HTTP directly (no adapter, no grpc-web proxy).
-- **Benefit:** Lane separation — operator APIs are on a separate service from the gateway, respecting the seam ADR-027 drew.
-- **Benefit:** The new service calls core via gRPC (same pattern as the gateway), so no gRPC surface change to core.
+**What is reimplemented.** The admin-side endpoints from TKT-049's frozen endpoint table: tenant create/read/update, provisioning status/retry, invite create/list (operator half), the org/team/billing wizard, completion, and the admin-surface accept endpoints (D5). The NestJS gateway module (`apps/gateway/src/tenant-journey/`) remains as the reference spec and for the participant half that stays on the gateway (provider accept, provider-facing reads).
 
-**The decision: (b) — a second NestJS service.** The port risk in (a) is decisive. The frozen contract was frozen in NestJS/TypeScript on 2026-09-12 (TKT-049) and is covered by tests. Reimplementing it in C#/.NET introduces contract-drift risk for zero architectural benefit: the contract's subtle rules (status-code translation, error codes, idempotency replay, slug rules) exist only as TypeScript today, and `apps/ops` — a gRPC backplane whose HTTP port is health/metrics (TKT-061; `docs/architecture/ports.md:43-44`) — is not where a public API surface belongs. A move within the same runtime preserves the frozen contract byte-for-byte, requires no new service adapter, and keeps the lane separation ADR-027 requires. The cost — one more NestJS deployment to operate — is real but bounded and consistent with the repo's existing multi-service topology.
+**Alternatives rejected:**
 
-**The seam is reaffirmed, not widened.** The invite-accept boundary is unchanged: provision tenant and issue first-admin invite are operator acts (admin surface); accept invite and the org/team/billing wizard are participant acts (main-web). The amendment routes no act across the seam. Two consequences:
+1. **A second NestJS service beside the gateway** (rejected: the previous draft's choice. Adds a component without removing one; contradicts the `admin.host → ops` clause which STANDS; the frozen contract stays in TypeScript but now lives in a second service that still needs HTTP serving, auth, and deployment — all of which ops already has or is gaining in D3).
+2. **Keep the admin-side journey REST APIs on the gateway** (rejected: the gateway MUST NOT gain operator routes; the admin-side journey is operator/administrative work under the new seam).
 
-1. **TKT-049's frozen endpoint table SPLITS across two edges** rather than moving as a unit. The operator half (tenant create/read/update, provisioning status/retry, invite create/list) serves from the operator edge; the participant half (slug availability for the wizard, wizard plan persistence, invite accept) stays on the gateway. The split follows the seam exactly — no endpoint moves across it.
-
-2. **ADR-027 reorders the journey** — provisioning becomes an operator pre-step rather than something the founder's wizard completion triggers. Under ADR-027, the operator provisions the tenant and issues the first-admin invite; the invited admin then accepts and runs the wizard. This is why ADR-027 already lists TKT-049 as "re-scope waits on acceptance" (Deferred table). The frozen contract fields (slug rule, idempotency keys, token-free views, state machine, error codes) are untouched by this amendment; the re-scoping of which actor triggers which transition is a TKT-049 implementation concern that waits on ADR-027's acceptance.
-
-**If the seam should change:** if a future decision moves the wizard (or any participant act) to `apps/admin`, that would break ADR-027's core invariant — the seam test that routes by "is the actor operating or participating?" Such a change must be recorded as an explicit decision point naming what it would break, not made silently. This amendment does not change the seam.
-
-#### Recommendation notes — D2
+#### Recommendation notes — D4
 
 ##### Recommendation note — operator surface URL path prefix
 
 **Recommended value:** `/v1/...` (the frozen contract paths verbatim, without the gateway's global `api` prefix).
 
-**Reasoning:** The gateway applies `app.setGlobalPrefix('api')`, so journey paths on the gateway are `/api/v1/...`. The operator surface should serve the same frozen paths under `/v1/...` (no `api` prefix) to distinguish the operator edge from the participant edge and to keep the frozen contract paths recognizable.
+**Reasoning:** The gateway applies `app.setGlobalPrefix('api')`, so journey paths on the gateway are `/api/v1/...`. The admin surface should serve the same frozen paths under `/v1/...` (no `api` prefix) to distinguish the admin edge from the marketplace edge and to keep the frozen contract paths recognizable.
 
 **Explicit flag:** This is a recommendation, not a pinned value. The exact path prefix is a contract decision that must be verified against TKT-049's frozen endpoint table. A formal pin is required before this value is in force.
 
-### D3 — Supersession of TKT-049's 2026-09-12 single-public-origin placement
+---
+
+### D5 — The shared accept endpoint is served per-audience
+
+**The question.** The accept endpoint serves two audiences that now sit on two different surfaces: providers on the marketplace surface, admin-role and first-admin invitees on the admin surface. Where does the accept HTTP endpoint live?
+
+**The decision.** The accept endpoint is served per-audience on each surface:
+
+- **Marketplace surface (gateway):** serves `c.provider` invite accept. The existing `apps/web/src/app/auth/provider-invite-accept/page.tsx` path calls the gateway's accept endpoint, which calls core's `AcceptInvite` via gRPC.
+- **Admin surface (ops):** serves `b2.org_admin` / `b2.org_member` / first-admin invite accept. The admin client calls ops's accept endpoint, which calls core's `AcceptInvite` via gRPC.
+
+**Why per-audience, not shared on the gateway.** A shared accept endpoint on the gateway would put admin-surface accept routes on the gateway, violating the gateway-MUST-NOT-gain-operator-routes invariant. The accept endpoint is really two different endpoints serving two different audiences with different trust postures: the provider accept is a marketplace act (unauthenticated, token-authorized, rate-limited), while the admin-role/first-admin accept is an admin-surface act (authenticated as the operator/founder, allowlisted). Serving them on their respective surfaces matches the seam split exactly.
+
+**The backend accept path is unchanged:** `apps/core/internal/authz/tenant_invite.go:133` (`AcceptInvite`) and `:286` (`DeclineInvite`). Only the HTTP surface that calls it splits.
+
+---
+
+### D6 — Security requirements for the admin edge
+
+The first review pass (now void — it reviewed pre-ruling text) raised six items that survive. A security reviewer will test them. They are recorded here as requirements.
+
+**(a) Auth mechanism PINNED.** The admin edge's auth mechanism must be PINNED as a requirement to ADR-017's accepted OPAQUE-first construction, not left as a per-deployment choice. Only parameter values (lifetimes, KDF params, allowlist format) may stay open. This is a requirement, not a recommendation.
+
+**(b) Bounded replication must account for CORS and rate-limiting.** The bounded-replication argument (D3's "Why this shape") must account for CORS and rate-limiting, not only TLS/auth/allowlisting. D3 itself names TLS/CORS/rate-limiting as the reason the single-public-origin decision existed. The admin edge replicates all three: TLS termination, operator auth, allowlisting, CORS policy, and rate-limiting. The operational cost of the second origin is bounded because the admin edge replicates the full set, not a subset.
+
+**(c) Session/cookie security named as requirements.** Session and cookie security at the admin edge must be named as requirements: HttpOnly, Secure, SameSite, CSRF on state-changing calls, session lifecycle (creation, renewal, expiry, invalidation). Values (lifetimes, cookie names, CSRF token format) are deployment decisions. These are requirements, not recommendations.
+
+**(d) ops-to-core gRPC hop held to the same standard.** The ops-to-core gRPC hop must be explicitly held to the same mTLS / service-identity / network-policy standard as the gateway's hop, not left implied. `apps/ops` calls core's `TenantJourneyService` via gRPC exactly as the gateway does today — mesh-internal, mTLS delegated to the mesh, no app-layer TLS (per ADR-005's posture for gRPC). This is a requirement.
+
+**(e) Unauthenticated accept entry point.** The admin surface gains an UNAUTHENTICATED, token-authorized accept entry point (for the admin-role/first-admin invitees who accept on the admin surface). This entry point must reuse TKT-050's invite-accept error-shape rules: a single generic denial; unknown/expired/consumed collapse onto it; no enumeration. Plus a rate limit and a denial-audit sink (TKT-050's own risk note names the landed internal/availability audit + rate-limit ports). Security must rule on this entry point before acceptance. This is a requirement.
+
+---
+
+### D7 — Supersession of TKT-049's 2026-09-12 single-public-origin placement
 
 **The stale row.** TKT-049's 2026-09-12 decision log froze the `/v1/*` journey edge on the gateway under the global `api` prefix "to keep a single public origin" for TLS/CORS/rate-limiting.
 
-**The supersession.** ADR-027's beside-the-gateway topology partially reverses that placement for OPERATOR traffic. The operator half of the journey REST APIs moves to the operator edge (D1/D2), which is a second public origin. The reasoning: the single-public-origin decision was made to avoid duplicating TLS/CORS/rate-limiting across runtimes. But ADR-027's Edge topology (recorded 2026-09-30, supervisor) already established that operator traffic must NOT flow through the gateway — routing operator traffic through the public front door would reintroduce regime mixing one layer down and couple gateway compromise to operator capability. When the two decisions conflict for operator traffic, the trust-boundary decision (ADR-027) wins over the operational-convenience decision (TKT-049 placement). The operator edge replicates TLS, operator auth, and allowlisting — the same properties the single-public-origin decision sought to centralize — so the operational cost of the second origin is bounded.
+**The supersession.** Under the new seam (D1), the tenant onboarding lane moves to the admin surface. The admin-side journey REST APIs are served from `apps/ops` (D4), which is a second public origin. The reasoning: the single-public-origin decision was made to avoid duplicating TLS/CORS/rate-limiting across runtimes. But ADR-027's Edge topology (recorded 2026-09-30, supervisor) already established that operator traffic must NOT flow through the gateway — routing operator traffic through the public front door would reintroduce regime mixing one layer down and couple gateway compromise to operator capability. When the two decisions conflict for admin-surface traffic, the trust-boundary decision (ADR-027) wins over the operational-convenience decision (TKT-049 placement). The admin edge replicates TLS, operator auth, allowlisting, CORS, and rate-limiting (D6b) — the same properties the single-public-origin decision sought to centralize — so the operational cost of the second origin is bounded.
 
-**What is superseded: PLACEMENT only.** The supersession covers which origin serves the operator half of the journey REST APIs. It does NOT touch the frozen contract fields: slug rule, idempotency keys, token-free views, state machine, error codes, status-code translation, `ErrorEnvelope` shapes. Those stand unless a future amendment explicitly restates them. A reader of the stale TKT-049 rows finds this supersession here, in D3, and in the amendment's decision-log row.
+**What is superseded: PLACEMENT only.** The supersession covers which origin serves the admin-side journey REST APIs. It does NOT touch the frozen contract fields: slug rule, idempotency keys, token-free views, state machine, error codes, status-code translation, `ErrorEnvelope` shapes. Those stand unless a future amendment explicitly restates them.
 
-**What is NOT superseded:** The participant half of the journey (accept invite, wizard, team, billing) stays on the gateway under the single-public-origin placement. The TKT-049 placement decision stands for participant traffic — the gateway remains the single public origin for all participant-facing surfaces.
+**What is NOT superseded:** The marketplace flows (consumer/provider signup, provider invite accept, provider profile and availability, booking, discovery) stay on the gateway under the single-public-origin placement. The TKT-049 placement decision stands for marketplace traffic — the gateway remains the single public origin for all marketplace-facing surfaces.
+
+---
 
 ### Consequences of this amendment
 
-- The admin client (`apps/admin`) has a decided HTTP edge: the operator NestJS service, deployed beside the gateway, host-routed, with its own TLS/auth/allowlist.
-- The operator half of the journey REST APIs has a decided home: the operator NestJS service, not `apps/ops`.
-- TKT-049's frozen endpoint table is now explicitly split across the seam, with the split points named.
-- TKT-049's 2026-09-12 single-public-origin placement is explicitly superseded for operator traffic, with the reasoning recorded.
-- ADR-027's review loop can now complete: the three open questions (admin HTTP edge, service topology, supersession) are settled, and the ADR can be promoted to `reviewed` once the reviewers return ACCEPT.
+- The admin surface has a decided HTTP edge: `apps/ops`, host-routed `admin.host → ops`, with its own TLS/auth/allowlist/CORS/rate-limiting.
+- The admin-side journey REST APIs have a decided home: C# in `apps/ops`, reimplemented from the frozen NestJS reference spec and tested against it.
+- Accept splits by audience: providers on the gateway (marketplace), admin-role and first-admin on ops (admin surface).
+- The seam is redefined: tenant onboarding/administration on the admin surface, marketplace flows on `apps/web`.
+- TKT-049's frozen endpoint table splits across the new seam, with the split points named.
+- TKT-049's 2026-09-12 single-public-origin placement is explicitly superseded for admin-surface traffic, with the reasoning recorded.
+- Security requirements for the admin edge are recorded (D6), including the pinned auth mechanism, bounded replication accounting for CORS/rate-limiting, session/cookie security, the ops-to-core gRPC standard, and the unauthenticated accept entry point.
+- `apps/ops` gains auth, CORS, rate-limiting, session handling, and allowlisting — recorded as work, not as a barrier.
 
 ### References for this amendment
 
 - `docs/tickets/TKT-273-adr027-service-topology-amendment.md` (the ticket that tracks this amendment)
 - `docs/tickets/TKT-049-tenant-journey-impl.md` (the frozen contract and the 2026-09-12 placement decision superseded here)
-- ADR-027's Edge topology (recorded 2026-09-30, supervisor) — the invariants this amendment honors
-- ADR-005 (HTTP/gRPC dual-server runtime) — scope-checked and NOT applicable: it governs the CORE runtime's `:8080`/`:50051` ports, not `apps/ops`'s surface; it is not a basis for this amendment (see the correction row in the decision log below)
-- ADR-017 (auth constructions) — the OPAQUE-first pattern the operator edge reuses
-- `docs/architecture/ports.md` — the port map the operator edge's listener port is drawn from
+- `docs/tickets/TKT-061-ops-http-grpc-server.md` (what `apps/ops` is today — health/metrics + Signal proxy)
+- ADR-027's Edge topology (recorded 2026-09-30, supervisor) — the invariants this amendment honors; `admin.host → ops` STANDS
+- ADR-017 (auth constructions) — the OPAQUE-first pattern the admin edge is pinned to (D6a)
+- ADR-025 (tenant-isolated identity) — the accept-branches-by-audience rule (§5, :112)
+- `docs/architecture/ports.md` — the port map (`apps/ops` HTTP `:8082` code default / `:8083` host, gRPC `:50054`)
+- `docs/architecture/architecture.md:39` — ops's charter ("Platform ops tooling, remediation workflows")

@@ -62,6 +62,27 @@ class SemanticRetrievalProxy(search_pb2_grpc.SemanticRetrievalServicer):  # type
             self._channel = None
             self._stub = None
 
+    @staticmethod
+    def _extract_bearer(context: ServicerContext) -> str:
+        """Extract the Bearer token from incoming gRPC metadata.
+
+        The gateway forwards the user's JWT as `authorization` gRPC
+        metadata. P must forward it verbatim to G so G's interceptor
+        can validate it and resolve the tenant.
+        """
+        try:
+            md = context.invocation_metadata()
+        except Exception:
+            return ""
+        for key, value in md:
+            if key == "authorization":
+                v = value.decode() if isinstance(value, bytes) else str(value)
+                if v.startswith("Bearer "):
+                    token = v[len("Bearer "):].strip()
+                    if token:
+                        return token
+        return ""
+
     def _envelope_to_text(self, envelope: search_pb2.StructuredEnvelope) -> str:
         """Convert a structured envelope to a text representation for embedding.
 
@@ -182,10 +203,20 @@ class SemanticRetrievalProxy(search_pb2_grpc.SemanticRetrievalServicer):  # type
         # Re-embed the envelope into 768-dim (ADR-035 Option G).
         request = await self._reembed_envelope(request)
 
+        # Forward the authorization metadata so G can resolve the tenant
+        # from the verified JWT (TKT-106p). The gateway sends the bearer
+        # as gRPC metadata; P must forward it verbatim to G.
+        metadata = None
+        bearer_token = self._extract_bearer(context)
+        print(f"token: {bearer_token}")
+        if bearer_token:
+            metadata = (("authorization", f"Bearer {bearer_token}"),)
+
         try:
             return await self._stub.Search(  # type: ignore[union-attr]
                 request,
                 timeout=PROXY_DEADLINE_SECONDS,
+                metadata=metadata,
             )
         except grpc.RpcError as e:
             # Pass-through contract (TKT-106q) — see the Retrieve leg.
