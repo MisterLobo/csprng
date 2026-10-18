@@ -729,9 +729,6 @@ type SearchRequest struct {
 	ModelVersion string `protobuf:"bytes,3,opt,name=model_version,json=modelVersion,proto3" json:"model_version,omitempty"`
 	// Top-N candidates to return (default 10).
 	TopN int32 `protobuf:"varint,4,opt,name=top_n,json=topN,proto3" json:"top_n,omitempty"`
-	// Consumer identity for graph enrichment (Stage 6). Derived from the
-	// authenticated session, never from the request body.
-	ConsumerId string `protobuf:"bytes,5,opt,name=consumer_id,json=consumerId,proto3" json:"consumer_id,omitempty"`
 	// Opaque rubric-config version for ranking (Stage 7).
 	RubricVersion string `protobuf:"bytes,6,opt,name=rubric_version,json=rubricVersion,proto3" json:"rubric_version,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -794,13 +791,6 @@ func (x *SearchRequest) GetTopN() int32 {
 		return x.TopN
 	}
 	return 0
-}
-
-func (x *SearchRequest) GetConsumerId() string {
-	if x != nil {
-		return x.ConsumerId
-	}
-	return ""
 }
 
 func (x *SearchRequest) GetRubricVersion() string {
@@ -1046,14 +1036,12 @@ const file_csprng_search_v1_search_proto_rawDesc = "" +
 	"\rmodel_version\x18\x03 \x01(\tR\fmodelVersion\"l\n" +
 	"\x17StoreEmbeddingsResponse\x12!\n" +
 	"\fstored_count\x18\x01 \x01(\x05R\vstoredCount\x12.\n" +
-	"\x13stale_flagged_count\x18\x02 \x01(\x05R\x11staleFlaggedCount\"\xf1\x01\n" +
+	"\x13stale_flagged_count\x18\x02 \x01(\x05R\x11staleFlaggedCount\"\xd0\x01\n" +
 	"\rSearchRequest\x12@\n" +
 	"\benvelope\x18\x01 \x01(\v2$.csprng.search.v1.StructuredEnvelopeR\benvelope\x12\x1c\n" +
 	"\tembedding\x18\x02 \x03(\x02R\tembedding\x12#\n" +
 	"\rmodel_version\x18\x03 \x01(\tR\fmodelVersion\x12\x13\n" +
-	"\x05top_n\x18\x04 \x01(\x05R\x04topN\x12\x1f\n" +
-	"\vconsumer_id\x18\x05 \x01(\tR\n" +
-	"consumerId\x12%\n" +
+	"\x05top_n\x18\x04 \x01(\x05R\x04topN\x12%\n" +
 	"\x0erubric_version\x18\x06 \x01(\tR\rrubricVersion\"\x93\x02\n" +
 	"\x0eSearchResponse\x129\n" +
 	"\x06ranked\x18\x01 \x03(\v2!.csprng.search.v1.RankedCandidateR\x06ranked\x12,\n" +

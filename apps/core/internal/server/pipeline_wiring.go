@@ -121,14 +121,13 @@ func (s *SemanticRetrievalGRPCServer) Search(ctx context.Context, req *searchv1.
 	orchestrator := NewComposedSearchPipeline(s, engine, s.TenantDBOpener)
 
 	// Build the pipeline request from the gRPC request.
-	// The tenant is NOT set here — the orchestrator derives it from the
-	// authenticated context.
+	// Neither tenant nor consumer identity is set here — the orchestrator
+	// derives both from the authenticated context.
 	pipelineReq := pipeline.Request{
 		Envelope:      req.GetEnvelope(),
 		Embedding:     req.GetEmbedding(),
 		ModelVersion:  req.GetModelVersion(),
 		TopN:          req.GetTopN(),
-		ConsumerID:    req.GetConsumerId(),
 		RubricVersion: req.GetRubricVersion(),
 	}
 

@@ -388,11 +388,9 @@ describe('Discovery thin-proxy gateway slice', () => {
       expect(code).toBe(200);
       const forwarded = calls.search[calls.search.length - 1]?.request;
       expect(calls.search.length).toBe(before + 1);
-      // consumerId is the sub claim from the JWT, not tenant_id and not
-      // anything from the request body. Stage 6 enrichment requires
-      // consumerId to be the consumer's user identity (TKT-106p).
-      expect(forwarded?.consumerId).toBe(SESSION_SUB);
-      expect(forwarded?.consumerId).not.toBe('tenant-attacker-666');
+      // Neither tenant nor consumer identity is set on the request body —
+      // both come from the JWT via the gRPC interceptor on the G side.
+      expect(forwarded?.consumerId).toBeUndefined();
     });
 
     it('denies a credential with no readable tenant_id as the generic 401', async () => {
@@ -464,13 +462,13 @@ describe('Discovery thin-proxy gateway slice', () => {
       expect(readCallerSubject(noSub)).toBeUndefined();
     });
 
-    it('consumerId is the sub claim, not tenant_id', () => {
+    it('toSearchRequest carries no identity field', () => {
       const parsed = validateRankedPayload(VALID_PAYLOAD);
       expect('input' in parsed).toBe(true);
       if (!('input' in parsed)) return;
-      const request = toSearchRequest(parsed.input, SESSION_SUB);
-      expect(request.consumerId).toBe(SESSION_SUB);
-      expect(request.consumerId).not.toBe(SESSION_TENANT);
+      const request = toSearchRequest(parsed.input);
+      expect(request.consumerId).toBeUndefined();
+      expect(JSON.stringify(request)).not.toContain('consumerId');
     });
   });
 

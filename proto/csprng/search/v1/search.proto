@@ -240,10 +240,6 @@ message SearchRequest {
   // Top-N candidates to return (default 10).
   int32 top_n = 4;
 
-  // Consumer identity for graph enrichment (Stage 6). Derived from the
-  // authenticated session, never from the request body.
-  string consumer_id = 5;
-
   // Opaque rubric-config version for ranking (Stage 7).
   string rubric_version = 6;
 }

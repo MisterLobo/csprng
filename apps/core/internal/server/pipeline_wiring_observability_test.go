@@ -84,7 +84,6 @@ func TestComposedSearchEmitsStageBoundaries(t *testing.T) {
 		},
 		Embedding:    []float32{1, 2, 3},
 		ModelVersion:  "bge-base-en-v1.5",
-		ConsumerID:    "consumer-1",
 		RubricVersion: "rubric-v1",
 	}
 
@@ -187,7 +186,6 @@ func TestComposedSearchWritesAuditRow(t *testing.T) {
 		Embedding:    vector,
 		ModelVersion:  "bge-base-en-v1.5",
 		TopN:          10,
-		ConsumerId:    "consumer-1",
 		RubricVersion: "rubric-v1",
 	}
 
@@ -212,7 +210,6 @@ func TestComposedSearchWritesAuditRow(t *testing.T) {
 		pipeline.EnvelopeHash(pipeline.Request{
 			Envelope:     req.Envelope,
 			ModelVersion: req.ModelVersion,
-			ConsumerID:   req.ConsumerId,
 		}),
 	).Scan(ctx, &count)
 	require.NoError(t, err)

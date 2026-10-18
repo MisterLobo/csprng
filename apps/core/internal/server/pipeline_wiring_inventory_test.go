@@ -65,7 +65,6 @@ func TestPipelineWiringInventory(t *testing.T) {
 		Embedding:    make([]float32, EmbeddingDimension),
 		ModelVersion:  "bge-base-en-v1.5",
 		TopN:          10,
-		ConsumerId:    "consumer-1",
 		RubricVersion: "rubric-v1",
 	}
 
@@ -225,8 +224,7 @@ func TestPipelineWiringInventory_SearchHandlerEdgeCases(t *testing.T) {
 			req: &searchv1.SearchRequest{
 				Embedding:   make([]float32, EmbeddingDimension),
 				ModelVersion: "bge-base-en-v1.5",
-				ConsumerId:   "consumer-1",
-			},
+					},
 		},
 		{
 			name: "wrong embedding dimension",
@@ -239,8 +237,7 @@ func TestPipelineWiringInventory_SearchHandlerEdgeCases(t *testing.T) {
 				},
 				Embedding:   make([]float32, 384),
 				ModelVersion: "bge-base-en-v1.5",
-				ConsumerId:   "consumer-1",
-			},
+					},
 		},
 		{
 			name: "empty model version",
@@ -253,8 +250,7 @@ func TestPipelineWiringInventory_SearchHandlerEdgeCases(t *testing.T) {
 				},
 				Embedding:   make([]float32, EmbeddingDimension),
 				ModelVersion: "",
-				ConsumerId:   "consumer-1",
-			},
+					},
 		},
 		{
 			name: "empty consumer id",
@@ -267,7 +263,6 @@ func TestPipelineWiringInventory_SearchHandlerEdgeCases(t *testing.T) {
 				},
 				Embedding:   make([]float32, EmbeddingDimension),
 				ModelVersion: "bge-base-en-v1.5",
-				ConsumerId:   "",
 			},
 		},
 		{
@@ -281,8 +276,7 @@ func TestPipelineWiringInventory_SearchHandlerEdgeCases(t *testing.T) {
 				},
 				Embedding:   make([]float32, EmbeddingDimension),
 				ModelVersion: "bge-base-en-v1.5",
-				ConsumerId:   "consumer-1",
-			},
+					},
 		},
 	}
 
@@ -317,7 +311,6 @@ func TestPipelineWiringInventory_SearchHandlerNoTenantContext(t *testing.T) {
 		},
 		Embedding:   make([]float32, EmbeddingDimension),
 		ModelVersion: "bge-base-en-v1.5",
-		ConsumerId:   "consumer-1",
 	}
 	resp, err := srv.Search(context.Background(), req)
 	require.Error(t, err)
@@ -337,7 +330,6 @@ func TestPipelineWiringInventory_SearchHandlerNilServer(t *testing.T) {
 		},
 		Embedding:   make([]float32, EmbeddingDimension),
 		ModelVersion: "bge-base-en-v1.5",
-		ConsumerId:   "consumer-1",
 	}
 	ctx := authz.WithTenantContext(context.Background(), &authz.TenantContext{
 		UserID:   "user-1",

@@ -142,7 +142,6 @@ func TestFullPipeline(t *testing.T) {
 	o.RankOptions = rankingOptionsFor(order)
 
 	req := request()
-	req.ConsumerID = consumer.ConsumerID
 
 	result, err := o.Run(ctxFor(fixtureTenant), req)
 	if err != nil {

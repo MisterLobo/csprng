@@ -185,18 +185,14 @@ export function validateRankedPayload(
 /**
  * Map the validated payload to the privacy-contracted `SearchRequest`.
  *
- * Carries ONLY {envelope, int8_vector, model_version, top_n, consumer_id} —
+ * Carries ONLY {envelope, embedding, model_version, top_n, rubric_version} —
  * no field derived from `PIIFilteredText` exists in this builder, so the
  * drop is structural, not conditional. `rubricVersion` is a default
- * version string; G's ranking uses it. Tenant identity comes from the
- * JWT via the gRPC interceptor, never from the request body. `consumerId`
- * is the consumer's user identity (`sub` claim) — required by Stage 6
- * enrichment for per-consumer relation features (TKT-106p).
+ * version string; G's ranking uses it. Neither tenant nor consumer
+ * identity is set here — both come from the JWT via the gRPC
+ * interceptor, never from the request body.
  */
-export function toSearchRequest(
-  payload: RankedPayload,
-  consumerId: string,
-): SearchRequest {
+export function toSearchRequest(payload: RankedPayload): SearchRequest {
   const envelope: StructuredEnvelope = {
     serviceType: payload.serviceType,
     subjectTags: payload.subject ? [payload.subject] : [],
@@ -205,14 +201,13 @@ export function toSearchRequest(
     audience: payload.audience,
     urgency: payload.urgency,
   };
-  const request: SearchRequest = {
+  return {
     envelope,
     embedding: [],
     modelVersion: payload.modelVersion,
     topN: DEFAULT_TOP_N,
     rubricVersion: 'default',
   };
-  return { ...request, consumerId };
 }
 
 /**

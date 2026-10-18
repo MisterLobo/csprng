@@ -56,12 +56,15 @@ type AvailabilityFilter interface {
 
 // Request is one composed pipeline invocation.
 //
-// It carries NO tenant field, and that absence is the rule rather than an
-// oversight: the tenant is read from the authenticated context and nowhere
-// else (see Run). A tenant id on this struct would be a caller-supplied
-// scope, and the contract for this surface — stated on the proto, on the
-// gRPC server, and in search-pipeline.md §2.1 — is that the tenant id is
-// injected from the verified session and never taken from a request body.
+// It carries NO tenant field and NO consumer-identity field, and those
+// absences are the rule rather than an oversight: both the tenant and the
+// consumer identity are read from the authenticated context (the JWT's
+// tenant_id and sub claims, resolved by the gRPC interceptor) and nowhere
+// else (see Run). A tenant id or consumer id on this struct would be a
+// caller-supplied scope, and the contract for this surface — stated on
+// the proto, on the gRPC server, and in search-pipeline.md §2.1 — is that
+// identity is injected from the verified session and never taken from a
+// request body.
 //
 // It carries NO free-form text field either. The composed path is
 // vector-only: the client pipeline (TKT-106a) filters PII, parses intent,
@@ -87,13 +90,6 @@ type Request struct {
 	// own default; above its cap, Stage 4 clamps. The orchestrator does
 	// not restate either bound.
 	TopN int32
-
-	// ConsumerID is the authenticated consumer's graph identity, used by
-	// Stage 6 to compute per-consumer relation features. It is required:
-	// the affinity half of the ranking is meaningless without it, and an
-	// empty value would silently produce an all-neutral affinity set
-	// rather than an error.
-	ConsumerID string
 
 	// RubricVersion is the opaque rubric-config version. It is passed to
 	// Stage 6 (which round-trips it untouched) and to Stage 7 (which
@@ -221,10 +217,14 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (*Result, error) {
 	// a request with no verified session must not reach a stage, because
 	// every stage below reads tenant-scoped data and a missing context is
 	// an auth-plumbing bug rather than a reason to pick a default tenant.
-	tenantID, err := tenantFromContext(ctx)
+	// The context carries BOTH the tenant id and the consumer identity
+	// (sub) — both are resolved from the JWT by the gRPC interceptor.
+	tc, err := tenantFromContext(ctx)
 	if err != nil {
 		return nil, &StageError{Stage: StageGate, Code: CodeNoTenantContext, Err: err}
 	}
+	tenantID := tc.TenantID
+	consumerID := tc.UserID
 
 	// Gate 2 — composition seams. Checked before any stage runs so a
 	// wiring mistake fails fast instead of after a retrieval round trip.
@@ -237,17 +237,11 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (*Result, error) {
 	}
 
 	// Gate 3 — request shape. The window comes from the envelope, so both
-	// are required; the consumer identity is required by Stage 6.
+	// are required. Consumer identity is NOT on the request — it comes
+	// from the authenticated context (Gate 1).
 	windowStart, windowEnd, err := requestWindow(req)
 	if err != nil {
 		return nil, &StageError{Stage: StageGate, Code: CodeInvalidRequest, Err: err}
-	}
-	if req.ConsumerID == "" {
-		return nil, &StageError{
-			Stage: StageGate,
-			Code:  CodeInvalidRequest,
-			Err:   fmt.Errorf("%w: consumer id is required for relation enrichment", ErrInvalidRequest),
-		}
 	}
 
 	// The envelope hash is the deterministic, privacy-preserving
@@ -322,7 +316,7 @@ func (o *Orchestrator) Run(ctx context.Context, req Request) (*Result, error) {
 	_, err = o.instrument(ctx, StageBoundaryEnrichment, tenantID, envelopeHash, rubricVersion,
 		func(ctx context.Context) (int, error) {
 			var eerr error
-			enriched, eerr = enrich.Enrich(ctx, db, req.ConsumerID, enrichCandidates(survivors), req.RubricVersion, o.EnrichOptions)
+			enriched, eerr = enrich.Enrich(ctx, db, consumerID, enrichCandidates(survivors), req.RubricVersion, o.EnrichOptions)
 			if eerr != nil {
 				return 0, eerr
 			}
@@ -400,14 +394,16 @@ func requestWindow(req Request) (time.Time, time.Time, error) {
 	return start, end, nil
 }
 
-// tenantFromContext reads the authenticated tenant id from ctx. It is the
-// only tenant source in this package.
-func tenantFromContext(ctx context.Context) (string, error) {
+// tenantFromContext reads the authenticated tenant context from ctx. It is
+// the only tenant and consumer-identity source in this package. The
+// returned context carries both TenantID (the JWT tenant_id claim) and
+// UserID (the JWT sub claim), both resolved by the gRPC interceptor.
+func tenantFromContext(ctx context.Context) (*authz.TenantContext, error) {
 	tc, ok := authz.TenantContextFrom(ctx)
 	if !ok || tc == nil || tc.TenantID == "" {
-		return "", ErrNoTenantContext
+		return nil, ErrNoTenantContext
 	}
-	return tc.TenantID, nil
+	return tc, nil
 }
 
 // enrichCandidates projects Stage 5's surviving candidates onto Stage 6's
@@ -483,10 +479,9 @@ func (o *Orchestrator) startSpan(ctx context.Context, rec observability.StageRec
 
 // EnvelopeHash computes the deterministic, privacy-preserving hash of the
 // structured intent envelope for audit and log correlation. It hashes the
-// envelope's proto wire form plus the model version and consumer id —
-// never raw text (the request carries none). Two requests with the same
-// envelope content hash identically; different content hashes
-// differently.
+// envelope's proto wire form plus the model version — never raw text (the
+// request carries none). Two requests with the same envelope content hash
+// identically; different content hashes differently.
 func EnvelopeHash(req Request) string {
 	h := sha256.New()
 	if req.Envelope != nil {
@@ -495,6 +490,5 @@ func EnvelopeHash(req Request) string {
 		}
 	}
 	h.Write([]byte(req.ModelVersion))
-	h.Write([]byte(req.ConsumerID))
 	return hex.EncodeToString(h.Sum(nil))
 }

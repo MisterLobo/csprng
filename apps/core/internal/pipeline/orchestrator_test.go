@@ -69,7 +69,6 @@ func request() Request {
 		Embedding:    []float32{1, 2, 3},
 		ModelVersion:  "bge-base-en-v1.5",
 		TopN:          10,
-		ConsumerID:    fixtureConsumer,
 		RubricVersion: fixtureRubric,
 	}
 }
@@ -564,7 +563,6 @@ func TestRunInvalidRequestsAreDiagnosable(t *testing.T) {
 		"no time window":     func(r *Request) { r.Envelope.TimeWindow = nil },
 		"bad window start":   func(r *Request) { r.Envelope.TimeWindow.Start = "not-a-time" },
 		"window not ordered": func(r *Request) { r.Envelope.TimeWindow.End = r.Envelope.TimeWindow.Start },
-		"no consumer":        func(r *Request) { r.ConsumerID = "" },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {

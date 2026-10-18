@@ -753,7 +753,6 @@ func (f *tenantFixture) request() pipeline.Request {
 		Embedding:    fixtureVector(),
 		ModelVersion:  "fixture-model-v1",
 		TopN:          10,
-		ConsumerID:    f.consumerID,
 		RubricVersion: fixtureRubric,
 	}
 }

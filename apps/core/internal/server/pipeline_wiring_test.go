@@ -54,7 +54,6 @@ func TestComposedSearchRunsOrchestrator(t *testing.T) {
 		Embedding:    []float32{1, 2, 3},
 		ModelVersion:  "bge-base-en-v1.5",
 		TopN:          10,
-		ConsumerId:    "consumer-1",
 		RubricVersion: "rubric-v1",
 	}
 
@@ -92,7 +91,6 @@ func TestComposedSearchNilServer(t *testing.T) {
 		},
 		Embedding:   []float32{1, 2, 3},
 		ModelVersion: "bge-base-en-v1.5",
-		ConsumerId:   "consumer-1",
 	}
 	ctx := authz.WithTenantContext(context.Background(), &authz.TenantContext{
 		UserID:   "user-1",
@@ -137,7 +135,6 @@ func TestComposedSearchNoTenantContext(t *testing.T) {
 		},
 		Embedding:   []float32{1, 2, 3},
 		ModelVersion: "bge-base-en-v1.5",
-		ConsumerId:   "consumer-1",
 	}
 	// No tenant context — fail closed.
 	resp, err := srv.Search(context.Background(), req)
