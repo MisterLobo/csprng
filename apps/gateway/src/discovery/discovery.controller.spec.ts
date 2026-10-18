@@ -18,6 +18,7 @@ import type {
   SearchResponse,
 } from '../proto/csprng/search/v1/search';
 import { readCallerTenantId } from './backends';
+import { readCallerSubject } from '../tenant-journey/jwt-hook';
 import { validateRankedPayload, toSearchRequest, toProviderCard } from './dto';
 
 /**
@@ -39,13 +40,14 @@ import { validateRankedPayload, toSearchRequest, toProviderCard } from './dto';
  */
 
 const SESSION_TENANT = 'tenant-session-42';
+const SESSION_SUB = 'user-77';
 const CORE_JWT = [
   Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString(
     'base64url',
   ),
   Buffer.from(
     JSON.stringify({
-      sub: 'user-77',
+      sub: SESSION_SUB,
       tenant_id: SESSION_TENANT,
       roles: ['c.consumer'],
     }),
@@ -194,8 +196,6 @@ describe('Discovery thin-proxy gateway slice', () => {
       expect(forwarded?.embedding).toEqual([]);
       expect(forwarded?.modelVersion).toBe('parser-wasm-qwen3-hash-384-v1');
       expect(forwarded?.topN).toBe(10);
-      // Tenant comes from the session (AC6 asserts the negative too).
-      expect(forwarded?.consumerId).toBe(SESSION_TENANT);
       // The bearer rides as downstream metadata (core's identity input).
       expect(calls.search[calls.search.length - 1]?.ctx.bearerToken).toBe(
         CORE_JWT,
@@ -388,7 +388,10 @@ describe('Discovery thin-proxy gateway slice', () => {
       expect(code).toBe(200);
       const forwarded = calls.search[calls.search.length - 1]?.request;
       expect(calls.search.length).toBe(before + 1);
-      expect(forwarded?.consumerId).toBe(SESSION_TENANT);
+      // consumerId is the sub claim from the JWT, not tenant_id and not
+      // anything from the request body. Stage 6 enrichment requires
+      // consumerId to be the consumer's user identity (TKT-106p).
+      expect(forwarded?.consumerId).toBe(SESSION_SUB);
       expect(forwarded?.consumerId).not.toBe('tenant-attacker-666');
     });
 
@@ -420,9 +423,8 @@ describe('Discovery thin-proxy gateway slice', () => {
       const parsed = validateRankedPayload(VALID_PAYLOAD);
       expect('input' in parsed).toBe(true);
       if (!('input' in parsed)) return;
-      const request = toSearchRequest(parsed.input, SESSION_TENANT);
+      const request = toSearchRequest(parsed.input);
       expect(request.topN).toBe(10);
-      expect(request.consumerId).toBe(SESSION_TENANT);
       expect(JSON.stringify(request)).not.toContain(PII_TEXT);
     });
 
@@ -448,6 +450,27 @@ describe('Discovery thin-proxy gateway slice', () => {
         'sig',
       ].join('.');
       expect(readCallerTenantId(noTenant)).toBeUndefined();
+    });
+
+    it('readCallerSubject transcribes sub and fails closed otherwise', () => {
+      expect(readCallerSubject(CORE_JWT)).toBe(SESSION_SUB);
+      expect(readCallerSubject(undefined)).toBeUndefined();
+      expect(readCallerSubject('not-a-jwt')).toBeUndefined();
+      const noSub = [
+        Buffer.from(JSON.stringify({ alg: 'HS256' })).toString('base64url'),
+        Buffer.from(JSON.stringify({ tenant_id: 't' })).toString('base64url'),
+        'sig',
+      ].join('.');
+      expect(readCallerSubject(noSub)).toBeUndefined();
+    });
+
+    it('consumerId is the sub claim, not tenant_id', () => {
+      const parsed = validateRankedPayload(VALID_PAYLOAD);
+      expect('input' in parsed).toBe(true);
+      if (!('input' in parsed)) return;
+      const request = toSearchRequest(parsed.input, SESSION_SUB);
+      expect(request.consumerId).toBe(SESSION_SUB);
+      expect(request.consumerId).not.toBe(SESSION_TENANT);
     });
   });
 
@@ -504,10 +527,9 @@ describe('Discovery thin-proxy gateway slice', () => {
       );
       const parsed = validateRankedPayload(VALID_PAYLOAD);
       if (!('input' in parsed)) throw new Error('unreachable');
-      const request = toSearchRequest(parsed.input, SESSION_TENANT);
+      const request = toSearchRequest(parsed.input);
       const out = await backend.search(request, CTX);
       expect(captured.length).toBe(1);
-      expect(captured[0]?.['consumerId']).toBe(SESSION_TENANT);
       expect(captured[0]?.['topN']).toBe(10);
       expect(JSON.stringify(captured[0])).not.toContain(PII_TEXT);
       expect(out.ranked).toHaveLength(1);
@@ -532,10 +554,10 @@ describe('Discovery thin-proxy gateway slice', () => {
       const parsed = validateRankedPayload(VALID_PAYLOAD);
       if (!('input' in parsed)) throw new Error('unreachable');
       await expect(
-        backend.search(toSearchRequest(parsed.input, SESSION_TENANT), CTX),
+        backend.search(toSearchRequest(parsed.input, SESSION_SUB), CTX),
       ).rejects.toBeInstanceOf(SearchBackendError);
       const err = await backend
-        .search(toSearchRequest(parsed.input, SESSION_TENANT), CTX)
+        .search(toSearchRequest(parsed.input, SESSION_SUB), CTX)
         .then(
           () => null,
           (e: unknown) => e as SearchBackendError,

@@ -11,7 +11,10 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { SearchRequest } from '../proto/csprng/search/v1/search';
-import { extractBearerToken } from '../tenant-journey/jwt-hook';
+import {
+  extractBearerToken,
+  readCallerSubject,
+} from '../tenant-journey/jwt-hook';
 import { DiscoveryService, SEARCH_FORWARD_DEADLINE_MS } from './backends';
 import {
   toEnvelope,
@@ -89,8 +92,17 @@ export class DiscoveryController {
     // Tenant binding comes from the verified session — the body cannot
     // choose it (a foreign `tenant_id` in the payload is ignored).
     const caller = extractBearerToken(authorization);
-    const tenantId = this.discovery.tenantFor(caller, requestId);
-    const request: SearchRequest = toSearchRequest(parsed.input, tenantId);
+    this.discovery.tenantFor(caller, requestId);
+    const sub = readCallerSubject(caller.bearerToken);
+    if (!sub) {
+      this.fail(
+        'invalid_or_expired',
+        'Authentication failed',
+        requestId,
+        HttpStatus.UNAUTHORIZED,
+      );
+    }
+    const request: SearchRequest = toSearchRequest(parsed.input, sub);
     const out = await this.discovery.search(request, requestId, authorization);
     const providers: ProviderCard[] = out.ranked.map(toProviderCard);
     return { providers };

@@ -248,7 +248,7 @@ export class DiscoveryService {
     authorization?: string,
   ): Promise<SearchResponse> {
     const caller = extractBearerToken(authorization);
-    const tenantId = this.tenantFor(caller, requestId);
+    this.tenantFor(caller, requestId);
     if (!this.backend) {
       this.logger.warn(
         `discovery.ranked request_id=${requestId} outcome=unavailable`,
@@ -268,12 +268,9 @@ export class DiscoveryService {
     const started = Date.now();
     this.logger.log(`discovery.ranked request_id=${requestId}`);
     try {
-      // The session tenant overrides anything the caller-side mapper put in
-      // the request — the body can never choose the tenant scope.
-      const out = await this.backend.search(
-        { ...input, consumerId: tenantId },
-        ctx,
-      );
+      // Neither tenant nor consumer identity is set on the request body —
+      // both come from the JWT via the gRPC interceptor on the G side.
+      const out = await this.backend.search(input, ctx);
       this.logger.log(
         `discovery.ranked request_id=${requestId} outcome=ok ` +
           `latency_ms=${Date.now() - started}`,
