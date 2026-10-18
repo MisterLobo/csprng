@@ -7,7 +7,7 @@
 - **Tags:** architecture, security, frontend
 - **Status:** open
 - **Responsible agent:** architect
-- **Agents (lifecycle):** project-manager (author/cutter); architect (implementer, pending); security (reviewer, pending); frontend-lead (reviewer, pending); non-author structural reviewer (reviewer, pending); closer (pending)
+- **Agents (lifecycle):** project-manager (author/cutter); architect (implementer); security (reviewer, pending); frontend-lead (reviewer, pending); non-author structural reviewer (reviewer, pending); closer (pending)
 - **Created:** 2026-10-19
 - **Linked sessions:** `docs/sessions/2026-10-19.md`
 
@@ -83,13 +83,13 @@ Ticket-shape precedent: [TKT-178](TKT-178-adr025-revision-pass.md) (ADR-025 revi
 
 ## Acceptance criteria
 
-- [ ] AC1 — the amendment lands as an in-file section of ADR-027. Pass bar: `grep -n "^## Amendment" docs/adr/ADR-027-b1-admin-surface-separation.md` → exit 0; prints at least one `## Amendment …` heading line.
+- [x] AC1 — the amendment lands as an in-file section of ADR-027. Pass bar: `grep -n "^## Amendment" docs/adr/ADR-027-b1-admin-surface-separation.md` → exit 0; prints at least one `## Amendment …` heading line.
 - [ ] AC2 — ADR-027's Review record carries a dated ACCEPT verdict from security. Pass bar: `grep -cE "\| security[^|]*ACCEPT" docs/adr/ADR-027-b1-admin-surface-separation.md` → prints a count ≥ 1; exit 0.
 - [ ] AC3 — ADR-027's Review record carries a dated ACCEPT verdict from frontend-lead. Pass bar: `grep -cE "\| frontend-lead[^|]*ACCEPT" docs/adr/ADR-027-b1-admin-surface-separation.md` → prints a count ≥ 1; exit 0.
 - [ ] AC4 — the owed non-author structural reviewer has returned a dated ACCEPT: the Review record carries ≥ 3 ACCEPT verdicts in total (security and frontend-lead are AC2/AC3, so the third row can only be the structural reviewer's). Pass bar: `grep -cE "\| ACCEPT \|" docs/adr/ADR-027-b1-admin-surface-separation.md` → prints a count ≥ 3; exit 0.
 - [ ] AC5 — ADR-027's Status is promoted to `reviewed`, not `accepted`. Pass bar: `grep -m1 "^- \*\*Status:\*\*" docs/adr/ADR-027-b1-admin-surface-separation.md` → prints `- **Status:** reviewed …`; exit 0. (The single Status line cannot read both; `accepted` is the user's decision alone and no agent may set it.)
-- [ ] AC6 — the doc-integrity gate exits 0. Pass bar: `node scripts/gate-doc-integrity.mjs --quiet` → exit 0; summary ends `VERDICT: PASS` with `REGRESSION=0`.
-- [ ] AC7 — the amendment does not contradict ADR-027's invite-accept seam: the seam sentence is intact. Pass bar: `grep -F "everything from accept on (enrollment ceremony per ADR-025 §5, wizard, team, billing) is main-web" docs/adr/ADR-027-b1-admin-surface-separation.md` → exit 0; prints ≥ 1 line.
+- [x] AC6 — the doc-integrity gate exits 0. Pass bar: `node scripts/gate-doc-integrity.mjs --quiet` → exit 0; summary ends `VERDICT: PASS` with `REGRESSION=0`.
+- [x] AC7 — the amendment does not contradict ADR-027's invite-accept seam: the seam sentence is intact. Pass bar: `grep -F "everything from accept on (enrollment ceremony per ADR-025 §5, wizard, team, billing) is main-web" docs/adr/ADR-027-b1-admin-surface-separation.md` → exit 0; prints ≥ 1 line.
 
 ## Verification
 
@@ -106,11 +106,81 @@ node scripts/gate-session-stamp-order.mjs     → 0 violations
 node scripts/gate-session-stamp-future.mjs    → AHEAD=0
 ```
 
+Landing evidence (architect implementer, 2026-10-19):
+
+```
+grep -n "^## Amendment" docs/adr/ADR-027-b1-admin-surface-separation.md
+  → exit 0 — 101:## Amendment 2026-10-19 — operator HTTP edge and service topology  [AC1 PASS]
+
+grep -F "everything from accept on (enrollment ceremony per ADR-025 §5, wizard, team, billing) is main-web" docs/adr/ADR-027-b1-admin-surface-separation.md
+  → exit 0 — seam sentence intact at line 40  [AC7 PASS]
+
+node scripts/gate-doc-integrity.mjs --quiet
+  → exit 0 — VERDICT: PASS, REGRESSION=0, HISTORICAL-DISCLOSED=253, PLACEHOLDER=1  [AC6 PASS]
+
+node scripts/gate-decision-log-table.mjs
+  → 17 findings, 2 REGRESSION — both foreign (TKT-106n:110 committed, TKT-265:78 untracked);
+    zero findings for ADR-027 or TKT-273; ADR-027 decision-log row (2026-10-19) is
+    contiguous, 4 cells, correct date order  [advisory, not this slice]
+
+node scripts/gate-session-stamp-order.mjs
+  → exit 0 — 1045 stamps across 46 files, 0 violations, VERDICT: PASS
+
+node scripts/gate-session-stamp-future.mjs
+  → exit 0 — AHEAD=0, VERDICT: PASS
+```
+
+AC1, AC6, AC7 ticked — the ACs the implementer can evidence now. AC2–AC5 left unticked: they are the review-loop ACCEPTs (security, frontend-lead, non-author structural reviewer) and the `draft` → `reviewed` promotion, which are not the implementer to claim.
+
+Correction landing evidence (architect, 2026-10-19 — the three defects ordered corrected in the `50ccd2d1` amendment text; user ruling: D2 STANDS, the operator edge is a dedicated NestJS service beside the gateway, NOT a C# port to `apps/ops`):
+
+```
+$ grep -n "^## Amendment" docs/adr/ADR-027-b1-admin-surface-separation.md
+102:## Amendment 2026-10-19 — operator HTTP edge and service topology
+  → exit 0 — Amendment heading present; the new supersession subsection sits inside it [AC1 PASS]
+
+$ grep -F "everything from accept on (enrollment ceremony per ADR-025 §5, wizard, team, billing) is main-web" docs/adr/ADR-027-b1-admin-surface-separation.md
+Seam test: the invite-accept boundary. Everything before accept (provision, invite) is admin-client; everything from accept on (enrollment ceremony per ADR-025 §5, wizard, team, billing) is main-web. ...
+  → exit 0 — seam sentence intact, untouched [AC7 PASS]
+
+$ node scripts/gate-doc-integrity.mjs --quiet
+  → exit 0 — VERDICT: PASS, REGRESSION=0, HISTORICAL-DISCLOSED=253, PLACEHOLDER=1, UNDATED=0  [AC6 PASS]
+
+$ grep -c "ADR-005's trust boundary" docs/adr/ADR-027-b1-admin-surface-separation.md
+0
+  → the misapplied-citation phrasing is fully withdrawn
+
+$ grep -c "per ADR-005" docs/adr/ADR-027-b1-admin-surface-separation.md
+1
+  → the single remaining hit is the ORIGINAL 2026-10-19 decision-log row (line 99), which is append-only and is never edited; the withdrawal is recorded by the NEW correction row (line 100), and the References bullet (line 233) now states ADR-005 is scope-checked and NOT applicable
+
+$ grep -n "ADR-005" docs/adr/ADR-027-b1-admin-surface-separation.md
+99:| 2026-10-19 | Amendment: ... (original decision-log row — append-only, stands as the record of what was decided and why at the time)
+100:| 2026-10-19 | Correction to this amendment: ... (the new row recording the withdrawal)
+233:- ADR-005 (HTTP/gRPC dual-server runtime) — scope-checked and NOT applicable: ... (References bullet rewritten)
+  → three mentions, all accounted for; no active claim that ADR-005 governs or forbids ops's HTTP surface remains
+
+$ grep -n "Superseded to\|STANDS and is not superseded\|The listener facts stand" docs/adr/ADR-027-b1-admin-surface-separation.md
+114:| Session posture `:42` — "`apps/ops` (C# gRPC) remains the API backplane for both" | **Superseded for the operator half.** ...
+116:| Edge topology `:54` — "`admin.host → ops`" | **Superseded to "`admin.host → operator-edge`".** The `app.host → gateway` half STANDS ...
+117:| Edge topology `:52` — ops's listeners (HTTP `:8082`, gRPC `:50054`) ... | **The listener facts stand; the targeting does not.** ...
+  → the supersession table names all four contradicted clauses (a)-(d) by reference; the parent's text is not edited
+
+$ node scripts/gate-decision-log-table.mjs
+  → 17 findings, 2 REGRESSION — both foreign and pre-existing (TKT-106n:110 committed, TKT-265:78 untracked);
+    zero findings for ADR-027 or TKT-273; the ADR-027 decision-log table (header + separator + 3 rows)
+    is contiguous, 4 escape-aware cells per row, dates non-decreasing  [advisory gate, not this slice]
+```
+
+AC1, AC6, AC7 re-run after the correction and still PASS. AC2–AC5 remain unticked — they are the review loop's, not the implementer's.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-10-19 | project-manager | Ticket cut: scope + command-based ACs + owner stated | gates run pre-commit; see `## Verification`; landing SHA appended at close |
+| 2026-10-19 | architect (implementer) | ADR-027 amendment landing: `## Amendment 2026-10-19` section + decision-log row + Linked ticket line | AC1/AC6/AC7 ticked (evidence in `## Verification`); AC2–AC5 unticked (review loop's, not implementer's); ADR-027 Status stays `draft`; doc-integrity `REGRESSION=0` PASS; decision-log-table 2 REGRESSIONs both foreign (TKT-106n, TKT-265); commit SHA recorded in `docs/sessions/2026-10-19.md` |
+| 2026-10-19 | architect (correction) | ADR-027 amendment correction per user ruling (D2 STANDS — dedicated NestJS operator edge, NOT a C# port): DEFECT 1 (ADR-005 misapplication) removed from D1 alts 1/3, D2 cost bullet + decision paragraph, References bullet; DEFECT 2 (unnamed self-contradiction) resolved by the new `### Supersession of earlier ADR-027 clauses (by reference only)` subsection naming clauses (a)–(d) + preserved invariants; DEFECT 3 (host note) fixed; one decision-log correction row appended (append-only) | User ruling recorded (D2 stands); AC1/AC6/AC7 re-run and still PASS (evidence in `## Verification` above); doc-integrity `REGRESSION=0` PASS; decision-log-table 2 REGRESSIONs both foreign/pre-existing (TKT-106n committed, TKT-265 untracked), zero for this slice; ADR-027 decision-log table contiguous, 4 escape-aware cells/row, dates non-decreasing; ADR-027 Status stays `draft`; seam sentence untouched; ADR-005/ADR-025/ADR-011/TKT-049 bodies untouched |
 
 ## Files touched (TKT-273)
 
@@ -119,6 +189,12 @@ node scripts/gate-session-stamp-future.mjs    → AHEAD=0
 - `docs/adr/README.md` — ADR index row mirrored at promotion; SHA appended at landing.
 - `docs/sessions/2026-10-19.md` — this cut's session section; SHA recorded in the section body.
 - `2755ea50` (full `2755ea50f43b9cdadfe4ecbb6202c7699667b536`) — cut commit: introduced this ticket file, the index row, and the session section together (three paths staged by explicit pathspec; gates green — uniqueness / scope-clarity / doc-integrity / audit-placeholder / touched-requirement PASS; decision-log-table advisory FAIL on foreign `TKT-265:78` only, not this slice). Landing SHAs for the ADR-side files are appended at their landing commits.
+- `docs/adr/ADR-027-b1-admin-surface-separation.md` — landing: in-file `## Amendment 2026-10-19` section appended (D1 admin HTTP edge, D2 service topology, D3 supersession, recommendation notes), one decision-log row added (2026-10-19), Linked ticket line updated to cite TKT-273. Status NOT promoted (stays `draft` — AC2–AC5 are the review loop's, not the implementer's).
+- `docs/tickets/TKT-273-adr027-service-topology-amendment.md` — landing: lifecycle roster updated (architect implementer, not pending), AC1/AC6/AC7 ticked with landing evidence, this Files touched row, Audit row below.
+- `docs/sessions/2026-10-19.md` — landing: architect session section appended (this work).
+- 2026-10-19 correction landing — `docs/adr/ADR-027-b1-admin-surface-separation.md`: DEFECT 1 — every claim that ADR-005 governs or forbids ops's HTTP surface removed (D1 alternatives 1 and 3, the D2 cost bullet, the D2 decision paragraph, the References bullet), replaced with the accurate basis (ADR-027's own "gRPC backplane" text; ops HTTP = health/metrics per TKT-061; `docs/architecture/ports.md:43-44,58`), rejection of `apps/ops` now rests on the contract-drift argument. DEFECT 2 — new `### Supersession of earlier ADR-027 clauses (by reference only)` subsection (lines 107-125) names all four contradicted clauses — (a) `:42` "remains the API backplane for both" (superseded for the operator half), (b) `:42` "consumes `apps/ops` only as a gRPC backplane" (superseded), (c) `:54` `admin.host → ops` (superseded to `admin.host → operator-edge`; `app.host → gateway` STANDS), (d) `:52` ops listeners `:8082`/`:50054` (facts stand, no longer the admin-traffic target) — plus the five PRESERVED Edge-topology invariants; the parent's text is not edited. DEFECT 3 — host recommendation note now cites `app.host → gateway` as the preserved pattern and `admin.host → ops` as the superseded one; stays a recommendation note. One new decision-log row appended (line 100) recording the correction; earlier rows untouched.
+- 2026-10-19 correction landing — `docs/tickets/TKT-273-adr027-service-topology-amendment.md`: this Files touched row, the `## Verification` correction-landing evidence block, and the `## Audit` correction row appended. No ACs added or removed; AC1/AC6/AC7 re-run and still hold.
+- 2026-10-19 correction landing — `docs/sessions/2026-10-19.md`: the correction session section appended (this work).
 
 ## Risks / open questions
 

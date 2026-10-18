@@ -182,7 +182,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-106p](TKT-106p-search-pipeline-production-wiring.md)  | Search pipeline production readiness (N→P→G→N on gRPC, ship-ready)          | feature  | backend, security, architecture  | done        | P2 |
 | [TKT-106q](TKT-106q-ai-grpc-error-passthrough.md)          | AI P-proxy gRPC error-code pass-through (UNAVAILABLE masking fix)           | bugfix   | backend, ai, observability       | done        | P2 |
 | [TKT-106r](TKT-106r-ai-proto-gencode-runtime-align.md)      | apps/ai py stub gencode/runtime alignment (uv pytest unblock)               | bugfix   | backend, ai, tooling             | done        | P1 |
-| [TKT-106s](TKT-106s-grpc-jwt-claims-tenant-interceptor.md) | gRPC tenant context — resolve tenant_id from the bearer JWT, not the slug env | bugfix   | backend, security, architecture | open        | P1 |
+| [TKT-106s](TKT-106s-grpc-jwt-claims-tenant-interceptor.md) | gRPC tenant context — resolve tenant_id from the bearer JWT, not the slug env | done   | backend, security, architecture | done    | P1 |
 | [TKT-107](TKT-107-auth-flow-browser-tests.md)            | Auth flow browser tests (login + register)                                     | feature  | frontend, testing, security      | open        | — |
 | [TKT-108](TKT-108-serenity-wasm-integration-test.md)     | Serenity opaque WASM client integration test                                   | feature  | frontend, testing, security      | in-progress | — |
 | [TKT-109](TKT-109-how-to-run-tests.md)                   | How to run tests guide (unit, e2e, per-runtime, nx)                            | docs     | docs, dx                         | done        | — |
