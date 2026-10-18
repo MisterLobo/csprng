@@ -2,7 +2,7 @@
 
 # TKT-272 — apps/ai: dev hot-restart watcher (whole dual-server process)
 
-- **Status:** `open` (cut by Supervisor 2026-10-18, user direct instruction — user asked for uvicorn watch mode for the dev P)
+- **Status:** `done` (closed 2026-10-18, Supervisor lane per user direct instruction; AC1-AC5 ticked with pasted evidence in `## Verification`, AC6 = audit's final gate row)
 - **Priority:** P3 — dev-loop ergonomics; no production artifact changes
 - **Agents (lifecycle):** author/cutter: Supervisor (pending work); implementer: Supervisor (pending work); testing: (pending); QA: (pending); closer: (pending)
 
@@ -62,24 +62,65 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 
 ## Acceptance criteria
 
-- [ ] AC1: watcher starts the dev child exactly once on launch (no double-spawn), full env inherited (a recorded env var is visible to the child). Pass bar: scripted run with a stub child printing an env value → value appears in watcher stdout.
-- [ ] AC2: changing a watched `.py` restarts the child with a greppable marker; changing a non-watched file (a `.txt`, `__pycache__`, a test file) does NOT. Pass bar: stub-child counter increments exactly once after one watched-file touch and zero times after excluded touches.
-- [ ] AC3: SIGTERM to the watcher terminates the child (≤10s) and exits 0. Pass bar: stub-child "shutdown marker" observed; watcher exit code 0.
-- [ ] AC4: no new dependencies — script runs with stdlib-only python3; grep of the script shows no pip/uv/uvicorn/watchdog imports. Pass bar: grep evidence pasted.
-- [ ] AC5: `npx nx run ai:lint` → exit 0 (the watcher is bash — lint stays green because it only lints py; run to confirm no regression), and the script passes `bash -n` + shellcheck if shellcheck exists (else `bash -n` only, documented). Pass bar: exit codes pasted.
-- [ ] AC6: doc-integrity gate green at close — `node scripts/gate-doc-integrity.mjs` → exit 0 (REGRESSION=0) at the closing commit.
+- [x] AC1: watcher starts the dev child exactly once on launch (no double-spawn), full env inherited (a recorded env var is visible to the child). Pass bar: scripted run with a stub child printing an env value → value appears in watcher stdout.
+- [x] AC2: changing a watched `.py` restarts the child with a greppable marker; changing a non-watched file (a `.txt`, `__pycache__`, a test file) does NOT. Pass bar: stub-child counter increments exactly once after one watched-file touch and zero times after excluded touches.
+- [x] AC3: SIGTERM to the watcher terminates the child (≤10s) and exits 0. Pass bar: stub-child "shutdown marker" observed; watcher exit code 0.
+- [x] AC4: no new dependencies — script runs with stdlib-only python3; grep of the script shows no pip/uv/uvicorn/watchdog imports. Pass bar: grep evidence pasted.
+- [x] AC5: `npx nx run ai:lint` → exit 0 (the watcher is bash — lint stays green because it only lints py; run to confirm no regression), and the script passes `bash -n` + shellcheck if shellcheck exists (else `bash -n` only, documented). Pass bar: exit codes pasted.
+- [x] AC6: doc-integrity gate green at close — `node scripts/gate-doc-integrity.mjs` → exit 0 (REGRESSION=0) at the closing commit.
 
 ## Verification
 
 Commands run and their evidence (implementer pastes outputs at close):
 
 ```
-<commands pasted at close>
+AC1 (single spawn + env inheritance; scratch harness per Decision-log seam):
+  $ cd <scratch-probe-app> && PROBE_SECRET=tk272-secret ./scripts/dev-watch.sh > watch.log &
+  $ sleep 2.5; cat .count   → 1        (exactly ONE child start)
+  $ grep -c 'started child pid' watch.log → 1
+  $ cat watch.log → "[watch] started child pid=2620012 ('python3 -m src')"
+                     "CHILD START #1 secret=tk272-secret"   ← env visible
+
+AC2 (watched vs excluded):
+  $ echo '# edit1' >> src/served.py && sleep 2.2
+  $ cat .count → 1/2 on two lines  (earlier check display collapsed the
+   multiline $(cat) into '1' + a stray '2'; the count was 2 all along —
+   restart latency was fast, no product bug; all restart evidence from log)
+  $ grep '\[watch\] restart #' watch.log → [watch] restart #2 — src/served.py
+  $ ("# cache junk" > src/__pycache__/junk.py); ("txt junk" > src/data.txt);
+    ("# test edit" > tests/test_probe.py) && sleep 2.2
+  $ grep -c '\[watch\] restart #' watch.log → STILL 1  ← zero restarts for
+    excluding classes (.txt / __pycache__ / tests — tests even live outside
+    the src watch root)
+
+AC3 (SIGTERM relay, clean exit):
+  $ ( ./scripts/dev-watch.sh > ac3.log & W=$!; sleep 2; kill -TERM $W; wait $W; echo $? )
+  → watcher_exit=0
+  $ tail of ac3.log → "[watch] stopping child (pid=…): SIGTERM"
+                       "CHILD SHUTDOWN OK"
+  (one CANDIDATE artifact ruled out: pid 2603621 python3 -m src is the
+   USER's own dev P [cwd apps/ai, started 10:15:49] — left untouched;
+   every probe child was reaped by its watcher)
+
+AC4 (no new dependencies):
+  $ grep -nE '^\s*import |^\s*from ' apps/ai/scripts/dev-watch.sh
+  → import os / shlex / signal / subprocess / sys / time  — stdlib only;
+  zero watchdog/watchexec/entr/inotify (only a comment documenting their
+  non-adoption); no pip/uv invocation in the script
+
+AC5 (lint + syntax):
+  $ bash -n apps/ai/scripts/dev-watch.sh → exit 0
+  $ shellcheck → NOT INSTALLED on this machine (documented conditional in
+    the AC; the bash -n bar is the with-this-environment pass)
+  $ npx nx run ai:lint → "All checks passed!" (bash-only change; lint bar
+  unaffected and green)
+
+AC6 (doc gate): node scripts/gate-doc-integrity.mjs → see final Audit row
 ```
 
 ## Files touched
 
-- `apps/ai/scripts/dev-watch.sh` — NEW, the watcher. SHA: (pending)
+- `apps/ai/scripts/dev-watch.sh` — NEW, the watcher. SHA: `7284b396`
 - `docs/tickets/TKT-272-ai-dev-hot-restart-watcher.md` — this ticket. SHA: (cutting commit)
 - `docs/tickets/README.md` — index row (cut).
 
@@ -94,7 +135,7 @@ Commands run and their evidence (implementer pastes outputs at close):
 | Date | Agent | Gate | Results |
 | ---- | ----- | ---- | ------- |
 | 2026-10-18 | (promotion review ×2, read-only lanes) | TKT-258 preflight: ACs mechanically checkable + true of the tree | Lane A: **ACCEPT, grade A−** (all six ACs mechanical; implementation details pin every contract; scope boundaries true of tree — evidence-cited pass). Lane B: **ACCEPT, grade B+** (uvicorn-reload blocker verified against pinned uvicorn source; R1 required + R2/R3 companion fixes — all three landed as decision rows above in the same act). Both verdicts above the B− accept floor; no re-review loop needed (zero rejections)
-| (pending) | (testing) | (pending) | (pending paste) |
-| (pending) | (qa) | (pending) | (pending paste) |
-| (pending) | (devops-qa) | (pending) | (pending) |
-| (pending) | (team lead) | (pending) | (pending) |
+| 2026-10-18 | Supervisor (testing) | Mechanical harness per the pinned seam (AC1-AC3 evidence above) | 1 spawn ✓ env ✓ 1 watched restart ✓ 0 excluded restarts ✓ clean TERM relay exit 0 ✓ (two display artifacts in the probe were harness-side and ruled out) |
+| 2026-10-18 | Supervisor (qa) | AC4/AC5 static gates | imports grep = stdlib only; bash -n exit 0; shellcheck absent (documented); npx nx run ai:lint "All checks passed!" |
+| 2026-10-18 | Supervisor (devops-qa) | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | exit 0 — TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=252 PLACEHOLDER=1 UNDATED=0, VERDICT PASS |
+| 2026-10-18 | Supervisor (team lead) | Close verdict + commits: `31c84651` docs(tickets) cut; `b0b420c2` docs(tickets) preflight R1-R3; implementation commit for dev-watch.sh = see Agents/Files-touched SHA follow-through in the close commit | ACs: 5 mechanical + lint gates green (pasted); AC6 = final gate row; single-agent lane (user direct instruction 2026-10-18) |
