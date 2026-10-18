@@ -409,3 +409,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-269](TKT-269-ticket-scope-clarity-gate.md) | Ticket scope-clarity gate — Scope boundary + Implementation details enforced at the cut | feature | process, devops | qa | P6 |
 | [TKT-270](TKT-270-rtc-transport-wiring.md) | RTC producer/consumer transport wired on signaling path (real mediasoup, not stubs) | feature | backend, frontend | draft | P4 |
 | [TKT-271](TKT-271-provider-metadata-sync-cli.md) | Provider metadata sync CLI — embeddings, graph, and default availability blocks | feature | backend, database, dev-tooling | draft | P3 |
+| [TKT-272](TKT-272-ai-dev-hot-restart-watcher.md)       | apps/ai dev hot-restart watcher (whole dual-server process)                 | feature  | backend, ai, tooling             | open        | P3 |
