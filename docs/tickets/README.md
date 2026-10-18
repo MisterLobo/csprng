@@ -410,3 +410,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-270](TKT-270-rtc-transport-wiring.md) | RTC producer/consumer transport wired on signaling path (real mediasoup, not stubs) | feature | backend, frontend | draft | P4 |
 | [TKT-271](TKT-271-provider-metadata-sync-cli.md) | Provider metadata sync CLI — embeddings, graph, and default availability blocks | feature | backend, database, dev-tooling | draft | P3 |
 | [TKT-272](TKT-272-ai-dev-hot-restart-watcher.md)       | apps/ai dev hot-restart watcher (whole dual-server process)                 | feature  | backend, ai, tooling             | done        | P3 |
+| [TKT-273](TKT-273-grpc-jwt-claims-tenant-interceptor.md) | gRPC tenant context — resolve tenant_id from the bearer JWT, not the slug env | bugfix | backend, security, architecture | draft | P1 |
