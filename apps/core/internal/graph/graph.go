@@ -58,9 +58,11 @@ const (
 )
 
 // GraphName returns the AGE graph name for a tenant.
-// The graph name is tenant_{tenant_id}, matching the schema naming convention.
+// The graph name is graph_tenant_{tenant_id} — prefixed to avoid conflict
+// with the tenant domain schema (tenant_{tenant_id}), which holds the
+// relational tables. AGE creates a separate schema for the graph.
 func GraphName(tenantID string) string {
-	return "tenant_" + tenantID
+	return "graph_tenant_" + tenantID
 }
 
 // ageSessionSetup applies the session-scoped prerequisites that every AGE
