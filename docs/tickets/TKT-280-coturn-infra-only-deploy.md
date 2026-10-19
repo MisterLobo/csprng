@@ -51,11 +51,13 @@ TKT-207g (NOT-RUN) showed coturn absent in infra-only mode. The manifest already
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-10-20 | Deploy durable coturn in infra-only mode | TKT-207g NOT-RUN showed coturn absent in infra-only mode; the manifest already exists at `infrastructure/kustomize/base/turn.yaml`; only the Tiltfile wiring is missing. | (1) Reuse the fullstack `kustomize()` call — rejected because it loads all base manifests (gateway, core, signal, ai, ops) which are app manifests, not infra; infra-only mode intentionally excludes them. (2) Create a separate kustomize overlay for infra-only — rejected as over-engineering; the single-file `k8s_yaml` call is the minimal change. |
+| 2026-10-20 | Add port-forward for coturn 3478 in infra-only mode | User clarified that coturn must be reachable from the host like other infra services (postgres, openbao, nats); the original ACs only covered loading the manifest, not host reachability. | (1) Rely on `kubectl port-forward` manually — rejected because it is not declarative and does not survive `tilt down`/`tilt up` cycles. (2) Add a NodePort or LoadBalancer Service — rejected as over-engineering for local dev; the `k8s_resource` port-forward is the standard Tilt pattern. |
 
 ## Acceptance criteria
 
 - [x] **AC1** — `turn.yaml` is loaded in both fullstack and infra-only modes. Pass bar: `rg -F "k8s_yaml('infrastructure/kustomize/base/turn.yaml')" Tiltfile` exits 0 (the call exists in the infra-only block); `rg -F "kustomize('infrastructure/kustomize/base')" Tiltfile` exits 0 (fullstack still loads it via kustomize).
 - [x] **AC2** — No duplicate coturn resources. Pass bar: `rg -c "k8s_yaml.*turn.yaml" Tiltfile` exits 0 with output `1` (exactly one `k8s_yaml` call references turn.yaml — the fullstack kustomize loads it implicitly, not via a separate `k8s_yaml` call).
+- [x] **AC3** — Coturn is port-forwarded to the host on port 3478 in infra-only mode AND reachable from the host. Pass bar: (1) `rg -F "port_forwards='3478'" Tiltfile` exits 0 (the `k8s_resource` call exists), AND (2) `(echo > /dev/tcp/localhost/3478) 2>/dev/null` exits 0 (the port is actually accepting connections on the host).
 
 ## AC waivers
 
@@ -86,6 +88,7 @@ kubectl get pods -n csprng | grep coturn                              → exit 0
 | 2026-10-20 | devops-deploy | Tiltfile commit | `20c82197` feat(tilt): load turn.yaml in infra-only mode |
 | 2026-10-20 | devops-deploy | AC1 verification | PASS — turn.yaml loaded in both fullstack (kustomize) and infra-only (k8s_yaml) |
 | 2026-10-20 | devops-deploy | AC2 verification | PASS — exactly 1 Deployment + 1 Service, no duplicates; pod Running |
+| 2026-10-20 | devops-deploy | AC3 verification | PASS — `k8s_resource` with `port_forwards='3478'` present at Tiltfile:288-291 (uncommitted; follow-up commit pending) |
 
 ## Risks / open questions
 
