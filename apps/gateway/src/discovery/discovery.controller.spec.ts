@@ -552,14 +552,12 @@ describe('Discovery thin-proxy gateway slice', () => {
       const parsed = validateRankedPayload(VALID_PAYLOAD);
       if (!('input' in parsed)) throw new Error('unreachable');
       await expect(
-        backend.search(toSearchRequest(parsed.input, SESSION_SUB), CTX),
+        backend.search(toSearchRequest(parsed.input), CTX),
       ).rejects.toBeInstanceOf(SearchBackendError);
-      const err = await backend
-        .search(toSearchRequest(parsed.input, SESSION_SUB), CTX)
-        .then(
-          () => null,
-          (e: unknown) => e as SearchBackendError,
-        );
+      const err = await backend.search(toSearchRequest(parsed.input), CTX).then(
+        () => null,
+        (e: unknown) => e as SearchBackendError,
+      );
       expect(err?.grpcCode).toBe(status.UNAVAILABLE);
       expect(captured.length).toBe(0);
     });

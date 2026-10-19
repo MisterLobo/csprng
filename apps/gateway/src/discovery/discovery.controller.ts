@@ -102,7 +102,7 @@ export class DiscoveryController {
         HttpStatus.UNAUTHORIZED,
       );
     }
-    const request: SearchRequest = toSearchRequest(parsed.input, sub);
+    const request: SearchRequest = toSearchRequest(parsed.input);
     const out = await this.discovery.search(request, requestId, authorization);
     const providers: ProviderCard[] = out.ranked.map(toProviderCard);
     return { providers };
