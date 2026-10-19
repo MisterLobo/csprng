@@ -285,5 +285,9 @@ if mode == 'infra-only':
     # (see apps/*/scripts/dev.sh), completely outside Tilt.
     # Tilt watches the infra YAML and shows live status in the UI.
     k8s_yaml('infrastructure/kustomize/base/turn.yaml')
+    k8s_resource(
+        workload='coturn',
+        port_forwards='3478',
+    )
     print('infra-only mode: Tilt managing infra in k8s only — ' +
           'apps run on host via apps/*/scripts/dev.sh')
