@@ -145,17 +145,29 @@ func ensureLabel(ctx context.Context, db *bun.DB, graphName, labelName, labelTyp
 		query = fmt.Sprintf("SELECT * FROM cypher('%s', $$ CREATE ()-[:%s]->() $$) as (r agtype)", graphName, labelName)
 	}
 
-	// Warm up the AGE cypher() hook on this connection before the cypher() call.
-	if err := WarmUpAgeHook(ctx, db); err != nil {
-		return fmt.Errorf("warm up age hook: %w", err)
+	// AGE cypher() needs AGE's parser hooks loaded and ag_catalog on the
+	// search_path; both are session-scoped, so apply them inside a
+	// transaction that pins one connection. See ageSessionSetup.
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	if err := ageSessionSetup(ctx, tx); err != nil {
+		return err
 	}
 
-	if _, err := db.ExecContext(ctx, query); err != nil {
+	if _, err := tx.ExecContext(ctx, query); err != nil {
 		// "already exists" is idempotent — a re-run is a no-op.
 		if strings.Contains(err.Error(), "already exists") {
 			return nil
 		}
 		return fmt.Errorf("create %s label %s: %w", labelType, labelName, err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit: %w", err)
 	}
 
 	return nil
@@ -171,13 +183,25 @@ func InsertVertex(ctx context.Context, db *bun.DB, tenantID, label string, prope
 	props := buildProperties(properties)
 	query := fmt.Sprintf("SELECT * FROM cypher('%s', $$ MERGE (v:%s %s) RETURN v $$) as (v agtype)", graphName, label, props)
 
-	// Warm up the AGE cypher() hook on this connection before the cypher() call.
-	if err := WarmUpAgeHook(ctx, db); err != nil {
-		return fmt.Errorf("warm up age hook: %w", err)
+	// AGE cypher() needs AGE's parser hooks loaded and ag_catalog on the
+	// search_path; both are session-scoped, so apply them inside a
+	// transaction that pins one connection. See ageSessionSetup.
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	if err := ageSessionSetup(ctx, tx); err != nil {
+		return err
 	}
 
-	if _, err := db.ExecContext(ctx, query); err != nil {
+	if _, err := tx.ExecContext(ctx, query); err != nil {
 		return fmt.Errorf("insert vertex %s: %w", label, err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit: %w", err)
 	}
 
 	return nil
@@ -196,13 +220,25 @@ func InsertEdge(ctx context.Context, db *bun.DB, tenantID, label string, fromID,
 		graphName, idField, cypherLit(fromID), idField, cypherLit(toID), label, props,
 	)
 
-	// Warm up the AGE cypher() hook on this connection before the cypher() call.
-	if err := WarmUpAgeHook(ctx, db); err != nil {
-		return fmt.Errorf("warm up age hook: %w", err)
+	// AGE cypher() needs AGE's parser hooks loaded and ag_catalog on the
+	// search_path; both are session-scoped, so apply them inside a
+	// transaction that pins one connection. See ageSessionSetup.
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	if err := ageSessionSetup(ctx, tx); err != nil {
+		return err
 	}
 
-	if _, err := db.ExecContext(ctx, query); err != nil {
+	if _, err := tx.ExecContext(ctx, query); err != nil {
 		return fmt.Errorf("insert edge %s: %w", label, err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit: %w", err)
 	}
 
 	return nil
