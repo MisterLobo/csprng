@@ -152,10 +152,10 @@ func (s *SemanticRetrievalGRPCServer) Retrieve(ctx context.Context, req *searchv
 	err = tdb.NewRaw(
 		`SELECT pe.id, pe.provider_id, pe.model_version, pe.model_dimension, pe.is_stale,
 		        p.display_name,
-		        pe.embedding <=> ?::vector AS distance
+		        pe.embedding operator(public.<=>) ?::public.vector AS distance
 		 FROM provider_embeddings pe
 		 LEFT JOIN providers p ON p.id = pe.provider_id
-		 ORDER BY pe.embedding <=> ?::vector
+		 ORDER BY pe.embedding operator(public.<=>) ?::public.vector
 		 LIMIT ?`,
 		vectorLiteral, vectorLiteral, topN,
 	).Scan(ctx, &rows)
