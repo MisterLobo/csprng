@@ -28,7 +28,13 @@ import (
 // Each test owns a private tenant schema (tenant_<derived-slug>) and drops
 // it on cleanup, so parallel lanes cannot collide and a rerun starts clean.
 
-const integrationVenueDefault = "postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest?sslmode=disable"
+// integrationVenueDefault is the sanctioned scratch venue with its
+// credential REDACTED, mirroring graph/isolation_test.go's
+// sanctionedVenueDSN. It names host and database for the operator; the
+// password must come from CSPRNG_RLS_TEST_DATABASE_URL. An unredacted
+// default would commit a credential, and with the redaction in place an
+// unset env var fails to authenticate and the suite skips (never fails).
+const integrationVenueDefault = "postgres://csprngtest_app:***@localhost:15432/csprngtest?sslmode=disable"
 
 // integrationVenue opens the sanctioned venue, skipping when it is
 // unreachable. Port 5432 is refused outright: it is the durable cluster,
