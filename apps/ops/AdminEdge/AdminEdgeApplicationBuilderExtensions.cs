@@ -153,11 +153,19 @@ internal static class AdminEdgeEndpoints
 
     /// <summary>
     /// Public paths: the platform health contract (the unchanged TKT-061
-    /// surface) and the operator login ceremony (unauthenticated by definition —
-    /// it is the ceremony that mints the session).
+    /// surface), the operator login ceremony (unauthenticated by definition —
+    /// it is the ceremony that mints the session), and the invite-entry surface
+    /// (TKT-277b, D6(e): unauthenticated and token-authorized — the invite
+    /// token IS the capability; no session is required to present it). The
+    /// accept gate (AdminAcceptGateMiddleware) governs this surface on the
+    /// tenant origin; the operator origin serves no accept entry point.
+    /// TKT-277b's one additive change to this TKT-277a file: existing paths
+    /// are unaffected.
     /// </summary>
     internal static bool IsPublicPath(string path) =>
-        IsPlatformHealthPath(path) || path.StartsWith("/auth/login", StringComparison.Ordinal);
+        IsPlatformHealthPath(path)
+        || path.StartsWith("/auth/login", StringComparison.Ordinal)
+        || path.StartsWith(AdminAcceptPaths.InviteEntryPrefix, StringComparison.Ordinal);
 
     /// <summary>
     /// The platform health contract (the unchanged TKT-061 surface). Health

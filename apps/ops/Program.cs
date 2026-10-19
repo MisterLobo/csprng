@@ -53,6 +53,11 @@ builder.Services.AddOpsGrpcServices();
 // stores. Adds to the TKT-061 runtime; changes nothing existing.
 builder.Services.AddAdminEdge();
 
+// TKT-277b — accept entry point's security gate (D6(e)): the ruling's generic
+// -denial envelope, the three rate-limit dimensions, and the denial-audit
+// sink for the unauthenticated, token-authorized invite-entry surface.
+builder.Services.AddAdminAcceptGate();
+
 // HTTP minimal API services
 builder.Services.AddEndpointsApiExplorer();
 
@@ -61,6 +66,12 @@ var app = builder.Build();
 // TKT-277a — admin-edge security pipeline (rate-limit → CORS → CSRF → auth),
 // registered before any endpoint so every request is gated (default-deny).
 app.UseAdminEdge();
+
+// TKT-277b — accept entry point's gate (D6(e)), registered after the edge
+// chain (the edge-wide per-IP limiter, CORS, CSRF, and auth layers govern
+// first) and before the endpoint mapping (the gate's denials short-circuit
+// before the accept endpoint — TKT-277d — runs).
+app.UseAdminAcceptGate();
 
 // HTTP health endpoints (platform contract: root paths, no /api prefix)
 app.MapGet("/healthz", () => Results.Json(new { status = "ok" }))
