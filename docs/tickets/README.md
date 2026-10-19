@@ -416,4 +416,11 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-275](TKT-275-search-envelope-time-window.md) | Composed search fails every request — no layer supplies the envelope time window | bugfix | backend, architecture, testing | open | P1 |
 | [TKT-276](TKT-276-local-intent-parsing-research.md) | Research — local intent parsing for non-English + urgency (deterministic vs NER vs local LLM) | research | research, frontend | open        | P9 |
 | [TKT-277](TKT-277-adr027-admin-surface-replacement.md) | ADR-027 admin-surface separation — tenant onboarding re-placement | feature | backend, security, frontend | open        | P3 |
+| [TKT-277a](TKT-277a-ops-edge-foundation.md)          | Ops edge foundation (auth/CORS/rate-limit/session/allowlist)                               | feature | backend, security                | open        | P3 |
+| [TKT-277b](TKT-277b-accept-entry-point-security.md)  | Security ruling on the unauthenticated accept entry point                                  | feature | security                         | open        | P3 |
+| [TKT-277c](TKT-277c-web-wizard-trim.md)          | apps/web onboarding trim + marketplace accept verification                                | feature | frontend                         | open        | P3 |
+| [TKT-277d](TKT-277d-journey-rest-reimplementation.md) | C# reimplementation of the admin-side journey REST APIs in `apps/ops`                     | feature | backend, security                | open        | P3 |
+| [TKT-277e](TKT-277e-admin-nextjs-ui.md)              | `apps/admin` Next.js UI                                                                   | feature | frontend                         | open        | P3 |
+| [TKT-277f](TKT-277f-host-routing-edge-wiring.md)     | Host routing / edge wiring                                                                | feature | devops                           | open        | P3 |
+| [TKT-277g](TKT-277g-end-to-end-verification.md)      | End-to-end composed verification                                                           | feature | backend, frontend, security      | open        | P3 |
 | [TKT-278](TKT-278-frozen-gate-matcher.md) | gate-onboarding-frozen.mjs over-broad matcher — scope to frozen paths or retire | bugfix | devops, security | open        | P4 |
