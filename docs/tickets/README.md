@@ -414,4 +414,5 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-273](TKT-273-adr027-service-topology-amendment.md) | ADR-027 review-loop completion + service-topology amendment                | docs     | architecture, security, frontend | done        | P3 |
 | [TKT-274](TKT-274-discovery-tosearchrequest-stale-arity.md) | Gateway discovery calls toSearchRequest with stale 2-arg signature — HEAD tsc fails | bugfix | backend, testing | done | P1 |
 | [TKT-275](TKT-275-search-envelope-time-window.md) | Composed search fails every request — no layer supplies the envelope time window | bugfix | backend, architecture, testing | open | P1 |
-| [TKT-276](TKT-276-local-intent-parsing-research.md) | Research — local intent parsing for non-English + urgency (deterministic vs NER vs local LLM) | research | research, frontend | open | P9 |
+| [TKT-276](TKT-276-local-intent-parsing-research.md) | Research — local intent parsing for non-English + urgency (deterministic vs NER vs local LLM) | research | research, frontend | open        | P9 |
+| [TKT-277](TKT-277-adr027-admin-surface-replacement.md) | ADR-027 admin-surface separation — tenant onboarding re-placement | feature | backend, security, frontend | open        | P3 |
