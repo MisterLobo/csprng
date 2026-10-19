@@ -160,7 +160,7 @@ conn.SetVar("search_path", "tenant_t9f3k")
 
 ### 3.7 Graph DB (R — Rust)
 
-Apache AGE uses per-tenant **named graphs** (`kid_{tenant_id}`). This is orthogonal to the schema-per-tenant pattern — the AGE named graph is an additional abstraction layer for the graph data model, separate from the relational schema isolation.
+Apache AGE uses per-tenant **named graphs** (`graph_tenant_{tenant_id}`). This is orthogonal to the schema-per-tenant pattern — the AGE named graph is an additional abstraction layer for the graph data model, separate from the relational schema isolation.
 
 ---
 
