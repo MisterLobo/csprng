@@ -820,6 +820,13 @@ type SearchResponse struct {
 	// Graph fallback flag: true if Stage 6 enrichment fell back to
 	// rubric-only due to graph unavailability.
 	GraphFallback bool `protobuf:"varint,6,opt,name=graph_fallback,json=graphFallback,proto3" json:"graph_fallback,omitempty"`
+	// Consumer notice: non-empty exactly when `degraded` is true. The
+	// field SHAPE mirrors `FilterByAvailabilityResponse.notice`; the
+	// coupling is stricter — this notice reports degradation only, never
+	// a widened result set. The consumer-facing COPY is owned by
+	// product/ui-ux (TKT-098 glossary); the field and its contract are
+	// TKT-106t's.
+	Notice        string `protobuf:"bytes,7,opt,name=notice,proto3" json:"notice,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -894,6 +901,13 @@ func (x *SearchResponse) GetGraphFallback() bool {
 		return x.GraphFallback
 	}
 	return false
+}
+
+func (x *SearchResponse) GetNotice() string {
+	if x != nil {
+		return x.Notice
+	}
+	return ""
 }
 
 // RankedCandidate is one ranked provider result row.
@@ -978,6 +992,118 @@ func (x *RankedCandidate) GetRank() int32 {
 	return 0
 }
 
+// EmbedQueryRequest carries the G→P embedding request (TKT-106t).
+//
+// Privacy: this message contains NO free-form text fields. The envelope
+// is structured and carries no text. The tenant is NOT a body field: it
+// rides the `authorization` gRPC metadata as the caller's bearer,
+// forwarded verbatim by G to P, and P validates it independently.
+type EmbedQueryRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Structured intent envelope (Stage 3 output) — the ONLY input.
+	Envelope      *StructuredEnvelope `protobuf:"bytes,1,opt,name=envelope,proto3" json:"envelope,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EmbedQueryRequest) Reset() {
+	*x = EmbedQueryRequest{}
+	mi := &file_csprng_search_v1_search_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EmbedQueryRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EmbedQueryRequest) ProtoMessage() {}
+
+func (x *EmbedQueryRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_search_v1_search_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EmbedQueryRequest.ProtoReflect.Descriptor instead.
+func (*EmbedQueryRequest) Descriptor() ([]byte, []int) {
+	return file_csprng_search_v1_search_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *EmbedQueryRequest) GetEnvelope() *StructuredEnvelope {
+	if x != nil {
+		return x.Envelope
+	}
+	return nil
+}
+
+// EmbedQueryResponse carries the computed query embedding (TKT-106t).
+//
+// Privacy: this message contains NO free-form text fields. The embedding
+// is a 768-dim float32 vector and the model version is a version
+// identifier.
+type EmbedQueryResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// 768-dim float32 embedding, computed by P from the request envelope.
+	Embedding []float32 `protobuf:"fixed32,1,rep,packed,name=embedding,proto3" json:"embedding,omitempty"`
+	// Embedding model version identifier — the SERVER's stamp, e.g.
+	// "bge-base-en-v1.5@<hf-commit-sha>". G takes the model version from
+	// THIS response, never from the request.
+	ModelVersion  string `protobuf:"bytes,2,opt,name=model_version,json=modelVersion,proto3" json:"model_version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EmbedQueryResponse) Reset() {
+	*x = EmbedQueryResponse{}
+	mi := &file_csprng_search_v1_search_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EmbedQueryResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EmbedQueryResponse) ProtoMessage() {}
+
+func (x *EmbedQueryResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_search_v1_search_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EmbedQueryResponse.ProtoReflect.Descriptor instead.
+func (*EmbedQueryResponse) Descriptor() ([]byte, []int) {
+	return file_csprng_search_v1_search_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *EmbedQueryResponse) GetEmbedding() []float32 {
+	if x != nil {
+		return x.Embedding
+	}
+	return nil
+}
+
+func (x *EmbedQueryResponse) GetModelVersion() string {
+	if x != nil {
+		return x.ModelVersion
+	}
+	return ""
+}
+
 var File_csprng_search_v1_search_proto protoreflect.FileDescriptor
 
 const file_csprng_search_v1_search_proto_rawDesc = "" +
@@ -1042,14 +1168,15 @@ const file_csprng_search_v1_search_proto_rawDesc = "" +
 	"\tembedding\x18\x02 \x03(\x02R\tembedding\x12#\n" +
 	"\rmodel_version\x18\x03 \x01(\tR\fmodelVersion\x12\x13\n" +
 	"\x05top_n\x18\x04 \x01(\x05R\x04topN\x12%\n" +
-	"\x0erubric_version\x18\x06 \x01(\tR\rrubricVersion\"\x93\x02\n" +
+	"\x0erubric_version\x18\x06 \x01(\tR\rrubricVersion\"\xab\x02\n" +
 	"\x0eSearchResponse\x129\n" +
 	"\x06ranked\x18\x01 \x03(\v2!.csprng.search.v1.RankedCandidateR\x06ranked\x12,\n" +
 	"\x12candidate_count_in\x18\x02 \x01(\x05R\x10candidateCountIn\x12.\n" +
 	"\x13candidate_count_out\x18\x03 \x01(\x05R\x11candidateCountOut\x12%\n" +
 	"\x0erubric_version\x18\x04 \x01(\tR\rrubricVersion\x12\x1a\n" +
 	"\bdegraded\x18\x05 \x01(\bR\bdegraded\x12%\n" +
-	"\x0egraph_fallback\x18\x06 \x01(\bR\rgraphFallback\"\xb1\x01\n" +
+	"\x0egraph_fallback\x18\x06 \x01(\bR\rgraphFallback\x12\x16\n" +
+	"\x06notice\x18\a \x01(\tR\x06notice\"\xb1\x01\n" +
 	"\x0fRankedCandidate\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12!\n" +
@@ -1057,12 +1184,20 @@ const file_csprng_search_v1_search_proto_rawDesc = "" +
 	"\vfinal_score\x18\x03 \x01(\x01R\n" +
 	"finalScore\x12%\n" +
 	"\x0esemantic_score\x18\x04 \x01(\x01R\rsemanticScore\x12\x12\n" +
-	"\x04rank\x18\x05 \x01(\x05R\x04rank2\x92\x03\n" +
+	"\x04rank\x18\x05 \x01(\x05R\x04rank\"U\n" +
+	"\x11EmbedQueryRequest\x12@\n" +
+	"\benvelope\x18\x01 \x01(\v2$.csprng.search.v1.StructuredEnvelopeR\benvelope\"W\n" +
+	"\x12EmbedQueryResponse\x12\x1c\n" +
+	"\tembedding\x18\x01 \x03(\x02R\tembedding\x12#\n" +
+	"\rmodel_version\x18\x02 \x01(\tR\fmodelVersion2\x92\x03\n" +
 	"\x11SemanticRetrieval\x12Q\n" +
 	"\bRetrieve\x12!.csprng.search.v1.RetrieveRequest\x1a\".csprng.search.v1.RetrieveResponse\x12u\n" +
 	"\x14FilterByAvailability\x12-.csprng.search.v1.FilterByAvailabilityRequest\x1a..csprng.search.v1.FilterByAvailabilityResponse\x12f\n" +
 	"\x0fStoreEmbeddings\x12(.csprng.search.v1.StoreEmbeddingsRequest\x1a).csprng.search.v1.StoreEmbeddingsResponse\x12K\n" +
-	"\x06Search\x12\x1f.csprng.search.v1.SearchRequest\x1a .csprng.search.v1.SearchResponseB\xc8\x01\n" +
+	"\x06Search\x12\x1f.csprng.search.v1.SearchRequest\x1a .csprng.search.v1.SearchResponse2k\n" +
+	"\x10EmbeddingService\x12W\n" +
+	"\n" +
+	"EmbedQuery\x12#.csprng.search.v1.EmbedQueryRequest\x1a$.csprng.search.v1.EmbedQueryResponseB\xc8\x01\n" +
 	"\x14com.csprng.search.v1B\vSearchProtoP\x01ZAgithub.com/csprng/core/internal/grpc/pb/csprng/search/v1;searchv1\xa2\x02\x03CSX\xaa\x02\x10Csprng.Search.V1\xca\x02\x10Csprng\\Search\\V1\xe2\x02\x1cCsprng\\Search\\V1\\GPBMetadata\xea\x02\x12Csprng::Search::V1b\x06proto3"
 
 var (
@@ -1077,7 +1212,7 @@ func file_csprng_search_v1_search_proto_rawDescGZIP() []byte {
 	return file_csprng_search_v1_search_proto_rawDescData
 }
 
-var file_csprng_search_v1_search_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_csprng_search_v1_search_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_csprng_search_v1_search_proto_goTypes = []any{
 	(*StructuredEnvelope)(nil),           // 0: csprng.search.v1.StructuredEnvelope
 	(*TimeWindow)(nil),                   // 1: csprng.search.v1.TimeWindow
@@ -1092,6 +1227,8 @@ var file_csprng_search_v1_search_proto_goTypes = []any{
 	(*SearchRequest)(nil),                // 10: csprng.search.v1.SearchRequest
 	(*SearchResponse)(nil),               // 11: csprng.search.v1.SearchResponse
 	(*RankedCandidate)(nil),              // 12: csprng.search.v1.RankedCandidate
+	(*EmbedQueryRequest)(nil),            // 13: csprng.search.v1.EmbedQueryRequest
+	(*EmbedQueryResponse)(nil),           // 14: csprng.search.v1.EmbedQueryResponse
 }
 var file_csprng_search_v1_search_proto_depIdxs = []int32{
 	1,  // 0: csprng.search.v1.StructuredEnvelope.time_window:type_name -> csprng.search.v1.TimeWindow
@@ -1103,19 +1240,22 @@ var file_csprng_search_v1_search_proto_depIdxs = []int32{
 	8,  // 6: csprng.search.v1.StoreEmbeddingsRequest.items:type_name -> csprng.search.v1.EmbeddingItem
 	0,  // 7: csprng.search.v1.SearchRequest.envelope:type_name -> csprng.search.v1.StructuredEnvelope
 	12, // 8: csprng.search.v1.SearchResponse.ranked:type_name -> csprng.search.v1.RankedCandidate
-	2,  // 9: csprng.search.v1.SemanticRetrieval.Retrieve:input_type -> csprng.search.v1.RetrieveRequest
-	5,  // 10: csprng.search.v1.SemanticRetrieval.FilterByAvailability:input_type -> csprng.search.v1.FilterByAvailabilityRequest
-	7,  // 11: csprng.search.v1.SemanticRetrieval.StoreEmbeddings:input_type -> csprng.search.v1.StoreEmbeddingsRequest
-	10, // 12: csprng.search.v1.SemanticRetrieval.Search:input_type -> csprng.search.v1.SearchRequest
-	3,  // 13: csprng.search.v1.SemanticRetrieval.Retrieve:output_type -> csprng.search.v1.RetrieveResponse
-	6,  // 14: csprng.search.v1.SemanticRetrieval.FilterByAvailability:output_type -> csprng.search.v1.FilterByAvailabilityResponse
-	9,  // 15: csprng.search.v1.SemanticRetrieval.StoreEmbeddings:output_type -> csprng.search.v1.StoreEmbeddingsResponse
-	11, // 16: csprng.search.v1.SemanticRetrieval.Search:output_type -> csprng.search.v1.SearchResponse
-	13, // [13:17] is the sub-list for method output_type
-	9,  // [9:13] is the sub-list for method input_type
-	9,  // [9:9] is the sub-list for extension type_name
-	9,  // [9:9] is the sub-list for extension extendee
-	0,  // [0:9] is the sub-list for field type_name
+	0,  // 9: csprng.search.v1.EmbedQueryRequest.envelope:type_name -> csprng.search.v1.StructuredEnvelope
+	2,  // 10: csprng.search.v1.SemanticRetrieval.Retrieve:input_type -> csprng.search.v1.RetrieveRequest
+	5,  // 11: csprng.search.v1.SemanticRetrieval.FilterByAvailability:input_type -> csprng.search.v1.FilterByAvailabilityRequest
+	7,  // 12: csprng.search.v1.SemanticRetrieval.StoreEmbeddings:input_type -> csprng.search.v1.StoreEmbeddingsRequest
+	10, // 13: csprng.search.v1.SemanticRetrieval.Search:input_type -> csprng.search.v1.SearchRequest
+	13, // 14: csprng.search.v1.EmbeddingService.EmbedQuery:input_type -> csprng.search.v1.EmbedQueryRequest
+	3,  // 15: csprng.search.v1.SemanticRetrieval.Retrieve:output_type -> csprng.search.v1.RetrieveResponse
+	6,  // 16: csprng.search.v1.SemanticRetrieval.FilterByAvailability:output_type -> csprng.search.v1.FilterByAvailabilityResponse
+	9,  // 17: csprng.search.v1.SemanticRetrieval.StoreEmbeddings:output_type -> csprng.search.v1.StoreEmbeddingsResponse
+	11, // 18: csprng.search.v1.SemanticRetrieval.Search:output_type -> csprng.search.v1.SearchResponse
+	14, // 19: csprng.search.v1.EmbeddingService.EmbedQuery:output_type -> csprng.search.v1.EmbedQueryResponse
+	15, // [15:20] is the sub-list for method output_type
+	10, // [10:15] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_csprng_search_v1_search_proto_init() }
@@ -1129,9 +1269,9 @@ func file_csprng_search_v1_search_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_csprng_search_v1_search_proto_rawDesc), len(file_csprng_search_v1_search_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   13,
+			NumMessages:   15,
 			NumExtensions: 0,
-			NumServices:   1,
+			NumServices:   2,
 		},
 		GoTypes:           file_csprng_search_v1_search_proto_goTypes,
 		DependencyIndexes: file_csprng_search_v1_search_proto_depIdxs,

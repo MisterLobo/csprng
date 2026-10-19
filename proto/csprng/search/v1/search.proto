@@ -49,15 +49,37 @@ service SemanticRetrieval {
   // composed path — semantic retrieval → availability filter → graph
   // enrichment → rubric ranking — and returns the ranked result set.
   //
-  // This is the RPC that P→G calls and that N reaches through P. The
-  // request carries the envelope, model version, and top_n. A
-  // caller-chosen tenant field is FORBIDDEN: the tenant is derived from
-  // the verified session context, never from the request body.
+  // This is the RPC that N calls on G. G calls P for the embedding
+  // (`EmbeddingService.EmbedQuery`) and then runs the rest of the
+  // composed path in-process. The request carries the envelope, model
+  // version, and top_n. A caller-chosen tenant field is FORBIDDEN: the
+  // tenant is derived from the verified session context, never from the
+  // request body.
   //
   // Privacy: this message contains NO free-form text fields. The
   // envelope is structured, the vector is int8-quantized, and the model
   // version is a version identifier.
   rpc Search(SearchRequest) returns (SearchResponse);
+}
+
+// Embedding service for the G→P embedding hop (TKT-106t, ADR-018b).
+//
+// P (the Python AI authority) computes the query embedding for the
+// G→P hop. G is the client; P is the server — the Go core never
+// serves this service.
+//
+// Privacy contract (ADR-018b):
+//   - The request carries the StructuredEnvelope ONLY — zero free-form
+//     text crosses the wire
+//   - NO tenant field in the body: the tenant rides the `authorization`
+//     gRPC metadata as the caller's bearer, forwarded verbatim by G to
+//     P, and P validates it independently
+//   - The response carries the SERVER's model stamp, never the client's
+service EmbeddingService {
+  // EmbedQuery computes the query embedding for the caller's structured
+  // envelope. The envelope is the only input; the tenant is not in the
+  // body.
+  rpc EmbedQuery(EmbedQueryRequest) returns (EmbedQueryResponse);
 }
 
 // Structured intent envelope derived from PII-filtered text (Stage 3).
@@ -268,6 +290,14 @@ message SearchResponse {
   // Graph fallback flag: true if Stage 6 enrichment fell back to
   // rubric-only due to graph unavailability.
   bool graph_fallback = 6;
+
+  // Consumer notice: non-empty exactly when `degraded` is true. The
+  // field SHAPE mirrors `FilterByAvailabilityResponse.notice`; the
+  // coupling is stricter — this notice reports degradation only, never
+  // a widened result set. The consumer-facing COPY is owned by
+  // product/ui-ux (TKT-098 glossary); the field and its contract are
+  // TKT-106t's.
+  string notice = 7;
 }
 
 // RankedCandidate is one ranked provider result row.
@@ -286,4 +316,30 @@ message RankedCandidate {
 
   // Rank position (1-based).
   int32 rank = 5;
+}
+
+// EmbedQueryRequest carries the G→P embedding request (TKT-106t).
+//
+// Privacy: this message contains NO free-form text fields. The envelope
+// is structured and carries no text. The tenant is NOT a body field: it
+// rides the `authorization` gRPC metadata as the caller's bearer,
+// forwarded verbatim by G to P, and P validates it independently.
+message EmbedQueryRequest {
+  // Structured intent envelope (Stage 3 output) — the ONLY input.
+  StructuredEnvelope envelope = 1;
+}
+
+// EmbedQueryResponse carries the computed query embedding (TKT-106t).
+//
+// Privacy: this message contains NO free-form text fields. The embedding
+// is a 768-dim float32 vector and the model version is a version
+// identifier.
+message EmbedQueryResponse {
+  // 768-dim float32 embedding, computed by P from the request envelope.
+  repeated float embedding = 1;
+
+  // Embedding model version identifier — the SERVER's stamp, e.g.
+  // "bge-base-en-v1.5@<hf-commit-sha>". G takes the model version from
+  // THIS response, never from the request.
+  string model_version = 2;
 }
