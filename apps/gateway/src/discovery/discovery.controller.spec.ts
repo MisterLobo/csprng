@@ -19,7 +19,12 @@ import type {
 } from '../proto/csprng/search/v1/search';
 import { readCallerTenantId } from './backends';
 import { readCallerSubject } from '../tenant-journey/jwt-hook';
-import { validateRankedPayload, toSearchRequest, toProviderCard } from './dto';
+import {
+  validateRankedPayload,
+  toSearchRequest,
+  toProviderCard,
+  DEFAULT_WINDOW_DAYS,
+} from './dto';
 
 /**
  * Discovery thin-proxy gateway slice tests (TKT-106o).
@@ -199,6 +204,35 @@ describe('Discovery thin-proxy gateway slice', () => {
       // The bearer rides as downstream metadata (core's identity input).
       expect(calls.search[calls.search.length - 1]?.ctx.bearerToken).toBe(
         CORE_JWT,
+      );
+    });
+
+    /**
+     * TKT-275 AC3: the outbound message a real controller POST produces
+     * carries a `time_window`, which is exactly what was missing when every
+     * composed search failed Gate 3 (`envelope carries no time window`).
+     */
+    it('forwards a SearchRequest whose envelope carries a usable time window', async () => {
+      const before = calls.search.length;
+      const { status: code } = await postJson(
+        `${stubUrl}/api/v1/discovery/ranked`,
+        VALID_PAYLOAD,
+        BEARER,
+      );
+      expect(code).toBe(200);
+      expect(calls.search.length).toBe(before + 1);
+      const window =
+        calls.search[calls.search.length - 1]?.request.envelope.timeWindow;
+      expect(window).toBeDefined();
+      if (!window) return;
+      expect(window.start).not.toBe('');
+      expect(window.end).not.toBe('');
+      expect(new Date(window.end).getTime()).toBeGreaterThan(
+        new Date(window.start).getTime(),
+      );
+      // More than one UTC date, so GenerateSlots does not return zero slots.
+      expect(new Date(window.end).toISOString().slice(0, 10)).not.toBe(
+        new Date(window.start).toISOString().slice(0, 10),
       );
     });
   });
@@ -424,6 +458,65 @@ describe('Discovery thin-proxy gateway slice', () => {
       const request = toSearchRequest(parsed.input);
       expect(request.topN).toBe(10);
       expect(JSON.stringify(request)).not.toContain(PII_TEXT);
+    });
+
+    /**
+     * TKT-275: the window the gateway composes is the whole unblock — before
+     * it, G's Gate 3 rejected every composed request with
+     * `envelope carries no time window`. These assertions mirror the three
+     * landed-code facts the composed shape must satisfy:
+     *   - present, with both bounds non-empty (`engine.go:126` parses both);
+     *   - `end > start`, which `ParseTimeWindow` requires;
+     *   - spanning more than one UTC date, else `availability.GenerateSlots`
+     *     returns structurally zero slots (`slots.go:34-38`).
+     * The RFC 3339 shape is asserted by the `Z`-suffixed, millisecond-precise
+     * ISO form that `time.Parse(time.RFC3339, …)` round-trips.
+     */
+    it('toSearchRequest composes a 7-day window Gate 3 can accept', () => {
+      const parsed = validateRankedPayload(VALID_PAYLOAD);
+      expect('input' in parsed).toBe(true);
+      if (!('input' in parsed)) return;
+      const window = toSearchRequest(parsed.input).envelope.timeWindow;
+      expect(window).toBeDefined();
+      if (!window) return;
+      // Present with non-empty bounds.
+      expect(typeof window.start).toBe('string');
+      expect(typeof window.end).toBe('string');
+      expect(window.start.length).toBeGreaterThan(0);
+      expect(window.end.length).toBeGreaterThan(0);
+      // RFC 3339 in the offset-qualified form Go's time.Parse(time.RFC3339)
+      // accepts: 2026-10-19T00:00:00.000Z.
+      expect(window.start).toMatch(
+        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
+      );
+      expect(window.end).toMatch(
+        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
+      );
+      expect(Number.isNaN(new Date(window.start).getTime())).toBe(false);
+      expect(Number.isNaN(new Date(window.end).getTime())).toBe(false);
+      // `end.After(start)` — ParseTimeWindow rejects anything else.
+      expect(new Date(window.end).getTime()).toBeGreaterThan(
+        new Date(window.start).getTime(),
+      );
+      // Spans more than one UTC calendar date (the slots.go:34-38 zero-slot
+      // precondition). A same-day window would fail this and silently return
+      // no candidates.
+      const startDay = new Date(window.start).toISOString().slice(0, 10);
+      const endDay = new Date(window.end).toISOString().slice(0, 10);
+      expect(endDay > startDay).toBe(true);
+      // Day-granular start pinned to 00:00:00.000Z — a rolling per-second
+      // `now` would churn the query embedding P derives from this window.
+      expect(window.start.endsWith('T00:00:00.000Z')).toBe(true);
+      // Length is the named constant, and under the TKT-147 30-day ceiling.
+      const days =
+        new Date(window.end).getTime() / 86_400_000 -
+        new Date(window.start).getTime() / 86_400_000;
+      expect(days).toBe(DEFAULT_WINDOW_DAYS);
+      expect(DEFAULT_WINDOW_DAYS).toBeLessThan(30);
+      // The window is envelope metadata, not consumer text (ADR-018 D2).
+      expect(
+        JSON.stringify(toSearchRequest(parsed.input).envelope),
+      ).not.toContain(PII_TEXT);
     });
 
     it('toProviderCard maps RankedCandidate to the C2 card shape', () => {

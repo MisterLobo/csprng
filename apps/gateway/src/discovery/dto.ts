@@ -15,16 +15,34 @@
  *
  * Validation is boundary-only (fail fast with 400 before any forward), per
  * the gateway thin-controller discipline.
+ *
+ * Time window (TKT-275): the envelope's `timeWindow` is composed server-side
+ * from the server clock — see `composeTimeWindow` below for the two landed-code
+ * constraints that fix its shape.
  */
 
 import type {
   RankedCandidate,
   SearchRequest,
   StructuredEnvelope,
+  TimeWindow,
 } from '../proto/csprng/search/v1/search';
 
 /** Top-N forwarded to P when the caller does not choose one (proto default). */
 export const DEFAULT_TOP_N = 10;
+
+/**
+ * Default search window length in days (TKT-275).
+ *
+ * Product ruling: supply is weekly-recurring (ADR-007), so any window
+ * shorter than one recurrence period is broken rather than narrow. Held
+ * well under the TKT-147 30-day ceiling so a Stage-5 predicate that admits
+ * a single slot anywhere in the window is not diluted.
+ */
+export const DEFAULT_WINDOW_DAYS = 7;
+
+/** Milliseconds in one day, for the window arithmetic below. */
+const MS_PER_DAY = 86_400_000;
 
 /** Bound on `PIIFilteredText` / envelope string fields (shape check only). */
 export const MAX_TEXT_FIELD_LENGTH = 20000;
@@ -183,6 +201,38 @@ export function validateRankedPayload(
 }
 
 /**
+ * Compose the envelope's default time window (TKT-275).
+ *
+ * `[start of the current UTC day, +DEFAULT_WINDOW_DAYS days)` — the window
+ * G's orchestrator Gate 3 hard-requires and no other layer supplies.
+ *
+ * Two bound facts constrain this shape, both from landed code rather than
+ * from preference:
+ *
+ * - **Day-granular start, not rolling `now`.** P folds `time_window` into the
+ *   query embedding text (`apps/ai/src/semantic_retrieval_proxy.py:107-111`),
+ *   so a per-second rolling start would make two identical searches embed
+ *   differently — poisoning recall measurement (ADR-035 D5) and leaking a
+ *   timing signal. Truncating to `00:00:00.000Z` keeps identical searches
+ *   embedding identically within a day.
+ * - **Must cross a UTC calendar boundary.** `availability.GenerateSlots`
+ *   returns zero slots, silently, when both bounds land on the same UTC date
+ *   (`apps/core/internal/availability/slots.go:34-38`); a 7-day window spans
+ *   seven.
+ *
+ * Both bounds are emitted with `toISOString()` — the full offset-qualified
+ * form ending in `Z`, which is what `schedule.ParseTimeWindow` parses with
+ * `time.Parse(time.RFC3339, …)` and requires `end.After(start)`
+ * (`apps/core/internal/schedule/engine.go:126`).
+ */
+function composeTimeWindow(now: Date = new Date()): TimeWindow {
+  const start = new Date(now);
+  start.setUTCHours(0, 0, 0, 0);
+  const end = new Date(start.getTime() + DEFAULT_WINDOW_DAYS * MS_PER_DAY);
+  return { start: start.toISOString(), end: end.toISOString() };
+}
+
+/**
  * Map the validated payload to the privacy-contracted `SearchRequest`.
  *
  * Carries ONLY {envelope, embedding, model_version, top_n, rubric_version} —
@@ -191,12 +241,17 @@ export function validateRankedPayload(
  * version string; G's ranking uses it. Neither tenant nor consumer
  * identity is set here — both come from the JWT via the gRPC
  * interceptor, never from the request body.
+ *
+ * `time_window` is composed server-side (TKT-275): the client's optional
+ * expressed time is not consumed in v1, and an absent window fails G's
+ * Gate 3 outright, so the default is supplied here rather than defaulted
+ * downstream where a client defect would launder into a silent green 200.
  */
 export function toSearchRequest(payload: RankedPayload): SearchRequest {
   const envelope: StructuredEnvelope = {
     serviceType: payload.serviceType,
     subjectTags: payload.subject ? [payload.subject] : [],
-    timeWindow: undefined,
+    timeWindow: composeTimeWindow(),
     language: payload.language,
     audience: payload.audience,
     urgency: payload.urgency,
