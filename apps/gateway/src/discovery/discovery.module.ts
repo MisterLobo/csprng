@@ -5,7 +5,7 @@ import {
   gatewayGrpcClientOptions,
 } from '../grpc/grpc-options';
 import {
-  DEFAULT_SEARCH_GRPC_URL,
+  DEFAULT_CORE_SEARCH_GRPC_URL,
   SEARCH_BACKEND,
   SEARCH_GRPC_CLIENT,
   DiscoveryService,
@@ -16,11 +16,11 @@ import { DiscoveryController } from './discovery.controller';
 /**
  * DI shell for the discovery translating layer (TKT-106o, TKT-106p no
  * domain, proxy only). Registers the `SearchGrpcBackend` NestJS adapter
- * under the `SEARCH_BACKEND` seam: live ranked traffic forwards to P
- * (Python AI authority) over gRPC (`SEARCH_GRPC_URL` → `AI_GRPC_URL` →
- * `localhost:50053`). P re-embeds the query and calls G's composed
- * `Search` RPC. An unreachable P surfaces as UNAVAILABLE /
- * DEADLINE_EXCEEDED and the service translates that to 503
+ * under the `SEARCH_BACKEND` seam: live ranked traffic forwards to G
+ * (Go core) over gRPC (`SEARCH_GRPC_URL` → `CORE_GRPC_URL` →
+ * `localhost:50051`). G calls P for the embedding and then runs the
+ * composed `Search` pipeline itself. An unreachable G surfaces as
+ * UNAVAILABLE / DEADLINE_EXCEEDED and the service translates that to 503
  * `upstream_unavailable` (never mock success). The direct-supply GET needs
  * no backend at all.
  */
@@ -34,8 +34,8 @@ import { DiscoveryController } from './discovery.controller';
             GATEWAY_GRPC_PACKAGES.search,
             ['csprng', 'search', 'v1', 'search.proto'],
             process.env.SEARCH_GRPC_URL ||
-              process.env.AI_GRPC_URL ||
-              DEFAULT_SEARCH_GRPC_URL,
+              process.env.CORE_GRPC_URL ||
+              DEFAULT_CORE_SEARCH_GRPC_URL,
           ),
       },
     ]),

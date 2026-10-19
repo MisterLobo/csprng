@@ -31,22 +31,22 @@ import { toEnvelope, type ErrorEnvelope } from './dto';
  * unreachable backend surfaces as UNAVAILABLE and the service translates that
  * to 503, never a fabricated candidate list.
  *
- * TKT-106p: the gateway now dials the Python AI authority (P) over gRPC,
- * NOT the Go core (P is the SemanticRetrieval server from N's perspective;
- * P proxies to G over gRPC using the composed Search RPC).
+ * TKT-106t (ADR-018b): the gateway dials G (the Go core) over gRPC, NOT
+ * the Python AI authority (P). G serves the composed `Search` RPC and
+ * calls P for the embedding; the gateway never dials P.
  */
 
-/** `ClientsModule` token for the AI `SemanticRetrieval` gRPC client. */
+/** `ClientsModule` token for the `SemanticRetrieval` gRPC client (G). */
 export const SEARCH_GRPC_CLIENT = 'SEARCH_GRPC_CLIENT';
 
-/** DI token for the AI SemanticRetrieval backend seam. */
+/** DI token for the `SemanticRetrieval` backend seam (G). */
 export const SEARCH_BACKEND = 'SEARCH_BACKEND';
 
 /** Per-call deadline for search forwards (fail fast, don't hang callers). */
 export const SEARCH_FORWARD_DEADLINE_MS = 5000;
 
-/** Default AI endpoint (`SemanticRetrieval` served by P on `:50053`). */
-export const DEFAULT_SEARCH_GRPC_URL = 'localhost:50053';
+/** Default core endpoint (`SemanticRetrieval` served by G on `:50051`). */
+export const DEFAULT_CORE_SEARCH_GRPC_URL = 'localhost:50051';
 
 /** Forward context attached to every backend invocation. */
 export interface SearchCallContext {
@@ -69,13 +69,13 @@ export class SearchBackendError extends Error {
   }
 }
 
-/** AI `SemanticRetrieval` seam — composed Search RPC (TKT-106p). */
+/** `SemanticRetrieval` seam — composed Search RPC on G (TKT-106p, TKT-106t). */
 export interface SearchBackend {
   /**
-   * Run the composed search pipeline (Stages 4→7) through P.
+   * Run the composed search pipeline (Stages 4→7) on G.
    *
-   * P re-embeds the query and calls G's composed `Search` RPC;
-   * G runs the full orchestrator and returns the ranked result set.
+   * G calls P for the embedding, runs the full orchestrator, and returns
+   * the ranked result set.
    */
   search(input: SearchRequest, ctx: SearchCallContext): Promise<SearchResponse>;
 }
@@ -118,7 +118,8 @@ function toSearchBackendError(
 }
 
 /**
- * NestJS adapter for P's `SemanticRetrieval.Search` composed RPC (TKT-106p).
+ * NestJS adapter for G's `SemanticRetrieval.Search` composed RPC (TKT-106p,
+ * TKT-106t).
  *
  * Insecure mesh-internal credentials, per-call deadline, request-id/bearer
  * metadata, code-preserving errors, client closed on module destroy.
@@ -134,7 +135,7 @@ export class SearchGrpcBackend
 
   constructor(@Inject(SEARCH_GRPC_CLIENT) private readonly grpc: ClientGrpc) {
     this.logger.log(
-      `Search backend target: ${process.env.SEARCH_GRPC_URL || process.env.AI_GRPC_URL || DEFAULT_SEARCH_GRPC_URL}`,
+      `Search backend target: ${process.env.SEARCH_GRPC_URL || process.env.CORE_GRPC_URL || DEFAULT_CORE_SEARCH_GRPC_URL}`,
     );
   }
 
@@ -206,8 +207,8 @@ export function readCallerTenantId(
  * Thin discovery proxy (TKT-106o, TKT-106p): no domain, no local state.
  * The ranked leg binds the tenant from the verified session (401 fail-closed
  * when the credential carries none), forwards the privacy-contracted
- * `SearchRequest` to P over gRPC, and maps candidates to the C2 card shape.
- * P down surfaces as generic 503 `upstream_unavailable` — never a
+ * `SearchRequest` to G over gRPC, and maps candidates to the C2 card shape.
+ * G down surfaces as generic 503 `upstream_unavailable` — never a
  * fabricated list.
  */
 @Injectable()
@@ -255,7 +256,7 @@ export class DiscoveryService {
       );
       const body: ErrorEnvelope = toEnvelope(
         'upstream_unavailable',
-        'AI SemanticRetrieval backend unreachable',
+        'Core SemanticRetrieval backend unreachable',
         requestId,
       );
       throw new HttpException(body, HttpStatus.SERVICE_UNAVAILABLE);
@@ -322,13 +323,13 @@ export class DiscoveryService {
       case status.DEADLINE_EXCEEDED:
         return fail(
           'upstream_unavailable',
-          'AI SemanticRetrieval backend unreachable',
+          'Core SemanticRetrieval backend unreachable',
           HttpStatus.SERVICE_UNAVAILABLE,
         );
       default:
         return fail(
           'upstream_error',
-          'AI SemanticRetrieval backend error',
+          'Core SemanticRetrieval backend error',
           HttpStatus.BAD_GATEWAY,
         );
     }
