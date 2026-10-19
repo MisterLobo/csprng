@@ -14,9 +14,9 @@ func TestGraphName(t *testing.T) {
 		tenantID string
 		want     string
 	}{
-		{"acme", "tenant_acme"},
-		{"test-tenant", "tenant_test-tenant"},
-		{"a", "tenant_a"},
+		{"acme", "graph_tenant_acme"},
+		{"test-tenant", "graph_tenant_test-tenant"},
+		{"a", "graph_tenant_a"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.tenantID, func(t *testing.T) {

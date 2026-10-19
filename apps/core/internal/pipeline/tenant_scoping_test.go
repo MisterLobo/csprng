@@ -130,17 +130,18 @@ const fixtureRubric = "rubric-v1"
 //     ticket's to fix: the scope here is composition, and it changes no
 //     landed module's contract.
 //
-//   - A REAL COLLISION, worked around in the harness: graph.GraphName(t)
-//     and models.SchemaName(t) both yield `tenant_<id>`, so an AGE graph
-//     and a tenant schema for one tenant want the SAME PostgreSQL schema
-//     name. Production creates the schema first and the graph second
-//     (provision/provisioner.go: EnsureTenantSchema, then a best-effort
-//     graph.CreateGraph), and graph.CreateGraph cannot succeed today (the
-//     placeholder defect above) — so on a clean tenant the graph is
-//     silently absent. This suite creates the graph FIRST and lets
-//     EnsureTenantSchema add its tables on top of that same schema, which
-//     both coexist under (verified on the venue). Recorded as a finding in
-//     the ticket; it belongs to the graph/provision lane.
+//   - A RESOLVED COLLISION, recorded here because this suite's harness
+//     shape depends on it: graph.GraphName(t) yields `graph_tenant_<id>`
+//     while models.SchemaName(t) yields `tenant_<id>`, so an AGE graph
+//     and a tenant schema for one tenant want DISTINCT PostgreSQL schema
+//     names. They used to collide on `tenant_<id>` — Apache AGE's
+//     create_graph(name) fails when a schema of that name already exists,
+//     and the tenant schema always exists — so on a clean tenant the
+//     graph was silently absent, and drop_graph(cascade) would have
+//     destroyed the tenant's relational tables. The collision is resolved
+//     (database-lead ruled, backend-lead concurred, 2026-10-20), so this
+//     suite creates the graph under graph.GraphName(t) and the relational
+//     tables under models.SchemaName(t) — two schemas, no workaround.
 //
 // FAIL-NOT-SKIP. Every failure mode here — missing env, a non-15432 DSN,
 // an unreachable venue, a setup error, an assertion mismatch — calls
@@ -176,7 +177,14 @@ func TestTenantScoping(t *testing.T) {
 			EnrichOptions: enrich.Options{Querier: querier},
 		}
 		result, err := o.Run(authz.WithTenantContext(ctx, &authz.TenantContext{
-			UserID:   "sub-" + f.tenantID,
+			// The consumer identity is the JWT's sub claim, and the
+			// orchestrator threads THAT into Stage 6 (a5fce267
+			// removed consumer_id from the request). It is therefore the
+			// fixture's consumer id — the same id the graph's Consumer
+			// vertex and the relational consumers row carry — not a
+			// synthetic "sub-<tenant>" string, which the graph MATCH
+			// would never find.
+			UserID:   f.consumerID,
 			TenantID: f.tenantID,
 		}), f.request())
 		if err != nil {
@@ -236,10 +244,10 @@ func TestTenantScoping(t *testing.T) {
 		t.Fatal("a run made no traversal calls at all — the zero above is vacuous")
 	}
 	// Each run addressed its own tenant's named graph.
-	if want := "tenant_" + tenantA.tenantID; querierA.graphName != want {
+	if want := graph.GraphName(tenantA.tenantID); querierA.graphName != want {
 		t.Fatalf("A's traversal addressed graph %q, want %q", querierA.graphName, want)
 	}
-	if want := "tenant_" + tenantB.tenantID; querierB.graphName != want {
+	if want := graph.GraphName(tenantB.tenantID); querierB.graphName != want {
 		t.Fatalf("B's traversal addressed graph %q, want %q", querierB.graphName, want)
 	}
 
@@ -750,7 +758,7 @@ func (f *tenantFixture) request() pipeline.Request {
 				End:   venueWindowEnd.Format(time.RFC3339),
 			},
 		},
-		Embedding:    fixtureVector(),
+		Embedding:     fixtureVector(),
 		ModelVersion:  "fixture-model-v1",
 		TopN:          10,
 		RubricVersion: fixtureRubric,
@@ -784,14 +792,15 @@ func fixtureInt32Vector() []int32 {
 // consumer, one embedding row, and one availability block covering the
 // fixture window's weekday.
 //
-// ORDER IS LOAD-BEARING. The per-tenant AGE named graph and the relational
-// tenant schema both want the PostgreSQL schema name `tenant_<id>`
-// (graph.GraphName vs models.SchemaName — the collision recorded in the
-// ticket). Creating the GRAPH FIRST makes the two coexist: AGE makes the
-// schema, and EnsureTenantSchema then adds its tables to it. The
-// production order is the reverse (EnsureTenantSchema then
-// graph.CreateGraph), which cannot succeed today — see the finding on
-// TestTenantScoping.
+// TWO DISTINCT SCHEMA NAMES. The per-tenant AGE named graph and the
+// relational tenant schema no longer collide: graph.GraphName(t) is
+// `graph_tenant_<id>` and models.SchemaName(t) is `tenant_<id>`. AGE
+// creates a Postgres schema named after the graph, so the graph owns
+// `graph_tenant_<id>` and the relational tables live in `tenant_<id>`.
+// The two no longer need a shared schema, and ORDER IS NO LONGER
+// LOAD-BEARING: with distinct names neither creation can block the other,
+// and drop_graph(cascade) on the graph can no longer reach the tenant's
+// relational tables.
 func newTenantFixture(t *testing.T, dsn, tenantID string) *tenantFixture {
 	t.Helper()
 	ctx := t.Context()
@@ -799,6 +808,7 @@ func newTenantFixture(t *testing.T, dsn, tenantID string) *tenantFixture {
 	if err != nil {
 		t.Fatalf("SchemaName(%q): %v", tenantID, err)
 	}
+	graphName := graph.GraphName(tenantID)
 	f := &tenantFixture{
 		tenantID:   tenantID,
 		providerID: uuid.NewString(),
@@ -806,22 +816,23 @@ func newTenantFixture(t *testing.T, dsn, tenantID string) *tenantFixture {
 		orgID:      "org-" + tenantID,
 	}
 
-	// 1. The AGE named graph, created first so it owns the schema name.
+	// 1. The AGE named graph, under its OWN schema name (graph_tenant_<id>),
+	// which is distinct from the relational schema (tenant_<id>).
 	// Both vertex labels are created up front so that a MATCH on a label
 	// with no matching rows returns zero rather than erroring on an
 	// unknown label — which is exactly the shape tenant B's graph has.
 	age := ageHandle(t, dsn)
-	if _, err := age.ExecContext(ctx, "SELECT ag_catalog.drop_graph($1, true)", schema); err != nil &&
+	if _, err := age.ExecContext(ctx, "SELECT ag_catalog.drop_graph($1, true)", graphName); err != nil &&
 		!strings.Contains(err.Error(), "does not exist") {
-		t.Fatalf("drop stale graph %q: %v", schema, err)
+		t.Fatalf("drop stale graph %q: %v", graphName, err)
 	}
-	if _, err := age.ExecContext(ctx, "SELECT ag_catalog.create_graph($1)", schema); err != nil {
-		t.Fatalf("create graph %q: %v", schema, err)
+	if _, err := age.ExecContext(ctx, "SELECT ag_catalog.create_graph($1)", graphName); err != nil {
+		t.Fatalf("create graph %q: %v", graphName, err)
 	}
 	for _, label := range []string{graph.LabelConsumer, graph.LabelProvider} {
 		if _, err := age.ExecContext(ctx,
-			fmt.Sprintf("SELECT * FROM cypher('%s', $$ CREATE (:%s) $$) as (r agtype)", schema, label)); err != nil {
-			t.Fatalf("create %s label in %q: %v", label, schema, err)
+			fmt.Sprintf("SELECT * FROM cypher('%s', $$ CREATE (:%s) $$) as (r agtype)", graphName, label)); err != nil {
+			t.Fatalf("create %s label in %q: %v", label, graphName, err)
 		}
 	}
 	t.Cleanup(func() {
@@ -831,13 +842,14 @@ func newTenantFixture(t *testing.T, dsn, tenantID string) *tenantFixture {
 			return
 		}
 		defer func() { _ = cleanup.Close() }()
-		if _, err := cleanup.ExecContext(context.Background(), "SELECT ag_catalog.drop_graph($1, true)", schema); err != nil &&
+		if _, err := cleanup.ExecContext(context.Background(), "SELECT ag_catalog.drop_graph($1, true)", graphName); err != nil &&
 			!strings.Contains(err.Error(), "does not exist") {
-			t.Logf("teardown: drop graph %q: %v", schema, err)
+			t.Logf("teardown: drop graph %q: %v", graphName, err)
 		}
 	})
 
-	// 2. The relational tenant tables, on the schema the graph just made.
+	// 2. The relational tenant tables, in the tenant's OWN schema
+	// (tenant_<id>) — a different schema from the AGE graph's.
 	// Provisioning runs on a PLAIN handle because EnsureTenantSchema
 	// creates extension-typed tables (provider_embeddings.embedding is a
 	// pgvector type living in public) whose types do not resolve under a
@@ -939,6 +951,7 @@ func flagProviderInGraph(t *testing.T, dsn string, f *tenantFixture) {
 		graphName, cypherLit(f.providerID), cypherLit(f.tenantID)))
 	exec(fmt.Sprintf(`SELECT * FROM cypher('%s', $$ MATCH (c:Consumer {consumer_id: %s, tenant_id: %s}), (p:Provider {provider_id: %s, tenant_id: %s}) CREATE (c)-[f:%s {tenant_id: %s}]->(p) $$) as (r agtype)`,
 		graphName, cypherLit(f.consumerID), cypherLit(f.tenantID), cypherLit(f.providerID), cypherLit(f.tenantID), graph.EdgeFlagged, cypherLit(f.tenantID)))
+
 }
 
 // ---------------------------------------------------------------------------

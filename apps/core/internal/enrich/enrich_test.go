@@ -265,7 +265,7 @@ func recordedTenants(q *fakeQuerier) []string {
 
 // TestGraphNameFromTenantContextOnly proves the named graph resolves
 // from the authenticated TenantContext and nothing else: the exported
-// probe returns tenant_<id>, and every helper call in a full Enrich run
+// probe returns graph_tenant_<id>, and every helper call in a full Enrich run
 // carries the context tenant id.
 func TestGraphNameFromTenantContextOnly(t *testing.T) {
 	ctx := ctxWithTenant("acme")
@@ -273,8 +273,8 @@ func TestGraphNameFromTenantContextOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveGraphName: %v", err)
 	}
-	if name != "tenant_acme" {
-		t.Errorf("ResolveGraphName = %q, want %q", name, "tenant_acme")
+	if name != "graph_tenant_acme" {
+		t.Errorf("ResolveGraphName = %q, want %q", name, "graph_tenant_acme")
 	}
 
 	fq := &fakeQuerier{}
@@ -318,8 +318,11 @@ func TestCallerSuppliedGraphNameRejected(t *testing.T) {
 
 	fq2 := &fakeQuerier{}
 	if _, err := Enrich(ctx, bun.NewDB(nil, pgdialect.New()), "c1", candidates, "rubric-v1", Options{
-		Querier:           fq2,
-		GraphNameOverride: "tenant_acme",
+		Querier: fq2,
+		// The harmless override is the DERIVED graph name — the prefix
+		// is part of it, so "tenant_acme" is no longer equal to the
+		// derived name and would be rejected as a foreign graph.
+		GraphNameOverride: "graph_tenant_acme",
 	}); err != nil {
 		t.Errorf("harmless override err = %v, want nil", err)
 	}

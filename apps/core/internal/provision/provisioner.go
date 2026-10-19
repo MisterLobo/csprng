@@ -523,8 +523,12 @@ models.EnsureDatabaseExtensions(ctx, db)
 	// The graph is a projection of existing relational data; it is created empty
 	// and populated by the graph sync service. Best-effort: if the age extension
 	// is not available, the tenant is still provisioned (graceful degradation).
-	// The graph name matches the schema name (tenant_<slug>) — AGE creates a
-	// schema with the same name as the graph, and the tables live in that schema.
+	// The graph name is graph_tenant_<slug> — DISTINCT from the relational
+	// schema (tenant_<slug>). AGE creates a Postgres schema named after the
+	// graph, so a shared name would collide with the tenant's own schema and
+	// make create_graph() fail; with the names distinct the creation order
+	// is immaterial (neither can block the other), and drop_graph(cascade)
+	// can only ever reach AGE's own objects.
 	if err := graph.CreateGraph(ctx, db, slug); err != nil {
 		// Log but don't fail: the graph is optional (graceful degradation).
 		// The tenant schema and tables are already created.
