@@ -226,6 +226,12 @@ One row per file, with the commit that introduced it. The section is append-only
 | `docs/tickets/README.md` | The index mirror — TKT-106t's row `draft` → `open` and its tags cell reordered; two new rows for TKT-106y and TKT-106z | `pending` |
 | `docs/tickets/TKT-106-search-pipeline-implementation.md` | The parent's `Sub-tickets:` line — TKT-106y and TKT-106z appended | `pending` |
 | `docs/tickets/TKT-106p-search-pipeline-production-wiring.md` | The AC17/AC18/AC5 reversal (prose + pass bars) and the new dated decision-log row | `pending` |
+| `docs/tickets/TKT-106t-grpc-contract-reorder.md` | **SUPERSEDES the TKT-106t row above** (append-only: that row is left standing as the record of the promotion, not edited). The fix lane's promotion commit landed — the R1–R5 rulings and the F1–F22 fix set applied, `Status: draft` → `open`, the AC list replaced by AC1–AC12 with command-based bars, the `## Prerequisites` stop line, the roster, the `## Files touched` section itself, and the `## Audit` promotion row | `c209c81fb870e35c8b2fbfcf3fe971e16622cc0e` |
+| `docs/tickets/TKT-106y-adr018b-g-side-reorder.md` | **SUPERSEDES the TKT-106y row above.** New — the G-side reorder slice (authz gate, G→P embed client, local ANN, deadline, degraded path) | `c209c81fb870e35c8b2fbfcf3fe971e16622cc0e` |
+| `docs/tickets/TKT-106z-adr018b-p-side-embedding-service.md` | **SUPERSEDES the TKT-106z row above.** New — the P-side slice (serve `EmbeddingService`, delete the P→G direction) | `c209c81fb870e35c8b2fbfcf3fe971e16622cc0e` |
+| `docs/tickets/README.md` | **SUPERSEDES the README row above.** The index mirror — TKT-106t's row `draft` → `open` and its tags cell reordered; two new rows for TKT-106y and TKT-106z | `c209c81fb870e35c8b2fbfcf3fe971e16622cc0e` |
+| `docs/tickets/TKT-106-search-pipeline-implementation.md` | **SUPERSEDES the parent row above.** The parent's `Sub-tickets:` line — TKT-106y and TKT-106z appended | `c209c81fb870e35c8b2fbfcf3fe971e16622cc0e` |
+| `docs/tickets/TKT-106p-search-pipeline-production-wiring.md` | **SUPERSEDES the TKT-106p row above.** The AC17/AC18/AC5 reversal (prose AND pass bars), the role-fulfilment paragraph at the old `:52`, the Plan step at the old `:100`, the new dated TKT-106p decision-log row (the 2026-10-17 row left byte-identical), and the new dated `## Verification` subsection — the close-evidence labels at the old `:223`/`:226` deliberately NOT relabelled | `226598baffdaae26d0d9e7028237c3ba0b6f315c` |
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
