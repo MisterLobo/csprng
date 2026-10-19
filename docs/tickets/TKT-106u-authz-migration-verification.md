@@ -238,6 +238,9 @@ One row per file, with the commit that introduced it. The section is append-only
 | `docs/tickets/TKT-106u-authz-migration-verification.md` | The cut — this ticket, the ADR-018b pre-implementation gate | `fcc69ad9` |
 | `docs/tickets/README.md` | The index row for this ticket | `pending` |
 | `docs/tickets/artifact-TKT-106u-authz-inventory.md` | New — the inventory artefact: the pinned header row and the 13 control-slot rows | `pending` |
+| `docs/tickets/TKT-106u-authz-migration-verification.md` | **SUPERSEDES the TKT-106u row above** (append-only: that row is left standing as the record of the cut, not edited). The promotion commit landed — the settled rulings R1–R12 applied, `Status: draft` → `open`, the priority `P2` → `P3`, the AC list replaced by AC1–AC13 with command-based bars, the roster, the `## Downstream (gated on this ticket)` section, the `**Blocks:**` header, the `## Files touched` section itself, the fifteen appended decision-log rows and the promotion `## Audit` row | `09fefc30d793afd8f885bbcb0776dc05dbc6da77` |
+| `docs/tickets/README.md` | **SUPERSEDES the README row above.** The index mirror — TKT-106u's row `draft` → `open` and its priority cell `P2` → `P3`. The index hunk was staged alone: another lane's uncommitted `TKT-279` index row was left in the working tree, not absorbed here | `09fefc30d793afd8f885bbcb0776dc05dbc6da77` |
+| `docs/tickets/artifact-TKT-106u-authz-inventory.md` | **SUPERSEDES the companion row above.** New — the inventory artefact: the pinned header row and the 13 control-slot rows (the mapping columns are the implementer's) | `09fefc30d793afd8f885bbcb0776dc05dbc6da77` |
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
