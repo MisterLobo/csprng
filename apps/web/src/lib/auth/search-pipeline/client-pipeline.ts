@@ -9,10 +9,57 @@
 import { filterPIIAndSafety } from './pii-filter';
 import {
   parseIntentWithHF,
+  extractDateTime,
+  resolveTimeZoneId,
+  resolveTimeWindow,
   HF_INTENT_PARSER_MODEL_VERSION,
 } from './hf-intent-parser';
-import type { HfIntentConfidence } from './hf-intent-parser';
+import type {
+  HfIntentConfidence,
+  ResolvedTimeWindow,
+} from './hf-intent-parser';
 import { WASM_PARSER_SAFETY_ERROR } from './wasm-parser';
+
+/**
+ * Where a client envelope field goes (TKT-106a field-disposition slice).
+ *
+ * - `search` — the gateway mapper reads it (`apps/gateway/src/discovery/dto.ts`
+ *   `toSearchRequest`); these fields shape the search and MUST reach the wire.
+ * - `display-only` — product/display state with no wire home in the proto
+ *   `StructuredEnvelope`; shown in the UI, never silently mapped.
+ *
+ * This table is the ONLY place the split is declared, and it is total over
+ * `PipelinePayload['structuredEnvelope']` — a field with no row is a compile
+ * error, and an emitted field with no row fails the disposition tests. The
+ * defect this guards against is real: the envelope declared 13 fields, the
+ * gateway read 5 and dropped the rest WITHOUT failing, which is exactly how
+ * `time`/`timezone`/`dateTime` were lost and why the time-window defect
+ * shipped.
+ */
+export type EnvelopeFieldDisposition = 'search' | 'display-only';
+
+export const ENVELOPE_FIELD_DISPOSITIONS: Record<
+  keyof PipelinePayload['structuredEnvelope'],
+  EnvelopeFieldDisposition
+> = {
+  // Search: consumed by the gateway mapper (TKT-275 consumes the window pair).
+  audience: 'search',
+  language: 'search',
+  serviceType: 'search',
+  subject: 'search',
+  timeWindow: 'search',
+  timeZone: 'search',
+  urgency: 'search',
+  // Display-only: no proto field, no gateway read.
+  abuseDetected: 'display-only',
+  country: 'display-only',
+  currency: 'display-only',
+  dateTime: 'display-only',
+  price: 'display-only',
+  priceAmount: 'display-only',
+  time: 'display-only',
+  timezone: 'display-only',
+};
 
 export interface PipelinePayload {
   structuredEnvelope: {
@@ -23,12 +70,25 @@ export interface PipelinePayload {
     audience?: string;
     urgency?: string;
     abuseDetected?: boolean;
+    /** Text-detected zone (`CET`, `Asia/Manila`) — NOT the resolution zone. */
     timezone?: string;
     dateTime?: string;
     currency?: string;
     price?: string;
     priceAmount?: number;
     country?: string;
+    /**
+     * Zone the window was resolved in — the client device's zone
+     * (TKT-106a time-window slice), or `UTC` when absent/invalid. Distinct
+     * from `timezone`, which is whatever zone the QUERY mentioned.
+     */
+    timeZone?: string;
+    /**
+     * Concrete, offset-qualified date range for the raw `dateTime` anchor
+     * (TKT-106a time-window slice). Absent when the query expressed no day
+     * anchor, so the gateway applies its own labelled default window.
+     */
+    timeWindow?: ResolvedTimeWindow;
   };
   modelVersion: string;
   /**
@@ -76,6 +136,58 @@ export interface ClientPipelineOptions {
   useHfParser?: boolean;
   /** Cosine-similarity threshold for the HF opt-in path (default 0.65). */
   hfThreshold?: number;
+  /**
+   * IANA zone the time-window anchor is resolved in — the client DEVICE's
+   * zone (user ruling 2026-10-19). Defaults to the ambient device zone;
+   * invalid or absent falls back to `UTC` inside `resolveTimeZoneId`.
+   * Injectable so the resolution is deterministic in tests.
+   */
+  timeZone?: string;
+  /**
+   * Injectable clock for time-window resolution. Defaults to the ambient
+   * clock HERE (the caller), never inside the resolver — the resolver never
+   * reads a clock of its own.
+   */
+  now?: Date;
+}
+
+/** Device zone for resolution; injectable via `ClientPipelineOptions.timeZone`. */
+function deviceTimeZone(timeZone?: string): string {
+  if (timeZone !== undefined) return resolveTimeZoneId(timeZone);
+  try {
+    return resolveTimeZoneId(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  } catch {
+    return 'UTC';
+  }
+}
+
+/**
+ * Attach the resolved time window to a payload (TKT-106a time-window slice).
+ *
+ * Applied to EVERY return path (HF success, HF lexical fallback, plain
+ * lexical) so the window is populated identically no matter which parser
+ * produced the envelope — one mechanism, no per-path drift. The anchor is the
+ * parser's raw `dateTime` when it has one (HF path), else the same
+ * `extractDateTime` vocabulary applied to the filtered text (lexical path).
+ * `dateTime` itself is never touched: it is also the UI display string.
+ */
+function withResolvedTimeWindow(
+  payload: PipelinePayload,
+  filteredText: string,
+  timeZone: string,
+  now: Date,
+): PipelinePayload {
+  const envelope = payload.structuredEnvelope;
+  const anchor = envelope.dateTime ?? extractDateTime(filteredText);
+  const timeWindow = resolveTimeWindow(anchor, timeZone, now);
+  return {
+    ...payload,
+    structuredEnvelope: {
+      ...envelope,
+      timeZone,
+      ...(timeWindow === undefined ? {} : { timeWindow }),
+    },
+  };
 }
 
 export async function runClientPipeline(
@@ -91,23 +203,38 @@ export async function runClientPipeline(
   // Stage 2: intent classification (on-device).
   const taxonomyTokens = extractTaxonomyTokens(filtered.filteredText);
 
+  // Time-window resolution (client-side, device zone — additive; see
+  // `withResolvedTimeWindow`). The clock is read HERE, never in the resolver.
+  const timeZone = deviceTimeZone(options.timeZone);
+  const now = options.now ?? new Date();
+
   if (options.useHfParser === true) {
-    return runHfParserPath(
+    return withResolvedTimeWindow(
+      await runHfParserPath(
+        filtered.filteredText,
+        taxonomyTokens,
+        options.hfThreshold,
+      ),
       filtered.filteredText,
-      taxonomyTokens,
-      options.hfThreshold,
+      timeZone,
+      now,
     );
   }
 
   // Default: lexical intent classification (no embedder needed).
   const envelope = lexicalFallbackIntent(taxonomyTokens);
-  return {
-    structuredEnvelope: {
-      ...envelope,
-      abuseDetected: filtered.abuseDetected,
+  return withResolvedTimeWindow(
+    {
+      structuredEnvelope: {
+        ...envelope,
+        abuseDetected: filtered.abuseDetected,
+      },
+      modelVersion: LEXICAL_FALLBACK_MODEL_VERSION,
     },
-    modelVersion: LEXICAL_FALLBACK_MODEL_VERSION,
-  };
+    filtered.filteredText,
+    timeZone,
+    now,
+  );
 }
 
 /**

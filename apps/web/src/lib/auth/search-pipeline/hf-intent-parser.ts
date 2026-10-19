@@ -474,9 +474,13 @@ export function extractTimezone(haystack: string): string | undefined {
 /**
  * Date-time: ISO-ish `HH:MM` time plus day anchor (`Friday 18:00`,
  * `today 16:00`), time-only (`18:00`), or day-only (`tomorrow`).
- * Format limits (documented): no calendar (YYYY-MM-DD) resolution and no
- * timezone application client-side — the server resolves the anchor to ISO
- * 8601 using the request date plus the detected `timezone`.
+ *
+ * This stays the RAW, human-readable anchor — it is also the UI display
+ * string (`formatEnvelopeWithConfidence` renders `dt Friday 18:00 (1.00)`),
+ * so it is never replaced by a machine value. It is NOT a date: the
+ * calendar/timezone resolution happens in `resolveTimeWindow` below, on the
+ * client, in the device timezone (user ruling 2026-10-19 — this supersedes
+ * the pre-slice note that a server-side resolver would apply the anchor).
  */
 export function extractDateTime(haystack: string): string | undefined {
   const clock = parseClock(haystack);
@@ -499,6 +503,469 @@ export function extractDateTime(haystack: string): string | undefined {
   if (timeText) return timeText;
   if (day) return day.value;
   return undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Time-window resolution (TKT-106a time-window slice, 2026-10-19)
+// ---------------------------------------------------------------------------
+
+/**
+ * Resolved, machine-usable time window — exactly the proto `TimeWindow`
+ * shape (`proto/csprng/search/v1/search.proto:88-94`, `start`/`end`), so the
+ * gateway mapper copies it field-for-field with no translation step that
+ * could silently drop a bound. The zone the bounds were resolved in is NOT
+ * duplicated here; it travels as the envelope's own `timeZone` field (which
+ * is why that field is part of the search disposition set).
+ */
+export interface ResolvedTimeWindow {
+  /**
+   * Lower bound, INCLUSIVE, written offset-qualified RFC 3339
+   * (e.g. `2026-10-16T18:00:00+08:00`).
+   *
+   * **`start` never invents a clock time.** It carries the consumer's stated
+   * clock time when the anchor gave one (`'Friday 18:00'` → Friday `18:00`),
+   * otherwise the time of day at which the query RAN (`'tomorrow'`, `'today'`
+   * → `now`'s clock). It is flattened to `00:00` only for anchors that name a
+   * PERIOD rather than a moment (`'next week'`, `'weekend'`).
+   *
+   * The time-of-day is carried even though it does not change slot matching
+   * (`availability.GenerateSlots` truncates both bounds with `calendarDateUTC`
+   * and iterates whole dates — `slots.go:34-52`), because it is NOT inert:
+   * `apps/ai/src/semantic_retrieval_proxy.py:_envelope_to_text` folds
+   * `time_window.start` into the query embedding text and
+   * `orchestrator.EnvelopeHash` folds the envelope into the Stage 8 audit
+   * record. Flattening to `00:00` would discard the consumer's own stated
+   * time from both, for no gain in matching.
+   *
+   * Offset-qualified and never `toISOString()`: `schedule.ParseTimeWindow`
+   * parses both bounds with `time.Parse(time.RFC3339, …)`
+   * (`apps/core/internal/schedule/engine.go:126`), and `toISOString()` would
+   * force UTC — silently shifting a Manila client by a whole calendar day.
+   */
+  start: string;
+  /**
+   * Upper bound, EXCLUSIVE — local midnight of the NEXT local day, same
+   * offset-qualified form.
+   *
+   * Load-bearing, not cosmetic: `availability.GenerateSlots` returns `[]` —
+   * zero slots and **no error** — when both bounds land on the same calendar
+   * date (`apps/core/internal/availability/slots.go:34-38`, comparing the two
+   * `calendarDateUTC` truncations from `validation.go:371-373`). Ending at the
+   * next local day's midnight is what makes a single named day return slots
+   * instead of a silent empty result.
+   */
+  end: string;
+}
+
+/** Calendar date with no time and no zone (pure arithmetic surface). */
+interface CalendarDate {
+  year: number;
+  month: number;
+  day: number;
+}
+
+/** Wall-clock of an instant in a zone, as parts (no ambient clock reads). */
+interface ZonedParts {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+  milliseconds: number;
+}
+
+/** 24-hour `HH:MM` — the form `extractDateTime` emits for the anchor. */
+const ANCHOR_CLOCK_REGEX = /\b([01]?\d|2[0-3]):([0-5]\d)\b/;
+
+/**
+ * Weekday index (0 = Sunday … 6 = Saturday) keyed by the canonical names
+ * `WEEKDAY_RULES` emits, so extraction and resolution can never disagree on
+ * a weekday's identity (one vocabulary, one table).
+ */
+const WEEKDAY_CALENDAR_INDEX: Record<string, number> = {
+  Sunday: 0,
+  Monday: 1,
+  Tuesday: 2,
+  Wednesday: 3,
+  Thursday: 4,
+  Friday: 5,
+  Saturday: 6,
+};
+
+function pad2(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
+function pad4(value: number): string {
+  return String(value).padStart(4, '0');
+}
+
+/**
+ * Validate a zone id, falling back to `UTC`.
+ *
+ * Never throws: an absent or invalid `timeZone` degrades to UTC rather than
+ * turning a parser edge case into a 500. The resolver therefore always has a
+ * zone it can format in.
+ */
+export function resolveTimeZoneId(timeZone: string | undefined): string {
+  if (typeof timeZone !== 'string' || timeZone.trim() === '') return 'UTC';
+  const candidate = timeZone.trim();
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: candidate }).format();
+    return candidate;
+  } catch {
+    return 'UTC';
+  }
+}
+
+/** Per-zone formatter cache (one `Intl.DateTimeFormat` per zone id). */
+const zonedFormatterCache = new Map<string, Intl.DateTimeFormat>();
+
+function zonedFormatter(timeZone: string): Intl.DateTimeFormat {
+  const cached = zonedFormatterCache.get(timeZone);
+  if (cached) return cached;
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+  zonedFormatterCache.set(timeZone, formatter);
+  return formatter;
+}
+
+/** Wall-clock parts of `instant` as seen in `timeZone`. */
+function zonedParts(instant: Date, timeZone: string): ZonedParts {
+  const parts = zonedFormatter(timeZone).formatToParts(instant);
+  const read = (type: string): number => {
+    const found = parts.find((part) => part.type === type);
+    return found === undefined ? Number.NaN : Number(found.value);
+  };
+  return {
+    year: read('year'),
+    month: read('month'),
+    day: read('day'),
+    // Some ICU builds render midnight as hour 24 even under `h23`; fold it.
+    hour: read('hour') % 24,
+    minute: read('minute'),
+    second: read('second'),
+    milliseconds: instant.getUTCMilliseconds(),
+  };
+}
+
+/** Zone offset at `instant` in minutes (east of UTC is positive). */
+function offsetMinutesAt(instant: Date, timeZone: string): number {
+  const parts = zonedParts(instant, timeZone);
+  const asUtc = Date.UTC(
+    parts.year,
+    parts.month - 1,
+    parts.day,
+    parts.hour,
+    parts.minute,
+    parts.second,
+  );
+  return Math.round((asUtc - instant.getTime() + parts.milliseconds) / 60000);
+}
+
+/**
+ * Instant of a local wall-clock in `timeZone` (guess-then-correct, so a DST
+ * boundary is resolved against the offset actually in force at the guess
+ * rather than the offset at the naive UTC instant). Midnight that does not
+ * exist on a spring-forward day resolves to the first instant that does
+ * (01:00 local); the window stays day-granular either way.
+ */
+function instantFromZoned(
+  date: CalendarDate,
+  hour: number,
+  minute: number,
+  timeZone: string,
+): Date {
+  const wallClockUtc = Date.UTC(
+    date.year,
+    date.month - 1,
+    date.day,
+    hour,
+    minute,
+    0,
+    0,
+  );
+  const firstOffset = offsetMinutesAt(new Date(wallClockUtc), timeZone);
+  const firstGuess = new Date(wallClockUtc - firstOffset * 60_000);
+  const secondOffset = offsetMinutesAt(firstGuess, timeZone);
+  if (secondOffset === firstOffset) return firstGuess;
+  return new Date(wallClockUtc - secondOffset * 60_000);
+}
+
+/**
+ * Offset-qualified RFC 3339 (`2026-10-16T00:00:00+08:00`).
+ *
+ * Built from zone parts + the zone's own offset — never `toISOString()`,
+ * which would coerce to `Z` and drop the client's calendar day.
+ */
+function formatRfc3339Offset(instant: Date, timeZone: string): string {
+  const parts = zonedParts(instant, timeZone);
+  const offset = offsetMinutesAt(instant, timeZone);
+  const sign = offset < 0 ? '-' : '+';
+  const magnitude = Math.abs(offset);
+  const hours = pad2(Math.floor(magnitude / 60));
+  const minutes = pad2(magnitude % 60);
+  const date = `${pad4(parts.year)}-${pad2(parts.month)}-${pad2(parts.day)}`;
+  const time = `${pad2(parts.hour)}:${pad2(parts.minute)}:${pad2(parts.second)}`;
+  return `${date}T${time}${sign}${hours}:${minutes}`;
+}
+
+/** Shift a calendar date by whole days (UTC arithmetic — no zone, no DST). */
+function shiftCalendarDate(date: CalendarDate, days: number): CalendarDate {
+  const shifted = new Date(Date.UTC(date.year, date.month - 1, date.day));
+  shifted.setUTCDate(shifted.getUTCDate() + days);
+  return {
+    year: shifted.getUTCFullYear(),
+    month: shifted.getUTCMonth() + 1,
+    day: shifted.getUTCDate(),
+  };
+}
+
+/** Day of week for a calendar date (0 = Sunday). */
+function calendarWeekday(date: CalendarDate): number {
+  return new Date(Date.UTC(date.year, date.month - 1, date.day)).getUTCDay();
+}
+
+/** Days from `today` forward to the next `target` weekday (0 = today). */
+function daysUntilWeekday(today: CalendarDate, target: number): number {
+  return (target - calendarWeekday(today) + 7) % 7;
+}
+
+/** Days from the most recent `target` weekday back to `today` (0 = today). */
+function daysSinceWeekday(today: CalendarDate, target: number): number {
+  return (calendarWeekday(today) - target + 7) % 7;
+}
+
+/** Clock of an anchor in ms since local midnight, or undefined. */
+function parseAnchorClockMs(text: string): number | undefined {
+  ANCHOR_CLOCK_REGEX.lastIndex = 0;
+  const twentyFourHour = ANCHOR_CLOCK_REGEX.exec(text);
+  if (twentyFourHour) {
+    const hour = Number(twentyFourHour[1]);
+    const minute = Number(twentyFourHour[2]);
+    if (!Number.isNaN(hour) && !Number.isNaN(minute)) {
+      return (hour * 60 + minute) * 60_000;
+    }
+  }
+  // Tolerate an am/pm clock handed in directly (extractDateTime normalizes
+  // to 24-hour first; this keeps the resolver usable on raw input too).
+  const twelveHour = parseClock(text);
+  return twelveHour === undefined
+    ? undefined
+    : (twelveHour.hour24 * 60 + twelveHour.minute) * 60_000;
+}
+
+/**
+ * Planned window: the local date it opens on, how many days it spans, and
+ * whether it opens at local midnight.
+ */
+interface WindowPlan {
+  startDate: CalendarDate;
+  spanDays: number;
+  /**
+   * True only when the anchor names a PERIOD (`'next week'`, `'weekend'`) —
+   * those open at local `00:00` because the consumer stated no moment. Every
+   * other anchor opens at a real clock time (stated, or the query's own).
+   */
+  opensAtMidnight: boolean;
+}
+
+/**
+ * Closed-vocabulary plan, one branch per row of the ticket's resolution
+ * table. A weekday is the NEXT occurrence inclusive of today, rolled a
+ * further 7 days when the anchor's clock is already at or past `now`
+ * (asking for "Friday 18:00" at 19:00 Friday means next Friday). A weekday
+ * and a period compose as "the named day within the named period"
+ * (`Friday next week` = Friday of next week) — and, because the weekday names
+ * a single DAY rather than a span, that combined window keeps a real opening
+ * clock instead of flattening to midnight.
+ *
+ * A bare clock with no day anchor (`'18:00'`) rolls to tomorrow when that
+ * clock has already passed today — otherwise the window would open in the
+ * past and collapse to zero length. An explicit `'today'` never rolls: the
+ * consumer named the day.
+ */
+function planTimeWindow(input: {
+  today: CalendarDate;
+  weekdayIndex: number | undefined;
+  relative: string | undefined;
+  clockMs: number | undefined;
+  nowMs: number;
+}): WindowPlan | undefined {
+  const { today, weekdayIndex, relative, clockMs, nowMs } = input;
+
+  if (relative === 'next week') {
+    const mondayIndex = WEEKDAY_CALENDAR_INDEX['Monday'] as number;
+    const thisMonday = shiftCalendarDate(
+      today,
+      -daysSinceWeekday(today, mondayIndex),
+    );
+    const nextMonday = shiftCalendarDate(thisMonday, 7);
+    if (weekdayIndex === undefined) {
+      return { startDate: nextMonday, spanDays: 7, opensAtMidnight: true };
+    }
+    return {
+      startDate: shiftCalendarDate(
+        nextMonday,
+        daysUntilWeekday(nextMonday, weekdayIndex),
+      ),
+      spanDays: 1,
+      opensAtMidnight: false,
+    };
+  }
+
+  if (relative === 'weekend') {
+    // The Saturday at-or-after today; a Sunday asks for the coming weekend
+    // rather than a window that closed yesterday.
+    return {
+      startDate: shiftCalendarDate(
+        today,
+        daysUntilWeekday(today, WEEKDAY_CALENDAR_INDEX['Saturday'] as number),
+      ),
+      spanDays: 2,
+      opensAtMidnight: true,
+    };
+  }
+
+  if (weekdayIndex !== undefined) {
+    let delta = daysUntilWeekday(today, weekdayIndex);
+    if (delta === 0 && clockMs !== undefined && clockMs <= nowMs) delta = 7;
+    return {
+      startDate: shiftCalendarDate(today, delta),
+      spanDays: 1,
+      opensAtMidnight: false,
+    };
+  }
+
+  if (relative === 'tomorrow') {
+    return {
+      startDate: shiftCalendarDate(today, 1),
+      spanDays: 1,
+      opensAtMidnight: false,
+    };
+  }
+
+  if (relative === 'today') {
+    return { startDate: today, spanDays: 1, opensAtMidnight: false };
+  }
+
+  // Bare clock, no day anchor (`18:00`): today if the clock is still ahead,
+  // otherwise tomorrow — a window must never open in the past.
+  return {
+    startDate:
+      clockMs === undefined || clockMs > nowMs
+        ? today
+        : shiftCalendarDate(today, 1),
+    spanDays: 1,
+    opensAtMidnight: false,
+  };
+}
+
+/**
+ * Resolve a raw `extractDateTime` anchor to a concrete, offset-qualified
+ * date range in `timeZone` (TKT-106a time-window slice).
+ *
+ * The two bounds follow DIFFERENT rules, deliberately:
+ * - `start` carries the consumer's stated clock time, or the time of day the
+ *   query ran when the anchor stated none; only a PERIOD anchor opens at
+ *   `00:00`. See `ResolvedTimeWindow.start`.
+ * - `end` is ALWAYS `00:00` on the local day after the last day the anchor
+ *   covers, so a single named day yields a window that crosses a UTC calendar
+ *   date and `availability.GenerateSlots` returns slots instead of a silent
+ *   `[]` (`slots.go:34-38`).
+ *
+ * A near-midnight query keeps a short but VALID window: at `23:50`,
+ * `'tomorrow'` is `[tomorrow 23:50, day-after 00:00)` — ten minutes that still
+ * crosses the day boundary.
+ *
+ * On the boundary guarantee: `end` is the day AFTER in LOCAL terms, and the
+ * comparator this has to satisfy — `availability.calendarDateUTC`
+ * (`apps/core/internal/availability/validation.go:371-373`) — reads the
+ * bound's OWN local `Year/Month/Day` before re-anchoring to UTC midnight, so a
+ * local-day crossing IS a crossing for `slots.go:34-38`. Carrying a clock into
+ * `start` therefore never costs a day. (A window like Manila `Fri 18:00` →
+ * `Sat 00:00+08:00` does fall on one UTC *instant* day; that is irrelevant to
+ * the comparator, and widening `end` to force a UTC-day crossing would mean
+ * inventing coverage the consumer never asked for.)
+ *
+ * `timeZone` and `now` are INJECTED — this function never reads the ambient
+ * clock or the device zone, so the committed resolution is deterministic and
+ * green-runnable. An absent or invalid `timeZone` falls back to `UTC` and an
+ * unresolvable anchor returns `undefined` (never throws): the gateway then
+ * applies its own labelled default window.
+ */
+export function resolveTimeWindow(
+  anchor: string | undefined,
+  timeZone: string | undefined,
+  now: Date,
+): ResolvedTimeWindow | undefined {
+  const zone = resolveTimeZoneId(timeZone);
+  if (!(now instanceof Date) || Number.isNaN(now.getTime())) return undefined;
+  if (typeof anchor !== 'string') return undefined;
+  const text = anchor.trim().toLowerCase();
+  if (text === '') return undefined;
+
+  const clockMs = parseAnchorClockMs(text);
+  const weekday = findEarliestRegexMatch(text, WEEKDAY_RULES)?.value;
+  const relative = findEarliestRegexMatch(text, RELATIVE_DAY_RULES)?.value;
+  if (
+    clockMs === undefined &&
+    weekday === undefined &&
+    relative === undefined
+  ) {
+    return undefined;
+  }
+
+  const nowParts = zonedParts(now, zone);
+  const nowMs =
+    (nowParts.hour * 60 + nowParts.minute) * 60_000 + nowParts.second * 1000;
+  const plan = planTimeWindow({
+    today: { year: nowParts.year, month: nowParts.month, day: nowParts.day },
+    weekdayIndex:
+      weekday === undefined ? undefined : WEEKDAY_CALENDAR_INDEX[weekday],
+    relative,
+    clockMs,
+    nowMs,
+  });
+  if (plan === undefined) return undefined;
+
+  // `start` NEVER invents a clock time: the consumer's stated clock wins, and
+  // an anchor that stated none inherits the time of day the query RAN.
+  // Only a genuine PERIOD anchor (`next week`, `weekend`) opens at midnight.
+  const openMinutes = plan.opensAtMidnight
+    ? 0
+    : Math.floor((clockMs ?? nowMs) / 60_000);
+  const start = instantFromZoned(
+    plan.startDate,
+    Math.floor(openMinutes / 60),
+    openMinutes % 60,
+    zone,
+  );
+  // `end` is ALWAYS local midnight on the day AFTER the last day the anchor
+  // covers — that calendar crossing is what keeps a single named day out of
+  // `slots.go:34-38`'s silent empty result.
+  const end = instantFromZoned(
+    shiftCalendarDate(plan.startDate, plan.spanDays),
+    0,
+    0,
+    zone,
+  );
+  // Defensive: never emit a window `schedule.ParseTimeWindow` would reject
+  // (`end.After(start)`, engine.go:126).
+  if (!(end.getTime() > start.getTime())) return undefined;
+  return {
+    start: formatRfc3339Offset(start, zone),
+    end: formatRfc3339Offset(end, zone),
+  };
 }
 
 /** Explicit currency code, or undefined when absent (caller defaults to USD). */
