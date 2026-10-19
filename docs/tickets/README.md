@@ -409,7 +409,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-268](TKT-268-threshold-peak-auto-manual.md) | Threshold-based auto-to-manual peak switch | research | backend, architecture, research | closed | P9 |
 | [TKT-269](TKT-269-ticket-scope-clarity-gate.md) | Ticket scope-clarity gate — Scope boundary + Implementation details enforced at the cut | feature | process, devops | qa | P6 |
 | [TKT-270](TKT-270-rtc-transport-wiring.md) | RTC producer/consumer transport wired on signaling path (real mediasoup, not stubs) | feature | backend, frontend | draft | P4 |
-| [TKT-271](TKT-271-provider-metadata-sync-cli.md) | Provider metadata sync CLI — embeddings, graph, and default availability blocks | feature | backend, database, dev-tooling | draft | P3 |
+| [TKT-271](TKT-271-provider-metadata-sync-cli.md) | Provider metadata sync CLI — embeddings, graph, and default availability blocks | feature | backend, database, dev-tooling | open | P3 |
 | [TKT-272](TKT-272-ai-dev-hot-restart-watcher.md)       | apps/ai dev hot-restart watcher (whole dual-server process)                 | feature  | backend, ai, tooling             | done        | P3 |
 | [TKT-273](TKT-273-adr027-service-topology-amendment.md) | ADR-027 review-loop completion + service-topology amendment                | docs     | architecture, security, frontend | done        | P3 |
 | [TKT-274](TKT-274-discovery-tosearchrequest-stale-arity.md) | Gateway discovery calls toSearchRequest with stale 2-arg signature — HEAD tsc fails | bugfix | backend, testing | done | P1 |
