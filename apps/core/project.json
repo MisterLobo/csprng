@@ -5,9 +5,13 @@
   "sourceRoot": "apps/core",
   "targets": {
     "build": {
-      "executor": "nx:noop",
+      "executor": "nx:run-commands",
       "cache": true,
-      "outputs": ["{workspaceRoot}/apps/core/dist"]
+      "options": {
+        "command": "go build -o dist/core ./cmd/core",
+        "cwd": "{projectRoot}"
+      },
+      "outputs": ["{projectRoot}/dist"]
     },
     "lint": {
       "executor": "nx:noop",
