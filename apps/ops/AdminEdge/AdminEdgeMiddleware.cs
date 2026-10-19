@@ -1,0 +1,263 @@
+// AdminEdgeMiddleware.cs - Auth / CORS / CSRF middleware (TKT-277a, D6(a)-(d))
+//
+// The admin edge's three enforcement layers, in pipeline order:
+//   1. AdminCorsPolicyMiddleware — CORS policy (D6(b)); only the two
+//      admin-surface origins may make cross-origin calls.
+//   2. AdminCsrfMiddleware — CSRF protection on state-changing HTTP methods
+//      (D6(c)), per-origin cookie namespaces (D8).
+//   3. AdminAuthMiddleware — OPAQUE-first auth enforcement (D6(a) per ADR-017)
+//      with operator allowlist enforcement (ADR-025 §1).
+//
+// gRPC traffic (content-type: application/grpc) is mesh-internal and held to
+// the D6(d) mTLS/service-identity hop standard — NOT the browser session
+// model — so it is excluded from the cookie auth and CSRF layers.
+
+using System;
+using System.Security.Claims;
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
+
+namespace CsPrng.Ops.AdminEdge;
+
+/// <summary>
+/// OPAQUE-first auth enforcement at the edge (D6(a), per ADR-017). Requests to
+/// protected endpoints without a valid server-side session are rejected 401;
+/// a session whose operator identity is not on the operator allowlist (the
+/// ADR-025 §1 operator trust function) is rejected 403. Sliding renewal
+/// re-issues the session cookie. The ceremony itself (OPAQUE PAKE via Signal,
+/// assertion verification) is the platform auth path — the edge only ever sees
+/// the minted session; zero password material crosses this boundary
+/// (ADR-017 §1).
+/// </summary>
+public sealed class AdminAuthMiddleware
+{
+    private readonly RequestDelegate _next;
+    private readonly AdminEdgeOptions _options;
+    private readonly AdminSessionStore _sessions;
+    private readonly ILogger<AdminAuthMiddleware> _logger;
+
+    public AdminAuthMiddleware(
+        RequestDelegate next,
+        AdminEdgeOptions options,
+        AdminSessionStore sessions,
+        ILogger<AdminAuthMiddleware> logger)
+    {
+        _next = next;
+        _options = options;
+        _sessions = sessions;
+        _logger = logger;
+    }
+
+    public async Task InvokeAsync(HttpContext context)
+    {
+        if (AdminEdgeHttp.IsGrpcRequest(context) || AdminEdgeEndpoints.IsPublicPath(context.Request.Path.Value ?? string.Empty))
+        {
+            await _next(context);
+            return;
+        }
+
+        var origin = AdminSurfaceOrigins.ForHost(context.Request.Host.Host, _options);
+        if (origin is null)
+        {
+            await RejectAsync(context, StatusCodes.Status401Unauthorized, "unauthenticated");
+            return;
+        }
+
+        var sessionId = context.Request.Cookies[origin.Value.SessionCookieName()];
+        if (sessionId is null || !_sessions.TryGet(origin.Value, sessionId, out var session))
+        {
+            await RejectAsync(context, StatusCodes.Status401Unauthorized, "unauthenticated");
+            return;
+        }
+
+        if (origin.Value == AdminSurfaceOrigin.Operator && !_options.OperatorAllowlist.Contains(session.Identity))
+        {
+            _logger.LogWarning("Operator session rejected: {Identity} is not on the operator allowlist", session.Identity);
+            await RejectAsync(context, StatusCodes.Status403Forbidden, "forbidden");
+            return;
+        }
+
+        if (_sessions.TryRenew(session))
+        {
+            AdminSessionCookies.Append(context, _options, origin.Value, session);
+        }
+
+        context.Items[AdminEdgeEndpoints.AdminSessionItemKey] = session;
+        var identity = new ClaimsIdentity("admin-edge");
+        identity.AddClaim(new Claim(ClaimTypes.NameIdentifier, session.Identity));
+        identity.AddClaim(new Claim("admin_origin", origin.Value.ToString().ToLowerInvariant()));
+        identity.AddClaim(new Claim("session_id", session.SessionId));
+        context.User = new ClaimsPrincipal(identity);
+
+        await _next(context);
+    }
+
+    private static async Task RejectAsync(HttpContext context, int statusCode, string error)
+    {
+        context.Response.StatusCode = statusCode;
+        await context.Response.WriteAsJsonAsync(new { error });
+    }
+}
+
+/// <summary>
+/// CSRF protection on state-changing HTTP methods (POST/PUT/PATCH/DELETE) —
+/// D6(c). Token model: a per-origin CSRF cookie namespace (D8) carrying a
+/// session-bound token (sync-token pattern) — once a session exists, the
+/// X-CSRF-Token header must match the token stored IN THE SESSION, so a
+/// cross-site attacker cannot forge it (the cookie is always overwritten with
+/// the session token for session-bound requests). Pre-auth (the login
+/// ceremony) uses double-submit: the header must equal the issued cookie. The
+/// token cookie is not HttpOnly so first-party JS can read it and echo it in
+/// the header (the documented SPA antiforgery pattern).
+/// </summary>
+public sealed class AdminCsrfMiddleware
+{
+    private readonly RequestDelegate _next;
+    private readonly AdminEdgeOptions _options;
+    private readonly AdminSessionStore _sessions;
+
+    public AdminCsrfMiddleware(RequestDelegate next, AdminEdgeOptions options, AdminSessionStore sessions)
+    {
+        _next = next;
+        _options = options;
+        _sessions = sessions;
+    }
+
+    public async Task InvokeAsync(HttpContext context)
+    {
+        if (AdminEdgeHttp.IsGrpcRequest(context) || AdminEdgeEndpoints.IsPlatformHealthPath(context.Request.Path.Value ?? string.Empty))
+        {
+            await _next(context);
+            return;
+        }
+
+        var origin = AdminSurfaceOrigins.ForHost(context.Request.Host.Host, _options);
+        if (origin is null)
+        {
+            // Unknown host: no perimeter to protect — auth/fallback governs.
+            await _next(context);
+            return;
+        }
+
+        var csrfCookieName = origin.Value.CsrfCookieName();
+
+        if (IsStateChanging(context.Request.Method))
+        {
+            var headerToken = context.Request.Headers["X-CSRF-Token"].ToString();
+            var cookieToken = context.Request.Cookies[csrfCookieName];
+            var session = ResolveSession(context, origin.Value);
+
+            var valid = session is not null
+                ? string.Equals(headerToken, session.CsrfToken, StringComparison.Ordinal)
+                : !string.IsNullOrEmpty(headerToken) && string.Equals(headerToken, cookieToken, StringComparison.Ordinal);
+
+            if (!valid)
+            {
+                context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                await context.Response.WriteAsJsonAsync(new { error = "csrf-validation-failed" });
+                return;
+            }
+
+            await _next(context);
+            return;
+        }
+
+        // Safe methods: ensure the CSRF cookie exists. For a session-bound
+        // request it mirrors the session token (always overwrites any attacker-
+        // or pre-auth-set cookie); pre-auth it carries a freshly issued token.
+        var bound = ResolveSession(context, origin.Value);
+        if (bound is not null)
+        {
+            AppendCsrfCookie(context, csrfCookieName, bound.CsrfToken);
+        }
+        else if (string.IsNullOrEmpty(context.Request.Cookies[csrfCookieName]))
+        {
+            AppendCsrfCookie(context, csrfCookieName, AdminSessionStore.NewToken());
+        }
+
+        await _next(context);
+    }
+
+    private AdminSessionEntry? ResolveSession(HttpContext context, AdminSurfaceOrigin origin)
+    {
+        var sessionId = context.Request.Cookies[origin.SessionCookieName()];
+        if (sessionId is null)
+        {
+            return null;
+        }
+        return _sessions.TryGet(origin, sessionId, out var session) ? session : null;
+    }
+
+    private void AppendCsrfCookie(HttpContext context, string cookieName, string token)
+    {
+        context.Response.Cookies.Append(cookieName, token, new CookieOptions
+        {
+            HttpOnly = false,
+            Secure = _options.SessionCookieSecure,
+            SameSite = SameSiteMode.Lax,
+            Path = "/",
+            IsEssential = true,
+        });
+    }
+
+    internal static bool IsStateChanging(string method) =>
+        string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(method, "PUT", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(method, "PATCH", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(method, "DELETE", StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>
+/// CORS policy enforcement at the edge (D6(b) bounded replication). Only the
+/// two admin-surface origins may make cross-origin calls; every other Origin
+/// is rejected outright (403, no Access-Control-Allow-Origin header). This
+/// middleware runs FIRST so disallowed origins never reach the built-in CORS
+/// middleware (registered by <see cref="AdminEdgeServiceCollectionExtensions"/>),
+/// which emits the allow-credentials headers and short-circuits preflight for
+/// the allowed origins.
+/// </summary>
+public sealed class AdminCorsPolicyMiddleware
+{
+    private readonly RequestDelegate _next;
+    private readonly AdminEdgeOptions _options;
+
+    public AdminCorsPolicyMiddleware(RequestDelegate next, AdminEdgeOptions options)
+    {
+        _next = next;
+        _options = options;
+    }
+
+    public async Task InvokeAsync(HttpContext context)
+    {
+        if (AdminEdgeHttp.IsGrpcRequest(context))
+        {
+            await _next(context);
+            return;
+        }
+
+        var origin = context.Request.Headers.Origin.ToString();
+        if (string.IsNullOrEmpty(origin))
+        {
+            // Non-browser / same-origin request — no CORS semantics apply.
+            await _next(context);
+            return;
+        }
+
+        if (!_options.AllowedOrigins.Contains(origin))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await context.Response.WriteAsJsonAsync(new { error = "origin-not-allowed" });
+            return;
+        }
+
+        await _next(context);
+    }
+}
+
+internal static class AdminEdgeHttp
+{
+    /// <summary>Mesh-internal gRPC traffic (D6(d)): content-type discriminator.</summary>
+    public static bool IsGrpcRequest(HttpContext context) =>
+        context.Request.Headers.ContentType.ToString().StartsWith("application/grpc", StringComparison.OrdinalIgnoreCase);
+}

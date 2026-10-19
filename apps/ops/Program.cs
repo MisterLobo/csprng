@@ -8,6 +8,7 @@
 using System;
 using System.Threading;
 using CsPrng.Ops;
+using CsPrng.Ops.AdminEdge;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -47,10 +48,19 @@ builder.WebHost.ConfigureKestrel(options =>
 // DI: gRPC services (Health + Signal proxy)
 builder.Services.AddOpsGrpcServices();
 
+// TKT-277a — admin-edge security foundation (D3/D6(a)-(d)/D8): auth, CORS,
+// rate-limiting, session lifecycle, CSRF, operator allowlist, per-origin session
+// stores. Adds to the TKT-061 runtime; changes nothing existing.
+builder.Services.AddAdminEdge();
+
 // HTTP minimal API services
 builder.Services.AddEndpointsApiExplorer();
 
 var app = builder.Build();
+
+// TKT-277a — admin-edge security pipeline (rate-limit → CORS → CSRF → auth),
+// registered before any endpoint so every request is gated (default-deny).
+app.UseAdminEdge();
 
 // HTTP health endpoints (platform contract: root paths, no /api prefix)
 app.MapGet("/healthz", () => Results.Json(new { status = "ok" }))
@@ -64,6 +74,10 @@ app.MapGet("/metrics", () => Results.Text(
     "# TYPE csprng_ops_requests_total counter\n",
     contentType: "text/plain; version=0.0.4"))
    .ExcludeFromDescription();
+
+// TKT-277a — admin auth surface + default-deny fallback. The journey REST APIs
+// (TKT-277d) extend this surface on the hardened edge.
+app.MapAdminEdgeEndpoints();
 
 // gRPC service endpoints
 app.MapOpsGrpcServices();
