@@ -139,6 +139,8 @@ One row per file, with the commit that introduced it. The section is append-only
 | File | Change | Commit |
 | ---- | ------ | ------ |
 | `docs/tickets/TKT-281-discovery-path-rate-limit.md` | The cut — this ticket, the ADR-018b discovery-path rate-limit gap | `pending` |
+| `docs/tickets/TKT-281-discovery-path-rate-limit.md` | **SUPERSEDES the cut row above** (append-only: that row is left standing as the record of the cut, not edited). The cut landed — the ticket is filed at `draft` / P3, and the security placement sign-off is its `## Prerequisites` STOP LINE | `1ed56c88e83ee4c6a9aa0358fc95dc226d0fb267` |
+| `docs/tickets/README.md` | The index row for this ticket — the `TKT-281` row, staged alone (another lane's uncommitted `TKT-279` index row was left in the working tree, not absorbed) | `1ed56c88e83ee4c6a9aa0358fc95dc226d0fb267` |
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
