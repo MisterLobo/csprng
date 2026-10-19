@@ -493,6 +493,34 @@ func NewSchemaScopedDB(dsn, schema string) (*bun.DB, error) {
 }
 
 // EnsureTenantSchema creates the per-tenant tables inside the schema
+// EnsureDatabaseExtensions installs PostgreSQL extensions required by tenant schemas
+// at the database level (outside any per-tenant transaction). Extensions are
+// tracked per-database in pg_extension, so they need to be installed only once
+// per venue/database, not per-tenant. This must be called before
+// EnsureTenantSchema to prevent "current transaction is aborted" errors when
+// the transaction wrapper tries CREATE EXTENSION IF NOT EXISTS inside a
+// running transaction where a prior command already failed.
+//
+// Extensions installed:
+//   - btree_gist: required for EXCLUDE constraints (booking_slot_exclusion, etc.)
+//   - vector:   required for pgvector embedding index (provider_embeddings, TKT-106b)
+func EnsureDatabaseExtensions(ctx context.Context, db *bun.DB) {
+	// btree_gist is required before any EXCLUDE constraint can be created.
+	// CREATE EXTENSION IF NOT EXISTS is idempotent; if already installed, it's a no-op.
+	// Best-effort: silently ignore any error (extension may already exist,
+	// this PG build may not support it, or the role may lack CREATE privilege).
+	if _, err := db.ExecContext(ctx, "CREATE EXTENSION IF NOT EXISTS btree_gist"); err != nil {
+		_ = err
+	}
+
+	// vector is required for pgvector vector type (provider_embeddings embeddings).
+	// Best-effort: silently ignore any error (extension may already exist,
+	// this PG build may not support it, or the role may lack CREATE privilege).
+	if _, err := db.ExecContext(ctx, "CREATE EXTENSION IF NOT EXISTS vector"); err != nil {
+		_ = err
+	}
+}
+
 // resolved from tenantID. It is safe to call repeatedly — CREATE SCHEMA
 // IF NOT EXISTS and CREATE TABLE IF NOT EXISTS make it idempotent. This
 // is the dev-time bridge between the public migrations and the runtime

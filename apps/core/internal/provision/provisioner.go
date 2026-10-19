@@ -510,6 +510,12 @@ func ensureTenantTables(ctx context.Context, databaseURL, slug string) error {
 	if err := db.PingContext(ctx); err != nil {
 		return fmt.Errorf("connect: %w", err)
 	}
+	// Ensure required PostgreSQL extensions (btree_gist, vector) are installed
+	// at the database level before EnsureTenantSchema runs inside a transaction.
+	// Extensions installed here avoid "current transaction is aborted" errors
+	// when EnsureTenantSchema later tries CREATE EXTENSION IF NOT EXISTS
+	// inside its transaction wrapper.
+models.EnsureDatabaseExtensions(ctx, db)
 	if err := models.EnsureTenantSchema(ctx, db, slug); err != nil {
 		return fmt.Errorf("ensure tenant tables in %q: %w", SchemaNameForSlug(slug), err)
 	}

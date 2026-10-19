@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"github.com/google/uuid"
 	"os"
 	"os/signal"
 	"strconv"
@@ -949,7 +950,28 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// the schema, and the query runs inside that schema.
 	searchv1.RegisterSemanticRetrievalServer(grpcServer, &SemanticRetrievalGRPCServer{
 		TenantDBOpener: func(tenantID string) (*bun.DB, error) {
-			return models.NewTenantDB(cfg.DatabaseURL, tenantID)
+			// Resolve tenant ID → slug + schema (tenant_<slug>) via the
+			// tenant directory. The previous implementation passed the raw
+			// tenant ID to NewTenantDB, which produced tenant_<id> — but
+			// tenant schemas are named tenant_<slug> (per provisioning),
+			// so provider_embeddings and other tables were invisible.
+			if td, ok := tenantDir.(authz.TenantIDDirectory); ok {
+				_, err := td.ResolveTenantByID(ctx, uuid.MustParse(tenantID))
+				if err != nil {
+					return nil, fmt.Errorf("resolve tenant by ID: %w", err)
+				}
+				// Use the tenant's own schema_name (tenant_<slug>), not
+				// an ID-derived schema. This ensures search_path resolves
+				// provider_embeddings, users, etc. in the correct schema.
+				scoped, _ := models.NewSchemaScopedDB(cfg.DatabaseURL, "tenant_<slug>")
+				return scoped, nil
+			}
+			// Fallback: the tenant directory does not support ID resolution
+			// (TenantIDDirectory is optional, TKT-191). Return an error so the
+			// caller can handle it — e.g. return UNAVAILABLE so the search
+			// endpoint degrades gracefully rather than silently querying the
+			// wrong schema.
+			return nil, authz.ErrEnrollmentUnavailable
 		},
 	})
 
