@@ -114,6 +114,7 @@ These remain open and require future ADRs or ticket decision logs before impleme
 | 2026-10-19 | Round-1 revision: backend-lead 8 items addressed — (1) baseline topology corrected (`N→P→G→N` not `N→P→G→P→G→N`); (2) hop-count claim corrected (net +1 crossing, not "no extra hops"); (3) gRPC contract changes section added (G→P embedding RPC, gateway client config reversal, proto stubs, TKT-106p AC reversals); (4) TKT-106p named as ticket requiring AC17/AC18 updates; (5) doc-sync list expanded (§2.0.2, §2.1 Stage 3/4, §2.2 budgets, consumer-discovery.md, ADR-019 D3 context); (6) session/tenant context propagation section added (G→P per module-subsystem.md:69); (7) existing integration test updates added (TKT-106p AC4/AC7/AC9); (8) one-sentence confirmations added (N still rate-limits; mTLS deferred; authz gate is audited stage boundary). Security 5 items addressed — (1) G's independent session validation clarified per module-subsystem.md:69; (2) deny-response reason field hardened (generic across denial causes); (3) authz-logic migration verification test added as Deferred #2 + Consequences pre-implementation gate; (4) rate-limit preservation flagged as security-relevant; (5) deny-path telemetry recategorized as security monitoring requirement (Deferred #3 + Consequences). | Both reviewers returned REQUEST-CHANGES. backend-lead: factual errors (baseline topology, hop count) + incomplete risk inventory (proto/gRPC contract, gateway config, TKT-106p AC reversals, doc-sync scope, session propagation, test updates). Security: hardening clarifications (independent session validation, generic deny reason, migration verification test, rate-limit preservation, deny-path telemetry). All items addressed in this revision. | See Round-1 reasoning for alternatives rejected. |
 | 2026-10-19 | Round-2 revision: database-lead 5 items addressed — (1) `search-pipeline.md` §2.4 added to doc-sync list (stale `N → P → G → N` runtime-letter sequence); (2) wrong citation fixed (§2.0.2 → correct target is §2.4, not §0.2); (3) data-plane invariants section added (relational isolation, AGE isolation, pgvector ANN unchanged); (4) ANN transport disposition clarified (P→G ANN call disappears, G→P embedding call is new — two distinct calls, not a direction reversal); (5) temporal-workflows.md §1.5 bullet corrected (function order with owner letters, not request path — edit is owner annotation, not stage order). Internal inconsistency fixed: decision log and Risks section now agree on net hop count (~neutral). | Database-lead verified the data plane is untouched — pgvector ANN runs in G, AGE stays in-process Go module, tenant-scoped reads ride `BunStore.withTenant`. The reorder changes the request path only. All items addressed in this revision. | See Round-1 and Round-2 reasoning for alternatives rejected. |
 | 2026-10-19 | Round-3 revision: database-lead round-2 item addressed — References section updated to correct citation (`§2.0.2, §2.1, §2.2` → `§2.1, §2.2, §2.4`). | The round-2 decision-log row claimed the citation was fixed but the References section was not updated. This revision corrects the References section to match the Consequences doc-sync list. | None. |
+| 2026-10-20 | **Amendment 1 — the rate-limit premise at `:49` is corrected.** The Decisions row dated 2026-10-19 at `:49` asserts "Rate-limit enforcement at N is **preserved as a security control** — N still rate-limits before the N→G call". That premise is false of the tree: there is **no rate limiter at N**, none at P, and **none on the discovery request path in any runtime**. The row is **reached by reference only** — not edited. **Landed here (fact):** the discovery path carries no rate-limit control; the rate limiting that exists in G (`availability.CallerLimiter`) guards the availability-query surface, not the discovery path; the reorder therefore removes no control, and the absence is pre-existing. **Proposed, NOT decided (the user's acceptance required — `docs/adr/README.md:13`):** re-found the clause as "the discovery request path must carry a rate-limit control, and its placement is a security-relevant decision requiring security review" — a requirement, not a preservation. **Family consequence, effective on landing:** TKT-106u's N-side inventory row reads `NOT PRESENT TODAY` and its mapping rule "N's rate limiting stays in N" is superseded; TKT-106y:63 repeats the false premise and its own lane must correct it; the reorder itself is not blocked. Gap ticket proposed as **TKT-106aa** (P4, `feature`, owner `backend-lead` with `security`) — **not cut**; the Supervisor cuts tickets and owns the index. | The premise is verifiable and false: `rg -in "rate.?limit\|throttle" apps/gateway/src -g '*.ts'` → 2 hits, **both comments** (`apps/gateway/src/tenant-journey/jwt-hook.ts:12`, `apps/gateway/src/auth/dto.ts:317`); `grep -n "throttl" apps/gateway/package.json` → exit 1; `rg -n "CanActivate\|UseGuards" apps/gateway/src` → exit 1; the gateway's own note reads "no gateway limiter implemented here" (`apps/gateway/src/auth/dto.ts:317-318`). P is empty (`rg -in "rate.?limit\|throttl\|semaphore" apps/ai --glob '*.py'` → exit 1). The rate limiting that exists is in G — `apps/core/internal/availability/query.go:239-246` (`RATE_LIMITED`) over the `availability.Counter` port (`apps/core/internal/availability/counter.go:58`), applied by `availability.QueryService.Query` (`apps/core/internal/availability/query.go:372`) on `/api/v1/availability/*` (`apps/core/internal/server/availability_handler.go:14-17`); the discovery path's Stage 5 is `schedule.Engine.Filter` (`apps/core/internal/pipeline/orchestrator.go:42-54`), and neither G discovery entrypoint (`apps/core/internal/server/semantic_retrieval_grpc.go:87`, `apps/core/internal/server/pipeline_wiring.go:82`) charges a counter. The clause is corrected rather than struck, so the security reviewer's trigger (`:114` — "rate-limit preservation flagged as security-relevant") survives; the requirement it becomes is new normative content inside an accepted ADR, so it is proposed, not decided. | **Strike the clause as moot** (rejected: vacuity is not absence of concern — it deletes the trigger for the abuse case the reviewer named, "an attacker can probe the authz gate"). **Re-point it at G's existing availability limiter** (rejected: that limiter is on a different product surface, is unaffected by the reorder, and does not guard the discovery authz gate — the clause would become true about an unrelated surface, laundering the defect). **Leave it and let TKT-106u inherit it** (rejected: the gate's inventory would certify a false control, and its mapping rule would send the implementation to preserve a control that does not exist). **Edit `:49` in place** (rejected: this ADR is cited by line number from the family tickets and the session log; the house method reaches a superseded clause by reference only — ADR-007's 2026-10-04 amendment and ADR-023's 2026-10-02 amendment are the precedents). |
 
 ## References
 
@@ -140,3 +141,169 @@ These remain open and require future ADRs or ticket decision logs before impleme
 | 2026-10-20 | user | ACCEPT (acceptance) | The user confirmed on 2026-10-20 that ADR-018b's status is `accepted` — the acceptance stands, and it unlocks the ADR-018b implementation family: the TKT-106t contract slice, then TKT-106y (G-side) and TKT-106z (P-side) behind the TKT-106u pre-implementation gate. The `- **Status:** accepted` line has read `accepted` since this ADR's first commit (`fcc69ad9`, 2026-10-19); this row supplies the dated record of the decision in the Review table, which the cut commit did not carry. The Status line is unchanged — no agent set it. |
 
 `reviewed` requires an ACCEPT row here from each summoned reviewer; `accepted` is the user's decision alone.
+
+---
+
+## Amendment 1 — the rate-limit premise at `:49` is false: no rate limiter exists at N, and none on the discovery request path in any runtime (2026-10-20)
+
+- **Appended by:** architect, 2026-10-20 · **Status of this ADR:** unchanged — `accepted` stands, and `accepted` is the user's decision alone (`docs/adr/README.md:13`). No agent set it, changed it, or reopened it here.
+- **Method:** appended-only. The Decisions row dated 2026-10-19 at `:49` and the Decision-log row dated 2026-10-19 at `:113` are **reached by reference only** — named below, never rewritten. The house method for a superseded clause in an accepted ADR is the ADR-007 "Amendment 2026-10-04" and ADR-023 "Amendment 2026-10-02" precedent: append at EOF, reach the old text by reference, leave the old bytes standing.
+- **One disclosed line shift.** A dated row was appended to the `## Decision log` table below the row dated 2026-10-19, so every line after `:116` moves down by one (the `## References` heading is `:119`; the `## Review record` table's user-acceptance row, dated 2026-10-20, is now `:141` — cite it by row date, not by line). **Every ADR-018b line anchor in use elsewhere in the repo is at or above `:116` and is therefore unaffected**: `:47`, `:48`, `:49`, `:53`, `:64`, `:83`, `:89`, `:96`, `:98` (the ADR-018b family tickets and `docs/sessions/2026-10-20.md`), plus `:113` and `:114` inside this file.
+- **Trigger:** the [TKT-106u](../tickets/TKT-106u-authz-migration-verification.md) draft-ticket promotion pre-flight found that the clause's factual premise does not hold in the tree, and TKT-106u inherited it as fact — its Scope lists N's inventory as "session validation, tenant extraction, **rate limiting**, role checks, any route-level guards" (`:32`) and its mapping rule asserts "N's rate limiting stays in N (ADR-018b decision: 'rate-limit enforcement at N is preserved as a security control')" (`:49`). A gate ticket whose inventory certifies a control that does not exist would record a false premise as fact, so the ADR and the tree must be reconciled **before** the gate ticket is written.
+- **Kind of change — two parts, and only one of them is mine to land:**
+  1. **A fact correction** (M1–M2), effective on landing. The ADR's owner lane owns the ADR's content, and the premise is verifiably false of the tree.
+  2. **A proposed normative change** (M3) — **PROPOSED, NOT DECIDED.** It converts a *preservation* clause into a *requirement*, which is a decision, and no agent may decide it (`docs/adr/README.md:13`). It takes effect only if the user accepts it. Until then, M4's factual consequences stand on their own.
+
+### M1. What the tree actually contains (verified 2026-10-20)
+
+**No rate limiter exists at N, none at P, and none anywhere on the discovery request path.** Every rate-limiting control in the three runtimes is in G, and every one of them guards a different surface from the discovery search path.
+
+| Runtime | Control | Surface it guards | Enforced at | Code |
+| ------- | ------- | ----------------- | ----------- | ---- |
+| N — `apps/gateway` | **none** | — | — | `rg -in "rate.?limit\|throttle" apps/gateway/src -g '*.ts'` → **2 hits, both comments** (`apps/gateway/src/tenant-journey/jwt-hook.ts:12`, `apps/gateway/src/auth/dto.ts:317`); `grep -n "throttl" apps/gateway/package.json` → **exit 1** (no throttler dependency — the whole dependency list is `@nestjs/*` + `express` + grpc/protobuf); `rg -n "CanActivate\|UseGuards" apps/gateway/src` → **exit 1** (no route guards at all); `apps/gateway/src/audit/audit.controller.ts:34` — "The gateway authorizes nothing locally." |
+| P — `apps/ai` | **none** | — | — | `rg -in "rate.?limit\|throttl\|semaphore" apps/ai --glob '*.py'` → **exit 1, 0 hits** |
+| G — `apps/core` | `availability.CallerLimiter` — L1 caller tier (`Check`, `CheckAuthenticated`) and L2 caller×target tier (`checkTargetLimit`) | the **availability-query** HTTP surface `/api/v1/availability/*` — a different product surface from the discovery search path | G application service `availability.QueryService.Query` (`apps/core/internal/availability/query.go:372`); denial builder `rateLimited` at `:239-246`; ports at `apps/core/internal/availability/ports.go:333` (`RateLimitMetrics`) and `apps/core/internal/availability/audit.go:416-442` (`AsyncRateLimitMetrics`) | `apps/core/internal/availability/query.go:84-184`, `:239-256`, `:372`; `apps/core/internal/server/availability_handler.go:14-17`, `:25-39` |
+| G — `apps/core` | `AnonymousIntakeLimiter` — source-IP-hash keyed, sustained + burst | the **anonymous enrollment intake** path (unauthenticated, no bearer) | gRPC edge | `apps/core/internal/server/anonymous_intake_limiter.go:72-107`, `:113` |
+| G — `apps/core` | `server.RateLimiter` — fixed-window, in-memory, global + per-sub-fingerprint | the **record / blind-index** read+write surface | gRPC service methods (`:250`, `:256` on GetRecord; `:374`, `:380` on PutRecord) | `apps/core/internal/server/record_grpc.go:506-551`, `:250-260`, `:374-384` |
+| G — `apps/core` | per-email issuance **cooldown** | **provisional enrollment** issuance | application service | `apps/core/internal/provisional/service.go:76` |
+
+The rate-limit **primitives** the repo already owns are also G-side, not N-side: the `availability.Counter` port (`apps/core/internal/availability/counter.go:58`), its in-memory implementation (`:177-182`), the Valkey-backed adapter `cache.RateLimitCounter` (`apps/core/internal/cache/counter.go:30-71`), the fail-closed `cache.DisabledCounter` (`:86-99`), and the ADR-028 D1/D8 dimension grammar (L2 caller×target, named burst window, truthful `Retry-After`) that those types implement. `RateLimitMetrics` / `AsyncRateLimitMetrics` are a counter-reset **observation** (a metric), not enforcement.
+
+**The discovery path specifically, in G and in N:**
+
+- G's two discovery entrypoints — `SemanticRetrievalGRPCServer.Retrieve` (`apps/core/internal/server/semantic_retrieval_grpc.go:87`) and the composed `Search` handler (`apps/core/internal/server/pipeline_wiring.go:82`) — **hold no counter and charge none.**
+- The composed discovery pipeline's Stage 5 seam is `schedule.Engine.Filter` (`apps/core/internal/pipeline/orchestrator.go:42-54`), **not** `availability.QueryService`. G's `CallerLimiter` is therefore not on the discovery path even inside G.
+- N's discovery entrypoint `DiscoveryController.ranked` (`apps/gateway/src/discovery/discovery.controller.ts:75-109`) carries no guard, no interceptor and no limiter; the gateway's global middleware is the subdomain extractor and the tenant-context resolver (`apps/gateway/src/main.ts:25-37`), neither of which counts anything.
+
+**Therefore: there is no rate limiting on the N→G discovery hop, and none on today's P→G discovery hop either.** The reorder `N→P→G→N` → `N→G→P→G→N` therefore **removes no rate-limit control** — there is none to remove — and adds none. The absence is **pre-existing**, not introduced by the reorder.
+
+### M2. The clause at `:49`, and which parts survive
+
+The Decisions row dated 2026-10-19 at `:49` ("The authz gate in G is the single authorization decision point for search") carries this sentence:
+
+> "Rate-limit enforcement at N is **preserved as a security control** — N still rate-limits before the N→G call. Any future decision to move rate limiting from N to G is security-relevant and requires security review."
+
+It has a factual half and a normative half, and they do not have the same fate.
+
+**(a) The factual half — "N still rate-limits before the N→G call" — is FALSE.** This is the correction this amendment lands. The clause's premise does not hold at HEAD: there is no limiter, no throttler dependency, no guard and no counter client in `apps/gateway`. The gateway says so itself in the only two textual hits under it — "Rate limiting is OPEN config per ADR-017 (**no gateway limiter implemented here**)" (`apps/gateway/src/auth/dto.ts:317-318`) and "keep `GET /v1/slugs/{slug}/available` public (fail-fast UX per ADR-011) behind rate limiting. **Until then** this hook only extracts the bearer token" (`apps/gateway/src/tenant-journey/jwt-hook.ts:12-14`). The row's own stated rationale is therefore half-false: "N's auth boundary role is preserved — N authenticates and rate-limits, G authorizes" describes a limiter that does not exist. What N actually does on the discovery path is extract tenant identity (the tenant-context middleware resolves the slug through Core — `apps/gateway/src/main.ts:30-37`) and transcribe a caller subject from an unverified bearer (see M6); it does **not** rate-limit.
+
+**(b) The normative half — "Rate-limit enforcement at N is preserved as a security control … any future decision to move rate limiting from N to G is security-relevant and requires security review" — does not survive as written, and it is not merely void either.** Its two halves have different fates:
+
+- **(b1) "preserved as a security control"** — its predicate is empty. There is no enforcement at N to preserve, so the clause cannot stand as a preservation of anything.
+- **(b2) "any future decision to move rate limiting from N to G is security-relevant and requires security review"** — vacuous as written (nothing can be moved out of N, because nothing is at N), but its **purpose is live** and must not be lost: it exists to make the placement of a rate-limit control on the search path a security-reviewed decision. That purpose is stated in the row's own reasoning ("Rate limiting at the edge (N) limits the rate at which an attacker can probe the authz gate; moving it to G without re-pointing N's rate limiting is a security regression") and it was raised by the `security` reviewer in round 1 — the Decision-log row dated 2026-10-19 at `:114` records it as "(4) rate-limit preservation flagged as security-relevant".
+
+**Ruling.** (a) is false and is corrected here as a fact. (b) is **not** struck and **not** asserted as decided: its factual predicate fails, so its operative reading has to be re-founded on the truth of the tree, and the re-founding is a decision — M3 records it as PROPOSED for the user's acceptance.
+
+**Rejected alternatives (each decided on the tree's facts, not on preference):**
+
+1. **"(a) is false and (b) is void" — the clause is moot and is struck.** Rejected. Vacuity is not absence of concern: b2 exists to make the placement of a search-path rate-limit control a security-reviewed decision, and striking the sentence deletes the trigger for exactly the abuse case the reviewer named — "an attacker can probe the authz gate". The clause is corrected, not deleted; the trigger survives inside M3's proposed text.
+2. **"(a) is false and (b) points at the wrong layer" — the rate limiting that exists in G is the control the clause means.** Rejected on the facts. G's rate limiting is `availability.CallerLimiter`, and it guards the availability-query surface (`/api/v1/availability/*`), not the discovery path; the composed discovery pipeline's Stage 5 is `schedule.Engine.Filter`, and neither G discovery entrypoint holds a counter. The reorder does not move that limiter, and that limiter does not guard the discovery authz gate. Re-pointing the clause there would make it true about an unrelated surface — laundering the defect, and leaving the discovery path exactly as uncovered as it is now.
+3. **"(a) is false and (b) is a REQUIREMENT the tree does not meet" — the family must build a rate limit.** **This is the architect's recommendation**, recorded in M3 as PROPOSED, not decided. It is the only reading that keeps the clause's purpose (a rate-limit control on the search path, placed under security review) while stating the tree's truth (there is none today, so satisfying it is a build, not a preservation).
+4. **Leave the clause as written and let TKT-106u inherit it.** Rejected: the gate's inventory would record a false control, and TKT-106u's mapping rule at `:49` would send the implementation to preserve a control that does not exist — the inventory would certify the very premise that is wrong.
+5. **Edit `:49` in place.** Rejected: this ADR is cited by line number from the family tickets and from `docs/sessions/2026-10-20.md`, and the house method for a superseded clause in an accepted ADR is to reach it by reference only (ADR-007's "Amendment 2026-10-04", ADR-023's "Amendment 2026-10-02").
+
+### M3. PROPOSED normative change — requires the user's acceptance
+
+> **PROPOSED — NOT DECIDED.** No agent may decide this. `accepted` is the user's decision alone (`docs/adr/README.md:13`). This amendment does not change the ADR's status, does not assert the text below as decided, and does not by itself unblock or block any implementation ticket.
+
+**Proposed replacement for the rate-limit sentence at `:49`** — effective only on the user's acceptance:
+
+> **The discovery request path must carry a rate-limit control, and its placement is a security-relevant decision that requires security review.** As of 2026-10-20 there is **no rate limiter at N**, none at P, and none on the discovery path in any runtime; the rate limiting that exists in G guards other surfaces. The reorder therefore removes no control — the absence is pre-existing, not introduced by `N→G→P→G→N`. Building the control is new work, not the preservation of an existing one; it is proposed for G (M5), where the `Counter` port, the Valkey adapter and ADR-028's dimension grammar already live, and where the identity a counter needs is independently verified per `module-subsystem.md:69`. Any decision to place, move or remove that control — at N, at G, or on the P hop — is security-relevant and requires security review before it is built.
+
+**Why the evidence is a fact and the requirement is a decision.** The sentence it replaces asserts a *preservation* of an existing control; the proposed sentence asserts a *requirement* to build one. The evidence (M1) is a fact and is landed by the ADR's owner lane. The requirement is new normative content inside an accepted ADR, so it is recorded as a proposal for the user and is not asserted as decided.
+
+**What is true and operative today, with or without the user's acceptance:** the discovery request path carries no rate-limit control, and no ADR-018b implementation ticket may assume otherwise.
+
+### M4. Consequence for the ADR-018b family (effective on landing — factual, not gated on M3)
+
+- **[TKT-106u](../tickets/TKT-106u-authz-migration-verification.md) — the N-side inventory row reads `NOT PRESENT TODAY`.** The gate's inventory must carry a rate-limit row whose verdict is *no rate limiter at N*, with M1's citations, and the G-side inventory must record that the discovery path holds no rate-limit control; `availability.CallerLimiter` belongs in the inventory only as a *not-on-this-path* note. TKT-106u's mapping rule at `:49` ("N's rate limiting stays in N") is **superseded by this amendment**: the replacement mapping rule is "no rate-limit control exists at N or on the discovery path; a search-path rate limit, if built (M3), is new work and is not a preserved one".
+- **[TKT-106y](../tickets/TKT-106y-adr018b-g-side-reorder.md) repeats the false premise in its own scope** ("Rate-limit enforcement stays at `N`", `:63`). That is the owning lane's file to correct; this amendment does not touch `docs/tickets/**`.
+- **The reorder is not blocked.** ADR-018b's topology decisions stand unchanged: `N→G→P→G→N`, the G authz gate before P, the generic caller-visible deny reason, the gRPC deadline on the new hop, the deny-path telemetry. The reorder removes no rate-limit control, so nothing it needs is missing.
+- **The gap is pre-existing.** The discovery path had no rate limiter before the reorder and has none after it. This amendment records the truth; it does not create a regression, and it does not open a new exposure.
+
+### M5. The gap, its owner, and the proposed ticket (NOT cut — the Supervisor cuts tickets and owns the index)
+
+**If the user accepts M3**, the gap is: *the discovery request path has no rate-limit control in any runtime.*
+
+- **Owning lane:** `backend-lead`, with `security`. `backend-lead` owns the v1 request-path shape and the G-side implementation (this ADR's Audience section); `security` owns the placement ruling, because the clause's own trigger makes placement a security-reviewed decision.
+- **It does not belong in an existing family ticket.** TKT-106y (the G-side reorder) is the reorder's implementation slice; adding a limiter there would couple the reorder's close to a control the reorder does not need, and would drag in a threshold decision that is not ratified for this surface. TKT-106v is telemetry, not enforcement. TKT-106u is the gate — it records the gap, it does not build it. **Its own ticket.**
+- **Proposed placement: G, not N.** (i) The repo's rate-limit primitive and contract live in G — the `availability.Counter` port, the Valkey adapter, ADR-028's dimension grammar — so G is where a counter already exists; the gateway has no counter client, no Valkey dependency and no limiter of any kind. (ii) After the reorder G is the first server-side stage, so a G-side charge bounds both the authz-gate probing *and* the P embedding round-trip — the cost the ADR's own gate rationale is about. (iii) A G-side charge can key on *independently verified* identity (`module-subsystem.md:69`), whereas an N-side charge would key on a bearer the gateway does not verify (M6). **The placement is the security reviewer's to confirm** — this is a recommendation, and M3 makes it a security-reviewed decision by construction.
+- **Proposed ticket** — id, title, type, priority and pass bars below are a **proposal**; the Supervisor cuts the ticket and mirrors it in `docs/tickets/README.md`:
+
+| Field | Proposed value |
+| ----- | -------------- |
+| Id | **TKT-106aa** — the ADR-018b family's next lettered child under parent [TKT-106](../tickets/TKT-106-search-pipeline-implementation.md); the family runs `TKT-106a`…`TKT-106z` today. A top-level id (e.g. `TKT-281`) is the alternative if the Supervisor prefers the gap to sit outside the family map; the Supervisor decides, not this lane. |
+| Title | Discovery-path rate limit — a rate-limit control on the `N→G→P→G→N` search path, charged in G against the `availability.Counter` port |
+| Type | `feature` (it builds a control that does not exist) |
+| Priority | **P4** — "live security/crypto hardening with no current exposure": a ruled control that is unenforced, with no live exposure and no data at risk (the priority table in `docs/tickets/README.md`). Not P0/P1 (no breach; no wrong answer to a real caller) and **not P3**, because P3 presumes the repo "has decided (accepted ADR, user directive, ratified product number) and this ticket builds it" — the requirement here is M3, which is proposed, not accepted. **If the user declines M3, this ticket is void and must not be cut.** |
+| Owner | `backend-lead`, with `security` |
+| Tags | `backend`, `security`, `architecture` |
+
+**Proposed acceptance criteria (command-based pass bars; the implementer pastes the output at close):**
+
+- **AC1 — the discovery path charges a counter, and the charge lands before P is dialed.** Pass bar: `cd apps/core && go test ./internal/server/ -run TestDiscoveryPathRateLimitChargedBeforeEmbed -v` → exit 0, and the test output shows the over-limit request returning `RATE_LIMITED` with the embed client invoked **0** times.
+- **AC2 — the charge uses the existing `availability.Counter` port and ADR-028's dimension grammar** (L2 caller×target, named burst window, truthful `Retry-After`). Pass bar: `cd apps/core && go test ./internal/availability/ -run TestDiscoveryRateLimitDimensions -v` → exit 0.
+- **AC3 — fail-closed and oracle-free.** Pass bar: `cd apps/core && go test ./internal/availability/ -run TestDiscoveryRateLimitUnavailableFailsClosed -v` → exit 0, with the output showing a counter error or an unarmed reset denying as `RATE_LIMIT_UNAVAILABLE` (never as over-limit) and a caller-visible reason that does not distinguish the denial cause.
+
+**Not cut here.** This lane does not create tickets, does not touch `docs/tickets/**`, and does not touch the ticket index. If the ticket is cut it starts at `draft` and must clear the TKT-258 promotion pre-flight (two read-only lanes, max 10 passes) before any dev lane is dispatched against it.
+
+### M6. Adjacent observation — flagged, NOT ruled here
+
+The same sentence at `:49` also asserts that "N still validates the session and extracts tenant identity (the auth boundary is unchanged — ADR-018 D3)". At HEAD, N does **not** validate the session on the discovery path: `readCallerSubject` is documented in its own header as "TRANSCRIPTION, NOT VERIFICATION" (`apps/gateway/src/tenant-journey/jwt-hook.ts:91`), and the same file records that "no gateway auth pattern exists yet — there is no JWT middleware, guard, or session reader anywhere under `apps/gateway/src`" (`:6-8`); `apps/gateway/src/audit/audit.controller.ts:34` adds "The gateway authorizes nothing locally."
+
+**This is flagged, not ruled.** It does not change M2's disposition — both controls the rate-limit sentence names are absent at N — and it is not this lane's call: it belongs to TKT-106u's N-side inventory (AC1) and to the `security` review of the family. It is recorded here because a rate-limit control keyed on identity inherits the identity question, and because a reader who trusts `:49`'s session claim will mis-plan the counter's key.
+
+### M7. Verification (commands and their real output, 2026-10-20)
+
+```
+$ rg -in "rate.?limit|throttle" apps/gateway/src -g '*.ts'
+apps/gateway/src/auth/dto.ts:317: * optional `invite_token` capability passes through opaquely. Rate limiting
+apps/gateway/src/tenant-journey/jwt-hook.ts:12: * (fail-fast UX per ADR-011) behind rate limiting. Until then this hook only
+
+$ grep -n "throttl" apps/gateway/package.json
+(exit 1 — no match; no throttler dependency)
+
+$ rg -n "CanActivate|UseGuards" apps/gateway/src
+(exit 1 — no match; no route guards)
+
+$ rg -in "rate.?limit|throttl|semaphore" apps/ai --glob '*.py'
+(exit 1 — no match; 0 hits in P)
+
+$ grep -rn "RATE_LIMITED" apps/core --include="*.go" | grep -v _test
+apps/core/internal/availability/query.go:242:		Code:       "RATE_LIMITED",
+apps/core/internal/server/anonymous_intake_limiter.go:113:	action, outcome, reason := "enrollment.intake.rate_limited", "rate-limited", "RATE_LIMITED"
+```
+
+The full-gateway sweep (`rg -in "rate.?limit|throttl" apps/gateway --glob '!node_modules' --glob '!dist'`) returns the same two comment hits and nothing else — the two lines above are the whole of the gateway's rate-limiting surface, in prose.
+
+**Gate output at the time of this amendment** (read-only gates; the doc-integrity gate's REGRESSION findings are two pre-existing foreign ones — the un-indexed `TKT-280` ticket and the decision-log gate's `TKT-106n:110` / `TKT-265:78` — and none of them names ADR-018b):
+
+```
+$ node scripts/gate-doc-integrity.mjs --quiet
+  L2     index-row-resolves-and-no-orphan-ticket (C4 C5 C6 C13 C15 C16)  376 index rows           753      2           0           0         0        YES
+  [L2/C4] docs/tickets/TKT-280-coturn-infra-only-deploy.md:1 — ticket file has no row in docs/tickets/README.md
+  [L2/C6] docs/tickets/TKT-280-coturn-infra-only-deploy.md:1 — ticket file is orphaned
+TOTALS  REGRESSION=2  HISTORICAL-DISCLOSED=260  PLACEHOLDER=1  UNDATED=0
+VERDICT: FAIL — 2 REGRESSION-class finding(s).
+EXIT:1
+```
+
+```
+$ node scripts/gate-decision-log-table.mjs
+Decision-log table gate — 17 finding(s), 2 REGRESSION
+  ... (no finding names ADR-018b)
+VERDICT: FAIL
+EXIT:1
+```
+
+```
+$ node scripts/gate-session-stamp-order.mjs
+TOTAL: 1062 stamps across 47 file(s), 0 violation(s)
+VERDICT: PASS — all session stamps are in chronological order.
+EXIT:0
+
+$ node scripts/gate-session-stamp-future.mjs
+TOTALS AHEAD=0 COMPARABLE=1061 EXEMPT_EST=0 EXEMPT_OTHER_OFFSET=1
+VERDICT: PASS
+EXIT:0
+```
