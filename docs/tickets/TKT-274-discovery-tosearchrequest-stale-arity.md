@@ -5,7 +5,7 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** backend, testing
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** backend-dev
 - **Agents (lifecycle):** Supervisor (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); backend-lead (closer, pending)
 - **Created:** 2026-10-19
@@ -112,8 +112,20 @@ Append-only; add one row per file as each change lands.
 | ---- | ----- | ------------- | ------------- |
 | 2026-10-19 | backend-testing | Gate: `tsc -p apps/gateway/tsconfig.app.json --noEmit` @ `5230efeb` | exit 0, no diagnostics (baseline exit 2 / `TS2554` at `discovery.controller.ts:105` removed). Scoped suite `jest ... --testPathPatterns 'discovery.controller.spec.ts'` exit 0 — `Tests: 23 passed, 23 total`. |
 | 2026-10-19 | backend-qa | Static gate: `npx nx run gateway:lint` @ `5230efeb` | exit 0 — `Successfully ran target lint for project gateway` (14 pre-existing warnings, 0 errors). |
-| (pending) | devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | |
-| (pending) | backend-lead | Close verdict + commits | |
+| 2026-10-19 | devops-qa | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs`** | exit 0 — `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=253 PLACEHOLDER=1 UNDATED=0`, `VERDICT: PASS — no REGRESSION-class finding`. Read-only: nothing under `docs/` was modified by the run. |
+| 2026-10-19 | backend-lead | Close verdict + commits | ACCEPT — all four gates green and cited above: `tsc -p apps/gateway/tsconfig.app.json --noEmit` exit 0 (backend-testing), scoped discovery jest `Tests: 23 passed, 23 total` exit 0 (backend-testing), `npx nx run gateway:lint` exit 0, 0 errors / 14 pre-existing warnings (backend-qa), and the final doc-integrity gate exit 0 with `REGRESSION=0` (devops-qa). Implementation commit `5230efebfd8c4a319bdeef27e289cb10d7b76c31` — `fix(gateway): align discovery toSearchRequest callers with 1-arg signature` (body `Refs: TKT-274`); ticket record commit `34d8c5c1`. ACs 4/4 ticked, QA + doc integrity cited, Status → done. Nothing pushed. |
+
+### Independent verification (Supervisor, non-author, 2026-10-19)
+
+Re-ran every gate by hand rather than accepting the implementer's self-report; all four AC bars reproduce.
+
+- AC1 — `node_modules/.bin/tsc -p apps/gateway/tsconfig.app.json --noEmit` → exit 0, no diagnostics.
+- AC2 — `rg -n 'toSearchRequest\([^)]*,' apps/gateway/src/discovery` → exit 1 (no matches).
+- AC3 — `node_modules/.bin/jest -c apps/gateway/jest.config.ts --testPathPatterns 'discovery.controller.spec.ts'` → exit 0, `Tests: 23 passed, 23 total`.
+- AC4 — `npx nx run gateway:lint` → `Successfully ran target lint for project gateway`, 0 errors / 14 pre-existing warnings.
+- Doc-integrity gate → `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=253 PLACEHOLDER=1 UNDATED=0`, `VERDICT: PASS`, exit 0.
+
+Commit scope verified: `5230efeb` touches exactly the two in-scope gateway files, subject `fix(gateway): align discovery toSearchRequest callers with 1-arg signature`, body `Refs: TKT-274`. Nothing pushed.
 
 ## Risks / open questions
 
