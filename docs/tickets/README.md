@@ -329,7 +329,6 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-206b](TKT-206b-counter-dimension-port-build.md)     | Counter dimension port build (L2 + burst window + truthful `Retry-After`)      | feature  | backend, security, architecture  | done        | P5 |
 | [TKT-207](TKT-207-live-session-connect.md)               | Live session connect — mediasoup SFU + socket.io signaling + coturn + E2EE     | feature  | backend, devops, security        | draft       | P3 |
 | [TKT-207a](TKT-207a-precode-gates.md)                    | ADR-022 pre-code gates — license rows, interim enforcement, auth provenance     | feature  | backend, devops, security        | done  | P3       |
-| [TKT-279](TKT-279-openbao-cli-mounts-keys-crypto.md)     | OpenBao CLI — mounts, keys, and crypto operations                             | feature  | backend, security, dev-tooling   | draft       | P3 |
 | [TKT-207b](TKT-207b-signal-sfu-core.md)                  | Signal runtime — SFU core (mediasoup Worker/Router/Transport, room→router map) | feature  | backend, architecture            | done        | P3 |
 | [TKT-207c](TKT-207c-signal-socketio.md)                  | Signal runtime — socket.io signaling + room lifecycle + TURN minting (socketioxide, ticket auth, offer/answer) | feature  | backend, security                | done        | P3 |
 | [TKT-207d](TKT-207d-signal-rtc-grpc-turn.md)             | Signal runtime — Rtc gRPC service + TURN integration (CLOSED: Rtc gRPC removed from MVP, ADR-022a)  | feature  | backend, security                | closed      | P3 |
@@ -432,5 +431,6 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-277f](TKT-277f-host-routing-edge-wiring.md)     | Host routing / edge wiring                                                                | feature | devops                           | open        | P3 |
 | [TKT-277g](TKT-277g-end-to-end-verification.md)      | End-to-end composed verification                                                           | feature | backend, frontend, security      | open        | P3 |
 | [TKT-278](TKT-278-frozen-gate-matcher.md) | gate-onboarding-frozen.mjs over-broad matcher — scope to frozen paths or retire | bugfix | devops, security | open        | P4 |
+| [TKT-279](TKT-279-openbao-cli-mounts-keys-crypto.md) | OpenBao CLI — mounts, keys, and crypto operations | feature | backend, security, dev-tooling | draft | P3 |
 | [TKT-280](TKT-280-coturn-infra-only-deploy.md) | Deploy durable coturn in infra-only mode | feature | devops, coturn, tilt, infra-only | done | P3 |
 | [TKT-281](TKT-281-discovery-path-rate-limit.md) | Discovery-path rate limit — a rate-limit control on the `N→G→P→G→N` search path, charged in G against the `availability.Counter` port (the ADR-018b gap ticket, proposed as `TKT-106aa`) | feature | backend, security, architecture | draft | P3 |
