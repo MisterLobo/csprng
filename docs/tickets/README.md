@@ -441,9 +441,9 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-207j](TKT-207j-web-join-ticket-wiring.md) | TKT-207 child — web join-ticket auto-obtain from signal's `/mint` + reconnect re-auth | bugfix | frontend, security | done | P1 |
 | [TKT-207k](TKT-207k-dev-venue-signaling-exposure.md) | TKT-207 child — dev venue signaling exposure + dev issuer + TURN secret wiring | feature | devops, backend | draft | P1 |
 | [TKT-207l](TKT-207l-mint-authority-adr.md) | TKT-207 child — ADR-022b draft: join-ticket mint authority decision | docs | architecture, security | draft | P2 |
+| [TKT-207m](TKT-207m-camera-preview-autoplay.md) | TKT-207 child — camera preview never renders: MediaStream attached without autoplay (conference lobby + loop-debug) | bugfix | frontend | open | P1 |
 | [TKT-285](TKT-285-adr034-client-state-architecture.md) | ADR-034 client-state architecture (owning design-only ticket) | docs | architecture, frontend, security | in-progress | P3 |
 | [TKT-286](TKT-286-corpus-sweep-ripgrep-escaped-alternation.md) | Corpus sweep: ripgrep close bars whose alternation is written `\|` — three unfalsifiable bars on closed tickets, plus a guard | bugfix | process, docs, devops | draft | P7 |
 | [TKT-287](TKT-287-consolidate-threat-model.md) | Consolidate the threat model into one owning document (the gap: nothing owns it) | docs | architecture, security, docs | draft | P3 |
-| [TKT-288](TKT-288-camera-preview-autoplay.md) | Camera preview never renders — MediaStream attached without autoplay (conference lobby + loop-debug) | bugfix | frontend | open | P1 |
 
 <!-- TKT-286 family (rows removed 2026-10-20): a short-lived join-ticket precursor family was cut 2026-10-20 in `1336688d`/`1ea3aa05`, closed `superseded` and FREED the same day per user direction (folded under TKT-207 as children TKT-207i/j/k/l — see TKT-207 row 20 and the parent, and docs/sessions/2026-10-20.md). The numbering is free for other purposes; the record lives in git history + the session log. -->
