@@ -8,9 +8,13 @@ use std::net::SocketAddr;
 use crate::rtc::signaling::SignalingConfig;
 use crate::rtc::signaling::endpoint::create_signaling_state;
 
-async fn mint_dev_ticket() -> impl axum::response::IntoResponse {
+async fn mint_dev_ticket(
+    axum::extract::State(state): axum::extract::State<
+        crate::rtc::signaling::endpoint::SignalingState,
+    >,
+) -> impl axum::response::IntoResponse {
     use axum::{response::IntoResponse, Json};
-    use crate::rtc::signaling::auth::{TicketClaims, build_test_jwt};
+    use crate::rtc::signaling::auth::{TicketClaims, build_test_jwt, seed_test_jwks};
     let dev_flag = std::env::var("CSPRNG_DEV_ISSUER").ok();
     eprintln!("[/mint] hit; CSPRNG_DEV_ISSUER={:?}", dev_flag);
     if dev_flag.as_deref() != Some("1") {
@@ -23,6 +27,14 @@ async fn mint_dev_ticket() -> impl axum::response::IntoResponse {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
+    // Re-seed the test JWKS on every mint (2026-10-20, user-directed Option
+    // A): the seeded kid goes stale after `jwks_max_age_secs` (3600) because
+    // the dev path has no JWKS refresh, which made every dev ticket refuse
+    // with the generic `unauthorized` one hour after process boot. Re-seeding
+    // resets the freshness window so the ticket minted and the validator
+    // always agree within the same process. Dev issuer only — the validator's
+    // fail-closed contract (stale kid refused) is untouched.
+    seed_test_jwks(state.validator.as_ref(), now);
     let claims = TicketClaims {
         sub: "dev-peer".to_owned(),
         aud: "dev-room".to_owned(),
@@ -69,13 +81,14 @@ impl Initializer for SocketioServerInitializer {
                 .connect_timeout(timeout)
                 .with_state(state.clone())
                 .build_layer();
-            crate::rtc::signaling::endpoint::attach_signal_handlers(io, state);
+            crate::rtc::signaling::endpoint::attach_signal_handlers(io, state.clone());
 
             let cors = tower_http::cors::CorsLayer::permissive();
             let app = AxumRouter::new()
                 .route("/mint", get(mint_dev_ticket))
                 .layer(layer)
-                .layer(cors);
+                .layer(cors)
+                .with_state(state);
 
             let addr = SocketAddr::from(([0, 0, 0, 0], socketio_port));
             println!("socket.io server listening on {socketio_port}");
