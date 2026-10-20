@@ -5,7 +5,7 @@
 //! its output contains the exact line `SIGNALING_ENDPOINT_V5_HANDSHAKE`.
 
 use signal::rtc::signaling::SignalingConfig;
-use signal::rtc::signaling::endpoint::{build_socketio_layer, create_signaling_state};
+use signal::rtc::signaling::endpoint::{build_socketio_layer_full, create_signaling_state};
 
 #[test]
 fn signaling_endpoint_v5_handshake() {
@@ -13,7 +13,7 @@ fn signaling_endpoint_v5_handshake() {
     let state = create_signaling_state(config);
 
     // Build the socket.io layer — this exercises the endpoint construction.
-    let _layer = build_socketio_layer(state);
+    let (_layer, _io) = build_socketio_layer_full(state);
 
     // The endpoint is configured for protocol v5 (socket.io v5).
     // In a real deployment, this would be mounted on the axum router and
@@ -36,7 +36,7 @@ fn builder_connect_timeout_matches_unauth_deadline() {
     let deadline = config.unauth_socket_deadline_secs;
     assert_eq!(deadline, 5, "AC16 default deadline");
 
-    let io = build_socketio_layer(create_signaling_state(config));
+    let (_layer, io) = build_socketio_layer_full(create_signaling_state(config));
 
     // The deadline the builder received is exactly the configured value —
     // the layer can close an unauthenticated socket within AC16, not after
@@ -52,7 +52,7 @@ fn builder_connect_timeout_matches_unauth_deadline() {
         unauth_socket_deadline_secs: 3,
         ..SignalingConfig::default()
     };
-    let io = build_socketio_layer(create_signaling_state(custom));
+    let (_layer, io) = build_socketio_layer_full(create_signaling_state(custom));
     assert_eq!(
         io.config().connect_timeout,
         std::time::Duration::from_secs(3),

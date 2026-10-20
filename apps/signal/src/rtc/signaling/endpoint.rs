@@ -898,7 +898,7 @@ pub fn create_signaling_state(config: SignalingConfig) -> SignalingState {
 }
 
 /// Public helper used by the initializer to attach the production middleware.
-pub fn attach_signal_handlers(io: SocketIo, state: SignalingState) {
+pub fn attach_signal_handlers(io: SocketIo, _state: SignalingState) {
     use crate::rtc::signaling::endpoint::connect_middleware;
     // `connect_handler` is private to this module but accessible here.
     io.ns("/", connect_handler.with(connect_middleware));
