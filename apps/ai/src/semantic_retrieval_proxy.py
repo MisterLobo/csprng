@@ -208,7 +208,6 @@ class SemanticRetrievalProxy(search_pb2_grpc.SemanticRetrievalServicer):  # type
         # as gRPC metadata; P must forward it verbatim to G.
         metadata = None
         bearer_token = self._extract_bearer(context)
-        print(f"token: {bearer_token}")
         if bearer_token:
             metadata = (("authorization", f"Bearer {bearer_token}"),)
 
