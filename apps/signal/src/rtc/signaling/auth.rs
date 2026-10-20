@@ -400,6 +400,41 @@ pub fn re_stamp_test_jwks(validator: &TicketValidator, now: u64) {
     seed_test_jwks(validator, now);
 }
 
+/// Generate the `jti` of a dev-gated `/mint` join ticket (TKT-207i).
+///
+/// The production generator, called by the mint handler: a fresh v4 UUID
+/// per mint, `dev-`-prefixed — never time-derived, so two mints inside the
+/// same wall-clock second can never collide into a replay refusal. It is
+/// `pub` so integration tests reach the production path instead of
+/// re-implementing the format (a test that generates its own `jti` stays
+/// green when the production site regresses to a time-derived value).
+#[must_use]
+pub fn new_dev_mint_jti() -> String {
+    format!("dev-{}", uuid::Uuid::new_v4())
+}
+
+/// Parse the `?room=` parameter of a dev `/mint` request (TKT-207i).
+///
+/// The production parser, called by the mint handler. Semantics, unchanged
+/// from the handler's inline implementation: the raw query string is split
+/// on `&`; the FIRST `room=` pair wins; an empty value is dropped (a bare
+/// `room=` yields `None`); the value is the RAW form — no percent-decoding
+/// (a room id is a plain ASCII identifier on this dev surface). `None` for
+/// an absent parameter, an empty query string, or an empty value. Validity
+/// of the resolved room (length, ASCII, control characters, path
+/// separators) is NOT decided here — [`build_dev_mint_claims`] resolves
+/// every non-conforming value back to `"dev-room"`.
+#[must_use]
+pub fn parse_room_param(raw_query: Option<&str>) -> Option<String> {
+    raw_query
+        .and_then(|q| {
+            q.split('&')
+                .find_map(|kv| kv.strip_prefix("room="))
+                .filter(|v| !v.is_empty())
+        })
+        .map(str::to_owned)
+}
+
 /// Build the claims of a dev-gated `/mint` join ticket (TKT-207i).
 ///
 /// Extracted from the private `mint_dev_ticket` handler so integration

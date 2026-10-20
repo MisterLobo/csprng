@@ -5,20 +5,33 @@
 //! replay. The pinned repair makes `jti` a fresh v4 UUID per mint — never
 //! time-derived.
 
-use signal::rtc::signaling::auth::build_dev_mint_claims;
+use signal::rtc::signaling::auth::{build_dev_mint_claims, new_dev_mint_jti};
 
-/// AC2 path: two mint-claims constructions within the same wall-clock
-/// second (identical `now`) with distinct v4-uuid `jti` arguments produce
-/// distinct, `dev-`-prefixed `jti` values — the second mint can never
-/// collide into a replay refusal.
+/// AC2 path: two PRODUCTION mint-claims constructions within the same
+/// wall-clock second (identical `now`) with distinct v4-uuid `jti`
+/// arguments produce distinct, `dev-`-prefixed `jti` values — the second
+/// mint can never collide into a replay refusal.
+///
+/// The `jti` comes from the production generator [`new_dev_mint_jti`], not
+/// from a local re-implementation: a test that builds its own `jti` stays
+/// green when the production site regresses to a time-derived value.
 #[test]
 fn dev_mint_jti_distinct_within_same_second() {
-    let now = 1_700_000_000;
-
-    // The handler's pinned jti generation, exercised twice against the
-    // SAME wall-clock second — the exact shape that collided at HEAD.
-    let jti_a = format!("dev-{}", uuid::Uuid::new_v4());
-    let jti_b = format!("dev-{}", uuid::Uuid::new_v4());
+    let before = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("system clock is after the epoch")
+        .as_secs();
+    let jti_a = new_dev_mint_jti();
+    let jti_b = new_dev_mint_jti();
+    let after = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("system clock is after the epoch")
+        .as_secs();
+    assert_eq!(
+        before, after,
+        "both production jti generations must land in the same wall-clock second"
+    );
+    let now = before;
 
     let claims_a = build_dev_mint_claims(None, now, &jti_a);
     let claims_b = build_dev_mint_claims(None, now, &jti_b);
@@ -36,15 +49,21 @@ fn dev_mint_jti_distinct_within_same_second() {
         "jti carries the dev- prefix schema"
     );
 
-    // The prefix's remainder is a well-formed v4 UUID — jti is
-    // uuid-derived, not time-derived.
-    let suffix = &claims_a.jti["dev-".len()..];
-    let parsed = uuid::Uuid::parse_str(suffix).expect("jti suffix parses as a UUID");
-    assert_eq!(
-        parsed.get_version_num(),
-        4,
-        "jti is derived from a v4 UUID, not the unix second"
-    );
+    // The claims carry the production jti verbatim.
+    assert_eq!(claims_a.jti, jti_a, "the jti reaches the claims unchanged");
+    assert_eq!(claims_b.jti, jti_b, "the jti reaches the claims unchanged");
+
+    // The prefix's remainder is a well-formed v4 UUID — the PRODUCTION jti
+    // is uuid-derived, not time-derived.
+    for jti in [&claims_a.jti, &claims_b.jti] {
+        let suffix = &jti["dev-".len()..];
+        let parsed = uuid::Uuid::parse_str(suffix).expect("jti suffix parses as a UUID");
+        assert_eq!(
+            parsed.get_version_num(),
+            4,
+            "the production jti is derived from a v4 UUID, not the unix second"
+        );
+    }
 
     // The constructed claims also punch through the pinned constants.
     assert_eq!(claims_a.sub, "dev-peer");

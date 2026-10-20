@@ -11,7 +11,9 @@ async fn mint_dev_ticket(
         crate::rtc::signaling::endpoint::SignalingState,
     >,
 ) -> impl axum::response::IntoResponse {
-    use crate::rtc::signaling::auth::{build_dev_mint_claims, build_test_jwt, seed_test_jwks};
+    use crate::rtc::signaling::auth::{
+        build_dev_mint_claims, build_test_jwt, new_dev_mint_jti, parse_room_param, seed_test_jwks,
+    };
     use axum::{Json, response::IntoResponse};
     let dev_flag = std::env::var("CSPRNG_DEV_ISSUER").ok();
     eprintln!("[/mint] hit; CSPRNG_DEV_ISSUER={:?}", dev_flag);
@@ -37,8 +39,10 @@ async fn mint_dev_ticket(
     // fail-closed contract (stale kid refused) is untouched.
     seed_test_jwks(state.validator.as_ref(), now);
     // jti (TKT-207i): a fresh v4 UUID per mint — never time-derived, so two
-    // mints in the same second cannot collide into a replay refusal.
-    let jti: String = format!("dev-{}", uuid::Uuid::new_v4());
+    // mints in the same second cannot collide into a replay refusal. The
+    // generator is the production `new_dev_mint_jti` seam, so the AC2 bar
+    // exercises this exact site.
+    let jti: String = new_dev_mint_jti();
     // Room binding (TKT-207i): aud honors `?room=<roomId>` — read from the
     // raw query string (axum 0.8 `RawQuery`, no crate precedent for
     // `axum::extract::Query`); no param (or an empty value) keeps today's
@@ -46,13 +50,10 @@ async fn mint_dev_ticket(
     // identifier on this dev surface; validation (length, ASCII, control
     // chars, path separators) happens in `build_dev_mint_claims`, which
     // resolves every non-conforming value back to `dev-room`. First
-    // `room=` wins.
-    let room = raw.as_deref().and_then(|q| {
-        q.split('&')
-            .find_map(|kv| kv.strip_prefix("room="))
-            .filter(|v| !v.is_empty())
-    });
-    let claims = build_dev_mint_claims(room, now, &jti);
+    // `room=` wins. The extraction is the production `parse_room_param`
+    // seam, so the AC3 bar exercises this exact site.
+    let room = parse_room_param(raw.as_deref());
+    let claims = build_dev_mint_claims(room.as_deref(), now, &jti);
     let ticket = build_test_jwt(&claims);
     Json(serde_json::json!({ "ticket": ticket })).into_response()
 }
