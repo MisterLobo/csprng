@@ -16,6 +16,8 @@ interface NavLink {
 const PUBLIC_LINKS: NavLink[] = [
   { href: '/', label: 'Home' },
   { href: '/booking', label: 'Booking' },
+  { href: '/session', label: 'Sessions' },
+  { href: '/conference', label: 'Conference' },
 ];
 
 const AUTHENTICATED_LINKS: NavLink[] = [
@@ -23,6 +25,8 @@ const AUTHENTICATED_LINKS: NavLink[] = [
   { href: '/dashboard', label: 'Dashboard' },
   { href: '/onboarding', label: 'Onboarding' },
   { href: '/booking', label: 'Booking' },
+  { href: '/session', label: 'Sessions' },
+  { href: '/conference', label: 'Conference' },
 ];
 
 export function NavMenu() {
