@@ -9,3 +9,9 @@
 #
 # Format: one exact environment variable name per line.
 # Lines starting with # are comments and are ignored.
+
+# Client-exposed signaling origin (TKT-207h Slice E, commit e56532ec).
+# Approved by the security lane on 2026-10-20: non-secret browser-visible
+# origin only. No credential, token, or userinfo in the value; the join
+# ticket stays a pasted single-use bearer and never travels via this name.
+NEXT_PUBLIC_SIGNAL_URL
