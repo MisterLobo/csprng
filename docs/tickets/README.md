@@ -437,9 +437,10 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-280](TKT-280-coturn-infra-only-deploy.md) | Deploy durable coturn in infra-only mode | feature | devops, coturn, tilt, infra-only | done | P3 |
 | [TKT-281](TKT-281-discovery-path-rate-limit.md) | Discovery-path rate limit — a rate-limit control on the `N→G→P→G→N` search path, charged in G against the `availability.Counter` port (the ADR-018b gap ticket, proposed as `TKT-106aa`) | feature | backend, security, architecture | draft | P3 |
 | [TKT-284](TKT-284-adr036-tenant-directory.md) | ADR-036 Opt-in public tenant directory (owning design-only ticket) | docs | architecture, security | in-progress | P3 |
+| [TKT-207i](TKT-207i-signal-join-ticket-plane.md) | TKT-207 child — signal join-ticket plane: dev-mint freshness, `jti` uniqueness, `?room=` binding | bugfix | backend, security | draft | P1 |
+| [TKT-207j](TKT-207j-web-join-ticket-wiring.md) | TKT-207 child — web join-ticket auto-obtain from signal's `/mint` + reconnect re-auth | bugfix | frontend, security | draft | P1 |
+| [TKT-207k](TKT-207k-dev-venue-signaling-exposure.md) | TKT-207 child — dev venue signaling exposure + dev issuer + TURN secret wiring | feature | devops, backend | draft | P1 |
+| [TKT-207l](TKT-207l-mint-authority-adr.md) | TKT-207 child — ADR-022b draft: join-ticket mint authority decision | docs | architecture, security | draft | P2 |
 | [TKT-285](TKT-285-adr034-client-state-architecture.md) | ADR-034 client-state architecture (owning design-only ticket) | docs | architecture, frontend, security | in-progress | P3 |
-| [TKT-286](TKT-286-join-ticket-issuance.md) | Join-session unauthorized — join-ticket issuance plane (parent) | bugfix | backend, security, frontend | draft | P1 |
-| [TKT-286a](TKT-286a-core-session-ticket-mint.md) | Core `IssueSessionTicket` RPC + gateway join-ticket route (child of TKT-286) | feature | backend, security | draft | P1 |
-| [TKT-286b](TKT-286b-web-join-ticket-wiring.md) | Web auto-ticket obtain + reconnect re-auth (child of TKT-286) | feature | frontend, security | draft | P1 |
-| [TKT-286c](TKT-286c-signal-room-ticket-provisioning.md) | Signal room-ticket key provisioning + dev-mint jti uniqueness (child of TKT-286) | feature | backend, security | draft | P1 |
-| [TKT-286d](TKT-286d-dev-venue-signaling-exposure.md) | Dev venue signaling exposure + shared secret wiring + env docs (child of TKT-286) | feature | devops, backend | draft | P1 |
+
+<!-- TKT-286 family (rows removed 2026-10-20): a short-lived join-ticket precursor family was cut 2026-10-20 in `1336688d`/`1ea3aa05`, closed `superseded` and FREED the same day per user direction (folded under TKT-207 as children TKT-207i/j/k/l — see TKT-207 row 20 and the parent, and docs/sessions/2026-10-20.md). The numbering is free for other purposes; the record lives in git history + the session log. -->
