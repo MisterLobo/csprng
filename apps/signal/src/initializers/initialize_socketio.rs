@@ -5,22 +5,23 @@ use axum::routing::get;
 use loco_rs::prelude::*;
 use std::net::SocketAddr;
 
-use crate::rtc::signaling::SignalingConfig;
-use crate::rtc::signaling::endpoint::create_signaling_state;
-
 async fn mint_dev_ticket(
+    axum::extract::RawQuery(raw): axum::extract::RawQuery,
     axum::extract::State(state): axum::extract::State<
         crate::rtc::signaling::endpoint::SignalingState,
     >,
 ) -> impl axum::response::IntoResponse {
-    use axum::{response::IntoResponse, Json};
-    use crate::rtc::signaling::auth::{TicketClaims, build_test_jwt, seed_test_jwks};
+    use crate::rtc::signaling::auth::{build_dev_mint_claims, build_test_jwt, seed_test_jwks};
+    use axum::{Json, response::IntoResponse};
     let dev_flag = std::env::var("CSPRNG_DEV_ISSUER").ok();
     eprintln!("[/mint] hit; CSPRNG_DEV_ISSUER={:?}", dev_flag);
     if dev_flag.as_deref() != Some("1") {
         eprintln!("[/mint] disabled: env flag not 1");
-        return (axum::http::StatusCode::FORBIDDEN,
-                "dev issuer disabled (set CSPRNG_DEV_ISSUER=1)").into_response();
+        return (
+            axum::http::StatusCode::FORBIDDEN,
+            "dev issuer disabled (set CSPRNG_DEV_ISSUER=1)",
+        )
+            .into_response();
     }
     eprintln!("[/mint] issuing test ticket...");
     let now = std::time::SystemTime::now()
@@ -35,14 +36,23 @@ async fn mint_dev_ticket(
     // always agree within the same process. Dev issuer only — the validator's
     // fail-closed contract (stale kid refused) is untouched.
     seed_test_jwks(state.validator.as_ref(), now);
-    let claims = TicketClaims {
-        sub: "dev-peer".to_owned(),
-        aud: "dev-room".to_owned(),
-        tenant: "dev-tenant".to_owned(),
-        jti: format!("dev-{now}"),
-        iat: now,
-        exp: now + 3600,
-    };
+    // jti (TKT-207i): a fresh v4 UUID per mint — never time-derived, so two
+    // mints in the same second cannot collide into a replay refusal.
+    let jti: String = format!("dev-{}", uuid::Uuid::new_v4());
+    // Room binding (TKT-207i): aud honors `?room=<roomId>` — read from the
+    // raw query string (axum 0.8 `RawQuery`, no crate precedent for
+    // `axum::extract::Query`); no param (or an empty value) keeps today's
+    // `dev-room`. The value is the raw form — a roomId is a plain ASCII
+    // identifier on this dev surface; validation (length, ASCII, control
+    // chars, path separators) happens in `build_dev_mint_claims`, which
+    // resolves every non-conforming value back to `dev-room`. First
+    // `room=` wins.
+    let room = raw.as_deref().and_then(|q| {
+        q.split('&')
+            .find_map(|kv| kv.strip_prefix("room="))
+            .filter(|v| !v.is_empty())
+    });
+    let claims = build_dev_mint_claims(room, now, &jti);
     let ticket = build_test_jwt(&claims);
     Json(serde_json::json!({ "ticket": ticket })).into_response()
 }
@@ -67,13 +77,36 @@ impl Initializer for SocketioServerInitializer {
                 crate::rtc::signaling::SignalingConfig::default(),
             );
             if std::env::var("CSPRNG_DEV_ISSUER").as_deref() == Ok("1") {
-                use crate::rtc::signaling::auth::seed_test_jwks;
+                use crate::rtc::signaling::auth::{re_stamp_test_jwks, seed_test_jwks};
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_secs())
                     .unwrap_or(0);
                 seed_test_jwks(state.validator.as_ref(), now);
                 println!("dev issuer: seeded TEST_JWKS (CSPRNG_DEV_ISSUER=1)");
+
+                // Periodic re-stamp (TKT-207i): re-anchor the seeded dev kid
+                // every half of the validator's JWKS max-age so the
+                // dev-gated seeded entry never lapses even when no mint
+                // happens for > jwks_max_age_secs. Each tick delegates to
+                // the deterministic `re_stamp_test_jwks` seam with the wall
+                // clock; entries are refreshed, never exempted, and the
+                // validator's fail-closed refusal is untouched. Dev gate
+                // only — no task exists when `CSPRNG_DEV_ISSUER != 1`.
+                let interval_secs = state.validator.jwks_max_age_secs() / 2;
+                let task_validator = state.validator.clone();
+                tokio::spawn(async move {
+                    let mut ticker =
+                        tokio::time::interval(std::time::Duration::from_secs(interval_secs));
+                    loop {
+                        ticker.tick().await;
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_secs())
+                            .unwrap_or(0);
+                        re_stamp_test_jwks(task_validator.as_ref(), now);
+                    }
+                });
             }
 
             let timeout = std::time::Duration::from_secs(state.config.unauth_socket_deadline_secs);

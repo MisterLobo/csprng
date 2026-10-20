@@ -98,16 +98,24 @@ tonic-reflection = "0.14"
 prost = "0.14"
 async-stream = "0.3"
 
-[dev-dependencies]
-tokio-test = "0.4"
-
 # TKT-207b: the SFU-core suites need a well-formed-but-unowned mediasoup id
 # (`ProducerId` for a producer no publish ever created). mediasoup's id macro
 # implements `From<ProducerId> for Uuid` only, never the reverse, so the suite
 # mints the nil UUID with `uuid` and parses it into the id type. Not a new
 # adoption: `uuid` 1.x is already in the workspace lockfile (redis' `uuid`
 # feature, and mediasoup's own dependency) and is compiled for every build.
+# TKT-207i: this moved from `[dev-dependencies]` to `[dependencies]` — the dev
+# `/mint`'s `jti` is minted in the lib (`initialize_socketio.rs`) with
+# `uuid::Uuid::new_v4()`, which a dev-dependency cannot serve. Declared
+# feature-default because `uuid/v4` is already feature-unified into the
+# workspace build via redis' `uuid` dependency (Cargo.lock records uuid's
+# rand/getrandom deps from that unification) — an explicit `v4` feature here
+# would pull a new dependency subtree, forcing a Cargo.lock rewrite this lane
+# may not stage.
 uuid = "1"
+
+[dev-dependencies]
+tokio-test = "0.4"
 
 # SFU-core suites (TKT-207b). Each is a named target so the AC pass bars can
 # run exactly one of them. Sources live under `src/rtc/tests/` so the whole

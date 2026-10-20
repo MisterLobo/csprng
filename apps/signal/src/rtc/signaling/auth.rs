@@ -386,6 +386,47 @@ pub fn seed_test_jwks(validator: &TicketValidator, now: u64) {
     validator.cache_kid(TEST_JWT_KID, TEST_JWT_KEY, now);
 }
 
+/// Deterministic test seam for the periodic dev-mint re-stamp (TKT-207i).
+///
+/// The spawned periodic re-stamp task (dev gate only) delegates every tick
+/// to this function so tests advance the timestamp directly instead of
+/// racing a real-time spawn. It refreshes the seeded test JWKS entry's
+/// fetch timestamp through the existing [`TicketValidator::cache_kid`]
+/// seam — entries are refreshed, never exempted — and the validator's
+/// stale-kid refusal stays byte-identical: an entry left un-stamped past
+/// `jwks_max_age_secs` is refused exactly as before, and so is an unknown
+/// `kid`.
+pub fn re_stamp_test_jwks(validator: &TicketValidator, now: u64) {
+    seed_test_jwks(validator, now);
+}
+
+/// Build the claims of a dev-gated `/mint` join ticket (TKT-207i).
+///
+/// Extracted from the private `mint_dev_ticket` handler so integration
+/// tests reach the mint contract over the crate's `pub` API path. The
+/// claims shape: `sub = "dev-peer"`, `tenant = "dev-tenant"`, `jti` as
+/// supplied (the handler passes `dev-<uuid-v4>` — never time-derived), and
+/// `aud` resolved from the requested room: a provided room binds exactly
+/// when it is `<=64 bytes`, `ASCII only`, without control characters or
+/// path separators (`'/'`) — everything else (including `None`) resolves
+/// to the default `"dev-room"`. `iat = now`, `exp = now + 3600`.
+pub fn build_dev_mint_claims(room: Option<&str>, now: u64, jti: &str) -> TicketClaims {
+    let aud = match room.filter(|r| r.len() <= 64) {
+        Some(r) if r.is_ascii() && !r.chars().any(char::is_control) && !r.contains('/') => {
+            r.to_owned()
+        }
+        _ => "dev-room".to_owned(),
+    };
+    TicketClaims {
+        sub: "dev-peer".to_owned(),
+        aud,
+        tenant: "dev-tenant".to_owned(),
+        jti: jti.to_owned(),
+        iat: now,
+        exp: now + 3600,
+    }
+}
+
 /// Helper to build a signed HS256 JWT for testing.
 ///
 /// The token is signed over `header.payload` with [`TEST_JWT_KEY`] and
