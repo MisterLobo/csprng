@@ -119,7 +119,12 @@ export function NavMenu() {
         : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
     }`;
 
-  const links = authenticated ? AUTHENTICATED_LINKS : PUBLIC_LINKS;
+  const links = authenticated ? [...AUTHENTICATED_LINKS] : [...PUBLIC_LINKS];
+  // Dev-only: the loop-debug debug surface is reachable from the nav in dev
+  // builds only; the page itself 404s under a production build.
+  if (process.env.NODE_ENV === 'development') {
+    links.push({ href: '/loop-debug', label: 'Loop debug' });
+  }
 
   return (
     <header

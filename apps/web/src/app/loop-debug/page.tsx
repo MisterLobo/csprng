@@ -19,6 +19,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { notFound } from 'next/navigation';
 import { ClientOnly } from '@/components/ClientOnly';
 import type { types } from 'mediasoup-client';
 import { RtcDevice, type DeviceFactory } from '@/lib/rtc/device';
@@ -209,6 +210,12 @@ function readVideoSrcObject(el: HTMLVideoElement | null): unknown {
 }
 
 export default function LoopDebugPage({ deps }: { deps?: LoopDebugDeps }) {
+  // Dev-only surface (user directive 2026-10-20): the debug page 404s in a
+  // production build. Next.js inlines NODE_ENV at build time, so the guard
+  // is statically evaluated and the debug UI is dead code in prod bundles.
+  if (process.env.NODE_ENV === 'production') {
+    notFound();
+  }
   const [ticket, setTicket] = useState('');
   const [routerId, setRouterId] = useState('');
   const [connectionState, setConnectionState] = useState('');
