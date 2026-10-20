@@ -210,7 +210,8 @@ export function validateRankedPayload(
  * from preference:
  *
  * - **Day-granular start, not rolling `now`.** P folds `time_window` into the
- *   query embedding text (`apps/ai/src/semantic_retrieval_proxy.py:107-111`),
+ *   query embedding text
+ *   (`apps/ai/src/embedding_servicer.py:_envelope_to_text`),
  *   so a per-second rolling start would make two identical searches embed
  *   differently — poisoning recall measurement (ADR-035 D5) and leaking a
  *   timing signal. Truncating to `00:00:00.000Z` keeps identical searches
