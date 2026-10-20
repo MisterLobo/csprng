@@ -40,9 +40,19 @@ var (
 
 // ctxFor returns a ctx carrying the authenticated TenantContext for
 // tenantID — the ONLY scope source the composed path honors.
+//
+// The consumer identity in that context is the FIXTURE'S OWN consumer id
+// (fixtureConsumer), not a synthetic string. a5fce267 removed consumer_id
+// from SearchRequest, so the orchestrator threads the VERIFIED SESSION's
+// `sub` — tc.UserID — into every traversal helper (orchestrator.go:227).
+// The fixture's authenticated consumer identity therefore has to be the id
+// its own seeded consumer carries, which is the shape the sibling venue
+// harness already uses (tenant_scoping_test.go: UserID: f.consumerID) and
+// for the same stated reason: a "sub-<tenant>" string is an id that no
+// graph MATCH and no relational row would ever find.
 func ctxFor(tenantID string) context.Context {
 	return authz.WithTenantContext(context.Background(), &authz.TenantContext{
-		UserID:   "sub-" + tenantID,
+		UserID:   fixtureConsumer,
 		TenantID: tenantID,
 	})
 }
@@ -66,7 +76,7 @@ func envelope() *searchv1.StructuredEnvelope {
 func request() Request {
 	return Request{
 		Envelope:      envelope(),
-		Embedding:    []float32{1, 2, 3},
+		Embedding:     []float32{1, 2, 3},
 		ModelVersion:  "bge-base-en-v1.5",
 		TopN:          10,
 		RubricVersion: fixtureRubric,
@@ -410,7 +420,9 @@ func TestRunThreadsTenantContextToEveryStage(t *testing.T) {
 			t.Fatalf("helper call %d tenant = %q, want %q", i, got, fixtureTenant)
 		}
 	}
-	// The consumer identity is threaded, not invented.
+	// The consumer identity is threaded, not invented: it is the verified
+	// session's `sub` — the fixture's own consumer id — read from the
+	// context, compared like with like.
 	for i, got := range querier.gotConsumers {
 		if got != fixtureConsumer {
 			t.Fatalf("helper call %d consumer = %q, want %q", i, got, fixtureConsumer)
