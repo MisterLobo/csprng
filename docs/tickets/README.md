@@ -437,3 +437,4 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-280](TKT-280-coturn-infra-only-deploy.md) | Deploy durable coturn in infra-only mode | feature | devops, coturn, tilt, infra-only | done | P3 |
 | [TKT-281](TKT-281-discovery-path-rate-limit.md) | Discovery-path rate limit — a rate-limit control on the `N→G→P→G→N` search path, charged in G against the `availability.Counter` port (the ADR-018b gap ticket, proposed as `TKT-106aa`) | feature | backend, security, architecture | draft | P3 |
 | [TKT-284](TKT-284-adr036-tenant-directory.md) | ADR-036 Opt-in public tenant directory (owning design-only ticket) | docs | architecture, security | in-progress | P3 |
+| [TKT-285](TKT-285-adr034-client-state-architecture.md) | ADR-034 client-state architecture (owning design-only ticket) | docs | architecture, frontend, security | in-progress | P3 |
