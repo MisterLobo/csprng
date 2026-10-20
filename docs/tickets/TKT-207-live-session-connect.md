@@ -97,7 +97,7 @@ Phase order constrains **start**, never close, except where ADR-022 itself gates
 | [TKT-207f](TKT-207f-temporal-infrastructure.md) | Infrastructure (coturn manifest, kustomization wiring, ingress cookie affinity) — Temporal, HPA, adapter mesh removed 2026-10-07 (rows 10–11); the Temporal client's withdrawal is what left the `Rtc` contract with no caller (row 19) | TKT-207a ~~, TKT-207d~~ | draft |
 | [TKT-207g](TKT-207g-integration-loop-close.md) | Integration — 1-1 loop close on a live single-replica venue (multi-pod + reconnect removed 2026-10-07, row 11) | TKT-207b, TKT-207c, TKT-207e, TKT-207f ~~, TKT-207d~~ | draft |
 | [TKT-207i](TKT-207i-signal-join-ticket-plane.md) | Signal join-ticket plane: dev-mint freshness, `jti` uniqueness, `?room=` binding — repairs the only minter that exists (row 20) | — | done |
-| [TKT-207j](TKT-207j-web-join-ticket-wiring.md) | Web join-ticket auto-obtain from signal's `/mint` + reconnect re-auth (row 20) | TKT-207i | draft |
+| [TKT-207j](TKT-207j-web-join-ticket-wiring.md) | Web join-ticket auto-obtain from signal's `/mint` + reconnect re-auth (row 20) | TKT-207i | open |
 | [TKT-207k](TKT-207k-dev-venue-signaling-exposure.md) | Dev venue signaling exposure (port 33001, `CSPRNG_DEV_ISSUER=1`, TURN secret wiring) (row 20) | TKT-207i (parallel per max-2) | draft |
 | [TKT-207l](TKT-207l-mint-authority-adr.md) | ADR-022b draft — decides join-ticket mint authority: confirm ADR-022's Core-mints posture vs a signal-authority amendment (row 20); design-only — gates production posture, never the dev-flow fix | — | draft |
 
