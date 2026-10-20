@@ -531,7 +531,7 @@ export interface ResolvedTimeWindow {
    * The time-of-day is carried even though it does not change slot matching
    * (`availability.GenerateSlots` truncates both bounds with `calendarDateUTC`
    * and iterates whole dates — `slots.go:34-52`), because it is NOT inert:
-   * `apps/ai/src/semantic_retrieval_proxy.py:_envelope_to_text` folds
+   *   `apps/ai/src/embedding_servicer.py:_envelope_to_text` folds
    * `time_window.start` into the query embedding text and
    * `orchestrator.EnvelopeHash` folds the envelope into the Stage 8 audit
    * record. Flattening to `00:00` would discard the consumer's own stated
