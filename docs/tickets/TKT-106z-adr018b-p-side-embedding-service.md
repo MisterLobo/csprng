@@ -257,6 +257,8 @@ For each interface, the half THIS TICKET drives is named explicitly:
 | 2026-10-21 | **F90 — THE SESSION SECTION IS FILED UNDER `docs/sessions/2026-10-21.md`, NOT `docs/sessions/2026-10-20.md`.** This slice crossed midnight: the local clock read `2026-10-21T02:01+08:00` when the gates ran, and the house rule records a session "under the date it completes, not the date it started". The doc-integrity gate's `S3` check (session-stamp-vs-file-date) classifies a stamp dated on/after `GATE_ADOPTED_FROM` as a **REGRESSION**, so a `2026-10-21T02:xx` stamp inside the `2026-10-20` file would BLOCK the final gate. MEASURED on a hermetic fixture (`node scripts/gate-doc-integrity.mjs --root <scratch>`): a `2026-10-21` stamp in `docs/sessions/2026-10-20.md` → `[S3] … stamp date 2026-10-21 differs from file date 2026-10-20 …` and `TOTALS REGRESSION=2 … VERDICT: FAIL`; the same stamp in `docs/sessions/2026-10-21.md` → **no S3 finding at all**. | The dispatch brief named `docs/sessions/2026-10-20.md` on the assumption the slice completes on the 20th; it completed on the 21st. Both the house rule and the gate point at the same file, and the gate is the arbiter — filing the section in the 20th file would have turned the FINAL gate red on a correct implementation, which is the same "a bar that punishes compliance" defect F65 and F78 removed elsewhere in this ticket. The deviation is RECORDED here rather than absorbed silently. | Appending a 2026-10-21 section to the 2026-10-20 file (rejected: it is an S3 REGRESSION and it blocks the final gate); back-dating the stamp to the 20th (rejected: house rules forbid estimated or back-dated stamps); omitting the session section (rejected: the coverage probe then reports the slice as unlogged). |
 | 2026-10-21 | **F91 — THE GENERATED STUBS ARE A LOCAL ARTEFACT, AND THE SLICE'S COMMIT CARRIES NONE OF THEM.** `apps/ai/src/gen/` is gitignored (`apps/ai/.gitignore`: `src/gen/*` with only `src/gen/__init__.py` committed), so the local copy predated TKT-106t's proto change and carried NO `EmbeddingServiceServicer`. This lane ran `./apps/ai/scripts/gen-proto.sh` (the repo's own script, `uv run --with grpcio-tools==1.76.0`) and confirmed afterwards that `apps/ai/src/gen/csprng/search/v1/search_pb2_grpc.py` carries `class EmbeddingServiceServicer` (`:334`) and `def add_EmbeddingServiceServicer_to_server` (`:360`). NOTHING under `apps/ai/src/gen/` is committed by this slice except the already-committed `src/gen/__init__.py`. | The stub regeneration is TKT-106t's scope, not this ticket's, and the artefact is per-runtime-local BY DESIGN (TKT-058). A working copy that predates the proto change cannot import the servicer base class at all, so the slice cannot even be implemented until the local stubs are regenerated — the regeneration is a local prerequisite, not a change. Committing the generated files would put machine-generated output into the tree under a licence and a review burden the repo forbids. | Committing `apps/ai/src/gen/**` (rejected: gitignored by design; the repo's rule is regenerate-locally, never commit); hand-writing a stub (rejected: the contract is TKT-106t's and a hand-written stub is a second source of truth for the wire format); vendoring the stubs into the slice (rejected: same defect as committing them). |
 | 2026-10-21 | **F92 — THE PRE-IMPLEMENTATION SUITE WAS RED ON `test_core_grpc_url_default`, AND THE DELETION RESOLVED IT.** The baseline run (before this slice's edits) read `1 failed, 58 passed`: `assert 'localhost:50051' == 'localhost:50052'` — the other lane's uncommitted `50052` → `50051` hunk in `apps/ai/src/config.py` had already moved the default, while the test still asserted the old value. The test is deleted with the field it reads (F17), so the suite is green again. The baseline `mypy src/` was likewise RED (`src/semantic_retrieval_proxy.py:43` unused-ignore, `:149` `"object" has no attribute "embed"`) and the deletion of that module removes both errors. | Both reds were REAL and both had the same root cause as this ticket's own scope: the P→G direction and its `core_grpc_url` field. A red baseline that is explained by the slice's own deletion is not a blocker to the slice — it is the pre-implementation state the AC bars describe — but it MUST be recorded, because a reader who ran the suite before this slice saw a failure and needs to know it was this ticket's own interleave and not a regression. | Restoring the `core_grpc_url` field to make the old test pass (rejected: the field IS the P→G direction this ticket deletes); editing the test's expected value to `50051` (rejected: the test is deleted with the field, and editing it would keep a test for a field that no longer exists); leaving the baseline red unrecorded (rejected: an unexplained red baseline reads as a regression introduced by the next change). |
+| 2026-10-21 | **F93 — AC13 CONDITION 3 IS MEASURED ON THE COMMITTED TREE, AND ITS WORKTREE FORM IS EMPTY BY DESIGN; THE COMMITTED-TREE EQUIVALENT IS `11<TAB>0`.** The bar's own command (`cd apps/ai && git diff --numstat -- uv.lock \| cut -f1,2`) compares the WORKTREE against the INDEX, so once the lock is COMMITTED the bar's output is EMPTY — which F59's own rule ("an EMPTY OUTPUT IS RED") would read as RED on a correct, already-landed implementation. **BOTH FORMS ARE RECORDED HERE:** the worktree form → **exit 0, EMPTY output** (empty BY DESIGN after commit `5d8d02e9`, which carries the lock); the committed-tree equivalent, `git show --numstat 5d8d02e9 -- apps/ai/uv.lock` → **exit 0, `11<TAB>0<TAB>apps/ai/uv.lock`**, and with the bar's own `cut -f1,2` → **exactly `11<TAB>0`**. The delta's CONTENT confirms the shape: the 11 added lines are the one `[[package]]` stanza for `pyjwt` (name, version, source, sdist, `wheels = [`, the wheel, `]`, blank) + `{ name = "pyjwt" }` in the `csprng-ai` stanza's `dependencies` + `{ name = "pyjwt", specifier = ">=2.15.1,<2.16.0" }` in `[package.metadata]`'s `requires-dist`; ZERO deleted lines and ZERO version bumps. **THE BAR'S SUBSTANCE IS MET; THE WORKTREE FORM'S EMPTINESS IS AN ARTEFACT OF MEASURING A COMMITTED DELTA, NOT A DEFECT IN THE SLICE.** | Reading the empty worktree output as RED would report a correct implementation as failing, and the closer would be sent to "fix" a delta that is already right — the same defect class F65 corrected when it found the bar's expected output unmeetable by its own command. The bar was written BEFORE the lock is staged (F65's ordering condition: `uv lock` → check → commit), which is exactly why the worktree form is the right measurement at THAT point in the Plan and the empty output is expected only AFTER the commit. Both forms are therefore recorded rather than one being quietly substituted for the other. | Running the worktree bar on the committed tree and reporting RED (rejected: the delta is present, committed and byte-verified — the empty output measures the INDEX-vs-WORKTREE relationship, not the lock); editing AC13's bar to point at `git show` (rejected: the ticket's AC text is append-only from this lane's perspective — a bar change is the closer's or a fix lane's call, and the ticket's own F65 ordering condition already anticipates the pre-commit measurement); reporting only the worktree form (rejected: it is empty and would read as a failure that did not happen). |
+| 2026-10-21 | **F94 — THE THREE VIOLATION-DETECTORS (AC9, AC11, AC12) ARE PROVEN CAPABLE ON THE LANDED TREE, AND AC1's TRIO IS DISCRIMINATING — BUT AC1.1 ALONE IS NOT.** (i) **POSITIVE CONTROLS.** A scratch file OUTSIDE the repo (`<scratch>/violation_control.py`), carrying `raw_text`, `jwt.encode(...)` and `FilterByAvailability(...)`, is MATCHED by each of the three bars (AC9 → exit 0, 1 hit; AC11 → exit 0, 1 hit; AC12 → exit 0, 1 hit). The scratch file was DELETED after the measurement and was never inside the repo. The AC9 pattern's corpus-wide discriminating power is also measured: the UNESCAPED form matches **115 hits across 27 files** corpus-wide (F75 measured 104/108 on that day's tree) while the ESCAPED form matches only 10 — those being LITERAL-PIPE hits in Markdown table rows — and the ticket's AC9 bar carries the BARE pipe, i.e. the firing form. (ii) **AC1's DISCRIMINATION.** AC1.1 (`rg -c "class EmbeddingServicer"`) measures **2** hits on the landed module — `:144 class EmbeddingServicerConfig:` and `:355 class EmbeddingServicer(search_pb2_grpc.EmbeddingServiceServicer):` — and the AC asks for **≥ 1**, so it PASSES. **A CONTROL PROVES IT IS NOT, BY ITSELF, DISCRIMINATING:** on a scratch copy of the module (outside the repo) with the servicer CLASS LINE REMOVED, AC1.1 still exits 0 with count 1 — i.e. **the config dataclass alone satisfies AC1.1**. **AC1.3 (`rg -n "EmbeddingServiceServicer"`) is the discriminating condition:** it matches EXACTLY ONE line in the file (`:355`, the class declaration) and it exits 1 on the same class-removed copy. AC1.2 pins the registration. **THE TRIO IS THEREFORE DISCRIMINATING, but the load-bearing member is AC1.3, not AC1.1** — which is what F12's four-name contract and F27's supersession already arranged (the collision between the servicer class and the config dataclass is resolved by the naming, and the base-class extension is pinned by AC1.3). (iii) The F12/F27 FOUR-NAME public surface holds on the landed module: `EmbeddingServicerConfig`, `EmbeddingServicer`, `EmbeddingAuthInterceptor` + the module-private `_envelope_to_text`, alongside two module-private helpers (`_leeway_from_env`, `_read_bearer`). | "exit 1" alone proves nothing about a violation-detector: a pattern that matches the whole corpus and a pattern that matches NOTHING in it both exit 1, which is exactly the vacuity the pass-6 review found in F75's six bars. A positive control is the only thing that distinguishes them, so it is recorded. On AC1: a bar that a single dataclass satisfies is a bar that can pass on a tree where the servicer does not exist — and AC1 is the criterion that certifies the servicer EXISTS. The record matters because the ticket's own F20 cites the media-plane failure (an interface unbuilt under 16 green ACs) as the thing these bars exist to prevent, and because the ticket's AC1 wording is a count and a count alone hides the collision. Recording the analysis — rather than editing the AC, which is the closer's and a fix lane's domain — leaves the collision visible to the next reader without this lane rewriting a bar it does not own. | Editing AC1.1 to anchor on the class line (rejected: this lane does not edit AC text — the AC is the close bar's, and F69's marker discipline says a superseded measurement is MARKED, not rewritten; the same applies to the AC's own wording); treating the count of 2 as a defect (rejected: the AC explicitly asks for ≥ 1 and the count of 2 is the EXPECTED count the implementer's block recorded — the ticket's own bar is met); recording the collision without the control (rejected: "AC1.1 matches two lines" does not say whether it can be satisfied by the wrong one — the control is the evidence); leaving the scratch control inside the repo (rejected: a scratch artefact is never committed and never left in the tree). |
 
 ## Acceptance criteria
 
@@ -285,7 +287,7 @@ Commands run and their evidence. The fix lane's own run (2026-10-20, the promoti
 # ── fix lane (PM), 2026-10-20 — the promotion fix set's own gates ──
 # **SUPERSEDED AS THE CURRENT MEASUREMENT BY THE PASS-3, PASS-4, PASS-5, PASS-6, PASS-7 AND PASS-8 BLOCKS BELOW** (F53.3 + F69): this block records the
 #   corpus as it stood at the pass-1 measurement (391 files / 1085 stamps / REGRESSION=14) and is kept as that
-#   record; the CURRENT numbers are the LAST block in this fence — the IMPLEMENTER's own gates, at the end of this fence (F69).
+#   record; the CURRENT numbers are the LAST block in this fence — the TESTING lane's own gates (the `## Plan` step-7 QA gate), at the end of this fence (F69).
 # BASELINE, measured at 2026-10-20T18:27+08:00 BEFORE this slice's edits:
 #   gate-doc-integrity → exit 0, TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=260
 #   gate-decision-log-table → exit 1, 17 findings / 2 REGRESSION (both FOREIGN: TKT-106n:110, TKT-265:78)
@@ -733,8 +735,12 @@ grep -m1 -e '^- \*\*THE OPEN ITEMS, EACH WITH ITS OWNER (F26) — no ticket clai
                                                                         →   SELF-LOCATING by CONTENT, so the anchor cannot rot as this file grows (F81)
 ## Risks bullet count: 18 → 18  (UNCHANGED — this slice appends NO `## Risks` bullet; the two restored bullets are byte-identical)
 
-# ── implementer lane (backend-dev), 2026-10-21 — THE IMPLEMENTATION SLICE'S OWN GATES (THE CURRENT MEASUREMENT) ──
+# ── implementer lane (backend-dev), 2026-10-21 — THE IMPLEMENTATION SLICE'S OWN GATES (SUPERSEDED BY THE TESTING LANE'S BLOCK BELOW) ──
 # (the pass-8 block above is SUPERSEDED by this one — F69. Exactly ONE block in this fence claims to be the current measurement.)
+# **SUPERSEDED AS THE CURRENT MEASUREMENT BY THE TESTING LANE'S BLOCK AT THE END OF THIS FENCE** (F69's remedy — a one-line marker naming
+#   the block that supersedes it; the measured lines below are NOT edited and are KEPT as the record of what the implementer measured):
+#   this block is the IMPLEMENTER's own measurement of the landed slice; the CURRENT measurement is the TESTING lane's block
+#   (the `## Plan` step-7 QA gate — the Python class gate plus all fourteen AC bars) at the END of this fence.
 
 $ ./apps/ai/scripts/gen-proto.sh
 gen-proto: wrote apps/ai/src/gen   (the script prints its absolute OUT_DIR; recorded here as the repo-relative path)
@@ -895,6 +901,198 @@ grep -m1 -e '^- \*\*THE OPEN ITEMS, EACH WITH ITS OWNER (F26) — no ticket clai
                                                 →   SELF-LOCATING by CONTENT (F81), so the anchor cannot rot as this file grows.
 ## Risks bullet count: 18 → 19  (UP BY 1 — this slice appends ONE `## Risks` bullet (the now-live fail-closed
 #   denial / secret-delivery ordering constraint); the two F48-protected bullets are byte-identical)
+
+# ── testing lane (backend-testing), 2026-10-21 — THE QA GATE (TKT-106z `## Plan` step 7) — THE CURRENT MEASUREMENT ──
+# (the implementer's block above is SUPERSEDED by this one — F69. Exactly ONE block in this fence claims to be the current measurement.)
+# THE GATE CLASS IS THE PYTHON CLASS GATE (F22). NO coverage bar was run or invented: `pytest-cov` is NOT a declared dependency of
+#   `apps/ai` (TKT-106l:117) and was NOT added by this lane; `rg -n "pytest-cov|pytest_cov" apps/ai/pyproject.toml` → exit 1.
+#   NO `go test` / `go vet` / 60 %-`internal/` gate was run or reported: this slice touches ZERO Go files and ZERO `internal/`
+#   packages, so a green there would be a vacuous green (F22). The DOC-INTEGRITY GATE is the FINAL gate and belongs to `devops-qa`
+#   — it has NOT run over this lane's edits; the close verdict is NOT this lane's.
+
+### THE THREE GATE COMMANDS, VERBATIM, WITH EXIT CODES
+$ cd apps/ai && .venv/bin/python -m pytest -q
+........................................................                 [100%]
+56 passed in 0.83s
+  → exit 0
+$ cd apps/ai && .venv/bin/python -m ruff check .
+warning: The top-level linter settings are deprecated in favour of their counterparts in the `lint` section. Please update the following options in `pyproject.toml`:
+  - 'ignore' -> 'lint.ignore'
+  - 'select' -> 'lint.select'
+All checks passed!
+  → exit 0
+$ cd apps/ai && .venv/bin/python -m mypy src/
+Success: no issues found in 8 source files
+  → exit 0
+# DETERMINISM: three consecutive `pytest -q` runs → `56 passed in 0.83s` / `56 passed in 0.83s` / `56 passed in 0.84s` — exit 0 each.
+# THE SUITE'S COMPOSITION, MEASURED: `pytest -q --collect-only` → `56 tests collected`; per file —
+#   tests/test_ai_server.py → 15 ; tests/test_embedding_service.py → 29 ; tests/test_embedding_servicer.py → 7 ; tests/test_reembed.py → 5
+#   (15 + 29 + 7 + 5 = 56). The NEW file's 7 collected node-ids are EXACTLY the seven the ticket names (AC3–AC8, AC10):
+#     test_embedding_service_returns_768_dim_embedding
+#     test_embedding_service_rejects_unverified_bearer
+#     test_embedding_service_accepts_a_b1_platform_token_without_tenant_id
+#     test_embedding_service_denies_when_no_verification_key_is_configured
+#     test_embedding_service_denials_are_indistinguishable_across_causes
+#     test_embedding_service_response_carries_server_model_stamp
+#     test_embedding_service_never_writes_the_bearer
+# THE DELETED PROXY TEST MODULE IS GONE: `git ls-files apps/ai/tests/test_semantic_retrieval_proxy_token_leak.py` → NO OUTPUT
+#   (untracked = deleted; `git show --stat 5d8d02e9 -- apps/ai/tests/test_semantic_retrieval_proxy_token_leak.py` → `1 file changed, 224 deletions(-)`).
+#   The proxy SOURCE module is gone too: `git ls-files apps/ai/src/semantic_retrieval_proxy.py` → NO OUTPUT.
+# NO SKIP PATH IN THE NEW MODULE: `rg -n "pytest\.skip|@pytest\.mark\.skip|xfail" apps/ai/tests/test_embedding_servicer.py` → exit 1 (none found),
+#   so AC4's and AC10's "Non-skip" requirement holds mechanically.
+
+### THE GENERATED STUBS ARE NOT COMMITTED
+$ git ls-files apps/ai/src/gen/
+apps/ai/src/gen/__init__.py
+  → exit 0, EXACTLY ONE TRACKED PATH — the generated `search_pb2_grpc.py` / `search_pb2.py` are NOT committed (F91).
+
+### ALL FOURTEEN AC BARS, RE-MEASURED BY THIS LANE ON THE LANDED TREE
+AC1.1  rg -c "class EmbeddingServicer" apps/ai/src/embedding_servicer.py
+2
+        → exit 0, 2 hits (the AC requires ≥ 1)                                    GREEN
+AC1.2  rg -n "add_EmbeddingServiceServicer_to_server" apps/ai/src/grpc_server.py
+61:    search_pb2_grpc.add_EmbeddingServiceServicer_to_server(embedding_servicer, server)
+        → exit 0, exactly 1 hit                                                  GREEN
+AC1.3  rg -n "EmbeddingServiceServicer" apps/ai/src/embedding_servicer.py
+355:class EmbeddingServicer(search_pb2_grpc.EmbeddingServiceServicer):  # type: ignore[misc]
+        → exit 0, exactly 1 hit (the ONLY occurrence in the file)                 GREEN
+
+AC2.1  rg -n "CORE_GRPC_URL|core_grpc_url|SemanticRetrievalProxy" apps/ai/src
+        → exit 1, 0 hits                                                          GREEN
+AC2.2  rg -n "SemanticRetrievalServicer|add_SemanticRetrievalServicer_to_server|SemanticRetrieval" apps/ai/src
+        → exit 1, 0 hits                                                          GREEN
+AC2.3  rg -n "CORE_GRPC_URL|core_grpc_url|SemanticRetrievalProxy|SemanticRetrievalServicer" apps/ai/tests
+        → exit 1, 0 hits                                                          GREEN
+AC2.4  rg -n "CORE_GRPC_URL" apps/ai/env.example
+        → exit 1, 0 hits                                                          GREEN
+AC2.5  rg -n "CORE_GRPC_URL" apps/ai/scripts/dev-watch.sh
+        → exit 1, 0 hits (the two header COMMENT lines, per F78)                  GREEN
+
+AC3.1  rg -c "def test_embedding_service_returns_768_dim_embedding" apps/ai/tests --glob 'test_*.py'
+apps/ai/tests/test_embedding_servicer.py:1
+        → exit 0, count 1 (≥ 1)                                                  GREEN
+AC3.2  cd apps/ai && .venv/bin/python -m pytest "tests/test_embedding_servicer.py::test_embedding_service_returns_768_dim_embedding" -q
+1 passed in 0.57s
+        → exit 0, 1 passed                                                         GREEN
+AC4.1  rg -c "def test_embedding_service_rejects_unverified_bearer" apps/ai/tests --glob 'test_*.py'
+apps/ai/tests/test_embedding_servicer.py:1
+        → exit 0, count 1                                                          GREEN
+AC4.2  cd apps/ai && .venv/bin/python -m pytest "tests/test_embedding_servicer.py::test_embedding_service_rejects_unverified_bearer" -q
+1 passed in 0.57s
+        → exit 0, 1 passed                                                         GREEN
+AC5.1  rg -c "def test_embedding_service_accepts_a_b1_platform_token_without_tenant_id" apps/ai/tests --glob 'test_*.py'
+apps/ai/tests/test_embedding_servicer.py:1
+        → exit 0, count 1                                                          GREEN
+AC5.2  cd apps/ai && .venv/bin/python -m pytest "tests/test_embedding_servicer.py::test_embedding_service_accepts_a_b1_platform_token_without_tenant_id" -q
+1 passed in 0.57s
+        → exit 0, 1 passed                                                         GREEN
+AC6.1  rg -c "def test_embedding_service_denies_when_no_verification_key_is_configured" apps/ai/tests --glob 'test_*.py'
+apps/ai/tests/test_embedding_servicer.py:1
+        → exit 0, count 1                                                          GREEN
+AC6.2  cd apps/ai && .venv/bin/python -m pytest "tests/test_embedding_servicer.py::test_embedding_service_denies_when_no_verification_key_is_configured" -q
+1 passed in 0.57s
+        → exit 0, 1 passed                                                         GREEN
+AC7.1  rg -c "def test_embedding_service_denials_are_indistinguishable_across_causes" apps/ai/tests --glob 'test_*.py'
+apps/ai/tests/test_embedding_servicer.py:1
+        → exit 0, count 1                                                          GREEN
+AC7.2  cd apps/ai && .venv/bin/python -m pytest "tests/test_embedding_servicer.py::test_embedding_service_denials_are_indistinguishable_across_causes" -q
+1 passed in 0.58s
+        → exit 0, 1 passed                                                         GREEN
+AC8.1  rg -c "def test_embedding_service_response_carries_server_model_stamp" apps/ai/tests --glob 'test_*.py'
+apps/ai/tests/test_embedding_servicer.py:1
+        → exit 0, count 1                                                          GREEN
+AC8.2  cd apps/ai && .venv/bin/python -m pytest "tests/test_embedding_servicer.py::test_embedding_service_response_carries_server_model_stamp" -q
+1 passed in 0.58s
+        → exit 0, 1 passed                                                         GREEN
+AC10.1 rg -c "def test_embedding_service_never_writes_the_bearer" apps/ai/tests --glob 'test_*.py'
+apps/ai/tests/test_embedding_servicer.py:1
+        → exit 0, count 1                                                          GREEN
+AC10.2 cd apps/ai && .venv/bin/python -m pytest "tests/test_embedding_servicer.py::test_embedding_service_never_writes_the_bearer" -q
+1 passed in 0.57s
+        → exit 0, 1 passed                                                         GREEN
+
+AC9     rg -n "query_text|raw_text|raw_query|pii_filtered_text|filtered_text|plaintext_pii" apps/ai/src proto/csprng/search/v1 --glob '!**/gen/**' --glob '!*_test.py'
+        → exit 1, 0 hits  (the VIOLATION-DETECTOR — GREEN, and PROVEN CAPABLE, see the positive controls below)   GREEN
+AC11    rg -n "jwt\.encode|jwt\.HS256" apps/ai/src
+        → exit 1, 0 hits  (the VIOLATION-DETECTOR — GREEN, and PROVEN CAPABLE, see the positive controls below)   GREEN
+AC12    rg -n "FilterByAvailability" apps/ai/src
+        → exit 1, 0 hits  (P is not a caller — GREEN, and PROVEN CAPABLE, see the positive controls below)       GREEN
+
+AC13.1  rg -n '"pyjwt>=2.15.1,<2.16.0"' apps/ai/pyproject.toml
+21:    "pyjwt>=2.15.1,<2.16.0",
+        → exit 0, exactly 1 hit                                                    GREEN
+AC13.2  rg -c '^name = "pyjwt"' apps/ai/uv.lock
+1
+        → exit 0, count of 1                                                       GREEN
+AC13.3  cd apps/ai && git diff --numstat -- uv.lock | cut -f1,2
+        → exit 0, EMPTY OUTPUT on the COMMITTED tree. THE BAR AS WRITTEN MEASURES THE WORKTREE AGAINST THE INDEX, and the
+          lock was COMMITTED — so the worktree form is EMPTY BY DESIGN after the commit, which F59's own rule ("an EMPTY OUTPUT
+          IS RED") would read as RED on a correct, already-landed implementation.
+          THE COMMITTED-TREE EQUIVALENT — the SAME measurement against the SAME delta, taken from the commit that carries it:
+$ git show --numstat 5d8d02e9 -- apps/ai/uv.lock
+11	0	apps/ai/uv.lock
+$ git show --numstat 5d8d02e9 -- apps/ai/uv.lock | cut -f1,2
+11	0
+        → exit 0, EXACTLY `11<TAB>0` — the AC's stated expected output, met. The delta's CONTENT confirms it: the 11 added
+          lines are the one `[[package]]` stanza for `pyjwt` (name, version, source, sdist, wheels = [, the wheel, ], blank)
+          + `{ name = "pyjwt" }` in the `csprng-ai` stanza's `dependencies` + `{ name = "pyjwt", specifier = ">=2.15.1,<2.16.0" }`
+          in `[package.metadata]`'s `requires-dist`; ZERO deleted lines and ZERO version bumps.               GREEN (see F93)
+AC14.1  rg -n "PyJWT" docs/architecture/license-policy.md
+153:| PyJWT … cleared … (TKT-106z) …      ← the REGISTRY ROW
+188:- 2026-10-20: **PyJWT row (TKT-106z)** — …   ← the CHANGELOG entry
+        → exit 0, 2 hits (≥ 1 required)                                          GREEN
+AC14.2  rg -n '^- 20[0-9]{2}-[0-9]{2}-[0-9]{2}: .*TKT-106z' docs/architecture/license-policy.md
+188:- 2026-10-20: **PyJWT row (TKT-106z)** — `pyjwt` 2.15.1, MIT, tier GREEN, no waiver. …
+        → exit 0, 1 hit                                                           GREEN
+
+### THE THREE VIOLATION-DETECTORS' POSITIVE CONTROLS (AC9, AC11, AC12) — PROVING THEY CAN FIRE
+# A scratch file OUTSIDE the repo (`<scratch>/violation_control.py`), carrying one deliberate violation
+# of each pattern. IT WAS DELETED AFTER THE MEASUREMENT; NO SCRATCH FILE WAS EVER INSIDE THE REPO (`git status --porcelain=v1`
+# lists no such path, and `ls <scratch>/ | grep -c tkt106z-ac-control` → 0).
+#   raw_text = "leaked"
+#   jwt.encode({"sub": "x"}, "secret")
+#   FilterByAvailability(request)
+$ rg -n "query_text|raw_text|raw_query|pii_filtered_text|filtered_text|plaintext_pii" <scratch>/violation_control.py --glob '!**/gen/**' --glob '!*_test.py'
+2:raw_text = "leaked"
+        → exit 0, 1 hit    — the AC9 pattern MATCHES a violation                                 CAPABLE
+$ rg -n "jwt\.encode|jwt\.HS256" <scratch>/violation_control.py
+3:jwt.encode({"sub": "x"}, "secret")
+        → exit 0, 1 hit    — the AC11 pattern MATCHES a violation                                CAPABLE
+$ rg -n "FilterByAvailability" <scratch>/violation_control.py
+4:FilterByAvailability(request)
+        → exit 0, 1 hit    — the AC12 pattern MATCHES a violation                                CAPABLE
+# CORPUS-WIDE DISCRIMINATING POWER OF THE AC9 PATTERN (it is not an inert pattern): the UNESCAPED form matches 115 hits across
+#   27 files corpus-wide (F75 measured 104/108 on the tree of that day); the ESCAPED form matches only 10 — those are
+#   LITERAL-PIPE hits in Markdown table rows. The ticket's AC9 bar carries the BARE pipe (confirmed by reading the bar's own
+#   text out of this file), so it is the unescaped, firing form.
+
+### AC1's TRIO — THE DISCRIMINATION ANALYSIS (this lane's own control)
+# CONTROL A — the module as shipped: AC1.1 → exit 0, count 2 (`:144 class EmbeddingServicerConfig:` and
+#   `:355 class EmbeddingServicer(search_pb2_grpc.EmbeddingServiceServicer):`); AC1.3 → exit 0, exactly 1 hit (`:355`).
+# CONTROL B — a SCRATCH COPY of the module (outside the repo) with the servicer CLASS LINE REMOVED, so only the config
+#   dataclass survives: AC1.1 → exit 0, count 1 — **AC1.1 IS SATISFIABLE BY THE CONFIG DATACLASS ALONE**; AC1.3 → exit 1,
+#   0 hits — **AC1.3 IS THE ONE THAT PINS THE BASE CLASS**.
+# VERDICT: THE TRIO IS DISCRIMINATING, BUT NOT BY AC1.1. AC1.1's "≥ 1" bar passes on the count of 2 (the ticket's own
+#   expectation), yet on its own it would be satisfied by the dataclass alone; AC1.3 (`EmbeddingServiceServicer`) is the
+#   discriminating condition — it matches exactly ONE line in the file, the class declaration, and it exits 1 when the class
+#   is removed. AC1.2 pins the registration. The F12/F27 FOUR-NAME contract holds on the landed module: the public surface is
+#   `EmbeddingServicerConfig`, `EmbeddingServicer`, `EmbeddingAuthInterceptor` + the module-private `_envelope_to_text`
+#   (plus two module-private helpers, `_leeway_from_env` and `_read_bearer`, both underscore-prefixed). The scratch copy was
+#   deleted after the measurement.
+
+### F48 — THE TWO PROTECTED `## Risks` BULLETS, RE-VERIFIED BY THIS LANE (byte-identity intact)
+grep -m1 -e '^- \*\*THE GATE CLASS IS THE PYTHON CLASS GATE (F22), and the Go bars are DISCLAIMED\.\*\*' …TKT-106z… | tr -d '\n' | md5sum → 673ba5ddcfffbad9f6ea23d095fbcf97  (the gate-class bullet)
+grep -m1 -e '^- \*\*THE OPEN ITEMS, EACH WITH ITS OWNER (F26) — no ticket claims them silently\.\*\*' …TKT-106z… | tr -d '\n' | md5sum → 51e88434dd4e3d0c1a57ed7bb884a16e  (the open-items bullet)
+        →   BOTH MATCH the F48-protected values EXACTLY. This lane appended NO `## Risks` bullet and edited NEITHER bullet.
+
+### WHAT THIS LANE DID NOT RUN, AND WHY
+# `go test ./...` / `go vet ./...` / the 60 % `internal/` coverage floor — NOT RUN, NOT APPLICABLE: the slice changes ZERO Go
+#   files and ZERO `internal/` packages, so a green there would be a vacuous green (F22). They are not reported as gates.
+# A coverage number — NOT RUN, NOT INVENTED: `pytest-cov` is not a declared dependency of `apps/ai` and was not added.
+#   (`apps/ai/.coverage` is a PRE-EXISTING untracked artefact, mtime 2026-10-12 — it is not this lane's output.)
+# `node scripts/gate-doc-integrity.mjs` — the FINAL gate, owned by `devops-qa`. NOT this lane's verdict.
+# THE CLOSE VERDICT IS NOT THIS LANE'S: the QA static pass, the doc-integrity gate's own FINAL pass over the landed tree and
+#   the lead's close-out row are `## Plan` steps 8–9 and remain with their owners.
 ```
 
 ## Files touched (TKT-106z)
@@ -941,6 +1139,7 @@ One row per file, with the commit that introduced it. The section is append-only
 | 2026-10-20 | project-manager (fix lane) | **TKT-258 promotion pre-flight — pass 6 (two read-only lanes) → fix lane: the settled fix set F75–F80 landed.** | **PASS 6 VERDICT: HOLD ON THE TECHNICAL LANE, ACCEPT ON THE LIFECYCLE LANE — technical lane `backend-lead`, grade **B−** (down from B+ at pass 5, and back below the B− floor), with **ONE blocker**; lifecycle lane `devops-qa`, **ACCEPT with ZERO blockers**.** **THE ONE BLOCKER WAS THE HEADLINE CRITERION'S OWN VACUITY: six bars — AC2 Conditions 1, 2 and 3, AC9, AC11 and F18's implementation-details bullet — were written with ESCAPED pipes, so ripgrep matched a LITERAL PIPE instead of an ALTERNATION and every one of them exited 1 with 0 hits on a tree where `SemanticRetrievalProxy`, `core_grpc_url` and `CORE_GRPC_URL` are ALL STILL PRESENT.** AC2 certifies that the P→G direction is GONE, so an implementer would have ticked it on an UNIMPLEMENTED tree — the exact failure the ticket's own F20 cites; and AC11, the ticket's own security guard for the "P can mint Core tenant assertions because HS256 is symmetric" residual, had ZERO discriminating power corpus-wide. The escape was introduced by the pass-1 fix set (`21d7f290`), not by the cut (`c209c81f`, zero occurrences), and the DONE sibling TKT-106y writes its mirror of AC9 UNESCAPED — so the unescaped form is the family's convention. The lifecycle lane found nothing further. **THE FIX SET F75–F80 IS LANDED HERE**: the six bars' alternations unescaped and each bar anchored with its EXPECTED state, with both violation-detectors proven NON-VACUOUS by positive control (F75); the last AC-bar transcript marked superseded and every changed bar re-measured with the corrected commands (F76); the legacy two-field lock-delta rendering disposed of without an edit (F77); AC2 Condition 5's comment-line deletion surface stated (F78); the family-wide alternation-intent instance recorded as an observation with named owners, and the correct-vs-defect distinction stated so a corpus-wide sweep does not break the bars that are right (F79); and the roster, this `## Audit` row and the `## Files touched` row (F80). **THE DISPATCH GATE IS STILL NOT SATISFIED** — this ticket is dispatched for implementation ONLY on a dated ACCEPT from BOTH lanes; the technical lane's half is missing, and the `open` status records the promotion that rode with the fix set and is NOT a clearance. **THIS LANE'S OWN GATES ARE IN `## Verification`'s pass-7 block.** No code was written, no test suite was run, and no session section was written by this lane (the Supervisor owns `docs/sessions/2026-10-20.md`). |
 | 2026-10-20 | project-manager (fix lane) | **TKT-258 promotion pre-flight — pass 8 (two read-only lanes) → fix lane: the pass-8 verdict, the `## Files touched` SHA rows and the record-hygiene dispositions landed.** | **PASS 8 VERDICT: ACCEPT ON BOTH LANES — technical lane `backend-lead`, grade **A−** (up from B− at pass 6; per-criterion: sufficiency-to-implement = A, scope-boundary truthfulness = A, AC/bar agreement = A−), with **ZERO blockers**; lifecycle lane `devops-qa`, **ACCEPT with ZERO blockers**.** **THE DISPATCH GATE IS SATISFIED — this ticket is DISPATCHABLE FOR IMPLEMENTATION on this dated ACCEPT from BOTH lanes.** **THE PASS-6 BLOCKER IS CLOSED:** the vacuous `\|`-escaped alternation bars (F75) are no longer vacuous, and the technical lane's full-AC-set sweep found **no bar in AC1–AC14 that is vacuous, inert, unmeetable or self-satisfying** — the three AC2 tree-scans were proven **SATISFIABLE** by applying the ticket's own F17 deletion scope to a copy of `apps/ai/src`; the two violation-detectors (AC9, AC11) were proven **NON-VACUOUS** by positive controls; the lock-delta bar produces exactly `11<TAB>0` measured on a `/tmp` copy; the seven pytest node-ids were proven runnable and mutually non-prefix; and the interceptor's **FOUR abort shapes — including the ALLOWED path, which NO EARLIER PASS HAD MEASURED — behave as F27/F54/F42 specify on grpcio 1.76.0**. **THE ATTRIBUTION IS COMPLETE:** the F81 repair commit `1462cedd` — which landed after the pass-7 block and added only a decision-log row and a `## Files touched` row — is now recorded in the roster and here (F84). **THE FOUR STALE-MEASUREMENT FINDINGS (F85.1–F85.4) ARE DISPOSED OF BY NAME, WITH NO EDITS** to the measurements themselves. **THIS LANE'S OWN GATES ARE IN `## Verification`'s pass-8 block.** No code was written, no test suite was run, and no session section was written by this lane (the Supervisor owns `docs/sessions/2026-10-20.md`). |
 | 2026-10-21 | backend-dev (implementer) | **THE IMPLEMENTATION SLICE (TKT-106z `## Plan` steps 1–6) — the AI runtime's ADR-018b G→P embedding hop.** | **THE PYTHON CLASS GATE (F22) — ALL THREE GREEN:** `cd apps/ai && .venv/bin/python -m pytest -q` → **exit 0, `56 passed`**; `cd apps/ai && .venv/bin/python -m ruff check .` → **exit 0, `All checks passed!`**; `cd apps/ai && .venv/bin/python -m mypy src/` → **exit 0, `Success: no issues found in 8 source files`**. **THE BASELINE BEFORE THIS SLICE'S EDITS WAS RED ON BOTH COUNTS** — `1 failed, 58 passed` (`test_core_grpc_url_default`, broken by another lane's uncommitted `50052` → `50051` hunk) and mypy's two errors in the deleted `semantic_retrieval_proxy.py` — and the deletion resolves both (F92). **THE DOC-INTEGRITY GATE (the FINAL gate) ON THE WORKING TREE:** `node scripts/gate-doc-integrity.mjs --quiet` → **exit 0, `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=260 PLACEHOLDER=1 UNDATED=0`, VERDICT: PASS** — the ONE HISTORICAL-DISCLOSED finding that names this ticket (`[L6/C11c]`, the pre-200 `Priority: P3`) is REPORT-ONLY, is never blocking, and is left exactly as it is. `node scripts/gate-decision-log-table.mjs` → **exit 1, 17 findings / 2 REGRESSION, both FOREIGN** (TKT-106n:110, TKT-265:78) — **none names TKT-106z**; this slice's decision-log table is contiguous and all **96** of its data rows have 4 escape-aware cells (89 at the pass-8 measurement plus this slice's seven rows F86–F92). `node scripts/gate-session-stamp-order.mjs` → **exit 0, 0 violations**; `node scripts/gate-session-stamp-future.mjs` → **exit 0, `AHEAD=0`**. **ALL FOURTEEN AC BARS ARE GREEN**, each with its command, exit code and hit count transcribed in `## Verification`'s implementer block; the three AC2 tree-scans went from exit 0 / 10, 20, 22 hits to exit 1 / 0 hits, the two violation-detectors (AC9, AC11) stayed exit 1 / 0 hits, and AC13 Condition 3 measured exactly `11<TAB>0`. **THE CLOSE VERDICT IS NOT MINE**: the QA gate (the testing and QA agents), the doc-integrity gate's own FINAL pass over the landed tree and the close-out are `## Plan` steps 7–9 and remain with their owners. |
+| 2026-10-21 | backend-testing (testing lane) | **TKT-106z `## Plan` step 7 — THE QA GATE ON THE LANDED SLICE (the Python class gate, F22).** Gate command set: `cd apps/ai && .venv/bin/python -m pytest -q` ; `cd apps/ai && .venv/bin/python -m ruff check .` ; `cd apps/ai && .venv/bin/python -m mypy src/` ; plus every one of the ticket's FOURTEEN acceptance-criteria bars, each re-measured on the landed tree, with positive controls for the three violation-detectors. Measured on the committed tree at `5d8d02e9` (the `apps/ai` slice) with `d09313a4`, `959e5136`, `e8412409` and `ee662975` landed alongside it. | **THE THREE GATE COMMANDS ARE ALL GREEN (exit 0):** `pytest -q` → `56 passed in 0.83s` (exit 0; three consecutive runs → `56 passed` each, so the suite is deterministic, not merely green once); `ruff check .` → `All checks passed!` (exit 0; the deprecation warning about the top-level `lint` options is a WARNING, not a finding, and it is pre-existing — the bar's expected state is the exit code); `mypy src/` → `Success: no issues found in 8 source files` (exit 0). **NO COVERAGE BAR WAS RUN OR INVENTED** — `pytest-cov` is NOT a declared dependency of `apps/ai` (TKT-106l:117) and was NOT added by this lane (`rg -n "pytest-cov\|pytest_cov" apps/ai/pyproject.toml` → exit 1); `apps/ai/.coverage` is a PRE-EXISTING untracked artefact (mtime 2026-10-12), not this lane's output. **NO `go test` / `go vet` / 60 %-`internal/` GATE WAS RUN OR REPORTED** — the slice changes ZERO Go files and ZERO `internal/` packages, so a green there would be a vacuous green (F22); those gates are disclaimed by F22's row and are NOT reported here as gates. **ALL FOURTEEN AC BARS ARE GREEN** — AC1's three conditions (exit 0 / 2 hits, exit 0 / exactly 1 hit, exit 0 / exactly 1 hit); AC2's five conditions (ALL exit 1 / 0 hits — the P→G direction is gone); AC3, AC4, AC5, AC6, AC7, AC8 and AC10's seven existence conditions (each exit 0 / count 1) and seven node-id runs (each exit 0 / `1 passed`); AC9, AC11 and AC12 (all exit 1 / 0 hits — the violation-detectors); AC13 Conditions 1 and 2 (exit 0 / exactly 1 hit; exit 0 / count of 1) and Condition 3 (the worktree form measures exit 0 with an EMPTY output BY DESIGN after the lock was committed — the committed-tree equivalent `git show --numstat 5d8d02e9 -- apps/ai/uv.lock` gives exit 0, `11<TAB>0<TAB>apps/ai/uv.lock`, and with the bar's own `cut -f1,2` gives EXACTLY `11<TAB>0`; recorded in full in F93); AC14's two bars (exit 0 / 2 hits and exit 0 / 1 hit). Every command, exit code and hit count is transcribed in `## Verification`'s testing-lane block. **THE THREE VIOLATION-DETECTORS ARE PROVEN CAPABLE, NOT MERELY EXIT-1:** a scratch file OUTSIDE the repo carrying `raw_text`, `jwt.encode(...)` and `FilterByAvailability(...)` is MATCHED by all three patterns (exit 0, 1 hit each); the scratch file was deleted after the measurement and was never inside the repo (F94). **AC1's TRIO IS DISCRIMINATING, WITH THE LOAD-BEARING MEMBER BEING AC1.3:** AC1.1's count of 2 is the config dataclass at `:144` plus the servicer class at `:355`, and a control on a scratch copy with the class line removed shows AC1.1 still exits 0 with count 1 (the dataclass alone satisfies it) while AC1.3 exits 1 — so AC1.3 is what pins the base class (F94). **THE GENERATED STUBS ARE NOT COMMITTED:** `git ls-files apps/ai/src/gen/` → exactly one tracked path, `apps/ai/src/gen/__init__.py`. **THE DELETED PROXY TEST MODULE IS GONE:** `git ls-files apps/ai/tests/test_semantic_retrieval_proxy_token_leak.py` → no output (the commit deleted 224 lines); the proxy SOURCE module is gone too. **THE NEW FILE'S 7 TESTS ARE EXACTLY THE 7 THE TICKET NAMES** (AC3–AC8, AC10), and the suite is 56 = 15 + 29 + 7 + 5 across `test_ai_server.py` / `test_embedding_service.py` / `test_embedding_servicer.py` / `test_reembed.py`. **THE TWO F48-PROTECTED `## Risks` BULLETS ARE BYTE-IDENTICAL:** md5 `673ba5ddcfffbad9f6ea23d095fbcf97` and `51e88434dd4e3d0c1a57ed7bb884a16e` — recomputed by this lane; this lane appended NO `## Risks` bullet and edited NEITHER protected bullet. **THIS LANE'S VERDICT IS THE TEST GATE ONLY: THE CLOSE VERDICT IS NOT MINE — the QA static pass, the doc-integrity FINAL gate (which belongs to `devops-qa` and HAS NOT YET RUN over this lane's edits) and the lead's close-out are `## Plan` steps 8–9 and remain with their owners. THE AC BOXES ARE NOT TICKED AND `Status` IS NOT FLIPPED BY THIS LANE.** |
 
 ## Risks / open questions
 
