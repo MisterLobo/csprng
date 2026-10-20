@@ -55,6 +55,57 @@ type SemanticRetrievalGRPCServer struct {
 	// tenant id. Required — a nil opener fails every call.
 	TenantDBOpener func(tenantID string) (*bun.DB, error)
 
+	// EmbeddingClient is the G→P embedding client (TKT-106y,
+	// ADR-018b). It is the ONLY way the composed Search handler reaches
+	// P, and it is a FIELD rather than a global or a literal so a test
+	// can inject a stub that counts invocations and records the
+	// metadata it received.
+	//
+	// A nil client is NOT a panic and NOT a startup failure: the
+	// composed handler treats it as "P is not reachable" and takes the
+	// degraded path (an empty ranked set, degraded=true, a notice that
+	// names the degradation). The production wiring builds it from
+	// configuration (config.AIGRPCURL) with a LAZY dial.
+	EmbeddingClient searchv1.EmbeddingServiceClient
+
+	// EmbedQueryDeadline bounds the G→P EmbedQuery call (TKT-106y).
+	// Zero means DefaultEmbedQueryDeadline; a value above
+	// MaxEmbedQueryDeadline is CLAMPED to it, because the ceiling is a
+	// contract fact (TKT-106t) and no configuration may exceed it.
+	//
+	// The deadline applies to the EmbedQuery call ONLY — never to the
+	// whole search.
+	EmbedQueryDeadline time.Duration
+
+	// ScopeResolver resolves the verified tenant id into the tenant
+	// scope the search runs under (TKT-106y): the tenant directory's
+	// own row, carrying the row's own id and schema name.
+	//
+	// It is the seam the authz gate's scope assertion reads. A NIL
+	// resolver is a DENIAL (fail-closed) — never an allow — so every
+	// fixture that expects a successful search must supply one.
+	//
+	// The production wiring builds it from the SAME tenant directory
+	// the TenantDBOpener closure uses, so the gate and the
+	// tenant-scoped read resolve through ONE directory.
+	ScopeResolver func(ctx context.Context, tenantID string) (authz.TenantResolution, error)
+
+	// RateLimitCharge is the seam at which TKT-281's discovery-path
+	// rate-limit charge is taken (TKT-106y exposes the seam; TKT-281
+	// owns the charge, the key, the thresholds and the policy, and its
+	// charge does not exist yet).
+	//
+	// The composed Search handler calls it AFTER the session/tenant
+	// validation and BEFORE the authz gate, because TKT-281's condition
+	// F1 orders it that way: a charge placed AFTER the gate makes every
+	// denied probe free.
+	//
+	// A nil seam means "no charge configured" — the pre-reorder state
+	// of the tree, which carries no rate-limit control on the discovery
+	// path at all (ADR-018b Amendment 1's M4). A non-nil error denies
+	// the request.
+	RateLimitCharge func(ctx context.Context, tc authz.TenantContext) error
+
 	// TKT-106p: observability and audit seams (TKT-106f wiring). All are
 	// optional; a nil seam suppresses that emission and never blocks a
 	// search. They are set by the production wiring in server.RunWithDeps

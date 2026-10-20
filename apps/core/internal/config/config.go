@@ -23,6 +23,15 @@ type Config struct {
 	OtelEndpoint  string
 	Debug         bool
 	LogLevel      string
+	// AIGRPCURL is the G→P embedding service target (TKT-106y,
+	// ADR-018b): the gRPC endpoint of the AI runtime P, which serves
+	// csprng.search.v1.EmbeddingService. It is read through the house
+	// GetEnv helper — never a literal at the call site — and its
+	// default is the loopback address P serves on in development.
+	//
+	// The dial is LAZY, so an unreachable P is a DEGRADED search, never
+	// a startup failure.
+	AIGRPCURL string
 	// BootstrapSessionTTL is the bootstrap registration-session
 	// lifetime (TKT-088): prod default authz.BootstrapSessionTTL
 	// (30m); dev overrides via CSPRNG_BOOTSTRAP_SESSION_TTL
@@ -55,6 +64,10 @@ func LoadConfig() *Config {
 		OtelEndpoint:  GetEnv("OTEL_EXPORTER_OTLP_ENDPOINT", "localhost:4317"),
 		Debug:         GetEnv("DEBUG", "") == "1",
 		LogLevel:      GetEnv("LOG_LEVEL", "info"),
+		// TKT-106y: the G→P embedding service target. Read from the
+		// environment through the house helper; the default is P's
+		// loopback address.
+		AIGRPCURL: GetEnv("AI_GRPC_URL", "localhost:50053"),
 		// Empty/unset → prod default; garbage/zero/negative fail
 		// closed to it (never to a longer lifetime, never panic).
 		BootstrapSessionTTL: GetDurationEnv("CSPRNG_BOOTSTRAP_SESSION_TTL", authz.BootstrapSessionTTL),

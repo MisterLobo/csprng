@@ -948,7 +948,35 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// P runtime and runs ANN retrieval over the tenant-scoped pgvector
 	// index. Tenant isolation is structural: the tenant_id selects
 	// the schema, and the query runs inside that schema.
+	// TKT-106y (ADR-018b): the G→P embedding client. The dial is LAZY,
+	// so an unreachable P never fails the startup — the composed search
+	// degrades to an empty result with a notice instead.
+	embeddingClient, embeddingConn, embeddingErr := newEmbeddingServiceClient(cfg.AIGRPCURL)
+	if embeddingErr != nil {
+		log.Error("server: embedding client construction failed — composed searches will degrade", zap.Error(embeddingErr))
+	}
+
 	searchv1.RegisterSemanticRetrievalServer(grpcServer, &SemanticRetrievalGRPCServer{
+		EmbeddingClient: embeddingClient,
+		// TKT-106y: the scope seam the authz gate asserts against. It
+		// resolves through the SAME tenant directory the TenantDBOpener
+		// closure below uses, so the gate and the tenant-scoped read
+		// resolve through ONE directory — a second directory would be a
+		// second source of truth about the tenant.
+		ScopeResolver: func(ctx context.Context, tenantID string) (authz.TenantResolution, error) {
+			td, ok := tenantDir.(authz.TenantIDDirectory)
+			if !ok {
+				// The directory does not support ID resolution
+				// (TenantIDDirectory is optional, TKT-191). An
+				// unresolvable scope is a denial, never an allow.
+				return authz.TenantResolution{}, authz.ErrEnrollmentUnavailable
+			}
+			id, err := uuid.Parse(tenantID)
+			if err != nil {
+				return authz.TenantResolution{}, fmt.Errorf("resolve tenant by ID: %w", err)
+			}
+			return td.ResolveTenantByID(ctx, id)
+		},
 		TenantDBOpener: func(tenantID string) (*bun.DB, error) {
 			// Resolve tenant ID → slug + schema (tenant_<slug>) via the
 			// tenant directory. The previous implementation passed the raw
@@ -1048,6 +1076,11 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	if serverDB != nil {
 		_ = serverDB.Close()
 		serverDB = nil
+	}
+	// TKT-106y: the G→P embedding connection is process-owned, so it
+	// closes with the other process-owned handles above.
+	if embeddingConn != nil {
+		_ = embeddingConn.Close()
 	}
 	// TKT-163: the injected cache pool (if any) closes with the
 	// process-owned handles above. Best-effort teardown; Close

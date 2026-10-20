@@ -11,6 +11,7 @@ import (
 	searchv1 "github.com/csprng/core/internal/grpc/pb/csprng/search/v1"
 	"github.com/csprng/core/internal/pipeline"
 	"github.com/csprng/core/internal/schedule"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/uptrace/bun"
 )
@@ -48,7 +49,14 @@ func TestPipelineWiringInventory(t *testing.T) {
 	var _ pipeline.AvailabilityFilter = (*schedule.Engine)(nil)
 
 	// --- 2. The composed Search handler exists and is callable ---
+	//
+	// TKT-106y: the composed path now reaches P BEFORE the pipeline, so
+	// the fixture carries the P stub and the scope seam the authz gate
+	// asserts against. The verified tenant id is a UUID because the gate
+	// parses it with uuid.Parse and denies a malformed one.
 	srv := &SemanticRetrievalGRPCServer{
+		EmbeddingClient: newStubEmbeddingClient(),
+		ScopeResolver:   matchingScopeResolver(),
 		TenantDBOpener: func(tenantID string) (*bun.DB, error) {
 			return nil, fmt.Errorf("no database available")
 		},
@@ -70,7 +78,7 @@ func TestPipelineWiringInventory(t *testing.T) {
 
 	ctx := authz.WithTenantContext(context.Background(), &authz.TenantContext{
 		UserID:   "user-1",
-		TenantID: "tenant-1",
+		TenantID: uuid.New().String(),
 	})
 
 	resp, err := srv.Search(ctx, req)
@@ -205,7 +213,13 @@ func TestPipelineWiringInventory_OrchestratorStages(t *testing.T) {
 // TestPipelineWiringInventory_SearchHandlerEdgeCases verifies the Search
 // handler fails gracefully on invalid input.
 func TestPipelineWiringInventory_SearchHandlerEdgeCases(t *testing.T) {
+	// TKT-106y: the P stub and the scope seam are wired so that each
+	// case below is rejected for the reason it names — the request shape
+	// — and not by the authz gate on the way in. The verified tenant id
+	// is a UUID for the same reason.
 	srv := &SemanticRetrievalGRPCServer{
+		EmbeddingClient: newStubEmbeddingClient(),
+		ScopeResolver:   matchingScopeResolver(),
 		TenantDBOpener: func(tenantID string) (*bun.DB, error) {
 			return nil, fmt.Errorf("no database available")
 		},
@@ -284,7 +298,7 @@ func TestPipelineWiringInventory_SearchHandlerEdgeCases(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := authz.WithTenantContext(context.Background(), &authz.TenantContext{
 				UserID:   "user-1",
-				TenantID: "tenant-1",
+				TenantID: uuid.New().String(),
 			})
 			resp, err := srv.Search(ctx, tt.req)
 			require.Error(t, err)

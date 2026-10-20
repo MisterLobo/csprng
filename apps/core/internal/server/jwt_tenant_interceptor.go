@@ -132,12 +132,28 @@ func NewSearchEnforcedMethodSet() map[string]struct{} {
 // Fiber path returns a generic 401 body for exactly this reason
 // (middleware.go:180-184). The detail goes to the server log only,
 // and NEVER includes the token.
+//
+// TKT-106y (ADR-018b:47) widened the rule from "one reason for the
+// interceptor's denials" to "one reason for EVERY denial on the
+// composed search path": the literal is now `search not permitted`
+// (searchNotPermitted), the SAME value the authz gate's denial and
+// the handler's missing-tenant-context denial return. A caller that
+// presented no bearer and a caller whose tenant scope did not match
+// must be INDISTINGUISHABLE — otherwise the reason string is an
+// oracle that says which half of the path rejected them.
+//
+// The status code is unchanged (codes.Unauthenticated) and the cause
+// is still logged internally with full specificity, never the token.
+//
+// The blast radius is the enforced set, which is Search alone
+// (NewSearchEnforcedMethodSet): the other three SemanticRetrieval
+// methods pass straight through this interceptor.
 func jwtTenantUnauthenticated(method, reason string, fields ...zap.Field) error {
 	f := make([]zap.Field, 0, len(fields)+2)
 	f = append(f, zap.String("method", method), zap.String("reason", reason))
 	f = append(f, fields...)
 	authLogWarn("jwt tenant interceptor: denied", f...)
-	return status.Error(codes.Unauthenticated, "unauthenticated")
+	return status.Error(codes.Unauthenticated, searchNotPermitted)
 }
 
 // extractBearerFromMetadata pulls the raw JWT out of the incoming

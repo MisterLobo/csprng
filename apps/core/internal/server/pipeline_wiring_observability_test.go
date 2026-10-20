@@ -15,6 +15,7 @@ import (
 	"github.com/csprng/core/internal/models"
 	"github.com/csprng/core/internal/pipeline"
 	"github.com/csprng/core/internal/schedule"
+	"github.com/google/uuid"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 	"github.com/uptrace/bun"
@@ -170,7 +171,24 @@ func TestComposedSearchWritesAuditRow(t *testing.T) {
 		}
 		return db, nil
 	}
-	srv := &SemanticRetrievalGRPCServer{TenantDBOpener: opener}
+	// TKT-106y: the composed path reaches P BEFORE the pipeline, so the
+	// fixture carries the P stub and the scope seam the authz gate
+	// asserts against. The verified tenant id is a UUID because the gate
+	// parses it with uuid.Parse and denies a malformed one; the scope it
+	// resolves is the tenant's own schema.
+	authzTenantID := uuid.New().String()
+	embed := newStubEmbeddingClient()
+	srv := &SemanticRetrievalGRPCServer{
+		EmbeddingClient: embed,
+		ScopeResolver: func(_ context.Context, tenantID string) (authz.TenantResolution, error) {
+			id, err := uuid.Parse(tenantID)
+			if err != nil {
+				return authz.TenantResolution{}, fmt.Errorf("resolve tenant by ID: %w", err)
+			}
+			return authz.TenantResolution{ID: id, SchemaName: schema, Slug: slug}, nil
+		},
+		TenantDBOpener: opener,
+	}
 
 	// 768-dim vector to match the model's vector(768) column.
 	vector := make([]float32, EmbeddingDimension)
@@ -191,7 +209,7 @@ func TestComposedSearchWritesAuditRow(t *testing.T) {
 
 	actx := authz.WithTenantContext(ctx, &authz.TenantContext{
 		UserID:   "user-1",
-		TenantID: tenantID,
+		TenantID: authzTenantID,
 	})
 
 	resp, err := srv.Search(actx, req)
@@ -208,8 +226,11 @@ func TestComposedSearchWritesAuditRow(t *testing.T) {
 	err = tdb.NewRaw(
 		`SELECT count(*) FROM search_audit_log WHERE envelope_hash = ?`,
 		pipeline.EnvelopeHash(pipeline.Request{
-			Envelope:     req.Envelope,
-			ModelVersion: req.ModelVersion,
+			Envelope: req.Envelope,
+			// TKT-106y: the model stamp is the EmbedQuery RESPONSE's,
+			// never the caller's — the audit hash follows the same
+			// source as the pipeline request.
+			ModelVersion: embed.modelVersion,
 		}),
 	).Scan(ctx, &count)
 	require.NoError(t, err)

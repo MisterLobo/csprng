@@ -9,6 +9,7 @@ import (
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/pipeline"
 	searchv1 "github.com/csprng/core/internal/grpc/pb/csprng/search/v1"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/uptrace/bun"
 )
@@ -36,7 +37,14 @@ import (
 func TestComposedSearchRunsOrchestrator(t *testing.T) {
 	// Create a server with a TenantDBOpener that fails (no DB available).
 	// This is the hermetic setup — no live database required.
+	//
+	// TKT-106y: the composed path now reaches P BEFORE the pipeline, so
+	// the fixture carries the P stub and the scope seam the authz gate
+	// asserts against. The verified tenant id is a UUID because the gate
+	// parses it with uuid.Parse and denies a malformed one.
 	srv := &SemanticRetrievalGRPCServer{
+		EmbeddingClient: newStubEmbeddingClient(),
+		ScopeResolver:   matchingScopeResolver(),
 		TenantDBOpener: func(tenantID string) (*bun.DB, error) {
 			return nil, fmt.Errorf("no database available")
 		},
@@ -60,7 +68,7 @@ func TestComposedSearchRunsOrchestrator(t *testing.T) {
 	// Create a context with the authenticated tenant.
 	ctx := authz.WithTenantContext(context.Background(), &authz.TenantContext{
 		UserID:   "user-1",
-		TenantID: "tenant-1",
+		TenantID: uuid.New().String(),
 	})
 
 	// Call Search.

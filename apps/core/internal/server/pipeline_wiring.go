@@ -2,6 +2,9 @@ package server
 
 import (
 	"context"
+	"errors"
+	"strings"
+	"time"
 
 	"github.com/csprng/core/internal/audit"
 	"github.com/csprng/core/internal/authz"
@@ -9,12 +12,38 @@ import (
 	searchv1 "github.com/csprng/core/internal/grpc/pb/csprng/search/v1"
 	"github.com/csprng/core/internal/observability"
 	"github.com/csprng/core/internal/pipeline"
+	"github.com/csprng/core/internal/ranking"
 	"github.com/csprng/core/internal/schedule"
 	"github.com/uptrace/bun"
 	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
+
+// searchNotPermitted is the SINGLE caller-visible denial reason on the
+// composed Search path.
+//
+// ADR-018b:47 requires one opaque indicator for every denial cause —
+// "role insufficient" and "tenant visibility denied" must be
+// indistinguishable to the caller, or the reason string becomes a free
+// oracle. The literal is the ADR's own.
+//
+// It is used at ALL FOUR denial sites of the composed path: the
+// interceptor's deny builder (jwt_tenant_interceptor.go), the handler's
+// missing-tenant-context denial (below), the authz gate's denial, and
+// the gate's failed-scope-resolution path. The gRPC status code is
+// codes.Unauthenticated at every one of them.
+//
+// The CAUSE of a denial is never in the status message and never in the
+// details: it goes to the server log only (authLogWarn), and never
+// carries the token.
+//
+// There is NO end-user oracle: the gateway collapses UNAUTHENTICATED and
+// PERMISSION_DENIED to one HTTP 401 with the envelope code
+// `invalid_or_expired` and the message `Authentication failed`, so this
+// string never reaches an HTTP client.
+const searchNotPermitted = "search not permitted"
 
 // ---------------------------------------------------------------------------
 // TKT-106p: Composed Search pipeline wiring
@@ -62,19 +91,40 @@ func NewComposedSearchPipeline(
 	}
 }
 
-// Search implements the SemanticRetrieval.Search RPC (TKT-106p).
+// Search implements the SemanticRetrieval.Search RPC (TKT-106p),
+// REORDERED by ADR-018b (TKT-106y).
 //
-// It runs the full composed pipeline and returns the ranked result set
-// with per-stage metadata. The request carries the envelope, model version,
-// and top_n — a caller-chosen tenant field is forbidden; the tenant is
-// derived from the verified session context.
+// ADR-018b moves the discovery request path from N→P→G→N to
+// N→G→P→G→N: G decides FIRST, G asks P for the query embedding, and G
+// runs the ANN and the remaining stages in-process. The request carries
+// the envelope and top_n — a caller-chosen tenant field is forbidden;
+// the tenant is derived from the verified session context.
 //
-// The handler:
+// The handler, in this order:
+//
 //  1. Validates the request shape (non-nil, required fields present)
-//  2. Opens the tenant-scoped DB for the schedule engine (Stage 5)
-//  3. Constructs the orchestrator via NewComposedSearchPipeline
-//  4. Runs the orchestrator (Stages 4→7 in order)
-//  5. Maps the orchestrator result to the gRPC response
+//  2. Validates the session/tenant context — the ONLY tenant source
+//  3. The rate-limit charge SEAM (TKT-281 owns the charge; this ticket
+//     only exposes the seam and orders the gate AFTER it, because a
+//     charge placed after the gate makes every denied probe free)
+//  4. The authz gate: resolve the tenant scope through the
+//     ScopeResolver seam, then assert it against the verified tenant id
+//  5. The G→P EmbedQuery hop, under the pinned deadline, with the
+//     caller's bearer forwarded verbatim
+//  6. Opens the tenant-scoped DB for the schedule engine (Stage 5) and
+//     the audit writer (Stage 8)
+//  7. Runs the orchestrator (Stages 4→7 in order) — Stage 4's ANN is
+//     IN-PROCESS (the orchestrator calls o.Retriever.Retrieve)
+//  8. Maps the orchestrator result to the gRPC response
+//
+// THE DEGRADED PATH: when the G→P hop fails — the deadline expires, P is
+// absent, P is unreachable — the handler returns an EMPTY ranked set
+// with degraded=true and a notice that NAMES the degradation. It never
+// hangs and never returns an error for a missing P.
+//
+// THE MODEL STAMP and the EMBEDDING both come from the EmbedQuery
+// RESPONSE (ADR-035 Option G: the client's vector is retired; P is the
+// AI authority). The caller's stamp is not read.
 //
 // Errors from the orchestrator are returned directly (not wrapped in a
 // status.Error) so callers can inspect the pipeline.StageError envelope
@@ -90,13 +140,74 @@ func (s *SemanticRetrievalGRPCServer) Search(ctx context.Context, req *searchv1.
 	// Get tenant from context — the ONLY tenant source.
 	tc, ok := authz.TenantContextFrom(ctx)
 	if !ok || tc == nil || tc.TenantID == "" {
-		return nil, status.Error(codes.Unauthenticated, "tenant context required")
+		return nil, status.Error(codes.Unauthenticated, searchNotPermitted)
 	}
 	tenantID := tc.TenantID
 
-	// Open tenant DB for the schedule engine (Stage 5).
-	// If this fails, the engine degrades gracefully (returns all candidates
-	// with degraded=true), so we log and continue rather than failing.
+	// (3) The rate-limit charge SEAM (TKT-281 owns the charge; this
+	// ticket exposes the seam and orders the gate AFTER it — condition
+	// F1: a charge placed after the gate makes every denied probe free).
+	// A nil seam means "no charge configured", which is the tree's
+	// pre-reorder state (the discovery path carries no rate-limit
+	// control in any runtime — ADR-018b Amendment 1's M4).
+	if s.RateLimitCharge != nil {
+		if err := s.RateLimitCharge(ctx, *tc); err != nil {
+			authLogWarn("composed search: rate-limit charge rejected",
+				zap.String("tenant_id", tenantID),
+				zap.Error(err))
+			return nil, status.Error(codes.Unauthenticated, searchNotPermitted)
+		}
+	}
+
+	// (4) The authz gate (TKT-106y, ADR-018b). The gate decides
+	// BEFORE the embedding hop: a denied search must skip P's embedding
+	// work entirely (ADR-018b:15).
+	//
+	// The scope is resolved FIRST and asserted SECOND. A resolution
+	// failure — including a nil resolver — is a DENIAL, never an allow.
+	scope, err := s.resolveTenantScope(ctx, tenantID)
+	if err != nil {
+		authLogWarn("composed search: authz gate denied — tenant scope unresolved",
+			zap.String("tenant_id", tenantID),
+			zap.Error(err))
+		return nil, status.Error(codes.Unauthenticated, searchNotPermitted)
+	}
+	decision, gateErr := ranking.SearchGate(ctx, *tc, ranking.GateRequest{
+		Envelope: req.GetEnvelope(),
+		TopN:     req.GetTopN(),
+		Scope:    scope,
+	})
+	if gateErr != nil || !decision.Allowed {
+		// The cause is INTERNAL-ONLY: it goes to the log for audit and
+		// never to the caller, whose denial reason is the single opaque
+		// value (ADR-018b:47).
+		authLogWarn("composed search: authz gate denied",
+			zap.String("tenant_id", tenantID),
+			zap.String("cause", decision.Cause),
+			zap.String("resolved_scope_id", scope.ID.String()),
+			zap.String("resolved_schema", scope.SchemaName),
+			zap.Error(gateErr))
+		return nil, status.Error(codes.Unauthenticated, searchNotPermitted)
+	}
+
+	// (5) The G→P embed hop, under the pinned deadline. A failure here
+	// is the DEGRADED path: an empty ranked set, degraded=true, and a
+	// notice that names the degradation.
+	embedding, modelVersion, embedErr := s.embedQuery(ctx, req)
+	if embedErr != nil {
+		authLogWarn("composed search: embedding hop degraded",
+			zap.String("tenant_id", tenantID),
+			zap.Error(embedErr))
+		return degradedSearchResponse(req.GetRubricVersion(), embeddingDegradedNotice), nil
+	}
+
+	// (6) Open tenant DB for the schedule engine (Stage 5) and the
+	// audit writer (Stage 8). If this fails, the engine degrades
+	// gracefully (returns all candidates with degraded=true), so we log
+	// and continue rather than failing.
+	//
+	// The open happens AFTER the gate and AFTER the embed hop, so a
+	// denied or a degraded search never pays for it.
 	var tdb *bun.DB
 	if s.TenantDBOpener != nil {
 		var err error
@@ -120,18 +231,22 @@ func (s *SemanticRetrievalGRPCServer) Search(ctx context.Context, req *searchv1.
 	// Create the orchestrator via the production constructor.
 	orchestrator := NewComposedSearchPipeline(s, engine, s.TenantDBOpener)
 
-	// Build the pipeline request from the gRPC request.
+	// Build the pipeline request from the gRPC request AND the embed
+	// hop's response.
 	// Neither tenant nor consumer identity is set here — the orchestrator
-	// derives both from the authenticated context.
+	// derives both from the authenticated context. The embedding and the
+	// model stamp are the RESPONSE's (ADR-035 Option G), never the
+	// caller's.
 	pipelineReq := pipeline.Request{
 		Envelope:      req.GetEnvelope(),
-		Embedding:     req.GetEmbedding(),
-		ModelVersion:  req.GetModelVersion(),
+		Embedding:     embedding,
+		ModelVersion:  modelVersion,
 		TopN:          req.GetTopN(),
 		RubricVersion: req.GetRubricVersion(),
 	}
 
-	// Run the orchestrator (Stages 4→7).
+	// (7) Run the orchestrator (Stages 4→7). Stage 4's ANN is
+	// IN-PROCESS: the orchestrator calls o.Retriever.Retrieve.
 	result, err := orchestrator.Run(ctx, pipelineReq)
 	if err != nil {
 		return nil, err
@@ -144,24 +259,8 @@ func (s *SemanticRetrievalGRPCServer) Search(ctx context.Context, req *searchv1.
 	// the composed gRPC path has none, so the response travels over gRPC.
 	s.emitStage8Audit(ctx, tdb, result, pipelineReq, tenantID)
 
-	// Build the gRPC response from the orchestrator result.
-	resp := &searchv1.SearchResponse{
-		Ranked:            make([]*searchv1.RankedCandidate, 0, len(result.Ranking.Ranked)),
-		CandidateCountIn:  int32(len(result.Retrieval.GetCandidates())),
-		CandidateCountOut: int32(len(result.Ranking.Ranked)),
-		RubricVersion:     result.Ranking.Audit.RubricVersion,
-		Degraded:          result.Availability.Degraded,
-		GraphFallback:     result.Enrichment.Fallback,
-	}
-
-	for i, rc := range result.Ranking.Ranked {
-		resp.Ranked = append(resp.Ranked, &searchv1.RankedCandidate{
-			ProviderId:    rc.ProviderID,
-			FinalScore:    rc.FinalScore,
-			SemanticScore: rc.SemanticScore,
-			Rank:          int32(i + 1),
-		})
-	}
+	// (8) Build the gRPC response from the orchestrator result.
+	resp := buildSearchResponse(result)
 
 	authLogInfo("composed search: completed",
 		zap.String("tenant_id", tenantID),
@@ -172,6 +271,223 @@ func (s *SemanticRetrievalGRPCServer) Search(ctx context.Context, req *searchv1.
 	)
 
 	return resp, nil
+}
+
+// ---------------------------------------------------------------------------
+// The G→P embed hop, the deadline, the degraded path, the scope seam
+// ---------------------------------------------------------------------------
+
+// The G→P deadline (TKT-106y).
+//
+// The CEILING is a contract fact pinned by TKT-106t: the G→P deadline
+// MUST NOT exceed 500 ms. The VALUE is this ticket's, and it is
+// recorded in TKT-106y's decision log.
+//
+// The value is 250 ms: half the ceiling, which leaves the composed
+// server-side budget (250 embed + 300 ANN + 150 availability + 200
+// enrichment + 100 ranking + 100 audit) at ~1.1 s — inside the ~1.5–2.0 s
+// end-to-end target of search-pipeline.md §2.2 and far inside ADR-018's
+// unchanged 5 s threshold — while still leaving an order of magnitude of
+// headroom over a warm bge-base-en-v1.5 inference, so the degraded path
+// fires on a genuinely degraded or hung P rather than on a healthy one.
+const (
+	// DefaultEmbedQueryDeadline is the pinned G→P deadline value.
+	DefaultEmbedQueryDeadline = 250 * time.Millisecond
+
+	// MaxEmbedQueryDeadline is the ceiling TKT-106t pins. A configured
+	// deadline above it is CLAMPED, never honoured: the ceiling is a
+	// contract fact and no configuration may exceed it.
+	MaxEmbedQueryDeadline = 500 * time.Millisecond
+)
+
+// The consumer-facing notices of the degraded paths.
+//
+// The COPY is owned by product/ui-ux under the TKT-098 glossary; what
+// this ticket owns is the CONTRACT: a notice that is non-empty AND
+// names the degradation it reports. A generic placeholder ("results may
+// be incomplete") would not name either degradation, so it is not an
+// acceptable value.
+const (
+	// embeddingDegradedNotice names the G→P degradation: the embedding
+	// hop was unavailable or timed out.
+	embeddingDegradedNotice = "embedding service unavailable or timed out; returning no results"
+
+	// embeddingUnusableNotice names the other embedding degradation: P
+	// answered, but with a response the pipeline cannot use.
+	embeddingUnusableNotice = "embedding service returned an unusable response; returning no results"
+
+	// availabilityDegradedNotice names the availability degradation. It
+	// is the fallback for a stage that degraded WITHOUT saying why; the
+	// stage's own notice is preferred whenever it carries one.
+	availabilityDegradedNotice = "availability data unavailable; returning degraded results"
+)
+
+// errNoScopeResolver is the fail-closed cause for a missing scope seam.
+var errNoScopeResolver = errors.New("server: no tenant scope resolver is configured")
+
+// embedQueryDeadline returns the effective G→P deadline: the configured
+// value when one is set, the pinned default otherwise, CLAMPED to the
+// ceiling.
+func (s *SemanticRetrievalGRPCServer) embedQueryDeadline() time.Duration {
+	deadline := s.EmbedQueryDeadline
+	if deadline <= 0 {
+		deadline = DefaultEmbedQueryDeadline
+	}
+	if deadline > MaxEmbedQueryDeadline {
+		return MaxEmbedQueryDeadline
+	}
+	return deadline
+}
+
+// resolveTenantScope resolves the verified tenant id into the tenant
+// scope the search will run under.
+//
+// A NIL resolver is a DENIAL (fail-closed): the gate's assertion has
+// nothing to assert against, and a gate that allows when it cannot see
+// the scope is not a gate. The same is true of a resolution error.
+func (s *SemanticRetrievalGRPCServer) resolveTenantScope(ctx context.Context, tenantID string) (authz.TenantResolution, error) {
+	if s.ScopeResolver == nil {
+		return authz.TenantResolution{}, errNoScopeResolver
+	}
+	return s.ScopeResolver(ctx, tenantID)
+}
+
+// embedQuery performs the G→P EmbedQuery hop under the pinned deadline.
+//
+// The caller's bearer is forwarded VERBATIM in the `authorization` gRPC
+// metadata: byte-identical to the value that arrived, never re-encoded
+// and never re-derived. The bearer IS the tenant assertion G forwards
+// (the request body carries no tenant field — the landed proto's
+// envelope-only shape), and P validates it independently.
+//
+// The deadline applies to THIS call only, never to the whole search.
+func (s *SemanticRetrievalGRPCServer) embedQuery(ctx context.Context, req *searchv1.SearchRequest) ([]float32, string, error) {
+	if s.EmbeddingClient == nil {
+		// P is not configured. That is a DEGRADATION, not a panic and
+		// not a startup failure.
+		return nil, "", errors.New("embedding client is not configured")
+	}
+
+	embedCtx, cancel := context.WithTimeout(ctx, s.embedQueryDeadline())
+	defer cancel()
+
+	if bearer := inboundBearer(ctx); bearer != "" {
+		embedCtx = metadata.AppendToOutgoingContext(embedCtx, grpcAuthorizationMDKey, bearer)
+	} else {
+		// The interceptor denies a missing bearer before the handler
+		// runs, so this is reachable only by a direct call. P validates
+		// the bearer independently and denies it too; the search then
+		// degrades rather than reaching an unauthenticated hop.
+		authLogWarn("composed search: no inbound bearer to forward to the embedding service")
+	}
+
+	resp, err := s.EmbeddingClient.EmbedQuery(embedCtx, &searchv1.EmbedQueryRequest{
+		Envelope: req.GetEnvelope(),
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	if resp == nil {
+		return nil, "", errors.New("embedding service returned no response")
+	}
+	embedding := resp.GetEmbedding()
+	if len(embedding) == 0 {
+		return nil, "", errors.New("embedding service returned an empty embedding")
+	}
+	modelVersion := strings.TrimSpace(resp.GetModelVersion())
+	if modelVersion == "" {
+		return nil, "", errors.New("embedding service returned no model version")
+	}
+	return embedding, modelVersion, nil
+}
+
+// inboundBearer returns the caller's `authorization` header VALUE,
+// verbatim — the whole "Bearer <token>" string as it arrived. It is
+// never re-parsed, re-encoded or re-derived.
+func inboundBearer(ctx context.Context) string {
+	md, ok := metadata.FromIncomingContext(ctx)
+	if !ok {
+		return ""
+	}
+	values := md.Get(grpcAuthorizationMDKey)
+	if len(values) == 0 {
+		return ""
+	}
+	return values[0]
+}
+
+// degradedSearchResponse builds the response of the DEGRADED path: an
+// empty ranked set, degraded=true, and a notice that names the
+// degradation.
+//
+// The empty set is the point: a degraded search must not look like a
+// search that found nothing, and it must not look like a search that
+// found something either.
+func degradedSearchResponse(rubricVersion, notice string) *searchv1.SearchResponse {
+	return &searchv1.SearchResponse{
+		Ranked:            []*searchv1.RankedCandidate{},
+		CandidateCountIn:  0,
+		CandidateCountOut: 0,
+		RubricVersion:     rubricVersion,
+		Degraded:          true,
+		Notice:            notice,
+	}
+}
+
+// buildSearchResponse maps the orchestrator result to the gRPC response.
+//
+// The degraded flag and the notice come from the AVAILABILITY stage
+// (result.Availability.Degraded / result.Availability.Notice), so BOTH
+// degraded causes of the composed path — the availability stage's own
+// degradation and the G→P hop's — carry the pair: degraded=true AND a
+// non-empty notice that names the degradation.
+//
+// The notice is non-empty EXACTLY when degraded is true (the proto's
+// bicondical): the availability stage also sets a notice for the
+// ordinary "no matching slots" case, which is not a degradation, and
+// that notice is not surfaced as one.
+func buildSearchResponse(result *pipeline.Result) *searchv1.SearchResponse {
+	resp := &searchv1.SearchResponse{
+		Ranked:        []*searchv1.RankedCandidate{},
+		Degraded:      false,
+		GraphFallback: false,
+	}
+	if result == nil {
+		return resp
+	}
+
+	var ranked []ranking.RankedCandidate
+	if result.Ranking != nil {
+		ranked = result.Ranking.Ranked
+	}
+	resp.Ranked = make([]*searchv1.RankedCandidate, 0, len(ranked))
+	resp.CandidateCountIn = int32(len(result.Retrieval.GetCandidates()))
+	resp.CandidateCountOut = int32(len(ranked))
+	if result.Ranking != nil {
+		resp.RubricVersion = result.Ranking.Audit.RubricVersion
+	}
+	if result.Enrichment != nil {
+		resp.GraphFallback = result.Enrichment.Fallback
+	}
+
+	for i, rc := range ranked {
+		resp.Ranked = append(resp.Ranked, &searchv1.RankedCandidate{
+			ProviderId:    rc.ProviderID,
+			FinalScore:    rc.FinalScore,
+			SemanticScore: rc.SemanticScore,
+			Rank:          int32(i + 1),
+		})
+	}
+
+	if result.Availability != nil && result.Availability.Degraded {
+		resp.Degraded = true
+		resp.Notice = strings.TrimSpace(result.Availability.Notice)
+		if resp.Notice == "" {
+			resp.Notice = availabilityDegradedNotice
+		}
+	}
+
+	return resp
 }
 
 // emitStage8Audit writes the Stage 8 audit record and, when a gateway
