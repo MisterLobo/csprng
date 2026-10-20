@@ -15,6 +15,10 @@ dependencies = [
     # (runtime cannot be older than gencode; major must match). TKT-106r.
     "protobuf>=6.31,<7",
     "pydantic>=2.10.0,<2.11.0",
+    # HS256 bearer verification for the ADR-018b G->P embedding hop (TKT-106z).
+    # P validates the forwarded Core assertion INDEPENDENTLY with the same
+    # secret G verifies with; MIT, tier GREEN (license-policy.md registry row).
+    "pyjwt>=2.15.1,<2.16.0",
     "python-dotenv>=1.0.1,<1.1.0",
     "vllm>=0.10.0",
 ]

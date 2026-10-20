@@ -3,7 +3,7 @@
 
 Bootstrap choice: raw `grpc.aio.Server`, NOT a framework wrapper.
 Reasoning: the TKT-058 grpcio-tools stubs already emit grpcio service
-definitions (`HealthServicer`, `SignalServicer`, `SemanticRetrievalServicer`
+definitions (`HealthServicer`, `SignalServicer`, `EmbeddingServiceServicer`
 with serialize/deserialize wired) that plug straight into
 `server.add_service()`. A framework would add a second handler stack
 without reusing those stubs.
@@ -18,7 +18,7 @@ from csprng.signal.v1 import signal_pb2_grpc  # type: ignore[import-not-found]
 from grpc import ServicerContext
 from grpc_health.v1 import health_pb2, health_pb2_grpc  # type: ignore[import-untyped]
 
-from .semantic_retrieval_proxy import SemanticRetrievalProxy
+from .embedding_servicer import EmbeddingServicer
 from .signal_proxy import SignalProxy
 
 logger = logging.getLogger(__name__)
@@ -46,10 +46,10 @@ class HealthServicer(health_pb2_grpc.HealthServicer):  # type: ignore[misc]
 
 async def create_grpc_server(
     signal_proxy: SignalProxy,
-    semantic_retrieval_proxy: SemanticRetrievalProxy,
+    embedding_servicer: EmbeddingServicer,
 ) -> grpc.aio.Server:
-    """Build (but do not bind) the gRPC server with health + Signal + SemanticRetrieval."""
-    server = grpc.aio.server()
+    """Build (but do not bind) the gRPC server with health + Signal + EmbeddingService."""
+    server = grpc.aio.server(interceptors=[embedding_servicer.auth_interceptor])
 
     # Register Health service
     health_pb2_grpc.add_HealthServicer_to_server(HealthServicer(), server)
@@ -57,19 +57,19 @@ async def create_grpc_server(
     # Register Signal service (proxy)
     signal_pb2_grpc.add_SignalServicer_to_server(signal_proxy, server)
 
-    # Register SemanticRetrieval service (proxy to Go/core)
-    search_pb2_grpc.add_SemanticRetrievalServicer_to_server(semantic_retrieval_proxy, server)
+    # Register EmbeddingService (the ADR-018b G->P embedding hop)
+    search_pb2_grpc.add_EmbeddingServiceServicer_to_server(embedding_servicer, server)
 
     return server
 
 
 async def start_grpc_server(
     signal_proxy: SignalProxy,
-    semantic_retrieval_proxy: SemanticRetrievalProxy,
+    embedding_servicer: EmbeddingServicer,
     port: int,
 ) -> grpc.aio.Server:
     """Bind server on port (0.0.0.0); rejects if the port cannot be bound."""
-    server = await create_grpc_server(signal_proxy, semantic_retrieval_proxy)
+    server = await create_grpc_server(signal_proxy, embedding_servicer)
     bind_addr = f"0.0.0.0:{port}"
     server.add_insecure_port(bind_addr)
     await server.start()

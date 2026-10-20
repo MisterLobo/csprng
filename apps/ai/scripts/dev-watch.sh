@@ -22,10 +22,6 @@
 #                               verification seam only — scratch-tree stub
 #                               harness is the primary technique, TKT-272)
 #   PORT / GRPC_PORT            HTTP / gRPC listen ports (defaults per config)
-#   CORE_GRPC_URL               core target — NOTE: this grpcio build rejects
-#                               "dns://localhost:..." ("no server name supplied
-#                               in dns URI", the TKT-106q finding); use the
-#                               bare target, e.g. CORE_GRPC_URL=localhost:50051
 #   DATABASE_URL, NATS_URL, ... — passed through untouched
 #
 # Watch domain: apps/ai/src/**/*.py (generated src/gen/** included on
