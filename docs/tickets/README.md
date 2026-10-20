@@ -438,3 +438,8 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-281](TKT-281-discovery-path-rate-limit.md) | Discovery-path rate limit — a rate-limit control on the `N→G→P→G→N` search path, charged in G against the `availability.Counter` port (the ADR-018b gap ticket, proposed as `TKT-106aa`) | feature | backend, security, architecture | draft | P3 |
 | [TKT-284](TKT-284-adr036-tenant-directory.md) | ADR-036 Opt-in public tenant directory (owning design-only ticket) | docs | architecture, security | in-progress | P3 |
 | [TKT-285](TKT-285-adr034-client-state-architecture.md) | ADR-034 client-state architecture (owning design-only ticket) | docs | architecture, frontend, security | in-progress | P3 |
+| [TKT-286](TKT-286-join-ticket-issuance.md) | Join-session unauthorized — join-ticket issuance plane (parent) | bugfix | backend, security, frontend | draft | P1 |
+| [TKT-286a](TKT-286a-core-session-ticket-mint.md) | Core `IssueSessionTicket` RPC + gateway join-ticket route (child of TKT-286) | feature | backend, security | draft | P1 |
+| [TKT-286b](TKT-286b-web-join-ticket-wiring.md) | Web auto-ticket obtain + reconnect re-auth (child of TKT-286) | feature | frontend, security | draft | P1 |
+| [TKT-286c](TKT-286c-signal-room-ticket-provisioning.md) | Signal room-ticket key provisioning + dev-mint jti uniqueness (child of TKT-286) | feature | backend, security | draft | P1 |
+| [TKT-286d](TKT-286d-dev-venue-signaling-exposure.md) | Dev venue signaling exposure + shared secret wiring + env docs (child of TKT-286) | feature | devops, backend | draft | P1 |
