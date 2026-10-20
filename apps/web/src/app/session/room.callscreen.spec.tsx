@@ -208,8 +208,28 @@ function makeWorld(overrides?: Partial<CallScreenDeps>): StubWorld {
 let seenLogs: unknown[][] = [];
 let logSpy: jest.SpyInstance | null = null;
 
+/**
+ * The `/mint` stub (TKT-207j): the page no longer takes a pasted ticket —
+ * it mints a fresh one per connection attempt, so the fetch is stubbed
+ * here instead of the paste fill.
+ */
+const originalFetch = globalThis.fetch;
+let fetchMock: jest.Mock;
+
 beforeEach(() => {
   seenLogs = [];
+  fetchMock = jest.fn(async (input: unknown) => {
+    const url = String(input);
+    if (!url.includes('/mint')) {
+      throw new Error(`stub: unexpected fetch ${url}`);
+    }
+    return {
+      status: 200,
+      ok: true,
+      json: async () => ({ ticket: STUB_TICKET }),
+    } as unknown as Response;
+  });
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
   const original = console.log;
   logSpy = jest
     .spyOn(console, 'log')
@@ -222,6 +242,7 @@ beforeEach(() => {
 afterEach(() => {
   logSpy?.mockRestore();
   logSpy = null;
+  globalThis.fetch = originalFetch;
 });
 
 /**
@@ -248,9 +269,7 @@ function remoteTile(): HTMLVideoElement & { srcObject: unknown } {
 }
 
 async function driveJoin(): Promise<void> {
-  fireEvent.change(screen.getByLabelText('Join ticket'), {
-    target: { value: STUB_TICKET },
-  });
+  // No paste step: the page mints its own ticket on the attempt.
   fireEvent.click(screen.getByRole('button', { name: 'Join' }));
   await waitFor(() => {
     expect(screen.getByText(`router_id: ${STUB_ROUTER_ID}`)).toBeTruthy();
@@ -268,13 +287,13 @@ describe('callscreen session room (TKT-207h Slice B)', () => {
     expect(screen.getByLabelText('Camera')).toBeTruthy();
     // Speaker row is omitted (not disabled) where setSinkId is absent.
     expect(screen.queryByLabelText('Speaker')).toBeNull();
-    expect(screen.getByLabelText('Join ticket')).toBeTruthy();
+    // Credentialless join (TKT-207j): no ticket input, no paste prompt.
+    expect(screen.queryByLabelText('Join ticket')).toBeNull();
+    expect(screen.queryByText(/Paste the invite ticket/)).toBeNull();
     expect(screen.getByLabelText('Display name')).toBeTruthy();
+    // The gate is the signaling URL alone.
     const join = screen.getByRole('button', { name: 'Join' });
-    expect(join.hasAttribute('disabled')).toBe(true);
-    expect(
-      screen.getByText('Paste the invite ticket to enable Join.'),
-    ).toBeTruthy();
+    expect(join.hasAttribute('disabled')).toBe(false);
     expect(screen.getByText('Back')).toBeTruthy();
   });
 
@@ -295,10 +314,16 @@ describe('callscreen session room (TKT-207h Slice B)', () => {
 
     expect(seenConnects).toHaveLength(1);
     expect(seenConnects[0]?.url).toBe(STUB_URL);
-    const auth = (
-      seenConnects[0]?.options as { auth?: { ticket?: unknown } } | undefined
-    )?.auth;
-    expect(auth?.ticket).toBe(STUB_TICKET);
+    // The socket opens with an auth CALLBACK (TKT-207j): it mints a fresh
+    // ticket on every connection attempt, so a consumed `jti` is never
+    // replayed.
+    const auth = (seenConnects[0]?.options as { auth?: unknown } | undefined)
+      ?.auth;
+    expect(typeof auth).toBe('function');
+    const minted = await new Promise<{ ticket?: string }>((resolve) => {
+      (auth as (cb: (data: { ticket?: string }) => void) => void)(resolve);
+    });
+    expect(minted.ticket).toBe(STUB_TICKET);
 
     expect(device.loaded).toBe(true);
     expect(device.seenCaps).toBe(EMPTY_CAPS);
@@ -340,7 +365,8 @@ describe('callscreen session room (TKT-207h Slice B)', () => {
     expect(screen.queryByLabelText('Alice Chen video')).toBeNull();
     expect(screen.getByText('Duration 00:00:00')).toBeTruthy();
     const rejoin = screen.getByRole('button', { name: 'Rejoin' });
-    expect(rejoin.hasAttribute('disabled')).toBe(true);
+    // A consumed ticket is not terminal (TKT-207j): Rejoin mints a fresh one.
+    expect(rejoin.hasAttribute('disabled')).toBe(false);
     expect(screen.getByText('Ask the host for a new link')).toBeTruthy();
 
     expect(seenLogs).toContainEqual(['CALLSCREEN_LEAVE_CLEARS_TILES']);

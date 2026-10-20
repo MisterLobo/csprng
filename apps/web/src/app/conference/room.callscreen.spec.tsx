@@ -189,8 +189,28 @@ function makeWorld(): StubWorld {
 let seenLogs: unknown[][] = [];
 let logSpy: jest.SpyInstance | null = null;
 
+/**
+ * The `/mint` stub (TKT-207j): the page no longer takes a pasted ticket —
+ * it mints a fresh one per connection attempt, so the fetch is stubbed
+ * here instead of the paste fill.
+ */
+const originalFetch = globalThis.fetch;
+let fetchMock: jest.Mock;
+
 beforeEach(() => {
   seenLogs = [];
+  fetchMock = jest.fn(async (input: unknown) => {
+    const url = String(input);
+    if (!url.includes('/mint')) {
+      throw new Error(`stub: unexpected fetch ${url}`);
+    }
+    return {
+      status: 200,
+      ok: true,
+      json: async () => ({ ticket: STUB_TICKET }),
+    } as unknown as Response;
+  });
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
   const original = console.log;
   logSpy = jest
     .spyOn(console, 'log')
@@ -203,6 +223,7 @@ beforeEach(() => {
 afterEach(() => {
   logSpy?.mockRestore();
   logSpy = null;
+  globalThis.fetch = originalFetch;
 });
 
 /**
@@ -228,15 +249,12 @@ function remoteTile(name: string): HTMLVideoElement & { srcObject: unknown } {
   };
 }
 
-/** Fill the lobby inputs and click Join, waiting for the join to land. */
+/** Click Join (no paste step — TKT-207j) and wait for the join to land. */
 async function driveJoin(): Promise<void> {
   expect(screen.getByRole('button', { name: 'Join' })).toHaveProperty(
     'disabled',
-    true,
+    false,
   );
-  fireEvent.change(screen.getByLabelText('Join ticket'), {
-    target: { value: STUB_TICKET },
-  });
   fireEvent.click(screen.getByRole('button', { name: 'Join' }));
   await waitFor(() => {
     expect(screen.getByText('You are in the conference')).toBeTruthy();
@@ -253,11 +271,12 @@ describe('conference call screen (TKT-207h Slice C)', () => {
     expect(screen.getByLabelText('Microphone')).toBeTruthy();
     expect(screen.getByLabelText('Camera')).toBeTruthy();
     expect(screen.getByText(/Mic level:/)).toBeTruthy();
-    expect(screen.getByLabelText('Join ticket')).toBeTruthy();
-    // Join stays disabled until signaling URL + ticket both resolve.
+    // Credentialless join (TKT-207j): no ticket input, no paste prompt.
+    expect(screen.queryByLabelText('Join ticket')).toBeNull();
+    // The Join gate is the signaling URL alone.
     expect(screen.getByRole('button', { name: 'Join' })).toHaveProperty(
       'disabled',
-      true,
+      false,
     );
     expect(screen.getByText('Back')).toBeTruthy();
   });
@@ -290,13 +309,17 @@ describe('conference call screen (TKT-207h Slice C)', () => {
       screen.getByText('Chat history is unavailable in this build.'),
     ).toBeTruthy();
 
-    // Signaling socket opened with the pasted URL and the ticket in auth.
+    // Signaling socket opened with the signaling URL and an auth CALLBACK
+    // (TKT-207j): it mints a fresh ticket on every connection attempt.
     expect(seenConnects).toHaveLength(1);
     expect(seenConnects[0]?.url).toBe(STUB_URL);
-    const auth = (
-      seenConnects[0]?.options as { auth?: { ticket?: unknown } } | undefined
-    )?.auth;
-    expect(auth?.ticket).toBe(STUB_TICKET);
+    const auth = (seenConnects[0]?.options as { auth?: unknown } | undefined)
+      ?.auth;
+    expect(typeof auth).toBe('function');
+    const minted = await new Promise<{ ticket?: string }>((resolve) => {
+      (auth as (cb: (data: { ticket?: string }) => void) => void)(resolve);
+    });
+    expect(minted.ticket).toBe(STUB_TICKET);
 
     // Device loaded against the server-supplied router capabilities.
     expect(device.loaded).toBe(true);
@@ -332,9 +355,10 @@ describe('conference call screen (TKT-207h Slice C)', () => {
     expect(screen.queryByLabelText('Sarah Chen video')).toBeNull();
     expect(sockets[0]?.closeCalls).toBe(1);
 
-    // Consumed-ticket Rejoin discipline: disabled with the host-link note.
+    // Rejoin discipline: a consumed ticket is not terminal (TKT-207j) —
+    // the next attempt mints a fresh one.
     const rejoin = screen.getByRole('button', { name: 'Rejoin' });
-    expect(rejoin).toHaveProperty('disabled', true);
+    expect(rejoin).toHaveProperty('disabled', false);
     expect(screen.getByText('Ask the host for a new link')).toBeTruthy();
     expect(screen.getByText('Back to list')).toBeTruthy();
 

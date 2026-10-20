@@ -14,10 +14,11 @@
  * hero + strip + bottom-sheet chat + compact controls at <=430px).
  *
  * Media is driven ONLY on the TKT-207e `lib/rtc` stack with the same
- * discipline as `app/loop-debug`: pasted signaling URL + join ticket (the
- * ticket travels in the socket `auth`, never in the URL) → `RtcDevice` load
- * → `RtcTransport` send/recv lifecycle → one `EphemeralSession` (fresh
- * random32 key, zeroized on leave/dispose) → tiles + status. Leave closes
+ * discipline as `app/loop-debug`: the signaling URL plus a per-attempt
+ * minted credential (the ticket travels in the socket `auth`, never in the
+ * URL) → `RtcDevice` load → `RtcTransport` send/recv lifecycle → one
+ * `EphemeralSession` (fresh random32 key, zeroized on leave/dispose) →
+ * tiles + status. Leave closes
  * both transports, disposes the session (key zeroized) and clears every
  * tile stream. No production L1 key module, no environment lookup.
  *
@@ -57,6 +58,7 @@ import {
 import { bytesEqual, isZeroed } from '@/lib/rtc/types';
 import { loadCryptoBackend, type CryptoBackend } from '@/lib/crk/wasm-crypto';
 import { SIGNAL_URL } from '@/lib/rtc/config';
+import { createJoinTicketAuth, isValidJoinRoom } from '@/lib/rtc/join-ticket';
 import CallBanner from '@/components/call/CallBanner';
 import VideoTile from '@/components/call/VideoTile';
 import ChatPanel, { type ChatTab } from '@/components/call/ChatPanel';
@@ -392,9 +394,16 @@ export default function ConferenceRoomPage({
   const [netState, setNetState] = useState<NetState>('live');
   const [announce, setAnnounce] = useState('');
 
-  const [ticket, setTicket] = useState('');
-  const displayName =
-    ticket.trim().length === 0 ? 'Guest' : `Guest-${ticket.trim().slice(-4)}`;
+  // Display name: random per MOUNT (TKT-207j) — never derived from a
+  // ticket, and stable across re-renders, the join attempt and Rejoin.
+  const [displayName] = useState(() => {
+    const bytes = new Uint8Array(2);
+    globalThis.crypto.getRandomValues(bytes);
+    const hex = Array.from(bytes)
+      .map((byte) => byte.toString(16).padStart(2, '0'))
+      .join('');
+    return `Guest-${hex.toUpperCase()}`;
+  });
 
   const [permission, setPermission] = useState<
     'unknown' | 'granted' | 'denied' | 'unavailable'
@@ -653,10 +662,9 @@ export default function ConferenceRoomPage({
 
   const handleCallEnded = useCallback(() => {
     if (!joinedRef.current) return;
-    // Remote end: the ticket was not consumed by us, so Rejoin stays
-    // available — but it still needs a fresh ticket (I5).
+    // Remote end: the local session ends with it. Rejoin stays available
+    // (I5) — a fresh ticket is minted on the next connection attempt.
     teardownSilently();
-    setTicket('');
     setTicketConsumed(false);
     setPhase('ended');
   }, [teardownSilently]);
@@ -669,8 +677,14 @@ export default function ConferenceRoomPage({
   const handleJoin = useCallback(async () => {
     if (phaseRef.current === 'joining' || joinedRef.current) return;
     const url = SIGNAL_URL.trim();
-    const joinTicket = ticket.trim();
-    if (url.length === 0 || joinTicket.length === 0) return;
+    if (url.length === 0) return;
+    // Local room-id refusal (TKT-207j): no fetch, no connect. The server
+    // would silently bind `dev-room` for an out-of-charset room id, so
+    // the client refuses here instead of joining the wrong room.
+    if (!isValidJoinRoom(roomId)) {
+      failJoin('ticket-invalid', 'Invalid room id');
+      return;
+    }
     setErrorDetail('');
     setPhase('joining');
     joinTimerRef.current = setTimeout(() => {
@@ -684,7 +698,7 @@ export default function ConferenceRoomPage({
     try {
       const connector = d.signalingConnector ?? createRealSocket;
       const socket = connectSignaling(url, (u) =>
-        connector(u, { auth: { ticket: joinTicket } }),
+        connector(u, { auth: createJoinTicketAuth(roomId, SIGNAL_URL) }),
       );
       socketRef.current = socket;
       socket.on('connect_error', (e) => {
@@ -806,7 +820,7 @@ export default function ConferenceRoomPage({
       }
     }
   }, [
-    ticket,
+    roomId,
     cameraOff,
     d,
     teardownSilently,
@@ -917,9 +931,8 @@ export default function ConferenceRoomPage({
   }, []);
 
   const handleRejoin = useCallback(() => {
-    // Fresh ticket required: the consumed value is cleared so a stale
-    // single-use ticket can never be retried opaquely (I5).
-    setTicket('');
+    // Rejoin returns to the lobby: the next connection attempt mints a
+    // FRESH ticket, so a consumed one is never replayed (I5, TKT-207j).
     skipMediaRef.current = false;
     setShowEndConfirm(false);
     setPhase('lobby');
@@ -1027,7 +1040,7 @@ export default function ConferenceRoomPage({
     setOverlayReactions((prev) => [...prev.slice(-5), emoji]);
   }, []);
 
-  const canJoin = SIGNAL_URL !== '' && ticket.trim() !== '';
+  const canJoin = SIGNAL_URL !== '';
   const shareDisabled = netState === 'reconnecting';
 
   const chatMessages = [...SEED_MESSAGES, ...chatDrafts].map((m) => ({
@@ -1084,24 +1097,6 @@ export default function ConferenceRoomPage({
           </div>
         ) : null}
         <div className={styles.field}>
-          <label htmlFor="conf-ticket">Join ticket</label>
-          <input
-            id="conf-ticket"
-            aria-label="Join ticket"
-            type="text"
-            autoComplete="off"
-            spellCheck={false}
-            value={ticket}
-            onChange={(e) => setTicket(e.target.value)}
-            placeholder="Paste the Core-issued join ticket"
-          />
-          {ticket.trim() === '' ? (
-            <p className={styles.fieldHint}>
-              Paste the Core-issued join ticket to enable Join.
-            </p>
-          ) : null}
-        </div>
-        <div className={styles.field}>
           <label htmlFor="conf-name">Display name</label>
           <input
             id="conf-name"
@@ -1113,8 +1108,7 @@ export default function ConferenceRoomPage({
         </div>
         {!canJoin ? (
           <p className={styles.fieldHint}>
-            Signaling URL (NEXT_PUBLIC_SIGNAL_URL) and join ticket are both
-            required.
+            Signaling URL (NEXT_PUBLIC_SIGNAL_URL) is required to join.
           </p>
         ) : null}
         <div className={styles.lobbyActions}>
@@ -1234,7 +1228,6 @@ export default function ConferenceRoomPage({
         <button
           type="button"
           className={styles.primaryBtn}
-          disabled={ticketConsumed}
           aria-describedby={ticketConsumed ? 'rejoin-note' : undefined}
           onClick={handleRejoin}
         >

@@ -64,6 +64,7 @@ import {
 import { bytesEqual, isZeroed } from '@/lib/rtc/types';
 import { loadCryptoBackend, type CryptoBackend } from '@/lib/crk/wasm-crypto';
 import { SIGNAL_URL } from '@/lib/rtc/config';
+import { createJoinTicketAuth, isValidJoinRoom } from '@/lib/rtc/join-ticket';
 import CallTopBar from '@/components/call/CallTopBar';
 import VideoTile from '@/components/call/VideoTile';
 import ControlsBar from '@/components/call/ControlsBar';
@@ -454,7 +455,6 @@ export function CallScreen({
   const [phase, setPhase] = useState<Phase>('lobby');
   const [errorKind, setErrorKind] = useState<ErrorKind>('join-failed');
   const [errorDetail, setErrorDetail] = useState('');
-  const [ticket, setTicket] = useState('');
   const [muted, setMuted] = useState(false);
   const [cameraOff, setCameraOff] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -654,8 +654,16 @@ export function CallScreen({
     if (phaseRef.current === 'joining' || phaseRef.current === 'in-call')
       return;
     const url = SIGNAL_URL.trim();
-    const joinTicket = ticket.trim();
-    if (url.length === 0 || joinTicket.length === 0) return;
+    if (url.length === 0) return;
+    // Local room-id refusal (TKT-207j): no fetch, no connect. The server
+    // would silently bind `dev-room` for an out-of-charset room id, so
+    // the client refuses here instead of joining the wrong room.
+    if (!isValidJoinRoom(roomId)) {
+      setErrorKind('join-failed');
+      setErrorDetail('Invalid room id');
+      setPhaseBoth('error');
+      return;
+    }
     cancelJoinRef.current = false;
     setErrorDetail('');
     setPhaseBoth('joining');
@@ -663,7 +671,7 @@ export function CallScreen({
     try {
       const connector = d.signalingConnector ?? createRealSocket;
       const socket = connectSignaling(url, (u) =>
-        connector(u, { auth: { ticket: joinTicket } }),
+        connector(u, { auth: createJoinTicketAuth(roomId, SIGNAL_URL) }),
       );
       socketRef.current = socket;
       socket.on('connect_error', (e) => {
@@ -798,15 +806,7 @@ export function CallScreen({
       }
       setPhaseBoth('error');
     }
-  }, [
-    ticket,
-    roomId,
-    d,
-    setPhaseBoth,
-    teardownSilently,
-    clearTimers,
-    pushToast,
-  ]);
+  }, [roomId, d, setPhaseBoth, teardownSilently, clearTimers, pushToast]);
 
   const handleCancelJoin = useCallback(() => {
     cancelJoinRef.current = true;
@@ -920,7 +920,7 @@ export function CallScreen({
     return () => document.removeEventListener('keydown', onKey);
   }, []);
 
-  const joinReady = SIGNAL_URL !== '' && ticket.trim() !== '';
+  const joinReady = SIGNAL_URL !== '';
   const durationLabel = formatDuration(durationSecs);
 
   /* ------------------------------- lobby ------------------------------ */
@@ -991,25 +991,6 @@ export function CallScreen({
                 </p>
               </div>
             ) : null}
-            <div>
-              <label htmlFor="callscreen-ticket">Join ticket</label>
-              <input
-                id="callscreen-ticket"
-                aria-label="Join ticket"
-                type="text"
-                autoComplete="off"
-                spellCheck={false}
-                value={ticket}
-                onChange={(e) => setTicket(e.target.value)}
-                placeholder="Paste the Core-issued join ticket"
-                style={{ width: '100%', padding: '10px 12px', borderRadius: 8 }}
-              />
-              {ticket.trim() === '' ? (
-                <p style={{ fontSize: 12, color: '#f59e0b' }}>
-                  Paste the invite ticket to enable Join.
-                </p>
-              ) : null}
-            </div>
             <div>
               <label htmlFor="callscreen-name">Display name</label>
               <input
@@ -1160,15 +1141,15 @@ export function CallScreen({
           >
             <button
               type="button"
-              disabled={ticketConsumed}
               title={ticketConsumed ? COPY_CONSUMED_TICKET : undefined}
+              onClick={() => void handleJoin()}
               style={{
                 padding: '10px 24px',
-                background: ticketConsumed ? '#344054' : '#3b82f6',
+                background: '#3b82f6',
                 color: 'white',
                 border: 'none',
                 borderRadius: 8,
-                cursor: ticketConsumed ? 'not-allowed' : 'pointer',
+                cursor: 'pointer',
               }}
             >
               Rejoin
