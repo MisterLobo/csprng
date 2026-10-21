@@ -1,6 +1,6 @@
 <!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
 
-# Ticket: TKT-103f — Requirement-driven provider intake form (the vertical claim and the typed evidence fields)
+# Ticket: TKT-103f — Requirement-driven provider intake form (the typed evidence fields; any vertical field is conditional on the subject ruling)
 
 - **Type:** feature
 - **Priority:** P8
@@ -12,11 +12,12 @@
 - **Linked sessions:** `docs/sessions/2026-10-22.md`
 - **Parent:** [TKT-103 Vertical-keyed entry policy + provider approval workflow](TKT-103-vertical-policy-approval.md) (`open`) — this is `TKT-103f`, a lettered child of that parent.
 - **Depends on:** [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md) (the intake contract this form consumes — named handoff, below).
+- **Blocked on (ruling):** the **vertical-subject ruling** recorded in [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md)'s Risks — whose vertical selects the requirement set (the tenant's declared industry, the applicant's declared practice, or a relationship between them). Whether this form carries an applicant-declared field at all, and what that field may influence, is decided by that ruling and by nothing else. The requirement-driven rendering, the keyed submit body and the refusal display below are invariant under it.
 - **Blocks:** none.
 
 ## Goal
 
-Make the solo provider intake page render what the POLICY asks for instead of what a developer hardcoded: the applicant declares their vertical in free text, the server answers with the effective requirement list, and the form shows exactly those fields — none at all for an unregulated vertical, the typed licence fields for a regulated one — and submits the evidence keyed by the requirement key, so the same page serves both verticals without a branch in the UI.
+Make the solo provider intake page render what the POLICY asks for instead of what a developer hardcoded: the server answers with the effective requirement list, and the form shows exactly those fields — none at all for an unregulated vertical, the typed fields for a regulated one — and submits the evidence keyed by the requirement key, so the same page serves every vertical without a branch in the UI. Whether the page ALSO carries an applicant-declared vertical field is decided by the vertical-subject ruling recorded in [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md)'s Risks; the requirement-driven rendering, the keyed submit body and the refusal display below hold either way.
 
 ## Background / context
 
@@ -29,10 +30,10 @@ Make the solo provider intake page render what the POLICY asks for instead of wh
 ## Scope
 
 - In scope:
-  - The **vertical claim input** on the solo intake page: a free-text industry field, submitted as `industry`.
+  - The **applicant-declared practice input** on the solo intake page — CONDITIONAL on the vertical-subject ruling: if the ruling keeps one, it is a free-text field; if the ruling makes the tenant the subject, this form carries no vertical field at all. Its name, semantics and authority class are fixed by the ruling, not by this ticket.
   - The **requirement-list rendering**: one labelled input per effective requirement, keyed by the requirement key, with the requirement's own label, and an expiry field where the requirement says it expires.
   - The **zero-requirement case**: an unregulated vertical renders NO evidence inputs and shows self-attestation copy instead.
-  - The **submit body**: `{ industry: string, evidence: Record<string, string> }`, with `evidence` keyed by requirement key — the shape [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md) fixes.
+  - The **submit body**: `{ evidence: Record<string, string> }` — keyed by requirement key — plus whatever applicant-declared field the ruling keeps. The shape is fixed by [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md) §2.
   - The **client function** that carries that body, replacing `submitEvidence`'s fixed three-field shape.
   - The **validation display** for the server's refusal: the missing/surplus key list is rendered in the page's error region.
 - Out of scope / non-goals:
@@ -48,7 +49,7 @@ Make the solo provider intake page render what the POLICY asks for instead of wh
 
 | Interface | This ticket's half | The owning ticket's half |
 | --------- | ------------------ | -------------------------- |
-| The intake request/response contract (`{industry, evidence}` ⇄ `{vertical, requirements, missing}`) | consumes it as fixed by TKT-103d | [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md) owns the contract; this ticket must not re-derive it |
+| The intake request/response contract (`{evidence}` ⇄ `{vertical, requirements, missing}`, plus whatever field the subject ruling keeps) | consumes it as fixed by TKT-103d | [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md) owns the contract; this ticket must not re-derive it |
 | `policy.EvidenceRequirement` (`key`, `label`, `expires`) | renders the key/label/expires it is given | TKT-103a owns the vocabulary; the page never hardcodes a field name |
 | The intake HTTP route | keeps the URL in ONE place in the client module | the uncut provider-journey transport ticket owns the route and the URL |
 | `apps/web/src/lib/provider-journey/api.ts` | changes the request shape and the client function | TKT-050a owns the existing client's other calls (invite accept, profile, availability) — this ticket touches only the intake call |
@@ -57,11 +58,15 @@ Make the solo provider intake page render what the POLICY asks for instead of wh
 
 The details this ticket COMMITS TO.
 
-### 1. The vertical claim input
+### 1. The applicant-declared practice input — CONDITIONAL on the vertical-subject ruling
 
-- A single free-text input named **`industry`**, labelled in plain language ("Your industry" / the glossary's term — the copy is the doc lane's, per [TKT-103c](TKT-103c-t2-join-policy-review.md)'s plain-language rule).
-- **Free text, NOT a select.** The vertical vocabulary is greenfield (`general`, `healthcare`, `legal` — `policy/vertical.go:14-22`) and the server maps free text with a fail-closed fallback for anything unrecognised (`policy.ParseVertical`, `vertical.go:88-98`). A select would leak the vocabulary into the UI, freeze it at three values, and make the fail-closed path unreachable — an applicant whose industry is not on the list would be unable to apply at all.
-- The value is a **claim**: the page does not tell the applicant which verticals are regulated or what proof each one needs. The form renders the requirement list the server returns for the resolved vertical; the applicant is never shown a "you are regulated" verdict by the UI.
+This section is **not a pin**; it is the shape the field takes *if* the ruling keeps one. The ruling decides whether this form carries a vertical field at all:
+- **the tenant's declared industry** (the architecture's own model — the precedence engine's only actor is the tenant admin, `policy.Engine.SetOverride`, actor `"b2:<tenant-id>"`, `precedence.go:82-95`; the approver is the tenant's B2 admin of the scope the provider joins, `TKT-103:21`; the predicate is per-tenancy, `policy/predicate.go:15-19`; the provider row is tenant-schema-scoped, `tenant_template.providers`) → **the form carries no vertical field**; the requirement list is simply what the tenant's policy demands;
+- **the applicant's declared practice** → the form carries one free-text field, and it may influence the requirement set only as far as the ruling permits (narrowing only, under the "relationship" option);
+- **a relationship** (marketplace governs; practice narrows) → the form carries the field and the narrowing rule is the server's, not the page's.
+
+**If the ruling keeps a field, it is free text, NOT a select.** The vertical vocabulary is greenfield (`general`, `healthcare`, `legal` — `policy/vertical.go:14-22`) and the server maps free text with a fail-closed fallback for anything unrecognised (`policy.ParseVertical`, `vertical.go:88-98`). A select would leak the vocabulary into the UI, freeze it at three values, and make the fail-closed path unreachable — an applicant whose industry is not on the list would be unable to apply at all.
+Whatever the field is, it is a **claim**: the page does not tell the applicant which verticals are regulated or what proof each one needs, and it never shows them a "you are regulated" verdict.
 
 ### 2. The requirement-list rendering
 
@@ -71,14 +76,14 @@ The details this ticket COMMITS TO.
   - when `expires` is true the input is a **date input** (`type="date"`); otherwise a text input;
   - each input has an associated `<label htmlFor>` (the accessible name is the requirement label) and the inputs are rendered inside a labelled `<fieldset>`/legend so the group is announced.
 - **Zero requirements → zero evidence inputs.** The page renders the self-attestation copy instead ("no documents are required for your industry") and submits `evidence: {}`.
-- The requirement list is fetched **after** the industry claim is known: the page sends the claim, receives the effective requirement list, and renders it. The page does not pre-render a generic set of fields and does not filter a static list locally.
+- The requirement list is fetched from the server and rendered as returned: the page does not pre-render a generic set of fields and does not filter a static list locally. (Under the applicant-claim ruling the list is fetched AFTER the claim is known; under the tenant-subject ruling it is fetched on load.)
 - If the server answers with a refusal (missing keys, surplus keys), the page renders the returned key list in its existing error region (`role="alert"`), naming each key.
 
 ### 3. The submit body and the client function
 
-- The submit body is exactly:
+- The submit body is exactly `evidence`, keyed by requirement key, plus whatever field the ruling keeps:
   ```json
-  { "industry": "<the free-text claim>", "evidence": { "<requirement key>": "<value>", ... } }
+  { "evidence": { "<requirement key>": "<value>", ... } }
   ```
   `evidence` contains ONLY the keys the server's requirement list demanded. No key is added, renamed or dropped client-side.
 - The client module (`apps/web/src/lib/provider-journey/api.ts`) exposes ONE intake function with this shape, replacing the fixed-three-field `submitEvidence`:
@@ -90,11 +95,11 @@ The details this ticket COMMITS TO.
     missing: string[];
   }
   export interface IntakeRequest {
-    industry: string;
     evidence: Record<string, string>;
+    // plus the applicant-declared field, if the subject ruling keeps one
   }
   ```
-  and two functions: one that returns the effective requirement list for a claim, one that submits the bundle. Both call the same endpoint path, which stays defined **once** in the module so the transport ticket's URL swap is a one-line change.
+  and two functions: one that returns the effective requirement list, one that submits the bundle. Both call the same endpoint path, which stays defined **once** in the module so the transport ticket's URL swap is a one-line change.
 - **The route is not pinned by this ticket.** The URL currently used (`/api/v1/providers/join/evidence`) is served by nothing; the transport ticket will pin the real one. This ticket keeps the existing URL in the module so nothing else has to change when it does, and the Risks name the dependency.
 
 ## Prerequisites
@@ -104,8 +109,8 @@ The details this ticket COMMITS TO.
 
 ## Plan
 
-1. **frontend-dev:** add the `industry` claim input and the requirement-list rendering to `apps/web/src/app/provider/join/page.tsx`, driven by the server's response (Implementation details §1 and §2), including the zero-requirement case.
-2. **frontend-dev:** change the client module's intake function to the contract shape in §3 (request `{industry, evidence}`, response `{vertical, requirements, missing}`), keeping the URL defined once in that module.
+1. **frontend-dev:** add the requirement-list rendering to `apps/web/src/app/provider/join/page.tsx`, driven by the server's response (Implementation details §2), including the zero-requirement case — and, IF the vertical-subject ruling keeps one, the applicant-declared field (Implementation details §1).
+2. **frontend-dev:** change the client module's intake function to the contract shape in §3 (request `{evidence}` plus whatever field the ruling keeps; response `{vertical, requirements, missing}`), keeping the URL defined once in that module.
 3. **frontend-dev:** add the page specs (AC1, AC2, AC3) and the client-shape spec; no mock data outside `*.spec.*` files.
 4. **frontend-qa / frontend-testing:** run the scoped gates below; record the implementation-detail grade and the results in `## Audit`.
 5. **devops-qa:** the doc-integrity gate — the FINAL gate, read-only.
@@ -120,13 +125,14 @@ The details this ticket COMMITS TO.
 | 2026-10-22 | The evidence fields are rendered FROM the server's requirement list, never from a static list in the page | The requirement set is the policy's output (TKT-103a), and a tenant may relax it (`policy.Engine.SetOverride`, `precedence.go:82-95`). A page with its own field list would show a regulated form to an unregulated applicant and would not follow a tenant's override — exactly the "vertical difference as data the engine reads" the ruling requires. Rendering from the list makes the page a pure function of the policy's answer. | Keep the three hardcoded fields and add a conditional (rejected: that is a branch the UI takes on the vertical — precisely what TKT-103:54 forbids, and it duplicates the policy table in the UI); render all fields and let the server ignore the extras (rejected: the server REFUSES surplus keys, so the form would break; and it hides the vertical mismatch) |
 | 2026-10-22 | The route/URL is NOT pinned by this ticket; the client module keeps it defined once | Measured 2026-10-22: no gateway controller and no core route serves the intake endpoint, and the provider-journey transport is an uncut, wider slice. Pinning a URL here would freeze a route that the transport ticket owns and would have to be unpinned when it lands. Keeping the URL in ONE place in the client module means the transport swap is a one-line change, and the form's contract (the request and response shape) — the part that actually matters — is pinned and testable. | Pin the URL here (rejected: it is the transport ticket's decision, and freezing it creates a second, competing contract); route the page through a Next.js API proxy here (rejected: that IS the transport ticket's work, and doing a slice of it here would split the transport ownership across two tickets) |
 | 2026-10-22 | The ACs are jest-level against a mocked client, and the ticket says so on its face | The endpoint does not exist (measured 2026-10-22), so no frontend bar can prove the round trip. TKT-050a's green frontend bars proved exactly this much — the page renders and calls the client. Rather than pretend otherwise, the bars assert the CONTRACT (request shape, keyed evidence, requirement-driven rendering) and the Risks name the transport dependency explicitly, so a reader of the green bars cannot mistake them for a working end-to-end intake. | Write the ACs as "the endpoint exists" (rejected: unfalsifiable by this ticket — it would be satisfiable only by opening another ticket, which the AC standard forbids); skip the frontend slice until the transport lands (rejected: the contract shape is worth fixing now, and the transport may take longer than the policy work) |
+| 2026-10-22 | **SUPERSEDES the 2026-10-22 rows "The vertical claim is a FREE-TEXT input, not a select" and "The evidence fields are rendered FROM the server's requirement list, never from a static list in the page": the applicant-declared vertical field is now CONDITIONAL on the vertical-subject ruling, and the free-text-not-a-select rule survives only if a field survives.** The requirement-driven rendering, the keyed submit body and the refusal display are unchanged. | The claim field was pinned because [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md) pinned the applicant-claim model — and that model does not survive the corpus's own architecture: the precedence engine's only actor is the tenant admin (`policy.Engine.SetOverride`, actor `"b2:<tenant-id>"`, `precedence.go:82-95`), the approver is the tenant's B2 admin of the scope the provider joins (`TKT-103:21`), the read-path predicate is per-tenancy (`policy/predicate.go:15-19`), the provider row is tenant-schema-scoped (`tenant_template.providers`), and the tenant already declares an industry at onboarding (`tenants.industry`). A form that asks the applicant to name their own vertical is a form that lets the applicant pick their own proof bar — the self-assertion this family rejects everywhere else. And the sharp edge the claim model hid: a solo independent's tenancy IS their own `ind_` scope, so "the tenant sets the policy" degenerates into self-approval, which is why the ruling must settle the subject rather than the form guessing it. | Keep the vertical field pinned (rejected: it is the surface of a question the corpus does not answer, and a pinned field would be implemented before the answer lands); remove the field outright (rejected: equally a decision — under the applicant-subject ruling the field is needed and the narrowing rule matters); freeze a select (rejected: freezes the greenfield vocabulary and makes the fail-closed path unreachable) |
 
 ## Acceptance criteria
 
-- [ ] **AC1 — the claim input exists and is submitted.** Pass bar: `cd apps/web && npx jest --config jest.config.cts "provider/join" --reporter=line` → exit 0; *(new)* spec asserts the page renders a text input named `industry` and that the submit body carries the typed value under `industry`.
+- [ ] **AC1 — the applicant-declared field, IF the subject ruling keeps one, exists and is submitted.** Pass bar: `cd apps/web && npx jest --config jest.config.cts "provider/join" --reporter=line` → exit 0. **This AC's shape is fixed by the ruling**: under the tenant-subject ruling there is NO vertical field and this AC is replaced by an AC asserting the form carries no vertical input at all; under the applicant-subject ruling the spec asserts a free-text input whose name, label and authority class are the ones the ruling fixes. The bar is written by the re-review pass that follows the ruling — **not before it**, because an AC that names a field the ruling may delete is not falsifiable.
 - [ ] **AC2 — the evidence fields are rendered from the server's requirement list.** Pass bar: same jest command → exit 0; *(new)* spec asserting the requirement list `[{key: "license_number", label: "Professional license number", expires: true}]` renders exactly one input named `license_number` with the accessible name "Professional license number"; *(new)* spec asserting a requirement with `expires: true` renders `type="date"`.
 - [ ] **AC3 — the zero-requirement case renders no evidence input.** Pass bar: same jest command → exit 0; *(new)* spec asserting an empty `requirements` array renders **no** input whose name is in the evidence set and submits `evidence: {}`.
-- [ ] **AC4 — the submit body is keyed by requirement key.** Pass bar: same jest command → exit 0; *(new)* spec asserting the captured request body is `{ industry: "<claim>", evidence: { "<requirement key>": "<value>" } }` — the key is the requirement's key, and no key outside the requirement list is present.
+- [ ] **AC4 — the submit body is keyed by requirement key.** Pass bar: same jest command → exit 0; *(new)* spec asserting the captured request body's `evidence` is `{ "<requirement key>": "<value>" }` — the key is the requirement's key, and no key outside the requirement list is present. (Any additional field the ruling keeps is asserted by AC1, not here.)
 - [ ] **AC5 — the server's refusal is rendered.** Pass bar: same jest command → exit 0; *(new)* spec asserting a response carrying `missing: ["license_expiry"]` renders that key inside the page's `role="alert"` error region.
 - [ ] **AC6 — no mock data outside spec files, and no hardcoded evidence field names.** Pass bar: `grep -rniE "mock|fixture|stub|placeholder" --include="*.tsx" --include="*.ts" --exclude="*.spec.tsx" --exclude="*.spec.ts" apps/web/src/app/provider/join` → exit 1, zero matches. Pass bar: `grep -rniE "license_number|certification_body|license_expiry" apps/web/src/app/provider/join/page.tsx` → exit 1, zero matches (the field names live in the policy package, not in the page).
 - [ ] **AC7 — the scoped frontend gate.** Pass bar: `cd apps/web && npx jest --config jest.config.cts "provider/join" --reporter=line` → exit 0 with every test PASS; the existing `provider/profile` and `provider/availability` suites are unaffected (`npx jest --config jest.config.cts "provider" --reporter=line` → exit 0).
@@ -164,6 +170,7 @@ node scripts/gate-doc-integrity.mjs
 
 ## Risks / open questions
 
+- **This ticket is blocked on the vertical-subject ruling** (see the header's `Blocked on` line, and [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md)'s Risks). If the ruling makes the TENANT the subject of the vertical — which is the architecture's own model (the precedence engine's only actor is the tenant admin; the approver is the tenant's B2 admin; the predicate is per-tenancy; the provider row is tenant-schema-scoped) — then this form carries **no vertical field at all** and AC1 is rewritten to assert its absence. If the ruling keeps an applicant-declared field, AC1 is rewritten to assert the field the ruling fixes. The requirement-driven rendering (AC2), the zero-requirement case (AC3), the keyed submit body (AC4), the refusal display (AC5), the no-mock-data and no-hardcoded-field bars (AC6) and the scoped gates (AC7, AC8) are invariant under the ruling and stand as written.
 - **The endpoint does not exist, so these bars prove the CONTRACT, not the round trip.** Measured 2026-10-22: no gateway controller and no core route serves the intake endpoint, and the provider-journey transport slice is **uncut and unowned**. Until it lands, a green TKT-103f does NOT mean a provider can join. The Supervisor should cut the transport slice (gateway provider-journey controller + core handlers for invite-accept/decline, profile, availability writes and the intake route + the `x-enroll-audience` plumb-through), and name the owner here when it is cut.
 - **The "regulated vs unregulated" verdict is deliberately invisible to the applicant.** The page renders the requirement list the server returns and does not label the vertical as regulated. If product wants the applicant to SEE why they were asked for a licence (or to see that they were not), that is a copy decision and belongs to the doc lane ([TKT-103c](TKT-103c-t2-join-policy-review.md)'s plain-language rule). This ticket ships the neutral behaviour.
 - **Copy ownership.** The field labels come from the server (the policy package's `Label`), so this ticket writes no copy for them. The surrounding explanatory copy on the page is this ticket's, and must stay plain-language.
