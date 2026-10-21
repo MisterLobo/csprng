@@ -132,9 +132,9 @@ PASS [AC3] — the message still BEGINS with `GATE-ONBOARDING-FROZEN PASS`; it i
 
 === AC4 — the expiry decision is recorded ===
 $ grep -c "expiry\|retire\|TKT-277" docs/tickets/TKT-278-frozen-gate-matcher.md
-32
+33
 exit:0
-PASS [AC4] — the expiry decision is recorded: the gate was REPAIRED and the freeze was EXTENDED, not retired.
+PASS [AC4] — the expiry decision is recorded: the gate was REPAIRED and the freeze was EXTENDED, not retired. (The count is the file's own, as it stands at close — the bar only has to be ≥ 1, and the rows above and below it only add to it.)
 
 === the throwaway worktree, cleaned up ===
 $ git worktree remove --force <scratch>/tkt278-verify && git worktree prune
@@ -208,3 +208,4 @@ VERDICT: PASS
 - **Close-out (2026-10-22), this slice — `docs/sessions/2026-10-22.md`:** this slice's session section (the close-out's decisions, the four observed bars, the worktree path and its cleanup, the gates and the commit SHAs).
 - **The DELIVERY, landed by TKT-277h and cited here for traceability (this slice touched none of these files):** `scripts/gate-onboarding-frozen.mjs` — the matcher repair: path-anchored prefix matching over four frozen prefixes, the named `apps/admin/` exemption, the `Onboarding-Unfreeze:` waiver with its corroboration rule, the `--message` / `--advisory` / `--selftest` modes, and the fail-open posture — `7d93396514272130bc3895616f601e09318b46b9`; `.husky/pre-commit` and `.husky/commit-msg` — the hook wiring (advisory in pre-commit, fail-closed in commit-msg) — `d7ad4cd8f8b676ab4dcd83b316efb6cc8cb49475`; `docs/tickets/TKT-277h-tenant-onboarding-freeze-enforcement.md` — TKT-277h's own implementation record — `654572a21d6a4679e51e1b01ab9c65bd28675ee2`.
 - **Correction (2026-10-22), superseding the cut-time entry's path without rewriting that entry (the entries are append-only):** the FIRST entry above names `scripts/gate-onboarding-frozen-gate-matcher.md`. The ticket file was cut at, and lives at, `docs/tickets/TKT-278-frozen-gate-matcher.md` — the cut-time path in that entry is a typo, corrected here by this superseding entry rather than by rewriting the original row.
+- **The closure commit (2026-10-22): `b615338fa76d36d57efe6563c5aa54aea2296814`** — `docs(tickets): close TKT-278 against the TKT-277h matcher repair`. It carries the `## Audit` close verdict above, the `Status` flip to `done`, all four ticked ACs, the rewritten AC1 bar, the three decision-log rows, the `## Verification` observations, the `## Risks` entries, and TKT-278's index row (`open` → `done`, priority P4 unchanged) in the SAME commit — the doc-integrity gate's L2/C13 check compares the index status against the ticket header, so the two must move together. The follow-up `docs(sessions):` commit appends this SHA here and carries the slice's session section.
