@@ -292,10 +292,10 @@ class FastEmbedService(EmbeddingBackend):
 The module-scope composition becomes backend-dependent:
 
 ```python
+from .embedding_fastembed import FastEmbedService
+
 embedding_config = EmbeddingConfig.from_env()
 if embedding_config.backend == "fastembed":
-    from .embedding_fastembed import FastEmbedService
-
     embedding_service: EmbeddingBackend = FastEmbedService(embedding_config)
 else:
     embedding_service = EmbeddingService(embedding_config)
@@ -518,7 +518,7 @@ the commit SHA that introduced it.
   backends **must re-run the ingest** (`cmd/sync`) so the stored provider vectors and the
   query-path vectors come from the same backend; the staleness flagging marks the other
   backend's rows stale but still serves them
-  (`apps/core/internal/server/semantic_retrieval_grpc.go:42`). This is recorded as a usage
+  (`apps/core/internal/server/semantic_retrieval_grpc.go:44`). This is recorded as a usage
   instruction in `apps/ai/env.example`; a follow-up ticket may automate the switch, but this
   ticket does not.
 - **No measured CPU inference p95 exists for either backend in this repository.** TKT-106l
