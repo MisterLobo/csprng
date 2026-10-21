@@ -441,7 +441,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-207j](TKT-207j-web-join-ticket-wiring.md) | TKT-207 child — web join-ticket auto-obtain from signal's `/mint` + reconnect re-auth | bugfix | frontend, security | done | P1 |
 | [TKT-207k](TKT-207k-dev-venue-signaling-exposure.md) | TKT-207 child — dev venue signaling exposure + dev issuer + TURN secret wiring | feature | devops, backend | draft | P1 |
 | [TKT-207l](TKT-207l-mint-authority-adr.md) | TKT-207 child — ADR-022b draft: join-ticket mint authority decision | docs | architecture, security | draft | P2 |
-| [TKT-207m](TKT-207m-camera-preview-autoplay.md) | TKT-207 child — camera preview never renders: MediaStream attached without autoplay (conference lobby + loop-debug) | bugfix | frontend | open | P1 |
+| [TKT-207m](TKT-207m-camera-preview-autoplay.md) | TKT-207 child — camera preview never renders: MediaStream attached without autoplay (conference lobby + loop-debug) | bugfix | frontend | done | P1 |
 | [TKT-207n](TKT-207n-live-room-real-participants.md) | TKT-207 child — live room pages fabricate media and phantom participants: the tile surface must render the REAL participant set | bugfix | frontend | open | P1 |
 | [TKT-207o](TKT-207o-conference-room-real-participants.md) | TKT-207 child — conference room page fabricates media, phantom participants and a phantom headcount: the tile surface must render the REAL participant set | bugfix | frontend | draft | P1 |
 | [TKT-285](TKT-285-adr034-client-state-architecture.md) | ADR-034 client-state architecture (owning design-only ticket) | docs | architecture, frontend, security | in-progress | P3 |
