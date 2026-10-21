@@ -3,9 +3,9 @@
 # Ticket: TKT-288 — fastembed as a dev-only embedding backend for the Python AI service
 
 - **Type:** feature
-- **Priority:** P5
-- **Tags:** dx, backend
-- **Status:** draft
+- **Priority:** P3
+- **Tags:** backend, dx
+- **Status:** open
 - **Responsible agent:** backend-dev
 - **Agents (lifecycle):** supervisor (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
 - **Created:** 2026-10-21
@@ -41,7 +41,12 @@ library. Verified against the pinned model:
   (`fastembed/text/onnx_embedding.py`, `dim=768`) — dimension parity with the pin holds;
 - it applies **CLS pooling + L2 normalisation**, the same pipeline the HF sentence-transformers
   `1_Pooling`/`2_Normalize` modules specify and the same one vLLM's
-  `get_pooling_config()` derives — no pooling divergence;
+  `get_pooling_config()` derives — no pooling divergence. The pooling authority is
+  [ADR-019 §D1](../adr/ADR-019-server-semantic-retrieval.md#d1--embedding-model-selection-server-side-resolves-tkt-105-deferred-1)
+  **as corrected by** [ADR-035's D1 correction](../adr/ADR-035-query-embedding-server-side-envelope.md#decision):
+  the HuggingFace model card specifies **CLS** pooling. `ADR-019:29` still reads "It uses
+  mean pooling" — a known defect ADR-035 records and assigns to the ADR owner
+  (`ADR-035:54`), **not** to this ticket; the technical claim here is unchanged and correct;
 - it has **no server mode**: no `[project.scripts]`, no `entry_points.txt`, no HTTP code
   anywhere in the package. It is an in-process library, so adopting it means the engine moves
   *into* the Python process;
@@ -101,7 +106,8 @@ here is free to drift.
 ### 1. The shared seam — `apps/ai/src/embedding_service.py`
 
 Add an abstract base class **in `embedding_service.py`** (not a new module — it references
-`EmbeddingConfig`, `EmbeddingResponse` and `ModelLoadState`, which live there):
+`EmbeddingConfig`, `EmbeddingResponse` and `ModelLoadState`, which live there), and add
+`import abc` to the module's imports:
 
 ```python
 class EmbeddingBackend(abc.ABC):
@@ -132,19 +138,41 @@ class EmbeddingBackend(abc.ABC):
     async def embed(self, inputs: Sequence[str]) -> EmbeddingResponse: ...
 ```
 
+**Placement is load-bearing:** the ABC is declared **after** `ModelLoadState` and **before**
+`class EmbeddingService`. It annotates `EmbeddingConfig` and `ModelLoadState` in its
+signatures, and Python resolves those annotations when the class body is executed — a
+placement before `ModelLoadState` raises
+`NameError: name 'EmbeddingConfig' is not defined` (the reviewer reproduced it).
+
 `EmbeddingService` becomes `class EmbeddingService(EmbeddingBackend):` — **no other change to
-that class**. It already implements all seven members.
+that class**. It already implements all seven members, and the shared surface is exactly
+those seven (§3).
 
 Also in `embedding_service.py`:
 
 - `service_from(request)` changes its type check from `isinstance(candidate, EmbeddingService)`
-  to `isinstance(candidate, EmbeddingBackend)`. Nothing else in that function changes.
-- A new closed-vocabulary load-state reason is added for the case where the fastembed engine
-  cannot be constructed: `_REASON_ENGINE_UNAVAILABLE: Final[str] = "engine-unavailable"`.
+  to `isinstance(candidate, EmbeddingBackend)`. Its **return annotation** also changes, from
+  `-> EmbeddingService | None` to `-> EmbeddingBackend | None`; without that the change is
+  red by construction under `mypy` (AC15 — the reviewer reproduced it:
+  `error: Incompatible return value type (got "EmbeddingBackend | None", expected "EmbeddingService | None")`).
+  Nothing else in that function changes — the body is one `getattr` and one `isinstance`.
+- Two new closed-vocabulary load-state reasons are added alongside the existing ones
+  (`_REASON_NOT_PROBED`, `_REASON_STOPPED`, `_REASON_UPSTREAM_UNREACHABLE`,
+  `_REASON_UPSTREAM_UNHEALTHY`, `_REASON_MODEL_NOT_SERVED`, `_REASON_CONFIG_ERROR`,
+  `_REASON_READY`):
+  `_REASON_ENGINE_UNAVAILABLE: Final[str] = "engine-unavailable"` (the fastembed engine cannot
+  be constructed) and `_REASON_LOADING: Final[str] = "loading"` (the fastembed engine is still
+  being constructed in the background).
 - The module docstring's "This module holds NO inference engine" sentence is amended to state
   the production rule and the dev-only exception, and to name the new module. The amendment
   must say that the vLLM path (the default) still holds no engine, and that the fastembed
-  backend is a dev-only, explicitly-selected alternative.
+  backend is a dev-only, explicitly-selected alternative. **The amended docstring must not
+  contain any of the four literals `from vllm`, `import vllm`, `AsyncLLMEngine` or
+  `EngineArgs`.** AC13's source-scan guard and the in-suite `test_no_in_process_engine` guard
+  both grep `apps/ai/src/` for that set, so a natural phrasing such as "never imports vllm"
+  turns AC13 red for a purely cosmetic edit. The amendment refers to the serve process as
+  "the separately-launched `vllm serve` process" or as "vLLM" — neither contains a forbidden
+  token (the current docstring's "`vllm serve`" already passes).
 
 ### 2. The backend knob — `EmbeddingConfig`
 
@@ -157,7 +185,7 @@ Also in `embedding_service.py`:
 | `fastembed_threads` | `int \| None` | `None` | `EMBEDDING_FASTEMBED_THREADS` | `None` means "let ONNX Runtime decide". A supplied value below 1 is repaired to `None` with a warning. |
 | `fastembed_batch_size` | `int` | `256` | `EMBEDDING_FASTEMBED_BATCH_SIZE` | fastembed's own default. Below 1 is repaired to `256` with a warning. |
 | `fastembed_cache_dir` | `str \| None` | `None` | `EMBEDDING_FASTEMBED_CACHE_DIR` | `None` means fastembed's own default (`$FASTEMBED_CACHE_PATH`, else the platform temp dir). A blank value is treated as unset. |
-| `fastembed_local_files_only` | `bool` | `False` | `EMBEDDING_FASTEMBED_LOCAL_FILES_ONLY` | Parsed with the same repair-and-warn pattern; an unrecognised value is `False`. |
+| `fastembed_local_files_only` | `bool` | `False` | `EMBEDDING_FASTEMBED_LOCAL_FILES_ONLY` | Parsed by a **new `_bool_env` helper** added to `embedding_service.py` — that module has `_int_env`, `_float_env` and `_str_env` but **no** `_bool_env`, so "the same repair-and-warn pattern" named a helper that does not exist. The helper's accepted **truthy** set is `{"1", "true", "yes", "on"}` and its accepted **falsy** set is `{"0", "false", "no", "off"}`; both sets are matched **case-insensitively** and the value is **trimmed** first. Any other value falls back to `False` with a `logger.warning`. |
 
 `serve_args()`, `model_name`, `model_version`, `serve_port` and the vLLM client's other
 behaviour are **unchanged**.
@@ -180,45 +208,84 @@ class FastEmbedService(EmbeddingBackend):
 - **fastembed is imported lazily, inside `start()`** — never at module import time. This is
   what keeps the production image (installed with `uv sync --frozen --no-dev`, which does not
   carry fastembed) working, and it keeps `apps/ai/src/app.py` importable without fastembed.
-- `start()` constructs:
-  `TextEmbedding(model_name=EMBEDDING_MODEL_ID, threads=config.fastembed_threads, cache_dir=config.fastembed_cache_dir, local_files_only=config.fastembed_local_files_only)`.
-  `EMBEDDING_MODEL_ID` is **imported from `embedding_service.py`** — the pin is not
-  re-declared here.
-  - `ImportError` (fastembed not installed) → load state `ready=False`,
-    `reason="engine-unavailable"`, and a `logger.warning`. The app still boots; `/readyz`
-    reports the reason.
-  - Any other exception raised while constructing the engine → `ready=False`,
-    `reason="config-error"`, `logger.warning`. The exception is **not** propagated to the
-    caller — an operator sees a reason string, never a traceback.
-- `refresh()` is **local**, not an HTTP probe: `ready` iff the engine object exists, else
-  `reason="not-probed"`.
-- `stop()` drops the engine reference and sets `reason="service-stopped"`.
+- **The shared surface is exactly the seven members of the `EmbeddingBackend` ABC** (§1):
+  `config`, `model_version`, `is_ready`, `load_state`, `start`, `stop`, `embed`.
+  **`refresh()` is NOT a member of the ABC.** `EmbeddingService.refresh()` remains a vLLM-path
+  method (its two upstream HTTP probes); `FastEmbedService.refresh()` is a local state check
+  (`ready` iff the engine object exists, else `reason="not-probed"`) and is **not** part of
+  the shared surface. Nothing outside `EmbeddingService.start()` calls `refresh()` on that
+  surface — the FastAPI lifespan calls `start()` (`apps/ai/src/app.py:79`).
+- `start()` **never blocks the app**:
+  - If an engine was injected through the `model=` test seam, it is used as-is and `start()`
+    returns `ready` synchronously.
+  - Otherwise `start()` **schedules** the construction on a background asyncio task and
+    **returns immediately** with `reason="loading"`. The background task performs the blocking
+    construction via `asyncio.to_thread` — ONNX Runtime releases the GIL during compute, so
+    the event loop stays responsive. This is why the FastAPI lifespan does not stall on a
+    cold model cache: `TextEmbedding.__init__` eagerly downloads ~208 MB and loads the ONNX
+    session, and `apps/ai/src/app.py:79` awaits `embedding_service.start()` inside the
+    FastAPI lifespan, so an inline construction would leave uvicorn serving **nothing** — not
+    even `/readyz` — for the whole first-run download.
+  - The construction itself is:
+    `TextEmbedding(model_name=EMBEDDING_MODEL_ID, threads=config.fastembed_threads, cache_dir=config.fastembed_cache_dir, local_files_only=config.fastembed_local_files_only)`.
+    `EMBEDDING_MODEL_ID` is **imported from `embedding_service.py`** — the pin is not
+    re-declared here.
+  - The **reason mapping** is closed, and it is exactly:
+    - fastembed not importable (`ImportError`) → `reason="engine-unavailable"`.
+    - the engine construction failed for **any** other reason — including a Hugging Face Hub
+      download failure (fastembed raises `ValueError("Could not load model … from any
+      source.")` after its internal retry ladder, so a Hub outage is **not** an `ImportError`)
+      → `reason="engine-unavailable"`.
+    - the fastembed backend **never** uses `config-error`; that reason stays the vLLM path's
+      "unusable upstream base URL" case.
+    - construction succeeded → `reason="ready"` — the existing `_REASON_READY` constant,
+      imported from `embedding_service.py`.
+    - the engine is still being constructed in the background → `reason="loading"` — the new
+      closed-vocabulary reason `_REASON_LOADING: Final[str] = "loading"`, declared alongside
+      `_REASON_ENGINE_UNAVAILABLE: Final[str] = "engine-unavailable"` in `embedding_service.py`
+      (§1).
+  - A construction failure is **not** propagated to the caller — an operator sees a reason
+    string, never a traceback.
+- `stop()` cancels the background construction task if it is still pending, then drops the
+  engine reference and sets `reason="service-stopped"`.
 - `model_version` is `f"{config.model_name}@fastembed/{FASTEMBED_ARTIFACT_REPO}"` where
   `FASTEMBED_ARTIFACT_REPO` is the module constant `"Qdrant/bge-base-en-v1.5-onnx-Q"`.
   The rendered stamp is `bge-base-en-v1.5@fastembed/Qdrant/bge-base-en-v1.5-onnx-Q`.
   It is **guaranteed distinct** from the vLLM stamp (`bge-base-en-v1.5@<revision>`) because it
   contains a `/`, which a revision cannot.
   The constant string `Qdrant/bge-base-en-v1.5-onnx-Q` must **not** contain the substring
-  `BAAI/bge-base-en-v1.5` — the pin-occurrence guard (AC9) depends on that.
+  `BAAI/bge-base-en-v1.5` — the pin-occurrence guard (AC14) depends on that.
 - `embed(inputs)`:
-  1. If not ready → raise `ModelNotReadyError(f"embedding model is not loaded ({self._reason})")`.
+  1. If the state is `loading` — or is otherwise not ready — raise
+     `ModelNotReadyError(f"embedding model is not loaded ({self._reason})")`, the existing
+     not-ready path. The route then answers **503 `model_not_ready`** rather than blocking on
+     a construction that has not finished.
   2. Call the engine **off the event loop**: `await asyncio.to_thread(self._embed_blocking, list(inputs))`.
      `TextEmbedding.embed()` is synchronous and blocking; ONNX Runtime releases the GIL during
      compute, so a worker thread keeps the event loop responsive.
   3. `_embed_blocking` calls `list(self._model.embed(inputs, batch_size=self._config.fastembed_batch_size))`
      — **`embed()`, never `query_embed()` or `passage_embed()`**, so that **no prefix is added**
      to the text. fastembed's own documentation recommends a `"query:"` prefix for retrieval
-     and its `query_embed`/`passage_embed` helpers exist, but the vLLM path sends raw text
-     (`embedding_service.py:550-556`) and adding a prefix would silently change the vector
-     distribution. The bge instruction (`"Represent this sentence for searching relevant
-     passages: "`) is likewise never added.
+     and its `query_embed`/`passage_embed` helpers exist, which is why the rule is written
+     down rather than assumed — but the helpers are **not** a prefix source: `OnnxTextEmbedding`
+     does not override them, and `TextEmbeddingBase.query_embed`/`passage_embed` simply
+     delegate to `embed()`, so fastembed itself adds no prefix. The rule stands on the vLLM
+     parity ground: the vLLM path sends raw text (`embedding_service.py:550-556`) and the
+     stored provider vectors live in that space, so any prefix the fastembed backend added
+     itself would move the dev space away from the production space. The bge instruction
+     (`"Represent this sentence for searching relevant passages: "`) is likewise never added —
+     vLLM does not add it either.
   4. Each returned vector must have exactly `EMBEDDING_VECTOR_DIM` (768) components; a vector
      of any other width raises `UpstreamContractError` — the same class, code and status the
      vLLM path raises for a wrong-width datum, so the gRPC servicer needs no new branch.
   5. The response is the same `EmbeddingResponse` envelope the vLLM path returns, with one
      `EmbeddingDatum` per input, in input order, each stamped with this backend's
-     `model_version`. `usage.prompt_tokens` / `usage.total_tokens` come from the engine's
-     `token_count(inputs)` when the engine exposes it, and are `0` when it does not.
+     `model_version`. The envelope's `model` is **`self._config.model_id`** — the same value
+     the vLLM path sets (`BAAI/bge-base-en-v1.5`): the envelope's `model` names the model and
+     the per-datum `model_version` names the artifact, so a caller reading either field sees
+     the same model name on both backends. `usage.prompt_tokens` / `usage.total_tokens` come
+     from the engine's `token_count(inputs)` when the engine exposes it, and are `0` when it
+     does not.
 
 ### 4. The composition root — `apps/ai/src/app.py`
 
@@ -266,6 +333,15 @@ deadline behaviour and the response shape are untouched.
   | `fastembed` | absent | `0.9.0` |
   | `onnxruntime` | absent | `1.31.0` |
   | `huggingface-hub` | `2.2.0` | `1.33.0` |
+  | `loguru` | absent | `0.7.3` (added) |
+  | `mmh3` | absent | `5.3.1` (added) |
+  | `py-rust-stemmers` | absent | `0.1.8` (added) |
+  | `flatbuffers` | absent | present (added; version resolved by `uv lock`) |
+  | `win32-setctime` | absent | present (added; version resolved by `uv lock`) |
+  | `httpx2` | `2.13.1` | absent (removed) |
+  | `httpcore2` | `2.13.1` | absent (removed) |
+  | `httpx2-jsfetch` | `1.0` | absent (removed) |
+  | `truststore` | `0.10.4` | absent (removed) |
   | `vllm` | `0.10.0` | `0.10.0` (unchanged) |
   | `transformers` | `5.19.0` | `5.19.0` (unchanged) |
   | `tokenizers` | `0.23.3` | `0.23.3` (unchanged) |
@@ -274,17 +350,38 @@ deadline behaviour and the response shape are untouched.
 
   The `huggingface-hub` downgrade is required by fastembed's own pin
   (`huggingface-hub>=0.20,<2.0`) and is accepted by both `vllm` and `transformers` — uv's
-  resolver confirms the resolution is satisfiable. If the regenerated lock moves any of the
+  resolver confirms the resolution is satisfiable. The four removals
+  (`httpx2 2.13.1`, `httpcore2 2.13.1`, `httpx2-jsfetch 1.0`, `truststore 0.10.4`) are dropped
+  **by that downgrade** — the `huggingface-hub` 2.x → 1.x move takes its HTTP stack and its
+  `truststore` dependency with it — so they are an expected consequence, not a separate
+  resolution change. The `requires-python` narrowing to `">=3.12,<3.14"` additionally
+  **prunes every cp314/cp315 wheel from the lock** — a direct, expected consequence of the
+  narrowing, not a separate resolution change. If the regenerated lock moves any of the
   "unchanged" rows above, **stop and report it** rather than accepting it: that is a
   different resolution than the one this ticket reasoned about.
 
-### 7. The stub — `apps/ai/tests/fastembed_stubs.py` (new)
+### 7. The stub and the test file — `apps/ai/tests/fastembed_stubs.py` and `apps/ai/tests/test_embedding_fastembed.py` (new)
 
 A fake engine object implementing the surface `FastEmbedService` uses: `embed(documents,
 batch_size=...)` returning an iterable of 768-component float sequences, and optionally
 `token_count(documents)`. It records the texts it was given so the "no prefix" property can be
 asserted. It loads **no weights, opens no socket and starts no process** — the same
 constraint `apps/ai/tests/embedding_stubs.py` states for the vLLM stub.
+
+The test file is **`apps/ai/tests/test_embedding_fastembed.py`**.
+
+The **AC-named tests are plain module-level functions, NOT methods of a class.** AC5 names
+three distinct node IDs (`test_backend_defaults_to_vllm`, `test_backend_selects_fastembed`,
+`test_unknown_backend_falls_back_to_vllm`) and AC6–AC12 name one each — **ten** AC-named
+node IDs in total. The reason is mechanical: the AC pass bars address them by node ID
+(`tests/test_embedding_fastembed.py::test_fastembed_returns_768_dim_vector`), and a method node
+ID would not resolve — `pytest` exits **4** for a node ID naming a test that does not exist,
+so a class-method layout would turn all eight bars (AC5–AC12) red even though every test
+exists and passes. The precedent is `apps/ai/tests/test_embedding_service.py:8-11`, which
+states the same rule for the same reason.
+
+Any further tests the implementer writes **beyond** the ten AC-named node IDs may live in
+classes.
 
 ### 8. Documentation
 
@@ -294,11 +391,24 @@ constraint `apps/ai/tests/embedding_stubs.py` states for the vLLM stub.
 - `apps/ai/scripts/dev.sh`'s usage text lists `EMBEDDING_BACKEND` and the four
   `EMBEDDING_FASTEMBED_*` variables in its existing `Env` block. The script's behaviour is
   otherwise unchanged.
-- [`docs/architecture/license-policy.md`](../architecture/license-policy.md) gains cleared
-  registry rows for **fastembed** (Apache-2.0), **onnxruntime** (MIT), **tokenizers**
-  (Apache-2.0), **huggingface-hub** (Apache-2.0) and **numpy** (BSD-3-Clause) — the license-first
-  rule requires a registry row before an adoption. Each row names the version resolved in
-  `apps/ai/uv.lock`, the upstream repo, and the tier.
+- [`docs/architecture/license-policy.md`](../architecture/license-policy.md) gains **five**
+  registry rows — the license-first rule requires a registry row before an adoption:
+  - The **first cell** of each row is exactly `fastembed`, `onnxruntime`, `tokenizers`,
+    `huggingface-hub` and `numpy` — the convention precedent is `| pgvector |`,
+    `| percona-helm-charts |`, `| pg_tde |`.
+  - Each row carries the **version resolved in `apps/ai/uv.lock`**, the **upstream repo**, and
+    — in the **Status** column — the registry's own vocabulary value **`cleared`**. The
+    GREEN/YELLOW/ORANGE/RED **tier goes in the Notes column**: the registry table has no tier
+    column, and the tiers live in a separate table at `license-policy.md:19-24`. **Do not write
+    "GREEN" in the Status column.**
+  - A **dated `## Changelog` entry** in `license-policy.md` naming the adoption. The policy
+    states "Every registry change lands in the changelog below", and that sentence currently
+    has no enforcement point — this row is it.
+  - The `fastembed` row covers the **Python package `fastembed` 0.9.0** from
+    `https://github.com/qdrant/fastembed`. The **Rust crate `fastembed` `7`**, already
+    vendored at `apps/parser/Cargo.toml:126` (with `ort` and `tokenizers`), is a **different
+    artefact** at a different version and upstream; its pre-existing registry gap is **NOT**
+    closed by this ticket.
 - [`docs/architecture/tech-stacks.md`](../architecture/tech-stacks.md) §P gains one line
   recording the dev-only alternative backend, so the next reader of "serving self-hosted
   inference (vLLM)" learns that a development-only fastembed path exists.
@@ -323,13 +433,20 @@ unreachable, the backend reports `engine-unavailable` on `/readyz` and the app k
 it never crashes and never raises past the health surface. That is the stop line: record the
 unreachable path, do not improvise another venue or another model.
 
+This stop line is consistent with §3's reason mapping: a Hub outage surfaces as a **model-load
+`ValueError`** ("Could not load model … from any source."), **not** an `ImportError`, and the
+fastembed backend treats **any** construction failure as `engine-unavailable` — so the
+Prerequisites' promise is exactly what the code does. The app keeps serving and never
+crashes, and the failure is recorded as a **reason string, never a traceback**.
+
 ## Plan
 
 1. Cut the ticket with the full decision log (supervisor, this file).
 2. Promotion pre-flight: the two read-only review lanes of
    `.hermes/skills/productivity/nx-workflow/references/ticket-promotion-review.md` §1, until
-   ACCEPT (max 10 passes), then `Status` `draft` → `open` plus the index row in
-   `docs/tickets/README.md`, in one commit.
+   ACCEPT (max 10 passes), then `Status` `draft` → `open` plus the index **status and priority
+   cell** mirror in `docs/tickets/README.md`, in one commit. (The index row itself already
+   exists — it was added at `d35cc87e` with status `draft`.)
 3. Implementation slice (backend-dev): the seam, the config knob, the fastembed module, the
    composition root, the servicer annotation, the dependency and lockfile changes, the stub,
    the tests, and the documentation, as separate atomic commits.
@@ -352,13 +469,18 @@ unreachable path, do not improvise another venue or another model.
 | 2026-10-21 | The fastembed engine call runs in a worker thread (`asyncio.to_thread`), not on the event loop. | `TextEmbedding.embed()` is synchronous and blocking. The app is async (FastAPI + gRPC aio); running the call inline would stall the event loop for the whole batch and break the health probes and the gRPC server's responsiveness for the duration. ONNX Runtime releases the GIL during compute, so the thread genuinely overlaps. | Calling it inline on the event loop (rejected: it blocks every other request for the batch's duration). fastembed's `parallel=` worker-process mode (rejected: it forks processes, which is fragile in a container and duplicates the intra-op parallelism `threads` already provides; it is not exposed as a knob). |
 | 2026-10-21 | The seam is an **abstract base class** `EmbeddingBackend` declared in `embedding_service.py`, and `EmbeddingService` inherits it. | The route's `service_from()` and the gRPC servicer both need to accept either backend. A structural `Protocol` would work but `isinstance()` against a runtime-checkable `Protocol` only checks attribute presence, which is a weaker guard on the object the HTTP route is about to call methods on than a real base class. The ABC keeps `isinstance` a strong check and costs the vLLM class exactly one base-class token. It lives in `embedding_service.py` because it references `EmbeddingConfig`, `EmbeddingResponse` and `ModelLoadState`, which are declared there. | A `typing.Protocol` (rejected: weaker `isinstance` semantics on the route's dispatch path). Duplicating the surface on both classes with no shared base (rejected: the drift the seam exists to prevent). A separate `embedding_backend.py` module (rejected: it would have to own `ModelLoadState` and `EmbeddingResponse`, moving TKT-106l's public surface out of `embedding_service.py` and widening the diff against that closed ticket). |
 | 2026-10-21 | The fastembed backend **reuses** the existing error classes — `ModelNotReadyError` and `UpstreamContractError` — rather than introducing new ones. | The gRPC servicer maps those four classes onto status codes; reusing them means the servicer needs no new `except` branch and no new error-code vocabulary reaches callers. The "upstream" wording in the class name reads as "the engine that produces the vector", which is true for both backends. | New error classes (rejected: they would add codes to a caller-visible contract and force a servicer change for no behavioural gain). Letting a raw `fastembed` exception escape (rejected: the module's rule is that an operator never sees a traced exception; a failure becomes a reason string or a structured error). |
+| 2026-10-21 | The fastembed backend's **reason mapping is closed**: fastembed not importable (`ImportError`) → `reason="engine-unavailable"`; the engine construction failed for **any** other reason, including a Hugging Face Hub download failure → `reason="engine-unavailable"`; construction succeeded → `reason="ready"`; the engine is still being constructed in the background → `reason="loading"`. The fastembed backend **never** uses `config-error` — that reason stays the vLLM path's "unusable upstream base URL" case. | fastembed raises `ValueError("Could not load model … from any source.")` after its internal retry ladder, so a Hub outage is **not** an `ImportError`; mapping it to `config-error` would contradict the Prerequisites' promise that an unreachable Hub reports `engine-unavailable` on `/readyz`, and would label a transient network outage as a configuration fault. The `loading` reason is new because `start()` returns before the construction finishes (§3). | Mapping a non-`ImportError` failure to `config-error` (rejected: it contradicts the Prerequisites' stop line and mislabels a Hub outage); a distinct `model-download-failed` reason (rejected: it widens the closed reason vocabulary for a case that is already an engine-availability failure); propagating the exception to the caller (rejected: an operator sees a reason string, never a traceback). |
+| 2026-10-21 | The number `TKT-288` was **previously used and freed**: the camera-preview slice was cut as `TKT-288` and re-lettered [TKT-207m](../tickets/TKT-207m-camera-preview-autoplay.md) on 2026-10-21, so `git log --grep='Refs: TKT-288'` returns commits from **both** slices. The `## Files touched (TKT-288)` manifest and the Audit SHA list cover **only** commits whose subject and paths belong to the fastembed slice; the three camera-preview commits — `db0a66a2` (cut), `f7672285` (promotion), `fd53a810` (pass-3 fix set) — are **excluded**. | The freed number is reused inside the same corpus, so the footer grep is not a slice filter: the camera-preview cut, its promotion and its pass-3 fix set all carry `Refs: TKT-288` while belonging to the frontend slice. A manifest that copied them would attribute another slice's commits to this backend ticket and destroy the traceability the SHA list exists for. | Listing all five `Refs: TKT-288` commits (rejected: three of them are another slice's work and would be filed as this slice's); a narrower grep (rejected: the `Refs:` footer is the only machine-readable link between a commit and a ticket, and narrowing it per slice would need a convention the corpus does not have). |
+| 2026-10-21 | **No coverage bar** is written for this ticket. | `pytest-cov` is not a declared dependency of `apps/ai` — it is absent from both `[project.optional-dependencies].dev` and `[tool.uv] dev-dependencies` — so no `--cov` bar is written; and the Go-shaped 60% `internal/` coverage floor does not apply to a Python service. The premise still holds at the cut commit. The precedent is [TKT-106l](../tickets/TKT-106l-vllm-embedding-service.md):117, which states the same exemption in the same form. | Adding `pytest-cov` to the dev extra and writing a `--cov` bar (rejected: the dependency is not declared, so the bar would fail on a clean tree, and adding the dependency plus its lock entry is outside this ticket's scope — a follow-up for the implementing lane); writing a Go-shaped 60% floor (rejected: this slice changes zero `internal/` packages, so the floor would be vacuously green and would assert nothing). |
+| 2026-10-21 | The ticket's priority is re-leveled from **P5** to **P3**. | The band table (`docs/tickets/README.md:42`) defines P3 as "enabling work on an accepted decision — the repo has decided and this ticket builds it while other work waits, but nothing is currently broken", and P5 as "build, CI, and venue enablement … no product behaviour changes". This ticket is an **application feature in a runtime service** — a new backend module, a new ABC seam, a widened `EmbeddingConfig` env surface, a changed composition root, a re-annotated servicer, a dependency change and a `requires-python` narrowing — and every sibling precedent in the same service and class is P3: [TKT-272](../tickets/TKT-272-ai-dev-hot-restart-watcher.md) (the closest analogue — a dev-tooling ticket in the same service), [TKT-106l](../tickets/TKT-106l-vllm-embedding-service.md), [TKT-106z](../tickets/TKT-106z-adr018b-p-side-embedding-service.md), [TKT-106n](../tickets/TKT-106n-provider-embeddings-ingest-writer.md) and [TKT-106o](../tickets/TKT-106o-discovery-http-endpoints.md). Every P5 *feature* in the index ([TKT-206](../tickets/TKT-206-rate-limit-counter-dimensions.md), [TKT-206b](../tickets/TKT-206b-counter-dimension-port-build.md), [TKT-211](../tickets/TKT-211-gate-pristine-script.md), [TKT-219](../tickets/TKT-219-concurrent-atomic-commit-protocol.md), [TKT-219b](../tickets/TKT-219b-commit-time-enforcement-gate.md), [TKT-233](../tickets/TKT-233-migrate-cli-pgx-driver.md), [TKT-251](../tickets/TKT-251-pgtest-age-image.md), [TKT-266](../tickets/TKT-266-pgtest-vector-ext-init.md)) is infra, gate or venue work, never an application feature. | Keeping P5 (rejected: it files an application feature as venue enablement, which mis-states what the ticket delivers and orders it behind infra work it does not depend on); a silent retype (rejected: `docs/tickets/README.md:51` requires a dated decision-log row naming the old level, with the header line and the index cell following in the same commit). |
+| 2026-10-21 | **Supersedes** the 2026-10-21 row whose decision reads "The `query:` / passage prefixes fastembed's documentation recommends are **never** applied". That row's **reason was false**: `OnnxTextEmbedding` does not override `query_embed`/`passage_embed` and `TextEmbeddingBase.query_embed`/`passage_embed` simply delegate to `embed()`, so **fastembed adds no prefix** (verified against fastembed 0.9.0's source). The **operative rule is unchanged**: drive `embed()` with the caller's raw text and **never add a prefix yourself**. | The rule rests on vLLM parity, not on fastembed's behaviour: the vLLM path sends raw text (`embedding_service.py:550-556`) and the stored provider vectors live in that space, so any prefix the fastembed backend added itself would move the dev space away from the production space. fastembed's own documentation recommends a `"query:"` prefix for retrieval and its helpers exist, which is why the rule must be **written down** rather than assumed — the risk is this side of the repo adding one, not fastembed. The bge instruction prohibition is unchanged: vLLM does not add it either. | Editing the superseded row in place (rejected: the decision log is append-only — a superseded row is replaced by a new dated row, never rewritten); dropping the prefix rule because fastembed adds no prefix (rejected: `embed()` with the raw text is the only construction that cannot acquire a prefix silently); using `query_embed()`/`passage_embed()` (rejected: their prefixing behaviour is documentation-driven rather than contract-driven, so a future fastembed release could add one and the dev space would drift from the production space with no change on this side of the repo). |
 
 ## Acceptance criteria
 
 - [ ] **AC1** — `apps/ai/pyproject.toml` declares `fastembed>=0.9.0,<0.10.0` exactly once in the `[project.optional-dependencies].dev` block and exactly once in the `[tool.uv] dev-dependencies` block, and does **not** declare it in `[project] dependencies`. Pass bar: `cd apps/ai && grep -c 'fastembed>=0.9.0,<0.10.0' pyproject.toml` → exit 0, output `2`; `cd apps/ai && awk '/^\[project\]/,/^\[project.optional-dependencies\]/' pyproject.toml | grep -c 'fastembed'` → exit 1, output `0`.
 - [ ] **AC2** — `apps/ai/pyproject.toml` sets `requires-python = ">=3.12,<3.14"`. Pass bar: `cd apps/ai && grep -c 'requires-python = ">=3.12,<3.14"' pyproject.toml` → exit 0, output `1`.
 - [ ] **AC3** — `apps/ai/uv.lock` resolves `fastembed` to `0.9.0` and `onnxruntime` to `1.31.0`, and leaves `vllm`, `transformers`, `tokenizers`, `numpy` and `pydantic` at their pre-change versions (`0.10.0`, `5.19.0`, `0.23.3`, `2.2.6`, `2.10.6`). Pass bar: `cd apps/ai && python3 -c "import pathlib,re;s=pathlib.Path('uv.lock').read_text();want={'fastembed':'0.9.0','onnxruntime':'1.31.0','vllm':'0.10.0','transformers':'5.19.0','tokenizers':'0.23.3','numpy':'2.2.6','pydantic':'2.10.6'};got={n:(re.search(r'\[\[package\]\]\nname = \"%s\"\nversion = \"([^\"]+)\"'%re.escape(n),s).group(1) if re.search(r'\[\[package\]\]\nname = \"%s\"\nversion = \"([^\"]+)\"'%re.escape(n),s) else None) for n in want};print(got);raise SystemExit(0 if got==want else 1)"` → exit 0, and the printed dict equals the wanted dict.
-- [ ] **AC4** — the production install carries neither fastembed nor ONNX Runtime. Pass bar: `cd apps/ai && uv export --frozen --no-dev --no-hashes 2>/dev/null | grep -ci 'fastembed\|onnxruntime'` → exit 1, output `0`.
+- [ ] **AC4** — the production install carries neither fastembed nor ONNX Runtime. Pass bar: `cd apps/ai && uv export --locked --no-dev --no-hashes | grep -ci 'fastembed\|onnxruntime'` → exit 1, output `0`. (`--locked` verifies that the lock matches `pyproject.toml`; the previous `--frozen --no-dev --no-hashes 2>/dev/null` form swallowed uv's stderr, so a failing `uv export` produced an empty pipeline whose `grep -c` printed `0` and exited 1 — green for the wrong reason. `uv export --locked --no-dev --no-hashes` exits 0 in `apps/ai` today.)
 - [ ] **AC5** — `EMBEDDING_BACKEND` defaults to `vllm`, accepts `fastembed`, and repairs an unrecognised value to `vllm`. Pass bar: `cd apps/ai && .venv/bin/python -m pytest "tests/test_embedding_fastembed.py::test_backend_defaults_to_vllm" "tests/test_embedding_fastembed.py::test_backend_selects_fastembed" "tests/test_embedding_fastembed.py::test_unknown_backend_falls_back_to_vllm" -q` → exit 0, `3 passed`.
 - [ ] **AC6** — the fastembed backend serves a 768-dimension vector through `/v1/embeddings` with the OpenAI-shaped envelope. Pass bar: `cd apps/ai && .venv/bin/python -m pytest "tests/test_embedding_fastembed.py::test_fastembed_returns_768_dim_vector" -q` → exit 0, `1 passed`.
 - [ ] **AC7** — the fastembed backend's `model_version` differs from the vLLM backend's and names the artifact it loaded. Pass bar: `cd apps/ai && .venv/bin/python -m pytest "tests/test_embedding_fastembed.py::test_fastembed_model_version_is_distinct_from_vllm" -q` → exit 0, `1 passed`.
@@ -367,11 +489,11 @@ unreachable path, do not improvise another venue or another model.
 - [ ] **AC10** — the fastembed backend refuses a vector whose width is not 768, with the same code the vLLM path uses for a wrong-width datum. Pass bar: `cd apps/ai && .venv/bin/python -m pytest "tests/test_embedding_fastembed.py::test_fastembed_rejects_wrong_dimension" -q` → exit 0, `1 passed`.
 - [ ] **AC11** — `/readyz` reports the fastembed backend ready with no upstream process running. Pass bar: `cd apps/ai && .venv/bin/python -m pytest "tests/test_embedding_fastembed.py::test_fastembed_readyz_is_ready_without_upstream" -q` → exit 0, `1 passed`.
 - [ ] **AC12** — the fastembed backend reports `engine-unavailable` (not a traceback) when fastembed cannot be imported. Pass bar: `cd apps/ai && .venv/bin/python -m pytest "tests/test_embedding_fastembed.py::test_fastembed_missing_engine_is_not_ready" -q` → exit 0, `1 passed`.
-- [ ] **AC13** — the vLLM path is unchanged: the whole `apps/ai` suite passes, and TKT-106l's two source-scan guards stay green. Pass bar: `cd apps/ai && .venv/bin/python -m pytest -q` → exit 0, `N passed` with `N` at least 48 (the pre-change count) plus the new tests; and `rg -n 'from vllm|import vllm|AsyncLLMEngine|EngineArgs' apps/ai/src/ --glob '!src/gen/**'` → exit 1, zero hits; and `rg -n 'INSERT INTO|UPDATE .*SET|asyncpg|psycopg|sqlalchemy|create_async_engine|\.commit\(\)|StoreEmbeddings' apps/ai/src/ --glob '!src/gen/**'` → exit 1, zero hits.
-- [ ] **AC14** — the model pin still occurs exactly once across `apps/ai/src/`, and that occurrence is in `embedding_service.py`. Pass bar: `rg -l 'BAAI/bge-base-en-v1\.5' apps/ai/src/ --glob '!src/gen/**'` → exit 0, exactly one path, and that path is `apps/ai/src/embedding_service.py`.
-- [ ] **AC15** — the static gates are clean: `ruff` finds nothing and `mypy` (strict) reports no issues. Pass bar: `cd apps/ai && .venv/bin/python -m ruff check .` → exit 0, `All checks passed!`; `cd apps/ai && .venv/bin/python -m mypy src/` → exit 0, `Success: no issues found`.
-- [ ] **AC16** — the license registry carries cleared rows for fastembed, onnxruntime, tokenizers, huggingface-hub and numpy. Pass bar: `for c in fastembed onnxruntime tokenizers huggingface-hub numpy; do grep -q "^| $c " docs/architecture/license-policy.md || exit 1; done` → exit 0.
-- [ ] **AC17** — `apps/ai/env.example` and `apps/ai/scripts/dev.sh` document `EMBEDDING_BACKEND` and the four `EMBEDDING_FASTEMBED_*` knobs. Pass bar: `grep -c 'EMBEDDING_BACKEND' apps/ai/env.example` → exit 0, output ≥ 1; `grep -c 'EMBEDDING_FASTEMBED' apps/ai/env.example` → exit 0, output ≥ 4; `grep -c 'EMBEDDING_BACKEND' apps/ai/scripts/dev.sh` → exit 0, output ≥ 1.
+- [ ] **AC13** — the vLLM path is unchanged: the whole `apps/ai` suite passes, and TKT-106l's two source-scan guards stay green. Pass bar: `cd apps/ai && .venv/bin/python -m pytest -q` → exit 0, reporting **at least 66 passed** — 56 at the cut commit `d4640e5e` plus the ten AC-named tests (AC5 names three distinct node IDs, AC6–AC12 name one each). The 56 is the suite's count at the cut commit, and it is also the count [TKT-106z](../tickets/TKT-106z-adr018b-p-side-embedding-service.md)'s gate row records (`56 passed`), so a reader can check it against either; and `rg -n 'from vllm|import vllm|AsyncLLMEngine|EngineArgs' apps/ai/src/ --glob '!**/src/gen/**'` → exit 1, zero hits; and `rg -n 'INSERT INTO|UPDATE .*SET|asyncpg|psycopg|sqlalchemy|create_async_engine|\.commit\(\)|StoreEmbeddings' apps/ai/src/ --glob '!**/src/gen/**'` → exit 1, zero hits. (The `--glob` pattern is `!**/src/gen/**`, not `!src/gen/**`: ripgrep matches a `--glob` against the path relative to the CWD, so `src/gen/**` never matches `apps/ai/src/gen/` and the exclusion was inert.)
+- [ ] **AC14** — the model pin still occurs exactly once across `apps/ai/src/`, and that occurrence is in `embedding_service.py`. Pass bar: `rg -l 'BAAI/bge-base-en-v1\.5' apps/ai/src/ --glob '!**/src/gen/**'` → exit 0, exactly one path, and that path is `apps/ai/src/embedding_service.py`.
+- [ ] **AC15** — the static gates are clean: `ruff` finds nothing and `mypy` (strict) reports no issues. Pass bar: `cd apps/ai && .venv/bin/python -m ruff check .` → exit 0, `All checks passed!`; `cd apps/ai && .venv/bin/python -m mypy src/` → exit 0, `Success: no issues found in 9 source files` (the file count is 8 today plus the one new module).
+- [ ] **AC16** — the license registry carries the five cleared rows the adoption needs, the adoption lands in the policy's changelog, and the `fastembed` row's scope is explicit. The five rows' **first cell** is exactly `fastembed`, `onnxruntime`, `tokenizers`, `huggingface-hub` and `numpy`; each row carries the version resolved in `apps/ai/uv.lock`, the upstream repo, and the registry's own vocabulary value `cleared` in the **Status** column, with the GREEN/YELLOW/ORANGE/RED **tier in the Notes column** — the registry table has no tier column (the tiers live in a separate table at `license-policy.md:19-24`), and "GREEN" must not appear in the Status column. The `fastembed` row covers the **Python package `fastembed` 0.9.0** from `https://github.com/qdrant/fastembed`; the **Rust crate `fastembed` `7`** already vendored at `apps/parser/Cargo.toml:126` is a **different artefact** at a different version and upstream, and its pre-existing registry gap is **NOT** closed by this ticket. A **dated `## Changelog` entry** in `license-policy.md` names the adoption. Pass bar: `for c in fastembed onnxruntime tokenizers huggingface-hub numpy; do grep -q "^| $c " docs/architecture/license-policy.md || exit 1; done` → exit 0; `for c in fastembed onnxruntime tokenizers huggingface-hub numpy; do grep "^| $c " docs/architecture/license-policy.md | awk -F'|' '{s=$5; gsub(/[ \t]/,"",s); if (s!="cleared") exit 1}' || exit 1; done` → exit 0; `for c in fastembed onnxruntime tokenizers huggingface-hub numpy; do grep "^| $c " docs/architecture/license-policy.md | awk -F'|' '{if ($8 !~ /GREEN/) exit 1}' || exit 1; done` → exit 0; `grep -E '^- [0-9]{4}-[0-9]{2}-[0-9]{2}:.*fastembed' docs/architecture/license-policy.md` → exit 0, at least one hit; `grep '^| fastembed ' docs/architecture/license-policy.md | grep -q '0\.9\.0'` → exit 0; `grep '^| fastembed ' docs/architecture/license-policy.md | grep -q 'https://github.com/qdrant/fastembed'` → exit 0.
+- [ ] **AC17** — `apps/ai/env.example` and `apps/ai/scripts/dev.sh` document `EMBEDDING_BACKEND` and the four `EMBEDDING_FASTEMBED_*` knobs. Pass bar: `grep -c 'EMBEDDING_BACKEND' apps/ai/env.example` → exit 0, output ≥ 1; `grep -oE 'EMBEDDING_FASTEMBED_[A-Z_]+' apps/ai/env.example | sort -u | wc -l` → exit 0, output `4`; `grep -c 'EMBEDDING_BACKEND' apps/ai/scripts/dev.sh` → exit 0, output ≥ 1; `grep -c 'EMBEDDING_FASTEMBED' apps/ai/scripts/dev.sh` → exit 0, output ≥ 4.
 
 ## Verification
 
@@ -396,7 +518,7 @@ the commit SHA that introduced it.
   backends **must re-run the ingest** (`cmd/sync`) so the stored provider vectors and the
   query-path vectors come from the same backend; the staleness flagging marks the other
   backend's rows stale but still serves them
-  (`apps/core/internal/server/semantic_retrieval_grpc.go:44`). This is recorded as a usage
+  (`apps/core/internal/server/semantic_retrieval_grpc.go:42`). This is recorded as a usage
   instruction in `apps/ai/env.example`; a follow-up ticket may automate the switch, but this
   ticket does not.
 - **No measured CPU inference p95 exists for either backend in this repository.** TKT-106l
