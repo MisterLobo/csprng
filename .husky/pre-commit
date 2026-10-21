@@ -106,3 +106,20 @@ node scripts/gate-decision-log-table.mjs || echo "[TKT-236 advisory] decision-lo
 # HISTORICAL-DISCLOSED at adoption, so the gate is green by construction and
 # catches NEW drift only. Read-only. See scripts/gate-session-stamp-format.mjs --help.
 node scripts/gate-session-stamp-format.mjs --staged
+
+# TKT-277h tenant-onboarding freeze gate — ADVISORY in this phase.
+#
+# The user's directive of 2026-10-22 froze the tenant-onboarding lane until
+# the new home has PROVEN it preserves the path and the USER has authorized
+# the removal. The waiver that authorizes it is a commit-message construct,
+# and this phase has NO commit message: git writes COMMIT_EDITMSG in
+# prepare-commit-msg, which runs AFTER pre-commit, so during pre-commit that
+# file holds the PREVIOUS commit's message. A fail-closed phase here would
+# therefore make the waiver unreachable end-to-end and leave --no-verify as
+# the only escape — which skips every hook, commitlint included, and leaves
+# no machine record.
+#
+# So this phase REPORTS every finding and exits 0, and `.husky/commit-msg` —
+# the only phase that receives the message — enforces it fail-closed. Same
+# split, same reasoning as the TKT-219b atomic-commit gate above.
+node scripts/gate-onboarding-frozen.mjs --advisory

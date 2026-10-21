@@ -56,4 +56,30 @@
 # being moved anyway.
 node scripts/gate-atomic-commit.mjs --message "$1"
 
+# TKT-277h tenant-onboarding freeze gate — the MESSAGE phase, and the only
+# phase that can judge the removal waiver. `$1` is the commit-message file.
+#
+# The user's directive of 2026-10-22: "tenant onboarding must be frozen and
+# removed only if the new home in ops proves it preserves the path. no removal
+# without explicit authorization from user". The lane is the ORACLE for
+# TKT-277g's path-preservation proof, so a stray edit destroys the thing being
+# measured; and the removal needs an authorization that no lane can author for
+# itself. So this phase refuses a staged change to a frozen path unless the
+# message carries
+#
+#     Onboarding-Unfreeze: user-authorized <YYYY-MM-DD> <TKT-NNN>
+#
+# AND the named ticket carries a table row whose `Authorizer` cell is exactly
+# `user`. The directive itself is NOT that authorization: it froze the lane,
+# it did not authorize the removal.
+#
+# Judged on the STAGED SET only: another lane's uncommitted work inside a
+# frozen path must not block a commit that does not touch it. The staged set
+# INCLUDES deletions — the removal act this gate governs IS a deletion.
+#
+# FAILURE POSTURE: fail-CLOSED on a finding (exit 1 aborts the commit) and
+# fail-OPEN on the gate's own internal error, with a loud banner, because
+# core.hooksPath makes this hook shared by every lane in the repo.
+node scripts/gate-onboarding-frozen.mjs --message "$1"
+
 npx --no -- commitlint --edit "$1"
