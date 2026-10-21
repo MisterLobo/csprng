@@ -26,7 +26,9 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import PlainTextResponse
 
 from .config import config
+from .embedding_fastembed import FastEmbedService
 from .embedding_service import (
+    EmbeddingBackend,
     EmbeddingConfig,
     EmbeddingService,
     service_from,
@@ -45,7 +47,13 @@ _signal_proxy = None
 # Composition root: one embedding client for the process lifetime. Built AFTER
 # `.config` has been imported (it loads `.env` into the environment), so the
 # env-overridable knob surface sees the same values the rest of the app does.
-embedding_service = EmbeddingService(EmbeddingConfig.from_env())
+embedding_config = EmbeddingConfig.from_env()
+if embedding_config.backend == "fastembed":
+    # The dev-only in-process backend (TKT-288). Reachable only through
+    # `EMBEDDING_BACKEND=fastembed`; the vLLM HTTP client stays the default.
+    embedding_service: EmbeddingBackend = FastEmbedService(embedding_config)
+else:
+    embedding_service = EmbeddingService(embedding_config)
 
 # The ADR-018b G->P embedding hop's server-side adapter. Composed at module
 # scope because the servicer owns NO lifecycle: it dials nothing and holds no

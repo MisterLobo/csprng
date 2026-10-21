@@ -7,16 +7,25 @@ Architecture (ADR-018 D6, ADR-019 D1, TKT-106l decision log 2026-10-10):
                     (this module)       (launched separately, e.g. by
                                         apps/ai/scripts/serve-embeddings.sh)
 
-This module holds NO inference engine. `apps/ai` is an HTTP *client* of the
-serve process: it forwards the request to `POST {EMBEDDING_BASE_URL}/v1/embeddings`
-and re-shapes the upstream envelope into the OpenAI shape plus one addition —
-every datum carries the `model_version` stamp `bge-base-en-v1.5@<hf-commit-sha>`
-that the parent TKT-106 storage-ingest handoff keys its staleness flag on.
+This module holds NO inference engine on the production path. `apps/ai` is an
+HTTP *client* of the serve process: it forwards the request to
+`POST {EMBEDDING_BASE_URL}/v1/embeddings` and re-shapes the upstream envelope
+into the OpenAI shape plus one addition — every datum carries the
+`model_version` stamp `bge-base-en-v1.5@<hf-commit-sha>` that the parent
+TKT-106 storage-ingest handoff keys its staleness flag on.
 
-Hosting the engine inside this process is deliberately not done: the parent's
-own acceptance wording is "`vllm serve` with the selected embedding model", and
-the weights then keep their own deployment, restart and scaling lifecycle
-instead of being coupled to the app's.
+Hosting the engine inside this process is deliberately not done on the
+production path: the parent's own acceptance wording is "`vllm serve` with the
+selected embedding model", and the weights then keep their own deployment,
+restart and scaling lifecycle instead of being coupled to the app's.
+
+The one exception is development-only and explicitly selected (TKT-288): with
+`EMBEDDING_BACKEND=fastembed` the pinned model is hosted IN-PROCESS by
+`src/embedding_fastembed.py`, so a developer needs no separately-launched
+`vllm serve` process at all. The default backend stays the vLLM HTTP client
+described above, the fastembed path is reachable only through that one
+environment variable, and no production manifest, image or deployment
+references it.
 
 One config surface (AC9): every knob lives in `EmbeddingConfig` and is
 env-overridable under the `EMBEDDING_` prefix. The `VLLM_` prefix is deliberately
@@ -32,6 +41,7 @@ No database is touched anywhere in this module (AC10): the parent TKT-106 owns t
 storage-ingest writer, and this lane's contract ends at `(vector, model_version)`.
 """
 
+import abc
 import logging
 import os
 from collections.abc import Mapping, Sequence
@@ -73,6 +83,24 @@ _REASON_UPSTREAM_UNHEALTHY: Final[str] = "upstream-unhealthy"
 _REASON_MODEL_NOT_SERVED: Final[str] = "model-not-served"
 _REASON_CONFIG_ERROR: Final[str] = "config-error"
 _REASON_READY: Final[str] = "ready"
+# The fastembed backend's own reasons (TKT-288): the engine cannot be built at
+# all, and the engine is still being built in the background.
+_REASON_ENGINE_UNAVAILABLE: Final[str] = "engine-unavailable"
+_REASON_LOADING: Final[str] = "loading"
+
+#: The backend selectors `EMBEDDING_BACKEND` accepts (TKT-288). `vllm` is the
+#: production HTTP client; `fastembed` is the dev-only in-process engine.
+EmbeddingBackendName = Literal["vllm", "fastembed"]
+
+_EMBEDDING_BACKENDS: Final[dict[str, EmbeddingBackendName]] = {
+    "vllm": "vllm",
+    "fastembed": "fastembed",
+}
+
+#: The boolean vocabularies `_bool_env` accepts, matched case-insensitively
+#: after the value is trimmed.
+_TRUTHY_ENV_VALUES: Final[frozenset[str]] = frozenset({"1", "true", "yes", "on"})
+_FALSY_ENV_VALUES: Final[frozenset[str]] = frozenset({"0", "false", "no", "off"})
 
 
 # ---------------------------------------------------------------------------
@@ -136,6 +164,80 @@ def _str_env(env: Mapping[str, str], key: str, fallback: str) -> str:
     return raw.strip() or fallback
 
 
+def _optional_str_env(env: Mapping[str, str], key: str) -> str | None:
+    """Read an optional string knob; unset and blank both mean "not set"."""
+    raw = env.get(key)
+    if raw is None:
+        return None
+    return raw.strip() or None
+
+
+def _optional_int_env(env: Mapping[str, str], key: str, minimum: int) -> int | None:
+    """Read an optional int knob; `None` means "let the engine decide"."""
+    raw = env.get(key)
+    if raw is None or not raw.strip():
+        return None
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        logger.warning("embedding config: %s=%r is not an integer; ignoring it", key, raw)
+        return None
+    if value < minimum:
+        logger.warning(
+            "embedding config: %s=%d is below the minimum %d; ignoring it",
+            key,
+            value,
+            minimum,
+        )
+        return None
+    return value
+
+
+def _bool_env(env: Mapping[str, str], key: str, fallback: bool) -> bool:
+    """Read a boolean knob, repairing (with a log) anything unusable.
+
+    The truthy vocabulary is `1`/`true`/`yes`/`on` and the falsy one is
+    `0`/`false`/`no`/`off`, both matched case-insensitively after the value is
+    trimmed. Anything else falls back to `fallback` with a warning.
+    """
+    raw = env.get(key)
+    if raw is None or not raw.strip():
+        return fallback
+    value = raw.strip().lower()
+    if value in _TRUTHY_ENV_VALUES:
+        return True
+    if value in _FALSY_ENV_VALUES:
+        return False
+    logger.warning("embedding config: %s=%r is not a boolean; using %s", key, raw, fallback)
+    return fallback
+
+
+def _backend_env(
+    env: Mapping[str, str], key: str, fallback: EmbeddingBackendName
+) -> EmbeddingBackendName:
+    """Read the backend selector; an unrecognised value is repaired to `fallback`.
+
+    The value is trimmed and matched case-insensitively, exactly like the
+    other knobs here.
+    """
+    raw = env.get(key)
+    if raw is None:
+        return fallback
+    value = raw.strip().lower()
+    if not value:
+        return fallback
+    selected = _EMBEDDING_BACKENDS.get(value)
+    if selected is None:
+        logger.warning(
+            "embedding config: %s=%r is not a known backend; using %r",
+            key,
+            raw,
+            fallback,
+        )
+        return fallback
+    return selected
+
+
 @dataclass(frozen=True)
 class EmbeddingConfig:
     """The one env-overridable config surface for the embedding path (AC9).
@@ -161,6 +263,15 @@ class EmbeddingConfig:
     probe_timeout_seconds: float = 5.0
     max_inputs_per_request: int = 32
     max_input_chars: int = 8192
+    # Backend selector (TKT-288). `vllm` (the default) is the production HTTP
+    # client of the separately-launched serve process; `fastembed` is the
+    # dev-only in-process engine.
+    backend: EmbeddingBackendName = "vllm"
+    # fastembed-only knobs (TKT-288). `None` means "fastembed's own default".
+    fastembed_threads: int | None = None
+    fastembed_batch_size: int = 256
+    fastembed_cache_dir: str | None = None
+    fastembed_local_files_only: bool = False
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "EmbeddingConfig":
@@ -204,6 +315,17 @@ class EmbeddingConfig:
                 env, "EMBEDDING_MAX_INPUTS_PER_REQUEST", 32, minimum=1
             ),
             max_input_chars=_int_env(env, "EMBEDDING_MAX_INPUT_CHARS", 8192, minimum=1),
+            backend=_backend_env(env, "EMBEDDING_BACKEND", "vllm"),
+            fastembed_threads=_optional_int_env(
+                env, "EMBEDDING_FASTEMBED_THREADS", minimum=1
+            ),
+            fastembed_batch_size=_int_env(
+                env, "EMBEDDING_FASTEMBED_BATCH_SIZE", 256, minimum=1
+            ),
+            fastembed_cache_dir=_optional_str_env(env, "EMBEDDING_FASTEMBED_CACHE_DIR"),
+            fastembed_local_files_only=_bool_env(
+                env, "EMBEDDING_FASTEMBED_LOCAL_FILES_ONLY", False
+            ),
         )
 
     @property
@@ -395,11 +517,53 @@ class ModelLoadState:
 
 
 # ---------------------------------------------------------------------------
+# The shared seam (TKT-288)
+# ---------------------------------------------------------------------------
+
+
+class EmbeddingBackend(abc.ABC):
+    """The seam both embedding backends satisfy (TKT-288).
+
+    The vLLM HTTP client (`EmbeddingService`) and the dev-only in-process
+    fastembed backend (`FastEmbedService`) both satisfy these seven members,
+    so one route, one gRPC servicer and one composition root can serve
+    either. `refresh()` is deliberately NOT part of the seam: the vLLM path's
+    `refresh()` performs two HTTP probes against the upstream, and the
+    fastembed path's is a local state check — the two are not the same
+    operation, so neither is imposed on the other.
+    """
+
+    @property
+    @abc.abstractmethod
+    def config(self) -> EmbeddingConfig: ...
+
+    @property
+    @abc.abstractmethod
+    def model_version(self) -> str: ...
+
+    @property
+    @abc.abstractmethod
+    def is_ready(self) -> bool: ...
+
+    @abc.abstractmethod
+    def load_state(self) -> ModelLoadState: ...
+
+    @abc.abstractmethod
+    async def start(self) -> ModelLoadState: ...
+
+    @abc.abstractmethod
+    async def stop(self) -> None: ...
+
+    @abc.abstractmethod
+    async def embed(self, inputs: Sequence[str]) -> EmbeddingResponse: ...
+
+
+# ---------------------------------------------------------------------------
 # Client
 # ---------------------------------------------------------------------------
 
 
-class EmbeddingService:
+class EmbeddingService(EmbeddingBackend):
     """HTTP client of the separately-launched embedding serve process.
 
     Not a server for the model: it opens a pooled client, probes the upstream,
@@ -615,10 +779,10 @@ class EmbeddingService:
 router = APIRouter(prefix="/v1", tags=["embeddings"])
 
 
-def service_from(request: Request) -> EmbeddingService | None:
+def service_from(request: Request) -> EmbeddingBackend | None:
     """Resolve the service the app composed, if it composed one."""
     candidate: Any = getattr(request.app.state, "embedding_service", None)
-    return candidate if isinstance(candidate, EmbeddingService) else None
+    return candidate if isinstance(candidate, EmbeddingBackend) else None
 
 
 def _error(status_code: int, code: str, error_type: str, message: str) -> JSONResponse:

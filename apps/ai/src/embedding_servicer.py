@@ -55,7 +55,7 @@ from csprng.search.v1 import search_pb2, search_pb2_grpc  # type: ignore[import-
 from grpc import ServicerContext
 
 from .embedding_service import (
-    EmbeddingService,
+    EmbeddingBackend,
     ModelNotReadyError,
     UpstreamContractError,
     UpstreamRejectedError,
@@ -369,7 +369,7 @@ class EmbeddingServicer(search_pb2_grpc.EmbeddingServiceServicer):  # type: igno
 
     def __init__(
         self,
-        embedding_service: EmbeddingService,
+        embedding_service: EmbeddingBackend,
         config: EmbeddingServicerConfig,
     ) -> None:
         self._embedding_service = embedding_service
