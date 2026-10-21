@@ -7,7 +7,7 @@
 - **Tags:** backend, database, architecture
 - **Status:** done
 - **Responsible agent:** architect
-- **Agents (lifecycle):** supervisor (author/cutter); architect (implementer — design decision, pending); backend-dev (implementer — code, pending); backend-testing (testing, pending); backend-qa (QA, pending); devops-qa (doc-integrity gate, pending); backend-lead (closer, pending)
+- **Agents (lifecycle):** supervisor (author/cutter, promotion review-loop); architect (implementer — design decision); backend-dev (implementer — code); backend-testing (testing); backend-qa (QA); devops-qa (doc-integrity gate); backend-lead (closer)
 - **Created:** 2026-10-21
 - **Linked sessions:** `docs/sessions/2026-10-21.md`
 
