@@ -92,6 +92,26 @@ class StubFastEmbedEngineWithoutTokenCount:
         return stub_vectors(self._dim, len(documents))
 
 
+class StubFastEmbedEngineFactory:
+    """Stands in for `fastembed.TextEmbedding` and RECORDS its constructor kwargs.
+
+    fastembed's `TextEmbedding.__init__` takes the engine's construction
+    arguments — `model_name`, `threads`, `cache_dir`, `local_files_only` and
+    `cuda` — so this stub records exactly what the backend hands the engine.
+    It builds no weights, opens no socket and starts no process.
+    """
+
+    def __init__(self, *, engine: StubFastEmbedEngine | None = None) -> None:
+        #: The construction arguments the backend handed the engine.
+        self.kwargs: dict[str, Any] = {}
+        #: The engine the factory built — the stub, never a real one.
+        self.engine = engine if engine is not None else StubFastEmbedEngine()
+
+    def __call__(self, **kwargs: Any) -> StubFastEmbedEngine:
+        self.kwargs = dict(kwargs)
+        return self.engine
+
+
 def stub_config(**overrides: Any) -> EmbeddingConfig:
     """The config surface a fastembed test uses: the fastembed backend."""
     base = EmbeddingConfig(backend="fastembed")
