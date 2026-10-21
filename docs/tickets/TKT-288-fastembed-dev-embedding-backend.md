@@ -270,10 +270,10 @@ class FastEmbedService(EmbeddingBackend):
     FastAPI lifespan, so an inline construction would leave uvicorn serving **nothing** — not
     even `/readyz` — for the whole first-run download.
   - The construction itself is:
-    `TextEmbedding(model_name=EMBEDDING_MODEL_ID, threads=config.fastembed_threads, cache_dir=config.fastembed_cache_dir, local_files_only=config.fastembed_local_files_only, cuda=config.fastembed_cuda_device)`.
+    `TextEmbedding(model_name=EMBEDDING_MODEL_ID, threads=config.fastembed_threads, cache_dir=config.fastembed_cache_dir, local_files_only=config.fastembed_local_files_only, cuda=_cuda_device(config.fastembed_cuda))`.
     `EMBEDDING_MODEL_ID` is **imported from `embedding_service.py`** — the pin is not
     re-declared here.
-    **`cuda=config.fastembed_cuda_device` is added by the CUDA amendment (2026-10-21).** It
+    **`cuda=_cuda_device(config.fastembed_cuda)` is added by the CUDA amendment (2026-10-21).** It
     passes fastembed's **own** `cuda` parameter — `Device.AUTO` / `Device.CUDA` / `Device.CPU`
     — rather than re-implementing device detection here. `Device.AUTO` is fastembed's default
     behaviour and already means *"use CUDA when the runtime offers it"*: fastembed asks
