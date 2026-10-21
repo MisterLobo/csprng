@@ -86,14 +86,40 @@ let rankedStatus = 200;
 /** Direct-supply status: 200 answers with providers, anything else fails. */
 let directStatus = 200;
 
+/**
+ * The card fixtures carry the gateway's card shape (TKT-290b): the
+ * `availability` is the OBJECT the gateway now sends — `{state,
+ * slot_count, slots[]}` — never a pre-rendered label. The card's parser
+ * reads that object, and the card renders one of the three pinned lines.
+ */
 const RANKED_PROVIDERS = [
-  { name: 'Maya Rodriguez', availability: 'Next available: Today' },
-  { name: 'James Chen', availability: 'Next available: Tomorrow' },
+  {
+    name: 'Maya Rodriguez',
+    availability: {
+      state: 'available',
+      slot_count: 3,
+      slots: [
+        { start_utc: '2026-10-21T09:00:00Z', end_utc: '2026-10-21T10:00:00Z' },
+        { start_utc: '2026-10-22T11:00:00Z', end_utc: '2026-10-22T12:00:00Z' },
+        { start_utc: '2026-10-24T15:00:00Z', end_utc: '2026-10-24T16:00:00Z' },
+      ],
+    },
+  },
+  {
+    name: 'James Chen',
+    availability: { state: 'unavailable', slot_count: 0, slots: [] },
+  },
 ];
 
 const DIRECT_PROVIDERS = [
-  { name: 'Sarah Park', availability: 'Next available: Today' },
-  { name: 'David Williams', availability: 'Next available: Wednesday' },
+  {
+    name: 'Sarah Park',
+    availability: { state: 'unavailable', slot_count: 0, slots: [] },
+  },
+  {
+    name: 'David Williams',
+    availability: { state: 'unknown', slot_count: 0, slots: [] },
+  },
 ];
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -222,8 +248,17 @@ describe('pipeline-demo — C2 ranked render (TKT-106m)', () => {
     const cards = screen.queryAllByTestId('provider-card');
     expect(cards).toHaveLength(RANKED_PROVIDERS.length);
     expect(providerNames()).toEqual(['Maya Rodriguez', 'James Chen']);
-    expect(screen.getByText('Next available: Today')).toBeTruthy();
-    expect(screen.getByText('Next available: Tomorrow')).toBeTruthy();
+    // The card renders the availability LINE — the pinned copy for each
+    // state, asserted by the `provider-availability` test id (never
+    // `getByTestId`: two cards render, so it would throw).
+    expect(
+      screen.getAllByTestId('provider-availability').map((e) => e.textContent),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('Next available: '),
+        'No open slots in the search window',
+      ]),
+    );
 
     // The ranked POST happened and the direct-supply fallback did not.
     const rankedPost = capturedRequests.find((r) => r.url.includes('/ranked'));
@@ -245,7 +280,16 @@ describe('pipeline-demo — C2 ranked render (TKT-106m)', () => {
     const cards = screen.queryAllByTestId('provider-card');
     expect(cards).toHaveLength(DIRECT_PROVIDERS.length);
     expect(providerNames()).toEqual(['Sarah Park', 'David Williams']);
-    expect(screen.getByText('Next available: Today')).toBeTruthy();
+    // The same pinned copy, asserted by the `provider-availability` test
+    // id — the direct-supply view renders the very same card contract.
+    expect(
+      screen.getAllByTestId('provider-availability').map((e) => e.textContent),
+    ).toEqual(
+      expect.arrayContaining([
+        'No open slots in the search window',
+        'Availability unknown',
+      ]),
+    );
     expect(screen.queryByTestId('empty-state')).toBeNull();
 
     const rankedPost = capturedRequests.find((r) => r.url.includes('/ranked'));
