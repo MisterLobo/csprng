@@ -26,6 +26,7 @@ import (
 	signalv1 "github.com/csprng/core/internal/grpc/pb/csprng/signal/v1"
 	tenantv1 "github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1"
 	"github.com/csprng/core/internal/models"
+	"github.com/csprng/core/internal/observability"
 	"github.com/csprng/core/internal/openbao"
 	"github.com/csprng/core/internal/provision"
 	"github.com/gofiber/fiber/v3"
@@ -786,8 +787,26 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	} else {
 		log.Warn("availability routes disabled: no durable audit sink configured")
 	}
+	// TKT-106v: the pipeline metrics handle — the deny-path counter's
+	// instrument (ADR-018b Deferred #3).
+	//
+	// It is built over the GLOBAL meter provider. No MeterProvider is
+	// installed anywhere in this tree, so the global provider is a no-op
+	// and NewMetrics therefore never fails on it — the meter is never
+	// nil. On an error the handle is SKIPPED: the error is logged, no
+	// handle is assigned, and the /metrics route then serves the
+	// availability writer alone.
+	//
+	// The SAME handle is installed in three seats below: the gRPC
+	// server's Metrics field, the /metrics route, and the deny-path
+	// write seam.
+	pipelineMetrics, metricsErr := observability.NewMetrics(otel.GetMeterProvider().Meter(observability.MeterName))
+	if metricsErr != nil {
+		log.Error("server: pipeline metrics construction failed — the deny-path counter will not be observable",
+			zap.Error(metricsErr))
+	}
 	app.Get("/metrics", func(c fiber.Ctx) error {
-		return handleMetricsWithAvailability(c, availabilityMetrics)
+		return handleMetricsWithAvailability(c, availabilityMetrics, pipelineMetrics)
 	})
 
 	// TKT-070 auth surface: gRPC-only (csprng.auth.v1.AuthService on
@@ -958,6 +977,18 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 
 	searchv1.RegisterSemanticRetrievalServer(grpcServer, &SemanticRetrievalGRPCServer{
 		EmbeddingClient: embeddingClient,
+		// TKT-106v: the pipeline metrics handle — the SAME handle the
+		// /metrics route renders. The orchestrator reads it back through
+		// NewComposedSearchPipeline, so the per-stage instruments are
+		// live in production too.
+		Metrics: pipelineMetrics,
+		// TKT-106v: the DENY-PATH WRITE SEAM. The composed Search
+		// handler calls it exactly once on the authz gate's deny branch,
+		// carrying the verified tenant id and the gate's INTERNAL cause.
+		// The cause never reaches the caller (ADR-018b:47).
+		DenyPathRecorder: func(ctx context.Context, tenantID, cause string) {
+			pipelineMetrics.RecordDeniedSearch(ctx, tenantID, cause)
+		},
 		// TKT-106y: the scope seam the authz gate asserts against. It
 		// resolves through the SAME tenant directory the TenantDBOpener
 		// closure below uses, so the gate and the tenant-scoped read

@@ -29,10 +29,11 @@ import (
 // indistinguishable to the caller, or the reason string becomes a free
 // oracle. The literal is the ADR's own.
 //
-// It is used at ALL FOUR denial sites of the composed path: the
+// It is used at ALL FIVE denial sites of the composed path: the
 // interceptor's deny builder (jwt_tenant_interceptor.go), the handler's
-// missing-tenant-context denial (below), the authz gate's denial, and
-// the gate's failed-scope-resolution path. The gRPC status code is
+// missing-tenant-context denial (below), the rate-limit-charge
+// rejection, the authz gate's denial, and the gate's
+// failed-scope-resolution path. The gRPC status code is
 // codes.Unauthenticated at every one of them.
 //
 // The CAUSE of a denial is never in the status message and never in the
@@ -187,6 +188,13 @@ func (s *SemanticRetrievalGRPCServer) Search(ctx context.Context, req *searchv1.
 			zap.String("resolved_scope_id", scope.ID.String()),
 			zap.String("resolved_schema", scope.SchemaName),
 			zap.Error(gateErr))
+		// The deny-path record (TKT-106v): EXACTLY ONE record per gate
+		// denial, written through the seam, carrying the verified tenant
+		// id and the specific internal cause. A nil seam is a no-op —
+		// never a panic, never a search failure.
+		if s.DenyPathRecorder != nil {
+			s.DenyPathRecorder(ctx, tenantID, decision.Cause)
+		}
 		return nil, status.Error(codes.Unauthenticated, searchNotPermitted)
 	}
 

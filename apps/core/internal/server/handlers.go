@@ -69,18 +69,39 @@ func handleReadinessWithCheckers(checkers []HealthChecker) fiber.Handler {
 	}
 }
 
+// prometheusWriter is the seam the /metrics route renders through.
+//
+// It is satisfied by the availability writer
+// (availability.AsyncRateLimitMetrics) and by the pipeline writer
+// (observability.Metrics, which renders the deny-path counter).
+//
+// The route takes a LIST of writers so the two metric families render on
+// the SAME scrape, one after the other, in the order they are passed.
+type prometheusWriter interface {
+	WritePrometheus(io.Writer) error
+}
+
 func handleMetrics(c fiber.Ctx) error {
 	return handleMetricsWithAvailability(c, nil)
 }
 
-func handleMetricsWithAvailability(c fiber.Ctx, metrics interface{ WritePrometheus(io.Writer) error }) error {
+// handleMetricsWithAvailability renders the /metrics body: the house
+// core-up gauge, then every Prometheus writer it is given.
+//
+// A nil writer is SKIPPED, so a caller with no writer to add needs no
+// change and an unwired metric family simply contributes nothing to the
+// scrape.
+func handleMetricsWithAvailability(c fiber.Ctx, writers ...prometheusWriter) error {
 	var body strings.Builder
 	body.WriteString(`# HELP csprng_core_up Core service is up
 # TYPE csprng_core_up gauge
 csprng_core_up 1
 `)
-	if metrics != nil {
-		if err := metrics.WritePrometheus(&body); err != nil {
+	for _, writer := range writers {
+		if writer == nil {
+			continue
+		}
+		if err := writer.WritePrometheus(&body); err != nil {
 			return err
 		}
 	}

@@ -106,6 +106,21 @@ type SemanticRetrievalGRPCServer struct {
 	// the request.
 	RateLimitCharge func(ctx context.Context, tc authz.TenantContext) error
 
+	// DenyPathRecorder is the DENY-PATH WRITE SEAM (TKT-106v): the
+	// composed Search handler calls it EXACTLY ONCE on the authz
+	// gate's deny branch, BEFORE the deny response is returned,
+	// carrying the verified tenant id and the gate's INTERNAL denial
+	// cause.
+	//
+	// The cause never reaches the caller: the denial reason the caller
+	// sees is the single opaque value ADR-018b:47 requires, and the
+	// cause is recorded internally only.
+	//
+	// A nil seam is a NO-OP — never a panic, never a search failure.
+	// The production wiring assigns it in server.RunWithDeps; a test
+	// that counts deny-path records STUBS it.
+	DenyPathRecorder func(ctx context.Context, tenantID, cause string)
+
 	// TKT-106p: observability and audit seams (TKT-106f wiring). All are
 	// optional; a nil seam suppresses that emission and never blocks a
 	// search. They are set by the production wiring in server.RunWithDeps
