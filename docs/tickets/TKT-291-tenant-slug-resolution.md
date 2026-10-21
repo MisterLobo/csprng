@@ -226,8 +226,47 @@ Live infrastructure is required for the AC bars. The sanctioned scratch venue al
 Commands run and their evidence (implementer pastes outputs at close):
 
 ```
-<command 1>  → <exit 0 + summary>
-<command 2>  → <exit 0 + summary>
+cd apps/core && go vet ./...
+  → exit 0, no findings (no output)
+
+cd apps/core && CSPRNG_RLS_TEST_DATABASE_URL='postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest?sslmode=disable' \
+  go test ./internal/availability/ ./internal/enrich/ ./internal/graph/ ./internal/pipeline/ ./internal/schedule/ ./internal/server/ -count=1 -coverprofile=coverage.out
+  → exit 0 — ok availability 3.798s (71.5%), enrich 0.014s (90.5%), graph 1.388s (74.5%),
+    pipeline 4.525s (93.6%), schedule 0.007s (100.0%), server 15.225s (79.0%)
+
+cd apps/core && go tool cover -func=coverage.out | grep -E '^total:'
+  → total: (statements) 77.6%   — every package above the 60% internal/ floor
+
+AC1  go test ./internal/availability/ -run '^TestBunStoreResolvesTenantSchemaBySlug$' -count=1 -v
+  → --- PASS: TestBunStoreResolvesTenantSchemaBySlug (1.16s)
+AC2  go test ./internal/availability/ -run '^TestBunStoreFailsClosedWithoutTenantResolution$' -count=1 -v
+  → --- PASS: TestBunStoreFailsClosedWithoutTenantResolution (0.36s)  (no_resolver / failing_resolver / row_without_schema_name)
+AC3  go test ./internal/enrich/ -run '^TestResolveGraphNameUsesTenantSlug$' -count=1 -v
+  → --- PASS: TestResolveGraphNameUsesTenantSlug (0.00s)
+AC4  go test ./internal/graph/ -run '^TestQueryHelpersUseTenantSlugStamp$' -count=1 -v
+  → --- PASS: TestQueryHelpersUseTenantSlugStamp (0.00s)
+AC5  go test ./internal/pipeline/ -run '^TestPipelineResolvesTenantSlugForAvailability$' -count=1 -v
+  → --- PASS: TestPipelineResolvesTenantSlugForAvailability (1.10s)
+AC6/AC7  git show --name-only --format= $(git log --format=%H --grep='Refs: TKT-291') -- <paths>
+  → PASS, exit 0 (seven commits carry the footer; none touches the interceptor, the migrations or the tenant models)
+AC8  the scoped six-package run above → exit 0, six ok
+AC9  go vet ./... → exit 0, no findings
+AC10 grep -cE '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| \*\*mechanism selected:' <ticket>  → 1
+AC11 grep -c '^### The three candidate mechanisms' <ticket>                       → 0
+AC12 go test ./internal/server/ -run '^TestTenantDBOpenerUsesResolvedSchemaName$' -count=1 -v
+  → --- PASS: TestTenantDBOpenerUsesResolvedSchemaName (0.02s)
+
+node scripts/gate-doc-integrity.mjs --quiet
+  → exit 0, REGRESSION=0  (the FINAL gate — devops-qa's row below)
+
+Pre-fix reproduction (the old derivations re-introduced one at a time in a scratch copy
+outside the workspace — every bar went RED, proving the bars are not vacuous):
+  withTenant → models.SchemaName(tenantID):  AC1 FAILS with ERROR: relation "providers" does not
+                exist (SQLSTATE 42P01);  AC5 FAILS with "Stage 5 degraded … schedule data
+                unavailable; returning all candidates"
+  resolveScope → slug from the ctx tenant id: AC3 FAILS (helper call carried tenant
+                "2320e7fc-…", want "acme");  AC4 FAILS (captured Cypher carried
+                graph_tenant_2320e7fc-… and the UUID in every predicate)
 ```
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
@@ -243,12 +282,29 @@ Commands run and their evidence (implementer pastes outputs at close):
 
 - `docs/tickets/TKT-291-tenant-slug-resolution.md` — this ticket (cut 2026-10-21, `Refs: TKT-291`).
 - `docs/tickets/README.md` — the TKT-291 index row (promotion commit, `Refs: TKT-291`).
+- `apps/core/internal/availability/bun_store.go` — the store takes a `ScopeResolver` and uses the resolved row's `schema_name` verbatim; `models.SchemaName` and the `models` import are gone; nil/error/empty → `ErrStoreUnavailable`.
+- `apps/core/internal/availability/bun_store_test.go` — hermetic coverage of the new fail-closed paths.
+- `apps/core/internal/availability/tenant_scope_test.go` — **new**: the package's first live harness (15432 assertion + `testvenue.MustDropAndRecreate`), driving the real store with a UUID tenant id — AC1/AC2.
+- `apps/core/internal/enrich/enrich.go` — `Options.Resolver`, `ErrTenantScopeUnresolved`, `ResolveGraphName(ctx, resolver)`, the slug-derived graph name and Cypher predicates.
+- `apps/core/internal/enrich/enrich_test.go` — `TestGraphNameFromTenantContextOnly` replaced by `TestResolveGraphNameUsesTenantSlug` — AC3.
+- `apps/core/internal/enrich/bench_test.go` — follows the `Querier` mirror's renamed parameter.
+- `apps/core/internal/graph/graph.go` — `GraphName(tenantSlug)`; the doc corrected to `graph_tenant_<slug>`.
+- `apps/core/internal/graph/queries.go` — the five helpers' parameter renamed AND re-valued to `tenantSlug` — AC4.
+- `apps/core/internal/graph/queries_slug_test.go` — **new**: asserts the emitted Cypher carries the slug and no UUID — AC4.
+- `apps/core/internal/pipeline/tenant_slug_availability_test.go` — **new**: the composed pipeline's Stage 5 with the REAL store and a UUID tenant id — AC5.
+- `apps/core/internal/pipeline/fixture_test.go`, `apps/core/internal/pipeline/orchestrator_test.go`, `apps/core/internal/pipeline/tenant_scoping_test.go` — follow the re-valued `Querier`/store seams.
+- `apps/core/internal/server/server.go` — the tenant directory hoisted above the availability wiring; ONE `scopeResolver` closure; `Deps.AvailabilityScopeResolver`; `TenantDBOpener` extracted into the named seam `tenantDBOpener`, which CONSUMES `scope.SchemaName` (the `"tenant_<slug>"` literal is gone) — AC12.
+- `apps/core/internal/server/availability_wiring.go` — the long-lived store holds the resolver seam.
+- `apps/core/internal/server/pipeline_wiring.go` — the gate's ONE resolution threaded to both consumers.
+- `apps/core/internal/server/semantic_retrieval_grpc.go` — `FilterByAvailability` resolves through the same seam.
+- `apps/core/internal/server/tenant_db_opener_test.go` — **new**: asserts the opener's `search_path` is the row's own schema name — AC12.
+- `apps/core/internal/server/pipeline_wiring_inventory_test.go`, `apps/core/internal/server/search_reorder_test.go` — follow the new seams.
 
 ## Risks / open questions
 
 - **An existing green test pins the defective behaviour.** `apps/core/internal/enrich/enrich_test.go:270-294` (`TestGraphNameFromTenantContextOnly`) asserts `ResolveGraphName(ctx) == graph_tenant_<TenantContext.TenantID>` and that every helper call carries the context tenant id. Under every candidate mechanism it fails. AC8 runs `./internal/enrich/`, so the test MUST be updated to the expectation the architect's decision row states — the update is Plan step 2's work, not an afterthought.
 - **A second call site has the same defect.** `apps/core/internal/booking/bun_store.go:294` calls `models.SchemaName(kid)` with the validated-claim tenant id (a UUID). The booking package is not yet wired into the server, so the defect is latent there; this ticket does NOT fix it (it is outside the composed search path) and the booking lane must be told.
-- **HEAD's composed search path opens a handle with a literal placeholder.** `apps/core/internal/server/server.go:1025` — `models.NewSchemaScopedDB(cfg.DatabaseURL, "tenant_<slug>")`. The running dev binary's behaviour depends on whether the working tree's (another lane's, marked `// dev-only: DO NOT COMMIT`) hunk is in it; the landed state is what this ticket's Plan step 1 must consume (invariant 2, item iii) and what AC12 grades.
+- **HEAD's composed search path opened a handle with a literal placeholder — FIXED by this ticket.** `apps/core/internal/server/server.go` used `models.NewSchemaScopedDB(cfg.DatabaseURL, "tenant_<slug>")`; the opener now consumes the resolved row's own `schema_name` (AC12). NOTE for the next lane: another lane's uncommitted hunk (`// dev-only: DO NOT COMMIT` + `models.EnsureTenantSchema(ctx, scoped, scope.Slug)`) sits on the very line this ticket changed — it was deliberately NOT staged into `73156c91` and its owner must commit or drop it.
 - **Foreign uncommitted work sits in paths this ticket's implementer will touch.** `apps/core/internal/server/server.go` (the placeholder lines themselves, `1016-1027`), `apps/core/internal/server/pipeline_wiring.go`, `apps/core/internal/models/{public,tenant}.go`, `apps/core/migrations/000014_pii_column_cleanup.up.sql` are another lane's working-tree state. AC6 and AC7 are scoped to this ticket's own commits precisely so that lane's work neither trips nor satisfies them; the implementer must not stage or revert those hunks.
 - **`./internal/authz/` is currently RED in the working tree** (`TestMintDemoAC10`, another lane's uncommitted hunk). It is deliberately NOT in AC8's scoped set, but mechanism (a) touches that package, and its implementer must not "fix" the foreign failure.
 - **The live suites need the venue, and the venue's AGE grants are incomplete** (`cmd/graphlive` fails on `permission denied for table ag_graph`). AC1, AC2, AC5 and AC8 do not need AGE — the availability store is plain SQL — so this ticket is not blocked by the venue-grants defect, but the traversal itself cannot be proven end-to-end until that defect is fixed.
