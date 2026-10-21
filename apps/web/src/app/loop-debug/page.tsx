@@ -202,6 +202,19 @@ function setVideoSrcObject(
 ): void {
   if (el === null) return;
   (el as HTMLVideoElement & { srcObject: unknown }).srcObject = stream;
+  // Playback starts on ATTACH only: assigning `srcObject` alone never
+  // starts a media element. The `null` path is the DETACH (the teardown),
+  // and a detach that starts playback is a defect. A rejected `play()`
+  // (autoplay policy) is not a defect — swallow it so it never surfaces as
+  // an unhandled rejection.
+  if (stream !== null) {
+    // `Promise.resolve` guards the seam: a media element whose `play()`
+    // returns a non-promise (jsdom's unimplemented stub) must not throw
+    // here, and a rejected promise is swallowed either way.
+    void Promise.resolve(el.play()).catch(() => {
+      // Autoplay policy rejection — nothing to recover on this surface.
+    });
+  }
 }
 
 function readVideoSrcObject(el: HTMLVideoElement | null): unknown {
@@ -513,12 +526,14 @@ export default function LoopDebugPage({ deps }: { deps?: LoopDebugDeps }) {
           ref={localVideoRef}
           muted
           playsInline
+          autoPlay
         />
         <video
           aria-label="Remote video"
           data-testid="remote-video"
           ref={remoteVideoRef}
           playsInline
+          autoPlay
         />
         <p>{routerId === '' ? 'router_id:' : `router_id: ${routerId}`}</p>
         <p>

@@ -568,12 +568,18 @@ export default function ConferenceRoomPage({
           return;
         }
         setPermission('granted');
-        if (previewVideoRef.current !== null) {
-          (
-            previewVideoRef.current as HTMLVideoElement & {
-              srcObject: unknown;
-            }
-          ).srcObject = stream;
+        const preview = previewVideoRef.current;
+        if (preview !== null) {
+          (preview as HTMLVideoElement & { srcObject: unknown }).srcObject =
+            stream;
+          // Playback starts HERE, at the attach: assigning `srcObject` alone
+          // never starts a media element, and the autoplay flag is not
+          // honoured by every browser for a stream attached after mount.
+          // A rejected `play()` (autoplay policy) is not a defect — swallow
+          // it so it never surfaces as an unhandled rejection.
+          void Promise.resolve(preview.play()).catch(() => {
+            // Autoplay policy rejection — nothing to recover in the lobby.
+          });
         }
       } catch {
         if (!cancelled) setPermission('denied');
@@ -1071,6 +1077,7 @@ export default function ConferenceRoomPage({
           aria-label="Camera preview"
           muted
           playsInline
+          autoPlay
         />
         {permission === 'denied' ? (
           <PermissionPrompt
