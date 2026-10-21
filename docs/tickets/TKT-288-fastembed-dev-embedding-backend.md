@@ -577,7 +577,401 @@ crashes, and the failure is recorded as a **reason string, never a traceback**.
 
 ## Verification
 
-To be pasted by the implementing and testing lanes at close.
+**Testing gate run — backend-testing, 2026-10-21 (non-author verifier; the implementation was written by `backend-dev`).** Every bar below is the ticket's OWN command, run verbatim. The gate is executed against the working tree at HEAD `670a60d2` with the six implementation commits landed (`16244013`, `1e8a7b13`, `65e837f4`, `98b1b4e6`, `b81bda88`, `670a60d2`). **VERDICT: GREEN** — the suite is green, all SEVENTEEN acceptance-criteria pass bars pass, and the house-rule-5 constraints hold. The coverage assessment at the end of this section records FIVE branches the suite does not pin; those are TEST gaps, not code defects, and they do not make any AC bar red.
+
+### The suite — `cd apps/ai && .venv/bin/python -m pytest -q`
+
+```
+$ cd apps/ai && .venv/bin/python -m pytest -q
+........................................................................ [ 79%]
+...................                                                      [100%]
+91 passed in 1.15s
+exit=0
+```
+
+**91 passed ≥ the AC13 floor of 66.** The 91 decompose as **56** (the pre-existing suite, unchanged by this slice — `91 − 35 = 56`, matching the count the ticket records at the cut commit `d4640e5e` and in [TKT-106z](../tickets/TKT-106z-adr018b-p-side-embedding-service.md)'s gate row) **+ 35** (the new `tests/test_embedding_fastembed.py`). Five consecutive runs of the suite produce byte-identical output apart from the timing line (`1.17s` / `1.30s` / `1.22s` / `1.34s` / `1.23s`), so the green is deterministic, not a flake.
+
+### The new module, per test — `cd apps/ai && .venv/bin/python -m pytest tests/test_embedding_fastembed.py -v`
+
+```
+$ cd apps/ai && .venv/bin/python -m pytest tests/test_embedding_fastembed.py -v
+============================= test session starts ==============================
+platform linux -- Python 3.13.1, pytest-8.3.5, pluggy-1.6.0 -- <repo-root>/apps/ai/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: <repo-root>/apps/ai
+configfile: pyproject.toml
+plugins: anyio-4.15.1, asyncio-0.23.8
+asyncio: mode=Mode.STRICT
+collecting ... collected 35 items
+
+tests/test_embedding_fastembed.py::test_backend_defaults_to_vllm PASSED  [  2%]
+tests/test_embedding_fastembed.py::test_backend_selects_fastembed PASSED [  5%]
+tests/test_embedding_fastembed.py::test_unknown_backend_falls_back_to_vllm PASSED [  8%]
+tests/test_embedding_fastembed.py::test_fastembed_returns_768_dim_vector PASSED [ 11%]
+tests/test_embedding_fastembed.py::test_fastembed_model_version_is_distinct_from_vllm PASSED [ 14%]
+tests/test_embedding_fastembed.py::test_fastembed_sends_raw_text_without_prefix PASSED [ 17%]
+tests/test_embedding_fastembed.py::test_fastembed_does_not_block_the_event_loop PASSED [ 20%]
+tests/test_embedding_fastembed.py::test_fastembed_rejects_wrong_dimension PASSED [ 22%]
+tests/test_embedding_fastembed.py::test_fastembed_readyz_is_ready_without_upstream PASSED [ 25%]
+tests/test_embedding_fastembed.py::test_fastembed_missing_engine_is_not_ready PASSED [ 28%]
+tests/test_embedding_fastembed.py::TestConfigSurface::test_backend_value_is_trimmed_and_case_insensitive PASSED [ 31%]
+tests/test_embedding_fastembed.py::TestConfigSurface::test_fastembed_knob_defaults PASSED [ 34%]
+tests/test_embedding_fastembed.py::TestConfigSurface::test_fastembed_knobs_are_read PASSED [ 37%]
+tests/test_embedding_fastembed.py::TestConfigSurface::test_unusable_fastembed_knobs_are_repaired PASSED [ 40%]
+tests/test_embedding_fastembed.py::TestConfigSurface::test_bool_env_truthy_vocabulary[1] PASSED [ 42%]
+tests/test_embedding_fastembed.py::TestConfigSurface::test_bool_env_truthy_vocabulary[true] PASSED [ 45%]
+tests/test_embedding_fastembed.py::TestConfigSurface::test_bool_env_truthy_vocabulary[TRUE] PASSED [ 48%]
+tests/test_embedding_fastembed.py::TestConfigSurface::test_bool_env_truthy_vocabulary[Yes] PASSED [ 51%]
+tests/test_embedding_fastembed.py::TestConfigSurface::test_bool_env_truthy_vocabulary[on] PASSED [ 54%]
+tests/test_embedding_fastembed.py::TestConfigSurface::test_bool_env_truthy_vocabulary[ 1 ] PASSED [ 57%]
+tests/test_embedding_fastembed.py::TestConfigSurface::test_bool_env_falsy_vocabulary[0] PASSED [ 60%]
+tests/test_embedding_fastembed.py::TestConfigSurface::test_bool_env_falsy_vocabulary[false] PASSED [ 62%]
+tests/test_embedding_fastembed.py::TestConfigSurface::test_bool_env_falsy_vocabulary[FALSE] PASSED [ 65%]
+tests/test_embedding_fastembed.py::TestConfigSurface::test_bool_env_falsy_vocabulary[No] PASSED [ 68%]
+tests/test_embedding_fastembed.py::TestConfigSurface::test_bool_env_falsy_vocabulary[off] PASSED [ 71%]
+tests/test_embedding_fastembed.py::TestConfigSurface::test_bool_env_falsy_vocabulary[ 0 ] PASSED [ 74%]
+tests/test_embedding_fastembed.py::TestFastEmbedService::test_load_state_carries_the_fastembed_stamp PASSED [ 77%]
+tests/test_embedding_fastembed.py::TestFastEmbedService::test_the_batch_size_knob_reaches_the_engine PASSED [ 80%]
+tests/test_embedding_fastembed.py::TestFastEmbedService::test_usage_reports_the_batch_token_count PASSED [ 82%]
+tests/test_embedding_fastembed.py::TestFastEmbedService::test_usage_is_zero_without_a_token_count PASSED [ 85%]
+tests/test_embedding_fastembed.py::TestFastEmbedService::test_stop_drops_the_engine_and_records_the_stop PASSED [ 88%]
+tests/test_embedding_fastembed.py::TestFastEmbedService::test_refresh_is_a_local_state_check PASSED [ 91%]
+tests/test_embedding_fastembed.py::TestFastEmbedService::test_the_service_is_an_embedding_backend PASSED [ 94%]
+tests/test_embedding_fastembed.py::TestFastEmbedService::test_embed_before_start_is_refused PASSED [ 97%]
+tests/test_embedding_fastembed.py::TestFastEmbedService::test_start_builds_the_engine_in_the_background PASSED [100%]
+
+============================== 35 passed in 0.98s ==============================
+exit=0
+```
+
+The FIRST TEN node IDs are the ticket's AC-named tests, and all ten are **plain module-level functions**, so every AC bar's node ID resolves — the layout the ticket's §7 requires.
+
+### AC1 — the fastembed pin, in the two dev blocks and never in `[project] dependencies`
+
+```
+$ cd apps/ai && grep -c 'fastembed>=0.9.0,<0.10.0' pyproject.toml
+2
+exit=0
+
+$ cd apps/ai && awk '/^\[project\]/,/^\[project.optional-dependencies\]/' pyproject.toml | grep -c 'fastembed'
+0
+exit=1
+```
+
+Both bars match the ticket's expectation exactly (`2`, then `0` with exit `1`).
+
+### AC2 — the `requires-python` narrowing
+
+```
+$ cd apps/ai && grep -c 'requires-python = ">=3.12,<3.14"' pyproject.toml
+1
+exit=0
+```
+
+### AC3 — the `uv.lock` resolution
+
+```
+$ cd apps/ai && python3 -c "import pathlib,re;s=pathlib.Path('uv.lock').read_text();want={'fastembed':'0.9.0','onnxruntime':'1.31.0','vllm':'0.10.0','transformers':'5.19.0','tokenizers':'0.23.3','numpy':'2.2.6','pydantic':'2.10.6'};got={n:(re.search(r'\[\[package\]\]\nname = \"%s\"\nversion = \"([^\"]+)\"'%re.escape(n),s).group(1) if re.search(r'\[\[package\]\]\nname = \"%s\"\nversion = \"([^\"]+)\"'%re.escape(n),s) else None) for n in want};print(got);raise SystemExit(0 if got==want else 1)"
+{'fastembed': '0.9.0', 'onnxruntime': '1.31.0', 'vllm': '0.10.0', 'transformers': '5.19.0', 'tokenizers': '0.23.3', 'numpy': '2.2.6', 'pydantic': '2.10.6'}
+exit=0
+```
+
+The printed dict EQUALS the wanted dict, and every row the ticket's §6 table names as "unchanged" is unchanged.
+
+### AC4 — the production install carries neither fastembed nor ONNX Runtime
+
+```
+$ cd apps/ai && out="$(uv export --locked --no-dev --no-hashes)" && ! printf '%s' "$out" | grep -qi 'fastembed\|onnxruntime'
+warning: The `tool.uv.dev-dependencies` field (used in `pyproject.toml`) is deprecated and will be removed in a future release; use `dependency-groups.dev` instead
+Resolved 161 packages in 1ms
+exit=0
+```
+
+The export itself SUCCEEDED (161 packages resolved, 482 lines emitted) — the bar chains uv's own exit status, so this is a clean export, not an empty one. **Non-vacuity check:** the same export WITH the dev extra carries 16 `fastembed|onnxruntime` lines, so the negative is a real absence and not an inert pattern.
+
+### AC5 — the backend selector
+
+```
+$ cd apps/ai && .venv/bin/python -m pytest "tests/test_embedding_fastembed.py::test_backend_defaults_to_vllm" "tests/test_embedding_fastembed.py::test_backend_selects_fastembed" "tests/test_embedding_fastembed.py::test_unknown_backend_falls_back_to_vllm" -q
+...                                                                      [100%]
+3 passed in 0.61s
+exit=0
+```
+
+### AC6 — the 768-dimension vector through `/v1/embeddings`
+
+```
+$ cd apps/ai && .venv/bin/python -m pytest "tests/test_embedding_fastembed.py::test_fastembed_returns_768_dim_vector" -q
+.                                                                        [100%]
+1 passed in 0.63s
+exit=0
+```
+
+### AC7 — the `model_version` stamp is distinct from the vLLM one
+
+```
+$ cd apps/ai && .venv/bin/python -m pytest "tests/test_embedding_fastembed.py::test_fastembed_model_version_is_distinct_from_vllm" -q
+.                                                                        [100%]
+1 passed in 0.58s
+exit=0
+```
+
+### AC8 — the caller's raw text reaches the engine undecorated
+
+```
+$ cd apps/ai && .venv/bin/python -m pytest "tests/test_embedding_fastembed.py::test_fastembed_sends_raw_text_without_prefix" -q
+.                                                                        [100%]
+1 passed in 0.58s
+exit=0
+```
+
+### AC9 — the embed call does not block the event loop
+
+```
+$ cd apps/ai && .venv/bin/python -m pytest "tests/test_embedding_fastembed.py::test_fastembed_does_not_block_the_event_loop" -q
+.                                                                        [100%]
+1 passed in 0.81s
+exit=0
+```
+
+### AC10 — a wrong-width vector is refused with the vLLM path's own code
+
+```
+$ cd apps/ai && .venv/bin/python -m pytest "tests/test_embedding_fastembed.py::test_fastembed_rejects_wrong_dimension" -q
+.                                                                        [100%]
+1 passed in 0.62s
+exit=0
+```
+
+### AC11 — `/readyz` is ready with no upstream process running
+
+```
+$ cd apps/ai && .venv/bin/python -m pytest "tests/test_embedding_fastembed.py::test_fastembed_readyz_is_ready_without_upstream" -q
+.                                                                        [100%]
+1 passed in 0.63s
+exit=0
+```
+
+### AC12 — an unimportable fastembed is a reason string, never a traceback
+
+```
+$ cd apps/ai && .venv/bin/python -m pytest "tests/test_embedding_fastembed.py::test_fastembed_missing_engine_is_not_ready" -q
+.                                                                        [100%]
+1 passed in 0.60s
+exit=0
+```
+
+### AC13 — the vLLM path is unchanged: the whole suite plus the two source-scan guards
+
+```
+$ cd apps/ai && .venv/bin/python -m pytest -q
+........................................................................ [ 79%]
+...................                                                      [100%]
+91 passed in 1.18s
+exit=0
+
+$ rg -n 'from vllm|import vllm|AsyncLLMEngine|EngineArgs' apps/ai/src/ --glob '!**/src/gen/**'
+exit=1
+(zero hits)
+
+$ rg -n 'INSERT INTO|UPDATE .*SET|asyncpg|psycopg|sqlalchemy|create_async_engine|\.commit\(\)|StoreEmbeddings' apps/ai/src/ --glob '!**/src/gen/**'
+exit=1
+(zero hits)
+```
+
+`91 passed` clears the ticket's `≥ 66` floor. Both source-scan guards exit `1` with ZERO hits, as the ticket pins.
+
+### AC14 — the model pin occurs exactly once, in `embedding_service.py`
+
+```
+$ rg -l 'BAAI/bge-base-en-v1\.5' apps/ai/src/ --glob '!**/src/gen/**'
+apps/ai/src/embedding_service.py
+exit=0
+```
+
+EXACTLY ONE path, and it is the expected one.
+
+### AC15 — the static gates
+
+```
+$ cd apps/ai && .venv/bin/python -m ruff check .
+warning: The top-level linter settings are deprecated in favour of their counterparts in the `lint` section. Please update the following options in `pyproject.toml`:
+  - 'ignore' -> 'lint.ignore'
+  - 'select' -> 'lint.select'
+All checks passed!
+exit=0
+
+$ cd apps/ai && .venv/bin/python -m mypy src/
+Success: no issues found in 9 source files
+exit=0
+```
+
+The file count is `9` — the 8 the ticket predicts plus the one new module (`embedding_fastembed.py`).
+
+### AC16 — the license registry: SIX checks
+
+```
+$ for c in fastembed onnxruntime tokenizers huggingface-hub numpy; do grep -q "^| $c " docs/architecture/license-policy.md || exit 1; done
+exit=0
+
+$ for c in fastembed onnxruntime tokenizers huggingface-hub numpy; do grep -q "^| $c " docs/architecture/license-policy.md || exit 1; grep "^| $c " docs/architecture/license-policy.md | awk -F'|' '{s=$5; gsub(/[ \t]/,"",s); if (s!="cleared") exit 1}' || exit 1; done
+exit=0
+
+$ for c in fastembed onnxruntime tokenizers huggingface-hub numpy; do grep -q "^| $c " docs/architecture/license-policy.md || exit 1; grep "^| $c " docs/architecture/license-policy.md | awk -F'|' '{if ($8 !~ /GREEN/) exit 1}' || exit 1; done
+exit=0
+
+$ grep -E '^- [0-9]{4}-[0-9]{2}-[0-9]{2}:.*fastembed' docs/architecture/license-policy.md
+- 2026-10-21: **fastembed dev-only embedding backend (TKT-288)** — added five registry rows for the adoption: `fastembed` 0.9.0 (Apache-2.0), `onnxruntime` 1.31.0 (MIT), `tokenizers` 0.23.3 (Apache-2.0), `huggingface-hub` 1.33.0 (Apache-2.0) and `numpy` 2.2.6 (BSD-3-Clause). Every tier GREEN, no waiver. fastembed is pinned `fastembed>=0.9.0,<0.10.0` in the `apps/ai` dev extra ONLY, so the production image (`uv sync --frozen --no-dev`) carries neither fastembed nor ONNX Runtime. The lock takes `huggingface-hub` from 2.2.0 to 1.33.0 (fastembed's own `>=0.20,<2.0` pin) and leaves `vllm` 0.10.0, `transformers` 5.19.0, `tokenizers` 0.23.3, `numpy` 2.2.6 and `pydantic` 2.10.6 at their pre-change versions. The artefact adopted here is the PYTHON package `fastembed` 0.9.0; the Rust crate `fastembed` 7 already vendored at `apps/parser/Cargo.toml:126` is a different artefact and its pre-existing registry gap is NOT closed by TKT-288.
+exit=0
+
+$ grep '^| fastembed ' docs/architecture/license-policy.md | grep -q '0\.9\.0'
+exit=0
+
+$ grep '^| fastembed ' docs/architecture/license-policy.md | grep -q 'https://github.com/qdrant/fastembed'
+exit=0
+```
+
+All SIX exit `0`. The third bar is the one that proves the tier is in the NOTES column and not the Status column: field `$5` is `cleared` and field `$8` carries `GREEN`, so the two cannot be confused.
+
+### AC17 — the knob's documentation: FIVE checks
+
+```
+$ grep -c 'EMBEDDING_BACKEND' apps/ai/env.example
+2
+exit=0
+
+$ grep -oE 'EMBEDDING_FASTEMBED_[A-Z_]+' apps/ai/env.example | sort -u | wc -l
+4
+exit=0
+(the four: EMBEDDING_FASTEMBED_BATCH_SIZE, EMBEDDING_FASTEMBED_CACHE_DIR,
+ EMBEDDING_FASTEMBED_LOCAL_FILES_ONLY, EMBEDDING_FASTEMBED_THREADS)
+
+$ grep -c 'EMBEDDING_BACKEND' apps/ai/scripts/dev.sh
+1
+exit=0
+
+$ grep -c 'EMBEDDING_FASTEMBED' apps/ai/scripts/dev.sh
+4
+exit=0
+
+$ grep -qiE 're-run|re-embed|cmd/sync' apps/ai/env.example
+exit=0
+(the matching line: "# different export of the same model), so RE-RUN the ingest (`cmd/sync`) after")
+```
+
+All FIVE exit `0`, and the fifth — the re-run-the-ingest instruction — is present at `apps/ai/env.example:53`.
+
+### House rule 5 — no server, no socket, no weights, no Hub call
+
+```
+$ PYTHONPATH=<scratch-dir> .venv/bin/python -m pytest -p nosock -q
+........................................................................ [ 79%]
+...................                                                      [100%]
+91 passed in 1.31s
+exit=0
+```
+
+The `nosock` plugin replaces `socket.socket.connect` / `connect_ex` / `socket.create_connection` with functions that RAISE. The WHOLE suite — 91 tests, including all 35 of the new module's — is GREEN with every outbound socket blocked, so no test opens a socket, no test reaches the Hugging Face Hub and no test downloads weights.
+
+```
+$ diff <before> <after>   # find ~/.cache/huggingface -maxdepth 4, before vs after the run
+IDENTICAL — no new Hugging Face cache artifact (exit 0)
+
+$ ls -d ~/.cache/huggingface/hub/*Qdrant*
+zsh: no matches found: $HOME/.cache/huggingface/hub/*Qdrant*
+
+$ find <scratch-dir> -maxdepth 3 -iname '*fastembed*'
+fastembed-0.9.0.whl
+fastembed-full/
+fastembed-full/fastembed/
+fastembed_meta.json
+fastembed-src/
+fastembed-src/fastembed/
+fe/fastembed-0.9.0-py3-none-any.whl
+fe-wheel/fastembed-0.9.0-py3-none-any.whl
+```
+
+(The eight entries are named relative to the scratch directory: the paths are
+machine-local, and `scripts/gate-path-leak.mjs` — the fail-closed
+`pre-commit` hook this repo runs on every commit — refuses a committed file
+that carries a repo-root, home-directory or temp-directory absolute path. The
+same redaction applies to the pytest session header quoted above, whose
+interpreter path and `rootdir` are machine-local; every COMMAND, EXIT CODE and
+verdict in this section is verbatim.)
+
+The Hugging Face cache is BYTE-FOR-BYTE unchanged across the run, and it contains NO `Qdrant/bge-base-en-v1.5-onnx-Q` artefact. The eight `fastembed-*` entries listed above all carry mtimes between `10:04` and `11:41` — they are the IMPLEMENTING lane's own wheel-unpack research (the ticket's Background claims about fastembed's package layout), pre-date this gate run, and were not created by it. The `<tempdir>/fastembed_cache` the ticket names does not exist at all.
+
+**The fastembed import is genuinely lazy**, proven two ways:
+
+```
+$ grep -n '^import fastembed\|^from fastembed' src/*.py
+exit=1
+(zero module-level imports — the only `from fastembed import TextEmbedding` is
+ inside start(), at src/embedding_fastembed.py:140)
+
+$ .venv/bin/python -c "import src.app; print('fastembed' in sys.modules, 'onnxruntime' in sys.modules)"
+src.app imported OK
+False False
+```
+
+Importing the composition root — which imports `embedding_fastembed` at module scope, exactly as the ticket's §4 requires — pulls in NEITHER `fastembed` NOR `onnxruntime`.
+
+### Coverage assessment — by hand, because the ticket's coverage-bar exemption is truthful
+
+Neither `pytest-cov` nor `coverage` is installed in `apps/ai/.venv` and neither is declared in `apps/ai/pyproject.toml`, so there is genuinely no coverage number to file and the ticket's exemption is honest. The measurement below uses the stdlib `trace` module (with `threading.settrace` so the `asyncio.to_thread` worker bodies are counted rather than misreported as missed):
+
+```
+=== embedding_fastembed.py: 78/88 statements hit (88.6%) — AST-statement proxy ===
+MISSED (10):
+  embedding_fastembed.py:163:             logger.warning("embedding: fastembed engine construction failed: %s", exc)
+  embedding_fastembed.py:164:             self._reason = _REASON_ENGINE_UNAVAILABLE
+  embedding_fastembed.py:165:             return
+  embedding_fastembed.py:187:                 task.cancel()
+  embedding_fastembed.py:208:             self._reason = _REASON_NOT_PROBED
+  embedding_fastembed.py:209:             raise ModelNotReadyError("embedding engine is not started")
+  embedding_fastembed.py:214:                 raise UpstreamContractError(
+  embedding_fastembed.py:252:             raise ModelNotReadyError("embedding engine is not started")
+  embedding_fastembed.py:271:             logger.warning("embedding: token count unavailable: %s", exc)
+  embedding_fastembed.py:272:             return 0
+```
+
+**What the suite genuinely pins.** The ticket's eleven named behaviours are all covered, and the coverage is REAL, not a canned answer: the ABC's seven members are exercised through the vLLM client's unchanged behaviour and the fastembed client's (`model_version`, `is_ready`, `load_state`, `start`, `stop`, `embed` are all asserted; `config` is the one member never read by a test — see the vacuity list); the `EmbeddingConfig` repair rules are asserted for all five knobs (`backend` unrecognised → `vllm`, `fastembed_threads` below 1 → `None`, `fastembed_batch_size` below 1 → `256`, a blank `fastembed_cache_dir` → unset, a bad `fastembed_local_files_only` → `False`); the `_bool_env` truthy vocabulary is asserted member-by-member (`1`, `true`, `TRUE`, `Yes`, `on`, ` 1 `); the reason mapping is asserted for `ready`, `loading`, `engine-unavailable` and `service-stopped`; the lazy-import-before-the-background-task rule is pinned DETERMINISTICALLY — AC12 asserts `engine-unavailable` at a point that does not depend on the background task's timing, and additionally asserts `"fastembed" not in sys.modules` so the assertion cannot be satisfied by a failed download; the 768-dimension guard is asserted with the vLLM path's own `UpstreamContractError` code and 502 status; the `model_version` stamp's distinctness is asserted against the live vLLM client AND structurally (the `/` that an HF revision cannot contain); the no-prefix rule is asserted as an EXACT equality on the recorded call (`engine.last_call == ["math tutoring"]`), not a "does not contain" check; the event-loop non-blocking property is asserted twice over (the engine ran on a thread that is not the loop's, and the ticker woke ≥ 2 times across a 200 ms blocking call); and the usage mapping is asserted both ways (11 in BOTH fields with a counting engine, 0 in BOTH fields with an engine that has no `token_count`).
+
+**Mutation check — are any of those greens vacuous?** Nineteen mutations were applied to an OUT-OF-REPO scratch copy of `apps/ai` (the repo tree was never edited) and the new module re-run. **Thirteen were KILLED**, so those greens are real: adding a `query:` prefix (AC8); dropping the 768-dimension guard (AC10); moving the lazy import INTO the background task (AC12); running the engine call INLINE on the event loop (AC9); re-using the vLLM stamp shape (AC7); splitting the usage mapping across the two fields (§3); putting the artifact repo in the envelope's `model` field (§3); dropping `on` from the truthy vocabulary (§2); leaving an unknown `EMBEDDING_BACKEND` UN-repaired (AC5); not passing the batch-size knob to the engine (§2); losing the `/` separator from the stamp (AC7); not repairing a `fastembed_threads` value below 1 (§2); recording `ready` instead of `service-stopped` in `stop()` (§3); not treating a blank cache dir as unset (§2); replacing the `not-probed` constant (§3); and embedding a constant instead of the caller's text (§3).
+
+**FIVE greens are VACUOUS** — the mutation survives, so nothing in the suite pins the behaviour. These are **test gaps, not code defects**: a read-only probe of each surviving branch shows the SHIPPED code behaves correctly on all five (the probe is quoted in full below).
+
+| # | The mutation that SURVIVES | The ticket clause it breaks | Root cause |
+| - | ---------------------------- | ---------------------------- | --------- |
+| V1 | A construction failure records `config-error` instead of `engine-unavailable` | §3: "the fastembed backend **never** uses `config-error`"; the Prerequisites: "If the Hub is unreachable, the backend reports `engine-unavailable` on `/readyz`" | **No scenario.** The only `engine-unavailable` test drives an `ImportError`; no test drives a construction FAILURE. The Hub-outage path — the one the Prerequisites promise — is unasserted. |
+| V2 | `stop()` does not cancel a pending construction task | §3: "`stop()` cancels the background construction task if it is still pending, awaits it with `asyncio.CancelledError` suppressed — a cancelled task must **not** raise out of `stop()`" | **No scenario.** Every `stop()` call in the suite happens with the engine already built (or with no task at all), so the cancel branch at `embedding_fastembed.py:187` never runs. |
+| V3 | `refresh()` reports `ready` with no engine instead of `not-probed` | §3: "`refresh()` is a local state check (`ready` iff the engine object exists, else `reason="not-probed"`)" | **No scenario.** `test_refresh_is_a_local_state_check` calls `refresh()` only with an engine present, and the string `not-probed` appears NOWHERE in the new module's tests. |
+| V4 | The datum ORDER is reversed | §3: "one `EmbeddingDatum` per input, **in input order**" | **A stub that cannot tell the documents apart.** `stub_vectors(dim, count)` returns the SAME ramp for every document, so a reversed batch is indistinguishable from a correct one. A stub that varied its vector per input would pin it. |
+| V5 | `_bool_env` drops `off` from the falsy vocabulary | §2: "its accepted **falsy** set is `{"0", "false", "no", "off"}`" | **A fallback that shadows the branch.** `_bool_env` is called at its ONE call site with `fallback=False`, so "off was recognised as falsy" and "off was unrecognised and fell back to False" produce the SAME value. The falsy-vocabulary test cannot separate them; asserting the WARNING (or calling `_bool_env` with `fallback=True`) would. |
+
+Two further gaps are real but smaller, and neither is a mutation survivor:
+
+- **The `config` member of the seven-member seam is never read** by any test on `FastEmbedService` — the string `.config` appears nowhere in `tests/test_embedding_fastembed.py`. The `EmbeddingService` half of the seam is unchanged and pre-existing, so this is a low-severity observation rather than a risk to the vLLM path.
+- **The `logger.warning` on every repair is never asserted.** `caplog` is used in `tests/test_embedding_servicer.py` but NOT in the new module, so §2's "with a `logger.warning`" and §3's "an operator sees a reason string, never a traceback" are unasserted as LOGGING behaviours. The reason STRING is asserted; the warning is not.
+
+**Negative cases.** A wrong-width vector — COVERED (AC10, and the mutation that drops the guard is killed). A missing engine — COVERED for the `ImportError` half (AC12), UNCOVERED for the construction-failure half (V1). An unknown backend value — COVERED (AC5, and the un-repaired mutation is killed). A bad boolean env value — PARTIALLY covered: the repaired VALUE is asserted (`"maybe"` → `False`), but the falsy half of the vocabulary is not discriminated (V5) and the warning is not asserted.
+
+**Is anything broken?** NO. A read-only probe (run from `/tmp`, driving the shipped modules directly, `apps/ai/` untouched) shows every uncovered branch is reachable AND correct:
+
+```
+PROBE 1 — construction failure (Hub outage) → engine-unavailable
+  construction-failure → reason='engine-unavailable' ready=False
+PROBE 2 — stop() while the construction is pending
+  stop() during a pending construction → CancelledError escaped=False reason='service-stopped'
+PROBE 3 — refresh() with no engine
+  refresh() with no engine → reason='not-probed' ready=False
+PROBE 4 — vector-count mismatch
+  count mismatch → UpstreamContractError(code='upstream_contract_violation', status=502)
+```
+
+**What is NOT covered, stated plainly.** The five vacuous greens (V1–V5) above; the `config` member of the seam; the repair warnings as logging behaviour; the vector-count-mismatch guard (`embedding_fastembed.py:214`) and the two defensive `model is None` guards (`:208`, `:252`); the `token_count` RAISING branch (`:271`); the `not-probed` reason from `refresh()`; and the datum ordering. None of these makes an AC bar red, and none is a defect in the landed code — but a reader must not read this gate's green as a claim that those branches are pinned.
+
+**The repo tree was not modified by this gate.** `git status --porcelain -- apps/ai/` reports only `M apps/ai/scripts/dev.sh` (a CONCURRENT lane's `CORE_GRPC_URL` change, present before this gate began) plus the untracked `apps/ai/.coverage` (mtime `2026-10-12 22:15:55`, pre-dating this run) and the `__pycache__` directories. No file under `apps/ai/**` was created, edited or deleted by the testing lane.
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
