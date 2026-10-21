@@ -95,7 +95,7 @@ serving shape untouched.
 
 | Interface | Owning half | This ticket's half |
 | --- | --- | --- |
-| `EmbeddingService` (vLLM HTTP client), `EmbeddingConfig`, `EmbeddingResponse`, `ModelLoadState`, `ModelNotReadyError`, `UpstreamContractError` | TKT-106l (`apps/ai/src/embedding_service.py`) | **Consumes** them read-only. This ticket adds a sibling backend and a shared abstract base class; it does **not** change the vLLM client's behaviour, its error codes, or its `serve_args()`. Its **pre-existing** vLLM knobs — their names, types, defaults, env vars and repair rules — are unchanged, and the `EmbeddingService` class body is unchanged apart from the base-class token. **The one thing that DOES grow is the shared `EmbeddingConfig` class itself**: §2 adds five fields to it (`backend` plus the four `fastembed_*` knobs) and five `EMBEDDING_*` env vars (`EMBEDDING_BACKEND`, `EMBEDDING_FASTEMBED_THREADS`, `EMBEDDING_FASTEMBED_BATCH_SIZE`, `EMBEDDING_FASTEMBED_CACHE_DIR`, `EMBEDDING_FASTEMBED_LOCAL_FILES_ONLY`). Those five are read by the **fastembed** backend only, and every one of them defaults to the pre-existing vLLM behaviour — so the vLLM path's *effective* env surface is unchanged even though the class's field list is not. |
+| `EmbeddingService` (vLLM HTTP client), `EmbeddingConfig`, `EmbeddingResponse`, `ModelLoadState`, `ModelNotReadyError`, `UpstreamContractError` | TKT-106l (`apps/ai/src/embedding_service.py`) | **Consumes** them read-only. This ticket adds a sibling backend and a shared abstract base class; it does **not** change the vLLM client's behaviour, its error codes, or its `serve_args()`. Its **pre-existing** vLLM knobs — their names, types, defaults, env vars and repair rules — are unchanged, and the `EmbeddingService` class body is unchanged apart from the base-class token. **The one thing that DOES grow is the shared `EmbeddingConfig` class itself**: §2 adds six fields to it (`backend` plus the five `fastembed_*` knobs) and six `EMBEDDING_*` env vars (`EMBEDDING_BACKEND`, `EMBEDDING_FASTEMBED_THREADS`, `EMBEDDING_FASTEMBED_BATCH_SIZE`, `EMBEDDING_FASTEMBED_CACHE_DIR`, `EMBEDDING_FASTEMBED_LOCAL_FILES_ONLY`, `EMBEDDING_FASTEMBED_CUDA`). Those six are read by the **fastembed** backend only, and every one of them defaults to the pre-existing vLLM behaviour — so the vLLM path's *effective* env surface is unchanged even though the class's field list is not. |
 | `/v1/embeddings` route, `service_from()` | TKT-106l | **Consumes** the route; widens `service_from()`'s type check from the concrete `EmbeddingService` to the shared base class so either backend resolves. The route's request validation, status codes and error envelope are unchanged. |
 | gRPC `csprng.search.v1.EmbeddingService/EmbedQuery` servicer | TKT-106z (`apps/ai/src/embedding_servicer.py`) | **Consumes** the servicer; widens its constructor's annotation from `EmbeddingService` to the shared base class. Its error→status mapping, its auth interceptor and its deadline behaviour are unchanged. |
 | The `model_version` stamp and the staleness flagging it keys | TKT-106n (`apps/core/internal/server/provider_embeddings_writer.go`) | **Consumes** the stamp semantics. This ticket emits a *different* stamp for the fastembed space; it does **not** change the writer, the column, or the flagging query. |
@@ -182,7 +182,7 @@ Also in `embedding_service.py`:
 
 ### 2. The backend knob — `EmbeddingConfig`
 
-`EmbeddingConfig` gains one field and four fastembed-specific fields. All read from the
+`EmbeddingConfig` gains one field and five fastembed-specific fields. All read from the
 `EMBEDDING_` prefix (the docstring's single-surface rule).
 
 | Field | Type | Default | Env var | Repair rule |
@@ -471,7 +471,7 @@ stub section states.
 ### 8. Documentation
 
 - `apps/ai/env.example` gains `EMBEDDING_BACKEND` (with the two accepted values and the
-  `vllm` default), the four `EMBEDDING_FASTEMBED_*` knobs, and a comment marking the fastembed
+  `vllm` default), the five `EMBEDDING_FASTEMBED_*` knobs, and a comment marking the fastembed
   backend **development-only**. It must also carry the **re-run-the-ingest instruction** — the
   mitigation for this ticket's first Risk: a developer who switches backends must re-run
   `cmd/sync` so the stored provider vectors and the query-path vectors come from the same
