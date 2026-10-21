@@ -11,7 +11,7 @@
 - **Created:** 2026-10-19
 - **Linked sessions:** `docs/sessions/2026-10-19.md`
 - **Parent:** [TKT-277 ADR-027 admin-surface separation](TKT-277-adr027-admin-surface-replacement.md)
-- **Depends on:** [TKT-277a](TKT-277a-ops-edge-foundation.md) (the ops edge foundation — the admin surface's HTTP edge in `apps/ops`), [TKT-277b](TKT-277b-accept-entry-point-security.md) (the security ruling on the unauthenticated accept entry point), [TKT-277d](TKT-277d-journey-rest-reimplementation.md) (the C# reimplementation of the admin-side journey REST APIs in `apps/ops` — the new home's backend), [TKT-277e](TKT-277e-admin-nextjs-ui.md) (the `apps/admin` Next.js UI — the wizard's new home), [TKT-277f](TKT-277f-host-routing-edge-wiring.md) (host routing / edge wiring — the new home's origins), [TKT-277g](TKT-277g-end-to-end-verification.md) (the end-to-end composed verification — owns the path-preservation proof this removal depends on), [TKT-277h](TKT-277h-onboarding-freeze-authorization-gate.md) (the tenant-onboarding freeze + commit-time authorization gate — owns the freeze this removal waits behind)
+- **Depends on:** [TKT-277a](TKT-277a-ops-edge-foundation.md) (the ops edge foundation — the admin surface's HTTP edge in `apps/ops`), [TKT-277b](TKT-277b-accept-entry-point-security.md) (the security ruling on the unauthenticated accept entry point), [TKT-277d](TKT-277d-journey-rest-reimplementation.md) (the C# reimplementation of the admin-side journey REST APIs in `apps/ops` — the new home's backend), [TKT-277e](TKT-277e-admin-nextjs-ui.md) (the `apps/admin` Next.js UI — the wizard's new home), [TKT-277f](TKT-277f-host-routing-edge-wiring.md) (host routing / edge wiring — the new home's origins), [TKT-277g](TKT-277g-end-to-end-verification.md) (the end-to-end composed verification — owns the path-preservation proof this removal depends on), [TKT-277h](TKT-277h-tenant-onboarding-freeze-enforcement.md) (the tenant-onboarding freeze + commit-time authorization gate — owns the freeze this removal waits behind)
 - **Wave:** 4 (the last wave)
 - **Blocks:** — (no children depend on this slice)
 - **Linked ADRs:** [ADR-027 B1 admin web surface separation](../adr/ADR-027-b1-admin-surface-separation.md) (accepted 2026-10-19; amendment D1/D2/D5 is the authority); [ADR-025 tenant-isolated identity](../adr/ADR-025-tenant-isolated-identity.md) (§5 accept-branches-by-audience — `c.provider` accept stays on the marketplace surface)
@@ -20,7 +20,7 @@
 
 `apps/web` no longer carries the tenant wizard lane — the wizard pages (`apps/web/src/app/onboarding/{organization,team,billing,complete}`) move to `apps/admin` (owned by [TKT-277e](TKT-277e-admin-nextjs-ui.md)) — and the marketplace accept (`apps/web/src/app/auth/provider-invite-accept/page.tsx`) is verified unchanged: it still calls the gateway's `c.provider` accept, which is the marketplace-surface accept per D2/D5.
 
-This is the LAST slice of the TKT-277 family (wave 4). The trim removes a LIVE tenant-onboarding path, so it lands only after two hard preconditions hold: (a) the new home in `apps/admin` + `apps/ops` has PROVEN it preserves the tenant-onboarding path ([TKT-277g](TKT-277g-end-to-end-verification.md)'s path-preservation proof), and (b) the USER has explicitly authorized the removal (recorded in this ticket's `## Removal authorization` section). Until both hold, the tenant onboarding lane is FROZEN ([TKT-277h](TKT-277h-onboarding-freeze-authorization-gate.md)) and this ticket stays `open`.
+This is the LAST slice of the TKT-277 family (wave 4). The trim removes a LIVE tenant-onboarding path, so it lands only after two hard preconditions hold: (a) the new home in `apps/admin` + `apps/ops` has PROVEN it preserves the tenant-onboarding path ([TKT-277g](TKT-277g-end-to-end-verification.md)'s path-preservation proof), and (b) the USER has explicitly authorized the removal (recorded in this ticket's `## Removal authorization` section). Until both hold, the tenant onboarding lane is FROZEN ([TKT-277h](TKT-277h-tenant-onboarding-freeze-enforcement.md)) and this ticket stays `open`.
 
 ## Background / context
 
@@ -47,9 +47,9 @@ What exists at cut (verified): `apps/web/src/app/onboarding/` contains `organiza
   - Marketplace flows (consumer/provider signup, booking, discovery, provider profile/availability) — unchanged, stay in `apps/web`.
   - Any change to `apps/web/src/app/auth/provider-invite-accept/page.tsx` — it is verified, not modified.
   - Any change to `docs/design/onboarding/` mockups — frozen by `gate-onboarding-frozen.mjs`.
-  - The freeze's implementation ([TKT-277h](TKT-277h-onboarding-freeze-authorization-gate.md)).
+  - The freeze's implementation ([TKT-277h](TKT-277h-tenant-onboarding-freeze-enforcement.md)).
   - The user's removal authorization itself — it is the user's act, not this slice's.
-  - Any modification of the frozen tenant onboarding lane before the authorization (the lane is FROZEN — [TKT-277h](TKT-277h-onboarding-freeze-authorization-gate.md) enforces it).
+  - Any modification of the frozen tenant onboarding lane before the authorization (the lane is FROZEN — [TKT-277h](TKT-277h-tenant-onboarding-freeze-enforcement.md) enforces it).
 
 ### Consumed interfaces — where each boundary sits
 
@@ -60,7 +60,7 @@ What exists at cut (verified): `apps/web/src/app/onboarding/` contains `organiza
 | `apps/web` NavMenu | removes the `/onboarding` link (the page is gone) | TKT-277e owns the admin-surface navigation |
 | `docs/design/onboarding/` mockups | not touched (frozen) | `gate-onboarding-frozen.mjs` owns the freeze |
 | The new home's path-preservation proof | consumed — this ticket's removal depends on it; the trim may not land until the proof is green (AC4) | [TKT-277g](TKT-277g-end-to-end-verification.md) owns the proof |
-| The tenant-onboarding freeze + commit-time authorization gate | consumed — this ticket's removal is gated by it; the lane stays frozen until the authorization lands (AC5) | [TKT-277h](TKT-277h-onboarding-freeze-authorization-gate.md) owns the freeze and the gate |
+| The tenant-onboarding freeze + commit-time authorization gate | consumed — this ticket's removal is gated by it; the lane stays frozen until the authorization lands (AC5) | [TKT-277h](TKT-277h-tenant-onboarding-freeze-enforcement.md) owns the freeze and the gate |
 | The user's removal authorization | consumed — this ticket's removal may not land without it | the USER owns it; it is recorded in this ticket's `## Removal authorization` section |
 
 ## Implementation details
@@ -75,7 +75,7 @@ What exists at cut (verified): `apps/web/src/app/onboarding/` contains `organiza
 
 ## Plan
 
-0. **Preconditions — the removal does NOT start until AC4 and AC5 are satisfied.** [TKT-277g](TKT-277g-end-to-end-verification.md)'s path-preservation proof is green (AC4); [TKT-277h](TKT-277h-onboarding-freeze-authorization-gate.md)'s tenant-onboarding freeze is in force and this slice's removal sits behind its commit-time authorization gate; and the user's explicit removal authorization is recorded in this ticket's `## Removal authorization` section (AC5). If any precondition is unmet, this plan does not start: the ticket stays `open` and no file under the frozen lane is touched.
+0. **Preconditions — the removal does NOT start until AC4 and AC5 are satisfied.** [TKT-277g](TKT-277g-end-to-end-verification.md)'s path-preservation proof is green (AC4); [TKT-277h](TKT-277h-tenant-onboarding-freeze-enforcement.md)'s tenant-onboarding freeze is in force and this slice's removal sits behind its commit-time authorization gate; and the user's explicit removal authorization is recorded in this ticket's `## Removal authorization` section (AC5). If any precondition is unmet, this plan does not start: the ticket stays `open` and no file under the frozen lane is touched.
 1. frontend-dev: remove `apps/web/src/app/onboarding/` directory and its contents.
 2. frontend-dev: remove the `/onboarding` link from `apps/web/src/components/NavMenu.tsx`.
 3. frontend-dev: verify `apps/web/src/app/auth/provider-invite-accept/page.tsx` is unchanged (still imports `providerApi`).
@@ -166,10 +166,11 @@ node scripts/gate-session-stamp-future.mjs     → exit 0 — AHEAD=0 (no stamp 
 - **The wizard pages' new home is TKT-277e's work.** This slice removes the pages from `apps/web`; it does not move or rewrite them. If TKT-277e has not landed when this slice closes, the pages are in neither `apps/web` nor `apps/admin` — a gap. That gap is now a PRECONDITION rather than a wave-ordering hope: the trim waits for 277e (and for 277d, 277f) to have landed, and for 277g's proof that the new home preserves the path.
 - **No imports to fix (verified at cut).** `grep -rn "from.*onboarding" apps/web/src/ | grep -v "apps/web/src/app/onboarding/"` returns nothing — no file outside the onboarding directory imports from it. The trim is a clean removal. If a future change introduces such an import, the trim must be revisited.
 - **Shared tree.** The working tree carries other lanes' uncommitted work. When the trim eventually lands, the frontend-dev stages only `apps/web/src/app/onboarding/` and `apps/web/src/components/NavMenu.tsx` by explicit pathspec — never a blanket add.
-- **The TKT-277h link target is a forecast.** This ticket links `[TKT-277h](TKT-277h-onboarding-freeze-authorization-gate.md)`, the file the sibling lane is expected to cut; if that lane names the file differently, this link must be corrected to the real filename by the lane that owns it (or by this lane's next editor) — a link that resolves to nothing is a defect, and this ticket's own slice does not own the sibling's filename.
+- **The TKT-277h link target is CORRECTED (2026-10-22, after the sibling landed).** This ticket originally linked TKT-277h to the forecast filename `TKT-277h-onboarding-freeze-authorization-gate.md` — a guess at the sibling's name, made while that ticket was being cut in parallel. The sibling is real and its file is `docs/tickets/TKT-277h-tenant-onboarding-freeze-enforcement.md`, the name the family's index row and the parent ticket's slice table use; every link to it in this ticket has been corrected to that target, so no link here resolves to nothing. The sibling's own Risks section recorded the divergence from its side and named this lane as the owner of the fix; the divergence is now closed.
 
 ## Files touched (TKT-277c)
 
 - `docs/tickets/TKT-277c-web-wizard-trim.md` — new ticket (this file); landing SHA appended at close.
 - `docs/tickets/TKT-277c-web-wizard-trim.md` — re-scoped 2026-10-22 (frontend-lead): moved to wave 4 with `Depends on:` 277a/277b/277d/277e/277f/277g/277h; the path-preservation precondition (AC4) and the user-authorization gate (AC5) appended; the `## Removal authorization` section added with its row deliberately EMPTY; the Plan restructured with a preconditions step 0; the Goal, Background, Scope, Implementation details, Verification, Audit and Risks sections extended to match. DOCS-ONLY — no code touched, nothing under `apps/` modified. Landing SHA appended at close.
 - `docs/sessions/2026-10-22.md` — the session section recording this re-scope: the decisions with their reasoning, the real verification output for every AC bar, and the follow-ups.
+- `docs/tickets/TKT-277c-web-wizard-trim.md` — corrected 2026-10-22 (frontend-lead): the seven `[TKT-277h]` link targets corrected from the forecast filename to the sibling's real file (`TKT-277h-tenant-onboarding-freeze-enforcement.md`, the name the index row and the parent slice table use), and the Risks bullet that recorded the forecast rewritten as the closed correction. DOCS-ONLY — no acceptance criterion was added, altered or ticked, `Status` is unchanged, and no `Authorizer`-`user` row was created: the user's removal authorization does not exist, so AC5 keeps failing. Landing SHA appended at close.
