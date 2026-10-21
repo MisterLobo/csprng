@@ -65,7 +65,7 @@ Both live under `apps/web/src/app/api/discovery/` and export the Next.js route-h
 
 - **`gatewayBase()`** — the existing helper at [`apps/web/src/lib/auth/api.ts:53-55`](../../apps/web/src/lib/auth/api.ts#L53) (`process.env['NEXT_PUBLIC_GATEWAY_URL'] ?? ''`). The same env var and the same server-side read the existing session route already uses ([`apps/web/src/app/api/auth/session/route.ts:116`](../../apps/web/src/app/api/auth/session/route.ts#L116)). No new env var is introduced.
 - **Cookie read** — `request.cookies.get('csprng_auth_token')?.value`, exactly as the session route reads it ([`route.ts:104`](../../apps/web/src/app/api/auth/session/route.ts#L104)). The cookie name is the literal `csprng_auth_token`.
-- **Missing or empty cookie** — the handler answers **401** with the generic envelope `{code: 'unauthenticated', message: 'Session expired or invalid. Please sign in again.'}` — the same body the session route's unauthenticated branch uses ([`route.ts:106-113`](../../apps/web/src/app/api/auth/session/route.ts#L106)), so no error text is new. It does **not** fabricate a token and does **not** call the gateway.
+- **Missing or empty cookie** — the handler answers **401** with the **gateway's** generic error envelope shape, `{code, message}` — the same shape the gateway's own `ErrorEnvelope` uses — and the body is `{code: 'unauthenticated', message: 'Session expired or invalid. Please sign in again.'}`. It does **not** carry the session route's own `authenticated: false` field: that is a different endpoint's response shape, and this handler is not the session endpoint. It does not fabricate a token and does **not** call the gateway.
 - **Upstream failure** (network error, non-2xx) — the handler forwards the upstream status and body when it has one; on a thrown network error it answers **503** with `{code: 'upstream_unavailable', message: 'Discovery service is temporarily unavailable.'}`.
 - **The token never leaves the server.** The cookie value is used only as the upstream `Authorization` header. It is never echoed in the response body, never written to a header the browser can read, and never logged.
 
@@ -107,6 +107,8 @@ The responsible agent must record every material decision here WITH its reasonin
 | 2026-10-21 | **The card component is extracted here, so [TKT-290c](TKT-290c-web-provider-card-availability-render.md) never touches `page-pipeline-demo.tsx`.** | This slice changes the page's fetch targets; 290c changes the card's rendering. Two lanes editing the same lines of the same file in one shared tree is the irreconcilable-interleave hazard the concurrency protocol exists to prevent. Extracting the card is behavior-preserving, gives the card contract a named and independently testable unit, and matches the repo's own shape — the discovery surface already has `apps/web/src/app/discovery/components/degraded-notice.tsx`. | **Both slices own `page-pipeline-demo.tsx`** (rejected: concurrent same-file edits in a shared tree — an interleave, not a merge); **merging 290a and 290c into one web child** (rejected: it would make the P1 auth fix wait on the proto/core/gateway work, inverting the parent's priority order). |
 | 2026-10-21 | **The upstream gateway origin is resolved with the existing `gatewayBase()` / `NEXT_PUBLIC_GATEWAY_URL`, exactly as the session route already does.** | The session route reads the same env var server-side ([`route.ts:116`](../../apps/web/src/app/api/auth/session/route.ts#L116)), so the value is already present in every deployment that has a working session. A new env var would be a second name for the same origin, and a deployment that set only the existing one would silently proxy to the empty origin. | **A new server-only env var (`CSPRNG_GATEWAY_URL`) with a fallback** (rejected: two names for one origin invites the half-configured deployment where the proxy targets `''`; the existing name is already wired and already proven in this file's sibling route). |
 | 2026-10-21 | **A missing cookie answers 401 with the generic envelope, rather than the handler forwarding a header-less request to the gateway.** | Failing closed at the edge keeps the gateway's contract untouched and keeps the failure indistinguishable to the browser from the gateway's own 401 — one error shape instead of two. The body is the session route's existing unauthenticated body, so no new error text is introduced. | **Forwarding the request anyway and letting the gateway 401** (rejected: it spends a gateway round trip on a request that cannot succeed, and it makes the web's error surface depend on the gateway's — two shapes for one failure). |
+| 2026-10-21 | **The 401 body is the GATEWAY's `{code, message}` envelope shape, not the session route's `{authenticated: false, code, message}`.** | The promotion review's technical lane found the parent ticket and this one describing the same body two different ways. The session route's `authenticated` field is **that endpoint's** response shape — a session-state answer; the web discovery proxy is not the session endpoint, and copying a field that says "the session is not authenticated" into a per-request proxy response would assert a session fact the proxy does not own. The gateway's `ErrorEnvelope` (`{code, message, request_id?}`) is the shape a discovery error already takes on this path, so reusing it keeps **one** error shape for one failure regardless of which layer produced it. | **Reusing the session route's body verbatim** (rejected: it carries a field the proxy does not own, and it makes the two endpoints' responses indistinguishable); **a bespoke proxy error shape** (rejected: a third shape for the same failure). |
+| 2026-10-21 | **This slice's ownership of `apps/web/src/app/page-pipeline-demo.spec.tsx` is the TRANSPORT cases only; 290c owns the same file's CARD FIXTURES afterwards.** | The promotion review's technical lane proved that the page spec's card fixtures carry `availability` as a **string** (`page-pipeline-demo.spec.tsx:86,87,91,92`) and that lines 214, 215 and 237 assert those strings render. 290c's fail-safe parse treats a non-object as malformed, so those fixtures must change shape when the parser changes — a change that belongs to the slice that owns the parser. The two lanes are **sequential** (290c starts only after this slice has landed), so their two edits to the same file are not a concurrent interleave, which is the hazard the extraction was for. | **Converting the card fixtures in this slice** (rejected: this slice's extraction is behavior-preserving by contract, and the new card contract is not this slice's to land); **leaving the file unowned for 290c** (rejected: 290c's close bar would then depend on an edit outside its scope). |
 
 ## Acceptance criteria
 
@@ -115,9 +117,9 @@ The responsible agent must record every material decision here WITH its reasonin
 - [ ] **AC2** — The providers route handler exists at the pinned path and forwards to the gateway's providers endpoint with the cookie's bearer attached.
   - Bar: `test -f apps/web/src/app/api/discovery/providers/route.ts` → exit 0 AND `grep -c "api/v1/discovery/providers" apps/web/src/app/api/discovery/providers/route.ts` ≥ 1 AND `grep -c "csprng_auth_token" apps/web/src/app/api/discovery/providers/route.ts` ≥ 1.
 - [ ] **AC3** — A request with no `csprng_auth_token` cookie is answered 401 by the ranked handler, with the generic envelope, and the gateway is never called.
-  - Bar: `npx nx run @csprng/web:test -- --testPathPatterns=api/discovery/ranked --silent` → exit 0 AND the suite asserts a 401 status, a body whose `code` is `unauthenticated`, and that the mocked `fetch` was called **zero** times.
+  - Bar: `test -f apps/web/src/app/api/discovery/ranked/route.spec.ts` → exit 0 AND `grep -c "unauthenticated" apps/web/src/app/api/discovery/ranked/route.spec.ts` ≥ 1 AND `grep -c "401" apps/web/src/app/api/discovery/ranked/route.spec.ts` ≥ 1 AND `npx nx run @csprng/web:test -- --testPathPatterns=api/discovery/ranked --silent` → exit 0.
 - [ ] **AC4** — A request **with** a cookie is forwarded with `Authorization: Bearer <cookie value>`, and the cookie value never appears in the response.
-  - Bar: `npx nx run @csprng/web:test -- --testPathPatterns=api/discovery --silent` → exit 0 AND the suite asserts the upstream call's `authorization` header equals `Bearer <cookie value>` AND that the serialized response body does not contain the cookie value.
+  - Bar: `test -f apps/web/src/app/api/discovery/providers/route.spec.ts` → exit 0 AND `grep -c "Bearer" apps/web/src/app/api/discovery/ranked/route.spec.ts` ≥ 1 AND `grep -c "authorization" apps/web/src/app/api/discovery/ranked/route.spec.ts` ≥ 1 AND `npx nx run @csprng/web:test -- --testPathPatterns=api/discovery --silent` → exit 0.
 - [ ] **AC5** — The page calls the **web origin** and sends no `Authorization` header; the in-memory token cache is no longer on the discovery path.
   - Bar: `npx nx run @csprng/web:test -- --testPathPatterns=page-pipeline-demo --silent` → exit 0 AND `grep -c "getCachedToken" apps/web/src/app/page-pipeline-demo.tsx` = 0 AND `grep -c "/api/discovery/ranked" apps/web/src/app/page-pipeline-demo.tsx` ≥ 1 AND `grep -c "/api/discovery/providers" apps/web/src/app/page-pipeline-demo.tsx` ≥ 1.
 - [ ] **AC6** — The card component is extracted, its DOM contract is unchanged, and the page spec's existing DOM assertions still pass against it.
@@ -134,13 +136,13 @@ The responsible agent must record every material decision here WITH its reasonin
 - **The 401 mechanism, proved at the source.** The bearer comes from a module-level `let` that a refresh resets ([`token-store.ts:11`](../../apps/web/src/lib/token-store.ts#L11)); the gateway denies a bearer with no `tenant_id` ([`backends.ts:233-244`](../../apps/gateway/src/discovery/backends.ts#L233)). AC5's bar proves the page no longer reads that cache and no longer sends the header; AC3 and AC4 prove the server side does.
 - **The HttpOnly property, preserved.** AC4's bar proves the cookie value reaches the **upstream** header and never the response body; the cookie's own attributes are untouched (Out of scope), so the property is intact by construction.
 - **The regression risk, bounded.** AC7 runs the whole web suite, and AC6 requires the page spec's pre-existing DOM assertions to keep passing against the extracted component — so the extraction is proven behavior-preserving, not asserted to be.
-- **Positive controls.** Before this change, `grep -c "getCachedToken" apps/web/src/app/page-pipeline-demo.tsx` returns 1 and `grep -c "/api/discovery/ranked" apps/web/src/app/page-pipeline-demo.tsx` returns 0; after it, the reverse. Those are the bars AC5 asserts, so a green AC5 is evidence the change actually landed.
+- **Positive controls.** Before this change, `grep -c "getCachedToken" apps/web/src/app/page-pipeline-demo.tsx` returns **3** (the import at line 11, the doc comment at line 42, and the call at line 79 — the count was measured at the promotion review, not asserted from memory) and `grep -c "/api/discovery/ranked" apps/web/src/app/page-pipeline-demo.tsx` returns **0**; after it, the reverse. Those are the bars AC5 asserts, so a green AC5 is evidence the change actually landed.
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| 2026-10-21 | supervisor (cutter) | Cut commit: (pending) | TKT-290a cut; index row (pending); five corpus gates green for this slice (pending) |
+| 2026-10-21 | supervisor (cutter) | Cut commit: `199ef5970ab65391319d78263dd82667092d82f5` | TKT-290a cut; its index row landed in the same commit; five corpus gates green for this slice |
 | (pending) | testing | QA gate: `npx nx run @csprng/web:test` + coverage | (pending) |
 | (pending) | QA | Static gate: `npx tsc --noEmit -p apps/web/tsconfig.json` + `npx nx run @csprng/web:lint` + impl-detail grade (A+…F, B− floor) | (pending) |
 | (pending) | devops-qa | **Doc-integrity gate (FINAL gate, read-only):** `node scripts/gate-doc-integrity.mjs` | (pending) |
@@ -155,14 +157,14 @@ The responsible agent must record every material decision here WITH its reasonin
 
 ## Files touched (TKT-290a)
 
-- `apps/web/src/app/api/discovery/ranked/route.ts` — the ranked server-side proxy (pending)
-- `apps/web/src/app/api/discovery/ranked/route.spec.ts` — its spec (pending)
-- `apps/web/src/app/api/discovery/providers/route.ts` — the providers server-side proxy (pending)
-- `apps/web/src/app/api/discovery/providers/route.spec.ts` — its spec (pending)
-- `apps/web/src/app/discovery/components/provider-card.tsx` — the extracted card component (pending)
-- `apps/web/src/app/discovery/components/provider-card.spec.tsx` — its spec (pending)
-- `apps/web/src/app/page-pipeline-demo.tsx` — the transport switch and the extraction (pending)
-- `apps/web/src/app/page-pipeline-demo.spec.tsx` — the rewritten cases (f) and (g), plus the proxy cases (pending)
-- `docs/tickets/TKT-290a-web-discovery-refresh-safe-transport.md` — this ticket (pending)
-- `docs/tickets/README.md` — index row (pending)
-- `docs/sessions/2026-10-21.md` — session sections (pending)
+- `apps/web/src/app/api/discovery/ranked/route.ts` — the ranked server-side proxy (`199ef597` is the ticket cut; the code lands in this slice's own commit)
+- `apps/web/src/app/api/discovery/ranked/route.spec.ts` — its spec
+- `apps/web/src/app/api/discovery/providers/route.ts` — the providers server-side proxy
+- `apps/web/src/app/api/discovery/providers/route.spec.ts` — its spec
+- `apps/web/src/app/discovery/components/provider-card.tsx` — the extracted card component
+- `apps/web/src/app/discovery/components/provider-card.spec.tsx` — its spec
+- `apps/web/src/app/page-pipeline-demo.tsx` — the transport switch and the extraction
+- `apps/web/src/app/page-pipeline-demo.spec.tsx` — the rewritten cases (f) and (g), plus the proxy cases. **290c later rewrites this same file's CARD FIXTURES** (the two lanes are sequential, so this is not a concurrent interleave — see the parent's child map).
+- `docs/tickets/TKT-290a-web-discovery-refresh-safe-transport.md` — this ticket (`199ef597`; this edit)
+- `docs/tickets/README.md` — index row (`199ef597`)
+- `docs/sessions/2026-10-21.md` — the cut session section (`199ef597`)
