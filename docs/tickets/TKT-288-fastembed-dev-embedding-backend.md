@@ -7,7 +7,7 @@
 - **Tags:** backend, dx
 - **Status:** open
 - **Responsible agent:** backend-dev
-- **Agents (lifecycle):** supervisor (author/cutter); backend-lead (technical pre-flight review, pass 1-2); backend-qa (lifecycle pre-flight review, pass 1-2; QA, pending); backend-dev (pass-1 fix set; implementer, pending); backend-testing (testing, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
+- **Agents (lifecycle):** supervisor (author/cutter); backend-lead (technical pre-flight review, pass 1-3); backend-qa (lifecycle pre-flight review, pass 1-3; QA, pending); backend-dev (pass-1 fix set; implementer, pending); backend-testing (testing, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
 - **Created:** 2026-10-21
 - **Linked sessions:** `docs/sessions/2026-10-21.md`
 
@@ -208,6 +208,12 @@ class FastEmbedService(EmbeddingBackend):
     ) -> None: ...
 ```
 
+- `config=None` means **`EmbeddingConfig.from_env()`** — the same convention
+  `EmbeddingService.__init__` uses (`apps/ai/src/embedding_service.py:414-415`), so a
+  `FastEmbedService()` built with no argument reads the same `EMBEDDING_*` environment
+  surface the vLLM client reads, and the composition root may pass an explicit config (as
+  it does) or let the service read the environment itself.
+
 - `model` is the **test injection seam**, the counterpart of `EmbeddingService`'s `transport`
   seam. When it is supplied, `start()` uses it as-is and never imports fastembed. When it is
   not, `start()` imports fastembed lazily.
@@ -235,6 +241,12 @@ class FastEmbedService(EmbeddingBackend):
   (`ready` iff the engine object exists, else `reason="not-probed"`) and is **not** part of
   the shared surface. Nothing outside `EmbeddingService.start()` calls `refresh()` on that
   surface — the FastAPI lifespan calls `start()` (`apps/ai/src/app.py:79`).
+  **`FastEmbedService.refresh()` returns a `ModelLoadState`** — built exactly as
+  `load_state()` does (the same four fields: `ready`, `reason`, `model_id`,
+  `model_version`, and the fastembed stamp, never the vLLM one). The vLLM path's
+  `refresh()` returns a `ModelLoadState` too (`embedding_service.py:464`, which returns
+  `self.load_state()`), so the two backends agree on the return type even though
+  `refresh()` is not on the shared ABC surface.
 - `load_state()` returns
   `ModelLoadState(ready=self.is_ready, reason=self._reason, model_id=self._config.model_id, model_version=self.model_version)`
   — the **fastembed** stamp, **never** the vLLM one. `ModelLoadState` carries `model_id` and
@@ -276,8 +288,9 @@ class FastEmbedService(EmbeddingBackend):
       (§1).
   - A construction failure is **not** propagated to the caller — an operator sees a reason
     string, never a traceback.
-- `stop()` cancels the background construction task if it is still pending, then drops the
-  engine reference and sets `reason="service-stopped"`.
+- `stop()` cancels the background construction task if it is still pending, **awaits** it with
+  `asyncio.CancelledError` suppressed — a cancelled task must **not** raise out of `stop()` —
+  and only then drops the engine reference and sets `reason="service-stopped"`.
 - `model_version` is `f"{config.model_name}@fastembed/{FASTEMBED_ARTIFACT_REPO}"` where
   `FASTEMBED_ARTIFACT_REPO` is the module constant `"Qdrant/bge-base-en-v1.5-onnx-Q"`.
   The rendered stamp is `bge-base-en-v1.5@fastembed/Qdrant/bge-base-en-v1.5-onnx-Q`.
@@ -313,9 +326,14 @@ class FastEmbedService(EmbeddingBackend):
      `model_version`. The envelope's `model` is **`self._config.model_id`** — the same value
      the vLLM path sets (`BAAI/bge-base-en-v1.5`): the envelope's `model` names the model and
      the per-datum `model_version` names the artifact, so a caller reading either field sees
-     the same model name on both backends. `usage.prompt_tokens` / `usage.total_tokens` come
-     from the engine's `token_count(inputs)` when the engine exposes it, and are `0` when it
-     does not.
+     the same model name on both backends. `usage.prompt_tokens` **and** `usage.total_tokens`
+     are **both** set to `self._model.token_count(inputs)` — the batch's total token count, the
+     **same number in both fields**. The reason there is no split: fastembed's `token_count()`
+     returns **one int for the whole batch** (its own docstring in fastembed 0.9.0's
+     `fastembed/text/text_embedding.py`: "Returns the number of tokens in the texts. … int: Sum
+     of number of tokens in the texts."), and a single-tokenizer batch has no separate
+     prompt/completion split to report. When the engine exposes **no** `token_count`, **both**
+     fields are `0`.
 
 ### 4. The composition root — `apps/ai/src/app.py`
 
@@ -412,6 +430,16 @@ states the same rule for the same reason.
 
 Any further tests the implementer writes **beyond** the ten AC-named node IDs may live in
 classes.
+
+**The AC12 test's `ImportError` injection mechanism.** The assertion is pinned; the technique
+is the implementer's choice, as long as the **lazy import inside `start()`** is what fails.
+The standard technique is to make `fastembed` **unimportable** for the duration of the test
+— install a sentinel entry in `sys.modules` whose import raises `ImportError` (or monkeypatch
+the module's import hook) — so the `from fastembed import TextEmbedding` **inside `start()`**
+raises. The test then asserts that `load_state().ready is False` and that
+`load_state().reason == "engine-unavailable"`, and that **no exception escaped `start()`**.
+It must not download weights, open a socket or start a process — the same constraint the
+stub section states.
 
 ### 8. Documentation
 
@@ -511,6 +539,9 @@ crashes, and the failure is recorded as a **reason string, never a traceback**.
 | 2026-10-21 | **Corrects the supporting evidence of the 2026-10-21 "IN-PROCESS, NOT A SERVER" row. That row's decision — fastembed has no serve mode, so the engine is hosted inside the Python process — STANDS and is not reopened; what is superseded is one clause of its reasoning: "no HTTP code in the package".** | Verified against the published fastembed **0.9.0** wheel: it contains **no** `entry_points.txt` and **no** HTTP **server** framework, so the decision's premise holds — but `fastembed/common/model_management.py` does `import requests` and `import httpx`, i.e. HTTP **client** code, used to download the model from the Hugging Face Hub. The earlier clause was over-stated; the corrected statement is the one that is true: **no HTTP server code and no console script** — the package is an in-process library. The Background now carries the corrected clause, and the HTTP client code is exactly the model download the Prerequisites describe. | Retiring the whole "IN-PROCESS, NOT A SERVER" row (rejected: the decision itself is verified true — fastembed ships no serve mode, and this ticket's whole shape depends on it); keeping the over-stated clause because it reads well (rejected: a reviewer who greps the wheel for `import requests` and finds it must not be able to call this ticket's evidence false); writing "no HTTP **client** code" instead (rejected: the opposite error — the wheel does import `requests` and `httpx`). |
 | 2026-10-21 | **Corrects two particulars of the 2026-10-21 "priority re-leveled from P5 to P3" row. The DECISION — P5 → P3 — STANDS and is not reopened**; what is superseded is (i) the band citation and (ii) the "every P5 feature in the index" enumeration. | (i) The band table's **P3** row is `docs/tickets/README.md:40`; `docs/tickets/README.md:42` is the **P5** row — so the earlier row cited the wrong line for its P3 half (its P5 half cited `:42` correctly, and that half stands). (ii) The earlier enumeration ("TKT-206, 206b, 211, 219, 219b, 233, 251, 266") was **not** the set of P5 *feature* rows: it omitted TKT-236 (a `feature`-typed P5 row — the standalone decision-log table structure gate) and it included three rows that are not `feature`-typed (TKT-211 is a `bugfix`; TKT-219 and TKT-233 are `patch` rows). The complete `feature`-typed P5 set is **TKT-206, TKT-206b, TKT-219b, TKT-236, TKT-251, TKT-266** — and the earlier characterisation of them as "never an application feature" is **false** of TKT-206 and TKT-206b, which are live-path product behaviour in `apps/core` (TKT-206's Goal charges every rate-limit dimension per caller and per (caller, provider target)). The decision's **primary** support is therefore the sibling-P3 argument, which is verified and unaffected: TKT-272, TKT-106l, TKT-106z, TKT-106n and TKT-106o are all P3 in the index, and each is an application-side slice in the same service and class as this one. | Keeping the false enumeration (rejected: it names rows that are not P5 features, omits one that is, and characterises two live-path product tickets as "never an application feature" — a reader checking the index would find it false); keeping only the citation error and dropping the enumeration (rejected: the accurate six-row set is short, verifiable and belongs in the record, and the decision does not rest on it — the sibling-P3 argument does); re-opening the P5 → P3 decision itself (rejected: the sibling-P3 argument stands on its own and the priority is unchanged). |
 | 2026-10-21 | **Corrects the commit count of the 2026-10-21 Refs-provenance row** (the row recording that the number `TKT-288` was previously used and freed). The **disambiguation rule is carried forward verbatim**: the `## Files touched (TKT-288)` manifest and the Audit SHA list cover **only** commits whose subject and paths belong to the fastembed slice; the three camera-preview commits — `db0a66a2` (cut), `f7672285` (promotion), `fd53a810` (pass-3 fix set) — are **excluded**. What is superseded is the count: there are now **seven** `Refs: TKT-288` commits, not five — the four fastembed commits `d4640e5e` (cut), `d35cc87e` (index row), `7a404352` (pass-1 fix set), `37758362` (Supervisor corrections), plus the three excluded camera-preview commits named above. | `git log --grep='Refs: TKT-288'` returns seven commits today. The earlier row's count of five was accurate when it was written and went stale as the fastembed slice landed its own doc commits — the freed number is reused inside the same corpus, so the footer grep is not a slice filter, and its result grows with every commit the slice lands. | Listing all seven `Refs: TKT-288` commits in the manifest (rejected: three of them are another slice's work and would be filed as this slice's — the disambiguation rule this row carries forward); narrowing the grep (rejected: the `Refs:` footer is the only machine-readable link between a commit and a ticket, and narrowing it per slice would need a convention the corpus does not have); reworded the earlier row's count in place (rejected: the decision log is append-only — a stale count is superseded by a new dated row, never reworded). |
+| 2026-10-21 | **Supersedes the commit COUNT of the 2026-10-21 "Corrects the commit count of the 2026-10-21 Refs-provenance row" row. The disambiguation rule is carried forward verbatim and STANDS: the `## Files touched (TKT-288)` manifest and the Audit SHA list cover **only** commits whose subject and paths belong to the fastembed slice; the three camera-preview commits — `db0a66a2` (cut), `f7672285` (promotion), `fd53a810` (pass-3 fix set) — are **excluded**. What is superseded is the stored NUMBER: the census is a LIVE QUERY, not a count — `git log --grep='Refs: TKT-288' --format='%H %s'` — and this slice's commits are selected from that query's output BY PATH AND SUBJECT (the doc commits are the ones whose subject and paths belong to the fastembed slice). NO COUNT IS ASSERTED.** | The earlier row's tally of **seven** went stale for the very reason the row existed to fix: it superseded a stale count of five and re-staled as soon as `8841917c` and `4908bb5b` landed. A count of a set that grows with every doc commit — **including the commit that would record the correction** — is false the moment that commit lands, so a stored count can never be kept true by the very append-only mechanism that would repair it. The **query** is always true; the **count** is true only until the next commit. Naming the three excluded camera-preview commits fixes the only part of the set that is genuinely fixed: their set will never grow, because the number `TKT-288` was re-lettered to [TKT-207m](../tickets/TKT-207m-camera-preview-autoplay.md) and no further camera-preview commit will carry it. | Recording the census as a number again (rejected: it re-creates the defect this row supersedes — the count would be stale again by the next commit, and the commit that records the correction is itself the one that falsifies it); dropping the count and naming nothing (rejected: a reader needs both the live query and the fixed part of the set — the query alone does not say which commits are another slice's, and the three named exclusions do); narrowing the grep (rejected: the `Refs:` footer is the only machine-readable link between a commit and a ticket, and narrowing it per slice would need a convention the corpus does not have — the selection is by path and subject, not by a narrower footer). |
+| 2026-10-21 | **SUPPLEMENTS — and does not change — the 2026-10-21 "`requires-python` is narrowed to `">=3.12,<3.14"` and fastembed is pinned to `>=0.9.0,<0.10.0` as a **dev-only** dependency" row. That row's DECISION and its two named consequences STAND exactly as written; this row adds the one consequence it does not name: the fastembed 0.7.x alternative also downgrades `huggingface-hub` from `2.2.0` to `0.36.2` — a LARGER downgrade than the `transformers` and `tokenizers` moves the earlier row cites. The alternative was re-resolved during the pass-3 pre-flight and the outcome is unchanged.** | The pass-3 pre-flight re-ran the experiment the earlier row describes — `fastembed>=0.7.0,<0.8.0` in the dev extra with `requires-python = ">=3.12"` unchanged and `vllm>=0.10.0` unchanged — and the resolver reported: `Updated tokenizers 0.23.3 -> 0.22.2`, `Updated transformers 5.19.0 -> 4.57.6`, `Updated huggingface-hub 2.2.0 -> v0.36.2`, `Updated pillow 12.3.0 -> v11.3.0`. So the earlier row's two cited consequences are CONFIRMED verbatim, and the third is larger than either: `huggingface-hub` crosses two major versions (2.x → 0.x), a wider blast radius than the earlier row records. The DECISION — fastembed 0.9.0 plus the `requires-python` narrowing — is unchanged and is NOT reopened; this row records the alternative's full consequence set, so the rejection rests on the evidence it actually carries. | Rewriting the earlier row's rejected-alternative cell (rejected: the decision log is append-only — a supplemented row is recorded by a new dated row, never reworded in place); dropping the earlier row's two cited versions (rejected: the re-resolution confirms them exactly — `transformers` 5.19.0 → 4.57.6 and `tokenizers` 0.23.3 → 0.22.2 both occur); re-opening the fastembed-0.9.0 pin or the `requires-python` narrowing (rejected: the alternative's larger blast radius reinforces the decision rather than unsettling it — the decision stands and this row does not touch it). |
+| 2026-10-21 | **Corrects one clause of the 2026-10-21 "`requires-python` is narrowed to `">=3.12,<3.14"` and fastembed is pinned to `>=0.9.0,<0.10.0` as a **dev-only** dependency" row's reasoning. The DECISION — the narrowing to `">=3.12,<3.14"` and the pin at `>=0.9.0,<0.10.0` — STANDS and is not reopened. What is superseded is the clause "0.9.0 is the release whose Python 3.14 behaviour is what the narrowing accounts for": the Python-3.14 marker is common to fastembed **0.8.0 and later**, so the narrowing is required for ANY fastembed in that range — it is NOT 0.9.0-specific.** | Verified against PyPI metadata: fastembed **0.8.0, 0.8.1 and 0.9.0** all declare `numpy>=2.3.0; python_version >= "3.14"`. The narrowing therefore accounts for fastembed's Python-3.14 marker — a property shared by the whole 0.8.0-and-later range — not for a property of 0.9.0 alone. fastembed is pinned at 0.9.0 for the OTHER stated reason, which is unaffected: versions 0.6.1–0.8.x returned float64 for mean-pooled models (upstream #754), fixed in 0.9.0. The earlier clause was over-stated in a way a reader could act on — it implied that a fastembed below 0.9.0 would not have forced the narrowing, which is false of every release from 0.8.0 up. | Rewriting the earlier row's reasoning clause in place (rejected: the decision log is append-only — a corrected clause is superseded by a new dated row, never reworded); changing the pin to 0.8.x so that the narrowing clause would read true (rejected: the pin's stated reason — the float64 defect fixed in 0.9.0 — would then be unmet, and the decision would change for a documentation reason); dropping the Python-3.14 marker from the narrowing's reasoning (rejected: the marker is real and is what forces `numpy>=2.3.0` against this project's `numpy<2.3` — only its attribution to 0.9.0 specifically was wrong). |
 
 ## Acceptance criteria
 
@@ -552,9 +583,10 @@ file, the change and the commit SHA that introduced it — as its commits land.
 | --- | --- | --- |
 | `docs/tickets/TKT-288-fastembed-dev-embedding-backend.md` | the ticket — cut with the full implementation details, decision log and 17 mechanically-executable acceptance criteria | `d4640e5e` |
 | `docs/tickets/README.md` | the index row for TKT-288 | `d35cc87e` |
-| `docs/tickets/TKT-288-fastembed-dev-embedding-backend.md` | the pass-1 pre-flight fix set (28 settled rulings) and the five new decision-log rows | `7a404352` |
+| `docs/tickets/TKT-288-fastembed-dev-embedding-backend.md` + `docs/tickets/README.md` | the pass-1 pre-flight fix set (28 settled rulings) and the five new decision-log rows | `7a404352` |
 | `docs/tickets/TKT-288-fastembed-dev-embedding-backend.md` + `docs/tickets/README.md` | the Supervisor's three pass-1 corrections (the staleness citation, §4's code block, the index tag mirror) | `37758362` |
 | `docs/tickets/TKT-288-fastembed-dev-embedding-backend.md` | the pass-2 pre-flight fix set (16 settled rulings) and the four new decision-log rows | `8841917c` |
+| `docs/tickets/TKT-288-fastembed-dev-embedding-backend.md` | the Supervisor's pass-2 corrections (the Files-touched manifest row for the pass-2 fix set; `backend-qa`'s pending QA role restored in the roster) | `4908bb5b` |
 
 ## Risks / open questions
 
@@ -575,9 +607,13 @@ file, the change and the commit SHA that introduced it — as its commits land.
   restart would wipe. `EMBEDDING_FASTEMBED_CACHE_DIR` is the escape hatch; it is documented,
   not defaulted to a repository path.
 - **fastembed 0.8.1 renamed the cached model directories** to match the upstream repo id's
-  casing, so a cache warmed by 0.8.x is not reused by 0.9.x and an offline run must re-warm.
-  The pin is exact (`>=0.9.0,<0.10.0`) and `EMBEDDING_FASTEMBED_LOCAL_FILES_ONLY=1` is the
-  documented offline mode.
+  casing, so a cache warmed by **fastembed 0.8.0 or earlier** is not reused by 0.8.1+ (the
+  directory name changed with the repo id's casing: `models--qdrant--bge-*-onnx-q` became
+  `models--Qdrant--bge-*-onnx-Q`) and an offline run must re-warm the cache on that version
+  bump. A cache warmed by **0.8.1** shares the repo id with 0.9.0
+  (`Qdrant/bge-base-en-v1.5-onnx-Q`) and **is** reused. The pin is exact
+  (`>=0.9.0,<0.10.0`) and `EMBEDDING_FASTEMBED_LOCAL_FILES_ONLY=1` is the documented offline
+  mode.
 - **A dev-only engine in a module the production rule excludes** is a standing tension with
   TKT-106l AC7's intent. The departure is bounded and recorded (Decision log 2026-10-21,
   "IN-PROCESS, NOT A SERVER"): the vLLM backend is the default, the fastembed backend is
