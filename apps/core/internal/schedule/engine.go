@@ -36,6 +36,24 @@ type FilterResult struct {
 	// Candidates that have at least one slot overlapping the time window.
 	Candidates []*searchv1.Candidate
 
+	// Slots maps a provider id to the BOOKABLE slots Stage 5 verified
+	// for that provider inside the window.
+	//
+	// The key is the candidate's ProviderId VERBATIM — the canonical
+	// lowercase UUID string Stage 4 emits. It is the SAME string domain
+	// as ranking.RankedCandidate.ProviderID, because both come from that
+	// one Stage-4 value, so the join at the transport-mapping seam is a
+	// plain string lookup. The key is never re-formatted, re-cased or
+	// re-parsed: a mismatch here yields a SILENT empty slot list, not
+	// an error.
+	//
+	// The map's key set is the SURVIVOR set: a provider that produced
+	// no slot at all is absent, and a survivor whose every slot is
+	// already booked carries an EMPTY slice.
+	//
+	// It is NIL in the degraded path: no slot was verified for anyone.
+	Slots map[string][]availability.BookableSlot
+
 	// Degraded is true if schedule data was unavailable and all
 	// candidates were returned without filtering.
 	Degraded bool
@@ -64,6 +82,11 @@ func NewEngine(store Store) *Engine {
 // If the store is unavailable (DB error), returns all candidates with
 // degraded=true and a notice. This is the graceful degradation path:
 // proceed with all Stage 2 candidates, flagged.
+//
+// The result also carries the BOOKABLE slots it verified, keyed by the
+// candidate's provider id (see FilterResult.Slots). The degraded path
+// returns BEFORE any slot is verified, so that map stays nil there: no
+// slot was verified for anyone.
 //
 // If no candidates have matching slots, returns an empty result with
 // a notice.
@@ -111,6 +134,20 @@ func (e *Engine) Filter(ctx context.Context, candidates []*searchv1.Candidate, w
 
 		if len(slots) > 0 {
 			result.Candidates = append(result.Candidates, candidate)
+
+			// The bookable slots ride the result so the transport seam
+			// can join them onto the ranked row without a second lookup
+			// and without a second source of truth.
+			//
+			// The SURVIVAL PREDICATE above is UNCHANGED: it counts ALL
+			// slots, booked ones included. A provider whose every
+			// in-window slot is taken still survives — and is reported
+			// as unavailable by the state table at the seam, which is
+			// this slice's job and not this one's.
+			if result.Slots == nil {
+				result.Slots = make(map[string][]availability.BookableSlot)
+			}
+			result.Slots[candidate.ProviderId] = availability.ShapeBookableSlots(slots)
 		}
 	}
 

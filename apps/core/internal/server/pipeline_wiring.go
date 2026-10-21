@@ -483,6 +483,13 @@ func degradedSearchResponse(rubricVersion, notice string) *searchv1.SearchRespon
 // bicondical): the availability stage also sets a notice for the
 // ordinary "no matching slots" case, which is not a degradation, and
 // that notice is not surfaced as one.
+//
+// The row's DISPLAY NAME and its BOOKABLE SLOTS are joined here, at the
+// transport-mapping seam — the one function that composes two stages'
+// outputs. Both joins are plain string lookups on ONE key domain: the
+// candidate's provider id, verbatim. Neither is re-formatted, re-cased
+// or re-parsed, because a mismatch here is a SILENT empty slot list,
+// not an error.
 func buildSearchResponse(result *pipeline.Result) *searchv1.SearchResponse {
 	resp := &searchv1.SearchResponse{
 		Ranked:        []*searchv1.RankedCandidate{},
@@ -507,12 +514,27 @@ func buildSearchResponse(result *pipeline.Result) *searchv1.SearchResponse {
 		resp.GraphFallback = result.Enrichment.Fallback
 	}
 
+	// The display name's owner is Stage 4, whose candidate set is a
+	// SUPERSET of the survivors — so a survivor's name cannot be missing.
+	displayNames := make(map[string]string, len(result.Retrieval.GetCandidates()))
+	for _, candidate := range result.Retrieval.GetCandidates() {
+		if candidate == nil || candidate.ProviderId == "" {
+			continue
+		}
+		displayNames[candidate.ProviderId] = candidate.DisplayName
+	}
+
 	for i, rc := range ranked {
+		state, slots, slotCount := rankedAvailability(result.Availability, rc.ProviderID)
 		resp.Ranked = append(resp.Ranked, &searchv1.RankedCandidate{
-			ProviderId:    rc.ProviderID,
-			FinalScore:    rc.FinalScore,
-			SemanticScore: rc.SemanticScore,
-			Rank:          int32(i + 1),
+			ProviderId:        rc.ProviderID,
+			DisplayName:       displayNames[rc.ProviderID],
+			FinalScore:        rc.FinalScore,
+			SemanticScore:     rc.SemanticScore,
+			Rank:              int32(i + 1),
+			Slots:             slots,
+			AvailabilityState: state,
+			SlotCount:         slotCount,
 		})
 	}
 
@@ -526,6 +548,60 @@ func buildSearchResponse(result *pipeline.Result) *searchv1.SearchResponse {
 
 
 	return resp
+}
+
+// MaxSlotsPerCard bounds the number of bookable slots ONE ranked row
+// carries on the wire.
+//
+// It is a WIRE bound, not a semantic claim: the row's slot_count reports
+// the total, so a capped row never claims "these are all the slots".
+const MaxSlotsPerCard = 5
+
+// rankedAvailability resolves one ranked row's bookable-availability
+// state, its slots and its slot count.
+//
+// It is the SINGLE owner of the state table:
+//
+//	availability == nil           → UNKNOWN,    no slots, count 0
+//	availability.Degraded == true → UNKNOWN,    no slots, count 0
+//	≥ 1 bookable slot              → AVAILABLE,  the first MaxSlotsPerCard, earliest first
+//	0 bookable slots               → UNAVAILABLE, no slots, count 0
+//
+// UNKNOWN and UNAVAILABLE are DIFFERENT facts and are never conflated:
+// UNKNOWN is an absence of evidence (availability could not be read, so
+// no slot was verified for this row or any other), and UNAVAILABLE is a
+// verified negative (availability WAS read and there is nothing free).
+// The degraded path returns before any slot is generated, which is why
+// the first two rows are the same answer.
+//
+// The provider-id key is the candidate's provider id VERBATIM — the same
+// string domain as ranking.RankedCandidate.ProviderID, because both come
+// from Stage 4's one value.
+//
+// The instants cross the proto boundary as time.RFC3339Nano over the UTC
+// instant — the same format core's HTTP consumer availability path
+// emits, so the two surfaces cannot drift.
+func rankedAvailability(avail *schedule.FilterResult, providerID string) (searchv1.AvailabilityState, []*searchv1.TimeSlot, int32) {
+	if avail == nil || avail.Degraded {
+		return searchv1.AvailabilityState_AVAILABILITY_STATE_UNKNOWN, nil, 0
+	}
+	bookable := avail.Slots[providerID]
+	if len(bookable) == 0 {
+		return searchv1.AvailabilityState_AVAILABILITY_STATE_UNAVAILABLE, nil, 0
+	}
+	total := int32(len(bookable))
+	capped := bookable
+	if len(capped) > MaxSlotsPerCard {
+		capped = capped[:MaxSlotsPerCard]
+	}
+	slots := make([]*searchv1.TimeSlot, 0, len(capped))
+	for _, slot := range capped {
+		slots = append(slots, &searchv1.TimeSlot{
+			StartUtc: slot.Start.UTC().Format(time.RFC3339Nano),
+			EndUtc:   slot.End.UTC().Format(time.RFC3339Nano),
+		})
+	}
+	return searchv1.AvailabilityState_AVAILABILITY_STATE_AVAILABLE, slots, total
 }
 
 // emitStage8Audit writes the Stage 8 audit record and, when a gateway

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/csprng/core/internal/bookingconfig"
@@ -383,6 +384,52 @@ type Slot struct {
 	Name       string
 	IsBlocking bool
 	Reason     *string
+}
+
+// BookableSlot is the CONSUMER view of one bookable slot: its two
+// instants and NOTHING else.
+//
+// It deliberately carries no HoldID, no Name, no Reason, no Status and
+// no IsBlocking — a booked slot's instants would expose another
+// consumer's booking, and a provider's private console label is not the
+// consumer's business. The consumer key allowlist therefore has exactly
+// ONE owner: this struct.
+//
+// Start is the slot's INCLUSIVE start instant and End its EXCLUSIVE end
+// instant (half-open [Start, End)). Both are UTC.
+type BookableSlot struct {
+	Start time.Time
+	End   time.Time
+}
+
+// ShapeBookableSlots projects internal slots onto the consumer view.
+//
+// A NON-BOOKABLE slot is DROPPED, never marked: the flag does not
+// un-leak the instants, and the leak is the slot's existence and time.
+// The result is ordered EARLIEST FIRST, so the wire contract's ordering
+// does not depend on the generator's ordering.
+//
+// The projection is total and never fails: an empty input yields an
+// empty (non-nil) slice, and a slot whose instants are zero-valued is
+// still projected — it was generated, so it is the consumer's business.
+func ShapeBookableSlots(slots []Slot) []BookableSlot {
+	bookable := make([]BookableSlot, 0, len(slots))
+	for _, slot := range slots {
+		if !slot.Bookable {
+			continue
+		}
+		bookable = append(bookable, BookableSlot{
+			Start: slot.Start.UTC(),
+			End:   slot.End.UTC(),
+		})
+	}
+	sort.Slice(bookable, func(i, j int) bool {
+		if bookable[i].Start.Equal(bookable[j].Start) {
+			return bookable[i].End.Before(bookable[j].End)
+		}
+		return bookable[i].Start.Before(bookable[j].Start)
+	})
+	return bookable
 }
 
 // QueryResponse is the JSON-ready response contract. Slots are maps so
