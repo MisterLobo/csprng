@@ -447,7 +447,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-285](TKT-285-adr034-client-state-architecture.md) | ADR-034 client-state architecture (owning design-only ticket) | docs | architecture, frontend, security | in-progress | P3 |
 | [TKT-286](TKT-286-corpus-sweep-ripgrep-escaped-alternation.md) | Corpus sweep: ripgrep close bars whose alternation is written `\|` — three unfalsifiable bars on closed tickets, plus a guard | bugfix | process, docs, devops | draft | P7 |
 | [TKT-287](TKT-287-consolidate-threat-model.md) | Consolidate the threat model into one owning document (the gap: nothing owns it) | docs | architecture, security, docs | draft | P3 |
-| [TKT-288](TKT-288-fastembed-dev-embedding-backend.md) | fastembed as a dev-only embedding backend for the Python AI service | feature | backend, dx | in-progress | P3 |
+| [TKT-288](TKT-288-fastembed-dev-embedding-backend.md) | fastembed as a dev-only embedding backend for the Python AI service | feature | backend, dx | done | P3 |
 | [TKT-289](TKT-289-asymmetric-jwt-signing-transit.md) | Asymmetric L3 JWT signing key in OpenBao Transit (Core mints, verifiers verify locally) + L3-storage doc reconciliation | design | security, crypto, architecture | draft | P4 |
 
 <!-- TKT-286 family (rows removed 2026-10-20): a short-lived join-ticket precursor family was cut 2026-10-20 in `1336688d`/`1ea3aa05`, closed `superseded` and FREED the same day per user direction (folded under TKT-207 as children TKT-207i/j/k/l — see TKT-207 row 20 and the parent, and docs/sessions/2026-10-20.md). The numbering is free for other purposes; the record lives in git history + the session log. -->
