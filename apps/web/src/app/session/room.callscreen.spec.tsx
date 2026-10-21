@@ -10,6 +10,12 @@
  * `End call` control, CallBanner copy, DevicePicker rows. Markers are
  * printed AND asserted (fail-closed): a skipped flow leaves tiles/labels
  * empty and the literal absent from the output.
+ *
+ * TKT-207n: the mock world (the seeded peer and the mock room) is now
+ * INJECTED through that same deps seam — `mockParticipants` + `mockRoom` —
+ * instead of being baked into the page. The page's LIVE path renders the
+ * REAL participant set only; this suite is the mock-conformance surface,
+ * so it supplies the mock world itself. The test COUNT is unchanged.
  */
 
 import {
@@ -173,6 +179,19 @@ function makeStubBackend(): CryptoBackend {
   };
 }
 
+/**
+ * The fabricated stream for the INJECTED mock world (TKT-207n). jsdom has
+ * no `MediaStream` constructor, so the mock participant carries a plain
+ * object. The local mock entry MUST carry a NON-NULL stream: a null
+ * stream renders the VideoTile avatar fallback, so the tile accessor
+ * would return a div instead of a video element.
+ */
+function makeFakeStream(): MediaStream {
+  return {
+    getTracks: () => [{ stop: () => undefined }],
+  } as unknown as MediaStream;
+}
+
 interface StubWorld {
   deps: CallScreenDeps;
   sockets: StubSocket[];
@@ -199,6 +218,17 @@ function makeWorld(overrides?: Partial<CallScreenDeps>): StubWorld {
     sessionId: 'callscreen-spec-1',
     onSessionCreated: (session) => {
       sessions.push(session);
+    },
+    // The INJECTED mock world (TKT-207n): the page's live path renders
+    // the real participant set only, so this mock-conformance surface
+    // supplies the seeded peer and the mock room itself.
+    mockParticipants: [
+      { id: 'local', name: 'You', stream: makeFakeStream() },
+      { id: 'remote-alice', name: 'Alice Chen', stream: makeFakeStream() },
+    ],
+    mockRoom: {
+      title: 'Alice Chen — 1:1 Session',
+      remoteName: 'Alice Chen',
     },
     ...overrides,
   };

@@ -1,0 +1,59 @@
+/*
+ * The count-aware tile layout (TKT-207n).
+ *
+ * The rule lives HERE, in the grid's own module, and not in per-page CSS:
+ * exactly ONE participant owns the full stage; TWO OR MORE put the first
+ * participant on the stage and the rest in fixed-width tiles.
+ */
+
+.grid,
+.gridSingle {
+  display: flex;
+  align-items: stretch;
+  gap: 16px;
+  width: 100%;
+  min-width: 0;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* TWO OR MORE: the stage takes the free space, the rest are fixed width. */
+.grid {
+  flex-wrap: wrap;
+}
+
+/* ONE participant: it owns the full stage — no PiP, no empty stage. */
+.gridSingle {
+  flex-wrap: nowrap;
+}
+
+.tile {
+  /* The overlay seam positions against the tile it covers. */
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+
+.stage {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.side {
+  flex: 0 0 280px;
+  width: 280px;
+}
+
+@media (max-width: 768px) {
+  .grid,
+  .gridSingle {
+    flex-direction: column;
+    flex-wrap: nowrap;
+  }
+
+  .side {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+}

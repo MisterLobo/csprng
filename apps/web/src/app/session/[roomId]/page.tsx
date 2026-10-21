@@ -30,14 +30,7 @@
  * `shouldConfirmEndCall` I7 gate, focus trap, Escape, return-focus).
  */
 
-import {
-  Suspense,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { ClientOnly } from '@/components/ClientOnly';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -67,6 +60,11 @@ import { SIGNAL_URL } from '@/lib/rtc/config';
 import { createJoinTicketAuth, isValidJoinRoom } from '@/lib/rtc/join-ticket';
 import CallTopBar from '@/components/call/CallTopBar';
 import VideoTile from '@/components/call/VideoTile';
+import ParticipantGrid, {
+  type MockParticipant,
+  type MockRoom,
+  type ParticipantTile,
+} from '@/components/call/ParticipantGrid';
 import ControlsBar from '@/components/call/ControlsBar';
 import ChatPanel from '@/components/call/ChatPanel';
 import DevicePicker from '@/components/call/DevicePicker';
@@ -104,35 +102,10 @@ const ANNOTATE_TOOLS = [
   'Clear',
 ];
 
-/* ------------------------- room stub data ------------------------- */
-/* Backend-TBD: title/remote/workflow context per room (cf. S1 stub). */
-
-interface RoomInfo {
-  title: string;
-  remoteName: string;
-  workflow: string;
-  step: string;
-}
-
-const ROOM_DIRECTORY: Record<string, RoomInfo> = {
-  'alice-chen-1-1': {
-    title: 'Alice Chen — 1:1 Session',
-    remoteName: 'Alice Chen',
-    workflow: 'booking_confirmation',
-    step: 'Step 3: Awaiting payment confirmation',
-  },
-};
-
-function roomInfoFor(roomId: string): RoomInfo {
-  return (
-    ROOM_DIRECTORY[roomId] ?? {
-      title: `${roomId} — 1:1 Session`,
-      remoteName: 'Guest',
-      workflow: 'booking_confirmation',
-      step: 'Step 3: Awaiting payment confirmation',
-    }
-  );
-}
+/* --------------------------- room identity ------------------------ */
+/* TKT-207n: the LIVE path's title is the ROOM ID. The mock title and  */
+/* the mock room's remote participant live in the INJECTED `mockRoom`   */
+/* (declared by the participant-vocabulary module), not in this page.   */
 
 /* --------------------------- deps seam ---------------------------- */
 /* Venue-free tests inject socket/device/backend (207e injectables). */
@@ -153,6 +126,18 @@ export interface CallScreenDeps {
   nativeTransportFactory?: (
     direction: TransportDirection,
   ) => MediaTransportLike;
+  /**
+   * The INJECTED mock world (TKT-207n): the participant list the
+   * mock-conformance surface renders. ABSENT ⇒ the LIVE participant set
+   * (the local participant plus one entry per REAL remote stream).
+   */
+  mockParticipants?: MockParticipant[];
+  /**
+   * The INJECTED mock room (TKT-207n): the room's display title and the
+   * display name of its remote participant. ABSENT ⇒ the LIVE path shows
+   * the ROOM ID as the title and has no remote participant.
+   */
+  mockRoom?: MockRoom;
 }
 
 const NO_DEPS: CallScreenDeps = {};
@@ -181,8 +166,6 @@ const ROOM_CSS = `
 .cs-sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .cs-room { display: flex; flex-direction: column; min-height: 100vh; background: #000; color: #fff; font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-size: 14px; }
 .cs-tiles { position: relative; flex: 1; display: flex; gap: 16px; padding: 72px 20px 100px; }
-.cs-tile-remote { flex: 1; }
-.cs-tile-local { width: 280px; }
 .cs-scrim { position: absolute; inset: 0; background: rgba(0,0,0,0.4); border-radius: 16px; pointer-events: none; z-index: 5; }
 .cs-chat-shell { position: absolute; top: 72px; right: 20px; bottom: 110px; width: 320px; z-index: 30; overflow-y: auto; }
 .cs-annotate-bar { display: flex; }
@@ -191,8 +174,6 @@ const ROOM_CSS = `
 @keyframes cs-pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.4; } }
 @media (max-width: 768px) {
   .cs-tiles { flex-direction: column; padding: 64px 12px 120px; gap: 12px; }
-  .cs-tile-remote { position: absolute; inset: 0; padding-top: 56px; }
-  .cs-tile-local { position: absolute; top: 64px; right: 12px; width: 100px; z-index: 10; }
   .cs-chat-shell { top: auto; right: 0; left: 0; bottom: 0; width: auto; max-height: 50vh; border-top-left-radius: 16px; border-top-right-radius: 16px; overflow: hidden; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
   .cs-controls-wrap { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
   .cs-annotate-bar { display: none !important; }
@@ -313,15 +294,6 @@ async function waitForConnected(
     }
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
-}
-
-function makeMediaStream(): MediaStream {
-  try {
-    if (typeof MediaStream !== 'undefined') return new MediaStream();
-  } catch {
-    // jsdom without MediaStream: fall through to the stub object.
-  }
-  return {} as MediaStream;
 }
 
 function stopStream(stream: MediaStream | null): void {
@@ -449,8 +421,10 @@ export function CallScreen({
   deps?: CallScreenDeps;
   navigate?: (path: string) => void;
 }) {
-  const room = useMemo(() => roomInfoFor(roomId), [roomId]);
   const d = deps ?? NO_DEPS;
+  // TKT-207n: the LIVE title is the ROOM ID; the mock title survives only
+  // inside the injected `mockRoom`.
+  const roomTitle = d.mockRoom?.title ?? roomId;
 
   const [phase, setPhase] = useState<Phase>('lobby');
   const [errorKind, setErrorKind] = useState<ErrorKind>('join-failed');
@@ -484,8 +458,16 @@ export function CallScreen({
     'unknown' | 'granted' | 'denied'
   >('unknown');
   const [noDevicesNote, setNoDevicesNote] = useState(false);
-  const [localStream, setLocalStream] = useState<MediaStream | null>(null);
-  const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  /**
+   * The REAL remote participants, each carrying its own REAL remote
+   * stream. EMPTY today: the server's participant/track events are
+   * TKT-207g's wiring (the named handoff), so the live surface renders
+   * exactly ONE participant today — the local one. A peer is never
+   * fabricated to fill the grid.
+   */
+  const [remoteParticipants, setRemoteParticipants] = useState<
+    ParticipantTile[]
+  >([]);
   const isMobile = useMediaQuery('(max-width: 768px)');
 
   const socketRef = useRef<SignalingSocket | null>(null);
@@ -573,8 +555,7 @@ export function CallScreen({
         // Best-effort teardown.
       }
     }
-    setLocalStream(null);
-    setRemoteStream(null);
+    setRemoteParticipants([]);
     stopStream(previewStreamRef.current);
     previewStreamRef.current = null;
     setPreviewStream(null);
@@ -747,10 +728,9 @@ export function CallScreen({
           throw new JoinError('join-failed', COPY_JOIN_FAILED);
         }
 
-        const local = makeMediaStream();
-        const remote = makeMediaStream();
-        setLocalStream(local);
-        setRemoteStream(remote);
+        // TKT-207n: NO stream is fabricated at join. The local tile
+        // carries the lobby's REAL device stream (read from the ref at
+        // render time) or nothing at all — never an empty mock frame.
 
         setRouterId(joinedRouterId);
         setConnectionState('connected');
@@ -772,9 +752,6 @@ export function CallScreen({
           throw new JoinError('join-failed', COPY_JOIN_FAILED);
         }
         if (session.disposed) {
-          throw new JoinError('join-failed', COPY_JOIN_FAILED);
-        }
-        if (local === null || remote === null) {
           throw new JoinError('join-failed', COPY_JOIN_FAILED);
         }
         console.log('CALLSCREEN_JOIN_WIRED');
@@ -928,7 +905,7 @@ export function CallScreen({
     return (
       <main className="cs-room cs-focus-ring" style={{ background: '#101828' }}>
         <style>{ROOM_CSS}</style>
-        <h1 className="cs-sr-only">{room.title}</h1>
+        <h1 className="cs-sr-only">{roomTitle}</h1>
         <div
           style={{
             maxWidth: 720,
@@ -940,7 +917,7 @@ export function CallScreen({
           <h2 style={{ fontSize: 20, fontWeight: 600 }}>
             {COPY_LOBBY_HEADING}
           </h2>
-          <p style={{ color: '#94a3b8' }}>{room.title}</p>
+          <p style={{ color: '#94a3b8' }}>{roomTitle}</p>
           <div style={{ margin: '16px 0' }}>
             <VideoTile
               name="You"
@@ -1036,7 +1013,7 @@ export function CallScreen({
     return (
       <main className="cs-room cs-focus-ring">
         <style>{ROOM_CSS}</style>
-        <h1 className="cs-sr-only">{room.title}</h1>
+        <h1 className="cs-sr-only">{roomTitle}</h1>
         <div className="cs-tiles">
           <div className="cs-skeleton" style={{ flex: 1, minHeight: 320 }} />
           <div className="cs-skeleton" style={{ width: 280, minHeight: 200 }} />
@@ -1075,7 +1052,7 @@ export function CallScreen({
     return (
       <main className="cs-room cs-focus-ring">
         <style>{ROOM_CSS}</style>
-        <h1 className="cs-sr-only">{room.title}</h1>
+        <h1 className="cs-sr-only">{roomTitle}</h1>
         <div style={{ padding: 16 }}>
           <Link href="/session" style={{ color: '#94a3b8' }}>
             ← Back
@@ -1120,14 +1097,14 @@ export function CallScreen({
     return (
       <main className="cs-room cs-focus-ring">
         <style>{ROOM_CSS}</style>
-        <h1 className="cs-sr-only">{room.title}</h1>
+        <h1 className="cs-sr-only">{roomTitle}</h1>
         <div style={{ padding: 16 }}>
           <Link href="/session" style={{ color: '#94a3b8' }}>
             ← Back
           </Link>
         </div>
         <div style={{ maxWidth: 520, margin: '48px auto', width: '100%' }}>
-          <CallBanner variant="ended" title={room.title} />
+          <CallBanner variant="ended" title={roomTitle} />
           <p style={{ fontFamily: 'monospace', color: '#94a3b8' }}>
             Duration {finalDuration}
           </p>
@@ -1179,18 +1156,57 @@ export function CallScreen({
   const inCall = phase === 'in-call' || phase === 'reconnecting';
   if (!inCall) return null;
 
+  /*
+   * The REAL participant set (TKT-207n).
+   *
+   * The LOCAL participant carries the lobby's REAL device stream, read
+   * from the REF (`previewStreamRef.current`) — the ref is the
+   * acquisition's record and the STATE can lag it, so the ref is the
+   * only honest source. A missing device stream is NOT a licence to
+   * fabricate one: the tile renders the VideoTile avatar fallback.
+   */
+  const localParticipant: ParticipantTile = {
+    id: 'local',
+    name: 'You',
+    stream: previewStreamRef.current,
+    isLocal: true,
+    muted,
+    videoOff: cameraOff,
+  };
+
+  /*
+   * ONE rule, two sources: the injected mock world IS the participant list
+   * when it is present; otherwise the LIVE list is the local participant
+   * plus one entry per REAL remote stream.
+   */
+  const participants: ParticipantTile[] =
+    d.mockParticipants !== undefined
+      ? d.mockParticipants.map((participant) => ({
+          id: participant.id,
+          name: participant.name,
+          stream: participant.stream,
+        }))
+      : [localParticipant, ...remoteParticipants];
+
+  /*
+   * The sharing branch and the shared-screen label render ONLY with a REAL
+   * remote stream. The injected mock world supplies a mock PEER, not a real
+   * remote stream, so it never switches the branch on.
+   */
+  const realRemote = remoteParticipants.at(0) ?? null;
+
   return (
     <main className="cs-room cs-focus-ring">
       <style>{ROOM_CSS}</style>
-      <h1 className="cs-sr-only">{room.title}</h1>
+      <h1 className="cs-sr-only">{roomTitle}</h1>
 
       <CallTopBar
-        title={room.title}
+        title={roomTitle}
         live
         duration={durationLabel}
         recording={recording}
         quality="Excellent"
-        workflowContext={`${room.workflow} • ${room.step}`}
+        workflowContext=""
         onBack={requestEnd}
         onSettings={() => setSettingsOpen(true)}
         onMore={() => setMoreOpen((o) => !o)}
@@ -1255,7 +1271,7 @@ export function CallScreen({
         </div>
       ) : null}
 
-      {sharing ? (
+      {sharing && realRemote !== null ? (
         <div className="cs-tiles" style={{ flexDirection: 'column' }}>
           <div
             style={{
@@ -1270,7 +1286,7 @@ export function CallScreen({
             }}
           >
             <span style={{ color: '#94a3b8' }}>
-              {room.remoteName}&apos;s shared screen content
+              {realRemote.name}&apos;s shared screen content
             </span>
             {annotateOn ? (
               <div
@@ -1344,12 +1360,12 @@ export function CallScreen({
               margin: 0,
             }}
           >
-            <li aria-label={`${room.remoteName}, sharing`}>
+            <li aria-label={`${realRemote.name}, sharing`}>
               <div style={{ position: 'relative' }}>
                 <VideoTile
-                  name={room.remoteName}
+                  name={realRemote.name}
                   variant="remote"
-                  stream={remoteStream}
+                  stream={realRemote.stream}
                   speaking
                 />
                 <span
@@ -1369,51 +1385,24 @@ export function CallScreen({
               </div>
             </li>
             <li aria-label="You">
-              <VideoTile name="You" variant="local" stream={localStream} />
+              <VideoTile
+                name="You"
+                variant="local"
+                stream={localParticipant.stream}
+                videoOff={localParticipant.videoOff}
+                muted={localParticipant.muted}
+              />
             </li>
           </ul>
         </div>
       ) : (
         <div className="cs-tiles">
-          <ul
-            aria-label="Participants"
-            style={{
-              display: 'contents',
-              listStyle: 'none',
-              margin: 0,
-              padding: 0,
-            }}
-          >
-            <li
-              aria-label={`${room.remoteName}, Host, speaking`}
-              className="cs-tile-remote"
-              style={{ display: 'flex', position: 'relative' }}
-            >
-              <VideoTile
-                name={room.remoteName}
-                variant="remote"
-                stream={remoteStream}
-                speaking
-                isHost
-                quality="good"
-              />
-              {phase === 'reconnecting' ? <span className="cs-scrim" /> : null}
-            </li>
-            <li
-              aria-label={`You${muted ? ', muted' : ''}`}
-              className="cs-tile-local"
-              style={{ display: 'flex', position: 'relative' }}
-            >
-              <VideoTile
-                name="You"
-                variant="local"
-                stream={localStream}
-                videoOff={cameraOff}
-                muted={muted}
-              />
-              {phase === 'reconnecting' ? <span className="cs-scrim" /> : null}
-            </li>
-          </ul>
+          <ParticipantGrid
+            participants={participants}
+            renderOverlay={() =>
+              phase === 'reconnecting' ? <span className="cs-scrim" /> : null
+            }
+          />
         </div>
       )}
 
