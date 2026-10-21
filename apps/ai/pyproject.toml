@@ -32,8 +32,11 @@ dev = [
     "mypy>=1.13.0,<1.14.0",
     # TKT-288: the dev-only in-process embedding backend. Dev-only on purpose —
     # the production image (`uv sync --frozen --no-dev`) must not carry ONNX
-    # Runtime.
-    "fastembed>=0.9.0,<0.10.0",
+    # Runtime. The `-gpu` distribution, not the CPU one: the CPU ONNX Runtime
+    # build has NO CUDA execution provider at all, and the two `fastembed`
+    # distributions install the same files, so the GPU one REPLACES the CPU
+    # one.
+    "fastembed-gpu>=0.9.0,<0.10.0",
 ]
 
 [project.scripts]
@@ -47,8 +50,9 @@ dev-dependencies = [
     "ruff>=0.8.0,<0.9.0",
     "mypy>=1.13.0,<1.14.0",
     # TKT-288: the dev-only in-process embedding backend (dev-only on purpose —
-    # the production image must not carry ONNX Runtime).
-    "fastembed>=0.9.0,<0.10.0",
+    # the production image must not carry ONNX Runtime). The `-gpu`
+    # distribution carries the CUDA execution provider; the CPU one does not.
+    "fastembed-gpu>=0.9.0,<0.10.0",
 ]
 
 [tool.ruff]
