@@ -7,7 +7,7 @@
 - **Tags:** backend, security, observability
 - **Status:** open
 - **Responsible agent:** backend-lead
-- **Agents (lifecycle):** author/cutter: project-manager; implementer(s): backend-dev (implementer, 2026-10-21 — the ADR-018b deny-path counter and record); testing: (pending); QA: (pending); closer: (pending); preflight reviewer lanes (two read-only, per [TKT-258](TKT-258-draft-ticket-preflight-agent-clause.md)): backend-lead (technical lane, pass 1) — **HOLD** on 2026-10-21, implementation-detail grade **C+** (below the B− floor), **12 blockers**; devops-qa (lifecycle lane, pass 1) — **HOLD** on 2026-10-21, **10 blockers**; fix lane (PM) — landed the settled fix set **F1–F12** and promoted the ticket `draft` → `open` in the same commit; backend-lead (technical lane, pass 2) — **HOLD** on 2026-10-21, implementation-detail grade **B−** (AT the floor, up from pass 1's **C+**), **1 blocker** (F13); devops-qa (lifecycle lane, pass 2) — **ACCEPT** on 2026-10-21, **0 blockers** (every pass-1 blocker B1–B10 and N2 confirmed closed); fix lane (PM, pass 2) — landed the settled fix set **F13–F19** in the commit that carries this roster; backend-lead (technical lane, pass 3) — **HOLD** on 2026-10-21, implementation-detail grade **C+** (down from pass 2's **B−**), **3 blockers** (F20, F21, F22); devops-qa (lifecycle lane, pass 3) — **ACCEPT** on 2026-10-21, **0 blockers**; fix lane (PM, pass 3) — landed the settled fix set **F20–F22** in the commit that carries this roster; backend-lead (technical lane, pass 4) — **ACCEPT** on 2026-10-21, implementation-detail grade **B+** (up from pass 3's **C+**), **0 blockers**; devops-qa (lifecycle lane, pass 4) — **ACCEPT** on 2026-10-21, **0 blockers**; fix lane (PM, pass 4) — landed the settled fix set **F24–F25** in the commit that carries this roster. **THE DISPATCH GATE IS SATISFIED** — a dated **ACCEPT from BOTH lanes** is in hand (technical lane `backend-lead`, 2026-10-21, grade **B+**; lifecycle lane `devops-qa`, 2026-10-21), and **pass 4** is the latest reviewed pass. **THE TICKET IS DISPATCHABLE FOR IMPLEMENTATION.**
+- **Agents (lifecycle):** author/cutter: project-manager; implementer(s): backend-dev (implementer, 2026-10-21 — the ADR-018b deny-path counter and record); testing: backend-testing (testing lane) (2026-10-21 — the Go class gate of F9: `go build ./...` exit 0, `go vet ./...` exit 0, the per-package 60 % `internal/` floor (observability 82.5 %, server 78.4 %), the EIGHTEEN bar conditions ALL GREEN on the committed tree and in the working tree, the C13 test on the 15432 venue and its mutation, and the parent-vs-HEAD failure-set diff proving the suite's red set is FOREIGN and unchanged); QA: (pending); closer: (pending); preflight reviewer lanes (two read-only, per [TKT-258](TKT-258-draft-ticket-preflight-agent-clause.md)): backend-lead (technical lane, pass 1) — **HOLD** on 2026-10-21, implementation-detail grade **C+** (below the B− floor), **12 blockers**; devops-qa (lifecycle lane, pass 1) — **HOLD** on 2026-10-21, **10 blockers**; fix lane (PM) — landed the settled fix set **F1–F12** and promoted the ticket `draft` → `open` in the same commit; backend-lead (technical lane, pass 2) — **HOLD** on 2026-10-21, implementation-detail grade **B−** (AT the floor, up from pass 1's **C+**), **1 blocker** (F13); devops-qa (lifecycle lane, pass 2) — **ACCEPT** on 2026-10-21, **0 blockers** (every pass-1 blocker B1–B10 and N2 confirmed closed); fix lane (PM, pass 2) — landed the settled fix set **F13–F19** in the commit that carries this roster; backend-lead (technical lane, pass 3) — **HOLD** on 2026-10-21, implementation-detail grade **C+** (down from pass 2's **B−**), **3 blockers** (F20, F21, F22); devops-qa (lifecycle lane, pass 3) — **ACCEPT** on 2026-10-21, **0 blockers**; fix lane (PM, pass 3) — landed the settled fix set **F20–F22** in the commit that carries this roster; backend-lead (technical lane, pass 4) — **ACCEPT** on 2026-10-21, implementation-detail grade **B+** (up from pass 3's **C+**), **0 blockers**; devops-qa (lifecycle lane, pass 4) — **ACCEPT** on 2026-10-21, **0 blockers**; fix lane (PM, pass 4) — landed the settled fix set **F24–F25** in the commit that carries this roster. **THE DISPATCH GATE IS SATISFIED** — a dated **ACCEPT from BOTH lanes** is in hand (technical lane `backend-lead`, 2026-10-21, grade **B+**; lifecycle lane `devops-qa`, 2026-10-21), and **pass 4** is the latest reviewed pass. **THE TICKET IS DISPATCHABLE FOR IMPLEMENTATION.**
 - **Created:** 2026-10-19
 - **Linked sessions:** `docs/sessions/2026-10-20.md`, `docs/sessions/2026-10-21.md`
 - **Parent ticket:** [TKT-106](TKT-106-search-pipeline-implementation.md) (full search pipeline implementation)
@@ -166,6 +166,7 @@ The responsible agent records every material decision here WITH its reasoning. T
 | 2026-10-21 | **F31 — THE C13 TEST DRIVES THE SCOPE-MISMATCH DENIAL ON THE PINNED VENUE, FAILS (NEVER SKIPS) WHEN THE VENUE IS UNREACHABLE, AND ITS ASSERTIONS ARE ON OBSERVED VALUES.** The named test lives in a NEW file, `apps/core/internal/server/deny_path_telemetry_test.go`; the writer's test lives in the EXISTING `apps/core/internal/observability/metrics_test.go`. | F6 re-anchors the C13 input onto the scope-mismatch denial (the role half of ADR-018b:47 is deferred) and pins the fail-not-skip refusal; the house precedent for the fail-not-skip shape is the sibling AC9 test in `pipeline_wiring_observability_test.go`, which `t.Fatal`s on an absent or unreachable venue. The assertions are on OBSERVED values — the record COUNT, the tenant id, the cause, the status code, the message and the P stub's invocation count — never on the absence of an error, so a deny-path write that never happened cannot pass. A NEW file for the C13 test keeps this slice's additions separable from the family's existing test files in a shared, dirty tree; the writer's test goes in the package's own existing test file because it is that file's natural home. | A hermetic test with no venue (the artefact pins ONE venue, and a test that never touches it does not discharge the C13 row); `t.Skip` on an unreachable venue (a skip is a green that asserts nothing — ADR-018a P4 forbids it); appending the C13 test to `search_reorder_test.go` (that file is the TKT-106y lane's, and a new file keeps the interleave surface at zero). |
 | 2026-10-21 | **F32 — THE PRODUCTION HANDLE IS NAMED `pipelineMetrics` AND IS INSTALLED IN THREE SEATS FROM ONE `RunWithDeps` SCOPE: the gRPC server's `Metrics` field, the `/metrics` route, and the deny-path seam.** | AC4 Condition 3 pins the route call's LITERAL — `handleMetricsWithAvailability(c, availabilityMetrics, pipelineMetrics)` — so the name is a contract, not a choice; and F13 requires the gRPC field and the seam to be assigned the SAME handle in the SAME wiring. ONE variable in THREE seats is what makes "the same handle" a structural fact rather than a claim: the seam's closure and the route's writer are the same pointer by construction, so the counter the deny branch writes into is the counter the route renders. The name says what the handle is — the PIPELINE metric family's — and distinguishes it from `availabilityMetrics` beside it. | Two handles, one per seat (the ticket's own defect class is a driver that is "delegated" rather than bound; two handles would make the rendered counter and the recorded counter different objects, and the failure would be invisible); naming it `metrics` (it would collide with the many other `metrics` identifiers in the file and would not match the pinned literal); a package-level singleton (a global handle is a hidden dependency and makes the wiring unobservable). |
 | 2026-10-21 | **F33 — THE AC5 DOCUMENTATION IS A NEW `### 3.2 Deny-path records` SUBSECTION OF `docs/architecture/audit-trails.md`, AND IT NAMES THE INSTRUMENTED POPULATION AS WELL AS THE METRIC, ITS TWO DIMENSIONS, THE SEVEN CAUSE VALUES AND THE HOUSE PRINCIPLE.** | The ticket pins the documentation home and the four things the section must name. The FIFTH thing — WHICH POPULATION IS INSTRUMENTED — is stated rather than implied, because a reader of a "denied search" counter otherwise assumes EVERY denial is counted, and four of the five `search not permitted` returns on the composed path are NOT (F4). A counter whose population is unstated is a monitoring instrument that silently under-counts. | A bullet inside an existing section (the ticket pins a `### 3.2` subsection, and the operator-facing home is the architecture document, not the ticket); documenting it only in the ticket (a work record is not the operator's home, and AC5's bar is scoped to ONE file on purpose — the cut ticket's tree-wide grep matched 29 hits, 6 of them inside the ticket itself); a table of the seven causes WITHOUT the principle (the table alone would let a reader wire the cause into a caller-visible response, which is the oracle ADR-018b:47 exists to prevent). |
+| 2026-10-21 | **F34 — THE TESTING LANE'S GATE VERDICT: THE SCOPED GATE IS GREEN, THE UNSCOPED `go test ./...` IS RED FOR FOREIGN REASONS, AND THE FAILURE SET IS MEASURED TO BE IDENTICAL AT THE SLICE'S PARENT COMMIT AND AT HEAD.** The Go class gate (F9) was run in full: `go build ./...` exit 0, `go vet ./...` exit 0, `go test ./... -coverprofile=coverage.out` exit 1, and the 60 % `internal/` floor measured PER PACKAGE — `internal/observability` 82.5 % (parent 80.9 %, RAISED) and `internal/server` 78.4 % (parent 78.4 %, UNCHANGED), neither pulled below the floor. All EIGHTEEN bar conditions are GREEN on the COMMITTED tree and in the working tree, with identical exit codes and hit counts, and all EIGHTEEN of the ticket's stated TODAY states reproduce EXACTLY on the parent commit `969f2a25`. The C13 test passes on the pinned 15432 venue, RUNS (never skips), and goes RED under the artefact's mutation, which was reverted BYTE-FOR-BYTE. | **THE REGRESSION PROOF IS A MEASUREMENT, NOT AN ADOPTION.** The failure set was measured twice, in two `git archive` scratch trees (never `git stash` — forbidden in this shared tree): at the parent commit `969f2a25` and at HEAD `42f45b24`. Normalised and diffed, the two failure sets are BYTE-IDENTICAL — 17 failing tests in 5 packages (`internal/db` x4, `internal/journey` x1, `internal/models` x1, `internal/s5campaign` x7, `internal/s5split` x4) — and NONE of them is in a package this slice touches. **ONE CORRECTION IS RECORDED, AND IT IS A CORRECTION OF THE BRIEFING'S SET, NOT OF THE TREE:** the `authz` failure named in the briefing is a WORKING-TREE-ONLY failure, absent from BOTH committed trees. It is `internal/authz/TestMintDemoAC10` — a NEW test function in ANOTHER LANE's uncommitted `apps/core/internal/authz/mint_test.go` (it does not exist at HEAD), failing with `authz: invalid claims: token expired` because it sets `TTL: 3600` on a `time.Duration` field (`apps/core/internal/authz/mint.go:79`) — 3600 NANOSECONDS. The working tree carries a second such failure, `internal/models/TestQualifiedTenantTableNames`, a COMMITTED test broken by another lane's uncommitted REORDERING of `TenantModels()` in `apps/core/internal/models/tenant.go`. Both are that lane's work, in packages this slice does not touch; both are absent from the committed trees; the slice introduces no regression. The working tree's aggregate coverage (56.3 % against the committed trees' 59.3 %) is likewise another lane's: two UNTRACKED packages (`apps/core/cmd/graphlive/`, `apps/core/cmd/graphprobe/`) at 0.0 %. | Recording the foreign set as the briefing stated it (rejected: the `authz` failure is not in the committed tree, and the briefing's set is the WORKING-TREE set — reporting it as the committed set would leave a reader believing the committed tree is red in a package it is green in); reporting only the scoped result (rejected: the close verdict must not be read as "the suite is green" when `go test ./...` is red, and the foreign set must be NAMED); measuring the failure set at the parent commit and at HEAD and diffing them (accepted: the slice's own claim is that it introduces no regression, and that claim is the testing lane's to measure, not to adopt); touching the two foreign lanes' uncommitted files to make the working tree match the committed one (rejected: the tree is shared and those files are not this slice's — the finding is REPORTED, the files are LEFT ALONE); ticking the AC boxes or flipping `Status` (rejected: the team lead owns the close, and the doc-integrity FINAL gate of Plan step 8 and the lead's close-out of Plan step 9 have NOT run). |
 
 ## Acceptance criteria
 
@@ -663,8 +664,9 @@ node scripts/gate-done-ac-ticked.mjs                → exit 0
 # botched commit, no reset.
 
 # ── implementer (backend-dev), 2026-10-21 — the ADR-018b deny-path counter and record (Plan steps 1–6) ──
-# **THIS IS THE CURRENT BLOCK.** The four blocks above are SUPERSEDED (each names its successor);
-# their figures are the PRE-IMPLEMENTATION measurements, NOT the current ones.
+# **SUPERSEDED by the testing lane's block below** (the QA gate, Plan step 7). The blocks above this
+# one are SUPERSEDED (each names its successor); their figures are the PRE-IMPLEMENTATION and the
+# IMPLEMENTATION measurements, NOT the current ones. The current block is the testing lane's.
 
 # THE EIGHTEEN BAR CONDITIONS, RE-MEASURED ON THE IMPLEMENTED TREE. Each command below is the
 # ticket's own command, verbatim; the exit code and the hit count are the measured values.
@@ -842,6 +844,288 @@ node scripts/gate-session-stamp-future.mjs          → exit 0
 # COMMIT 2 WAS MADE WITH `git commit --only -- <path>`, so the shared index could not leak into it.
 ```
 
+```
+# ── testing lane (backend-testing), 2026-10-21 — the Go class gate of F9, the EIGHTEEN bar
+#    conditions, the C13 test and its mutation (Plan step 7) ──
+# **THIS IS THE CURRENT BLOCK.** The blocks above are SUPERSEDED (each names its successor); their
+# figures are the PRE-IMPLEMENTATION and the IMPLEMENTATION measurements, NOT the current ones.
+# **THE CLOSE VERDICT IS NOT THIS LANE'S.** The doc-integrity FINAL gate (Plan step 8, owner
+# devops-qa) and the lead's close-out (Plan step 9) HAVE NOT RUN.
+
+# THE VENUE — the ONE pinned scratch Postgres, PORT 15432, NEVER 5432.
+#   pg_isready -h localhost -p 15432
+#     → "localhost:15432 - accepting connections"   (exit 0)
+#   CSPRNG_RLS_TEST_DATABASE_URL=postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest?sslmode=disable
+#   exported for EVERY `go test` run below — the two `internal/server` bars NEED it exported,
+#   because without it they FAIL rather than skip (ADR-018a P4). Nothing was pointed at 5432 and
+#   no private venue was created.
+
+# ── THE GO GATE — the working tree (which carries another lane's uncommitted hunks in server.go
+#    and pipeline_wiring.go). The COMMITTED tree was measured SEPARATELY, below. ──
+#   cd apps/core && go build ./...                        → EXIT 0   (no output)
+#   cd apps/core && go vet ./...                          → EXIT 0   (no output, 0 lines)
+#   cd apps/core && go test ./... -coverprofile=coverage.out → EXIT 1
+#        (the FOREIGN failure set — named in full, below; NOT a regression of this slice)
+#   cd apps/core && go tool cover -func=coverage.out       → "total: (statements) 56.3%"
+#        — the WHOLE-MODULE aggregate (cmd/ included; cmd/ is floor-exempt). The FLOOR is per
+#          package, so the two slice packages were each measured on their OWN run, below.
+
+# ── THE SCOPED VERDICT — the two packages this slice changed, and the 18 bar conditions. ──
+#   go test ./internal/observability/ -count=1 -coverprofile=<pkg>.out
+#     → EXIT 0   "ok  github.com/csprng/core/internal/observability  0.004s  coverage: 82.5% of statements"
+#   go test ./internal/server/ -count=1 -coverprofile=<pkg>.out
+#     → EXIT 0   "ok  github.com/csprng/core/internal/server  17.585s  coverage: 78.4% of statements"
+#   THE 60 % `internal/` FLOOR, MEASURED PER PACKAGE (F9's method — the aggregate is NOT the floor):
+#     internal/observability   parent 80.9 %  →  HEAD 82.5 %   RAISED by 1.6 pp   FLOOR 60 %  PASS
+#     internal/server          parent 78.4 %  →  HEAD 78.4 %   UNCHANGED          FLOOR 60 %  PASS
+#   **NEITHER PACKAGE WAS PULLED BELOW 60 %.** The slice RAISED one and left the other flat.
+#   CORPUS-WIDE POSITION (the committed HEAD tree, per-package figures): the module aggregate is
+#   59.3 % at HEAD and 59.3 % at the parent commit — the slice is AGGREGATE-NEUTRAL. Two
+#   `internal/` packages sit below the 60 % floor in the corpus — `internal/audit/relay` (16.2 %)
+#   and `internal/testvenue` (49.2 %) — and BOTH ARE PRE-EXISTING AND IDENTICAL AT THE PARENT
+#   COMMIT: they are outside this slice's scope and unchanged by it. (`cmd/provision-slug` 1.5 %,
+#   `cmd/migrate` 18.3 %, `cmd/backfill-pii` 39.4 % and `cmd/admin` 57.2 % are `cmd/` packages and
+#   are floor-exempt.)
+
+# ── THE UNSCOPED RESULT — `go test ./...` IS RED, AND IT IS RED FOR FOREIGN REASONS. ──
+#   The failure set was measured at the slice's PARENT COMMIT and at HEAD, in two SEPARATE
+#   scratch trees built with `git archive` (NOT `git stash` — forbidden in this shared tree):
+#     git archive d2c5d5c7^ | tar -x -C $SCRATCH/parent   (969f2a25, the parent)
+#     git archive HEAD       | tar -x -C $SCRATCH/head     (42f45b24, the committed tree)
+#   $SCRATCH is a repo-external scratch directory the reviewer creates (`mktemp -d`), so no
+#   machine-specific absolute path is recorded in this file — the house convention of the blocks
+#   above. The two trees are the PARENT of the slice and the COMMITTED tree; the slice's own
+#   commit is `d2c5d5c7`.
+#   Both runs: `go test ./... -count=1 -coverprofile=...` with the 15432 venue exported.
+#
+#   THE FAILURE SETS ARE BYTE-IDENTICAL. Normalised (`grep -E "^--- FAIL"` , timings stripped,
+#   sorted) and diffed:
+#     diff fs-parent.txt fs-head.txt   → EMPTY  (exit 0)   17 failing tests, 5 failing packages
+#     parent failing packages: internal/db, internal/journey, internal/models,
+#                              internal/s5campaign, internal/s5split
+#     HEAD   failing packages: internal/db, internal/journey, internal/models,
+#                              internal/s5campaign, internal/s5split      ← THE SAME FIVE
+#   The 17: db ×4 (TestRLSMembershipsTenantIsolation, TestRLSInvitationsTenantIsolation,
+#   TestRLSOpaqueRecordsTenantIsolationAndB1Exemption, TestRLSSessionVariablesSetBeforeFn — the RLS
+#   tests refusing a custom DSN without CSPRNG_RLS_ALLOW_CUSTOM_DATABASE_URL=1); journey ×1
+#   (TestBunAdapterIntegration — the venue's public schema has no `tenants` table); models ×1
+#   (TestBookingSlotExclusionOnTemplateWhenChainApplied); s5campaign ×7; s5split ×4.
+#   **NONE of them is in a package this slice touches (internal/observability, internal/server).**
+#   THE SLICE INTRODUCES NO REGRESSION — that is measured, not assumed.
+#
+#   ONE CORRECTION TO THE BRIEFING'S FOREIGN SET, MEASURED, NOT ASSUMED: the briefing's set
+#   (which names `authz`) is the WORKING-TREE set. The working tree carries TWO failures that are
+#   ABSENT FROM BOTH COMMITTED TREES, and BOTH ARE ANOTHER LANE'S UNCOMMITTED WORK:
+#     (i)  internal/authz/TestMintDemoAC10 — a NEW test function in another lane's uncommitted
+#          `apps/core/internal/authz/mint_test.go`; it does NOT exist at HEAD (verified with
+#          `rg -n "func TestMintDemoAC10"` against the HEAD archive → no match). It fails with
+#          "authz: invalid claims: token expired" because it sets `TTL: 3600` on a `time.Duration`
+#          field (`apps/core/internal/authz/mint.go:79`) — 3600 NANOSECONDS — so the minted token
+#          is expired by the time it is validated. That is the other lane's test, and its unit
+#          error, in a package this slice does not touch.
+#     (ii) internal/models/TestQualifiedTenantTableNames — a COMMITTED test (present at parent and
+#          at HEAD) broken by another lane's UNCOMMITTED reordering of `TenantModels()` in
+#          `apps/core/internal/models/tenant.go` (it moves `(*ProviderEmbeddings)(nil)` to the
+#          front of the list; the test asserts the list positions). Its failure is an off-by-one
+#          cascade over the qualified table names.
+#   The working tree's aggregate coverage is 56.3 % against the committed trees' 59.3 % for the
+#   same reason: two UNTRACKED packages belong to another lane (`apps/core/cmd/graphlive/`,
+#   `apps/core/cmd/graphprobe/`), both at 0.0 % coverage. Neither is this slice's.
+
+# ── THE EIGHTEEN BAR CONDITIONS — every command run VERBATIM from the ticket, on the COMMITTED
+#    tree (git archive HEAD) AND on the working tree. The two runs AGREE on every exit code and
+#    every hit count; only the LINE NUMBERS differ, because another lane's uncommitted hunks
+#    shifted them (F22(vi) / F24(20) already disclosed this). ──
+#
+#  #  COND  EXIT   HITS   THE TICKET'S STATED "TODAY" (on the UNCHANGED tree)   REPRODUCES?  MET?
+#  --  -----  ----  -----  ---------------------------------------------------  -----------  ---
+#  AC1 C1    0   n/a     exit 1, printing "MISSING MetricDeniedSearchCount"      YES        YES
+#  AC1 C2    0     1     exit 1, 0 hits                                            YES        YES
+#  AC1 C3    0     1     exit 1, 0 hits                                            YES        YES
+#  AC1 C4    0     1     exit 1 (the test does not exist)                          YES        YES
+#  AC1 C5    0   n/a     exit 0, "[no tests to run]" — a VACUOUS GREEN            YES        YES
+#  AC2 C1    0     1     exit 0, 1 hit at :41 (GREEN — pins the EXISTING key)      YES        YES
+#  AC2 C2    0   n/a     exit 1 (the helper does not exist)                        YES        YES
+#  AC3 C1    0     1     exit 1, 0 hits                                            YES        YES
+#  AC3 C2    0   n/a     exit 0, printing GATE_CAUSES_PINNED (GREEN — pins 7)      YES        YES
+#  AC3 C3    0     1     exit 1, 0 hits                                            YES        YES
+#  AC3 C4    0     1     exit 1, 0 hits                                            YES        YES
+#  AC3 C5    0   n/a     exit 1                                                    YES        YES
+#  AC4 C1    0     1     exit 1 (the test does not exist)                          YES        YES
+#  AC4 C2    0   n/a     exit 0, "[no tests to run]" — a VACUOUS GREEN            YES        YES
+#  AC4 C3    0     1     exit 1, 0 hits                                            YES        YES
+#  AC4 C4    1     0     exit 1, 0 hits (the PROHIBITION — vacuous today)         YES        YES
+#  AC5 C1    0     1     exit 1, 0 hits                                            YES        YES
+#  AC5 C2    0     3     exit 1, 0 hits                                            YES        YES
+#
+#  "REPRODUCES?" = the ticket's stated TODAY state, re-measured ON THE PARENT COMMIT
+#  (969f2a25) — EVERY ONE OF THE EIGHTEEN REPRODUCES EXACTLY, including the two vacuous
+#  "[no tests to run]" greens and the "GREEN today" pins (AC2 C1, AC3 C2) and the vacuous
+#  prohibition (AC4 C4). "MET?" = the bar's own post-implementation expectation, on the COMMITTED
+#  tree and in the working tree — ALL EIGHTEEN GREEN.
+#
+#  THE VERBATIM COMMANDS, AS RUN (the ticket's own text; the run is byte-for-byte the ticket's):
+#   AC1 C1  for s in MetricDeniedSearchCount csprng.pipeline.denied_search.count \
+#                PrometheusDeniedSearchCount csprng_pipeline_denied_search_count_total; do \
+#             rg -q "$s" apps/core/internal/observability/metrics.go --glob '!*_test.go' || \
+#             { echo "MISSING $s"; exit 1; }; done; echo DENIED_SEARCH_COUNTER_PRESENT
+#            → exit 0, printing DENIED_SEARCH_COUNTER_PRESENT
+#   AC1 C2  rg -n "deniedSearchCount\s+metric\.Int64Counter" apps/core/internal/observability/metrics.go
+#            → exit 0, 1 hit ("103: deniedSearchCount metric.Int64Counter")
+#   AC1 C3  rg -n "func \(m \*Metrics\) WritePrometheus" apps/core/internal/observability/metrics.go
+#            → exit 0, 1 hit ("294: func (m *Metrics) WritePrometheus(w io.Writer) error {")
+#   AC1 C4  rg -c "func TestWritePrometheusRendersDeniedSearchCounter" \
+#                apps/core/internal/observability/ --glob '*_test.go'
+#            → exit 0, count 1 (apps/core/internal/observability/metrics_test.go:1)
+#   AC1 C5  cd apps/core && go test ./internal/observability/ \
+#                -run TestWritePrometheusRendersDeniedSearchCounter -count=1
+#            → exit 0, "ok github.com/csprng/core/internal/observability 0.005s"
+#   AC2 C1  rg -n 'DimTenantID\s*=\s*"tenant_id"' apps/core/internal/observability/metrics.go
+#            → exit 0, 1 hit ("73: DimTenantID = \"tenant_id\"")
+#   AC2 C2  rg -U -q 'func DeniedSearchAttributes\(tenantID, cause string\) \[\]attribute\.KeyValue \
+#                \{(?s:.*?)DimTenantID' apps/core/internal/observability/metrics.go
+#            → exit 0
+#   AC3 C1  rg -n 'DimDenialCause\s*=\s*"denial_cause"' apps/core/internal/observability/metrics.go
+#            → exit 0, 1 hit ("82: DimDenialCause = \"denial_cause\"")
+#   AC3 C2  for c in no_verified_tenant malformed_verified_tenant_id unresolved_tenant_scope \
+#                empty_tenant_schema tenant_scope_mismatch unreadable_request_fact request_context_done; do \
+#             rg -q "\"$c\"" apps/core/internal/ranking/search_gate.go || { echo "MISSING $c"; exit 1; }; \
+#             done; echo GATE_CAUSES_PINNED
+#            → exit 0, printing GATE_CAUSES_PINNED
+#   AC3 C3  rg -n "DenyPathRecorder\(ctx, tenantID, decision\.Cause\)" \
+#                apps/core/internal/server/pipeline_wiring.go
+#            → exit 0, 1 hit ("196: s.DenyPathRecorder(ctx, tenantID, decision.Cause)")
+#   AC3 C4  rg -n "DenyPathRecorder[ \t]*[:=][ \t]*func\(" apps/core/internal/server/server.go
+#            → exit 0, 1 hit ("989: DenyPathRecorder: func(ctx context.Context, tenantID, cause string) {")
+#   AC3 C5  rg -U -q "DenyPathRecorder[ \t]*[:=][ \t]*func\([^)]*\)[ \t]*\{[^}]*RecordDeniedSearch" \
+#                apps/core/internal/server/server.go
+#            → exit 0
+#   AC4 C1  rg -c "func TestComposedSearchDenialWritesOneDenyPathAuditRecord" \
+#                apps/core/internal/server/ --glob '*_test.go'
+#            → exit 0, count 1 (apps/core/internal/server/deny_path_telemetry_test.go:1)
+#   AC4 C2  cd apps/core && CSPRNG_RLS_TEST_DATABASE_URL=postgres://csprngtest_app:csprng-dev@\
+#                localhost:15432/csprngtest?sslmode=disable go test ./internal/server/ \
+#                -run TestComposedSearchDenialWritesOneDenyPathAuditRecord -count=1
+#            → exit 0, "ok github.com/csprng/core/internal/server 0.320s"  (VENUE: port 15432)
+#   AC4 C3  rg -n "handleMetricsWithAvailability\(c, availabilityMetrics, pipelineMetrics\)" \
+#                apps/core/internal/server/server.go
+#            → exit 0, 1 hit ("809: return handleMetricsWithAvailability(c, availabilityMetrics, pipelineMetrics)")
+#   AC4 C4  rg -n "RecordDeniedSearch" apps/core/internal/server/pipeline_wiring.go
+#            → exit 1, 0 hits   (THE PROHIBITION — the call-site file carries no token, comments
+#                               included. The legitimate seam call carries no such token.)
+#   AC5 C1  rg -n "csprng\.pipeline\.denied_search\.count" docs/architecture/audit-trails.md
+#            → exit 0, 1 hit (:150)
+#   AC5 C2  rg -n "denial_cause" docs/architecture/audit-trails.md
+#            → exit 0, 3 hits (:147, :152, :156)
+#
+#  THE WORKING TREE AND THE COMMITTED TREE AGREE ON ALL EIGHTEEN. The only difference is the LINE
+#  NUMBER in the two server-side hits — `pipeline_wiring.go` :196 (committed) vs :203 (working
+#  tree), `server.go` :989/:810 (committed) vs :990/:810 (working tree) — because another lane's
+#  uncommitted hunks in those two files shift the lines. The bars are CONTENT-based (`rg` patterns),
+#  so every exit code and every hit count is identical. The committed-tree run is the one that
+#  counts for the close, and it is the one reported above.
+
+# ── THE NON-VACUITY OF THE TWO `go test` BARS (AC1 C5 and AC4 C2) ──
+#   Both exit 0 with "[no tests to run]" when the test is absent, so each is guarded by an
+#   EXISTENCE condition. Both guards were measured RED-then-green, on the SAME two trees:
+#     AC1 C4  (the guard for AC1 C5)  parent 969f2a25 → exit 1, no count   →  HEAD → exit 0, count 1
+#     AC4 C1  (the guard for AC4 C2)  parent 969f2a25 → exit 1, no count   →  HEAD → exit 0, count 1
+#   So neither `go test` bar is a vacuous green: the guard is RED while the test is absent, and the
+#   bar's own exit 0 means nothing until the guard is GREEN.
+#   THE TESTS ARE NOT SKIPPED ANYWHERE. Re-run with -v:
+#     go test ./internal/observability/ -run TestWritePrometheusRendersDeniedSearchCounter -count=1 -v
+#       → "=== RUN   TestWritePrometheusRendersDeniedSearchCounter"
+#         "--- PASS: TestWritePrometheusRendersDeniedSearchCounter (0.00s)"   SKIP count: 0
+#     go test ./internal/server/ -run TestComposedSearchDenialWritesOneDenyPathAuditRecord -count=1 -v
+#       → "=== RUN   TestComposedSearchDenialWritesOneDenyPathAuditRecord"
+#         "--- PASS: TestComposedSearchDenialWritesOneDenyPathAuditRecord (0.25s)"  SKIP count: 0
+#   And `rg -n "t\.Skip|SkipNow|Skipf"` over BOTH test files → NO MATCH (neither file contains a
+#   skip call at all).
+
+# ── THE C13 TEST ON THE ONE PINNED VENUE, AND THE ARTEFACT'S MUTATION ──
+#   THE C13 TEST — `TestComposedSearchDenialWritesOneDenyPathAuditRecord`, the artefact's row C13's
+#   named test, on the sanctioned scratch Postgres (port 15432, NEVER 5432):
+#     cd apps/core && CSPRNG_RLS_TEST_DATABASE_URL=postgres://csprngtest_app:csprng-dev@localhost:15432/\
+#       csprngtest?sslmode=disable go test ./internal/server/ \
+#       -run TestComposedSearchDenialWritesOneDenyPathAuditRecord -count=1
+#     → EXIT 0, "ok github.com/csprng/core/internal/server 0.320s"  (working tree)
+#     → EXIT 0, "ok github.com/csprng/core/internal/server 0.222s"  (committed tree)
+#   THE MUTATION — the artefact's own clause: "skip the deny-path write on the gate's denial
+#   branch → the test goes RED". The guard `if s.DenyPathRecorder != nil {` was made unreachable
+#   (`if s.DenyPathRecorder != nil && false {`) and the C13 bar was re-run. It was run TWICE, in
+#   two independent trees, so the result does not rest on a single edit:
+#     (a) the CLEAN COMMITTED scratch tree ($SCRATCH/head):
+#         → EXIT 1, "--- FAIL: TestComposedSearchDenialWritesOneDenyPathAuditRecord (0.22s)"
+#                    "deny_path_telemetry_test.go:147: \"[]\" should have 1 item(s), but has 0"
+#                    "Messages: exactly one deny-path record per gate denial"
+#     (b) the SHARED WORKING TREE:
+#         → EXIT 1, "--- FAIL: TestComposedSearchDenialWritesOneDenyPathAuditRecord (0.20s)"
+#                    "deny_path_telemetry_test.go:147: \"[]\" should have 1 item(s), but has 0"
+#   **THE C13 TEST IS NOT VACUOUS: IT FAILS WHEN THE CONTROL IS BROKEN.**
+#   THE RESTORE — verified BYTE-FOR-BYTE, in both trees:
+#     (a) the scratch tree: sha256 before 47f6b56198e0ad9c92872494d5d06ca6454a7b5e3c4a2fc6bb8cc20dc4997fab
+#        and after the restore the SAME; and the restored file is byte-for-byte identical to
+#        `git archive HEAD`'s blob of that path (`diff -q` → identical).
+#     (b) the SHARED WORKING TREE: the file's bytes were copied aside before the edit; the restore
+#        was a byte copy back. sha256 before 1c02324e29d783a17e7215aa622dbfbfea36e166559ec484e8035e32c309219e
+#        and after the restore the SAME; `cmp` against the saved copy → identical; and
+#        `git diff -- apps/core/internal/server/pipeline_wiring.go` is BYTE-IDENTICAL to its
+#        pre-mutation capture (18 lines) — the OTHER LANE'S uncommitted hunks in that file
+#        SURVIVED INTACT and were neither reverted, reformatted nor staged.
+#   The mutation's line is gone: `rg -n "DenyPathRecorder != nil"` → "202: if s.DenyPathRecorder != nil {".
+#   **NO `apps/**` FILE IS CHANGED BY THIS LANE.** The mutation was the ONLY edit to the tree, it
+#   was reverted, and the revert is byte-verified. The other lane's uncommitted work in
+#   `server.go` and `pipeline_wiring.go` was neither touched nor staged.
+
+# ── THE READ-ONLY GATES (none of them writes under `docs/`) ──
+#   node scripts/gate-doc-integrity.mjs --quiet        → EXIT 0   TOTALS REGRESSION=0
+#                                                        HISTORICAL-DISCLOSED=260  PLACEHOLDER=1
+#                                                        "VERDICT: PASS — no REGRESSION-class finding."
+#     THE ONE HISTORICAL-DISCLOSED FINDING THAT NAMES THIS TICKET IS `[L6/C11c]`
+#     (docs/tickets/TKT-106v-deny-path-telemetry.md:6 — the pre-200 `- **Priority:** P3`).
+#     It is REPORT-ONLY and NEVER BLOCKS, and it is LEFT EXACTLY AS IT IS. (The FINAL
+#     doc-integrity gate of Plan step 8 belongs to `devops-qa`; this run is the testing lane's
+#     own check of its own edits.)
+#   node scripts/gate-decision-log-table.mjs            → EXIT 1   17 findings, 2 REGRESSION
+#     THE TWO REGRESSIONs ARE FOREIGN AND NEITHER NAMES THIS TICKET:
+#       docs/tickets/TKT-106n-provider-embeddings-ingest-writer.md:110 — malformed row: 5 cells vs 4
+#       docs/tickets/TKT-265-heading-one-per-line-gate.md:78 — malformed row: 5 cells vs 4
+#     TKT-106v's OWN decision-log table is contiguous and every one of its data rows has exactly
+#     4 escape-aware cells.
+#   node scripts/gate-session-stamp-order.mjs            → EXIT 0   1120 stamps across 48 files,
+#                                                        0 violations
+#   node scripts/gate-session-stamp-future.mjs           → EXIT 0   AHEAD=0  COMPARABLE=1119
+#   node scripts/gate-ticket-uniqueness.mjs              → EXIT 0   391 files, 279 unique IDs,
+#                                                        0 duplicates
+#   node scripts/gate-ticket-scope-clarity.mjs          → EXIT 0   TOTALS REGRESSION=0
+#                                                        HISTORICAL-DISCLOSED=372
+#   (Also run, for the family's own record: gate-touched-requirement.mjs → EXIT 0;
+#    gate-audit-placeholder.mjs → EXIT 0; gate-done-ac-ticked.mjs → EXIT 0.)
+
+# ── THE F48-PROTECTED `## Risks` BULLETS — RECOMPUTED, UNCHANGED ──
+#   The two F48-protected bullets live in TKT-106z (`TKT-106z-adr018b-p-side-embedding-service.md`),
+#   NOT in this ticket; this ticket's own `## Risks` section holds 12 bullets and none of them is
+#   F48-protected. The two protected bullets were recomputed READ-ONLY and are UNCHANGED:
+#     grep -m1 -e '^- \*\*THE GATE CLASS IS THE PYTHON CLASS GATE (F22), and the Go bars are
+#     DISCLAIMED\.\*\*' docs/tickets/TKT-106z-...md | tr -d '\n' | md5sum
+#       → 673ba5ddcfffbad9f6ea23d095fbcf97   (expected)  MATCH
+#     grep -m1 -e '^- \*\*THE OPEN ITEMS, EACH WITH ITS OWNER (F26) — no ticket claims them
+#     silently\.\*\*' docs/tickets/TKT-106z-...md | tr -d '\n' | md5sum
+#       → 51e88434dd4e3d0c1a57ed7bb884a16e   (expected)  MATCH
+#   TKT-106z is CLEAN in the working tree — this lane did not touch it. TKT-106v's own `## Risks`
+#   bullet count is UNCHANGED at 12: this lane appended NO bullet and edited NONE.
+
+# ── WHAT THIS LANE CHANGED, AND NOTHING ELSE ──
+#   docs/tickets/TKT-106v-deny-path-telemetry.md   — this lane's `## Audit` row, `## Verification`
+#                                                     block, the F34 decision-log row, the
+#                                                     `## Files touched` row, and the roster's
+#                                                     `testing:` entry
+#   docs/sessions/2026-10-21.md                    — this lane's own session section
+#   NO `apps/**` file (the mutation was reverted and the revert is byte-verified), no
+#   `docs/tickets/README.md` (the index row is NOT touched), no other ticket.
+#   **THE AC BOXES ARE NOT TICKED AND `Status` IS NOT FLIPPED** — the team lead owns the close.
+```
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -855,6 +1139,7 @@ node scripts/gate-session-stamp-future.mjs          → exit 0
 | 2026-10-21 | project-manager (fix lane) | **Pass-3 landing commit SHA — the settled fix set F20–F22.** | `e9006ad3bff210ed616f67114d09529852f2ec37 docs(tickets): land TKT-106v's pass-3 promotion fix set` — that commit carries ONE file (this ticket) and NO `apps/**` file. (F24.8 files this SHA; the matching `## Files touched` row is appended in the same section.) |
 | 2026-10-21 | **backend-dev (implementer)** | **THE IMPLEMENTATION SLICE — Plan steps 1–6 (the instrument, the seam, the call site, the production binding, the route seam, the two tests and the AC5 documentation). The GO CLASS GATE (F9), run by this lane.** | **`go build ./...` → exit 0. `go vet ./...` → exit 0 (no output). `go test ./... -coverprofile=coverage.out` (with the sanctioned venue on port 15432) → exit 1, and the failure set is EXACTLY the PRE-EXISTING FOREIGN set this lane measured BEFORE its first edit — `internal/authz` (TestMintDemoAC10, a hardcoded JWT that has EXPIRED), `internal/db` (4 RLS tests refusing a custom DSN without `CSPRNG_RLS_ALLOW_CUSTOM_DATABASE_URL=1`), `internal/journey` (TestBunAdapterIntegration — the venue's public schema has no `tenants` table), `internal/models` (2), `internal/s5campaign` (7), `internal/s5split` (4) — NONE of them in a package this slice changed, and NONE fixed by it. THE TWO SLICE PACKAGES ARE GREEN IN THE SAME RUN: `ok internal/observability 0.009s coverage: 82.5%` and `ok internal/server 15.574s coverage: 78.4%`. THE 60 % `internal/` FLOOR, MEASURED PER PACKAGE: observability **82.5 %** (baseline 80.9 %, RAISED) and server **78.4 %** (baseline 78.4 %, NOT PULLED DOWN) — both PASS. THE C13 TEST ON THE PINNED VENUE: `CSPRNG_RLS_TEST_DATABASE_URL=…@localhost:15432/csprngtest go test ./internal/server/ -run TestComposedSearchDenialWritesOneDenyPathAuditRecord -count=1` → exit 0, "ok github.com/csprng/core/internal/server 0.264s" (venue: the sanctioned scratch Postgres, **port 15432 — NEVER 5432**; `pg_isready -h localhost -p 15432` → "accepting connections"). THE ARTEFACT'S MUTATION, RUN AND REVERTED: skipping the deny-path write on the gate's deny branch → exit 1, "should have 1 item(s), but has 0". THE EIGHTEEN BAR CONDITIONS RE-MEASURED ON THE IMPLEMENTED TREE: **ALL EIGHTEEN GREEN** (AC1 C1 exit 0 `DENIED_SEARCH_COUNTER_PRESENT`; C2 exit 0/1 hit; C3 exit 0/1 hit; C4 exit 0/count 1; C5 exit 0; AC2 C1 exit 0/1 hit; C2 exit 0; AC3 C1 exit 0/1 hit; C2 exit 0 `GATE_CAUSES_PINNED`; C3 exit 0/1 hit; C4 exit 0/1 hit; C5 exit 0; AC4 C1 exit 0/count 1; C2 exit 0; C3 exit 0/1 hit; C4 exit 1/0 hits (the prohibition); AC5 C1 exit 0/1 hit; C2 exit 0/3 hits) — the full transcript is in the `## Verification` block. THE DOC GATES: `gate-doc-integrity.mjs --quiet` → exit 0, `REGRESSION=0` (the ONE HISTORICAL-DISCLOSED finding naming this ticket is `[L6/C11c]`, the pre-200 `Priority: P3` — REPORT-ONLY, left exactly as it is); `gate-decision-log-table.mjs` → exit 1 with **2 FOREIGN REGRESSIONs** (TKT-106n:110, TKT-265:78) and NONE naming TKT-106v — this ticket's own table is contiguous and every one of its data rows (the eight this lane appended, F26–F33, included) has exactly 4 escape-aware cells; `gate-session-stamp-order.mjs` → exit 0, 1116 stamps, 0 violations; `gate-session-stamp-future.mjs` → exit 0, AHEAD=0. **THE AC BOXES ARE NOT TICKED AND `Status` IS NOT FLIPPED** — the team lead owns the close, and the testing and QA lanes have not yet run.** |
 | 2026-10-21 | **backend-dev (implementer)** | **THE LANDED COMMITS — and the SHARED-INDEX RACE that was REPAIRED BEFORE they landed.** **COMMIT 1** `d2c5d5c77c1d87f98f04ddd2d75b364f0cd298a4` `feat(core): add the ADR-018b deny-path counter and record` (ONE real scope root: `apps/core`; plus this ticket and the session file as COMPANION roots; 9 files). **COMMIT 2** `09ebafddda48f9c2ed0a010ee1c3bf46aeaebe39` `docs(architecture): document the deny-path counter and record` (ONE real scope root: `docs/architecture`; 1 file). **THE INCIDENT, RECORDED AND NOT HIDDEN:** the FIRST attempt at commit 1 swept ONE FOREIGN PATH — `docs/tickets/TKT-207m-camera-preview-autoplay.md`, staged in the shared index by another lane between this lane's own staging and its commit (the lane's pre-commit `git diff --cached --name-only` listed it and this lane read that listing only AFTER the commit had already run). **THE REPAIR, DONE WITHOUT DESTROYING ANYONE'S WORK:** the foreign path was restored in the INDEX to its pre-commit content (`git restore --source=HEAD~1 --staged -- <path>`), the commit was amended (`git commit --amend --no-edit` — the commit was HEAD and this lane's own, so the amend was inside the protocol), and the other lane's staged intent was then RE-STAGED (`git add -- <path>`) with their content byte-identical (verified: `git diff a51003bd fd53a810 -- <path>` is EMPTY — the version that had been swept in is byte-for-byte the version their own commit `fd53a810` carries). **NOTHING OF THE OTHER LANE'S WAS REVERTED, AND NOTHING OF THIS LANE'S LOST.** The amended commit carries exactly the nine paths this lane owns. **THE OTHER LANE'S UNCOMMITTED HUNKS IN `server.go` AND `pipeline_wiring.go` SURVIVE BYTE-FOR-BYTE IN THE WORKING TREE AND ARE NOT IN EITHER COMMIT** (verified by diffing both commits against their parent for those files: no `uuid` regrouping, no `EnsureTenantSchema`, no `context_present` line). **COMMIT 2 WAS MADE WITH `git commit --only -- <path>`**, so the shared index could not leak into it; the atomic-commit gate reported `staged=1 roots=docs/architecture` for it and `staged=9 roots=apps/core\|docs/sessions\|docs/tickets` for commit 1. **THE AC BOXES ARE STILL NOT TICKED AND `Status` IS STILL NOT FLIPPED.** |
+| 2026-10-21 | **backend-testing (testing lane)** | **THE QA GATE — `## Plan` STEP 7, the Go class gate of F9, run by the TESTING lane (the QA/static gate and the doc-integrity FINAL gate are other lanes' steps).** | **SCOPED VERDICT: GREEN — THE CLOSE BAR OF THIS LANE IS MET ON THE TICKET'S OWN SCOPE (the two packages this slice changed, `internal/observability` and `internal/server`, plus all EIGHTEEN bar conditions).** `cd apps/core && go build ./...` → **exit 0** (no output). `cd apps/core && go vet ./...` → **exit 0** (no output, 0 lines). `cd apps/core && go test ./... -coverprofile=coverage.out` → **exit 1** (the FOREIGN set, named below) with the two slice packages GREEN in the same run: `ok internal/observability 0.009s coverage: 82.5%` and `ok internal/server 15.574s coverage: 78.4%`. `cd apps/core && go tool cover -func=coverage.out` → `total: (statements) 56.3%` on the working tree, `59.3%` on the committed tree — the whole-module aggregate; the FLOOR is per package. **THE 60 % `internal/` FLOOR, PER PACKAGE (F9's method — each package's own run): `internal/observability` 82.5 % (parent 80.9 %, RAISED by 1.6 pp) PASS; `internal/server` 78.4 % (parent 78.4 %, UNCHANGED) PASS. NEITHER PACKAGE WAS PULLED BELOW 60 %.** The corpus-wide position: two `internal/` packages sit below the floor — `internal/audit/relay` 16.2 % and `internal/testvenue` 49.2 % — and BOTH ARE PRE-EXISTING AND IDENTICAL AT THE PARENT COMMIT, outside this slice's scope; the `cmd/` packages are floor-exempt. **THE EIGHTEEN BAR CONDITIONS: ALL EIGHTEEN GREEN**, on the COMMITTED tree (`git archive HEAD`) and in the working tree, with identical exit codes and hit counts — AC1 C1 exit 0 `DENIED_SEARCH_COUNTER_PRESENT`, C2 exit 0 / 1 hit, C3 exit 0 / 1 hit, C4 exit 0 / count 1, C5 exit 0; AC2 C1 exit 0 / 1 hit, C2 exit 0; AC3 C1 exit 0 / 1 hit, C2 exit 0 `GATE_CAUSES_PINNED`, C3 exit 0 / 1 hit, C4 exit 0 / 1 hit, C5 exit 0; AC4 C1 exit 0 / count 1, C2 exit 0 (`ok internal/server 0.320s`, VENUE port 15432), C3 exit 0 / 1 hit, C4 **exit 1 / 0 hits** (the PROHIBITION); AC5 C1 exit 0 / 1 hit, C2 exit 0 / 3 hits. **ALL EIGHTEEN OF THE TICKET'S STATED `TODAY` STATES REPRODUCE EXACTLY** on the slice's parent commit `969f2a25`, including the two vacuous `[no tests to run]` greens (AC1 C5, AC4 C2), the two `GREEN today` pins (AC2 C1, AC3 C2) and the vacuous prohibition (AC4 C4). **THE NON-VACUITY IS PROVED:** both `go test` bars' existence guards were measured RED-then-green (AC1 C4: exit 1 at the parent, exit 0 / count 1 at HEAD; AC4 C1: exit 1 at the parent, exit 0 / count 1 at HEAD), and BOTH tests RUN and never skip (`-v` shows `--- PASS` for each, SKIP count 0 in each, and neither test file contains a `t.Skip` call at all). **THE C13 TEST: `CSPRNG_RLS_TEST_DATABASE_URL=postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest?sslmode=disable go test ./internal/server/ -run TestComposedSearchDenialWritesOneDenyPathAuditRecord -count=1` → exit 0, `ok internal/server 0.320s`, on the sanctioned scratch Postgres (port 15432 — NEVER 5432; `pg_isready -h localhost -p 15432` → `accepting connections`). **THE ARTEFACT'S MUTATION, RUN TWICE — in the clean committed scratch tree and in the shared working tree: skipping the deny-path write on the gate's denial branch made the C13 test RED in BOTH — exit 1, `"[]" should have 1 item(s), but has 0` at `deny_path_telemetry_test.go:147`. The mutation was RESTORED BYTE-FOR-BYTE in both trees (sha256 unchanged, `cmp` clean, and the working tree's `git diff` on `pipeline_wiring.go` byte-identical to its pre-mutation capture, so the other lane's uncommitted hunks in that file SURVIVED INTACT).** **THE UNSCOPED RESULT — `go test ./...` IS RED, AND IT IS RED FOR FOREIGN REASONS: exit 1, with 17 failing tests in 5 packages — `internal/db` (4 RLS tests refusing a custom DSN without `CSPRNG_RLS_ALLOW_CUSTOM_DATABASE_URL=1`), `internal/journey` (1 — the venue's public schema has no `tenants` table), `internal/models` (1), `internal/s5campaign` (7), `internal/s5split` (4) — NONE of them in a package this slice touches.** **THE REGRESSION PROOF, INDEPENDENT AND MEASURED (never `git stash` — forbidden in this shared tree; two `git archive` scratch trees): the failure set at the slice's PARENT commit `969f2a25` and at HEAD `42f45b24` is BYTE-IDENTICAL — `diff` of the normalised failing-test lists is EMPTY (exit 0), same 17 tests, same 5 packages. The slice introduces NO regression.** **ONE CORRECTION TO THE BRIEFING'S FOREIGN SET, MEASURED NOT ASSUMED: the `authz` failure named in the briefing is a WORKING-TREE-ONLY failure, ABSENT FROM BOTH COMMITTED TREES.** It is `internal/authz/TestMintDemoAC10` — a NEW test function in ANOTHER LANE's uncommitted `apps/core/internal/authz/mint_test.go` (it does not exist at HEAD), failing with `authz: invalid claims: token expired` because it sets `TTL: 3600` on a `time.Duration` field (`mint.go:79`) — 3600 NANOSECONDS. The working tree carries a second such failure, `internal/models/TestQualifiedTenantTableNames`, a COMMITTED test broken by another lane's uncommitted REORDERING of `TenantModels()` in `apps/core/internal/models/tenant.go`. Both are that lane's work, in packages this slice does not touch, and both are ABSENT from the committed trees. The working tree's aggregate coverage (56.3 % against the committed trees' 59.3 %) is likewise another lane's — two UNTRACKED packages (`apps/core/cmd/graphlive/`, `apps/core/cmd/graphprobe/`) at 0.0 %. **THE READ-ONLY GATES: `node scripts/gate-doc-integrity.mjs --quiet` → exit 0, REGRESSION=0 (the ONE HISTORICAL-DISCLOSED finding naming this ticket is `[L6/C11c]`, the pre-200 `Priority: P3` — REPORT-ONLY, never blocking, LEFT EXACTLY AS IT IS); `node scripts/gate-decision-log-table.mjs` → exit 1 with **2 FOREIGN REGRESSIONs** (`TKT-106n-provider-embeddings-ingest-writer.md:110` and `TKT-265-heading-one-per-line-gate.md:78`) and NONE naming this ticket; `node scripts/gate-session-stamp-order.mjs` → exit 0, 1120 stamps, 0 violations; `node scripts/gate-session-stamp-future.mjs` → exit 0, AHEAD=0; `node scripts/gate-ticket-uniqueness.mjs` → exit 0, 0 duplicates; `node scripts/gate-ticket-scope-clarity.mjs` → exit 0, REGRESSION=0; and, for the family's record, `gate-touched-requirement.mjs`, `gate-audit-placeholder.mjs` and `gate-done-ac-ticked.mjs` → all exit 0.** The two F48-protected `## Risks` bullets (which live in TKT-106z, not in this ticket) were recomputed READ-ONLY and are UNCHANGED: `673ba5ddcfffbad9f6ea23d095fbcf97` and `51e88434dd4e3d0c1a57ed7bb884a16e`; this ticket's own `## Risks` bullet count is unchanged at 12 (none appended, none edited). **NO `apps/**` FILE IS CHANGED BY THIS LANE** — the mutation was reverted and the revert is byte-verified; the other lane's uncommitted work in `server.go` and `pipeline_wiring.go` was neither touched nor staged. **THE CLOSE VERDICT IS NOT THIS LANE'S: the doc-integrity FINAL gate (`## Plan` step 8, owner `devops-qa`) and the lead's close-out (step 9) HAVE NOT RUN, the AC boxes are NOT ticked, and `Status` is NOT flipped — the team lead owns the close.** |
 
 ## Files touched (TKT-106v)
 
@@ -884,6 +1169,8 @@ One row per file, with the commit that introduced it. The section is append-only
 | `docs/tickets/TKT-106v-deny-path-telemetry.md` | **THE IMPLEMENTER'S OWN RECORDS** — the roster's `implementer(s)` filled, the eight decision-log rows F26–F33, the `## Verification` block (the eighteen bar conditions, the Go gates, the per-package coverage, the C13 result and the mutation) and the `## Audit` row for the implementation slice. **The AC boxes are NOT ticked and `Status` is NOT flipped — the team lead owns the close.** | `pending` — this commit cannot name itself; the SHA is filed by the follow-up appended row. |
 | `docs/sessions/2026-10-21.md` | **THE IMPLEMENTER'S OWN SESSION SECTION** — the slice's decisions with reasoning, the verbatim gate evidence and the follow-ups. | `pending` — this commit cannot name itself; the SHA is filed by the follow-up appended row. |
 | `apps/core/internal/observability/metrics.go` (and the nine other files of the two commits) | **THE SHA-FILING FOLLOW-UP ROW for the ten rows above — it names BOTH landed commits, as the section's own rule requires ("a landed commit's SHA is filed by a follow-up appended row").** The ten rows above are LEFT STANDING as the record of what was written; this row files the SHAs. | **COMMIT 1 — `d2c5d5c77c1d87f98f04ddd2d75b364f0cd298a4`** (`feat(core): add the ADR-018b deny-path counter and record`) — ONE real scope root (`apps/core`): the instrument, the writer's test, the seam, the call site, the route seam, the production binding and the C13 test, PLUS this ticket and `docs/sessions/2026-10-21.md` as COMPANION roots. **COMMIT 2 — `09ebafddda48f9c2ed0a010ee1c3bf46aeaebe39`** (`docs(architecture): document the deny-path counter and record`) — ONE real scope root (`docs/architecture`): `docs/architecture/audit-trails.md` alone. **THIS ROW ITSELF LANDS IN THE SHA-FILING COMMIT, WHICH CANNOT NAME ITSELF** — the same house position the pass-4 row above took. |
+| `docs/tickets/TKT-106v-deny-path-telemetry.md` | **THE TESTING LANE'S OWN RECORDS** — the roster's `testing:` entry, the `## Audit` row for the QA gate, the `## Verification` block (the Go gate, the per-package coverage, the eighteen bar conditions with their TODAY states and their non-vacuity proofs, the parent-vs-HEAD failure-set diff, the C13 result and the mutation and its byte-verified restore, the read-only gates) and the F34 decision-log row. **The AC boxes are NOT ticked and `Status` is NOT flipped — the team lead owns the close.** | `pending` — this commit cannot name itself; the SHA is filed by the follow-up appended row. |
+| `docs/sessions/2026-10-21.md` | **THE TESTING LANE'S OWN SESSION SECTION** — the slice's gate commands with their exit codes, the eighteen bar conditions, the coverage table, the C13 result and the mutation, and the follow-ups. | `pending` — this commit cannot name itself; the SHA is filed by the follow-up appended row. |
 
 ## Risks / open questions
 
