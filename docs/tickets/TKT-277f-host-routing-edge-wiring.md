@@ -13,7 +13,7 @@
 - **Parent:** [TKT-277 ADR-027 admin-surface separation](TKT-277-adr027-admin-surface-replacement.md)
 - **Depends on:** [TKT-277a](TKT-277a-ops-edge-foundation.md) (ops edge foundation); [TKT-277d](TKT-277d-journey-rest-reimplementation.md) (C# reimplementation); [TKT-277e](TKT-277e-admin-nextjs-ui.md) (admin UI)
 - **Wave:** 3
-- **Blocks:** TKT-277g (end-to-end verification)
+- **Blocks:** TKT-277g (end-to-end verification), TKT-277c (the trim)
 - **Linked ADRs:** [ADR-027 B1 admin web surface separation](../adr/ADR-027-b1-admin-surface-separation.md) (accepted 2026-10-19; amendment D3/D6(b) is the authority — host-based routing `admin.host → ops` with no service coupling)
 
 ## Goal

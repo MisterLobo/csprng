@@ -13,7 +13,7 @@
 - **Parent:** [TKT-277 ADR-027 admin-surface separation](TKT-277-adr027-admin-surface-replacement.md)
 - **Depends on:** [TKT-277a](TKT-277a-ops-edge-foundation.md) (ops edge foundation — auth/CORS/rate-limit/session/allowlist); [TKT-277b](TKT-277b-accept-entry-point-security.md) (security ruling on the accept entry point)
 - **Wave:** 2
-- **Blocks:** TKT-277e (admin UI), TKT-277g (end-to-end verification)
+- **Blocks:** TKT-277e (admin UI), TKT-277g (end-to-end verification), TKT-277c (the trim)
 - **Linked ADRs:** [ADR-027 B1 admin web surface separation](../adr/ADR-027-b1-admin-surface-separation.md) (accepted 2026-10-19; amendment D4/D5/D6(e)/D6(f)/D7/D8 is the authority); [ADR-025 tenant-isolated identity](../adr/ADR-025-tenant-isolated-identity.md) (§1 operator trust function, §5 accept-branches-by-audience); [ADR-017 OPAQUE-first auth](../adr/ADR-017-auth-constructions.md) (pinned auth construction); [TKT-049 tenant journey implementation](TKT-049-tenant-journey-impl.md) (owns the frozen endpoint table — the reference oracle)
 
 ## Goal

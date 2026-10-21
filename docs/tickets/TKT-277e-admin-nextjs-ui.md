@@ -13,7 +13,7 @@
 - **Parent:** [TKT-277 ADR-027 admin-surface separation](TKT-277-adr027-admin-surface-replacement.md)
 - **Depends on:** [TKT-277d](TKT-277d-journey-rest-reimplementation.md) (C# reimplementation — the APIs the UI calls)
 - **Wave:** 2
-- **Blocks:** TKT-277f (host routing / edge wiring), TKT-277g (end-to-end verification)
+- **Blocks:** TKT-277f (host routing / edge wiring), TKT-277g (end-to-end verification), TKT-277c (the trim)
 - **Linked ADRs:** [ADR-027 B1 admin web surface separation](../adr/ADR-027-b1-admin-surface-separation.md) (accepted 2026-10-19; amendment D1/D8 is the authority); [ADR-025 tenant-isolated identity](../adr/ADR-025-tenant-isolated-identity.md) (§1 operator trust function, §5 accept-branches-by-audience); [ADR-017 OPAQUE-first auth](../adr/ADR-017-auth-constructions.md) (pinned auth construction)
 
 ## Goal
@@ -34,7 +34,7 @@ The three open implementation details recorded in the parent are owned by this s
 
 - In scope:
   - The `apps/admin` Next.js app — one deployment, served from both admin-surface origins.
-  - The org/team/billing wizard pages (moved from `apps/web/src/app/onboarding/` by [TKT-277c](TKT-277c-web-onboarding-trim.md)).
+  - The org/team/billing wizard pages (moved from `apps/web/src/app/onboarding/` by [TKT-277c](TKT-277c-web-wizard-trim.md)).
   - The admin-role/first-admin accept page(s) — the admin-surface accept (per-audience: `b2.org_admin` / `b2.org_member` / B1 first-admin).
   - Tenant settings, provisioning status/retry pages.
   - Origin-aware middleware applying the right perimeter and cookie namespace per origin (D8).
@@ -42,7 +42,7 @@ The three open implementation details recorded in the parent are owned by this s
 - Out of scope / non-goals:
   - The C# reimplementation of the journey REST APIs (owned by [TKT-277d](TKT-277d-journey-rest-reimplementation.md)) — the UI calls these APIs, does not implement them.
   - The ops edge foundation (owned by [TKT-277a](TKT-277a-ops-edge-foundation.md)).
-  - The apps/web onboarding trim (owned by [TKT-277c](TKT-277c-web-onboarding-trim.md)) — the pages leave `apps/web`; this slice creates their new home.
+  - The apps/web onboarding trim (owned by [TKT-277c](TKT-277c-web-wizard-trim.md)) — the pages leave `apps/web`; this slice creates their new home.
   - Host routing / edge wiring (owned by [TKT-277f](TKT-277f-host-routing-edge-wiring.md)) — the UI is served from both origins; the routing is wired separately.
   - The gateway's participant half (provider accept, provider-facing reads) — unchanged.
   - Pinning the host-name / port / path-prefix values — recommendation notes, not settled values.
@@ -60,7 +60,7 @@ The three open implementation details recorded in the parent are owned by this s
 ## Implementation details
 
 - **One deployment, two origins.** `apps/admin` is ONE Next.js app. It is served from both the operator origin and the tenant origin. Origin-aware middleware applies the right perimeter (operator allowlist vs tenant-scope) and the right cookie namespace per origin.
-- **The wizard pages move, not rewrite.** The wizard pages (`organization`, `team`, `billing`, `complete`) are re-created in `apps/admin` — they were removed from `apps/web` by [TKT-277c](TKT-277c-web-onboarding-trim.md). The new home is `apps/admin/src/app/onboarding/` (or equivalent — the implementer chooses the exact path).
+- **The wizard pages move, not rewrite.** The wizard pages (`organization`, `team`, `billing`, `complete`) are re-created in `apps/admin` — they were removed from `apps/web` by [TKT-277c](TKT-277c-web-wizard-trim.md). The new home is `apps/admin/src/app/onboarding/` (or equivalent — the implementer chooses the exact path).
 - **The accept page is new.** The admin-role/first-admin accept page is a new page in `apps/admin` — it does not exist in `apps/web` (the `c.provider` accept stays in `apps/web`). Per non-blocking detail #2, the accept page is most naturally served from the tenant origin, for same-origin cookie setting.
 - **Non-blocking implementation details (owned by this slice):** (1) how the UI distinguishes the request's origin (consuming security's non-blocking item); (2) which origin serves the accept page; (3) the shared-component/route strategy across the two origins.
 - **Recommendation-note values are NOT pinned.** Hosts `admin.csprng.io` / `tenant.csprng.io`. Treat as recommendations pending pin + security review.
