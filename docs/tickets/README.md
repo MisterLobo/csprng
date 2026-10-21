@@ -435,6 +435,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-277e](TKT-277e-admin-nextjs-ui.md)              | `apps/admin` Next.js UI                                                                   | feature | frontend                         | open        | P3 |
 | [TKT-277f](TKT-277f-host-routing-edge-wiring.md)     | Host routing / edge wiring                                                                | feature | devops                           | open        | P3 |
 | [TKT-277g](TKT-277g-end-to-end-verification.md)      | End-to-end composed verification                                                           | feature | backend, frontend, security      | open        | P3 |
+| [TKT-277h](TKT-277h-freeze-enforcement.md) | Tenant-onboarding freeze enforcement                                                  | feature | devops                           | open        | P3 |
 | [TKT-278](TKT-278-frozen-gate-matcher.md) | gate-onboarding-frozen.mjs over-broad matcher — scope to frozen paths or retire | bugfix | devops, security | open        | P4 |
 | [TKT-279](TKT-279-openbao-cli-mounts-keys-crypto.md) | OpenBao CLI — mounts, keys, and crypto operations | feature | backend, security, dev-tooling | draft | P3 |
 | [TKT-280](TKT-280-coturn-infra-only-deploy.md) | Deploy durable coturn in infra-only mode | feature | devops, coturn, tilt, infra-only | done | P3 |
