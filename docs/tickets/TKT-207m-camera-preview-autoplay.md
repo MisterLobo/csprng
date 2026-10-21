@@ -282,8 +282,8 @@ The four failing suites are the FOUR FOREIGN ones recorded before this slice, un
 | apps/web/src/app/loop-debug/page.tsx | implementation path — the local + remote elements get `autoPlay` and the shared `setVideoSrcObject` helper starts playback explicitly, on ATTACH only | `f9dab111` (implementation) |
 | apps/web/src/app/conference/preview.spec.tsx | implementation path — NEW spec: the two pinned conference tests + the two pinned markers, asserting the stubbed `play`'s CALL COUNT | `f9dab111` (implementation) |
 | apps/web/src/app/loop-debug/video-autoplay.spec.tsx | implementation path — NEW spec: the two pinned loop-debug tests + the two pinned markers, asserting the stubbed `play`'s CALL COUNT | `f9dab111` (implementation) |
-| docs/tickets/TKT-207m-camera-preview-autoplay.md | dev-lane implementation evidence landed 2026-10-21 — the AC1–AC5 boxes ticked against the pinned bars, the `## Verification` gate outputs (verbatim), the `## Audit` dev-lane row, the `## Files touched` SHA cells, and the dev-lane decision row | TBD (this commit — filled at close; a commit cannot carry its own SHA) |
-| docs/sessions/2026-10-21.md | the TKT-207m implementation section (frontend-dev lane) — the gate evidence, the dev-lane decisions, and the commit SHAs | TBD (this commit — filled at close; a commit cannot carry its own SHA) |
+| docs/tickets/TKT-207m-camera-preview-autoplay.md | dev-lane implementation evidence landed 2026-10-21 — the AC1–AC5 boxes ticked against the pinned bars, the `## Verification` gate outputs (verbatim), the `## Audit` dev-lane row, the `## Files touched` SHA cells, and the dev-lane decision row | `3b733f19` (dev-lane evidence) |
+| docs/sessions/2026-10-21.md | the TKT-207m implementation section (frontend-dev lane) — the gate evidence, the dev-lane decisions, and the commit SHAs | `c8ea54c6` (session section) |
 
 ## Risks / open questions
 
