@@ -9,9 +9,15 @@
  * invite, speaking-ring grid with main-speaker span, Chat/People sidebar,
  * Mute/Video/Share Screen/Reactions/More/Leave controls, "You are in the
  * conference" toast), `room-speaker.html` (S4s `view=speaker` state: main
- * stage avatar/name/topic/Presenting badge, Presentation/Gallery toggle,
+ * stage avatar/name/Presenting badge, Presentation/Gallery toggle,
  * agenda panel, reactions overlay, filmstrip) and `room-mobile.html` (S4m
  * hero + strip + bottom-sheet chat + compact controls at <=430px).
+ *
+ * TKT-207o: the mock world is INJECTED through the `deps` seam
+ * (`mockParticipants`, `mockRoom`, `mockMessages`) instead of being baked
+ * into this page. The LIVE path renders the REAL participant set only —
+ * the local participant, carrying the REAL device stream or nothing at
+ * all — and every headcount the page shows is that list's length.
  *
  * Media is driven ONLY on the TKT-207e `lib/rtc` stack with the same
  * discipline as `app/loop-debug`: the signaling URL plus a per-attempt
@@ -22,9 +28,10 @@
  * both transports, disposes the session (key zeroized) and clears every
  * tile stream. No production L1 key module, no environment lookup.
  *
- * Shared chrome comes from `@/components/call/*` (Slice A): VideoTile
- * (tiles + local echo guard), ChatPanel (chat/people tabs + I6 unavailable
- * shell), ParticipantsList (people list), ReactionsBar (reactions + raise
+ * Shared chrome comes from `@/components/call/*` (Slice A): ParticipantGrid
+ * (the count-aware tile surface — the tiles + the local echo guard's
+ * target), ChatPanel (chat/people tabs + I6 unavailable shell),
+ * ParticipantsList (people list), ReactionsBar (reactions + raise
  * hand), DevicePicker (lobby + settings pickers with the
  * `callscreen.devices.v1` store), QualityBadge (SP6 mapping), CallBanner
  * (Reconnecting and error variants — the Reconnecting copy renders from
@@ -60,7 +67,11 @@ import { loadCryptoBackend, type CryptoBackend } from '@/lib/crk/wasm-crypto';
 import { SIGNAL_URL } from '@/lib/rtc/config';
 import { createJoinTicketAuth, isValidJoinRoom } from '@/lib/rtc/join-ticket';
 import CallBanner from '@/components/call/CallBanner';
-import VideoTile from '@/components/call/VideoTile';
+import ParticipantGrid, {
+  type MockParticipant,
+  type MockRoom,
+  type ParticipantTile,
+} from '@/components/call/ParticipantGrid';
 import ChatPanel, { type ChatTab } from '@/components/call/ChatPanel';
 import ParticipantsList from '@/components/call/ParticipantsList';
 import ReactionsBar from '@/components/call/ReactionsBar';
@@ -81,7 +92,40 @@ export interface ConferenceRoomDeps {
   nativeTransportFactory?: (
     direction: TransportDirection,
   ) => MediaTransportLike;
+  /**
+   * The INJECTED mock world (TKT-207o): the participant list the
+   * mock-conformance surface renders. ABSENT ⇒ the LIVE path renders the
+   * REAL participant set only (the local participant plus one entry per
+   * REAL remote stream).
+   */
+  mockParticipants?: MockParticipant[];
+  /**
+   * The INJECTED mock room (TKT-207o): the room's display title and the
+   * display name of its remote participant. ABSENT ⇒ the LIVE path shows
+   * the room id (through the `titleFor` fallback) and has no remote
+   * participant.
+   */
+  mockRoom?: MockRoom;
+  /**
+   * The INJECTED mock chat messages (TKT-207o). ABSENT ⇒ the LIVE path
+   * shows NO seeded chat message.
+   */
+  mockMessages?: MockMessage[];
 }
+
+/**
+ * The INJECTED mock chat message (TKT-207o) — conference-only: the
+ * session page's chat has no equivalent descriptor. The shared
+ * `MockParticipant` / `MockRoom` descriptors live in the participant
+ * vocabulary module (`@/components/call/ParticipantGrid`), never here.
+ */
+export type MockMessage = {
+  id: string;
+  kind: 'user' | 'system';
+  author: string;
+  time: string;
+  text: string;
+};
 
 const NO_DEPS: ConferenceRoomDeps = {};
 
@@ -95,19 +139,17 @@ const PROBE_FRAME = new Uint8Array([
   0x63, 0x61, 0x6c, 0x6c, 0x73, 0x63, 0x72, 0x65, 0x65, 0x6e,
 ]);
 
-const PARTICIPANT_COUNT = 24;
 const JOIN_TIMEOUT_MS = 15000;
 const RECONNECT_DEGRADE_MS = 60000;
 const RECONNECT_BACKOFF_MS = [1000, 2000, 5000, 10000];
 
-const CONFERENCE_TITLES: Record<string, string> = {
-  'q4-planning': 'Q4 Planning Session',
-  'product-demo': 'Product Demo: New Features',
-};
-
+/**
+ * The room's display title: the room id, TITLE-CASED (TKT-207o).
+ *
+ * The seeded title directory is gone — the LIVE path's title is always
+ * the room id, and the mock world's title is INJECTED (`mockRoom.title`).
+ */
 function titleFor(roomId: string): string {
-  const known = CONFERENCE_TITLES[roomId];
-  if (known !== undefined) return known;
   return roomId
     .split('-')
     .map((part) =>
@@ -130,83 +172,6 @@ function formatMS(totalSeconds: number): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${pad(minutes)}:${pad(seconds)}`;
 }
-
-interface Participant {
-  id: string;
-  name: string;
-  host?: boolean;
-  muted?: boolean;
-  speaking?: boolean;
-}
-
-const PARTICIPANTS: Participant[] = [
-  { id: 'sarah', name: 'Sarah Chen', host: true, speaking: true },
-  { id: 'john', name: 'John Davis', muted: true },
-  { id: 'maria', name: 'Maria Kim' },
-  { id: 'alex', name: 'Alex Lee' },
-  { id: 'priya', name: 'Priya Patel', muted: true },
-  { id: 'tom', name: 'Tom Wilson' },
-];
-
-interface SeedMessage {
-  id: string;
-  kind: 'user' | 'system';
-  author: string;
-  time: string;
-  text: string;
-}
-
-const SEED_MESSAGES: SeedMessage[] = [
-  {
-    id: 'm1',
-    kind: 'system',
-    author: '',
-    time: '',
-    text: 'Sarah Chen started the conference',
-  },
-  {
-    id: 'm2',
-    kind: 'user',
-    author: 'Maria Kim',
-    time: '10:42 AM',
-    text: "Great turnout today everyone! Let's dive into the agenda.",
-  },
-  {
-    id: 'm3',
-    kind: 'user',
-    author: 'Priya Patel',
-    time: '10:43 AM',
-    text: 'Should we start with the Q4 roadmap or budget discussion?',
-  },
-  {
-    id: 'm4',
-    kind: 'user',
-    author: 'John Davis',
-    time: '10:43 AM',
-    text: 'Roadmap first - need to align on priorities before we discuss budget',
-  },
-  {
-    id: 'm5',
-    kind: 'system',
-    author: '',
-    time: '',
-    text: 'Alex Lee joined the conference',
-  },
-  {
-    id: 'm6',
-    kind: 'user',
-    author: 'Alex Lee',
-    time: '10:44 AM',
-    text: 'Agreed with John. Roadmap alignment is critical this quarter.',
-  },
-  {
-    id: 'm7',
-    kind: 'user',
-    author: 'Tom Wilson',
-    time: '10:45 AM',
-    text: "I've shared the Q4 roadmap doc in the shared drive. Let's reference that.",
-  },
-];
 
 const AGENDA = [
   { n: '✓', title: 'Welcome & introductions', meta: '5 min', state: 'done' },
@@ -343,15 +308,6 @@ async function waitForConnected(
   }
 }
 
-function makeMediaStream(): MediaStream {
-  try {
-    if (typeof MediaStream !== 'undefined') return new MediaStream();
-  } catch {
-    // jsdom without MediaStream: fall through to the stub object.
-  }
-  return {} as MediaStream;
-}
-
 function shouldStartSpeaker(): boolean {
   if (typeof window === 'undefined') return false;
   return window.location.search.includes('view=speaker');
@@ -381,8 +337,10 @@ export default function ConferenceRoomPage({
     params.roomId.length > 0
       ? params.roomId
       : 'q4-planning';
-  const title = titleFor(roomId);
   const d = deps ?? NO_DEPS;
+  // TKT-207o: the LIVE title is the room id through the existing
+  // `titleFor` fallback (title-cased); the mock world's title is INJECTED.
+  const title = d.mockRoom?.title ?? titleFor(roomId);
 
   // The pre-join lobby is the only place device permission is first
   // requested (I2); `?preview=1` lands there explicitly and it is also the
@@ -428,7 +386,7 @@ export default function ConferenceRoomPage({
   const [showEndConfirm, setShowEndConfirm] = useState(false);
   const [ticketConsumed, setTicketConsumed] = useState(false);
   const [toast, setToast] = useState('');
-  const [chatDrafts, setChatDrafts] = useState<SeedMessage[]>([]);
+  const [chatDrafts, setChatDrafts] = useState<MockMessage[]>([]);
   const [durationSec, setDurationSec] = useState(2535);
   const [quality] = useState<QualityLevel>('Excellent');
 
@@ -436,12 +394,16 @@ export default function ConferenceRoomPage({
   const [connectionState, setConnectionState] = useState('');
   const [rtpCounters, setRtpCounters] = useState('');
 
-  // Tile streams are state (VideoTile attaches them); the refs beside them
-  // exist for the assert-then-print markers and the zeroize-on-leave path.
-  const [localStream, setLocalStream] = useState<MediaStream | null>(null);
-  const [remoteStreams, setRemoteStreams] = useState<
-    Record<string, MediaStream>
-  >({});
+  /**
+   * The REAL remote participants, each carrying its own REAL remote
+   * stream. EMPTY today: the server's participant/track events are
+   * TKT-207g's wiring (the named handoff), so the live surface renders
+   * exactly ONE participant today — the local one. A peer is never
+   * fabricated to fill the grid.
+   */
+  const [remoteParticipants, setRemoteParticipants] = useState<
+    ParticipantTile[]
+  >([]);
   const streamRefs = useRef<{ local: MediaStream | null; remoteCount: number }>(
     {
       local: null,
@@ -460,6 +422,7 @@ export default function ConferenceRoomPage({
   const netStateRef = useRef<NetState>('live');
   const skipMediaRef = useRef(false);
   const pendingLocalStreamRef = useRef<MediaStream | null>(null);
+  const remoteParticipantsRef = useRef<ParticipantTile[]>([]);
   const joinSeqRef = useRef(0);
   const wiredSeqRef = useRef(0);
   const joinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -469,6 +432,57 @@ export default function ConferenceRoomPage({
 
   phaseRef.current = phase;
   netStateRef.current = netState;
+  remoteParticipantsRef.current = remoteParticipants;
+
+  /*
+   * The REAL participant set (TKT-207o).
+   *
+   * ONE rule, two sources: the INJECTED mock world IS the participant list
+   * when it is present; otherwise the LIVE list is the local participant —
+   * carrying the REAL device stream the join acquired, read from the REF
+   * (the ref is the acquisition's record; a missing device stream is NOT a
+   * licence to fabricate one, it renders the VideoTile avatar fallback) —
+   * plus one entry per REAL remote stream.
+   */
+  const localParticipant: ParticipantTile = {
+    id: 'local',
+    name: 'You',
+    stream: pendingLocalStreamRef.current,
+    isLocal: true,
+    muted,
+    videoOff: cameraOff,
+  };
+
+  const participants: ParticipantTile[] =
+    d.mockParticipants !== undefined
+      ? d.mockParticipants.map((participant) => ({
+          id: participant.id,
+          name: participant.name,
+          stream: participant.stream,
+        }))
+      : [localParticipant, ...remoteParticipants];
+
+  /* Every headcount the page shows is the length of THIS list. */
+  const participantCount = participants.length;
+
+  /*
+   * The remote-dependent surfaces (the stage, the filmstrip, the People
+   * list) render the PEERS of that ONE list — never a second fixture and
+   * never a hard-coded remote id. With no real remote participant they
+   * render NOTHING.
+   */
+  const remotePeers = participants.filter(
+    (participant) => participant.id !== 'local',
+  );
+  const stagePresenter = remotePeers[0] ?? null;
+  const filmstripPeers = remotePeers.filter(
+    (participant) => participant.id !== stagePresenter?.id,
+  );
+  /* The participants ON the stage: the presenter (if any) and the local one. */
+  const stageParticipants: ParticipantTile[] = [
+    ...(stagePresenter !== null ? [stagePresenter] : []),
+    ...participants.filter((participant) => participant.id === 'local'),
+  ];
 
   // Local echo guard at the property level (the JSX attribute alone does
   // not set the IDL property on every React version).
@@ -477,7 +491,7 @@ export default function ConferenceRoomPage({
       previewVideoRef.current.muted = true;
     }
     const root = roomRootRef.current;
-    if (root === null || localStream === null) return;
+    if (root === null) return;
     const local = root.querySelector('[aria-label="Local video"]');
     if (local !== null && local instanceof HTMLVideoElement && !local.muted) {
       local.muted = true;
@@ -518,8 +532,8 @@ export default function ConferenceRoomPage({
       }
     }
     streamRefs.current = { local: null, remoteCount: 0 };
-    setLocalStream(null);
-    setRemoteStreams({});
+    pendingLocalStreamRef.current = null;
+    setRemoteParticipants([]);
     if (deviceRef.current !== null) {
       deviceRef.current.close();
       deviceRef.current = null;
@@ -844,14 +858,14 @@ export default function ConferenceRoomPage({
     if (phase !== 'in-call' || !joinedRef.current) return;
     if (wiredSeqRef.current === joinSeqRef.current) return;
     wiredSeqRef.current = joinSeqRef.current;
-    const local = pendingLocalStreamRef.current ?? makeMediaStream();
-    const remotes: Record<string, MediaStream> = {};
-    for (const p of PARTICIPANTS) {
-      remotes[p.id] = makeMediaStream();
-    }
-    streamRefs.current = { local, remoteCount: Object.keys(remotes).length };
-    setLocalStream(local);
-    setRemoteStreams(remotes);
+    // TKT-207o: NO stream is fabricated at join. The local tile carries
+    // the REAL device stream the join acquired (read from the ref) — or
+    // nothing at all, which renders the VideoTile avatar fallback. The
+    // remote participants are the REAL ones only.
+    streamRefs.current = {
+      local: pendingLocalStreamRef.current,
+      remoteCount: remoteParticipantsRef.current.length,
+    };
     const device = deviceRef.current;
     if (device === null || !device.loaded) {
       throw new Error('callscreen: device not loaded at join');
@@ -862,9 +876,6 @@ export default function ConferenceRoomPage({
     const session = sessionRef.current;
     if (session === null || session.disposed) {
       throw new Error('callscreen: session disposed at join');
-    }
-    if (streamRefs.current.remoteCount !== PARTICIPANTS.length) {
-      throw new Error('callscreen: tiles not attached at join');
     }
     setToast('You are in the conference');
     console.log('CALLSCREEN_JOIN_WIRED');
@@ -1049,20 +1060,14 @@ export default function ConferenceRoomPage({
   const canJoin = SIGNAL_URL !== '';
   const shareDisabled = netState === 'reconnecting';
 
-  const chatMessages = [...SEED_MESSAGES, ...chatDrafts].map((m) => ({
+  // TKT-207o: the chat shows the INJECTED mock conversation when there is
+  // one; the LIVE path shows no seeded message — only what the user sent.
+  const chatMessages = [...(d.mockMessages ?? []), ...chatDrafts].map((m) => ({
     id: m.id,
     sender: m.author,
     text: m.text,
     system: m.kind === 'system',
   }));
-
-  const tileAriaLabel = (p: Participant): string => {
-    const parts = [p.name];
-    if (p.host === true) parts.push('Host');
-    if (p.muted === true) parts.push('muted');
-    if (p.speaking === true) parts.push('speaking');
-    return parts.join(', ');
-  };
 
   const renderLobby = () => (
     <div className={styles.lobby}>
@@ -1252,86 +1257,35 @@ export default function ConferenceRoomPage({
     </div>
   );
 
-  const renderTiles = () => (
-    <ul className={styles.grid} aria-label="Participants">
-      <li
-        className={`${styles.tile} ${styles.tileMain} ${styles.tileSpeaking}`}
-        aria-label="Sarah Chen, Host, speaking"
-      >
-        <VideoTile
-          name="Sarah Chen"
-          variant="remote"
-          stream={remoteStreams['sarah'] ?? null}
-          speaking
-          isHost
-          quality="good"
-        />
-        {netState === 'reconnecting' ? (
+  /*
+   * The tile surface (TKT-207o): the shared `ParticipantGrid` owns the
+   * count→layout rule, the `data-participant-count` / `data-participant-id`
+   * hooks and the tile markup. The page supplies the reconnecting scrim
+   * through the grid's `renderOverlay` seam — the grid owns no overlay
+   * markup, and the page's own `.tile` composition is gone.
+   */
+  const renderParticipantGrid = (tiles: ParticipantTile[]) => (
+    <ParticipantGrid
+      participants={tiles}
+      renderOverlay={() =>
+        netState === 'reconnecting' ? (
           <div className={styles.scrim} aria-hidden="true" />
-        ) : null}
-      </li>
-      <li className={styles.tile} aria-label="You">
-        <VideoTile
-          name="You"
-          variant="local"
-          stream={localStream}
-          videoOff={cameraOff}
-          muted={muted}
-        />
-        {netState === 'reconnecting' ? (
-          <div className={styles.scrim} aria-hidden="true" />
-        ) : null}
-      </li>
-      {PARTICIPANTS.filter((p) => p.id !== 'sarah').map((p) => (
-        <li key={p.id} className={styles.tile} aria-label={tileAriaLabel(p)}>
-          <VideoTile
-            name={p.name}
-            variant="remote"
-            stream={remoteStreams[p.id] ?? null}
-            muted={p.muted}
-            speaking={p.speaking}
-          />
-          {netState === 'reconnecting' ? (
-            <div className={styles.scrim} aria-hidden="true" />
-          ) : null}
-        </li>
-      ))}
-    </ul>
+        ) : null
+      }
+    />
   );
+
+  const renderTiles = () => renderParticipantGrid(participants);
 
   const renderStage = () => (
     <div className={styles.stage}>
-      <div style={{ width: 'min(560px, 100%)' }}>
-        <VideoTile
-          name="Sarah Chen"
-          variant="remote"
-          stream={remoteStreams['sarah'] ?? null}
-          speaking
-          isHost
-          quality="good"
-        />
-      </div>
-      <div
-        style={{
-          position: 'absolute',
-          bottom: 120,
-          right: 16,
-          width: 160,
-        }}
-      >
-        <VideoTile
-          name="You"
-          variant="local"
-          stream={localStream}
-          videoOff={cameraOff}
-          muted={muted}
-        />
-      </div>
-      <div className={styles.stageLabel}>
-        <div className={styles.stageName}>Sarah Chen</div>
-        <div className={styles.stageTopic}>Q4 Strategy &amp; Roadmap</div>
-        <span className={styles.presentingBadge}>Presenting</span>
-      </div>
+      {renderParticipantGrid(stageParticipants)}
+      {stagePresenter !== null ? (
+        <div className={styles.stageLabel}>
+          <div className={styles.stageName}>{stagePresenter.name}</div>
+          <span className={styles.presentingBadge}>Presenting</span>
+        </div>
+      ) : null}
       <div
         className={styles.viewToggle}
         role="radiogroup"
@@ -1392,7 +1346,7 @@ export default function ConferenceRoomPage({
         ))}
       </div>
       <ul className={styles.filmstrip} aria-label="Participant filmstrip">
-        {PARTICIPANTS.slice(1).map((p) => (
+        {filmstripPeers.map((p) => (
           <li
             key={p.id}
             className={
@@ -1417,16 +1371,6 @@ export default function ConferenceRoomPage({
             <span className={styles.thumbName}>{p.name.split(' ')[0]}</span>
           </li>
         ))}
-        <li className={styles.thumb}>
-          <div
-            className={styles.thumbAvatar}
-            style={{ background: '#fce7f3', color: '#db2777' }}
-            aria-hidden="true"
-          >
-            +20
-          </div>
-          <span className={styles.thumbName}>more</span>
-        </li>
       </ul>
     </div>
   );
@@ -1453,28 +1397,23 @@ export default function ConferenceRoomPage({
           unavailable
           showTabs
           activeTab={sidebarTab}
-          peopleCount={PARTICIPANT_COUNT}
+          peopleCount={participantCount}
           onTabChange={(tab: ChatTab) => {
             setSidebarTab(tab);
           }}
           peopleContent={
             <>
-              <h2 className={styles.personName}>
-                People ({PARTICIPANT_COUNT})
-              </h2>
+              <h2 className={styles.personName}>People ({participantCount})</h2>
               <ParticipantsList
-                participants={PARTICIPANTS.map((p) => ({
+                participants={remotePeers.map((p) => ({
                   id: p.id,
                   name: p.name,
-                  isHost: p.host,
+                  isHost: p.isHost,
                   muted: p.muted,
                   speaking: p.speaking,
                 }))}
                 showHeading={false}
               />
-              <p className={styles.moreLine}>
-                and {PARTICIPANT_COUNT - PARTICIPANTS.length} more participants
-              </p>
             </>
           }
         />
@@ -1634,7 +1573,7 @@ export default function ConferenceRoomPage({
                 <span className={styles.liveDot} aria-hidden="true" />
                 Live
               </span>
-              <span>{PARTICIPANT_COUNT} participants</span>
+              <span>{participantCount} participants</span>
               {recording ? (
                 <span className={styles.recBadge}>
                   ● Rec {formatMS(recordElapsed)}
@@ -1651,7 +1590,7 @@ export default function ConferenceRoomPage({
           >
             {formatHMS(durationSec)}
           </span>
-          <span className={styles.count}>👥 {PARTICIPANT_COUNT}</span>
+          <span className={styles.count}>👥 {participantCount}</span>
           <button type="button" className={styles.shareBtn}>
             Share invite
           </button>

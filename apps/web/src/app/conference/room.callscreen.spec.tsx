@@ -10,11 +10,20 @@
  *
  * Shared `@/components/call/*` chrome (Slice A) renders for real — the
  * suite integrates against it, including the I6 chat-unavailable shell.
+ *
+ * TKT-207o: this suite IS the mock-conformance surface, and the mock world
+ * is now INJECTED through that same `deps` seam — `mockParticipants` +
+ * `mockRoom` + `mockMessages` — instead of being baked into the page. The
+ * page's LIVE path renders the REAL participant set only; this suite
+ * supplies the seeded world itself. The test COUNT is unchanged.
  */
 
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import type { types } from 'mediasoup-client';
-import ConferenceRoomPage, { type ConferenceRoomDeps } from './[roomId]/page';
+import ConferenceRoomPage, {
+  type ConferenceRoomDeps,
+  type MockMessage,
+} from './[roomId]/page';
 
 jest.mock('@/lib/rtc/config', () => ({
   SIGNAL_URL: 'wss://signal.stub/rtc',
@@ -156,6 +165,90 @@ function makeStubBackend(): CryptoBackend {
   };
 }
 
+/**
+ * The fabricated stream for the INJECTED mock world (TKT-207o). jsdom has
+ * no `MediaStream` constructor, so a mock participant carries a plain
+ * object. The local mock entry MUST carry a NON-NULL stream: a null
+ * stream renders the VideoTile avatar fallback, so the tile accessor
+ * would return a div instead of a video element.
+ */
+function makeFakeStream(): MediaStream {
+  return {
+    getTracks: () => [{ stop: () => undefined }],
+  } as unknown as MediaStream;
+}
+
+/**
+ * The INJECTED mock world (TKT-207o) — the seeded participant list, the
+ * seeded room and the seeded conversation. These live HERE, in the
+ * mock-conformance surface, and not in the page: the page's live path
+ * renders the REAL participant set only.
+ *
+ * The local entry (`id: 'local'`) is the LOCALITY RULE's id — the grid
+ * decides the variant by the id alone.
+ */
+const MOCK_PARTICIPANTS = [
+  { id: 'sarah', name: 'Sarah Chen' },
+  { id: 'local', name: 'You' },
+  { id: 'john', name: 'John Davis' },
+  { id: 'maria', name: 'Maria Kim' },
+  { id: 'alex', name: 'Alex Lee' },
+  { id: 'priya', name: 'Priya Patel' },
+  { id: 'tom', name: 'Tom Wilson' },
+];
+
+const MOCK_MESSAGES: MockMessage[] = [
+  {
+    id: 'm1',
+    kind: 'system',
+    author: '',
+    time: '',
+    text: 'Sarah Chen started the conference',
+  },
+  {
+    id: 'm2',
+    kind: 'user',
+    author: 'Maria Kim',
+    time: '10:42 AM',
+    text: "Great turnout today everyone! Let's dive into the agenda.",
+  },
+  {
+    id: 'm3',
+    kind: 'user',
+    author: 'Priya Patel',
+    time: '10:43 AM',
+    text: 'Should we start with the Q4 roadmap or budget discussion?',
+  },
+  {
+    id: 'm4',
+    kind: 'user',
+    author: 'John Davis',
+    time: '10:43 AM',
+    text: 'Roadmap first - need to align on priorities before we discuss budget',
+  },
+  {
+    id: 'm5',
+    kind: 'system',
+    author: '',
+    time: '',
+    text: 'Alex Lee joined the conference',
+  },
+  {
+    id: 'm6',
+    kind: 'user',
+    author: 'Alex Lee',
+    time: '10:44 AM',
+    text: 'Agreed with John. Roadmap alignment is critical this quarter.',
+  },
+  {
+    id: 'm7',
+    kind: 'user',
+    author: 'Tom Wilson',
+    time: '10:45 AM',
+    text: "I've shared the Q4 roadmap doc in the shared drive. Let's reference that.",
+  },
+];
+
 interface StubWorld {
   deps: ConferenceRoomDeps;
   sockets: StubSocket[];
@@ -178,6 +271,20 @@ function makeWorld(): StubWorld {
     deviceFactory: () => device,
     backendLoader: async () => makeStubBackend(),
     sessionId: 'callscreen-spec-1',
+    // The INJECTED mock world (TKT-207o): the page's live path renders
+    // the real participant set only, so this mock-conformance surface
+    // supplies the seeded participants, the seeded room and the seeded
+    // conversation itself.
+    mockParticipants: MOCK_PARTICIPANTS.map((participant) => ({
+      id: participant.id,
+      name: participant.name,
+      stream: makeFakeStream(),
+    })),
+    mockRoom: {
+      title: 'Q4 Planning Session',
+      remoteName: 'Sarah Chen',
+    },
+    mockMessages: MOCK_MESSAGES,
   };
   return { deps, sockets, seenConnects, device };
 }
