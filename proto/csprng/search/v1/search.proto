@@ -300,6 +300,49 @@ message SearchResponse {
   string notice = 7;
 }
 
+// TimeSlot is one bookable availability slot, as a UTC instant range.
+//
+// Consumer view: a slot carries its instants and NOTHING else. No hold
+// id, no block name, no override reason, no booking status — the same
+// key allowlist core's consumer availability path enforces. A booked
+// slot is never emitted: it would expose another consumer's booking.
+message TimeSlot {
+  // Slot start, RFC 3339, UTC ("2026-10-21T09:00:00Z").
+  //
+  // The wire format is time.RFC3339Nano over the UTC instant: a slot
+  // whose instants carry no sub-second part renders exactly as
+  // "2026-10-21T09:00:00Z", and one that does is never truncated. This
+  // is the same format core's HTTP consumer availability path emits
+  // (query.go:1068-1069), so the two surfaces cannot drift.
+  string start_utc = 1;
+
+  // Slot end, RFC 3339, UTC. Half-open [start_utc, end_utc).
+  string end_utc = 2;
+}
+
+// AvailabilityState is the per-row bookable-availability state of one
+// ranked provider.
+//
+// The values are NOT interchangeable. UNAVAILABLE is a verified negative
+// ("no bookable slot in the window"); UNKNOWN is an absence of evidence
+// ("availability could not be read"). Conflating them is the defect this
+// contract exists to close.
+enum AvailabilityState {
+  // Unset. Consumers MUST treat this as UNKNOWN — never as AVAILABLE and
+  // never as UNAVAILABLE.
+  AVAILABILITY_STATE_UNSPECIFIED = 0;
+
+  // At least one bookable slot exists inside the search window.
+  AVAILABILITY_STATE_AVAILABLE = 1;
+
+  // Availability WAS read and there is NO bookable slot in the window.
+  AVAILABILITY_STATE_UNAVAILABLE = 2;
+
+  // Availability could NOT be read (Stage 5 degraded). No slot was
+  // verified for this row or any other.
+  AVAILABILITY_STATE_UNKNOWN = 3;
+}
+
 // RankedCandidate is one ranked provider result row.
 message RankedCandidate {
   // Provider identifier.
@@ -316,6 +359,20 @@ message RankedCandidate {
 
   // Rank position (1-based).
   int32 rank = 5;
+
+  // Bookable slots inside the search window, earliest first, bookable
+  // only. At most 5 entries (the producer caps; the cap is a wire bound,
+  // not a claim that no further slot exists). Empty when the row has no
+  // bookable slot, or when availability could not be read —
+  // `availability_state` disambiguates those two.
+  repeated TimeSlot slots = 6;
+
+  // The row's bookable-availability state.
+  AvailabilityState availability_state = 7;
+
+  // Total number of bookable slots in the window, BEFORE the cap.
+  // Equal to slots.size() when that count is <= 5.
+  int32 slot_count = 8;
 }
 
 // EmbedQueryRequest carries the G→P embedding request (TKT-106t).
