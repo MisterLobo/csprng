@@ -26,6 +26,11 @@ Options:
   --strict        Exit non-zero when src/__main__.py is missing (default: skip with message).
 
 Env (localhost defaults, override by exporting before running):
+  EMBEDDING_BACKEND=vllm
+  EMBEDDING_FASTEMBED_THREADS=
+  EMBEDDING_FASTEMBED_BATCH_SIZE=256
+  EMBEDDING_FASTEMBED_CACHE_DIR=
+  EMBEDDING_FASTEMBED_LOCAL_FILES_ONLY=0
   DATABASE_URL=postgres://csprng:csprng@localhost:5432/csprng
   NATS_URL=nats://localhost:4222
   OPENBAO_ADDR=http://localhost:8200
