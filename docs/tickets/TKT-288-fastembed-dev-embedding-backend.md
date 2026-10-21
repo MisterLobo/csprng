@@ -7,7 +7,7 @@
 - **Tags:** backend, dx
 - **Status:** open
 - **Responsible agent:** backend-dev
-- **Agents (lifecycle):** supervisor (author/cutter); backend-dev (implementer, pending); backend-testing (testing, pending); backend-qa (QA, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
+- **Agents (lifecycle):** supervisor (author/cutter); backend-lead (technical pre-flight review, pass 1-2); backend-qa (lifecycle pre-flight review, pass 1-2); backend-dev (pass-1 fix set; implementer, pending); backend-testing (testing, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
 - **Created:** 2026-10-21
 - **Linked sessions:** `docs/sessions/2026-10-21.md`
 
@@ -23,7 +23,7 @@ remains exactly what it is today: an HTTP client of a separately-launched vLLM s
 `apps/ai` is an HTTP *client* of an embedding engine it does not host. The engine is a
 separately-launched `vllm serve` process holding the pinned weights; the app forwards
 `POST {EMBEDDING_BASE_URL}/v1/embeddings` and re-shapes the answer
-([`apps/ai/src/embedding_service.py`](../apps/ai/src/embedding_service.py) module docstring;
+([`apps/ai/src/embedding_service.py`](../../apps/ai/src/embedding_service.py) module docstring;
 [ADR-019 §D1](../adr/ADR-019-server-semantic-retrieval.md#d1--embedding-model-selection-server-side-resolves-tkt-105-deferred-1);
 [TKT-106l](../tickets/TKT-106l-vllm-embedding-service.md) Decision log 2026-10-10,
 "SERVING SHAPE"). The model is pinned to `BAAI/bge-base-en-v1.5` at 768 dimensions
@@ -47,9 +47,12 @@ library. Verified against the pinned model:
   the HuggingFace model card specifies **CLS** pooling. `ADR-019:29` still reads "It uses
   mean pooling" — a known defect ADR-035 records and assigns to the ADR owner
   (`ADR-035:54`), **not** to this ticket; the technical claim here is unchanged and correct;
-- it has **no server mode**: no `[project.scripts]`, no `entry_points.txt`, no HTTP code
-  anywhere in the package. It is an in-process library, so adopting it means the engine moves
-  *into* the Python process;
+- it has **no server mode**: no `[project.scripts]`, no `entry_points.txt`, and **no HTTP server
+  code** — the package is an in-process library, so adopting it means the engine moves *into*
+  the Python process. It does contain HTTP **client** code —
+  `fastembed/common/model_management.py` imports `requests` and `httpx` — which it uses to
+  download the model from the Hugging Face Hub; that is the download the Prerequisites
+  describe, not a serve mode;
 - its `BAAI/bge-base-en-v1.5` entry resolves to a **different Hugging Face repo**
   (`Qdrant/bge-base-en-v1.5-onnx-Q`) and an **fp16 ONNX export** of the same model — not the
   fp32 BAAI weights vLLM serves. Same model, same dimensionality, same pooling; a different
@@ -140,9 +143,12 @@ class EmbeddingBackend(abc.ABC):
 
 **Placement is load-bearing:** the ABC is declared **after** `ModelLoadState` and **before**
 `class EmbeddingService`. It annotates `EmbeddingConfig` and `ModelLoadState` in its
-signatures, and Python resolves those annotations when the class body is executed — a
-placement before `ModelLoadState` raises
-`NameError: name 'EmbeddingConfig' is not defined` (the reviewer reproduced it).
+signatures, and Python resolves those annotations when the class body is executed. A placement
+**before `EmbeddingConfig`** raises `NameError: name 'EmbeddingConfig' is not defined`; a
+placement **between `EmbeddingConfig` (`embedding_service.py:139-140`) and `ModelLoadState`
+(`embedding_service.py:387-388`)** raises `NameError: name 'ModelLoadState' is not defined`
+(the reviewer reproduced it). The operative rule is unaffected by which of the two names a
+misplacement trips first: after `ModelLoadState`, before `class EmbeddingService`.
 
 `EmbeddingService` becomes `class EmbeddingService(EmbeddingBackend):` — **no other change to
 that class**. It already implements all seven members, and the shared surface is exactly
@@ -208,6 +214,20 @@ class FastEmbedService(EmbeddingBackend):
 - **fastembed is imported lazily, inside `start()`** — never at module import time. This is
   what keeps the production image (installed with `uv sync --frozen --no-dev`, which does not
   carry fastembed) working, and it keeps `apps/ai/src/app.py` importable without fastembed.
+- **The lazy `import fastembed` happens synchronously inside `start()`, BEFORE the background
+  task is scheduled.** Importing the fastembed *package* is cheap — it performs no model
+  download; the download happens inside `TextEmbedding.__init__`, which is the construction the
+  background task performs. Therefore:
+  - if the import raises `ImportError`, `start()` records `reason="engine-unavailable"` and
+    returns immediately — **no background task is scheduled**;
+  - if the import succeeds, `start()` schedules the construction (the download plus the ONNX
+    session load) on the background task and returns `reason="loading"`.
+  This is what makes AC12 **deterministic**: `await service.start()` has already recorded the
+  import failure by the time it returns, so `test_fastembed_missing_engine_is_not_ready` has an
+  observation point that does not depend on the background task's timing. Under the other
+  reading — the import performed *inside* the background task — `start()` would return
+  `loading` and the `ImportError` would surface later, with no deterministic point at which the
+  test could assert `engine-unavailable`.
 - **The shared surface is exactly the seven members of the `EmbeddingBackend` ABC** (§1):
   `config`, `model_version`, `is_ready`, `load_state`, `start`, `stop`, `embed`.
   **`refresh()` is NOT a member of the ABC.** `EmbeddingService.refresh()` remains a vLLM-path
@@ -215,15 +235,25 @@ class FastEmbedService(EmbeddingBackend):
   (`ready` iff the engine object exists, else `reason="not-probed"`) and is **not** part of
   the shared surface. Nothing outside `EmbeddingService.start()` calls `refresh()` on that
   surface — the FastAPI lifespan calls `start()` (`apps/ai/src/app.py:79`).
+- `load_state()` returns
+  `ModelLoadState(ready=self.is_ready, reason=self._reason, model_id=self._config.model_id, model_version=self.model_version)`
+  — the **fastembed** stamp, **never** the vLLM one. `ModelLoadState` carries `model_id` and
+  `model_version`, and the vLLM path fills them from its own config
+  (`apps/ai/tests/test_embedding_service.py:172-173` asserts them), so a `load_state()` that
+  reported the vLLM stamp would satisfy AC7's stated property while producing exactly the
+  collision the stamp exists to prevent.
 - `start()` **never blocks the app**:
   - If an engine was injected through the `model=` test seam, it is used as-is and `start()`
-    returns `ready` synchronously.
-  - Otherwise `start()` **schedules** the construction on a background asyncio task and
-    **returns immediately** with `reason="loading"`. The background task performs the blocking
-    construction via `asyncio.to_thread` — ONNX Runtime releases the GIL during compute, so
-    the event loop stays responsive. This is why the FastAPI lifespan does not stall on a
-    cold model cache: `TextEmbedding.__init__` eagerly downloads ~208 MB and loads the ONNX
-    session, and `apps/ai/src/app.py:79` awaits `embedding_service.start()` inside the
+    returns `ready` synchronously — **no import is attempted**.
+  - Otherwise `start()` performs the lazy `import fastembed` **synchronously** (above); an
+    `ImportError` there is recorded as `reason="engine-unavailable"` and `start()` returns
+    immediately, **without scheduling any background task**.
+  - If the import succeeded, `start()` **schedules** the construction on a background asyncio
+    task and **returns immediately** with `reason="loading"`. The background task performs the
+    blocking construction via `asyncio.to_thread` — ONNX Runtime releases the GIL during
+    compute, so the event loop stays responsive. This is why the FastAPI lifespan does not
+    stall on a cold model cache: `TextEmbedding.__init__` eagerly downloads ~208 MB and loads
+    the ONNX session, and `apps/ai/src/app.py:79` awaits `embedding_service.start()` inside the
     FastAPI lifespan, so an inline construction would leave uvicorn serving **nothing** — not
     even `/readyz` — for the whole first-run download.
   - The construction itself is:
@@ -444,9 +474,12 @@ crashes, and the failure is recorded as a **reason string, never a traceback**.
 1. Cut the ticket with the full decision log (supervisor, this file).
 2. Promotion pre-flight: the two read-only review lanes of
    `.hermes/skills/productivity/nx-workflow/references/ticket-promotion-review.md` §1, until
-   ACCEPT (max 10 passes), then `Status` `draft` → `open` plus the index **status and priority
-   cell** mirror in `docs/tickets/README.md`, in one commit. (The index row itself already
-   exists — it was added at `d35cc87e` with status `draft`.)
+   ACCEPT (max 10 passes). The ticket is already `open`: pass 1 returned HOLD, and its fix set
+   landed at `7a404352`, carrying the `Status` `draft` → `open` flip together with the index
+   **status and priority cell** mirror in `docs/tickets/README.md` (the index row itself was
+   added earlier still, at `d35cc87e`, with status `draft`). Pass 2 returned HOLD, and this
+   pass-2 fix set corrects the remaining blockers on the open ticket. Implementation is
+   dispatched after the loop returns ACCEPT.
 3. Implementation slice (backend-dev): the seam, the config knob, the fastembed module, the
    composition root, the servicer annotation, the dependency and lockfile changes, the stub,
    the tests, and the documentation, as separate atomic commits.
@@ -474,13 +507,17 @@ crashes, and the failure is recorded as a **reason string, never a traceback**.
 | 2026-10-21 | **No coverage bar** is written for this ticket. | `pytest-cov` is not a declared dependency of `apps/ai` — it is absent from both `[project.optional-dependencies].dev` and `[tool.uv] dev-dependencies` — so no `--cov` bar is written; and the Go-shaped 60% `internal/` coverage floor does not apply to a Python service. The premise still holds at the cut commit. The precedent is [TKT-106l](../tickets/TKT-106l-vllm-embedding-service.md):117, which states the same exemption in the same form. | Adding `pytest-cov` to the dev extra and writing a `--cov` bar (rejected: the dependency is not declared, so the bar would fail on a clean tree, and adding the dependency plus its lock entry is outside this ticket's scope — a follow-up for the implementing lane); writing a Go-shaped 60% floor (rejected: this slice changes zero `internal/` packages, so the floor would be vacuously green and would assert nothing). |
 | 2026-10-21 | The ticket's priority is re-leveled from **P5** to **P3**. | The band table (`docs/tickets/README.md:42`) defines P3 as "enabling work on an accepted decision — the repo has decided and this ticket builds it while other work waits, but nothing is currently broken", and P5 as "build, CI, and venue enablement … no product behaviour changes". This ticket is an **application feature in a runtime service** — a new backend module, a new ABC seam, a widened `EmbeddingConfig` env surface, a changed composition root, a re-annotated servicer, a dependency change and a `requires-python` narrowing — and every sibling precedent in the same service and class is P3: [TKT-272](../tickets/TKT-272-ai-dev-hot-restart-watcher.md) (the closest analogue — a dev-tooling ticket in the same service), [TKT-106l](../tickets/TKT-106l-vllm-embedding-service.md), [TKT-106z](../tickets/TKT-106z-adr018b-p-side-embedding-service.md), [TKT-106n](../tickets/TKT-106n-provider-embeddings-ingest-writer.md) and [TKT-106o](../tickets/TKT-106o-discovery-http-endpoints.md). Every P5 *feature* in the index ([TKT-206](../tickets/TKT-206-rate-limit-counter-dimensions.md), [TKT-206b](../tickets/TKT-206b-counter-dimension-port-build.md), [TKT-211](../tickets/TKT-211-gate-pristine-script.md), [TKT-219](../tickets/TKT-219-concurrent-atomic-commit-protocol.md), [TKT-219b](../tickets/TKT-219b-commit-time-enforcement-gate.md), [TKT-233](../tickets/TKT-233-migrate-cli-pgx-driver.md), [TKT-251](../tickets/TKT-251-pgtest-age-image.md), [TKT-266](../tickets/TKT-266-pgtest-vector-ext-init.md)) is infra, gate or venue work, never an application feature. | Keeping P5 (rejected: it files an application feature as venue enablement, which mis-states what the ticket delivers and orders it behind infra work it does not depend on); a silent retype (rejected: `docs/tickets/README.md:51` requires a dated decision-log row naming the old level, with the header line and the index cell following in the same commit). |
 | 2026-10-21 | **Supersedes** the 2026-10-21 row whose decision reads "The `query:` / passage prefixes fastembed's documentation recommends are **never** applied". That row's **reason was false**: `OnnxTextEmbedding` does not override `query_embed`/`passage_embed` and `TextEmbeddingBase.query_embed`/`passage_embed` simply delegate to `embed()`, so **fastembed adds no prefix** (verified against fastembed 0.9.0's source). The **operative rule is unchanged**: drive `embed()` with the caller's raw text and **never add a prefix yourself**. | The rule rests on vLLM parity, not on fastembed's behaviour: the vLLM path sends raw text (`embedding_service.py:550-556`) and the stored provider vectors live in that space, so any prefix the fastembed backend added itself would move the dev space away from the production space. fastembed's own documentation recommends a `"query:"` prefix for retrieval and its helpers exist, which is why the rule must be **written down** rather than assumed — the risk is this side of the repo adding one, not fastembed. The bge instruction prohibition is unchanged: vLLM does not add it either. | Editing the superseded row in place (rejected: the decision log is append-only — a superseded row is replaced by a new dated row, never rewritten); dropping the prefix rule because fastembed adds no prefix (rejected: `embed()` with the raw text is the only construction that cannot acquire a prefix silently); using `query_embed()`/`passage_embed()` (rejected: their prefixing behaviour is documentation-driven rather than contract-driven, so a future fastembed release could add one and the dev space would drift from the production space with no change on this side of the repo). |
+| 2026-10-21 | The **Go test and static gates are DISCLAIMED** for this Python-only slice: `go test ./...`, `go vet ./...` and the 60 % `internal/` coverage floor do not apply here — they are **disclaimed, not passed**. | This slice changes **zero** Go files: it adds a Python module under `apps/ai/src/`, widens the Python `EmbeddingConfig` env surface, and edits documentation. A Go gate run against an unchanged Go tree asserts nothing about this slice, so filing it as this ticket's pass evidence would be a vacuous green. The sibling precedent disclaims both halves for a Python-only slice in the same form — [TKT-106z](../tickets/TKT-106z-adr018b-p-side-embedding-service.md)'s F22 states that "the Go static gate (`go vet ./...`) and the 60 % `internal/` floor are DISCLAIMED by F22, NOT PASSED". The **coverage** half is disclaimed separately, in this log's "No coverage bar" row (2026-10-21); this row disclaims the **static and test** gates. | Running the Go gates and filing them as this ticket's pass evidence (rejected: they would be vacuous evidence for a slice that touches no Go file, and a vacuous green is worse than an honest disclaimer); adding Go-side code so the gates would have something to check (rejected: the Go side is explicitly out of scope — "Anything in `apps/core`, `apps/gateway` or `apps/web`"); folding the disclaimer into the existing coverage row (rejected: that row records the coverage half alone and is append-only, and the two halves are separate gates that the corpus precedent disclaims in a row of their own). |
+| 2026-10-21 | **Corrects the supporting evidence of the 2026-10-21 "IN-PROCESS, NOT A SERVER" row. That row's decision — fastembed has no serve mode, so the engine is hosted inside the Python process — STANDS and is not reopened; what is superseded is one clause of its reasoning: "no HTTP code in the package".** | Verified against the published fastembed **0.9.0** wheel: it contains **no** `entry_points.txt` and **no** HTTP **server** framework, so the decision's premise holds — but `fastembed/common/model_management.py` does `import requests` and `import httpx`, i.e. HTTP **client** code, used to download the model from the Hugging Face Hub. The earlier clause was over-stated; the corrected statement is the one that is true: **no HTTP server code and no console script** — the package is an in-process library. The Background now carries the corrected clause, and the HTTP client code is exactly the model download the Prerequisites describe. | Retiring the whole "IN-PROCESS, NOT A SERVER" row (rejected: the decision itself is verified true — fastembed ships no serve mode, and this ticket's whole shape depends on it); keeping the over-stated clause because it reads well (rejected: a reviewer who greps the wheel for `import requests` and finds it must not be able to call this ticket's evidence false); writing "no HTTP **client** code" instead (rejected: the opposite error — the wheel does import `requests` and `httpx`). |
+| 2026-10-21 | **Corrects two particulars of the 2026-10-21 "priority re-leveled from P5 to P3" row. The DECISION — P5 → P3 — STANDS and is not reopened**; what is superseded is (i) the band citation and (ii) the "every P5 feature in the index" enumeration. | (i) The band table's **P3** row is `docs/tickets/README.md:40`; `docs/tickets/README.md:42` is the **P5** row — so the earlier row cited the wrong line for its P3 half (its P5 half cited `:42` correctly, and that half stands). (ii) The earlier enumeration ("TKT-206, 206b, 211, 219, 219b, 233, 251, 266") was **not** the set of P5 *feature* rows: it omitted TKT-236 (a `feature`-typed P5 row — the standalone decision-log table structure gate) and it included three rows that are not `feature`-typed (TKT-211 is a `bugfix`; TKT-219 and TKT-233 are `patch` rows). The complete `feature`-typed P5 set is **TKT-206, TKT-206b, TKT-219b, TKT-236, TKT-251, TKT-266** — and the earlier characterisation of them as "never an application feature" is **false** of TKT-206 and TKT-206b, which are live-path product behaviour in `apps/core` (TKT-206's Goal charges every rate-limit dimension per caller and per (caller, provider target)). The decision's **primary** support is therefore the sibling-P3 argument, which is verified and unaffected: TKT-272, TKT-106l, TKT-106z, TKT-106n and TKT-106o are all P3 in the index, and each is an application-side slice in the same service and class as this one. | Keeping the false enumeration (rejected: it names rows that are not P5 features, omits one that is, and characterises two live-path product tickets as "never an application feature" — a reader checking the index would find it false); keeping only the citation error and dropping the enumeration (rejected: the accurate six-row set is short, verifiable and belongs in the record, and the decision does not rest on it — the sibling-P3 argument does); re-opening the P5 → P3 decision itself (rejected: the sibling-P3 argument stands on its own and the priority is unchanged). |
+| 2026-10-21 | **Corrects the commit count of the 2026-10-21 Refs-provenance row** (the row recording that the number `TKT-288` was previously used and freed). The **disambiguation rule is carried forward verbatim**: the `## Files touched (TKT-288)` manifest and the Audit SHA list cover **only** commits whose subject and paths belong to the fastembed slice; the three camera-preview commits — `db0a66a2` (cut), `f7672285` (promotion), `fd53a810` (pass-3 fix set) — are **excluded**. What is superseded is the count: there are now **seven** `Refs: TKT-288` commits, not five — the four fastembed commits `d4640e5e` (cut), `d35cc87e` (index row), `7a404352` (pass-1 fix set), `37758362` (Supervisor corrections), plus the three excluded camera-preview commits named above. | `git log --grep='Refs: TKT-288'` returns seven commits today. The earlier row's count of five was accurate when it was written and went stale as the fastembed slice landed its own doc commits — the freed number is reused inside the same corpus, so the footer grep is not a slice filter, and its result grows with every commit the slice lands. | Listing all seven `Refs: TKT-288` commits in the manifest (rejected: three of them are another slice's work and would be filed as this slice's — the disambiguation rule this row carries forward); narrowing the grep (rejected: the `Refs:` footer is the only machine-readable link between a commit and a ticket, and narrowing it per slice would need a convention the corpus does not have); reworded the earlier row's count in place (rejected: the decision log is append-only — a stale count is superseded by a new dated row, never reworded). |
 
 ## Acceptance criteria
 
 - [ ] **AC1** — `apps/ai/pyproject.toml` declares `fastembed>=0.9.0,<0.10.0` exactly once in the `[project.optional-dependencies].dev` block and exactly once in the `[tool.uv] dev-dependencies` block, and does **not** declare it in `[project] dependencies`. Pass bar: `cd apps/ai && grep -c 'fastembed>=0.9.0,<0.10.0' pyproject.toml` → exit 0, output `2`; `cd apps/ai && awk '/^\[project\]/,/^\[project.optional-dependencies\]/' pyproject.toml | grep -c 'fastembed'` → exit 1, output `0`.
 - [ ] **AC2** — `apps/ai/pyproject.toml` sets `requires-python = ">=3.12,<3.14"`. Pass bar: `cd apps/ai && grep -c 'requires-python = ">=3.12,<3.14"' pyproject.toml` → exit 0, output `1`.
 - [ ] **AC3** — `apps/ai/uv.lock` resolves `fastembed` to `0.9.0` and `onnxruntime` to `1.31.0`, and leaves `vllm`, `transformers`, `tokenizers`, `numpy` and `pydantic` at their pre-change versions (`0.10.0`, `5.19.0`, `0.23.3`, `2.2.6`, `2.10.6`). Pass bar: `cd apps/ai && python3 -c "import pathlib,re;s=pathlib.Path('uv.lock').read_text();want={'fastembed':'0.9.0','onnxruntime':'1.31.0','vllm':'0.10.0','transformers':'5.19.0','tokenizers':'0.23.3','numpy':'2.2.6','pydantic':'2.10.6'};got={n:(re.search(r'\[\[package\]\]\nname = \"%s\"\nversion = \"([^\"]+)\"'%re.escape(n),s).group(1) if re.search(r'\[\[package\]\]\nname = \"%s\"\nversion = \"([^\"]+)\"'%re.escape(n),s) else None) for n in want};print(got);raise SystemExit(0 if got==want else 1)"` → exit 0, and the printed dict equals the wanted dict.
-- [ ] **AC4** — the production install carries neither fastembed nor ONNX Runtime. Pass bar: `cd apps/ai && uv export --locked --no-dev --no-hashes | grep -ci 'fastembed\|onnxruntime'` → exit 1, output `0`. (`--locked` verifies that the lock matches `pyproject.toml`; the previous `--frozen --no-dev --no-hashes 2>/dev/null` form swallowed uv's stderr, so a failing `uv export` produced an empty pipeline whose `grep -c` printed `0` and exited 1 — green for the wrong reason. `uv export --locked --no-dev --no-hashes` exits 0 in `apps/ai` today.)
+- [ ] **AC4** — the production install carries neither fastembed nor ONNX Runtime. Pass bar: `cd apps/ai && out="$(uv export --locked --no-dev --no-hashes)" && ! printf '%s' "$out" | grep -qi 'fastembed\|onnxruntime'` → exit 0. (`--locked` verifies that the lock matches `pyproject.toml`. The bar **chains uv's own exit status**: the export must succeed **and** carry neither fastembed nor onnxruntime, so a **failed** export fails the bar instead of reading green. The earlier `uv export … | grep -ci 'fastembed\|onnxruntime'` form took `grep`'s exit status, not uv's — a failed export produced an empty pipeline whose `grep -c` printed `0` and exited 1, the **same reading** as a successful export, so the bar could not tell a failed export from a clean one. The command carries no absolute temporary path on purpose: `scripts/gate-path-leak.mjs` flags machine-local absolute paths.)
 - [ ] **AC5** — `EMBEDDING_BACKEND` defaults to `vllm`, accepts `fastembed`, and repairs an unrecognised value to `vllm`. Pass bar: `cd apps/ai && .venv/bin/python -m pytest "tests/test_embedding_fastembed.py::test_backend_defaults_to_vllm" "tests/test_embedding_fastembed.py::test_backend_selects_fastembed" "tests/test_embedding_fastembed.py::test_unknown_backend_falls_back_to_vllm" -q` → exit 0, `3 passed`.
 - [ ] **AC6** — the fastembed backend serves a 768-dimension vector through `/v1/embeddings` with the OpenAI-shaped envelope. Pass bar: `cd apps/ai && .venv/bin/python -m pytest "tests/test_embedding_fastembed.py::test_fastembed_returns_768_dim_vector" -q` → exit 0, `1 passed`.
 - [ ] **AC7** — the fastembed backend's `model_version` differs from the vLLM backend's and names the artifact it loaded. Pass bar: `cd apps/ai && .venv/bin/python -m pytest "tests/test_embedding_fastembed.py::test_fastembed_model_version_is_distinct_from_vllm" -q` → exit 0, `1 passed`.
@@ -492,23 +529,31 @@ crashes, and the failure is recorded as a **reason string, never a traceback**.
 - [ ] **AC13** — the vLLM path is unchanged: the whole `apps/ai` suite passes, and TKT-106l's two source-scan guards stay green. Pass bar: `cd apps/ai && .venv/bin/python -m pytest -q` → exit 0, reporting **at least 66 passed** — 56 at the cut commit `d4640e5e` plus the ten AC-named tests (AC5 names three distinct node IDs, AC6–AC12 name one each). The 56 is the suite's count at the cut commit, and it is also the count [TKT-106z](../tickets/TKT-106z-adr018b-p-side-embedding-service.md)'s gate row records (`56 passed`), so a reader can check it against either; and `rg -n 'from vllm|import vllm|AsyncLLMEngine|EngineArgs' apps/ai/src/ --glob '!**/src/gen/**'` → exit 1, zero hits; and `rg -n 'INSERT INTO|UPDATE .*SET|asyncpg|psycopg|sqlalchemy|create_async_engine|\.commit\(\)|StoreEmbeddings' apps/ai/src/ --glob '!**/src/gen/**'` → exit 1, zero hits. (The `--glob` pattern is `!**/src/gen/**`, not `!src/gen/**`: ripgrep matches a `--glob` against the path relative to the CWD, so `src/gen/**` never matches `apps/ai/src/gen/` and the exclusion was inert.)
 - [ ] **AC14** — the model pin still occurs exactly once across `apps/ai/src/`, and that occurrence is in `embedding_service.py`. Pass bar: `rg -l 'BAAI/bge-base-en-v1\.5' apps/ai/src/ --glob '!**/src/gen/**'` → exit 0, exactly one path, and that path is `apps/ai/src/embedding_service.py`.
 - [ ] **AC15** — the static gates are clean: `ruff` finds nothing and `mypy` (strict) reports no issues. Pass bar: `cd apps/ai && .venv/bin/python -m ruff check .` → exit 0, `All checks passed!`; `cd apps/ai && .venv/bin/python -m mypy src/` → exit 0, `Success: no issues found in 9 source files` (the file count is 8 today plus the one new module).
-- [ ] **AC16** — the license registry carries the five cleared rows the adoption needs, the adoption lands in the policy's changelog, and the `fastembed` row's scope is explicit. The five rows' **first cell** is exactly `fastembed`, `onnxruntime`, `tokenizers`, `huggingface-hub` and `numpy`; each row carries the version resolved in `apps/ai/uv.lock`, the upstream repo, and the registry's own vocabulary value `cleared` in the **Status** column, with the GREEN/YELLOW/ORANGE/RED **tier in the Notes column** — the registry table has no tier column (the tiers live in a separate table at `license-policy.md:19-24`), and "GREEN" must not appear in the Status column. The `fastembed` row covers the **Python package `fastembed` 0.9.0** from `https://github.com/qdrant/fastembed`; the **Rust crate `fastembed` `7`** already vendored at `apps/parser/Cargo.toml:126` is a **different artefact** at a different version and upstream, and its pre-existing registry gap is **NOT** closed by this ticket. A **dated `## Changelog` entry** in `license-policy.md` names the adoption. Pass bar: `for c in fastembed onnxruntime tokenizers huggingface-hub numpy; do grep -q "^| $c " docs/architecture/license-policy.md || exit 1; done` → exit 0; `for c in fastembed onnxruntime tokenizers huggingface-hub numpy; do grep "^| $c " docs/architecture/license-policy.md | awk -F'|' '{s=$5; gsub(/[ \t]/,"",s); if (s!="cleared") exit 1}' || exit 1; done` → exit 0; `for c in fastembed onnxruntime tokenizers huggingface-hub numpy; do grep "^| $c " docs/architecture/license-policy.md | awk -F'|' '{if ($8 !~ /GREEN/) exit 1}' || exit 1; done` → exit 0; `grep -E '^- [0-9]{4}-[0-9]{2}-[0-9]{2}:.*fastembed' docs/architecture/license-policy.md` → exit 0, at least one hit; `grep '^| fastembed ' docs/architecture/license-policy.md | grep -q '0\.9\.0'` → exit 0; `grep '^| fastembed ' docs/architecture/license-policy.md | grep -q 'https://github.com/qdrant/fastembed'` → exit 0.
+- [ ] **AC16** — the license registry carries the five cleared rows the adoption needs, the adoption lands in the policy's changelog, and the `fastembed` row's scope is explicit. The five rows' **first cell** is exactly `fastembed`, `onnxruntime`, `tokenizers`, `huggingface-hub` and `numpy`; each row carries the version resolved in `apps/ai/uv.lock`, the upstream repo, and the registry's own vocabulary value `cleared` in the **Status** column, with the GREEN/YELLOW/ORANGE/RED **tier in the Notes column** — the registry table has no tier column (the tiers live in a separate table at `license-policy.md:19-24`), and "GREEN" must not appear in the Status column. The `fastembed` row covers the **Python package `fastembed` 0.9.0** from `https://github.com/qdrant/fastembed`; the **Rust crate `fastembed` `7`** already vendored at `apps/parser/Cargo.toml:126` is a **different artefact** at a different version and upstream, and its pre-existing registry gap is **NOT** closed by this ticket. A **dated `## Changelog` entry** in `license-policy.md` names the adoption. Pass bar: `for c in fastembed onnxruntime tokenizers huggingface-hub numpy; do grep -q "^| $c " docs/architecture/license-policy.md || exit 1; done` → exit 0; `for c in fastembed onnxruntime tokenizers huggingface-hub numpy; do grep -q "^| $c " docs/architecture/license-policy.md || exit 1; grep "^| $c " docs/architecture/license-policy.md | awk -F'|' '{s=$5; gsub(/[ \t]/,"",s); if (s!="cleared") exit 1}' || exit 1; done` → exit 0; `for c in fastembed onnxruntime tokenizers huggingface-hub numpy; do grep -q "^| $c " docs/architecture/license-policy.md || exit 1; grep "^| $c " docs/architecture/license-policy.md | awk -F'|' '{if ($8 !~ /GREEN/) exit 1}' || exit 1; done` → exit 0; `grep -E '^- [0-9]{4}-[0-9]{2}-[0-9]{2}:.*fastembed' docs/architecture/license-policy.md` → exit 0, at least one hit; `grep '^| fastembed ' docs/architecture/license-policy.md | grep -q '0\.9\.0'` → exit 0; `grep '^| fastembed ' docs/architecture/license-policy.md | grep -q 'https://github.com/qdrant/fastembed'` → exit 0. (Each of the two `awk` iterations carries a `grep -q … || exit 1` guard **inside** the loop: `awk` over zero matching rows reads zero records and exits 0, so without the guard either loop, run on its own, would read green on a **missing** row. The conjunction with the first check was already sound; the guards make each iteration fail on its own as well.)
 - [ ] **AC17** — `apps/ai/env.example` and `apps/ai/scripts/dev.sh` document `EMBEDDING_BACKEND` and the four `EMBEDDING_FASTEMBED_*` knobs. Pass bar: `grep -c 'EMBEDDING_BACKEND' apps/ai/env.example` → exit 0, output ≥ 1; `grep -oE 'EMBEDDING_FASTEMBED_[A-Z_]+' apps/ai/env.example | sort -u | wc -l` → exit 0, output `4`; `grep -c 'EMBEDDING_BACKEND' apps/ai/scripts/dev.sh` → exit 0, output ≥ 1; `grep -c 'EMBEDDING_FASTEMBED' apps/ai/scripts/dev.sh` → exit 0, output ≥ 4.
 
 ## Verification
 
 To be pasted by the implementing and testing lanes at close.
 
-## Files touched (TKT-288)
-
-To be completed by the implementer as the slice lands; each entry names the file, the change, and
-the commit SHA that introduced it.
-
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | — | — | — | — |
+
+## Files touched (TKT-288)
+
+The doc commits that cut, reviewed and corrected this ticket are recorded below; the
+application slice is next, and the implementing lane appends its own rows — each naming the
+file, the change and the commit SHA that introduced it — as its commits land.
+
+| File | Change | Commit |
+| --- | --- | --- |
+| `docs/tickets/TKT-288-fastembed-dev-embedding-backend.md` | the ticket — cut with the full implementation details, decision log and 17 mechanically-executable acceptance criteria | `d4640e5e` |
+| `docs/tickets/README.md` | the index row for TKT-288 | `d35cc87e` |
+| `docs/tickets/TKT-288-fastembed-dev-embedding-backend.md` | the pass-1 pre-flight fix set (28 settled rulings) and the five new decision-log rows | `7a404352` |
+| `docs/tickets/TKT-288-fastembed-dev-embedding-backend.md` + `docs/tickets/README.md` | the Supervisor's three pass-1 corrections (the staleness citation, §4's code block, the index tag mirror) | `37758362` |
 
 ## Risks / open questions
 
