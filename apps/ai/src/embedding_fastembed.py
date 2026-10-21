@@ -32,6 +32,13 @@ The reason vocabulary is closed and shared with `embedding_service.py`:
 A construction failure never propagates to the caller: an operator sees a
 reason string, never a traceback.
 
+The device is fastembed's own. `EMBEDDING_FASTEMBED_CUDA` (default `auto`)
+selects `Device.AUTO` — CUDA when the installed ONNX Runtime offers the CUDA
+execution provider and a device is usable, the CPU otherwise — `Device.CUDA`
+(CUDA required) or `Device.CPU` (never CUDA). The mapping lives HERE, not in
+`embedding_service.py`, because `fastembed.common.types` is importable only
+where fastembed is installed.
+
 The `model_version` stamp is this backend's OWN. fastembed's entry for the
 pinned model resolves to a different Hugging Face repo
 (`FASTEMBED_ARTIFACT_REPO`) holding an fp16 ONNX export of the same model, so
@@ -71,6 +78,30 @@ logger = logging.getLogger(__name__)
 #: an fp16 ONNX export of the same model — so this backend's vectors live in
 #: their own space and carry their own stamp.
 FASTEMBED_ARTIFACT_REPO: Final[str] = "Qdrant/bge-base-en-v1.5-onnx-Q"
+
+
+def _cuda_device(value: str) -> Any:
+    """Map the config's CUDA selection onto fastembed's own `Device` enum.
+
+    `auto` → `Device.AUTO`, `true` → `Device.CUDA`, `false` → `Device.CPU`.
+
+    The enum is imported HERE, inside the function, and never at module scope:
+    `fastembed` is importable only where it is installed (the dev extra), and
+    this module must stay importable without it — the production image carries
+    neither fastembed nor ONNX Runtime.
+
+    fastembed's `Device.AUTO` already means "use CUDA when the runtime offers
+    it": fastembed asks ONNX Runtime for its available providers and requests
+    the CUDA execution provider when it is compiled in, and ONNX Runtime falls
+    back to the CPU on its own when no usable device answers.
+    """
+    from fastembed.common.types import Device
+
+    return {
+        "auto": Device.AUTO,
+        "true": Device.CUDA,
+        "false": Device.CPU,
+    }.get(value, Device.AUTO)
 
 
 class FastEmbedService(EmbeddingBackend):
@@ -167,12 +198,19 @@ class FastEmbedService(EmbeddingBackend):
         self._reason = _REASON_READY
 
     def _build_engine(self, text_embedding: Any) -> Any:
-        """Construct the fastembed engine (blocking: it downloads the artifact)."""
+        """Construct the fastembed engine (blocking: it downloads the artifact).
+
+        `cuda` is fastembed's OWN parameter — the mapped `Device` enum, not a
+        hand-rolled provider list — so the library keeps ownership of the
+        detection and the fallback. `providers` is never passed: the two are
+        mutually exclusive in fastembed, and passing both would warn.
+        """
         return text_embedding(
             model_name=EMBEDDING_MODEL_ID,
             threads=self._config.fastembed_threads,
             cache_dir=self._config.fastembed_cache_dir,
             local_files_only=self._config.fastembed_local_files_only,
+            cuda=_cuda_device(self._config.fastembed_cuda),
         )
 
     async def stop(self) -> None:

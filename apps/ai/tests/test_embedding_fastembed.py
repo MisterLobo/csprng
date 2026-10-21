@@ -30,7 +30,6 @@ import asyncio
 import contextlib
 import sys
 import threading
-import types
 from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
@@ -432,13 +431,16 @@ class TestFastEmbedService:
     ) -> None:
         """`start()` returns `loading` and builds the engine off the loop.
 
-        The `fastembed` package itself is replaced by a stand-in, so the lazy
-        import is exercised without a download: nothing is fetched, no socket
-        is opened and no process starts.
+        The `fastembed.TextEmbedding` CLASS is replaced by a stand-in, so the
+        lazy import is exercised without a download: nothing is fetched, no
+        socket is opened and no process starts. Only the class is replaced, not
+        the package: the backend also imports `fastembed.common.types` (the
+        CUDA `Device` enum) while it builds the engine, and faking the whole
+        package would hide that submodule.
         """
-        fake_module = types.ModuleType("fastembed")
-        fake_module.TextEmbedding = _fake_text_embedding  # type: ignore[attr-defined]
-        monkeypatch.setitem(sys.modules, "fastembed", fake_module)
+        import fastembed
+
+        monkeypatch.setattr(fastembed, "TextEmbedding", _fake_text_embedding)
 
         service = FastEmbedService(config=fastembed_stubs.stub_config())
         state = await service.start()

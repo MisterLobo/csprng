@@ -32,10 +32,12 @@ env-overridable under the `EMBEDDING_` prefix. The `VLLM_` prefix is deliberatel
 avoided — that is the serve process's own env namespace, and sharing it would
 let one process silently read the other's settings.
 
-CPU posture (settled ruling, decision log 2026-10-10): no GPU exists anywhere in
-this tree, the pinned model is ~1.2 GB of weights, and embedding runs at provider
-registration/update time — never on the query path, which reads stored vectors
-(ADR-019 D3).
+GPU posture: the PRODUCTION path keeps its CPU posture (settled ruling, decision
+log 2026-10-10) — the pinned model is ~1.2 GB of weights, and embedding runs at
+provider registration/update time, never on the query path, which reads stored
+vectors (ADR-019 D3). The DEV-ONLY fastembed backend is the one exception: it
+runs ONNX Runtime in-process, and `EMBEDDING_FASTEMBED_CUDA` (default `auto`)
+selects a CUDA device when the runtime offers one and a device is usable.
 
 No database is touched anywhere in this module (AC10): the parent TKT-106 owns the
 storage-ingest writer, and this lane's contract ends at `(vector, model_version)`.
@@ -95,6 +97,18 @@ EmbeddingBackendName = Literal["vllm", "fastembed"]
 _EMBEDDING_BACKENDS: Final[dict[str, EmbeddingBackendName]] = {
     "vllm": "vllm",
     "fastembed": "fastembed",
+}
+
+#: The CUDA selections `EMBEDDING_FASTEMBED_CUDA` accepts (TKT-288). `auto` is
+#: fastembed's own default — CUDA when the installed ONNX Runtime offers the
+#: CUDA execution provider and a device is usable, the CPU otherwise; `true`
+#: requires CUDA; `false` never uses it.
+EmbeddingCudaName = Literal["auto", "true", "false"]
+
+_EMBEDDING_CUDA_SELECTIONS: Final[dict[str, EmbeddingCudaName]] = {
+    "auto": "auto",
+    "true": "true",
+    "false": "false",
 }
 
 #: The boolean vocabularies `_bool_env` accepts, matched case-insensitively
@@ -238,6 +252,34 @@ def _backend_env(
     return selected
 
 
+def _cuda_env(
+    env: Mapping[str, str], key: str, fallback: EmbeddingCudaName
+) -> EmbeddingCudaName:
+    """Read the CUDA selection; an unrecognised value is repaired to `fallback`.
+
+    The value is trimmed and matched case-insensitively, exactly like the other
+    knobs here. The mapping onto fastembed's own `Device` enum lives in
+    `embedding_fastembed.py` — this module stays importable without fastembed
+    installed, so it holds the STRING and nothing more.
+    """
+    raw = env.get(key)
+    if raw is None:
+        return fallback
+    value = raw.strip().lower()
+    if not value:
+        return fallback
+    selected = _EMBEDDING_CUDA_SELECTIONS.get(value)
+    if selected is None:
+        logger.warning(
+            "embedding config: %s=%r is not a known CUDA selection; using %r",
+            key,
+            raw,
+            fallback,
+        )
+        return fallback
+    return selected
+
+
 @dataclass(frozen=True)
 class EmbeddingConfig:
     """The one env-overridable config surface for the embedding path (AC9).
@@ -272,6 +314,12 @@ class EmbeddingConfig:
     fastembed_batch_size: int = 256
     fastembed_cache_dir: str | None = None
     fastembed_local_files_only: bool = False
+    # The CUDA selection (TKT-288). `auto` — the default — uses CUDA when the
+    # installed ONNX Runtime offers the CUDA execution provider and a device is
+    # usable; `true` requires it; `false` never uses it. This field holds the
+    # STRING: the mapping onto fastembed's own `Device` enum lives in
+    # `embedding_fastembed.py`, the only module that may import fastembed.
+    fastembed_cuda: EmbeddingCudaName = "auto"
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "EmbeddingConfig":
@@ -326,6 +374,7 @@ class EmbeddingConfig:
             fastembed_local_files_only=_bool_env(
                 env, "EMBEDDING_FASTEMBED_LOCAL_FILES_ONLY", False
             ),
+            fastembed_cuda=_cuda_env(env, "EMBEDDING_FASTEMBED_CUDA", "auto"),
         )
 
     @property
