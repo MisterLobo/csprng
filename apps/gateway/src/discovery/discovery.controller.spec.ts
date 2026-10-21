@@ -13,9 +13,10 @@ import {
   type SearchBackend,
   type SearchCallContext,
 } from './backends';
-import type {
-  SearchRequest,
-  SearchResponse,
+import {
+  AvailabilityState,
+  type SearchRequest,
+  type SearchResponse,
 } from '../proto/csprng/search/v1/search';
 import { readCallerTenantId } from './backends';
 import { readCallerSubject } from '../tenant-journey/jwt-hook';
@@ -84,6 +85,14 @@ function makeStubBackend(
             finalScore: 0.91,
             semanticScore: 0.85,
             rank: 1,
+            slots: [
+              {
+                startUtc: '2026-10-21T09:00:00Z',
+                endUtc: '2026-10-21T10:00:00Z',
+              },
+            ],
+            availabilityState: AvailabilityState.AVAILABILITY_STATE_AVAILABLE,
+            slotCount: 1,
           },
           {
             providerId: 'prov-2',
@@ -91,6 +100,9 @@ function makeStubBackend(
             finalScore: 0.73,
             semanticScore: 0.68,
             rank: 2,
+            slots: [],
+            availabilityState: AvailabilityState.AVAILABILITY_STATE_UNAVAILABLE,
+            slotCount: 0,
           },
         ],
         candidateCountIn: 2,
@@ -189,10 +201,30 @@ describe('Discovery thin-proxy gateway slice', () => {
         BEARER,
       );
       expect(code).toBe(200);
-      // The C2 card shape the web slice renders (TKT-106m).
+      // The C2 card shape the web slice renders (TKT-106m), with the
+      // bookable availability the row carries (TKT-290b).
       expect(body['providers']).toEqual([
-        { name: 'Math Tutors Inc', provider_id: 'prov-1', score: 0.91 },
-        { name: 'Language Hub', provider_id: 'prov-2', score: 0.73 },
+        {
+          name: 'Math Tutors Inc',
+          provider_id: 'prov-1',
+          score: 0.91,
+          availability: {
+            state: 'available',
+            slot_count: 1,
+            slots: [
+              {
+                start_utc: '2026-10-21T09:00:00Z',
+                end_utc: '2026-10-21T10:00:00Z',
+              },
+            ],
+          },
+        },
+        {
+          name: 'Language Hub',
+          provider_id: 'prov-2',
+          score: 0.73,
+          availability: { state: 'unavailable', slot_count: 0, slots: [] },
+        },
       ]);
       expect(calls.search.length).toBe(before + 1);
       const forwarded = calls.search[calls.search.length - 1]?.request;
@@ -527,8 +559,83 @@ describe('Discovery thin-proxy gateway slice', () => {
           finalScore: 0.5,
           semanticScore: 0.4,
           rank: 1,
+          slots: [
+            {
+              startUtc: '2026-10-21T09:00:00Z',
+              endUtc: '2026-10-21T10:00:00Z',
+            },
+            {
+              startUtc: '2026-10-22T11:00:00Z',
+              endUtc: '2026-10-22T12:00:00Z',
+            },
+          ],
+          availabilityState: AvailabilityState.AVAILABILITY_STATE_AVAILABLE,
+          slotCount: 2,
         }),
-      ).toEqual({ name: 'A', provider_id: 'p-1', score: 0.5 });
+      ).toEqual({
+        name: 'A',
+        provider_id: 'p-1',
+        score: 0.5,
+        availability: {
+          state: 'available',
+          slot_count: 2,
+          slots: [
+            {
+              start_utc: '2026-10-21T09:00:00Z',
+              end_utc: '2026-10-21T10:00:00Z',
+            },
+            {
+              start_utc: '2026-10-22T11:00:00Z',
+              end_utc: '2026-10-22T12:00:00Z',
+            },
+          ],
+        },
+      });
+    });
+
+    it('toProviderCard maps an UNAVAILABLE row to the unavailable state', () => {
+      const card = toProviderCard({
+        providerId: 'p-2',
+        displayName: 'B',
+        finalScore: 0.4,
+        semanticScore: 0.3,
+        rank: 1,
+        slots: [],
+        availabilityState: AvailabilityState.AVAILABILITY_STATE_UNAVAILABLE,
+        slotCount: 0,
+      });
+      expect(card.availability.state).toBe('unavailable');
+      expect(card.availability.slot_count).toBe(0);
+      expect(card.availability.slots).toEqual([]);
+    });
+
+    it('toProviderCard is FAIL-SAFE on an unset or unknown state', () => {
+      // An UNSPECIFIED state — a core that omits the field — must never
+      // read as 'available'. It is 'unknown'.
+      const unspecified = toProviderCard({
+        providerId: 'p-3',
+        displayName: 'C',
+        finalScore: 0.3,
+        semanticScore: 0.2,
+        rank: 1,
+        slots: [],
+        availabilityState: AvailabilityState.AVAILABILITY_STATE_UNSPECIFIED,
+        slotCount: 0,
+      });
+      expect(unspecified.availability.state).toBe('unknown');
+
+      // A state this gateway has never seen also falls back to 'unknown'.
+      const unknown = toProviderCard({
+        providerId: 'p-4',
+        displayName: 'D',
+        finalScore: 0.2,
+        semanticScore: 0.1,
+        rank: 1,
+        slots: [],
+        availabilityState: AvailabilityState.AVAILABILITY_STATE_UNKNOWN,
+        slotCount: 0,
+      });
+      expect(unknown.availability.state).toBe('unknown');
     });
 
     it('readCallerTenantId transcribes tenant_id and fails closed otherwise', () => {
@@ -606,6 +713,9 @@ describe('Discovery thin-proxy gateway slice', () => {
               finalScore: 0.4,
               semanticScore: 0.35,
               rank: 1,
+              slots: [],
+              availabilityState: AvailabilityState.AVAILABILITY_STATE_UNKNOWN,
+              slotCount: 0,
             },
           ],
           candidateCountIn: 1,

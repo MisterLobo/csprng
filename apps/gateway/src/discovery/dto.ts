@@ -21,11 +21,12 @@
  * constraints that fix its shape.
  */
 
-import type {
-  RankedCandidate,
-  SearchRequest,
-  StructuredEnvelope,
-  TimeWindow,
+import {
+  AvailabilityState,
+  type RankedCandidate,
+  type SearchRequest,
+  type StructuredEnvelope,
+  type TimeWindow,
 } from '../proto/csprng/search/v1/search';
 
 /** Top-N forwarded to P when the caller does not choose one (proto default). */
@@ -74,6 +75,36 @@ export interface RankedPayload {
   modelVersion: string;
 }
 
+/**
+ * One bookable slot on a provider card. Instants only — never a hold
+ * id, a block name, a reason, or a booking status.
+ */
+export interface ProviderSlot {
+  readonly start_utc: string;
+  readonly end_utc: string;
+}
+
+/**
+ * The card's bookable-availability state.
+ */
+export type ProviderAvailabilityState = 'available' | 'unavailable' | 'unknown';
+
+/**
+ * Bookable availability for one provider, inside the search window.
+ */
+export interface ProviderAvailability {
+  /**
+   * 'available' = at least one bookable slot; 'unavailable' = read and
+   * none; 'unknown' = could not be read. 'unavailable' and 'unknown'
+   * are different facts and must never share a rendering.
+   */
+  readonly state: ProviderAvailabilityState;
+  /** Total bookable slots in the window, before the wire cap. */
+  readonly slot_count: number;
+  /** The bookable slots, earliest first, at most 5. */
+  readonly slots: readonly ProviderSlot[];
+}
+
 /** One C2 provider card, as the web slice renders it (TKT-106m). */
 export interface ProviderCard {
   /** Provider display name (G `RankedCandidate.displayName`). */
@@ -82,6 +113,8 @@ export interface ProviderCard {
   provider_id: string;
   /** Final composed score from G (rubric-weighted). */
   score: number;
+  /** Bookable availability inside the search window (TKT-290b). */
+  readonly availability: ProviderAvailability;
 }
 
 /** `POST /v1/discovery/ranked` → 200. */
@@ -273,11 +306,66 @@ export function toSearchRequest(payload: RankedPayload): SearchRequest {
  * rubric-weighted score) rather than the bare `Candidate.score` from the
  * Stage-4 Retrieve RPC. The web slice renders `score` as the match
  * indicator, so we surface `finalScore` there.
+ *
+ * The mapper stays a 1:1 pure per-row mapper with an unchanged
+ * signature, so `out.ranked.map(toProviderCard)` is unchanged.
  */
 export function toProviderCard(candidate: RankedCandidate): ProviderCard {
   return {
     name: candidate.displayName,
     provider_id: candidate.providerId,
     score: candidate.finalScore,
+    availability: toProviderAvailability(candidate),
   };
+}
+
+/**
+ * Map the row's bookable-availability state and slots to the card's
+ * availability object.
+ *
+ * The state mapping is FAIL-SAFE: `AVAILABILITY_STATE_AVAILABLE` becomes
+ * `'available'`, `AVAILABILITY_STATE_UNAVAILABLE` becomes
+ * `'unavailable'`, and EVERYTHING ELSE — including
+ * `AVAILABILITY_STATE_UNSPECIFIED`, a state this gateway has never seen —
+ * becomes `'unknown'`. A core that omits the field can therefore never
+ * produce a false `'available'`.
+ *
+ * The slots are carried verbatim: core already dropped the non-bookable
+ * ones, and each slot carries its two instants and nothing else. The
+ * card never claims "these are all the slots" — `slot_count` is the
+ * total before the wire cap.
+ */
+export function toProviderAvailability(
+  candidate: RankedCandidate,
+): ProviderAvailability {
+  const state = toProviderAvailabilityState(candidate.availabilityState);
+  const slots = (candidate.slots ?? []).map((slot) => ({
+    start_utc: slot.startUtc,
+    end_utc: slot.endUtc,
+  }));
+  return {
+    state,
+    slot_count: candidate.slotCount ?? slots.length,
+    slots,
+  };
+}
+
+/**
+ * Map the proto's availability state to the card's state vocabulary.
+ *
+ * Fail-safe by construction: only the two explicit states map to
+ * themselves, and every other value — including the unset
+ * `AVAILABILITY_STATE_UNSPECIFIED` — is `'unknown'`.
+ */
+export function toProviderAvailabilityState(
+  state: AvailabilityState | undefined,
+): ProviderAvailabilityState {
+  switch (state) {
+    case AvailabilityState.AVAILABILITY_STATE_AVAILABLE:
+      return 'available';
+    case AvailabilityState.AVAILABILITY_STATE_UNAVAILABLE:
+      return 'unavailable';
+    default:
+      return 'unknown';
+  }
 }
