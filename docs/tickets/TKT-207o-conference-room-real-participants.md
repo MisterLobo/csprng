@@ -5,7 +5,7 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** frontend
-- **Status:** draft (pre-flight review pending — the shared pass-2 fix set landed 2026-10-21 for the twin defects this ticket shares with [TKT-207n](TKT-207n-live-room-real-participants.md), and the shared pass-3 fix set landed the same day for the pass-3 HOLD's two lifecycle blockers; THIS ticket's OWN first pre-flight pass (pass 4 of the 207 family) returned HOLD on three blockers — B1 the machine-dependent Join click, B2 the live-title wording, B3 the unnamed fabrications — plus the technical lane's advisories, and its fix set, this commit, addresses them; this ticket is NOT promoted and still needs its own pre-flight pass)
+- **Status:** open (promoted 2026-10-21 after this ticket's OWN first pre-flight pass — both lanes reviewed: the technical lane's 3 blockers and the lifecycle lane's 2 were landed in the pass-1/4 fix sets `cf25172d`/`4308fa9e`/`b5b033ba`/`4f916f70`; impl-detail grade B+; **DISPATCH PRECONDITION: this slice must NOT be dispatched until TKT-207n's implementation lands** — it consumes the shared `ParticipantGrid` contract, and its AC8(b)/(e) bars stay RED until then)
 - **Responsible agent:** frontend-dev (web RTC surfaces; parent TKT-207)
 - **Agents (lifecycle):** supervisor (author/cutter, 2026-10-21); frontend-dev (implementer, pending); frontend-testing (testing, pending); frontend-qa (QA, pending); devops-qa (doc-integrity, pending); frontend-lead (closer, pending)
 - **Created:** 2026-10-21
