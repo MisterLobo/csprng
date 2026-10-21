@@ -3,7 +3,7 @@ name = "csprng-ai"
 version = "0.1.0"
 description = "CSPRNG AI Authority Runtime - FastAPI + gRPC"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.12,<3.14"
 dependencies = [
     "fastapi>=0.115.0,<0.116.0",
     "uvicorn[standard]>=0.32.0,<0.33.0",
@@ -30,6 +30,10 @@ dev = [
     "httpx>=0.28.0,<0.29.0",
     "ruff>=0.8.0,<0.9.0",
     "mypy>=1.13.0,<1.14.0",
+    # TKT-288: the dev-only in-process embedding backend. Dev-only on purpose —
+    # the production image (`uv sync --frozen --no-dev`) must not carry ONNX
+    # Runtime.
+    "fastembed>=0.9.0,<0.10.0",
 ]
 
 [project.scripts]
@@ -42,6 +46,9 @@ dev-dependencies = [
     "httpx>=0.28.0,<0.29.0",
     "ruff>=0.8.0,<0.9.0",
     "mypy>=1.13.0,<1.14.0",
+    # TKT-288: the dev-only in-process embedding backend (dev-only on purpose —
+    # the production image must not carry ONNX Runtime).
+    "fastembed>=0.9.0,<0.10.0",
 ]
 
 [tool.ruff]
