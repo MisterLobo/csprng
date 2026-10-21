@@ -31,6 +31,9 @@ Env (localhost defaults, override by exporting before running):
   EMBEDDING_FASTEMBED_BATCH_SIZE=256
   EMBEDDING_FASTEMBED_CACHE_DIR=
   EMBEDDING_FASTEMBED_LOCAL_FILES_ONLY=0
+  # EMBEDDING_FASTEMBED_CUDA is auto|true|false; auto (the default) uses CUDA
+  # when the runtime offers it and a device is usable, else the CPU.
+  EMBEDDING_FASTEMBED_CUDA=auto
   DATABASE_URL=postgres://csprng:csprng@localhost:5432/csprng
   NATS_URL=nats://localhost:4222
   OPENBAO_ADDR=http://localhost:8200
