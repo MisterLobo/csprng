@@ -323,7 +323,7 @@ func TestSearchDegradesWhenAvailabilityDegraded(t *testing.T) {
 
 	// The real availability stage, degraded: a store with no database
 	// fails closed on use and the engine reports the degradation.
-	engine := schedule.NewEngine(availability.NewBunStore(nil))
+	engine := schedule.NewEngine(availability.NewBunStore(nil, nil))
 	filtered, err := engine.Filter(context.Background(), candidates,
 		time.Date(2026, 10, 5, 10, 0, 0, 0, time.UTC),
 		time.Date(2026, 10, 5, 11, 0, 0, 0, time.UTC))

@@ -279,7 +279,7 @@ func newOrchestrator(r Retriever, a AvailabilityFilter, q enrich.Querier) *Orche
 		Retriever:      r,
 		Availability:   a,
 		TenantDBOpener: fixtureOpener(nil),
-		EnrichOptions:  enrich.Options{Querier: q},
+		EnrichOptions:  enrich.Options{Querier: q, Resolver: fixtureScopeResolver},
 	}
 }
 

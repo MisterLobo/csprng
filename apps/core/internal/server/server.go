@@ -278,6 +278,17 @@ type Deps struct {
 	AvailabilityStore            availability.Store
 	AvailabilityIdentityResolver availability.IdentityResolver
 
+	// AvailabilityScopeResolver is the tenant-scope seam the
+	// availability store reads (TKT-291): it resolves the authenticated
+	// tenant id into the tenant ROW's own schema name.
+	//
+	// Nil selects the production default — the same closure the gRPC
+	// server's scope seam uses, over the same tenant directory — so the
+	// long-lived HTTP-surface store and the composed search path resolve
+	// the tenant row through ONE source. A resolver that fails, or a row
+	// with no schema name, fails the read closed (ErrStoreUnavailable).
+	AvailabilityScopeResolver availability.ScopeResolver
+
 	// AvailabilityAudit is an optional downstream sink for the service's
 	// async sampled query audit queue. When nil, buildAvailabilityService
 	// prefers the durable PlatformAudit logger and falls back to the
@@ -525,6 +536,47 @@ func newAuthGRPCServer(cfg *config.Config, authSvc *AuthService, tenantDir authz
 		TenantDBOpener: func(schema string) (*bun.DB, error) {
 			return models.NewSchemaScopedDB(dsn, schema)
 		},
+	}
+}
+
+// tenantDBOpener builds the composed search path's tenant-scoped handle
+// seam (TKT-291).
+//
+// The resolution is CONSUMED, not discarded: the handle is opened with
+// the tenant ROW's own schema_name, verbatim. The previous implementation
+// resolved the row and threw the resolution away, then opened the handle
+// with the literal tenant_<slug> — a placeholder that names no real
+// schema, so provider_embeddings and the other tenant tables were
+// invisible.
+//
+// The tenant id stays the IDENTITY key: it is what the directory is
+// asked about, never what a resource is named after.
+//
+// A directory without the id-keyed capability (TenantIDDirectory is
+// optional, TKT-191) fails closed with ErrEnrollmentUnavailable, so the
+// caller degrades gracefully rather than silently querying the wrong
+// schema.
+func tenantDBOpener(ctx context.Context, databaseURL string, tenantDir authz.TenantDirectory) func(tenantID string) (*bun.DB, error) {
+	return func(tenantID string) (*bun.DB, error) {
+		// Resolve tenant ID → slug + schema (tenant_<slug>) via the
+		// tenant directory.
+		if td, ok := tenantDir.(authz.TenantIDDirectory); ok {
+			scope, err := td.ResolveTenantByID(ctx, uuid.MustParse(tenantID))
+			if err != nil {
+				return nil, fmt.Errorf("resolve tenant by ID: %w", err)
+			}
+			// Use the tenant's own schema_name (tenant_<slug>), not
+			// an ID-derived schema. This ensures search_path resolves
+			// provider_embeddings, users, etc. in the correct schema.
+			scoped, _ := models.NewSchemaScopedDB(databaseURL, scope.SchemaName)
+			return scoped, nil
+		}
+		// Fallback: the tenant directory does not support ID resolution
+		// (TenantIDDirectory is optional, TKT-191). Return an error so the
+		// caller can handle it — e.g. return UNAVAILABLE so the search
+		// endpoint degrades gracefully rather than silently querying the
+		// wrong schema.
+		return nil, authz.ErrEnrollmentUnavailable
 	}
 }
 
@@ -777,6 +829,42 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	adminChain := JWT(jwtConfig)
 	app.Get("/readyz/admin", adminChain, handleAdminProbe)
 
+	// The tenant directory — the tenant ROW's own id, slug and schema
+	// name. It is hoisted here (it used to be built further down, next to
+	// the gRPC server) because it is the ONE resolution source every
+	// tenant-scoped consumer reads (TKT-291).
+	var tenantDir authz.TenantDirectory
+	if bunDBHandle != nil {
+		tenantDir = authz.NewBunTenantDirectory(bunDBHandle)
+	}
+
+	// The tenant-scope resolver seam (TKT-291). ONE closure over the
+	// tenant directory, consumed by every tenant-scoped consumer: the
+	// availability stores, the enrichment path, and the tenant-scoped DB
+	// opener. The values it returns are the tenant ROW's own schema name
+	// and slug — never a name derived from the authenticated id, which is
+	// the defect this seam exists to close.
+	scopeResolver := func(ctx context.Context, tenantID string) (authz.TenantResolution, error) {
+		td, ok := tenantDir.(authz.TenantIDDirectory)
+		if !ok {
+			// The directory does not support ID resolution
+			// (TenantIDDirectory is optional, TKT-191). An
+			// unresolvable scope is a denial, never an allow.
+			return authz.TenantResolution{}, authz.ErrEnrollmentUnavailable
+		}
+		id, err := uuid.Parse(tenantID)
+		if err != nil {
+			return authz.TenantResolution{}, fmt.Errorf("resolve tenant by ID: %w", err)
+		}
+		return td.ResolveTenantByID(ctx, id)
+	}
+	// The availability HTTP surface holds the seam itself: its
+	// long-lived store resolves per operation through the SAME
+	// directory, under the same fail-closed default.
+	if deps.AvailabilityScopeResolver == nil {
+		deps.AvailabilityScopeResolver = scopeResolver
+	}
+
 	// TKT-153: register the availability query/direct-row surfaces on
 	// the same validated JWT boundary. The service builder is
 	// deliberately non-dialing; an absent Cache becomes an explicit
@@ -836,10 +924,6 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// (Core bearer → authz + db tenant context, enforced method set
 	// only).
 	grpcAddr := fmt.Sprintf(":%s", cfg.GRPCPort)
-	var tenantDir authz.TenantDirectory
-	if bunDBHandle != nil {
-		tenantDir = authz.NewBunTenantDirectory(bunDBHandle)
-	}
 	grpcServer := grpc.NewServer(
 		grpc.StatsHandler(otelgrpc.NewServerHandler(
 			otelgrpc.WithTracerProvider(otel.GetTracerProvider()),
@@ -994,44 +1078,12 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 		// closure below uses, so the gate and the tenant-scoped read
 		// resolve through ONE directory — a second directory would be a
 		// second source of truth about the tenant.
-		ScopeResolver: func(ctx context.Context, tenantID string) (authz.TenantResolution, error) {
-			td, ok := tenantDir.(authz.TenantIDDirectory)
-			if !ok {
-				// The directory does not support ID resolution
-				// (TenantIDDirectory is optional, TKT-191). An
-				// unresolvable scope is a denial, never an allow.
-				return authz.TenantResolution{}, authz.ErrEnrollmentUnavailable
-			}
-			id, err := uuid.Parse(tenantID)
-			if err != nil {
-				return authz.TenantResolution{}, fmt.Errorf("resolve tenant by ID: %w", err)
-			}
-			return td.ResolveTenantByID(ctx, id)
-		},
-		TenantDBOpener: func(tenantID string) (*bun.DB, error) {
-			// Resolve tenant ID → slug + schema (tenant_<slug>) via the
-			// tenant directory. The previous implementation passed the raw
-			// tenant ID to NewTenantDB, which produced tenant_<id> — but
-			// tenant schemas are named tenant_<slug> (per provisioning),
-			// so provider_embeddings and other tables were invisible.
-			if td, ok := tenantDir.(authz.TenantIDDirectory); ok {
-				_, err := td.ResolveTenantByID(ctx, uuid.MustParse(tenantID))
-				if err != nil {
-					return nil, fmt.Errorf("resolve tenant by ID: %w", err)
-				}
-				// Use the tenant's own schema_name (tenant_<slug>), not
-				// an ID-derived schema. This ensures search_path resolves
-				// provider_embeddings, users, etc. in the correct schema.
-				scoped, _ := models.NewSchemaScopedDB(cfg.DatabaseURL, "tenant_<slug>")
-				return scoped, nil
-			}
-			// Fallback: the tenant directory does not support ID resolution
-			// (TenantIDDirectory is optional, TKT-191). Return an error so the
-			// caller can handle it — e.g. return UNAVAILABLE so the search
-			// endpoint degrades gracefully rather than silently querying the
-			// wrong schema.
-			return nil, authz.ErrEnrollmentUnavailable
-		},
+		//
+		// TKT-291: it is also the seam every tenant-scoped CONSUMER
+		// reads (the availability store, the enrichment path), so the
+		// tenant's slug reaches the resources named by it.
+		ScopeResolver: scopeResolver,
+		TenantDBOpener: tenantDBOpener(ctx, cfg.DatabaseURL, tenantDir),
 	})
 
 	go func() {

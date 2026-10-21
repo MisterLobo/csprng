@@ -58,11 +58,18 @@ const (
 )
 
 // GraphName returns the AGE graph name for a tenant.
-// The graph name is graph_tenant_{tenant_id} — prefixed to avoid conflict
-// with the tenant domain schema (tenant_{tenant_id}), which holds the
-// relational tables. AGE creates a separate schema for the graph.
-func GraphName(tenantID string) string {
-	return "graph_tenant_" + tenantID
+// The graph name is graph_tenant_{tenant_slug} — prefixed to avoid
+// conflict with the tenant domain schema (tenant_{tenant_slug}), which
+// holds the relational tables. AGE creates a separate schema for the
+// graph.
+//
+// The argument is the tenant ROW's SLUG (TKT-291), never the tenant's
+// UUID: every tenant-scoped resource is named by its slug, so a UUID
+// here names a graph that does not exist. The write-path helpers in
+// schema.go keep their own parameter names for the same reason — the
+// projection stamps the slug too.
+func GraphName(tenantSlug string) string {
+	return "graph_tenant_" + tenantSlug
 }
 
 // ageSessionSetup applies the session-scoped prerequisites that every AGE

@@ -341,7 +341,25 @@ func (s *SemanticRetrievalGRPCServer) FilterByAvailability(ctx context.Context, 
 	// tenant-scoped DB. The BunStore enforces tenant isolation
 	// structurally: every query runs inside the tenant schema.
 	// The availability.BunStore implements schedule.Store directly.
-	bunStore := availability.NewBunStore(tdb)
+	//
+	// TKT-291: the store resolves the tenant's schema through the SAME
+	// seam the composed search path reads — the tenant ROW's own schema
+	// name and slug. A resolution failure is fail-closed inside the
+	// store (ErrStoreUnavailable → the engine's degraded result), never
+	// a name derived from the tenant id.
+	scope, scopeErr := s.resolveTenantScope(ctx, tenantID)
+	if scopeErr != nil {
+		authLogWarn("availability filter: tenant scope unresolved",
+			zap.String("tenant_id", tenantID),
+			zap.Error(scopeErr))
+	}
+	scopeResolver := requestScopeResolver(scope, tenantID)
+	if scopeErr != nil {
+		scopeResolver = func(context.Context, string) (authz.TenantResolution, error) {
+			return authz.TenantResolution{}, scopeErr
+		}
+	}
+	bunStore := availability.NewBunStore(tdb, scopeResolver)
 	engine := schedule.NewEngine(bunStore)
 
 	result, err := engine.Filter(ctx, candidates, windowStart, windowEnd)

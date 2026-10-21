@@ -9,15 +9,34 @@ import (
 	"time"
 
 	"github.com/csprng/core/internal/authz"
-	"github.com/csprng/core/internal/models"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/uptrace/bun"
 )
 
-// BunStore is the production read adapter. Every call derives the tenant
-// schema from the authenticated TenantContext, validates it through
-// models.SchemaName, and sets it as the first statement in a transaction.
+// ScopeResolver resolves an authenticated tenant id into the tenant
+// ROW's own scope: the schema name and the slug the row carries.
+//
+// The seam exists because a tenant-scoped resource is named by the
+// tenant's SLUG (tenant_<slug>, graph_tenant_<slug>) while the
+// authenticated identity is the tenant's UUID (TKT-291). The resolver
+// is the ONE place that knows how the two meet, and the row is the
+// authority: the returned SchemaName and Slug are the row's own values,
+// never a name re-derived from the id.
+//
+// A nil resolver, a resolver error, or an EMPTY SchemaName is a
+// fail-closed condition for this package: the store returns
+// ErrStoreUnavailable rather than reading a schema that may not exist.
+type ScopeResolver func(ctx context.Context, tenantID string) (authz.TenantResolution, error)
+
+// BunStore is the production read adapter. Every call resolves the
+// tenant's schema through the injected ScopeResolver and sets it as the
+// first statement in a transaction.
+//
+// The resolution is read-only and comes from the tenant directory (the
+// row that owns the schema name), so the store never derives a schema
+// from an id — the derivation is what made a UUID tenant id address a
+// schema that does not exist (TKT-291).
 //
 // Entity keys are UUID end to end on the database seam (TKT-148's closed
 // ruling, executed by TKT-154). Every provider-key predicate carries a parsed
@@ -40,11 +59,20 @@ import (
 // instead of letting a bare driver error escape.
 type BunStore struct {
 	DB *bun.DB
+
+	// Resolver resolves the authenticated tenant id into the tenant
+	// row's own schema name. It is required: a store without one fails
+	// closed on every read.
+	Resolver ScopeResolver
 }
 
 // NewBunStore constructs a database-backed store. A nil DB is retained
-// and fails closed on use rather than panicking in a request.
-func NewBunStore(db *bun.DB) *BunStore { return &BunStore{DB: db} }
+// and fails closed on use rather than panicking in a request; a nil
+// resolver likewise fails closed, because the tenant's schema cannot be
+// named without it.
+func NewBunStore(db *bun.DB, resolver ScopeResolver) *BunStore {
+	return &BunStore{DB: db, Resolver: resolver}
+}
 
 const (
 	// maxScheduleRows bounds every read that can contribute to slot
@@ -469,14 +497,33 @@ func (s *BunStore) readOverrideTx(ctx context.Context, tx bun.Tx, overrideKey uu
 	}, nil
 }
 
+// withTenant opens the tenant-scoped transaction every read runs in.
+//
+// The schema comes from the RESOLVED tenant row (TKT-291), verbatim: the
+// row owns its schema name, and a divergent-but-non-empty value is used
+// as it is — the store never "fixes up" a row. A name is never derived
+// from the tenant id: a UUID tenant id addresses a schema that does not
+// exist, and the read then fails deep inside PostgreSQL instead of at
+// the boundary.
+//
+// Fail-closed (TKT-291): a nil resolver, a resolver error, or an EMPTY
+// schema name yields ErrStoreUnavailable — the store's existing
+// contract, which the engine maps to its degraded result.
 func (s *BunStore) withTenant(ctx context.Context, fn func(context.Context, bun.Tx) error) error {
 	tenantID := tenantIDFromContext(ctx)
 	if tenantID == "" {
 		return ErrStoreUnavailable
 	}
-	schema, err := models.SchemaName(tenantID)
+	if s.Resolver == nil {
+		return ErrStoreUnavailable
+	}
+	scope, err := s.Resolver(ctx, tenantID)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: resolve tenant scope: %v", ErrStoreUnavailable, err)
+	}
+	schema := scope.SchemaName
+	if schema == "" {
+		return fmt.Errorf("%w: resolved tenant scope carries no schema name", ErrStoreUnavailable)
 	}
 	// REPEATABLE READ makes the provider metadata, caller identity, and
 	// every schedule row share one PostgreSQL snapshot. Under READ

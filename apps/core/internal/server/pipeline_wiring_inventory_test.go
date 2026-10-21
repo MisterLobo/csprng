@@ -95,7 +95,7 @@ func TestPipelineWiringInventory(t *testing.T) {
 	require.Equal(t, pipeline.StageRetrieval, se.Stage)
 
 	// --- 3. The production constructor wires the correct seams ---
-	engine := schedule.NewEngine(availability.NewBunStore(nil))
+	engine := schedule.NewEngine(availability.NewBunStore(nil, nil))
 	orch := NewComposedSearchPipeline(srv, engine, srv.TenantDBOpener)
 
 	require.NotNil(t, orch)
@@ -156,7 +156,7 @@ func TestPipelineWiringInventory_SearchHandlerReachable(t *testing.T) {
 		},
 	}
 
-	engine := schedule.NewEngine(availability.NewBunStore(nil))
+	engine := schedule.NewEngine(availability.NewBunStore(nil, nil))
 	orch := NewComposedSearchPipeline(srv, engine, srv.TenantDBOpener)
 
 	require.NotNil(t, orch)
@@ -193,7 +193,7 @@ func TestPipelineWiringInventory_OrchestratorStages(t *testing.T) {
 		},
 	}
 
-	engine := schedule.NewEngine(availability.NewBunStore(nil))
+	engine := schedule.NewEngine(availability.NewBunStore(nil, nil))
 	orch := NewComposedSearchPipeline(srv, engine, srv.TenantDBOpener)
 
 	// Stage 4: Retriever (semantic retrieval)

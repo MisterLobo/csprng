@@ -1,13 +1,36 @@
 package pipeline
 
 import (
+	"context"
 	"database/sql"
 	"testing"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
+
+	"github.com/csprng/core/internal/authz"
+	"github.com/google/uuid"
 )
+
+// fixtureScopeResolver resolves the authenticated tenant id into the
+// tenant ROW the enrichment stage reads (TKT-291).
+//
+// The hermetic fixtures use SLUG-shaped tenant ids, so the row's slug
+// equals the id the context carries and the traversal assertions stay
+// readable. The UUID→slug divergence — the shape production carries — is
+// exercised by the live suites, which provision a UUID id and a
+// slug-named schema.
+func fixtureScopeResolver(_ context.Context, tenantID string) (authz.TenantResolution, error) {
+	// The fixtures' ids are slug-shaped, so the parse yields the zero
+	// UUID; the row's own slug is what the stage reads.
+	id, _ := uuid.Parse(tenantID)
+	return authz.TenantResolution{
+		ID:         id,
+		SchemaName: "tenant_" + tenantID,
+		Slug:       tenantID,
+	}, nil
+}
 
 // lazyBunDB returns a *bun.DB over a lazy pgx pool pointing at an address
 // that is never dialled.

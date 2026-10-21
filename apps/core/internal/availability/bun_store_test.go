@@ -23,7 +23,7 @@ const (
 )
 
 func TestBunStoreFailsClosedWithoutDBOrTenant(t *testing.T) {
-	store := NewBunStore(nil)
+	store := NewBunStore(nil, nil)
 	if _, err := store.ResolveProvider(context.Background(), testProviderKey); !errors.Is(err, ErrStoreUnavailable) {
 		t.Fatalf("nil DB ResolveProvider error=%v", err)
 	}
@@ -36,7 +36,7 @@ func TestBunStoreFailsClosedWithoutDBOrTenant(t *testing.T) {
 	if _, err := store.ReadBlock(context.Background(), testBlockKey); !errors.Is(err, ErrStoreUnavailable) {
 		t.Fatalf("nil DB ReadBlock error=%v", err)
 	}
-	nonNil := NewBunStore(&bun.DB{})
+	nonNil := NewBunStore(&bun.DB{}, nil)
 	if _, err := nonNil.ResolveProvider(context.Background(), testProviderKey); !errors.Is(err, ErrStoreUnavailable) {
 		t.Fatalf("missing tenant context error=%v", err)
 	}
@@ -160,7 +160,7 @@ func TestBunStoreQueriesCompareUUIDNatively(t *testing.T) {
 // statement is built, so no opaque "P1"-style string can reach SQL.
 func TestBunStoreBindsParsedProviderKey(t *testing.T) {
 	ctx := authz.WithTenantContext(context.Background(), &authz.TenantContext{TenantID: "tenant-a"})
-	store := NewBunStore(&bun.DB{})
+	store := NewBunStore(&bun.DB{}, nil)
 	for _, opaque := range []string{"P1", "", testProviderKey + " ", testProviderKey + "\x00", "opaque-provider"} {
 		if _, err := store.ResolveProvider(ctx, opaque); !errors.Is(err, ErrProviderNotFound) {
 			t.Errorf("ResolveProvider(%q) error=%v, want ErrProviderNotFound", opaque, err)

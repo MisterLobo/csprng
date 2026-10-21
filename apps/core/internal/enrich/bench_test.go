@@ -49,7 +49,7 @@ func (q *benchQuerier) QueryFlagCount(_ context.Context, _ *bun.DB, tenantID, _,
 // BenchmarkEnrich runs the 20-candidate module call and reports p95.
 // AC11 budget: p95 below 200ms for 20 candidates.
 func BenchmarkEnrich(b *testing.B) {
-	ctx := ctxWithTenant("acme")
+	ctx := ctxWithTenant(fixtureTenantUUID)
 	db := bun.NewDB(nil, pgdialect.New())
 	candidates := make([]Candidate, 20)
 	for i := range candidates {

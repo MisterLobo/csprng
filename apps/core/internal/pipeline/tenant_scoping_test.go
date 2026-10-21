@@ -174,7 +174,7 @@ func TestTenantScoping(t *testing.T) {
 			TenantDBOpener: func(tenantID string) (*bun.DB, error) {
 				return tenantScopedHandle(dsn, tenantID)
 			},
-			EnrichOptions: enrich.Options{Querier: querier},
+			EnrichOptions: enrich.Options{Querier: querier, Resolver: venueScopeResolver},
 		}
 		result, err := o.Run(authz.WithTenantContext(ctx, &authz.TenantContext{
 			// The consumer identity is the JWT's sub claim, and the
@@ -553,6 +553,24 @@ func (s *venueScheduleStore) LoadSchedule(ctx context.Context, providerID string
 	return schedule, nil
 }
 
+// venueScopeResolver resolves the ctx's tenant id into the tenant row the
+// enrichment stage reads (TKT-291).
+//
+// The harness provisions SLUG-shaped tenants (the slug IS the tenant id
+// here), so the row's slug equals the id the context carries and the
+// per-tenant named graph is addressed exactly as before. The UUID→slug
+// divergence — production's shape — is exercised by the sibling suite
+// (tenant_slug_availability_test.go), which provisions a UUID id and a
+// slug-named schema.
+func venueScopeResolver(_ context.Context, tenantID string) (authz.TenantResolution, error) {
+	id, _ := uuid.Parse(tenantID)
+	return authz.TenantResolution{
+		ID:         id,
+		SchemaName: "tenant_" + tenantID,
+		Slug:       tenantID,
+	}, nil
+}
+
 // ---------------------------------------------------------------------------
 // Venue-backed traversal querier
 // ---------------------------------------------------------------------------
@@ -685,6 +703,16 @@ func cypherLit(s string) string {
 // satisfiable exactly as the ticket states it.
 func venueDSN(t *testing.T) string {
 	t.Helper()
+	return venueDSNForPackage(t, venuePackage)
+}
+
+// venueDSNForPackage is venueDSN with an explicit per-package database
+// identifier, so a second suite in this package can run on its OWN
+// database instead of dropping the one the first suite is using (the
+// venue's databases are fixed per package, and drop-at-start is what
+// makes a rerun deterministic).
+func venueDSNForPackage(t *testing.T, pkg string) string {
+	t.Helper()
 	base := os.Getenv("CSPRNG_RLS_TEST_DATABASE_URL")
 	if strings.TrimSpace(base) == "" {
 		base = sanctionedVenueDSN
@@ -709,7 +737,7 @@ func venueDSN(t *testing.T) string {
 	if err := sqldb.PingContext(probeCtx); err != nil {
 		t.Fatalf("ping the venue (%s): %v — probe 15432 first; a closed port means the pgtest pod is not scheduled", redactDSN(base), err)
 	}
-	return testvenue.MustDropAndRecreate(t, base, venuePackage)
+	return testvenue.MustDropAndRecreate(t, base, pkg)
 }
 
 // redactDSN strips the password so diagnostics name the host and database

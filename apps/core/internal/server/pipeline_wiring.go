@@ -233,11 +233,21 @@ func (s *SemanticRetrievalGRPCServer) Search(ctx context.Context, req *searchv1.
 	// Create the schedule engine (Stage 5).
 	// A nil DB is retained by BunStore and fails closed on use (returns
 	// ErrStoreUnavailable), which the engine catches and degrades.
-	bunStore := availability.NewBunStore(tdb)
+	//
+	// The store resolves the tenant's schema through the request's ONE
+	// tenant-scope resolution — the authz gate's (TKT-291). The closure
+	// hands the gate's row back to the store, so the schema name the
+	// store reads is the ROW's own value and is never derived from the
+	// authenticated tenant id.
+	bunStore := availability.NewBunStore(tdb, requestScopeResolver(scope, tenantID))
 	engine := schedule.NewEngine(bunStore)
 
 	// Create the orchestrator via the production constructor.
 	orchestrator := NewComposedSearchPipeline(s, engine, s.TenantDBOpener)
+	// Stage 6 reads the same tenant row through the same seam: the
+	// enrichment path names the tenant's per-tenant graph and stamps
+	// every Cypher tenant_id predicate with the tenant's SLUG.
+	orchestrator.EnrichOptions.Resolver = requestScopeResolver(scope, tenantID)
 
 	// Build the pipeline request from the gRPC request AND the embed
 	// hop's response.
@@ -332,6 +342,25 @@ const (
 
 // errNoScopeResolver is the fail-closed cause for a missing scope seam.
 var errNoScopeResolver = errors.New("server: no tenant scope resolver is configured")
+
+// requestScopeResolver is the REQUEST's tenant-scope seam: it hands the
+// request's ONE resolution — the authz gate's — to the consumers that
+// need the tenant's row (TKT-291).
+//
+// The row is the authority: its SchemaName and Slug are used verbatim by
+// the consumers, and no consumer re-derives a name from the tenant id.
+// The closure refuses a request for a DIFFERENT tenant than the one the
+// gate resolved, so a consumer cannot be pointed at another tenant's
+// resources; the refusal is fail-closed at the consumer (the store's
+// ErrStoreUnavailable, the enrichment module's rubric-only fallback).
+func requestScopeResolver(scope authz.TenantResolution, tenantID string) func(ctx context.Context, tenantID string) (authz.TenantResolution, error) {
+	return func(_ context.Context, requested string) (authz.TenantResolution, error) {
+		if requested != "" && requested != tenantID {
+			return authz.TenantResolution{}, errors.New("server: tenant scope mismatch")
+		}
+		return scope, nil
+	}
+}
 
 // embedQueryDeadline returns the effective G→P deadline: the configured
 // value when one is set, the pinned default otherwise, CLAMPED to the
@@ -494,6 +523,7 @@ func buildSearchResponse(result *pipeline.Result) *searchv1.SearchResponse {
 			resp.Notice = availabilityDegradedNotice
 		}
 	}
+
 
 	return resp
 }

@@ -15,6 +15,7 @@ import (
 
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/graph"
+	"github.com/google/uuid"
 )
 
 // errCapture aborts captured helper calls after recording their SQL.
@@ -121,6 +122,40 @@ func ctxWithTenant(tenantID string) context.Context {
 		UserID:   "u-consumer-1",
 		TenantID: tenantID,
 	})
+}
+
+// The tenant fixtures of this suite, in the PRODUCTION shape (TKT-291):
+// the authenticated tenant id is the tenant's UUID, and the tenant ROW
+// carries the slug that names the tenant's resources.
+//
+// Before the fix these were the same string, which is exactly what hid
+// the defect: a UUID passed where a slug is required names a graph that
+// does not exist.
+const (
+	// fixtureTenantUUID is the AUTHENTICATED tenant id — the value the
+	// JWT interceptor puts on the authz context.
+	fixtureTenantUUID = "2320e7fc-1140-4be2-af6e-6640d76a3f2d"
+	// fixtureSlug is the tenant ROW's slug: the value the per-tenant
+	// graph is named after and the value every tenant_id predicate
+	// carries.
+	fixtureSlug = "acme"
+	// fixtureSchemaName is the tenant ROW's own schema name.
+	fixtureSchemaName = "tenant_acme"
+)
+
+// fixtureResolver resolves the authenticated tenant id into the tenant
+// row — the seam the module reads (TKT-291). It is the shape the tenant
+// directory's own resolver has: the row's own slug and schema name,
+// never a name derived from the id.
+func fixtureResolver(_ context.Context, tenantID string) (authz.TenantResolution, error) {
+	if tenantID != fixtureTenantUUID {
+		return authz.TenantResolution{}, errors.New("enrich test: unknown tenant " + tenantID)
+	}
+	return authz.TenantResolution{
+		ID:         uuid.MustParse(fixtureTenantUUID),
+		SchemaName: fixtureSchemaName,
+		Slug:       fixtureSlug,
+	}, nil
 }
 
 // fakeQuerier is the hermetic traversal backend. tenants records the
@@ -263,23 +298,34 @@ func recordedTenants(q *fakeQuerier) []string {
 	return append([]string(nil), q.tenants...)
 }
 
-// TestGraphNameFromTenantContextOnly proves the named graph resolves
-// from the authenticated TenantContext and nothing else: the exported
-// probe returns graph_tenant_<id>, and every helper call in a full Enrich run
-// carries the context tenant id.
-func TestGraphNameFromTenantContextOnly(t *testing.T) {
-	ctx := ctxWithTenant("acme")
-	name, err := ResolveGraphName(ctx)
+// TestResolveGraphNameUsesTenantSlug proves the named graph resolves from
+// the tenant ROW, not from the authenticated tenant id (TKT-291).
+//
+// The shape is the PRODUCTION shape: the ctx carries the tenant's UUID
+// (that is what the JWT interceptor puts there), and the injected
+// resolver answers with the row — slug "acme", schema "tenant_acme". The
+// asserted graph name is therefore graph_tenant_acme, the SLUG-derived
+// name, and every helper call in a full Enrich run carries the slug.
+//
+// The pre-fix derivation (graph_tenant_<ctx tenant id>) would name a
+// graph that does not exist, and its predicate value would not match the
+// tenant_id the projection stamps — a silent zero-match, not an error.
+func TestResolveGraphNameUsesTenantSlug(t *testing.T) {
+	ctx := ctxWithTenant(fixtureTenantUUID)
+	name, err := ResolveGraphName(ctx, fixtureResolver)
 	if err != nil {
 		t.Fatalf("ResolveGraphName: %v", err)
 	}
 	if name != "graph_tenant_acme" {
-		t.Errorf("ResolveGraphName = %q, want %q", name, "graph_tenant_acme")
+		t.Errorf("ResolveGraphName = %q, want %q (the RESOLVED slug, not the tenant id)", name, "graph_tenant_acme")
+	}
+	if strings.Contains(name, fixtureTenantUUID) {
+		t.Errorf("ResolveGraphName = %q carries the tenant UUID — the graph is named by the slug", name)
 	}
 
 	fq := &fakeQuerier{}
 	candidates := []Candidate{{ProviderID: "p1"}, {ProviderID: "p2"}}
-	if _, err := Enrich(ctx, bun.NewDB(nil, pgdialect.New()), "c1", candidates, "rubric-v1", Options{Querier: fq}); err != nil {
+	if _, err := Enrich(ctx, bun.NewDB(nil, pgdialect.New()), "c1", candidates, "rubric-v1", Options{Querier: fq, Resolver: fixtureResolver}); err != nil {
 		t.Fatalf("Enrich: %v", err)
 	}
 	got := recordedTenants(fq)
@@ -287,9 +333,56 @@ func TestGraphNameFromTenantContextOnly(t *testing.T) {
 		t.Fatalf("recorded %d tenant ids, want %d (5 reads x %d candidates)", len(got), 5*len(candidates), len(candidates))
 	}
 	for _, tenantID := range got {
-		if tenantID != "acme" {
-			t.Errorf("helper call carried tenant %q, want %q (TenantContext only)", tenantID, "acme")
+		if tenantID != fixtureSlug {
+			t.Errorf("helper call carried tenant %q, want %q (the resolved slug)", tenantID, fixtureSlug)
 		}
+		if tenantID == fixtureTenantUUID {
+			t.Errorf("helper call carried the tenant UUID %q — the predicate would match nothing", tenantID)
+		}
+	}
+}
+
+// TestUnresolvableScopeFallsBackToRubricOnly proves the fail-closed
+// default (TKT-291): a missing resolver, a failing resolver, and a row
+// with no slug all degrade to the rubric-only fallback — never to a
+// graph_tenant_<uuid> name.
+func TestUnresolvableScopeFallsBackToRubricOnly(t *testing.T) {
+	ctx := ctxWithTenant(fixtureTenantUUID)
+	candidates := []Candidate{{ProviderID: "p1"}}
+
+	failing := func(context.Context, string) (authz.TenantResolution, error) {
+		return authz.TenantResolution{}, errors.New("directory unavailable")
+	}
+	slugless := func(context.Context, string) (authz.TenantResolution, error) {
+		return authz.TenantResolution{ID: uuid.MustParse(fixtureTenantUUID), SchemaName: fixtureSchemaName}, nil
+	}
+
+	for name, tc := range map[string]struct {
+		resolver ScopeResolver
+	}{
+		"no resolver":      {resolver: nil},
+		"failing resolver": {resolver: failing},
+		"slugless row":     {resolver: slugless},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fq := &fakeQuerier{}
+			res, err := Enrich(ctx, bun.NewDB(nil, pgdialect.New()), "c1", candidates, "rubric-v1", Options{
+				Querier:  fq,
+				Resolver: tc.resolver,
+			})
+			if err != nil {
+				t.Fatalf("Enrich: %v", err)
+			}
+			if !res.Fallback {
+				t.Error("Fallback = false on an unresolvable scope, want true")
+			}
+			if len(res.Degraded) != 1 || res.Degraded[0] != DegradedFlag {
+				t.Errorf("Degraded = %q, want exactly [%q]", res.Degraded, DegradedFlag)
+			}
+			if len(recordedTenants(fq)) != 0 {
+				t.Error("an unresolvable scope still reached the traversal backend")
+			}
+		})
 	}
 }
 
@@ -297,12 +390,13 @@ func TestGraphNameFromTenantContextOnly(t *testing.T) {
 // another tenant's graph fails closed, and that a missing context does
 // too. An override equal to the derived name is harmless and proceeds.
 func TestCallerSuppliedGraphNameRejected(t *testing.T) {
-	ctx := ctxWithTenant("acme")
+	ctx := ctxWithTenant(fixtureTenantUUID)
 	fq := &fakeQuerier{}
 	candidates := []Candidate{{ProviderID: "p1"}}
 
 	_, err := Enrich(ctx, bun.NewDB(nil, pgdialect.New()), "c1", candidates, "rubric-v1", Options{
 		Querier:           fq,
+		Resolver:          fixtureResolver,
 		GraphNameOverride: "tenant_evil",
 	})
 	if !errors.Is(err, ErrGraphNameOverrideRejected) {
@@ -312,13 +406,14 @@ func TestCallerSuppliedGraphNameRejected(t *testing.T) {
 		t.Error("rejected override still reached the traversal backend")
 	}
 
-	if _, err := Enrich(context.Background(), bun.NewDB(nil, pgdialect.New()), "c1", candidates, "rubric-v1", Options{Querier: &fakeQuerier{}}); !errors.Is(err, ErrNoTenantContext) {
+	if _, err := Enrich(context.Background(), bun.NewDB(nil, pgdialect.New()), "c1", candidates, "rubric-v1", Options{Querier: &fakeQuerier{}, Resolver: fixtureResolver}); !errors.Is(err, ErrNoTenantContext) {
 		t.Errorf("missing context err = %v, want ErrNoTenantContext", err)
 	}
 
 	fq2 := &fakeQuerier{}
 	if _, err := Enrich(ctx, bun.NewDB(nil, pgdialect.New()), "c1", candidates, "rubric-v1", Options{
-		Querier: fq2,
+		Querier:  fq2,
+		Resolver: fixtureResolver,
 		// The harmless override is the DERIVED graph name — the prefix
 		// is part of it, so "tenant_acme" is no longer equal to the
 		// derived name and would be rejected as a foreign graph.
@@ -377,11 +472,12 @@ func TestEdgeReadRequiresTenantPredicate(t *testing.T) {
 // TestFallbackEmitsDegradedFlag proves the machine layer: an unavailable
 // graph degrades the whole set with exactly the single-valued flag.
 func TestFallbackEmitsDegradedFlag(t *testing.T) {
-	ctx := ctxWithTenant("acme")
+	ctx := ctxWithTenant(fixtureTenantUUID)
 	candidates := []Candidate{{ProviderID: "p1"}, {ProviderID: "p2"}}
 
 	res, err := Enrich(ctx, bun.NewDB(nil, pgdialect.New()), "c1", candidates, "rubric-v1", Options{
-		Querier: &fakeQuerier{err: errors.New("graph unavailable")},
+		Querier:  &fakeQuerier{err: errors.New("graph unavailable")},
+		Resolver: fixtureResolver,
 	})
 	if err != nil {
 		t.Fatalf("Enrich: %v", err)
@@ -397,10 +493,10 @@ func TestFallbackEmitsDegradedFlag(t *testing.T) {
 // TestFallbackEmitsRubricVersion proves the opaque version round-trips
 // untouched into fallback metadata for the audit record.
 func TestFallbackEmitsRubricVersion(t *testing.T) {
-	ctx := ctxWithTenant("acme")
+	ctx := ctxWithTenant(fixtureTenantUUID)
 	candidates := []Candidate{{ProviderID: "p1"}}
 
-	res, err := Enrich(ctx, nil, "c1", candidates, "rubric-2026-10-09-rc3", Options{})
+	res, err := Enrich(ctx, nil, "c1", candidates, "rubric-2026-10-09-rc3", Options{Resolver: fixtureResolver})
 	if err != nil {
 		t.Fatalf("Enrich: %v", err)
 	}
@@ -411,7 +507,7 @@ func TestFallbackEmitsRubricVersion(t *testing.T) {
 		t.Errorf("RubricVersion = %q, want the opaque input round-tripped", res.RubricVersion)
 	}
 
-	ok, err := Enrich(ctx, bun.NewDB(nil, pgdialect.New()), "c1", candidates, "rubric-2026-10-09-rc3", Options{Querier: &fakeQuerier{}})
+	ok, err := Enrich(ctx, bun.NewDB(nil, pgdialect.New()), "c1", candidates, "rubric-2026-10-09-rc3", Options{Querier: &fakeQuerier{}, Resolver: fixtureResolver})
 	if err != nil {
 		t.Fatalf("Enrich: %v", err)
 	}
@@ -427,10 +523,10 @@ func TestFallbackEmitsRubricVersion(t *testing.T) {
 // actually-dropped affinity signal: a healthy traversal with no history
 // (cold start) or all-zero facts stays unflagged.
 func TestNeutralScoreEmitsNoFlag(t *testing.T) {
-	ctx := ctxWithTenant("acme")
+	ctx := ctxWithTenant(fixtureTenantUUID)
 	candidates := []Candidate{{ProviderID: "p1"}, {ProviderID: "p2"}}
 
-	res, err := Enrich(ctx, bun.NewDB(nil, pgdialect.New()), "c1", candidates, "rubric-v1", Options{Querier: &fakeQuerier{}})
+	res, err := Enrich(ctx, bun.NewDB(nil, pgdialect.New()), "c1", candidates, "rubric-v1", Options{Querier: &fakeQuerier{}, Resolver: fixtureResolver})
 	if err != nil {
 		t.Fatalf("Enrich: %v", err)
 	}
@@ -454,7 +550,7 @@ func TestNeutralScoreEmitsNoFlag(t *testing.T) {
 // absent handle and failing backend — degrade to rubric-only with the
 // flag set and no affinity signal, keeping every candidate row.
 func TestUnavailableFallsBackToRubricOnly(t *testing.T) {
-	ctx := ctxWithTenant("acme")
+	ctx := ctxWithTenant(fixtureTenantUUID)
 	candidates := []Candidate{{ProviderID: "p1"}, {ProviderID: "p2"}}
 
 	for name, tc := range map[string]struct {
@@ -465,7 +561,7 @@ func TestUnavailableFallsBackToRubricOnly(t *testing.T) {
 		"failing backend": {db: bun.NewDB(nil, pgdialect.New()), q: &fakeQuerier{err: errors.New("connection refused")}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			res, err := Enrich(ctx, tc.db, "c1", candidates, "rubric-v1", Options{Querier: tc.q})
+			res, err := Enrich(ctx, tc.db, "c1", candidates, "rubric-v1", Options{Querier: tc.q, Resolver: fixtureResolver})
 			if err != nil {
 				t.Fatalf("Enrich: %v", err)
 			}
@@ -490,11 +586,12 @@ func TestUnavailableFallsBackToRubricOnly(t *testing.T) {
 // TestContextTimeoutFallsBack proves a traversal that outlives its
 // budget degrades with the flag set instead of hanging the caller.
 func TestContextTimeoutFallsBack(t *testing.T) {
-	ctx := ctxWithTenant("acme")
+	ctx := ctxWithTenant(fixtureTenantUUID)
 	candidates := []Candidate{{ProviderID: "p1"}}
 
 	res, err := Enrich(ctx, bun.NewDB(nil, pgdialect.New()), "c1", candidates, "rubric-v1", Options{
 		Querier:          &fakeQuerier{block: true},
+		Resolver:         fixtureResolver,
 		TraversalTimeout: 20 * time.Millisecond,
 		StatementTimeout: 5 * time.Millisecond,
 	})
@@ -513,7 +610,7 @@ func TestContextTimeoutFallsBack(t *testing.T) {
 // the set: the candidate with missing edge facts scores zero and is
 // kept, while the set-level signal (and flag state) is untouched.
 func TestMissingEdgeScoresZero(t *testing.T) {
-	ctx := ctxWithTenant("acme")
+	ctx := ctxWithTenant(fixtureTenantUUID)
 	candidates := []Candidate{{ProviderID: "p-signal"}, {ProviderID: "p-missing"}}
 	q := &rowQuerier{}
 	q.rows = map[string]fakeRow{
@@ -526,7 +623,7 @@ func TestMissingEdgeScoresZero(t *testing.T) {
 		"p-missing": {}, // no edge facts at all
 	}
 
-	res, err := Enrich(ctx, bun.NewDB(nil, pgdialect.New()), "c1", candidates, "rubric-v1", Options{Querier: q})
+	res, err := Enrich(ctx, bun.NewDB(nil, pgdialect.New()), "c1", candidates, "rubric-v1", Options{Querier: q, Resolver: fixtureResolver})
 	if err != nil {
 		t.Fatalf("Enrich: %v", err)
 	}
@@ -565,12 +662,12 @@ func TestMissingEdgeScoresZero(t *testing.T) {
 // TestNoHistoryScoresNeutral proves a healthy traversal over an empty
 // graph yields neutral rows for every candidate with no flag.
 func TestNoHistoryScoresNeutral(t *testing.T) {
-	ctx := ctxWithTenant("acme")
+	ctx := ctxWithTenant(fixtureTenantUUID)
 	candidates := []Candidate{{ProviderID: "p-new-1"}, {ProviderID: "p-new-2"}}
 	q := &rowQuerier{}
 	q.rows = map[string]fakeRow{}
 
-	res, err := Enrich(ctx, bun.NewDB(nil, pgdialect.New()), "c-new", candidates, "rubric-v1", Options{Querier: q})
+	res, err := Enrich(ctx, bun.NewDB(nil, pgdialect.New()), "c-new", candidates, "rubric-v1", Options{Querier: q, Resolver: fixtureResolver})
 	if err != nil {
 		t.Fatalf("Enrich: %v", err)
 	}
@@ -588,14 +685,14 @@ func TestNoHistoryScoresNeutral(t *testing.T) {
 // reading of the flag helper: a flagged candidate keeps its row but
 // receives no affinity boost.
 func TestFlaggedCandidateKeepsRowWithoutAffinity(t *testing.T) {
-	ctx := ctxWithTenant("acme")
+	ctx := ctxWithTenant(fixtureTenantUUID)
 	candidates := []Candidate{{ProviderID: "p-flagged"}}
 	q := &rowQuerier{}
 	q.rows = map[string]fakeRow{
 		"p-flagged": {prior: 4, stats: &graph.SessionStats{LastSession: "2026-09-01", AvgRating: 5}, flags: 2},
 	}
 
-	res, err := Enrich(ctx, bun.NewDB(nil, pgdialect.New()), "c1", candidates, "rubric-v1", Options{Querier: q})
+	res, err := Enrich(ctx, bun.NewDB(nil, pgdialect.New()), "c1", candidates, "rubric-v1", Options{Querier: q, Resolver: fixtureResolver})
 	if err != nil {
 		t.Fatalf("Enrich: %v", err)
 	}
