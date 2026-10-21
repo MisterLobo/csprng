@@ -40,6 +40,7 @@ Repo reality: `@csprng/web` (Next.js) + `@csprng/web-e2e` (Playwright) exist; CS
 
 - Pick: Python 3.12 with FastAPI + Pydantic v2, serving self-hosted inference (vLLM, recommended — not yet wired) behind a worker pool; key libs OTel SDK, httpx. Why: ecosystem owns model serving; FastAPI gives typed contracts; vLLM keeps weights and prompts on-prem under the disclosure boundary. Verified: `infrastructure/dockerfiles/ai.Dockerfile` pins `python:3.12-slim`.
 - Versions: `uv`-pinned when the ai lockfile lands (no `uv.lock` in repo yet and `apps/ai/pyproject.toml` carries no `[project]` deps; `ai.Dockerfile` already expects `uv.lock`) with Renovate; hard pins only where verified. Rejected: hosted inference APIs (data leaves the boundary, violates consented-artifacts-only); Celery-plus-Redis default (NATS already covers transport).
+- Dev-only alternative backend (TKT-288): `EMBEDDING_BACKEND=fastembed` hosts the pinned model IN-PROCESS through fastembed (ONNX Runtime) instead of HTTP-proxying a separately-launched `vllm serve` process, so a developer needs no second process to warm. Development-only by construction — the dependency lives in the `apps/ai` dev extra, the production image carries neither fastembed nor ONNX Runtime, and the default backend stays the vLLM HTTP client.
 
 ### R — RT control plane (Rust stable)
 
