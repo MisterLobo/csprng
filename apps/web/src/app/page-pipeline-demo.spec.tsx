@@ -23,17 +23,21 @@
  *      zero raw (unfiltered) NL, and no tenant field of any spelling.
  *  (e) safety fail-closed — a `WASM_PARSER_SAFETY_ERROR` rejection is
  *      surfaced verbatim (no rewrite) while the page still renders.
- *  (f) origin (TKT-106o cross-surface F3) — the ranked POST and the
- *      direct-supply GET both resolve through `gatewayBase()`, so they
- *      reach the gateway origin, never a bare relative path on the web
- *      origin (which 404s: `apps/web/next.config.js` has no `/api/v1`
- *      rewrite).
- *  (g) authorization (TKT-106o cross-surface F2) — the ranked POST
- *      carries `Authorization: Bearer <token>` when the session's Core
- *      JWT is in the TKT-070 in-memory token cache; an unauthenticated
- *      visitor (no token in memory) sends no Authorization header at
- *      all — the ranked endpoint's fail-closed 401 then lands on the
- *      same fallback as any other failure. No token is fabricated.
+ *  (f) origin (TKT-290a) — BOTH discovery calls resolve under the WEB
+ *      origin, at the relative paths `/api/discovery/ranked` and
+ *      `/api/discovery/providers`. Those are same-origin Next.js route
+ *      handlers that read the `csprng_auth_token` cookie server-side
+ *      and forward to the gateway with the bearer attached, so the
+ *      browser never resolves the gateway origin for these calls — even
+ *      with `NEXT_PUBLIC_GATEWAY_URL` set.
+ *  (g) authorization (TKT-290a) — the browser sends NO `Authorization`
+ *      header at all: the bearer is attached server-side by the
+ *      discovery proxy, and the TKT-070 in-memory token cache is off
+ *      the discovery path, so a cached token puts nothing back on the
+ *      wire. The JWT never reaches JavaScript.
+ *  (h) proxy failure — a 401 from the discovery proxy lands on the same
+ *      fallback as any other failure: the direct-supply view, never a
+ *      blank page.
  *
  * Plain DOM assertions only — the workspace ships no jest-dom matchers.
  */
@@ -138,13 +142,19 @@ const mockFetch = jest.fn(
 const RAW_QUERY = 'john@example.com needs a math tutor for Friday 6pm';
 
 /**
- * Dev gateway origin (`:3001`, `apps/web/scripts/dev.sh:37`). Every
- * discovery call must resolve under this origin via `gatewayBase()` —
- * case (f) asserts the exact URLs.
+ * Dev gateway origin (`:3001`, `apps/web/scripts/dev.sh:37`). The page
+ * no longer resolves it — the discovery proxy does, server-side — so
+ * case (f) sets it to prove the browser never resolves the gateway
+ * origin for these two calls.
  */
 const GATEWAY_ORIGIN = 'http://gateway.test:3001';
 
-/** A landed-shaped session Core JWT (opaque; only its presence matters). */
+/**
+ * A landed-shaped session Core JWT (opaque; only its presence matters).
+ * It stays in the fixture set because case (g) needs it: the page must
+ * ignore the in-memory cache, and the proof is that a cached token puts
+ * NO `Authorization` header back on the wire.
+ */
 const SESSION_JWT = 'session.core.jwt.opaque';
 
 /** The pipeline's output: envelope + model version (ADR-035 Option G). */
@@ -189,10 +199,11 @@ beforeEach(() => {
     }
   ).runClientPipeline = mockRunClientPipeline;
   global.fetch = mockFetch as unknown as typeof fetch;
-  // (f) The dev gateway origin — `gatewayBase()` reads this at call time.
+  // The dev gateway origin is set — and the page must ignore it: the
+  // discovery calls are same-origin (case (f)).
   process.env['NEXT_PUBLIC_GATEWAY_URL'] = GATEWAY_ORIGIN;
-  // (g) Unauthenticated by default: no token in the TKT-070 in-memory
-  // cache. Authenticated cases set it explicitly.
+  // The in-memory token cache starts empty; case (g) fills it to prove
+  // the discovery path ignores it.
   setCachedToken(null);
 });
 
@@ -311,10 +322,10 @@ describe('pipeline-demo — C2 ranked render (TKT-106m)', () => {
   });
 
   // -------------------------------------------------------------------------
-  // (f) Origin routing — gatewayBase() on BOTH discovery calls (TKT-106o F3)
+  // (f) Origin routing — the WEB origin's relative paths (TKT-290a)
   // -------------------------------------------------------------------------
 
-  it('(f) origin: both discovery calls resolve under the gatewayBase() origin', async () => {
+  it('(f) origin: both discovery calls resolve under the web origin relative paths', async () => {
     // Force the fallback so the direct-supply GET also lands in the mock.
     rankedStatus = 404;
 
@@ -325,18 +336,25 @@ describe('pipeline-demo — C2 ranked render (TKT-106m)', () => {
       r.url.includes('/providers'),
     );
 
-    // gatewayBase() is NEXT_PUBLIC_GATEWAY_URL ?? '' — with the dev
-    // origin set, both URLs carry it (never a bare web-origin-relative
-    // path, which would 404 before ever reaching the gateway at :3001).
-    expect(rankedPost?.url).toBe(`${GATEWAY_ORIGIN}/api/v1/discovery/ranked`);
-    expect(directGet?.url).toBe(`${GATEWAY_ORIGIN}/api/v1/discovery/providers`);
+    // TKT-290a: the browser calls the same-origin discovery proxy, which
+    // attaches the bearer server-side. The gateway origin is never
+    // resolved by the browser for these two calls — the dev gateway
+    // origin is set in `beforeEach`, and neither URL carries it.
+    expect(rankedPost?.url).toBe('/api/discovery/ranked');
+    expect(directGet?.url).toBe('/api/discovery/providers');
+    expect(rankedPost?.url).not.toContain(GATEWAY_ORIGIN);
+    expect(directGet?.url).not.toContain(GATEWAY_ORIGIN);
   });
 
   // -------------------------------------------------------------------------
-  // (g) Authorization — session bearer on the discovery calls (TKT-106o F2)
+  // (g) Authorization — the browser sends NO bearer (TKT-290a)
   // -------------------------------------------------------------------------
 
-  it('(g) authorization: the discovery calls carry the session Core JWT as Authorization Bearer', async () => {
+  it('(g) authorization: the browser sends no Authorization header — the bearer is attached server-side', async () => {
+    // The TKT-070 in-memory token cache is OFF the discovery path: a
+    // cached token must NOT put an Authorization header back on the
+    // wire. The discovery proxy attaches the bearer server-side, so the
+    // JWT never reaches JavaScript.
     setCachedToken(SESSION_JWT);
     // 404 so the direct-supply GET is also captured and asserted below.
     rankedStatus = 404;
@@ -347,27 +365,34 @@ describe('pipeline-demo — C2 ranked render (TKT-106m)', () => {
     const directGet = capturedRequests.find((r) =>
       r.url.includes('/providers'),
     );
-    expect(rankedPost?.headers['Authorization']).toBe(`Bearer ${SESSION_JWT}`);
-    expect(rankedPost?.headers['Content-Type']).toBe('application/json');
-    // The fallback read rides the same session credential.
-    expect(directGet?.headers['Authorization']).toBe(`Bearer ${SESSION_JWT}`);
-  });
-
-  it('(g) authorization: unauthenticated visitor sends no Authorization header, and the fail-closed 401 still renders the fallback', async () => {
-    // Default beforeEach state: no token in the in-memory cache — this
-    // page is a public landing surface. No token is fabricated and the
-    // endpoint's auth is never disabled; the gateway's fail-closed 401
-    // lands on the same fallback as any other failure.
-    setCachedToken(null);
-    rankedStatus = 401; // the gateway's readCallerTenantId denial
-
-    await search();
-
-    const rankedPost = capturedRequests.find((r) => r.url.includes('/ranked'));
     expect(rankedPost?.headers['Authorization']).toBeUndefined();
     expect(Object.keys(rankedPost?.headers ?? {})).not.toContain(
       'Authorization',
     );
+    expect(directGet?.headers['Authorization']).toBeUndefined();
+    expect(Object.keys(directGet?.headers ?? {})).not.toContain(
+      'Authorization',
+    );
+    // The ranked POST keeps its JSON content type — the gateway's
+    // boundary validator needs it.
+    expect(rankedPost?.headers['Content-Type']).toBe('application/json');
+  });
+
+  // -------------------------------------------------------------------------
+  // (h) Proxy failure — a 401 lands on the fallback, never a blank page
+  // -------------------------------------------------------------------------
+
+  it('(h) proxy failure: a 401 from the discovery proxy still renders the direct-supply fallback', async () => {
+    // The proxy answers 401 when the session cookie is gone (the
+    // browser cannot see that cookie — it is HttpOnly). The page treats
+    // it exactly like any other failure.
+    rankedStatus = 401;
+
+    await search();
+
+    const rankedPost = capturedRequests.find((r) => r.url.includes('/ranked'));
+    expect(rankedPost?.url).toBe('/api/discovery/ranked');
+    expect(rankedPost?.headers['Authorization']).toBeUndefined();
     // Never a blank page: the 401 renders the TKT-051 direct-supply view.
     expect(providerNames()).toEqual(['Sarah Park', 'David Williams']);
     expect(screen.queryByTestId('empty-state')).toBeNull();

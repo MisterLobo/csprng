@@ -7,8 +7,11 @@ import {
   type PipelinePayload,
 } from '../lib/auth/search-pipeline/client-pipeline';
 import { WASM_PARSER_SAFETY_ERROR } from '../lib/auth/search-pipeline/wasm-parser';
-import { gatewayBase } from '@/lib/auth/api';
-import { getCachedToken } from '@/lib/token-store';
+import {
+  ProviderCards,
+  toProviderCards,
+  type ProviderCard,
+} from './discovery/components/provider-card';
 
 /**
  * TKT-106m — C2 discovery wiring for the root page's NL search box.
@@ -29,23 +32,22 @@ import { getCachedToken } from '@/lib/token-store';
  * only `{structuredEnvelope, modelVersion}` (ADR-035 Option G — envelope-only,
  * no text, no vector). The direct-supply fallback posts nothing at all.
  *
- * Origin (TKT-106o cross-surface F3): the gateway is the ONLY backend
- * origin, so both discovery calls resolve through `gatewayBase()`. A bare
- * relative `/api/v1/...` path has no rewrite on the web origin (verified:
- * `apps/web/next.config.js` carries none) and 404s before ever reaching
- * the gateway at `:3001`.
+ * Origin (TKT-290a): both discovery calls resolve under the WEB origin,
+ * at the relative paths `/api/discovery/ranked` and
+ * `/api/discovery/providers`. Each is a same-origin Next.js route
+ * handler that reads the session cookie server-side and forwards to the
+ * gateway's discovery endpoint. The browser no longer resolves the
+ * gateway origin for these two calls.
  *
- * Authorization (TKT-106o cross-surface F2): the ranked endpoint fails
- * closed 401 without a bearer carrying a `tenant_id` claim
- * (`apps/gateway/src/discovery/backends.ts:224`), so the session's Core
- * JWT rides as `Authorization: Bearer <token>` on both calls. The token
- * is read from the TKT-070 in-memory cache (`getCachedToken`,
- * `@/lib/token-store`) — the same accessor every other authenticated
- * client call uses. This landing page can be visited unauthenticated:
- * with no token in memory the request goes out header-less, the gateway
- * 401s, and the page falls back exactly as it does for any other
- * failure. No token is fabricated and the endpoint's auth is never
- * disabled — the ranked path genuinely requires an authenticated session.
+ * Authorization (TKT-290a): the browser sends NO `Authorization` header
+ * for these calls. The Core JWT lives in the durable `csprng_auth_token`
+ * cookie, which is `HttpOnly` — JavaScript cannot read it, and a hard
+ * refresh resets the TKT-070 in-memory token cache that used to hold the
+ * bearer, which is why a refreshed page used to send the call
+ * header-less, take the gateway's fail-closed 401 and fall back to an
+ * empty result. The proxy attaches `Authorization: Bearer <cookie>`
+ * server-side instead, so the JWT never reaches the browser and the
+ * endpoint's auth is never disabled.
  *
  * Tenant binding is server-side from the authenticated session: this page
  * types no tenant identifier and posts no tenant field.
@@ -53,71 +55,12 @@ import { getCachedToken } from '@/lib/token-store';
 
 /**
  * Stub contract (TKT-106m decision 2026-10-10) — placeholder paths.
- * Resolved against `gatewayBase()` so they reach the gateway origin
- * (TKT-106o cross-surface F3), never the web origin.
+ * Same-origin relative paths (TKT-290a): each is a Next.js route handler
+ * under `app/api/discovery/` that reads the session cookie server-side
+ * and forwards to the gateway's discovery endpoint.
  */
-const RANKED_RESULTS_ENDPOINT = '/api/v1/discovery/ranked';
-const DIRECT_SUPPLY_ENDPOINT = '/api/v1/discovery/providers';
-
-/**
- * Authorization header for a discovery call (TKT-106o cross-surface F2).
- *
- * The Core JWT lives in the TKT-070 in-memory token cache — set by login
- * (`auth/login/page.tsx:141`) and read by every authenticated client call
- * through this same accessor (`lib/auth/api.ts:333` `getBearerToken`).
- *
- * An unauthenticated visitor has no token in memory (the HttpOnly session
- * cookie is server-side only and is never exposed to JS, per
- * `api/auth/session/route.ts`). That is the honest state: this page is a
- * public landing surface, the ranked endpoint requires an authenticated
- * session, and with no token the call goes out header-less, the gateway
- * answers 401, and the page falls back to direct supply exactly as it
- * does for any other failure. No token is fabricated, and the endpoint's
- * auth is never disabled.
- */
-function discoveryHeaders(): Record<string, string> {
-  const token = getCachedToken();
-  return token !== null ? { Authorization: `Bearer ${token}` } : {};
-}
-
-/** C2 provider card — TKT-051b card contract: name + availability indicator. */
-interface ProviderCard {
-  readonly name: string;
-  readonly availability: string;
-}
-
-/** Explicit empty state — a both-down page is never blank. */
-const EMPTY_STATE_MESSAGE =
-  'No providers are available right now. Please try again shortly.';
-
-/** Unwrap the provider list from either response shape (stub adapter). */
-function extractList(raw: unknown): unknown[] {
-  if (Array.isArray(raw)) return raw;
-  if (typeof raw === 'object' && raw !== null) {
-    const providers = (raw as { providers?: unknown }).providers;
-    if (Array.isArray(providers)) return providers;
-  }
-  return [];
-}
-
-/** Adopt only well-formed entries; malformed entries are dropped, never rendered. */
-function toProviderCards(raw: unknown): ProviderCard[] {
-  const cards: ProviderCard[] = [];
-  for (const entry of extractList(raw)) {
-    if (typeof entry !== 'object' || entry === null) continue;
-    const name = (entry as { name?: unknown }).name;
-    if (typeof name !== 'string' || name.trim() === '') continue;
-    const availability = (entry as { availability?: unknown }).availability;
-    cards.push({
-      name,
-      availability:
-        typeof availability === 'string' && availability.trim() !== ''
-          ? availability
-          : 'Availability unknown',
-    });
-  }
-  return cards;
-}
+const RANKED_RESULTS_ENDPOINT = '/api/discovery/ranked';
+const DIRECT_SUPPLY_ENDPOINT = '/api/discovery/providers';
 
 /**
  * POST only the envelope + model version to the ranked-results endpoint
@@ -129,11 +72,10 @@ async function fetchRankedProviders(
   payload: PipelinePayload,
 ): Promise<ProviderCard[]> {
   try {
-    const response = await fetch(`${gatewayBase()}${RANKED_RESULTS_ENDPOINT}`, {
+    const response = await fetch(RANKED_RESULTS_ENDPOINT, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...discoveryHeaders(),
       },
       body: JSON.stringify({
         structuredEnvelope: payload.structuredEnvelope,
@@ -157,9 +99,7 @@ async function fetchRankedProviders(
  */
 async function fetchDirectSupply(): Promise<ProviderCard[]> {
   try {
-    const response = await fetch(`${gatewayBase()}${DIRECT_SUPPLY_ENDPOINT}`, {
-      headers: discoveryHeaders(),
-    });
+    const response = await fetch(DIRECT_SUPPLY_ENDPOINT);
     if (!response.ok) return [];
     return toProviderCards(await response.json());
   } catch {
@@ -267,43 +207,7 @@ export function PipelineDemo() {
           <strong>Result:</strong> {resultText}
         </div>
       )}
-      {cards !== null &&
-        (cards.length > 0 ? (
-          <ul
-            data-testid="provider-cards"
-            className="mt-4 grid gap-3 sm:grid-cols-2"
-            aria-label="Providers"
-          >
-            {cards.map((card) => (
-              <li
-                key={card.name}
-                data-testid="provider-card"
-                className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-slate-700 dark:bg-slate-900"
-              >
-                <div
-                  data-testid="provider-name"
-                  className="text-sm font-semibold text-slate-800 dark:text-slate-100"
-                >
-                  {card.name}
-                </div>
-                <div
-                  data-testid="provider-availability"
-                  className="mt-1 text-xs text-slate-500 dark:text-slate-400"
-                >
-                  {card.availability}
-                </div>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p
-            data-testid="empty-state"
-            role="status"
-            className="mt-4 rounded-lg bg-slate-50 px-4 py-3 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300"
-          >
-            {EMPTY_STATE_MESSAGE}
-          </p>
-        ))}
+      {cards !== null && <ProviderCards cards={cards} />}
       <div className="mt-2 text-[11px] text-slate-400">
         Your search stays private. Only filtered, structured results are shared.
       </div>
