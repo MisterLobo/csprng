@@ -7,7 +7,7 @@
 - **Tags:** backend, dx
 - **Status:** open
 - **Responsible agent:** backend-dev
-- **Agents (lifecycle):** supervisor (author/cutter); backend-lead (technical pre-flight review, pass 1-2); backend-qa (lifecycle pre-flight review, pass 1-2); backend-dev (pass-1 fix set; implementer, pending); backend-testing (testing, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
+- **Agents (lifecycle):** supervisor (author/cutter); backend-lead (technical pre-flight review, pass 1-2); backend-qa (lifecycle pre-flight review, pass 1-2; QA, pending); backend-dev (pass-1 fix set; implementer, pending); backend-testing (testing, pending); devops-qa (doc-integrity, pending); backend-lead (closer, pending)
 - **Created:** 2026-10-21
 - **Linked sessions:** `docs/sessions/2026-10-21.md`
 
@@ -554,6 +554,7 @@ file, the change and the commit SHA that introduced it — as its commits land.
 | `docs/tickets/README.md` | the index row for TKT-288 | `d35cc87e` |
 | `docs/tickets/TKT-288-fastembed-dev-embedding-backend.md` | the pass-1 pre-flight fix set (28 settled rulings) and the five new decision-log rows | `7a404352` |
 | `docs/tickets/TKT-288-fastembed-dev-embedding-backend.md` + `docs/tickets/README.md` | the Supervisor's three pass-1 corrections (the staleness citation, §4's code block, the index tag mirror) | `37758362` |
+| `docs/tickets/TKT-288-fastembed-dev-embedding-backend.md` | the pass-2 pre-flight fix set (16 settled rulings) and the four new decision-log rows | `8841917c` |
 
 ## Risks / open questions
 
