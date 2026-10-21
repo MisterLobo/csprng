@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P1
 - **Tags:** backend
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-dev
 - **Agents (lifecycle):** author/cutter supervisor; implementer(s) (pending); testing (pending); QA (pending); closer (pending)
 - **Created:** 2026-10-21

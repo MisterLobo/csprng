@@ -5,7 +5,7 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** frontend, backend
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** frontend-dev
 - **Agents (lifecycle):** author/cutter supervisor; implementer(s) (pending); testing (pending); QA (pending); closer (pending)
 - **Created:** 2026-10-21
