@@ -29,6 +29,7 @@ Current mint side: `MintClaims` is hardcoded HS256 at `apps/core/internal/authz/
   - Public-key caching on boot and on rotation (no HTTP route); verifier provisioning (P, N, R, CS/C#) to obtain/cache the public key.
   - signal asymmetric algorithm path: accept the new alg in `auth.rs:167`; `key_pem` cache field already named.
   - Remove/retire the `CSPRNG_JWT_SECRET` dev-default placeholder path for minting (verifiers no longer need the symmetric secret).
+  - All JWTs Core mints — including identity/session tokens and any future credential types — migrate to asymmetric Transit signing; no HS256 residual remains for any Core-minted token.
 - Out of scope / non-goals:
   - ADR-022b acceptance (user-owned; must be accepted before build starts).
   - Custody values (custodians, ceremonies, cadence) — remain OPEN per ADR-017 §5; production custody resolution is a separate concern.

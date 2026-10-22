@@ -35,6 +35,7 @@ Core mints Core JWTs by sending claims to OpenBao Transit at the **platform `tra
 - Core credential: `kid phase1-hs256` → migrated, `aud csprng-core`, `apps/core/internal/authz/mint.go:50`.
 - Bootstrap credential: `kid bootstrap-phase1-hs256`, `aud csprng-bootstrap`, `purpose tenant-bootstrap`, `apps/core/internal/authz/bootstrap.go:52`.
 
+This applies to every JWT Core mints, including any future credential types — there is no HS256 residual for any Core-minted token.
 The HS256 symmetric residual is closed by construction: no holder of a symmetric secret can mint, because the signing key never leaves OpenBao Transit (`transit/sign/<name>`).
 
 **L3-storage reconciliation.** L3 keys live in OpenBao Transit (the KMS); they are sealed at rest with SOPS/age. SOPS/age is the at-rest sealing mechanism, not the KMS.
@@ -114,3 +115,4 @@ Trust assumptions:
 | 2026-10-21 | Platform-wide JWT key despite ADR-024 rejecting platform-wide key for per-tenant audit trails | Different artifact classes: identity tokens need single trust root; audit trails need per-tenant verifiability (GDPR Art. 30) | Citing ADR-024 against JWT key — rejected as category error |
 | 2026-10-22 | Public-key caching on boot and on rotation (no HTTP route for pubkey fetch) | User ruled Core does not expose an HTTP route for pubkey fetch; Core caches the pubkey on boot and on rotation. Reasoning: no HTTP surface needed; caching on boot + rotation is simpler and avoids an exposed endpoint. Alternatives rejected: JWKS HTTP endpoint (rejected: user directive, no HTTP route) |
 | 2026-10-22 | Public-key caching to Valkey on boot and on rotation; verifiers read from Valkey | User ruled that Core caches the pubkey to Valkey on boot and on rotation; verifiers read from Valkey. Reasoning: Valkey is already a shared store verifiers use; caching there removes the need for an HTTP route or push-based provisioning. Alternatives rejected: JWKS HTTP endpoint (rejected: no HTTP route needed); in-memory Core cache (rejected: verifiers are separate processes and cannot read Core's memory) |
+| 2026-10-22 | All Core-minted JWTs covered by ADR-037 / TKT-289a (user directive 2026-10-22) | Scope clarification: coverage extends to every JWT Core mints, including identity/session tokens and any future credential types; no carve-out for any Core-minted token; no HS256 residual remains for any Core-minted token. Alternatives rejected: limiting coverage to the two named credentials (Core credential + bootstrap) — rejected: leaves HS256 residual for identity/session/future tokens |
