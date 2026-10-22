@@ -14,28 +14,40 @@ Status lifecycle: `draft` (being written) → `reviewed` (passed internal review
 
 ## The review rubric and the round cap (binding, user directive 2026-10-22)
 
-The review loop above says "until the reviewers return ACCEPT". That is a STOPPING RULE, not a PASS BAR: it says when to stop but never what a reviewer is measuring, and it has no ceiling. A ticket's promotion review already has both (`AGENTS.md`'s rubric: an `A+ · A · A− · B+ · B · B− · C+ · C · C− · D+ · D · D− · F` scale with a `B−` floor, and a 10-pass cap under TKT-258). **An ADR's review now has both too.**
+The review loop above says "until the reviewers return ACCEPT". That is a STOPPING RULE, not a PASS BAR: it says when to stop but never what a reviewer is measuring, and it has no ceiling. A ticket's promotion review already has both (`AGENTS.md`'s rubric: an `A+ · A · A− · B+ · B · B− · C+ · C · C− · D+ · D · D− · F` scale with a `B−` floor, and a 10-pass cap under TKT-258). **An ADR's review has both too, and it uses the SAME scale and the SAME floor** — the ADR-039 lane already grades this way (`C+`, `B−`, "house floor B−"), so this section makes the practice explicit rather than inventing a parallel one.
 
-### The rubric
+### The scale, and the floor
 
-Every reviewer grades the ADR on six criteria and returns a verdict with the grade and the per-criterion findings:
+`A+ · A · A− · B+ · B · B− · C+ · C · C− · D+ · D · D− · F` — the ticket rubric's scale, unchanged. **`B−` is the lowest acceptable grade**; below it the ADR is rejected and the reasons are recorded. **A bare letter with no per-criterion findings is not a grade**: the verdict carries the grade AND the evidence that set it, and the reviewer must **audit** the grade.
 
-- **A — Context.** Is the problem grounded in the tree, and is the reason behind each tree state **CITED from the record** (a ticket, an ADR, a migration) rather than re-derived? An ADR that re-derives a reason a live ticket already records has not read the record, and it will silently contradict that ticket.
-- **B — Goal.** Is the decision stated so an implementer knows when it is done?
-- **C — Substance.** Is each rule **correct**, **reachable** (a carrier exists in a ticket) and **expressible** (a seam can carry it)? A rule with no carrier is never written; a rule with no seam is never implementable.
-- **D — Alternatives.** Is each rejected alternative recorded with the reason it was rejected?
-- **E — Deferred.** Is each open item recorded as OPEN with a named owner?
-- **F — Exposure.** Is each rule's failure mode fail-closed?
+### Each reviewer grades ONE HALF
 
-**The scale** is the ticket rubric's, and **`B−` is the lowest acceptable grade**: at or above it, the ADR may be promoted to `reviewed`; below it, it is rejected and the reasons are recorded. A bare letter with no per-criterion findings is **not** a grade.
+A reviewer grades **its own domain's half** and names that half in the verdict — the split the ADR-039 lane used: *"the buildability half only (the `backend` tag); the `security` half is the security reviewer's"*. A `security` reviewer is not asked to judge a backend decision's Goal, and a `backend` reviewer is not asked to judge the exposure of a crypto change. **The ADR's overall grade is the LOWEST half grade** — the floor is a floor on the whole decision, not on each reviewer's comfort.
 
-### THE ROUND CAP IS 10, AND IT IS HARD
+The verdict cell carries the grade and the half: `ACCEPT — buildability half, grade B− (house floor B−)`.
+
+### The six criteria, and the BARS that set each grade
+
+A reviewer grades the criteria its half owns, on the scale, against these bars — **what the reviewer must SEE to set the grade**, so the grade is auditable rather than asserted:
+
+| Criterion | **A** | **B** | **C** | **F** |
+| --- | --- | --- | --- | --- |
+| **A — Context** | every tree-state reason is **CITED from the record** (a ticket, an ADR, a migration) with `file:line`, and the forcing problem is named concretely | one reason is **re-derived instead of cited**, or one claim is unverifiable | the problem is asserted rather than grounded — a reader cannot check it | the ADR decides a question the tree does not pose |
+| **B — Goal** | the decision is stated so an implementer knows when it is done, with the shape, the invariant and the boundary | one of the three is implicit | the decision is a topic, not a decision | no decision is stated |
+| **C — Substance** | every rule is **correct**, **reachable** (a carrier exists in a ticket) and **expressible** (a seam can carry it) | one rule has no carrier or no seam | several rules are unreachable or inexpressible | the rules contradict each other |
+| **D — Alternatives** | each rejected option carries the reason it was rejected — including the one a reader would most expect to see argued | one rejection has no reason | rejections are listed, not argued | no alternatives are recorded |
+| **E — Deferred** | every open item carries an owner, what it blocks, and a trigger to revisit | one item lacks an owner or a trigger | open items are listed without owners | a decision is deferred with no owner at all |
+| **F — Exposure** | every rule's failure mode is **fail-closed**, and the exposure of the whole decision is stated | one rule's failure mode is unstated | one rule fails **OPEN** | the decision opens a hole |
+
+**A reviewer that cannot set a grade with the evidence at hand says so and names what it would need** — it does not guess a letter, and it does not withhold a grade to keep a round count down.
+
+### The round cap is 10, and it is hard
 
 An ADR that has not reached ACCEPT within **10 review rounds** does **not** get another round and is **not** promoted. The author stops, records the class ledger below, and escalates to the user with the ledger and the open blocking items. The user decides whether to accept it, cut it down, or re-scope it. **The cap is not waivable by the author, and no agent may promote an ADR that has hit it.**
 
 ### The class ledger — the loop must know why it is long
 
-Every review round records its findings under a class, so a long loop is **diagnosed** rather than endured:
+Every review round records its findings under a class, so a long loop is **diagnosed** rather than endured. **The class is MACHINE-READABLE**: each review record row's disposition cell BEGINS with the round's dominant class and its count, e.g. `REACH ×13 — …` or `PROPAGATE ×4, MECHANIC ×2 — …`.
 
 | Class | What it means | The right response |
 | ----- | ------------- | ------------------ |
@@ -47,6 +59,16 @@ Every review round records its findings under a class, so a long loop is **diagn
 | `STALE` | a restatement that drifted from the rule it copies | a script, not a review round |
 
 **A round dominated by `PROPAGATE`/`MECHANIC`/`STALE` is a signal that the propagation is MANUAL.** Fixing it by hand and resubmitting is what turns a 3-round review into a 12-round review: each hand-derived edit creates the next round's findings. **Build the check that would have caught it (a script or a gate), run it, and only then resubmit.** A finding in those classes that **the previous round's own fix introduced** is a defect of the fix, not a new review item — the right instrument for it is the script, not another round.
+
+### Where the rubric is RECORDED
+
+An ADR carries the rubric's record in its own body, so the grade is never a claim about an ADR that lives elsewhere:
+
+- **`## Review rubric`** — a table with one row per criterion the reviewer graded: `| Criterion | Grade | The finding that sets it |`, then one row naming the halves and the **overall grade (the lowest half grade)**.
+- **`## Review record`** — one row per round: `| Date | Reviewer | Verdict | Items raised / disposition |`, where the verdict cell carries the grade and the half (`ACCEPT — buildability half, grade B− (house floor B−)`) and the disposition cell BEGINS with the round's class token.
+- **`## Review rubric and round ledger`** — only when the ADR passed the cap: the per-round ledger that shows WHY the loop was long.
+
+`docs/adr/TEMPLATE.md` carries all three slots. `scripts/gate-adr-review-integrity.mjs` enforces the mechanical half: every bar's carrier resolves, every bound ticket's acceptance bars are real, an in-loop ADR carries a rubric grade and dated verdicts, and an ADR past the cap carries the ledger. **The graded half is a review verdict, never a gate finding** — a regex cannot judge sufficiency, and a gate that guesses teaches lanes to reach for `--no-verify`.
 
 Architecture documents (`docs/architecture/`) are **not** ADRs: they are design/spec documents, may hold broad concepts and scope, and carry **no status** and no acceptance gate. An architecture doc authorizes nothing by existing; anything binding on implementation needs an ADR or a ticket.
 

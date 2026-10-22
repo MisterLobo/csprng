@@ -19,6 +19,14 @@
     change immediately, resubmit until ACCEPT, then promote Status to
     `reviewed` with dated verdicts in the Review record, then prompt the
     user for acceptance. No agent sets `accepted`.
+  - REVIEW RUBRIC (user directive 2026-10-22): the six criteria, the house
+    scale with the `B−` floor, the one-half-per-reviewer rule, the hard
+    10-round cap and the class ledger live in `docs/adr/README.md` ->
+    "The review rubric and the round cap". THIS TEMPLATE carries its slots:
+    `## Review rubric` (the per-criterion grade and the overall grade), the
+    Review record (the grade and half in the verdict cell, the class token
+    in the disposition cell), and `## Review rubric and round ledger` (only
+    past the cap).
   - Decision logs are append-only (see the block at the end).
 -->
 
@@ -57,13 +65,44 @@ Anything consciously postponed, one row each: item, owner, what it blocks, trigg
 
 - [file or ADR](../../…) — what it contributes
 
+## Review rubric
+
+The rubric (`docs/adr/README.md` → *The review rubric and the round cap*) grades the ADR on six criteria — **A Context · B Goal · C Substance · D Alternatives · E Deferred · F Exposure** — on the house scale `A+ · A · A− · B+ · B · B− · C+ · C · C− · D+ · D · D− · F`, with **`B−` as the floor**. Each reviewer grades **its own domain's half** and names that half; the overall grade is the **lowest** half grade.
+
+One row per criterion the reviewer graded. **A bare letter with no finding is not a grade** — the third column is the evidence that sets it, and the reviewer audits its own grade.
+
+| Criterion | Grade | The finding that sets it |
+| --------- | ----- | ------------------------ |
+| A — Context | <A+..F> | <the tree-state reason that is cited, or the one that is re-derived> |
+| B — Goal | <A+..F> | <how the decision is stated, or what is implicit> |
+| C — Substance | <A+..F> | <the rule that is unreachable or inexpressible, or why none is> |
+| D — Alternatives | <A+..F> | <the rejection with no reason, or why each has one> |
+| E — Deferred | <A+..F> | <the open item with no owner or trigger, or why each has one> |
+| F — Exposure | <A+..F> | <the rule that fails open, or why each fails closed> |
+
+**Halves and the overall grade:** <reviewer> — <half> — <grade>; <reviewer> — <half> — <grade>. **Overall: <grade>** (the lowest half grade; the floor is `B−`).
+
 ## Review record
 
 | Date | Reviewer | Verdict | Items raised / disposition |
 | ---- | -------- | ------- | -------------------------- |
-| YYYY-MM-DD | <agent> | REQUEST-CHANGES / ACCEPT | <items and how each was resolved> |
+| YYYY-MM-DD | <agent> | REQUEST-CHANGES — <half> half, grade <A+..F> (house floor B−) | <CLASS> ×<n> — <items and how each was resolved> |
 
 Append one row per review round. `Status: reviewed` requires an ACCEPT row here.
+
+**The verdict cell carries the grade and the half**, and **the disposition cell BEGINS with the round's class token** (`DESIGN` / `REACH` / `EXPRESS` / `PROPAGATE` / `MECHANIC` / `STALE`, with its count) so the ledger is machine-readable and the loop can see why it is long. A round dominated by `PROPAGATE`/`MECHANIC`/`STALE` means the propagation is manual: build the check that would have caught it, run it, then resubmit.
+
+**The round cap is 10, and it is hard.** An ADR that has not reached ACCEPT within 10 rounds does not get another round and is not promoted — the author records the ledger below and escalates to the user.
+
+## Review rubric and round ledger
+
+*Only when the ADR passed the 10-round cap: the per-round ledger that shows WHY the loop was long. Omit this section otherwise.*
+
+| Rounds | Items | Dominant class | What it SHOULD have triggered |
+| ------ | ----- | -------------- | ------------------------------ |
+| <1-N> | <n> | <CLASS> | <the response the class calls for> |
+
+**The diagnosis:** <why the loop was long, and which part of it was mechanical> — **Overall: <grade>**
 
 ## Decision log (append-only)
 
