@@ -155,3 +155,8 @@ node scripts/gate-adr-review-integrity.mjs --staged
 # Doc-integrity gate — final QA gate: session stamps, ticket lifecycle, decision-log
 # table continuity, heading conformance. Read-only, never writes. Fail-closed.
 node scripts/gate-doc-integrity.mjs
+
+# TKT-289 required-sections gate — asserts post-rule tickets carry the
+# required sections (Goal, Scope, Acceptance criteria, Verification, Audit,
+# Decision log). Fail-closed.
+node scripts/gate-ticket-required-sections.mjs
