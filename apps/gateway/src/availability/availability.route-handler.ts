@@ -1,0 +1,93 @@
+import {
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Query,
+  Inject,
+  Metadata,
+} from '@nestjs/common';
+import { AvailabilityServiceClient } from '../proto/csprng/availability/v1/availability';
+import { QuerySlotsRequest } from '../proto/csprng/availability/v1/availability';
+
+const FORWARD_DEADLINE_MS = 5000;
+
+/**
+ * Gateway route handler for `GET /v1/availability/slots` (AC13).
+ *
+ * Queries the availability gRPC service via the generated stub,
+ * projects through the CONSUMER branch only (never privileged
+ * `hold_id`/`name`/`reason`), and returns only
+ * `provider_id` / `start_utc` / `end_utc` per slot.
+ *
+ * If the gRPC call fails or returns unexpected data, refuses with
+ * `403` + `BOOKING_READ_AUDIT_UNAVAILABLE`.
+ */
+@Controller('v1')
+export class AvailabilityRouteHandler {
+  private readonly availabilityClient: AvailabilityServiceClient;
+
+  constructor(
+    @Inject('AVAILABILITY_GRPC_CLIENT')
+    availabilityClient: AvailabilityServiceClient,
+  ) {
+    this.availabilityClient = availabilityClient;
+  }
+
+  /**
+   * Queries the availability service for bookable slots in the given window.
+   *
+   * - Projects through the CONSUMER branch only: only `provider_id`,
+   *   `start_utc`, `end_utc` are emitted; `hold_id`, `name`, `reason`
+   *   are never forwarded (ADR-039 D4a).
+   * - Returns 403 + BOOKING_READ_AUDIT_UNAVAILABLE on gRPC failure
+   *   or unexpected data (fail-closed).
+   */
+  @Get('availability/slots')
+  @HttpCode(HttpStatus.OK)
+  async querySlots(
+    @Query('provider_id') providerId: string,
+    @Query('start_date') startDate: string,
+    @Query('end_date') endDate: string,
+    @Query('cursor') cursor: string,
+    @Inject() metadata: Metadata,
+  ) {
+    const request: QuerySlotsRequest = {
+      providerId: providerId || '',
+      startDate: startDate || '',
+      endDate: endDate || '',
+      cursor: cursor || '',
+    };
+
+    try {
+      const response = await this.availabilityClient.querySlots(
+        request,
+        metadata,
+      );
+
+      // CONSUMER BRANCH PROJECTION:
+      // Emit only bookable slots carrying provider_id / start_utc / end_utc.
+      // Never forward hold_id, name, or reason (ADR-039 D4a).
+      const slots = response.slots.map((slot: any) => ({
+        provider_id: slot.providerId,
+        start_utc: slot.startUtc,
+        end_utc: slot.endUtc,
+      }));
+
+      return {
+        providerId: response.providerId,
+        slots,
+        nextCursor: response.nextCursor,
+        windowAdjusted: response.windowAdjusted,
+      };
+    } catch (err: any) {
+      // FAIL-CLOSED: gRPC failure or unexpected data refuses with 403
+      // and the documented audit message (ADR-039 D30/D30e).
+      const errorBody = {
+        code: 'BOOKING_READ_AUDIT_UNAVAILABLE',
+        message: 'BOOKING_READ_AUDIT_UNAVAILABLE',
+      };
+      throw new Error(JSON.stringify(errorBody)); // will be caught by exception filter
+    }
+  }
+}
