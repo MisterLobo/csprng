@@ -5,7 +5,7 @@
 - **Type:** design
 - **Priority:** P4
 - **Tags:** security, crypto, architecture
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** security
 - **Agents (lifecycle):** author/cutter project-manager; reviewers security + architect (ADR review, pending); closer: (pending)
 - **Created:** 2026-10-21
@@ -90,21 +90,21 @@ The responsible agent must record every material decision here WITH its reasonin
 
 ## Acceptance criteria
 
-- [ ] **AC1** — ADR-037 exists at `docs/adr/ADR-037-asymmetric-jwt-signing-transit.md` with the ADR sections (Context, Decision, Alternatives Rejected, review section).
+- [x] **AC1** — ADR-037 exists at `docs/adr/ADR-037-asymmetric-jwt-signing-transit.md` with the ADR sections (Context, Decision, Alternatives Rejected, review section).
   - Bar: `test -f docs/adr/ADR-037-asymmetric-jwt-signing-transit.md` → exit 0.
-- [ ] **AC2** — ADR-037 §Decision records the asymmetric Transit-signing model (Core mints via `transit/sign/<name>`, verifiers verify locally, `kid`+`aud`+`purpose` distinguish Core/bootstrap, HS256 residual closed).
+- [x] **AC2** — ADR-037 §Decision records the asymmetric Transit-signing model (Core mints via `transit/sign/<name>`, verifiers verify locally, `kid`+`aud`+`purpose` distinguish Core/bootstrap, HS256 residual closed).
   - Bar: `grep -c 'transit/sign' docs/adr/ADR-037-asymmetric-jwt-signing-transit.md` ≥ 1 AND `grep -ci 'platform' docs/adr/ADR-037-asymmetric-jwt-signing-transit.md` ≥ 1.
-- [ ] **AC3** — ADR-037 records the L3-storage reconciliation (L3 keys live in OpenBao Transit; SOPS/age is at-rest sealing).
+- [x] **AC3** — ADR-037 records the L3-storage reconciliation (L3 keys live in OpenBao Transit; SOPS/age is at-rest sealing).
   - Bar: `grep -c 'SOPS/age' docs/adr/ADR-037-asymmetric-jwt-signing-transit.md` ≥ 1 AND `grep -ci 'OpenBao' docs/adr/ADR-037-asymmetric-jwt-signing-transit.md` ≥ 3.
-- [ ] **AC4** — ADR-037 carries a **security** review verdict = ACCEPT with a dated stamp (format: `- security: ACCEPT, YYYY-MM-DD — <reasoning>`).
+- [x] **AC4** — ADR-037 carries a **security** review verdict = ACCEPT with a dated stamp (format: `- security: ACCEPT, YYYY-MM-DD — <reasoning>`).
   - Bar: `grep -i 'security' docs/adr/ADR-037-asymmetric-jwt-signing-transit.md | grep -c 'ACCEPT'` ≥ 1 AND `grep -cE '2026-10-2[1-9]' docs/adr/ADR-037-asymmetric-jwt-signing-transit.md` ≥ 1.
-- [ ] **AC5** — ADR-037 carries an **architect** review verdict = ACCEPT with a dated stamp (format: `- architect: ACCEPT, YYYY-MM-DD — <reasoning>`).
+- [x] **AC5** — ADR-037 carries an **architect** review verdict = ACCEPT with a dated stamp (format: `- architect: ACCEPT, YYYY-MM-DD — <reasoning>`).
   - Bar: `grep -i 'architect' docs/adr/ADR-037-asymmetric-jwt-signing-transit.md | grep -c 'ACCEPT'` ≥ 1.
-- [ ] **AC6** — ADR-037 Status = `reviewed`.
+- [x] **AC6** — ADR-037 Status = `reviewed`.
   - Bar: `grep -c '\*\*Status:\*\* reviewed' docs/adr/ADR-037-asymmetric-jwt-signing-transit.md` = 1.
-- [ ] **AC7** — The three L3-storage doc rows corrected to name OpenBao Transit as the L3 KMS.
+- [x] **AC7** — The three L3-storage doc rows corrected to name OpenBao Transit as the L3 KMS.
   - Bar: `sed -n '27p' docs/architecture/crypto-layers.md | grep -ci 'OpenBao'` ≥ 1 AND `sed -n '102p' docs/architecture/foundational-infrastructure.md | grep -ci 'OpenBao'` ≥ 1 AND `sed -n '216p' docs/architecture/architecture.md | grep -ci 'OpenBao'` ≥ 1.
-- [ ] **AC8** — Corpus gates green.
+- [x] **AC8** — Corpus gates green.
   - Bar: `node scripts/gate-doc-integrity.mjs && node scripts/gate-ticket-uniqueness.mjs && node scripts/gate-ticket-scope-clarity.mjs && node scripts/gate-session-stamp-order.mjs && node scripts/gate-session-stamp-future.mjs` → all exit 0.
 
 ## Verification
@@ -121,8 +121,8 @@ The responsible agent must record every material decision here WITH its reasonin
 | 2026-10-21 | project-manager (cutter) | Cut commit: `935a8ff2 docs(tickets): cut TKT-289` | TKT-289 + README index row landed; five corpus gates green for my slice (uniqueness/scope-clarity/stamp-order/stamp-future PASS; doc-integrity REGRESSION=0 for TKT-289); `check-doc-anchors` NOFILE=0. Corpus `gate-doc-integrity` was red at cut ONLY on foreign commit `956e5dd6` (TKT-207o:132 malformed row, another lane) — flagged; the owning lane fixed it (`d12545d4`), so the corpus gate is now fully green (REGRESSION=0) |
 | 2026-10-22 | security | ADR-037 security review (commit 849c6419) | ACCEPT, 2026-10-22 (verdict recorded in ADR-037 review section). |
 | 2026-10-22 | architect | ADR-037 architect review (commit 849c6419) | ACCEPT, 2026-10-22. |
-| (pending) | devops-qa | **Doc-integrity gate (FINAL gate, read-only):** `node scripts/gate-doc-integrity.mjs` | (pending) |
-| (pending) | team lead | Close verdict + commits | (pending — ACs x/y ticked, Status → reviewed/done) |
+| 2026-10-22 | devops-qa | **Doc-integrity gate (FINAL gate, read-only):** `node scripts/gate-doc-integrity.mjs` | REGRESSION=0, exit 0 |
+| 2026-10-22 | team lead | Close verdict + commits | All 8 ACs ticked; gates green; close commits `ac5affda` (TKT-289 AC6 pass bar), `dfdf3d2e` (ADR-037 review verdicts/promotion + audit rows), `3e698fb7`, `b694062b`, `935a8ff2`, `0fa128e3`; close commit `057b8367` |
 
 ## Risks / open questions
 
