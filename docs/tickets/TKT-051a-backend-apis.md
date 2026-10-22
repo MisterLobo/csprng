@@ -10,7 +10,7 @@
 - **Linked sessions:** `docs/sessions/2026-10-09.md`
 - **Parent:** [TKT-051 Client journey implementation](TKT-051-client-journey-impl.md) (`draft` — still `draft` at this pre-flight, on its own multi-lane grounds; the stale "blocked by TKT-050" clause is dropped because TKT-050 landed `done`). This is `TKT-051a`, a lettered slice of that parent.
 - **Depends on:** [TKT-050 Provider journey implementation](TKT-050-provider-journey-impl.md) (`done` — the supply/block shapes source, landed; see the 2026-10-14 superseding decision row); [ADR-007 booking/scheduling engine](../adr/ADR-007-booking-scheduling-engine.md) (accepted — availability, state machine, idempotency contract).
-- **References:** [ADR-007](../adr/ADR-007-booking-scheduling-engine.md) (slot generation §1.2, PENDING → HELD → CONFIRMED §2, conflicts §4, idempotency §6); [TKT-050](TKT-050-provider-journey-impl.md) (real provider supply with saved availability blocks); [TKT-051](TKT-051-client-journey-impl.md) (parent goal + journey map).
+- **References:** [ADR-007](../adr/ADR-007-booking-scheduling-engine.md) (slot generation §1.2, PENDING → HELD → CONFIRMED §2, conflicts §4, idempotency §6); [TKT-050](TKT-050-provider-journey-impl.md) (real provider supply with saved availability blocks); [TKT-051](TKT-051-client-journey-impl.md) (parent goal + journey map); [TKT-155c](TKT-155c-client-contracts.md) (`done` — opaque idempotency mint: booking create MUST use `mintIdempotencyKey()` (32 CSPRNG bytes, base64url) matching engine `NewIdempotencyToken()`; UUID-shaped tokens rejected as `IDEMPOTENCY_KEY_NOT_OPAQUE`).
 
 ## Goal
 
