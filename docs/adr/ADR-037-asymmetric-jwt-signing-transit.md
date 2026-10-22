@@ -61,7 +61,7 @@ What becomes true:
 - `kid`/`aud`/`purpose` distinguish the two credentials (Core vs bootstrap).
 
 What becomes harder:
-|- Public-key caching on boot and on rotation, plus verifier provisioning, are required (no HTTP route for pubkey fetch).
+- Public-key caching to Valkey on boot and on rotation; verifiers read from Valkey. No HTTP route, no push-based provisioning.
 - Verifier provisioning adds an operational surface.
 - Custody values (custodians, ceremonies, cadence) remain OPEN and must be resolved before production custody.
 
@@ -113,3 +113,4 @@ Trust assumptions:
 | 2026-10-21 | L3 classification: platform `transit/` mount (not tenant mount) | Core is sole JWT authority per ADR-017 §0; single trust root; no tenant is authority for identity tokens | Per-tenant mount — tenant would need sign capability, violating L2 boundary |
 | 2026-10-21 | Platform-wide JWT key despite ADR-024 rejecting platform-wide key for per-tenant audit trails | Different artifact classes: identity tokens need single trust root; audit trails need per-tenant verifiability (GDPR Art. 30) | Citing ADR-024 against JWT key — rejected as category error |
 | 2026-10-22 | Public-key caching on boot and on rotation (no HTTP route for pubkey fetch) | User ruled Core does not expose an HTTP route for pubkey fetch; Core caches the pubkey on boot and on rotation. Reasoning: no HTTP surface needed; caching on boot + rotation is simpler and avoids an exposed endpoint. Alternatives rejected: JWKS HTTP endpoint (rejected: user directive, no HTTP route) |
+| 2026-10-22 | Public-key caching to Valkey on boot and on rotation; verifiers read from Valkey | User ruled that Core caches the pubkey to Valkey on boot and on rotation; verifiers read from Valkey. Reasoning: Valkey is already a shared store verifiers use; caching there removes the need for an HTTP route or push-based provisioning. Alternatives rejected: JWKS HTTP endpoint (rejected: no HTTP route needed); in-memory Core cache (rejected: verifiers are separate processes and cannot read Core's memory) |
