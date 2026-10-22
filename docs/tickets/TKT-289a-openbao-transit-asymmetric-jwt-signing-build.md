@@ -1,6 +1,6 @@
 <!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
 
-# Ticket: TKT-289a — Wire OpenBao Transit asymmetric signing into MintClaims + JWKS endpoint + verifier provisioning
+# Ticket: TKT-289a — Wire OpenBao Transit asymmetric signing into MintClaims + public-key caching on boot and on rotation (no HTTP route) + verifier provisioning
 
 - **Type:** feature
 - **Priority:** P4
@@ -13,11 +13,11 @@
 
 ## Goal
 
-Build child of [TKT-289](TKT-289-asymmetric-jwt-signing-transit.md): replace Core's symmetric HS256 minting of Core JWTs with OpenBao Transit asymmetric signing on the platform `transit/` mount (non-exportable key), expose a JWKS endpoint so verifiers (P, N, R, CS/C#) obtain the public key, provision verifier-side public-key material, and extend signal's JWT algorithm path (`auth.rs:167`) to accept the asymmetric alg. Closes the HS256 residual where any holder of the symmetric secret can mint a valid Core assertion.
+Build child of [TKT-289](TKT-289-asymmetric-jwt-signing-transit.md): replace Core's symmetric HS256 minting of Core JWTs with OpenBao Transit asymmetric signing on the platform `transit/` mount (non-exportable key), expose a public-key caching mechanism on boot and on rotation (no HTTP route) so verifiers (P, N, R, CS/C#) obtain the public key, provision verifier-side public-key material, and extend signal's JWT algorithm path (`auth.rs:167`) to accept the asymmetric alg. Closes the HS256 residual where any holder of the symmetric secret can mint a valid Core assertion.
 
 ## Background / context
 
-[ADR-037](../adr/ADR-037-asymmetric-jwt-signing-transit.md) (accepted, 2026-10-22) decides the custody model: Core mints Core JWTs via OpenBao Transit at the platform `transit/` mount with an asymmetric non-exportable key; verifiers verify locally with the public key. [ADR-022b](../adr/ADR-022b-join-ticket-mint-authority.md) (draft) sequences the key material in two waves; wave 2 (this ticket) moves the join-ticket and Core credential planes onto asymmetric Transit signing plus a JWKS endpoint. Parent [TKT-289](TKT-289-asymmetric-jwt-signing-transit.md) is `done` and carries the custody decision; this ticket is the build child that implements it.
+[ADR-037](../adr/ADR-037-asymmetric-jwt-signing-transit.md) (accepted, 2026-10-22) decides the custody model: Core mints Core JWTs via OpenBao Transit at the platform `transit/` mount with an asymmetric non-exportable key; verifiers verify locally with the public key. [ADR-022b](../adr/ADR-022b-join-ticket-mint-authority.md) (draft) sequences the key material in two waves; wave 2 (this ticket) moves the join-ticket and Core credential planes onto asymmetric Transit signing plus public-key caching on boot and on rotation (no HTTP route). Parent [TKT-289](TKT-289-asymmetric-jwt-signing-transit.md) is `done` and carries the custody decision; this ticket is the build child that implements it.
 
 Current mint side: `MintClaims` is hardcoded HS256 at `apps/core/internal/authz/claims.go:401` / `apps/core/internal/authz/mint.go:77`, sourced from `CSPRNG_JWT_SECRET` with a dev-default placeholder at `apps/core/internal/server/server.go:418`. Validator side already accepts RS256 (`apps/core/internal/authz/claims.go:239`, `:437`) but the seam is inert. signal refuses any alg other than HS256 at `apps/signal/src/rtc/signaling/auth.rs:167`.
 
@@ -26,7 +26,7 @@ Current mint side: `MintClaims` is hardcoded HS256 at `apps/core/internal/authz/
 - In scope:
   - Wire `MintClaims` (and bootstrap mint) to OpenBao Transit `transit/sign/<name>` on the platform mount; non-exportable asymmetric key.
   - `kid`/`aud`/`purpose` constants preserved: Core credential `kid phase1-hs256` → migrated; bootstrap `kid bootstrap-phase1-hs256`, `aud csprng-bootstrap`, `purpose tenant-bootstrap`.
-  - JWKS endpoint serving the public key; verifier provisioning (P, N, R, CS/C#) to fetch/cache the public key.
+  - Public-key caching on boot and on rotation (no HTTP route); verifier provisioning (P, N, R, CS/C#) to obtain/cache the public key.
   - signal asymmetric algorithm path: accept the new alg in `auth.rs:167`; `key_pem` cache field already named.
   - Remove/retire the `CSPRNG_JWT_SECRET` dev-default placeholder path for minting (verifiers no longer need the symmetric secret).
 - Out of scope / non-goals:
@@ -45,16 +45,16 @@ Current mint side: `MintClaims` is hardcoded HS256 at `apps/core/internal/authz/
 
 - Mint side: replace the direct secret-based signing in `apps/core/internal/authz/mint.go` (`MintClaims` takes secret at `:77`) with an OpenBao Transit call against the platform `transit/` mount, mirroring the existing `apps/core/internal/openbao/audit_signing.go` platform-mount precedent (`:13`).
 - Key shape: platform-scoped L3; kid grammar `platform/{service}/{keytype}/v{n}` per `key-hierarchy-lifecycle.md:69`; no tenant mount holds it.
-- JWKS: add an HTTP route (location TBD by implementer within Core's existing server wiring) exposing the public key in JWKS form; verifiers fetch and cache.
+- Public-key caching: Core caches the public key on boot and on rotation (no HTTP route); verifiers obtain/cache the public key.
 - Verifier provisioning: P, N, R, CS/C# consume the public key locally; no shared secret.
 - signal: `apps/signal/src/rtc/signaling/auth.rs:167` — extend the accepted `alg` set beyond HS256 to the new asymmetric alg; cache field `key_pem` already named.
-- Boundary: this ticket owns the mint wiring, JWKS endpoint, verifier provisioning, and signal alg path. OpenBao Transit mount/key provisioning infra is assumed present (platform `transit/`); if not, record and stop (no improvisation).
+- Boundary: this ticket owns the mint wiring, public-key caching on boot and on rotation (no HTTP route), verifier provisioning, and signal alg path. OpenBao Transit mount/key provisioning infra is assumed present (platform `transit/`); if not, record and stop (no improvisation).
 
 ## Plan
 
 1. Confirm ADR-022b is accepted (stop line if still draft).
 2. Implement Transit-backed `MintClaims` + bootstrap mint; update kid/aud/purpose constants.
-3. Add JWKS endpoint + verifier provisioning.
+3. Add public-key caching on boot and on rotation (no HTTP route) + verifier provisioning.
 4. Update signal `auth.rs:167` alg path.
 5. Retire `CSPRNG_JWT_SECRET` mint-side dev-default usage.
 6. QA gate (owner: testing + QA agents): run scoped suite with coverage (`go test ./... -coverprofile=coverage.out`, `go tool cover -func=coverage.out`) and static analysis (`go vet ./...`); record in `## Audit`.
@@ -70,7 +70,7 @@ Current mint side: `MintClaims` is hardcoded HS256 at `apps/core/internal/authz/
 
 - [ ] AC1 — `MintClaims` signs via OpenBao Transit platform `transit/` mount (asymmetric, non-exportable): `grep -rn "transit/sign" apps/core/internal/authz/` returns at least one match; `go test ./apps/core/internal/authz/...` exits 0.
 - [ ] AC2 — No mint path reads `CSPRNG_JWT_SECRET` for signing: `rg -n "CSPRNG_JWT_SECRET" apps/core/internal/authz/` returns 0 matches; exit 0.
-- [ ] AC3 — JWKS endpoint serves the public key: `curl -s http://localhost:<core-port>/.well-known/jwks.json` (or documented route) returns 200 with a `keys` array containing the platform key's `kid`; exit 0.
+- [ ] AC3 — Public-key caching on boot and on rotation (no HTTP route): Core caches the public key on boot and on rotation; verifiers obtain the platform key's `kid`; exit 0.
 - [ ] AC4 — Verifiers (P, N, R, CS/C#) verify with public key only: scoped tests pass; `go test ./...` for verifier packages exits 0.
 - [ ] AC5 — signal accepts the asymmetric alg: `grep -n "RS256\|ES256\|PS256" apps/signal/src/rtc/signaling/auth.rs` returns at least one match and the HS256-only refusal at `:167` is removed/relaxed; `cargo test` in `apps/signal` exits 0.
 - [ ] AC6 — ADR-022b accepted before build starts: at implementation start, `grep -n '^- \*\*Status:\*\*' docs/adr/ADR-022b-join-ticket-mint-authority.md` prints `accepted`; if not, stop and record blocker (no build work).

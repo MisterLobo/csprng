@@ -61,7 +61,7 @@ What becomes true:
 - `kid`/`aud`/`purpose` distinguish the two credentials (Core vs bootstrap).
 
 What becomes harder:
-- A JWKS endpoint and verifier provisioning are required so verifiers obtain the public key.
+|- Public-key caching on boot and on rotation, plus verifier provisioning, are required (no HTTP route for pubkey fetch).
 - Verifier provisioning adds an operational surface.
 - Custody values (custodians, ceremonies, cadence) remain OPEN and must be resolved before production custody.
 
@@ -78,7 +78,7 @@ Trust assumptions:
 
 | Item | Owner | What it blocks | Trigger to revisit |
 | ---- | ----- | -------------- | ------------------ |
-| JWKS endpoint + verifier provisioning | child ticket | N/R verification | build child |
+| Public-key caching + verifier provisioning (Core caches pubkey on boot and on rotation; no HTTP route) | child ticket | N/R verification | build child |
 | `FilterByAvailability` IDOR fix | separate ticket | minting capability | before build |
 | Custody values (custodians, ceremonies, cadence) | ADR-017 §5 | production custody | ADR-017 §5 resolution |
 
@@ -112,4 +112,4 @@ Trust assumptions:
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-10-21 | L3 classification: platform `transit/` mount (not tenant mount) | Core is sole JWT authority per ADR-017 §0; single trust root; no tenant is authority for identity tokens | Per-tenant mount — tenant would need sign capability, violating L2 boundary |
 | 2026-10-21 | Platform-wide JWT key despite ADR-024 rejecting platform-wide key for per-tenant audit trails | Different artifact classes: identity tokens need single trust root; audit trails need per-tenant verifiability (GDPR Art. 30) | Citing ADR-024 against JWT key — rejected as category error |
-| 2026-10-21 | L3-storage reconciliation: OpenBao Transit is KMS, SOPS/age is at-rest sealing | Measured against tree; crypto-layers.md:195 and module-subsystem.md:297 reserve OpenBao for L2/L3; architecture.md:169 two-column row | SOPS/age-only wording in crypto-layers.md:27 / foundational-infrastructure.md:102 — overstated; corrected |
+| 2026-10-22 | Public-key caching on boot and on rotation (no HTTP route for pubkey fetch) | User ruled Core does not expose an HTTP route for pubkey fetch; Core caches the pubkey on boot and on rotation. Reasoning: no HTTP surface needed; caching on boot + rotation is simpler and avoids an exposed endpoint. Alternatives rejected: JWKS HTTP endpoint (rejected: user directive, no HTTP route) |
