@@ -9,11 +9,22 @@
 - **Author:** security · **Reviewers:** security, architect
 - **Revision:** initial draft (Part A of TKT-289). `reviewed` only after both reviewer ACCEPT.
 
+## Purpose
+
+This ADR settles how Core mints Core JWTs: by sending claims to OpenBao Transit on the platform `transit/` mount with an asymmetric, non-exportable signing key, closing the HS256 residual where any holder of the symmetric secret (currently P, the AI authority) can mint a valid Core assertion. It is needed now because the validator side already accepts RS256 (the asymmetric seam is inert while `MintClaims` is hardcoded HS256), the custody model for the minting key is OPEN per ADR-017 §5, and the L3-storage wording across the corpus disagrees (SOPS/age vs OpenBao Transit). The ADR also reconciles that L3 storage disagreement so implementers have a single authoritative statement.
+
+## Audience
+
+- **security:** owns the custody model (custodians, ceremonies, rotation cadence) and this review; defines the trust assumptions on OpenBao Transit non-exportability.
+- **architect:** owns L2/L3 classification and ADR structure; owns the ADR-024 tension reasoning (platform-wide JWT vs per-tenant audit).
+- **backend-dev (build child implementer):** owns `MintClaims` wiring to Transit, `kid`/`aud`/`purpose` constants, and verifier-side public-key provisioning.
+- **reviewers (security + architect):** both must ACCEPT before Status promotes to `reviewed`.
+
 ## Context
 
 Core mints every Core JWT with a **symmetric** HS256 secret. `MintClaims(c Claims, secret []byte)` is hardcoded HS256 at `apps/core/internal/authz/claims.go:401`. Because HS256 is symmetric, any service holding the secret — currently P (the AI authority) — can mint a valid Core assertion. That is the residual TKT-106z F21 names.
 
-The validator side already accepts RS256 — `apps/core/internal/authz/claims.go:239` (`jwt.WithValidMethods([]string{"HS256","RS256"})`) and `apps/core/internal/authz/claims.go:437` (`KeyFuncForSecrets`) — but the **mint** side is HS256, so the asymmetric seam is inert; `MintClaims` takes the secret directly (`apps/core/internal/authz/mint.go:77`), sourced from `CSPRNG_JWT_SECRET` with a source-controlled dev-default placeholder at `apps/core/internal/server/server.go:418`.
+The validator side already accepts RS256 — `apps/core/internal/authz/claims.go:239` (`jwt.WithValidMethods([]string{\"HS256\",\"RS256\"})`) and `apps/core/internal/authz/claims.go:437` (`KeyFuncForSecrets`) — but the **mint** side is HS256, so the asymmetric seam is inert; `MintClaims` takes the secret directly (`apps/core/internal/authz/mint.go:77`), sourced from `CSPRNG_JWT_SECRET` with a source-controlled dev-default placeholder at `apps/core/internal/server/server.go:418`.
 
 The custody model is OPEN and the docs disagree on where L3 lives. ADR-017 §5 leaves minting-key custody OPEN ("custodians, ceremonies, rotation cadence values", Review 2026-10-12 — expired) and its day-one floor cross-refs "SOPS/age-sealed platform keys". But the corpus's L3-storage wording is internally inconsistent: `crypto-layers.md:27` and `foundational-infrastructure.md:102` name only SOPS/age; `architecture.md:169` is the only two-column row (SOPS/age | OpenBao); `crypto-layers.md:195` and `module-subsystem.md:297` ("OpenBao Sidecar (L2/L3 Key Management)") say OpenBao is reserved for L2/L3. Measured against the tree, the truth is: **L3 keys live in OpenBao Transit (the KMS); SOPS/age is the at-rest sealing mechanism, not the KMS.**
 
@@ -34,7 +45,7 @@ The HS256 symmetric residual is closed by construction: no holder of a symmetric
 
 **Precedent.** `apps/core/internal/openbao/audit_signing.go`: `platform-audit-signing` on the platform mount (L3, pre-tenant cross-tenant events, `audit_signing.go:13`) and `<slug>/keys/audit-signing` on the tenant mount (L2, per-tenant trail, `audit_signing.go:119`). The per-tenant policy (`key-hierarchy-lifecycle.md:349`) grants `transit/verify/<slug>` but **not** `transit/sign/<slug>` — the tenant is the verifier, Core is the operator; key scoping ≠ operator. The JWT key follows the platform-mount shape, not the tenant shape.
 
-## Alternatives Rejected
+## Alternatives rejected
 
 - **Per-tenant symmetric.** Does not fix minting; P would hold all tenants' keys. Rejected.
 - **Per-tenant asymmetric.** Tenant-inside-token; P has no OpenBao access, and a tenant is never the authority for its users' identity tokens. Rejected.
@@ -42,13 +53,63 @@ The HS256 symmetric residual is closed by construction: no holder of a symmetric
 - **Shamir/secret-sharing on the mint path.** Reconstructs the key; pure loss on availability. Rejected.
 - **Two-key synthesis (Transit root + short-lived Core operational key).** Deferrable; not needed now. Rejected for this ADR (may be revisited).
 
+## Consequences
+
+What becomes true:
+- No symmetric secret holder can mint Core JWTs; the signing key never leaves OpenBao Transit.
+- Verifiers (P, N, R) need only the public key to verify, not a shared secret.
+- `kid`/`aud`/`purpose` distinguish the two credentials (Core vs bootstrap).
+
+What becomes harder:
+- A JWKS endpoint and verifier provisioning are required so verifiers obtain the public key.
+- Verifier provisioning adds an operational surface.
+- Custody values (custodians, ceremonies, cadence) remain OPEN and must be resolved before production custody.
+
+Enforcement surfaces:
+- ADR-017 §5 (custody model).
+- The build child ticket (implementation).
+- AC bars in TKT-289.
+
+Trust assumptions:
+- OpenBao Transit key is non-exportable.
+- Single trust root (ADR-017 §0).
+
+## Deferred
+
+| Item | Owner | What it blocks | Trigger to revisit |
+| ---- | ----- | -------------- | ------------------ |
+| JWKS endpoint + verifier provisioning | child ticket | N/R verification | build child |
+| `FilterByAvailability` IDOR fix | separate ticket | minting capability | before build |
+| Custody values (custodians, ceremonies, cadence) | ADR-017 §5 | production custody | ADR-017 §5 resolution |
+
+## References
+
+- `docs/adr/ADR-017-*.md` — custody model, L3 platform-scoped JWT authority (§0, §5).
+- `docs/adr/ADR-024-*.md` — per-tenant audit trail rejection of platform-wide key (§76); distinct artifact class.
+- `apps/core/internal/authz/claims.go` — validator accepts RS256 (239), `MintClaims` HS256 (401), `KeyFuncForSecrets` (437).
+- `apps/core/internal/authz/mint.go` — `MintClaims` takes secret directly (77); kid constant (50).
+- `apps/core/internal/authz/bootstrap.go` — bootstrap kid/aud/purpose (52).
+- `apps/core/internal/server/server.go` — `CSPRNG_JWT_SECRET` dev-default placeholder (418).
+- `apps/core/internal/openbao/audit_signing.go` — platform-mount precedent (13, 119).
+- `docs/.../key-hierarchy-lifecycle.md` — kid grammar (69); per-tenant policy (349).
+- `docs/.../crypto-layers.md` — L3 storage wording (27, 195).
+- `docs/.../foundational-infrastructure.md` — L3 storage wording (102).
+- `docs/.../architecture.md` — L3 storage row (169).
+- `docs/.../module-subsystem.md` — OpenBao sidecar L2/L3 (297).
+- `docs/tickets/TKT-289-asymmetric-jwt-signing-transit.md` — linked ticket.
+- `docs/tickets/TKT-106z-*.md` — F21 HS256 residual.
+
 ## Review record
 
-- security: ACCEPT, 2026-10-22 — HS256 residual and RS256 seam citations verified (claims.go:239/401/437, mint.go:77, server.go:418); kid/aud/purpose constants verified (mint.go:50, bootstrap.go:52); audit_signing.go precedent verified; ADR-024:76 tension reasoning matches; L3 classification consistent with key-hierarchy-lifecycle.md:69 and module-subsystem.md:297; L3-storage reconciliation matches (OpenBao Transit KMS, SOPS/age at-rest sealing). Minor cosmetic: foundational-infrastructure.md:102 and crypto-layers.md:27 already name OpenBao Transit (ADR 'only SOPS/age' phrasing slightly overstated); key-hierarchy-lifecycle citation at :349 lands on policy comment header (transit/verify at :361). No invented constructions; open items present.
-- architect: ACCEPT, 2026-10-22 — L3 classification consistent with ADR-017 section 0 single trust root; ADR-024 tension correctly reasoned as distinct artifact classes (per-tenant audit vs identity tokens); precedent audit_signing.go matches platform-mount shape; open items scoped to child ticket; no build/wiring in ADR; lifecycle compliant.
+| Date | Reviewer | Verdict | Items raised / disposition |
+| ---- | -------- | ------- | -------------------------- |
+| 2026-10-22 | security | ACCEPT | HS256 residual and RS256 seam citations verified (claims.go:239/401/437, mint.go:77, server.go:418); kid/aud/purpose constants verified (mint.go:50, bootstrap.go:52); audit_signing.go precedent verified; ADR-024:76 tension reasoning matches; L3 classification consistent with key-hierarchy-lifecycle.md:69 and module-subsystem.md:297; L3-storage reconciliation matches (OpenBao Transit KMS, SOPS/age at-rest sealing). Minor cosmetic: foundational-infrastructure.md:102 and crypto-layers.md:27 already name OpenBao Transit (ADR 'only SOPS/age' phrasing slightly overstated); key-hierarchy-lifecycle citation at :349 lands on policy comment header (transit/verify at :361). No invented constructions; open items present. |
+| 2026-10-22 | architect | ACCEPT | L3 classification consistent with ADR-017 section 0 single trust root; ADR-024 tension correctly reasoned as distinct artifact classes (per-tenant audit vs identity tokens); precedent audit_signing.go matches platform-mount shape; open items scoped to child ticket; no build/wiring in ADR; lifecycle compliant. |
 
-## Open items
+## Decision log (append-only)
 
-- JWKS endpoint / verifier provisioning (child ticket).
-- `FilterByAvailability` IDOR (prerequisite, separate ticket).
-- Custody values (ADR-017 §5 OPEN — custodians, ceremonies, cadence).
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-10-21 | L3 classification: platform `transit/` mount (not tenant mount) | Core is sole JWT authority per ADR-017 §0; single trust root; no tenant is authority for identity tokens | Per-tenant mount — tenant would need sign capability, violating L2 boundary |
+| 2026-10-21 | Platform-wide JWT key despite ADR-024 rejecting platform-wide key for per-tenant audit trails | Different artifact classes: identity tokens need single trust root; audit trails need per-tenant verifiability (GDPR Art. 30) | Citing ADR-024 against JWT key — rejected as category error |
+| 2026-10-21 | L3-storage reconciliation: OpenBao Transit is KMS, SOPS/age is at-rest sealing | Measured against tree; crypto-layers.md:195 and module-subsystem.md:297 reserve OpenBao for L2/L3; architecture.md:169 two-column row | SOPS/age-only wording in crypto-layers.md:27 / foundational-infrastructure.md:102 — overstated; corrected |
