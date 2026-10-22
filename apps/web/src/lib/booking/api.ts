@@ -3,7 +3,7 @@
  *
  * OWNERSHIP: this file is the BOOKING journey lane's own client surface. It
  * is deliberately NOT part of `lib/tenant-journey/api.ts` — that file is the
- * FOUNDER (tenant-onboarding) journey's surface (TKT-049), and the two
+ * FOUNDER (tenant onboarding) journey's surface (TKT-049), and the two
  * journeys are orthogonal. A 2026-10-12 correction (TKT-125m decision log)
  * moved the booking types and `createBooking` out of the founder file and
  * into this one; the founder file is byte-unchanged from its pre-slice state.
@@ -38,6 +38,7 @@ import {
   type ErrorEnvelope,
   type RequestOptions,
 } from '../tenant-journey/api';
+import { mintIdempotencyKey } from './idempotency';
 
 export { JourneyApiError };
 export type { RequestOptions };
@@ -161,10 +162,10 @@ export interface BookingView {
 /* ------------------------------------------------------------------ */
 
 function newIdempotencyKey(): string {
-  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
-    return crypto.randomUUID();
-  }
-  return `${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
+  // TKT-155c: opaque 256-bit base64url token, matching engine
+  // NewIdempotencyToken() (apps/core/internal/booking/ids.go). UUID-shaped
+  // tokens are rejected server-side (IDEMPOTENCY_KEY_NOT_OPAQUE).
+  return mintIdempotencyKey();
 }
 
 /**
