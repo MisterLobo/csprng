@@ -403,6 +403,37 @@ for (const adr of adrs) {
 // F8/F10/F11 — a reviewed ADR carries the rubric's RECORD: a graded row per
 // criterion, an overall grade, dated verdicts, and a machine-readable class
 // token on every round's disposition (the ledger the cap requires).
+// The house scale, DESCENDING: A+ is the best and F the worst, and the
+// letters are BANDS — B- is the BOTTOM of the B band, so C+ / C / C- all
+// sit BELOW the B- floor. (The repo's precedent: ADR-039 graded C+ ->
+// REQUEST-CHANGES and B- -> ACCEPT.)
+const GRADE_ORDER = [
+  'A+',
+  'A',
+  'A-',
+  'A\u2212',
+  'B+',
+  'B',
+  'B-',
+  'B\u2212',
+  'C+',
+  'C',
+  'C-',
+  'C\u2212',
+  'D+',
+  'D',
+  'D-',
+  'D\u2212',
+  'F',
+];
+const FLOOR = 'B-';
+function gradeAtOrAboveFloor(grade) {
+  const g = String(grade).trim();
+  const i = GRADE_ORDER.indexOf(g);
+  if (i === -1) return null; // an unknown grade is NOT "clears the floor"
+  return i <= GRADE_ORDER.indexOf(FLOOR);
+}
+
 const CRITERIA = [
   'A — Context',
   'B — Goal',
@@ -415,12 +446,29 @@ const CLASS_TOKEN =
   /^(DESIGN|REACH|EXPRESS|PROPAGATE|MECHANIC|STALE|NONE)(\s*×\s*\d+)?(\s*,\s*(DESIGN|REACH|EXPRESS|PROPAGATE|MECHANIC|STALE)\s*×\s*\d+)*\s*(—|\|)/;
 for (const adr of adrs) {
   if (adr.status !== 'reviewed') continue;
-  if (!/Overall:\s*\*{0,2}[A-F][+−-]?/.test(adr.rubric))
+  const overallM = adr.rubric.match(/Overall:\s*\*{0,2}([A-F][+−-]?)/);
+  if (!overallM) {
     findings.push({
       code: 'F8',
       where: `${adr.file}`,
       msg: 'an ADR at `reviewed` carries no overall rubric grade',
     });
+  } else {
+    // F14 — the floor is tested on the OVERALL grade, never on a half
+    const clears = gradeAtOrAboveFloor(overallM[1]);
+    if (clears === null)
+      findings.push({
+        code: 'F14',
+        where: `${adr.file}`,
+        msg: `the overall grade '${overallM[1]}' is not on the house scale`,
+      });
+    else if (!clears)
+      findings.push({
+        code: 'F14',
+        where: `${adr.file}`,
+        msg: `the overall grade is ${overallM[1]}, which is BELOW the ${FLOOR} floor — the ADR is not promotable to \`reviewed\``,
+      });
+  }
   for (const c of CRITERIA) {
     const re = new RegExp(
       `\\|\\s*\\*\\*${c}\\*\\*\\s*\\|\\s*\\*{0,2}[A-F][+−-]?`,
@@ -573,7 +621,7 @@ console.log(
   `  F3-F7  bound tickets' acceptance bars are real  TICKET       ${String(ticketFiles.length).padStart(7)}  ${String(regression.filter((f) => f.code >= 'F3' && f.code <= 'F7').length).padStart(10)}  ${String(historical.filter((f) => f.code >= 'F3' && f.code <= 'F7').length).padStart(9)}`,
 );
 console.log(
-  `  F8-F9  an in-loop ADR is graded and ledged      ADR          ${String(adrs.length).padStart(7)}  ${String(regression.filter((f) => ['F8', 'F9', 'F10', 'F11'].includes(f.code)).length).padStart(10)}  ${String(historical.filter((f) => ['F8', 'F9', 'F10', 'F11'].includes(f.code)).length).padStart(9)}`,
+  `  F8-F9  an in-loop ADR is graded and ledged      ADR          ${String(adrs.length).padStart(7)}  ${String(regression.filter((f) => ['F8', 'F9', 'F10', 'F11', 'F14'].includes(f.code)).length).padStart(10)}  ${String(historical.filter((f) => ['F8', 'F9', 'F10', 'F11', 'F14'].includes(f.code)).length).padStart(9)}`,
 );
 
 if (historical.length) {
