@@ -17,7 +17,7 @@ Ship a working client onboarding journey: self-registration → provider discove
 
 | Child | Slice | Status | Landing SHA |
 | ----- | ----- | ------ | ----------- |
-| [TKT-051a](TKT-051a-backend-apis.md) | Backend APIs (slots + booking create/confirm; discovery leg withdrawn 2026-10-22 — C2 rides the done 106 ranked surface) | open | to be filled at child close |
+| [TKT-051a](TKT-051a-backend-apis.md) | Backend APIs (gRPC booking + slots contracts + gateway REST proxy — carrier ruled by ADR-039; discovery leg withdrawn 2026-10-22, C2 rides the done 106 ranked surface) | open | to be filled at child close |
 | [TKT-051b](TKT-051b-c-pages.md) | C1–C4 pages (signup + discovery + booking + confirmation) | open | to be filled at child close |
 | [TKT-051c](TKT-051c-provisional-entry.md) | Provisional entry (OTP + ephemeral store + abuse controls) | done | `001e190b` impl, `00695ad6` testing, `17ce14d7` qa, `b8e272ee` doc-integrity, `39bd8c85` close |
 | [TKT-051d](TKT-051d-pii-wiring.md) | Per-tenant PII wiring (gated on TKT-125 close) | draft | to be filled at child close |
@@ -34,7 +34,7 @@ Ship a working client onboarding journey: self-registration → provider discove
 ## Scope
 
 - In scope (map — detail lives in the children; this parent keeps the goal + map + the single parent-owned e2e proof):
-  - Backend APIs (slots + booking create/confirm + idempotency + race; discovery leg withdrawn 2026-10-22 — C2 rides the [TKT-106o](TKT-106o-discovery-http-endpoints.md)/[TKT-106p](TKT-106p-search-pipeline-production-wiring.md) ranked surface, which already returns providers with bookable slots) → [TKT-051a](TKT-051a-backend-apis.md).
+  - Backend APIs (gRPC booking + slots contracts + gateway REST proxy + idempotency + race; discovery leg withdrawn 2026-10-22 — C2 rides the [TKT-106o](TKT-106o-discovery-http-endpoints.md)/[TKT-106p](TKT-106p-search-pipeline-production-wiring.md) ranked surface, which already returns providers with bookable slots) → [TKT-051a](TKT-051a-backend-apis.md).
   - C1–C4 pages (signup, discovery cards, slot picker + deposit + confirmation, mobile booking) → [TKT-051b](TKT-051b-c-pages.md) (C2 renders into the [TKT-106m](TKT-106m-c2-search-wiring.md)-owned `apps/web/src/app/page-pipeline-demo.tsx`, no second surface).
   - Provisional entry ("enter now, join later": OTP, ephemeral store, abuse controls, Join upgrade) → [TKT-051c](TKT-051c-provisional-entry.md).
   - Per-tenant once-only PII wiring (collect-once, consent display, no cross-tenant reuse) → [TKT-051d](TKT-051d-pii-wiring.md), gated on [TKT-125](TKT-125-l1-client-root-key-booking-pii.md) close.
@@ -56,10 +56,11 @@ Ship a working client onboarding journey: self-registration → provider discove
 - **Contract consumption:** 051a's booking create must use the opaque idempotency mint from [TKT-155c](TKT-155c-client-contracts.md) (`mintIdempotencyKey()` — 32 CSPRNG bytes, base64url), matching engine `NewIdempotencyToken()`; 051b's slot picker must use 155c's TZ helpers (`toDisplay`/`formatInZone`) for provider-local and consumer-locale display. Neither child may redefine these rules.
 - **Surface ownership (no duplication):** 051b owns the C3 page shell; the booking-surface section inside it is owned by [TKT-155b](TKT-155b-consumer-booking-ux.md). Discovery search/ranking stays in TKT-106m's `apps/web/src/app/page-pipeline-demo.tsx` (C2 surface, mounted at `/` by the root `page.tsx`) — no second surface, and C2's ranked cards already carry slots + availability state (`RankedCandidate`, 106p/TKT-275). 155b's picker consumes the `availability/slots` contract, never the ranked response's slots (those are discovery indicators). Provider schedule console is TKT-155a, not 051.
 - **No backend scope in this parent:** APIs/migrations/workflows are 051a's and the engine lane's.
+- **Journey carrier (ADR-039, `draft`):** the journey's slots + booking contracts ride **gRPC on core `:50051`** (`csprng.availability.v1.AvailabilityService`, `csprng.booking.v1.BookingJourneyService`), with the **browser-facing REST on the gateway**; core's `:8080` stays frozen to probes and metrics, and the landed Fiber availability routes are retired by 051a. The parent's first-booking e2e proof therefore runs browser → gateway REST → core gRPC, and 051a is gated on ADR-039 reaching `accepted` (house-rules: only an accepted ADR unlocks implementation).
 
 ## Plan
 
-1. **backend-lead:** land [TKT-051a](TKT-051a-backend-apis.md) — slots + booking create/confirm APIs on the ADR-007 engine (starts once the TKT-050 supply shapes are pinned; C2 discovery rides the done 106 ranked surface — discovery leg withdrawn 2026-10-22).
+1. **backend-lead:** land [TKT-051a](TKT-051a-backend-apis.md) — the gRPC booking + slots contracts plus the gateway REST proxy, on the ADR-007 engine (starts once ADR-039 is accepted and the TKT-050 supply shapes are re-pinned at implement time; C2 discovery rides the done 106 ranked surface — discovery leg withdrawn 2026-10-22).
 2. **frontend-lead:** land [TKT-051b](TKT-051b-c-pages.md) — C1–C4 pages wired to the 051a endpoints (starts when 051a endpoints exist; C2 renders into the 106m-owned `page-pipeline-demo.tsx` surface).
 3. **backend-lead:** land [TKT-051c](TKT-051c-provisional-entry.md) — provisional entry with abuse controls (no supply dependency; may start first once opened).
 4. **backend-lead:** land [TKT-051d](TKT-051d-pii-wiring.md) — per-tenant PII wiring (starts ONLY when TKT-125 closes).
@@ -123,6 +124,8 @@ npx playwright test src/client-journey/first-booking.spec.ts --reporter=line
 - **Risk (supply-shape drift):** TKT-050 (`done`) and TKT-049 (`done`) landed; residual risk is drift from those landed shapes at implement time — 051a re-pins the supply contract at implement time from the code as read (never transcribed on trust from this ticket's prose).
 - **Risk (surface collision):** 051b (C3 page shell) and TKT-155b (booking-surface UI) both target the C3 booking page; 051b owns the shell, 155b owns the booking surface. Pinned in Implementation details; revisit if either ticket's scope changes.
 - **Risk (051d tail):** 051d is gated on TKT-125 close (125h `qa`, 125j `draft`, 125p `open`, 125t `open`). Either keep 051 `draft` until they close or file an explicit deferral follow-up; do not auto-close 051 on 051a/051b/051c alone.
+- **Risk (journey carrier gate — ADR-039 `draft`):** the journey's slots + booking contracts ride gRPC on core `:50051` with the browser-facing REST on the gateway (ADR-039). House-rules unlock implementation only on an `accepted` ADR, and only the user may accept one, so 051a cannot be dispatched until ADR-039 clears its review loop (backend-lead + security) and the user accepts it. This parent's first-booking e2e AC depends on that chain, so the parent's close bar cannot be met before it.
+- **Risk (051b carrier drift):** 051b must consume the GATEWAY REST contract (`GET /api/v1/availability/slots`, `POST /api/v1/bookings`, `POST /api/v1/bookings/{id}/confirm|reject`), not core's Fiber routes — those are retired by 051a under ADR-039 D13. 051b's prose was re-pinned on 2026-10-22; watch for drift in its implement-time re-pin.
 - **Risk (missing 155c consumption):** 051a/051b must consume TKT-155c's opaque idempotency mint + TZ helpers rather than reinventing them (engine rejects UUID-shaped tokens as `IDEMPOTENCY_KEY_NOT_OPAQUE`).
 - **Risk (availability/booking engine readiness):** full ADR-007 §§2–6 (workflows, timers, Kill Bill webhooks, refund saga) may exceed what exists when this ticket starts. Mitigation per Plan/Decision log: ship the PENDING → HELD → CONFIRMED first-booking slice against whatever engine exists, and explicitly record the payment live-vs-stubbed boundary.
 - **Risk (wizard-completion trigger wiring, inherited):** if TKT-049's provisioning trigger slips, there is no live tenant scope for client signup/discovery — client journey cannot integrate until TKT-049 closes.
