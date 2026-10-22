@@ -455,7 +455,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-286](TKT-286-corpus-sweep-ripgrep-escaped-alternation.md) | Corpus sweep: ripgrep close bars whose alternation is written `\|` — three unfalsifiable bars on closed tickets, plus a guard | bugfix | process, docs, devops | draft | P7 |
 | [TKT-287](TKT-287-consolidate-threat-model.md) | Consolidate the threat model into one owning document (the gap: nothing owns it) | docs | architecture, security, docs | draft | P3 |
 | [TKT-288](TKT-288-fastembed-dev-embedding-backend.md) | fastembed as a dev-only embedding backend for the Python AI service | feature | backend, dx | done | P3 |
-| [TKT-289](TKT-289-asymmetric-jwt-signing-transit.md) | Asymmetric L3 JWT signing key in OpenBao Transit (Core mints, verifiers verify locally) + L3-storage doc reconciliation | design | security, crypto, architecture | draft | P4 |
+| [TKT-289](TKT-289-asymmetric-jwt-signing-transit.md) | Asymmetric L3 JWT signing key in OpenBao Transit (Core mints, verifiers verify locally) + L3-storage doc reconciliation | design | security, crypto, architecture | open | P4 |
 | [TKT-290](TKT-290-discovery-refresh-safe-search-availability.md) | Discovery: refresh-safe provider search + bookable availability on the provider card (parent) | bugfix | frontend, backend | done | P1 |
 | [TKT-290a](TKT-290a-web-discovery-refresh-safe-transport.md) | TKT-290 child — web: refresh-safe discovery transport (server-side bearer proxy) | bugfix | frontend | done | P1 |
 | [TKT-290b](TKT-290b-ranked-row-name-and-bookable-slots.md) | TKT-290 child — the ranked row carries the provider name and its bookable slots (proto + core + gateway) | feature | backend | done | P1 |
