@@ -3,7 +3,7 @@
 # ADR-037 — Asymmetric L3 JWT signing key in OpenBao Transit (Core mints, verifiers verify locally)
 
 - **Status:** reviewed
-- **Date:** 2026-10-21
+- **Date:** 2026-10-22
 - **Tags:** security, crypto, architecture
 - **Linked ticket:** `docs/tickets/TKT-289-asymmetric-jwt-signing-transit.md`
 - **Author:** security · **Reviewers:** security, architect
