@@ -665,7 +665,7 @@ The rubric (`docs/adr/README.md` → *The review rubric and the round cap*, user
 
 ## Review rubric and round ledger
 
-*This ADR passed the 10-round cap, so the ledger is recorded: the loop ran **12 rounds**, and the table shows why.*
+*This ADR **EXCEEDED** the 10-round cap — the loop ran **12 rounds** — so the ledger is recorded, and the table shows why. (CORRECTED, revision round 13: the sentence said the ADR "passed" the cap. It did not pass it; it went two rounds beyond it. The cap's trigger is *not converging*, and this loop DID converge — both reviewers returned ACCEPT at round 12 — so the cap did not bite, but the excess is the excess and it is stated as such.)*
 
 | Rounds | Items | Dominant class | What it SHOULD have triggered |
 | ------ | ----- | -------------- | ------------------------------ |
