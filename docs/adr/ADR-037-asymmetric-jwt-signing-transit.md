@@ -30,7 +30,7 @@ The custody model is OPEN and the docs disagree on where L3 lives. ADR-017 §5 l
 
 ## Decision
 
-Core mints Core JWTs by sending claims to OpenBao Transit at the **platform `transit/` mount**. The signing key is asymmetric and non-exportable; verifiers (P, N, R) verify locally with the public key. `kid`+`aud`+`purpose` distinguish the two credentials:
+Core mints Core JWTs by sending claims to OpenBao Transit at the **platform `transit/` mount**. The signing key is asymmetric and non-exportable; verifiers (P, N, R, CS/C#) verify locally with the public key. `kid`+`aud`+`purpose` distinguish the two credentials:
 
 - Core credential: `kid phase1-hs256` → migrated, `aud csprng-core`, `apps/core/internal/authz/mint.go:50`.
 - Bootstrap credential: `kid bootstrap-phase1-hs256`, `aud csprng-bootstrap`, `purpose tenant-bootstrap`, `apps/core/internal/authz/bootstrap.go:52`.
@@ -57,7 +57,7 @@ The HS256 symmetric residual is closed by construction: no holder of a symmetric
 
 What becomes true:
 - No symmetric secret holder can mint Core JWTs; the signing key never leaves OpenBao Transit.
-- Verifiers (P, N, R) need only the public key to verify, not a shared secret.
+- Verifiers (P, N, R, CS/C#) need only the public key to verify, not a shared secret.
 - `kid`/`aud`/`purpose` distinguish the two credentials (Core vs bootstrap).
 
 What becomes harder:
