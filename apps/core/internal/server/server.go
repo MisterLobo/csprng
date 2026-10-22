@@ -869,10 +869,8 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// the same validated JWT boundary. The service builder is
 	// deliberately non-dialing; an absent Cache becomes an explicit
 	// fail-closed counter rather than an allow-all limiter.
-	availabilityService, availabilityAudit, availabilityMetrics := buildAvailabilityServiceForEnv(deps, bunDBHandle, cfg.Env)
-	if availabilityService != nil {
-		RegisterAvailabilityRoutes(app, jwtConfig, availabilityService)
-	} else {
+	_, availabilityAudit, availabilityMetrics := buildAvailabilityServiceForEnv(deps, bunDBHandle, cfg.Env)
+	if availabilityAudit != nil {
 		log.Warn("availability routes disabled: no durable audit sink configured")
 	}
 	// TKT-106v: the pipeline metrics handle — the deny-path counter's

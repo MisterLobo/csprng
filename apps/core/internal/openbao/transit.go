@@ -116,6 +116,11 @@ func NewTransitClient(cfg TransitClientConfig) (*TransitClient, error) {
 }
 
 // systemCertPool returns the system cert pool (best-effort; returns empty on error).
+
+// Logical returns the logical client for Transit operations.
+func (c *TransitClient) Logical() logicalClient {
+	return c.logical
+}
 func systemCertPool() *x509.CertPool {
 	pool, err := x509.SystemCertPool()
 	if err != nil {

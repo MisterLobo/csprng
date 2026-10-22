@@ -1,11 +1,15 @@
 package authz
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/csprng/core/internal/openbao"
 )
 
 // Claims is the Phase 1 core-minted JWT claim envelope for csprng/core,
@@ -390,7 +394,12 @@ func classifyJWTError(err error) error {
 // path can be exercised end-to-end. A production caller that
 // mints real tokens should validate the Claims struct before
 // calling MintClaims.
-func MintClaims(c Claims, secret []byte) (string, error) {
+func MintClaims(c Claims, secret []byte, transit *openbao.TransitClient) (string, error) {
+	// Transit path: asymmetric signing via OpenBao
+	if transit != nil {
+		return mintClaimsTransit(c, transit)
+	}
+
 	if len(secret) == 0 {
 		return "", errors.New("authz: cannot mint: empty secret")
 	}
@@ -405,6 +414,69 @@ func MintClaims(c Claims, secret []byte) (string, error) {
 	return tok.SignedString(secret)
 }
 
+// mintClaimsTransit signs claims via OpenBao Transit asymmetric key.
+// The key path is derived from the kid: kid "phase1-hs256" maps to
+// transit mount "core/jwt", algorithm RS256.
+//
+// The Transit client must be configured with a valid OpenBao address
+// and token, and the asymmetric key must exist at the key path before
+// this function is called. Boot and rotation wiring ensure this.
+// Signing uses the Transit logical API Write endpoint:
+//   POST /v1/<mount>/sign/<key-name> with { "": <data>, "algorithm": "RS256" }.
+func mintClaimsTransit(c Claims, transit *openbao.TransitClient) (string, error) {
+	// Derive the Transit key path from the kid.
+	var keyPath string
+	switch c.Kid {
+	case "phase1-hs256":
+		keyPath = "core/jwt"
+	default:
+		keyPath = strings.TrimPrefix(c.Kid, "transit/")
+	}
+
+	// Serialize claims to JSON
+	jsonClaims, err := json.Marshal(toJWT(c))
+	if err != nil {
+		return "", fmt.Errorf("marshal claims: %w", err)
+	}
+
+	// Sign via Transit logical API: Write to transit/sign/<keyPath>
+	input := map[string]interface{}{
+		"":      jsonClaims,
+		"algorithm": "RS256",
+	}
+	resp, err := transit.Logical().Write(keyPath+"/sign", input)
+	if err != nil {
+		return "", fmt.Errorf("transit sign: %w", err)
+	}
+
+	if resp == nil || resp.Data == nil {
+		return "", errors.New("transit sign: empty response")
+	}
+
+	// The Transit sign response contains the base64url-encoded signature
+	signedData, ok := resp.Data["signature"].(string)
+	if !ok {
+		return "", errors.New("transit sign: no signature in response")
+	}
+
+	// Build the JWT: header.payload.signature
+	// Header: {"alg":"RS256","kid":"<kid>"}
+	header := map[string]interface{}{
+		"alg": "RS256",
+		"kid": c.Kid,
+	}
+	headerJSON, _ := json.Marshal(header)
+	headerB64 := base64.RawURLEncoding.EncodeToString(headerJSON)
+
+	// Payload: the registered claims
+	payloadB64 := base64.RawURLEncoding.EncodeToString(jsonClaims)
+
+	// Return: header.payload.signature
+	return fmt.Sprintf("%s.%s.%s", headerB64, payloadB64, signedData), nil
+}
+
+// ---------------------------------------------------------------------------
+// Issuer allowlist + multi-kid dispatch (TKT-070 Phase 1, Repair R5)
 // ---------------------------------------------------------------------------
 // Issuer allowlist + multi-kid dispatch (TKT-070 Phase 1, Repair R5)
 // ---------------------------------------------------------------------------

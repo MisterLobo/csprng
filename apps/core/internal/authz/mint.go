@@ -12,6 +12,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
+	"github.com/csprng/core/internal/openbao"
 )
 
 // Core JWT mint / Signal-assertion validate / revoke helpers (TKT-070
@@ -70,6 +71,11 @@ const (
 // non-empty the signing key is Keys[Kid] (fail-closed on unknown
 // kid); otherwise Secret is used. Keys is the rotation-ready path —
 // adding a kid needs configuration only.
+//
+// Transit is the OpenBao client for asymmetric JWT signing (TKT-289a).
+// When non-nil, MintClaims signs via the Transit sign endpoint rather
+// than HS256; the caller must ensure the Transit key exists at the
+// configured key path before calling.
 type MintConfig struct {
 	Issuer   string
 	Audience string
@@ -78,6 +84,7 @@ type MintConfig struct {
 	Keys     map[string][]byte
 	TTL      time.Duration
 	Now      func() time.Time
+	Transit  *openbao.TransitClient
 }
 
 // MintCoreJWT mints a Core JWT profile v1 token for sub with the
@@ -155,7 +162,7 @@ func MintCoreJWT(sub, tenantID string, roles []string, cfg MintConfig) (string, 
 		IssuedAt: n.Unix(),
 		Kid:      kid,
 	}
-	return MintClaims(c, secret)
+	return MintClaims(c, secret, cfg.Transit)
 }
 
 // ---------------------------------------------------------------------------
