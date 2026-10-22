@@ -102,8 +102,11 @@ function ticketCreated(doc) {
 // adoption date (the house anchor: `gate-ticket-scope-clarity.mjs` uses
 // `Created >= RULE_ADOPTED_FROM`). Anything older is grandfathered, and an
 // artifact with no parseable date is grandfathered too.
-function isAdopted(dateStr, explicit) {
-  if (explicit && explicit.has(dateStr)) return true;
+function isAdopted(dateStr, explicit, name) {
+  // the explicit escape hatch names FILES (an artifact the date rule cannot
+  // classify — e.g. created on the adoption date, so it is subject by the
+  // date rule but already carried findings at adoption)
+  if (explicit && name && explicit.has(name)) return true;
   if (!dateStr) return true;
   return dateStr < ADOPTION.date;
 }
@@ -120,16 +123,26 @@ function readDirFiles(dir, re) {
 
 function sectionOf(doc, heading) {
   const lines = doc.split('\n');
+  // The heading TEXT is compared, never the whole line: an ADR's sections
+  // live at different LEVELS ("### Enforcement surfaces" under Consequences,
+  // "## Decision" at the top), and matching the line would resolve to
+  // nothing — and a check that sees an empty section checks nothing.
+  const norm = (l) => l.replace(/^#+\s*/, '').trim();
+  const isHeading = (l) => /^#+\s/.test(l);
   // an EXACT heading wins; a prefix match is the fallback (a heading may
-  // carry a parenthetical). Without the exact-first rule, "## Review rubric"
-  // would resolve to "## Review rubric and round ledger".
-  let start = lines.findIndex((l) => l.trim() === heading);
+  // carry a parenthetical). Without the exact-first rule, "Review rubric"
+  // would resolve to "Review rubric and round ledger".
+  let start = lines.findIndex((l) => isHeading(l) && norm(l) === heading);
   if (start === -1)
-    start = lines.findIndex((l) => l.trim().startsWith(heading));
+    start = lines.findIndex((l) => isHeading(l) && norm(l).startsWith(heading));
   if (start === -1) return '';
+  // the section ends at the NEXT heading of the SAME OR HIGHER level — a
+  // deeper heading (### D1 — ...) is INSIDE the section, not a boundary
+  const level = (lines[start].match(/^#+/) || ['##'])[0].length;
   const out = [];
   for (let i = start + 1; i < lines.length; i++) {
-    if (/^#{2,4} /.test(lines[i])) break;
+    const m = lines[i].match(/^(#+)\s/);
+    if (m && m[1].length <= level) break;
     out.push(lines[i]);
   }
   return out.join('\n');
@@ -141,9 +154,9 @@ function parseAdr(file) {
   const doc = fs.readFileSync(path.join(ADR_DIR, file), 'utf8');
   const statusM = doc.match(/^- \*\*Status:\*\*\s*(\S+)/m);
   const status = statusM ? statusM[1].toLowerCase() : null;
-  const enforcement = sectionOf(doc, '## Enforcement surfaces');
-  const reviewRecord = sectionOf(doc, '## Review record');
-  const rubric = sectionOf(doc, '## Review rubric');
+  const enforcement = sectionOf(doc, 'Enforcement surfaces');
+  const reviewRecord = sectionOf(doc, 'Review record');
+  const rubric = sectionOf(doc, 'Review rubric');
   // the tickets this ADR binds
   const bound = new Set();
   for (const m of doc.matchAll(/TKT-\d+[a-z]?/g)) bound.add(m[0]);
@@ -336,13 +349,16 @@ const inLoopAdrs = allAdrs.filter(
   (a) => a.status && IN_LOOP_STATUS.has(a.status),
 );
 const findings = [];
+const advisory = []; // reported, never blocking
 const adrs = scopeAdrs
   .map(parseAdr)
   .filter((a) => a.status && IN_LOOP_STATUS.has(a.status));
 
 // F1/F2 — bars have carriers, and the carriers resolve
 for (const adr of adrs) {
-  const bars = adr.enforcement.split('\n').filter((l) => l.startsWith('- **'));
+  // a BAR is a BULLET — its title line plus its continuation lines (the
+  // `**Carrier:**` sits on the next line). Splitting by LINE checks nothing.
+  const bars = adr.enforcement.split(/\n(?=- \*\*)/);
   for (const bar of bars) {
     const title = bar.match(/^- \*\*(.+?)\*\* —/);
     if (!title) continue;
@@ -462,6 +478,65 @@ const ticketFiles = scopeTickets.filter((f) => {
 });
 for (const f of ticketFiles) checkTicket(f, findings);
 
+// F12 — a bound ticket must not claim to be UNBLOCKED while the ADR it
+// implements is not `accepted`. The ticket's own "Blocked on" line is what a
+// dispatcher reads; the ADR's header is not read. `reviewed` is never
+// sufficient (`docs/adr/README.md:12-13`).
+for (const adr of adrs) {
+  if (adr.status === 'accepted') continue;
+  for (const t of adr.bound) {
+    const files = readDirFiles(TICKET_DIR, new RegExp(`^${t}-.*\\.md$`));
+    if (!files.length) continue;
+    const tdoc = fs.readFileSync(path.join(TICKET_DIR, files[0]), 'utf8');
+    const m = tdoc.match(/^- \*\*Blocked on:\*\*([^\n]*)/m);
+    if (!m) continue;
+    const claim = m[1].trim();
+    if (/^NOTHING\b/.test(claim) && !/\baccepted\b/i.test(claim.slice(0, 40)))
+      findings.push({
+        code: 'F12',
+        where: `${files[0]}`,
+        msg: `the ticket says "Blocked on: NOTHING" while ${adr.file} is \`${adr.status}\`, not \`accepted\` — the ADR's acceptance is the user's alone`,
+      });
+  }
+}
+
+// F13 — an OBLIGATION stated in the Decision section must reach a bar. F1
+// fires only on an Enforcement-surface bullet that says "**Test bar", so a
+// rule stated in the Decision section with NO bar is invisible to it. The
+// marker set is deliberately narrow — the strongest obligation words — and a
+// bullet that names a carrier in its own text is exempt.
+const OBLIGATION =
+  /\b(MUST|DROPPED|IS NOT RETURNED|IS NOT PART OF|RECORD(S|ED)? A FALLBACK|IS REFUSED)\b/;
+for (const adr of adrs) {
+  // an ADR with no Enforcement surfaces section does not use the bar
+  // vocabulary at all (it carries its obligations another way) — the REACH
+  // class presupposes that bars exist
+  if (!/Test bar/.test(adr.enforcement)) continue;
+  const decision = sectionOf(adr.doc, 'Decision');
+  const bars = adr.enforcement;
+  for (const bullet of decision.split('\n')) {
+    const t = bullet.trim();
+    if (!t.startsWith('- **') && !t.startsWith('- ')) continue;
+    if (!OBLIGATION.test(t)) continue;
+    if (/\*\*Carrier:\*\*/.test(t)) continue;
+    if (/\bAC\d+[a-z]?\b/.test(t)) continue; // names its own criterion
+    // a distinctive slice of the obligation must appear in a bar
+    const words = t
+      .replace(/[^A-Za-z0-9 ]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length > 4);
+    const probe = words.slice(0, 6).join(' ').toLowerCase();
+    if (probe && bars.toLowerCase().includes(probe)) continue;
+    const alt = words.slice(-6).join(' ').toLowerCase();
+    if (alt && bars.toLowerCase().includes(alt)) continue;
+    advisory.push({
+      code: 'F13',
+      where: `${adr.file}:${t.slice(0, 60)}`,
+      msg: 'an obligation stated in the Decision section reaches no Enforcement-surface bar — ADVISORY: the probe is a word-slice heuristic and reports false positives on well-carried rules, so it is reported and never blocks',
+    });
+  }
+}
+
 // ---- classify adoption -----------------------------------------------------
 
 const regression = [];
@@ -472,7 +547,7 @@ for (const f of findings) {
   let adopted = false;
   if (adrMatch) {
     const a = adrs.find((x) => x.file === adrMatch[1]);
-    adopted = a ? isAdopted(a.date, ADOPTION.adr) : true;
+    adopted = a ? isAdopted(a.date, ADOPTION.adr, a.file) : true;
   } else if (tktMatch) {
     // `where` carries the FILE name; the ticket ID is its leading token.
     const tktId = tktMatch[1].match(/^(TKT-\d+[a-z]?)/)?.[1];
@@ -483,7 +558,7 @@ for (const f of findings) {
     const created = f0
       ? ticketCreated(fs.readFileSync(path.join(TICKET_DIR, f0), 'utf8'))
       : null;
-    adopted = isAdopted(created, ADOPTION.tickets);
+    adopted = isAdopted(created, ADOPTION.tickets, f0);
   }
   (adopted ? historical : regression).push(f);
 }
@@ -516,7 +591,7 @@ if (regression.length) {
   for (const f of regression)
     console.log(`  [${f.code}] ${f.where} — ${f.msg}`);
   console.log(
-    `\nTOTALS  REGRESSION=${regression.length}  HISTORICAL-DISCLOSED=${historical.length}`,
+    `\nTOTALS  REGRESSION=${regression.length}  HISTORICAL-DISCLOSED=${historical.length}  ADVISORY=${advisory.length}`,
   );
   console.log(
     "VERDICT: FAIL — the ADR review rubric's mechanical half is violated.",
@@ -525,8 +600,16 @@ if (regression.length) {
 }
 
 console.log(
-  `\nTOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=${historical.length}`,
+  `\nTOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=${historical.length}  ADVISORY=${advisory.length}`,
 );
+if (advisory.length) {
+  console.log(
+    `\nADVISORY findings — reported, never blocking — ${advisory.length}`,
+  );
+  for (const f of advisory.slice(0, 20))
+    console.log(`  [${f.code}] ${f.where} — ${f.msg}`);
+  if (advisory.length > 20) console.log(`  … ${advisory.length - 20} more`);
+}
 console.log(
   "VERDICT: PASS — every in-loop ADR's bars are carried, its acceptance bars are real, and it is graded and ledged.",
 );
