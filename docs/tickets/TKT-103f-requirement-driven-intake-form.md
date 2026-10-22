@@ -1,6 +1,6 @@
 <!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
 
-# Ticket: TKT-103f — Requirement-driven provider intake form (the typed evidence fields; any vertical field is conditional on the subject ruling)
+# Ticket: TKT-103f — Requirement-driven provider intake form (the typed evidence fields; no vertical field)
 
 - **Type:** feature
 - **Priority:** P8
@@ -30,10 +30,10 @@ Make the solo provider intake page render what the POLICY asks for instead of wh
 ## Scope
 
 - In scope:
-  - The **applicant-declared practice input** on the solo intake page — CONDITIONAL on the vertical-subject ruling: if the ruling keeps one, it is a free-text field; if the ruling makes the tenant the subject, this form carries no vertical field at all. Its name, semantics and authority class are fixed by the ruling, not by this ticket.
+  - **NO vertical field on this form** — the vertical-subject ruling is in (ADR-038 D1/D3): the vertical is the TENANT's declared vertical and the provider's declared practice is inform-only, so the applicant names no vertical and narrows no requirement set. (The decision log rows that proposed a conditional field are superseded — see the 2026-10-22 superseding row.)
   - The **requirement-list rendering**: one labelled input per effective requirement, keyed by the requirement key, with the requirement's own label, and an expiry field where the requirement says it expires.
   - The **zero-requirement case**: an unregulated vertical renders NO evidence inputs and shows self-attestation copy instead.
-  - The **submit body**: `{ evidence: Record<string, string> }` — keyed by requirement key — plus whatever applicant-declared field the ruling keeps. The shape is fixed by [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md) §2.
+  - The **submit body**: `{ evidence: Record<string, string> }` — keyed by requirement key, and nothing else. The shape is fixed by [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md) §2.
   - The **client function** that carries that body, replacing `submitEvidence`'s fixed three-field shape.
   - The **validation display** for the server's refusal: the missing/surplus key list is rendered in the page's error region.
 - Out of scope / non-goals:
@@ -49,7 +49,7 @@ Make the solo provider intake page render what the POLICY asks for instead of wh
 
 | Interface | This ticket's half | The owning ticket's half |
 | --------- | ------------------ | -------------------------- |
-| The intake request/response contract (`{evidence}` ⇄ `{vertical, requirements, missing}`, plus whatever field the subject ruling keeps) | consumes it as fixed by TKT-103d | [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md) owns the contract; this ticket must not re-derive it |
+| The intake request/response contract (`{evidence}` ⇄ `{vertical, requirements, missing, attached}`) | consumes it as fixed by TKT-103d | [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md) owns the contract; this ticket must not re-derive it |
 | `policy.EvidenceRequirement` (`key`, `label`, `expires`) | renders the key/label/expires it is given | TKT-103a owns the vocabulary; the page never hardcodes a field name |
 | The intake HTTP route | keeps the URL in ONE place in the client module | the uncut provider-journey transport ticket owns the route and the URL |
 | `apps/web/src/lib/provider-journey/api.ts` | changes the request shape and the client function | TKT-050a owns the existing client's other calls (invite accept, profile, availability) — this ticket touches only the intake call |
@@ -73,7 +73,7 @@ The details this ticket COMMITS TO.
   - when `expires` is true the input is a **date input** (`type="date"`); otherwise a text input;
   - each input has an associated `<label htmlFor>` (the accessible name is the requirement label) and the inputs are rendered inside a labelled `<fieldset>`/legend so the group is announced.
 - **Zero requirements → zero evidence inputs, and the page distinguishes the TWO reasons.** (i) The provider holds a provider identity row in a tenancy whose resolved list is EMPTY → the self-attestation copy ("no documents are required"), and the submission is `evidence: {}`. (ii) The provider holds NO provider identity row in any tenancy (`attached: false`) → a different copy saying the marketplace's requirements are asked once the provider joins a marketplace; the page submits `evidence: {}` and asserts no marketplace-specific attestation, because there is no marketplace to attest to. **The re-collection expectation is part of this copy: the marketplace's requirements are asked AT ATTACH, not now** — the empty list here is a deferral, never a permanent exemption (ADR-038 consequence 11).
-- The requirement list is fetched from the server and rendered as returned: the page does not pre-render a generic set of fields and does not filter a static list locally. (Under the applicant-claim ruling the list is fetched AFTER the claim is known; under the tenant-subject ruling it is fetched on load.)
+- The requirement list is fetched from the server and rendered as returned: the page does not pre-render a generic set of fields and does not filter a static list locally. (The tenant-subject ruling is in: the list is fetched on load, in the tenant-channel context of the marketplace being applied to.)
 - If the server answers with a refusal (missing keys, surplus keys), the page renders the returned key list in its existing error region (`role="alert"`), naming each key.
 
 ### 3. The submit body and the client function
@@ -106,8 +106,8 @@ The details this ticket COMMITS TO.
 
 ## Plan
 
-1. **frontend-dev:** add the requirement-list rendering to `apps/web/src/app/provider/join/page.tsx`, driven by the server's response (Implementation details §2), including the zero-requirement case — and, IF the vertical-subject ruling keeps one, the applicant-declared field (Implementation details §1).
-2. **frontend-dev:** change the client module's intake function to the contract shape in §3 (request `{evidence}` plus whatever field the ruling keeps; response `{vertical, requirements, missing}`), keeping the URL defined once in that module.
+1. **frontend-dev:** add the requirement-list rendering to `apps/web/src/app/provider/join/page.tsx`, driven by the server's response (Implementation details §2), including both zero-requirement cases (the unregulated tenancy, and the unattached provider) and the re-collection expectation.
+2. **frontend-dev:** change the client module's intake function to the contract shape in §3 (request `{evidence}`; response `{vertical, requirements, missing, attached}`), keeping the URL defined once in that module.
 3. **frontend-dev:** add the page specs (AC1, AC2, AC3) and the client-shape spec; no mock data outside `*.spec.*` files.
 4. **frontend-qa / frontend-testing:** run the scoped gates below; record the implementation-detail grade and the results in `## Audit`.
 5. **devops-qa:** the doc-integrity gate — the FINAL gate, read-only.
@@ -132,7 +132,7 @@ The details this ticket COMMITS TO.
 - [ ] **AC3 — the two zero-requirement cases render no evidence input and are distinguishable.** Pass bar: same jest command → exit 0; *(new)* spec asserting an empty `requirements` array with `attached: true` renders **no** input whose name is in the evidence set and submits `evidence: {}`; *(new)* spec asserting an empty `requirements` array with `attached: false` renders no evidence input AND renders the unattached copy (a different text node from the self-attestation copy) — the two cases must not be indistinguishable to the applicant.
 - [ ] **AC4 — the submit body is keyed by requirement key.** Pass bar: same jest command → exit 0; *(new)* spec asserting the captured request body's `evidence` is `{ "<requirement key>": "<value>" }` — the key is the requirement's key, and no key outside the requirement list is present. (Any additional field the ruling keeps is asserted by AC1, not here.)
 - [ ] **AC5 — the server's refusal is rendered.** Pass bar: same jest command → exit 0; *(new)* spec asserting a response carrying `missing: ["license_expiry"]` renders that key inside the page's `role="alert"` error region.
-- [ ] **AC6 — no mock data outside spec files, and no hardcoded evidence field names.** (The catalogue's keys are the eight verticals' lists, not the three the shipped table carried.) Pass bar: `grep -rniE "mock|fixture|stub|placeholder" --include="*.tsx" --include="*.ts" --exclude="*.spec.tsx" --exclude="*.spec.ts" apps/web/src/app/provider/join` → exit 1, zero matches. Pass bar: `grep -rniE "license_number|certification_body|license_expiry|business_registration|registering_authority|registered_practitioner_name|credential_type|credential_number|credential_body" apps/web/src/app/provider/join/page.tsx` → exit 1, zero matches (the field names live in the policy package, not in the page).
+- [ ] **AC6 — no mock data outside spec files, and no hardcoded evidence field names.** (The catalogue's keys are the eight verticals' lists, not the three the shipped table carried.) Pass bar: `grep -rniE "mock|fixture|stub|placeholder" --include="*.tsx" --include="*.ts" --exclude="*.spec.tsx" --exclude="*.spec.ts" apps/web/src/app/provider/join` → exit 1, zero matches. Pass bar: `grep -rniE "license_number|certification_body|license_expiry|business_registration|registering_authority|registered_practitioner_name|credential_type|credential_number|credential_body" apps/web/src/app/provider/join/page.tsx` → exit 1, zero matches (the field names live in the policy package, not in the page). The Verification block's grep must carry ALL NINE keys, not three.
 - [ ] **AC7 — the scoped frontend gate.** Pass bar: `cd apps/web && npx jest --config jest.config.cts "provider/join" --reporter=line` → exit 0 with every test PASS; the existing `provider/profile` and `provider/availability` suites are unaffected (`npx jest --config jest.config.cts "provider" --reporter=line` → exit 0).
 - [ ] **AC8 — static analysis and the doc-integrity gate.** Pass bar: `cd apps/web && npx tsc --noEmit` → exit 0, no errors. Pass bar: `node scripts/gate-doc-integrity.mjs` → exit 0 for this ticket's own findings.
 

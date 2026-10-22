@@ -37,7 +37,7 @@ Land the verification columns on the **tenant-scoped** membership row — `tenan
   - The migration pair: an `ALTER TABLE tenant_template.memberships` pair (the next free number at the time of cutting), with a WHY comment on each, produced by render-and-transcribe from the single-sourced Go, **added to the tenant-model parity gate's explicit migration list** (`apps/core/internal/provision/tenant_tables_test.go:214-232`) so the gate compares it.
   - The tenant-model parity gate's migration list — the existing gate already covers `tenant_template.memberships`, so this is a LIST ENTRY, not a new gate.
   - The registration assertion that `TenantMembership` stays in `TenantModels()` (no new model, so no new registration).
-  - The scope-isolation assertion: the migration adds no policy and no grant — the tenant scoping is the SCHEMA, and the columns inherit it with zero new policy.
+  - The scope-isolation assertion: the migration adds no policy and no grant — the tenant scoping is the SCHEMA, and the columns inherit it with zero new policy. (The WHY comment names **SCHEMA isolation** — the tenant handle's `search_path` — NOT the `tenant_isolation_memberships` predicate, which is on `public.memberships` only: `apps/core/migrations/000011_rls_enforcement.up.sql:61-62`.)
   - The stale-blocker correction, recorded in this ticket's Decision log (the HELD premise was false).
 - Out of scope / non-goals:
   - **Any policy or engine change** — [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md) owns the release decision and the audit; this ticket only makes the state storable.
@@ -65,7 +65,7 @@ The details this ticket COMMITS TO.
 
 ### 1. The Bun model change
 
-`apps/core/internal/models/membership.go`, on the existing `Membership` struct (`:119-129`), gains five fields, appended after `RevokedBy`:
+`apps/core/internal/models/tenant_identity.go`, on the existing `TenantMembership` struct (`:350-365` — the TENANT-SCOPED row, registered in `TenantModels()` at `apps/core/internal/models/tenant.go:354`), gains SIX fields, appended after `RevokedBy`:
 
 ```go
 // Verification state (TKT-103e; the shape ruled by TKT-103a 2026-10-13,
@@ -115,9 +115,9 @@ The gate is **hermetic** — it opens a deliberately unreachable DSN (`postgres:
 
 ## Plan
 
-1. **database-lead:** add the five nullable columns to the Bun `Membership` model, with the WHY comments in §1.
+1. **database-lead:** add the SIX nullable columns to the Bun `TenantMembership` model, with the WHY comments in §1.
 2. **database-lead:** render-and-transcribe the migration pair `000039_membership_verification_columns.{up,down}.sql` from that model, with the WHY comments in §2.
-3. **database-lead:** add the hermetic parity gate for `public.memberships` (§3) and the registration assertion that `Membership` stays in `PublicModels()`.
+3. **database-lead:** add the new migration to the EXISTING tenant-model parity gate's migration list (`apps/core/internal/provision/tenant_tables_test.go:214-232`) and the registration assertion that `TenantMembership` stays in `TenantModels()` — NOT a new public-table gate (§3).
 4. **database-lead:** refresh `docs/architecture/schema-erd.md` for the five columns, in the same commit as the model + SQL (the migration-policy requires the ERD refresh in the same commit).
 5. **database-qa / backend-testing:** run the scoped gates below; record the results in `## Audit`.
 6. **devops-qa:** the doc-integrity gate — the FINAL gate, read-only.
@@ -139,11 +139,13 @@ The gate is **hermetic** — it opens a deliberately unreachable DSN (`postgres:
 
 - [ ] **AC1 — the model carries the six columns on the TENANT-SCOPED membership row.** Pass bar: `cd apps/core && go test ./internal/models/ -run 'TestTenantMembershipVerificationColumns' -count=1` → exit 0 **with the test present** (add `go test ./internal/models/ -list 'TestTenantMembershipVerificationColumns' | grep -c 'TestTenantMembershipVerificationColumns'` → exit 0, output ≥ 1 — Go exits 0 on a pattern that matches nothing, so the existence assertion is part of the bar); *(new)* `TestTenantMembershipVerificationColumnsExist` asserts `models.TenantMembership` exposes `verification_status`, `verified_at`, `verification_expires_at`, `verified_by`, `rejection_reason` and `verified_requirement_list`, each NULLABLE (no `notnull` tag).
 - [ ] **AC2 — model ≡ SQL, hermetically, via the EXISTING tenant-model parity gate.** Pass bar: `cd apps/core && go test ./internal/provision/ -run 'TestTenantModelsParityWithTenantTemplate' -count=1` → exit 0 with the test present (`go test ./internal/provision/ -list 'TestTenantModelsParityWithTenantTemplate' | grep -c 'TestTenantModelsParityWithTenantTemplate'` → exit 0, output ≥ 1); the gate compares the Bun catalog for `tenant_template.memberships` against the SQL parsed from its NAMED migration list, so this ticket's migration MUST be in that list (`apps/core/internal/provision/tenant_tables_test.go:214-232`) and the model≡SQL equality is proved by the gate. The gate opens NO database (an unreachable DSN, `:194-200`).
-- [ ] **AC3 — the column names match the predicate contract.** Pass bar: `grep -ci "verification_state" apps/core/migrations/0000*_membership_verification_columns.up.sql` → exit 0, output **0** (the migration names the columns the schema lands, not the stale predicate string). Pass bar: `grep -c "verification_status" apps/core/migrations/0000*_membership_verification_columns.up.sql` → exit 0, output ≥ 1. The predicate's own correction is TKT-103g's; these bars pin the schema side of that pair.
+- [ ] **AC3 — the column names match the predicate contract.** Pass bar: `grep -ci "verification_state" apps/core/migrations/0000*_membership_verification_columns.up.sql` → exit **1**, output **0** (a zero-match `grep -c` prints 0 and EXITS 1; the migration names the columns the schema lands, not the stale predicate string). Pass bar: `grep -c "verification_status" apps/core/migrations/0000*_membership_verification_columns.up.sql` → exit 0, output ≥ 1. The predicate's own correction is TKT-103g's; these bars pin the schema side of that pair.
 - [ ] **AC4 — the migration pair exists with a WHY on each, and targets the tenant-scoped table.** Pass bar: `test -f apps/core/migrations/0000*_membership_verification_columns.up.sql && test -f apps/core/migrations/0000*_membership_verification_columns.down.sql && echo PAIR_EXISTS` → exit 0, output `PAIR_EXISTS`. Pass bar: `grep -c "WHY" apps/core/migrations/0000*_membership_verification_columns.up.sql` → exit 0, output ≥ 1; the same on the `.down.sql`. Pass bar: `grep -ci "ALTER TABLE tenant_template.memberships" apps/core/migrations/0000*_membership_verification_columns.up.sql` → exit 0, output ≥ 1 (the table is the tenant-scoped one, per ADR-038 revision round 1).
-- [ ] **AC5 — the columns are nullable and additive, with no default and no backfill.** Pass bar: `grep -cE "ADD COLUMN" apps/core/migrations/0000*_membership_verification_columns.up.sql` → exit 0, output exactly 6; `grep -ciE "DEFAULT|UPDATE |INSERT INTO" apps/core/migrations/0000*_membership_verification_columns.up.sql` → exit 0, output 0; `grep -ciE "NOT NULL" apps/core/migrations/0000*_membership_verification_columns.up.sql` → exit 0, output 0.
-- [ ] **AC6 — no new policy, no new grant, no new index.** Pass bar: `grep -ciE "CREATE POLICY|GRANT |REVOKE |CREATE INDEX" apps/core/migrations/000039_membership_verification_columns.up.sql` → exit 0, output 0.
-- [ ] **AC7 — the model stays registered in `TenantModels()`.** Pass bar: `cd apps/core && go test ./internal/models/ -run 'TestTenantMembership' -count=1` → exit 0 with the test present; *(new)* `TestTenantMembershipStillInTenantModels` asserts `models.TenantMembership` is in `TenantModels()` and that no new model type was added to either model registry.
+- [ ] **AC5 — the columns are nullable and additive, with no default and no backfill.** Pass bar: `grep -cE "ADD COLUMN" apps/core/migrations/0000*_membership_verification_columns.up.sql` → exit 0, output exactly 6; `grep -ciE "DEFAULT|UPDATE |INSERT INTO" apps/core/migrations/0000*_membership_verification_columns.up.sql` → exit **1**, output **0**; `grep -ciE "NOT NULL" apps/core/migrations/0000*_membership_verification_columns.up.sql` → exit **1**, output **0**.
+- [ ] **AC6 — no new policy, no new grant, no new index.** Pass bar: `grep -ciE "CREATE POLICY|GRANT |REVOKE |CREATE INDEX" apps/core/migrations/0000*_membership_verification_columns.up.sql` → exit **1**, output **0** (a zero-match `grep -c` prints 0 and EXITS 1).
+- [ ] **AC7 — the model stays registered in `TenantModels()`.** Pass bar: `cd apps/core && go test ./internal/models/ -list 'TestTenantMembership' | grep -c 'TestTenantMembership'
+cd apps/core && go test ./internal/models/ -run 'TestTenantMembership' -count=1
+cd apps/core && go test ./internal/provision/ -list 'TestTenantModelsParityWithTenantTemplate' | grep -c 'TestTenantModelsParityWithTenantTemplate'` → exit 0 with the test present; *(new)* `TestTenantMembershipStillInTenantModels` asserts `models.TenantMembership` is in `TenantModels()` and that no new model type was added to either model registry.
 - [ ] **AC8 — the ERD is refreshed in the same commit.** Pass bar: `grep -ci "verification_status" docs/architecture/schema-erd.md` → exit 0, output ≥ 1.
 - [ ] **AC9 — scoped static + test gates, and the doc-integrity gate.** Pass bar: `cd apps/core && go vet ./internal/models/ ./internal/provision/` → exit 0, no diagnostics. Pass bar: `cd apps/core && go test ./internal/models/ ./internal/provision/ -count=1 -coverprofile=coverage.out; go tool cover -func=coverage.out` → ≥60% statement coverage on every touched `internal/` package, and no `--- FAIL` line outside the foreign live-DB integration set named in [TKT-050's AC8](TKT-050-provider-journey-impl.md). Pass bar: `node scripts/gate-doc-integrity.mjs` → exit 0 for this ticket's own findings.
 
@@ -163,8 +165,8 @@ cd apps/core && go test ./internal/provision/ -run 'TestTenantModelsParityWithTe
 cd apps/core && go test ./internal/models/ ./internal/provision/ -count=1 -coverprofile=coverage.out
 cd apps/core && go tool cover -func=coverage.out
 test -f apps/core/migrations/0000*_membership_verification_columns.up.sql && test -f apps/core/migrations/0000*_membership_verification_columns.down.sql && echo PAIR_EXISTS
-grep -c "WHY" apps/core/migrations/000039_membership_verification_columns.up.sql
-grep -ciE "CREATE POLICY|GRANT |REVOKE |CREATE INDEX" apps/core/migrations/000039_membership_verification_columns.up.sql
+grep -c "WHY" apps/core/migrations/0000*_membership_verification_columns.up.sql
+grep -ciE "CREATE POLICY|GRANT |REVOKE |CREATE INDEX" apps/core/migrations/0000*_membership_verification_columns.up.sql
 grep -ci "verification_status" docs/architecture/schema-erd.md
 node scripts/gate-doc-integrity.mjs
 ```
