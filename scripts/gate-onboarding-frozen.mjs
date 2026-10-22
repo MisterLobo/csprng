@@ -18,7 +18,7 @@
 //   gate that refuses the commit is the only enforcement a lane cannot talk
 //   itself out of.
 //
-// WHAT IS FROZEN — the four path PREFIXES
+// WHAT IS FROZEN — the FIVE path PREFIXES
 //   A path is frozen iff it starts with one of FROZEN_PATH_PREFIXES (the
 //   trailing slash is normalised away first). The matching is PATH-ANCHORED:
 //   the previous matcher tested `p.includes('onboarding')` against the WHOLE
@@ -26,6 +26,24 @@
 //   including the migration's own destination under `apps/admin/`, and even a
 //   ticket file whose name mentions the word. That over-match is what this
 //   gate exists to fix.
+//
+//   The FIFTH prefix is the gateway's tenant-journey ORACLE
+//   (`apps/gateway/src/tenant-journey/`), added by the user's SECOND
+//   directive of 2026-10-22: "oracle in gateway must also be frozen and log
+//   with warning everytime a request is received. after the new home is built
+//   the old oracle is retired and requests will be responded with a
+//   deprecation error". The oracle is frozen for the same reason the
+//   `apps/web` lane is: it is the OLD side of TKT-277g's differential
+//   path-preservation proof AND the reference oracle the C# port (TKT-277d)
+//   is tested against. A change to it invalidates both.
+//
+//   NOT FROZEN: `apps/gateway/src/oracle-deprecation/` — the instrumentation
+//   TKT-277i adds (the warning on every oracle request, and the deprecation
+//   error that answers the request once the oracle is retired). It lives
+//   OUTSIDE the oracle directory ON PURPOSE: the responder must survive the
+//   oracle's eventual deletion, and it must be committable while the oracle
+//   is frozen. The self-test proves the exemption — see the
+//   `deprecation-responder-exempt` case.
 //
 // WHY `apps/admin/` IS EXEMPT BY NAME
 //   The new home of the wizard pages is `apps/admin/` (TKT-277e's work). A
@@ -64,11 +82,26 @@
 //   pre-commit phase is report-only. This is the TKT-219b precedent, for the
 //   same reason.
 //
-// THE MESSAGE PHASE JUDGES THE STAGED SET ONLY
-//   The working-tree check stays advisory. Otherwise a foreign lane's
-//   uncommitted work inside a frozen path would block a commit that does not
-//   touch it — which, in a shared tree with several lanes working at once,
-//   would make the gate a denial-of-service rather than a control.
+// THE FREEZE IS ENFORCED ON THE STAGED SET, IN EVERY MODE
+//   The act the freeze stops is a COMMIT that changes a frozen path, so the
+//   STAGED SET is where it is enforced. An uncommitted working-tree change
+//   under a frozen path is a DIAGNOSTIC: it is REPORTED in every mode and it
+//   never refuses. Two reasons, and the second one is live right now:
+//
+//   - A shared tree has several lanes working at once. One lane's in-flight
+//     work inside a frozen path would otherwise block EVERY other lane's
+//     commits — a gate that refuses unrelated work is a denial-of-service,
+//     not a control.
+//   - The oracle directory (`apps/gateway/src/tenant-journey/`) currently
+//     carries a live, unowned in-flight change from a lane that is not party
+//     to this family. A refusal there would block the whole repository until
+//     its owner decided what to do with it. See TKT-277h's `## Risks`.
+//
+//   The message phase judges the staged set only; the plain invocation judges
+//   the staged set too, and reports the working tree in both cases. The
+//   `--advisory` phase NEVER refuses — that is its documented contract, and
+//   it is also what keeps a foreign lane's dirty tree from stopping every
+//   commit in the repository.
 //
 // THE STAGED SET INCLUDES DELETIONS
 //   The removal act this gate governs is the DELETION of
@@ -122,13 +155,26 @@ const EXIT_USAGE = 2;
 // ---------------------------------------------------------------------------
 
 /**
- * The four frozen path PREFIXES. A path is frozen iff it starts with one of
+ * The FIVE frozen path PREFIXES. A path is frozen iff it starts with one of
  * these, after the trailing slash is normalised away. The three design-doc
  * paths keep the coverage they had; `apps/web/src/app/onboarding/` is the
- * addition — the app-code lane the trim will eventually remove.
+ * app-code lane the trim will eventually remove; and
+ * `apps/gateway/src/tenant-journey/` is the gateway's tenant-journey ORACLE,
+ * frozen by the user's second directive of 2026-10-22.
+ *
+ * The oracle is frozen for the same reason the `apps/web` lane is: it is the
+ * OLD side of TKT-277g's differential path-preservation proof AND the
+ * reference oracle the C# port (TKT-277d) is tested against. A change to it
+ * invalidates both.
+ *
+ * NOT in this list, ON PURPOSE: `apps/gateway/src/oracle-deprecation/` — the
+ * instrumentation TKT-277i adds. The responder must survive the oracle's
+ * eventual deletion and must be committable while the oracle is frozen, so it
+ * lives outside the oracle directory. The self-test proves the exemption.
  */
 const FROZEN_PATH_PREFIXES = [
   'apps/web/src/app/onboarding/',
+  'apps/gateway/src/tenant-journey/',
   'docs/design/onboarding/',
   'docs/design/auth/provider-invite-accept.html',
   'docs/design/auth/sso-login.html',
@@ -179,8 +225,9 @@ export function isAdminExempt(p) {
 
 /**
  * Is this path frozen? PATH-ANCHORED: the path must START with one of the
- * four prefixes. The old matcher tested `p.includes('onboarding')` against the
- * whole path, which refused any staged path that merely contained the word.
+ * frozen prefixes. The old matcher tested `p.includes('onboarding')` against
+ * the whole path, which refused any staged path that merely contained the
+ * word.
  */
 export function isFrozenPath(p) {
   if (isAdminExempt(p)) return false;
@@ -521,6 +568,8 @@ export function evaluateStaged(staged, opts) {
 
 const PASS_MESSAGE = [
   'GATE-ONBOARDING-FROZEN PASS: the tenant-onboarding lane is frozen (no staged change to a frozen path).',
+  '  FROZEN: the tenant-onboarding lane in apps/web (apps/web/src/app/onboarding/)',
+  "  AND the gateway's tenant-journey oracle (apps/gateway/src/tenant-journey/).",
   '  The freeze lifts only when the new home has PROVEN it preserves the path AND the',
   '  user has authorized the removal — the migration landing is not the expiry any more.',
   `  A removal needs a commit-message waiver:\n      ${UNFREEZE_LINE}\n` +
@@ -573,15 +622,19 @@ const USAGE = [
   'gate-onboarding-frozen.mjs — the tenant-onboarding lane is FROZEN (TKT-277h).',
   '',
   'USAGE:',
-  '  node scripts/gate-onboarding-frozen.mjs                    # fail-closed (staged + working tree)',
+  '  node scripts/gate-onboarding-frozen.mjs                    # fail-closed on the staged set',
   '  node scripts/gate-onboarding-frozen.mjs --advisory         # report only, never refuses',
   '  node scripts/gate-onboarding-frozen.mjs --message <path>   # fail-closed, staged set only',
-  '  node scripts/gate-onboarding-frozen.mjs --selftest         # the four pinned cases',
+  '  node scripts/gate-onboarding-frozen.mjs --selftest         # the six pinned cases',
   '  node scripts/gate-onboarding-frozen.mjs --help',
   '',
   'WHAT IS FROZEN (path PREFIXES, matched from the start of the path):',
   ...FROZEN_PATH_PREFIXES.map((p) => `  ${p}`),
   `  EXEMPT: ${ADMIN_EXEMPT_PREFIX} — the migration's own destination is never blocked.`,
+  "  NOT frozen: apps/gateway/src/oracle-deprecation/ — TKT-277i's instrumentation",
+  '  lives OUTSIDE the oracle directory on purpose: the deprecation responder must',
+  "  survive the oracle's eventual deletion, and it must stay committable while the",
+  '  oracle is frozen. The self-test proves the exemption.',
   '',
   'THE WAIVER (exactly one line, in the commit message BODY):',
   `  ${UNFREEZE_LINE}`,
@@ -589,17 +642,20 @@ const USAGE = [
   '  `user-authorized` token, a real calendar date and a ticket id are ALL present,',
   '  AND the named ticket carries a table with an `Authorizer` column holding a data',
   `  row whose \`${AUTHORIZER_COLUMN}\` cell is exactly \`${AUTHORIZER_VALUE}\`.`,
+  '  The waiver is PATH-GENERAL: one waiver naming an authorized ticket lifts the',
+  '  freeze for the frozen paths generally — the apps/web lane AND the gateway',
+  '  oracle. There is no second waiver vocabulary and no per-path waiver.',
   '',
   'OPTIONS:',
   '  --message <path>  The commit-message file. Supplies the waiver. A hook that',
   '                    receives it as $1 (commit-msg) passes `--message "$1"`.',
   '                    This phase judges the STAGED SET only: the working-tree',
-  "                    check stays advisory, so another lane's uncommitted work",
+  "                    condition is reported, so another lane's uncommitted work",
   '                    inside a frozen path cannot block an unrelated commit.',
   '  --advisory        Report every finding, exit 0. This is the pre-commit phase:',
   '                    it has no commit message, so it cannot judge a waiver, and',
   '                    refusing there would leave --no-verify as the only escape.',
-  '  --selftest        Run the four pinned cases against fixtures built under the OS',
+  '  --selftest        Run the six pinned cases against fixtures built under the OS',
   "                    temp dir. This repository's tickets are never read.",
   '  --help, -h        This text, exit 0.',
   '',
@@ -614,7 +670,8 @@ const USAGE = [
   '  0  no finding — or findings were reported under --advisory, or the gate failed',
   '     internally, which is also 0 on purpose: core.hooksPath makes this a shared',
   '     resource, so a gate bug must not be able to block the repository.',
-  '  1  at least one finding (the default, fail-closed mode)',
+  '  1  at least one finding (the default, fail-closed mode). A finding is a STAGED',
+  '     change to a frozen path; the working-tree condition is never a finding.',
   '  2  usage error',
 ].join('\n');
 
@@ -713,29 +770,24 @@ function main(opts) {
     process.exit(EXIT_FINDING);
   }
 
-  // The working-tree check is ADVISORY in the message phase: another lane's
-  // uncommitted work inside a frozen path must not block a commit that does
-  // not touch it. The plain invocation keeps today's fail-closed behaviour.
+  // The working-tree condition is a DIAGNOSTIC in EVERY mode: it is reported
+  // and it never refuses. The freeze is a commit-time control — the act it
+  // stops is a commit that changes a frozen path — and in a shared tree a
+  // refusal here would block every lane's commits, including the ones that
+  // have nothing to do with the frozen path. See the header comment.
   if (wtHits.length > 0) {
     reportHits(
       wtHits,
-      'uncommitted working-tree change(s) under a frozen path:',
+      'uncommitted working-tree change(s) under a frozen path (reported only):',
     );
-    if (opts.message) {
-      console.error(
-        '  (reported only in the message phase: another lane may be working in the',
-        '  tree, and an unrelated commit must not be blocked by it)',
-      );
-    } else {
-      reportRefusal({
-        hits: wtHits,
-        reason:
-          'the working tree carries an uncommitted change under a frozen path ' +
-          '(the plain invocation is fail-closed for both the staged set and the ' +
-          'working tree)',
-      });
-      process.exit(EXIT_FINDING);
-    }
+    console.error(
+      [
+        '  (reported only, never a refusal: the freeze is enforced on the STAGED',
+        '   set, which is the commit that would change a frozen path. A working-tree',
+        '   hit must not block a commit that does not touch it — in a shared tree',
+        '   that would stop every lane in the repository.)',
+      ].join('\n'),
+    );
   }
 
   if (opts.advisory) {
@@ -779,10 +831,17 @@ const UNAUTHORIZED_TICKET = [
 ].join('\n');
 
 /**
- * The four pinned cases. They drive the SAME matcher, waiver parser and
+ * The six pinned cases. They drive the SAME matcher, waiver parser and
  * corroboration check the real modes drive — the staged list, the message
  * file and the ticket files are fixtures this run builds itself, so the
  * self-test passes whether or not any authorization exists in the corpus.
+ *
+ * The FIRST FOUR are load-bearing: the existing acceptance criteria grep for
+ * their exact strings, so they are printed byte-identically and in the same
+ * order. The fifth and sixth were added with the gateway oracle freeze: the
+ * oracle is refused (modification AND deletion), and the deprecation
+ * responder's path — which lives OUTSIDE the oracle directory on purpose — is
+ * proven exempt.
  */
 const SELF_TEST_CASES = [
   {
@@ -889,11 +948,98 @@ const SELF_TEST_CASES = [
       return 'waiver=parsed ticket=TKT-900 corroborated=true refused=false';
     },
   },
+  {
+    id: 'oracle-frozen',
+    what:
+      'the gateway tenant-journey ORACLE is frozen: a MODIFIED and a DELETED ' +
+      'oracle path are both refused with no waiver',
+    run(fx) {
+      const staged = [
+        { status: 'M', path: 'apps/gateway/src/tenant-journey/jwt-hook.ts' },
+        {
+          status: 'D',
+          path: 'apps/gateway/src/tenant-journey/tenant-journey.service.ts',
+        },
+      ];
+      assert(
+        isFrozenPath('apps/gateway/src/tenant-journey/jwt-hook.ts') === true,
+        'the oracle path is not frozen',
+      );
+      const r = evaluateStaged(staged, {
+        message: null,
+        ticketsDir: fx.ticketsDir,
+      });
+      assert(
+        r.hits.length === 2,
+        `expected 2 frozen hits, got ${r.hits.length}`,
+      );
+      assert(r.refused, 'the ORACLE change was NOT refused');
+      assert(!r.waiver.present, 'a waiver was found where there is no message');
+      const deleted = r.hits.find((h) => h.status === 'D');
+      assert(deleted, 'the DELETED oracle path was not among the hits');
+      // The waiver is PATH-GENERAL: the same corroborated waiver that lifts
+      // the apps/web freeze lifts the oracle's. There is no second waiver
+      // vocabulary and no per-path waiver.
+      const waived = evaluateStaged(staged, {
+        message: readMessageFile(fx.messageAuthorized),
+        ticketsDir: fx.ticketsDir,
+      });
+      assert(
+        waived.waiver.present && waived.waiver.ok,
+        'the waiver line was not parsed',
+      );
+      assert(
+        !waived.refused,
+        'a corroborated waiver did NOT lift the oracle freeze',
+      );
+      return 'staged=2 frozen-hits=2 (M + D) refused=true (waiver lifts it)';
+    },
+  },
+  {
+    id: 'deprecation-responder-exempt',
+    what:
+      "TKT-277i's instrumentation path (`apps/gateway/src/oracle-deprecation/`) " +
+      'is NOT frozen, so the deprecation responder commits while the oracle is frozen',
+    run(fx) {
+      const responder =
+        'apps/gateway/src/oracle-deprecation/deprecation.responder.ts';
+      const staged = [
+        { status: 'A', path: responder },
+        {
+          status: 'M',
+          path: 'apps/gateway/src/oracle-deprecation/oracle-deprecation.module.ts',
+        },
+      ];
+      assert(
+        isFrozenPath(responder) === false,
+        'the deprecation responder path is frozen',
+      );
+      // The two paths are SIBLINGS under apps/gateway/src/. The oracle is
+      // frozen and the responder is not, which is only true if the frozen
+      // prefix is the oracle DIRECTORY and not a broad `apps/gateway/` sweep.
+      assert(
+        isFrozenPath('apps/gateway/src/tenant-journey/dto.ts') === true,
+        'the oracle sibling is not frozen',
+      );
+      const r = evaluateStaged(staged, {
+        message: null,
+        ticketsDir: fx.ticketsDir,
+      });
+      assert(
+        r.hits.length === 0,
+        `the instrumentation path was hit: ${JSON.stringify(r.hits)}`,
+      );
+      assert(!r.refused, 'the instrumentation path was refused');
+      return 'staged=2 frozen-hits=0 refused=false';
+    },
+  },
 ];
 
 /**
  * A throwaway git repository under the OS temp dir, used to prove that the
  * REAL staged collector carries DELETIONS — the removal act this gate governs.
+ * The fixture carries a deletion of the apps/web lane AND a deletion of the
+ * gateway ORACLE, so the collector is proved against both frozen trees.
  * Nothing in this repository's index, working tree, HEAD or refs is touched.
  */
 function gitFixture(label) {
@@ -909,10 +1055,23 @@ function gitFixture(label) {
     join(root, 'apps', 'web', 'src', 'app', 'onboarding', 'page.tsx'),
     'export default function Page() { return null; }\n',
   );
+  mkdirSync(join(root, 'apps', 'gateway', 'src', 'tenant-journey'), {
+    recursive: true,
+  });
+  writeFileSync(
+    join(root, 'apps', 'gateway', 'src', 'tenant-journey', 'jwt-hook.ts'),
+    'export function extractBearerToken(): string { return ""; }\n',
+  );
   git(root, ['add', '-A']);
   git(root, ['commit', '-q', '-m', 'chore: fixture baseline']);
-  // Stage the REMOVAL: the file leaves the index and the working tree.
+  // Stage the REMOVAL: the files leave the index and the working tree.
   git(root, ['rm', '-q', '--cached', 'apps/web/src/app/onboarding/page.tsx']);
+  git(root, [
+    'rm',
+    '-q',
+    '--cached',
+    'apps/gateway/src/tenant-journey/jwt-hook.ts',
+  ]);
   return { root, label };
 }
 
@@ -967,7 +1126,10 @@ function selfTest() {
     // The collector must carry DELETIONS — the removal act this gate governs.
     // The old `--diff-filter=ACM` filter excluded them, so the removal itself
     // slipped past the staged check. This runs the REAL collector against a
-    // throwaway repo, so it is the shipped behaviour that is proved.
+    // throwaway repo, so it is the shipped behaviour that is proved. The
+    // fixture carries a deletion of the apps/web lane AND a deletion of the
+    // gateway ORACLE, so both frozen trees are proved against the real
+    // collector.
     try {
       gitFx = gitFixture('deletion');
       const staged = collectStaged(gitFx.root);
@@ -987,6 +1149,23 @@ function selfTest() {
       console.error(
         'SELFTEST NOTE deletion-coverage: the real collector carried a staged ' +
           'DELETION of a frozen path and the change was refused',
+      );
+      const deletedOracle = staged.find(
+        (e) =>
+          e.status === 'D' &&
+          e.path === 'apps/gateway/src/tenant-journey/jwt-hook.ts',
+      );
+      assert(
+        deletedOracle,
+        `the collector did not carry the oracle deletion: ${JSON.stringify(staged)}`,
+      );
+      assert(
+        r.hits.some((h) => h.path === deletedOracle.path),
+        'the staged ORACLE deletion was not among the refused hits',
+      );
+      console.error(
+        'SELFTEST NOTE oracle-deletion-coverage: the real collector carried a ' +
+          'staged DELETION of an ORACLE path and the change was refused',
       );
     } catch (err) {
       failures += 1;
