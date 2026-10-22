@@ -151,3 +151,7 @@ node scripts/gate-path-leak.mjs --staged
 # HISTORICAL-DISCLOSED), so a block here is real new drift. Read-only.
 # See scripts/gate-adr-review-integrity.mjs --help.
 node scripts/gate-adr-review-integrity.mjs --staged
+
+# Doc-integrity gate — final QA gate: session stamps, ticket lifecycle, decision-log
+# table continuity, heading conformance. Read-only, never writes. Fail-closed.
+node scripts/gate-doc-integrity.mjs
