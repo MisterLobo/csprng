@@ -268,7 +268,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-155](TKT-155-client-surface.md)                     | Client surface for the scheduling engine (parent)                              | feature  | frontend                         | draft       | — |
 | [TKT-155a](TKT-155a-provider-schedule-console.md)        | Provider schedule console (client surface 155a)                                | feature  | frontend                         | draft       | — |
 | [TKT-155b](TKT-155b-consumer-booking-ux.md)              | Consumer booking UX (client surface 155b)                                      | feature  | frontend                         | draft       | — |
-| [TKT-155c](TKT-155c-client-contracts.md)                 | Client contracts — idempotency + timezone discipline (155c, shared)            | feature  | frontend, security               | draft       | — |
+| [TKT-155c](TKT-155c-client-contracts.md)                 | Client contracts — idempotency + timezone discipline (155c, shared)            | feature  | frontend, security               | open        | — |
 | [TKT-155d](TKT-155d-notifications-e2e.md)                | Notifications display + booking e2e (client surface 155d)                      | feature  | frontend, testing                | draft       | — |
 | [TKT-156](TKT-156-payment-live-money-movement.md)        | Live money movement on Stripe (parent)                                         | feature  | backend, security                | draft       | — |
 | [TKT-156a](TKT-156a-payment-port-devfake.md)             | Payment port + deterministic dev-fake                                          | feature  | backend, security                | draft       | — |

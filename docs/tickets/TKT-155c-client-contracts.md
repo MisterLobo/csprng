@@ -3,7 +3,7 @@
 
 - **Type:** feature
 - **Tags:** frontend, security
-- **Status:** draft
+- **Status:** open
 - **Depends on:** TKT-155 (parent) — no other ticket dependency; this is the contract TKT-155a/b build against
 - **Responsible agent:** frontend-dev
 - **Created:** 2026-09-23
