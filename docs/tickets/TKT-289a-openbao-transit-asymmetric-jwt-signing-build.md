@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P4
 - **Tags:** backend, crypto, security
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** backend-dev
 - **Agents (lifecycle):** author/cutter: project-manager; implementer(s): (pending); testing: (pending); QA: (pending); closer: (pending)
 - **Created:** 2026-10-22
