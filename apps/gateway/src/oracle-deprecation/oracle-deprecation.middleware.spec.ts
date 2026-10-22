@@ -10,7 +10,8 @@ import {
 } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import type { NextFunction, Request, Response } from 'express';
-import type { AddressInfo } from 'node:net';
+import { createServer, type AddressInfo } from 'node:net';
+import { AppModule } from '../app/app.module';
 import {
   ORACLE_DEPRECATED_CODE,
   ORACLE_DEPRECATION_MESSAGE,
@@ -148,6 +149,38 @@ async function bootApp(): Promise<{
   const moduleRef = await Test.createTestingModule({
     imports: [OracleDeprecationTestModule],
     controllers: [OracleStubController],
+  }).compile();
+  const app = moduleRef.createNestApplication();
+  // Mirror the gateway's global prefix.
+  app.setGlobalPrefix('api', { exclude: ['healthz', 'readyz', 'metrics'] });
+  await app.listen(0);
+  const address = app.getHttpServer().address() as AddressInfo;
+  return { app, baseUrl: `http://127.0.0.1:${address.port}` };
+}
+
+/** Reserve an ephemeral port, then release it — the result is a closed port. */
+async function closedEndpoint(): Promise<string> {
+  const sentinel = createServer();
+  const port = await new Promise<number>((resolve) => {
+    sentinel.listen(0, '127.0.0.1', () =>
+      resolve((sentinel.address() as AddressInfo).port),
+    );
+  });
+  await new Promise<void>((resolve) => sentinel.close(() => resolve()));
+  return `127.0.0.1:${port}`;
+}
+
+/**
+ * Boot the REAL app module — the one the gateway actually serves from — so
+ * the registration under test is the registration in production, not a
+ * stand-in for it.
+ */
+async function bootRealApp(): Promise<{
+  app: INestApplication;
+  baseUrl: string;
+}> {
+  const moduleRef = await Test.createTestingModule({
+    imports: [AppModule],
   }).compile();
   const app = moduleRef.createNestApplication();
   // Mirror the gateway's global prefix.
@@ -399,5 +432,153 @@ describe('Oracle deprecation responder (TKT-277i)', () => {
     const body = retired.json.mock.calls[0][0] as Record<string, unknown>;
     expect(JSON.stringify(body)).not.toContain('super-secret');
     expect(Object.keys(body).sort()).toEqual(['code', 'message', 'request_id']);
+  });
+
+  it('never logs a query string and still matches a query-carrying oracle request', async () => {
+    // The URL is the input channel most likely to carry a token, and
+    // `requestPath` feeds BOTH the log line's `path=` field and the route
+    // match. The strip is therefore the single boundary that keeps a
+    // `?token=…` out of both, and it needs a regression guard of its own.
+    const secret = 'super-secret-query-token';
+
+    const collection = await run({
+      method: 'POST',
+      path: `/api/v1/tenants?token=${secret}&x=1`,
+    });
+
+    // The route match still works with a query string present: the oracle
+    // request is still matched and still warned on.
+    expect(collection.warnings).toHaveLength(1);
+    const pairs = collection.warnings[0].split(' ');
+    expect(pairs).toHaveLength(5);
+    expect(pairs[0]).toBe(ORACLE_DEPRECATION_TOKEN);
+    expect(pairs[1]).toBe('method=POST');
+    // The path field is the pathname ONLY — the query string is stripped.
+    expect(pairs[2]).toBe('path=/api/v1/tenants');
+    expect(pairs[3]).toMatch(/^request_id=[0-9a-f-]{36}$/);
+    expect(pairs[4]).toBe('retired=false');
+
+    // Neither the query string nor the secret appears anywhere in the line.
+    expect(collection.warnings[0]).not.toContain('?');
+    expect(collection.warnings[0]).not.toContain(secret);
+    expect(collection.warnings[0]).not.toContain('token=');
+    expect(collection.warnings[0]).not.toContain('x=1');
+
+    // Still serving: the request is forwarded, unanswered.
+    expect(collection.next).toHaveBeenCalledTimes(1);
+    expect(collection.status).not.toHaveBeenCalled();
+    expect(collection.json).not.toHaveBeenCalled();
+
+    // A sub-route carrying a query string is matched too, and its secret
+    // does not reach the line either.
+    const subRoute = await run({
+      method: 'GET',
+      path: `/api/v1/tenants/acme/status?token=${secret}`,
+    });
+    expect(subRoute.warnings).toHaveLength(1);
+    expect(subRoute.warnings[0].split(' ')[2]).toBe(
+      'path=/api/v1/tenants/acme/status',
+    );
+    expect(subRoute.warnings[0]).not.toContain(secret);
+    expect(subRoute.warnings[0]).not.toContain('?');
+
+    // The retired answer carries no credential either.
+    process.env[ORACLE_RETIRED_ENV] = '1';
+    const retired = await run({
+      method: 'POST',
+      path: `/api/v1/tenants?token=${secret}`,
+    });
+    expect(retired.warnings[0]).not.toContain(secret);
+    const body = retired.json.mock.calls[0][0] as Record<string, unknown>;
+    expect(JSON.stringify(body)).not.toContain(secret);
+    expect(body['code']).toBe(ORACLE_DEPRECATED_CODE);
+    expect(Object.keys(body).sort()).toEqual(['code', 'message', 'request_id']);
+  });
+
+  it('warns on and retires every oracle sub-route through the real app-module registration', async () => {
+    // The REAL app module — the registration the gateway actually serves
+    // from. A direct `use()` call cannot prove the registration's breadth;
+    // only a request through it can. A narrowing that still matched the
+    // collection route would leave the sub-routes un-warned and, at flip
+    // time, still serving while the collection route 410s — a PARTIAL
+    // retirement.
+    const previousGrpcUrl = process.env.TENANT_JOURNEY_GRPC_URL;
+    // A closed endpoint keeps the oracle's own answer fast and deterministic.
+    process.env.TENANT_JOURNEY_GRPC_URL = await closedEndpoint();
+
+    const { app, baseUrl } = await bootRealApp();
+    try {
+      const routes = [
+        { method: 'POST', path: '/api/v1/tenants' },
+        { method: 'GET', path: '/api/v1/tenants/acme' },
+        { method: 'PATCH', path: '/api/v1/tenants/acme' },
+        { method: 'GET', path: '/api/v1/tenants/acme/status' },
+        { method: 'POST', path: '/api/v1/tenants/acme/complete' },
+        { method: 'POST', path: '/api/v1/tenants/acme/retry' },
+        { method: 'GET', path: '/api/v1/tenants/acme/invitations' },
+        { method: 'POST', path: '/api/v1/tenants/acme/invitations' },
+        { method: 'GET', path: '/api/v1/slugs/acme/available' },
+      ];
+
+      // Phase 1 — the switch is OFF: every oracle route is warned on, and
+      // the request is forwarded to the oracle (the responder does not
+      // answer it).
+      for (const route of routes) {
+        let status = 0;
+        const warnings = await captureWarnings(async () => {
+          const res = await fetch(`${baseUrl}${route.path}`, {
+            method: route.method,
+            headers: { 'Content-Type': 'application/json' },
+            body: route.method === 'GET' ? undefined : JSON.stringify({}),
+          });
+          status = res.status;
+          await res.text();
+        });
+        const oracleWarnings = warnings.filter((line) =>
+          line.includes(ORACLE_DEPRECATION_TOKEN),
+        );
+        expect(oracleWarnings).toHaveLength(1);
+        expect(oracleWarnings[0].split(' ')[2]).toBe(`path=${route.path}`);
+        expect(oracleWarnings[0].split(' ')[4]).toBe('retired=false');
+        // Not short-circuited: the oracle answered, not the responder.
+        expect(status).not.toBe(410);
+      }
+
+      // Phase 2 — the switch is ON: every oracle route is answered 410 by
+      // the responder and is NEVER forwarded to the oracle.
+      process.env[ORACLE_RETIRED_ENV] = '1';
+      for (const route of routes) {
+        let res!: Awaited<ReturnType<typeof fetch>>;
+        const warnings = await captureWarnings(async () => {
+          res = await fetch(`${baseUrl}${route.path}`, {
+            method: route.method,
+            headers: { 'Content-Type': 'application/json' },
+            body: route.method === 'GET' ? undefined : JSON.stringify({}),
+          });
+        });
+        expect(res.status).toBe(410);
+        const body = (await res.json()) as Record<string, unknown>;
+        expect(body['code']).toBe(ORACLE_DEPRECATED_CODE);
+        expect(body['code']).toBe('oracle_deprecated');
+        expect(body['message']).toBe(ORACLE_DEPRECATION_MESSAGE);
+        expect(Object.keys(body).sort()).toEqual([
+          'code',
+          'message',
+          'request_id',
+        ]);
+        const oracleWarnings = warnings.filter((line) =>
+          line.includes(ORACLE_DEPRECATION_TOKEN),
+        );
+        expect(oracleWarnings).toHaveLength(1);
+        expect(oracleWarnings[0].split(' ')[4]).toBe('retired=true');
+      }
+    } finally {
+      await app.close();
+      if (previousGrpcUrl === undefined) {
+        delete process.env.TENANT_JOURNEY_GRPC_URL;
+      } else {
+        process.env.TENANT_JOURNEY_GRPC_URL = previousGrpcUrl;
+      }
+    }
   });
 });
