@@ -1,6 +1,6 @@
 <!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
 
-# Ticket: TKT-294 — Wire OpenBao Transit asymmetric signing into MintClaims + JWKS endpoint + verifier provisioning
+# Ticket: TKT-289a — Wire OpenBao Transit asymmetric signing into MintClaims + JWKS endpoint + verifier provisioning
 
 - **Type:** feature
 - **Priority:** P4
@@ -64,7 +64,7 @@ Current mint side: `MintClaims` is hardcoded HS256 at `apps/core/internal/authz/
 
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | ---- | -------- | --------- | ------------------------------- |
-| 2026-10-22 | Cut as build child of TKT-289 (TKT-294), not as a lettered subticket | TKT-289 is `done` and this is the named build handoff; a new number matches the project's design→build split convention (e.g. TKT-142 → TKT-149) | Lettered child under TKT-289 — rejected because parent is closed and build is a distinct lane with its own close bar |
+| 2026-10-22 | Cut as build child of TKT-289 (TKT-289a), not as a lettered subticket | TKT-289 is `done` and this is the named build handoff; a new number matches the project's design→build split convention (e.g. TKT-142 → TKT-149) | Lettered child under TKT-289 — rejected because parent is closed and build is a distinct lane with its own close bar |
 
 ## Acceptance criteria
 
@@ -94,6 +94,6 @@ Current mint side: `MintClaims` is hardcoded HS256 at `apps/core/internal/authz/
 - Custody values (custodians, ceremonies, cadence) remain OPEN per ADR-017 §5; production custody resolution precedes production use.
 - OpenBao Transit mount/key provisioning infra availability at build time — record and stop if unreachable.
 
-## Files touched (TKT-294)
+## Files touched (TKT-289a)
 
-- `docs/tickets/TKT-294-openbao-transit-asymmetric-jwt-signing-build.md` — ticket cut (this commit)
+- `docs/tickets/TKT-289a-openbao-transit-asymmetric-jwt-signing-build.md` — ticket cut (this commit)
