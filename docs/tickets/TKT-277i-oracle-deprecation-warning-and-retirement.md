@@ -149,6 +149,8 @@ Three consequences follow, and this ticket carries two of them:
 | 2026-10-22 | Priority P3 | The README's P3 band: "Enabling work on an accepted decision — the repo has decided (accepted ADR, user directive, ratified product number) and this ticket builds it while other work waits, but nothing is currently broken." ADR-027 is accepted (2026-10-19) and the user's 2026-10-22 directive is explicit; this slice builds the oracle's lifecycle while other work waits. Nothing is broken — the oracle serves correctly today, and this slice only adds a warning plus a switch that is OFF. P3 matches the whole family (277a–277h are all P3). | P0/P1 (rejected: no live-path defect — the oracle answers correctly today; P1 is a wrong answer to a real caller, which is the opposite of the truth here); P2 (rejected: no data-integrity risk in landed code); P4 (rejected: this is not a ruled control being enforced — the freeze gate is TKT-277h's, and this slice's switch is a lifecycle instrument, not a security control); P5/P6 (rejected: this is product-surface work on an accepted ADR, not build/CI enablement, and it changes runtime behaviour so it is not record-correctness bookkeeping) |
 | 2026-10-22 | The stray `jwt-hook.ts` hunk was INVESTIGATED and REMOVED, on the user's explicit instruction — and AC5's bar was WIDENED to the whole oracle directory as a result | The user's instruction was *"check if the uncommitted foreign hunk is needed to be committed at all or owned by another ticket otherwise it is safe to remove"*. The investigation answered it: the hunk was owned by NOTHING (no ticket, no session section recorded it) and needed by NOTHING (the `testBearerToken` helper it added was referenced nowhere in the repo — only by its own definition and by a stale `apps/gateway/dist/…d.ts` build artifact — and its doc comment DUPLICATED the one HEAD already carries for the existing `readCallerSubject`). The file's mtime was 2026-10-18, four days stale, from a lane session that ended without committing; and the scoped suite was green both with and without it (`npx nx run gateway:test -- --testPathPatterns=tenant-journey --silent` → 3 suites / 47 tests passed). It was therefore safe to remove, and it was removed. **The consequence for this ticket is that AC5's bar got STRONGER, not weaker.** The bar was the four contract files with `jwt-hook.ts` EXCLUDED, and the stated reason for that exclusion — *"a foreign lane's uncommitted change in the same directory would make the assertion ambiguous"* — is now GONE, because the directory is byte-identical to HEAD. The bar now reads `git diff --quiet HEAD -- apps/gateway/src/tenant-journey/` and covers the WHOLE oracle directory, which is what the bar always meant to assert. | Committing the hunk as part of some ticket (rejected: no ticket owns it, and a commit needs an owner — that is the rule the hunk was orphaned by); keeping the hunk and keeping AC5 narrow (rejected: the ambiguity that justified the narrow bar no longer exists, so a narrow bar would be an unjustified weakening kept alive by a stale reason); widening AC5 WITHOUT removing the hunk (rejected: the bar would then fail on a change this slice did not make, and a regression guard that fails for foreign reasons stops being a guard); leaving the three ticket statements stale (rejected: the ticket is the shared ground truth — a statement that says a pending change is pending when it has been removed sends the next lane looking for a conflict that does not exist) |
 | 2026-10-22 | The route matcher is anchored on the `/v1/tenants` and `/v1/slugs` SEGMENT PAIR, the registration is BROAD, and the path used for matching and logging is the pathname WITHOUT the query string | The ticket pins the RULE and leaves the mechanism to the implementer. Three choices carry it. (1) The matcher anchors on the segment pair `/v1/tenants` or `/v1/slugs` with SEGMENT boundaries (the segment must be followed by `/` or the end of the path), so it is indifferent to whether the gateway's `api` global prefix is present, and a near miss like `/api/v1/tenantsfoo` is not the oracle's route. (2) The registration is deliberately BROAD — every request under the global prefix — and the responder decides which requests are oracle requests. Registering on the oracle's own route table would couple the responder's lifetime to the oracle's, which is exactly what this slice must not do: the responder has to keep answering 410 after the oracle's bytes are gone. (3) The path is taken WITHOUT the query string, because a query string can carry a credential and neither the log line nor the route match may ever see one. | Matching on the full `/api/v1/...` path (rejected: it hard-codes the global prefix into the matcher and breaks if the prefix is ever reconfigured, for no gain — the segment pair is the stable part); matching on a bare substring such as `includes('tenants')` (rejected: it over-matches — `/api/v1/tenantsfoo` and any future path carrying the word would be warned on and short-circuited); registering the middleware on the oracle's controller or its explicit route list (rejected: it imports the frozen directory, which the freeze gate refuses and which the responder must outlive); logging the raw URL (rejected: the query string is untrusted input and may carry a token) |
+| 2026-10-22 | The 3 red tests in the full gateway suite are a FOREIGN BASELINE, and the determination is recorded here rather than the reds being fixed or the slice's gate being waived | The implementer's report asserted the 3 reds in `apps/gateway/src/auth/auth.controller.spec.ts` were pre-existing. A testing gate that ACCEPTS an implementer's own baseline claim proves nothing, so this lane re-derived it: the auth spec ALONE gives "3 failed, 68 passed, 71 total", and the whole gateway suite with the new spec EXCLUDED gives "Test Suites: 1 failed, 8 passed, 9 total" / "Tests: 3 failed, 182 passed, 185 total" — the SAME three titles, the SAME expected/received pair. The count is identical with and without the slice, and 187 − 182 = 5 is exactly the slice's new tests, so the slice adds no failure. The cause is further pinned to a FOREIGN commit: `211db675` (2026-10-12, TKT-125u) commented out `.toString('base64url')` at `apps/gateway/src/auth/auth.controller.ts:61` while the spec's three assertions (`auth.controller.spec.ts:532,555,613`) still expect the base64url framing; `211db675` is an ancestor of this slice's code commit `1bdd25d4`, and the auth spec is byte-identical to HEAD and does not import `AppModule`. | Fixing the auth spec in this slice (rejected: `apps/gateway/src/auth/` is a FOREIGN ticket's surface, and a testing lane that edits code it is testing destroys the independence the role exists for, on top of committing another lane's scope); waiving the red suite (rejected: a red suite is not waived — the slice's OWN scoped gate is green, and the 3 reds are proven to be in a file this slice never touched, which is the whole content of the foreign-baseline finding); asserting the implementer's baseline claim without re-deriving it (rejected: the implementer's claim is the thing under test, so accepting it would make the gate circular); running the full suite with the new spec excluded as the ONLY proof (rejected: it shows the reds are not the slice's, but not that the slice's own 5 tests are green — both runs are needed) |
+| 2026-10-22 | The coverage of the new middleware is reported as MEASURED, with the measurement method recorded, and the four uncovered paths are recorded as findings rather than papered over | The repository's 60% floor is the Go `internal/` rule; this is a NestJS TypeScript project, `apps/gateway/jest.config.ts` configures no `coverageThreshold`, and the nx jest preset's only reporter is `html` — so the nx run prints NO table at all and the brief's suggested `--collectCoverageFrom=apps/gateway/src/oracle-deprecation/**` matches nothing (the pattern resolves against the project rootDir, which is `apps/gateway`). The measurement was therefore taken with the same jest config plus `--coverageReporters=text`, and the result is 97.82% statements, 82.60% branches, 100% functions, 97.72% lines for `oracle-deprecation.middleware.ts`. The uncovered paths are NOT decorative: the query-string strip's true-arm, the array-valued `x-request-id` arm, `firstString`'s no-usable-candidate fallback and the empty-path fallback are all behaviours the ticket's own implementation details pin, and the four exported helpers have no direct unit test at all, so those branches are unreachable by the current suite. They are recorded as findings for the QA lane. | Reporting the percentage without the method (rejected: a bare number with no invocation is not evidence, and the nx run in fact prints nothing — an unstated method would make the number unfalsifiable); fixing the missing tests in this lane (rejected: this lane is read-only under `apps/gateway/`, and a testing lane that writes the tests it then reports as green is not a gate); treating 97.82% as sufficient and staying silent about the four uncovered paths (rejected: the aggregate hides the one uncovered path that has a credential-hygiene rationale — the query string — and that is exactly the shape of defect an aggregate number conceals); a `coverageThreshold` on the gateway (rejected: not this slice's to add, and it would turn an unconfigured floor into a red gate for a foreign file set) |
 
 ## Acceptance criteria
 
@@ -339,12 +341,315 @@ present in the REAL process environment (`CSPRNG_ORACLE_RETIRED=1 …`), where i
 correctly. **In production there is no sandbox: `process.env` is the process environment, so
 the per-request read is exact.** This is recorded as a RISK, not as a defect in the responder.
 
+### The testing pass (2026-10-22, this lane: backend-testing)
+
+**The slice is LANDED and this is the testing lane's independent gate.** The responder, its spec
+and the `app.module.ts` registration were NOT touched by this lane (read-only testing role);
+every command below was run against the tree as it stands.
+
+#### 1 — the scoped suite (the slice's test gate)
+
+```
+npx nx run gateway:test -- --testPathPatterns=oracle-deprecation --silent
+  → exit 0
+    Test Suites: 1 passed, 1 total
+    Tests:       5 passed, 5 total
+    Snapshots:   0 total
+    Time:        0.815 s, estimated 1 s
+    NX   Successfully ran target test for project gateway
+    Cache: 0/1 hit (0%)
+```
+
+The nx jest preset's OWN reporter prints only the totals. The FIVE pinned titles are printed by
+jest's `default` reporter, selected with `--reporters=default` — **that is the invocation that
+carries the titles**, and it is the same target, not a separate tool:
+
+```
+npx nx run gateway:test -- --testPathPatterns=oracle-deprecation --reporters=default
+  → exit 0
+    PASS  gateway apps/gateway/src/oracle-deprecation/oracle-deprecation.middleware.spec.ts
+      Oracle deprecation responder (TKT-277i)
+        ✓ warns with ORACLE_DEPRECATION on every oracle request (12 ms)
+        ✓ defaults the retirement switch OFF when CSPRNG_ORACLE_RETIRED is unset (5 ms)
+        ✓ answers 410 with the frozen ErrorEnvelope shape and the oracle_deprecated code (161 ms)
+        ✓ does not warn on v1/auth, v1/discovery or v1/audit routes (2 ms)
+        ✓ never logs the Authorization header or a request body (2 ms)
+    Test Suites: 1 passed, 1 total
+    Tests:       5 passed, 5 total
+```
+
+The plain (no `--silent`) run prints the same totals and no titles, confirming the reporter
+behaviour is a reporter choice, not a silent failure:
+`npx nx run gateway:test -- --testPathPatterns=oracle-deprecation` → exit 0, "1 passed, 1 total"
+/ "5 passed, 5 total", no title list.
+
+#### 2 — the full gateway suite, and the FOREIGN-BASELINE verification
+
+```
+npx nx run gateway:test -- --silent
+  → exit 1
+    Test Suites: 1 failed, 9 passed, 10 total
+    Tests:       3 failed, 187 passed, 190 total
+    Snapshots:   0 total
+    Time:        3.115 s
+    NX   Running target test for project gateway failed
+  The 3 reds are all in apps/gateway/src/auth/auth.controller.spec.ts:
+    · proxy transparency (stub backends) › login step 2 returns the Core JWT unchanged
+    · proxy transparency (stub backends) › validate forwards the assertion and returns the Core JWT unchanged
+    · proxy transparency (stub backends) › refresh forwards the presented token and returns the new JWT unchanged
+    each: Expected "c2VudGluZWwtY29yZS1qd3Q" / Received "sentinel-core-jwt"
+```
+
+**The implementer's FOREIGN-BASELINE claim is VERIFIED, not taken on trust. Two independent runs:**
+
+```
+(a) the auth spec ALONE
+npx nx run gateway:test -- --testPathPatterns=auth.controller --silent
+  → exit 1
+    Test Suites: 1 failed, 1 total
+    Tests:       3 failed, 68 passed, 71 total
+    (the SAME 3 titles, the same expected/received pair)
+
+(b) the WHOLE gateway suite with the new spec EXCLUDED
+npx nx run gateway:test -- --testPathIgnorePatterns=oracle-deprecation --silent
+  → exit 1
+    Test Suites: 1 failed, 8 passed, 9 total
+    Tests:       3 failed, 182 passed, 185 total
+    (the SAME 3 titles)
+```
+
+**The count is IDENTICAL with and without the new spec: 3 failures either way.** 187 − 182 = 5,
+i.e. exactly the 5 new tests are additive and the slice adds NO failure. The claim holds.
+
+**And the reds are traceable to a FOREIGN commit, not to this slice:**
+
+```
+git diff --quiet HEAD -- apps/gateway/src/auth/auth.controller.spec.ts   → exit 0 (byte-identical to HEAD)
+git log --oneline -5 -- apps/gateway/src/auth/
+  211db675 feat(gateway): forward the own-data triplet on the store leg
+  aaeed6ef feat(core): land the KEK_identity leg backend (TKT-125r)
+  188aeb7d fix(gateway): accept raw-JWT framing in validate DTO
+git merge-base --is-ancestor 211db675 1bdd25d4   → exit 0 (211db675 PREDATES this slice's code commit)
+
+apps/gateway/src/auth/auth.controller.ts:58-61
+  /** Core JWT bytes → edge JSON (unpadded base64url framing, payloads verbatim). */
+  private tokenBody(token: CoreToken): Record<string, unknown> {
+    return {
+      token: token.token.toString(), //.toString('base64url'),
+
+git log --oneline -S "//.toString('base64url')" -- apps/gateway/src/auth/auth.controller.ts
+  → 211db675
+```
+
+The foreign commit `211db675` (2026-10-12, TKT-125u) commented out the `.toString('base64url')`
+framing in the auth controller while the auth spec's three assertions
+(`auth.controller.spec.ts:532,555,613`) still expect it. The spec is the stale side of that
+pair, it is byte-identical to HEAD, it does not import `AppModule`, and the commit that
+introduced the drift predates this slice by days. **The reds are NOT this slice's and are NOT
+fixed here — the auth thin-proxy is a foreign ticket's surface.** This lane records the
+determination; the fix belongs to the lane that owns the auth proxy.
+
+#### 3 — coverage of the new middleware
+
+The repository's 60% floor is the Go `internal/` rule and does not apply to this TypeScript
+project; `apps/gateway/jest.config.ts` configures **no** `coverageThreshold` at all, so there is
+no configured floor to fail. The measurement was taken anyway.
+
+The nx jest preset sets `coverageReporters: ['html']` only, so the nx run prints NO table — the
+measurement needs jest's `text` reporter, which is one flag away on the SAME target:
+
+```
+npx nx run gateway:test -- --testPathPatterns=oracle-deprecation --coverage "--collectCoverageFrom=apps/gateway/src/oracle-deprecation/**"
+  → exit 0 — NO coverage table printed (the path is resolved against the project rootDir,
+    which is apps/gateway, so the absolute path matches nothing and jest reports nothing)
+
+npx nx run gateway:test -- --testPathPatterns=oracle-deprecation --coverage "--collectCoverageFrom=src/oracle-deprecation/**"
+  → exit 0 — still NO table (same reason: the nx preset's only reporter is `html`)
+
+npx jest --config apps/gateway/jest.config.ts --testPathPatterns oracle-deprecation --coverage \
+    "--collectCoverageFrom=src/oracle-deprecation/**" --coverageReporters=text
+  → exit 0
+    -----------------------------|---------|----------|---------|---------|-------------------
+    File                              | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s
+    -----------------------------|---------|----------|---------|---------|-------------------
+    All files                         |   97.82 |     82.6 |     100 |   97.72 |
+     oracle-deprecation.middleware.ts |   97.82 |     82.6 |     100 |   97.72 | 96
+    -----------------------------|---------|----------|---------|---------|-------------------
+```
+
+**The new middleware file measures 97.82% statements, 82.60% branches, 100% functions, 97.72%
+lines.** The uncovered paths, read off the JSON coverage map (`--coverageReporters=json`), are
+NOT cosmetic — each is a behaviour the ticket's own implementation details pin:
+
+```
+branch[2] cond-expr line=107 counts=[0,36]  → requestPath's `cut >= 0` TRUE arm NEVER taken:
+                                               no test ever passes a URL carrying a `?`
+branch[4] cond-expr line=118 counts=[0,27]  → resolveRequestId's `Array.isArray(header)` TRUE
+                                               arm NEVER taken: no test passes a repeated
+                                               `x-request-id` header (express delivers an array)
+branch[3] cond-expr line=108 counts=[36,0]  → requestPath's empty-path fallback `'/'` never taken
+branch[0] if       line=92  counts=[36,0]  → firstString's no-usable-candidate fallback never taken
+stmt     line=96  hits=0                  → the for-loop's fall-through (the same fallback)
+```
+
+The query-string strip is the one that matters: the code's own comment and the ticket's
+decision-log row make it a CREDENTIAL-HYGIENE rule ("a query string can carry a credential and
+neither the log line nor the route match may ever see one"), and **no test asserts it**. The
+exported helpers (`requestPath`, `resolveRequestId`, `isOracleRequest`, `isOracleRetired`) have
+NO direct unit test either — they are only reached indirectly through `use()` — so these branches
+are unreachable by the current suite. Recorded as findings for the QA lane, not fixed here
+(this lane does not edit `apps/gateway/`).
+
+#### 4 — the behaviours, asserted against the code and the run
+
+| # | Behaviour | Verdict | Evidence |
+| --- | --- | --- | --- |
+| 1 | the warning fires on EVERY matched request, not only the first | **PASS** | spec title "warns with ORACLE_DEPRECATION on every oracle request": 9 route cases, each asserting `expect(warnings).toHaveLength(1)`; and the independent real-`AppModule` probe: 4 sequential requests on ONE live instance → `warnings=1` on each |
+| 2 | the message carries the literal token `ORACLE_DEPRECATION` and the pinned shape `ORACLE_DEPRECATION method=<M> path=<P> request_id=<ID> retired=<true\|false>` | **PASS** | the spec splits the line on spaces and asserts 5 fields in order, e.g. `expect(pairs[3]).toMatch(/^request_id=[0-9a-f-]{36}$/)` and `expect(pairs[4]).toBe('retired=false')`; the retired case asserts the full 5-element array incl. `retired=true`; the probe printed the line verbatim: `ORACLE_DEPRECATION method=POST path=/api/v1/tenants request_id=probe-1 retired=false` |
+| 3 | the middleware never logs the `Authorization` header, a bearer token, a request body or an idempotency key | **PASS** | spec title "never logs the Authorization header or a request body": 4 secrets asserted absent, and the line asserted to carry exactly the 5 pinned fields; the retired body's JSON asserted secret-free |
+| 4a | the switch defaults OFF when `CSPRNG_ORACLE_RETIRED` is unset | **PASS** | spec title "defaults the retirement switch OFF when CSPRNG_ORACLE_RETIRED is unset": `expect(process.env[ORACLE_RETIRED_ENV]).toBeUndefined()`, `retired=false`, `next` called, no `status`/`json`; and the off spellings `''`,`0`,`false`,`no`,`yes`,`11`,`trueish` are all OFF |
+| 4b | the switch is read PER REQUEST (a change between two requests is seen by the second) | **PASS** | the committed spec sets the variable to `'1'` between two `run()` calls and the next call sees `retired=true`; independently, the probe flipped it on a LIVE single-instance real app: `off 400 → on 410 → off 400 → off 400`, each request producing exactly 1 warning |
+| 5 | with the switch ON: 410, body keys exactly `code`,`message`,`request_id`, `code === 'oracle_deprecated'`, and the request is NOT forwarded to the oracle | **PASS** | spec title "answers 410 with the frozen ErrorEnvelope shape and the oracle_deprecated code": `expect(res.status).toBe(410)`, `expect(Object.keys(body).sort()).toEqual(['code','message','request_id'])`, `expect(body['code']).toBe('oracle_deprecated')`, and `expect(OracleStubController.hits).toBe(0)` — the stub oracle was never reached; the probe shows the oracle's OWN 400 `validation_failed` replaced by the 410 |
+| 6 | `v1/auth`, `v1/discovery`, `v1/audit` and non-oracle paths are neither warned on nor short-circuited | **PASS** | spec title "does not warn on v1/auth, v1/discovery or v1/audit routes": 9 paths (incl. the `tenantsfoo` near miss and `/healthz`) each asserting `expect(warnings).toEqual([])`, `next` called once, no `status`/`json`; the probe confirms it on the real app: `/api/v1/auth/login` → 400 from the AUTH controller's own validation with 0 oracle warnings, `/healthz` → 200 `ok` with 0 oracle warnings |
+
+**An INDEPENDENT check of the REAL registration (this lane's own scratch probe, NOT committed).**
+The committed spec boots a MINIMAL test module that mirrors `app.module.ts`; the real
+registration is therefore proven only by the implementer's uncommitted harness. This lane re-proved
+it from scratch, with a throwaway spec under the gitignored `tmp/` tree
+(`tmp/277i-probe/appmodule.probe.spec.ts` — NOT committed, NOT part of any ticket), booting the
+REAL `AppModule` with the real `api` global prefix:
+
+```
+npx jest --config apps/gateway/jest.config.ts --roots repo/tmp/277i-probe \
+    --testMatch '**/*.probe.spec.ts' --reporters=default
+  → exit 0 — 2 passed
+
+  PROBE switch-in-process-env = undefined | retired = false
+  PROBE oracle status = 400 | body = {"code":"validation_failed","message":"admin_email must be a
+        valid email","request_id":"probe-1"}
+        | oracle warning lines = ["ORACLE_DEPRECATION method=POST path=/api/v1/tenants
+        request_id=probe-1 retired=false"]
+  PROBE auth status = 400 | body = {"code":"validation_failed","message":"body must carry sub or
+        attempt_id","request_id":"89231f3a-…"} | oracle warning lines = []
+  PROBE healthz status = 200 | body = ok | oracle warning lines = []
+
+  PROBE per-request read: off1 = 400 | warnings=1 | [… retired=false]
+                                | on   = 410 | warnings=1 | [… retired=true]
+                                | off2 = 400 | warnings=1 | [… retired=false]
+                                | off3 = 400 | warnings=1 | [… retired=false]
+```
+
+With the switch ON in the real process environment (`CSPRNG_ORACLE_RETIRED=1 …`):
+
+```
+  PROBE oracle status = 410 | body = {"code":"oracle_deprecated",
+        "message":"This tenant journey endpoint has been retired. Use the admin surface for
+        tenant onboarding.","request_id":"probe-1"}
+        | oracle warning lines = ["ORACLE_DEPRECATION method=POST path=/api/v1/tenants
+        request_id=probe-1 retired=true"]
+```
+
+This independently confirms, against the REAL `AppModule`: the responder is registered and fires
+on the oracle's route; the switch OFF lets the oracle's own controller answer (its 400
+`validation_failed`); the switch ON answers 410 with exactly the frozen envelope and the same
+request id, and the oracle's controller is NOT reached; non-oracle routes are untouched; and the
+switch is read per request on a live single instance. The ticket's recorded jest-sandbox caveat
+did NOT bite in this run — the env copy survived the app-module import — so the per-request read
+is observable inside jest as well.
+
+**Two further gaps, for the QA lane (NOT nits, and NOT fixed by this lane):**
+
+1. **`ORACLE_DEPRECATION_ROUTE`'s VALUE is unpinned by any test.** The spec and `app.module.ts`
+   share the SAME exported constant, so the two cannot drift apart — but that also means a
+   change to the constant changes both in lockstep. The only path proven THROUGH the registration
+   is the exact `/api/v1/tenants`; the 9 sub-route cases (status, complete, retry, invitations)
+   bypass the registration entirely by calling `use()` on a hand-built fake request. A narrowing
+   of the constant that still matches `/api/v1/tenants` would leave the WHOLE committed suite
+   green while silently stopping the warning on the oracle's sub-routes. The ticket's Risk row
+   already anticipates the Express-4-downgrade variant of this hazard.
+2. **The query-string strip is untested** (see §3 above) — the one uncovered path with a
+   credential-hygiene rationale behind it.
+
+#### 5 — every AC bar, re-run verbatim
+
+```
+AC1 bar 1 — grep -c "ORACLE_DEPRECATION" apps/gateway/src/oracle-deprecation/oracle-deprecation.middleware.ts
+  → 6 — exit 0. PASS.
+AC1 bar 2 — npx nx run gateway:test -- --testPathPatterns=oracle-deprecation --silent
+  → exit 0 — "Test Suites: 1 passed, 1 total"; "Tests: 5 passed, 5 total". PASS.
+    and the LOAD-BEARING title grep:
+    grep -c "warns with ORACLE_DEPRECATION on every oracle request" …spec.ts   → 1 — exit 0. PASS.
+
+AC2 bar 1 — grep -c "CSPRNG_ORACLE_RETIRED" …middleware.ts
+  → 2 — exit 0. PASS.
+AC2 bar 2 — the jest run from AC1 passes with the title asserting the default is off:
+    grep -c "defaults the retirement switch OFF when CSPRNG_ORACLE_RETIRED is unset" …spec.ts
+  → 1 — exit 0. PASS.
+
+AC3 — the jest run from AC1 passes with the titles asserting the 410 status, the code and the
+        exact body keys:
+    grep -c "answers 410 with the frozen ErrorEnvelope shape and the oracle_deprecated code" …spec.ts
+  → 1 — exit 0. PASS.
+AC3 — grep -c "oracle_deprecated" …middleware.ts
+  → 2 — exit 0. PASS.
+
+AC4 bar 1 — test -f …middleware.ts && ! grep -q "tenant-journey" …middleware.ts \
+    && echo "deprecation responder is decoupled from the frozen oracle"
+  → "deprecation responder is decoupled from the frozen oracle" — exit 0. PASS.
+AC4 bar 2 — node scripts/gate-onboarding-frozen.mjs --selftest | grep -c "SELFTEST PASS deprecation-responder-exempt"
+  → 1 — exit 0. PASS.
+    the selftest's FULL stdout at this pass (six PASS lines + two NOTEs on stderr):
+      SELFTEST PASS apps/admin-exempt
+      SELFTEST PASS frozen-blocked
+      SELFTEST PASS waiver-required
+      SELFTEST PASS waiver-accepted
+      SELFTEST PASS oracle-frozen
+      SELFTEST PASS deprecation-responder-exempt
+      SELFTEST NOTE deletion-coverage: the real collector carried a staged DELETION of a frozen path and the change was refused
+      SELFTEST NOTE oracle-deletion-coverage: the real collector carried a staged DELETION of an ORACLE path and the change was refused
+
+AC5 — git diff --quiet HEAD -- apps/gateway/src/tenant-journey/
+  → exit 0 — PASS. The WHOLE oracle directory is byte-identical to HEAD.
+    (strengthened check, beyond the bar: `git status --porcelain --untracked-files=all --
+     apps/gateway/src/tenant-journey/` → 0 lines — no untracked addition, no deletion;
+     the 9 files on disk are the 9 files in `git ls-tree -r HEAD -- apps/gateway/src/tenant-journey/`.)
+
+AC6 — grep -cE "^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| user \|" docs/tickets/TKT-277i-oracle-deprecation-warning-and-retirement.md
+  → 0 — exit 1 (grep found no match).
+    CORRECTLY UNSATISFIED BY DESIGN: the user's 2026-10-22 second directive authorized the
+    FREEZE, the WARNING and the retirement's MECHANISM — it did not perform the retirement.
+    The switch stays OFF and the oracle keeps serving.
+
+AC7 — grep -cE "TKT-277c|TKT-277d|TKT-277e|TKT-277f|TKT-277g" docs/tickets/TKT-277i-oracle-deprecation-warning-and-retirement.md
+  → 17 — exit 0. PASS: every slice the flip waits on is named (277c, 277d, 277e, 277f, 277g).
+```
+
+**AC6 is unsatisfied, and it is unsatisfied CORRECTLY.** The retirement is not authorized. A
+repo-wide check confirms no `Authorizer`-`user` row exists ANYWHERE in the corpus:
+
+```
+rg -n "^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| user \|" docs/tickets/ | wc -l
+  → 0   (no such row exists anywhere under docs/tickets/)
+```
+
+#### 6 — the other gates, observed at the testing pass
+
+```
+npx tsc -p apps/gateway/tsconfig.app.json --noEmit  → exit 0 (the scoped static gate for this stack)
+npx nx run gateway:lint                              → exit 0 — 14 problems (0 errors, 14 warnings);
+   NONE in this slice's files: the warnings are in audit/audit.controller.spec.ts,
+   audit/audit.service.spec.ts, audit/audit.service.ts, discovery/discovery.controller.spec.ts
+   and proto/google/protobuf/timestamp.ts — all foreign lanes' files.
+node scripts/gate-onboarding-frozen.mjs --selftest   → exit 0 (six PASS lines, see AC4 bar 2)
+```
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-10-22 | project-manager | Ticket cut: scope + command-based ACs + owner stated; every AC bar run and observed at cut (AC1–AC4 correctly unsatisfied, AC5 passing as a regression guard, AC6 correctly unsatisfied by design, AC7 passing) | gates run pre-commit; see `## Verification`; landing SHA appended at close |
 | 2026-10-22 | backend-dev | Implementation: the responder, its spec and the `app.module.ts` registration landed. Scoped suite 5/5 with the five pinned titles; `tsc` exit 0; `gateway:lint` exit 0 (0 errors, 14 pre-existing warnings, none in this slice's files); full gateway suite 187 passed / 3 failed / 190 total, the 3 reds a proven baseline in `apps/gateway/src/auth/auth.controller.spec.ts` (this slice did not touch it). Every AC bar re-run: AC1, AC2, AC3, AC4, AC5 (strengthened bar), AC7 PASS; **AC6 correctly FAILS at 0** — the retirement is NOT authorized and the switch stays OFF. The two ticket corrections (the `jwt-hook.ts` hunk was investigated and REMOVED; AC5's bar widened to the whole oracle directory) are recorded above and in the decision log. | code commit `1bdd25d4` (`feat(gateway): warn and deprecate the tenant-journey oracle`) — one scope root, `apps/gateway`; the ticket record and the session section ride in the companion docs commit, whose SHA is appended at close. See `## Verification` → "The implementation pass"; the ACs are deliberately left UNticked and `Status` is deliberately left `open` — QA and the closer own both |
+| 2026-10-22 | backend-testing | TEST GATE for the landed slice (the responder, its spec, the `app.module.ts` registration; this lane edited NOTHING under `apps/gateway/`). **Scoped suite** `npx nx run gateway:test -- --testPathPatterns=oracle-deprecation --silent` → **exit 0**, "Test Suites: 1 passed, 1 total", "Tests: 5 passed, 5 total"; the same target with `--reporters=default` prints the FIVE pinned titles verbatim — "warns with ORACLE_DEPRECATION on every oracle request", "defaults the retirement switch OFF when CSPRNG_ORACLE_RETIRED is unset", "answers 410 with the frozen ErrorEnvelope shape and the oracle_deprecated code", "does not warn on v1/auth, v1/discovery or v1/audit routes", "never logs the Authorization header or a request body" (the nx jest preset's own reporter prints only the totals; `--reporters=default` is the invocation that carries the titles). **Full suite** `npx nx run gateway:test -- --silent` → **exit 1**, "Test Suites: 1 failed, 9 passed, 10 total", "Tests: 3 failed, 187 passed, 190 total". **FOREIGN BASELINE — VERIFIED, not asserted:** the auth spec ALONE → exit 1, "3 failed, 68 passed, 71 total"; the whole suite with the new spec EXCLUDED (`--testPathIgnorePatterns=oracle-deprecation`) → exit 1, "Test Suites: 1 failed, 8 passed, 9 total", "Tests: 3 failed, 182 passed, 185 total" — the SAME 3 titles both times, so the count is IDENTICAL with and without the slice and the 5 new tests are purely additive (187 − 182 = 5). The reds are also traceable to a FOREIGN commit: `211db675` (2026-10-12, TKT-125u) commented out `.toString('base64url')` at `apps/gateway/src/auth/auth.controller.ts:61` while the spec's three assertions still expect it; that commit PREDATES this slice's code commit `1bdd25d4`, and the auth spec is byte-identical to HEAD. NOT fixed here — the auth thin-proxy is a foreign ticket's surface. **Coverage** of the new file: `oracle-deprecation.middleware.ts` = **97.82% stmts, 82.60% branch, 100% funcs, 97.72% lines** (no coverage floor is configured for this TypeScript project — the 60% rule is the Go `internal/` floor and does not apply; the nx preset's only reporter is `html`, so the table was taken with jest's `text` reporter). **Per-behaviour verdicts:** (1) warns on EVERY matched request — **PASS** (9 route cases, exactly 1 warning each; an independent real-`AppModule` probe: 4 sequential requests, 1 warning each); (2) the literal token `ORACLE_DEPRECATION` + the pinned `method=… path=… request_id=… retired=…` shape — **PASS** (asserted field-by-field, and the line printed verbatim by the probe); (3) never logs the Authorization header, a bearer token, a body or an idempotency key — **PASS** (4 secrets asserted absent and the line asserted to carry only the 5 pinned fields); (4a) the switch defaults OFF when unset — **PASS** (unset plus `''`,`0`,`false`,`no`,`yes`,`11`,`trueish`); (4b) the switch is read PER REQUEST — **PASS** (the spec flips it between two requests; the probe flips it on a LIVE single-instance real app: off 400 → on 410 → off 400 → off 400, one warning each); (5) switch ON → 410, body keys exactly `code`,`message`,`request_id`, `code === 'oracle_deprecated'`, request NOT forwarded — **PASS** (the stub oracle's hit counter stays 0; on the real app the oracle's own 400 is replaced by the 410); (6) `v1/auth`, `v1/discovery`, `v1/audit` and non-oracle paths neither warned nor short-circuited — **PASS** (9 paths incl. the `tenantsfoo` near miss; the probe confirms 0 oracle warnings on `/api/v1/auth/login` and `/healthz`). **NOT COVERED BY ANY TEST — findings for the QA lane, not nits:** the query-string strip (`requestPath`'s `cut >= 0` true-arm is NEVER taken — no test passes a URL with `?`, although the code comment and the decision log make that strip a credential-hygiene rule); the array-valued `x-request-id` header arm; `firstString`'s no-usable-candidate fallback and the empty-path `'/'` fallback (the four exported helpers have no direct unit test, only indirect `use()` calls, so these branches are unreachable by the current suite); and `ORACLE_DEPRECATION_ROUTE`'s VALUE is unpinned — the spec and `app.module.ts` share the same exported constant, so a narrowing that still matches `/api/v1/tenants` would leave the whole committed suite green while silently stopping the warning on the oracle's sub-routes (the 9 sub-route cases bypass the registration by calling `use()` directly). **Every AC bar re-run verbatim:** AC1 bar 1 → 6 (exit 0); AC1 bar 2 → exit 0 with the load-bearing title grep → 1; AC2 bar 1 → 2 (exit 0); AC2 bar 2 → title grep → 1; AC3 title grep → 1 (exit 0) and `oracle_deprecated` grep → 2 (exit 0); AC4 bar 1 → "deprecation responder is decoupled from the frozen oracle" (exit 0); AC4 bar 2 → 1 (exit 0), the selftest printing all six `SELFTEST PASS` lines including `deprecation-responder-exempt`; AC5 → `git diff --quiet HEAD -- apps/gateway/src/tenant-journey/` exit 0, and 0 untracked files in the oracle directory — byte-identical to HEAD; **AC6 → 0, exit 1 — CORRECTLY UNSATISFIED BY DESIGN** (the retirement is NOT authorized, the switch stays OFF; a repo-wide grep finds NO `Authorizer`-`user` row anywhere under `docs/tickets/`); AC7 → 17 (exit 0). The scoped static gates re-run green too: `npx tsc -p apps/gateway/tsconfig.app.json --noEmit` → exit 0 and `npx nx run gateway:lint` → exit 0 (14 warnings, 0 errors, NONE in this slice's files). The ACs are deliberately left UNticked and `Status` is deliberately left `open` — the QA lane and the closer own both | raw outputs in `## Verification` → "The testing pass (2026-10-22, this lane: backend-testing)"; the foreign-baseline determination and the coverage method are in the decision log |
 
 ## Risks / open questions
 
