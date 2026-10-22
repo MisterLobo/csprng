@@ -12,7 +12,7 @@
 - **Linked sessions:** `docs/sessions/2026-10-22.md`
 - **Parent:** [TKT-103 Vertical-keyed entry policy + provider approval workflow](TKT-103-vertical-policy-approval.md) (`open`) — this is `TKT-103e`, a lettered child of that parent, cut from the schema half that TKT-103a explicitly held for a follow-on.
 - **Depends on:** nothing. The Go-first chain is self-contained: Bun model → registration → render-and-transcribe → reviewed SQL → parity gate.
-- **Blocks:** [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md) writes through these columns; [TKT-103b](TKT-103b-console-inbox.md) reads them.
+- **Blocks:** [TKT-103d](TKT-103d-non-regulated-entry-vertical-resolution.md) writes through these columns; [TKT-103b](TKT-103b-console-inbox.md) reads them; [TKT-103g](TKT-103g-vertical-vocabulary-tenancy-input.md) — its SWEEP (AC10) compares the provider's recorded list key, which is the sixth column this ticket lands (`verified_requirement_list`), so the sweep cannot run until this ticket's columns land (ADR-038 D6h).
 
 ## Goal
 
