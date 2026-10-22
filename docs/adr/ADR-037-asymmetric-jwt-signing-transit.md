@@ -2,7 +2,7 @@
 
 # ADR-037 — Asymmetric L3 JWT signing key in OpenBao Transit (Core mints, verifiers verify locally)
 
-- **Status:** draft
+- **Status:** reviewed
 - **Date:** 2026-10-21
 - **Tags:** security, crypto, architecture
 - **Linked ticket:** `docs/tickets/TKT-289-asymmetric-jwt-signing-transit.md`
@@ -44,8 +44,8 @@ The HS256 symmetric residual is closed by construction: no holder of a symmetric
 
 ## Review record
 
-- security: <verdict>, YYYY-MM-DD — <reasoning>
-- architect: <verdict>, YYYY-MM-DD — <reasoning>
+- security: ACCEPT, 2026-10-22 — HS256 residual and RS256 seam citations verified (claims.go:239/401/437, mint.go:77, server.go:418); kid/aud/purpose constants verified (mint.go:50, bootstrap.go:52); audit_signing.go precedent verified; ADR-024:76 tension reasoning matches; L3 classification consistent with key-hierarchy-lifecycle.md:69 and module-subsystem.md:297; L3-storage reconciliation matches (OpenBao Transit KMS, SOPS/age at-rest sealing). Minor cosmetic: foundational-infrastructure.md:102 and crypto-layers.md:27 already name OpenBao Transit (ADR 'only SOPS/age' phrasing slightly overstated); key-hierarchy-lifecycle citation at :349 lands on policy comment header (transit/verify at :361). No invented constructions; open items present.
+- architect: ACCEPT, 2026-10-22 — L3 classification consistent with ADR-017 section 0 single trust root; ADR-024 tension correctly reasoned as distinct artifact classes (per-tenant audit vs identity tokens); precedent audit_signing.go matches platform-mount shape; open items scoped to child ticket; no build/wiring in ADR; lifecycle compliant.
 
 ## Open items
 

@@ -119,8 +119,8 @@ The responsible agent must record every material decision here WITH its reasonin
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-10-21 | project-manager (cutter) | Cut commit: `935a8ff2 docs(tickets): cut TKT-289` | TKT-289 + README index row landed; five corpus gates green for my slice (uniqueness/scope-clarity/stamp-order/stamp-future PASS; doc-integrity REGRESSION=0 for TKT-289); `check-doc-anchors` NOFILE=0. Corpus `gate-doc-integrity` was red at cut ONLY on foreign commit `956e5dd6` (TKT-207o:132 malformed row, another lane) — flagged; the owning lane fixed it (`d12545d4`), so the corpus gate is now fully green (REGRESSION=0) |
-| 2026-10-21 | security (pending) | ADR-037 security review | (pending — verdict line recorded in ADR-037) |
-| 2026-10-21 | architect (pending) | ADR-037 architect review | (pending — verdict line recorded in ADR-037) |
+| 2026-10-22 | security | ADR-037 security review (commit 849c6419) | ACCEPT, 2026-10-22 (verdict recorded in ADR-037 review section). |
+| 2026-10-22 | architect | ADR-037 architect review (commit 849c6419) | ACCEPT, 2026-10-22. |
 | (pending) | devops-qa | **Doc-integrity gate (FINAL gate, read-only):** `node scripts/gate-doc-integrity.mjs` | (pending) |
 | (pending) | team lead | Close verdict + commits | (pending — ACs x/y ticked, Status → reviewed/done) |
 
