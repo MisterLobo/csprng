@@ -99,7 +99,7 @@ TKT-124 (L2 TRK) ─── no dependency ──────┼──► TKT-125 
 | --------------------- | ------------- | ---------------- |
 | Env vars              | OpenBao KVv2  | Platform secrets |
 | PKI certs             | OpenBao KVv2  | Platform secrets |
-| Service identity keys | SOPS/age (L3) | Platform secrets |
+| Service identity keys | OpenBao Transit (the KMS); sealed at rest with SOPS/age (L3) | Platform secrets |
 
 ---
 
