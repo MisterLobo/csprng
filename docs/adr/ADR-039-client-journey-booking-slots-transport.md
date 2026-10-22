@@ -2,7 +2,7 @@
 
 # ADR-039: Client-journey booking and slots transport — a gRPC contract on core, REST on the gateway, and the retirement of the Fiber availability routes
 
-- **Status:** draft
+- **Status:** reviewed
 - **Tags:** architecture, backend, security
 - **Date:** 2026-10-22
 - **Linked ticket:** `docs/tickets/TKT-051a-backend-apis.md` (this ADR must be `accepted` before that ticket implements it)
