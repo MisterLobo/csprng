@@ -11,7 +11,7 @@
 - **Created:** 2026-10-20 (lettered into the TKT-207 family per user direction; grew out of the same-day-freed precursor family's re-cut direction — see the [parent row 20](TKT-207-live-session-connect.md) and `docs/sessions/2026-10-20.md`)
 - **Linked sessions:** `docs/sessions/2026-10-20.md`; `docs/sessions/2026-10-22.md`
 - **Parent:** [TKT-207](TKT-207-live-session-connect.md)
-- **Depends:** none (design-only; unblocks itself)
+- **Depends:** [ADR-022](../adr/ADR-022-webrtc-sfu-signaling.md) — `accepted` 2026-09-25 (`ADR-022:3`) — is the **governing authority** this ADR amends: ADR-022b supersedes the `ADR-022:145-151` auth block **by reference**, so nothing may be decided here that contradicts the accepted ADR-022 text without naming the supersession. **No OPEN ticket gates this ticket** — it is design-only, and the dev-flow fix (207i/j/k) deliberately runs under the recorded MVP/test-vector posture rather than behind this ADR. The parent [TKT-207](TKT-207-live-session-connect.md) is a roll-up, not a gate.
 
 ## Goal
 
@@ -28,7 +28,7 @@ Exactly one question in the ticket plane is genuinely undecided, and the ADR mus
 
 **The gateway has NO core-JWT verification middleware, and no phrasing here may imply otherwise.** `apps/gateway/src/tenant-journey/jwt-hook.ts:6-9` says verbatim that "no gateway auth pattern exists yet — there is no JWT middleware, guard, or session reader anywhere under `apps/gateway/src`"; `:40-42` says "the token is only forwarded, never trusted for authorization"; `rg -n 'jsonwebtoken|jose|jwt-decode' apps/gateway/src apps/gateway/package.json` exits 1 (no JWT library is even a dependency). The three middlewares the gateway DOES have are `SubdomainMiddleware`, `TenantContextMiddleware` and `OracleDeprecationMiddleware` — none verifies a JWT. The gateway's **error envelope DOES exist** (`apps/gateway/src/discovery/dto.ts`, `toEnvelope`); its **auth middlewares DO NOT**. Any candidate that routes a join-ticket mint through the gateway therefore depends on a NEW verification middleware that no ticket owns today.
 
-Open items the ADR MUST pin (do not invent silently — measured 2026-10-22: `rg -in 'jwks' apps/gateway/src apps/core` exits 1, so **no HTTP JWKS route and no JWKS-serving endpoint exist in the gateway or in Core**; signal's `jwks` hits are an in-process cache, not a server — `apps/signal/src/rtc/signaling/auth.rs:101` (`jwks_cache: Mutex<Vec<(String, u64, String)>>`) and `:385` (`seed_test_jwks`, a test seam); Core's `mint.go` is HS256 `phase1-hs256` with kid/Keys dispatch; and **no introspect/authorize-class RPC exists for another service to call** — `proto/csprng/auth/v1/auth.proto:42` `AuthService` exposes exactly `ExchangeAssertion`, `RevokeToken`, `MintBootstrapCredential`, `FetchWrappedKeys`, `StoreWrappedKeys`, `ReadCallerIdentity`, none of which is an introspection or an authorization RPC): **(1) who signs the join ticket; (2) what authorizes the caller at mint time.** Note also that Core DOES already validate a presented Core JWT on `FetchWrappedKeys` / `StoreWrappedKeys` (`apps/core/internal/server/auth_grpc.go:395-435` — the bearer is validated and the tenant is read from the JWT's claims, never from the request), so B1's "new narrow Core authz surface" is a new **surface**, not a new **capability**. The candidate space, with user-proposed refinements recorded:
+Open items the ADR MUST pin (do not invent silently — measured 2026-10-22: `rg -in 'jwks' apps/gateway/src apps/core` exits 1, so **no HTTP JWKS route and no JWKS-serving endpoint exist in the gateway or in Core**; signal's `jwks` hits are an in-process cache, not a server — `apps/signal/src/rtc/signaling/auth.rs:101` (`jwks_cache: Mutex<Vec<(String, u64, String)>>`) and `:385` (`seed_test_jwks`, a test seam); Core's `mint.go` is HS256 `phase1-hs256` with kid/Keys dispatch; and **no introspect/authorize-class RPC exists for another service to call** — `proto/csprng/auth/v1/auth.proto:42` `AuthService` exposes exactly `ExchangeAssertion`, `RevokeToken`, `MintBootstrapCredential`, `FetchWrappedKeys`, `StoreWrappedKeys`, `ReadCallerIdentity`, none of which is an introspection or an authorization RPC): **(1) who signs the join ticket; (2) what authorizes the caller at mint time.** Note also that Core DOES already validate a presented Core JWT on `FetchWrappedKeys` / `StoreWrappedKeys` — **each RPC cited at its own location**: `FetchWrappedKeys` at `apps/core/internal/server/auth_grpc.go:395` (the bearer is validated by `authz.ValidateClaims` at `:406`, and the tenant is read from the JWT's claims at `:417`, never from the request), and `StoreWrappedKeys` at `apps/core/internal/server/auth_grpc.go:649` (its Core-JWT claim validation at `:697`, the same validation shape inside the store surface's two-leg credential discrimination) — so B1's "new narrow Core authz surface" is a new **surface**, not a new **capability**. The candidate space, with user-proposed refinements recorded:
 
 - **Candidate A — Core mints (confirm ADR-022's posture `ADR-022:145-151`):** the client presents its Core JWT to a gateway route behind a **NEW** core-JWT verification middleware (none exists at HEAD — the gateway's auth middlewares are absent, per the paragraph above; that build is a child ticket cut after acceptance, NOT this ticket's work); a Core `IssueSessionTicket`-class RPC mints with a Core key; signal verifies locally. *Key-transport consequence: signal must learn Core's ticket key (symmetric shared secret, or an asymmetric key + JWKS endpoint that does not exist at HEAD).*
 - **Candidate B — signal mints (move the authority, mirroring ADR-022a's D2 pattern signal already follows for room lifecycle + TURN minting). The caller-authorization half splits into the sub-variants below:**
@@ -39,7 +39,7 @@ Open items the ADR MUST pin (do not invent silently — measured 2026-10-22: `rg
 ## Scope
 
 - In scope:
-  - Draft [ADR-022b](../adr/ADR-022b-join-ticket-mint-authority.md) — **the file name is PINNED by this ticket** and is fixed by the **lettered-sibling rule** (`docs/adr/README.md:3`: "Verdict-level amendments to an accepted ADR take a lettered suffix under the parent number — `ADR-NNNa-<short-topic>.md`, then `b`, `c` in chronological order"). ADR-022 is `accepted` (`ADR-022:3`) and ADR-022a exists, so this amendment is `ADR-022b`; precedent ADR-018a/ADR-018b and ADR-022a. **It is NOT "the next free ADR number"** — that phrase is FALSE of the tree (the next free numeric slot is ADR-039: 037 is claimed by the open ticket TKT-289 and 038 exists), and taking a fresh number is not the rule that applies to a verdict-level amendment of an accepted ADR. `ADR-022b` is free at the current tree (`ls docs/adr/ADR-022b*` → no such file). Contents: the lines of supersession (ADR-022:145-151 Core-mints → the decided authority), the dev-MVP posture (signal's on-demand dev mint = the TKT-170 test-vector contents class; identity-free `dev-peer` claims accepted; production traffic never claimed until this ADR's prod shape exists), the prod key-material direction, and the mint-time caller authorization decision.
+  - Draft [ADR-022b](../adr/ADR-022b-join-ticket-mint-authority.md) — **the file name is PINNED by this ticket** and is fixed by the **lettered-sibling rule** (`docs/adr/README.md:3`: "Verdict-level amendments to an accepted ADR take a lettered suffix under the parent number — `ADR-NNNa-<short-topic>.md`, then `b`, `c` in chronological order"). ADR-022 is `accepted` (`ADR-022:3`) and ADR-022a exists, so this amendment is `ADR-022b`; precedent ADR-018a/ADR-018b and ADR-022a. **It is NOT "the next free ADR number"** — that phrase is FALSE of the tree (the next free numeric slot is ADR-039: 037 is claimed by the `draft` ticket [TKT-289](TKT-289-asymmetric-jwt-signing-transit.md) and 038 exists), and taking a fresh number is not the rule that applies to a verdict-level amendment of an accepted ADR. `ADR-022b` is free at the current tree (`ls docs/adr/ADR-022b*` → no such file). Contents: the lines of supersession (ADR-022:145-151 Core-mints → the decided authority), the dev-MVP posture (signal's on-demand dev mint = the TKT-170 test-vector contents class; identity-free `dev-peer` claims accepted; production traffic never claimed until this ADR's prod shape exists), the prod key-material direction, and the mint-time caller authorization decision.
   - Review loop per house rules: the **reviewer set is `security` + `backend-lead`** — both NON-AUTHOR. The author is `architect` (the ticket's `Responsible agent` and the ADR's `Author`), and `docs/tickets/README.md:11` requires a "non-author acceptor for every normative value/pin/claim (**author is never acceptor**)" while `docs/adr/README.md:9` says "The authoring agent may not be the sole reviewer of its own ADR". Precedent `docs/adr/ADR-038-vertical-policy-subject.md:9` resolves exactly this case (the author IS the architect): the architect issues **no verdict**, and that side is carried by `backend-lead`'s structural review plus the user's acceptance; precedent `docs/adr/ADR-022a-rtc-control-plane.md:10` names "**Reviewers:** backend-lead, security", with the architect's row in `## Review record` being a **submission** row (`:116`), not a verdict. So: address every requested change immediately and resubmit until BOTH `security` and `backend-lead` return ACCEPT; record both dated verdicts; promote the ADR to `reviewed`. `backend-auth` is **consulted** on the Core authz surface and the `G-SIGNAL-AUTH-PROVENANCE` bound — consulted is NOT a verdict, and `backend-auth` gives no ACCEPT row.
 - Out of scope / non-goals:
   - Implementation code (207i/j/k carry the dev-flow fix and run regardless; this ADR gates PRODUCTION posture claims, not the dev fix — explicit decision below).
@@ -56,22 +56,22 @@ Open items the ADR MUST pin (do not invent silently — measured 2026-10-22: `rg
 
 ## Implementation details
 
-- **ADR file name (pinned):** `docs/adr/ADR-022b-join-ticket-mint-authority.md`. The name is fixed by the **lettered-sibling rule** (`docs/adr/README.md:3`) because ADR-022 is `accepted` (`ADR-022:3`) and ADR-022a already exists — `b` follows `a` chronologically. Precedent: ADR-018a / ADR-018b and ADR-022a. It is **NOT** "the next free ADR number": the next free numeric slot is ADR-039 (037 is claimed by the open ticket TKT-289; 038 exists), and taking a fresh number is not the rule that governs a verdict-level amendment of an accepted ADR. `ADR-022b` is free at the current tree.
-- **Structure (pinned):** the **`docs/adr/TEMPLATE.md` spine**, NOT ADR-022's shape. The sections are `## Purpose`, `## Audience`, `## Context`, `## Decision`, `## Alternatives rejected`, `## Consequences`, `## Deferred`, `## References`, `## Review record`, `## Decision log (append-only)` (`docs/adr/TEMPLATE.md:25-73`). ADR-022's own headings (`Acceptance record` / `Audience` / `Purpose` / `Decisions (with reasoning)` / `Tools, Libraries, and SDKs` / `Alternatives Rejected (summary)` / `Consequences` / `Deferred` / `References`) are **not** the spine: ADR-022 has no `## Context`, no `## Review record` and no `## Decision log`, and its acceptance table (`ADR-022:14`) carries the columns `Reviewer | Verdict | Basis` with **no Date column** — so the dated verdict rows AC4 counts cannot exist in that shape. The sibling precedent is ADR-022a, which follows the TEMPLATE spine exactly (`docs/adr/ADR-022a-rtc-control-plane.md:12-123`).
-- **Status-line shape (pinned):** the ADR's `Status` header line is exactly `- **Status:** <state>` with `<state>` ∈ {`draft`, `reviewed`} — **no backticks and no parenthetical** (the `docs/adr/TEMPLATE.md:3` shape, and ADR-022a's own shape at `:3`). The promotion date and the verdict summary live in `## Review record`, never in the status line. Pinned so AC2 / AC5 / AC7's bars are mechanical and cannot be satisfied by a decorated status line.
-- **Review-record shape (pinned):** `## Review record` carries the TEMPLATE's four columns — `Date | Reviewer | Verdict | Items raised / disposition` — and one row per review round. The author's row is `| YYYY-MM-DD | architect (author) | Draft cut submitted | … |` — a **submission** row, never a verdict (`docs/adr/README.md:9`; ADR-022a's row at `:116`). The two verdict rows are `| YYYY-MM-DD | security | ACCEPT | … |` and `| YYYY-MM-DD | backend-lead | ACCEPT | … |` — both non-author, **exactly two** ACCEPT rows.
+- **ADR file name (pinned):** `docs/adr/ADR-022b-join-ticket-mint-authority.md`. The name is fixed by the **lettered-sibling rule** (`docs/adr/README.md:3`) because ADR-022 is `accepted` (`ADR-022:3`) and ADR-022a already exists — `b` follows `a` chronologically. Precedent: ADR-018a / ADR-018b and ADR-022a. It is **NOT** "the next free ADR number": the next free numeric slot is ADR-039 (037 is claimed by the `draft` ticket [TKT-289](TKT-289-asymmetric-jwt-signing-transit.md); 038 exists), and taking a fresh number is not the rule that governs a verdict-level amendment of an accepted ADR. `ADR-022b` is free at the current tree.
+- **Structure (pinned):** the **`docs/adr/TEMPLATE.md` spine**, NOT ADR-022's shape. The sections are `## Purpose`, `## Audience`, `## Context`, `## Decision`, `## Alternatives rejected`, `## Consequences`, `## Deferred`, `## References`, `## Review record`, `## Decision log (append-only)` (`docs/adr/TEMPLATE.md:25-73`). ADR-022's own headings (`Acceptance record` / `Audience` / `Purpose` / `Decisions (with reasoning)` / `Tools, Libraries, and SDKs` / `Alternatives Rejected (summary)` / `Consequences` / `Deferred` / `References`) are **not** the spine: ADR-022 has no `## Context`, no `## Review record` and no `## Decision log`, and its acceptance table (`ADR-022:14`) carries the columns `Reviewer | Verdict | Basis` with **no Date column** — so the dated verdict rows AC4 and AC5 count cannot exist in that shape. The sibling precedent is ADR-022a, which follows the TEMPLATE spine exactly (`docs/adr/ADR-022a-rtc-control-plane.md:12-123`).
+- **Status-line shape (pinned):** the ADR's `Status` header line is exactly `- **Status:** <state>` with `<state>` ∈ {`draft`, `reviewed`} — **no backticks and no parenthetical** (the `docs/adr/TEMPLATE.md:3` shape, and ADR-022a's own shape at `:3`). The promotion date and the verdict summary live in `## Review record`, never in the status line. Pinned so AC2 / AC9 / AC10's bars are mechanical and cannot be satisfied by a decorated status line.
+- **Review-record shape (pinned):** `## Review record` carries the TEMPLATE's four columns — `Date | Reviewer | Verdict | Items raised / disposition` — and one row per review round. The author's row is `| YYYY-MM-DD | architect (author) | Draft cut submitted | … |` — a **submission** row, never a verdict (`docs/adr/README.md:9`; ADR-022a's row at `:116`). The two verdict rows are `| YYYY-MM-DD | security | ACCEPT | … |` and `| YYYY-MM-DD | backend-lead | ACCEPT | … |` — both non-author, **exactly two** ACCEPT rows. **The three rows AC4, AC5 and AC6 count are read out of the `## Review record` SECTION** (an `awk` section extract, the same shape AC11's bar already uses), so an `ACCEPT` row written in the ADR's `## Decision log` cannot satisfy any of them.
 - **Supersession citation format (pinned):** the ADR's supersession statements cite the superseded lines by **exact line number** — the literal token `ADR-022:145` and/or `ADR-022:147` (ADR-022's normative auth block: `:145` the ticket's binding, `:147` "Verify locally, authorize at mint.", `:151` the credential-provenance bullet) — never a paraphrase, never "the Core-mints line".
-- **Numbered sub-decision shape (pinned):** `**D1 — …**` (ADR-022a's shape, `docs/adr/ADR-022a-rtc-control-plane.md:52-60`) or `### D1 — …` (ADR-022's shape) — either is accepted, and AC8's bar accepts both. The mint-authority decision is one numbered sub-decision; the key-material direction is its OWN numbered sub-decision, never a clause buried inside another one.
-- **Prod key-material direction (pinned):** decided as its own numbered sub-decision **inside the ADR's `## Decision` section**, and that sub-decision's own line MUST contain the token `key` — the token is pinned by this ticket so AC8's bar is mechanical and the decision is findable by a reader. The sub-decision states: who holds the ticket-signing key, how it reaches the verifying side (symmetric shared secret / asymmetric key + a JWKS endpoint / the signal runtime's own in-process key), and — if the direction is asymmetric — that the JWKS endpoint does not exist at HEAD and must be built.
+- **Numbered sub-decision shape (pinned):** `**D1 — …**` (ADR-022a's shape, `docs/adr/ADR-022a-rtc-control-plane.md:52-60`) or `### D1 — …` (ADR-022's shape) — either is accepted, and AC11's bar accepts both. The mint-authority decision is one numbered sub-decision; the key-material direction is its OWN numbered sub-decision, never a clause buried inside another one.
+- **Prod key-material direction (pinned):** decided as its own numbered sub-decision **inside the ADR's `## Decision` section**, and that sub-decision's own line MUST contain the token `key` — the token is pinned by this ticket so AC11's bar is mechanical and the decision is findable by a reader. The sub-decision states: who holds the ticket-signing key, how it reaches the verifying side (symmetric shared secret / asymmetric key + a JWKS endpoint / the signal runtime's own in-process key), and — if the direction is asymmetric — that the JWKS endpoint does not exist at HEAD and must be built. **What AC11's bar verifies, and what it does not:** the bar counts the numbered sub-decision lines **inside `## Decision`** that NAME the key (`key` / `keys` / `JWKS` as a standalone token, case-insensitive) and requires at least one — it is a **findability** bar, not a content bar. The CONTENT contract above (custody + transport stated) is the review lanes' check on the ADR's text, not a grep's; the bar and the contract are both pinned here so the AC and the details agree.
 - **Open-question resolution discipline (pinned):** the caller-authorization shape is DECIDED in the ADR with alternatives+reasoning recorded per candidate above; if evidence is insufficient, the ADR records `verify` items with sources, and `charged` posture stays: production join traffic requires this ADR accepted, and 207i-207k's work stays venue/dev/test posture until then.
-- **Dev/prod split (pinned):** explicitly adopt TKT-170's MVP/prov split for the ticket plane: MVP/dev venues may run the signal dev mint (test-vector class, `CSPRNG_DEV_ISSUER`-gated); any prod composition requires this amendment `accepted` plus the auth-at-mint shape implemented — the trigger tracks provenance, not time.
+- **Dev/prod split (pinned):** explicitly adopt TKT-170's MVP/prov split for the ticket plane: MVP/dev venues may run the signal dev mint (test-vector class, `CSPRNG_DEV_ISSUER`-gated); any prod composition requires this amendment `accepted` plus the auth-at-mint shape implemented — the trigger tracks provenance, not time. **Where the two sentences live (pinned, so AC7 and AC8 are mechanical):** BOTH are stated in the ADR's `## Decision` section — not in `## Context`, `## Purpose`, `## Consequences` or `## Deferred`. The **posture sentence** names, in ONE line, (i) the dev/test-vector **subject** — the tokens `dev`, `test-vector` / `test vector`, or `venue`; (ii) the **prod class** — `prod` OR `production` (**both** vocabularies count: the sibling precedent ADR-022a writes `prod`, this ticket writes `production`); and (iii) a **gate marker** — one of `never`, `not`, `no`, `separate`, `until`, `require` / `requires`, `only`, `gated`, `accepted`, `pending`, `blocked`. The bare substring `production` alone does **not** satisfy it (a dev/test subject and a gate marker are both required on the same line), and `reproduction` does not match the prod class at all. The **trigger sentence** names `accepted` together with `auth` or `mint` on the same line.
 - **Consumed-interface boundaries (pinned):** the five boundary statements in `## Scope` are BINDING on the ADR's content. The ADR decides the **mechanism/posture** for each consumed interface and must not claim that any of them is built.
 - **Gate class (pinned):** this is a **docs-only** slice — it changes no Go package and no Rust crate, so `go test ./…` and `go vet ./…` are **not** this ticket's bars and no coverage target applies. The gate that applies is the doc-integrity gate (`node scripts/gate-doc-integrity.mjs --quiet` → exit 0 with `REGRESSION=0`), owned by `devops-qa` as the **FINAL** gate; the corpus gates that must also exit 0 are `node scripts/gate-ticket-uniqueness.mjs`, `node scripts/gate-ticket-scope-clarity.mjs`, `node scripts/gate-session-stamp-order.mjs` and `node scripts/gate-session-stamp-future.mjs`. (Precedent: TKT-285's Plan step 7, the same docs/ADR class.)
 
 ## Plan
 
 1. **Fix the name and read the sources.** The ADR's file name is `docs/adr/ADR-022b-join-ticket-mint-authority.md` by the **lettered-sibling rule** (`docs/adr/README.md:3`) — NOT "the next free number". Read ADR-022:143-151 (the normative auth block: `:145` the ticket's binding, `:147` "Verify locally, authorize at mint.", `:151` the credential-provenance bullet), ADR-022a's spine (`:12-123`) and its review record (`:112-121`), the `docs/adr/TEMPLATE.md` spine, and TKT-170's provenance rows.
-2. **Draft ADR-022b** at the pinned path, on the TEMPLATE spine, with the pinned status-line shape, the pinned review-record shape, the exact supersession citations, the five consumed-interface boundary statements, the own numbered key-material sub-decision, and the dev/prod split.
+2. **Draft ADR-022b** at the pinned path, on the TEMPLATE spine, with the pinned status-line shape, the pinned review-record shape, the exact supersession citations, the five consumed-interface boundary statements, the own numbered key-material sub-decision, and the dev/prod split — with the posture sentence and the `accepted` + auth-at-mint trigger sentence both stated in the ADR's `## Decision` section (the pinned home that makes AC7 and AC8 mechanical).
 3. **Review loop** — submit to `security` + `backend-lead` (both non-author; the author may not be the sole reviewer). The `architect` row in `## Review record` is the **submission** row. Address every requested change immediately and resubmit until **both** return ACCEPT; each verdict row is dated and names its items and their disposition.
 4. **Promote the ADR to `reviewed`** with the two dated ACCEPT rows recorded, and record the post-acceptance build handoff named in `## Risks` — the child tickets are cut **after** the user's `accepted` decision, not by this ticket. Prompt the user for `accepted`; no agent sets it (`docs/adr/README.md:13`). The ADR index row for `ADR-022b` is a project-manager handoff (ADR-022a Deferred row 5 precedent) and is **not** this ticket's edit.
 5. QA gate (owner: testing + QA agents): this is a **docs-only** slice — it changes no Go package and no Rust crate, so there is no test suite and no static-analysis target; `go test ./…` / `go vet ./…` are **not** this ticket's bars and no coverage target applies. The gate that applies is the **doc-integrity gate**: `node scripts/gate-doc-integrity.mjs --quiet` must exit `0` with `REGRESSION=0`; it is the **final** gate and its owner is `devops-qa` (it is run by that lane, not by this slice — see `## Audit`). The corpus gates that must also exit `0` are `node scripts/gate-ticket-uniqueness.mjs`, `node scripts/gate-ticket-scope-clarity.mjs`, `node scripts/gate-session-stamp-order.mjs` and `node scripts/gate-session-stamp-future.mjs`. The QA lane ALSO re-runs every AC pass bar in `## Acceptance criteria` verbatim on the post-change tree and grades the implementation details on the A+…F scale with **B− as the floor**, recording the grade with its per-criterion evidence in `## Audit`.
@@ -95,24 +95,34 @@ Open items the ADR MUST pin (do not invent silently — measured 2026-10-22: `rg
 | 2026-10-22 | **R9 — The priority is re-levelled P2 → P3: the header line now reads P3 and the index cell mirrors it in the same commit. The OLD level was P2.** | `docs/tickets/README.md:39` defines P2 as "Data-integrity risk in landed code"; this ticket lands NO code and carries no data-integrity risk. `README.md:40` defines P3 as "Enabling work on an accepted decision — the repo has decided (accepted ADR, user directive, ratified product number) and this ticket builds it while other work waits, but nothing is currently broken" — which is exactly this ticket: ADR-022 is `accepted` and nothing is currently broken. The non-defect 207 children are all P3 (207g, 207h, 207p), the parent is P3, and the closest docs-ADR precedents TKT-284 and TKT-285 are P3. `README.md:51` requires a dated decision-log row naming the old level, with the header line following in the same commit — never a silent retype. | Keeping P2 (rejected: P2's band is about landed code, and no code lands here — a level that misdescribes the work is worse than a lower one) / Re-levelling to P4 (rejected: P4 is "Live security/crypto hardening with no current exposure"; this ticket is not hardening an existing control, it is deciding an open question on top of an already-accepted ADR) |
 | 2026-10-22 | **R10 (facts) — The prose precision pass applied: the Background qualifies the minter claim to JOIN-ticket; the dev-mint citation moves to the HEAD spans; the JWKS claim is restated with a probe that supports it; the auth-RPC claim is made precise; and Core's EXISTING JWT validation is recorded.** | Each correction was verified by an executed command at HEAD: signal also mints TURN credentials in-process (`apps/signal/src/rtc/signaling/turn_mint.rs` `TurnMinter`, wired at `apps/signal/src/rtc/signaling/endpoint.rs:57,75,908`), so "the ONLY minter" was false; `mint_dev_ticket` spans `apps/signal/src/initializers/initialize_socketio.rs:8-59` with the route registered at `:122`, NOT `:11-48`; the old JWKS probe returned 79 hits in `apps/signal` and did NOT produce the result it was cited for, while `rg -in 'jwks' apps/gateway/src apps/core` exits 1 and supports the real claim; `proto/csprng/auth/v1/auth.proto:42` `AuthService` exposes exactly six RPCs, none introspective or authorizational, and Core DOES validate a presented Core JWT on `FetchWrappedKeys` / `StoreWrappedKeys` (`apps/core/internal/server/auth_grpc.go:395-435`), so B1 is a new SURFACE and not a new CAPABILITY. | Keeping the old prose and correcting only the citations (rejected: the CLAIMS were false, not merely their citations) / Dropping the JWKS sentence because the old probe was wrong (rejected: the CLAIM is true — there is no JWKS route — so the sentence stays and the probe is fixed to support it) |
 | 2026-10-22 | **R10 (structure) — `## Files touched` names the two landed commits and the ADR deliverable and moves after `## Audit`; the empty `## AC waivers` heading is removed; `Agents (lifecycle)` gains `testing (n/a — design artifact)`, `QA (pending)` and `closer (pending)`; `## Linked sessions` gains `docs/sessions/2026-10-22.md`.** | The cut landed twice — `fd3e643d` (the cut) and `7613fc73` (the candidate-space row) — so the `TBD` in the SHA cell was false. `docs/tickets/TEMPLATE.md:21-27` defines the five lifecycle roles and `AGENTS.md` says the team lead owns the close, so `testing`, `QA` and `closer` were missing from the roster; the roster is append-only, so the new entries are appended rather than inserted. The family's 2026-10-22 status read carries this ticket at `docs/sessions/2026-10-22.md:1089` and `:1104` under the section at `:1068`, and the family precedent (TKT-207j:12) lists two session files. `docs/tickets/TEMPLATE.md:315` requires `## Files touched` to sit after the Audit section — 207b/f/i/j/m/o all place it after, and 207l and 207k were the only two 207-family children that inverted it. | Leaving the SHA cell as `TBD` (rejected: the two SHAs are known and the template requires them) / Reordering the roster to put the new roles in lifecycle position (rejected: the roster is append-only left-to-right — never reorder or delete an entry that already happened) / Rewriting the two commits' `Refs:` footers (rejected: they are committed history; the footer discrepancy is RECORDED as a fact, not rewritten) |
+| 2026-10-22 | **R11 (pass-2) — The pre-flight pass 2 returned HOLD on BOTH read-only lanes with 10 blockers (B1–B10); this row records the fix set as a whole. The two bars that were UNSATISFIABLE BY CONSTRUCTION are corrected (the as-landed AC4's and AC8's ERE alternation), the two compound ACs are split per AC STANDARD rule 1, the `## Verification` false witness is withdrawn and replaced by a MEASURED conforming-probe run, the false `git log` count is restated, and the `## Files touched` SHA cell is extended with the three commits it omitted. The ACs are renumbered AC1–AC12.** | The pass-1 `## Verification` block asserted a conforming-probe result for the as-landed AC4 and the as-landed AC8 ("AC4 → prints 2 … AC8 → prints 1"). **That measurement could not have happened.** `grep -cE` is POSIX **ERE**, in which `\|` is a LITERAL pipe character, not an alternation: `(security\|backend-lead)` demanded the literal text `security\|backend-lead`, and `^(\*\*\|### )` demanded the literal text `\*\*\|### `. Measured on the very sibling precedent the ticket pins ([ADR-022a](ADR-022a-rtc-control-plane.md)), the as-written bars print **0** and **0** while the corrected bars print **2** and **1** — so a bar that no conforming file can satisfy is not a bar, and a witness claiming a measurement that never happened is worse than no witness. The order of the fix is therefore: correct the bars FIRST, then MEASURE them. Every AC bar is now RED at the tree, GREEN on a conforming probe built under `<scratch>/` (**never** under `docs/adr/`), and RED on a probe that is the conforming file minus that one outcome; the probe's bytes are pasted so a reader can reproduce the run. **CORRECTION TO R5, recorded here as a NEW row and NOT as an edit of R5:** R5 claimed the ACs were "renumbered so that each names exactly ONE checkable outcome" — that was **not** true of the file as landed: the as-landed AC4 carried THREE outcomes (a `security` ACCEPT row, a `backend-lead` ACCEPT row, and the architect submission row) and the as-landed AC6 carried TWO (the dev/prod posture and the `accepted` + auth-at-mint trigger), so AC STANDARD rule 1 was not met by two of the nine. The ACs are renumbered again — AC1–AC12, each naming exactly one outcome. **The AC numbers cited in the EARLIER rows (R3, R5, R6, R7, R8) are the AS-LANDED numbering and are NOT rewritten — they are superseded by this row and by R12.** | Re-asserting the pass-1 probe claim (rejected: it is arithmetically impossible — the as-written bars print 0 on the pinned precedent; re-asserting it would put a second false witness in the record) / Escaping the alternation the other way — putting the alternation's own pipe unescaped INSIDE the group while the pipe before the reviewer cell stays escaped (rejected: that is exactly the corpus-precedent form at [TKT-284](TKT-284-adr036-tenant-directory.md):113 — the pipe before the reviewer cell is a literal pipe in the markdown table and stays escaped — and it is the form the sibling [ADR-022a](ADR-022a-rtc-control-plane.md) already satisfies) / Dropping the review-record ACs because the ADR review loop keeps its own record (rejected: this ticket is the close bar, the parent's roll-up reads this ticket's status, and the verdict rows are the evidence the ticket closes on) / Splitting AC4 and AC6 without re-measuring every bar (rejected: an unmeasured bar is exactly the defect this pass exists to remove) |
+| 2026-10-22 | **R12 (pass-2) — The as-landed AC4 is split into AC4 (a dated `security` ACCEPT row), AC5 (a dated `backend-lead` ACCEPT row) and AC6 (the author's `architect (author)` SUBMISSION row, never a verdict); the as-landed AC6 is split into AC7 (the dev/test-vector posture) and AC8 (the `accepted` + auth-at-mint trigger). The three review-record bars are SCOPED to the ADR's `## Review record` section with an `awk` section extract. The nine ACs become twelve.** | `docs/tickets/TEMPLATE.md` AC STANDARD rule 1 requires each AC to name ONE checkable outcome and says "If an AC needs 'and', split it." The as-landed AC4 asserted a joint count of two ACCEPT rows without checking WHICH reviewer returned each — two `security` rows and zero `backend-lead` rows would have satisfied it — and it never checked the author's row at all. The as-landed AC6 asserted "the posture, AND the trigger" while its bar was `grep -ci 'production'`, which checks NEITHER half: a file whose only content is "**D1 — Core mints.** The production tier is separate." prints 1 and goes green with no posture claim and no trigger, and the bare word "reproduction" prints 1 as well. Worse, the pinned sibling precedent [ADR-022a](ADR-022a-rtc-control-plane.md) writes "prod-hardening" four times and never "production" — so an implementer mirroring the sibling's vocabulary, which this ticket's own Implementation-details bullet prescribed, would have FAILED the as-landed AC6 with every requirement met. The review-record bars are scoped with the `awk` section extract the key-material bar already used, so an `ACCEPT` row written in the ADR's `## Decision log` cannot satisfy them, and the two posture sentences are pinned to the `## Decision` section so the same class of false green cannot arise from a `## Purpose` or `## Consequences` line. | Keeping one compound AC with a conjunction of commands (rejected: rule 1 says split, and a conjunction's green does not say WHICH half failed) / Keeping the bare `grep -ci 'production'` posture bar and widening its vocabulary (rejected: it cannot tell a posture statement from the word "production" in passing — the false green IS the defect) / Accepting both vocabularies by matching `prod` without a word boundary (rejected: as a bare substring it matches "reproduction" and "non-production" in any context, including in a line that says the opposite of the posture) / Leaving the review-record bars unscoped (rejected: an ACCEPT row in the `## Decision log` would satisfy them, and the Decision log is where an agent records its own reasoning) / Pinning the posture to a single literal phrase (rejected: it would fail an implementer who uses the OTHER pinned vocabulary — the ticket's own two vocabularies must both pass) |
+| 2026-10-22 | **R13 (pass-2) — The two ADR reviewers are recorded as NOT YET RUN: `security` and `backend-lead` have returned no verdict on this ticket, because no ADR exists to review. The pending state is recorded HERE rather than by editing the roster's two existing entries in place.** | `docs/tickets/TEMPLATE.md:19-20` requires that "an agent that has not run yet is written `(pending)`", and the roster's own rule is APPEND-ONLY: "Never reorder or delete an entry that already happened; supersede it by appending a new dated one." The two reviewer entries were written at the cut as the review SET — `security (reviewer, per ADR review loop)` and `backend-lead (reviewer, structural)` — they name who WILL review rather than a sign-off that already happened, and editing their text in place would break the append-only rule. Both alternatives were worse: appending duplicate `security` and `backend-lead` entries at the END of the lifecycle-ordered field would put the two reviewers who act FIRST in the review loop at the END of the order that field exists to record, and would duplicate two names the field already carries. | Editing the two roster entries in place to add `(pending)` (rejected: the roster is append-only, and an in-place edit is exactly what the rule forbids) / Appending duplicate `(pending)` entries for the two reviewers at the end of the field (rejected: it duplicates two names and breaks the lifecycle ordering the field is a record of) / Leaving the pending state unrecorded (rejected: a reader of the roster would read the two reviewers as already signed off, which is false — no ADR exists) |
+| 2026-10-22 | **R14 (pass-2) — The `Depends:` line now names the governing authority — [ADR-022](ADR-022-webrtc-sfu-signaling.md), `accepted` 2026-09-25 (`ADR-022:3`) — and states plainly that no OPEN ticket gates this ticket.** | The old line read "none (design-only; unblocks itself)". The first half is TRUE — nothing external gates the ticket — but "unblocks itself" is a tautology that carries no information, and the line omitted the one authority that actually binds the work: ADR-022b is a VERDICT-LEVEL AMENDMENT of an ACCEPTED ADR under the lettered-sibling rule (`docs/adr/README.md:3`), so it supersedes ADR-022's `ADR-022:145-151` auth block BY REFERENCE and may not contradict the accepted text without naming the supersession. The header field is a header field: the append-only rule governs the Decision log and the Audit table, not this line. | Leaving the line as "none (design-only; unblocks itself)" (rejected: a tautology that omits the governing authority reads as "this ticket is unconstrained", which is false — it is constrained by the ADR it amends) / Listing the parent TKT-207 as a dependency (rejected: the parent is a roll-up, not a gate; 207l is one of its children and the parent does not gate its children) / Listing the dev-flow tickets 207i/j/k as dependants inside the Depends line (rejected: the Depends line names what THIS ticket waits on, and the dev flow deliberately runs under the recorded MVP/test-vector posture rather than behind this ADR) |
+| 2026-10-22 | **R15 (pass-2, facts) — Three factual corrections: Core's existing JWT validation is now cited per RPC (`FetchWrappedKeys` at `apps/core/internal/server/auth_grpc.go:395`, its claim validation at `:406` and its tenant read at `:417`; `StoreWrappedKeys` at `:649`, its claim validation at `:697`) instead of the range `:395-435`, which covered `FetchWrappedKeys` only; TKT-289 is described as the `draft` ticket it is (its header and its index row both read `draft`, P4) and not as "open"; and the pass-1 `## Verification` paste of `rg -n 'authz.ValidateClaims'` is restored in full — it showed four of the eight hits and omitted exactly the two the citation rests on.** | Measured 2026-10-22: `rg -n 'func \(a \*AuthGRPCServer\) (FetchWrappedKeys\|StoreWrappedKeys)' apps/core/internal/server/auth_grpc.go` prints `:395` and `:649`, and `sed -n '406p;417p;697p'` prints the two `authz.ValidateClaims` call sites and the tenant read from the claims. The old `:395-435` range covered `FetchWrappedKeys` ALONE, so the sentence offered a locator for `StoreWrappedKeys` that its range did not contain. TKT-289's header reads `- **Status:** draft` and its index row at `docs/tickets/README.md:458` reads `draft`; the pass-1 text called it "the open ticket TKT-289", which was false of the corpus. The truncated `rg` paste is the same class of defect as the false probe witness: a paste that does not reproduce. | Leaving the `:395-435` range and adding a second range beside it (rejected: one locator per claim, and the existing range already reads as covering both RPCs) / Citing the two RPCs by symbol name only (rejected: the file is 1041 lines long and a symbol name does not locate the validation) / Leaving TKT-289 described as "open" (rejected: it is `draft` in both places the corpus records it — its own header and the index row) |
 
 ## Acceptance criteria
 
 - [ ] **AC1 — the ADR deliverable exists at the pinned path `docs/adr/ADR-022b-join-ticket-mint-authority.md`.** Pass bar: `test -f docs/adr/ADR-022b-join-ticket-mint-authority.md` exits **0**.
-- [ ] **AC2 — the ADR's `Status` header line reads exactly `draft` or `reviewed` (one status line, never `accepted`) — the cut-time shape bar.** Pass bar: `grep -c '^- \*\*Status:\*\* \(draft\|reviewed\)$' docs/adr/ADR-022b-join-ticket-mint-authority.md` prints **1**.
+- [ ] **AC2 — the ADR's `Status` header line reads exactly `draft` or `reviewed`** (the pinned cut-time shape; the file carries exactly one such line). Pass bar: `grep -c '^- \*\*Status:\*\* \(draft\|reviewed\)$' docs/adr/ADR-022b-join-ticket-mint-authority.md` prints **1**.
 - [ ] **AC3 — the ADR cites the superseded ADR-022 lines by exact line number** (`ADR-022:145` and/or `ADR-022:147`), never a paraphrase. Pass bar: `grep -c 'ADR-022:14[57]' docs/adr/ADR-022b-join-ticket-mint-authority.md` prints **≥ 1**.
-- [ ] **AC4 — the ADR's `## Review record` carries exactly two dated ACCEPT rows — one from `security`, one from `backend-lead` (the two non-author reviewers); the `architect` row is the submission row and is not a verdict.** Pass bar: `grep -cE '^\| 2026-[0-9]{2}-[0-9]{2} \| (security\|backend-lead) \| ACCEPT' docs/adr/ADR-022b-join-ticket-mint-authority.md` prints **2**.
-- [ ] **AC5 — the ADR's `Status` reads exactly `reviewed` after the review loop's promotion.** Pass bar: `grep -c '^- \*\*Status:\*\* reviewed$' docs/adr/ADR-022b-join-ticket-mint-authority.md` prints **1**.
-- [ ] **AC6 — the ADR records the dev/prod posture: dev-venue / test-vector minting does not claim production traffic, and the `accepted` + auth-at-mint trigger is named.** Pass bar: `grep -ci 'production' docs/adr/ADR-022b-join-ticket-mint-authority.md` prints **≥ 1**.
-- [ ] **AC7 — no agent set the ADR to `accepted`** (user-gated: `docs/adr/README.md:13`). Pass bar: `grep -c '^- \*\*Status:\*\* accepted$' docs/adr/ADR-022b-join-ticket-mint-authority.md` prints **0**.
-- [ ] **AC8 — the ADR decides the prod key-material direction as its own numbered sub-decision inside `## Decision`** (who holds the ticket-signing key, and how it reaches the verifying side). Pass bar: `awk '/^## Decision$/{f=1;next} /^## /{f=0} f' docs/adr/ADR-022b-join-ticket-mint-authority.md | grep -cEi '^(\*\*\|### )D[0-9]+ .*key'` prints **≥ 1**.
-- [ ] **AC9 — this ticket's own `Status` reads `done` at close** (the ADR is at `reviewed` + recorded verdicts; the ticket is the close bar the parent's AC54 reads). Pass bar: `grep -c '^- \*\*Status:\*\* done\b' docs/tickets/TKT-207l-mint-authority-adr.md` prints **1**.
+- [ ] **AC4 — the ADR's `## Review record` section carries a dated ACCEPT row from `security`** (the first non-author reviewer). Pass bar: `awk '/^## Review record$/{f=1;next} /^## /{f=0} f' docs/adr/ADR-022b-join-ticket-mint-authority.md | grep -cE '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| security \| ACCEPT'` prints **≥ 1**.
+- [ ] **AC5 — the ADR's `## Review record` section carries a dated ACCEPT row from `backend-lead`** (the second non-author reviewer). Pass bar: `awk '/^## Review record$/{f=1;next} /^## /{f=0} f' docs/adr/ADR-022b-join-ticket-mint-authority.md | grep -cE '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| backend-lead \| ACCEPT'` prints **≥ 1**.
+- [ ] **AC6 — the ADR's `## Review record` section carries the author's `architect (author)` row as the SUBMISSION row, never a verdict.** Pass bar: `awk '/^## Review record$/{f=1;next} /^## /{f=0} f' docs/adr/ADR-022b-join-ticket-mint-authority.md | grep -cE '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| architect \(author\) \| Draft cut submitted'` prints **1**.
+- [ ] **AC7 — the ADR states the dev/test-vector posture: the dev-venue / test-vector mint claims NO production traffic** (the posture sentence lives in the ADR's `## Decision` section and names, on ONE line, the dev/test-vector subject, the prod class — `prod` OR `production` — and a gate marker; the bare substring `production` alone does not satisfy it). Pass bar: `awk '/^## Decision$/{f=1;next} /^## /{f=0} f{ l=tolower($0); if (l ~ /(^|[^a-z0-9])prod(uction)?([^a-z0-9]|$)/ && l ~ /(^|[^a-z0-9])(dev|test[- ]vector|venue)([^a-z0-9]|$)/ && l ~ /(^|[^a-z0-9])(never|not|no|separate|until|requires?|only|gated|accepted|pending|blocked)([^a-z0-9]|$)/) n++ } END{ print n+0 }' docs/adr/ADR-022b-join-ticket-mint-authority.md` prints **≥ 1**.
+- [ ] **AC8 — the ADR names the `accepted` + auth-at-mint trigger** — the token `accepted` together with `auth` or `mint` on ONE line inside the ADR's `## Decision` section (the trigger sentence's pinned home). Pass bar: `awk '/^## Decision$/{f=1;next} /^## /{f=0} f{ l=tolower($0); if (l ~ /accepted/ && (l ~ /auth/ || l ~ /mint/)) n++ } END{ print n+0 }' docs/adr/ADR-022b-join-ticket-mint-authority.md` prints **≥ 1**.
+- [ ] **AC9 — the ADR's `Status` reads exactly `reviewed`** after the review loop's promotion. Pass bar: `grep -c '^- \*\*Status:\*\* reviewed$' docs/adr/ADR-022b-join-ticket-mint-authority.md` prints **1**.
+- [ ] **AC10 — no agent set the ADR to `accepted`** (user-gated: `docs/adr/README.md:13`). Pass bar: `grep -c '^- \*\*Status:\*\* accepted$' docs/adr/ADR-022b-join-ticket-mint-authority.md` prints **0**.
+- [ ] **AC11 — the ADR's `## Decision` section names the ticket-signing key inside a numbered sub-decision** (the pinned findability contract: the key-material direction is a sub-decision of its own, and its own line carries the token `key`). Pass bar: `awk '/^## Decision$/{f=1;next} /^## /{f=0} f' docs/adr/ADR-022b-join-ticket-mint-authority.md | grep -cEi '^(\*\*|### )D[0-9]+ .*\b(keys?|jwks)\b'` prints **≥ 1**.
+- [ ] **AC12 — this ticket's own `Status` reads `done` at close** (the ADR is at `reviewed` + recorded verdicts; the ticket is the close bar the parent's AC54 reads). Pass bar: `grep -c '^- \*\*Status:\*\* done\b' docs/tickets/TKT-207l-mint-authority-adr.md` prints **1**.
 
 ## Verification
 
-Commands run and their evidence (fix lane, 2026-10-22, on the tree as it stands before the promotion).
+Commands run and their evidence (fix lane, pre-flight **pass 2**, 2026-10-22, on the tree as it stands after the pass-1 fix set and the `draft` → `open` promotion in `410a27b0`).
 
-**Every new AC pass bar is RED at the current tree** — the ADR does not exist yet, and this ticket's own `Status` is `open`, not `done`. Each bar therefore measures the post-ADR state and cannot be green on a tree where the deliverable is absent:
+### 1. RED at the current tree — every AC bar, verbatim
+
+The ADR does not exist yet, and this ticket's own `Status` is `open`, not `done`. Each bar therefore measures the post-ADR state and cannot be green on a tree where the deliverable is absent. Every bar below is the bar exactly as its AC writes it, run from the repo root:
 
 ```
 AC1:
@@ -130,40 +140,301 @@ grep: docs/adr/ADR-022b-join-ticket-mint-authority.md: No such file or directory
 exit 2
 
 AC4:
-$ grep -cE '^\| 2026-[0-9]{2}-[0-9]{2} \| (security\|backend-lead) \| ACCEPT' docs/adr/ADR-022b-join-ticket-mint-authority.md
-grep: docs/adr/ADR-022b-join-ticket-mint-authority.md: No such file or directory
-exit 2
-
-AC5:
-$ grep -c '^- \*\*Status:\*\* reviewed$' docs/adr/ADR-022b-join-ticket-mint-authority.md
-grep: docs/adr/ADR-022b-join-ticket-mint-authority.md: No such file or directory
-exit 2
-
-AC6:
-$ grep -ci 'production' docs/adr/ADR-022b-join-ticket-mint-authority.md
-grep: docs/adr/ADR-022b-join-ticket-mint-authority.md: No such file or directory
-exit 2
-
-AC7:
-$ grep -c '^- \*\*Status:\*\* accepted$' docs/adr/ADR-022b-join-ticket-mint-authority.md
-grep: docs/adr/ADR-022b-join-ticket-mint-authority.md: No such file or directory
-exit 2
-
-AC8:
-$ awk '/^## Decision$/{f=1;next} /^## /{f=0} f' docs/adr/ADR-022b-join-ticket-mint-authority.md | grep -cEi '^(\*\*\|### )D[0-9]+ .*key'
+$ awk '/^## Review record$/{f=1;next} /^## /{f=0} f' docs/adr/ADR-022b-join-ticket-mint-authority.md | grep -cE '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| security \| ACCEPT'
 awk: fatal: cannot open file `docs/adr/ADR-022b-join-ticket-mint-authority.md' for reading: No such file or directory
 0
 exit 1
 
+AC5:
+$ awk '/^## Review record$/{f=1;next} /^## /{f=0} f' docs/adr/ADR-022b-join-ticket-mint-authority.md | grep -cE '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| backend-lead \| ACCEPT'
+awk: fatal: cannot open file `docs/adr/ADR-022b-join-ticket-mint-authority.md' for reading: No such file or directory
+0
+exit 1
+
+AC6:
+$ awk '/^## Review record$/{f=1;next} /^## /{f=0} f' docs/adr/ADR-022b-join-ticket-mint-authority.md | grep -cE '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| architect \(author\) \| Draft cut submitted'
+awk: fatal: cannot open file `docs/adr/ADR-022b-join-ticket-mint-authority.md' for reading: No such file or directory
+0
+exit 1
+
+AC7:
+$ awk '/^## Decision$/{f=1;next} /^## /{f=0} f{ l=tolower($0); if (l ~ /(^|[^a-z0-9])prod(uction)?([^a-z0-9]|$)/ && l ~ /(^|[^a-z0-9])(dev|test[- ]vector|venue)([^a-z0-9]|$)/ && l ~ /(^|[^a-z0-9])(never|not|no|separate|until|requires?|only|gated|accepted|pending|blocked)([^a-z0-9]|$)/) n++ } END{ print n+0 }' docs/adr/ADR-022b-join-ticket-mint-authority.md
+awk: fatal: cannot open file `docs/adr/ADR-022b-join-ticket-mint-authority.md' for reading: No such file or directory
+exit 2
+
+AC8:
+$ awk '/^## Decision$/{f=1;next} /^## /{f=0} f{ l=tolower($0); if (l ~ /accepted/ && (l ~ /auth/ || l ~ /mint/)) n++ } END{ print n+0 }' docs/adr/ADR-022b-join-ticket-mint-authority.md
+awk: fatal: cannot open file `docs/adr/ADR-022b-join-ticket-mint-authority.md' for reading: No such file or directory
+exit 2
+
 AC9:
+$ grep -c '^- \*\*Status:\*\* reviewed$' docs/adr/ADR-022b-join-ticket-mint-authority.md
+grep: docs/adr/ADR-022b-join-ticket-mint-authority.md: No such file or directory
+exit 2
+
+AC10:
+$ grep -c '^- \*\*Status:\*\* accepted$' docs/adr/ADR-022b-join-ticket-mint-authority.md
+grep: docs/adr/ADR-022b-join-ticket-mint-authority.md: No such file or directory
+exit 2
+
+AC11:
+$ awk '/^## Decision$/{f=1;next} /^## /{f=0} f' docs/adr/ADR-022b-join-ticket-mint-authority.md | grep -cEi '^(\*\*|### )D[0-9]+ .*\b(keys?|jwks)\b'
+awk: fatal: cannot open file `docs/adr/ADR-022b-join-ticket-mint-authority.md' for reading: No such file or directory
+0
+exit 1
+
+AC12:
 $ grep -c '^- \*\*Status:\*\* done\b' docs/tickets/TKT-207l-mint-authority-adr.md
 0
 exit 1
 ```
 
-**The bars are not vacuous.** Each was also run against a conforming probe ADR of the pinned shape (built under `/tmp`, NEVER under `docs/adr/`) and returns its expected count: AC1 → exit 0; AC2 → prints 1; AC3 → prints 1; AC4 → prints 2; AC5 → prints 1; AC6 → prints 4; AC7 → prints 0; AC8 → prints 1. **Note on AC7:** `grep -c` exits 1 when it selects zero lines, so AC7's satisfied state is "prints 0" — the PRINTED COUNT is the bar, not the exit code. (AC9's bar uses `\b`, not `$`, because the family precedent writes the ticket's close summary in parentheses on the status line — TKT-207i, TKT-207j — and the parent's own AC54 bar reads `rg '^- \*\*Status:\*\* done\b' docs/tickets/TKT-207l-mint-authority-adr.md`.)
+### 2. GREEN on a conforming probe — the measurement the previous pass claimed and did not make
 
-**Factual evidence for the corrected claims (executed, 2026-10-22):**
+**The pass-1 witness is withdrawn and replaced by a real measurement.** The pass-1 `## Verification` block asserted a conforming-probe result for the as-landed AC4 and the as-landed AC8 ("AC4 → prints 2 … AC8 → prints 1"). **That measurement could not have happened.** `grep -cE` is POSIX **ERE**, where `\|` is a **LITERAL pipe character**, not an alternation: `(security\|backend-lead)` demanded the literal text `security|backend-lead`, and `^(\*\*\|### )` demanded the literal text `**|### `. Measured on the very sibling precedent the ticket pins (`docs/adr/ADR-022a-rtc-control-plane.md`), the as-written bars print **0** and **0**; the corrected bars print **2** and **1**:
+
+```
+$ grep -cE '^\| 2026-[0-9]{2}-[0-9]{2} \| (security\|backend-lead) \| ACCEPT' docs/adr/ADR-022a-rtc-control-plane.md
+0                                                <- as written: 0 on the pinned precedent
+$ grep -cE '^\| 2026-[0-9]{2}-[0-9]{2} \| (security|backend-lead) \| ACCEPT' docs/adr/ADR-022a-rtc-control-plane.md
+2                                                <- corrected: 2 on the pinned precedent
+$ awk '/^## Decision$/{f=1;next} /^## /{f=0} f' docs/adr/ADR-022a-rtc-control-plane.md | grep -cEi '^(\*\*\|### )D[0-9]+ .*key'
+0                                                <- the as-landed AC8 as written: 0
+$ awk '/^## Decision$/{f=1;next} /^## /{f=0} f' docs/adr/ADR-022a-rtc-control-plane.md | grep -cEi '^(\*\*|### )D[0-9]+ .*key'
+1                                                <- corrected: 1
+```
+
+The measurement below is made with the **corrected** bars, against a probe built under `<scratch>/` — **never under `docs/adr/`**.
+
+**The probe root** — the ADR probe sits at the path the AC names, so every bar runs **verbatim** with the working directory set to the probe root:
+
+```
+<scratch>/probe-root/
+  docs/adr/ADR-022b-join-ticket-mint-authority.md      <- the conforming probe (bytes below)
+  docs/tickets/TKT-207l-mint-authority-adr.md           <- the real ticket file with its status line flipped to done
+```
+
+The ticket probe is produced by `sed 's/^- \*\*Status:\*\* open$/- **Status:** done/' docs/tickets/TKT-207l-mint-authority-adr.md > <scratch>/probe-root/docs/tickets/TKT-207l-mint-authority-adr.md` — **the ticket file itself is never modified**; the probe copy is the only artifact.
+
+**On the `<scratch>` placeholder.** `<scratch>` is the house's machine-neutral stand-in for a scratch directory **outside** the repo — the same form `docs/house-rules.md:104` and the 2026-10-22 session log use. `scripts/gate-path-leak.mjs` (check **P5**, fail-closed) refuses a staged file that hardcodes a machine-specific absolute path, so the probe's real location is recorded in the placeholder form rather than as a literal path. The probe layout itself is fully specified below, so any agent can rebuild it byte-for-byte and re-run every bar.
+
+**The probe's bytes** (`<scratch>/probe-root/docs/adr/ADR-022b-join-ticket-mint-authority.md`, verbatim):
+
+```
+# ADR-022b: Join-ticket mint authority — the signal runtime mints, Core authorizes at mint
+
+- **Status:** reviewed
+- **Tags:** architecture, security
+- **Date:** 2026-10-22
+- **Linked ticket:** `docs/tickets/TKT-207l-mint-authority-adr.md`
+- **Amends (by reference; body untouched):** [ADR-022](./ADR-022-webrtc-sfu-signaling.md) — the normative auth block at `ADR-022:145` and `ADR-022:147` is superseded by D1 below; ADR-022's text is cited, never rewritten.
+- **Author:** architect · **Reviewers:** backend-lead, security — the tags name them; the author may not be the sole reviewer
+
+## Purpose
+
+ADR-022's accepted posture has a production mint path that does not exist in the tree, and only a dev-gated mint on the signal runtime. This ADR settles who signs the join ticket and what authorizes the caller at mint time.
+
+## Audience
+
+- **architect:** owns this ADR's text and the review routing
+- **security:** reviews the mint-time caller authorization
+- **backend-lead:** reviews the structural fit against the landed surfaces
+
+## Context
+
+The only JOIN-ticket minter at HEAD is signal's dev-gated `GET /mint`. ADR-022:145 binds the ticket to Core's issuance and ADR-022:147 says "Verify locally, authorize at mint."
+
+## Decision
+
+**D1 — The signal runtime mints the join ticket; Core authorizes the caller at mint time.** This supersedes the ADR-022:145 binding and the ADR-022:147 posture. The caller presents its Core JWT; signal forwards it to Core as opaque authz evidence and signs the ticket with its own in-process key.
+
+**D2 — The ticket-signing key is the signal runtime's own in-process key, and it never leaves the process.** Custody: the signal runtime holds it. Transport: none — mint and verification are in one process, so no shared secret and no JWKS endpoint are required. Rotation is a child ticket, cut after the user accepts this ADR.
+
+**D3 — The dev venue's test-vector mint claims no production traffic.** Any prod composition requires this amendment `accepted` plus the auth-at-mint shape implemented; production join traffic stays at the dev/test-vector posture until then.
+
+## Alternatives rejected
+
+| Alternative | Why rejected |
+| --- | --- |
+| Candidate A — Core mints, signal verifies locally | Requires a gateway core-JWT verification middleware that does not exist at HEAD and a ticket-key transport (shared secret or a JWKS endpoint) that does not exist either. |
+
+## Consequences
+
+Production join traffic remains at the dev/test-vector posture. The mint-time authz hop adds one round-trip to the re-auth path.
+
+## Deferred
+
+| Item | Owner | What it blocks | Trigger to revisit |
+| --- | --- | --- | --- |
+| The Core authz surface build | backend-lead | The mint-time check | The user's `accepted` decision |
+| The `G-SIGNAL-AUTH-PROVENANCE` numeric bounds | backend-auth | The freshness bound | The user's `accepted` decision |
+
+## References
+
+- [ADR-022](./ADR-022-webrtc-sfu-signaling.md) — the superseded auth block
+
+## Review record
+
+| Date | Reviewer | Verdict | Items raised / disposition |
+| ---- | -------- | ------- | -------------------------- |
+| 2026-10-22 | architect (author) | Draft cut submitted | Submitted to backend-lead and security per the tags. Status stays `draft` until both return ACCEPT; `accepted` is the user's decision alone. |
+| 2026-10-22 | security | ACCEPT | Mint-time authorization shape verified against the D1 text; the JWT-transit hygiene and the revocation bound were confirmed. No blocking item. |
+| 2026-10-22 | backend-lead | ACCEPT (round 1; confirmed on the amended state) | D1 and D2 are buildable against the landed surfaces; the unowned builds are named as Deferred rows with owners. No blocking item. |
+
+## Decision log (append-only)
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-10-22 | The signal runtime mints; Core authorizes at mint time. | One round-trip buys an authorization decision without a key-transport build. | Candidate A — Core mints: rejected; it depends on two surfaces that do not exist at HEAD. |
+```
+
+**Note on the paste:** the probe's own `## ` headings are inside this fenced block, so a line-based `grep -n '^## '` on THIS ticket also lists them — the ticket's own sections are the `## ` headings that appear outside the fences.
+
+**Every bar, verbatim, on the conforming probe** (run with `cd <scratch>/probe-root`, so the subject path in each command is literally the one the AC names):
+
+```
+AC1:
+$ test -f docs/adr/ADR-022b-join-ticket-mint-authority.md
+exit 0                                    <- GREEN (expected: exit 0)
+
+AC2:
+$ grep -c '^- \*\*Status:\*\* \(draft\|reviewed\)$' docs/adr/ADR-022b-join-ticket-mint-authority.md
+1
+exit 0                                    <- GREEN (expected: prints 1)
+
+AC3:
+$ grep -c 'ADR-022:14[57]' docs/adr/ADR-022b-join-ticket-mint-authority.md
+3
+exit 0                                    <- GREEN (expected: prints >= 1)
+
+AC4:
+$ awk '/^## Review record$/{f=1;next} /^## /{f=0} f' docs/adr/ADR-022b-join-ticket-mint-authority.md | grep -cE '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| security \| ACCEPT'
+1
+exit 0                                    <- GREEN (expected: prints >= 1)
+
+AC5:
+$ awk '/^## Review record$/{f=1;next} /^## /{f=0} f' docs/adr/ADR-022b-join-ticket-mint-authority.md | grep -cE '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| backend-lead \| ACCEPT'
+1
+exit 0                                    <- GREEN (expected: prints >= 1)
+
+AC6:
+$ awk '/^## Review record$/{f=1;next} /^## /{f=0} f' docs/adr/ADR-022b-join-ticket-mint-authority.md | grep -cE '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| architect \(author\) \| Draft cut submitted'
+1
+exit 0                                    <- GREEN (expected: prints 1)
+
+AC7:
+$ awk '/^## Decision$/{f=1;next} /^## /{f=0} f{ l=tolower($0); if (l ~ /(^|[^a-z0-9])prod(uction)?([^a-z0-9]|$)/ && l ~ /(^|[^a-z0-9])(dev|test[- ]vector|venue)([^a-z0-9]|$)/ && l ~ /(^|[^a-z0-9])(never|not|no|separate|until|requires?|only|gated|accepted|pending|blocked)([^a-z0-9]|$)/) n++ } END{ print n+0 }' docs/adr/ADR-022b-join-ticket-mint-authority.md
+1
+exit 0                                    <- GREEN (expected: prints >= 1)
+
+AC8:
+$ awk '/^## Decision$/{f=1;next} /^## /{f=0} f{ l=tolower($0); if (l ~ /accepted/ && (l ~ /auth/ || l ~ /mint/)) n++ } END{ print n+0 }' docs/adr/ADR-022b-join-ticket-mint-authority.md
+1
+exit 0                                    <- GREEN (expected: prints >= 1)
+
+AC9:
+$ grep -c '^- \*\*Status:\*\* reviewed$' docs/adr/ADR-022b-join-ticket-mint-authority.md
+1
+exit 0                                    <- GREEN (expected: prints 1)
+
+AC10:
+$ grep -c '^- \*\*Status:\*\* accepted$' docs/adr/ADR-022b-join-ticket-mint-authority.md
+0
+exit 1                                    <- GREEN (expected: prints 0; `grep -c` exits 1 when it selects zero lines, so the PRINTED COUNT is the bar, not the exit code)
+
+AC11:
+$ awk '/^## Decision$/{f=1;next} /^## /{f=0} f' docs/adr/ADR-022b-join-ticket-mint-authority.md | grep -cEi '^(\*\*|### )D[0-9]+ .*\b(keys?|jwks)\b'
+2
+exit 0                                    <- GREEN (expected: prints >= 1)
+
+AC12:
+$ grep -c '^- \*\*Status:\*\* done\b' docs/tickets/TKT-207l-mint-authority-adr.md
+1
+exit 0                                    <- GREEN (expected: prints 1)
+```
+
+**A note on the counts.** AC3 prints 3 and AC11 prints 2 on the probe: both bars count **lines**, and the probe cites the superseded lines on three lines and names the key on two numbered sub-decisions. The bars are "prints ≥ 1" for exactly that reason — the count is a witness that the shape is present, not a claim about how many times the shape appears.
+
+**A note on AC12's `\b`.** AC12's bar uses `\b`, not `$`, because the family precedent writes the ticket's close summary in parentheses on the status line (TKT-207i, TKT-207j) and the parent's own AC54 bar reads `rg '^- \*\*Status:\*\* done\b' docs/tickets/TKT-207l-mint-authority-adr.md`.
+
+### 3. DISCRIMINATION — one probe per AC, each RED
+
+A bar that is green on a conforming file proves nothing unless it is **RED on a file that is missing that outcome**. Each probe below is the conforming probe with exactly ONE outcome removed, under `<scratch>/disc/ACNN/` (each probe root has the same `docs/adr/` + `docs/tickets/` layout, so the bars run verbatim against it). The mutation and the bar's output are pasted for each.
+
+```
+AC1 — the deliverable is absent
+  probe: <scratch>/disc/AC01  (the ADR file is deleted from the probe root)
+  $ test -f docs/adr/ADR-022b-join-ticket-mint-authority.md
+  exit 1                                    <- RED (expected: exit 0)
+
+AC2 — the Status line is decorated instead of the pinned bare shape
+  probe: <scratch>/disc/AC02  (the line becomes `- **Status:** `reviewed``)
+  $ grep -c '^- \*\*Status:\*\* \(draft\|reviewed\)$' docs/adr/ADR-022b-join-ticket-mint-authority.md
+  0
+  exit 1                                    <- RED (expected: prints 1)
+
+AC3 — the superseded lines are paraphrased instead of cited by line number
+  probe: <scratch>/disc/AC03  (`ADR-022:145` -> `ADR-022 auth block`, `ADR-022:147` -> `ADR-022 posture`)
+  $ grep -c 'ADR-022:14[57]' docs/adr/ADR-022b-join-ticket-mint-authority.md
+  0
+  exit 1                                    <- RED (expected: prints >= 1)
+
+AC4 — the `security` ACCEPT row is removed from `## Review record`
+  probe: <scratch>/disc/AC04  (the `| 2026-10-22 | security | ACCEPT | … |` row is deleted)
+  $ awk '/^## Review record$/{f=1;next} /^## /{f=0} f' docs/adr/ADR-022b-join-ticket-mint-authority.md | grep -cE '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| security \| ACCEPT'
+  0
+  exit 1                                    <- RED (expected: prints >= 1)
+
+AC5 — the `backend-lead` ACCEPT row is removed from `## Review record`
+  probe: <scratch>/disc/AC05  (the `| 2026-10-22 | backend-lead | ACCEPT … |` row is deleted)
+  $ awk '/^## Review record$/{f=1;next} /^## /{f=0} f' docs/adr/ADR-022b-join-ticket-mint-authority.md | grep -cE '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| backend-lead \| ACCEPT'
+  0
+  exit 1                                    <- RED (expected: prints >= 1)
+
+AC6 — the author's submission row is removed from `## Review record`
+  probe: <scratch>/disc/AC06  (the `| 2026-10-22 | architect (author) | Draft cut submitted | … |` row is deleted)
+  $ awk '/^## Review record$/{f=1;next} /^## /{f=0} f' docs/adr/ADR-022b-join-ticket-mint-authority.md | grep -cE '^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| architect \(author\) \| Draft cut submitted'
+  0
+  exit 1                                    <- RED (expected: prints 1)
+
+AC7 — the posture sentence is reduced to a bare "production" mention with no dev/test subject
+  probe: <scratch>/disc/AC07  (D3 becomes `**D3 — The production tier is separate.**`)
+  $ awk '/^## Decision$/{f=1;next} /^## /{f=0} f{ l=tolower($0); if (l ~ /(^|[^a-z0-9])prod(uction)?([^a-z0-9]|$)/ && l ~ /(^|[^a-z0-9])(dev|test[- ]vector|venue)([^a-z0-9]|$)/ && l ~ /(^|[^a-z0-9])(never|not|no|separate|until|requires?|only|gated|accepted|pending|blocked)([^a-z0-9]|$)/) n++ } END{ print n+0 }' docs/adr/ADR-022b-join-ticket-mint-authority.md
+  0
+  exit 0                                    <- RED (expected: prints >= 1; the printed count is the bar)
+
+AC8 — the `accepted` trigger token is absent from the ADR
+  probe: <scratch>/disc/AC08  (every `accepted` in the ADR becomes `ratified`)
+  $ awk '/^## Decision$/{f=1;next} /^## /{f=0} f{ l=tolower($0); if (l ~ /accepted/ && (l ~ /auth/ || l ~ /mint/)) n++ } END{ print n+0 }' docs/adr/ADR-022b-join-ticket-mint-authority.md
+  0
+  exit 0                                    <- RED (expected: prints >= 1; the printed count is the bar)
+
+AC9 — the ADR is still at `draft` (the review loop has not promoted it)
+  probe: <scratch>/disc/AC09  (the Status line becomes `- **Status:** draft`)
+  $ grep -c '^- \*\*Status:\*\* reviewed$' docs/adr/ADR-022b-join-ticket-mint-authority.md
+  0
+  exit 1                                    <- RED (expected: prints 1)
+
+AC10 — an agent set the ADR to `accepted`
+  probe: <scratch>/disc/AC10  (the Status line becomes `- **Status:** accepted`)
+  $ grep -c '^- \*\*Status:\*\* accepted$' docs/adr/ADR-022b-join-ticket-mint-authority.md
+  1
+  exit 0                                    <- RED (expected: prints 0)
+
+AC11 — no numbered sub-decision in `## Decision` names the key
+  probe: <scratch>/disc/AC11  (the D2 key sub-decision is deleted and D1's `in-process key` becomes `in-process credential`)
+  $ awk '/^## Decision$/{f=1;next} /^## /{f=0} f' docs/adr/ADR-022b-join-ticket-mint-authority.md | grep -cEi '^(\*\*|### )D[0-9]+ .*\b(keys?|jwks)\b'
+  0
+  exit 1                                    <- RED (expected: prints >= 1)
+
+AC12 — this ticket's own Status is still `open`
+  probe: <scratch>/disc/AC12  (the ticket probe's status line is `open` again)
+  $ grep -c '^- \*\*Status:\*\* done\b' docs/tickets/TKT-207l-mint-authority-adr.md
+  0
+  exit 1                                    <- RED (expected: prints 1)
+```
+
+### 4. Factual evidence for the corrected claims (executed, 2026-10-22)
 
 ```
 R1 — the gateway has NO core-JWT verification middleware:
@@ -196,11 +467,17 @@ docs/adr/ADR-022a-rtc-control-plane.md
 $ ls docs/adr/ADR-039*
 exit 1                                    (no such file — 039 would be the next free NUMERIC slot, which is NOT the rule that applies here)
 
+R9/B10 — TKT-289 is a `draft` ticket, not an open one:
+$ rg -n '^- \*\*Status:\*\*' docs/tickets/TKT-289-asymmetric-jwt-signing-transit.md
+8:- **Status:** draft
+$ rg -n 'TKT-289' docs/tickets/README.md
+458:| [TKT-289](TKT-289-asymmetric-jwt-signing-transit.md) | Asymmetric L3 JWT signing key in OpenBao Transit (Core mints, verifiers verify locally) + L3-storage doc reconciliation | design | security, crypto, architecture | draft | P4 |
+
 R10 — the prose precision pass:
 $ rg -n 'TurnMinter' apps/signal/src/rtc/signaling/endpoint.rs
 57:    turn_mint::TurnMinter,
 75:    pub turn_minter: Arc<TurnMinter>,
-908:        turn_minter: Arc::new(TurnMinter::new(config.clone())),
+908:    turn_minter: Arc::new(TurnMinter::new(config.clone())),
 $ rg -n 'async fn mint_dev_ticket|route\("/mint"' apps/signal/src/initializers/initialize_socketio.rs
 8:async fn mint_dev_ticket(
 122:                .route("/mint", get(mint_dev_ticket))
@@ -208,16 +485,69 @@ $ rg -in 'jwks' apps/gateway/src apps/core
 exit 1                                    (no JWKS route in the gateway or in Core)
 $ rg -c '^\s*rpc ' proto/csprng/auth/v1/auth.proto
 6
-$ rg -n 'authz.ValidateClaims' apps/core/internal/server/auth_grpc.go
-213:// 2), then signature/shape via authz.ValidateClaims (HS256 now,
-241:	claims, err := authz.ValidateClaims(trimmed, a.Svc.Validate)
-288:	claims, err := authz.ValidateClaims(raw, a.Svc.Validate)
-343:// signature/shape via authz.ValidateClaims, then the Core issuer
+
+B9 — Core's EXISTING JWT validation, each RPC at its own location:
+$ rg -n 'func \(a \*AuthGRPCServer\) (FetchWrappedKeys|StoreWrappedKeys)' apps/core/internal/server/auth_grpc.go
+395:func (a *AuthGRPCServer) FetchWrappedKeys(ctx context.Context, req *authv1.FetchWrappedKeysRequest) (*authv1.FetchWrappedKeysResponse, error) {
+649:func (a *AuthGRPCServer) StoreWrappedKeys(ctx context.Context, req *authv1.StoreWrappedKeysRequest) (*authv1.StoreWrappedKeysResponse, error) {
+$ sed -n '406p;417p;697p' apps/core/internal/server/auth_grpc.go
+	claims, err := authz.ValidateClaims(raw, a.Svc.Validate)
+	if strings.TrimSpace(claims.TenantID) == "" {
+	} else if claims, jerr := authz.ValidateClaims(raw, a.Svc.Validate); jerr != nil {
+exit 0                                    (FetchWrappedKeys validates at :406 and reads the tenant from the claims at :417; StoreWrappedKeys validates at :697)
+
+B4/B5 — the footer audit, re-measured on the current tree:
+$ for s in fd3e643d 7613fc73 410a27b0 e11370b6 dda249f8; do git log -1 --format='%b' $s | grep -E '^Refs:'; done
+Refs: TKT-207
+Refs: TKT-207
+Refs: TKT-207l
+Refs: TKT-207l
+Refs: TKT-207l
 $ git log --oneline --grep='Refs: TKT-207l' | wc -l
-0                                        (the two landed commits carry `Refs: TKT-207`, the PARENT's footer — disclosed, not rewritten)
+3                                        (measured 2026-10-22, immediately BEFORE this fix lane's own commit: 410a27b0, e11370b6, dda249f8. The two CUT commits fd3e643d and 7613fc73 carry the PARENT's footer `Refs: TKT-207` — history, recorded and never rewritten. This fix lane's own commit is the fourth and makes the live count 4.)
 ```
 
-**Gate results on this slice (2026-10-22):** `node scripts/gate-doc-integrity.mjs --quiet` → exit 0 with `REGRESSION=0` and no finding of any class naming a `207l` path; `node scripts/gate-ticket-uniqueness.mjs` → exit 0; `node scripts/gate-ticket-scope-clarity.mjs` → exit 0; `node scripts/gate-session-stamp-order.mjs` → exit 0; `node scripts/gate-session-stamp-future.mjs` → exit 0.
+**Correction to the pass-1 paste, for the record.** The pass-1 block's `rg -n 'authz.ValidateClaims' apps/core/internal/server/auth_grpc.go` output was **truncated**: it showed four hits and omitted the two that carry the citation the ticket now makes — `:406` (FetchWrappedKeys) and `:697` (StoreWrappedKeys), plus the two comment hits at `:621` and `:707`. The full output is eight lines. The `git log --oneline --grep='Refs: TKT-207l' | wc -l` paste in the pass-1 block read **0**; that was true when it was written (the two landed commits then carried the parent's footer) and became FALSE the moment the fix set's own commits landed — it now reads **3** before this fix lane's commit and **4** after it. Both pastes are corrected above.
+
+### 5. Gate results on this slice (2026-10-22)
+
+```
+$ node scripts/gate-doc-integrity.mjs --quiet
+exit 0
+TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=264  PLACEHOLDER=1  UNDATED=0
+VERDICT: PASS — no REGRESSION-class finding. Historical findings are reported only; nothing under docs/ was modified.
+        (no finding of any class names a TKT-207l path)
+
+$ node scripts/gate-ticket-uniqueness.mjs
+exit 0
+PASS — 409 ticket files, 284 unique numeric IDs, 0 duplicates
+VERDICT: PASS
+
+$ node scripts/gate-ticket-scope-clarity.mjs
+exit 0
+TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=371
+VERDICT: PASS
+
+$ node scripts/gate-session-stamp-order.mjs
+exit 0
+TOTAL: 1224 stamps across 49 file(s), 0 violation(s)
+VERDICT: PASS — all session stamps are in chronological order.
+
+$ node scripts/gate-session-stamp-future.mjs
+exit 0
+TOTALS AHEAD=0 COMPARABLE=1223 EXEMPT_EST=0 EXEMPT_OTHER_OFFSET=1
+VERDICT: PASS
+
+$ node scripts/gate-decision-log-table.mjs        # ADVISORY
+exit 1                                          # the corpus is red on OTHER lanes' files
+...
+  [D2] docs/tickets/TKT-153-query-hardening-build.md:133 [HISTORICAL-DISCLOSED] — malformed row: 5 cells vs 4 in header (line 96)
+  [D2] docs/tickets/TKT-192-channel-scoped-verifier-read.md:194 [HISTORICAL-DISCLOSED] — malformed row: 3 cells vs 4 in header (line 132)
+  [D2] docs/tickets/TKT-265-heading-one-per-line-gate.md:78 [REGRESSION] — malformed row: 5 cells vs 4 in header (line 75)
+VERDICT: FAIL
+```
+
+**Zero findings against THIS file** in the advisory decision-log gate: the focused script's splitter is the pre-`db4dd739` one (no code-span awareness), so a raw `|` inside a code span counts as a cell — the one raw pipe this file carried (in the R15 row's `rg` probe) is escaped, and the gate now names only OTHER lanes' files. The authoritative gate (`docs/house-rules.md` → "Documentation Integrity Gate") is the one that binds: exit 0, `REGRESSION=0`, and nothing under `docs/` modified.
 
 ## Audit (QA result + close-out)
 
@@ -228,19 +558,21 @@ $ git log --oneline --grep='Refs: TKT-207l' | wc -l
 | 2026-10-22 | architect (fix lane) | Fix set R1–R10 landed + promotion `draft` → `open` in the SAME commit (index mirror in `docs/tickets/README.md`) — commit `410a27b0` | All ten blockers answered in the file; every new AC bar re-run and **RED** at the current tree (the ADR does not exist yet — see `## Verification`). Post-fix self-grade of `## Implementation details`: **B+**. **The pass-2 review verdict is PENDING** — the two read-only lanes have not yet re-run; this row reserves the slot and does NOT assert a pass. |
 | 2026-10-22 | architect (fix lane) | Decision-log cell-count correction to the R1 row — commit `e11370b619a99e214122cfda7dc799e1179a1428` (the only finding the TKT-236 decision-log gate raised against this file) | The R1 row's Reasoning cell carried an UNESCAPED `\|` inside a code span (`rg -n 'jsonwebtoken\|jose\|jwt-decode' …`). `scripts/gate-doc-integrity.mjs` counts code spans as opaque and saw 4 cells; `scripts/gate-decision-log-table.mjs` counts naively and saw 6 — and in GitHub-flavoured Markdown a table cell is split on an unescaped `\|` even inside a code span, so the row would have RENDERED as six cells. The pipes are now escaped as `\|`, which renders back as the correct, copy-pasteable command and satisfies both counters. The exact command also stands unescaped in the `## Verification` code block, where it is copy-pasteable as written. | Leaving the pipe unescaped (rejected: the row renders broken, and the advisory gate calls it a REGRESSION against this file) / Dropping the probe from the row (rejected: the probe is the evidence for the R1 claim and the row must carry it) |
 | 2026-10-22 | architect (fix lane) | Landing-commit index for this ticket's fix slice | This ticket's fix slice landed in two commits: `410a27b0415772186dcff03c86e440cdd6bc9364` (the R1–R10 fix set + the `draft` → `open` promotion + the index mirror) and `e11370b619a99e214122cfda7dc799e1179a1428` (the R1 decision-log row's cell-count correction). **This row's own commit SHA is filed by the close verdict** — the closer's row names the full set, per the template's "no SHA, no traceability" rule. | Leaving the second landing commit unnamed (rejected: the Audit must name every landing commit's full SHA, or the close has nothing to cite) |
+| 2026-10-22 | supervisor (pre-flight, both read-only lanes) | Draft-ticket pre-flight pass 2 — the two read-only lanes | **HOLD on BOTH lanes.** Blockers returned: **10** (B1–B10). **The pass-2 implementation-detail grade as returned by the lanes is NOT carried in the material handed to the fix lane, and this row asserts no grade on the lanes' behalf** — the lanes' own grade is theirs to file, and the fix lane will not invent one. **The load-bearing finding, re-verified by the Supervisor with executed commands: TWO AC bars were UNSATISFIABLE BY CONSTRUCTION.** The as-landed AC4's and AC8's `grep -cE` patterns were POSIX ERE, in which `\|` is a LITERAL pipe character and not an alternation, so they printed **0** on any conforming file — including the sibling precedent [ADR-022a](ADR-022a-rtc-control-plane.md) the ticket pins. A second class of finding: the `## Verification` block carried a witness for a measurement that had not been made. |
+| 2026-10-22 | architect (fix lane) | Pre-flight pass-2 fix set — **SCOPE and paths** (this row's own commit SHA is filed by the close verdict) | **Scope: ONE path — `docs/tickets/TKT-207l-mint-authority-adr.md` (this file).** Nothing else was created, edited, staged or committed: no `docs/adr/**` (the ADR deliverable `docs/adr/ADR-022b-join-ticket-mint-authority.md` was **NOT** created — it is the next slice's deliverable), no `docs/tickets/README.md`, no parent ticket, no `docs/sessions/**`. The `Status` line is **UNCHANGED** (`open`): the `draft` → `open` promotion and its index mirror already landed in `410a27b0`, and there was no promotion left to make. **This row's own commit SHA is filed by the close verdict**, per the template's "no SHA, no traceability" rule. |
 
 ## Files touched (TKT-207l)
 
 | File | Change | Commit SHA |
 | ---- | ------ | ---------- |
-| docs/tickets/TKT-207l-mint-authority-adr.md | cut 2026-10-20 (this file) + the candidate-space row (2026-10-20) | `fd3e643d`, `7613fc73` |
+| docs/tickets/TKT-207l-mint-authority-adr.md | cut 2026-10-20 (this file) + the candidate-space row (2026-10-20) + the pre-flight pass-1 fix set and the `draft` → `open` promotion (2026-10-22) + the R1 decision-log row's cell-count correction (2026-10-22) + the landing-commit index row (2026-10-22) + the pre-flight pass-2 fix set (2026-10-22) | `fd3e643d`, `7613fc73`, `410a27b0`, `e11370b6`, `dda249f8`, and this pass-2 fix commit (its SHA is filed with the close verdict) |
 | docs/adr/ADR-022b-join-ticket-mint-authority.md | **THE DELIVERABLE** — the new ADR, created by this ticket's implementer lane; the file does NOT exist at the current tree | (the SHA is filed in `## Audit` when the ADR lane lands it, before this ticket closes) |
 
-**Disclosed footer discrepancy (recorded, NOT fixed).** Both landed commits carry `Refs: TKT-207` — the PARENT's footer — and not `Refs: TKT-207l`: `git log --oneline --grep='Refs: TKT-207l'` returns **0 commits**. The commits are committed history and cannot be rewritten, so the discrepancy is recorded here as a fact rather than silently corrected. This ticket's own fix commit carries the correct `Refs: TKT-207l` footer.
+**Footer audit (measured 2026-10-22 and restated — the pass-1 text here was stale and self-contradictory).** The two **CUT** commits — `fd3e643d` and `7613fc73` — carry `Refs: TKT-207`, the **PARENT's** footer, and not `Refs: TKT-207l`. They are committed history, so the discrepancy is **recorded, never rewritten**. The three **fix-lane** commits — `410a27b0` (the pass-1 fix set + the `draft` → `open` promotion + the index mirror), `e11370b6` (the R1 decision-log row's cell-count correction) and `dda249f8` (the landing-commit index row) — carry the correct `Refs: TKT-207l` footer, and this ticket's pass-2 fix commit carries it too. `git log --oneline --grep='Refs: TKT-207l' | wc -l` therefore prints **3** measured immediately BEFORE the pass-2 fix commit (`410a27b0`, `e11370b6`, `dda249f8`) and **4** after it. The pass-1 text recorded that command as printing **0** — true when it was written, false the moment the fix set's own commits landed, and contradicted in the same paragraph by the claim that this ticket's own fix commit carried the right footer. The stale claim is corrected here; **nothing in history is rewritten**.
 
 ## Risks / open questions
 
 - The caller-authorization candidates need real evidence before the ADR decides: **no HTTP JWKS route and no JWKS-serving endpoint exist** (probe `rg -in 'jwks' apps/gateway/src apps/core` → exit 1; signal's `jwks_cache` at `apps/signal/src/rtc/signaling/auth.rs:101` and `seed_test_jwks` at `:385` are an in-process cache and a test seam, NOT a server); Core JWTs are HS256; and the gateway's **error envelope exists** (`apps/gateway/src/discovery/dto.ts`, `toEnvelope`) while its **auth middlewares DO NOT** (no JWT middleware, guard or session reader anywhere under `apps/gateway/src`). If no candidate survives review cleanly, the ADR records `verify` items and keeps production STOPPED at the posture line instead of inventing a mechanism.
 - ADR numbering: the name is FIXED by the lettered-sibling rule — `ADR-022b` (`docs/adr/README.md:3`) — because ADR-022 is `accepted` and ADR-022a exists; `ADR-022b` is free at the current tree. It is NOT "the next free ADR number" (that would be ADR-039). If another lane were to cut an ADR-022b concurrently, THIS ticket re-checks the path before the ADR lane starts and escalates the collision to the Supervisor rather than renaming silently.
-- **Post-acceptance build handoff — the child tickets this ADR's outcome implies.** Each of the five consumed interfaces' BUILDS is a child ticket cut **after the user accepts ADR-022b** — never by this ticket and never inside an AC box: (a) the Core `IssueSessionTicket`-class RPC + its proto + its client + the route that calls it (Candidate A only); (b) the gateway core-JWT verification middleware (Candidate A only — **it does not exist at HEAD**, so it is an unowned build, not a re-use); (c) the Core authz surface for the mint-time check (Candidate B1 only — a new **surface**, not a new **capability**: Core already validates a presented Core JWT on `FetchWrappedKeys` / `StoreWrappedKeys`); (d) the prod key-material delivery — issuance, distribution, rotation, and, if the ADR picks asymmetric + JWKS, the JWKS endpoint (which does not exist at HEAD); (e) the `G-SIGNAL-AUTH-PROVENANCE` numeric bounds, whose owner is `backend-auth` (consulted on this ticket, NOT a verdict giver). **Owner:** the ADR's implementer lane records these children when the user accepts. **Trigger:** the user's `accepted` decision. Until then, production join traffic stays at the dev/test-vector posture.
+- **Post-acceptance build handoff — the child tickets this ADR's outcome implies.** Each of the five consumed interfaces' BUILDS is a child ticket cut **after the user accepts ADR-022b** — never by this ticket and never inside an AC box: (a) the Core `IssueSessionTicket`-class RPC + its proto + its client + the route that calls it (Candidate A only); (b) the gateway core-JWT verification middleware (Candidate A only — **it does not exist at HEAD**, so it is an unowned build, not a re-use); (c) the Core authz surface for the mint-time check (Candidate B1 only — a new **surface**, not a new **capability**: Core already validates a presented Core JWT on `FetchWrappedKeys` — `apps/core/internal/server/auth_grpc.go:395`, claim validation at `:406` — and on `StoreWrappedKeys` — `:649`, claim validation at `:697`); (d) the prod key-material delivery — issuance, distribution, rotation, and, if the ADR picks asymmetric + JWKS, the JWKS endpoint (which does not exist at HEAD); (e) the `G-SIGNAL-AUTH-PROVENANCE` numeric bounds, whose owner is `backend-auth` (consulted on this ticket, NOT a verdict giver). **Owner:** the ADR's implementer lane records these children when the user accepts. **Trigger:** the user's `accepted` decision. Until then, production join traffic stays at the dev/test-vector posture.
 - User acceptance is the unlock for implementation; the ask is recorded in the session log (owned by the Supervisor) when the ADR promotes to `reviewed`.
