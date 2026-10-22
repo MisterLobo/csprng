@@ -7,7 +7,7 @@
 - **Tags:** backend, crypto, security
 - **Status:** draft
 - **Responsible agent:** backend-dev
-- **Agents (lifecycle):** project-manager (cutter)
+- **Agents (lifecycle):** author/cutter: project-manager; implementer(s): (pending); testing: (pending); QA: (pending); closer: (pending)
 - **Created:** 2026-10-22
 - **Linked sessions:** `docs/sessions/2026-10-22.md`
 
@@ -57,7 +57,7 @@ Current mint side: `MintClaims` is hardcoded HS256 at `apps/core/internal/authz/
 3. Add public-key caching on boot and on rotation (no HTTP route) + verifier provisioning.
 4. Update signal `auth.rs:167` alg path.
 5. Retire `CSPRNG_JWT_SECRET` mint-side dev-default usage.
-6. QA gate (owner: testing + QA agents): run scoped suite with coverage (`go test ./... -coverprofile=coverage.out`, `go tool cover -func=coverage.out`) and static analysis (`go vet ./...`); record in `## Audit`.
+6. QA gate (owner: testing + QA agents): run scoped suite with coverage (`go test ./... -coverprofile=coverage.out`, `go tool cover -func=coverage.out`) and static analysis (`go vet ./...`); doc-integrity gate (`node scripts/gate-doc-integrity.mjs`); record in `## Audit`.
 7. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record close verdict + commit SHAs in `## Audit` and flip `Status`.
 
 ## Decision log (reasoning required)
@@ -70,8 +70,8 @@ Current mint side: `MintClaims` is hardcoded HS256 at `apps/core/internal/authz/
 
 - [ ] AC1 — `MintClaims` signs via OpenBao Transit platform `transit/` mount (asymmetric, non-exportable): `grep -rn "transit/sign" apps/core/internal/authz/` returns at least one match; `go test ./apps/core/internal/authz/...` exits 0.
 - [ ] AC2 — No mint path reads `CSPRNG_JWT_SECRET` for signing: `rg -n "CSPRNG_JWT_SECRET" apps/core/internal/authz/` returns 0 matches; exit 0.
-- [ ] AC3 — Public-key caching on boot and on rotation (no HTTP route): Core caches the public key on boot and on rotation; verifiers obtain the platform key's `kid`; exit 0.
-- [ ] AC4 — Verifiers (P, N, R, CS/C#) verify with public key only: scoped tests pass; `go test ./...` for verifier packages exits 0.
+- [ ] AC3 — MintClaims sends claims to Transit: `grep -rn "transit/sign" apps/core/internal/authz/mint.go` returns at least one match; `go test ./apps/core/internal/authz/...` exits 0.
+- [ ] AC4 — Verifier provisioning reads public key from Valkey: `grep -rn "valkey\|redis" apps/core/internal/` returns at least one match for the pubkey read in verifier code; `go test ./...` for verifier packages exits 0.
 - [ ] AC5 — signal accepts the asymmetric alg: `grep -n "RS256\|ES256\|PS256" apps/signal/src/rtc/signaling/auth.rs` returns at least one match and the HS256-only refusal at `:167` is removed/relaxed; `cargo test` in `apps/signal` exits 0.
 - [ ] AC6 — ADR-022b accepted before build starts: at implementation start, `grep -n '^- \*\*Status:\*\*' docs/adr/ADR-022b-join-ticket-mint-authority.md` prints `accepted`; if not, stop and record blocker (no build work).
 
