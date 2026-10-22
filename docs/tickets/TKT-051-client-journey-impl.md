@@ -17,7 +17,7 @@ Ship a working client onboarding journey: self-registration → provider discove
 
 | Child | Slice | Status | Landing SHA |
 | ----- | ----- | ------ | ----------- |
-| [TKT-051a](TKT-051a-backend-apis.md) | Backend APIs (discovery + slots + booking create/confirm) | open | to be filled at child close |
+| [TKT-051a](TKT-051a-backend-apis.md) | Backend APIs (slots + booking create/confirm; discovery leg withdrawn 2026-10-22 — C2 rides the done 106 ranked surface) | open | to be filled at child close |
 | [TKT-051b](TKT-051b-c-pages.md) | C1–C4 pages (signup + discovery + booking + confirmation) | open | to be filled at child close |
 | [TKT-051c](TKT-051c-provisional-entry.md) | Provisional entry (OTP + ephemeral store + abuse controls) | done | `001e190b` impl, `00695ad6` testing, `17ce14d7` qa, `b8e272ee` doc-integrity, `39bd8c85` close |
 | [TKT-051d](TKT-051d-pii-wiring.md) | Per-tenant PII wiring (gated on TKT-125 close) | draft | to be filled at child close |
@@ -34,8 +34,8 @@ Ship a working client onboarding journey: self-registration → provider discove
 ## Scope
 
 - In scope (map — detail lives in the children; this parent keeps the goal + map + the single parent-owned e2e proof):
-  - Backend APIs (discovery + slots + booking create/confirm + idempotency + race) → [TKT-051a](TKT-051a-backend-apis.md).
-  - C1–C4 pages (signup, discovery cards, slot picker + deposit + confirmation, mobile booking) → [TKT-051b](TKT-051b-c-pages.md) (C2 renders into the [TKT-106m](TKT-106m-c2-search-wiring.md)-owned `apps/web/src/app/discovery/page.tsx`, no second surface).
+  - Backend APIs (slots + booking create/confirm + idempotency + race; discovery leg withdrawn 2026-10-22 — C2 rides the [TKT-106o](TKT-106o-discovery-http-endpoints.md)/[TKT-106p](TKT-106p-search-pipeline-production-wiring.md) ranked surface, which already returns providers with bookable slots) → [TKT-051a](TKT-051a-backend-apis.md).
+  - C1–C4 pages (signup, discovery cards, slot picker + deposit + confirmation, mobile booking) → [TKT-051b](TKT-051b-c-pages.md) (C2 renders into the [TKT-106m](TKT-106m-c2-search-wiring.md)-owned `apps/web/src/app/page-pipeline-demo.tsx`, no second surface).
   - Provisional entry ("enter now, join later": OTP, ephemeral store, abuse controls, Join upgrade) → [TKT-051c](TKT-051c-provisional-entry.md).
   - Per-tenant once-only PII wiring (collect-once, consent display, no cross-tenant reuse) → [TKT-051d](TKT-051d-pii-wiring.md), gated on [TKT-125](TKT-125-l1-client-root-key-booking-pii.md) close.
   - Parent-owned: end-to-end first-booking proof on real supply (the single parent AC below) — children-closed never auto-closes this parent.
@@ -54,13 +54,13 @@ Ship a working client onboarding journey: self-registration → provider discove
 - **What this parent owns:** the goal + child map + sequencing (Plan below), the single parent-owned end-to-end first-booking proof on real supply (`apps/web-e2e/src/client-journey/first-booking.spec.ts`), and the close bar (all four children `done`).
 - **What the children own:** backend APIs (051a), C1-C4 pages (051b), provisional entry (051c, done), per-tenant PII wiring (051d, gated on TKT-125).
 - **Contract consumption:** 051a's booking create must use the opaque idempotency mint from [TKT-155c](TKT-155c-client-contracts.md) (`mintIdempotencyKey()` — 32 CSPRNG bytes, base64url), matching engine `NewIdempotencyToken()`; 051b's slot picker must use 155c's TZ helpers (`toDisplay`/`formatInZone`) for provider-local and consumer-locale display. Neither child may redefine these rules.
-- **Surface ownership (no duplication):** 051b owns the C3 page shell; the booking-surface section inside it is owned by [TKT-155b](TKT-155b-consumer-booking-ux.md). Discovery search/ranking stays in TKT-106m's `apps/web/src/app/discovery/page.tsx` (no second surface). Provider schedule console is TKT-155a, not 051.
+- **Surface ownership (no duplication):** 051b owns the C3 page shell; the booking-surface section inside it is owned by [TKT-155b](TKT-155b-consumer-booking-ux.md). Discovery search/ranking stays in TKT-106m's `apps/web/src/app/page-pipeline-demo.tsx` (C2 surface, mounted at `/` by the root `page.tsx`) — no second surface, and C2's ranked cards already carry slots + availability state (`RankedCandidate`, 106p/TKT-275). 155b's picker consumes the `availability/slots` contract, never the ranked response's slots (those are discovery indicators). Provider schedule console is TKT-155a, not 051.
 - **No backend scope in this parent:** APIs/migrations/workflows are 051a's and the engine lane's.
 
 ## Plan
 
-1. **backend-lead:** land [TKT-051a](TKT-051a-backend-apis.md) — discovery + slots + booking create/confirm APIs on the ADR-007 engine (starts once the TKT-050 supply shapes are pinned).
-2. **frontend-lead:** land [TKT-051b](TKT-051b-c-pages.md) — C1–C4 pages wired to the 051a endpoints (starts when 051a endpoints exist; C2 renders into the 106m-owned discovery page).
+1. **backend-lead:** land [TKT-051a](TKT-051a-backend-apis.md) — slots + booking create/confirm APIs on the ADR-007 engine (starts once the TKT-050 supply shapes are pinned; C2 discovery rides the done 106 ranked surface — discovery leg withdrawn 2026-10-22).
+2. **frontend-lead:** land [TKT-051b](TKT-051b-c-pages.md) — C1–C4 pages wired to the 051a endpoints (starts when 051a endpoints exist; C2 renders into the 106m-owned `page-pipeline-demo.tsx` surface).
 3. **backend-lead:** land [TKT-051c](TKT-051c-provisional-entry.md) — provisional entry with abuse controls (no supply dependency; may start first once opened).
 4. **backend-lead:** land [TKT-051d](TKT-051d-pii-wiring.md) — per-tenant PII wiring (starts ONLY when TKT-125 closes).
 5. QA gate (owner: testing + QA agents): run the ticket's scoped suite
