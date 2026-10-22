@@ -120,9 +120,12 @@ function readDirFiles(dir, re) {
 
 function sectionOf(doc, heading) {
   const lines = doc.split('\n');
-  const start = lines.findIndex(
-    (l) => l.trim() === heading || l.trim().startsWith(heading),
-  );
+  // an EXACT heading wins; a prefix match is the fallback (a heading may
+  // carry a parenthetical). Without the exact-first rule, "## Review rubric"
+  // would resolve to "## Review rubric and round ledger".
+  let start = lines.findIndex((l) => l.trim() === heading);
+  if (start === -1)
+    start = lines.findIndex((l) => l.trim().startsWith(heading));
   if (start === -1) return '';
   const out = [];
   for (let i = start + 1; i < lines.length; i++) {
@@ -140,7 +143,7 @@ function parseAdr(file) {
   const status = statusM ? statusM[1].toLowerCase() : null;
   const enforcement = sectionOf(doc, '## Enforcement surfaces');
   const reviewRecord = sectionOf(doc, '## Review record');
-  const rubric = sectionOf(doc, '## Review rubric and round ledger');
+  const rubric = sectionOf(doc, '## Review rubric');
   // the tickets this ADR binds
   const bound = new Set();
   for (const m of doc.matchAll(/TKT-\d+[a-z]?/g)) bound.add(m[0]);
@@ -149,6 +152,9 @@ function parseAdr(file) {
   for (const m of doc.matchAll(/\*\*Carrier:\*\*\s*`([^`]+)`/g)) {
     carriers.push(m[1]);
   }
+  const reviewRows = reviewRecord
+    .split('\n')
+    .filter((l) => l.startsWith('| 20'));
   return {
     file,
     doc,
@@ -156,6 +162,7 @@ function parseAdr(file) {
     date: adrDate(doc),
     enforcement,
     reviewRecord,
+    reviewRows,
     rubric,
     bound,
     carriers,
@@ -377,26 +384,60 @@ for (const adr of adrs) {
   }
 }
 
-// F8 — a reviewed/accepted ADR carries a grade and a review record
+// F8/F10/F11 — a reviewed ADR carries the rubric's RECORD: a graded row per
+// criterion, an overall grade, dated verdicts, and a machine-readable class
+// token on every round's disposition (the ledger the cap requires).
+const CRITERIA = [
+  'A — Context',
+  'B — Goal',
+  'C — Substance',
+  'D — Alternatives',
+  'E — Deferred',
+  'F — Exposure',
+];
+const CLASS_TOKEN =
+  /^(DESIGN|REACH|EXPRESS|PROPAGATE|MECHANIC|STALE|NONE)(\s*×\s*\d+)?(\s*,\s*(DESIGN|REACH|EXPRESS|PROPAGATE|MECHANIC|STALE)\s*×\s*\d+)*\s*(—|\|)/;
 for (const adr of adrs) {
   if (adr.status !== 'reviewed') continue;
-  const hasGrade =
-    /Overall:\s*\*{0,2}[A-F][+-]/.test(adr.rubric) ||
-    /\bOverall:\s*[A-F][+-]/.test(adr.rubric);
-  if (!hasGrade)
+  if (!/Overall:\s*\*{0,2}[A-F][+−-]?/.test(adr.rubric))
     findings.push({
       code: 'F8',
       where: `${adr.file}`,
-      msg: 'an ADR at `reviewed` carries no rubric grade',
+      msg: 'an ADR at `reviewed` carries no overall rubric grade',
     });
-  const verdicts = (adr.reviewRecord.match(/\| 20\d\d-\d\d-\d\d \|/g) || [])
-    .length;
-  if (!verdicts)
+  for (const c of CRITERIA) {
+    const re = new RegExp(
+      `\\|\\s*\\*\\*${c}\\*\\*\\s*\\|\\s*\\*{0,2}[A-F][+−-]?`,
+      'm',
+    );
+    if (!re.test(adr.rubric))
+      findings.push({
+        code: 'F10',
+        where: `${adr.file}`,
+        msg: `the rubric table has no graded row for criterion '${c}'`,
+      });
+  }
+  if (!adr.reviewRows.length)
     findings.push({
       code: 'F8',
       where: `${adr.file}`,
       msg: 'an ADR at `reviewed` carries no dated review verdict',
     });
+  for (const row of adr.reviewRows) {
+    const cells = row.split(' | ');
+    // A review record may also carry the ADR's own decision rows ABOUT the
+    // review; those are not rounds and carry no class. A round's REVIEWER
+    // column is a backticked agent name — that is what identifies the row.
+    const reviewer = (cells[1] || '').trim();
+    if (!/^`[a-z][a-z-]*`$/.test(reviewer)) continue;
+    const disp = (cells[3] || '').trim();
+    if (!CLASS_TOKEN.test(disp))
+      findings.push({
+        code: 'F11',
+        where: `${adr.file}`,
+        msg: `a review row's disposition does not begin with a class token: ${disp.slice(0, 60)}`,
+      });
+  }
 }
 
 // F9 — more than 10 rounds requires the class ledger
@@ -457,7 +498,7 @@ console.log(
   `  F3-F7  bound tickets' acceptance bars are real  TICKET       ${String(ticketFiles.length).padStart(7)}  ${String(regression.filter((f) => f.code >= 'F3' && f.code <= 'F7').length).padStart(10)}  ${String(historical.filter((f) => f.code >= 'F3' && f.code <= 'F7').length).padStart(9)}`,
 );
 console.log(
-  `  F8-F9  an in-loop ADR is graded and ledged      ADR          ${String(adrs.length).padStart(7)}  ${String(regression.filter((f) => f.code === 'F8' || f.code === 'F9').length).padStart(10)}  ${String(historical.filter((f) => f.code === 'F8' || f.code === 'F9').length).padStart(9)}`,
+  `  F8-F9  an in-loop ADR is graded and ledged      ADR          ${String(adrs.length).padStart(7)}  ${String(regression.filter((f) => ['F8', 'F9', 'F10', 'F11'].includes(f.code)).length).padStart(10)}  ${String(historical.filter((f) => ['F8', 'F9', 'F10', 'F11'].includes(f.code)).length).padStart(9)}`,
 );
 
 if (historical.length) {
