@@ -1,4 +1,9 @@
-import { Module } from '@nestjs/common';
+import {
+  MiddlewareConsumer,
+  Module,
+  NestModule,
+  RequestMethod,
+} from '@nestjs/common';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { HealthController } from '../health/health.controller';
@@ -7,6 +12,10 @@ import { TenantJourneyModule } from '../tenant-journey/tenant-journey.module';
 import { AuthModule } from '../auth/auth.module';
 import { AuditModule } from '../audit/audit.module';
 import { DiscoveryModule } from '../discovery/discovery.module';
+import {
+  ORACLE_DEPRECATION_ROUTE,
+  OracleDeprecationMiddleware,
+} from '../oracle-deprecation/oracle-deprecation.middleware';
 
 @Module({
   imports: [
@@ -19,4 +28,21 @@ import { DiscoveryModule } from '../discovery/discovery.module';
   controllers: [AppController, HealthController],
   providers: [AppService],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  /**
+   * The oracle's lifecycle responder (TKT-277i).
+   *
+   * Registered for every request under the gateway's global prefix; the
+   * responder itself decides which requests are oracle requests, warns on
+   * them, and — once `CSPRNG_ORACLE_RETIRED` is switched ON — answers them
+   * with 410 instead of serving them. The registration is deliberately broad
+   * so it keeps working when the oracle's own route table changes, or when
+   * the oracle is eventually deleted.
+   */
+  configure(consumer: MiddlewareConsumer): void {
+    consumer.apply(OracleDeprecationMiddleware).forRoutes({
+      path: ORACLE_DEPRECATION_ROUTE,
+      method: RequestMethod.ALL,
+    });
+  }
+}
