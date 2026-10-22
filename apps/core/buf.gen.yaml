@@ -27,6 +27,14 @@ managed:
     - file_option: go_package
       value: github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1;tenantv1
       path: csprng/tenant/v1/tenant.proto
+    # TKT-051a D22: availability v1 package
+    - file_option: go_package
+      value: github.com/csprng/core/internal/grpc/pb/csprng/availability/v1;availabilityv1
+      path: csprng/availability/v1/availability.proto
+    # TKT-051a D22: booking v1 package
+    - file_option: go_package
+      value: github.com/csprng/core/internal/grpc/pb/csprng/booking/v1;bookingv1
+      path: csprng/booking/v1/booking.proto
     - file_option: go_package
       value: github.com/csprng/core/internal/grpc/pb/grpc/health/v1;healthv1
       path: grpc/health/v1/health.proto
