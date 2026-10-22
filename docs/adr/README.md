@@ -51,7 +51,7 @@ Tags use the shared area vocabulary (`backend`, `frontend`, `database`, `devops`
 | [ADR-029](ADR-029-settlement-merchant-of-record.md) | Settlement merchant of record — two-MoR funds path, tenant keeps the booking fee, conditional per-session dispute window | security, backend, architecture   | draft    |
 | [ADR-030](ADR-030-notification-subsystem.md)      | Notification subsystem — dispatch-record domain model, channel set, the single PII decrypt boundary, and the timer home | architecture, security, backend   | reviewed |
 | [ADR-036](ADR-036-tenant-directory.md)          | Opt-in public tenant directory                  | architecture, security        | draft    |
-| [ADR-038](ADR-038-vertical-policy-subject.md)     | Vertical-policy subject and the tenancy scope of provider entry policy                                              | architecture, security, backend   | draft    |
+| [ADR-038](ADR-038-vertical-policy-subject.md)     | Vertical-policy subject and the tenancy scope of provider entry policy                                              | architecture, security, backend   | reviewed |
 | [ADR-034](ADR-034-client-state-architecture.md) | Client state architecture: TanStack Query for remote state, bounded Zustand for ephemeral UI state, and the provider/key contract that enforces it | architecture, frontend, security | draft    |
 
 Note (ADR-002 file): present as `ADR-002-temporal-workflows.md`; no missing-file gap.
