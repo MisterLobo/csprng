@@ -38,7 +38,7 @@ Three consequences follow, and this ticket carries two of them:
 - The frozen error envelope shape is exactly `{ code: string; message: string; request_id?: string }` (`apps/gateway/src/tenant-journey/dto.ts:31-35`).
 - The oracle's own `context()` reads the `x-request-id` header and falls back to a fresh `randomUUID()` (`apps/gateway/src/tenant-journey/tenant-journey.controller.ts:57`).
 - `apps/gateway/src/main.ts` currently carries ANOTHER LANE's uncommitted change (the `TenantContextMiddleware` registration). `apps/gateway/src/app/app.module.ts` is CLEAN. The new middleware is therefore registered from `app.module.ts` — NOT by editing `main.ts`.
-- `apps/gateway/src/tenant-journey/jwt-hook.ts` carries another lane's uncommitted change (an unreferenced `testBearerToken` helper). This slice touches NOTHING under `apps/gateway/src/tenant-journey/`.
+- `apps/gateway/src/tenant-journey/jwt-hook.ts` carried an uncommitted change from a lane session that ended without committing (an unreferenced `testBearerToken` helper plus a doc comment duplicating the one HEAD already carries for `readCallerSubject`). On the user's explicit instruction it was INVESTIGATED and REMOVED: it was owned by no ticket, referenced by nothing in the repo (only its own definition and a stale `apps/gateway/dist/…d.ts` artifact), the file's mtime was four days stale, and the scoped suite was green both with and without it. The oracle directory is now byte-identical to HEAD. **This slice touches NOTHING under `apps/gateway/src/tenant-journey/`.**
 - The `apps/web` wizard still calls the oracle: `apps/web/src/lib/tenant-journey/api.ts:197` fetches `${gatewayBase()}/api/v1${path}`. **This is the ordering finding** — see `## Flip precondition` and `## Risks / open questions`.
 
 **This is a NEW ticket, not an extension of TKT-049 or TKT-277h.** TKT-049 owns the frozen contract; TKT-277h owns the freeze. This slice is the oracle's LIFECYCLE: the instrumentation and the retirement responder, both deliberately placed OUTSIDE the frozen oracle directory.
@@ -99,7 +99,7 @@ Three consequences follow, and this ticket carries two of them:
 
 - **The registration seam.** The middleware is registered in `apps/gateway/src/app/app.module.ts`, which is CLEAN at cut, via NestJS's `configure(consumer: MiddlewareConsumer)` / `NestModule` (the `AppModule` gains `implements NestModule`). `apps/gateway/src/main.ts` is NOT edited — another lane has uncommitted work there, and the global-prefix/`app.use` seam in `main.ts` is that lane's.
 
-- **The slice touches NOTHING under `apps/gateway/src/tenant-journey/`.** Not the controller, not the service, not the DTOs, not the module — and not `jwt-hook.ts`, which carries another lane's uncommitted change. The oracle's contract files are the reference the C# port and the path-preservation proof are measured against; a byte changed here is a broken measurement.
+- **The slice touches NOTHING under `apps/gateway/src/tenant-journey/`.** Not the controller, not the service, not the DTOs, not the module — and not `jwt-hook.ts`, whose stray uncommitted hunk was investigated and REMOVED (see `## Background / context` and the decision log) before this slice started. The oracle's contract files are the reference the C# port and the path-preservation proof are measured against; a byte changed here is a broken measurement.
 
 - **The spec's test titles are pinned** (they are what AC1, AC2 and AC3 assert):
   - `warns with ORACLE_DEPRECATION on every oracle request`
@@ -147,6 +147,8 @@ Three consequences follow, and this ticket carries two of them:
 | 2026-10-22 | The retirement requires the USER's explicit authorization, even though the directive names the end state | The user's FIRST directive is unconditional: "no removal without explicit authorization from user". Retiring a serving path IS a removal — the surface stops answering. The second directive authorizes the freeze, the warning, and the retirement's MECHANISM; it does not perform the removal, and the same sentence that forbids removal without explicit authorization is not itself that authorization. Inferring consent from a directive that scoped itself to the mechanism would let an agent satisfy the condition with the act that states the condition — the same reasoning the parent recorded for TKT-277c's trim. | Treating the second directive as the authorization (rejected: it would let an agent infer consent from a directive that scoped itself to the mechanism, and the first directive's condition is unconditional); recording a `user` authorization row now (rejected: no user act has occurred — recording one would fabricate the authorization, and AC6 is required to FAIL until the user acts); treating the retirement as "not a removal because the code is not deleted" (rejected: the oracle stops SERVING — a caller that can no longer create a tenant is, functionally, removed) |
 | 2026-10-22 | Status cut `open` (not `draft`) | The README's open bar is met at cut: the scope is stated with both boundary lists and the consumed-interfaces boundary table, every AC carries a command-based pass bar, the responsible agent is named, and the work may land. The precedent is the eight sibling children of this family, all of which were cut `open` on the same reasoning (TKT-277a, 277b, 277c, 277d, 277e, 277f, 277g and 277h). | `draft` (rejected: the open bar is met — a promotion pre-flight would run the AC bars against work that does not exist yet, which proves nothing about the slice); `in-progress` (rejected: no green slice has landed — in-progress requires a landed slice) |
 | 2026-10-22 | Priority P3 | The README's P3 band: "Enabling work on an accepted decision — the repo has decided (accepted ADR, user directive, ratified product number) and this ticket builds it while other work waits, but nothing is currently broken." ADR-027 is accepted (2026-10-19) and the user's 2026-10-22 directive is explicit; this slice builds the oracle's lifecycle while other work waits. Nothing is broken — the oracle serves correctly today, and this slice only adds a warning plus a switch that is OFF. P3 matches the whole family (277a–277h are all P3). | P0/P1 (rejected: no live-path defect — the oracle answers correctly today; P1 is a wrong answer to a real caller, which is the opposite of the truth here); P2 (rejected: no data-integrity risk in landed code); P4 (rejected: this is not a ruled control being enforced — the freeze gate is TKT-277h's, and this slice's switch is a lifecycle instrument, not a security control); P5/P6 (rejected: this is product-surface work on an accepted ADR, not build/CI enablement, and it changes runtime behaviour so it is not record-correctness bookkeeping) |
+| 2026-10-22 | The stray `jwt-hook.ts` hunk was INVESTIGATED and REMOVED, on the user's explicit instruction — and AC5's bar was WIDENED to the whole oracle directory as a result | The user's instruction was *"check if the uncommitted foreign hunk is needed to be committed at all or owned by another ticket otherwise it is safe to remove"*. The investigation answered it: the hunk was owned by NOTHING (no ticket, no session section recorded it) and needed by NOTHING (the `testBearerToken` helper it added was referenced nowhere in the repo — only by its own definition and by a stale `apps/gateway/dist/…d.ts` build artifact — and its doc comment DUPLICATED the one HEAD already carries for the existing `readCallerSubject`). The file's mtime was 2026-10-18, four days stale, from a lane session that ended without committing; and the scoped suite was green both with and without it (`npx nx run gateway:test -- --testPathPatterns=tenant-journey --silent` → 3 suites / 47 tests passed). It was therefore safe to remove, and it was removed. **The consequence for this ticket is that AC5's bar got STRONGER, not weaker.** The bar was the four contract files with `jwt-hook.ts` EXCLUDED, and the stated reason for that exclusion — *"a foreign lane's uncommitted change in the same directory would make the assertion ambiguous"* — is now GONE, because the directory is byte-identical to HEAD. The bar now reads `git diff --quiet HEAD -- apps/gateway/src/tenant-journey/` and covers the WHOLE oracle directory, which is what the bar always meant to assert. | Committing the hunk as part of some ticket (rejected: no ticket owns it, and a commit needs an owner — that is the rule the hunk was orphaned by); keeping the hunk and keeping AC5 narrow (rejected: the ambiguity that justified the narrow bar no longer exists, so a narrow bar would be an unjustified weakening kept alive by a stale reason); widening AC5 WITHOUT removing the hunk (rejected: the bar would then fail on a change this slice did not make, and a regression guard that fails for foreign reasons stops being a guard); leaving the three ticket statements stale (rejected: the ticket is the shared ground truth — a statement that says a pending change is pending when it has been removed sends the next lane looking for a conflict that does not exist) |
+| 2026-10-22 | The route matcher is anchored on the `/v1/tenants` and `/v1/slugs` SEGMENT PAIR, the registration is BROAD, and the path used for matching and logging is the pathname WITHOUT the query string | The ticket pins the RULE and leaves the mechanism to the implementer. Three choices carry it. (1) The matcher anchors on the segment pair `/v1/tenants` or `/v1/slugs` with SEGMENT boundaries (the segment must be followed by `/` or the end of the path), so it is indifferent to whether the gateway's `api` global prefix is present, and a near miss like `/api/v1/tenantsfoo` is not the oracle's route. (2) The registration is deliberately BROAD — every request under the global prefix — and the responder decides which requests are oracle requests. Registering on the oracle's own route table would couple the responder's lifetime to the oracle's, which is exactly what this slice must not do: the responder has to keep answering 410 after the oracle's bytes are gone. (3) The path is taken WITHOUT the query string, because a query string can carry a credential and neither the log line nor the route match may ever see one. | Matching on the full `/api/v1/...` path (rejected: it hard-codes the global prefix into the matcher and breaks if the prefix is ever reconfigured, for no gain — the segment pair is the stable part); matching on a bare substring such as `includes('tenants')` (rejected: it over-matches — `/api/v1/tenantsfoo` and any future path carrying the word would be warned on and short-circuited); registering the middleware on the oracle's controller or its explicit route list (rejected: it imports the frozen directory, which the freeze gate refuses and which the responder must outlive); logging the raw URL (rejected: the query string is untrusted input and may carry a token) |
 
 ## Acceptance criteria
 
@@ -157,7 +159,7 @@ Three consequences follow, and this ticket carries two of them:
 - [ ] AC2 — the retirement switch defaults OFF: the module reads `CSPRNG_ORACLE_RETIRED`, and with the variable unset the oracle still serves. Pass bar: `grep -c "CSPRNG_ORACLE_RETIRED" apps/gateway/src/oracle-deprecation/oracle-deprecation.middleware.ts` → prints ≥ 1; and the jest run from AC1 passes with a test title asserting the default is off.
 - [ ] AC3 — with the switch ON, every oracle request is answered 410 with the frozen envelope shape and the `oracle_deprecated` code. Pass bar: the jest run from AC1 passes with test titles asserting the 410 status, the `code`, and the exact body keys (`code`, `message`, `request_id`); and `grep -c "oracle_deprecated" apps/gateway/src/oracle-deprecation/oracle-deprecation.middleware.ts` → prints ≥ 1.
 - [ ] AC4 — the responder is decoupled from the frozen oracle module (it can outlive it) and is committable while the oracle is frozen. Pass bar: `test -f apps/gateway/src/oracle-deprecation/oracle-deprecation.middleware.ts && ! grep -q "tenant-journey" apps/gateway/src/oracle-deprecation/oracle-deprecation.middleware.ts && echo "deprecation responder is decoupled from the frozen oracle"` → exit 0, prints the message; and `node scripts/gate-onboarding-frozen.mjs --selftest | grep -c "SELFTEST PASS deprecation-responder-exempt"` → prints `1`.
-- [ ] AC5 — the frozen oracle's contract files are untouched by this slice. Pass bar: `git diff --quiet HEAD -- apps/gateway/src/tenant-journey/tenant-journey.controller.ts apps/gateway/src/tenant-journey/tenant-journey.service.ts apps/gateway/src/tenant-journey/dto.ts apps/gateway/src/tenant-journey/tenant-journey.module.ts` → exit 0. (`jwt-hook.ts` is excluded from the bar for the reason recorded in `## Risks / open questions` — it carries another lane's uncommitted change, which this slice must not touch either.)
+- [ ] AC5 — the frozen oracle's contract files are untouched by this slice. Pass bar: `git diff --quiet HEAD -- apps/gateway/src/tenant-journey/` → exit 0. (**STRENGTHENED at implementation time, 2026-10-22:** the bar was the four contract files only, with `jwt-hook.ts` excluded because a foreign lane's uncommitted change in the same directory made the assertion ambiguous. That change was investigated and REMOVED on the user's explicit instruction — the oracle directory is now byte-identical to HEAD — so the reason for the narrower bar is gone and the bar now covers the WHOLE oracle directory. The bar got STRONGER, not weaker; see the decision log.)
 - [ ] AC6 — the retirement requires an explicit user authorization recorded in this ticket. Pass bar: `grep -cE "^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| user \|" docs/tickets/TKT-277i-oracle-deprecation-warning-and-retirement.md` → prints ≥ 1; exit 0. (**Designed to FAIL today** — the 2026-10-22 directive authorized the freeze, the warning and the retirement's MECHANISM, not the retirement itself; no such row may be written now.)
 - [ ] AC7 — the flip precondition is recorded in the ticket. Pass bar: `grep -cE "TKT-277c|TKT-277d|TKT-277e|TKT-277f|TKT-277g" docs/tickets/TKT-277i-oracle-deprecation-warning-and-retirement.md` → prints ≥ 5; exit 0. (Every slice the flip waits on is named.)
 
@@ -240,24 +242,134 @@ node scripts/gate-session-stamp-future.mjs    → AHEAD=0
 npx tsc -p apps/gateway/tsconfig.app.json --noEmit → exit 0 (the scoped static gate for this slice's stack)
 ```
 
+### The implementation pass (2026-10-22, this lane: backend-dev)
+
+**The slice is LANDED as code.** The module, its spec and the registration exist; the ACs are NOT ticked and `Status` is NOT flipped — the QA lane and the closer own those.
+
+```
+npx nx run gateway:test -- --testPathPatterns=oracle-deprecation --silent
+  → exit 0 — "Test Suites: 1 passed, 1 total"; "Tests: 5 passed, 5 total". [AC1 bar 2]
+
+npx jest --config apps/gateway/jest.config.ts --testPathPatterns oracle-deprecation --verbose --reporters=default
+  → exit 0 — the FIVE PINNED TITLES, verbatim:
+      ✓ warns with ORACLE_DEPRECATION on every oracle request
+      ✓ defaults the retirement switch OFF when CSPRNG_ORACLE_RETIRED is unset
+      ✓ answers 410 with the frozen ErrorEnvelope shape and the oracle_deprecated code
+      ✓ does not warn on v1/auth, v1/discovery or v1/audit routes
+      ✓ never logs the Authorization header or a request body
+    (the title list is printed by jest's `default` reporter; the nx jest preset's own reporter
+     prints only the totals, which is why the title list is taken from the direct jest run.)
+
+grep -c "ORACLE_DEPRECATION" apps/gateway/src/oracle-deprecation/oracle-deprecation.middleware.ts
+  → 6 — exit 0. PASS. [AC1 bar 1]
+
+grep -c "CSPRNG_ORACLE_RETIRED" apps/gateway/src/oracle-deprecation/oracle-deprecation.middleware.ts
+  → 2 — exit 0. PASS. [AC2 bar 1]
+
+grep -c "oracle_deprecated" apps/gateway/src/oracle-deprecation/oracle-deprecation.middleware.ts
+  → 2 — exit 0. PASS. [AC3 bar 2]
+
+test -f apps/gateway/src/oracle-deprecation/oracle-deprecation.middleware.ts && ! grep -q "tenant-journey" apps/gateway/src/oracle-deprecation/oracle-deprecation.middleware.ts && echo "deprecation responder is decoupled from the frozen oracle"
+  → "deprecation responder is decoupled from the frozen oracle" — exit 0. PASS. [AC4 bar 1]
+    (the responder imports NOTHING from the frozen directory and does not even NAME it in a
+     comment — the string `tenant-journey` does not occur in the file at all.)
+
+node scripts/gate-onboarding-frozen.mjs --selftest | grep -c "SELFTEST PASS deprecation-responder-exempt"
+  → 1 — exit 0. PASS. [AC4 bar 2]  (still green after this slice landed: the responder's own
+    path is not frozen, so the slice commits freely.)
+
+git diff --quiet HEAD -- apps/gateway/src/tenant-journey/
+  → exit 0 — PASS. The WHOLE oracle directory is byte-identical to HEAD. [AC5, STRENGTHENED bar]
+
+grep -cE "^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| user \|" docs/tickets/TKT-277i-oracle-deprecation-warning-and-retirement.md
+  → 0 — exit 1. CORRECTLY UNSATISFIED BY DESIGN: the user's second directive is NOT the
+    retirement's authorization, and no `user` row may be written until the user acts. [AC6]
+
+grep -cE "TKT-277c|TKT-277d|TKT-277e|TKT-277f|TKT-277g" docs/tickets/TKT-277i-oracle-deprecation-warning-and-retirement.md
+  → 16 — exit 0. PASS: every slice the flip waits on is named. [AC7]
+```
+
+### The other gates, observed at the implementation pass
+
+```
+npx tsc -p apps/gateway/tsconfig.app.json --noEmit   → exit 0 (the scoped static gate)
+npx nx run gateway:lint                               → exit 0 — 14 warnings, 0 errors, NONE in this
+                                                       slice's files (they are in audit/, discovery/ and
+                                                       proto/ — foreign lanes' files)
+npx nx run gateway:test -- --silent                   → "Test Suites: 1 failed, 9 passed, 10 total";
+                                                       "Tests: 3 failed, 187 passed, 190 total"
+  The 3 failures are a BASELINE in a file this slice did NOT touch:
+  apps/gateway/src/auth/auth.controller.spec.ts —
+    · proxy transparency (stub backends) › login step 2 returns the Core JWT unchanged
+    · proxy transparency (stub backends) › validate forwards the assertion and returns the Core JWT unchanged
+    · proxy transparency (stub backends) › refresh forwards the presented token and returns the new JWT unchanged
+  PROVEN pre-existing, twice:
+    (a) the auth spec alone: "Tests: 3 failed, 68 passed, 71 total";
+    (b) the whole gateway suite with this slice's spec EXCLUDED:
+        "Test Suites: 1 failed, 8 passed, 9 total"; "Tests: 3 failed, 182 passed, 185 total".
+    With the slice included the totals are 187 passed / 190 total — exactly the 5 new tests, and
+    no new failure. `apps/gateway/src/auth/auth.controller.spec.ts` is unmodified in the working
+    tree (last commit 188aeb7d), so the reds are not this slice's and are NOT fixed here.
+```
+
+### The registration seam, proven against the REAL `AppModule`
+
+The committed spec registers the responder through the same exported route constant the app
+module uses, but on a minimal test module. The REAL app module was additionally exercised
+end-to-end (a temporary, throwaway harness — NOT committed — that booted the real `AppModule`
+with the gateway's `api` global prefix):
+
+```
+CSPRNG_ORACLE_RETIRED=1  →  POST /api/v1/tenants
+  → 410 {"code":"oracle_deprecated",
+         "message":"This tenant journey endpoint has been retired. Use the admin surface for tenant onboarding.",
+         "request_id":"scratch-1"}
+  → the oracle's controller was NOT reached (the request was answered by the responder)
+POST /api/v1/auth/login → 400 (the auth controller's own validation error — NOT short-circuited)
+GET  /healthz           → 200 (the platform probe is untouched)
+```
+
+**A jest-sandbox caveat, recorded because it will bite the next lane.** The switch is read from
+`process.env` per request, and the jest sandbox gives each test file a COPY of the process
+environment. A runtime write of a NEW variable inside a test is visible to the code that wrote
+it, but it can be LOST when the test file's import graph pulls in the whole app module — the
+copy is rebuilt/replaced somewhere in that import chain. The spec works because it boots a
+minimal test module; the app-module-level proof above was therefore run with the switch
+present in the REAL process environment (`CSPRNG_ORACLE_RETIRED=1 …`), where it is read
+correctly. **In production there is no sandbox: `process.env` is the process environment, so
+the per-request read is exact.** This is recorded as a RISK, not as a defect in the responder.
+
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-10-22 | project-manager | Ticket cut: scope + command-based ACs + owner stated; every AC bar run and observed at cut (AC1–AC4 correctly unsatisfied, AC5 passing as a regression guard, AC6 correctly unsatisfied by design, AC7 passing) | gates run pre-commit; see `## Verification`; landing SHA appended at close |
+| 2026-10-22 | backend-dev | Implementation: the responder, its spec and the `app.module.ts` registration landed. Scoped suite 5/5 with the five pinned titles; `tsc` exit 0; `gateway:lint` exit 0 (0 errors, 14 pre-existing warnings, none in this slice's files); full gateway suite 187 passed / 3 failed / 190 total, the 3 reds a proven baseline in `apps/gateway/src/auth/auth.controller.spec.ts` (this slice did not touch it). Every AC bar re-run: AC1, AC2, AC3, AC4, AC5 (strengthened bar), AC7 PASS; **AC6 correctly FAILS at 0** — the retirement is NOT authorized and the switch stays OFF. The two ticket corrections (the `jwt-hook.ts` hunk was investigated and REMOVED; AC5's bar widened to the whole oracle directory) are recorded above and in the decision log. | code commit `1bdd25d4` (`feat(gateway): warn and deprecate the tenant-journey oracle`) — one scope root, `apps/gateway`; the ticket record and the session section ride in the companion docs commit, whose SHA is appended at close. See `## Verification` → "The implementation pass"; the ACs are deliberately left UNticked and `Status` is deliberately left `open` — QA and the closer own both |
 
 ## Risks / open questions
 
 - **The ordering finding — the `apps/web` wizard still calls the oracle, so the retirement must NOT precede the trim.** `apps/web/src/lib/tenant-journey/api.ts:197` fetches `${gatewayBase()}/api/v1${path}`; that is the live wizard's client for every step of the tenant journey (create, patch, status, complete, retry, invitations). If the switch is flipped before [TKT-277c](TKT-277c-web-wizard-trim.md) lands, those requests come back 410 and a working product flow breaks. The trim is therefore precondition (e) of the `## Flip precondition` table, alongside the new home, the path-preservation proof and the user's authorization. The directive's wording names only "after the new home is built" — this ordering constraint is this slice's own reasoning, recorded as such and not as a restatement of the user's words.
-- **`apps/gateway/src/tenant-journey/jwt-hook.ts` carries another lane's uncommitted change** (an unreferenced `testBearerToken` helper). This slice touches NOTHING in the oracle directory, so it neither conflicts with nor absorbs that change. It is also why `jwt-hook.ts` is EXCLUDED from AC5's bar: the bar asserts that this slice changed nothing, and a foreign lane's uncommitted change in the same directory would make the assertion ambiguous. The four contract files in AC5's bar are clean at cut.
+- **`apps/gateway/src/tenant-journey/jwt-hook.ts` carried an uncommitted change from a lane session that ended without committing** (an unreferenced `testBearerToken` helper, plus a doc comment duplicating the one HEAD already carries for `readCallerSubject`). It was investigated on the user's explicit instruction — *"check if the uncommitted foreign hunk is needed to be committed at all or owned by another ticket otherwise it is safe to remove"* — and REMOVED: no ticket and no session section recorded it, no code in the repo referenced it (only its own definition and a stale `apps/gateway/dist/…d.ts` artifact), the file's mtime was four days stale, and the scoped suite was green both with and without it (`npx nx run gateway:test -- --testPathPatterns=tenant-journey --silent` → 3 suites / 47 tests passed). The oracle directory is now byte-identical to HEAD, so AC5's bar was WIDENED from the four contract files to the WHOLE directory. This slice touches NOTHING in the oracle directory either way.
 - **`apps/gateway/src/main.ts` carries another lane's uncommitted change** (the `TenantContextMiddleware` registration). This slice does not edit `main.ts`; the middleware is registered in the clean `apps/gateway/src/app/app.module.ts`. If the implementer finds `app.module.ts` dirty by the time they start, they must escalate rather than stage another lane's hunks.
 - **The warning's log volume is one line per oracle request.** That IS the directive's intent — every request the oracle receives is logged with a warning — and it is what makes the old path's traffic countable while the new home is built. Operators should size their log sink for it: a busy wizard produces a warning per step. The line is deliberately small (method, path, request id, retirement state) and carries no body, no header and no credential, so the volume is lines, not bytes.
 - **The responder must keep working after the oracle is deleted.** That is why it lives outside the frozen directory and reproduces the envelope shape inline. A future slice that removes `apps/gateway/src/tenant-journey/` must leave `apps/gateway/src/oracle-deprecation/` intact and still registered in `app.module.ts` — the retirement's whole purpose is to keep answering 410 after the oracle's bytes are gone. Recorded here so the deleting lane knows the boundary.
 - **The oracle directory IS frozen, and the freeze's exemption for this slice is PROVEN.** The devops-ci lane landed the oracle freeze in parallel with this cut: `apps/gateway/src/tenant-journey/` is now a frozen prefix (the selftest's `oracle-frozen` case proves a MODIFIED and a DELETED oracle path are both refused with no waiver), and `apps/gateway/src/oracle-deprecation/` is deliberately NOT frozen — the selftest's `deprecation-responder-exempt` case proves the exemption. This slice therefore works AROUND the freeze by living outside the frozen directory, and its own path is committable. The escalation path, if the gate ever refuses this slice's files, is the TKT-277h lane — not a waiver.
 - **The `oracle_deprecated` code is a NEW string in the corpus.** Any client that branches on the frozen code union will see an unknown code. That is intended (it is a lifecycle code, not a contract field) and it is why the `message` names the replacement — but a client that hard-fails on an unknown code would need to be updated before the flip. No such client exists today: `apps/web/src/lib/tenant-journey/api.ts` reads `envelope.code` as an opaque string and surfaces it, it does not switch on it.
+- **The registration's route pattern is Express-5 syntax.** `ORACLE_DEPRECATION_ROUTE` is `'{*path}'`, the wildcard of path-to-regexp v8, which is what the gateway's Express 5 uses (`apps/gateway/package.json` pins `express@^5.2.1`; the resolved copy is 5.2.1). Under an Express 4 downgrade the pattern would silently stop matching and the warning would stop firing — a silent failure, not a crash. The app module and the spec share the SAME exported constant, so the two cannot drift apart; and the responder's behaviour is proven by a real HTTP round trip, not by the registration string alone. A downgrade of the gateway's express major version must be checked against this constant.
+- **The switch is read from `process.env`, and a jest test file gets a COPY of the process environment.** Inside jest, a runtime write of a NEW environment variable is visible to the code that wrote it but can be LOST when the test file's import graph pulls in the whole app module (the copy is replaced somewhere in that import chain). This bit the app-module-level verification of this slice, and it is why that verification was run with the switch present in the REAL process environment. **In production there is no sandbox** — `process.env` is the process environment and the per-request read is exact. It is recorded so the next lane does not read a jest artifact as a responder defect.
+- **The warning is emitted by `Logger.warn` on the responder's own logger, so its line is prefixed by the logger's context** (`OracleDeprecationMiddleware`). The PINNED part — the token and the `key=value` pairs — is the message itself; the context is NestJS's own prefix, exactly as on every other `Logger.warn` in the gateway. An operator greps for the literal `ORACLE_DEPRECATION`, which is present in the message.
 
 ## Files touched (TKT-277i)
 
 - `docs/tickets/TKT-277i-oracle-deprecation-warning-and-retirement.md` — new ticket (this file): the pinned warning contract, the pinned route-matching rule, the retirement switch, the 410 deprecation response, the `## Flip precondition` table, the `## Removal authorization` table (its row deliberately EMPTY), the seven AC bars, the decision log, the `## Verification` evidence and the `## Audit` row. Landing SHA appended at close.
 - `docs/tickets/TKT-277-adr027-admin-surface-replacement.md` — the parent: the slice-table row for TKT-277i, AC1's bar count (8 → 9), the wave-2 prose, two decision-log rows (the second directive; the ordering finding), the ordering-finding Risk, and the `## Files touched` append.
 - `docs/tickets/README.md` — index row added for TKT-277i (status `open`, priority P3, tags `backend`).
+
+### The implementation pass (2026-10-22, this lane: backend-dev)
+
+- `apps/gateway/src/oracle-deprecation/oracle-deprecation.middleware.ts` — NEW: the responder. The pinned warning contract (`ORACLE_DEPRECATION` + the `method=… path=… request_id=… retired=…` shape, built from those four values ONLY), the pinned request-id resolution, the `CSPRNG_ORACLE_RETIRED` switch read PER REQUEST, the inline `ErrorEnvelope` shape, the segment-bounded route matcher, and the 410 `oracle_deprecated` answer. Imports nothing from the frozen oracle directory — and does not name it.
+- `apps/gateway/src/oracle-deprecation/oracle-deprecation.middleware.spec.ts` — NEW: the five pinned test titles, verbatim. The 410 case is a real HTTP round trip through a Nest application that registers the responder exactly as the app module does.
+- `apps/gateway/src/app/app.module.ts` — the registration only: `AppModule implements NestModule`, and `configure(consumer)` applies the responder for every request under the global prefix via the exported `ORACLE_DEPRECATION_ROUTE`. Nothing else in that file changed.
+- `docs/sessions/2026-10-22.md` — this slice's session section.
+- `docs/tickets/TKT-277i-oracle-deprecation-warning-and-retirement.md` — this file: the two corrections (the `jwt-hook.ts` hunk was investigated and REMOVED; AC5's bar widened to the whole oracle directory), two decision-log rows, the implementation-pass `## Verification` block, the `## Audit` row and the `## Files touched` append.
+- **NOT touched:** anything under `apps/gateway/src/tenant-journey/`, `apps/gateway/src/main.ts`, `scripts/`, `.husky/`, any ADR, any other ticket, `docs/tickets/README.md`.
