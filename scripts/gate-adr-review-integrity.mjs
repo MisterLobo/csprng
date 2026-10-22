@@ -585,6 +585,54 @@ for (const adr of adrs) {
   }
 }
 
+// F15 — the ADR index row's status must match the ADR's own Status. The
+// index is what a reader consults; a row that disagrees with the ADR is a
+// second, contradictory statement of the same fact.
+for (const adr of adrs) {
+  const idx = fs.readFileSync(path.join(ADR_DIR, 'README.md'), 'utf8');
+  // the index row's LINK TEXT is the short id; the FILE is the href
+  const row = idx.split('\n').find((l) => l.includes(`](${adr.file})`));
+  if (!row) continue;
+  const cells = row.split('|').map((c) => c.trim());
+  const idxStatus = cells[cells.length - 2];
+  if (idxStatus && idxStatus !== adr.status)
+    findings.push({
+      code: 'F15',
+      where: `docs/adr/README.md:${adr.file}`,
+      msg: `the index row says \`${idxStatus}\` but the ADR's Status is \`${adr.status}\``,
+    });
+}
+
+// F16 — a bare `ADR-NNN:NNN` citation in a bound ticket must resolve to a
+// NON-BLANK line. A line-number citation into another document drifts; a
+// decision anchor ("ADR-038's D6h") does not.
+for (const adr of adrs) {
+  for (const t of adr.bound) {
+    const files = readDirFiles(TICKET_DIR, new RegExp(`^${t}-.*\\.md$`));
+    if (!files.length) continue;
+    const lines = fs
+      .readFileSync(path.join(TICKET_DIR, files[0]), 'utf8')
+      .split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      // only citations to THIS ADR — a ticket may cite many ADRs
+      // the LETTERED suffix is part of the identity: ADR-022a is not ADR-022
+      const thisAdrNo = adr.file.match(/^(ADR-\d+[a-z]?)/)?.[1];
+      for (const m of lines[i].matchAll(
+        new RegExp(`${thisAdrNo}:(\\d+)`, 'g'),
+      )) {
+        const n = Number(m[1]);
+        const target = lines[n - 1];
+        if (target === undefined || target.trim() === '')
+          findings.push({
+            code: 'F16',
+            where: `${files[0]}:${i + 1}`,
+            msg: `the citation \`${m[0]}\` points at a BLANK or non-existent line of ${adr.file} — use a decision anchor instead`,
+          });
+      }
+    }
+  }
+}
+
 // ---- classify adoption -----------------------------------------------------
 
 const regression = [];
@@ -621,7 +669,7 @@ console.log(
   `  F3-F7  bound tickets' acceptance bars are real  TICKET       ${String(ticketFiles.length).padStart(7)}  ${String(regression.filter((f) => f.code >= 'F3' && f.code <= 'F7').length).padStart(10)}  ${String(historical.filter((f) => f.code >= 'F3' && f.code <= 'F7').length).padStart(9)}`,
 );
 console.log(
-  `  F8-F9  an in-loop ADR is graded and ledged      ADR          ${String(adrs.length).padStart(7)}  ${String(regression.filter((f) => ['F8', 'F9', 'F10', 'F11', 'F14'].includes(f.code)).length).padStart(10)}  ${String(historical.filter((f) => ['F8', 'F9', 'F10', 'F11', 'F14'].includes(f.code)).length).padStart(9)}`,
+  `  F8-F9  an in-loop ADR is graded and ledged      ADR          ${String(adrs.length).padStart(7)}  ${String(regression.filter((f) => ['F8', 'F9', 'F10', 'F11', 'F14', 'F15', 'F16'].includes(f.code)).length).padStart(10)}  ${String(historical.filter((f) => ['F8', 'F9', 'F10', 'F11', 'F14', 'F15', 'F16'].includes(f.code)).length).padStart(9)}`,
 );
 
 if (historical.length) {
