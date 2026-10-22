@@ -105,7 +105,7 @@ Trust assumptions:
 | ---- | -------- | ------- | -------------------------- |
 | 2026-10-22 | security | ACCEPT | HS256 residual and RS256 seam citations verified (claims.go:239/401/437, mint.go:77, server.go:418); kid/aud/purpose constants verified (mint.go:50, bootstrap.go:52); audit_signing.go precedent verified; ADR-024:76 tension reasoning matches; L3 classification consistent with key-hierarchy-lifecycle.md:69 and module-subsystem.md:297; L3-storage reconciliation matches (OpenBao Transit KMS, SOPS/age at-rest sealing). Minor cosmetic: foundational-infrastructure.md:102 and crypto-layers.md:27 already name OpenBao Transit (ADR 'only SOPS/age' phrasing slightly overstated); key-hierarchy-lifecycle citation at :349 lands on policy comment header (transit/verify at :361). No invented constructions; open items present. |
 | 2026-10-22 | architect | ACCEPT | L3 classification consistent with ADR-017 section 0 single trust root; ADR-024 tension correctly reasoned as distinct artifact classes (per-tenant audit vs identity tokens); precedent audit_signing.go matches platform-mount shape; open items scoped to child ticket; no build/wiring in ADR; lifecycle compliant. |
-
+| 2026-10-22 | user | ACCEPT | Final acceptance per user instruction ('accept adr'); ADR promoted from reviewed to accepted. |
 ## Decision log (append-only)
 
 | Date | Decision | Reasoning | Alternatives rejected (and why) |

@@ -123,6 +123,7 @@ The responsible agent must record every material decision here WITH its reasonin
 | 2026-10-22 | architect | ADR-037 architect review (commit 849c6419) | ACCEPT, 2026-10-22. |
 | 2026-10-22 | devops-qa | **Doc-integrity gate (FINAL gate, read-only):** `node scripts/gate-doc-integrity.mjs` | REGRESSION=0, exit 0 |
 | 2026-10-22 | team lead | Close verdict + commits | All 8 ACs ticked; gates green; close commits `ac5affda` (TKT-289 AC6 pass bar), `dfdf3d2e` (ADR-037 review verdicts/promotion + audit rows), `3e698fb7`, `b694062b`, `935a8ff2`, `0fa128e3`; close commit `057b8367` |
+| 2026-10-22 | user | ADR-037 acceptance | ACCEPT, 2026-10-22, commit 5e1282a1 |
 
 ## Risks / open questions
 
