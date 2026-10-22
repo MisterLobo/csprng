@@ -62,7 +62,9 @@ const DEFAULT_PAIRS = [
   },
 ];
 
-const read = (p) => readFileSync(path.join(ROOT, p), 'utf8');
+const read = (p) =>
+  readFileSync(path.isAbsolute(p) ? p : path.join(ROOT, p), 'utf8');
+const exists = (p) => existsSync(path.isAbsolute(p) ? p : path.join(ROOT, p));
 const findings = [];
 const add = (cls, where, msg) => findings.push({ cls, where, msg });
 
@@ -248,7 +250,7 @@ function checkPair(adrPath, ticketPath) {
     // P4: a `test -f` bar over an existing path is green at HEAD
     for (const f of filePathsIn(ac.bar)) {
       if (!f.includes('/')) continue;
-      if (existsSync(path.join(ROOT, f))) {
+      if (exists(f)) {
         add(
           'MECHANIC',
           where,
@@ -290,6 +292,46 @@ function checkPair(adrPath, ticketPath) {
     }
   }
 
+  // --- P7: a NUMBERED claim repeated in both documents must agree ------
+  // (round-4 residual: the ticket said "exactly six entries" where the
+  // ADR's enumeration yields seven — the same class as a restatement that
+  // drifted, so it is a STALE-class finding, not a review round.)
+  const sizeClaim = (text) => {
+    // a WORD number, and the word "entries" within a short window — a digit
+    // would match a `file:line` citation.
+    const m = text.match(
+      /enforced set\b[^.]{0,200}?\b(one|two|three|four|five|six|seven|eight|nine|ten)\b(?=[^.]{0,80}?\bentr)/i,
+    );
+    return m ? m[1].toLowerCase() : null;
+  };
+  const adrSize = sizeClaim(adr);
+  const tktSize = sizeClaim(tkt);
+  if (adrSize && tktSize && adrSize !== tktSize) {
+    add(
+      'STALE',
+      where,
+      `claims the enforced set has "${tktSize}" entries, where the ADR's enumeration yields "${adrSize}" — a repeated claim that drifted`,
+    );
+  }
+
+  // --- P8: a "pending round" claim that the record has overtaken --------
+  const reviewedRounds = [...adr.matchAll(/round (\d+)/g)].map((m) =>
+    Number(m[1]),
+  );
+  const maxRound = reviewedRounds.length ? Math.max(...reviewedRounds) : 0;
+  if (maxRound) {
+    for (const m of tkt.matchAll(/(?:pass|round) (\d+) pending/g)) {
+      const claimed = Number(m[1]);
+      if (claimed <= maxRound) {
+        add(
+          'STALE',
+          where,
+          `says "pass ${claimed} pending", but the ADR's review record has already reached round ${maxRound} — a stale status claim`,
+        );
+      }
+    }
+  }
+
   // --- P6: the ADR's enforcement surfaces have a carrier ---------------
   const enforced = sectionOf(adr, '## Enforcement surfaces');
   if (enforced) {
@@ -318,11 +360,11 @@ const pairs = has('--all')
     ];
 
 for (const p of pairs) {
-  if (!existsSync(path.join(ROOT, p.adr))) {
+  if (!exists(p.adr)) {
     add('PROPAGATE', p.adr, 'the ADR file does not exist');
     continue;
   }
-  if (!existsSync(path.join(ROOT, p.ticket))) {
+  if (!exists(p.ticket)) {
     add('PROPAGATE', p.ticket, 'the ticket file does not exist');
     continue;
   }
