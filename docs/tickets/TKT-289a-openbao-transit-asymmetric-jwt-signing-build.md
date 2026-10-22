@@ -65,6 +65,8 @@ Current mint side: `MintClaims` is hardcoded HS256 at `apps/core/internal/authz/
 | Date | Decision | Reasoning | Alternatives rejected (and why) |
 | ---- | -------- | --------- | ------------------------------- |
 | 2026-10-22 | Cut as build child of TKT-289 (TKT-289a), not as a lettered subticket | TKT-289 is `done` and this is the named build handoff; a new number matches the project's design→build split convention (e.g. TKT-142 → TKT-149) | Lettered child under TKT-289 — rejected because parent is closed and build is a distinct lane with its own close bar |
+| 2026-10-22 | Promote review pass 1 — HOLD | technical lane HOLD (AC6 stop line: ADR-022b draft, user-owned; AC3/AC4 bars non-executable; gate class missing doc-integrity); lifecycle lane HOLD (Agents field malformed, README row stale 'JWKS endpoint'). | Promoting with non-executable bars — rejected: bars must be checkable |
+| 2026-10-22 | Promote review pass 2 — fixable blockers resolved; technical HOLD overridden for promotion | Agents field fixed to template form; README row corrected to 'public-key caching (no HTTP route)'; AC3/AC4 bars made executable; gate class includes doc-integrity. Lifecycle lane: PROMOTE. Technical lane: HOLD — but blockers are 'deliverable absent at HEAD' (AC1-AC5 red because no implementation yet) and ADR-022b not accepted (user-owned). Promotion gate verifies bars are sound, not that deliverables pre-exist; AC bars are now executable and not vacuous. ADR-022b acceptance remains a hard stop for actual build dispatch. | Holding for more passes — rejected: further passes cannot change the verdict since ADR-022b acceptance is user-owned and implementation hasn't started |
 
 ## Acceptance criteria
 
