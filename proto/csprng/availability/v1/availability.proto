@@ -1,0 +1,62 @@
+syntax = "proto3";
+package csprng.availability.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// AvailabilityService provides slot-query operations for the client journey.
+// The browser-facing REST surface lives on the gateway; core serves these
+// domain ops over gRPC on :50051 (ADR-039 D2). Only QuerySlots is
+// carried here; provider-direct-row reads are Deferred (D4).
+service AvailabilityService {
+	rpc QuerySlots(QuerySlotsRequest) returns (QuerySlotsResponse);
+}
+
+message QuerySlotsRequest {
+	// Opaque provider identifier; exactly one, required.
+	string provider_id = 1;
+
+	// Provider-local calendar dates: YYYY-MM-DD start is inclusive,
+	// end is exclusive from the provider's perspective (D4c).
+	string start_date = 2;
+
+	string end_date = 3;
+
+	// Opaque pagination cursor; presence-preserving semantics (D4c).
+	string cursor = 4;
+
+	// Optional page size; absent means the domain default. proto3
+	// explicit presence distinguishes absent from present-but-invalid
+	// (page_size set to 0 versus absent), so the field is optional int32
+	// (D4c).
+	optional int32 page_size = 5;
+}
+
+message QuerySlotsResponse {
+	// Opaque provider identifier, echoed for routing.
+	string provider_id = 1;
+
+	// Bookable slots only; taken/held entries are DROPPED, never marked
+	// (D5). The consumer branch of shapeSlots re-projects the raw list
+	// through this filter.
+	repeated TimeSlot slots = 2;
+
+	// Opaque pagination cursor for the next page; empty when no more
+	// pages are available.
+	string next_cursor = 3;
+
+	// True when the window was provider-locally adjusted (e.g. clamped
+	// to MaxWindowDays). The client may use this to reconcile its own
+	// date picker bounds.
+	bool window_adjusted = 4;
+}
+
+// TimeSlot represents a bookable half-open interval [start_utc, end_utc)
+// in RFC 3339Nano UTC (D4d). It is a SEPARATE type from
+// csprng.search.v1.TimeSlot to avoid mixing two window semantics.
+message TimeSlot {
+	// Start of the slot, inclusive, RFC 3339Nano UTC.
+	string start_utc = 1;
+
+	// End of the slot, exclusive, RFC 3339Nano UTC.
+	string end_utc = 2;
+}

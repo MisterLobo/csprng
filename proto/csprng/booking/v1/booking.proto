@@ -1,0 +1,218 @@
+syntax = "proto3";
+package csprng.booking.v1;
+
+// --- Message types ---
+
+// CreateBookingRequest carries the browser's Idempotency-Key header value
+// verbatim as the idempotency_key field (D8). created_by is DROPPED — the
+// domain omits it from every view unconditionally (D6a). BookingEnvelope is
+// optional and refused by CORE when present (D17). No money field (D7).
+message CreateBookingRequest {
+	// Opaque counterparty identifier.
+	string provider_id = 1;
+
+	// RFC 3339, UTC, inclusive start.
+	string slot_start_utc = 2;
+
+	// RFC 3339, UTC, exclusive end.
+	string slot_end_utc = 3;
+
+	// The browser's Idempotency-Key header value, verbatim (D8). 32
+	// CSPRNG bytes, base64url encoded, matching NewIdempotencyToken().
+	string idempotency_key = 4;
+
+	// The browser's DHKE handoff envelope. Every field is optional and
+	// opaque; core never interprets the bytes. A non-empty envelope is
+	// refused with BOOKING_ENVELOPE_UNSUPPORTED (422) (D17).
+	optional BookingEnvelope booking_envelope = 5;
+}
+
+// BookingEnvelope is the browser's opaque DHKE handoff, carried so CORE
+// can REFUSE it rather than have it dropped (D17). Every field is optional
+// and OPAQUE: core never interprets the bytes, and a non-empty envelope
+// is refused with BOOKING_ENVELOPE_UNSUPPORTED (422).
+message BookingEnvelope {
+	// e.g. "AES-256-GCM"
+	optional string alg = 1;
+	// e.g. 1
+	optional int32 version = 2;
+	// the CLIENT's booking id
+	optional string booking_id = 3;
+	// e.g. base64url-encoded ciphertext
+	optional string ciphertext_ephemeral_b64 = 4;
+	// e.g. base64url-encoded nonce
+	optional string ciphertext_ephemeral_nonce_b64 = 5;
+	// base64url-encoded long-term ciphertext
+	optional string ciphertext_lt_b64 = 6;
+	// base64url-encoded long-term nonce
+	optional string ciphertext_lt_nonce_b64 = 7;
+	// base64url-encoded DH salt
+	optional string dh_salt_b64 = 8;
+	// base64url-encoded ephemeral consumer public key
+	optional string ephemeral_consumer_pubkey_b64 = 9;
+}
+
+// GetBookingRequest carries only booking_id (D6).
+message GetBookingRequest {
+	string booking_id = 1;
+}
+
+// GetBookingResponse is a proto projection of booking.View, not a
+// re-serialization of the record (D6).
+message GetBookingResponse {
+	BookingView booking = 1;
+}
+
+// ConfirmBookingRequest carries only booking_id (D6).
+message ConfirmBookingRequest {
+	string booking_id = 1;
+}
+
+// CreateBookingResponse is the response for CreateBooking. It carries the
+// booking view and the transition outcome (D6/D6c).
+message CreateBookingResponse {
+	TransitionResponse transition = 1;
+}
+
+// ConfirmBookingResponse is a TransitionResponse: the edge the caller asked for actually happened, with slot_released as a derived fact and refunded as a boolean (D6/D6c).
+message ConfirmBookingResponse {
+	TransitionResponse transition = 1;
+}
+
+// RejectBookingRequest carries only booking_id (D6).
+message RejectBookingRequest {
+	string booking_id = 1;
+}
+
+// RejectBookingResponse is a TransitionResponse.
+message RejectBookingResponse {
+	TransitionResponse transition = 1;
+}
+
+// CancelBookingRequest carries only booking_id; no reason field, because
+// booking.CancelInput is empty by design (D6c/CancelInput is empty).
+message CancelBookingRequest {
+	string booking_id = 1;
+}
+
+// CancelBookingResponse is a TransitionResponse.
+message CancelBookingResponse {
+	TransitionResponse transition = 1;
+}
+
+// ApplyPaymentSignalRequest carries raw bytes AND parsed fields side by side
+// (payment.go:66-85). The domain acts on the parsed fields (:324-381) and
+// the adapter parses from the verified bytes only (D10b). No tenant field
+// is present — the tenant scope is a routing hint bound to the signature
+// (D10b).
+message ApplyPaymentSignalRequest {
+	// The EXACT signed bytes, verbatim.
+	bytes raw_body = 1;
+
+	// The provider's signature header value, verbatim.
+	string signature = 2;
+}
+
+// ApplyPaymentSignalResponse carries the booking view and two boolean
+// flags: applied (PENDING→HELD transition happened) and duplicate (the
+// event id was already applied) (D7).
+message ApplyPaymentSignalResponse {
+	// Proto projection of booking.View (D6).
+	BookingView booking = 1;
+
+	// This call performed the PENDING → HELD transition.
+	bool applied = 2;
+
+	// The event id was already applied.
+	bool duplicate = 3;
+}
+
+// BookingView is a proto projection of booking.View, not a
+// re-serialization of the record (D6).
+message BookingView {
+	string id = 1;
+	// Opaque counterparty identifier; target, not authority.
+	string provider_id = 2;
+	// OMITTED, not nulled, for an unentitled caller (D6a/D18b).
+	optional string org_id = 3; // present ONLY for an entitled caller; OMITTED, not nulled
+	// Slot start, RFC 3339, UTC, inclusive.
+	string slot_start_utc = 4;
+	// Slot end, RFC 3339, UTC, exclusive.
+	string slot_end_utc = 5;
+	// Booking status, prefixed enum (D6f).
+	BookingStatus status = 6;
+	// RFC 3339, UTC.
+	string created_at = 7;
+	// Optional confirmation time.
+	optional string confirmed_at = 8;
+	// Optional cancellation time.
+	optional string cancelled_at = 9;
+	// Optional cancellation reason.
+	optional string cancel_reason = 10;
+	// Derived: never stored, computed from the reached state.
+	bool slot_occupied = 11;
+}
+
+// BookingStatus mirrors the domain's canonical UPPER_SNAKE vocabulary
+// (ADR-007 §2.3, status.go:23-30). The same eight states, with
+// UNSPECIFIED as the zero value. buf STANDARD demands ENUM_VALUE_PREFIX.
+enum BookingStatus {
+	BOOKING_STATUS_UNSPECIFIED = 0;
+	BOOKING_STATUS_PENDING = 1;
+	BOOKING_STATUS_HELD = 2;
+	BOOKING_STATUS_CONFIRMED = 3;
+	BOOKING_STATUS_EXPIRED = 4;
+	BOOKING_STATUS_CANCELLED = 5;
+	BOOKING_STATUS_RELEASED = 6;
+	BOOKING_STATUS_COMPLETED = 7;
+	BOOKING_STATUS_NO_SHOW = 8;
+}
+
+// TransitionResponse is the answer the saga gives the gRPC create RPC:
+// the edge the caller asked for actually happened, with derived facts.
+message TransitionResponse {
+	// The booking whose state changed.
+	BookingView booking = 1;
+
+	// The edge the caller asked for actually happened.
+	bool transitioned = 2;
+
+	// Derived from the reached state, never a flag.
+	bool slot_released = 3;
+
+	// The deposit came back — a FACT, never an amount.
+	bool refunded = 4;
+}
+
+// --- Service definition ---
+
+// BookingJourneyService carries the six journey RPCs (ADR-039 D6).
+// The gRPC path enters through the saga (CheckIdempotency → ValidateSlot →
+// ReserveSlot, D6d), NOT through Service.Create (which is Phase-0
+// endpoint-shaped and does no slot check). ApplyPaymentSignal is
+// credential-authenticated and deliberately OUT of the JWT-enforced set
+// (D10/D9a(b)).
+service BookingJourneyService {
+	// Create a new booking. The saga checks idempotency, validates the
+	// slot window, and reserves the slot atomically. Returns 201 on a
+	// fresh create, 200 on a same-key replay, 409 with
+	// SLOT_UNAVAILABLE on a lost election (D6d).
+	rpc CreateBooking(CreateBookingRequest) returns (CreateBookingResponse);
+
+	// Read a booking by its ID. No caller-identity field is carried; the
+	// tenant scope is resolved server-side from the JWT claim (D25/D18b).
+	rpc GetBooking(GetBookingRequest) returns (GetBookingResponse);
+
+	// Provider confirms a PENDING booking → HELD.
+	rpc ConfirmBooking(ConfirmBookingRequest) returns (ConfirmBookingResponse);
+
+	// Provider rejects a PENDING booking.
+	rpc RejectBooking(RejectBookingRequest) returns (RejectBookingResponse);
+
+	// Consumer cancels a PENDING or HELD booking.
+	rpc CancelBooking(CancelBookingRequest) returns (CancelBookingResponse);
+
+	// Apply a payment signal (signature + raw body). Credential-authenticated
+	// only; OUT of the JWT-claims interceptor's enforced set (D10/D10b/D9a(b)).
+	rpc ApplyPaymentSignal(ApplyPaymentSignalRequest) returns (ApplyPaymentSignalResponse);
+}
