@@ -3,7 +3,7 @@
 
 - **Type:** feature
 - **Tags:** frontend, backend
-- **Status:** draft
+- **Status:** open
 - **Depends on:** TKT-050 (provider supply + availability — `done`; supply shapes landed) and TKT-049 (tenant journey — `done`). TKT-051c (provisional entry) closed `done` 2026-10-15. TKT-125 (CRK) gates 051d only.
 - **Responsible agent:** backend-lead
 - **Created:** 2026-09-07
