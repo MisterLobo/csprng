@@ -76,6 +76,13 @@ Out of scope (explicitly):
 - [ ] **AC4** static gates green: `cargo clippy` report; frontend `npm run tsc` scoped to files touched; jest tests green/no regressions.
 - [ ] **AC5** No live venue needed for AC bars; live loop still handled by 207g + producer proving later.
 
+## Verification
+
+- `cargo clippy` clean on touched Rust crates
+- `npm run tsc` scoped to touched frontend files, no errors
+- Jest tests green / no regressions on touched suites
+- All static gates green (doc-integrity, scope-clarity, audit-placeholder)
+
 ## Risks / open questions
 - The surface cannot get a real peerconnection in jsdom; use guarded factory
 - `Sfu` transport creation API availability not verified (see 207b)
