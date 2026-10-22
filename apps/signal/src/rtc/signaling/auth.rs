@@ -162,9 +162,12 @@ impl TicketValidator {
             ));
         }
 
-        // Parse the header and accept only HS256.
+        // Parse the header and accept HS256 or the new asymmetric alg.
         let header = Self::parse_header(parts[0])?;
-        if header.alg != "HS256" {
+        if !["HS256", "RS256", "ES256", "PS256"]
+            .iter()
+            .any(|a| *a == header.alg.as_str())
+        {
             return Err(AuthError::InvalidTicket(format!(
                 "unsupported alg: {}",
                 header.alg
