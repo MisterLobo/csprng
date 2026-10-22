@@ -46,6 +46,20 @@ The HS256 symmetric residual is closed by construction: no holder of a symmetric
 
 **Precedent.** `apps/core/internal/openbao/audit_signing.go`: `platform-audit-signing` on the platform mount (L3, pre-tenant cross-tenant events, `audit_signing.go:13`) and `<slug>/keys/audit-signing` on the tenant mount (L2, per-tenant trail, `audit_signing.go:119`). The per-tenant policy (`key-hierarchy-lifecycle.md:349`) grants `transit/verify/<slug>` but **not** `transit/sign/<slug>` — the tenant is the verifier, Core is the operator; key scoping ≠ operator. The JWT key follows the platform-mount shape, not the tenant shape.
 
+**Options for {service} and {keytype}.** The Transit mount name (`{service}`) and the asymmetric key type (`{keytype}`) are candidates pending pinning by the user; the build child (TKT-289a) MUST NOT hardcode either until pinned. Candidate values:
+
+- `{service}` (Transit mount name):
+  - `transit` — existing platform mount, sidecar-enabled, no new mount needed (recommended)
+  - `core-jwt` — dedicated mount, isolates JWT signing from other Transit keys
+  - `platform` — platform-wide, matches 'platform transit/' wording in ADR
+- `{keytype}` (asymmetric algorithm):
+  - `ed25519` — fast, modern, small keys, non-exportable (recommended)
+  - `ecdsa-p256` — NIST standard, wide JWT library support
+  - `rsa-2048` — maximum JWT library compatibility (RS256), but larger and slower
+  - `rsa-4096` — stronger RSA, but slow and large
+
+Recommended defaults: `{service}=transit` on the existing mount, `{keytype}=ed25519`. Rationale: reuses the already-provisioned sidecar-enabled platform mount (no new mount, no new policy surface) and ed25519 gives fast signing with small, non-exportable keys; the kid grammar `platform/{service}/{keytype}/v{n}` resolves to `platform/transit/ed25519/v{n}`. The user has not yet pinned final values; the build child must not hardcode until pinned.
+
 ## Alternatives rejected
 
 - **Per-tenant symmetric.** Does not fix minting; P would hold all tenants' keys. Rejected.
@@ -115,4 +129,5 @@ Trust assumptions:
 | 2026-10-21 | Platform-wide JWT key despite ADR-024 rejecting platform-wide key for per-tenant audit trails | Different artifact classes: identity tokens need single trust root; audit trails need per-tenant verifiability (GDPR Art. 30) | Citing ADR-024 against JWT key — rejected as category error |
 | 2026-10-22 | Public-key caching on boot and on rotation (no HTTP route for pubkey fetch) | User ruled Core does not expose an HTTP route for pubkey fetch; Core caches the pubkey on boot and on rotation. Reasoning: no HTTP surface needed; caching on boot + rotation is simpler and avoids an exposed endpoint. Alternatives rejected: JWKS HTTP endpoint (rejected: user directive, no HTTP route) |
 | 2026-10-22 | Public-key caching to Valkey on boot and on rotation; verifiers read from Valkey | User ruled that Core caches the pubkey to Valkey on boot and on rotation; verifiers read from Valkey. Reasoning: Valkey is already a shared store verifiers use; caching there removes the need for an HTTP route or push-based provisioning. Alternatives rejected: JWKS HTTP endpoint (rejected: no HTTP route needed); in-memory Core cache (rejected: verifiers are separate processes and cannot read Core's memory) |
-| 2026-10-22 | All Core-minted JWTs covered by ADR-037 / TKT-289a (user directive 2026-10-22) | Scope clarification: coverage extends to every JWT Core mints, including identity/session tokens and any future credential types; no carve-out for any Core-minted token; no HS256 residual remains for any Core-minted token. Alternatives rejected: limiting coverage to the two named credentials (Core credential + bootstrap) — rejected: leaves HS256 residual for identity/session/future tokens |
+|| 2026-10-22 | All Core-minted JWTs covered by ADR-037 / TKT-289a (user directive 2026-10-22) | Scope clarification: coverage extends to every JWT Core mints, including identity/session tokens and any future credential types; no carve-out for any Core-minted token; no HS256 residual remains for any Core-minted token. Alternatives rejected: limiting coverage to the two named credentials (Core credential + bootstrap) — rejected: leaves HS256 residual for identity/session/future tokens |
+| 2026-10-22 | Options for {service} and {keytype}: recommended defaults ed25519 on the existing `transit` mount (candidates: service = transit/core-jwt/platform; keytype = ed25519/ecdsa-p256/rsa-2048/rsa-4096) | User asked to record candidate values with recommended defaults and rationale; user has not yet pinned final values and the build child (TKT-289a) must not hardcode until pinned. Rationale: reuse already-provisioned sidecar-enabled platform mount; ed25519 fast with small non-exportable keys. | Hardcoding service/keytype in build child before pinning — rejected: values unpinned |
