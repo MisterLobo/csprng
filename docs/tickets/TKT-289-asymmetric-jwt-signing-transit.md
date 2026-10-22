@@ -101,7 +101,7 @@ The responsible agent must record every material decision here WITH its reasonin
 - [ ] **AC5** — ADR-037 carries an **architect** review verdict = ACCEPT with a dated stamp (format: `- architect: ACCEPT, YYYY-MM-DD — <reasoning>`).
   - Bar: `grep -i 'architect' docs/adr/ADR-037-asymmetric-jwt-signing-transit.md | grep -c 'ACCEPT'` ≥ 1.
 - [ ] **AC6** — ADR-037 Status = `reviewed`.
-  - Bar: `grep -c 'Status: reviewed' docs/adr/ADR-037-asymmetric-jwt-signing-transit.md` = 1.
+  - Bar: `grep -c '\*\*Status:\*\* reviewed' docs/adr/ADR-037-asymmetric-jwt-signing-transit.md` = 1.
 - [ ] **AC7** — The three L3-storage doc rows corrected to name OpenBao Transit as the L3 KMS.
   - Bar: `sed -n '27p' docs/architecture/crypto-layers.md | grep -ci 'OpenBao'` ≥ 1 AND `sed -n '102p' docs/architecture/foundational-infrastructure.md | grep -ci 'OpenBao'` ≥ 1 AND `sed -n '216p' docs/architecture/architecture.md | grep -ci 'OpenBao'` ≥ 1.
 - [ ] **AC8** — Corpus gates green.
