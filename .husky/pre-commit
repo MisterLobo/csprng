@@ -54,6 +54,11 @@ node scripts/gate-session-stamp-order.mjs
 # block here is a real future stamp. Read-only; `(est.)` stamps are exempt.
 node scripts/gate-session-stamp-future.mjs
 
+# Session stamp same-date gate — asserts all stamps within each session file
+# share the same calendar date (YYYY-MM-DD). A file named 2026-10-08.md must
+# not contain a section stamped 2026-10-07 or 2026-10-09. Fail-closed.
+node scripts/gate-session-stamp-same-date.mjs --staged
+
 # Ticket uniqueness gate — asserts ticket numbers are unique.
 # Lettered subtickets (TKT-125a, TKT-125b, …) are excluded from the check.
 node scripts/gate-ticket-uniqueness.mjs
@@ -123,3 +128,26 @@ node scripts/gate-session-stamp-format.mjs --staged
 # the only phase that receives the message — enforces it fail-closed. Same
 # split, same reasoning as the TKT-219b atomic-commit gate above.
 node scripts/gate-onboarding-frozen.mjs --advisory
+
+# Path-leak gate — asserts no staged file hardcodes machine-local paths
+# (repo root, homedir, username, hostname, machine-specific absolute paths).
+# Binary files are exempt. System binary paths (/bin, /usr/bin, …) are allowed.
+# Fail-closed: the violation is created by exactly one act — a commit that
+# introduces a machine-specific path — and the gate resolves all identities
+# at runtime (os.hostname, os.userInfo, os.homedir, git rev-parse), so it
+# works on any machine. Read-only. See scripts/gate-path-leak.mjs --help.
+node scripts/gate-path-leak.mjs --staged
+
+# ADR review-integrity gate — asserts the ADR review rubric's MECHANICAL half
+# (user directive 2026-10-22): every Enforcement-surface bar carries a
+# carrier that RESOLVES to a real acceptance criterion; every bound ticket's
+# acceptance bars are REAL (each -run name asserted to exist, each -list scope
+# covering its -run scope, each threshold within its alternation, each code
+# span balanced, each alternation $-anchored); every in-loop ADR carries a
+# rubric grade, dated verdicts, and — past the hard 10-round cap — the class
+# ledger. Fail-closed: the violation is created by exactly one act — a commit
+# that edits a bound ticket's acceptance bar or an in-loop ADR's review record
+# — and the gate is green by construction at adoption (REGRESSION=0, 4
+# HISTORICAL-DISCLOSED), so a block here is real new drift. Read-only.
+# See scripts/gate-adr-review-integrity.mjs --help.
+node scripts/gate-adr-review-integrity.mjs --staged

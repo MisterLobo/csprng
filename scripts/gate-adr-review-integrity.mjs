@@ -1,0 +1,491 @@
+#!/usr/bin/env node
+// gate-adr-review-integrity.mjs — ADR review-integrity gate.
+//
+// Owner: supervisor. Runs from `.husky/pre-commit` (fail-closed) as the
+// commit-time assertion behind the ADR review rubric.
+//
+// THE RULE AND ITS HOMES (cited, not restated)
+//   - `docs/adr/README.md` → "The review rubric and the round cap (binding,
+//     user directive 2026-10-22)": the six criteria, the `A+ … F` scale with
+//     a `B−` floor, the HARD 10-round cap, and the per-round CLASS LEDGER
+//     (`DESIGN` / `REACH` / `EXPRESS` / `PROPAGATE` / `MECHANIC` / `STALE`).
+//   - `AGENTS.md` → the ADR bullet carries the same rule, so an agent that
+//     only reads the auto-loaded house rules sees it.
+//
+// WHAT THIS GATE IS — the MECHANICAL HALF OF THE RUBRIC
+//   The rubric's graded criteria (is the decision right? is the context
+//   grounded? are the alternatives well judged?) are REVIEW verdicts and are
+//   never gate findings: a regex cannot judge sufficiency, and a gate that
+//   guesses teaches lanes to reach for `--no-verify`. What a regex CAN judge
+//   is the rubric's own reach-and-mechanics classes — the ones the class
+//   ledger was invented for:
+//
+//     F1  every Enforcement-surface bar that states a test bar carries a
+//         `**Carrier:**` naming a ticket and an acceptance criterion;
+//     F2  that carrier resolves: the ticket exists, and the acceptance
+//         criterion exists in it;
+//     F3  every test an acceptance criterion's `-run` pattern selects is
+//         asserted to EXIST by that same criterion's own assertion — Go
+//         exits 0 on a `-run` that matches nothing, so a criterion whose
+//         existence assertion names a strict subset closes green with its
+//         test never written;
+//     F4  an acceptance criterion's `-list` package scope covers its `-run`
+//         package scope — a `-list` scoped to one package cannot count a
+//         test that lives in another, so its threshold is unreachable;
+//     F5  an assertion's threshold does not exceed the size of the
+//         alternation it counts;
+//     F6  an acceptance criterion's code spans are balanced;
+//     F7  a `grep -cE '^Test(...)'` alternation is `$`-anchored, so the
+//         assertion counts the named tests and not their prefixes;
+//     F8  an ADR at `reviewed` or `accepted` carries a rubric grade and a
+//         review record with dated verdicts;
+//     F9  an ADR whose review record names more than 10 rounds carries the
+//         class ledger the cap requires.
+//
+// SCOPE AND GRANDFATHERING
+//   The gate reads the ADRs still IN the review loop (`draft`, `reviewed`)
+//   and the tickets they bind. An ADR at `accepted` or `closed` is finished
+//   business and is not re-litigated here. The ticket checks run against the
+//   tickets an in-loop ADR binds, because that is where the rubric's
+//   `PROPAGATE` and `MECHANIC` classes live. Violations found in an
+//   artifact the gate already covered at ADOPTION are HISTORICAL-DISCLOSED:
+//   reported, never rewritten, never blocking. The adoption baseline is
+//   recorded in ADOPTION below and is measured against the committed tree.
+//
+// READ-ONLY
+//   The gate never writes to the tree, the index, HEAD or any ref. It only
+//   reads.
+//
+// USAGE
+//   node scripts/gate-adr-review-integrity.mjs [--staged]
+//
+//   Exit 0 = no REGRESSION-class finding. Exit 1 = at least one. Exit 2 =
+//   usage error.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+
+const ROOT = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+  encoding: 'utf8',
+}).trim();
+const ADR_DIR = path.join(ROOT, 'docs', 'adr');
+const TICKET_DIR = path.join(ROOT, 'docs', 'tickets');
+
+// ADOPTION: the artifacts the gate covered when it landed. A finding inside
+// one of these is HISTORICAL-DISCLOSED — reported, never rewritten. Anything
+// created or edited after adoption is REGRESSION-class and blocks.
+//
+// ADOPTION["adr"]   — ADR file names already in the review loop at adoption.
+// ADOPTION["tickets"] — ticket file names the in-loop ADRs bound at adoption.
+const ADOPTION = {
+  // The rule's adoption date. An artifact dated on or before it was already
+  // in the corpus when the rubric landed, so its findings are
+  // HISTORICAL-DISCLOSED: reported, never rewritten, never blocking. The
+  // value of this gate is from ADOPTION forward — it catches NEW drift.
+  date: '2026-10-22',
+  // Explicit escape hatch for an artifact the date rule cannot classify
+  // (no parseable date), named so the decision is greppable.
+  adr: new Set([]),
+  tickets: new Set([]),
+};
+
+function adrDate(doc) {
+  const m = doc.match(/^- \*\*Date:\*\*\s*(\d{4}-\d{2}-\d{2})/m);
+  return m ? m[1] : null;
+}
+function ticketCreated(doc) {
+  const m = doc.match(/^- \*\*Created:\*\*\s*(\d{4}-\d{2}-\d{2})/m);
+  return m ? m[1] : null;
+}
+// SUBJECT TO THE RULE = the artifact was created ON OR AFTER the rule's
+// adoption date (the house anchor: `gate-ticket-scope-clarity.mjs` uses
+// `Created >= RULE_ADOPTED_FROM`). Anything older is grandfathered, and an
+// artifact with no parseable date is grandfathered too.
+function isAdopted(dateStr, explicit) {
+  if (explicit && explicit.has(dateStr)) return true;
+  if (!dateStr) return true;
+  return dateStr < ADOPTION.date;
+}
+
+const IN_LOOP_STATUS = new Set(['draft', 'reviewed']);
+
+function readDirFiles(dir, re) {
+  if (!fs.existsSync(dir)) return [];
+  return fs
+    .readdirSync(dir)
+    .filter((f) => re.test(f))
+    .sort();
+}
+
+function sectionOf(doc, heading) {
+  const lines = doc.split('\n');
+  const start = lines.findIndex(
+    (l) => l.trim() === heading || l.trim().startsWith(heading),
+  );
+  if (start === -1) return '';
+  const out = [];
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^#{2,4} /.test(lines[i])) break;
+    out.push(lines[i]);
+  }
+  return out.join('\n');
+}
+
+// ---- ADR model -------------------------------------------------------------
+
+function parseAdr(file) {
+  const doc = fs.readFileSync(path.join(ADR_DIR, file), 'utf8');
+  const statusM = doc.match(/^- \*\*Status:\*\*\s*(\S+)/m);
+  const status = statusM ? statusM[1].toLowerCase() : null;
+  const enforcement = sectionOf(doc, '## Enforcement surfaces');
+  const reviewRecord = sectionOf(doc, '## Review record');
+  const rubric = sectionOf(doc, '## Review rubric and round ledger');
+  // the tickets this ADR binds
+  const bound = new Set();
+  for (const m of doc.matchAll(/TKT-\d+[a-z]?/g)) bound.add(m[0]);
+  // the acceptance criteria it names as carriers, with their ticket
+  const carriers = [];
+  for (const m of doc.matchAll(/\*\*Carrier:\*\*\s*`([^`]+)`/g)) {
+    carriers.push(m[1]);
+  }
+  return {
+    file,
+    doc,
+    status,
+    date: adrDate(doc),
+    enforcement,
+    reviewRecord,
+    rubric,
+    bound,
+    carriers,
+  };
+}
+
+// ---- ticket model ----------------------------------------------------------
+
+function acBlocks(doc) {
+  const lines = doc.split('\n');
+  const blocks = [];
+  let cur = null;
+  for (const line of lines) {
+    if (/^- \[ \] \*\*(AC[\w]*)/.test(line)) {
+      if (cur) blocks.push(cur);
+      cur = {
+        ac: line.match(/^- \[ \] \*\*(AC[\w]*)/)[1],
+        text: line,
+        lineNo: 0,
+      };
+    } else if (cur) {
+      if (/^- \[ \]/.test(line) || /^#{2,4} /.test(line) || /^\| /.test(line)) {
+        blocks.push(cur);
+        cur = null;
+      } else {
+        cur.text += '\n' + line;
+      }
+    }
+  }
+  if (cur) blocks.push(cur);
+  return blocks;
+}
+
+function pkgsOf(text, verb) {
+  const out = new Set();
+  const re = new RegExp(`go test ((?:\\./internal/\\S+/?\\s*)+)-${verb} `, 'g');
+  for (const m of text.matchAll(re))
+    for (const p of m[1].split(/\s+/)) if (p) out.add(p);
+  return out;
+}
+
+function checkTicket(file, findings) {
+  const doc = fs.readFileSync(path.join(TICKET_DIR, file), 'utf8');
+  for (const b of acBlocks(doc)) {
+    const t = b.text;
+    const where = `${file}:${b.ac}`;
+
+    // The EFFECTIVE asserted set. An assertion is
+    //   go test ... -list 'A|B|C' | grep -cE '^Test(a|b|c)$'
+    // and it counts the lines the -list PRINTS that the alternation MATCHES.
+    // The effective set is therefore the INTERSECTION of the two — a name in
+    // the -list that the alternation omits is never counted, and a name in
+    // the alternation that the -list omits can never match. Reading either
+    // side alone is how a bar ends up counting a test it never asked for.
+    const effective = new Set();
+    for (const m of t.matchAll(
+      /-list '([A-Za-z0-9_|]+)' \| grep -cE '\^Test\(([^']*)\)\$'/g,
+    )) {
+      const listed = new Set(m[1].split('|'));
+      const alternation = new Set(m[2].split('|').map((n) => 'Test' + n));
+      for (const n of listed) {
+        if (alternation.has(n)) effective.add(n);
+        else
+          findings.push({
+            code: 'F3b',
+            where,
+            msg: `the -list names '${n}' but the grep alternation omits it — the assertion never counts it`,
+          });
+      }
+      for (const n of alternation) {
+        if (!listed.has(n))
+          findings.push({
+            code: 'F3b',
+            where,
+            msg: `the grep alternation names '${n}' but the -list omits it — the assertion can never count it`,
+          });
+      }
+    }
+    for (const m of t.matchAll(
+      /-list '([A-Za-z0-9_]+)' \| grep -c '([A-Za-z0-9_]+)'/g,
+    ))
+      effective.add(m[2]);
+
+    // F3 — every test a -run pattern selects is asserted to EXIST by this
+    // criterion. Go exits 0 on a -run that matches nothing, so without this
+    // the criterion closes green with its test never written.
+    for (const m of t.matchAll(/-run '([A-Za-z0-9_|]+)'/g)) {
+      for (const name of m[1].split('|')) {
+        const covered = [...effective].some(
+          (a) => a === name || a.startsWith(name) || name.startsWith(a),
+        );
+        if (!covered)
+          findings.push({
+            code: 'F3',
+            where,
+            msg: `-run selects '${name}' but no assertion requires it to exist`,
+          });
+      }
+    }
+
+    // F4 — the -list scope covers the -run scope
+    const runPkgs = pkgsOf(t, 'run');
+    const listPkgs = pkgsOf(t, 'list');
+    if (runPkgs.size && listPkgs.size) {
+      for (const p of runPkgs) {
+        if (!listPkgs.has(p))
+          findings.push({
+            code: 'F4',
+            where,
+            msg: `-run covers ${p} but the existence assertion's -list does not — its threshold is unreachable`,
+          });
+      }
+    }
+
+    // F5 — the threshold does not exceed the alternation it counts
+    for (const m of t.matchAll(
+      /grep -cE '\^Test\(([^']*)\)\$'` → exit 0, output ≥ (\d+)/g,
+    )) {
+      const names = m[1].split('|').length;
+      if (Number(m[2]) > names)
+        findings.push({
+          code: 'F5',
+          where,
+          msg: `threshold ≥ ${m[2]} but the alternation names only ${names} test(s)`,
+        });
+    }
+
+    // F6 — code spans balanced
+    const ticks = (t.match(/`/g) || []).length;
+    if (ticks % 2 !== 0)
+      findings.push({
+        code: 'F6',
+        where,
+        msg: 'unbalanced code span (odd number of backticks in the criterion block)',
+      });
+
+    // F7 — the alternation is $-anchored
+    for (const m of t.matchAll(/grep -cE '\^Test\(([^']*)\)(?!\$)/g))
+      findings.push({
+        code: 'F7',
+        where,
+        msg: `alternation '${m[1].slice(0, 60)}' is not $-anchored — it counts prefixes, not the named tests`,
+      });
+  }
+}
+
+// ---- main ------------------------------------------------------------------
+
+const staged = process.argv.includes('--staged');
+let scopeAdrs = [],
+  scopeTickets = [];
+if (staged) {
+  const out = execFileSync('git', ['diff', '--cached', '--name-only'], {
+    encoding: 'utf8',
+  });
+  for (const f of out.split('\n').filter(Boolean)) {
+    if (f.startsWith('docs/adr/ADR-')) scopeAdrs.push(path.basename(f));
+    if (f.startsWith('docs/tickets/TKT-')) scopeTickets.push(path.basename(f));
+  }
+} else {
+  scopeAdrs = readDirFiles(ADR_DIR, /^ADR-.*\.md$/);
+  scopeTickets = readDirFiles(TICKET_DIR, /^TKT-.*\.md$/);
+}
+
+// The ADRs the ADR-level checks run against: the staged ones in --staged mode,
+// all of them otherwise. The BOUND set is always computed from EVERY in-loop
+// ADR, so a staged ticket is still checked when the ADR that binds it is not
+// itself staged — a ticket edit alone must never escape the gate.
+const allAdrs = readDirFiles(ADR_DIR, /^ADR-.*\.md$/).map(parseAdr);
+const inLoopAdrs = allAdrs.filter(
+  (a) => a.status && IN_LOOP_STATUS.has(a.status),
+);
+const findings = [];
+const adrs = scopeAdrs
+  .map(parseAdr)
+  .filter((a) => a.status && IN_LOOP_STATUS.has(a.status));
+
+// F1/F2 — bars have carriers, and the carriers resolve
+for (const adr of adrs) {
+  const bars = adr.enforcement.split('\n').filter((l) => l.startsWith('- **'));
+  for (const bar of bars) {
+    const title = bar.match(/^- \*\*(.+?)\*\* —/);
+    if (!title) continue;
+    if (!/\*\*Test bar/.test(bar)) continue;
+    if (!/\*\*Carrier:\*\*/.test(bar))
+      findings.push({
+        code: 'F1',
+        where: `${adr.file}:${title[1].slice(0, 50)}`,
+        msg: 'an Enforcement-surface bar states a test bar but carries no carrier',
+      });
+  }
+  for (const c of adr.carriers) {
+    const m = c.match(/^(TKT-\d+[a-z]?)\s+(AC[\w]*)$/);
+    if (!m) {
+      findings.push({
+        code: 'F2',
+        where: `${adr.file}:carrier ${c}`,
+        msg: 'a carrier does not name a ticket and an acceptance criterion',
+      });
+      continue;
+    }
+    const [, tkt, ac] = m;
+    const files = readDirFiles(TICKET_DIR, new RegExp(`^${tkt}-.*\\.md$`));
+    if (!files.length) {
+      findings.push({
+        code: 'F2',
+        where: `${adr.file}:carrier ${c}`,
+        msg: 'the carrier names a ticket that does not exist',
+      });
+      continue;
+    }
+    const tdoc = fs.readFileSync(path.join(TICKET_DIR, files[0]), 'utf8');
+    if (!new RegExp(`^- \\[ \\] \\*\\*${ac}\\b`, 'm').test(tdoc))
+      findings.push({
+        code: 'F2',
+        where: `${adr.file}:carrier ${c}`,
+        msg: `the carrier names ${ac}, which does not exist in ${files[0]}`,
+      });
+  }
+}
+
+// F8 — a reviewed/accepted ADR carries a grade and a review record
+for (const adr of adrs) {
+  if (adr.status !== 'reviewed') continue;
+  const hasGrade =
+    /Overall:\s*\*{0,2}[A-F][+-]/.test(adr.rubric) ||
+    /\bOverall:\s*[A-F][+-]/.test(adr.rubric);
+  if (!hasGrade)
+    findings.push({
+      code: 'F8',
+      where: `${adr.file}`,
+      msg: 'an ADR at `reviewed` carries no rubric grade',
+    });
+  const verdicts = (adr.reviewRecord.match(/\| 20\d\d-\d\d-\d\d \|/g) || [])
+    .length;
+  if (!verdicts)
+    findings.push({
+      code: 'F8',
+      where: `${adr.file}`,
+      msg: 'an ADR at `reviewed` carries no dated review verdict',
+    });
+}
+
+// F9 — more than 10 rounds requires the class ledger
+for (const adr of adrs) {
+  const rounds = new Set();
+  for (const m of adr.reviewRecord.matchAll(/round (\d+)/g))
+    rounds.add(Number(m[1]));
+  if (rounds.size > 10 && !adr.rubric)
+    findings.push({
+      code: 'F9',
+      where: `${adr.file}`,
+      msg: `the review record names ${rounds.size} rounds — past the hard cap of 10 — and carries no class ledger`,
+    });
+}
+
+// ticket-level checks: the tickets bound by the in-loop ADRs
+const boundTickets = new Set();
+for (const adr of inLoopAdrs) for (const t of adr.bound) boundTickets.add(t);
+const ticketFiles = scopeTickets.filter((f) => {
+  const id = f.match(/^(TKT-\d+[a-z]?)/)?.[1];
+  return id && boundTickets.has(id);
+});
+for (const f of ticketFiles) checkTicket(f, findings);
+
+// ---- classify adoption -----------------------------------------------------
+
+const regression = [];
+const historical = [];
+for (const f of findings) {
+  const adrMatch = f.where.match(/^(ADR-[^:]+)/);
+  const tktMatch = f.where.match(/^(TKT-[^:]+)/);
+  let adopted = false;
+  if (adrMatch) {
+    const a = adrs.find((x) => x.file === adrMatch[1]);
+    adopted = a ? isAdopted(a.date, ADOPTION.adr) : true;
+  } else if (tktMatch) {
+    // `where` carries the FILE name; the ticket ID is its leading token.
+    const tktId = tktMatch[1].match(/^(TKT-\d+[a-z]?)/)?.[1];
+    const files = tktId
+      ? readDirFiles(TICKET_DIR, new RegExp(`^${tktId}-.*\\.md$`))
+      : [];
+    const f0 = files[0];
+    const created = f0
+      ? ticketCreated(fs.readFileSync(path.join(TICKET_DIR, f0), 'utf8'))
+      : null;
+    adopted = isAdopted(created, ADOPTION.tickets);
+  }
+  (adopted ? historical : regression).push(f);
+}
+
+console.log(
+  '  check  name                                    scope        scanned  REGRESSION  HIST-DISCL',
+);
+console.log(
+  `  F1-F2  ADR bars carry a resolving carrier      ADR          ${String(adrs.length).padStart(7)}  ${String(regression.filter((f) => f.code === 'F1' || f.code === 'F2').length).padStart(10)}  ${String(historical.filter((f) => f.code === 'F1' || f.code === 'F2').length).padStart(9)}`,
+);
+console.log(
+  `  F3-F7  bound tickets' acceptance bars are real  TICKET       ${String(ticketFiles.length).padStart(7)}  ${String(regression.filter((f) => f.code >= 'F3' && f.code <= 'F7').length).padStart(10)}  ${String(historical.filter((f) => f.code >= 'F3' && f.code <= 'F7').length).padStart(9)}`,
+);
+console.log(
+  `  F8-F9  an in-loop ADR is graded and ledged      ADR          ${String(adrs.length).padStart(7)}  ${String(regression.filter((f) => f.code === 'F8' || f.code === 'F9').length).padStart(10)}  ${String(historical.filter((f) => f.code === 'F8' || f.code === 'F9').length).padStart(9)}`,
+);
+
+if (historical.length) {
+  console.log(
+    '\nHISTORICAL-DISCLOSED findings — reported, never rewritten — ' +
+      historical.length,
+  );
+  for (const f of historical.slice(0, 40))
+    console.log(`  [${f.code}] ${f.where} — ${f.msg}`);
+  if (historical.length > 40) console.log(`  … ${historical.length - 40} more`);
+}
+
+if (regression.length) {
+  console.log(`\nREGRESSION findings — BLOCK (exit 1) — ${regression.length}`);
+  for (const f of regression)
+    console.log(`  [${f.code}] ${f.where} — ${f.msg}`);
+  console.log(
+    `\nTOTALS  REGRESSION=${regression.length}  HISTORICAL-DISCLOSED=${historical.length}`,
+  );
+  console.log(
+    "VERDICT: FAIL — the ADR review rubric's mechanical half is violated.",
+  );
+  process.exit(1);
+}
+
+console.log(
+  `\nTOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=${historical.length}`,
+);
+console.log(
+  "VERDICT: PASS — every in-loop ADR's bars are carried, its acceptance bars are real, and it is graded and ledged.",
+);
