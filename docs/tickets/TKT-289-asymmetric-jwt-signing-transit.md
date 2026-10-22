@@ -11,7 +11,7 @@
 - **Created:** 2026-10-21
 - **Linked sessions:** `docs/sessions/2026-10-21.md`
 - **Depends:** [ADR-017 §5](../adr/ADR-017-auth-constructions.md#L57) (HSM-custody OPEN item); [ADR-024](../adr/ADR-024-audit-trail-architecture.md) (per-tenant audit-signing precedent)
-- **Build:** child ticket — wire Transit signing into `MintClaims` (not cut yet)
+- **Build:** child ticket — TKT-289a (wire Transit signing into `MintClaims`)
 
 ## Goal
 
