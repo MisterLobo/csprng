@@ -12,6 +12,42 @@ Status lifecycle: `draft` (being written) → `reviewed` (passed internal review
 4. **On ACCEPT, promote the ADR to `reviewed`** and record the reviewer verdicts with their date in the ADR.
 5. **Then prompt the user for final review and acceptance.** `accepted` is the user's decision alone — no agent may set it, and `reviewed` is never sufficient to start implementation tickets.
 
+## The review rubric and the round cap (binding, user directive 2026-10-22)
+
+The review loop above says "until the reviewers return ACCEPT". That is a STOPPING RULE, not a PASS BAR: it says when to stop but never what a reviewer is measuring, and it has no ceiling. A ticket's promotion review already has both (`AGENTS.md`'s rubric: an `A+ · A · A− · B+ · B · B− · C+ · C · C− · D+ · D · D− · F` scale with a `B−` floor, and a 10-pass cap under TKT-258). **An ADR's review now has both too.**
+
+### The rubric
+
+Every reviewer grades the ADR on six criteria and returns a verdict with the grade and the per-criterion findings:
+
+- **A — Context.** Is the problem grounded in the tree, and is the reason behind each tree state **CITED from the record** (a ticket, an ADR, a migration) rather than re-derived? An ADR that re-derives a reason a live ticket already records has not read the record, and it will silently contradict that ticket.
+- **B — Goal.** Is the decision stated so an implementer knows when it is done?
+- **C — Substance.** Is each rule **correct**, **reachable** (a carrier exists in a ticket) and **expressible** (a seam can carry it)? A rule with no carrier is never written; a rule with no seam is never implementable.
+- **D — Alternatives.** Is each rejected alternative recorded with the reason it was rejected?
+- **E — Deferred.** Is each open item recorded as OPEN with a named owner?
+- **F — Exposure.** Is each rule's failure mode fail-closed?
+
+**The scale** is the ticket rubric's, and **`B−` is the lowest acceptable grade**: at or above it, the ADR may be promoted to `reviewed`; below it, it is rejected and the reasons are recorded. A bare letter with no per-criterion findings is **not** a grade.
+
+### THE ROUND CAP IS 10, AND IT IS HARD
+
+An ADR that has not reached ACCEPT within **10 review rounds** does **not** get another round and is **not** promoted. The author stops, records the class ledger below, and escalates to the user with the ledger and the open blocking items. The user decides whether to accept it, cut it down, or re-scope it. **The cap is not waivable by the author, and no agent may promote an ADR that has hit it.**
+
+### The class ledger — the loop must know why it is long
+
+Every review round records its findings under a class, so a long loop is **diagnosed** rather than endured:
+
+| Class | What it means | The right response |
+| ----- | ------------- | ------------------ |
+| `DESIGN` | the decision itself is wrong, unspecified or unreachable | another round is legitimate |
+| `REACH` | a rule exists with no carrier in any ticket | mechanise the carrier audit — do not spend a round |
+| `EXPRESS` | a rule a seam cannot carry | another round is legitimate |
+| `PROPAGATE` | the ADR is right; a bound ticket is wrong or missing | fix the propagation, and **check it mechanically** |
+| `MECHANIC` | a bar that cannot fail, a broken code span, a wrong package scope | a script, not a review round |
+| `STALE` | a restatement that drifted from the rule it copies | a script, not a review round |
+
+**A round dominated by `PROPAGATE`/`MECHANIC`/`STALE` is a signal that the propagation is MANUAL.** Fixing it by hand and resubmitting is what turns a 3-round review into a 12-round review: each hand-derived edit creates the next round's findings. **Build the check that would have caught it (a script or a gate), run it, and only then resubmit.** A finding in those classes that **the previous round's own fix introduced** is a defect of the fix, not a new review item — the right instrument for it is the script, not another round.
+
 Architecture documents (`docs/architecture/`) are **not** ADRs: they are design/spec documents, may hold broad concepts and scope, and carry **no status** and no acceptance gate. An architecture doc authorizes nothing by existing; anything binding on implementation needs an ADR or a ticket.
 
 Tags use the shared area vocabulary (`backend`, `frontend`, `database`, `devops`, `security`, `crypto`, `research`, `process`, `docs`, `dx`, `vision`, `design`; max 3 per ADR, most-specific first) in a `- **Tags:**` header line; the index table mirrors them in a Tags column once ADRs exist.
