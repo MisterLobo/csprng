@@ -14,6 +14,7 @@ import {
   JourneyApiError,
   type BookingStatus,
 } from '@/lib/booking/api';
+import { readProvisionalSession } from '@/lib/provisional/api';
 
 /* ------------------------------------------------------------------ */
 /* Contract shapes (ADR-039 / TKT-051a gateway REST)                   */
@@ -80,6 +81,10 @@ function enforceWindow(
 
 function ProvisionalGuestHook({ decided }: { decided: boolean }) {
   if (!decided) return null;
+  const returnTo =
+    typeof window !== 'undefined'
+      ? encodeURIComponent(window.location.pathname + window.location.search)
+      : '';
   return (
     <section
       aria-label="Provisional guest"
@@ -90,12 +95,13 @@ function ProvisionalGuestHook({ decided }: { decided: boolean }) {
         Enter now, join later. You will receive instructions for full account
         setup after booking.
       </p>
-      <button
-        className="mt-3 px-4 py-2 bg-amber-600 text-white rounded hover:bg-amber-700 text-sm"
-        aria-label="Proceed as provisional guest"
+      <a
+        href={`/auth/register?context=provisional&return=${returnTo}`}
+        className="mt-3 inline-block px-4 py-2 bg-amber-600 text-white rounded hover:bg-amber-700 text-sm"
+        aria-label="Join"
       >
-        enter-now-join-later
-      </button>
+        Join
+      </a>
     </section>
   );
 }
@@ -114,12 +120,8 @@ function BookingPageInner() {
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [windowError, setWindowError] = useState<string | null>(null);
 
-  // Provisional-guest decided flag — nothing renders unless decided.
-  // Gated behind a decided flag per AC; default-false is the only exercised
-  // path. No setter is wired until a decided flag is introduced.
-  const [guestHookDecided] = useState(false);
-
-  // Hold state (PENDING timer / expiry)
+  // Provisional-guest decided flag — true when a provisional session is active.
+  const [guestHookDecided] = useState(() => readProvisionalSession() !== null);
   const [hold, setHold] = useState<BookingHold | null>(null);
   const [countdown, setCountdown] = useState<number | null>(null);
   const countdownRef = useRef<number | null>(null);
