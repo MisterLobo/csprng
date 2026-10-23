@@ -112,6 +112,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-051b](TKT-051b-c-pages.md)                      | Client journey — C1–C4 pages (signup + discovery + booking)                | feature  | frontend, backend                | in-progress | P3 |
 | [TKT-051c](TKT-051c-provisional-entry.md)            | Client journey — provisional entry (OTP + ephemeral store)                 | feature  | backend, security                | done        | P3 |
 | [TKT-051d](TKT-051d-pii-wiring.md)                   | Client journey — per-tenant PII wiring (gated on TKT-125)                  | feature  | backend, security                | draft       | P3 |
+| [TKT-051e](TKT-051e-provisional-guest-web.md)        | Client journey — provisional guest web activation (enter-now-join-later)     | feature  | frontend                         | draft       | P3 |
 | [TKT-052](TKT-052-rbac-rls-implementation.md)            | RBAC + RLS implementation                                                      | feature  | backend, security                | in-progress | — |
 | [TKT-053](TKT-053-hexagonal-rollout.md)                  | Hexagonal rollout (incremental, membership context)                            | feature  | architecture, backend, docs      | in-progress | — |
 | [TKT-054](TKT-054-graceful-shutdown-panic-recovery.md)   | Graceful shutdown + panic recovery                                             | feature  | backend, architecture, devops    | done        | — |
@@ -457,6 +458,7 @@ Index status-cell rule: the PM owns row create/delete and column schema; any lan
 | [TKT-288](TKT-288-fastembed-dev-embedding-backend.md) | fastembed as a dev-only embedding backend for the Python AI service | feature | backend, dx | done | P3 |
 | [TKT-289](TKT-289-asymmetric-jwt-signing-transit.md) | Asymmetric L3 JWT signing key in OpenBao Transit (Core mints, verifiers verify locally) + L3-storage doc reconciliation | design | security, crypto, architecture | done | P4 |
 | [TKT-289a](TKT-289a-openbao-transit-asymmetric-jwt-signing-build.md) | Wire OpenBao Transit asymmetric signing into MintClaims + public-key caching on boot and on rotation (no HTTP route) + verifier provisioning (build child of TKT-289) | feature | backend, crypto, security | done | P4 |
+| [TKT-289b](TKT-289b-core-verify-keys.md) | Core verifier KeyFunc RS256/SPKI + signal JWKS refresh for core-jwt (verifier sibling of 289a, same TKT-289 family) | bugfix | backend, crypto, security | draft | P0 |
 | [TKT-290](TKT-290-discovery-refresh-safe-search-availability.md) | Discovery: refresh-safe provider search + bookable availability on the provider card (parent) | bugfix | frontend, backend | done | P1 |
 | [TKT-290a](TKT-290a-web-discovery-refresh-safe-transport.md) | TKT-290 child — web: refresh-safe discovery transport (server-side bearer proxy) | bugfix | frontend | done | P1 |
 | [TKT-290b](TKT-290b-ranked-row-name-and-bookable-slots.md) | TKT-290 child — the ranked row carries the provider name and its bookable slots (proto + core + gateway) | feature | backend | done | P1 |
