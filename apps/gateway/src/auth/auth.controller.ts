@@ -23,6 +23,7 @@ import {
   type AuthErrorEnvelope,
 } from './dto';
 import { extractBearerToken } from '../tenant-journey/jwt-hook';
+import { Public } from './decorators';
 
 /**
  * Browser-facing auth REST surface (TKT-070 Phase 3, proxy only).
@@ -58,7 +59,7 @@ export class AuthController {
   /** Core JWT bytes → edge JSON (unpadded base64url framing, payloads verbatim). */
   private tokenBody(token: CoreToken): Record<string, unknown> {
     return {
-      token: token.token.toString('base64url'),
+      token: token.token.toString(),
       token_type: token.tokenType,
       expires_in: token.expiresIn,
       subject: token.subject,
@@ -67,6 +68,7 @@ export class AuthController {
     };
   }
 
+  @Public()
   @Post('login')
   @HttpCode(200)
   async login(
@@ -108,6 +110,7 @@ export class AuthController {
     return this.tokenBody(token);
   }
 
+  @Public()
   @Post('enroll')
   @HttpCode(200)
   async enroll(
@@ -153,11 +156,12 @@ export class AuthController {
       enrolled: true,
       sub: out.sub,
       tenant_id: out.tenantId,
-      bootstrap_credential: out.credential.toString('base64'),
+      bootstrap_credential: out.credential.toString('base64url'),
       expires_in: out.expiresIn,
     };
   }
 
+  @Public()
   @Post('validate')
   @HttpCode(200)
   async validate(
@@ -183,6 +187,7 @@ export class AuthController {
     return this.tokenBody(token);
   }
 
+  @Public()
   @Post('logout')
   @HttpCode(200)
   logout(
@@ -202,6 +207,7 @@ export class AuthController {
     return { cleared: true };
   }
 
+  @Public()
   @Post('refresh')
   @HttpCode(200)
   async refresh(
@@ -264,6 +270,7 @@ export class AuthController {
    * verbatim (never unwrapped/derived/logged), Core down surfaces as
    * generic 503 `upstream_unavailable`.
    */
+  @Public()
   @Post('wrapped-keys')
   @HttpCode(200)
   async wrappedKeys(
@@ -342,6 +349,7 @@ export class AuthController {
    * id is forwarded verbatim (never derived/logged), Core down
    * surfaces as generic 503 `upstream_unavailable`.
    */
+  @Public()
   @Post('identity')
   @HttpCode(200)
   async identity(
