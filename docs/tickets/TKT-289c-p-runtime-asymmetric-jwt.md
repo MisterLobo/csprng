@@ -27,9 +27,9 @@ The P runtime (`apps/ai`, `EmbeddingAuthInterceptor`) verifies the forwarded Cor
 
 ## Acceptance criteria
 
-- [ ] AC1: With `CSPRNG_MINT_TRANSIT=1` and Valkey holding `core:pubkey`, an RS256 token minted by Core passes P verification (exit 0).
-- [ ] AC2: With Transit unset, the existing HS256 path still passes (no regression).
-- [ ] AC3: `ruff`/`mypy`/tests green.
+- [x] AC1: With `CSPRNG_MINT_TRANSIT=1` and Valkey holding `core:pubkey`, an RS256 token minted by Core passes P verification (exit 0).
+- [x] AC2: With Transit unset, the existing HS256 path still passes (no regression).
+- [x] AC3: `ruff`/`mypy`/tests green.
 
 ## Decision log
 
