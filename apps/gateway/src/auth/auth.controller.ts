@@ -58,7 +58,7 @@ export class AuthController {
   /** Core JWT bytes → edge JSON (unpadded base64url framing, payloads verbatim). */
   private tokenBody(token: CoreToken): Record<string, unknown> {
     return {
-      token: token.token.toString(), //.toString('base64url'),
+      token: token.token.toString('base64url'),
       token_type: token.tokenType,
       expires_in: token.expiresIn,
       subject: token.subject,
