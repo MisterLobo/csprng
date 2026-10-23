@@ -247,6 +247,38 @@ async function bookingRequest<T>(
  * The opaque DHKE envelope (TKT-125m) rides this same request as optional
  * fields — there is deliberately no second route for the sealed record.
  */
+export interface SlotView {
+  provider_id: string;
+  start_utc: string;
+  end_utc: string;
+}
+
+export interface QuerySlotsResponse {
+  providerId: string;
+  slots: SlotView[];
+  nextCursor?: string;
+  windowAdjusted?: boolean;
+}
+
+export function querySlots(
+  providerId: string,
+  startDate: string,
+  endDate: string,
+  cursor?: string,
+): Promise<QuerySlotsResponse> {
+  const params = new URLSearchParams();
+  params.set('provider_id', providerId);
+  params.set('start_date', startDate);
+  params.set('end_date', endDate);
+  if (cursor) params.set('cursor', cursor);
+  return bookingRequest<QuerySlotsResponse>(
+    `/availability/slots?${params.toString()}`,
+    {
+      method: 'GET',
+    },
+  );
+}
+
 export function createBooking(
   body: CreateBookingRequest,
   opts: RequestOptions = {},
@@ -256,4 +288,31 @@ export function createBooking(
     method: 'POST',
     body,
   });
+}
+
+export function getBooking(bookingId: string): Promise<BookingView> {
+  return bookingRequest<BookingView>(
+    `/bookings/${encodeURIComponent(bookingId)}`,
+    {
+      method: 'GET',
+    },
+  );
+}
+
+export function confirmBooking(bookingId: string): Promise<BookingView> {
+  return bookingRequest<BookingView>(
+    `/bookings/${encodeURIComponent(bookingId)}/confirm`,
+    {
+      method: 'POST',
+    },
+  );
+}
+
+export function rejectBooking(bookingId: string): Promise<BookingView> {
+  return bookingRequest<BookingView>(
+    `/bookings/${encodeURIComponent(bookingId)}/reject`,
+    {
+      method: 'POST',
+    },
+  );
 }
