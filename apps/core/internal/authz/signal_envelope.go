@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
 )
 
 // Signal HMAC-bytes assertion envelope (TKT-070 reconciliation).
@@ -334,7 +335,13 @@ func MintForAssertion(ctx context.Context, a *Assertion, mint MintConfig, repo M
 		ExpectedIssuer:   mint.Issuer,
 		Now:              mint.Now,
 	}
-	if len(mint.Keys) > 0 {
+	if mint.Transit != nil {
+		if mint.VerificationKeyFunc != nil {
+			vcfg.KeyFunc = mint.VerificationKeyFunc
+		} else {
+			return "", nil, fmt.Errorf("authz: Transit armed but no VerificationKeyFunc configured")
+		}
+	} else if len(mint.Keys) > 0 {
 		vcfg.KeyFunc = KeyFuncForSecrets(mint.Keys)
 	} else {
 		vcfg.Secret = mint.Secret

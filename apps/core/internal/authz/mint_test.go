@@ -6,8 +6,10 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -964,6 +966,17 @@ func writeTransitData(w http.ResponseWriter, data map[string]interface{}) {
 // client returns a real openbao.TransitClient pointed at the fixture, so the
 // mint path exercises the SDK client, the HTTP transport and the logical
 // Write/Read seam rather than a stub of any of them.
+// publicKeyPEM returns the fixture's RSA public key as an SPKI PEM block,
+// matching the shape provision.ReadPubKeyFromValkey caches and
+// jwt.ParseRSAPublicKeyFromPEM consumes (TKT-289b).
+func (f *transitSignFixture) publicKeyPEM() []byte {
+	pemBytes, err := x509.MarshalPKIXPublicKey(&f.key.PublicKey)
+	if err != nil {
+		panic(err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pemBytes})
+}
+
 func (f *transitSignFixture) client(t *testing.T) *openbao.TransitClient {
 	t.Helper()
 	c, err := openbao.NewTransitClient(openbao.TransitClientConfig{

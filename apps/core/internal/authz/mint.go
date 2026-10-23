@@ -93,6 +93,10 @@ type MintConfig struct {
 	TTL      time.Duration
 	Now      func() time.Time
 	Transit  *openbao.TransitClient
+	// VerificationKeyFunc is used by MintForAssertion to verify the
+	// minted token when the Transit asymmetric path is armed (TKT-289b).
+	// It defaults to the production SPKI/Valkey KeyFunc when set.
+	VerificationKeyFunc func(kid string) (any, error)
 }
 
 // MintCoreJWT mints a Core JWT profile v1 token for sub with the

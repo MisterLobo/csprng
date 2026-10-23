@@ -30,9 +30,9 @@ import (
 	"github.com/csprng/core/internal/observability"
 	"github.com/csprng/core/internal/openbao"
 	"github.com/csprng/core/internal/provision"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
+	"github.com/golang-jwt/jwt/v5"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
@@ -597,6 +597,22 @@ func newAuthService(repo authz.MembershipRepository, signalKey []byte) *AuthServ
 			Secret:   mintSecret,
 			TTL:      authz.InterimAccessTTL,
 			Transit:  mintTransit,
+			VerificationKeyFunc: (func() func(kid string) (any, error) {
+				if mintTransit == nil {
+					return nil
+				}
+				return func(kid string) (any, error) {
+					cacheKey := provision.MintPubKeyCacheKey
+					if kid == authz.DefaultBootstrapKid || kid == "bootstrap-phase1-hs256" {
+						cacheKey = provision.MintBootstrapPubKeyCacheKey
+					}
+					pem, err := provision.ReadPubKeyFromValkey(context.Background(), config.GetEnv("VALKEY_ADDR", "localhost:6380"), cacheKey)
+					if err != nil {
+						return nil, err
+					}
+					return jwt.ParseRSAPublicKeyFromPEM(pem)
+				}
+			})(),
 		},
 		Validate: authz.ValidateConfig{
 			ExpectedAudience: coreAudience,

@@ -4,7 +4,7 @@
 - **Type:** bugfix
 - **Priority:** P0
 - **Tags:** auth, crypto, verification
-- **Status:** done
+- **Status:** in-progress
 - **Responsible agent:** backend-dev
 - **Agents (lifecycle):** backend-dev (author/cutter); backend-dev (implementer); backend-testing (testing); backend-qa (QA); backend-lead (closer)
 - **Created:** 2026-10-23
@@ -49,11 +49,13 @@ Boundary with TKT-289a: 289a owns mint + public-key cache write; 289b owns verif
 
 ## Decision log
 
-|| Date | Decision | Reasoning | Alternatives rejected (and why) |
-|| 2026-10-23 | Work started — pre-flight PASS (scope-clarity, uniqueness, session-stamp-order) | TKT-289b cut under TKT-289 family per user directive; pre-flight gates green; proceeding with implementation in sequence dev → test → QA → doc-integrity, session log appended as work completes, commits `Refs: TKT-289b` | N/A — pre-flight is read-only, no alternatives |
-|| ---- | -------- | --------- | ------------------------------- |
-|| 2026-10-23 | Cut as TKT-289b under TKT-289 family (not a new numeric) | Parent TKT-289 owns the asymmetric JWT design; TKT-289a is the build child; this is the verifier-side sibling under the same parent family (user directive: "same family") | New numeric ticket — rejected (breaks family grouping per user) |
-|| 2026-10-23 | Both Core KeyFunc + signal JWKS in one slice | Both are required to eliminate 401; splitting would leave either plane broken; one close bar covers the cross-plane verification gap | Split into 289c (signal) + 289d (core) — rejected (user selected "Both") |
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-10-23 | Work started — pre-flight PASS (scope-clarity, uniqueness, session-stamp-order) | TKT-289b cut under TKT-289 family per user directive; pre-flight gates green; proceeding with implementation in sequence dev → test → QA → doc-integrity, session log appended as work completes, commits `Refs: TKT-289b` | N/A — pre-flight is read-only, no alternatives |
+| 2026-10-23 | Cut as TKT-289b under TKT-289 family (not a new numeric) | Parent TKT-289 owns the asymmetric JWT design; TKT-289a is the build child; this is the verifier-side sibling under the same parent family (user directive: "same family") | New numeric ticket — rejected (breaks family grouping per user) |
+| 2026-10-23 | Both Core KeyFunc + signal JWKS in one slice | Both are required to eliminate 401; splitting would leave either plane broken; one close bar covers the cross-plane verification gap | Split into 289c (signal) + 289d (core) — rejected (user selected "Both") |
+| 2026-10-23 | Fix: MintForAssertion uses nil Secret/Keys for armed Transit → validation fails with "no verification key configured" | Evidence: log fingerprint 890fa7e6... => "auth grpc exchange: denied"; MintForAssertion (signal_envelope.go:339) builds vcfg.Secret=mint.Secret (nil when Transit != nil) and vcfg.KeyFunc=KeyFuncForSecrets(mint.Keys) (empty); ValidateClaims (claims.go:231) then errors with "signature invalid: no verification key configured"; fix is to use same SPKI KeyFunc as server.go Validate when mint.Transit != nil | Keep broken vcfg (rejected: fails every armed mint); only fix server KeyFunc (rejected: mint side must also verify its own token) |
+| 2026-10-23 | **REOPEN: ticket returns `done` → `in-progress`.** The decision-log and audit tables were malformed — every pipe row opened with `||` (an extra empty first cell) and the separator row sat AFTER the first data row instead of immediately under the header — and the armed-Transit `MintForAssertion` verification fix was left uncommitted. | The doc-integrity gate reported exactly one REGRESSION repo-wide, [D1] `docs/tickets/TKT-289b-core-verify-keys.md:52` — "pipe rows with no valid header+separator pair" — which blocks the whole corpus because the table could not be parsed as a table at all; the same `||` defect was present in the `## AC waivers` and `## Audit` tables. A ticket whose decision log cannot be read cannot be closed against, and a verification fix that never committed was never delivered. | Leaving the ticket `done` with the tables broken (rejected: the gate blocks on D1 and a closed ticket cannot own a repair); reverting the fix (rejected: the defect is real and the evidence chain is recorded); committing a repair without the reopen (rejected: the status would claim a bar the uncommitted fix had not met) |
 
 ## Acceptance criteria
 
@@ -64,8 +66,8 @@ Boundary with TKT-289a: 289a owns mint + public-key cache write; 289b owns verif
 
 ## AC waivers
 
-|| AC | Reason | Approver | Date |
-|| --- | ------ | -------- | ---- |
+| AC | Reason | Approver | Date |
+| --- | ------ | -------- | ---- |
 
 ## Verification
 
@@ -77,14 +79,15 @@ Boundary with TKT-289a: 289a owns mint + public-key cache write; 289b owns verif
 
 ## Audit
 
-|| Date | Owner | Gate / commit | Result + refs |
-|| ---- | ----- | ------------- | ------------- |
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
 
 ## Risks / open questions
 
 - `mint.go.bak` and unstaged `token.rs`/`service.rs` (foreign lanes) must not be staged by this slice (commit-ownership protocol).
 - JWKS refresh interval and Valkey dial budget: reuse the existing `bootMintTransitClient` parameters (30s HTTP, 10s Valkey context); do not invent new timeouts.
 - If signal's JWKS refresh is more complex than a single Valkey read (e.g., periodic refresh loop), record it as an open follow-up rather than inventing a daemon.
+- **OPEN FOLLOW-UP — signal has no production JWKS loader, so AC2's `JWKS refresh loads core-jwt from Valkey` is a seam with no production caller.** `apps/signal/src/rtc/signaling/auth.rs` exposes `seed_core_jwt_jwks` (it caches the core-jwt SPKI under kid `core-jwt`), but NOTHING calls it: the signal crate's validator is dev-seeded only, with no production JWKS refresh path. AC2's bar was satisfied against the dev-seeded path, not a production loader. Named open follow-up — a production JWKS loader/daemon is explicitly NOT built here.
 
 ## Files touched (TKT-289b)
 
