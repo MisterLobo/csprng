@@ -2,7 +2,7 @@
 
 # ADR-034 — Client state architecture: TanStack Query for remote state, bounded Zustand for ephemeral UI state, and the provider/key contract that enforces it
 
-- **Status:** reviewed
+- **Status:** accepted
 - **Tags:** architecture, frontend, security
 - **Date:** 2026-10-20
 - **Linked ticket:** `docs/tickets/TKT-285-adr034-client-state-architecture.md` (this ADR's ticket — cut in parallel by `project-manager`)
