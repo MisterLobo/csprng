@@ -39,7 +39,7 @@ import { translateBookingStatus } from './booking-status';
  * default is fail-closed (never silently succeed).
  */
 @Controller('v1')
-export class BookingRouteHandler {
+export class BookingController {
   private readonly bookingClient: BookingJourneyServiceClient;
   private readonly availabilityClient: AvailabilityServiceClient;
 

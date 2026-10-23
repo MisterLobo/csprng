@@ -1,4 +1,4 @@
-import { AvailabilityRouteHandler } from './availability.route-handler';
+import { AvailabilityController } from './availability.controller';
 
 /**
  * AC13 — GET /v1/availability/slots: the CONSUMER projection is the only
@@ -22,7 +22,7 @@ const privilegedSlot = {
   reason: 'internal-reason',
 };
 
-describe('AvailabilityRouteHandler (TKT-051a AC13)', () => {
+describe('AvailabilityController (TKT-051a AC13)', () => {
   it('projects only provider_id / start_utc / end_utc, dropping hold_id / name / reason', async () => {
     const client = {
       querySlots: () => ({
@@ -35,7 +35,7 @@ describe('AvailabilityRouteHandler (TKT-051a AC13)', () => {
           }),
       }),
     } as any;
-    const handler = new AvailabilityRouteHandler(client);
+    const handler = new AvailabilityController(client);
 
     const out = await handler.querySlots(
       'prov-1',
@@ -62,7 +62,7 @@ describe('AvailabilityRouteHandler (TKT-051a AC13)', () => {
         toPromise: () => Promise.reject(new Error('upstream down')),
       }),
     } as any;
-    const handler = new AvailabilityRouteHandler(client);
+    const handler = new AvailabilityController(client);
 
     await expect(
       handler.querySlots('prov-1', '2026-11-01', '2026-11-02', ''),

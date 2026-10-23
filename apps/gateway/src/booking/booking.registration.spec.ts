@@ -2,7 +2,7 @@ import { RequestMethod } from '@nestjs/common';
 import { PATH_METADATA, METHOD_METADATA } from '@nestjs/common/constants';
 import { Test } from '@nestjs/testing';
 import { BookingModule } from './booking.module';
-import { BookingRouteHandler } from './booking.route-handler';
+import { BookingController } from './booking.controller';
 import { PaymentWebhookController } from './payment-webhook.controller';
 import {
   BOOKING_GRPC_CHANNEL,
@@ -12,7 +12,7 @@ import {
   AVAILABILITY_GRPC_CHANNEL,
   AVAILABILITY_GRPC_CLIENT,
 } from '../availability/availability-grpc-tokens';
-import { AvailabilityRouteHandler } from '../availability/availability.route-handler';
+import { AvailabilityController } from '../availability/availability.controller';
 
 /**
  * Booking route registration (TKT-051a AC13/AC20).
@@ -77,23 +77,21 @@ describe('Booking route registration (TKT-051a AC13/AC20)', () => {
       .compile();
 
     // Registration is real: the module resolves the controllers.
-    expect(moduleRef.get(BookingRouteHandler)).toBeInstanceOf(
-      BookingRouteHandler,
-    );
+    expect(moduleRef.get(BookingController)).toBeInstanceOf(BookingController);
     expect(moduleRef.get(PaymentWebhookController)).toBeInstanceOf(
       PaymentWebhookController,
     );
     // The slots controller comes from the imported AvailabilityModule; a real
     // app registers it alongside the booking controllers.
     expect(
-      moduleRef.get(AvailabilityRouteHandler, { strict: false }),
-    ).toBeInstanceOf(AvailabilityRouteHandler);
+      moduleRef.get(AvailabilityController, { strict: false }),
+    ).toBeInstanceOf(AvailabilityController);
     await moduleRef.close();
 
     routes = [
-      ...routesOf(BookingRouteHandler),
+      ...routesOf(BookingController),
       ...routesOf(PaymentWebhookController),
-      ...routesOf(AvailabilityRouteHandler),
+      ...routesOf(AvailabilityController),
     ];
   });
 

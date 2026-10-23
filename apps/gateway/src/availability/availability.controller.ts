@@ -21,7 +21,7 @@ import { QuerySlotsRequest } from '../proto/csprng/availability/v1/availability'
  * `403` + `BOOKING_READ_AUDIT_UNAVAILABLE`.
  */
 @Controller('v1')
-export class AvailabilityRouteHandler {
+export class AvailabilityController {
   private readonly availabilityClient: AvailabilityServiceClient;
 
   constructor(

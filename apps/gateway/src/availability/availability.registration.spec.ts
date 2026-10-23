@@ -2,7 +2,7 @@ import { RequestMethod } from '@nestjs/common';
 import { PATH_METADATA, METHOD_METADATA } from '@nestjs/common/constants';
 import { Test } from '@nestjs/testing';
 import { AvailabilityModule } from './availability.module';
-import { AvailabilityRouteHandler } from './availability.route-handler';
+import { AvailabilityController } from './availability.controller';
 import {
   AVAILABILITY_GRPC_CHANNEL,
   AVAILABILITY_GRPC_CLIENT,
@@ -61,12 +61,12 @@ describe('Availability route registration (TKT-051a AC13)', () => {
       .useValue({})
       .compile();
 
-    expect(moduleRef.get(AvailabilityRouteHandler)).toBeInstanceOf(
-      AvailabilityRouteHandler,
+    expect(moduleRef.get(AvailabilityController)).toBeInstanceOf(
+      AvailabilityController,
     );
     await moduleRef.close();
 
-    routes = routesOf(AvailabilityRouteHandler);
+    routes = routesOf(AvailabilityController);
   });
 
   it('registers GET /api/v1/availability/slots', () => {

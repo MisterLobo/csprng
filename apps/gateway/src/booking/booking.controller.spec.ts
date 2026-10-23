@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { BookingRouteHandler } from './booking.route-handler';
+import { BookingController } from './booking.controller';
 
 /**
  * AC14 / AC20 / AC24 — the booking leg fails closed.
@@ -20,7 +20,7 @@ function rejectingClient(message: string) {
   } as any;
 }
 
-describe('BookingRouteHandler (TKT-051a AC14/AC20/AC24)', () => {
+describe('BookingController (TKT-051a AC14/AC20/AC24)', () => {
   const availabilityOk = {
     querySlots: () => ({
       toPromise: () =>
@@ -68,21 +68,21 @@ describe('BookingRouteHandler (TKT-051a AC14/AC20/AC24)', () => {
 
   describe('POST /v1/bookings (AC14)', () => {
     it('refuses with CONSUMER_IDENTITY_UNAVAILABLE when x-consumer-id is absent', async () => {
-      const handler = new BookingRouteHandler(bookingOk, availabilityOk);
+      const handler = new BookingController(bookingOk, availabilityOk);
       await expect(
         handler.createBooking({}, reqWith({ 'idempotency-key': 'k1' })),
       ).rejects.toThrow('CONSUMER_IDENTITY_UNAVAILABLE');
     });
 
     it('refuses with IDEMPOTENCY_KEY_REQUIRED when the key is absent', async () => {
-      const handler = new BookingRouteHandler(bookingOk, availabilityOk);
+      const handler = new BookingController(bookingOk, availabilityOk);
       await expect(
         handler.createBooking({}, reqWith({ 'x-consumer-id': 'c-1' })),
       ).rejects.toThrow('IDEMPOTENCY_KEY_REQUIRED');
     });
 
     it('returns the 422 off-schedule class when no bookable slot exists in the window', async () => {
-      const handler = new BookingRouteHandler(bookingOk, availabilityEmpty);
+      const handler = new BookingController(bookingOk, availabilityEmpty);
       await expect(
         handler.createBooking(
           { providerId: 'prov-1', slotStartUtc: 'x', slotEndUtc: 'y' },
@@ -98,7 +98,7 @@ describe('BookingRouteHandler (TKT-051a AC14/AC20/AC24)', () => {
         }),
         cancelBooking: () => ({ toPromise: () => Promise.resolve({}) }),
       } as any;
-      const handler = new BookingRouteHandler(occupied, availabilityOk);
+      const handler = new BookingController(occupied, availabilityOk);
       await expect(
         handler.createBooking(
           { providerId: 'prov-1', slotStartUtc: 'x', slotEndUtc: 'y' },
@@ -108,7 +108,7 @@ describe('BookingRouteHandler (TKT-051a AC14/AC20/AC24)', () => {
     });
 
     it('returns only booking_id / status / created_at on success (no consumer_id / tenant_id / money)', async () => {
-      const handler = new BookingRouteHandler(bookingOk, availabilityOk);
+      const handler = new BookingController(bookingOk, availabilityOk);
       const out = await handler.createBooking(
         { providerId: 'prov-1', slotStartUtc: 'x', slotEndUtc: 'y' },
         reqWith({ 'x-consumer-id': 'c-1', 'idempotency-key': 'k1' }),
@@ -123,14 +123,14 @@ describe('BookingRouteHandler (TKT-051a AC14/AC20/AC24)', () => {
 
   describe('GET /v1/bookings/:id (AC20)', () => {
     it('refuses with BOOKING_READ_AUDIT_UNAVAILABLE when x-tenant-id is present', async () => {
-      const handler = new BookingRouteHandler(bookingOk, availabilityOk);
+      const handler = new BookingController(bookingOk, availabilityOk);
       await expect(
         handler.readBooking('bk-1', reqWith({ 'x-tenant-id': 'tenant-x' })),
       ).rejects.toThrow('BOOKING_READ_AUDIT_UNAVAILABLE');
     });
 
     it('refuses with BOOKING_NOT_LIVE when the booking leg is not live', async () => {
-      const handler = new BookingRouteHandler(bookingOk, availabilityOk);
+      const handler = new BookingController(bookingOk, availabilityOk);
       await expect(handler.readBooking('bk-1', reqWith({}))).rejects.toThrow(
         'BOOKING_NOT_LIVE',
       );
@@ -139,14 +139,14 @@ describe('BookingRouteHandler (TKT-051a AC14/AC20/AC24)', () => {
 
   describe('POST /v1/bookings/:id/cancel (AC24)', () => {
     it('refuses with CONSUMER_IDENTITY_UNAVAILABLE when x-consumer-id is absent', async () => {
-      const handler = new BookingRouteHandler(bookingOk, availabilityOk);
+      const handler = new BookingController(bookingOk, availabilityOk);
       await expect(handler.cancelBooking('bk-1', reqWith({}))).rejects.toThrow(
         'CONSUMER_IDENTITY_UNAVAILABLE',
       );
     });
 
     it('returns {} on a successful cancel', async () => {
-      const handler = new BookingRouteHandler(bookingOk, availabilityOk);
+      const handler = new BookingController(bookingOk, availabilityOk);
       await expect(
         handler.cancelBooking('bk-1', reqWith({ 'x-consumer-id': 'c-1' })),
       ).resolves.toEqual({});

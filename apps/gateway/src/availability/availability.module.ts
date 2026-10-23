@@ -5,7 +5,7 @@ import {
   AVAILABILITY_SERVICE_NAME,
   protobufPackage as availabilityPackage,
 } from '../proto/csprng/availability/v1/availability';
-import { AvailabilityRouteHandler } from './availability.route-handler';
+import { AvailabilityController } from './availability.controller';
 import {
   AVAILABILITY_GRPC_CHANNEL,
   AVAILABILITY_GRPC_CLIENT,
@@ -38,7 +38,7 @@ export const DEFAULT_AVAILABILITY_GRPC_URL =
       },
     ]),
   ],
-  controllers: [AvailabilityRouteHandler],
+  controllers: [AvailabilityController],
   providers: [
     {
       provide: AVAILABILITY_GRPC_CLIENT,

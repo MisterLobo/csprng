@@ -6,7 +6,7 @@ import {
   protobufPackage as bookingPackage,
 } from '../proto/csprng/booking/v1/booking';
 import { AvailabilityModule } from '../availability/availability.module';
-import { BookingRouteHandler } from './booking.route-handler';
+import { BookingController } from './booking.controller';
 import { PaymentWebhookController } from './payment-webhook.controller';
 import { WebhookRateLimiter } from './webhook-rate-limiter';
 import {
@@ -43,7 +43,7 @@ export const DEFAULT_BOOKING_GRPC_URL =
       },
     ]),
   ],
-  controllers: [BookingRouteHandler, PaymentWebhookController],
+  controllers: [BookingController, PaymentWebhookController],
   providers: [
     {
       provide: BOOKING_JOURNEY_GRPC_CLIENT,
