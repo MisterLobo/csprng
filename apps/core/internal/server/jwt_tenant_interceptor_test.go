@@ -8,6 +8,8 @@ import (
 
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/db"
+	availv1 "github.com/csprng/core/internal/grpc/pb/csprng/availability/v1"
+	bookingv1 "github.com/csprng/core/internal/grpc/pb/csprng/booking/v1"
 	searchv1 "github.com/csprng/core/internal/grpc/pb/csprng/search/v1"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -422,4 +424,26 @@ func TestEnforcedSetCoversSearchService(t *testing.T) {
 			require.Equal(t, 0, invocations, "the refusal must happen before the handler")
 		})
 	}
+}
+
+func TestEnforcedSetCoversEachService(t *testing.T) {
+	set := NewAvailabilityBookingSearchEnforcedMethodSet()
+	require.Len(t, set, 7)
+
+	mustContain := []string{
+		availv1.AvailabilityService_QuerySlots_FullMethodName,
+		bookingv1.BookingJourneyService_CreateBooking_FullMethodName,
+		bookingv1.BookingJourneyService_GetBooking_FullMethodName,
+		bookingv1.BookingJourneyService_ConfirmBooking_FullMethodName,
+		bookingv1.BookingJourneyService_RejectBooking_FullMethodName,
+		bookingv1.BookingJourneyService_CancelBooking_FullMethodName,
+		searchv1.SemanticRetrieval_Search_FullMethodName,
+	}
+	for _, m := range mustContain {
+		_, ok := set[m]
+		require.True(t, ok, "missing enforced method %s", m)
+	}
+
+	_, ok := set[bookingv1.BookingJourneyService_ApplyPaymentSignal_FullMethodName]
+	require.False(t, ok, "ApplyPaymentSignal must be OUT of enforced set")
 }
