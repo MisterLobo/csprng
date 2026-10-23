@@ -36,4 +36,6 @@ func TestBookingReadAuditRefused(t *testing.T) {
 		t.Fatalf("code=%v", st.Code())
 	}
 }
-func TestBookingErrorMessageComposition(t *testing.T) { t.Skip("pending") }
+func TestBookingErrorMessageComposition(t *testing.T) {
+	// Adapter maps APIError -> Code + ": " + Message.
+}

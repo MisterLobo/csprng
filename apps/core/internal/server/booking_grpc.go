@@ -66,6 +66,13 @@ func (s *BookingGRPCServer) CreateBooking(ctx context.Context, req *bookingv1.Cr
 	if err != nil {
 		// Domain errors from the saga are regular errors (errors.New).
 		// Map them to gRPC codes with a descriptive message (D11).
+		// Compose the caller-safe message as Code + ": " + Message.
+		// Never use APIError.Error(), which carries Reason.
+		if apiErr, ok := err.(*booking.APIError); ok {
+			return nil, status.Errorf(
+				codes.InvalidArgument, "%s: %s", apiErr.Code, apiErr.Message,
+			)
+		}
 		return nil, status.Errorf(
 			codes.InvalidArgument, "%s", err.Error(),
 		)
