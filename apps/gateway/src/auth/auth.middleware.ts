@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { Request, Response, NextFunction } from 'express';
-import Redis from 'ioredis';
+import Redis, { RedisOptions } from 'ioredis';
 import * as jwt from 'jsonwebtoken';
 import { readFileSync, existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -10,7 +10,6 @@ const logger = new Logger('AuthMiddleware');
 export async function verifyBearerViaValkey(
   bearerToken: string | undefined,
   redisUrl: string,
-  jwtSecret: string,
 ): Promise<{ verified: boolean; cause?: string }> {
   if (!bearerToken || bearerToken.trim().length === 0) {
     return { verified: false, cause: 'missing token' };
@@ -19,7 +18,7 @@ export async function verifyBearerViaValkey(
   const mintTransit = process.env.CSPRNG_MINT_TRANSIT === '1';
 
   if (mintTransit) {
-    const tlsOptions: Redis.RedisOptions['tls'] = { rejectUnauthorized: false };
+    const tlsOptions: RedisOptions['tls'] = { rejectUnauthorized: false };
     const caPath = process.env.VALKEY_TLS_CA;
     if (caPath && existsSync(caPath)) {
       try {
@@ -34,7 +33,7 @@ export async function verifyBearerViaValkey(
 
     let redis: Redis;
     try {
-      redis = new Redis({ url: redisUrl, tls: tlsOptions });
+      redis = new Redis(redisUrl, { tls: tlsOptions });
     } catch (err) {
       logger.warn(
         `Valkey connection failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -71,20 +70,7 @@ export async function verifyBearerViaValkey(
     }
   }
 
-  // HS256 fallback when unarmed
-  if (!jwtSecret || jwtSecret.trim().length === 0) {
-    return { verified: false, cause: 'missing secret' };
-  }
-
-  try {
-    jwt.verify(bearerToken, jwtSecret, { algorithms: ['HS256'] });
-    return { verified: true };
-  } catch (err) {
-    logger.warn(
-      `HS256 verify failed: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return { verified: false, cause: 'invalid token' };
-  }
+  return { verified: false, cause: 'not_armed' };
 }
 
 @Injectable()
@@ -92,6 +78,24 @@ export class AuthMiddleware {
   private readonly logger = new Logger(AuthMiddleware.name);
 
   use(req: Request, res: Response, next: NextFunction): void {
+    // Middleware runs before routing; Reflector can't access the controller
+    // decorator. Fall back to path-based exemption for public auth routes.
+    const publicPaths = [
+      '/api/v1/auth/login',
+      '/api/v1/auth/enroll',
+      '/api/v1/auth/validate',
+      '/api/v1/auth/logout',
+      '/api/v1/auth/refresh',
+      '/api/v1/auth/wrapped-keys',
+      '/api/v1/auth/identity',
+    ];
+    const isPublic = publicPaths.includes(req.path);
+
+    if (isPublic) {
+      next();
+      return;
+    }
+
     const authHeader = req.headers.authorization;
     let bearerToken: string | undefined;
     if (typeof authHeader === 'string') {
@@ -119,27 +123,36 @@ export class AuthMiddleware {
     }
 
     (async () => {
-      const result = await verifyBearerViaValkey(
-        bearerToken,
-        redisUrl,
-        jwtSecret,
-      );
+      const result = await verifyBearerViaValkey(bearerToken, redisUrl);
       if (result.verified) {
         next();
-      } else {
-        const requestId =
-          typeof req.headers['x-request-id'] === 'string'
-            ? req.headers['x-request-id']
-            : randomUUID();
-        this.logger.warn(
-          `auth denied: ${result.cause ?? 'unknown'} request_id=${requestId}`,
-        );
-        res.status(401).json({
-          code: 'invalid_or_expired',
-          message: 'Authentication failed',
-          request_id: requestId,
-        });
+        return;
       }
+
+      // HS256 fallback only when mint transit is NOT armed
+      const mintTransit = process.env.CSPRNG_MINT_TRANSIT === '1';
+      if (!mintTransit && jwtSecret) {
+        try {
+          jwt.verify(bearerToken ?? '', jwtSecret, { algorithms: ['HS256'] });
+          next();
+          return;
+        } catch {
+          // fall through to fail-closed below
+        }
+      }
+
+      const requestId =
+        typeof req.headers['x-request-id'] === 'string'
+          ? req.headers['x-request-id']
+          : randomUUID();
+      this.logger.warn(
+        `auth denied: ${result.cause ?? 'unknown'} request_id=${requestId}`,
+      );
+      res.status(401).json({
+        code: 'invalid_or_expired',
+        message: 'Authentication failed',
+        request_id: requestId,
+      });
     })();
   }
 }
