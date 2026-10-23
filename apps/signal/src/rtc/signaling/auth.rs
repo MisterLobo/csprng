@@ -448,6 +448,18 @@ pub fn seed_test_jwks(validator: &TicketValidator, now: u64) {
     validator.cache_kid(TEST_JWT_KID, TEST_JWT_KEY, now);
 }
 
+/// The JWKS `kid` for the asymmetric core-jwt public key (TKT-289b).
+pub const CORE_JWT_KID: &str = "core-jwt";
+
+/// Cache the core-jwt SPKI public key (read from Valkey `core:pubkey`)
+/// into the validator's JWKS cache under `core-jwt` (and its HS256-era
+/// alias `phase1-hs256`), so `is_kid_stale` returns false for the
+/// asymmetric kid. Keeps the existing HS256 test path intact.
+pub fn seed_core_jwt_jwks(validator: &TicketValidator, pem: &str, now: u64) {
+    validator.cache_kid(CORE_JWT_KID, pem, now);
+    validator.cache_kid("phase1-hs256", pem, now);
+}
+
 /// Deterministic test seam for the periodic dev-mint re-stamp (TKT-207i).
 ///
 /// The spawned periodic re-stamp task (dev gate only) delegates every tick
