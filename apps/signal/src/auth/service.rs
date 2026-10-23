@@ -25,9 +25,7 @@ use tokio::sync::Mutex;
 use tonic::{Request, Response, Status};
 use tracing::{info, warn};
 
-use crate::auth::opaque::{
-    AuthError, LoginAttemptId, SetupLoadError, SignalSuite, VerifierStore,
-};
+use crate::auth::opaque::{AuthError, LoginAttemptId, SetupLoadError, SignalSuite, VerifierStore};
 use crate::auth::openbao::{ASSERTION_TRANSIT_MOUNT, OpenBaoReadClient};
 use crate::auth::records::CoreRecordClient;
 use crate::grpc::signal::{
@@ -121,11 +119,6 @@ impl OpaqueAuthService {
     /// (flag absent); the boot-mode log line fires inside
     /// `VerifierStore::from_env_or_fresh`. All other wiring matches `new`.
     pub fn try_new() -> Result<Self, SetupLoadError> {
-        // Wired to the real L3 assertion mechanism: attempt the live
-        // OpenBao Transit read (`signal-assertion`, `transit` mount,
-        // 32-byte HMAC) synchronously; fail-closed (None) when unavailable.
-        // The adapter's `ensure_issuer()` performs the async fetch at
-        // issuance time if the key is not held at construction.
         let (store, _mode) = VerifierStore::from_env_or_fresh()?;
         Ok(Self {
             store: Arc::new(Mutex::new(store)),
@@ -145,9 +138,23 @@ impl OpaqueAuthService {
     /// Test constructor: always local, never reads the environment.
     #[cfg(test)]
     pub(crate) fn for_tests() -> Self {
+        // Fixed 32-byte test vector (same bytes as the
+        // `export_success_wires_deterministic_key` unit's key): a held test
+        // issuer gated through the SAME construction seam production uses
+        // for the Transit export ("never random per-boot `generate()`",
+        // per TKT-214 R1's AC3.11 finding: `for_tests()` must stay
+        // env-free). The real L3 `signal-assertion` key is fetched by
+        // `ensure_issuer()` at first issuance; a test client with no key
+        // deployed and none held takes the `issuer.take()` + `openbao:
+        // None` path (`absent_client_without_cached_key_denies_...`)
+        // instead of a constructor that could never read OpenBao.
+        const TEST_ISSUER_KEY_HEX: &str =
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
         Self {
             store: Arc::new(Mutex::new(VerifierStore::new())),
-            issuer: Arc::new(Mutex::new(Some(AssertionIssuer::generate()))),
+            issuer: Arc::new(Mutex::new(AssertionIssuer::from_key_str(
+                TEST_ISSUER_KEY_HEX,
+            ))),
             records: None,
             openbao: None,
             login_subs: Arc::new(Mutex::new(HashMap::new())),
