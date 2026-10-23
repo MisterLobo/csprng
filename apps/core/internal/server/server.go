@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"github.com/google/uuid"
 	"net"
 	"net/http"
 	"os"
@@ -15,6 +14,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/csprng/core/internal/audit"
 	"github.com/csprng/core/internal/authz"
@@ -29,6 +30,7 @@ import (
 	"github.com/csprng/core/internal/observability"
 	"github.com/csprng/core/internal/openbao"
 	"github.com/csprng/core/internal/provision"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -598,7 +600,26 @@ func newAuthService(repo authz.MembershipRepository, signalKey []byte) *AuthServ
 		},
 		Validate: authz.ValidateConfig{
 			ExpectedAudience: coreAudience,
-			KeyFunc:          authz.KeyFuncForSecrets(map[string][]byte{coreKid: coreSecret}),
+			KeyFunc: func(kid string) (any, error) {
+				if mintTransit == nil {
+					// unarmed: HS256 path
+					s, ok := map[string][]byte{coreKid: coreSecret}[kid]
+					if !ok || len(s) == 0 {
+						return nil, fmt.Errorf("authz: unknown kid %q", kid)
+					}
+					return s, nil
+				}
+				// armed: RS256/SPKI from Valkey
+				cacheKey := provision.MintPubKeyCacheKey
+				if kid == authz.DefaultBootstrapKid || kid == "bootstrap-phase1-hs256" {
+					cacheKey = provision.MintBootstrapPubKeyCacheKey
+				}
+				pem, err := provision.ReadPubKeyFromValkey(context.Background(), config.GetEnv("VALKEY_ADDR", "localhost:6380"), cacheKey)
+				if err != nil {
+					return nil, err
+				}
+				return jwt.ParseRSAPublicKeyFromPEM(pem)
+			},
 		},
 		CoreIssuers: coreIssuers,
 		Repo:        repo,
