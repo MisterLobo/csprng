@@ -10,10 +10,10 @@ import {
   Request,
   Inject,
 } from '@nestjs/common';
-import { CreateBookingRequest } from '../proto/csprng/booking/v1/booking';
-import { CancelBookingRequest } from '../proto/csprng/booking/v1/booking';
-import { ConfirmBookingRequest } from '../proto/csprng/booking/v1/booking';
-import { RejectBookingRequest } from '../proto/csprng/booking/v1/booking';
+import type { CreateBookingRequest } from '../proto/csprng/booking/v1/booking';
+import type { CancelBookingRequest } from '../proto/csprng/booking/v1/booking';
+import type { ConfirmBookingRequest } from '../proto/csprng/booking/v1/booking';
+import type { RejectBookingRequest } from '../proto/csprng/booking/v1/booking';
 import type { AvailabilityServiceClient } from '../proto/csprng/availability/v1/availability';
 import {
   QuerySlotsRequest,
@@ -87,12 +87,12 @@ export class BookingController {
     // --- CONSUMER IDENTITY CHECK (fail-closed) ---
     // Production wiring leaves the resolver unpopulated.
     // If x-consumer-id is absent, the gateway refuses immediately.
-    const consumerId = (req.headers as Record<string, string | undefined>)[
-      'x-consumer-id'
-    ] as string | undefined;
-    const idempotencyKey = (req.headers as Record<string, string | undefined>)[
-      'idempotency-key'
-    ] as string | undefined;
+    const consumerId = (
+      req.headers as unknown as Record<string, string | undefined>
+    )['x-consumer-id'] as string | undefined;
+    const idempotencyKey = (
+      req.headers as unknown as Record<string, string | undefined>
+    )['idempotency-key'] as string | undefined;
 
     if (!consumerId) {
       const errorBody = {
@@ -278,9 +278,9 @@ export class BookingController {
     // If x-tenant-id is provided and doesn't match the booking's tenant,
     // refuse with 403 + BOOKING_READ_AUDIT_UNAVAILABLE (D27b/D30).
     // The booking leg is not yet live in production, so we refuse fail-closed.
-    const xTenantId = (req.headers as Record<string, string | undefined>)[
-      'x-tenant-id'
-    ] as string | undefined;
+    const xTenantId = (
+      req.headers as unknown as Record<string, string | undefined>
+    )['x-tenant-id'] as string | undefined;
 
     if (xTenantId) {
       const errorBody = {
@@ -381,9 +381,9 @@ export class BookingController {
     @Request() req: Request,
   ) {
     // --- CONSUMER IDENTITY CHECK (fail-closed) ---
-    const consumerId = (req.headers as Record<string, string | undefined>)[
-      'x-consumer-id'
-    ] as string | undefined;
+    const consumerId = (
+      req.headers as unknown as Record<string, string | undefined>
+    )['x-consumer-id'] as string | undefined;
 
     if (!consumerId) {
       const errorBody = {
