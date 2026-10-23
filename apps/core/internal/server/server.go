@@ -5,9 +5,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/google/uuid"
 	"net"
 	"net/http"
-	"github.com/google/uuid"
 	"os"
 	"os/signal"
 	"strconv"
@@ -351,6 +351,78 @@ func splitEnvList(raw string) []string {
 	return out
 }
 
+// mintTransitEnv opts the Core JWT mint path into OpenBao Transit
+// asymmetric signing (TKT-289a).
+const mintTransitEnv = "CSPRNG_MINT_TRANSIT"
+
+// bootMintTransitClient arms the Core JWT mint path and primes the
+// verifier pub-key cache — boot-time only, no HTTP route (TKT-289a):
+//
+//  1. build the OpenBao Transit client (platform mount; OPENBAO_ADDR /
+//     OPENBAO_TOKEN / OPENBAO_CACERT via the provision helper),
+//  2. ensure the non-exportable mint key exists at
+//     transit/keys/core-jwt and read its latest SPKI public key
+//     (PEM "PUBLIC KEY", stored verbatim — no re-serialization),
+//  3. cache that public key in Valkey for verifier provisioning
+//     (provision.MintPubKeyCacheKey), and
+//  4. return the client so MintConfig.Transit routes signing through
+//     Transit instead of the HS256 secret.
+//
+// Opt-in and fail-closed in BOTH directions:
+//
+//   - Off (default) — production REFUSES to boot (the HS256
+//     symmetric-secret residual lets any Core-assertion holder mint
+//     accepted credentials; a silent fallback is forbidden), while
+//     development keeps the legacy CSPRNG_JWT_SECRET mint path.
+//   - On — every step must succeed: in production any failure aborts
+//     boot loudly; in development it logs a warning and returns nil,
+//     which leaves minting on the HS256 secret path (dev default) for
+//     THIS boot only.
+//
+// Returns nil when minting is not armed; callers pass it to
+// MintConfig.Transit as-is.
+func bootMintTransitClient(env, openbaoAddr, valkeyAddr string) *openbao.TransitClient {
+	if config.GetEnv(mintTransitEnv, "") != "1" {
+		if isProductionEnvironment(env) {
+			log.Fatal("server: refusing production boot on the HS256 mint fallback; set " + mintTransitEnv + "=1 to mint via OpenBao Transit (TKT-289a)")
+		}
+		return nil
+	}
+	prod := isProductionEnvironment(env)
+	client, err := provision.NewOpenBaoTransitClient(openbaoAddr, 30*time.Second)
+	if err != nil {
+		if prod {
+			log.Fatal("server: refusing production boot: mint transit client build failed", zap.Error(err))
+		}
+		log.Warn("server: mint transit client build failed; Core JWT minting falls back to the HS256 secret path (development only)", zap.Error(err))
+		return nil
+	}
+	pubKey, err := client.EnsureAndReadMintPublicKey(openbao.MintSigningKeyName)
+	if err != nil {
+		if prod {
+			log.Fatal("server: refusing production boot: mint public key ensure/read failed", zap.Error(err))
+		}
+		log.Warn("server: mint public key ensure/read failed; Core JWT minting falls back to the HS256 secret path (development only)", zap.Error(err))
+		return nil
+	}
+	// The store is bounded by its own dial budget (3s) plus this op
+	// deadline: 10s mirrors the cache-plane op-timeout posture. The
+	// Transit RPCs above are bounded by the client's own 30s HTTP
+	// timeout instead, so no ambient deadline is needed.
+	cacheCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := provision.StorePubKeyInValkey(cacheCtx, valkeyAddr, pubKey); err != nil {
+		if prod {
+			log.Fatal("server: refusing production boot: mint public key cache write failed", zap.Error(err))
+		}
+		log.Warn("server: mint public key cache write failed; Core JWT minting falls back to the HS256 secret path (development only)", zap.Error(err))
+		return nil
+	}
+	log.Info("server: OpenBao mint public key cached for verifier provisioning",
+		zap.String("valkey_key", provision.MintPubKeyCacheKey))
+	return client
+}
+
 // newAuthService builds the Core JWT authority from the environment
 // plus the Transit-read Signal-assertion HMAC key (TKT-138 Phase 1).
 // Every trust-relevant value is configuration, never code — rotation
@@ -401,6 +473,22 @@ func splitEnvList(raw string) []string {
 //	                     Empty, garbage, zero, or negative values
 //	                     fail closed to 30m (never longer).
 //
+// TKT-289a mint wiring (see bootMintTransitClient for the full
+// contract):
+//
+//	CSPRNG_MINT_TRANSIT  "1" turns the OpenBao Transit asymmetric
+//	                     mint path on; production refuses to boot
+//	                     without it, development keeps the legacy
+//	                     HS256 secret path.
+//	OPENBAO_ADDR         OpenBao server address (mirrors the
+//	                     config.LoadConfig default,
+//	                     https://localhost:8200).
+//	OPENBAO_TOKEN        OpenBao Transit auth token.
+//	OPENBAO_CACERT       OpenBao CA PEM path (fail-closed).
+//	VALKEY_ADDR          host:port for the verifier pub-key cache
+//	                     (mirrors config.LoadConfig, localhost:6380
+//	                     TLS-only per TKT-091).
+//
 // Core JWT verification uses kid dispatch over the single-entry map
 // {CSPRNG_JWT_KID: CSPRNG_JWT_SECRET} (fail-closed on unknown kid)
 // while the middleware's AllowedIssuers enforces the allowlist —
@@ -446,6 +534,15 @@ func newAuthService(repo authz.MembershipRepository, signalKey []byte) *AuthServ
 	bootstrapSessions := authz.NewBootstrapRegistry()
 	bootstrapSessions.SessionTTL = bootstrapTTL
 
+	// TKT-289a: OpenBao Transit mint wiring. Opt-in via CSPRNG_MINT_TRANSIT
+	// (fail-closed: production refuses the HS256 fallback; see the helper
+	// doc). On success the mint key is ensured, its SPKI public key is
+	// cached in Valkey for verifiers, and Mint.Transit routes signing
+	// through the non-exportable Transit key.
+	env := config.GetEnv("ENV", "development")
+	mintTransit := bootMintTransitClient(env,
+		config.GetEnv("OPENBAO_ADDR", "https://localhost:8200"),
+		config.GetEnv("VALKEY_ADDR", "localhost:6380"))
 	return &AuthService{
 		Exchange: authz.ExchangeConfig{
 			AllowedIssuers:   signalIssuers,
@@ -459,6 +556,7 @@ func newAuthService(repo authz.MembershipRepository, signalKey []byte) *AuthServ
 			Kid:      coreKid,
 			Secret:   coreSecret,
 			TTL:      authz.InterimAccessTTL,
+			Transit:  mintTransit,
 		},
 		Validate: authz.ValidateConfig{
 			ExpectedAudience: coreAudience,
@@ -1080,7 +1178,7 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 		// TKT-291: it is also the seam every tenant-scoped CONSUMER
 		// reads (the availability store, the enrichment path), so the
 		// tenant's slug reaches the resources named by it.
-		ScopeResolver: scopeResolver,
+		ScopeResolver:  scopeResolver,
 		TenantDBOpener: tenantDBOpener(ctx, cfg.DatabaseURL, tenantDir),
 	})
 
