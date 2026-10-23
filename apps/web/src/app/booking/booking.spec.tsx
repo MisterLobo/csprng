@@ -50,8 +50,8 @@ describe('Booking surface (155b)', () => {
   /* AC1 / AC3: surfaces and contract consumption */
   it('renders booking surface with window picker', () => {
     render(<BookingPage />);
-    expect(screen.getByLabelText(/Window start date/)).toBeTruthy();
-    expect(screen.getByLabelText(/Window end date/)).toBeTruthy();
+    expect(screen.getByLabelText(/Date/)).toBeTruthy();
+    expect(screen.getByLabelText(/End/)).toBeTruthy();
   });
 
   /* AC4: conversion + DST gap dataset */
@@ -75,15 +75,10 @@ describe('Booking surface (155b)', () => {
   /* AC2: 30-day cap enforcement */
   it('shows out-of-range message for windows exceeding 30 days', async () => {
     render(<BookingPage />);
-    const startInput = screen.getByLabelText(
-      /Window start date/,
-    ) as HTMLInputElement;
-    const endInput = screen.getByLabelText(
-      /Window end date/,
-    ) as HTMLInputElement;
+    const startInput = screen.getByLabelText(/Date/) as HTMLInputElement;
+    const endInput = screen.getByLabelText(/End/) as HTMLInputElement;
     fireEvent.change(startInput, { target: { value: '2026-01-01' } });
     fireEvent.change(endInput, { target: { value: '2026-03-01' } });
-    fireEvent.click(screen.getByText(/Refresh slots/));
     await waitFor(() =>
       expect(screen.getByText(/Window exceeds 30-day cap/)).toBeTruthy(),
     );
@@ -98,16 +93,13 @@ describe('Booking surface (155b)', () => {
       ],
     });
     render(<BookingPage />);
-    const startInput = screen.getByLabelText(
-      /Window start date/,
-    ) as HTMLInputElement;
-    const endInput = screen.getByLabelText(
-      /Window end date/,
-    ) as HTMLInputElement;
+    const startInput = screen.getByLabelText(/Date/) as HTMLInputElement;
+    const endInput = screen.getByLabelText(/End/) as HTMLInputElement;
     fireEvent.change(startInput, { target: { value: '2026-11-01' } });
     fireEvent.change(endInput, { target: { value: '2026-11-01' } });
-    fireEvent.click(screen.getByText(/Refresh slots/));
-    await waitFor(() => expect(screen.getByText(/Refresh slots/)).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /11\/01/ })).toBeTruthy(),
+    );
   });
 
   /* Slot-taken race clean message */
@@ -132,15 +124,10 @@ describe('Booking surface (155b)', () => {
   it('renders empty state when no slots returned', async () => {
     installFetchStub(200, { provider_id: 'p-empty', slots: [] });
     render(<BookingPage />);
-    const startInput = screen.getByLabelText(
-      /Window start date/,
-    ) as HTMLInputElement;
-    const endInput = screen.getByLabelText(
-      /Window end date/,
-    ) as HTMLInputElement;
+    const startInput = screen.getByLabelText(/Date/) as HTMLInputElement;
+    const endInput = screen.getByLabelText(/End/) as HTMLInputElement;
     fireEvent.change(startInput, { target: { value: '2026-11-01' } });
     fireEvent.change(endInput, { target: { value: '2026-11-01' } });
-    fireEvent.click(screen.getByText(/Refresh slots/));
     await waitFor(() =>
       expect(screen.getByText(/No available slots/)).toBeTruthy(),
     );
@@ -152,15 +139,10 @@ describe('Booking surface (155b)', () => {
       message: 'unavailable',
     });
     render(<BookingPage />);
-    const startInput = screen.getByLabelText(
-      /Window start date/,
-    ) as HTMLInputElement;
-    const endInput = screen.getByLabelText(
-      /Window end date/,
-    ) as HTMLInputElement;
+    const startInput = screen.getByLabelText(/Date/) as HTMLInputElement;
+    const endInput = screen.getByLabelText(/End/) as HTMLInputElement;
     fireEvent.change(startInput, { target: { value: '2026-11-01' } });
     fireEvent.change(endInput, { target: { value: '2026-11-01' } });
-    fireEvent.click(screen.getByText(/Refresh slots/));
     await waitFor(() =>
       expect(screen.getByText(/Slot service unreachable/)).toBeTruthy(),
     );
@@ -172,7 +154,7 @@ describe('Booking surface (155b)', () => {
     (global as unknown as Record<string, number>).innerWidth = 480;
     global.dispatchEvent(new Event('resize'));
     render(<BookingPage />);
-    expect(screen.getByText(/Book a session/)).toBeTruthy();
+    expect(screen.getByText(/Select a time/)).toBeTruthy();
   }, 30000);
 
   /* AC6: no mock words in application surface (verified by grep gate) */

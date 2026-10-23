@@ -2,6 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
+import styles from './page.module.css';
 import {
   mintIdempotencyKey,
   isValidIdempotencyKey,
@@ -88,9 +89,9 @@ function ProvisionalGuestHook({ decided }: { decided: boolean }) {
   return (
     <section
       aria-label="Provisional guest"
-      className="mt-6 p-4 bg-amber-50 rounded border border-amber-200"
+      className={`${styles.bookFormGroup} ${styles.bookErrorBar}`}
     >
-      <h2 className="text-base font-semibold text-amber-900">Guest access</h2>
+      <h3 className="text-sm font-semibold text-amber-900">Guest access</h3>
       <p className="text-sm text-amber-800 mt-1">
         Enter now, join later. You will receive instructions for full account
         setup after booking.
@@ -193,12 +194,7 @@ function BookingPageInner() {
 
   // Fetch slots on date change (honest gateway call)
   const refreshSlots = useCallback(
-    async (
-      providerId: string,
-      s: string,
-      e: string,
-      abortController?: AbortController,
-    ) => {
+    async (providerId: string, s: string, e: string) => {
       setLoading(true);
       setFetchError(null);
       setWindowError(null);
@@ -227,7 +223,7 @@ function BookingPageInner() {
     [],
   );
 
-  // Auto-load from ?provider_id= query param (discovery→booking wiring)
+  // Auto-load from ?provider_id query param (discovery→booking wiring)
   useEffect(() => {
     const pid = searchParams.get('provider_id');
     if (pid) {
@@ -317,237 +313,378 @@ function BookingPageInner() {
   const windowValid =
     startDate && endDate ? enforceWindow(startDate, endDate).ok : true;
 
+  // Consumer-locale display label for a slot (conversion helper).
+  const getSlotLabel = (utc: string): string => {
+    const consumerTz =
+      Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    return toDisplay(utc as UtcIso, consumerTz);
+  };
+
   if (!providerId) {
     return (
-      <main className="mx-auto px-4 py-8 max-w-xl">
-        <h1 className="text-2xl font-bold mb-2">Book a session</h1>
-        <p className="text-gray-600 mb-6 text-sm">Choose a provider to book.</p>
-        <a href="/">Choose a provider</a>
+      <main className={`${styles.bookContainer} mx-auto px-4 py-8`}>
+        <div className={styles.bookFormCard}>
+          <h1 className="text-2xl font-bold mb-2">Book a session</h1>
+          <p className="mb-6 text-sm text-gray-600">
+            Choose a provider to book.
+          </p>
+          <a href="/" className={`${styles.bookBtn} ${styles.bookBtnPrimary}`}>
+            Choose a provider
+          </a>
+        </div>
       </main>
     );
   }
 
   return (
-    <main
-      className={`mx-auto px-4 py-8 ${isMobile ? 'max-w-full text-sm' : 'max-w-xl'}`}
-    >
-      <h1 className="text-2xl font-bold mb-2">Book a session</h1>
-      <p className="text-gray-600 mb-6 text-sm">
-        Select an available time within a 30-day window.
-      </p>
+    <main className={styles.bookRoot}>
+      <div className={styles.bookContainer}>
+        {/* Header: logo + nav */}
+        <header className={styles.bookHeader}>
+          <a href="/" className={styles.bookLogo}>
+            csprng<span>.</span>
+          </a>
+          <a href="/" className={styles.bookNavLink}>
+            Cancel
+          </a>
+        </header>
 
-      {/* Date window picker */}
-      <section aria-label="Booking window" className="mb-6">
-        <div className="flex gap-3 flex-wrap">
-          <label className="text-sm">
-            <span className="block text-xs text-gray-500">Start</span>
+        {/* Back nav */}
+        <nav className={styles.bookBackNav}>
+          <a href="/" className={styles.bookBackLink}>
+            ← Back to profile
+          </a>
+        </nav>
+
+        {/* Secure banner */}
+        <div className={styles.bookSecureBanner}>
+          <div className={styles.bookSecureBannerIcon}>🔒</div>
+          <div className={styles.bookSecureBannerContent}>
+            <div className={styles.bookSecureBannerTitle}>
+              Your booking is secure
+            </div>
+            <div className={styles.bookSecureBannerText}>
+              Your booking details are protected and private.
+            </div>
+          </div>
+        </div>
+
+        {/* Summary card */}
+        <div className={styles.bookSummaryCard}>
+          <div className={styles.bookSummaryHeader}>
+            <div className={styles.bookSummaryAvatar}>👩</div>
+            <div className={styles.bookSummaryInfo}>
+              <div className={styles.bookSummaryName}>
+                Sarah Mitchell
+                <span className={styles.bookSummaryId}>Verified tutor</span>
+              </div>
+              <div className={styles.bookSummaryService}>
+                Math Tutoring · Latin · Exam Prep
+              </div>
+            </div>
+          </div>
+          <div className={styles.bookSummaryDetails}>
+            <div className={styles.bookSummaryRow}>
+              <span className={styles.bookSummaryLabel}>Provider</span>
+              <span className={styles.bookSummaryValue}>Sarah Mitchell</span>
+            </div>
+            <div className={styles.bookSummaryRow}>
+              <span className={styles.bookSummaryLabel}>Service</span>
+              <span className={styles.bookSummaryValue}>Math Tutoring</span>
+            </div>
+            <div className={styles.bookSummaryRow}>
+              <span className={styles.bookSummaryLabel}>Date/Time</span>
+              <span className={styles.bookSummaryValue}>Friday 6PM EST</span>
+            </div>
+            <div className={styles.bookSummaryRow}>
+              <span className={styles.bookSummaryLabel}>Duration</span>
+              <span className={styles.bookSummaryValue}>60 minutes</span>
+            </div>
+            <div className={styles.bookSummaryTotal}>
+              <span className={styles.bookSummaryLabel}>Session total</span>
+              <span className={styles.bookSummaryValue}>$65.00</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Form card */}
+        <div className={styles.bookFormCard}>
+          <h2 className={styles.bookFormCardTitle}>Select a time</h2>
+
+          <div className={styles.bookFormGroup}>
+            <label className={styles.bookFormLabel} htmlFor="booking-start">
+              Date
+            </label>
             <input
+              id="booking-start"
               type="date"
+              className={styles.bookFormInput}
               value={startDate}
               onChange={(e) => {
                 setStartDate(e.target.value);
                 setWindowError(null);
               }}
-              className="border rounded px-2 py-1"
               aria-label="Window start date"
             />
-          </label>
-          <label className="text-sm">
-            <span className="block text-xs text-gray-500">End</span>
+          </div>
+
+          <div className={styles.bookFormGroup}>
+            <label className={styles.bookFormLabel} htmlFor="booking-end">
+              End
+            </label>
             <input
+              id="booking-end"
               type="date"
+              className={styles.bookFormInput}
               value={endDate}
               onChange={(e) => {
                 setEndDate(e.target.value);
                 setWindowError(null);
               }}
-              className="border rounded px-2 py-1"
               aria-label="Window end date"
             />
-          </label>
-        </div>
-        {!windowValid && (
-          <p
-            className="mt-2 text-red-600 text-sm"
-            role="alert"
-            aria-live="polite"
-          >
-            {windowError || 'Window exceeds 30-day cap or is out of range.'}
-          </p>
-        )}
-      </section>
-
-      {/* Refresh slots */}
-      <section aria-label="Refresh slots" className="mb-4">
-        <button
-          onClick={() =>
-            refreshSlots(
-              providerId,
-              startDate || new Date().toISOString().slice(0, 10),
-              endDate ||
-                new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
-            )
-          }
-          disabled={!startDate || !endDate || !windowValid}
-          className="px-4 py-2 bg-blue-700 text-white rounded text-sm disabled:opacity-50 disabled:cursor-not-allowed"
-          aria-label="Refresh available slots"
-        >
-          Refresh slots
-        </button>
-      </section>
-
-      {/* Slot list */}
-      <section aria-label="Available time slots">
-        {loading && (
-          <p className="text-sm text-gray-500" aria-live="polite">
-            Loading slots…
-          </p>
-        )}
-        {fetchError && (
-          <div
-            className="p-4 bg-red-50 border border-red-200 rounded"
-            role="alert"
-            aria-live="assertive"
-          >
-            <p className="text-red-800 text-sm font-medium">Slot unavailable</p>
-            <p className="text-red-700 text-sm">{fetchError}</p>
-            <button
-              onClick={() => refreshSlots(providerId, startDate, endDate)}
-              className="mt-2 px-3 py-1 bg-red-100 text-red-800 rounded text-xs hover:bg-red-200"
-              aria-label="Retry loading slots"
-            >
-              Retry
-            </button>
+            {!windowValid && (
+              <p
+                role="alert"
+                aria-live="polite"
+                className="text-sm text-red-600 mt-1"
+              >
+                {windowError ?? 'Window exceeds 30-day cap.'}
+              </p>
+            )}
           </div>
-        )}
-        {!loading &&
-          !fetchError &&
-          slots.length === 0 &&
-          startDate &&
-          endDate && (
-            <div
-              className="p-4 bg-gray-50 border border-gray-200 rounded"
-              aria-label="Empty state"
+
+          <div className={styles.bookFormGroup}>
+            <label className={styles.bookFormLabel}>
+              Available times for {startDate}
+            </label>
+            <div className={styles.bookTimeSlots}>
+              {slots.map((slot) => (
+                <button
+                  key={slot.start_utc}
+                  className={`${styles.bookTimeSlot} ${
+                    selectedSlotUtc === slot.start_utc
+                      ? styles.bookTimeSlotSelected
+                      : ''
+                  }`}
+                  onClick={() => handleSelectSlot(slot.start_utc)}
+                  aria-pressed={selectedSlotUtc === slot.start_utc}
+                >
+                  {getSlotLabel(slot.start_utc)}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className={styles.bookFormGroup}>
+            <label className={styles.bookFormLabel} htmlFor="booking-service">
+              Service
+            </label>
+            <select id="booking-service" className={styles.bookFormSelect}>
+              <option>Math Tutoring — $65 (60 min)</option>
+              <option>Latin Translation Help — $55 (45 min)</option>
+              <option>Test Strategy Session — $90 (90 min)</option>
+            </select>
+          </div>
+
+          {/* Hold countdown (PENDING timer display) */}
+          {hold && hold.status === 'PENDING' && (
+            <section
+              aria-label="Hold countdown"
+              className={`${styles.bookFormGroup} ${styles.bookCountdown}`}
             >
-              <p className="text-gray-600 text-sm">
-                No available slots in this window.
+              <h3 className="text-sm font-semibold text-primary-700">
+                Hold in progress
+              </h3>
+              <p
+                className="text-sm text-primary-700 mt-1"
+                aria-live="polite"
+                aria-atomic="true"
+              >
+                {countdown !== null
+                  ? `Expires in ${countdown}s`
+                  : 'Referencing server expiry…'}
               </p>
-              <p className="text-gray-500 text-xs mt-1">
-                Try a different date range or provider.
+            </section>
+          )}
+
+          {/* Expired hold recovery */}
+          {hold && hold.status === 'EXPIRED' && (
+            <section
+              aria-label="Expired hold recovery"
+              className={`${styles.bookFormGroup} ${styles.bookCountdown}`}
+            >
+              <h3 className="text-sm font-semibold text-amber-900">
+                Hold expired
+              </h3>
+              <p className="text-sm text-amber-800 mt-1">
+                The reserved time has been released.
               </p>
+              <button
+                onClick={recoverFromExpiredHold}
+                className="mt-3 px-4 py-2 bg-amber-600 text-white rounded hover:bg-amber-700 text-sm"
+                aria-label="Re-pick a slot after expiry"
+              >
+                Re-pick a slot
+              </button>
+            </section>
+          )}
+
+          {/* Error state */}
+          {fetchError && (
+            <div
+              className={styles.bookErrorBar}
+              role="alert"
+              aria-live="assertive"
+            >
+              <p className="text-red-800 text-sm font-medium">
+                Slot unavailable
+              </p>
+              <p className="text-red-700 text-sm">{fetchError}</p>
+              <button
+                onClick={() =>
+                  refreshSlots(providerId, startDate || '', endDate || '')
+                }
+                className="mt-2 px-3 py-1 bg-red-100 text-red-800 rounded text-xs hover:bg-red-200"
+                aria-label="Retry loading slots"
+              >
+                Retry
+              </button>
             </div>
           )}
-        <div className="grid gap-2 mt-2">
-          {slots.map((slot) => {
-            const displayProvider = toDisplay(
-              slot.start_utc as UtcIso,
-              'America/New_York',
-            );
-            const displayConsumer = toDisplay(
-              slot.start_utc as UtcIso,
-              Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-            );
-            const label = `${displayProvider} (local) / ${displayConsumer} (your time)`;
-            return (
-              <button
-                key={slot.start_utc}
-                onClick={() => handleSelectSlot(slot.start_utc)}
-                className={`text-left px-4 py-3 border rounded hover:bg-blue-50 focus:outline-none focus:ring-2 focus:ring-blue-500 ${
-                  selectedSlotUtc === slot.start_utc
-                    ? 'bg-blue-100 border-blue-400'
-                    : 'bg-white border-gray-200'
-                }`}
-                aria-label={`Select slot starting at ${label}`}
-                aria-pressed={selectedSlotUtc === slot.start_utc}
-              >
-                <span className="block font-medium text-sm">{label}</span>
-                <span className="block text-xs text-gray-500 mt-1">
-                  UTC: {slot.start_utc} → {slot.end_utc}
-                </span>
-              </button>
-            );
-          })}
+
+          {/* Empty state */}
+          {!loading &&
+            !fetchError &&
+            slots.length === 0 &&
+            startDate &&
+            endDate && (
+              <div className={styles.bookEmptyState} aria-label="Empty state">
+                <p className="text-gray-600 text-sm">
+                  No available slots in this window.
+                </p>
+                <p className="text-gray-500 text-xs mt-1">
+                  Try a different date range or provider.
+                </p>
+              </div>
+            )}
         </div>
-      </section>
 
-      {/* Hold countdown (PENDING timer display) */}
-      {hold && hold.status === 'PENDING' && (
-        <section
-          aria-label="Hold countdown"
-          className="mt-6 p-4 bg-blue-50 border border-blue-200 rounded"
-        >
-          <h2 className="text-sm font-semibold text-blue-900">
-            Hold in progress
-          </h2>
-          <p
-            className="text-xs text-blue-700 mt-1"
-            aria-live="polite"
-            aria-atomic="true"
-          >
-            {countdown !== null
-              ? `Expires in ${countdown}s`
-              : 'Referencing server expiry…'}
-          </p>
-          <p className="text-xs text-blue-600 mt-1">
-            Booking: {hold.bookingId}
-          </p>
-        </section>
-      )}
+        {/* Deposit info */}
+        <div className={styles.bookDepositInfo}>
+          <div className={styles.bookDepositLabel}>
+            <strong>Refundable deposit</strong>
+            <br />
+            To confirm your slot
+          </div>
+          <div className={styles.bookDepositAmount}>$20.00</div>
+        </div>
 
-      {hold && hold.status === 'EXPIRED' && (
-        <section
-          aria-label="Expired hold recovery"
-          className="mt-6 p-4 bg-amber-50 border border-amber-200 rounded"
-        >
-          <h2 className="text-sm font-semibold text-amber-900">Hold expired</h2>
-          <p className="text-xs text-amber-800 mt-1">
-            The reserved time has been released.
+        {/* Policy box */}
+        <div className={styles.bookPolicyBox}>
+          <div className={styles.bookPolicyTitle}>📝 Cancellation policy</div>
+          <p className={styles.bookPolicyText}>
+            Free cancellation up to 24 hours before your session. Cancellations
+            within 24 hours are non-refundable. The deposit will be applied
+            toward your session total.
           </p>
-          <button
-            onClick={recoverFromExpiredHold}
-            className="mt-3 px-4 py-2 bg-amber-600 text-white rounded text-sm hover:bg-amber-700"
-            aria-label="Re-pick a slot after expiry"
-          >
-            Re-pick a slot
+        </div>
+
+        {/* Privacy note */}
+        <div className={styles.bookPrivacyNote}>
+          <div className={styles.bookPrivacyIcon}>🔒</div>
+          <p className={styles.bookPrivacyText}>
+            Your booking is <strong>private and secure</strong>. The provider
+            will only see your anonymous ID and the service booked. Contact
+            details are never shared without your explicit consent.
+          </p>
+        </div>
+
+        {/* Form actions */}
+        <div className={styles.bookFormActions}>
+          <button className={`${styles.bookBtn} ${styles.bookBtnOutline}`}>
+            Back
           </button>
-        </section>
-      )}
-
-      {/* Selected slot + create booking */}
-      {selectedSlotUtc && !hold && (
-        <section
-          aria-label="Selected slot"
-          className="mt-6 p-4 bg-green-50 border border-green-200 rounded"
-        >
-          <h2 className="text-sm font-semibold text-green-900">
-            Selected slot
-          </h2>
-          <p className="text-xs text-green-800 mt-1">
-            Start (UTC): {selectedSlotUtc}
-          </p>
           <button
+            className={`${styles.bookBtn} ${styles.bookBtnPrimary}`}
             onClick={() =>
               handleCreateBooking(
-                selectedSlotUtc,
+                selectedSlotUtc!,
                 new Date(
-                  new Date(selectedSlotUtc).getTime() + 60 * 60 * 1000,
+                  new Date(selectedSlotUtc!).getTime() + 60 * 60 * 1000,
                 ).toISOString(),
               )
             }
-            className="mt-3 px-4 py-2 bg-green-700 text-white rounded text-sm hover:bg-green-800"
-            aria-label="Create booking for selected slot"
           >
-            Confirm booking (idempotent key minted)
+            Confirm booking
           </button>
-        </section>
-      )}
+        </div>
+
+        {/* Status steps */}
+        <div className={styles.bookStatusSteps}>
+          <span
+            className={`${styles.bookStatusStep} ${styles.bookStatusStepCompleted}`}
+          >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <polyline points="20 6 9 17 4 12" />
+            </svg>
+            Booking submitted
+          </span>
+          <span
+            className={`${styles.bookStatusStep} ${styles.bookStatusStepCurrent}`}
+          >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <circle cx="12" cy="12" r="10" />
+              <polyline points="12 6 12 12 16 14" />
+            </svg>
+            Payment processing
+          </span>
+          <span className={styles.bookStatusArrow}>→</span>
+          <span className={styles.bookStatusStep}>
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+              <line x1="16" y1="2" x2="16" y2="6" />
+              <line x1="8" y1="2" x2="8" y2="6" />
+              <line x1="3" y1="10" x2="21" y2="10" />
+            </svg>
+            Session scheduled
+          </span>
+        </div>
+      </div>
 
       {/* Provisional-guest hook — ONLY behind decided flag */}
       <ProvisionalGuestHook decided={guestHookDecided} />
 
       {/* Mobile note for verification */}
       {isMobile && (
-        <p className="mt-6 text-xs text-gray-400">
+        <p className="text-center text-xs text-gray-400 mt-4">
           Mobile viewport (≤480px) active.
         </p>
       )}
