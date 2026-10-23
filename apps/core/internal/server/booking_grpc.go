@@ -17,12 +17,21 @@ import (
 // caller-identity role gating (D25/D25b/D25c).
 type BookingGRPCServer struct {
 	bookingv1.UnimplementedBookingJourneyServiceServer
-	service *booking.SagaService
+	service       *booking.SagaService
+	identity      booking.CallerIdentityResolver
+	readAudit     booking.ReadAuditSink
 }
 
 // NewBookingGRPCServer constructs a new gRPC adapter for the booking journey service.
 func NewBookingGRPCServer(service *booking.SagaService) *BookingGRPCServer {
 	return &BookingGRPCServer{service: service}
+}
+
+// NewBookingGRPCServerWithSeams constructs the adapter with the identity and
+// read-audit seams wired (ADR-039 D25/D30). Used by tests and by production
+// wiring once the seams are supplied.
+func NewBookingGRPCServerWithSeams(service *booking.SagaService, identity booking.CallerIdentityResolver, readAudit booking.ReadAuditSink) *BookingGRPCServer {
+	return &BookingGRPCServer{service: service, identity: identity, readAudit: readAudit}
 }
 
 // CreateBooking adapts the CreateBooking RPC. The flow is:
