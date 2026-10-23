@@ -1,0 +1,84 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
+# Ticket: TKT-289d — Gateway auth verifies RS256 via Valkey (same contract as 289c)
+
+- **Type:** bugfix
+- **Priority:** P0
+- **Tags:** auth, crypto, verification, gateway
+- **Status:** in-progress
+- **Responsible agent:** backend-dev
+- **Agents (lifecycle):** backend-dev (author/cutter); backend-dev (implementer); (pending) testing; (pending) QA; backend-lead (closer)
+- **Created:** 2026-10-23
+- **Linked sessions:** `docs/sessions/2026-10-23.md`
+- **Linked ADRs:** ADR-037 (Valkey cache), ADR-039 (REST gateway carrier)
+- **Linked tickets:** TKT-289c (contract sibling — same Valkey `core:pubkey` RS256 pattern); TKT-289b (armed Transit mint)
+
+## Goal
+
+When `CSPRNG_MINT_TRANSIT=1` is armed, the gateway auth surface (`apps/gateway/src/auth/auth.controller.ts` and its JWT-hook seam `extractBearerToken`) verifies forwarded Core assertions with RS256 using the public key cached in Valkey (`core:pubkey`), falling back to HS256 when unarmed. Same contract as TKT-289c: fail-closed (deny if Valkey unreachable or key missing), no env override for the public key (`CSPRNG_JWT_PUBLIC_KEY` rejected per ADR-037), SSL connection handled honestly (`ssl_check_hostname=False`, `ssl_cert_reqs="none"`).
+
+## Scope
+
+- In scope: `apps/gateway/src/auth/auth.controller.ts` (verification hook / middleware integration); `docs/tickets/TKT-289d-gateway-auth-verify.md`.
+- Out of scope: changing Core mint; changing Valkey key layout; building a new HTTP JWKS route (ADR-037 excludes this); no mock data.
+
+## Implementation details
+
+- Consume ADR-037 contract: `REDIS_URL` points to Valkey; `GET core:pubkey` returns SPKI PEM when `CSPRNG_MINT_TRANSIT == "1"`.
+- Gateway auth surface uses `extractBearerToken` (existing JWT hook); verification applies the same RS256/HS256 branching as 289c (`jwt_public_key_pem` configured from Valkey; `jwt_secret` for HS256 fallback).
+- SSL connection: `ssl_check_hostname=False`, `ssl_cert_reqs="none"` (same fix as 289c; resolves `CERTIFICATE_VERIFY_FAILED` against localhost Valkey TLS).
+- No `CSPRNG_JWT_PUBLIC_KEY` env override (rejected: diverges from ADR-037 caching contract).
+
+## Plan
+
+1. Create ticket (this file) linked to 289c.
+2. Read Valkey `core:pubkey` in gateway auth hook when armed.
+3. Apply RS256 verify with `jwt` (PyJWT) against PEM; HS256 fallback with `jwt_secret`.
+4. Fail-closed: deny on empty PEM + unconfigured secret; deny on Valkey unreachable.
+5. No mock endpoint; no invented test fixtures beyond existing gateway auth harness.
+
+## Decision log (reasoning required)
+
+| Date | Decision | Reasoning | Alternatives rejected |
+| ------ | -------- | --------- | --------------------- |
+| 2026-10-23 | Same Valkey contract as 289c — `core:pubkey` for RS256, HS256 fallback | ADR-037 caches the public key in Valkey; gateway already has `REDIS_URL` access; mirroring 289c prevents divergent auth semantics. | Read key from env (rejected: diverges from ADR-037); build separate JWKS endpoint (rejected: out of scope per ADR-037); skip RS256 (rejected: breaks when Transit armed) |
+
+## Acceptance criteria
+
+- [ ] Gateway auth verifies RS256 token from Valkey `core:pubkey` when `CSPRNG_MINT_TRANSIT=1`.
+  Pass bar: `curl -v -H "authorization: Bearer <RS256-token>" ...` against gateway auth endpoint → allowed (real Valkey, no stub).
+- [ ] HS256 path works when Transit unset (no regression against existing auth flow).
+  Pass bar: `.venv/bin/python -m pytest` gateway auth suite → exit 0.
+- [ ] Fail-closed: unreachable Valkey or missing key denies every call (no silent accept).
+  Pass bar: manual/test deny with empty `core:pubkey` or missing `REDIS_URL`.
+- [ ] No env override (`CSPRNG_JWT_PUBLIC_KEY`); only Valkey provides RS256 material.
+  Pass bar: `grep -v 'CSPRNG_JWT_PUBLIC_KEY' apps/gateway/src/auth/` non-empty absence.
+
+## AC waivers
+
+none
+
+## Audit
+
+- 2026-10-23: backend-dev (author) — ticket TKT-289d created; linked to 289c; contract aligned with ADR-037/039; scope limited to gateway auth controller; no invented specs.
+- 2026-10-23: (pending) implementer — expected commit with `Refs: TKT-289d`.
+
+## Verification
+
+```
+.venv/bin/ruff check . → exit 0 (pending)
+.venv/bin/mypy src → exit 0 (pending)
+.venv/bin/python -m pytest apps/gateway/src/auth/ → exit 0 (pending)
+node scripts/gate-doc-integrity.mjs → exit 0 (pending, no new REGRESSION expected)
+```
+
+## Risks / open questions
+
+- `redis-py` / `cryptography` licenses: MIT / BSD — OSS-friendly (same as 289c).
+- Gateway down surfaces as generic 503; auth refusal surfaces as 401 with `search not permitted` (same family literal as 289c/106z) — no divergence.
+- 289d clarification: user instructed "same pattern"; scope pinned to `auth.controller.ts` above. Any expansion (new endpoint, middleware, JWKS route) requires explicit instruction.
+
+## Files touched (TKT-289d — pending)
+
+- `docs/tickets/TKT-289d-gateway-auth-verify.md` (this file; created from TEMPLATE.md)
+- `apps/gateway/src/auth/auth.controller.ts` (pending implementation; same Valkey contract as 289c)
