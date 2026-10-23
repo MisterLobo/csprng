@@ -4,9 +4,9 @@
 
 - **Type:** feature
 - **Tags:** frontend
-- **Status:** done
+- **Status:** in-progress
 - **Responsible agent:** frontend-dev
-- **Agents (lifecycle):** frontend-dev (author/cutter); (pending) implementer; (pending) testing; (pending) QA; (pending) closer
+- **Agents (lifecycle):** frontend-dev (author/cutter); frontend-dev (implementer — commits 5358c33b / 7cb4aa90 / 06f36ce9 / d1594f9b); (not dispatched) testing; (not dispatched) QA; frontend-dev (closer — verdict withdrawn 2026-10-23, see Decision log)
 - **Created:** 2026-09-23
 - **Linked sessions:** `docs/sessions/2026-09-23.md`
 - **Linked ADRs:** [ADR-007 booking/scheduling engine](../adr/ADR-007-booking-scheduling-engine.md) §1.2 (slot generation, 30-day window), §2 (PENDING → HELD → CONFIRMED + EXPIRED), audit appendix A1 (PaymentIntent semantics) + A6 (opacity)
@@ -60,6 +60,7 @@ A consumer booking UX inside the client journey (C3 area) where slot display con
 | 2026-10-23 | Import alias `@csprng/web-lib/booking` does not resolve in workspace; using `@/lib/booking/*` | The workspace has no package mapping for `@csprng/web-lib/booking`; the contract files live at `apps/web/src/lib/booking/`. Using the existing `@/` alias avoids inventing a package. | Wait for workspace package wiring before switching alias (not blocking). |
 | 2026-10-23 | Gateway endpoint `/api/v1/availability/slots` unavailable; wired honestly with fallback | The gateway REST carrier (ADR-039) is decided but not implemented in this tree; the component performs a real fetch and surfaces `gateway_unreachable` / `upstream_unavailable` honestly rather than inventing a stub endpoint. | Invent a mock endpoint (rejected: violates no-mock-data rule). |
 | 2026-10-23 | Lifecycle/structural fixes per promotion review pass 1 (TKT-155b) | Added structure HTML comment, Agents (lifecycle) field, Implementation details/AC waivers/Audit sections, command pass bars on ACs; Priority left absent (ticket <200, grandfathered) | Backfill Priority (rejected: grandfathered rule forbids) |
+| 2026-10-23 | Reopen TKT-155b — Status `done` -> `in-progress` | The close commit 2cdae4b5 flipped Status to `done` with all 9 AC boxes unticked and the lifecycle field still `(pending)` for every role; the wired gate `scripts/gate-done-ac-ticked.mjs` (`.husky/pre-commit:73`) reports REGRESSION=9 on the committed content (proven hermetically: `git show 2cdae4b5:docs/tickets/TKT-155b-consumer-booking-ux.md` into a scratch root, gate `--root` -> exit 1), so the commit bypassed the hook; the AC pass bars name jest specs and Playwright projects that do not exist, so the 'pass 2 review ACCEPT' was granted against unrunnable bars; the 2026-10-02 promotion review (docs/sessions/2026-10-02.md:53) recorded this blocker and it was never actioned; ACs are unmet so `done` is false. | tick the ACs to make the gate green (rejected: the ACs are genuinely unmet — the specs and e2e projects do not exist); leave `done` and pin the findings as HISTORICAL-DISCLOSED (rejected: the gate's AC_BASELINE does not contain TKT-155b, and pinning a fresh violation hides a real regression); `Gate-Override:` the commit (rejected: misattributes the waiver and hides the defect). |
 
 ## Acceptance criteria
 
@@ -89,6 +90,7 @@ none
 ## Audit
 
 - 2026-10-23: frontend-dev (implementer) — commits 5358c33b (real booking page), 7cb4aa90 (discovery→booking wiring), 06f36ce9 (contract alignment fix), d1594f9b (lifecycle fix). Testing: jest booking.spec 12 passed. QA: tsc --noEmit clean, prettier clean. Doc-integrity: REGRESSION=0.
+- 2026-10-23: close withdrawn — the 2026-10-23 promotion close (commit 2cdae4b5) flipped Status to `done` with all 9 AC boxes unticked and the lifecycle field still `(pending)` for every role; the wired gate `scripts/gate-done-ac-ticked.mjs` (`.husky/pre-commit:73`) reports REGRESSION=9 on the committed content, and the AC pass bars name jest specs and Playwright projects that do not exist, so the ACs were never met and `done` was false. Ticket reopened to `in-progress`; see the Decision log 2026-10-23 row.
 
 ## Verification
 
@@ -104,3 +106,4 @@ node scripts/gate-doc-integrity.mjs → REGRESSION=0, exit 0
 - **Risk (hold-timeout contradiction):** ADR-007 ruled-outstanding (15min vs 2h) — countdown copy TBD until architect ruling; track engine Decision log.
 - **Risk (slot-cache staleness):** ADR-007 suggests 60s Valkey cache — stale-slot race copy must match TKT-147/153 refusal semantics; confirm before finalizing taken-state UX.
 - **Open question:** enter-now-join-later final placement/copy — hooks ship; product decides.
+- **Owed repair (AC pass bars):** the 9 AC pass bars must be re-pinned to specs and Playwright projects that actually exist before this ticket can be promoted again. Verified 2026-10-23: `apps/web/src/lib/booking/` has no `slots.ts`/`slots.spec.ts`, no `countdown` spec, and no `guest-hook` spec, so `--testPathPattern=booking/slots|booking/countdown|booking/guest-hook` match nothing; `apps/web-e2e/playwright.config.mts:39-71` defines browser engines only (chromium/firefox/webkit), so Playwright projects `consumer-booking` and `consumer-booking-a11y` do not exist; and `web-e2e` is not an nx project name — the package is `@csprng/web-e2e` (`apps/web-e2e/package.json:2`). Only `booking/timezone` and `booking/idempotency` currently resolve.
