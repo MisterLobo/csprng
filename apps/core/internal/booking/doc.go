@@ -22,8 +22,7 @@
 // (see "Deliberate omissions" below). What is pinned here is the wire
 // contract those routes will implement:
 //
-//	POST   /api/v1/bookings                 create       201, 200 on replay
-//	                                      (Idempotency-Key header, opaque token)
+//	(superseded by ADR-039: transport is gRPC csprng.booking.v1 — see ADR-039)
 //	GET    /api/v1/bookings/:id             read         200
 //	POST   /api/v1/bookings/:id/confirm     provider     200
 //	POST   /api/v1/bookings/:id/reject      provider     200
