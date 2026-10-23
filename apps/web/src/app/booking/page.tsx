@@ -12,6 +12,7 @@ import { toDisplay, type UtcIso } from '@/lib/booking/timezone';
 import {
   querySlots,
   createBooking,
+  fetchProviderPublic,
   JourneyApiError,
   type BookingStatus,
 } from '@/lib/booking/api';
@@ -91,14 +92,14 @@ function ProvisionalGuestHook({ decided }: { decided: boolean }) {
       aria-label="Provisional guest"
       className={`${styles.bookFormGroup} ${styles.bookErrorBar}`}
     >
-      <h3 className="text-sm font-semibold text-amber-900">Guest access</h3>
-      <p className="text-sm text-amber-800 mt-1">
+      <h3 className="text-sm font-semibold text-[#6366f1]">Guest access</h3>
+      <p className="mb-6 text-sm text-[#4b5563]">
         Enter now, join later. You will receive instructions for full account
         setup after booking.
       </p>
       <a
         href={`/auth/register?context=provisional&return=${returnTo}`}
-        className="mt-3 inline-block px-4 py-2 bg-amber-600 text-white rounded hover:bg-amber-700 text-sm"
+        className="mt-3 inline-block px-4 py-2 bg-[#6366f1] text-white rounded hover:bg-[#4f46e5] text-sm"
         aria-label="Join"
       >
         Join
@@ -114,6 +115,15 @@ function ProvisionalGuestHook({ decided }: { decided: boolean }) {
 function BookingPageInner() {
   const searchParams = useSearchParams();
   const [providerId, setProviderId] = useState('');
+  const [providerProfile, setProviderProfile] = useState<{
+    providerId?: string;
+    displayName?: string;
+    serviceTypes?: string[];
+    avatarUrl?: string;
+    slotDurationMinutes?: number;
+    price?: number;
+    verified?: boolean;
+  } | null>(null);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [slots, setSlots] = useState<TimeSlot[]>([]);
@@ -247,6 +257,35 @@ function BookingPageInner() {
     if (providerId) refreshSlots(providerId, today, end);
   }, [providerId, refreshSlots]);
 
+  // Fetch public provider profile when providerId is present
+  useEffect(() => {
+    if (!providerId) {
+      setProviderProfile(null);
+      return;
+    }
+    fetchProviderPublic(providerId)
+      .then((p) => {
+        setProviderProfile({
+          providerId: p.providerId,
+          displayName: p.displayName || 'Unknown Provider',
+          serviceTypes: p.serviceTypes || ['General'],
+          avatarUrl: p.avatarUrl || '',
+          slotDurationMinutes: p.slotDurationMinutes || 60,
+          verified: p.verified,
+        });
+      })
+      .catch(() => {
+        setProviderProfile({
+          providerId: providerId,
+          displayName: 'Unknown Provider',
+          serviceTypes: ['General'],
+          avatarUrl: '',
+          slotDurationMinutes: 60,
+          verified: false,
+        });
+      });
+  }, [providerId]);
+
   // Slot selection with race-state awareness
   const handleSelectSlot = useCallback(
     (utcSlot: string) => {
@@ -323,12 +362,17 @@ function BookingPageInner() {
   if (!providerId) {
     return (
       <main className={`${styles.bookContainer} mx-auto px-4 py-8`}>
-        <div className={styles.bookFormCard}>
-          <h1 className="text-2xl font-bold mb-2">Book a session</h1>
-          <p className="mb-6 text-sm text-gray-600">
+        <div className="bg-white border border-[#e5e7eb] rounded-[1.5rem] p-6 mb-6 shadow-[0_1px_2px_0_rgb(0,0,0,0.05)]">
+          <h1 className="text-[1.5rem] font-bold mb-[0.5rem]">
+            Book a session
+          </h1>
+          <p className="mb-6 text-sm text-[#4b5563]">
             Choose a provider to book.
           </p>
-          <a href="/" className={`${styles.bookBtn} ${styles.bookBtnPrimary}`}>
+          <a
+            href="/"
+            className="inline-block px-4 py-2 rounded-lg text-sm font-medium bg-[#6366f1] text-white hover:bg-[#4f46e5] transition-colors duration-150"
+          >
             Choose a provider
           </a>
         </div>
@@ -337,88 +381,133 @@ function BookingPageInner() {
   }
 
   return (
-    <main className={styles.bookRoot}>
-      <div className={styles.bookContainer}>
+    <main className="bg-[#fafafa] font-[Inter] antialiased text-[#111827] leading-relaxed">
+      <div className="max-w-[600px] mx-auto px-4 py-8">
         {/* Header: logo + nav */}
-        <header className={styles.bookHeader}>
-          <a href="/" className={styles.bookLogo}>
+        <header className="flex items-center justify-between p-4 bg-white/95 border-b border-[#f3f4f6] sticky top-0 z-50 backdrop-blur-[8px]">
+          <a
+            href="/"
+            className="text-xl font-bold text-[#111827] tracking-[-0.025em] no-underline"
+          >
             csprng<span>.</span>
           </a>
-          <a href="/" className={styles.bookNavLink}>
+          <a
+            href="/"
+            className="text-sm font-medium text-[#4b5563] no-underline px-3 py-2 rounded-lg hover:text-[#111827] hover:bg-[#f3f4f6] transition-colors duration-150"
+          >
             Cancel
           </a>
         </header>
 
         {/* Back nav */}
-        <nav className={styles.bookBackNav}>
-          <a href="/" className={styles.bookBackLink}>
+        <nav className="mb-6">
+          <a
+            href="/"
+            className="inline-flex items-center gap-2 text-sm font-medium text-[#4b5563] no-underline px-3 py-2 rounded-lg hover:text-[#111827] hover:bg-[#f3f4f6] transition-colors duration-150"
+          >
             ← Back to profile
           </a>
         </nav>
 
         {/* Secure banner */}
-        <div className={styles.bookSecureBanner}>
-          <div className={styles.bookSecureBannerIcon}>🔒</div>
-          <div className={styles.bookSecureBannerContent}>
-            <div className={styles.bookSecureBannerTitle}>
+        <div className="flex items-center gap-4 p-5 bg-gradient-to-br from-[#ecfdf5] to-[#d1fae5] border border-[#059669]/20 rounded-[1.5rem] mb-6 shadow-[0_1px_2px_0_rgb(0,0,0,0.05)]">
+          <div className="w-12 h-12 bg-white/60 rounded-xl flex items-center justify-center flex-shrink-0">
+            🔒
+          </div>
+          <div className="flex-1">
+            <div className="font-bold text-[#059669] mb-1 text-base">
               Your booking is secure
             </div>
-            <div className={styles.bookSecureBannerText}>
+            <div className="text-sm text-[#4b5563]">
               Your booking details are protected and private.
             </div>
           </div>
         </div>
 
         {/* Summary card */}
-        <div className={styles.bookSummaryCard}>
-          <div className={styles.bookSummaryHeader}>
-            <div className={styles.bookSummaryAvatar}>👩</div>
-            <div className={styles.bookSummaryInfo}>
-              <div className={styles.bookSummaryName}>
-                Sarah Mitchell
-                <span className={styles.bookSummaryId}>Verified tutor</span>
+        <div className="bg-white border border-[#e5e7eb] rounded-[1.5rem] p-6 mb-6 shadow-[0_4px_6px_-1px_rgb(0,0,0,0.07),_0_2px_4px_-2px_rgb(0,0,0,0.05)]">
+          <div className="flex gap-4 pb-4 border-b border-[#f3f4f6] mb-4">
+            <div className="w-14 h-14 bg-gradient-to-br from-[#eef2ff] to-[#c7d2fe] rounded-xl flex items-center justify-center text-2xl flex-shrink-0 shadow-[0_1px_2px_0_rgb(0,0,0,0.05)]">
+              👩
+            </div>
+            <div className="flex-1">
+              <div className="font-semibold mb-1 flex items-center gap-2 flex-wrap">
+                {providerProfile?.displayName || 'Sarah Mitchell'}
+                <span className="text-xs px-2 py-0.5 bg-[#f3f4f6] rounded-full text-[#9ca3af] font-medium">
+                  Verified tutor
+                </span>
               </div>
-              <div className={styles.bookSummaryService}>
-                Math Tutoring · Latin · Exam Prep
+              <div className="text-sm text-[#4b5563]">
+                {providerProfile?.serviceTypes?.join(' · ') ||
+                  'Math Tutoring · Latin · Exam Prep'}
               </div>
             </div>
           </div>
-          <div className={styles.bookSummaryDetails}>
-            <div className={styles.bookSummaryRow}>
-              <span className={styles.bookSummaryLabel}>Provider</span>
-              <span className={styles.bookSummaryValue}>Sarah Mitchell</span>
+          <div className="flex flex-col gap-3">
+            <div className="flex justify-between items-center text-sm">
+              <span className="text-[#9ca3af] flex items-center gap-2">
+                Provider
+              </span>
+              <span className="font-medium flex items-center gap-2 text-[#111827]">
+                {providerProfile?.displayName || 'Sarah Mitchell'}
+              </span>
             </div>
-            <div className={styles.bookSummaryRow}>
-              <span className={styles.bookSummaryLabel}>Service</span>
-              <span className={styles.bookSummaryValue}>Math Tutoring</span>
+            <div className="flex justify-between items-center text-sm">
+              <span className="text-[#9ca3af] flex items-center gap-2">
+                Service
+              </span>
+              <span className="font-medium flex items-center gap-2 text-[#111827]">
+                {providerProfile?.serviceTypes?.[0] || 'Math Tutoring'}
+              </span>
             </div>
-            <div className={styles.bookSummaryRow}>
-              <span className={styles.bookSummaryLabel}>Date/Time</span>
-              <span className={styles.bookSummaryValue}>Friday 6PM EST</span>
+            <div className="flex justify-between items-center text-sm">
+              <span className="text-[#9ca3af] flex items-center gap-2">
+                Date/Time
+              </span>
+              <span className="font-medium flex items-center gap-2 text-[#111827]">
+                {startDate ? 'Scheduled session' : 'Select a date and time'}
+              </span>
             </div>
-            <div className={styles.bookSummaryRow}>
-              <span className={styles.bookSummaryLabel}>Duration</span>
-              <span className={styles.bookSummaryValue}>60 minutes</span>
+            <div className="flex justify-between items-center text-sm">
+              <span className="text-[#9ca3af] flex items-center gap-2">
+                Duration
+              </span>
+              <span className="font-medium flex items-center gap-2 text-[#111827]">
+                {providerProfile?.slotDurationMinutes
+                  ? `${providerProfile.slotDurationMinutes} minutes`
+                  : '60 minutes'}
+              </span>
             </div>
-            <div className={styles.bookSummaryTotal}>
-              <span className={styles.bookSummaryLabel}>Session total</span>
-              <span className={styles.bookSummaryValue}>$65.00</span>
+            <div className="pt-4 mt-3 border-t-2 border-[#f3f4f6]">
+              <span className="text-[#9ca3af] flex items-center gap-2">
+                Session total
+              </span>
+              <span className="font-medium flex items-center gap-2 text-[#111827]">
+                {providerProfile?.price
+                  ? `$${providerProfile.price}`
+                  : providerProfile?.slotDurationMinutes
+                    ? `${providerProfile.slotDurationMinutes} min`
+                    : '$65.00'}
+              </span>
             </div>
           </div>
         </div>
 
         {/* Form card */}
-        <div className={styles.bookFormCard}>
-          <h2 className={styles.bookFormCardTitle}>Select a time</h2>
+        <div className="bg-white border border-[#e5e7eb] rounded-[1.5rem] p-6 mb-6 shadow-[0_1px_2px_0_rgb(0,0,0,0.05)]">
+          <h2 className="text-[1.5rem] font-bold mb-[0.5rem]">Select a time</h2>
 
-          <div className={styles.bookFormGroup}>
-            <label className={styles.bookFormLabel} htmlFor="booking-start">
+          <div className="mb-5">
+            <label
+              className="text-sm font-semibold text-[#6366f1]"
+              htmlFor="booking-start"
+            >
               Date
             </label>
             <input
               id="booking-start"
               type="date"
-              className={styles.bookFormInput}
+              className="w-full px-4 py-3 border-2 border-[#e5e7eb] rounded-xl text-base bg-[#fafafa] transition-all duration-150"
               value={startDate}
               onChange={(e) => {
                 setStartDate(e.target.value);
@@ -428,14 +517,17 @@ function BookingPageInner() {
             />
           </div>
 
-          <div className={styles.bookFormGroup}>
-            <label className={styles.bookFormLabel} htmlFor="booking-end">
+          <div className="mb-5">
+            <label
+              className="text-sm font-semibold text-[#6366f1]"
+              htmlFor="booking-end"
+            >
               End
             </label>
             <input
               id="booking-end"
               type="date"
-              className={styles.bookFormInput}
+              className="w-full px-4 py-3 border-2 border-[#e5e7eb] rounded-xl text-base bg-[#fafafa] transition-all duration-150"
               value={endDate}
               onChange={(e) => {
                 setEndDate(e.target.value);
@@ -447,15 +539,15 @@ function BookingPageInner() {
               <p
                 role="alert"
                 aria-live="polite"
-                className="text-sm text-red-600 mt-1"
+                className="text-sm text-[#4b5563] mt-1"
               >
                 {windowError ?? 'Window exceeds 30-day cap.'}
               </p>
             )}
           </div>
 
-          <div className={styles.bookFormGroup}>
-            <label className={styles.bookFormLabel}>
+          <div className="mb-5">
+            <label className="text-sm font-semibold text-[#6366f1]">
               Available times for {startDate}
             </label>
             <div className={styles.bookTimeSlots}>
@@ -476,12 +568,20 @@ function BookingPageInner() {
             </div>
           </div>
 
-          <div className={styles.bookFormGroup}>
-            <label className={styles.bookFormLabel} htmlFor="booking-service">
+          <div className="mb-5">
+            <label
+              className="text-sm font-semibold text-[#6366f1]"
+              htmlFor="booking-service"
+            >
               Service
             </label>
             <select id="booking-service" className={styles.bookFormSelect}>
-              <option>Math Tutoring — $65 (60 min)</option>
+              <option>
+                {providerProfile?.serviceTypes?.[0] || 'Math Tutoring'} —{' '}
+                {providerProfile?.slotDurationMinutes
+                  ? `${providerProfile.slotDurationMinutes} min`
+                  : '60 min'}
+              </option>
               <option>Latin Translation Help — $55 (45 min)</option>
               <option>Test Strategy Session — $90 (90 min)</option>
             </select>
@@ -493,7 +593,7 @@ function BookingPageInner() {
               aria-label="Hold countdown"
               className={`${styles.bookFormGroup} ${styles.bookCountdown}`}
             >
-              <h3 className="text-sm font-semibold text-primary-700">
+              <h3 className="text-sm font-semibold text-[#6366f1]">
                 Hold in progress
               </h3>
               <p
@@ -514,15 +614,15 @@ function BookingPageInner() {
               aria-label="Expired hold recovery"
               className={`${styles.bookFormGroup} ${styles.bookCountdown}`}
             >
-              <h3 className="text-sm font-semibold text-amber-900">
+              <h3 className="text-sm font-semibold text-[#6366f1]">
                 Hold expired
               </h3>
-              <p className="text-sm text-amber-800 mt-1">
+              <p className="mb-6 text-sm text-[#4b5563]">
                 The reserved time has been released.
               </p>
               <button
                 onClick={recoverFromExpiredHold}
-                className="mt-3 px-4 py-2 bg-amber-600 text-white rounded hover:bg-amber-700 text-sm"
+                className="mt-3 px-4 py-2 bg-[#6366f1] text-white rounded hover:bg-[#4f46e5] text-sm"
                 aria-label="Re-pick a slot after expiry"
               >
                 Re-pick a slot
@@ -537,15 +637,15 @@ function BookingPageInner() {
               role="alert"
               aria-live="assertive"
             >
-              <p className="text-red-800 text-sm font-medium">
+              <p className="text-[#111827] text-sm font-medium">
                 Slot unavailable
               </p>
-              <p className="text-red-700 text-sm">{fetchError}</p>
+              <p className="text-[#111827] text-sm">{fetchError}</p>
               <button
                 onClick={() =>
                   refreshSlots(providerId, startDate || '', endDate || '')
                 }
-                className="mt-2 px-3 py-1 bg-red-100 text-red-800 rounded text-xs hover:bg-red-200"
+                className="mt-2 px-3 py-1 bg-[#d1fae5] text-[#10b981] rounded text-xs hover:bg-red-200"
                 aria-label="Retry loading slots"
               >
                 Retry
@@ -606,7 +706,7 @@ function BookingPageInner() {
             Back
           </button>
           <button
-            className={`${styles.bookBtn} ${styles.bookBtnPrimary}`}
+            className="inline-block px-4 py-2 rounded-lg text-sm font-medium bg-[#6366f1] text-white hover:bg-[#4f46e5] transition-colors duration-150"
             onClick={() =>
               handleCreateBooking(
                 selectedSlotUtc!,
@@ -684,7 +784,7 @@ function BookingPageInner() {
 
       {/* Mobile note for verification */}
       {isMobile && (
-        <p className="text-center text-xs text-gray-400 mt-4">
+        <p className="text-center text-xs text-[#9ca3af] mt-4">
           Mobile viewport (≤480px) active.
         </p>
       )}

@@ -1,0 +1,151 @@
+import {
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Headers,
+  Request,
+  Logger,
+  HttpException,
+} from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import type { Request as ExpressRequest } from 'express';
+import { Public } from '../auth/decorators';
+import { ProviderReadService } from './provider.service';
+import type { GetPublicProviderProfileResponse } from '../proto/csprng/provider/v1/provider';
+
+/** Frozen error body shape (all endpoints, all 4xx/5xx). */
+interface ErrorEnvelope {
+  code: string;
+  message: string;
+  request_id?: string;
+}
+
+function toEnvelope(
+  code: string,
+  message: string,
+  requestId: string,
+): ErrorEnvelope {
+  return { code, message, request_id: requestId };
+}
+
+/**
+ * Browser-facing public provider-profile REST surface.
+ *
+ * Mounted at `v1/providers/:provider_id/public` so the served path is
+ * `/api/v1/providers/:provider_id/public` under the gateway's global
+ * `api` prefix (see `main.ts`).
+ *
+ * This endpoint is intentionally unauthenticated (@Public): it serves
+ * only the non-sensitive fields a consumer needs to populate the
+ * booking-page summary card (display_name, service_types, avatar_url,
+ * slot_duration_minutes). No key material, KYC status, org_id, or
+ * credentials are ever emitted on this wire.
+ *
+ * Tenant scope is resolved server-side from the subdomain (the
+ * SubdomainMiddleware + TenantContextMiddleware pair). If no tenant
+ * can be resolved, the call fails closed with 404.
+ */
+@Controller('v1/providers')
+export class ProviderController {
+  private readonly logger = new Logger(ProviderController.name);
+
+  constructor(private readonly providerRead: ProviderReadService) {}
+
+  /**
+   * GET /v1/providers/:provider_id/public → 200 with the public profile.
+   *
+   * - Reads tenant_id from the resolved subdomain context (req.tenantId).
+   * - Forwards provider_id + tenant_id to Core's ProviderReadService over
+   *   gRPC.
+   * - Projects only display_name, service_types, avatar_url,
+   *   slot_duration_minutes; price is omitted (reserved for future use).
+   * - Unauthenticated: no Authorization header required or accepted.
+   */
+  @Get(':providerId/public')
+  @Public()
+  @HttpCode(HttpStatus.OK)
+  async getPublicProviderProfile(
+    @Param('providerId') providerId: string,
+    @Headers('x-request-id') requestIdHeader: string | undefined,
+    @Request() req: ExpressRequest,
+  ): Promise<GetPublicProviderProfileResponse> {
+    const requestId = requestIdHeader?.trim() || randomUUID();
+
+    // Resolve tenant from the subdomain context (set by middleware).
+    const tenantId = (req as unknown as Record<string, unknown>)['tenantId'] as
+      | string
+      | undefined;
+    if (!tenantId) {
+      this.logger.warn(
+        `provider.read request_id=${requestId} outcome=no_tenant_context`,
+      );
+      // No tenant context: fail closed rather than leaking a 401 that
+      // suggests auth is required.
+      throw new HttpException(
+        toEnvelope(
+          'tenant_required',
+          'Tenant context is required for provider lookup',
+          requestId,
+        ),
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    try {
+      const out = await this.providerRead.getPublicProviderProfile(
+        providerId,
+        tenantId,
+        requestId,
+      );
+      return {
+        providerId: out.providerId,
+        displayName: out.displayName,
+        serviceTypes: out.serviceTypes ?? [],
+        avatarUrl: out.avatarUrl ?? '',
+        slotDurationMinutes: out.slotDurationMinutes ?? 60,
+        price: undefined,
+      };
+    } catch (err: unknown) {
+      // Map gRPC backend errors to HTTP responses.
+      const errorCode =
+        err instanceof Error
+          ? err.message || 'PROVIDER_READ_UNAVAILABLE'
+          : 'PROVIDER_READ_UNAVAILABLE';
+
+      if (errorCode.includes('NotFound') || errorCode.includes('not found')) {
+        throw new HttpException(
+          toEnvelope('provider_not_found', 'Provider not found', requestId),
+          HttpStatus.NOT_FOUND,
+        );
+      }
+
+      if (
+        errorCode.includes('Unavailable') ||
+        errorCode.includes('unavailable')
+      ) {
+        throw new HttpException(
+          toEnvelope(
+            'upstream_unavailable',
+            'Provider read service is temporarily unavailable',
+            requestId,
+          ),
+          HttpStatus.SERVICE_UNAVAILABLE,
+        );
+      }
+
+      this.logger.error(
+        `provider.read request_id=${requestId} error=${errorCode}`,
+      );
+      throw new HttpException(
+        toEnvelope(
+          'provider_read_error',
+          'Provider profile could not be loaded',
+          requestId,
+        ),
+        HttpStatus.BAD_GATEWAY,
+      );
+    }
+  }
+}

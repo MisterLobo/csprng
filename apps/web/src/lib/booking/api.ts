@@ -317,3 +317,57 @@ export function rejectBooking(bookingId: string): Promise<BookingView> {
     },
   );
 }
+
+/* ------------------------------------------------------------------ */
+/* Provider public — discovery→booking handoff                         */
+/* ------------------------------------------------------------------ */
+
+/** A service option offered by a provider. */
+export interface ServiceOption {
+  name: string;
+  price_cents: number;
+  duration_minutes: number;
+}
+
+/** Public profile returned by `GET /api/v1/providers/{id}/public`. */
+export interface ProviderPublicView {
+  providerId: string;
+  displayName: string;
+  serviceTypes: string[];
+  avatarUrl: string;
+  slotDurationMinutes: number;
+  verified?: boolean;
+}
+
+/**
+ * Fetch the public profile for a provider.
+ * Backend route: `GET /api/v1/providers/{id}/public` (added by backend-api).
+ */
+export function fetchProviderPublic(
+  providerId: string,
+): Promise<ProviderPublicView> {
+  return bookingRequest<ProviderPublicView>(
+    `/providers/${encodeURIComponent(providerId)}/public`,
+    { method: 'GET' },
+  ).then((data) => {
+    if (!data || typeof data !== 'object') {
+      throw new JourneyApiError(
+        'invalid_provider_response',
+        'Provider data unavailable.',
+        502,
+      );
+    }
+    const view = data as unknown as Record<string, unknown>;
+    if (
+      typeof view.displayName !== 'string' ||
+      !Array.isArray(view.serviceTypes)
+    ) {
+      throw new JourneyApiError(
+        'invalid_provider_response',
+        'Provider data unavailable.',
+        502,
+      );
+    }
+    return data as ProviderPublicView;
+  });
+}
